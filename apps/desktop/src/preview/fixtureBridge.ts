@@ -36,6 +36,20 @@ import type { RemoteSeed } from './remoteFixture'
 type Unlisten = () => void
 const noop: Unlisten = () => undefined
 let discoveryAttempts = 0
+// Retinue Web (28 November 2026): `?web=on` starts with it on and two signed-in browsers.
+let previewWeb = { enabled: false, port: 48622, configuredPort: 48622, url: null as string | null, folder: 'C:/Program Files/Retinue/web', error: null as string | null }
+let previewWebSessions: { id: string; name: string; createdAt: string; lastSeenAt: string | null }[] = []
+let previewWebSeeded = false
+function seedPreviewWeb() {
+  if (previewWebSeeded) return
+  previewWebSeeded = true
+  if (flags().get('web') !== 'on') return
+  previewWeb = { ...previewWeb, enabled: true, url: 'http://127.0.0.1:48622/' }
+  previewWebSessions = [
+    { id: 'wss_1', name: 'Edge 142 on Windows', createdAt: new Date(Date.now() - 2 * 86_400_000).toISOString(), lastSeenAt: new Date(Date.now() - 5 * 60_000).toISOString() },
+    { id: 'wss_2', name: 'Firefox 146 on Windows', createdAt: new Date(Date.now() - 26 * 3_600_000).toISOString(), lastSeenAt: new Date(Date.now() - 20 * 3_600_000).toISOString() },
+  ]
+}
 const pendingDeletes = new Map<string, { deadline: number; timer: number; archived: boolean }>()
 const fixtureSettings: Record<string, unknown> = { 'notifications.enabled': true, 'claude.enableWorkflows': true, ...(new URLSearchParams(location.search).has('providers-off') ? { 'runtimes.disabled': ['cursor', 'grok'] } : {}) }
 const daemonListeners = new Set<(event: DaemonEvent) => void>()
@@ -3101,6 +3115,13 @@ function previewVaultChannelsPi(method: string, params: Record<string, unknown>)
     case 'channel.update': previewChannels = previewChannels.map((row) => row.kind === params.kind ? { ...row, approvals: params.approvals ?? row.approvals } : row); return { ok: true }
     case 'channel.disconnect': previewChannels = previewChannels.map((row) => row.kind === params.kind ? previewChannelOff(String(params.kind)) : row); return { ok: true }
     case 'channel.test': return { ok: true }
+    case 'web.status': seedPreviewWeb(); return previewWeb
+    case 'web.enable': seedPreviewWeb(); if (flags().get('web') === 'busy') throw rpcError('conflict', 'Port 48622 is already in use on this computer. Choose another port.'); previewWeb = { ...previewWeb, enabled: true, url: `http://127.0.0.1:${previewWeb.configuredPort}/`, port: previewWeb.configuredPort }; return { web: previewWeb }
+    case 'web.disable': previewWeb = { ...previewWeb, enabled: false, url: null }; return { web: previewWeb }
+    case 'web.setPort': previewWeb = { ...previewWeb, configuredPort: Number(params.port), port: Number(params.port) }; return previewWeb
+    case 'web.signinLink': return { url: `http://127.0.0.1:${previewWeb.port}/#token=preview-only-link-not-real-0000000000000`, port: previewWeb.port, expiresInSecs: 300 }
+    case 'web.sessions.list': seedPreviewWeb(); return { sessions: previewWebSessions }
+    case 'web.sessions.revoke': previewWebSessions = previewWebSessions.filter((row) => row.id !== params.sessionId); return { revoked: true }
     case 'pi.providers': return flags().get('pi') === 'missing' ? { installed: false, version: null, providers: [] } : { installed: true, version: '1.5.2', providers: [
       { id: 'anthropic', name: 'Anthropic', keyEnv: 'ANTHROPIC_API_KEY', hasKey: previewPiKeys.has('anthropic'), models: 9, docsUrl: 'https://console.anthropic.com/settings/keys' },
       { id: 'openai', name: 'OpenAI', keyEnv: 'OPENAI_API_KEY', hasKey: previewPiKeys.has('openai'), models: 14, docsUrl: 'https://platform.openai.com/api-keys' },

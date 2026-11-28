@@ -1274,7 +1274,10 @@ fn not_found() -> Response {
     (StatusCode::NOT_FOUND, "Not found").into_response()
 }
 
-fn content_type_of(path: &str) -> &'static str {
+/// The content type served for a file, from its extension. Also used by
+/// Retinue Web's listener (`crate::web::server`), which serves the same kinds of
+/// bundle from a folder beside the daemon.
+pub(crate) fn content_type_of(path: &str) -> &'static str {
     match path.rsplit('.').next().unwrap_or("") {
         "html" | "htm" => "text/html; charset=utf-8",
         "js" | "mjs" => "text/javascript; charset=utf-8",

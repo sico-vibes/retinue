@@ -1,8 +1,8 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "15016c6f",
-  "documentCount": 460,
+  "revision": "ebd586a8",
+  "documentCount": 477,
   "assets": [
     {
       "source": "scripts/docs-library.mjs",
@@ -1686,6 +1686,191 @@
       ]
     },
     {
+      "id": "project/research/web-version/00-summary",
+      "source": "docs/research/web-version/00-summary.md",
+      "title": "00 — Summary: Can Retinue have a web version like T3's? Yes, one way",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "c4c0f77e91a4b4cccd6aaeba03a14bb76e4c05967768e70a8c868ad486bee074",
+      "headings": [
+        {
+          "id": "what-t3-does-in-one-paragraph",
+          "text": "What T3 does, in one paragraph",
+          "level": 2
+        },
+        {
+          "id": "what-retinue-has",
+          "text": "What Retinue has",
+          "level": 2
+        },
+        {
+          "id": "recommendation",
+          "text": "Recommendation",
+          "level": 2
+        },
+        {
+          "id": "why-not-the-two-obvious-alternatives",
+          "text": "Why not the two obvious alternatives",
+          "level": 2
+        },
+        {
+          "id": "owner-decisions-needed",
+          "text": "Owner decisions needed",
+          "level": 2
+        },
+        {
+          "id": "top-risks",
+          "text": "Top risks",
+          "level": 2
+        },
+        {
+          "id": "files",
+          "text": "Files",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/terminal/00-summary",
+      "source": "docs/research/terminal/00-summary.md",
+      "title": "00 — Terminal support, summary",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "3fdaf60bda7607ef5f17bb6f5697fdf040a7f8383ad946233d36542b04a71cfa",
+      "headings": [
+        {
+          "id": "the-recommendation-in-three-lines",
+          "text": "The recommendation, in three lines",
+          "level": 2
+        },
+        {
+          "id": "what-the-owner-has-to-decide",
+          "text": "What the owner has to decide",
+          "level": 2
+        },
+        {
+          "id": "top-risks",
+          "text": "Top risks",
+          "level": 2
+        },
+        {
+          "id": "what-changes-on-disk",
+          "text": "What changes on disk",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/terminal/01-t3-terminal",
+      "source": "docs/research/terminal/01-t3-terminal.md",
+      "title": "01 — How T3 Code does terminals, cited",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "f4e98ce2b02071ec73e8b07184b0e69170a4ce45f855988c602dd9def3887873",
+      "headings": [
+        {
+          "id": "1-where-the-pty-runs",
+          "text": "1. Where the PTY runs",
+          "level": 2
+        },
+        {
+          "id": "2-session-model",
+          "text": "2. Session model",
+          "level": 2
+        },
+        {
+          "id": "3-lifecycle",
+          "text": "3. Lifecycle",
+          "level": 2
+        },
+        {
+          "id": "4-how-output-reaches-the-ui",
+          "text": "4. How output reaches the UI",
+          "level": 2
+        },
+        {
+          "id": "5-shell-cwd-environment-limits",
+          "text": "5. Shell, cwd, environment, limits",
+          "level": 2
+        },
+        {
+          "id": "6-agent-terminal",
+          "text": "6. Agent ↔ terminal",
+          "level": 2
+        },
+        {
+          "id": "7-the-ui",
+          "text": "7. The UI",
+          "level": 2
+        },
+        {
+          "id": "8-security",
+          "text": "8. Security",
+          "level": 2
+        },
+        {
+          "id": "9-what-to-take-what-to-leave",
+          "text": "9. What to take, what to leave",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/web-version/01-t3-web",
+      "source": "docs/research/web-version/01-t3-web.md",
+      "title": "01 — How T3 Code serves its web app",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "7848d9679a90e1d8a99a34087c8506cbab6f442ff6fcaee1dcace746d61371aa",
+      "headings": [
+        {
+          "id": "1-short-answer",
+          "text": "1. Short answer",
+          "level": 2
+        },
+        {
+          "id": "2-who-serves-the-bundle",
+          "text": "2. Who serves the bundle",
+          "level": 2
+        },
+        {
+          "id": "3-address-and-port",
+          "text": "3. Address and port",
+          "level": 2
+        },
+        {
+          "id": "4-how-a-browser-authenticates",
+          "text": "4. How a browser authenticates",
+          "level": 2
+        },
+        {
+          "id": "5-origin-csrf",
+          "text": "5. Origin / CSRF",
+          "level": 2
+        },
+        {
+          "id": "6-why-it-is-the-same-app-as-the-desktop-one",
+          "text": "6. Why it is the same app as the desktop one",
+          "level": 2
+        },
+        {
+          "id": "7-how-t3-starts-it",
+          "text": "7. How t3 starts it",
+          "level": 2
+        },
+        {
+          "id": "8-reaching-it-from-other-devices",
+          "text": "8. Reaching it from other devices",
+          "level": 2
+        },
+        {
+          "id": "9-what-this-costs-t3",
+          "text": "9. What this costs T3",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "project/research/n8n-nod/02-llm-providers",
       "source": "docs/research/n8n-nod/02-llm-providers.md",
       "title": "02 — How nod supports so many LLM providers",
@@ -1831,6 +2016,301 @@
         {
           "id": "open-questions-for-the-owner",
           "text": "Open questions for the owner",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/web-version/02-retinue-today",
+      "source": "docs/research/web-version/02-retinue-today.md",
+      "title": "02 — Retinue today: how the main window reaches the daemon, and what is native-only",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "023c5a03e80eadd3dfdc44db852740bd7d791362b0c797cadb8c773df9d2c4d1",
+      "headings": [
+        {
+          "id": "1-the-five-paths-that-exist",
+          "text": "1. The five paths that exist",
+          "level": 2
+        },
+        {
+          "id": "2-the-capability-stays-out-of-page-javascript",
+          "text": "2. The capability stays out of page JavaScript",
+          "level": 2
+        },
+        {
+          "id": "3-the-seam-the-ui-already-has",
+          "text": "3. The seam the UI already has",
+          "level": 2
+        },
+        {
+          "id": "4-the-daemon-access-guards-are-indesktop-not-platform",
+          "text": "4. The daemon-access guards are inDesktop, not platform()",
+          "level": 2
+        },
+        {
+          "id": "5-inventory-every-native-call-the-main-window-makes",
+          "text": "5. Inventory: every native call the main window makes",
+          "level": 2
+        },
+        {
+          "id": "51-appsdesktopsrctaurits-88-exported-functions-v",
+          "text": "5.1 apps/desktop/src/tauri.ts — 88 exported functions [V]",
+          "level": 3
+        },
+        {
+          "id": "52-appsdesktopsrcdesktopintegrationsts-4-calls-v",
+          "text": "5.2 apps/desktop/src/desktopIntegrations.ts — 4 calls [V]",
+          "level": 3
+        },
+        {
+          "id": "53-native-only-commands-a-browser-cannot-reach-at-all",
+          "text": "5.3 Native-only commands a browser cannot reach at all",
+          "level": 3
+        },
+        {
+          "id": "6-how-the-preview-swaps-the-transport",
+          "text": "6. How the preview swaps the transport",
+          "level": 2
+        },
+        {
+          "id": "7-the-remote-gateway-which-is-the-closest-existing-thing",
+          "text": "7. The remote gateway, which is the closest existing thing",
+          "level": 2
+        },
+        {
+          "id": "8-counts-for-planning",
+          "text": "8. Counts for planning",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/terminal/02-retinue-today",
+      "source": "docs/research/terminal/02-retinue-today.md",
+      "title": "02 — Retinue's terminal today, cited",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "d69a190b0d3a92aab7fda9c602f3ef0ec724aa4c6859b4f30d71d9969707efe4",
+      "headings": [
+        {
+          "id": "1-where-it-lives",
+          "text": "1. Where it lives",
+          "level": 2
+        },
+        {
+          "id": "2-what-ptyrs-does",
+          "text": "2. What pty.rs does",
+          "level": 2
+        },
+        {
+          "id": "3-what-the-dock-does",
+          "text": "3. What the dock does",
+          "level": 2
+        },
+        {
+          "id": "4-why-that-does-not-work-for-the-web-tab-or-for-linux",
+          "text": "4. Why that does not work for the web tab or for Linux",
+          "level": 2
+        },
+        {
+          "id": "5-gaps-against-t3-in-one-table",
+          "text": "5. Gaps against T3, in one table",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/web-version/03-design",
+      "source": "docs/research/web-version/03-design.md",
+      "title": "03 — The design for Retinue Web (questions 3 to 5)",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "0e66b146f7aa90169107f7aae2eca4eec726bc8b7bbc8bcad1acd24605bbeef8",
+      "headings": [
+        {
+          "id": "31-the-decision-that-shapes-everything-a-local-browser-is-not-a-remote-device",
+          "text": "3.1 The decision that shapes everything: a local browser is not a remote device",
+          "level": 2
+        },
+        {
+          "id": "32-options",
+          "text": "3.2 Options",
+          "level": 2
+        },
+        {
+          "id": "a-a-daemon-served-local-ui-with-a-session-cookie-recommended",
+          "text": "A. A daemon-served local UI with a session cookie — recommended",
+          "level": 3
+        },
+        {
+          "id": "b-a-new-device-kind-browser-local-on-the-remote-gateway-rejected",
+          "text": "B. A new device kind browser-local on the Remote gateway — rejected",
+          "level": 3
+        },
+        {
+          "id": "c-make-the-desktop-a-browser-of-the-local-server-too-t3s-exact-shape-rejected-for-now",
+          "text": "C. Make the desktop a browser of the local server too (T3's exact shape) — rejected for now",
+          "level": 3
+        },
+        {
+          "id": "d-hand-the-page-a-capability-token-rejected-outright",
+          "text": "D. Hand the page a capability token — rejected outright",
+          "level": 3
+        },
+        {
+          "id": "33-the-listener",
+          "text": "3.3 The listener",
+          "level": 2
+        },
+        {
+          "id": "34-signing-a-browser-in",
+          "text": "3.4 Signing a browser in",
+          "level": 2
+        },
+        {
+          "id": "35-what-tier-it-gets-full-desktop-reach-and-what-that-costs",
+          "text": "3.5 What tier it gets: full desktop reach, and what that costs",
+          "level": 2
+        },
+        {
+          "id": "36-when-the-desktop-app-is-closed",
+          "text": "3.6 When the desktop app is closed",
+          "level": 2
+        },
+        {
+          "id": "37-reaching-it-from-other-devices-later",
+          "text": "3.7 Reaching it from other devices later",
+          "level": 2
+        },
+        {
+          "id": "4-the-frontend-work",
+          "text": "4. The frontend work",
+          "level": 2
+        },
+        {
+          "id": "41-a-web-transport-to-the-same-shape-as-taurits",
+          "text": "4.1 A web transport, to the same shape as tauri.ts",
+          "level": 3
+        },
+        {
+          "id": "42-platformts-gains-a-web-profile",
+          "text": "4.2 platform.ts gains a web profile",
+          "level": 3
+        },
+        {
+          "id": "43-the-one-refactor-that-cannot-be-skipped",
+          "text": "4.3 The one refactor that cannot be skipped",
+          "level": 3
+        },
+        {
+          "id": "44-screens-that-change",
+          "text": "4.4 Screens that change",
+          "level": 3
+        },
+        {
+          "id": "45-the-build",
+          "text": "4.5 The build",
+          "level": 3
+        },
+        {
+          "id": "5-threat-model-rows-to-add-as-docsremotethreatmodelmd-26-same-table-style-as-16",
+          "text": "5. Threat-model rows (to add as docs/remote/THREAT_MODEL.md §26, same table style as §16)",
+          "level": 2
+        },
+        {
+          "id": "51-the-amendment-the-owner-must-approve",
+          "text": "5.1 The amendment the owner must approve",
+          "level": 2
+        },
+        {
+          "id": "52-what-contradicts-the-backend-lanes-starting-point",
+          "text": "5.2 What contradicts the backend lane's starting point",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/terminal/03-design",
+      "source": "docs/research/terminal/03-design.md",
+      "title": "03 — The design: a daemon-owned terminal for Retinue",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "0dcc57c2c6636896a37025e195f2836d6c27d5f47fc7250dbb013c04b6670a62",
+      "headings": [
+        {
+          "id": "31-where-the-pty-runs-the-daemon",
+          "text": "3.1 Where the PTY runs: the daemon",
+          "level": 2
+        },
+        {
+          "id": "32-transport-live-only-frames-on-the-socket-the-page-already-has",
+          "text": "3.2 Transport: live-only frames on the socket the page already has",
+          "level": 2
+        },
+        {
+          "id": "33-the-contract",
+          "text": "3.3 The contract",
+          "level": 2
+        },
+        {
+          "id": "34-session-model-and-lifetime",
+          "text": "3.4 Session model and lifetime",
+          "level": 2
+        },
+        {
+          "id": "35-shells-and-environment",
+          "text": "3.5 Shells and environment",
+          "level": 2
+        },
+        {
+          "id": "36-the-ui-what-to-match-what-to-leave",
+          "text": "3.6 The UI: what to match, what to leave",
+          "level": 2
+        },
+        {
+          "id": "37-the-same-feature-in-three-clients",
+          "text": "3.7 The same feature in three clients",
+          "level": 2
+        },
+        {
+          "id": "38-threat-rows-for-docsremotethreatmodelmd",
+          "text": "3.8 Threat rows for docs/remote/THREAT_MODEL.md",
+          "level": 2
+        },
+        {
+          "id": "39-plan-in-lanes-with-as-little-overlap-as-possible",
+          "text": "3.9 Plan, in lanes, with as little overlap as possible",
+          "level": 2
+        },
+        {
+          "id": "lane-b-backend-daemon-pty-the-only-lane-with-rust",
+          "text": "Lane B — backend (daemon PTY, the only lane with Rust)",
+          "level": 3
+        },
+        {
+          "id": "lane-s-shell-after-b-merges-small-no-other-lane-touches-src-tauri",
+          "text": "Lane S — shell (after B merges; small, no other lane touches src-tauri)",
+          "level": 3
+        },
+        {
+          "id": "lane-f-frontend-director-runs-in-parallel-with-b-against-this-contract",
+          "text": "Lane F — frontend (Director; runs in parallel with B against this contract)",
+          "level": 3
+        },
+        {
+          "id": "lane-r-remote-docs-prose-only-starts-after-b",
+          "text": "Lane R — remote docs (prose only, starts after B)",
+          "level": 3
+        },
+        {
+          "id": "what-needs-a-real-machine",
+          "text": "What needs a real machine",
+          "level": 3
+        },
+        {
+          "id": "310-open-questions-for-the-owner",
+          "text": "3.10 Open questions for the owner",
           "level": 2
         }
       ]
@@ -2866,6 +3346,126 @@
       ]
     },
     {
+      "id": "project/research/orchestration/03-design",
+      "source": "docs/research/orchestration/03-design.md",
+      "title": "Design: T3's orchestration model, adapted to Retinue",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "42a6f67e33a05fb2b292858a2a6df7557439c772dc17e7939d95714e7648ce7e",
+      "headings": [
+        {
+          "id": "11-one-shape-for-every-child",
+          "text": "1.1 One shape for every child",
+          "level": 2
+        },
+        {
+          "id": "12-the-card-in-the-two-modes",
+          "text": "1.2 The card, in the two modes",
+          "level": 2
+        },
+        {
+          "id": "13-waiting-on-n-subagents-above-the-composer",
+          "text": "1.3 \"Waiting on N subagents\", above the composer",
+          "level": 2
+        },
+        {
+          "id": "14-the-childs-own-screen",
+          "text": "1.4 The child's own screen",
+          "level": 2
+        },
+        {
+          "id": "15-what-this-part-does-not-do",
+          "text": "1.5 What this part does not do",
+          "level": 2
+        },
+        {
+          "id": "21-concept",
+          "text": "2.1 Concept",
+          "level": 2
+        },
+        {
+          "id": "22-lane-presets-the-data-model",
+          "text": "2.2 Lane presets: the data model",
+          "level": 2
+        },
+        {
+          "id": "23-the-pin",
+          "text": "2.3 The pin",
+          "level": 2
+        },
+        {
+          "id": "24-the-assignment-protocol",
+          "text": "2.4 The assignment protocol",
+          "level": 2
+        },
+        {
+          "id": "25-the-system-prompt",
+          "text": "2.5 The system prompt",
+          "level": 2
+        },
+        {
+          "id": "26-the-lanes-menu",
+          "text": "2.6 The Lanes menu",
+          "level": 2
+        },
+        {
+          "id": "27-how-this-maps-onto-the-ceo-machinery",
+          "text": "2.7 How this maps onto the CEO machinery",
+          "level": 2
+        },
+        {
+          "id": "28-the-two-modes-side-by-side",
+          "text": "2.8 The two modes side by side",
+          "level": 2
+        },
+        {
+          "id": "31-the-summary-line",
+          "text": "3.1 The summary line",
+          "level": 2
+        },
+        {
+          "id": "32-the-icon",
+          "text": "3.2 The icon",
+          "level": 2
+        },
+        {
+          "id": "33-the-thinking-line",
+          "text": "3.3 The thinking line",
+          "level": 2
+        },
+        {
+          "id": "34-privacy-and-the-invariants-to-add",
+          "text": "3.4 Privacy and the invariants to add",
+          "level": 2
+        },
+        {
+          "id": "41-backend-ada-or-another-backend-lane",
+          "text": "4.1 Backend — Ada (or another backend lane)",
+          "level": 2
+        },
+        {
+          "id": "42-frontend-the-director",
+          "text": "4.2 Frontend — the Director",
+          "level": 2
+        },
+        {
+          "id": "43-order",
+          "text": "4.3 Order",
+          "level": 2
+        },
+        {
+          "id": "44-risks",
+          "text": "4.4 Risks",
+          "level": 2
+        },
+        {
+          "id": "45-what-this-design-deliberately-does-not-touch",
+          "text": "4.5 What this design deliberately does not touch",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "project/STYLE",
       "source": "docs/STYLE.md",
       "title": "Documentation style guide",
@@ -2926,6 +3526,61 @@
         {
           "id": "protected-paths",
           "text": "Protected paths",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/linux-desktop/01-t3-linux",
+      "source": "docs/research/linux-desktop/01-t3-linux.md",
+      "title": "How T3 Code ships Linux",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "47ab96ee374d35f921d8ff8b15ffdb33323177763235b43e281c5e384af72313",
+      "headings": [
+        {
+          "id": "1-the-short-answer",
+          "text": "1. The short answer",
+          "level": 2
+        },
+        {
+          "id": "2-packaging-formats",
+          "text": "2. Packaging formats",
+          "level": 2
+        },
+        {
+          "id": "3-how-it-builds-them",
+          "text": "3. How it builds them",
+          "level": 2
+        },
+        {
+          "id": "4-auto-update-on-linux",
+          "text": "4. Auto-update on Linux",
+          "level": 2
+        },
+        {
+          "id": "5-desktop-integration-item-by-item",
+          "text": "5. Desktop integration, item by item",
+          "level": 2
+        },
+        {
+          "id": "6-secrets-linuxsecretstoragets-and-the-keyring",
+          "text": "6. Secrets: linuxSecretStorage.ts and the keyring",
+          "level": 2
+        },
+        {
+          "id": "7-what-gnome-extension-is-for-it-is-not-the-tray",
+          "text": "7. What gnome-extension/ is for (it is not the tray)",
+          "level": 2
+        },
+        {
+          "id": "8-why-its-gui-is-11",
+          "text": "8. Why its GUI is 1:1",
+          "level": 2
+        },
+        {
+          "id": "9-what-retinue-should-copy-from-this-and-what-it-cannot",
+          "text": "9. What Retinue should copy from this, and what it cannot",
           "level": 2
         }
       ]
@@ -5369,6 +6024,36 @@
       ]
     },
     {
+      "id": "project/research/orchestration/00-summary",
+      "source": "docs/research/orchestration/00-summary.md",
+      "title": "Orchestration: T3 Code vs Retinue",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "04996cad529fdca667386c8ec113cb4eba3a19ee2f5315a8e3dfdcc8ce2768b0",
+      "headings": [
+        {
+          "id": "recommendation-in-three-lines",
+          "text": "Recommendation, in three lines",
+          "level": 2
+        },
+        {
+          "id": "owner-decisions-still-open",
+          "text": "Owner decisions still open",
+          "level": 2
+        },
+        {
+          "id": "top-risks",
+          "text": "Top risks",
+          "level": 2
+        },
+        {
+          "id": "files",
+          "text": "Files",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "project/research/owner-requests-2026-11-14",
       "source": "docs/research/owner-requests-2026-11-14.md",
       "title": "Owner requests, 14 November 2026",
@@ -5859,7 +6544,7 @@
       "title": "Retinue collaboration instructions",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "bee478ceca5875246c1e5d8a6ede0939f1c3e2ef6c4334b2c8abda63959e737e",
+      "sha256": "f6786a3f7eab7310f713446de5706401549b7a2cba5a8e696e62eff5218d2263",
       "headings": [
         {
           "id": "resume-1-october-2026-evening-superseded-by-delegation-pipeline-above",
@@ -6499,6 +7184,41 @@
       ]
     },
     {
+      "id": "project/research/linux-desktop/00-summary",
+      "source": "docs/research/linux-desktop/00-summary.md",
+      "title": "Retinue on Linux: summary and recommendation",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "f5ace41342118af397be4a070333f867ee15f412b488edd700dfb6707be1d264",
+      "headings": [
+        {
+          "id": "the-three-lines",
+          "text": "The three lines",
+          "level": 2
+        },
+        {
+          "id": "why-not-tauri-with-chromium-option-b",
+          "text": "Why not Tauri-with-Chromium (option b)",
+          "level": 2
+        },
+        {
+          "id": "top-risks-in-order",
+          "text": "Top risks, in order",
+          "level": 2
+        },
+        {
+          "id": "what-the-director-must-decide-or-tell-ada-now",
+          "text": "What the Director must decide or tell Ada now",
+          "level": 2
+        },
+        {
+          "id": "what-this-research-did-not-do",
+          "text": "What this research did not do",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "repository/apps/site/README",
       "source": "apps/site/README.md",
       "title": "Retinue site",
@@ -6584,6 +7304,66 @@
       ]
     },
     {
+      "id": "project/research/orchestration/02-retinue-today",
+      "source": "docs/research/orchestration/02-retinue-today.md",
+      "title": "Retinue today: delegation, the CEO, tool rows and thinking",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "fa3e5342c7836222c687063fa2c9af15ca7a172fe92a495e3ecb58f4e91bbed0",
+      "headings": [
+        {
+          "id": "1-the-words-and-the-two-modes",
+          "text": "1. The words and the two modes",
+          "level": 2
+        },
+        {
+          "id": "2-the-ceo-and-how-it-delegates",
+          "text": "2. The CEO and how it delegates",
+          "level": 2
+        },
+        {
+          "id": "3-where-the-owner-sees-delegation-today",
+          "text": "3. Where the owner sees delegation today",
+          "level": 2
+        },
+        {
+          "id": "the-group-card-the-ceos-conversation",
+          "text": "The group card (the CEO's conversation)",
+          "level": 3
+        },
+        {
+          "id": "the-fleet-a-bot-that-started-helpers",
+          "text": "The fleet (a bot that started helpers)",
+          "level": 3
+        },
+        {
+          "id": "a-childs-own-conversation",
+          "text": "A child's own conversation",
+          "level": 3
+        },
+        {
+          "id": "waiting",
+          "text": "Waiting",
+          "level": 3
+        },
+        {
+          "id": "4-thinking-and-tool-rows-today",
+          "text": "4. Thinking and tool rows today",
+          "level": 2
+        },
+        {
+          "id": "5-what-differs-from-t3-in-one-table",
+          "text": "5. What differs from T3, in one table",
+          "level": 2
+        },
+        {
+          "id": "6-what-already-exists-that-the-design-can-lean-on",
+          "text": "6. What already exists that the design can lean on",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "repository/apps/website/README",
       "source": "apps/website/README.md",
       "title": "Retinue website",
@@ -6659,6 +7439,46 @@
         {
           "id": "common-jobs",
           "text": "Common jobs",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/linux-desktop/03-windows-only-inventory",
+      "source": "docs/research/linux-desktop/03-windows-only-inventory.md",
+      "title": "Retinue's Windows-only surface: the complete inventory",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "39557047582611f03977af66efe4d5f8d13cbffac9ef86c71a4277a35a22eca6",
+      "headings": [
+        {
+          "id": "1-appsdesktopsrc-taurisrc-the-shell",
+          "text": "1. apps/desktop/src-tauri/src — the shell",
+          "level": 2
+        },
+        {
+          "id": "2-crates",
+          "text": "2. Crates",
+          "level": 2
+        },
+        {
+          "id": "3-ui-appsdesktopsrc",
+          "text": "3. UI: apps/desktop/src",
+          "level": 2
+        },
+        {
+          "id": "4-packaging-and-release",
+          "text": "4. Packaging and release",
+          "level": 2
+        },
+        {
+          "id": "5-the-four-items-with-no-11-equivalent-decide-do-not-port",
+          "text": "5. The four items with no 1:1 equivalent (decide, do not port)",
+          "level": 2
+        },
+        {
+          "id": "6-size-of-the-whole-inventory",
+          "text": "6. Size of the whole inventory",
           "level": 2
         }
       ]
@@ -6954,6 +7774,101 @@
         {
           "id": "sources-with-the-dates-i-used-them",
           "text": "Sources, with the dates I used them",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/orchestration/01-t3",
+      "source": "docs/research/orchestration/01-t3.md",
+      "title": "T3 Code: sub-agents and orchestration",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "b327e28b8bafb980b87df63598ec6c25d36b3377ca2a070a5cbe36d615ddf09e",
+      "headings": [
+        {
+          "id": "1-what-the-feature-is-called-and-where-it-lives",
+          "text": "1. What the feature is called and where it lives",
+          "level": 2
+        },
+        {
+          "id": "the-two-tool-names-on-the-owners-screenshots",
+          "text": "The two tool names on the owner's screenshots",
+          "level": 3
+        },
+        {
+          "id": "2-spawning-a-child-on-another-provider-or-model",
+          "text": "2. Spawning a child on another provider or model",
+          "level": 2
+        },
+        {
+          "id": "inputs",
+          "text": "Inputs",
+          "level": 3
+        },
+        {
+          "id": "execution",
+          "text": "Execution",
+          "level": 3
+        },
+        {
+          "id": "parent-and-child-data-model",
+          "text": "Parent and child data model",
+          "level": 3
+        },
+        {
+          "id": "3-status-waiting-results-back-stop",
+          "text": "3. Status, waiting, results back, stop",
+          "level": 2
+        },
+        {
+          "id": "4-the-group-card",
+          "text": "4. The group card",
+          "level": 2
+        },
+        {
+          "id": "one-child-row",
+          "text": "One child row",
+          "level": 3
+        },
+        {
+          "id": "where-a-click-goes",
+          "text": "Where a click goes",
+          "level": 3
+        },
+        {
+          "id": "5-the-childs-own-view",
+          "text": "5. The child's own view",
+          "level": 2
+        },
+        {
+          "id": "6-the-system-prompt-t3-injects",
+          "text": "6. The system prompt T3 injects",
+          "level": 2
+        },
+        {
+          "id": "7-tool-rows-and-the-thinking-line",
+          "text": "7. Tool rows and the thinking line",
+          "level": 2
+        },
+        {
+          "id": "why-t3s-own-tool-calls-have-no-provider-logo",
+          "text": "Why T3's own tool calls have no provider logo",
+          "level": 3
+        },
+        {
+          "id": "grouping-into-used-n-tools-and",
+          "text": "Grouping into \"Used N tools and …\"",
+          "level": 3
+        },
+        {
+          "id": "the-thinking-line",
+          "text": "The thinking line",
+          "level": 3
+        },
+        {
+          "id": "8-things-worth-copying-and-things-not-to",
+          "text": "8. Things worth copying, and things not to",
           "level": 2
         }
       ]
@@ -7329,6 +8244,71 @@
         {
           "id": "5-proposed-skill-updates-not-applied",
           "text": "5. Proposed skill updates (not applied)",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/linux-desktop/04-plan",
+      "source": "docs/research/linux-desktop/04-plan.md",
+      "title": "The Linux work plan, in batches",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "fdb13a8e10c17d5f369e41aacf47083ea9e47ee2509262b28b082087e8edf33a",
+      "headings": [
+        {
+          "id": "0-where-this-corrects-the-three-lanes-already-running",
+          "text": "0. Where this corrects the three lanes already running",
+          "level": 2
+        },
+        {
+          "id": "1-rules-that-apply-to-every-batch",
+          "text": "1. Rules that apply to every batch",
+          "level": 2
+        },
+        {
+          "id": "2-batch-order-and-why",
+          "text": "2. Batch order and why",
+          "level": 2
+        },
+        {
+          "id": "3-batch-1-the-shell-compiles-starts-shows-the-main-window",
+          "text": "3. Batch 1 — the shell compiles, starts, shows the main window",
+          "level": 2
+        },
+        {
+          "id": "4-batch-2-the-daemons-remaining-linux-gaps",
+          "text": "4. Batch 2 — the daemon's remaining Linux gaps",
+          "level": 2
+        },
+        {
+          "id": "5-batch-3-staging-bundles-and-the-linux-ci-job",
+          "text": "5. Batch 3 — staging, bundles and the Linux CI job",
+          "level": 2
+        },
+        {
+          "id": "6-batch-4-the-frontend-batch-director",
+          "text": "6. Batch 4 — the frontend batch (Director)",
+          "level": 2
+        },
+        {
+          "id": "7-batch-5-release-updater-and-the-honest-limits",
+          "text": "7. Batch 5 — release, updater and the honest limits",
+          "level": 2
+        },
+        {
+          "id": "8-batch-6-speech-on-linux",
+          "text": "8. Batch 6 — speech on Linux",
+          "level": 2
+        },
+        {
+          "id": "9-what-only-a-real-linux-desktop-can-prove",
+          "text": "9. What only a real Linux desktop can prove",
+          "level": 2
+        },
+        {
+          "id": "10-if-the-owner-chooses-electron-instead-option-c",
+          "text": "10. If the owner chooses Electron instead (option c)",
           "level": 2
         }
       ]
@@ -8119,6 +9099,76 @@
         {
           "id": "files",
           "text": "Files",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/linux-desktop/02-webview-fidelity",
+      "source": "docs/research/linux-desktop/02-webview-fidelity.md",
+      "title": "Webview fidelity, and the decision the owner must make",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "8278fc7c3e116a954771cd6034eb04d4e61f8d58c27317cd3ba1f63dca5e8f69",
+      "headings": [
+        {
+          "id": "1-why-t3s-gui-is-11-in-one-paragraph",
+          "text": "1. Why T3's GUI is 1:1, in one paragraph",
+          "level": 2
+        },
+        {
+          "id": "2-what-retinues-ui-actually-uses-and-how-webkitgtk-handles-it",
+          "text": "2. What Retinue's UI actually uses, and how WebKitGTK handles it",
+          "level": 2
+        },
+        {
+          "id": "21-transparent-frameless-always-on-top-windows-the-real-break",
+          "text": "2.1 Transparent, frameless, always-on-top windows: the real break",
+          "level": 3
+        },
+        {
+          "id": "22-hazes-frosted-glass",
+          "text": "2.2 Haze's frosted glass",
+          "level": 3
+        },
+        {
+          "id": "23-performance",
+          "text": "2.3 Performance",
+          "level": 3
+        },
+        {
+          "id": "24-the-window-frame",
+          "text": "2.4 The window frame",
+          "level": 3
+        },
+        {
+          "id": "3-the-three-options-fairly",
+          "text": "3. The three options, fairly",
+          "level": 2
+        },
+        {
+          "id": "a-keep-tauri-on-linux-webkitgtk-and-close-the-differences",
+          "text": "(a) Keep Tauri on Linux (WebKitGTK) and close the differences",
+          "level": 3
+        },
+        {
+          "id": "b-tauri-with-a-chromium-webview-on-linux",
+          "text": "(b) Tauri with a Chromium webview on Linux",
+          "level": 3
+        },
+        {
+          "id": "c-an-electron-shell-for-linux-only-same-react-ui-same-retinued-sidecar",
+          "text": "(c) An Electron shell for Linux only, same React UI, same retinued sidecar",
+          "level": 3
+        },
+        {
+          "id": "recommendation",
+          "text": "Recommendation",
+          "level": 3
+        },
+        {
+          "id": "4-the-concrete-close-the-gap-list-for-option-a",
+          "text": "4. The concrete \"close the gap\" list (for option (a))",
           "level": 2
         }
       ]
@@ -24899,7 +25949,7 @@
       "title": "Remote mode: threat model",
       "section": "Remote specifications",
       "status": "Remote specification",
-      "sha256": "822e9a1f598e209154a235bbee701354f1fad269772c97ec0025397e4438d46b",
+      "sha256": "c86ec1fbd53980eba58222300303fe61660bd28e79a3b34faeb81b9efb856813",
       "headings": [
         {
           "id": "1-the-core-fact",
@@ -25054,6 +26104,11 @@
         {
           "id": "25-installing-and-updating-coding-agent-clis-from-inside-the-app-21-november-2026",
           "text": "25. Installing and updating coding-agent CLIs from inside the app (21 November 2026)",
+          "level": 2
+        },
+        {
+          "id": "26-retinue-web-the-main-window-in-a-local-browser-28-november-2026",
+          "text": "26. Retinue Web: the main window in a local browser (28 November 2026)",
           "level": 2
         }
       ]

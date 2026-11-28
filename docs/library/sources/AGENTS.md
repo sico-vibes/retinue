@@ -2,6 +2,17 @@
 
 **Every agent, whatever the model: before working in this repository, read `.claude/skills/retinue-development/SKILL.md` and the reference it points to for your task. Before you report a task done, update that skill with anything the task taught (a fix and its root cause, a changed design rule, a new pattern, a changed tool or gate), as its "Keep this skill current" section describes. If your sandbox is read-only, put the proposed update in your report.**
 
+# Amendment (28 November 2026): Retinue Web, the main window in a local browser
+
+Owner decision of 28 November 2026 ("approve", live session, after Grey's report in `docs/research/web-version/`). It amends the 17 October Remote amendment's "The daemon API is unchanged… its listeners stay on `127.0.0.1`, protected by the capability" for this path only. The lane adds its rows to `docs/remote/THREAT_MODEL.md`.
+
+- **Retinue Web is the main window, served by the daemon to a browser on the same machine.** A second loopback listener, off until the owner turns it on (`web.enabled`, port `web.port`, default 48622), bound to `127.0.0.1` and never wide. It serves the same bundle the desktop window runs and calls `dispatch()` in-process.
+- **Sign-in is a one-time link and a cookie.** The link is minted only by the desktop app or the local CLI: one use, five minutes, 256 bits, in the URL fragment, stored as a SHA-256, never logged. It becomes an `HttpOnly; SameSite=Strict` session cookie (`Secure` when the request is HTTPS). Every route checks the cookie, its revocation, `Host` (`127.0.0.1` or `localhost` at the listener's port) and, for changes and the event socket, `Origin`. No CORS. The daemon capability is never sent to the page.
+- **The page has the owner's reach at that machine, with two exceptions.** It may call the whole dispatch, as the desktop window does, except that a web session can never reveal a vault value and can never start an `owner_*` or `computer_*` grant (the floating companion pill that must show a live grant cannot exist in a tab). This is a real widening: an extension or an XSS in the page could act as the owner, so the page loads no third-party script and carries a CSP.
+- **It is not a Remote device.** Sessions live in their own `web_sessions` table, listed and revocable in Settings. It adds only `never` rows to `tiers.json`, is not reachable through the gateway and cannot be used from another machine.
+- **Phase 1 limits, said in the product:** the tab needs the desktop app running (no background service yet).
+- **The terminal may run in a tab (owner, 28 November 2026, after Grey's report in `docs/research/terminal/`).** When the terminal moves into the daemon, a signed-in Retinue Web tab may open one, with the same shells, project-scoped folder, live cap and no transcript on disk as the desktop. Terminal output never travels as a stored daemon event and never reaches the Remote gateway: a paired phone or another machine never gets a terminal.
+
 # Rule (21 November 2026): everything is demoable
 
 Owner directive. Every function, screen, state and error that is live in the production app must be demoable in the web preview, through its "Demo" badge and debug menu. A change that adds one adds its demo entry and preview fixture in the same change; the demo coverage test enforces it, and anything that can't be demoed is listed there with its reason. The badge and menu never ship in the production bundle.

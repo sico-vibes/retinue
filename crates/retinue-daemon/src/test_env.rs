@@ -16,10 +16,11 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// The environment variables the daemon itself reads.
-pub const DAEMON_ENV: [&str; 4] = [
+pub const DAEMON_ENV: [&str; 5] = [
     "RETINUE_DB_PATH",
     "RETINUE_DATA_DIR",
     "RETINUE_REMOTE_WEB_DIR",
+    "RETINUE_WEB_DIR",
     "RETINUE_HOOK_BRIDGE",
 ];
 

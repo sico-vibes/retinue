@@ -1,6 +1,6 @@
 // OpenUI mounts its own Inspect widget (a floating dog button) in development builds; Retinue never shows it.
 ;(globalThis as Record<symbol, unknown>)[Symbol.for('openui.devtools.autoMount')] = true
-import React from 'react'
+import React, { Suspense } from 'react'
 import ReactDOM from 'react-dom/client'
 import { App } from './ui/App'
 import { DictationBubble } from './ui/DictationBubble'
@@ -35,6 +35,9 @@ import { applyWorkMode } from './ui/workMode'
 
 const dictation = new URLSearchParams(window.location.search).has('dictation')
 const companionWindow = new URLSearchParams(window.location.search).has('companion')
+// Retinue Web (28 November 2026): the web build (`vite build --mode web`) signs the browser in before the
+// main window mounts. The mode is a build-time constant, so the desktop bundle drops this branch and its import.
+const WebGate = import.meta.env.MODE === 'web' ? React.lazy(() => import('./web/WebGate')) : null
 // The native frosted backdrop belongs to the main window only (the helper also skips the companion).
 if (!dictation) startWindowBackdrop()
 // Haze's frosted sheets use their solid colour while frames are long (frameStrain.ts).
@@ -43,7 +46,7 @@ if (!dictation) watchFrameStrain()
 installHazeSpotlight()
 applyWorkMode()
 ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>{dictation ? <DictationBubble /> : <>{!companionWindow && <WindowFrame />}<App /></>}</React.StrictMode>,
+  <React.StrictMode>{dictation ? <DictationBubble /> : WebGate ? <Suspense fallback={null}><WebGate><App /></WebGate></Suspense> : <>{!companionWindow && <WindowFrame />}<App /></>}</React.StrictMode>,
 )
 
 // The fixture bridge alone enables the Demo link. Vite removes it from production.

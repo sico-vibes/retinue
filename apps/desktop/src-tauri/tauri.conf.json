@@ -7,7 +7,7 @@
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://127.0.0.1:1420",
-    "beforeBuildCommand": "npm run build && npm run build:remote",
+    "beforeBuildCommand": "npm run build && npm run build:remote && npm run build:web",
     "frontendDist": "../dist"
   },
   "app": {
@@ -46,7 +46,7 @@
       "../../../assets/icon/retinue.ico",
       "../../../assets/icon/retinue-master.png"
     ],
-    "resources": { "../dist-remote/": "remote-web/" },
+    "resources": { "../dist-remote/": "remote-web/", "../dist-web/": "web/" },
     "externalBin": ["binaries/retinued", "binaries/retinue-hook"],
     "targets": ["nsis"],
     "windows": {

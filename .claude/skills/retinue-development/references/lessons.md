@@ -2388,3 +2388,17 @@ The computer's screen (`computer.view`, `computer.rs`) is the first route on the
 - **A module-level call into `transport/platform.ts` from a file `tauri.ts` imports** (`settingsIndex.ts`) throws "Cannot access 'current' before initialization" in every test that imports `tauri.ts`. Read the platform lazily (a getter) there.
 - **A new `tauri.ts` export needs a twin in `remote/remoteTauri.ts`** (the parity test says so); `platformCapabilities` was the case here.
 - **Gates for this branch on Windows:** the desktop crate needs `apps/desktop/dist` (any `index.html`) and the staged sidecars in `src-tauri/binaries/` before `cargo check -p retinue-desktop`; run Vitest from `apps/desktop`, never the repo root (the root run picks up the `node:test` script files and fails them).
+
+## 2026-11-28 `retinue_process::hide_window` takes a tokio Command, not std
+
+**Symptom.** Adding the Retinue Web browser opener in `console.rs` with
+`std::process::Command::new("cmd")` plus `retinue_process::hide_window(&mut command)`
+failed to compile: `expected tokio::process::Command, found std::process::Command`.
+
+**Cause.** `crates/retinue-process/src/lib.rs` is written against
+`tokio::process::Command` (`prepare_command`, `hide_window`); the spawn gate
+(`spawn_window_tests.rs`) accepts `hide_window(` as the flag, so the helper's
+signature is the only trap.
+
+**Fix.** Use `tokio::process::Command::new(...)` at a spawn that needs the console
+hidden. `spawn()` on it is still synchronous (returns `io::Result<Child>`).

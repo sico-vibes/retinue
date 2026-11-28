@@ -563,6 +563,13 @@ fn start_daemon(app: &AppHandle, state: &AppState) -> Result<(), String> {
             command.env("RETINUE_REMOTE_WEB_DIR", &remote_web);
         }
     }
+    // Retinue Web (28 November 2026): the main window built for a browser, served
+    // by the daemon's own loopback web listener when the owner turns it on.
+    if let Ok(web) = app.path().resolve("web", tauri::path::BaseDirectory::Resource) {
+        if web.is_dir() {
+            command.env("RETINUE_WEB_DIR", &web);
+        }
+    }
     // The daemon is a console program started by a GUI-subsystem shell.
     retinue_process::hide_std_window(&mut command);
     let mut child = command.spawn().map_err(|error| {

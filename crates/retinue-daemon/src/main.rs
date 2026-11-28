@@ -117,6 +117,9 @@ mod review_scopes;
 mod pull_request;
 // Remote mode (P1): the gateway, its policy and its `remote.*` API.
 mod remote;
+/// Retinue Web (28 November 2026): the main window served to the owner's own
+/// browser from a loopback listener. A separate surface from Remote.
+mod web;
 mod machine_client;
 mod machines;
 // Step 1: one live socket per online machine link.
@@ -217,6 +220,9 @@ struct AppState {
     /// Remote mode (FIX29 WP6b): the listener, the live offer, the device
     /// sockets and the security options.
     remote: Arc<remote::RemoteState>,
+    /// Retinue Web (28 November 2026): the loopback listener that serves the
+    /// main window to the owner's own browser, and its one-time sign-in links.
+    web: Arc<web::WebState>,
     /// Phase 4: machine links, pairing jobs and what the other machines showed.
     machines: Arc<machines::Machines>,
     /// Serialises provider activation per session so a warm-up and a first send
@@ -2405,6 +2411,11 @@ async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Value, Dispat
             if k.starts_with("remote.") {
                 return Err(derr("invalid_argument", "Remote settings change only through Settings › Remote.", StatusCode::BAD_REQUEST));
             }
+            // Retinue Web's switch and port move only through `web.*`, which
+            // also starts or stops the listener (28 November 2026).
+            if k.starts_with("web.") {
+                return Err(derr("invalid_argument", "Web settings change only through Settings › Web.", StatusCode::BAD_REQUEST));
+            }
             // Phase 4: the machine id and name move only through `machine.*`.
             if k.starts_with("machine.") {
                 return Err(derr("invalid_argument", "Machine settings change only through the machine pages.", StatusCode::BAD_REQUEST));
@@ -2474,6 +2485,17 @@ async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Value, Dispat
         | "remote.activity.list"
         | "remote.push.get"
         | "remote.push.set" => remote::rpc(st, method, &p).await,
+        // Retinue Web (28 November 2026): the loopback listener that serves the
+        // main window to the owner's own browser. Every method here is `never`
+        // in `tiers.json`: no paired device can turn it on, mint a link or
+        // revoke a session.
+        "web.status"
+        | "web.enable"
+        | "web.disable"
+        | "web.setPort"
+        | "web.signinLink"
+        | "web.sessions.list"
+        | "web.sessions.revoke" => web::rpc(st, method, &p).await,
         // Phase 5, section 7: a paired device's own Web Push subscription.
         "push.key" | "push.subscribe" | "push.unsubscribe" => remote::push::device_rpc(st, method, &p).await,
         "machine.self"
@@ -6974,6 +6996,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         skills: Arc::new(skills::Skills::default()),
         backup_previews: Arc::new(backup::BackupPreviews::default()),
         remote: Arc::new(remote::RemoteState::new()),
+        web: Arc::new(web::WebState::default()),
         machines: Arc::new(machines::Machines::default()),
         activation_locks: Arc::new(Mutex::new(HashMap::new())),
         starting_cancels: Arc::new(Mutex::new(HashSet::new())),
@@ -7193,6 +7216,9 @@ async fn resume_after_ready(st: AppState) {
     // state either way. A problem becomes a status the page explains.
     let remote_state = st.clone();
     tokio::spawn(async move { remote::start_at_boot(&remote_state).await; });
+    // Retinue Web: the listener comes back if the owner left it on.
+    let web_state = st.clone();
+    tokio::spawn(async move { web::start_at_boot(&web_state).await; });
     let machines_state = st.clone();
     tokio::spawn(async move { machines::start_at_boot(&machines_state).await; });
     // Phase 4: every project's repository identity is read once, off the runtime, so a project
@@ -7292,7 +7318,7 @@ async fn daemon_main() {
     // a headless start writes (`console.rs`). 19 November 2026: `settings`,
     // `agents` and `bot` are the same client, for the host a window used to set
     // up.
-    if matches!(std::env::args().nth(1).as_deref(), Some("pair") | Some("remote") | Some("status") | Some("settings") | Some("agents") | Some("bot")) {
+    if matches!(std::env::args().nth(1).as_deref(), Some("pair") | Some("remote") | Some("status") | Some("settings") | Some("agents") | Some("bot") | Some("web")) {
         let args: Vec<String> = std::env::args().skip(1).collect();
         std::process::exit(console::run_cli(&args).await);
     }
@@ -8691,7 +8717,7 @@ mod phase2a_tests {
     /// a second state on the same file.
     pub(crate) fn state_with(db:Storage)->(AppState,broadcast::Receiver<EventEnvelope>){
         let db=Arc::new(db);db.upsert_runtime(&json!({"id":"rt-test","provider":"codex","status":"offline"})).unwrap();let(events,rx)=broadcast::channel(64);
-        let st=AppState{token:Arc::new("test-only".into()),started:Instant::now(),db,events,runtimes:Arc::new(RwLock::new(vec![json!({"id":"rt-test","provider":"codex","status":"offline"})])),catalog:Arc::new(catalog::CatalogCache::default()),discovery:Arc::new(Mutex::new(None)),adapters:Arc::new(Adapters{acp:Arc::new(AcpAdapter::default()),codex:Arc::new(CodexAdapter::default()),claude:Arc::new(ClaudeAdapter::default())}),sessions:Arc::new(Mutex::new(HashMap::new())),active_turns:Arc::new(Mutex::new(HashMap::new())),denied_turns:Arc::new(Mutex::new(HashSet::new())),accepted_turns:Arc::new(Mutex::new(HashSet::new())),session_gates:Arc::new(Mutex::new(HashMap::new())),deleted_sessions:Arc::new(Mutex::new(HashSet::new())),quota_poll_gate:Arc::new(Mutex::new(QuotaPollGate::default())),stopping:Arc::new(tokio::sync::Notify::new()),team:Arc::new(team::Team::default()),queue:Arc::new(queue::Queue::default()),automations:Arc::new(automations::Automations::default()),outside:Arc::new(outside::Outside::default()),external:Arc::new(external::External::default()),memory:Arc::new(memory::Memory::default()),knowledge:Arc::new(knowledge::Knowledge::default()),skills:Arc::new(skills::Skills::default()),backup_previews:Arc::new(backup::BackupPreviews::default()),remote:Arc::new(remote::RemoteState::new()),machines:Arc::new(machines::Machines::default()),activation_locks:Arc::new(Mutex::new(HashMap::new())),starting_cancels:Arc::new(Mutex::new(HashSet::new())),warm_lru:Arc::new(Mutex::new(Vec::new())),preview:Arc::new(preview::Preview::default()),attention:Arc::new(attention::Attention::default()),computer:Arc::new(computer::Computer::default()),browser:Arc::new(browser::Browser::default()),owner_computer:Arc::new(owner_computer::OwnerComputer::default()),channels:Arc::new(channels::Channels::default()),console:Arc::new(console::Console::default()),follow_up:Arc::new(follow_up::FollowUp::default()),probe_cache:Arc::new(Mutex::new(retinue_runtime::ProbeCache::empty())),first_request:Arc::new(FirstRequest::default()),agent_install:Arc::new(agent_install::Installs::default())};(st,rx)
+        let st=AppState{token:Arc::new("test-only".into()),started:Instant::now(),db,events,runtimes:Arc::new(RwLock::new(vec![json!({"id":"rt-test","provider":"codex","status":"offline"})])),catalog:Arc::new(catalog::CatalogCache::default()),discovery:Arc::new(Mutex::new(None)),adapters:Arc::new(Adapters{acp:Arc::new(AcpAdapter::default()),codex:Arc::new(CodexAdapter::default()),claude:Arc::new(ClaudeAdapter::default())}),sessions:Arc::new(Mutex::new(HashMap::new())),active_turns:Arc::new(Mutex::new(HashMap::new())),denied_turns:Arc::new(Mutex::new(HashSet::new())),accepted_turns:Arc::new(Mutex::new(HashSet::new())),session_gates:Arc::new(Mutex::new(HashMap::new())),deleted_sessions:Arc::new(Mutex::new(HashSet::new())),quota_poll_gate:Arc::new(Mutex::new(QuotaPollGate::default())),stopping:Arc::new(tokio::sync::Notify::new()),team:Arc::new(team::Team::default()),queue:Arc::new(queue::Queue::default()),automations:Arc::new(automations::Automations::default()),outside:Arc::new(outside::Outside::default()),external:Arc::new(external::External::default()),memory:Arc::new(memory::Memory::default()),knowledge:Arc::new(knowledge::Knowledge::default()),skills:Arc::new(skills::Skills::default()),backup_previews:Arc::new(backup::BackupPreviews::default()),remote:Arc::new(remote::RemoteState::new()),web:Arc::new(web::WebState::default()),machines:Arc::new(machines::Machines::default()),activation_locks:Arc::new(Mutex::new(HashMap::new())),starting_cancels:Arc::new(Mutex::new(HashSet::new())),warm_lru:Arc::new(Mutex::new(Vec::new())),preview:Arc::new(preview::Preview::default()),attention:Arc::new(attention::Attention::default()),computer:Arc::new(computer::Computer::default()),browser:Arc::new(browser::Browser::default()),owner_computer:Arc::new(owner_computer::OwnerComputer::default()),channels:Arc::new(channels::Channels::default()),console:Arc::new(console::Console::default()),follow_up:Arc::new(follow_up::FollowUp::default()),probe_cache:Arc::new(Mutex::new(retinue_runtime::ProbeCache::empty())),first_request:Arc::new(FirstRequest::default()),agent_install:Arc::new(agent_install::Installs::default())};(st,rx)
     }
     #[tokio::test]
     async fn bot_purge_is_confirmed_atomic_and_removes_both_sides_only() {

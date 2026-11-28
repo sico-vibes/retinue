@@ -555,6 +555,13 @@
       "params": null
     },
     {
+      "method": "web.*",
+      "class": "never",
+      "minTier": null,
+      "why": "Retinue Web serves the main window to the owner's own browser on this computer. It is not a Remote device: nothing about its listener, its one-time sign-in links or its sessions crosses the gateway (28 November 2026).",
+      "params": null
+    },
+    {
       "method": "computer.status",
       "class": "never",
       "minTier": null,

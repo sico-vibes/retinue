@@ -4,10 +4,10 @@ import { startAtLoginLabel } from './platformCopy'
 // group heading on that page, which the sheet scrolls to and flashes. Keep the
 // `group` strings equal to the `SettingsGroup title` values in SettingsSheet.
 
-export type SettingsPageName = 'General' | 'Appearance' | 'Chat' | 'Speech' | 'Keyboard' | 'Companion' | 'Agents' | 'Accounts' | 'Providers' | 'Manager' | 'Approvals' | 'Memory' | 'Skills' | 'Remote' | 'Machines' | 'Connections' | 'Computer' | 'Secrets' | 'Connectors' | 'Vault' | 'Channels' | 'Pi' | 'Updates' | 'Backup' | 'Health' | 'About'
+export type SettingsPageName = 'General' | 'Appearance' | 'Chat' | 'Speech' | 'Keyboard' | 'Companion' | 'Agents' | 'Accounts' | 'Providers' | 'Manager' | 'Approvals' | 'Memory' | 'Skills' | 'Remote' | 'Machines' | 'Connections' | 'Computer' | 'Secrets' | 'Connectors' | 'Vault' | 'Channels' | 'Pi' | 'Web' | 'Updates' | 'Backup' | 'Health' | 'About'
 
 /** The page list, for anything that has to validate an incoming page name. */
-export const SETTINGS_PAGE_NAMES: readonly SettingsPageName[] = ['General', 'Appearance', 'Chat', 'Speech', 'Keyboard', 'Companion', 'Agents', 'Accounts', 'Providers', 'Manager', 'Approvals', 'Memory', 'Skills', 'Remote', 'Machines', 'Connections', 'Computer', 'Secrets', 'Connectors', 'Vault', 'Channels', 'Pi', 'Updates', 'Backup', 'Health', 'About']
+export const SETTINGS_PAGE_NAMES: readonly SettingsPageName[] = ['General', 'Appearance', 'Chat', 'Speech', 'Keyboard', 'Companion', 'Agents', 'Accounts', 'Providers', 'Manager', 'Approvals', 'Memory', 'Skills', 'Remote', 'Machines', 'Connections', 'Computer', 'Secrets', 'Connectors', 'Vault', 'Channels', 'Pi', 'Web', 'Updates', 'Backup', 'Health', 'About']
 
 /**
  * The page out of an open-settings event payload (C13): a known page name, or
@@ -114,6 +114,8 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { page: 'Vault', group: 'Recent activity', label: 'Vault activity', keywords: 'audit history used revealed' },
   { page: 'Channels', group: 'Telegram', label: 'Telegram', keywords: 'chat app phone message ceo bot botfather' },
   { page: 'Channels', group: 'WhatsApp', label: 'WhatsApp', keywords: 'chat app phone message ceo qr business api' },
+  { page: 'Web', group: 'Retinue Web', label: 'Retinue Web', keywords: 'web browser localhost tab open in browser sign in link' },
+  { page: 'Web', group: 'Signed-in browsers', label: 'Signed-in browsers', keywords: 'web browser session sign out revoke' },
   { page: 'Pi', group: 'Providers', label: 'Pi providers', keywords: 'pi api key models openai anthropic google openrouter llm provider' },
   { page: 'Updates', group: 'Updates', label: 'Updates and version', keywords: 'release check upgrade about' },
   { page: 'Backup', group: 'Export', label: 'Export a backup', keywords: 'save file employees memory skills automations settings' },
