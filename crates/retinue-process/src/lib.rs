@@ -159,6 +159,22 @@ impl ProcessTree {
     /// Attaches a process created outside Tokio to the same platform tree owner.
     /// On Unix, callers must have placed the process in its own group first.
     pub fn attach_process_id(process_id: u32) -> io::Result<Self> {
+        Self::attach_process_id_inner(process_id, true)
+    }
+
+    /// Attaches a process that is already running and was **not** started
+    /// suspended, such as a terminal's shell (28 November 2026). It is otherwise
+    /// the same job object, and is the reason `attach_process_id` cannot be used
+    /// for a PTY child: that one resumes a suspended primary thread, which a
+    /// running child does not have.
+    pub fn attach_running_process_id(process_id: u32) -> io::Result<Self> {
+        Self::attach_process_id_inner(process_id, false)
+    }
+
+    fn attach_process_id_inner(process_id: u32, resume: bool) -> io::Result<Self> {
+        // Only Windows resumes a suspended primary thread; elsewhere the flag is unused.
+        #[cfg(not(windows))]
+        let _ = resume;
         #[cfg(unix)]
         {
             Ok(Self { process_group: process_id as i32 })
@@ -202,17 +218,19 @@ impl ProcessTree {
                     CloseHandle(job);
                     return Err(error);
                 }
-                if let Err(error) = resume_primary_thread(process_id) {
-                    let _ = windows_sys::Win32::System::JobObjects::TerminateJobObject(job, 1);
-                    CloseHandle(job);
-                    return Err(error);
+                if resume {
+                    if let Err(error) = resume_primary_thread(process_id) {
+                        let _ = windows_sys::Win32::System::JobObjects::TerminateJobObject(job, 1);
+                        CloseHandle(job);
+                        return Err(error);
+                    }
                 }
                 Ok(Self { job: job as isize })
             }
         }
         #[cfg(not(any(unix, windows)))]
         {
-            let _ = process_id;
+            let _ = (process_id, resume);
             Ok(Self {})
         }
     }

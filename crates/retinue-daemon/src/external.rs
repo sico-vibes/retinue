@@ -820,6 +820,10 @@ pub(crate) fn conversation_items(detail: &Value, keep_tool_detail: bool) -> Vec<
     let mut tools = tools.into_iter().peekable();
     let mut items = Vec::new();
     for message in detail["messages"].as_array().cloned().unwrap_or_default() {
+        // 28 November 2026 (orchestration, B7): thinking never leaves the machine
+        // that produced it, so a conversation read for another machine or for a
+        // tool never carries a thinking row. The gateway drops it as well.
+        if message["role"] == "thinking" { continue; }
         let at = stamp(&message["createdAt"]);
         while tools.peek().is_some_and(|(tool_at, _)| tool_at.is_some() && at.is_some() && *tool_at <= at) {
             items.push(tools.next().map(|(_, tool)| tool).unwrap_or(Value::Null));

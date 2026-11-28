@@ -2,6 +2,11 @@
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this file; if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-11-28 · Daemon · `session.changed` is keyed `id`, and a conversation title now has a provenance
+- **Symptom:** a new test waited for `session.changed` and asserted `payload["sessionId"]`; it was `null` although the title had changed.
+- **Cause:** `session.changed` sends `session_event_summary`, whose conversation key is `id` (`session_event_summary_locked`, `retinue-storage/src/lib.rs`), while events the daemon builds inline (for example `turn.completed`) use `sessionId`. Read the summary query before asserting an event's fields.
+- **Titles:** a stored title now records its writer in `data.titleSource` — `rule` (`session_auto_title`), `provider` (`session_provider_title`) or `model` (`session_model_title`, 28 November 2026). `session_brief` returns `titleSource` and `titleOverride`. To retitle only what the rule wrote, check both in the query that must not lose a rename, and repeat both conditions in the `UPDATE` so a rename or a provider title that lands while a request is in flight still wins.
+
 
 ## 2026-11-28 · Merging two branches that each grow the bridge
 - **Symptom:** after merging `linux/ui` and `web/ui` into `main`, `src/web/webTauri.parity.test.ts` failed: `webTauri.ts is missing: PlatformCapabilities, platformCapabilities`.
@@ -31,6 +36,11 @@ From `docs/research/linux-desktop/` (Grey, research only; nothing built). Facts 
 - **The publisher's Linux assets (measured 28 Nov 2026):** Codex `codex-x86_64-unknown-linux-musl.tar.gz`, Pi `pi-linux-x64.tar.gz` with `SHA256SUMS`, OpenCode npm platform `opencode-linux-x64`, Claude's manifest key `linux-x64`. Every GitHub asset also carries a `sha256:` `digest`, so the checksum file is only a fallback.
 - **`Command::new` in a `retinue-*` crate is scanned by `spawn_window_tests`.** A new Unix-only spawn (`xdg-open` for an OAuth sign-in, the login shell probe) needs an `ALLOWED` row with its reason and exact count, even though it never runs on Windows.
 
+
+## 2026-11-28 · Backend · ConPTY waits for a cursor report before it prints anything
+- **Symptom:** the real-daemon terminal test opened a `cmd` shell, wrote `echo MARKER\r`, and 30 seconds later had seen only `ESC[6n`; no prompt, no echo.
+- **Cause:** `portable-pty 0.9` always creates its pseudoconsole with `PSUEDOCONSOLE_INHERIT_CURSOR` (`~/.cargo/registry/.../portable-pty-0.9.0/src/win/psuedocon.rs:87`), so ConPTY asks the terminal for its cursor position and holds the shell's first output until it is answered. xterm.js answers by itself; a raw test driving the pty does not.
+- **Fix:** when a `terminal.output` frame contains `\u{1b}[6n`, write `\u{1b}[1;1R` back with `terminal.write` (once per query, counting across frame boundaries). See `crates/retinue-daemon/tests/terminal.rs`.
 
 ## 2026-11-25: a red nightly CI run that is not a code failure
 - **Symptom:** a `schedule` CI run on `main` failed (`hygiene` and `checks`) while the push run on the same commit was green.

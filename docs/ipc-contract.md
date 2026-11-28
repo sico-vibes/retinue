@@ -328,7 +328,53 @@ All of these are loopback-only and `class: "never"` in `apps/desktop/src/remote/
 - **A delegated bot can ask the owner a question** (`ask_user` in a side conversation, 26 October 2026). Allowed only when the side conversation's origin chain (four hops at most) is attended: archived conversations, scheduled and unattended runs, and side conversations started by one still refuse it. The card is the teammate's own; only the owner can answer it, and the answer goes only to the session on the card (never a caller-supplied id). While a question is pending, the teammate's turn ending does not complete the assignment and sends no `[Reply from X]`; the answer's (or the dismissal's, or the expiry prompt's) next turn is adopted by the same row and ends it. The Manager is woken once (the `blob_update` above) and later gets one non-waking notice (`meta.kind: question_resolved`, outcome answered, dismissed, expired or closed) with no question, option or answer text. Cancelling or ending the assignment closes its pending cards as dismissed without prompting the child (`permission.resolved` with `status: cancelled`); answering a card whose assignment already ended returns `conflict` and closes it. Known race: an answer given in the last moments of the question turn can be queued while that turn completes the assignment, so the child's follow-up is no longer relayed to the Manager.
 - Delegation ledger invariants: a turn that ends before `started` is recorded is finished from the turn's stored outcome (the started/terminal race); one brief and one reply per `delegationId` are ever queued; a cancelled brief that reaches the front of the queue is dropped; `delegation.cancelGroup` also accepts `delegationIds` and answers with only the rows it was about; `reply_state` (`pending`/`delivered`, not on the wire) makes the `[Reply from X]` relay once per outcome and lets a completed row's reply be offered again after a restart. Completed, failed and cancelled replies are offered again after a restart (the failed text is rebuilt from the row's stored error); interrupted assignments send no reply.
 
-Terminals are not daemon methods. They are native Tauri commands in the main window only (`terminal_open`, `terminal_write`, `terminal_resize`, `terminal_close`, `terminal_list`; events `terminal://output` and `terminal://exit` emitted to `main` only), so they never cross the daemon API or the remote gateway.
+### The daemon's terminal (28 November 2026, lane B)
+
+The PTY runs in `retinued` (`crates/retinue-daemon/src/terminal.rs`), not in the desktop shell, so the window and a signed-in Retinue Web tab on the same machine reach one implementation. Every `terminal.*` method is `never` in `apps/desktop/src/remote/tiers.json` and every terminal event is `drop`: a paired phone, tablet, browser, linked machine or headless console never gets a terminal (owner decision D6).
+
+**Live-only transport.** Terminal frames are not daemon events. They are never written to `app_events`, carry no replayable sequence, and travel on their own broadcast channel, which only `/v1/events` subscribes to (the remote gateway subscribes to `daemon.events` alone). They reuse the event envelope plus `live: true`:
+
+```json
+{"v":1,"eventId":"tl_term-3_41","sequence":7512,"timestamp":"2026-11-28T10:00:00Z","type":"terminal.output","live":true,"payload":{"id":"term-3","seq":41,"data":"…"}}
+```
+
+`sequence` is the current global sequence, for context only. `live: true` marks a frame outside the replay window: a client must not move its event cursor because of it, and it is not part of any snapshot. Unknown fields and event types are ignored as usual.
+
+**A client must check `live` before its persisted-cursor filter.** The desktop bridge (`apps/desktop/src-tauri/src/lib.rs`, the `daemon-event` reader) currently discards any event whose `sequence <= last` and then advances `last`. A live frame carries the current global sequence, which is normally equal to `last`, so without a `live` check first it would drop every terminal frame. The order is: if `live` is true, emit the frame to the window and leave `last` and the cursor untouched; otherwise apply the existing sequence rule. The web tab's event reader needs the same check.
+
+**Methods:**
+
+| Method | Params | Result | Rules |
+|---|---|---|---|
+| `terminal.list` | `{ "sessionId"?: string }` | `{ "terminals": Terminal[] }` | Live terminals first, then exited ones that have not been closed, each in the order they were opened. Omitting `sessionId` lists every conversation's terminals. |
+| `terminal.open` | `{ "sessionId": string, "cwd"?: string, "shell"?: string, "cols"?: number, "rows"?: number }` | `{ "terminal": Terminal }` | `cwd` is canonicalised and must stay inside the conversation's `projectPath`; UNC and device paths are refused. `shell` must be one of the fixed ids below. `cols` and `rows` default to 80 and 24 (1 to 500 and 1 to 300). Ids are daemon-assigned. |
+| `terminal.state` | `{ "id": string }` | `{ "terminal": Terminal, "history": string, "seq": number }` | The ring's last ≤ 256 KiB of output, raw, so it repaints the screen the owner left; `seq` is the last sequence sent on that terminal (accept frames after it). |
+| `terminal.write` | `{ "id": string, "data": string }` | `{}` | Input is capped at 64 KiB of UTF-16 code units and truncated at a character boundary; no code point is split. |
+| `terminal.resize` | `{ "id": string, "cols": number, "rows": number }` | `{}` | 1 to 500 columns, 1 to 300 rows. The PTY takes the caller's grid; the contract carries no viewer identity, so there is no smallest-attached-viewer negotiation. |
+| `terminal.close` | `{ "id": string }` | `{}` | Kills the shell's whole tree. Closing an unknown terminal succeeds. |
+
+`Terminal = { id, sessionId, projectPath, cwd, shell, cols, rows, status, pid, exitCode, startedAt }`; `status` is `running` or `exited` (`failed` is reserved for a terminal the daemon had to abandon). Ids are `term-1`, `term-2`… assigned in creation order per app.
+
+Errors: `invalid_argument` (a bad grid, an unknown shell id, a folder outside the project), `not_found` (an unknown conversation, or a terminal that has closed: "The terminal has closed."), `conflict` (the live cap is reached: the message names the number, 6), `internal` (the shell could not be started or could not be placed under Retinue's control; it is stopped rather than left behind).
+
+**Events (live only):**
+
+| Type | Payload |
+|---|---|
+| `terminal.output` | `{ "id", "seq", "data" }`: `seq` is monotonic per terminal from 1 |
+| `terminal.exit` | `{ "id", "exitCode" }`: `exitCode` is a number or null |
+| `terminal.gap` | `{ "id", "from", "to" }`: the client must call `terminal.state` |
+| `terminal.changed` | `{ "id", "status" }`: `running` when a terminal opens, `exited` when its shell ends, `closed` when it is removed |
+
+`closed` is the event's own word and is not a `Terminal.status`. A closed terminal's pump adds no frames after `closed`.
+
+**Batching and pressure.** Output is coalesced per terminal at 16 KiB or 8 ms, whichever comes first, and throttled to 4 MiB/s. A socket whose terminal frames lag is sent one `terminal.gap {id, from, to}` per open terminal; the client answers each with `terminal.state`.
+
+**Sessions and lifetime.** One PTY per tab, tabs belong to a conversation, and switching conversation leaves shells running. At most 6 live per app; exited terminals stay listed until closed. A shell ends when its tab closes, its conversation is deleted (the daemon closes them), or the daemon exits. A page reload does not end it; `terminal.state` repaints. Nothing is written to disk: the ring is memory, and a daemon restart loses scrollback (owner decision D2).
+
+**Shells.** Windows fixed ids: `powershell` (`powershell.exe -NoLogo`, the default), `pwsh` (`pwsh.exe -NoLogo`, only when it is on `PATH`), `cmd` (`cmd.exe`), `git-bash` (`%ProgramFiles%\Git\bin\bash.exe --login -i`, only when installed); `wsl` is refused as not supported yet. Linux and macOS: the owner's `$SHELL` when it is an absolute path to an executable, run as a login shell (`-l`), else `/bin/sh`; a requested id must be `sh`, `bash`, `zsh` or `fish`. The environment starts from the daemon's, removes every `RETINUE_*` and `WEBVIEW2_*` variable and `TMUX`, `TMUX_PANE`, `STY` and `ZELLIJ`, and sets `TERM_PROGRAM=Retinue`, `TERM_PROGRAM_VERSION` and `COLORTERM=truecolor` (and `TERM=xterm-256color` on Unix).
+
+**What each client does.** The desktop shell passes `terminal.*` through `daemon_rpc` and routes the four frame types from its `/v1/events` socket; no native PTY code stays once `apps/desktop/src-tauri/src/pty.rs` is deleted. A Retinue Web tab calls the same methods through its own cookie-authenticated `/v1/rpc` and `/v1/events`; that listener forwards these six methods and the four frame types unchanged, checks `Origin` and `Sec-Fetch-Site` on the upgrade, and must not add a terminal method or event to the device socket or the remote policy. `PlatformCapabilities.terminal` is `true` for desktop, preview and web, and `false` for the phone.
 
 ### Wave 12 backend additions (28 October 2026)
 

@@ -90,6 +90,8 @@ pub fn tool_schemas() -> Vec<Value> {
                 props.insert("reportBack".into(), json!({"type":"string","description":"Fill this yourself: findings, evidence and open questions the bot should return."}));
                 props.insert("topic".into(), json!({"type":"string","description":"A new short topic starts parallel work."}));
                 props.insert("conversation".into(), json!({"type":"string","description":"Continue a side conversation you started, instead of a new parallel one."}));
+                // Orchestration, B2: the lane the task belongs to, as the routing block lists them.
+                props.insert("role".into(), json!({"type":"string","description":"The lane this task belongs to, such as \"backend\" (optional). A lane id: lower-case letters, digits and hyphens."}));
                 tool["inputSchema"]["required"] = json!(["bot","brief","doneGoal","reportBack"]);
             }
             _ => {}
@@ -204,7 +206,7 @@ async fn validate_bot(st: &AppState, args: &Value) -> Result<Value, String> {
 
 fn validate_task(args: &Value) -> Result<Value, String> {
     let map = args.as_object().ok_or("the task proposal must be an object.")?;
-    reject_unknown(map, &["bot", "project", "brief", "doneGoal", "reportBack", "topic", "conversation", "botName", "projectName"], "the task proposal")?;
+    reject_unknown(map, &["bot", "project", "brief", "doneGoal", "reportBack", "topic", "conversation", "botName", "projectName", "role"], "the task proposal")?;
     let bot = required_str(map, "bot", 80)?;
     let project = optional_str(map, "project", 200)?;
     let brief = required_str(map, "brief", 180_000)?;
@@ -212,7 +214,10 @@ fn validate_task(args: &Value) -> Result<Value, String> {
     let report = required_str(map, "reportBack", 4000)?;
     let topic = optional_str(map, "topic", 60)?;
     let conversation = optional_str(map, "conversation", 80)?;
-    Ok(json!({"bot":bot,"project":project,"brief":brief,"doneGoal":done,"reportBack":report,"topic":topic,"conversation":conversation}))
+    // Orchestration, B2: the lane, shape-checked here (the tool edge names the
+    // lanes it knows) and stored on the ledger row when the task is delivered.
+    let role = crate::orchestrator::role_arg(args, "role", &[])?;
+    Ok(json!({"bot":bot,"project":project,"brief":brief,"doneGoal":done,"reportBack":report,"topic":topic,"conversation":conversation,"role":role}))
 }
 
 /// FIX39 item 19: a permission change for one side conversation. Full access is
@@ -703,7 +708,7 @@ async fn apply_task(st: &AppState, session_id: &str, payload: &Value) -> Result<
     }
     let brief = format!("{}\n\nDone goal:\n{}\n\nReport back:\n{}", payload["brief"].as_str().unwrap_or(""), payload["doneGoal"].as_str().unwrap_or(""), payload["reportBack"].as_str().unwrap_or(""));
     let topic = payload["topic"].as_str().filter(|topic| !topic.is_empty()).map(str::to_owned).unwrap_or_else(|| crate::team::topic_from(payload["brief"].as_str().unwrap_or("Task")));
-    let delegation = crate::team::delegate_approved(st, session_id, &json!({"blob": bot, "message": brief, "projectPath": project_path,"topic":topic,"conversation":payload["conversation"],"doneGoal":payload["doneGoal"]})).await.map_err(invalid)?;
+    let delegation = crate::team::delegate_approved(st, session_id, &json!({"blob": bot, "message": brief, "projectPath": project_path,"topic":topic,"conversation":payload["conversation"],"doneGoal":payload["doneGoal"],"role":payload["role"]})).await.map_err(invalid)?;
     // A replayed approval must not read as a second task: it names the assignment
     // that already exists.
     let verb = if delegation.duplicate.is_some() { "had already sent this task to" } else if delegation.started { "started a task for" } else { "queued a task for" };

@@ -28,6 +28,7 @@ pub fn tool_schemas(noun: &str) -> Vec<Value> {
                 "thinking":{"type":"string","description":"The effort, one of the model's efforts from list_models (optional)."},
                 "name":{"type":"string","description":"A short name (optional)."},
                 "role":{"type":"string","description":"One sentence on what this sub-bot is for (optional)."},
+                "lane":{"type":"string","description":"The lane this sub-bot fills, as the routing block lists them, such as \"implementation\" (optional). A lane id: lower-case letters, digits and hyphens."},
                 "topic":{"type":"string","description":"A short title of 3 to 6 words for its conversation (optional)."},
                 "doneGoal":{"type":"string","description":"What must be true for its work to count as done. It is relayed back with the reply (optional)."}
             },"required":["brief","model"],"additionalProperties":false}},
@@ -142,7 +143,7 @@ fn pick_name(parent: &str, given: Option<&str>, role: Option<&str>, taken: &mut 
     }
 }
 
-struct Plan { brief: String, model: ModelRow, thinking: Option<String>, name: Option<String>, role: Option<String>, topic: Option<String>, done_goal: Option<String> }
+struct Plan { brief: String, model: ModelRow, thinking: Option<String>, name: Option<String>, role: Option<String>, lane: Option<String>, topic: Option<String>, done_goal: Option<String> }
 
 pub async fn spawn_tool(st: &AppState, session_id: &str, args: &Value) -> Result<String, String> {
     if is_subbot_session(st, session_id) { return Err("A sub-bot cannot start sub-bots. Do the work yourself, or report back what you need.".into()); }
@@ -184,6 +185,9 @@ pub async fn spawn_tool(st: &AppState, session_id: &str, args: &Value) -> Result
             brief, model, thinking,
             name: text_arg(entry, "name", 60).map_err(&at)?,
             role: text_arg(entry, "role", 200).map_err(&at)?,
+            // Orchestration, B2: `role` is this helper's one-sentence purpose here, so
+            // the lane id travels as `lane` and is recorded on the ledger row's `role`.
+            lane: crate::orchestrator::role_arg(entry, "lane", &[]).map_err(&at)?,
             topic: text_arg(entry, "topic", 80).map_err(&at)?,
             done_goal: text_arg(entry, "doneGoal", 2_000).map_err(&at)?,
         });
@@ -240,6 +244,7 @@ pub async fn spawn_tool(st: &AppState, session_id: &str, args: &Value) -> Result
         let agent_id = agent["id"].as_str().unwrap_or("").to_owned();
         if same_provider && !refs.is_empty() { let _ = st.db.env_refs_set(&agent_id, &refs); }
         let mut call = json!({"message": plan.brief});
+        if let Some(lane) = &plan.lane { call["role"] = json!(lane); }
         for (key, value) in [("topic", plan.topic), ("doneGoal", plan.done_goal), ("project", project.clone())] { if let Some(value) = value { call[key] = json!(value); } }
         let spawn = crate::team::SubbotSpawn { target: agent.clone(), pin: ModePin { mode: pin.mode.clone(), plan: pin.plan } };
         match crate::team::delegate_subbot(st, session_id, &call, &spawn).await {

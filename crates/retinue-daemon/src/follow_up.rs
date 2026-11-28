@@ -263,18 +263,22 @@ pub async fn after_turn(st: &AppState, session: &str, turn: &str) {
 }
 
 /// One one-shot side request, prepared from the runtime the conversation runs on.
+/// The fields are crate-visible so the model-written conversation title
+/// (28 November 2026) can build its own request and run it through
+/// [`answer_with`]: the suggestion and the title share one exec path, one time
+/// limit and one process-tree stop.
 pub(crate) struct Ask {
-    provider: String,
-    runtime_id: String,
+    pub(crate) provider: String,
+    pub(crate) runtime_id: String,
     /// The bot, so the call runs with the same account environment a turn would.
-    agent_id: String,
-    model: Option<String>,
-    program: OsString,
-    args: Vec<String>,
-    cwd: PathBuf,
+    pub(crate) agent_id: String,
+    pub(crate) model: Option<String>,
+    pub(crate) program: OsString,
+    pub(crate) args: Vec<String>,
+    pub(crate) cwd: PathBuf,
     /// Where Codex writes its final message.
-    output: Option<PathBuf>,
-    prompt: String,
+    pub(crate) output: Option<PathBuf>,
+    pub(crate) prompt: String,
 }
 
 /// Builds the command for one runtime, or `None` when it has no clean way to

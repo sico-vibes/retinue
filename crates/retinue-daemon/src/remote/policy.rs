@@ -518,6 +518,9 @@ enum FieldPolicy {
     PathTail,
     ToolDetail,
     ToolTitle,
+    /// A one-line message preview (`briefPreview`, `replyPreview`): a host path
+    /// inside the sentence is cut to its last two segments.
+    MessagePreview,
 }
 
 /// The title a remote device sees in place of a tool's real one. The real title
@@ -554,6 +557,10 @@ fn field_policy(path: &[String]) -> FieldPolicy {
         // Wave 13: an assignment's isolated copy names the host's repository and
         // folder, so it never leaves; its workspace folder keeps two segments.
         "worktree" => FieldPolicy::Drop,
+        // 28 November 2026 (orchestration, B1): an assignment's brief and its
+        // child's reply are message content a device may read, so a host path
+        // inside either is cut the same way `turn.error` is.
+        "briefPreview" | "replyPreview" => FieldPolicy::MessagePreview,
         "settings" => {
             if path.len() == 1 {
                 FieldPolicy::Settings
@@ -584,7 +591,16 @@ fn redact_node(value: &Value, path: &mut Vec<String>, options: &RedactOptions) -
     match value {
         Value::Array(items) => {
             path.push("[]".to_string());
-            let out = items.iter().map(|item| redact_node(item, path, options)).collect();
+            // 28 November 2026 (orchestration, B7): the model's thinking never
+            // reaches a device, whatever kind it is: it is the provider's own
+            // words, not the owner's conversation, and it can hold a host path or
+            // a pasted secret. A `messages` row with `role: "thinking"` is dropped
+            // for every device kind, a linked machine included.
+            let messages = path.len() >= 2 && path[path.len() - 2] == "messages";
+            let out = items.iter()
+                .filter(|item| !(messages && item["role"] == "thinking"))
+                .map(|item| redact_node(item, path, options))
+                .collect();
             path.pop();
             Value::Array(out)
         }
@@ -623,6 +639,13 @@ fn redact_node(value: &Value, path: &mut Vec<String>, options: &RedactOptions) -
                     FieldPolicy::PathTail => {
                         let value = match entry {
                             Value::String(text) => Value::String(reduced_path(text)),
+                            _ => redact_node(entry, path, options),
+                        };
+                        out.insert(key.clone(), value);
+                    }
+                    FieldPolicy::MessagePreview => {
+                        let value = match entry {
+                            Value::String(text) => Value::String(reduced_preview(text)),
                             _ => redact_node(entry, path, options),
                         };
                         out.insert(key.clone(), value);
@@ -684,6 +707,27 @@ fn reduced_path(path: &str) -> String {
         return path.to_string();
     }
     format!("{}/{}", segments[segments.len() - 2], segments[segments.len() - 1])
+}
+
+/// A one-line message preview as a device may read it: every word that is wholly a
+/// host path is cut to its last two segments, with the punctuation around it kept.
+/// The same rule `turn.error` and a permission card follow, applied to a sentence
+/// rather than a bare path.
+fn reduced_preview(text: &str) -> String {
+    text.split(' ').map(preview_word).collect::<Vec<_>>().join(" ")
+}
+
+fn preview_word(word: &str) -> String {
+    // A quote, bracket or sentence mark travels with the word; only the path is cut.
+    let is_part = |character: char| character.is_alphanumeric() || matches!(character, '\\' | '/' | ':' | '_' | '-');
+    let characters: Vec<char> = word.chars().collect();
+    let Some(start) = characters.iter().position(|character| is_part(*character)) else { return word.to_owned() };
+    let end = characters.iter().rposition(|character| is_part(*character)).map_or(start, |index| index + 1);
+    let body: String = characters[start..end].iter().collect();
+    if !is_absolute_path(&body) { return word.to_owned(); }
+    let lead: String = characters[..start].iter().collect();
+    let tail: String = characters[end..].iter().collect();
+    format!("{lead}{}{tail}", reduced_path(&body))
 }
 
 /// The final segment of a path, for names that identify a file only.
@@ -827,13 +871,27 @@ pub fn redact_event_for(event: &Value, kind: &str) -> Option<Value> {
 
 /// The payload work every sent event gets, once its type has been allowed.
 fn redact_envelope(envelope: &serde_json::Map<String, Value>, event_type: &str, options: &RedactOptions) -> Option<Value> {
+    let payload = envelope.get("payload");
+    // 28 November 2026 (orchestration, B7): a thinking delta, and a completed
+    // thinking message, are dropped whole for every device kind. The text is the
+    // provider's own words and never travels, a linked machine included.
+    if is_thinking_event(event_type, payload) { return None; }
     let mut out = envelope.clone();
     // A missing payload stays missing: the TypeScript module yields
     // `payload: undefined`, which its JSON serialization drops.
-    if let Some(payload) = envelope.get("payload") {
+    if let Some(payload) = payload {
         out.insert("payload".to_string(), redact_event_payload(event_type, payload, options));
     }
     Some(Value::Object(out))
+}
+
+fn is_thinking_event(event_type: &str, payload: Option<&Value>) -> bool {
+    let Some(payload) = payload else { return false };
+    match event_type {
+        "message.delta" => payload["role"] == "thinking",
+        "message.completed" => payload["role"] == "thinking" || payload["message"]["role"] == "thinking",
+        _ => false,
+    }
 }
 
 fn redact_event_payload(event_type: &str, payload: &Value, options: &RedactOptions) -> Value {

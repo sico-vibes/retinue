@@ -42,7 +42,7 @@ const MAX_SKILL_TOTAL_BYTES: u64 = 50 * 1024 * 1024;
 
 /// The exact settings keys a backup may carry. `experimental.*` boolean flags
 /// are allowed in addition to this list (see `exportable_setting`).
-const SETTING_ALLOWLIST: [&str; 36] = [
+const SETTING_ALLOWLIST: [&str; 37] = [
     "appearance.style",
     "appearance.accent",
     "appearance.density",
@@ -84,6 +84,9 @@ const SETTING_ALLOWLIST: [&str; 36] = [
     // 21 November 2026: whether the composer offers a follow-up suggestion. The
     // suggestions themselves are memory only and never travel.
     "chat.followUpSuggestions",
+    // 28 November 2026: whether the window shows the model's thinking. It is a
+    // reading preference and travels; the thinking itself stays in `messages`.
+    "chat.showThinking",
 ];
 
 /// Previews awaiting `backup.import`. At most `PREVIEW_LIMIT`, each ten

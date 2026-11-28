@@ -127,8 +127,9 @@ fn is_meaningful(text: &str) -> bool {
 }
 
 /// Whitespace collapsed, at most 48 characters, cut on a word boundary with an
-/// ellipsis when it is longer.
-fn truncate_title(trimmed: &str) -> String {
+/// ellipsis when it is longer. Shared with the model-written title, so both
+/// automatic titles obey one length rule.
+pub(super) fn truncate_title(trimmed: &str) -> String {
     if trimmed.chars().count() <= 48 { return trimmed.to_owned(); }
     let mut title = String::new();
     for word in trimmed.split(' ') {

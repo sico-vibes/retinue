@@ -4885,6 +4885,7 @@ dependencies = [
  "igd-next",
  "libc",
  "p256",
+ "portable-pty",
  "rand 0.9.5",
  "rcgen",
  "regex",

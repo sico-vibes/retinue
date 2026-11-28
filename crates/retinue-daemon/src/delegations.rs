@@ -134,8 +134,14 @@ pub(crate) async fn failed(st: &AppState, id: &str, reason: &str) {
 /// Marks a row terminal and announces it. The row that was stored comes back, so
 /// a caller can answer with the assignment's own current state; a row that was
 /// already terminal is returned unchanged, never rewritten.
+///
+/// The row's own reply preview is written here, on the same path as the reply
+/// itself: a completion is the child's last reply, a failure its error, and a
+/// cancelled or interrupted assignment has nothing to show. It is one line and at
+/// most 280 characters, like `briefPreview`.
 async fn finish(st: &AppState, id: &str, status: &str, error: Option<String>) -> Option<Value> {
-    let dto = st.db.delegation_mark_terminal(id, status, error.as_deref()).ok()?;
+    let preview = reply_preview(st, id, status, error.as_deref());
+    let dto = st.db.delegation_mark_terminal(id, status, error.as_deref(), preview.as_deref()).ok()?;
     emit(st, &dto).await;
     // Lane V1: a wake still pending on an assignment that is over can no longer
     // announce anything useful, and a late re-offer must not do it. The durable
@@ -153,6 +159,24 @@ async fn finish(st: &AppState, id: &str, status: &str, error: Option<String>) ->
         if let Some(side) = dto["sideSessionId"].as_str() { close_pending_questions(st, id, side).await; }
     }
     Some(dto)
+}
+
+/// The one line a finished assignment shows for its child: a completion's final
+/// reply, or the error it failed with. Read from the row's own turn, never from
+/// the caller's guess, so a replayed or late ending cannot invent one.
+fn reply_preview(st: &AppState, id: &str, status: &str, error: Option<&str>) -> Option<String> {
+    let source = match status {
+        "completed" => {
+            let row = st.db.delegation_get(id).ok()?;
+            let side = row["sideSessionId"].as_str()?;
+            let turn = row["sideTurnId"].as_str().filter(|turn| !turn.is_empty())?;
+            st.db.turn_reply(side, turn).ok().flatten()
+        }
+        "failed" | "interrupted" => error.map(str::to_owned),
+        _ => None,
+    }?;
+    let line = one_line(&source);
+    if line.is_empty() { None } else { Some(line.chars().take(280).collect()) }
 }
 
 /// Closes the pending question cards that belong to one assignment: each is

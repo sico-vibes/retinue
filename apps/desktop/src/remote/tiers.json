@@ -1892,6 +1892,27 @@
       "params": null
     },
     {
+      "method": "orchestrator.lanes.get",
+      "class": "never",
+      "minTier": null,
+      "why": "The lane presets are a settings-shaped list of the owner's bots, coding agents and models; the Lanes menu is desktop only.",
+      "params": null
+    },
+    {
+      "method": "orchestrator.lanes.set",
+      "class": "never",
+      "minTier": null,
+      "why": "Writing lane presets changes what the CEO is instructed to route, which is a settings-shaped act that stays at this desktop.",
+      "params": null
+    },
+    {
+      "method": "session.orchestrator.assignments.set",
+      "class": "never",
+      "minTier": null,
+      "why": "Recording who does which part changes the CEO's instructions for that conversation, so it is a settings-shaped act on the desktop only.",
+      "params": null
+    },
+    {
       "method": "session.workspace",
       "class": "never",
       "minTier": null,
@@ -2205,6 +2226,48 @@
       "minTier": null,
       "why": "It sends a message from the owner's own bot to their phone, which is a send as the owner: the desktop only.",
       "params": null
+    },
+    {
+      "method": "terminal.list",
+      "class": "never",
+      "minTier": null,
+      "why": "A terminal is a shell as the owner on this computer. Its list names the host's folders, and no paired device may start, watch or end one (owner decision D6, 28 November 2026).",
+      "params": null
+    },
+    {
+      "method": "terminal.open",
+      "class": "never",
+      "minTier": null,
+      "why": "It starts a shell as the owner on this computer: the one reach no paired device may have.",
+      "params": null
+    },
+    {
+      "method": "terminal.state",
+      "class": "never",
+      "minTier": null,
+      "why": "It returns the terminal's screen bytes, which are the owner's shell output and never leave the host.",
+      "params": null
+    },
+    {
+      "method": "terminal.write",
+      "class": "never",
+      "minTier": null,
+      "why": "It types into the owner's shell, which is arbitrary code execution as the owner.",
+      "params": null
+    },
+    {
+      "method": "terminal.resize",
+      "class": "never",
+      "minTier": null,
+      "why": "It changes the grid of a shell only this computer's windows show; a device has no terminal to resize.",
+      "params": null
+    },
+    {
+      "method": "terminal.close",
+      "class": "never",
+      "minTier": null,
+      "why": "Ending a shell is a desktop action on the owner's own computer.",
+      "params": null
     }
   ],
   "events": {
@@ -2284,6 +2347,7 @@
     "task.run.finished": "drop",
     "delegation.updated": "allow",
     "subbot.changed": "allow",
+    "orchestrator.lanes.changed": "drop",
     "outside.sessions.changed": "drop",
     "external.changed": "drop",
     "media.generated": "drop",
@@ -2295,7 +2359,11 @@
     "channel.updated": "drop",
     "channel.qr": "drop",
     "channel.pairing.candidate": "drop",
-    "skills.learned.changed": "drop"
+    "skills.learned.changed": "drop",
+    "terminal.output": "drop",
+    "terminal.exit": "drop",
+    "terminal.gap": "drop",
+    "terminal.changed": "drop"
   },
   "settingsAllowlist": [
     "appearance.style",

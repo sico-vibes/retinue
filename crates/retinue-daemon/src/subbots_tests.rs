@@ -284,7 +284,7 @@ async fn five_running_is_the_limit() {
     assert!(error.contains("at most 5"), "{error}");
     assert_eq!(subbot_count(&f.st), 5, "nothing started over the limit");
     // One finishing frees one place.
-    f.st.db.delegation_mark_terminal(first["subbots"][0]["delegationId"].as_str().unwrap(), "completed", None).unwrap();
+    f.st.db.delegation_mark_terminal(first["subbots"][0]["delegationId"].as_str().unwrap(), "completed", None, None).unwrap();
     ok(&bridge(&f.st, "y-parent", "spawn_subbots", spawn_args(&["haiku"])).await);
     assert_eq!(subbot_count(&f.st), 6);
 }
@@ -294,7 +294,7 @@ async fn twenty_per_conversation_is_the_limit() {
     let f = fixture().await;
     for _ in 0..4 {
         let batch = ok(&bridge(&f.st, "y-parent", "spawn_subbots", spawn_args(&["haiku"; 5])).await);
-        for row in batch["subbots"].as_array().unwrap() { f.st.db.delegation_mark_terminal(row["delegationId"].as_str().unwrap(), "completed", None).unwrap(); }
+        for row in batch["subbots"].as_array().unwrap() { f.st.db.delegation_mark_terminal(row["delegationId"].as_str().unwrap(), "completed", None, None).unwrap(); }
     }
     assert_eq!(subbot_count(&f.st), 20);
     let error = refused(&bridge(&f.st, "y-parent", "spawn_subbots", spawn_args(&["haiku"])).await);
@@ -343,13 +343,13 @@ async fn a_subbot_never_has_more_access_than_its_parent() {
     assert_eq!(mode_of(&auto), (json!("auto"), json!("auto"), ApprovalMode::Auto));
     // Full access passes only when the owner's own turn is running...
     f.st.db.set_session_model_lock("y-parent", &json!({"model":null,"thinking":null,"approvalMode":"bypass"})).unwrap();
-    f.st.db.delegation_mark_terminal(auto["subbots"][0]["delegationId"].as_str().unwrap(), "completed", None).unwrap();
-    f.st.db.delegation_mark_terminal(ask["subbots"][0]["delegationId"].as_str().unwrap(), "completed", None).unwrap();
+    f.st.db.delegation_mark_terminal(auto["subbots"][0]["delegationId"].as_str().unwrap(), "completed", None, None).unwrap();
+    f.st.db.delegation_mark_terminal(ask["subbots"][0]["delegationId"].as_str().unwrap(), "completed", None, None).unwrap();
     let full = ok(&bridge(&f.st, "y-parent", "spawn_subbots", spawn_args(&["haiku"])).await);
     assert_eq!(mode_of(&full).2, ApprovalMode::Bypass);
     // ...and is capped at Auto in a turn a teammate's reply started.
     f.st.team.set_depth("y-parent", 1);
-    f.st.db.delegation_mark_terminal(full["subbots"][0]["delegationId"].as_str().unwrap(), "completed", None).unwrap();
+    f.st.db.delegation_mark_terminal(full["subbots"][0]["delegationId"].as_str().unwrap(), "completed", None, None).unwrap();
     let capped = ok(&bridge(&f.st, "y-parent", "spawn_subbots", spawn_args(&["haiku"])).await);
     assert_eq!(mode_of(&capped).2, ApprovalMode::Auto);
 }
