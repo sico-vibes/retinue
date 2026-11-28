@@ -417,7 +417,7 @@ pub async fn start_at_boot(st: &AppState) {
         return;
     }
     if let Err(error) = enable(st, None).await {
-        tracing::warn!("Retinue Web did not start: {}", error.1.message);
+        tracing::warn!(code = %error.1.code, "Retinue Web did not start");
     }
 }
 

@@ -3,6 +3,12 @@
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this file; if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
 
+## 2026-11-28 · Merging two branches that each grow the bridge
+- **Symptom:** after merging `linux/ui` and `web/ui` into `main`, `src/web/webTauri.parity.test.ts` failed: `webTauri.ts is missing: PlatformCapabilities, platformCapabilities`.
+- **Cause:** each branch was green alone. Linux added `platformCapabilities` to `tauri.ts` and `remote/remoteTauri.ts`; Web added a third bridge, `web/webTauri.ts`, copied from `remoteTauri.ts` before that export existed.
+- **Fix:** add the export to `web/webTauri.ts` with no window abilities (`os: 'web'`). There are now three bridges (`tauri.ts`, `remote/remoteTauri.ts`, `web/webTauri.ts`), and a new `tauri.ts` export needs all three.
+- **Avoid:** after merging branches that touch the bridge, run `npx vitest run src/web src/remote` before the full suite.
+
 ## 2026-11-27 - Linux - What to know before porting the window to Linux (research findings)
 
 From `docs/research/linux-desktop/` (Grey, research only; nothing built). Facts that change plans:
