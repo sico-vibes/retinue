@@ -218,7 +218,6 @@ function UsageChart({ bars, summary }: { bars: readonly ChartBarModel[]; summary
     <div className="analytics-plot-area" onMouseMove={pointAt} onMouseLeave={() => setHover(null)}>
       <svg className="analytics-chart" viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`} role="group" aria-label={summary}>
         <line className="analytics-rule" x1="0" y1="0.5" x2={CHART_WIDTH} y2="0.5" />
-        <line x1="0" y1={CHART_HEIGHT - 0.5} x2={CHART_WIDTH} y2={CHART_HEIGHT - 0.5} />
         {rects.map((rect, index) => <rect key={rect.bucketStart} x={rect.x} y={rect.y} width={rect.width} height={rect.height} rx="3" className={`${rect.gap ? 'analytics-gap' : rect.value === 0 ? 'analytics-zero' : 'analytics-bar'}${hover === index ? ' is-hover' : ''}`} tabIndex={0} focusable="true" role="img" aria-label={rect.name} data-value={rect.value === null ? 'null' : String(rect.value)} data-gap={rect.gap ? 'true' : 'false'} data-bucket-start={rect.bucketStart} onFocus={() => setHover(index)} onBlur={() => setHover(null)} />)}
       </svg>
       {shown && <div className="analytics-tip" role="status" style={{ left: `${(shown.x + shown.width / 2) / CHART_WIDTH * 100}%` }}><span>{shown.label}</span><b>{shown.gap ? 'No data' : shown.exact}</b></div>}

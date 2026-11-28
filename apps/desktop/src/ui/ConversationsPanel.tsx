@@ -20,7 +20,9 @@ import { presentedSessionState } from './sessionOutcome'
 import { ancestorIds, conversationsByProject, conversationTree, defaultProjectFor, isEmptyConversation, sessionIsBusy, sideTitle, type ConversationNode } from './teamSelectors'
 import { TagEditor, TeamMenu, type MenuItem, type TagTarget } from './TeamSidebar'
 import { ProjectIcon, ProjectIconPicker, type ProjectIconChoice } from './ProjectIcon'
+import { localRemoteSidebar } from './workMode'
 import './conversationsPanel.css'
+import './professional.css'
 
 const COLLAPSED_KEY = 'retinue.collapsedProjects'
 
@@ -110,6 +112,11 @@ export function ConversationsPanel({ agent, agents, projects = [], sessions, sel
   const [now, setNow] = useState(() => Date.now())
   const choices = useSettledChoices()
   const [settledOpen, setSettledOpen] = useState<ReadonlySet<string>>(() => new Set())
+  // 26 November 2026 (owner): every settled conversation docks in one shelf at the foot of the column,
+  // as in Professional mode, instead of a fold under each project.
+  const docked = localRemoteSidebar()
+  const [shelfOpen, setShelfOpen] = useState(false)
+  const [shelfQuery, setShelfQuery] = useState('')
   useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 60_000); return () => window.clearInterval(timer) }, [])
   // Opening a conversation deep in the tree opens the branches above it.
   useEffect(() => {
@@ -157,7 +164,7 @@ export function ConversationsPanel({ agent, agents, projects = [], sessions, sel
     { label: 'Delete project', icon: <Trash2 size={15} />, danger: true, onSelect: () => projectActions.onDeleteProject(project) },
   ] : []
 
-  const renderNode = (node: ConversationNode, depth: number) => {
+  const renderNode = (node: ConversationNode, depth: number, projectName?: string, projectNode?: Project | null) => {
     const { session } = node
     const open = expanded.has(session.id) || words.length > 0
     const busy = sessionIsBusy(session)
@@ -182,7 +189,7 @@ export function ConversationsPanel({ agent, agents, projects = [], sessions, sel
               <span className="convo-title-line">{session.origin?.kind === 'mcp' && <McpMark client={session.origin.client} />}<Marquee className="convo-title" text={title} active={active} /></span>
               {node.kind === 'side'
                 ? <span className="convo-sub">{node.role === 'sender' ? `Asked ${peerName}` : `From ${peerName}`}</span>
-                : <span className="convo-sub convo-meta"><time>{relativeTime(session.lastMessageAt ?? session.updatedAt ?? session.createdAt, now)}</time><span aria-hidden="true">·</span><StatusLabel {...conversationStatus({ ...session, state: presentedSessionState(session) }, false)} />{waitingQueues.get(session.id) && <><span aria-hidden="true">·</span><span className={`convo-waiting${waitingQueues.get(session.id)!.paused ? ' paused' : ''}`}>{waitingLabel(waitingQueues.get(session.id)!)}</span></>}</span>}
+                : <span className="convo-sub convo-meta"><time>{relativeTime(session.lastMessageAt ?? session.updatedAt ?? session.createdAt, now)}</time><span aria-hidden="true">·</span><StatusLabel {...conversationStatus({ ...session, state: presentedSessionState(session) }, false)} />{projectName !== undefined && <><span aria-hidden="true">·</span><span className="convo-shelf-project"><ProjectIcon project={projectNode ?? null} size={11} /><span>{projectName}</span></span></>}{waitingQueues.get(session.id) && <><span aria-hidden="true">·</span><span className={`convo-waiting${waitingQueues.get(session.id)!.paused ? ' paused' : ''}`}>{waitingLabel(waitingQueues.get(session.id)!)}</span></>}</span>}
             </span>
             {session.link?.movedTo ? <MachineBadge name={session.link.movedTo.name} /> : node.kind !== 'side' ? null : needsYou ? <span className="convo-flag needs">Needs you</span> : failed ? <span className="convo-flag failed">Failed</span> : busy ? <i className="convo-dot" aria-label="Working" /> : node.kind === 'side' ? <time className="convo-time">{relativeTime(session.lastMessageAt ?? session.updatedAt ?? session.createdAt, now)}</time> : null}
           </button>}
@@ -193,6 +200,12 @@ export function ConversationsPanel({ agent, agents, projects = [], sessions, sel
       {node.children.length > 0 && <Collapse open={open}><ul role="group" className="convo-children" style={{ ['--parent-depth' as string]: depth }}>{node.children.map((child) => renderNode(child, depth + 1))}</ul></Collapse>}
     </li>
   }
+
+  const shelfItems = docked ? groups.flatMap(({ project, nodes }) => nodes.filter((node) => node.kind === 'main' && isSettled(node.session, now, choices)).map((node) => ({ node, project, name: project?.name ?? 'No project' })))
+    .sort((a, b) => Date.parse(String(b.node.session.lastMessageAt ?? b.node.session.updatedAt ?? '')) - Date.parse(String(a.node.session.lastMessageAt ?? a.node.session.updatedAt ?? ''))) : []
+  const shelfWords = shelfQuery.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
+  const shelfShown = shelfWords.length ? shelfItems.filter(({ node, name }) => { const hay = `${titleOf(node)} ${name}`.toLocaleLowerCase(); return shelfWords.every((word) => hay.includes(word)) }) : shelfItems
+  const shelfVisible = shelfOpen || shelfItems.some(({ node }) => node.session.id === activeId || ancestorIds([node], activeId).length > 0)
 
   return <aside className="conversations-panel" aria-label={`${agent.name}'s conversations`}>
     {/* Owner, 28 October 2026: the title alone up top; hiding the panel lives beside the bot's name in the main
@@ -232,7 +245,8 @@ export function ConversationsPanel({ agent, agents, projects = [], sessions, sel
             </span>
           </h3>
           <Collapse open={!folded}><ul role="tree" className="convo-list">{live.map((node) => renderNode(node, 0))}</ul>
-            {settled.length > 0 && <div className="convo-settled">
+            {docked && live.length === 0 && settled.length > 0 && <p className="convo-empty convo-all-settled">Everything here is settled.</p>}
+            {!docked && settled.length > 0 && <div className="convo-settled">
               <button type="button" className="convo-settled-head" aria-expanded={settledShown} onClick={() => setSettledOpen((current) => { const next = new Set(current); if (settledShown) next.delete(key); else next.add(key); return next })}>
                 <ChevronRight size={12} aria-hidden="true" className={`fold-chevron${settledShown ? ' open' : ''}`} /><CheckCheck size={13} aria-hidden="true" /><span>Settled</span><span className="convo-settled-count">{settled.length}</span>
               </button>
@@ -241,6 +255,17 @@ export function ConversationsPanel({ agent, agents, projects = [], sessions, sel
         </section>
       })}
     </div>
+    {shelfItems.length > 0 && <div className={`pro-shelf convo-shelf${shelfVisible ? ' open' : ''}`}>
+      <button type="button" className="pro-settled-head" aria-expanded={shelfVisible} onClick={() => setShelfOpen(!shelfVisible)}>
+        <span className="pro-shelf-icon" aria-hidden="true"><CheckCheck size={13} /></span><span className="pro-shelf-title">Settled</span><span className="pro-shelf-count">{shelfItems.length}</span>
+        <ChevronRight size={13} aria-hidden="true" className={`pro-shelf-chevron${shelfVisible ? ' open' : ''}`} />
+      </button>
+      <Collapse open={shelfVisible}>
+        <label className="pro-shelf-search"><Search size={13} aria-hidden="true" /><input type="search" value={shelfQuery} onChange={(event) => setShelfQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape' && shelfQuery) { event.stopPropagation(); setShelfQuery('') } }} placeholder="Search settled conversations" aria-label="Search settled conversations" spellCheck={false} /></label>
+        <ul role="tree" className="convo-list pro-list-settled">{shelfShown.map(({ node, project, name }) => renderNode(node, 0, name, project))}</ul>
+        {shelfShown.length === 0 && <p className="pro-empty">No settled conversation matches “{shelfQuery.trim()}”.</p>}
+      </Collapse>
+    </div>}
     {iconTarget && projects.find((project) => project.id === iconTarget.projectId) && projectActions?.onSetProjectIcon && <ProjectIconPicker project={projects.find((project) => project.id === iconTarget.projectId)!} position={iconTarget} onChange={(icon) => projectActions.onSetProjectIcon?.(projects.find((project) => project.id === iconTarget.projectId)!, icon)} onClose={() => { setIconTarget(null); requestAnimationFrame(() => lastTrigger.current?.focus()) }} />}
     {menu && <TeamMenu label={menu.label} position={menu} items={menu.items} onClose={closeMenu} />}
     {tagTarget && <TagEditor target={tagTarget} onClose={() => { setTagTarget(null); requestAnimationFrame(() => lastTrigger.current?.focus()) }} />}

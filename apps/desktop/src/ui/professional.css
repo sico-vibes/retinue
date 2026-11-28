@@ -273,3 +273,41 @@ body:has(.pro-resize.dragging) { cursor: col-resize; user-select: none; }
 :root[data-mode="professional"][data-theme="light"] .session-rail .rail-card-toggle, :root[data-mode="professional"][data-theme="light"] .working-bots-heading, :root[data-mode="professional"][data-theme="light"] .working-bots-finished-toggle { color: color-mix(in srgb, var(--text-2) 75%, var(--text-3)); }
 
 
+
+/* Professional polish (owner, 28 November 2026, installed app since the same day; workMode.ts `previewPolish`). */
+/* 1. Message actions and time start at the reply's left edge: the avatar they made room for is hidden in this mode.
+      -5px lines the first icon's glyph up with the text (the 24px button centres a 14px icon). */
+:root[data-preview-polish][data-mode="professional"] .message-action-shell:not(.user) > .message-actions { margin-left: -5px; }
+/* 2. Each chat row: a status ribbon as tall as both lines, then the logo beside the title, and the project under the logo.
+      The owner asked for this ribbon by name; it is the one exception to "no coloured side stripes" (design-language.md). */
+:root[data-preview-polish] .pro-row { padding-left: 6px; grid-template-columns: 3px minmax(0, 1fr); column-gap: 9px; }
+:root[data-preview-polish] .pro-row > .pro-row-line, :root[data-preview-polish] .pro-row > .pro-row-foot { grid-column: 2; }
+:root[data-preview-polish] .pro-row-foot { padding-left: 0; }
+:root[data-preview-polish] .pro-row-line { gap: 7px; }
+.pro-row-ribbon { --tone: color-mix(in srgb, var(--text-3) 45%, transparent); grid-column: 1; grid-row: 1 / span 2; align-self: stretch; width: 3px; border-radius: 2px; background: var(--tone); }
+.pro-row-ribbon.working { --tone: #e8923a; }
+.pro-row-ribbon.needs { --tone: #4c8dff; }
+.pro-row-ribbon.done { --tone: #36b37e; }
+.pro-row-ribbon.bad { --tone: #e5534b; }
+.pro-row-ribbon.limited { --tone: #d4a12e; }
+:root[data-theme="light"] .pro-row-ribbon:not(.draft) { background: color-mix(in srgb, var(--tone) 88%, #000 12%); }
+/* 3. No tab open: an empty page in the middle of the conversation area, replacing the conversation underneath. */
+.conversation-pane:has(> .pro-empty-page) > :not(.pro-tabs, .pro-empty-page) { display: none; }
+.pro-empty-page { flex: 1 1 auto; min-height: 0; padding: 24px; display: grid; place-items: center; }
+.pro-empty-card { max-width: 380px; display: grid; justify-items: center; gap: 8px; text-align: center; }
+.pro-empty-card h2 { margin: 0; color: var(--text-1); font-size: var(--fs-lg, 17px); font-weight: 600; }
+.pro-empty-card p { margin: 0 0 10px; color: var(--text-2); font-size: var(--fs-sm); line-height: 1.5; }
+.pro-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.pro-empty-actions button { display: inline-flex; align-items: center; gap: 7px; }
+
+/* Preview polish (owner, 28 November 2026): pinned tabs. The pin shows on hover; a pinned tab keeps it in view, and hovering
+   it offers Unpin. A pinned tab counts toward the 10 open tabs but is never the one closed for room. */
+.pro-tab-pin { flex: none; width: 20px; height: 20px; display: grid; place-items: center; color: var(--text-3); border: 0; border-radius: 6px; background: none; cursor: pointer; opacity: 0; }
+.pro-tab-pin > svg { grid-area: 1 / 1; }
+.pro-tab:hover .pro-tab-pin, .pro-tab-pin:focus-visible, .pro-tab.pinned .pro-tab-pin { opacity: 1; }
+.pro-tab-pin:hover:not(:disabled) { color: var(--text-1); background: var(--surface-hover); }
+.pro-tab-pin:disabled { cursor: default; opacity: 0 !important; }
+.pro-tab.pinned .pro-tab-pin { color: var(--text-2); }
+.pro-tab-pin-off { display: none; }
+.pro-tab.pinned .pro-tab-pin:hover .pro-tab-pin-off { display: block; }
+.pro-tab.pinned .pro-tab-pin:hover .pro-tab-pin-on { display: none; }

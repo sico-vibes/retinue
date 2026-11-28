@@ -371,7 +371,9 @@
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .onboarding-step { animation: none; transform: none; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .onboarding-screen { display: block; }
 /* The scroll fade under the header takes the page's colour, not the chrome's. */
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .conversation-frame::before { background: linear-gradient(var(--z-page), transparent); }
+/* Under the header (owner, 28 November 2026): frost, not a dark fade. Messages scrolling up blur away under a strip
+   that runs the pane's full width, and a chat picture behind them shows through instead of a shadow band. */
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .conversation-frame::before { right: 0; height: 30px; background: color-mix(in srgb, var(--z-page) 22%, transparent); -webkit-backdrop-filter: blur(14px) saturate(1.15); backdrop-filter: blur(14px) saturate(1.15); -webkit-mask-image: linear-gradient(#000 0, rgb(0 0 0 / 70%) 45%, transparent); mask-image: linear-gradient(#000 0, rgb(0 0 0 / 70%) 45%, transparent); }
 
 /* ── The sky (owner, 23 November 2026) ──────────────────────────────────────
    An empty conversation shows Retinue's own printed sky (ui/sky/skyPrint.ts), as Zephium's new tab shows its sky.
@@ -518,7 +520,7 @@
    `.settings-backdrop` to outrank the full-window rules. */
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sheet-backdrop.settings-backdrop { padding: 28px; display: grid; place-items: center; background: rgb(0 0 0 / .42); }
 :root[data-style="haze"][data-theme="light"]:not(.companion-surface):not(.dictation-surface) .sheet-backdrop.settings-backdrop { background: rgb(20 20 24 / .22); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-backdrop .settings-sheet { position: relative; width: min(1080px, 100%); height: min(780px, 100%); padding: 8px; border-radius: 18px; background: var(--z-chrome); box-shadow: 0 0 0 1px color-mix(in srgb, var(--text-1) 9%, transparent), 0 30px 80px -20px rgb(0 0 0 / .6); overflow: hidden; animation: z-dialog-in 220ms var(--z-ease-out, cubic-bezier(.2, .8, .2, 1)) both; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-backdrop .settings-sheet { position: relative; width: min(1080px, calc(100vw - 56px)); height: min(780px, calc(100vh - 56px)); padding: 8px; border-radius: 18px; background: var(--z-chrome); box-shadow: 0 0 0 1px color-mix(in srgb, var(--text-1) 9%, transparent), 0 30px 80px -20px rgb(0 0 0 / .6); overflow: hidden; animation: z-dialog-in 220ms var(--z-ease-out, cubic-bezier(.2, .8, .2, 1)) both; }
 :root[data-style="haze"][data-theme="light"]:not(.companion-surface):not(.dictation-surface) .settings-backdrop .settings-sheet { box-shadow: 0 0 0 1px rgb(0 0 0 / .08), 0 30px 80px -24px rgb(0 0 0 / .28); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-backdrop .settings-sheet > .settings-page-head { padding-top: 36px; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-backdrop .settings-sheet > .settings-content { padding-inline: clamp(22px, 4vw, 48px); padding-bottom: 40px; }

@@ -119,3 +119,11 @@
 .convo-settled-head > svg { flex: 0 0 auto; }
 .convo-settled-count { margin-left: auto; font-variant-numeric: tabular-nums; }
 .convo-list-settled { opacity: .78; }
+
+/* 26 November 2026 (owner, preview only): the Settled shelf docked at the foot of the Conversations column, Professional
+   mode's card (professional.css) placed below the list instead of sticky inside it. */
+.conversations-panel .convo-shelf { position: static; flex: none; margin: 4px 8px 8px; background: transparent; }
+.conversations-panel .convo-shelf .pro-list-settled { margin: 0; padding: 0 2px; list-style: none; }
+.convo-shelf-project { min-width: 0; display: inline-flex; align-items: center; gap: 4px; overflow: hidden; }
+.convo-shelf-project > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.convo-all-settled { margin: 2px 10px 6px; }

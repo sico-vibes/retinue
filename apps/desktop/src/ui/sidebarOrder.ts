@@ -22,6 +22,11 @@ export type SidebarView = 'bots' | 'projects'
 // 8 November 2026: Projects is the default; the bot roster is the Team view.
 export function storedSidebarView(): SidebarView { try { return localStorage.getItem(VIEW_KEY) === 'bots' ? 'bots' : 'projects' } catch { return 'projects' } }
 export function storeSidebarView(view: SidebarView) { try { localStorage.setItem(VIEW_KEY, view) } catch { /* private mode */ } }
+const PLACE_KEY = 'retinue.sidebar.place'
+/** The Local | Remote switch (see `localRemoteSidebar` in workMode.ts). Local is the default. */
+export type SidebarPlace = 'local' | 'remote'
+export function storedSidebarPlace(): SidebarPlace { try { return localStorage.getItem(PLACE_KEY) === 'remote' ? 'remote' : 'local' } catch { return 'local' } }
+export function storeSidebarPlace(place: SidebarPlace) { try { localStorage.setItem(PLACE_KEY, place) } catch { /* private mode */ } }
 export function storedSidebarGrouping(): boolean { try { return localStorage.getItem(GROUP_KEY) === '1' } catch { return false } }
 export function storeSidebarGrouping(on: boolean) { try { localStorage.setItem(GROUP_KEY, on ? '1' : '0') } catch { /* private mode */ } }
 

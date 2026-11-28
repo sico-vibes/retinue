@@ -2,11 +2,11 @@
 // bots, the CEO pinned on top. Bots work in every project; a bot's
 // conversations are grouped by project in its conversations panel.
 import { ProfessionalSidebar, type ProDevices } from './ProfessionalSidebar'
-import { useWorkMode } from './workMode'
+import { localRemoteSidebar, previewSidebarPlace, useWorkMode } from './workMode'
 import { useQueueWaiting, type QueueWaiting } from './queueOverview'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ProjectIcon } from './ProjectIcon'
-import { Archive, ArrowDownUp, Users, Check, ChevronRight, Copy, Eye, EyeOff, FolderInput, FolderOpen, FolderPlus, Lock, LockOpen, MailOpen, Mail, Pencil, Pin, PinOff, Plus, Settings2, Tag, Trash2, X, Copy as Duplicate, Download, Star } from 'lucide-react'
+import { Archive, ArrowDownUp, Users, Check, ChevronRight, Copy, Eye, EyeOff, FolderInput, FolderOpen, FolderPlus, Lock, LockOpen, MailOpen, Mail, Pencil, Pin, PinOff, Plus, Settings2, Tag, Trash2, X, Copy as Duplicate, Download, Star, MonitorSmartphone } from 'lucide-react'
 import type { Agent, Project, Runtime, Session } from '../types'
 import { rpc } from '../tauri'
 import { agentLook } from '../blob/look'
@@ -22,7 +22,7 @@ import { friendlyErrorText } from './errorCopy'
 import { readCachedCatalogModels, useCatalogVersion } from './catalogCache'
 import { useEntityNoun } from './vocabulary'
 import { SubbotRows } from './SubbotViews'
-import { SIDEBAR_SORTS, groupBotsByProject, sortBots, storeSidebarGrouping, storeSidebarSort, storeSidebarView, storedSidebarGrouping, storedSidebarSort, storedSidebarView, type SidebarView } from './sidebarOrder'
+import { SIDEBAR_SORTS, groupBotsByProject, sortBots, storeSidebarGrouping, storeSidebarSort, storeSidebarView, storedSidebarGrouping, storedSidebarSort, storedSidebarView, storeSidebarPlace, storedSidebarPlace, type SidebarPlace, type SidebarView } from './sidebarOrder'
 import { ProjectsSidebar } from './ProjectsSidebar'
 import { useProjectMembers } from './projectMembers'
 
@@ -180,7 +180,9 @@ export type TeamSidebarActions = {
   onOpenRuntimeSettings: () => void
 }
 
-export function TeamSidebar({ agents, projects, sessions, runtimes, runtimeLogos = false, sidebarModel = false, botLock = false, connected, now, pinnedIds, unreadSessionIds, approvalSessionIds, selectedAgentId, onOpenSearch, actions, banner, machines, proDevices, onOpenSubbot, selectedSessionId, onOpenConversation, onStartInProject, canCreate = true, onOpenTeam, teamOpen = false, onHire, onAskCeo }: {
+export function TeamSidebar({ agents, projects, sessions, runtimes, runtimeLogos = false, sidebarModel = false, botLock = false, connected, now, pinnedIds, unreadSessionIds, approvalSessionIds, selectedAgentId, onOpenSearch, actions, banner, machines, proDevices, onOpenSubbot, selectedSessionId, onOpenConversation, onStartInProject, canCreate = true, onOpenTeam, teamOpen = false, onHire, onAskCeo, remoteCount = 0 }: {
+  /** Local | Remote sidebar: how many linked devices the Remote side lists. */
+  remoteCount?: number
   /** Opens the Team page: the hiring list (or who works where). */
   onOpenTeam?: (tab: 'team' | 'hire') => void
   teamOpen?: boolean
@@ -254,7 +256,12 @@ export function TeamSidebar({ agents, projects, sessions, runtimes, runtimeLogos
   // 8 November 2026: Projects is the main view. The Team button swaps in the
   // bot roster (with all its menus); the Team page holds hiring.
   const [view, setView] = useState<SidebarView>(storedSidebarView)
-  const projectsView = view === 'projects' && !!onOpenConversation && !!onStartInProject
+  // 26 November 2026 (owner): no Projects view; Local (this computer's team) | Remote (linked devices).
+  const placeSwitch = localRemoteSidebar()
+  const [place, setPlace] = useState<SidebarPlace>(() => previewSidebarPlace() ?? storedSidebarPlace())
+  const choosePlace = (next: SidebarPlace) => { setPlace(next); storeSidebarPlace(next) }
+  const remoteView = placeSwitch && place === 'remote'
+  const projectsView = !placeSwitch && view === 'projects' && !!onOpenConversation && !!onStartInProject
   const chooseView = (next: SidebarView) => { setView(next); storeSidebarView(next) }
   const projectIds = useMemo(() => projects.map((project) => project.id), [projects])
   const members = useProjectMembers(projectsView ? projectIds : [], agents.length)
@@ -443,12 +450,16 @@ export function TeamSidebar({ agents, projects, sessions, runtimes, runtimeLogos
         <div className="team-group-head static"><Pin size={13} aria-hidden="true" /><span>Pinned</span></div>
         <div className="team-group-rows">{pinned.map(withSubbots)}</div>
       </section>}
-      {onOpenConversation && onStartInProject && <div className="sidebar-view-switch" role="group" aria-label="Sidebar view">
+      {placeSwitch && <div className="sidebar-view-switch" role="group" aria-label="Sidebar view">
+        <button type="button" aria-pressed={!remoteView} onClick={() => choosePlace('local')}><Users size={13} aria-hidden="true" />Local<small>{employeeCount}</small></button>
+        <button type="button" aria-pressed={remoteView} onClick={() => choosePlace('remote')}><MonitorSmartphone size={13} aria-hidden="true" />Remote<small>{remoteCount}</small></button>
+      </div>}
+      {!placeSwitch && onOpenConversation && onStartInProject && <div className="sidebar-view-switch" role="group" aria-label="Sidebar view">
         <button type="button" aria-pressed={projectsView} onClick={() => chooseView('projects')}><FolderOpen size={13} aria-hidden="true" />Projects</button>
         <button type="button" aria-pressed={!projectsView} onClick={() => chooseView('bots')}><Users size={13} aria-hidden="true" />Team<small>{employeeCount}</small></button>
       </div>}
       {projectsView && <ProjectsSidebar agents={agents} projects={projects} sessions={sessions} members={members} approvalSessionIds={approvalSessionIds} selectedSessionId={selectedSessionId ?? null} canCreate={connected && canCreate} onOpenConversation={onOpenConversation!} onStartInProject={onStartInProject!} onCreateProject={actions.onCreateProject} onHire={onHire} onAskCeo={onAskCeo} />}
-      {!projectsView && <section className="team-group" aria-label={Nouns}>
+      {!projectsView && !remoteView && <section className="team-group" aria-label={Nouns}>
         <div className="team-group-head static">
           <span className="team-group-title"><span>{Nouns}</span></span>
           <span className="team-group-actions"><button type="button" className="icon-button tiny" aria-label={`Sort ${nouns}`} title={`Sort ${nouns}`} aria-haspopup="menu" onClick={(event) => { menuTrigger.current = event.currentTarget; const rect = event.currentTarget.getBoundingClientRect(); setSortMenu({ x: rect.left, y: rect.bottom + 4 }) }}><ArrowDownUp size={13} /></button></span>
@@ -457,11 +468,11 @@ export function TeamSidebar({ agents, projects, sessions, runtimes, runtimeLogos
           ? groups.map((group) => <div key={group.id} role="group" aria-label={group.name}><div className="team-subgroup-head">{group.name}</div><div className="team-group-rows">{group.agents.map(withSubbots)}</div></div>)
           : <div className="team-group-rows" role="group">{rows.map(withSubbots)}</div>}
       </section>}
-      {agents.filter((agent) => !agent.archived).length === 0 && <p className="team-group-empty">No {nouns} yet. Create one to start chatting.</p>}
-      {!projectsView && <button type="button" className="team-hidden-toggle" aria-pressed={teamOpen} onClick={() => onOpenTeam ? onOpenTeam('hire') : actions.onCreate(null)}><Plus size={13} aria-hidden="true" />Hire an employee</button>}
+      {!remoteView && agents.filter((agent) => !agent.archived).length === 0 && <p className="team-group-empty">No {nouns} yet. Create one to start chatting.</p>}
+      {!projectsView && !remoteView && <button type="button" className="team-hidden-toggle" aria-pressed={teamOpen} onClick={() => onOpenTeam ? onOpenTeam('hire') : actions.onCreate(null)}><Plus size={13} aria-hidden="true" />Hire an employee</button>}
       </div>
-      {machines}
-      {hiddenCount > 0 && <button type="button" className="team-hidden-toggle" onClick={() => setShowHidden((value) => !value)}>{showHidden ? <EyeOff size={13} /> : <Eye size={13} />}{showHidden ? `Hide hidden ${nouns}` : `Show ${hiddenCount} hidden ${noun}${hiddenCount === 1 ? '' : 's'}`}</button>}
+      {placeSwitch ? remoteView && (machines ?? <p className="team-group-empty">No other devices are linked. Pair a computer in Settings, Machines, or a phone in Settings, Remote.</p>) : machines}
+      {hiddenCount > 0 && !remoteView && <button type="button" className="team-hidden-toggle" onClick={() => setShowHidden((value) => !value)}>{showHidden ? <EyeOff size={13} /> : <Eye size={13} />}{showHidden ? `Hide hidden ${nouns}` : `Show ${hiddenCount} hidden ${noun}${hiddenCount === 1 ? '' : 's'}`}</button>}
     </>}</nav>
     {sortMenu && <TeamMenu label={`Sort ${nouns}`} position={sortMenu} onClose={() => { setSortMenu(null); requestAnimationFrame(() => menuTrigger.current?.focus()) }} items={[
       ...SIDEBAR_SORTS.map((item): MenuItem => ({ label: item.label, checked: sort === item.id, onSelect: () => { setSort(item.id); storeSidebarSort(item.id) } })),

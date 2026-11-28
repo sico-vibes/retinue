@@ -49,11 +49,11 @@ function useCollapsedMachines() {
   return { collapsed, toggle }
 }
 
-export function MachineGroups({ machines, selected, onOpen, onNewProject, onManage }: { machines: readonly Machine[]; selected: { machineId: string; botId: string } | null; onOpen: (machine: Machine, bot: MachineBot) => void; onNewProject?: (machine: Machine) => void; onManage?: (machine: Machine) => void }) {
+export function MachineGroups({ machines, selected, onOpen, onNewProject, onManage, bare = false }: { /** Under the sidebar's Remote switch, which already names the place: no label. */ bare?: boolean; machines: readonly Machine[]; selected: { machineId: string; botId: string } | null; onOpen: (machine: Machine, bot: MachineBot) => void; onNewProject?: (machine: Machine) => void; onManage?: (machine: Machine) => void }) {
   const nouns = useEntityNoun({ plural: true })
   const { collapsed, toggle } = useCollapsedMachines()
   if (!machines.length) return null
-  return <div className="machine-groups"><div className="machine-groups-label"><Monitor size={11} aria-hidden="true" />Other devices</div>{machines.map((machine) => { const folded = collapsed.includes(machine.id); return <section key={machine.id} className={`team-group machine-group${machine.state === 'online' ? '' : ' offline'}${folded ? ' folded' : ''}`} aria-label={`${machine.name}, another machine`}>
+  return <div className="machine-groups">{!bare && <div className="machine-groups-label"><Monitor size={11} aria-hidden="true" />Other devices</div>}{machines.map((machine) => { const folded = collapsed.includes(machine.id); return <section key={machine.id} className={`team-group machine-group${machine.state === 'online' ? '' : ' offline'}${folded ? ' folded' : ''}`} aria-label={`${machine.name}, another machine`}>
     <div className="team-group-head static">
       <button type="button" className="machine-group-toggle" title={machine.live ? 'Live: changes arrive as they happen.' : machine.state === 'online' ? 'No live link right now; Retinue checks every 20 seconds.' : `Shown as it was when ${machine.name} was last reached.`} aria-expanded={!folded} aria-label={`${machine.name}, ${folded ? 'show' : 'hide'} its ${nouns}`} onClick={() => toggle(machine.id)}>
         <ChevronDown size={13} className="machine-group-chevron" aria-hidden="true" />

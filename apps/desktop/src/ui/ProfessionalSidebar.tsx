@@ -18,6 +18,7 @@ import { formatElapsed } from './CompanionPanels'
 import { LOCAL_WHERE, DeviceMenu, WhereIcon, useDevicePrefs, useDeviceRows, whereKindOf, type Where } from './ProfessionalDevices'
 import { rememberRemoteTab } from './ProfessionalTabs'
 import type { Machine, MachineBot, MachineSessionRow } from './machines'
+import { previewPolish } from './workMode'
 import './professional.css'
 
 const FLAT_KEY = 'retinue.pro.flat'
@@ -54,6 +55,7 @@ function WorkTimer({ since }: { since: string }) {
 export function ProRow({ title, provider, badge, project, projectIcon, stamp, since, where, selected, dimmed = false, onOpen }: { title: string; provider: string | null | undefined; badge: { tone: ProTone; label: string }; project?: string | null; projectIcon?: ReactNode; stamp: string; since?: string | null; where?: Where; selected: boolean; dimmed?: boolean; onOpen: () => void }) {
   const working = badge.tone === 'working' && !!since
   return <li role="none"><button type="button" role="treeitem" aria-current={selected ? 'true' : undefined} className={`pro-row${selected ? ' selected' : ''}${dimmed ? ' dimmed' : ''}`} onClick={onOpen} title={title}>
+    {previewPolish() && <span className={`pro-row-ribbon ${badge.tone}`} aria-hidden="true" />}
     <span className="pro-row-line"><span className="pro-row-logo"><RuntimeMark provider={provider} size={16} /></span><span className="pro-row-title">{title}</span>{working ? <WorkTimer since={since!} /> : <time className="pro-row-time" dateTime={stamp}>{shortTime(stamp)}</time>}</span>
     <span className="pro-row-foot">{project !== undefined && <span className="pro-row-project">{projectIcon}<span className="pro-row-project-name">{project || 'No project'}</span></span>}<ProStatusIcon {...badge} />{where && <span className="pro-row-where"><WhereIcon where={where} size={13} /></span>}</span>
   </button></li>

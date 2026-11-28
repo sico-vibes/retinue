@@ -298,6 +298,41 @@ agents.push({ id: 'agent-pololo', name: 'Pololo', look: { shape: 'cloud', seed: 
 const managerDescription = 'Runs your team: knows every project and employee, plans the work and asks before it acts.'
 const managerInstructions = "You are the Manager. You work across all of the user's projects and know every employee on the team. Ask the user before consequential actions: creating a project, creating an employee, assigning a task, or changing your own playbook."
 agents.push({ id: 'agent-manager', name: 'Manager', look: { shape: 'hexagon', seed: 'manager' }, description: managerDescription, instructions: managerInstructions, color: 'mint', runtimeId: 'runtime-opencode', model: null, thinking: null, serviceTier: null, customArgs: [], customEnv: {}, maxConcurrency: 1, defaultProject: null, sortOrder: 0, archived: false, createdAt: minutesAgo(5000), updatedAt: minutesAgo(2), projectId: null, role: 'Manager', leader: false, hidden: false, approvalMode: 'ask', effectiveApprovalMode: 'ask', systemRole: 'manager' })
+// `?busy` (26 November 2026): a large, varied workload for layout checks: seven projects, every employee working in
+// several of them, about a hundred and twenty conversations with every status, and a third of them settled (8 to 60
+// days idle). Titles and states come from a seeded generator, so every load shows the same data.
+if (flags().has('busy')) {
+  let seed = 20261126
+  const random = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
+  const pick = <T,>(list: readonly T[]) => list[Math.floor(random() * list.length)]
+  projects.push(
+    { id: 'project-payments', name: 'Payments API', path: 'C:/work/payments', sortOrder: 2, collapsed: false },
+    { id: 'project-mobile', name: 'Mobile app', path: 'C:/work/mobile', sortOrder: 3, collapsed: false },
+    { id: 'project-docs', name: 'Docs site', path: 'C:/work/docs', sortOrder: 4, collapsed: false },
+    { id: 'project-pipeline', name: 'Data pipeline with a rather long project name', path: 'C:/work/pipeline', sortOrder: 5, collapsed: false },
+    { id: 'project-design', name: 'Design system', path: 'C:/work/design', sortOrder: 6, collapsed: false },
+  )
+  const verbs = ['Fix', 'Refactor', 'Add', 'Investigate', 'Speed up', 'Document', 'Remove', 'Test', 'Migrate', 'Review', 'Redesign', 'Split', 'Clean up', 'Plan']
+  const things = ['the login flow', 'invoice export', 'the settings page', 'webhook retries', 'the onboarding copy', 'dark mode contrast', 'the CSV importer', 'rate limiting', 'push notifications', 'the search index', 'flaky e2e tests', 'the billing cron', 'image uploads', 'the release script', 'error toasts', 'the sidebar scroll', 'offline sync', 'the pricing table', 'SQL migrations', 'keyboard shortcuts']
+  const tails = ['', '', '', ' on Windows', ' before the release', ' (again)', ' for the beta testers', ' and write up what we found so the next person does not have to dig through the logs']
+  const replies = ['Done. Tests pass.', 'I found the cause and fixed it.', 'Here is the plan, waiting for your go-ahead.', 'Still digging, the logs point at a race.', 'Pushed to the branch.', 'Hit a usage limit; I will continue when it resets.']
+  const runtimeOf: Record<string, string> = { 'agent-codex': 'runtime-codex', 'agent-invoice': 'runtime-codex', 'agent-claude': 'runtime-claude', 'agent-opencode': 'runtime-opencode', 'agent-pololo': 'runtime-opencode' }
+  const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
+  let n = 0
+  for (const project of projects) for (const agentId of Object.keys(runtimeOf)) {
+    const count = agentId === 'agent-codex' ? 4 + Math.floor(random() * 3) : Math.floor(random() * 5)
+    for (let k = 0; k < count; k++) {
+      n++
+      const settled = random() < 0.33
+      const roll = random()
+      const state = settled ? pick(['idle', 'completed'] as const) : roll < 0.13 ? 'working' : roll < 0.22 ? 'waiting_permission' : roll < 0.29 ? 'error' : roll < 0.32 ? 'limited' : roll < 0.35 ? 'retrying' : roll < 0.65 ? 'completed' : 'idle'
+      const minutes = settled ? (8 + random() * 52) * 1440 : state === 'working' || state === 'waiting_permission' || state === 'retrying' ? 1 + random() * 40 : 5 + random() * 6 * 1440
+      const title = `${pick(verbs)} ${pick(things)}${pick(tails)}`
+      const id = `session-busy-${n}`
+      sessions.push({ id, runtimeId: runtimeOf[agentId], agentId, title, projectId: project.id, projectPath: project.path, state, createdAt: at(minutes + 30), updatedAt: at(minutes), lastMessageAt: at(minutes), ...(state === 'limited' ? { limitedUntil: new Date(Date.now() + 90 * 60_000).toISOString() } : {}), messages: [{ id: `${id}-u`, role: 'user', content: title, createdAt: at(minutes + 30) }, { id: `${id}-a`, role: 'assistant', content: pick(replies), createdAt: at(minutes) }] } as unknown as Session)
+    }
+  }
+}
 const teamMainId = 'session-team-leader'
 const teamSideId = 'session-team-side'
 sessions.push({

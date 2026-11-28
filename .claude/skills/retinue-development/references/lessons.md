@@ -3,6 +3,18 @@
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this file; if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
 
+## 2026-11-27 - Linux - What to know before porting the window to Linux (research findings)
+
+From `docs/research/linux-desktop/` (Grey, research only; nothing built). Facts that change plans:
+
+- **Tauri 2 on Linux renders with WebKitGTK, not Chromium.** The UI already dodges the risky APIs (no `<dialog>`, no `popover` attribute, no OffscreenCanvas, no Web Speech, `field-sizing` 0 uses), so the real gaps are small and specific: `scrollbar-color` is **never** supported in WebKit (and `scrollbar-width` only from Safari 18.2), yet `ui/polish.css:38` sets both globally with only 7 `::-webkit-scrollbar` rules in the app; and the default `--font-ui` is Segoe UI, which resolves to Cantarell on Linux. Fix with one global `::-webkit-scrollbar` block and a bundled font default.
+- **Wayland cannot do the floating windows.** `alwaysOnTop` and absolute `set_position` are no-ops (tauri#3117, tauri#14913), and the global-shortcut plugin is disabled on Wayland by design (tao PR #543). Electron is no better: its own API docs say `alwaysOnTop` is "Not supported on Wayland (Linux)". So the companion and dictation islands are 1:1 on X11 only, whatever shell we use.
+- **CEF is not a Tauri 2 option.** `tauri-runtime-cef` depends on `tauri ^3.0.0-alpha.6`; the Tauri docs say it is new in the 3.0 alpha and "not available in Tauri 2.0".
+- **The Linux updater is the AppImage only** (`v2.tauri.app/plugin/updater`); a deb install cannot self-update and the UI must say so.
+- **The shell already has non-Windows arms** in `backdrop.rs`, `power.rs`, `pty.rs`, `distribution.rs` and the daemon's `secrets.rs`, `sandbox.rs`, `upkeep.rs`. Check them before adding a second path - and note `power.rs`'s `NoopPower` reports success without holding anything awake (a real Linux inhibitor is still owed).
+- **`scripts/stage-daemon.mjs` hard-codes `.exe`**, so no Linux bundle can exist until it drops the suffix for non-Windows triples.
+- The Haze frosted backdrop is Windows DWM only and already degrades honestly through `data-backdrop` (`ui/windowBackdrop.ts`); on Linux Haze is opaque by design, and the main window should not stay `"transparent": true` there.
+
 ## 2026-11-25: a red nightly CI run that is not a code failure
 - **Symptom:** a `schedule` CI run on `main` failed (`hygiene` and `checks`) while the push run on the same commit was green.
 - **Cause:** the nightly `gitleaks` pass scans the whole history and hit its 15-minute limit (`context deadline exceeded`, "no leaks found in partial scan"); `checks` then fails because `hygiene` did. Seen on run 45631593488 (`d3b9cd86`).

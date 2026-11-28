@@ -73,19 +73,17 @@ describe('conversations by project (Phase 1A)', () => {
     expect(groups[1].querySelector('.convo-title')?.textContent).toBe('Korus layout')
   })
 
-  it('files a conversation idle for over a week under a collapsed Settled shelf', () => {
+  // Owner, 28 November 2026: settled conversations dock in one shelf at the foot of the column, not a fold per project.
+  it('docks a conversation idle for over a week in the collapsed Settled shelf', () => {
     const old = conversation('s-old', 'Old export', 'p1', ago(24 * 9))
     host = document.createElement('div'); document.body.append(host); root = createRoot(host)
     act(() => root!.render(<ConversationsPanel agent={bot} agents={[bot]} projects={projects} sessions={[...sessions, old]} selectedSessionId={null} sideSessionId={null} canCreate
       onSelect={vi.fn()} onOpenSide={vi.fn()} onNew={vi.fn()} projectActions={projectActions()} onRename={vi.fn()} onDelete={vi.fn()} />))
     const group = host.querySelector<HTMLElement>('.convo-project[data-project-id="p1"]')!
-    const head = group.querySelector<HTMLButtonElement>('.convo-settled-head')!
-    expect(head.textContent).toBe('Settled1')
-    expect(head.getAttribute('aria-expanded')).toBe('false')
-    expect([...group.querySelectorAll('.convo-list:not(.convo-list-settled) .convo-title')].map((node) => node.textContent)).toEqual(['Korus layout'])
-    act(() => head.click())
-    expect(head.getAttribute('aria-expanded')).toBe('true')
-    expect(group.querySelector('.convo-list-settled .convo-title')?.textContent).toBe('Old export')
+    expect([...group.querySelectorAll('.convo-title')].map((node) => node.textContent)).toEqual(['Korus layout'])
+    expect(host.querySelector('.convo-shelf .pro-shelf-count')?.textContent).toBe('1')
+    act(() => host!.querySelector<HTMLButtonElement>('.convo-shelf .pro-settled-head')!.click())
+    expect(host.querySelector('.convo-shelf .convo-title')?.textContent).toBe('Old export')
   })
 
   it('shows a project\u2019s tags as chips on its heading', () => {
