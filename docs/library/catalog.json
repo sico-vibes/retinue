@@ -1,7 +1,7 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "9ef9c56b",
+  "revision": "63b6f0df",
   "documentCount": 459,
   "assets": [
     {
@@ -5859,7 +5859,7 @@
       "title": "Retinue collaboration instructions",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "bee478ceca5875246c1e5d8a6ede0939f1c3e2ef6c4334b2c8abda63959e737e",
+      "sha256": "f6786a3f7eab7310f713446de5706401549b7a2cba5a8e696e62eff5218d2263",
       "headings": [
         {
           "id": "resume-1-october-2026-evening-superseded-by-delegation-pipeline-above",
@@ -8948,7 +8948,7 @@
       "title": "Retinue on a Linux host: install, start, update, stop",
       "section": "Operations",
       "status": "Operations",
-      "sha256": "d1860cabb8cdbe569fefc62d2aaf4e34780802e4acfb9cdd19749c22c9a213bd",
+      "sha256": "014077ff4fe1af1b0751244d17c816f60b80f6429c5e2d031e8e940a075c63c4",
       "headings": [
         {
           "id": "1-what-you-need-on-the-host",
@@ -24864,7 +24864,7 @@
       "title": "Remote mode: threat model",
       "section": "Remote specifications",
       "status": "Remote specification",
-      "sha256": "822e9a1f598e209154a235bbee701354f1fad269772c97ec0025397e4438d46b",
+      "sha256": "c86ec1fbd53980eba58222300303fe61660bd28e79a3b34faeb81b9efb856813",
       "headings": [
         {
           "id": "1-the-core-fact",
@@ -25019,6 +25019,11 @@
         {
           "id": "25-installing-and-updating-coding-agent-clis-from-inside-the-app-21-november-2026",
           "text": "25. Installing and updating coding-agent CLIs from inside the app (21 November 2026)",
+          "level": 2
+        },
+        {
+          "id": "26-retinue-web-the-main-window-in-a-local-browser-28-november-2026",
+          "text": "26. Retinue Web: the main window in a local browser (28 November 2026)",
           "level": 2
         }
       ]

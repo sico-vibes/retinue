@@ -38,16 +38,38 @@ const PLACEHOLDER_HTML: &str = "\
 </html>
 ";
 
+/// Retinue Web (28 November 2026): the main window built for a browser, bundled as
+/// `web/` and served by the daemon's local web listener. `npm run build:web`.
+const WEB_DIR: &str = "../dist-web";
+const WEB_ENTRY: &str = "index.html";
+const WEB_PLACEHOLDER_HTML: &str = "<!doctype html>
+<html lang=\"en\">
+  <head>
+    <meta charset=\"utf-8\">
+    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
+    <title>Retinue Web</title>
+  </head>
+  <body>
+    <p>Retinue Web was not built. Run npm run build:web.</p>
+  </body>
+</html>
+";
+
 /// Creates `../dist-remote/remote.html` when it is missing.
 ///
 /// The trigger is the entry page, not the folder: an absent folder and a stale or
 /// emptied one are the same hole, and neither case touches existing files.
 fn ensure_remote_web_placeholder() {
+    ensure_placeholder(REMOTE_WEB_DIR, REMOTE_WEB_ENTRY, PLACEHOLDER_HTML);
+}
+
+/// The same hole for one resource folder: its entry page, written only when absent.
+fn ensure_placeholder(folder: &str, entry: &str, html: &str) {
     let dir = PathBuf::from(
         std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is set by cargo"),
     )
-    .join(REMOTE_WEB_DIR);
-    let page = dir.join(REMOTE_WEB_ENTRY);
+    .join(folder);
+    let page = dir.join(entry);
     if page.exists() {
         return;
     }
@@ -58,17 +80,19 @@ fn ensure_remote_web_placeholder() {
         println!("cargo:warning=could not create {}: {error}", dir.display());
         return;
     }
-    if let Err(error) = fs::write(&page, PLACEHOLDER_HTML) {
+    if let Err(error) = fs::write(&page, html) {
         println!("cargo:warning=could not write {}: {error}", page.display());
     }
 }
 
 fn main() {
     ensure_remote_web_placeholder();
+    ensure_placeholder(WEB_DIR, WEB_ENTRY, WEB_PLACEHOLDER_HTML);
     // `tauri-build` emits the same directive from `copy_resources` once the whole
     // resource set copies, so this adds no rebuild that a green build does not
     // already have. It only covers the path where that copy is never reached
     // (e.g. missing sidecar binaries in a worktree).
     println!("cargo:rerun-if-changed={REMOTE_WEB_DIR}");
+    println!("cargo:rerun-if-changed={WEB_DIR}");
     tauri_build::build()
 }

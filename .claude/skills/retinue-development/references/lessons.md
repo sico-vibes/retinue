@@ -2358,3 +2358,18 @@ The computer's screen (`computer.view`, `computer.rs`) is the first route on the
 - **Cause:** the app shell is a four-track grid and its children auto-place; `display: none` on the panel would shift the chat pane into the zero-width track, and the track widths live in several rules (inspector, document, narrow screens).
 - **Fix:** in `professional.css` set the columns explicitly for every shell state, pin the panel to track 2 as a zero-width placeholder and the pane to track 3.
 - **Also:** a mode that hides the employee layer must change the name everywhere it appears, not only the sidebar: chips, mentions, side header and delegation rows all read `usePeerIdentity`.
+
+
+## 2026-11-28 `retinue_process::hide_window` takes a tokio Command, not std
+
+**Symptom.** Adding the Retinue Web browser opener in `console.rs` with
+`std::process::Command::new("cmd")` plus `retinue_process::hide_window(&mut command)`
+failed to compile: `expected tokio::process::Command, found std::process::Command`.
+
+**Cause.** `crates/retinue-process/src/lib.rs` is written against
+`tokio::process::Command` (`prepare_command`, `hide_window`); the spawn gate
+(`spawn_window_tests.rs`) accepts `hide_window(` as the flag, so the helper's
+signature is the only trap.
+
+**Fix.** Use `tokio::process::Command::new(...)` at a spawn that needs the console
+hidden. `spawn()` on it is still synchronous (returns `io::Result<Child>`).

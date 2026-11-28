@@ -19,6 +19,7 @@ mod phase9; // Phase 9: employees, hiring and the CEO
 pub use phase9::agent_accepts_preset;
 mod phase10; // Phase 10: conversations imported from other coding agents
 mod secret_refs; // Phase 5: environment references to secrets
+mod web_sessions; // Retinue Web (28 November 2026): browsers signed in to the loopback listener
 mod channels; // 16 November 2026: chat channels to the CEO, and the inbound ledger
 mod vault; // 16 November 2026: vault item metadata and the content-free ledger
 mod computer_link; // The linked VPS computer (Harbor): address, switch, token reference
@@ -2711,7 +2712,7 @@ impl Storage {
         { let c = storage.conn.lock().map_err(|_| StorageError::Poisoned)?; phase1b::ensure_phase1b_schema(&c)?; phase2::ensure_phase2_schema(&c)?; phase4::ensure_phase4_schema(&c)?; phase5::ensure_phase5_schema(&c)?; phase6::ensure_phase6_schema(&c)?; phase8::ensure_phase8_schema(&c)?; phase9::ensure_phase9_schema(&c)?; phase10::ensure_phase10_schema(&c)?; ensure_tasks_schema(&c)?; connectors::ensure_connectors_schema(&c)?; ensure_delegation_schema(&c)?; ensure_permission_rules_schema(&c)?; ensure_team_queue_schema(&c)?; ensure_client_message_id_indexes(&c)?; integrity::ensure_schema(&c)?; }
         { let c = storage.conn.lock().map_err(|_| StorageError::Poisoned)?; phase9::ensure_phase9_data(&c)?; }
         { let c = storage.conn.lock().map_err(|_| StorageError::Poisoned)?; channels::ensure_channel_schema(&c)?; }
-        { let c = storage.conn.lock().map_err(|_| StorageError::Poisoned)?; secret_refs::ensure_secret_refs_schema(&c)?; computer_link::ensure_computer_link_schema(&c)?; vault::ensure_vault_schema(&c)?; ensure_pi_gates(&c)?; wave2::ensure_wave2_schema(&c)?; }
+        { let c = storage.conn.lock().map_err(|_| StorageError::Poisoned)?; secret_refs::ensure_secret_refs_schema(&c)?; computer_link::ensure_computer_link_schema(&c)?; vault::ensure_vault_schema(&c)?; ensure_pi_gates(&c)?; wave2::ensure_wave2_schema(&c)?; web_sessions::ensure_web_sessions_schema(&c)?; }
         Ok(storage)
     }
     fn migrate_versions(mut conn: Connection, path: Option<&Path>) -> Result<Self, StorageError> {

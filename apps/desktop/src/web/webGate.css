@@ -1,0 +1,9 @@
+/* Retinue Web's sign-in screen (WebGate.tsx). */
+.web-gate { min-height: 100%; display: grid; place-items: center; padding: 24px 16px; background: var(--surface-app); color: var(--text-1); }
+.web-gate-card { width: min(440px, 100%); padding: 28px; border-radius: 18px; background: var(--surface-panel); box-shadow: var(--shadow-pop); display: grid; gap: 12px; }
+.web-gate-card h1 { margin: 0; font-size: 20px; font-weight: 600; }
+.web-gate-card p { margin: 0; color: var(--text-2); line-height: 1.5; }
+.web-gate-card code { font-family: var(--font-mono, ui-monospace, monospace); font-size: .92em; }
+.web-gate-card .primary-button { justify-self: start; margin-top: 4px; }
+.web-gate-note { color: var(--text-1) !important; }
+.web-gate-small { font-size: var(--fs-xs, 12px); color: var(--text-3) !important; }

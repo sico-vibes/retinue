@@ -5,7 +5,7 @@ import { Keys } from './Keys'
 import { normalizeBindings, normalizeSendShortcut, oppositeKeys, SEND_SHORTCUTS, type SendShortcut, type ShortcutBindings } from './shortcuts'
 import type { ApprovalMode } from '../types'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { Info, Bot, Cable, Brain, Check, ChevronDown, ChevronRight, Download, MessageSquare, Plus, RefreshCw, ShieldAlert, ShieldCheck, SlidersHorizontal, X, Palette, Search, Smartphone, BriefcaseBusiness, Sparkles, LockKeyhole, Keyboard, Mic, Wand2, Monitor, MessagesSquare, Plug, MousePointer2, KeyRound, ArchiveRestore, HeartPulse } from 'lucide-react'
+import { Info, Globe, Bot, Cable, Brain, Check, ChevronDown, ChevronRight, Download, MessageSquare, Plus, RefreshCw, ShieldAlert, ShieldCheck, SlidersHorizontal, X, Palette, Search, Smartphone, BriefcaseBusiness, Sparkles, LockKeyhole, Keyboard, Mic, Wand2, Monitor, MessagesSquare, Plug, MousePointer2, KeyRound, ArchiveRestore, HeartPulse } from 'lucide-react'
 import { emitNative, invokeNative, listenNative } from '../transport/nativeBridge'
 import { SettingsSkeleton } from './SettingsSkeleton'
 import { usePlatform } from '../transport/platform'
@@ -43,6 +43,7 @@ import { VaultPage } from './VaultPage'
 import { ConnectorsPage } from './ConnectorsPage'
 import { ChannelsPage } from './ChannelsPage'
 import { PiPage } from './PiPage'
+import { WebPage } from './WebPage'
 import { ConnectionsPage } from './ConnectionsPage'
 import { ComputerPage } from './ComputerPage'
 import { DiagnosticsDialog } from './DiagnosticsDialog'
@@ -60,7 +61,7 @@ import './retinueUi.css'
 
 import { FOLLOW_UP_SETTING } from './sessionSuggestions'
 
-export type SettingsPageId = 'General' | 'Appearance' | 'Chat' | 'Speech' | 'Keyboard' | 'Companion' | 'Agents' | 'Accounts' | 'Providers' | 'Manager' | 'Approvals' | 'Memory' | 'Skills' | 'Remote' | 'Machines' | 'Connections' | 'Computer' | 'Secrets' | 'Connectors' | 'Vault' | 'Channels' | 'Pi' | 'Updates' | 'Backup' | 'Health' | 'About'
+export type SettingsPageId = 'General' | 'Appearance' | 'Chat' | 'Speech' | 'Keyboard' | 'Companion' | 'Agents' | 'Accounts' | 'Providers' | 'Manager' | 'Approvals' | 'Memory' | 'Skills' | 'Remote' | 'Machines' | 'Connections' | 'Computer' | 'Secrets' | 'Connectors' | 'Vault' | 'Channels' | 'Pi' | 'Web' | 'Updates' | 'Backup' | 'Health' | 'About'
 
 type SettingsTab = { label: string; icon: typeof SlidersHorizontal; pages: Array<{ id: SettingsPageId; label: string }> }
 
@@ -86,6 +87,7 @@ const NAV: Array<{ label: string; tabs: SettingsTab[] }> = [
   { label: 'Connections', tabs: [
     { label: 'Remote access', icon: Smartphone, pages: [{ id: 'Remote', label: 'Remote' }] },
     { label: 'Machines', icon: Monitor, pages: [{ id: 'Machines', label: 'Machines' }] },
+    { label: 'Retinue Web', icon: Globe, pages: [{ id: 'Web', label: 'Retinue Web' }] },
     { label: 'Chat apps', icon: MessagesSquare, pages: [{ id: 'Channels', label: 'Chat apps' }] },
     { label: 'Connectors', icon: Cable, pages: [{ id: 'Connectors', label: 'Connectors' }] },
     { label: 'Retinue MCP', icon: Plug, pages: [{ id: 'Connections', label: 'Retinue MCP' }] },
@@ -744,6 +746,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
           {!loading && page === 'Vault' && <VaultPage />}
           {!loading && page === 'Channels' && <ChannelsPage />}
           {!loading && page === 'Pi' && <PiPage />}
+          {!loading && page === 'Web' && <WebPage />}
           {!loading && page === 'Connections' && <ConnectionsPage connected={inDesktop && !!snapshot} />}
           {!loading && page === 'Computer' && <ComputerPage connected={inDesktop && !!snapshot} />}
 

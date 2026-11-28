@@ -218,6 +218,12 @@ pub async fn route(st: &AppState, method: &str, p: &Value) -> Result<Value, Disp
         "console.settings.get" => settings_get(st, p),
         "console.settings.set" => settings_set(st, p).await,
         "console.agents" => Ok(agents(st).await),
+        // Retinue Web (28 November 2026): the listener on a host with no window,
+        // and the one-time link `retinued web open` prints and opens.
+        "console.web.status" => Ok(json!({"web": crate::web::status(st)})),
+        "console.web.enable" => Ok(json!({"web": crate::web::rpc(st, "web.enable", p).await?})),
+        "console.web.disable" => Ok(json!({"web": crate::web::rpc(st, "web.disable", p).await?})),
+        "console.web.link" => crate::web::open_for_console(st, p["port"].as_u64().and_then(|port| u16::try_from(port).ok())).await,
         // 21 November 2026: installing and updating a CLI on a host with no
         // window. The plan is the card: the terminal shows the version, host,
         // size and digest prefix, and `--yes` is the owner's consent.
@@ -540,6 +546,7 @@ pub async fn run_cli(args: &[String]) -> i32 {
         "settings" => settings_command(rest).await,
         "agents" => agents_command(rest).await,
         "bot" => bot_command(rest).await,
+        "web" => web_command(rest).await,
         other => {
             eprintln!("Unknown command: {other}");
             usage();
@@ -551,7 +558,7 @@ pub async fn run_cli(args: &[String]) -> i32 {
 fn usage() {
     eprintln!(
         "usage:\n  retinued status                   show this host's version, folders and Remote state\n  retinued remote on [--method M]   turn the gateway on (tailscale or native)\n  retinued remote off               turn it off\n  retinued pair                     print a code and wait for a device\n  retinued pair list                show the waiting request\n  retinued pair confirm --tier T    approve it (viewer, chat or operator)\n  retinued pair deny                refuse it\n  retinued pair cancel              throw the open code away\n  retinued settings get [key]       show projects.devices.enabled and projects.devices.folder\n  retinued settings set <key> <value>   change one of those two\n  retinued agents                   what coding agents are installed and signed in
-  retinued agents install <provider> [--yes]   install or update one, with no window\n  retinued bot add --name N --agent A [--model M] [--effort E] [--project F]\n  retinued bot list                 show this host's bots"
+  retinued agents install <provider> [--yes]   install or update one, with no window\n  retinued bot add --name N --agent A [--model M] [--effort E] [--project F]\n  retinued bot list                 show this host's bots\n  retinued web on|off               turn Retinue Web on or off\n  retinued web status               show it, its port and its sessions\n  retinued web open                 print a sign-in link and open the browser\n  retinued web link                 print a sign-in link only"
     );
 }
 
@@ -669,6 +676,104 @@ async fn remote_command(rest: &[String]) -> i32 {
             }
             1
         }
+    }
+}
+
+/// `retinued web on|off|status|link|open`. `open` prints the one-time link and
+/// starts the default browser; `link` only prints it. The link carries its
+/// credential in the URL fragment, so it never reaches a server's request line.
+async fn web_command(rest: &[String]) -> i32 {
+    let action = rest.first().map(String::as_str).unwrap_or("");
+    let Some((address, token)) = endpoint() else { return 3 };
+    match action {
+        "on" | "off" => {
+            let method = if action == "on" { "console.web.enable" } else { "console.web.disable" };
+            match call(&address, &token, method, json!({})).await {
+                Ok(reply) => {
+                    let web = &reply["web"];
+                    println!(
+                        "Retinue Web is {} on port {}.{}",
+                        if web["enabled"] == true { "on" } else { "off" },
+                        web["port"].as_u64().unwrap_or(0),
+                        match web["url"].as_str() { Some(url) => format!(" {url}"), None => String::new() }
+                    );
+                    if let Some(error) = web["error"].as_str() {
+                        println!("{error}");
+                        return 1;
+                    }
+                    if action == "on" {
+                        println!("Run `retinued web open` to sign a browser in.");
+                    }
+                    0
+                }
+                Err(message) => {
+                    eprintln!("{message}");
+                    1
+                }
+            }
+        }
+        "status" => match call(&address, &token, "console.web.status", json!({})).await {
+            Ok(reply) => {
+                let web = &reply["web"];
+                println!(
+                    "Retinue Web  {} on port {}{}",
+                    if web["enabled"] == true { "on" } else { "off" },
+                    web["port"].as_u64().unwrap_or(0),
+                    match web["url"].as_str() { Some(url) => format!(" at {url}"), None => String::new() }
+                );
+                println!("bundle       {}", web["folder"].as_str().unwrap_or("not installed"));
+                if let Some(error) = web["error"].as_str() {
+                    println!("{error}");
+                }
+                0
+            }
+            Err(message) => {
+                eprintln!("{message}");
+                1
+            }
+        },
+        "link" | "open" => match call(&address, &token, "console.web.link", json!({})).await {
+            Ok(reply) => {
+                let Some(url) = reply["url"].as_str() else {
+                    eprintln!("The daemon did not return a sign-in link.");
+                    return 1;
+                };
+                println!("{url}");
+                println!("This link works once, for 5 minutes, and only on this computer.");
+                if action == "open" {
+                    open_browser(url);
+                }
+                0
+            }
+            Err(message) => {
+                eprintln!("{message}");
+                1
+            }
+        },
+        _ => {
+            eprintln!("Usage: retinued web on|off|status|link|open");
+            2
+        }
+    }
+}
+
+/// Opens the owner's default browser. Windows uses `start` through `cmd`, hidden
+/// so no console flashes; elsewhere the link is printed and not launched.
+fn open_browser(url: &str) {
+    #[cfg(windows)]
+    {
+        let mut command = tokio::process::Command::new("cmd");
+        command.args(["/C", "start", "", url]);
+        retinue_process::hide_window(&mut command);
+        match command.spawn() {
+            Ok(_) => {}
+            Err(_) => eprintln!("The browser did not open; paste the link above into one."),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        println!("Open the link above in a browser on this computer.");
+        let _ = url;
     }
 }
 

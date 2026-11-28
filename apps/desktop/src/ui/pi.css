@@ -8,3 +8,5 @@
 .pi-note { margin: 0; padding-left: 24px; display: flex; align-items: center; gap: 6px; font-size: var(--fs-xs); }
 .pi-note.ok { color: var(--text-2); }
 .pi-note.error { color: var(--danger-ink, var(--status-danger)); }
+.web-port-form { display: flex; align-items: center; gap: 8px; }
+.web-port-form .text-input { width: 96px; }

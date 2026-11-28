@@ -20,6 +20,7 @@ The daemon is started by the shell as a child per app instance and exits with it
 - **UI ↔ shell:** Tauri commands registered in the `invoke_handler` in `src-tauri/src/lib.rs`.
 - **Daemon ↔ CLIs:** adapter crates: `retinue-adapter-claude` (stream JSON), `retinue-adapter-codex` (app-server JSON-RPC), `retinue-adapter-acp` (OpenCode over ACP), `retinue-adapter-opencode`, on `retinue-agent-core` / `retinue-runtime` / `retinue-process`.
 - **Phone ↔ daemon:** the remote gateway (`crates/retinue-daemon/src/remote/`), off by default; Tailscale (`tailscale serve`, loopback only) or Native (HTTPS on `remote.nativePort`, password + owner approval). Policy for both TypeScript and Rust: `apps/desktop/src/remote/tiers.json` (parity tests fail when a method or event has no row). Rules: `AGENTS.md` (17 October amendments) and `docs/remote/`.
+- **Browser ↔ daemon (Retinue Web, 28 November 2026):** a second loopback listener (`crates/retinue-daemon/src/web/`, `web.enabled` off by default, `web.port` 48622) serves the main-window bundle (`RETINUE_WEB_DIR` or `web/` beside `retinued.exe`) and proxies `POST /v1/rpc` + `GET /v1/events` to `dispatch()`. A one-time link in the URL fragment signs a browser in; sessions live in the `web_sessions` table. It is **not** a Remote device: no `remote_devices` row, no device kind, no gateway route, and the daemon capability never reaches the page.
 
 ## Data
 

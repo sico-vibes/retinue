@@ -129,6 +129,11 @@ export const ALLOWLIST = [
     path: 'apps/desktop/src/remote/remoteTransport.ts',
     reason: 'the phone PWA has its own transport; it cannot import the desktop one',
   },
+  {
+    rule: 'websocket',
+    path: 'apps/desktop/src/web/webTransport.ts',
+    reason: 'Retinue Web (28 November 2026): the browser build talks to the daemon’s loopback web listener, not through Tauri',
+  },
 ]
 
 const SOURCE_FILE = /\.(ts|tsx)$/
