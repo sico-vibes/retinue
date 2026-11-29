@@ -67,7 +67,7 @@ function row(view: HTMLElement, id: string) {
 
 async function openBlobMenu(view: HTMLElement, id: string) {
   await act(async () => { row(view, id).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 })) })
-  return view.querySelector<HTMLElement>('.team-menu')!
+  return document.querySelector<HTMLElement>('.team-menu')!
 }
 
 function menuItem(menu: HTMLElement, label: string) {

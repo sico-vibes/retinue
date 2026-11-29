@@ -1,7 +1,7 @@
 // The delegate board: unassigned drafts on the left, one lane per bot on the right. Drag a draft onto a bot to start it or queue it;
 // the Assign menu on each draft is the keyboard route to the same single dispatch action.
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { CalendarClock, ChevronDown, GripVertical } from 'lucide-react'
+import { CalendarClock, ChevronDown, GripVertical, ListTodo } from 'lucide-react'
 import type { Agent, BoardTask, Project } from '../types'
 import { BlobCanvas } from '../blob/BlobCanvas'
 import { agentLook } from '../blob/look'
@@ -10,6 +10,8 @@ import { Select } from './Select'
 import { checkBackLabel, taskStateLabel, SCHEDULE_OUTCOME_LABEL, draftTasks, finishedTasks, laneAvailability, laneTasks, assignableAgents, scheduleSummary, scheduledTasks } from './taskModel'
 import { describeNextRun } from './automationSchedule'
 import { useEntityNoun } from './vocabulary'
+import { EmptyState } from './EmptyState'
+import { RuntimeMark } from './providerBrand'
 
 export interface DelegateBoardProps {
   tasks: readonly BoardTask[]
@@ -20,11 +22,18 @@ export interface DelegateBoardProps {
   /** Task ids with a request in flight. */
   busy: ReadonlySet<string>
   runtimeName: (agent: Agent) => string
+  /** The coding agent's provider id, for its logo in the Assign menu. */
+  runtimeProvider?: (agent: Agent) => string | undefined
   onAssign: (task: BoardTask, agent: Agent) => void
+  /** Professional mode: tasks go to a coding agent through the orchestrator. */
+  professional?: boolean
+  providers?: readonly { provider: string; name: string }[]
+  orchestratorId?: string | null
+  onAssignVia?: (task: BoardTask, provider: string) => void
   onOpen: (task: BoardTask) => void
 }
 
-export function DelegateBoard({ tasks, agents, projects, nowMs, connected, busy, runtimeName, onAssign, onOpen }: DelegateBoardProps) {
+export function DelegateBoard({ tasks, agents, projects, nowMs, connected, busy, runtimeName, runtimeProvider, onAssign, onOpen, professional = false, providers = [], orchestratorId = null, onAssignVia }: DelegateBoardProps) {
   const noun = useEntityNoun()
   const [dragId, setDragId] = useState<string | null>(null)
   const [overId, setOverId] = useState<string | null>(null)
@@ -34,19 +43,24 @@ export function DelegateBoard({ tasks, agents, projects, nowMs, connected, busy,
   const gesture = useRef<{ taskId: string; pointerId: number; x: number; y: number; dragging: boolean; offsetX: number; offsetY: number; left: number; top: number; width: number } | null>(null)
   const settle = useRef<number | null>(null)
   const suppressClick = useRef(false)
-  const bots = assignableAgents(agents).slice().sort((a, b) => a.sortOrder - b.sortOrder)
+  const everyone = assignableAgents(agents).slice().sort((a, b) => a.sortOrder - b.sortOrder)
+  // Professional mode shows one lane, the orchestrator's, and never names an employee.
+  const bots = professional ? agents.filter((agent) => agent.id === orchestratorId) : everyone
   const drafts = draftTasks(tasks)
   const scheduled = scheduledTasks(tasks)
   const finished = finishedTasks(tasks)
   const projectName = (id: string | null) => projects.find((project) => project.id === id)?.name ?? null
   const dragging = dragId ? tasks.find((task) => task.id === dragId && task.state === 'unassigned') ?? null : null
-  const assignOptions = bots.map((agent) => ({ value: agent.id, label: agent.name }))
+  // Each choice carries its coding agent's logo, as the model menus do (owner, 29 November 2026).
+  const assignOptions = professional
+    ? providers.map((item) => ({ value: item.provider, label: item.name, provider: item.provider }))
+    : bots.map((agent) => ({ value: agent.id, label: agent.name, provider: runtimeProvider?.(agent) }))
 
   const botAt = (x: number, y: number) => document.elementFromPoint(x, y)?.closest<HTMLElement>('.delegate-lane[data-agent-id]')?.dataset.agentId ?? null
   const stopSettle = () => { if (settle.current !== null) window.clearTimeout(settle.current); settle.current = null }
   const clearDrag = () => { stopSettle(); gesture.current = null; setDragId(null); setOverId(null); setCard(null) }
   const beginDrag = (event: ReactPointerEvent<HTMLButtonElement>, task: BoardTask) => {
-    if (event.button !== 0 || !connected || busy.has(task.id)) return
+    if (event.button !== 0 || !connected || busy.has(task.id) || professional) return
     suppressClick.current = false
     stopSettle()
     setDragId(null)
@@ -99,7 +113,7 @@ export function DelegateBoard({ tasks, agents, projects, nowMs, connected, busy,
     <section className="delegate-backlog" aria-labelledby="delegate-backlog-title">
       <header className="delegate-head"><h2 id="delegate-backlog-title">Unassigned</h2><span className="delegate-count">{drafts.length}</span></header>
       {drafts.length === 0
-        ? <p className="delegate-empty">No drafts. Ask your CEO to plan some work, or add a task.</p>
+        ? <EmptyState icon={ListTodo}>No drafts. Ask your CEO to plan some work, or add a task.</EmptyState>
         : <ul className="delegate-list">{drafts.map((task) => <li key={task.id}>
           <article className={`delegate-draft${dragId === task.id ? ' dragging' : ''}${busy.has(task.id) ? ' busy' : ''}`} draggable={false}
             onDragStart={(event) => { setDragId(task.id); event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', task.id) }}
@@ -111,8 +125,8 @@ export function DelegateBoard({ tasks, agents, projects, nowMs, connected, busy,
               <GripVertical size={14} className="delegate-grip" aria-hidden="true" />
               <span className="delegate-draft-text"><strong>{task.title}</strong>{meta(task) && <small>{meta(task)}</small>}</span>
             </button>
-            <Select ariaLabel={`Assign ${task.title}`} variant="muted" value="" placeholder="Assign to…" triggerLabel="Assign" disabled={!connected || busy.has(task.id) || bots.length === 0} options={assignOptions}
-              onChange={(value) => { const agent = bots.find((item) => item.id === value); if (agent) onAssign(task, agent) }} />
+            <Select className="delegate-assign" ariaLabel={`Assign ${task.title}`} variant="muted" value="" placeholder="Assign to…" triggerLabel="Assign" disabled={!connected || busy.has(task.id) || bots.length === 0} options={assignOptions}
+              onChange={(value) => { if (professional) { onAssignVia?.(task, value); return } const agent = bots.find((item) => item.id === value); if (agent) onAssign(task, agent) }} />
           </article>
         </li>)}</ul>}
       {scheduled.length > 0 && <div className="delegate-scheduled">
@@ -131,7 +145,7 @@ export function DelegateBoard({ tasks, agents, projects, nowMs, connected, busy,
     </section>
 
     <section className="delegate-bots" aria-labelledby="delegate-bots-title">
-      <header className="delegate-head"><h2 id="delegate-bots-title">Employees</h2><span className="delegate-hint">{dragging ? `Drop on an ${noun} to start the task or queue it` : `Drag a task onto an ${noun}`}</span></header>
+      <header className="delegate-head"><h2 id="delegate-bots-title">{professional ? 'Orchestrator' : 'Employees'}</h2><span className="delegate-hint">{professional ? 'Pick a coding agent on a task. The orchestrator runs it as a subagent and reports back.' : dragging ? `Drop on an ${noun} to start the task or queue it` : `Drag a task onto an ${noun}`}</span></header>
       {bots.length === 0 ? <p className="delegate-empty">Create an {noun} first, then give it work here.</p> : <ul className="delegate-lanes">{bots.map((agent) => {
         const lane = laneTasks(tasks, agent.id)
         const availability = laneAvailability(lane, nowMs)
@@ -142,8 +156,8 @@ export function DelegateBoard({ tasks, agents, projects, nowMs, connected, busy,
             onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null) && overId === agent.id) setOverId(null) }}
             onDrop={(event) => { event.preventDefault(); const id = event.dataTransfer.getData('text/plain') || dragId; setDragId(null); setOverId(null); const task = tasks.find((item) => item.id === id && item.state === 'unassigned'); if (task) onAssign(task, agent) }}>
             <header className="delegate-lane-head">
-              <span className="delegate-face" aria-hidden="true"><BlobCanvas decorative color={agentColorHex(agent.color)} size={28} mood={lane.some((task) => task.state === 'running') ? 'working' : 'idle'} look={agentLook(agent)} label={agent.name} /></span>
-              <span className="delegate-lane-name"><strong>{agent.name}</strong>{runtimeName(agent).toLowerCase() !== agent.name.trim().toLowerCase() && <small>{runtimeName(agent)}</small>}</span>
+              {professional ? <span className="delegate-face" aria-hidden="true"><RuntimeMark provider={runtimeProvider?.(agent)} size={22} /></span> : <span className="delegate-face" aria-hidden="true"><BlobCanvas decorative color={agentColorHex(agent.color)} size={28} mood={lane.some((task) => task.state === 'running') ? 'working' : 'idle'} look={agentLook(agent)} label={agent.name} /></span>}
+              <span className="delegate-lane-name"><strong>{professional ? 'Orchestrator' : agent.name}</strong>{professional ? <small>{runtimeName(agent)}</small> : runtimeName(agent).toLowerCase() !== agent.name.trim().toLowerCase() && <small>{runtimeName(agent)}</small>}</span>
               <span className="delegate-badges"><span className={`delegate-availability tone-${availability.tone}`}>{availability.label}</span>{availability.queued > 0 && <span className="delegate-availability">{availability.queued} queued</span>}</span>
             </header>
             {lane.length > 0 && <ul className="delegate-chips">{lane.map((task) => <li key={task.id}><button type="button" className={`delegate-chip tone-${task.state}`} onClick={() => onOpen(task)}><span className="delegate-dot" aria-hidden="true" /><span className="delegate-chip-title">{task.title}</span><small>{task.state === 'queued' && task.queuePosition != null ? `Queued ${task.queuePosition + 1}` : checkBackLabel(task, nowMs, describeNextRun) ?? taskStateLabel(task)}</small></button></li>)}</ul>}

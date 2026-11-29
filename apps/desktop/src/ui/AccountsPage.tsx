@@ -3,7 +3,7 @@
 // own command, never a token, and the owner signs in with the agent's own command.
 import { useCallback, useEffect, useState } from 'react'
 import { PrivateEmail } from './PrivateEmail'
-import { Check, Copy, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react'
+import { Check, Copy, Pencil, Plus, RefreshCw, Trash2, X, UserRound } from 'lucide-react'
 import type { Runtime } from '../types'
 import { inDesktop, rpc, runtimeTerminal } from '../tauri'
 import { ConfirmDialog } from './BlobPage'
@@ -12,6 +12,7 @@ import { Select } from './Select'
 import { SettingsGroup, SettingsRow } from './SettingsParts'
 import { useEntityNoun } from './vocabulary'
 import './accounts.css'
+import { EmptyState } from './EmptyState'
 
 const messageOf = (reason: unknown, fallback: string) => reason instanceof Error && reason.message ? reason.message : typeof reason === 'string' && reason ? reason : fallback
 
@@ -185,7 +186,7 @@ export function AccountsPage({ runtimes }: { runtimes: readonly Runtime[] }) {
         <AddAccount provider={provider} onAdded={load} onProblem={setProblem} />
       </SettingsGroup>
     })}
-    {!providers.length && <p className="settings-empty">No coding agents found yet.</p>}
+    {!providers.length && <EmptyState icon={UserRound}>No coding agents found yet.</EmptyState>}
     {problem && <p className="new-project-error" role="alert">{problem}</p>}
     {providers.length > 0 && <SettingsGroup title="Custom models">
       <SettingsRow label="Models a catalog doesn't list" hint="Retinue passes the id to the agent as it is. If the agent refuses it, the turn says why.">

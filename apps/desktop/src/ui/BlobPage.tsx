@@ -8,13 +8,13 @@ import { Archive, Check, ChevronLeft, Copy, Download, Lock, ShieldAlert, Trash2 
 import { ToneNote } from './ToneNote'
 import { BotSaveBar, sectionDomId } from './BotPageChrome'
 import { BotWizard } from './BotWizard'
-import { labelize } from '../types'
 import { summarizeChanges, type BotSection, type ChangedField } from './agentForm'
 import { BlobOverview } from './BlobOverview'
 import { BlobSessions } from './BlobSessions'
 import { BlobSettings } from './BlobSettings'
 import { useDialogAccessibility } from './dialogFocus'
 import { useEntityNoun } from './vocabulary'
+import { providerBrand } from './providerBrand'
 
 type MorphPairSnapshot = { rect: DOMRect; fontSize: number; ghost: HTMLElement }
 type MorphSnapshot = { surface: DOMRect; radius: string; shadow: string; pairs: Map<string, MorphPairSnapshot> }
@@ -132,7 +132,7 @@ export function BlobPage({ mode, agent, draft, runtime, session, runtimes, proje
   // A draft that already has a name (an import, a duplicate, a starter) is a review job, not a blank page.
   const [advanced, setAdvanced] = useState(() => mode === 'create' && draft.name.trim().length > 0)
   const wizardActive = mode === 'create' && !advanced
-  const providerName = runtime ? labelize(runtime.provider) : 'No coding agent'
+  const providerName = runtime ? providerBrand(runtime.provider).name : 'No coding agent'
   return <div className="blob-page">
     <header className="blob-page-header">
       <button ref={backRef} type="button" className="icon-button" aria-label="Back" title="Back" onClick={requestBack}><ChevronLeft size={18} aria-hidden="true" /></button>

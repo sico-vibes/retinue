@@ -52,7 +52,7 @@ describe('composer preview RPC behavior', () => {
       await rpc('session.prompt', { sessionId:created.session.id, text:'What does this mean?', replyTo:{ sourceSessionId:created.session.id, messageId:'preview-source' } })
       const sent = created.session.messages.at(-1)!
       expect(sent.content).toBe('What does this mean?')
-      expect(sent.meta?.replyTo).toMatchObject({ sourceSessionId:created.session.id, messageId:'preview-source', author:'Codex', excerpt:'A source message for the reply.', truncated:false })
+      expect(sent.meta?.replyTo).toMatchObject({ sourceSessionId:created.session.id, messageId:'preview-source', author:'Ada', excerpt:'A source message for the reply.', truncated:false })
       await expect(rpc('session.prompt', { sessionId:created.session.id, text:'Wrong source', replyTo:{ sourceSessionId:'session-claude', messageId:'preview-source' } })).rejects.toThrow('invalid_argument')
     } finally { unlisten() }
   })

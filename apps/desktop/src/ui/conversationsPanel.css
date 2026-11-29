@@ -11,12 +11,12 @@
 .convo-list, .convo-children { margin: 0; padding: 0; list-style: none; }
 .convo-empty { margin: 12px 8px; color: var(--text-3); font-size: var(--fs-xs); line-height: 1.5; }
 
-.convo-row { position: relative; min-height: var(--dn-card-h, 40px); margin-bottom: var(--dn-row-gap, 3px); padding-left: calc(var(--depth, 0) * 14px); display: flex; align-items: center; gap: 2px; border-radius: var(--radius-sm); }
+.convo-row { position: relative; min-height: var(--dn-card-h, 40px); margin-bottom: var(--dn-row-gap, 3px); padding-left: calc(var(--depth, 0) * 14px); display: flex; align-items: center; gap: 2px; border-radius: var(--corner); }
 .convo-row { transition: background-color 140ms ease; }
 .convo-row:hover { background: var(--surface-hover); }
 .convo-row.active { background: var(--surface-selected); }
 .convo-twisty, .convo-twisty-space { width: 18px; height: 18px; flex: 0 0 18px; }
-.convo-twisty { position: relative; z-index: 1; padding: 0; display: grid; place-items: center; color: var(--text-3); border: 0; border-radius: 4px; background: transparent; cursor: pointer; }
+.convo-twisty { position: relative; z-index: 1; padding: 0; display: grid; place-items: center; color: var(--text-3); border: 0; border-radius: var(--corner); background: transparent; cursor: pointer; }
 .convo-twisty svg { transition: transform 120ms ease; }
 .convo-twisty.open svg { transform: rotate(90deg); }
 .convo-twisty:hover { color: var(--text-1); }
@@ -38,7 +38,8 @@
 .convo-row:hover .convo-actions, .convo-row:focus-within .convo-actions { opacity: 1; pointer-events: auto; }
 /* While the actions show, the time steps aside and the title stops short of them. */
 .convo-row.main:hover .convo-time, .convo-row.main:focus-within .convo-time { visibility: hidden; }
-.convo-row.main:hover .convo-open, .convo-row.main:focus-within .convo-open { padding-right: 82px; }
+/* Only the title line makes room for the ⋯; the second line and its status stay put (owner, 29 November 2026). */
+.convo-row.main:hover .convo-title-line, .convo-row.main:focus-within .convo-title-line { padding-right: 26px; }
 
 /* Branches drawn like a file tree: one guide down from under the parent's card and a
    rounded elbow into each child. --parent-depth is the parent row's depth. */
@@ -59,21 +60,21 @@
 .convo-children > .convo-item > .convo-row:not(.branch)::before { width: calc(var(--convo-indent) + 11px); }
 /* The trunk starts below the parent card, not inside it: nothing is drawn in a branch row, and the list of children
    starts a few pixels under it (FIX43, as in Claude Code's branch tree), so the line runs from the card's bottom edge down to each child. */
-.convo-action { width: 24px; height: 24px; padding: 0; display: grid; place-items: center; color: var(--text-3); border: 0; border-radius: 6px; background: transparent; cursor: pointer; }
+.convo-action { width: 24px; height: 24px; padding: 0; display: grid; place-items: center; color: var(--text-3); border: 0; border-radius: var(--corner); background: transparent; cursor: pointer; }
 .convo-action:hover:not(:disabled) { color: var(--text-1); background: var(--surface-selected-strong); }
 .convo-action.danger:hover:not(:disabled) { color: var(--danger-ink); }
 .convo-action:disabled { opacity: .4; cursor: default; }
-.convo-rename { min-width: 0; flex: 1; height: 28px; margin: 3px 4px 3px 0; padding: 0 8px; color: var(--text-1); border: 1px solid var(--line-focus); border-radius: var(--radius-sm); outline: none; background: var(--surface-input); font: inherit; font-size: var(--fs-sm); }
+.convo-rename { min-width: 0; flex: 1; height: 28px; margin: 3px 4px 3px 0; padding: 0 8px; color: var(--text-1); border: 1px solid var(--line-focus); border-radius: var(--corner); outline: none; background: var(--surface-input); font: inherit; font-size: var(--fs-sm); }
 .convo-open:focus-visible, .convo-twisty:focus-visible, .convo-action:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 @media (prefers-reduced-motion: reduce) { .convo-twisty svg, .convo-actions { transition: none; } }
 
 /* Finding and starting conversations (27 October 2026): a labelled New chat button, a filter once the list is long, and plain words for states that need the owner. */
 .convo-new-row { flex: 0 0 auto; padding: 0 10px 8px; display: flex; justify-content: center; }
-.convo-new { width: 100%; height: 32px; padding: 0 12px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; color: var(--text-2); border: 1px dashed var(--line-strong); border-radius: 10px; background: transparent; font: inherit; font-size: var(--fs-xs); font-weight: 500; white-space: nowrap; cursor: pointer; }
+.convo-new { width: 100%; height: 32px; padding: 0 12px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; color: var(--text-2); border: 1px dashed var(--line-strong); border-radius: var(--corner); background: transparent; font: inherit; font-size: var(--fs-xs); font-weight: 500; white-space: nowrap; cursor: pointer; }
 .convo-new:hover:not(:disabled) { color: var(--text-1); border-style: solid; background: var(--surface-hover); }
 .convo-new:disabled { cursor: default; opacity: .5; }
 .convo-new:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-.convo-filter { margin: 0 10px 8px; padding: 0 9px; height: 30px; display: flex; align-items: center; gap: 7px; color: var(--text-3); border: 1px solid var(--line); border-radius: var(--radius-sm); background: transparent; }
+.convo-filter { margin: 0 10px 8px; padding: 0 9px; height: 30px; display: flex; align-items: center; gap: 7px; color: var(--text-3); border: 1px solid var(--line); border-radius: var(--corner); background: transparent; }
 .convo-filter:focus-within { border-color: var(--line-focus); }
 .convo-filter input { min-width: 0; flex: 1; color: var(--text-1); border: 0; outline: 0; background: transparent; font: inherit; font-size: var(--fs-xs); }
 .convo-filter input::placeholder { color: var(--text-3); }
@@ -86,26 +87,27 @@
 .convo-new-row { flex-direction: column; align-items: stretch; gap: 4px; }
 .convo-new-split { display: flex; min-width: 0; }
 .convo-new-split .convo-new { flex: 1 1 auto; min-width: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
-.convo-new-pick { flex: 0 0 30px; height: 32px; padding: 0; display: grid; place-items: center; color: var(--text-3); border: 1px dashed var(--line-strong); border-left: 0; border-radius: 0 10px 10px 0; background: transparent; cursor: pointer; }
+.convo-new-pick { flex: 0 0 30px; height: 32px; padding: 0; display: grid; place-items: center; color: var(--text-3); border: 1px dashed var(--line-strong); border-left: 0; border-radius: 0 var(--corner) var(--corner) 0; background: transparent; cursor: pointer; }
 .convo-new-pick:hover:not(:disabled) { color: var(--text-1); border-style: solid; background: var(--surface-hover); }
 .convo-new-pick:disabled { cursor: default; opacity: .5; }
 .convo-new-pick:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .convo-project + .convo-project { margin-top: 6px; }
 .convo-project-head { display: flex; align-items: center; gap: 5px; min-width: 0; margin-right: 4px; }
 .convo-project-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.convo-project-tools { display: flex; gap: 1px; opacity: 0; transition: opacity 100ms ease; }
-.convo-project-head:hover .convo-project-tools, .convo-project-head:focus-within .convo-project-tools { opacity: 1; }
+.convo-project-end { position: relative; flex: 0 0 auto; width: 20px; height: 20px; display: grid; place-items: center; margin-left: auto; }
+.convo-project-tools { position: absolute; inset: 0; display: flex; opacity: 0; pointer-events: none; transition: opacity 100ms ease; }
+.convo-project-head:hover .convo-project-tools, .convo-project-head:has(:focus-visible) .convo-project-tools { opacity: 1; pointer-events: auto; }
+.convo-project-head:hover .convo-project-count, .convo-project-head:has(:focus-visible) .convo-project-count { opacity: 0; }
 .convo-project-tools .convo-action { width: 20px; height: 20px; }
 @media (prefers-reduced-motion: reduce) { .convo-project-tools { transition: none; } }
 .convo-project-head > :first-child { flex: 0 0 auto; }
-.convo-project-head > .convo-project-fold { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 5px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: var(--radius-sm, 6px); }
+.convo-project-head > .convo-project-fold { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 5px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: var(--corner)); }
 .convo-project-fold:focus-visible { box-shadow: var(--focus-ring); }
 .convo-project-fold > svg { flex: 0 0 auto; }
-.convo-project-count { flex: 0 0 auto; color: var(--text-2); font-size: var(--fs-2xs); }
+.convo-project-count { color: var(--text-3); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; transition: opacity 100ms ease; }
 
 /* 14 November 2026 (owner): one "More" button per row instead of four, and the
    title makes room for it so the two never overlap. Right-click opens the same menu. */
-.convo-row.main:hover .convo-open, .convo-row.main:focus-within .convo-open { padding-right: 32px; }
 .convo-title-line { min-width: 0; display: flex; align-items: center; gap: 5px; }
 .convo-title-line .convo-title { min-width: 0; flex: 1; }
 .mcp-mark { flex: 0 0 auto; display: inline-grid; place-items: center; color: var(--text-3); }
@@ -113,7 +115,7 @@
 
 /* Settled conversations (24 November 2026): a quiet, collapsed shelf at the foot of each project, as in T3 Code. */
 .convo-settled { margin-top: 4px; }
-.convo-settled-head { width: 100%; min-height: 26px; padding: 0 8px; display: flex; align-items: center; gap: 5px; color: var(--text-3); border: 0; border-radius: var(--radius-sm); background: none; font: inherit; font-size: var(--fs-xs); text-align: left; cursor: pointer; }
+.convo-settled-head { width: 100%; min-height: 26px; padding: 0 8px; display: flex; align-items: center; gap: 5px; color: var(--text-3); border: 0; border-radius: var(--corner); background: none; font: inherit; font-size: var(--fs-xs); text-align: left; cursor: pointer; }
 .convo-settled-head:hover { color: var(--text-2); background: var(--surface-hover); }
 .convo-settled-head:focus-visible { box-shadow: var(--focus-ring); }
 .convo-settled-head > svg { flex: 0 0 auto; }
@@ -127,3 +129,15 @@
 .convo-shelf-project { min-width: 0; display: inline-flex; align-items: center; gap: 4px; overflow: hidden; }
 .convo-shelf-project > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .convo-all-settled { margin: 2px 10px 6px; }
+
+/* Status icons in Employees mode, as in Professional mode (29 November 2026). */
+.convo-state, .team-row-state { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; margin-left: auto; color: var(--text-3); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
+.convo-state .pro-row-time, .team-row-state .pro-row-time { color: var(--text-3); font-size: var(--fs-2xs); }
+
+/* Second line: time and project on the left, the status (smaller) on the right. The ⋯ sits on the title line. */
+.convo-meta { width: 100%; min-width: 0; }
+.convo-meta > .convo-state { margin-left: auto; gap: 4px; }
+.convo-meta > .convo-state .pro-status { width: 14px; height: 14px; }
+.convo-meta > .convo-state .pro-status svg { width: 12px; height: 12px; }
+.convo-row .convo-actions { top: 4px; transform: none; }
+.convo-row:hover .convo-meta > .convo-state, .convo-row:focus-within .convo-meta > .convo-state { opacity: 1; }

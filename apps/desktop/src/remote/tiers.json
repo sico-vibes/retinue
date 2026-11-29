@@ -394,6 +394,20 @@
       "params": null
     },
     {
+      "method": "pi.signin.start",
+      "class": "never",
+      "minTier": null,
+      "why": "Signing Pi in to a provider opens a terminal window and a browser at the desktop, where only the owner can finish it.",
+      "params": null
+    },
+    {
+      "method": "pi.signin.logout",
+      "class": "never",
+      "minTier": null,
+      "why": "Signing Pi out of a provider is a desktop action, for the same reason signing in is.",
+      "params": null
+    },
+    {
       "method": "secret.request.list",
       "class": "never",
       "minTier": null,

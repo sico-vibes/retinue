@@ -1,6 +1,6 @@
 /* Phase 3: the diff layouts and line comments. The line colours are in styles.css. */
-.diff-mode { display: inline-flex; padding: 2px; gap: 2px; border-radius: var(--radius-sm); background: var(--surface-subtle); }
-.diff-mode button { height: 24px; padding: 0 9px; color: var(--text-3); border: 0; border-radius: 6px; background: transparent; font-size: var(--fs-2xs); cursor: pointer; }
+.diff-mode { display: inline-flex; padding: 2px; gap: 2px; border-radius: var(--corner); background: var(--surface-subtle); }
+.diff-mode button { height: 24px; padding: 0 9px; color: var(--text-3); border: 0; border-radius: var(--corner); background: transparent; font-size: var(--fs-2xs); cursor: pointer; }
 .diff-mode button:hover { color: var(--text-1); }
 .diff-mode button[aria-pressed="true"] { color: var(--text-1); background: var(--surface-raised); }
 .diff-mode button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
@@ -10,17 +10,17 @@
 .diff-line { position: relative; }
 
 /* In the gutter, so it stays on screen when a long line scrolls sideways. */
-.diff-comment-add { position: absolute; top: 0; left: 3px; display: grid; place-items: center; width: 20px; height: 19px; padding: 0; color: var(--text-3); border: 0; border-radius: 5px; background: var(--surface-raised); opacity: 0; cursor: pointer; }
+.diff-comment-add { position: absolute; top: 0; left: 3px; display: grid; place-items: center; width: 20px; height: 19px; padding: 0; color: var(--text-3); border: 0; border-radius: var(--corner); background: var(--surface-raised); opacity: 0; cursor: pointer; }
 .diff-line:hover > .diff-comment-add, .diff-split-cell:hover > .diff-comment-add, .diff-comment-add:focus-visible { opacity: 1; }
 .diff-comment-add:hover { color: var(--text-1); }
 .diff-comment-add:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
 .diff-comments { display: grid; gap: 6px; padding: 8px 12px 10px 104px; font-family: var(--font-ui); white-space: normal; background: var(--surface-subtle); }
-.diff-comment { display: flex; align-items: flex-start; gap: 8px; max-width: 640px; padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-raised); }
+.diff-comment { display: flex; align-items: flex-start; gap: 8px; max-width: 640px; padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--corner); background: var(--surface-raised); }
 .diff-comment p { flex: 1; margin: 0; color: var(--text-1); font-size: var(--fs-xs); line-height: 1.45; overflow-wrap: anywhere; }
 .diff-comment .icon-button { flex: none; width: 20px; height: 20px; }
 .diff-comment-composer { display: grid; gap: 6px; max-width: 640px; }
-.diff-comment-composer textarea { width: 100%; padding: 7px 9px; color: var(--text-1); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-raised); font: inherit; font-size: var(--fs-xs); resize: vertical; }
+.diff-comment-composer textarea { width: 100%; padding: 7px 9px; color: var(--text-1); border: 1px solid var(--line); border-radius: var(--corner); background: var(--surface-raised); font: inherit; font-size: var(--fs-xs); resize: vertical; }
 .diff-comment-composer textarea:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .diff-comment-actions { display: flex; justify-content: flex-end; gap: 6px; }
 

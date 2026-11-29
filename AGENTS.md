@@ -2,6 +2,15 @@
 
 **Every agent, whatever the model: before working in this repository, read `.claude/skills/retinue-development/SKILL.md` and the reference it points to for your task. Before you report a task done, update that skill with anything the task taught (a fix and its root cause, a changed design rule, a new pattern, a changed tool or gate), as its "Keep this skill current" section describes. If your sandbox is read-only, put the proposed update in your report.**
 
+# Amendment (29 November 2026): Pi signs in with the owner's account
+
+Owner decision of 29 November 2026 ("Yes, allow it", live session). It amends the 16 November "Pi, with keys held by Retinue" rule and "no copied provider authentication" for this path only. The rows are `docs/remote/THREAT_MODEL.md` P9 to P11.
+
+- **Pi's own login, in Pi's own hands.** For a provider Pi can sign in to with an account (Pi 1.5.2: Anthropic, OpenAI, OpenRouter, GitHub Copilot, xAI, Meta, Kimi For Coding), Settings may open a terminal window running `pi auth login <provider>`. Pi opens the browser and keeps what it gets in its own `auth.json` (`PI_CODING_AGENT_DIR`, default `~/.pi/agent`).
+- **Retinue never holds it.** Retinue reads only which provider names have an entry in that file, never a value, and signs out with `pi auth logout <provider>`. It never copies, stores, logs, backs up or forwards the credential, and never passes it to any child but Pi, which reads it itself.
+- **The owner checks the terms.** Using a subscription through Pi is the owner's choice under each provider's own terms; the Settings page says so.
+- **Desktop only.** `pi.signin.*` is `tiers.json` class `never`.
+
 # Amendment (28 November 2026): Retinue Web, the main window in a local browser
 
 Owner decision of 28 November 2026 ("approve", live session, after Grey's report in `docs/research/web-version/`). It amends the 17 October Remote amendment's "The daemon API is unchanged… its listeners stay on `127.0.0.1`, protected by the capability" for this path only. The lane adds its rows to `docs/remote/THREAT_MODEL.md`.

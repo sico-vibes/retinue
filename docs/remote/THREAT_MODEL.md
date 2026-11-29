@@ -388,6 +388,9 @@ Owner amendment of 16 November 2026 in `AGENTS.md` ("Pi, with keys held by Retin
 | P6 | A key crossing to a paired device | `pi.providers`, `pi.key.set`, `pi.key.delete` and `pi.key.test` are `tiers.json` class `never`; no `pi.*` event exists | None expected |
 | P7 | A project folder loading its own Pi extensions or settings into a bot | Pi is started with `--no-approve`, because a non-interactive Pi cannot ask whether to trust a folder; `AGENTS.md` and `CLAUDE.md` still load as context | Context files are still untrusted input, as Pi's own security page says |
 | P8 | A Pi child acting beyond what the owner expects | Pi has no per-tool approval prompt, so Retinue does not claim any: the runtime row says `permissions: false` and no card is shown. Pi runs with the owner's OS permissions, like the other CLIs | The approval brake that exists for Claude Code, Codex and ACP agents does not exist for a Pi bot |
+| P9 | **Pi signs in with the owner's account** (29 November 2026): a subscription credential on the host | Pi's own `pi auth login` gets and keeps it in Pi's `auth.json`; Retinue reads only which provider names have an entry (`IgnoredAny`, so no value is built) and never copies, stores, logs or forwards it | Anything that can read the owner's home folder can read Pi's file, as with every CLI's sign-in; the provider's terms on third-party use are the owner's to check |
+| P10 | A sign-in started from somewhere other than the desktop | `pi.signin.start` and `pi.signin.logout` are `tiers.json` class `never`; the window opens on the host's own screen | None expected |
+| P11 | A sign-in window left running | The child is detached from the daemon's output and killed after 15 minutes | Pi's browser callback listener lives as long as the window |
 
 ## 21. Chat channels to the CEO: Telegram and WhatsApp (16 November 2026)
 

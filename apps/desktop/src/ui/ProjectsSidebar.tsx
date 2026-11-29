@@ -9,7 +9,7 @@ import { isSettled, useSettledChoices } from './settledStore'
 import { useQueueWaiting, waitingLabel } from './queueOverview'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { BellRing, ChevronRight, CircleAlert, Copy, Plus } from 'lucide-react'
+import { BellRing, ChevronRight, CircleAlert, Copy, Plus, FolderOpen } from 'lucide-react'
 import type { Agent, Project, Session } from '../types'
 import { rpc } from '../tauri'
 import { BlobCanvas } from '../blob/BlobCanvas'
@@ -27,6 +27,7 @@ import { TeamMenu, type MenuItem } from './TeamSidebar'
 import { latestTurnStop, turnStopCopy } from './conversation'
 import { useTooltip } from './useTooltip'
 import './projectsSidebar.css'
+import { EmptyState } from './EmptyState'
 
 const FOLDED_KEY = 'retinue.sidebar.foldedProjects'
 const RECENT_PER_BOT = 4
@@ -217,7 +218,7 @@ export function ProjectsSidebar({ agents, projects, sessions, members = null, se
         </Collapse>
       </section>
     })}
-    {blocks.length === 0 && <p className="team-group-empty">No projects yet.</p>}
+    {blocks.length === 0 && <EmptyState icon={FolderOpen}>No projects yet.</EmptyState>}
     <button type="button" className="team-hidden-toggle" onClick={onCreateProject}><Plus size={13} aria-hidden="true" />New project</button>
     {menu && <TeamMenu label={menu.label} position={menu} items={menu.items} onClose={closeMenu} />}
   </div>

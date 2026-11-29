@@ -272,11 +272,13 @@ function rows(host: ParentNode) {
 }
 
 function buttonNamed(root: ParentNode, name: string) {
-  return [...root.querySelectorAll('button')].find((button) => (button.textContent ?? '').replace(/\s+/g, ' ').trim() === name || button.getAttribute('aria-label') === name)
+  // Menus draw at the page root, so a name not found in the app is looked for in the whole page.
+  const named = (button: Element) => (button.textContent ?? '').replace(/\s+/g, ' ').trim() === name || button.getAttribute('aria-label') === name
+  return [...root.querySelectorAll('button')].find(named) ?? [...document.querySelectorAll('button')].find(named)
 }
 
 function menuItem(root: ParentNode, name: string) {
-  return [...root.querySelectorAll('[role="menuitem"]')].find((item) => (item.textContent ?? '').replace(/\s+/g, ' ').trim() === name)
+  return [...(root.ownerDocument ?? document).querySelectorAll('[role="menuitem"]')].find((item) => (item.textContent ?? '').replace(/\s+/g, ' ').trim() === name)
 }
 
 
@@ -442,7 +444,7 @@ describe('blob roster and editor', () => {
     await view.settle()
     // The plus opens Hire / Create your own / New project (owner, 9 November 2026).
     await click(buttonNamed(view.host, 'New project or employee'))
-    await click([...view.host.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent?.includes('Create your own employee')))
+    await click([...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent?.includes('Create your own employee')))
     await click(buttonNamed(view.host, 'Show all settings'))
     expect(view.host.textContent).toContain('Enter a name.')
     const save = [...view.host.querySelectorAll('button')].find((button) => button.classList.contains('primary-button') && button.textContent?.includes('Create employee'))
@@ -480,7 +482,7 @@ describe('blob roster and editor', () => {
     await view.settle()
     // The plus opens Hire / Create your own / New project (owner, 9 November 2026).
     await click(buttonNamed(view.host, 'New project or employee'))
-    await click([...view.host.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent?.includes('Create your own employee')))
+    await click([...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent?.includes('Create your own employee')))
     await click(buttonNamed(view.host, 'Show all settings'))
     await typeInto(field(view.host, 'Name') as HTMLInputElement, 'Fresh blob')
     const save = [...view.host.querySelectorAll('button')].find((button) => button.classList.contains('primary-button') && button.textContent?.includes('Create employee'))
@@ -793,7 +795,7 @@ describe('blob roster and editor', () => {
     await view.settle()
     // The plus opens Hire / Create your own / New project (owner, 9 November 2026).
     await click(buttonNamed(view.host, 'New project or employee'))
-    await click([...view.host.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent?.includes('Create your own employee')))
+    await click([...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent?.includes('Create your own employee')))
     await click(buttonNamed(view.host, 'Show all settings'))
     await typeInto(field(view.host, 'Name') as HTMLInputElement, 'Fresh blob')
     const save = [...view.host.querySelectorAll('button')].find((button) => button.classList.contains('primary-button') && button.textContent?.includes('Create employee'))
@@ -882,7 +884,7 @@ describe('blob roster and editor', () => {
     const view = startApp()
     await view.settle()
     await openMenu(rows(view.host)[1]!)
-    expect(view.host.querySelector('[role="menu"]')?.getAttribute('aria-label')).toBe('Codex actions')
+    expect(document.querySelector('[role="menu"]')?.getAttribute('aria-label')).toBe('Codex actions')
     await click(menuItem(view.host, 'Pin'))
     expect([...view.host.querySelectorAll('.team-group[aria-label="Pinned"] .team-row strong')].map((node) => node.textContent)).toEqual(['Codex'])
     await openMenu(view.host.querySelector<HTMLButtonElement>('.team-group[aria-label="Pinned"] .team-row')!)
@@ -901,14 +903,14 @@ describe('blob roster and editor', () => {
     await view.settle()
     await openMenu(view.host.querySelector<HTMLButtonElement>('.team-row[data-agent-id="agent-codex"]')!)
     await click(menuItem(view.host, 'Default project'))
-    const target = [...view.host.querySelectorAll<HTMLButtonElement>('.team-submenu [role="menuitemradio"]')].find((item) => item.textContent?.includes('Board'))
+    const target = [...document.querySelectorAll<HTMLButtonElement>('.team-submenu [role="menuitemradio"]')].find((item) => item.textContent?.includes('Board'))
     await click(target)
     await view.settle()
     expect(h.rpc).toHaveBeenCalledWith('agent.team.update', { agentId: 'agent-codex', projectId: 'project-board' })
     // The bot stays in the one roster; the submenu now marks Board as where its conversations start.
     await openMenu(view.host.querySelector<HTMLButtonElement>('.team-row[data-agent-id="agent-codex"]')!)
     await click(menuItem(view.host, 'Default project'))
-    const checked = [...view.host.querySelectorAll<HTMLButtonElement>('.team-submenu [role="menuitemradio"][aria-checked="true"]')].map((item) => item.textContent)
+    const checked = [...document.querySelectorAll<HTMLButtonElement>('.team-submenu [role="menuitemradio"][aria-checked="true"]')].map((item) => item.textContent)
     expect(checked).toEqual(['Board'])
   })
 
@@ -1615,7 +1617,7 @@ describe('opt-in conversation experiments', () => {
     const view = startApp(); await view.settle()
     const latestUser = [...view.host.querySelectorAll<HTMLElement>('.message-row.user')].at(-1)!
     await act(async () => latestUser.dispatchEvent(new MouseEvent('contextmenu', { bubbles:true, cancelable:true, clientX:240, clientY:160 })))
-    expect(view.host.querySelector('[role="menu"]')?.textContent).toContain('Edit as a new draft')
+    expect(document.querySelector('[role="menu"]')?.textContent).toContain('Edit as a new draft')
     await press(document.activeElement!, 'ArrowDown')
     expect(document.activeElement?.textContent).toContain('Edit as a new draft')
     await press(document.activeElement!, 'ArrowUp')
@@ -1746,7 +1748,7 @@ describe('opt-in conversation experiments', () => {
       return original(method, params)
     })
     const view = startApp(); await view.settle()
-    await click(buttonNamed(view.host, 'Revert')); await view.settle()
+    await click(buttonNamed(view.host, 'Undo a.ts')); await view.settle()
     await click(buttonNamed(view.host, 'Revert change')); await view.settle()
     expect(view.host.textContent).toContain('The saved diff was clipped or incomplete')
     expect(view.host.querySelector('.change-review')).not.toBeNull()
@@ -1755,11 +1757,11 @@ describe('opt-in conversation experiments', () => {
   it('requires confirmation for Revert and remembers Keep within a session', async () => {
     prepare(true)
     const view = startApp(); await view.settle()
-    await click(buttonNamed(view.host, 'Revert')); await view.settle()
+    await click(buttonNamed(view.host, 'Undo a.ts')); await view.settle()
     expect(h.rpc.mock.calls.some(([method]) => method === 'file.revert')).toBe(false)
     expect(view.host.querySelector('[role="dialog"]')?.textContent).toContain('Revert a.ts?')
     await click(buttonNamed(view.host, 'Keep it')); await view.settle()
-    await click(buttonNamed(view.host, 'Keep')); await view.settle()
+    await click(buttonNamed(view.host, 'Keep a.ts')); await view.settle()
     expect(view.host.querySelector('.change-review')).toBeNull()
     await click(view.host.querySelector('button.sidebar-search'))
     await press(document.body, 'Escape')

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Check, Copy, Globe, Laptop, Monitor, Pencil, RefreshCw, Smartphone, Tablet, Wifi, X } from 'lucide-react'
+import { Check, Copy, Globe, Laptop, Monitor, Pencil, RefreshCw, Smartphone, Tablet, Wifi, X, History } from 'lucide-react'
 import { useRemote } from '../remote/useRemote'
 import { REMOTE_TIERS, type DeviceKind, type RemoteActivityEntry, type RemoteDevice, type RemoteTailscaleState, type RemoteTier } from '../remote/remoteContract'
 import { previewMode, rpc } from '../tauri'
@@ -11,6 +11,7 @@ import { QrGlyph } from './QrGlyph'
 import { useEntityNoun } from './vocabulary'
 import { NativeAccountGroup, NativeAddresses, NativeConnectivityGroup, NativePortRow, RemoteMethodSwitch } from './NativeRemote'
 import './remoteSettings.css'
+import { EmptyState } from './EmptyState'
 
 const TIER_LABEL: Record<RemoteTier, string> = { viewer: 'View only', chat: 'Chat', operator: 'Chat and approve' }
 const TIER_HINT: Record<RemoteTier, string> = {
@@ -243,7 +244,7 @@ export function RemoteSettings({ onOpenPower }: { onOpenPower?: () => void }) {
     </SettingsGroup>}
 
     {on && <SettingsGroup title={`Devices (${state.devices.length})`}>
-      {state.devices.length === 0 && <p className="settings-empty">No devices yet. Pair one above and it will appear here.</p>}
+      {state.devices.length === 0 && <EmptyState icon={Smartphone}>No devices yet. Pair one above and it will appear here.</EmptyState>}
       {state.devices.map((device) => <DeviceRow key={device.id} device={device} now={now} busy={state.busy} tierOptions={tierOptions} approvalsOn={approvalsOn}
         onTier={(tier) => void remote.updateDevice(device.id, { tier })}
         onRename={(name) => void remote.updateDevice(device.id, { name })}
@@ -271,7 +272,7 @@ export function RemoteSettings({ onOpenPower }: { onOpenPower?: () => void }) {
 
     {on && <SettingsGroup title="Recent activity">
       {state.activity.length === 0
-        ? <p className="settings-empty">Nothing yet. Connections, pairings and approvals show up here. Message text never does.</p>
+        ? <EmptyState icon={History}>Nothing yet. Connections, pairings and approvals show up here. Message text never does.</EmptyState>
         : <ul className="remote-activity">{state.activity.slice(0, 8).map((entry) => <ActivityLine key={entry.id} entry={entry} now={now} />)}</ul>}
     </SettingsGroup>}
 

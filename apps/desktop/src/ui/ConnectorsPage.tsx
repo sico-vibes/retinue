@@ -11,6 +11,8 @@ import { SegmentedControl } from './SegmentedControl'
 import { openSafeLink } from './openSafeLink'
 import './accounts.css'
 import './connectors.css'
+import { EmptyState } from './EmptyState'
+import { ServiceLogo } from './ServiceLogo'
 
 export type Connector = { id: string; name: string; url: string; auth: 'none' | 'token' | 'oauth'; enabled: boolean; status: 'ok' | 'error' | 'unchecked'; detail: string | null; toolCount: number | null; unattended: 'off' | 'readOnly'; lastCheckedAt: string | null }
 export type ConnectorTool = { name: string; title: string | null; description: string; readOnly: boolean | null; rule: 'ask' | 'allow' | 'deny' }
@@ -120,7 +122,7 @@ function ConnectorRow({ connector, busy, run, signIn }: { connector: Connector; 
   return <div className={`connector-row${connector.enabled ? '' : ' is-off'}`}>
     <div className="connector-row-main">
       <button type="button" className="icon-button" aria-expanded={open} aria-label={`${open ? 'Hide' : 'Show'} ${connector.name}'s tools`} onClick={() => setOpen((value) => !value)}>{open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}</button>
-      <span className={`connector-dot status-${connector.enabled ? connector.status : 'off'}`} aria-hidden="true" />
+      <ServiceLogo name={connector.name} url={connector.url} size={24} status={connector.enabled ? connector.status : 'off'} />
       <span className="account-row-copy"><strong>{connector.name}</strong><small title={connector.url}>{connectorStatusLine(connector)} · {connector.url.replace(/^https?:\/\//, '')}</small></span>
       <button type="button" className="icon-button" aria-label={`Check ${connector.name} again`} title="Check again" disabled={busy} onClick={() => run('connector.test', { id: connector.id })}><RefreshCw size={14} aria-hidden="true" /></button>
       <button type="button" role="switch" aria-checked={connector.enabled} aria-label={`Use ${connector.name}`} className={`toggle ${connector.enabled ? 'on' : ''}`} disabled={busy} onClick={() => run('connector.update', { id: connector.id, enabled: !connector.enabled })}><i /></button>
@@ -175,7 +177,7 @@ export function ConnectorsPage() {
     {problem && <p className="new-project-error" role="alert">{problem}</p>}
     <SettingsGroup title="Connected" action={!adding && <button type="button" className="secondary-button small connector-add" onClick={() => setAdding({ preset: null })}><Plus size={13} aria-hidden="true" />Add a server</button>}>
       {state === null && <p className="settings-empty">Loading…</p>}
-      {state !== null && !state.connectors.length && !adding && <p className="settings-empty">Nothing connected yet. Pick an app below or add any MCP server.</p>}
+      {state !== null && !state.connectors.length && !adding && <EmptyState icon={Plug}>Nothing connected yet. Pick an app below or add any MCP server.</EmptyState>}
       {state?.connectors.map((connector) => <ConnectorRow key={connector.id} connector={connector} busy={busy} run={run} signIn={signIns[connector.id] ?? null} />)}
       {adding && <AddForm key={adding.preset?.id ?? 'custom'} preset={adding.preset} busy={busy} onCancel={() => setAdding(null)} onAdd={(body) => {
         if (!body.oauth) { run('connector.add', { name: body.name, url: body.url, ...(body.token ? { token: body.token } : {}) }, () => setAdding(null)); return }
@@ -189,7 +191,7 @@ export function ConnectorsPage() {
     </SettingsGroup>
     {suggestions.length > 0 && <SettingsGroup title="Apps with an official server">
       <div className="connector-catalogue">
-        {suggestions.map((entry) => <button key={entry.id} type="button" className="connector-suggestion" onClick={() => setAdding({ preset: entry })}><Plug size={14} aria-hidden="true" /><span>{entry.name}</span></button>)}
+        {suggestions.map((entry) => <button key={entry.id} type="button" className="connector-suggestion" onClick={() => setAdding({ preset: entry })}><ServiceLogo id={entry.id} name={entry.name} size={18} /><span>{entry.name}</span></button>)}
       </div>
     </SettingsGroup>}
   </>

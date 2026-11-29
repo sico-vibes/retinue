@@ -1,0 +1,22 @@
+/* File-type colours, close to the usual editor ones and readable on dark and light surfaces. */
+.file-type-icon { flex: 0 0 auto; color: var(--text-3); }
+.file-type-icon.tone-ts { color: #3b82c4; }
+.file-type-icon.tone-js { color: #c9a227; }
+.file-type-icon.tone-rs { color: #d0743c; }
+.file-type-icon.tone-go { color: #2fa7c9; }
+.file-type-icon.tone-py { color: #4b8bbe; }
+.file-type-icon.tone-rb, .file-type-icon.tone-java { color: #c4473a; }
+.file-type-icon.tone-swift { color: #e5683a; }
+.file-type-icon.tone-c, .file-type-icon.tone-cs { color: #6b8fd6; }
+.file-type-icon.tone-php { color: #8a8fd1; }
+.file-type-icon.tone-css { color: #9b6bd6; }
+.file-type-icon.tone-html { color: #e06c3c; }
+.file-type-icon.tone-vue { color: #3fb27f; }
+.file-type-icon.tone-sql { color: #d18b47; }
+.file-type-icon.tone-json { color: #c9a227; }
+.file-type-icon.tone-config { color: #8c96a3; }
+.file-type-icon.tone-md { color: #5c9fd6; }
+.file-type-icon.tone-shell { color: #4fb36b; }
+.file-type-icon.tone-image { color: #3fb27f; }
+.file-type-icon.tone-media { color: #c75fa3; }
+.file-type-icon.tone-sheet { color: #3fa46b; }

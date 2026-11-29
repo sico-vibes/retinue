@@ -15,8 +15,10 @@ export function usePopoverDismiss(open: boolean, rootRef: RefObject<HTMLElement 
   closeRef.current = close
   useEffect(() => {
     if (!open) return
-    const onPointerDown = (event: PointerEvent) => { if (!rootRef.current?.contains(event.target as Node)) closeRef.current(false) }
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeRef.current(true) } }
+    // A dropdown opened inside the popover draws its list at the page root; using it is still inside the popover.
+    const inOwnMenu = (target: EventTarget | null) => target instanceof Element && (!!target.closest('.select-menu, .select-list, [role="listbox"]') || (!!rootRef.current?.contains(target) && target.closest('[aria-expanded="true"]') !== null && !!document.querySelector('.select-menu, .select-list')))
+    const onPointerDown = (event: PointerEvent) => { if (!rootRef.current?.contains(event.target as Node) && !inOwnMenu(event.target)) closeRef.current(false) }
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') { if (inOwnMenu(document.activeElement)) return; event.preventDefault(); event.stopPropagation(); closeRef.current(true) } }
     const onBlur = () => closeRef.current(false)
     document.addEventListener('pointerdown', onPointerDown, true)
     document.addEventListener('keydown', onKeyDown, true)

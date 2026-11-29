@@ -38,7 +38,7 @@
 .lattice-loader__cell {
   width: var(--ll-cell);
   height: var(--ll-cell);
-  border-radius: max(1px, calc(var(--ll-cell) * 0.25));
+  border-radius: max(var(--corner), calc(var(--ll-cell) * 0.25));
   background: var(--ll-color);
   opacity: var(--ll-idle);
 }

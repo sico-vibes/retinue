@@ -37,12 +37,12 @@
   --z-shadow-thumb: 0 1px 2.5px rgb(0 0 0 / .2), 0 0 0 .5px rgb(0 0 0 / .07);
 
   /* Radii by job. Retinue keeps rounded rectangles where Zephium uses a capsule. */
-  --z-radius-row: 12px;
-  --z-radius-control: 10px;
-  --z-radius-card: 18px;
-  --z-radius-panel: 22px;
-  --z-radius-menu: 10px; --z-radius-menu-item: 6px;
-  --z-radius-pane: 12px;
+  --z-radius-row: var(--corner);
+  --z-radius-control: var(--corner);
+  --z-radius-card: var(--corner);
+  --z-radius-panel: var(--corner);
+  --z-radius-menu: var(--corner); --z-radius-menu-item: var(--corner);
+  --z-radius-pane: var(--corner);
 
   /* Motion: named by purpose. Leaving is always quicker than arriving. */
   --z-instant: 70ms;
@@ -132,15 +132,15 @@
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .conversations-panel,
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .context-pane { background: transparent; border: 0; box-shadow: none; backdrop-filter: none; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .conversations-panel { margin-left: 8px; }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .conversation-pane { margin-left: 8px; min-width: 0; border-radius: var(--z-radius-pane); background: var(--z-page); overflow: hidden; border: 0; box-shadow: none; animation: z-stage-in var(--z-page-motion) var(--z-ease-emphasized) backwards; transform-origin: 50% 40%; }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .app-shell.inspector-open .context-pane { margin-left: 8px; border-radius: var(--z-radius-pane); background: var(--z-page); overflow: hidden; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .conversation-pane { margin-left: 8px; min-width: 0; border-radius: var(--corner); background: var(--z-page); overflow: hidden; border: 0; box-shadow: none; animation: z-stage-in var(--z-page-motion) var(--z-ease-emphasized) backwards; transform-origin: 50% 40%; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .app-shell.inspector-open .context-pane { margin-left: 8px; border-radius: var(--corner); background: var(--z-page); overflow: hidden; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .chat-header,
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .convo-head,
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sidebar-top { border: 0; background: transparent; }
 @keyframes z-stage-in { from { opacity: 0; scale: .985; } }
 
 /* ── Sidebar and conversation rows: 12px plates, fill only, a rim when current ── */
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.ps-bot, .ps-convo, .bot-row, .convo-row, .sidebar-search, .convo-new, .foot-row, .remote-chip) { border-radius: var(--z-radius-row); transition: background-color var(--z-instant) linear, box-shadow var(--z-fast) var(--z-ease-out); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.ps-bot, .ps-convo, .bot-row, .convo-row, .sidebar-search, .convo-new, .foot-row, .remote-chip) { border-radius: var(--corner); transition: background-color var(--z-instant) linear, box-shadow var(--z-fast) var(--z-ease-out); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.ps-bot, .ps-convo, .bot-row, .convo-row, .foot-row, .remote-chip):hover { background: var(--z-row-hover); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.ps-bot, .ps-convo, .bot-row, .convo-row):active { background: var(--z-row-pressed); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.ps-bot.selected, .ps-convo.selected, .bot-row.selected, .convo-row.active) { background: var(--z-row-active); box-shadow: var(--z-row-rim); }
@@ -152,17 +152,17 @@
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .convo-new:hover,
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .convo-new-pick:hover { background: var(--z-fill-hover); color: var(--text-1); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .convo-new-split { border: 0; gap: 2px; }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .convo-new-split .convo-new { border-radius: var(--z-radius-row) 4px 4px var(--z-radius-row); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .convo-new-split .convo-new-pick { border-radius: 4px var(--z-radius-row) var(--z-radius-row) 4px; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .convo-new-split .convo-new { border-radius: var(--corner) var(--corner) var(--corner) var(--corner); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .convo-new-split .convo-new-pick { border-radius: var(--corner) var(--corner) var(--corner) var(--corner); }
 
 /* Section heads and segmented switches in the column */
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.ps-project-head, .convo-project-head, .team-group h3) { color: var(--text-3); font-weight: 500; }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sidebar-view-switch { background: var(--z-fill); border: 0; border-radius: var(--z-radius-row); padding: 3px; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sidebar-view-switch { background: var(--z-fill); border: 0; border-radius: var(--corner); padding: 3px; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sidebar-view-switch [aria-pressed="true"],
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sidebar-view-switch .active { background: var(--z-control-hover); box-shadow: var(--z-shine-top); border-radius: 9px; color: var(--text-1); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sidebar-view-switch .active { background: var(--z-control-hover); box-shadow: var(--z-shine-top); border-radius: var(--corner); color: var(--text-1); }
 
 /* Icon buttons: flat, muted at rest, a fill plate on hover */
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .icon-button { border: 0; background: transparent; color: var(--text-2); border-radius: var(--z-radius-control); transition: background-color var(--z-instant) linear, color var(--z-instant) linear; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .icon-button { border: 0; background: transparent; color: var(--text-2); border-radius: var(--corner); transition: background-color var(--z-instant) linear, color var(--z-instant) linear; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .icon-button:hover { background: var(--z-fill-hover); color: var(--text-1); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .icon-button:active { background: var(--z-fill-pressed); }
 
@@ -186,7 +186,7 @@
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sidebar > .sidebar-usage-root .foot-row-label { display: none; }
 
 /* The plate: 40px, a rounded rectangle (Retinue keeps circles for badges only), one inner top light. */
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .profile-button { width: 40px; height: 40px; padding: 0; justify-content: center; border-radius: var(--z-radius-row); background: var(--z-row-active); box-shadow: var(--z-shine-top); transition: background-color var(--z-fast) var(--z-ease-out), scale var(--z-slow) var(--z-ease-out); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .profile-button { width: 40px; height: 40px; padding: 0; justify-content: center; border-radius: var(--corner); background: var(--z-row-active); box-shadow: var(--z-shine-top); transition: background-color var(--z-fast) var(--z-ease-out), scale var(--z-slow) var(--z-ease-out); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .profile-button:hover,
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .profile-button.open { background: var(--z-row-pressed); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .profile-button:active { scale: .94; transition-duration: var(--z-instant); }
@@ -196,11 +196,11 @@
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .profile-button .profile-avatar .presence { right: 3px; bottom: 3px; border-color: var(--z-chrome); }
 
 /* The stack: rises out of the plate, nearest row first, the name last. */
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .profile-menu.menu-surface { position: absolute; z-index: 50; bottom: calc(100% + 8px); left: 0; right: auto; min-width: 232px; max-height: calc(100vh - 120px); overflow: auto; overscroll-behavior: contain; padding: 6px; display: grid; gap: 0; border: 0; border-radius: var(--z-radius-menu); background: var(--z-menu); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); box-shadow: var(--z-shadow-menu), var(--z-shine-top); transform-origin: bottom left; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .profile-menu.menu-surface { position: absolute; z-index: 50; bottom: calc(100% + 8px); left: 0; right: auto; min-width: 232px; max-height: calc(100vh - 120px); overflow: auto; overscroll-behavior: contain; padding: 6px; display: grid; gap: 0; border: 0; border-radius: var(--corner); background: var(--z-menu); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); box-shadow: var(--z-shadow-menu), var(--z-shine-top); transform-origin: bottom left; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .profile-menu.is-open { animation: z-menu-fade-in var(--z-base) var(--z-ease-smooth) both, z-menu-rise-in var(--z-page-motion) var(--z-ease-smooth) both; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .profile-menu.is-closing { pointer-events: none; animation: z-menu-out var(--z-fast) var(--z-ease-smooth) forwards; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .profile-menu.is-open > * { animation: z-row-in var(--z-page-motion) var(--z-ease-smooth) both; animation-delay: calc(var(--step, 0) * 22ms); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .profile-menu .menu-item { min-height: 34px; padding: 6px 8px; gap: 10px; border-radius: var(--z-radius-menu-item); font-size: 13px; font-weight: 450; color: var(--text-1); background: transparent; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .profile-menu .menu-item { min-height: 34px; padding: 6px 8px; gap: 10px; border-radius: var(--corner); font-size: 13px; font-weight: 450; color: var(--text-1); background: transparent; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .profile-menu .menu-item > svg { width: 16px; color: var(--text-2); transition: color var(--z-instant) linear; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .profile-menu .menu-item:is(:hover, :focus-visible) { background: var(--z-row-active); outline: none; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .profile-menu .menu-item:is(:hover, :focus-visible) > svg { color: var(--text-1); }
@@ -236,14 +236,14 @@
 /* ── Lines that Zephium's chrome does without ── */
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sidebar { border-right: 0; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .conversation-crumb { border-left-color: transparent; }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .composer-box { border: 0; border-radius: var(--z-radius-card); background: var(--z-surface); box-shadow: var(--z-shine-top); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .turn-plan { border: 0; border-radius: var(--z-radius-card); background: var(--z-surface); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .composer-box { border: 0; border-radius: var(--corner); background: var(--z-surface); box-shadow: var(--z-shine-top); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .turn-plan { border: 0; border-radius: var(--corner); background: var(--z-surface); }
 
 /* ── Settings as a full window: the column becomes the settings list, the page pane holds the page ── */
 .settings-nav-title { display: none; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sheet-backdrop.settings-backdrop { padding: 8px; display: block; background: var(--z-chrome); backdrop-filter: none; animation: z-menu-fade-in var(--z-base) var(--z-ease-out) both; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-sheet { width: 100%; height: 100%; max-width: none; max-height: none; grid-template-columns: 240px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); column-gap: 8px; border: 0; border-radius: 0; background: transparent; box-shadow: none; backdrop-filter: none; animation: none; }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-sheet::before { content: ""; grid-column: 2; grid-row: 1 / 3; border-radius: var(--z-radius-pane); background: var(--z-page); animation: z-stage-in var(--z-page-motion) var(--z-ease-emphasized) backwards; transform-origin: 50% 40%; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-sheet::before { content: ""; grid-column: 2; grid-row: 1 / 3; border-radius: var(--corner); background: var(--z-page); animation: z-stage-in var(--z-page-motion) var(--z-ease-emphasized) backwards; transform-origin: 50% 40%; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-sheet > .settings-page-head,
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-sheet > .settings-content { grid-column: 2; position: relative; z-index: 1; padding-inline: max(clamp(22px, 5vw, 60px), calc((100% - 850px) / 2)); animation: z-stage-in var(--z-page-motion) var(--z-ease-emphasized) backwards; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-sheet > .settings-page-head { grid-row: 1; padding-top: 52px; padding-bottom: 6px; }
@@ -254,9 +254,9 @@
 /* The list column */
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-nav { grid-column: 1; grid-row: 1 / 3; padding: 0 0 8px; gap: 2px; border: 0; background: transparent; animation: z-nav-in var(--z-page-motion) var(--z-ease-emphasized) backwards; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-nav-title { display: block; padding: 14px 10px 12px; color: var(--text-1); font-size: 13px; font-weight: 600; }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-nav .settings-search { margin: 0 0 6px; height: 28px; border: 0; border-radius: var(--z-radius-control); background: var(--z-field); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-nav .settings-search { margin: 0 0 6px; height: 28px; border: 0; border-radius: var(--corner); background: var(--z-field); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-nav-label { margin: 16px 0 4px; padding: 0 10px; color: var(--text-3); font-size: 12px; font-weight: 500; }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-nav button { height: 32px; padding: 0 10px; gap: 10px; border-radius: var(--z-radius-row); color: var(--text-1); font-size: 13px; font-weight: 450; transition: background-color var(--z-instant) linear; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-nav button { height: 32px; padding: 0 10px; gap: 10px; border-radius: var(--corner); color: var(--text-1); font-size: 13px; font-weight: 450; transition: background-color var(--z-instant) linear; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-nav button svg { width: 16px; height: 16px; color: var(--text-2); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-nav button:hover { background: var(--z-row-hover); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-nav button.selected { background: var(--z-row-active); box-shadow: var(--z-row-rim); font-weight: 550; }
@@ -266,7 +266,7 @@
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-sheet .settings-group { margin-top: 34px; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-sheet .settings-group-head { margin: 0 0 10px; padding: 0 16px; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-sheet .settings-group-head h3 { color: var(--text-1); font-size: 14px; font-weight: 600; }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-sheet .settings-card { border-radius: var(--z-radius-card); background: var(--z-surface); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-sheet .settings-card { border-radius: var(--corner); background: var(--z-surface); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-sheet .settings-row { min-height: 58px; padding: 12px 18px; gap: 24px; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-sheet .settings-card > * + * { position: relative; border-top: 0; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-sheet .settings-card > * + *::before { content: ""; position: absolute; top: 0; left: 16px; right: 0; height: 1px; background: var(--line); pointer-events: none; }
@@ -295,19 +295,19 @@
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .rail-remote .toggle.small.on > i { translate: 12px 0; }
 
 /* ── Select: a filled 24px trigger with a double chevron; a solid menu of 34px rows ── */
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .select-trigger { height: 26px; min-width: 0; padding: 0 8px 0 10px; gap: 8px; border: 0; border-radius: var(--z-radius-control); background: var(--z-row-active); box-shadow: var(--z-shine-top); color: var(--text-1); font-size: 12px; font-weight: 450; transition: background-color var(--z-instant) linear, scale var(--z-base) var(--z-ease-out); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .select-trigger { height: 26px; min-width: 0; padding: 0 8px 0 10px; gap: 8px; border: 0; border-radius: var(--corner); background: var(--z-row-active); box-shadow: var(--z-shine-top); color: var(--text-1); font-size: 12px; font-weight: 450; transition: background-color var(--z-instant) linear, scale var(--z-base) var(--z-ease-out); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .select-trigger:hover:not(:disabled),
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .select.open .select-trigger { background: var(--z-row-pressed); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .select-trigger:active:not(:disabled) { scale: .97; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .select-trigger > svg { color: var(--text-2); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .select.muted .select-trigger { color: var(--text-1); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .select.field .select-trigger { height: 34px; border: 0; background: var(--z-field); box-shadow: none; font-size: 13px; }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.select-menu, .menu-surface:not(.profile-menu)) { padding: 6px; border: 0; border-radius: var(--z-radius-menu); background: var(--z-float); box-shadow: var(--z-shadow-menu), var(--z-shine-top); backdrop-filter: none; max-height: 340px; animation: z-select-in var(--z-base) var(--z-ease-out) both; transform-origin: top center; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.select-menu, .menu-surface:not(.profile-menu)) { padding: 6px; border: 0; border-radius: var(--corner); background: var(--z-float); box-shadow: var(--z-shadow-menu), var(--z-shine-top); backdrop-filter: none; max-height: 340px; animation: z-select-in var(--z-base) var(--z-ease-out) both; transform-origin: top center; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .select-menu.open-up { transform-origin: bottom center; }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.select-option, .menu-surface:not(.profile-menu) .menu-item) { min-height: 34px; padding: 6px 10px; gap: 10px; border-radius: var(--z-radius-menu-item); font-size: 13px; font-weight: 450; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.select-option, .menu-surface:not(.profile-menu) .menu-item) { min-height: 34px; padding: 6px 10px; gap: 10px; border-radius: var(--corner); font-size: 13px; font-weight: 450; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.select-option.active, .select-option:hover:not(:disabled), .menu-surface:not(.profile-menu) .menu-item:hover:not(:disabled), .menu-surface:not(.profile-menu) .menu-item:focus-visible) { background: var(--z-row-active); outline: none; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .select-option > svg { order: 2; margin-left: auto; color: var(--text-1); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .select-search { height: 30px; border-radius: var(--z-radius-control); background: var(--z-field); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .select-search { height: 30px; border-radius: var(--corner); background: var(--z-field); }
 @keyframes z-select-in { from { opacity: 0; scale: .97; } }
 @media (prefers-reduced-motion: reduce) {
   :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .toggle > :is(i, b, span) { transition: none; }
@@ -323,8 +323,8 @@
 /* About, in Haze: link tiles take the raised control fill with one inner top light. */
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .about-link-tile { background: var(--z-row-active); box-shadow: var(--z-shine-top); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .about-link:hover .about-link-tile { background: var(--z-row-pressed); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .about-tile img { border-radius: 22px; }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-sheet :is(.secondary-button, .primary-button).small { height: 26px; padding: 0 12px; border: 0; border-radius: var(--z-radius-control); background: var(--z-row-active); box-shadow: var(--z-shine-top); color: var(--text-1); font-size: 12px; font-weight: 500; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .about-tile img { border-radius: var(--corner); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-sheet :is(.secondary-button, .primary-button).small { height: 26px; padding: 0 12px; border: 0; border-radius: var(--corner); background: var(--z-row-active); box-shadow: var(--z-shine-top); color: var(--text-1); font-size: 12px; font-weight: 500; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-sheet :is(.secondary-button, .primary-button).small:hover:not(:disabled) { background: var(--z-row-pressed); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-sheet .primary-button.small { background: var(--z-lit); color: var(--z-on-lit); box-shadow: none; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-sheet .primary-button.small:hover:not(:disabled) { background: var(--z-lit-hover); }
@@ -344,10 +344,10 @@
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .onboarding-actions { position: fixed; z-index: 5; left: 56px; right: 56px; bottom: 34px; height: 44px; margin: 0; display: flex; align-items: center; justify-content: flex-end; gap: 10px; pointer-events: none; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .onboarding-actions > * { pointer-events: auto; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .onboarding-actions.split > :first-child { margin-right: auto; }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .onboarding-actions :is(.primary-button, .ghost-button, .secondary-button) { height: 34px; padding: 0 18px; border: 0; border-radius: var(--z-radius-row); font-size: 13px; font-weight: 500; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .onboarding-actions :is(.primary-button, .ghost-button, .secondary-button) { height: 34px; padding: 0 18px; border: 0; border-radius: var(--corner); font-size: 13px; font-weight: 500; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .onboarding-actions .primary-button { min-width: 132px; padding: 0 12px 0 20px; display: inline-flex; align-items: center; justify-content: space-between; gap: 12px; background: var(--z-lit); color: var(--z-on-lit); box-shadow: none; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .onboarding-actions .primary-button:hover:not(:disabled) { background: var(--z-lit-hover); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .onboarding-actions .primary-button::after { content: "↵"; min-width: 20px; height: 20px; display: grid; place-items: center; border-radius: 6px; background: rgb(0 0 0 / .1); font-size: 12px; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .onboarding-actions .primary-button::after { content: "↵"; min-width: 20px; height: 20px; display: grid; place-items: center; border-radius: var(--corner); background: rgb(0 0 0 / .1); font-size: 12px; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .onboarding-actions .primary-button:disabled { opacity: .45; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .onboarding-actions :is(.ghost-button, .secondary-button) { background: transparent; color: var(--text-2); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .onboarding-actions :is(.ghost-button, .secondary-button):hover:not(:disabled) { background: var(--z-fill); color: var(--text-1); }
@@ -359,8 +359,8 @@
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .onboarding-progress span.active { width: 34px; background: var(--text-1); }
 
 /* Choices on the first run: plates with the raised fill, a lit inner ring when chosen. */
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .onboarding-runtime { border: 0; border-radius: var(--z-radius-card); background: var(--z-surface); box-shadow: var(--z-shine-top); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .onboarding-field input.text-input { height: 38px; border: 0; border-radius: var(--z-radius-row); background: var(--z-field); font-size: 15px; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .onboarding-runtime { border: 0; border-radius: var(--corner); background: var(--z-surface); box-shadow: var(--z-shine-top); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .onboarding-field input.text-input { height: 38px; border: 0; border-radius: var(--corner); background: var(--z-field); font-size: 15px; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .onboarding-field input.text-input:focus-visible { box-shadow: inset 0 0 0 1px var(--z-field-ring); outline: none; }
 
 @keyframes z-rise { from { opacity: 0; translate: 0 10px; } }
@@ -411,18 +411,18 @@
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .session-rail :is(h3, h4, .rail-section-title, .rail-head) { color: var(--text-3); font-weight: 500; }
 
 /* Chat: the agent's words sit on the surface, the owner's one step up; every card in the stream is a flat 18px sheet. */
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .message-bubble { border-radius: var(--z-radius-card); background: var(--z-surface); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .message-bubble { border-radius: var(--corner); background: var(--z-surface); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .message-row.user .message-bubble { background: var(--z-raised); box-shadow: var(--z-shine-top); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.plan-card, .proposal-card, .permission-card, .question-card, .activity-card, .schedule-card, .delegate-scheduled-card, .media-card, .tree-card, .team-card) { border: 0; border-radius: var(--z-radius-card); background: var(--z-surface); box-shadow: var(--z-shine-top); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.plan-card, .proposal-card, .permission-card, .question-card, .activity-card, .schedule-card, .delegate-scheduled-card, .media-card, .tree-card, .team-card) { border: 0; border-radius: var(--corner); background: var(--z-surface); box-shadow: var(--z-shine-top); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.plan-card > header, .proposal-head, .proposal-actions, .permission-card header, .question-card header) { border-color: var(--z-fill); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.change-banner, .update-banner, .connection-banner) { border: 0; border-radius: var(--z-radius-row); background: var(--z-surface); box-shadow: var(--z-shine-top); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .message-list code:not(pre code) { border: 0; border-radius: 6px; background: var(--z-fill-hover); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .message-list pre { border: 0; border-radius: var(--z-radius-control); background: var(--z-canvas); box-shadow: inset 0 0 0 1px var(--z-fill); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.change-banner, .update-banner, .connection-banner) { border: 0; border-radius: var(--corner); background: var(--z-surface); box-shadow: var(--z-shine-top); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .message-list code:not(pre code) { border: 0; border-radius: var(--corner); background: var(--z-fill-hover); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .message-list pre { border: 0; border-radius: var(--corner); background: var(--z-canvas); box-shadow: inset 0 0 0 1px var(--z-fill); }
 
 /* Dialogs, as Zephium's: a 30% scrim, a raised 18px panel with 26px of room, a 20px title, the actions right-aligned. */
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sheet-backdrop:not(.settings-backdrop),
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.team-dialog-backdrop, .tag-editor-backdrop, .media-dialog-backdrop) { background: rgb(0 0 0 / .3); backdrop-filter: none; }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.blob-dialog, .team-dialog, .tag-editor, .media-dialog) { width: min(480px, calc(100% - 48px)); padding: 26px; border: 1px solid rgb(255 255 255 / .1); border-radius: 18px; background: var(--z-raised); box-shadow: var(--z-shadow-overlay); backdrop-filter: none; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.blob-dialog, .team-dialog, .tag-editor, .media-dialog) { width: min(480px, calc(100% - 48px)); padding: 26px; border: 1px solid rgb(255 255 255 / .1); border-radius: var(--corner); background: var(--z-raised); box-shadow: var(--z-shadow-overlay); backdrop-filter: none; }
 :root[data-style="haze"][data-theme="light"]:not(.companion-surface):not(.dictation-surface) :is(.blob-dialog, .team-dialog, .tag-editor, .media-dialog) { border-color: rgb(24 24 27 / .1); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.blob-dialog, .team-dialog) h2 { font-size: 20px; font-weight: 550; letter-spacing: -.02em; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.blob-dialog, .team-dialog) h2 + p { margin-top: -4px; color: var(--text-3); font-size: 12px; line-height: 1.6; }
@@ -430,47 +430,47 @@
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.blob-dialog, .team-dialog) :is(input.text-input, textarea, .text-input):focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--z-field-ring); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.blob-dialog, .team-dialog) :is(.dialog-actions, .blob-dialog-actions, footer) { gap: 8px; }
 /* Buttons and fields everywhere in Haze: no outlines. Secondary is a filled plate with the top shine, primary is lit. */
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .secondary-button { border: 0; border-radius: var(--z-radius-control); background: var(--z-row-active); box-shadow: var(--z-shine-top); color: var(--text-1); transition: background-color var(--z-instant) linear; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .secondary-button { border: 0; border-radius: var(--corner); background: var(--z-row-active); box-shadow: var(--z-shine-top); color: var(--text-1); transition: background-color var(--z-instant) linear; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .secondary-button:hover:not(:disabled) { background: var(--z-row-pressed); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .primary-button { border: 0; border-radius: var(--z-radius-control); background: var(--z-lit); color: var(--z-on-lit); box-shadow: none; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .primary-button { border: 0; border-radius: var(--corner); background: var(--z-lit); color: var(--z-on-lit); box-shadow: none; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .primary-button:hover:not(:disabled) { background: var(--z-lit-hover); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .primary-button:disabled { opacity: .45; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.blob-dialog, .team-dialog, .tag-editor, .task-dialog) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), textarea, select) { border: 0; border-radius: var(--z-radius-control); background: var(--z-field); box-shadow: none; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.blob-dialog, .team-dialog, .tag-editor, .task-dialog) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), textarea, select):focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--z-field-ring); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .change-review { border: 0; border-radius: var(--z-radius-card); background: var(--z-surface); box-shadow: var(--z-shine-top); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .change-review { border: 0; border-radius: var(--corner); background: var(--z-surface); box-shadow: var(--z-shine-top); }
 
 /* Pages in the page pane (Tasks, Schedules, Usage, an employee, Team): no outlines; panels are surfaces, cards one step up. */
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .blob-page-header { border-bottom-color: transparent; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.blob-page, .tasks-page, .schedules-page, .analytics-page, .team-page) :is(input.text-input, input:not([type]), input[type="text"], input[type="search"], input[type="number"], textarea) { border: 0; border-radius: var(--z-radius-control); background: var(--z-field); box-shadow: none; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.blob-page, .tasks-page, .schedules-page, .analytics-page, .team-page) :is(input.text-input, input:not([type]), input[type="text"], input[type="search"], input[type="number"], textarea):focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--z-field-ring); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.delegate-backlog, .delegate-bots, .schedules-empty, .analytics-activity) { border: 0; border-radius: var(--z-radius-panel); background: var(--z-surface); box-shadow: var(--z-shine-top); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.delegate-draft, .delegate-lane, .schedules-template) { border: 0; border-radius: var(--z-radius-card); background: var(--z-raised); box-shadow: var(--z-shine-top); transition: background-color var(--z-instant) linear; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.delegate-backlog, .delegate-bots, .schedules-empty, .analytics-activity) { border: 0; border-radius: var(--corner); background: var(--z-surface); box-shadow: var(--z-shine-top); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.delegate-draft, .delegate-lane, .schedules-template) { border: 0; border-radius: var(--corner); background: var(--z-raised); box-shadow: var(--z-shine-top); transition: background-color var(--z-instant) linear; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .schedules-template:hover { background: var(--z-float); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .delegate-finished { border-color: var(--z-fill); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.delegate-chip, .preset-chip, .ghost-button.small, .approval-choice) { border: 0; border-radius: var(--z-radius-control); background: var(--z-fill); box-shadow: none; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.delegate-chip, .preset-chip, .ghost-button.small, .approval-choice) { border: 0; border-radius: var(--corner); background: var(--z-fill); box-shadow: none; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.delegate-chip, .preset-chip, .ghost-button.small, .approval-choice):hover:not(:disabled) { background: var(--z-fill-hover); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.approval-choice.on, .preset-chip.on, .preset-chip[aria-pressed="true"]) { background: var(--z-row-active); box-shadow: var(--z-row-rim); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.analytics-switch, .segmented) { border: 0; border-radius: var(--z-radius-row); background: var(--z-fill); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.analytics-switch, .segmented) { border: 0; border-radius: var(--corner); background: var(--z-fill); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.analytics-cards, .blob-tabs, .analytics-leader-row) { border-bottom-color: var(--z-fill); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.usage-provider, .analytics-card) { border-left: 0; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.blob-page .settings-row, .blob-form, .blob-group, .blob-session-row, .blob-manage-row, .auto-approvals-summary, .look-colour, .settings-empty) { border-color: var(--z-fill); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .look-stage { border-right-color: var(--z-fill); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.terminal-dock, .terminal-head) { border-color: var(--z-fill); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .team-search { border: 0; border-radius: var(--z-radius-row); background: var(--z-field); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .team-search { border: 0; border-radius: var(--corner); background: var(--z-field); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .team-search:focus-within { box-shadow: inset 0 0 0 1px var(--z-field-ring); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .team-page .team-search input { background: transparent; box-shadow: none; }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .rail-pr { height: 28px; border: 0; border-radius: var(--z-radius-control); background: var(--z-row-active); box-shadow: var(--z-shine-top); color: var(--text-1); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .rail-pr { height: 28px; border: 0; border-radius: var(--corner); background: var(--z-row-active); box-shadow: var(--z-shine-top); color: var(--text-1); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .rail-pr:hover:not(:disabled) { background: var(--z-row-pressed); }
 
 /* The name form (no name yet, or "Edit name") opens out of the profile plate as the menu does, not inside the
    40px dock slot it used to be squeezed into (owner, 23 November 2026: "the your name ... clipping"). */
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sidebar > .sidebar-foot { position: relative; }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .profile-onboarding { position: absolute; z-index: 50; bottom: calc(100% + 8px); left: 0; width: 232px; margin: 0; padding: 16px; gap: 10px; border: 0; border-radius: var(--z-radius-panel); background: var(--z-menu); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); box-shadow: var(--z-shadow-menu), var(--z-shine-top); transform-origin: bottom left; animation: z-menu-fade-in 200ms var(--z-ease-out) both, z-menu-rise-in 400ms var(--z-ease-emphasized) both; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .profile-onboarding { position: absolute; z-index: 50; bottom: calc(100% + 8px); left: 0; width: 232px; margin: 0; padding: 16px; gap: 10px; border: 0; border-radius: var(--corner); background: var(--z-menu); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); box-shadow: var(--z-shadow-menu), var(--z-shine-top); transform-origin: bottom left; animation: z-menu-fade-in 200ms var(--z-ease-out) both, z-menu-rise-in 400ms var(--z-ease-emphasized) both; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .profile-onboarding strong { font-size: 14px; font-weight: 600; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .profile-onboarding p { color: var(--text-2); font-size: 12px; }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .profile-onboarding .text-input { width: 100%; height: 32px; border: 0; border-radius: var(--z-radius-control); background: var(--z-field); box-shadow: none; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .profile-onboarding .text-input { width: 100%; height: 32px; border: 0; border-radius: var(--corner); background: var(--z-field); box-shadow: none; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .profile-onboarding .text-input:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--z-field-ring); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .profile-onboarding :is(.ghost-button, .primary-button).small { height: 28px; padding: 0 12px; border: 0; border-radius: var(--z-radius-control); font-size: 12px; font-weight: 500; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .profile-onboarding :is(.ghost-button, .primary-button).small { height: 28px; padding: 0 12px; border: 0; border-radius: var(--corner); font-size: 12px; font-weight: 500; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .profile-onboarding .ghost-button.small { background: transparent; color: var(--text-2); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sidebar:has(.profile-onboarding) > :not(.sidebar-foot) { opacity: .18; }
 @media (prefers-reduced-motion: reduce) { :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .profile-onboarding { animation: none; } }
@@ -482,8 +482,8 @@
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-nav-group { display: grid; gap: 1px; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-nav-label { margin: 12px 0 3px; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-nav button { height: 30px; flex: none; }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-subtabs { width: fit-content; margin-top: 14px; padding: 3px; gap: 2px; border: 0; border-radius: var(--z-radius-row); background: var(--z-fill); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-subtabs button { height: 26px; padding: 0 14px; border: 0; border-radius: 9px; color: var(--text-2); font-size: 12.5px; font-weight: 500; box-shadow: none; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-subtabs { width: fit-content; margin-top: 14px; padding: 3px; gap: 2px; border: 0; border-radius: var(--corner); background: var(--z-fill); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-subtabs button { height: 26px; padding: 0 14px; border: 0; border-radius: var(--corner); color: var(--text-2); font-size: 12.5px; font-weight: 500; box-shadow: none; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-subtabs button::after { display: none; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-subtabs button:hover { color: var(--text-1); background: var(--z-row-hover); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-subtabs button[aria-selected="true"] { color: var(--text-1); background: var(--z-control-hover); box-shadow: var(--z-shine-top); }
@@ -520,7 +520,7 @@
    `.settings-backdrop` to outrank the full-window rules. */
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sheet-backdrop.settings-backdrop { padding: 28px; display: grid; place-items: center; background: rgb(0 0 0 / .42); }
 :root[data-style="haze"][data-theme="light"]:not(.companion-surface):not(.dictation-surface) .sheet-backdrop.settings-backdrop { background: rgb(20 20 24 / .22); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-backdrop .settings-sheet { position: relative; width: min(1080px, calc(100vw - 56px)); height: min(780px, calc(100vh - 56px)); padding: 8px; border-radius: 18px; background: var(--z-chrome); box-shadow: 0 0 0 1px color-mix(in srgb, var(--text-1) 9%, transparent), 0 30px 80px -20px rgb(0 0 0 / .6); overflow: hidden; animation: z-dialog-in 220ms var(--z-ease-out, cubic-bezier(.2, .8, .2, 1)) both; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-backdrop .settings-sheet { position: relative; width: min(1080px, calc(100vw - 56px)); height: min(780px, calc(100vh - 56px)); padding: 8px; border-radius: var(--corner); background: var(--z-chrome); box-shadow: 0 0 0 1px color-mix(in srgb, var(--text-1) 9%, transparent), 0 30px 80px -20px rgb(0 0 0 / .6); overflow: hidden; animation: z-dialog-in 220ms var(--z-ease-out, cubic-bezier(.2, .8, .2, 1)) both; }
 :root[data-style="haze"][data-theme="light"]:not(.companion-surface):not(.dictation-surface) .settings-backdrop .settings-sheet { box-shadow: 0 0 0 1px rgb(0 0 0 / .08), 0 30px 80px -24px rgb(0 0 0 / .28); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-backdrop .settings-sheet > .settings-page-head { padding-top: 36px; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-backdrop .settings-sheet > .settings-content { padding-inline: clamp(22px, 4vw, 48px); padding-bottom: 40px; }

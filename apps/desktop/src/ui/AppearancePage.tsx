@@ -13,6 +13,7 @@ import { LookPicker } from './LookPicker'
 import { applyAppearance, type ThemeChoice, type TextSizeChoice } from './appearance'
 import { SegmentedControl } from './SegmentedControl'
 import { setDensity as updateDensity, useDensity } from './uiPrefs'
+import { CORNER_MAX, CORNER_PRESETS, cornerPx, setCorners, useCorners, type CornerPreset } from './corners'
 import './appearancePage.css'
 
 function cachedValue(key: string, fallback = '') { try { return localStorage.getItem(key) ?? fallback } catch { return fallback } }
@@ -77,8 +78,25 @@ export function AppearancePage() {
     {<SettingsGroup title="Mode"><SettingsRow label="Interface" hint="Employees shows your team. Professional is a plain list of chats with provider logos and tabs. Nothing is moved or turned off; switch back any time."><SegmentedControl label="Interface mode" value={workMode} options={[{ value: 'employees', label: 'Employees' }, { value: 'professional', label: 'Professional' }]} onChange={(id) => setWorkMode(id)} /></SettingsRow></SettingsGroup>}
     <SettingsGroup title="Look"><div className="settings-row stacked"><LookPicker value={style} onChange={(id) => void pickLook(id)} variant="cards" /></div></SettingsGroup>
     <SettingsGroup title="Colour"><SettingsRow label="Theme"><SegmentedControl label="Theme" value={themeChoice} options={(['system','dark','light'] as const).map((id) => ({ value: id, label: id[0]!.toUpperCase()+id.slice(1) }))} onChange={async (id) => { await save('appearance.theme', id); setThemeChoice(id); document.documentElement.dataset.themeChoice=id; try { localStorage.setItem('retinue.appearance', JSON.stringify({ ...savedAppearance(), theme: id })) } catch { /* The daemon remains the persisted source. */ } applyAppearance(document.documentElement, id, textSize) }} /></SettingsRow><SettingsRow label="Accent" hint={style === 'haze' ? 'Also colours the Haze background.' : undefined}><AccentPicker value={accent} onChange={(next) => { void save('appearance.accent', next).then(() => setAccentColor(next)) }} /></SettingsRow></SettingsGroup>
+    {style === 'haze' && <CornerSettings />}
     {style === 'haze' && <HazeTuningSettings />}
     {style === 'haze' && <ChatBackgroundSettings />}
     <div ref={textSection} className="appearance-text-section"><SettingsGroup title="Text and spacing">{fontRow(false)}{fontRow(true)}<SettingsRow label="Text size"><SegmentedControl label="Text size" value={textSize} options={([{ value:'small',label:'Small' },{ value:'default',label:'Default' },{ value:'large',label:'Large' },{ value:'larger',label:'Larger' }] as const)} onChange={async (id) => { await save('appearance.textSize',id); setTextSize(id); try { localStorage.setItem('retinue.appearance', JSON.stringify({ ...savedAppearance(), textSize:id })) } catch { /* The daemon remains the persisted source. */ } applyAppearance(document.documentElement, themeChoice, id) }} /></SettingsRow><SettingsRow label="Density"><SegmentedControl label="Density" value={density} options={([{value:'compact',label:'Compact'},{value:'default',label:'Default'},{value:'roomy',label:'Roomy'}] as const)} onChange={async (id) => { await save('appearance.density',id); updateDensity(id) }} /></SettingsRow></SettingsGroup></div>
   </div>
 }
+
+/** Haze's one corner size, for every control, highlight, card, menu, dialog and tooltip (owner, 29 November 2026). */
+function CornerSettings() {
+  const corners = useCorners()
+  const px = cornerPx(corners)
+  const preset = typeof corners === 'number' ? 'custom' : corners
+  return <SettingsGroup title="Corners">
+    <SettingsRow label="Corners" hint="One size for every corner in the app.">
+      <SegmentedControl label="Corners" value={preset} options={[...CORNER_PRESETS.map((item) => ({ value: item.value, label: item.label })), { value: 'custom', label: 'Custom' }] as const} onChange={(id) => setCorners(id === 'custom' ? px : id as CornerPreset)} />
+    </SettingsRow>
+    {preset === 'custom' && <SettingsRow label="Size" hint={`${px} px`}>
+      <input className="corner-slider" type="range" min={0} max={CORNER_MAX} step={1} value={px} aria-label="Corner size" aria-valuetext={`${px} pixels`} onChange={(event) => setCorners(Number(event.target.value))} />
+    </SettingsRow>}
+  </SettingsGroup>
+}
+

@@ -23,6 +23,14 @@
 //!   talks to a provider itself.
 //! - **No provider output is forwarded.** A refusal is a fixed sentence naming
 //!   the provider; Pi's stdout is never parsed for it.
+//!
+//! Owner decision of 29 November 2026 (`AGENTS.md`): Pi may also sign in to a
+//! provider with the owner's account, through Pi's own login. Retinue opens a
+//! terminal window running `pi auth login <provider>`; Pi keeps what it gets in
+//! its own `auth.json` under `PI_CODING_AGENT_DIR` (default `~/.pi/agent`).
+//! Retinue never reads, stores, copies or forwards that credential: it reads
+//! only which provider names have an entry, and signs out with
+//! `pi auth logout <provider>`.
 
 use crate::{derr, AppState, DispatchError};
 use axum::http::StatusCode;
@@ -87,6 +95,51 @@ pub(crate) const KEY_PROVIDERS: &[KeyProvider] = &[
     KeyProvider { id: "xiaomi-token-plan-ams", name: "Xiaomi Token Plan Amsterdam", key_env: "XIAOMI_TOKEN_PLAN_AMS_API_KEY" },
     KeyProvider { id: "xiaomi-token-plan-sgp", name: "Xiaomi Token Plan Singapore", key_env: "XIAOMI_TOKEN_PLAN_SGP_API_KEY" },
 ];
+
+/// Providers Pi 1.5.2 can sign in to with an account (`auth.oauth` in
+/// `@earendil-works/pi-ai` 1.5.2, `dist/providers/*.js`), with the words its
+/// own login button uses. Each id is also a key row, so both live on one row.
+pub(crate) const SIGN_IN_PROVIDERS: &[(&str, &str)] = &[
+    ("anthropic", "Claude Pro or Max"),
+    ("openai", "ChatGPT"),
+    ("openrouter", "OpenRouter"),
+    ("github-copilot", "GitHub Copilot"),
+    ("xai", "SuperGrok or X Premium"),
+    ("meta", "Meta"),
+    ("kimi-coding", "Kimi Code"),
+];
+/// `auth.json` larger than this is not read: Pi's own file is a few kilobytes.
+const AUTH_FILE_MAX: u64 = 1024 * 1024;
+/// A sign-in window left open is closed after this long.
+const SIGN_IN_WINDOW_MAX: Duration = Duration::from_secs(15 * 60);
+
+fn sign_in_label(provider: &str) -> Option<&'static str> {
+    SIGN_IN_PROVIDERS.iter().find(|(id, _)| *id == provider).map(|(_, label)| *label)
+}
+
+/// Pi's own folder: `PI_CODING_AGENT_DIR`, or `.pi/agent` in the home folder.
+fn pi_agent_dir() -> Option<std::path::PathBuf> {
+    if let Some(dir) = std::env::var_os("PI_CODING_AGENT_DIR").filter(|value| !value.is_empty()) {
+        return Some(dir.into());
+    }
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).filter(|value| !value.is_empty()).map(|home| std::path::PathBuf::from(home).join(".pi").join("agent"))
+}
+
+/// The provider names that have an entry in Pi's `auth.json`. Each entry's
+/// fields are skipped by the parser without being built, so no credential is
+/// ever held here. A missing or unreadable file is an empty set.
+pub(crate) fn pi_signed_in(path: &std::path::Path) -> std::collections::BTreeSet<String> {
+    let Ok(metadata) = std::fs::metadata(path) else { return Default::default() };
+    if metadata.len() > AUTH_FILE_MAX {
+        return Default::default();
+    }
+    let Ok(raw) = std::fs::read(path) else { return Default::default() };
+    serde_json::from_slice::<BTreeMap<String, serde::de::IgnoredAny>>(&raw).map(|entries| entries.into_keys().collect()).unwrap_or_default()
+}
+
+fn signed_in_now() -> std::collections::BTreeSet<String> {
+    pi_agent_dir().map(|dir| pi_signed_in(&dir.join("auth.json"))).unwrap_or_default()
+}
 
 /// Where Pi documents the providers it reaches. Every row points here: it is
 /// Pi's own page, not a guessed key page for each provider.
@@ -208,6 +261,7 @@ pub async fn rpc(st: &AppState, method: &str, p: &Value) -> Result<Value, Dispat
         "pi.providers" => {
             let (found, version) = installed().await;
             let counts = model_counts(st).await;
+            let signed_in = signed_in_now();
             let mut providers = Vec::with_capacity(KEY_PROVIDERS.len());
             for row in KEY_PROVIDERS {
                 providers.push(json!({
@@ -219,6 +273,10 @@ pub async fn rpc(st: &AppState, method: &str, p: &Value) -> Result<Value, Dispat
                     // `null` says "not counted", never zero.
                     "models": counts.as_ref().and_then(|counts| counts.get(row.id).copied()),
                     "docsUrl": PI_MODELS_DOCS,
+                    // Account sign-in through Pi's own login: the button's words,
+                    // or null where Pi takes a key only.
+                    "signIn": sign_in_label(row.id),
+                    "signedIn": signed_in.contains(row.id),
                 }));
             }
             Ok(json!({"installed": found, "version": version, "providers": providers}))
@@ -249,12 +307,96 @@ pub async fn rpc(st: &AppState, method: &str, p: &Value) -> Result<Value, Dispat
             };
             Ok(test_key(provider, &key).await)
         }
+        "pi.signin.start" => {
+            let provider = sign_in_provider(p)?;
+            start_sign_in(provider).await
+        }
+        "pi.signin.logout" => {
+            let provider = sign_in_provider(p)?;
+            sign_out(provider).await
+        }
         _ => Err(derr("not_found", "unknown Pi method", StatusCode::NOT_FOUND)),
     }
 }
 
 fn named_provider(p: &Value) -> Result<&'static KeyProvider, DispatchError> {
     p["provider"].as_str().and_then(provider_row).ok_or_else(|| invalid("provider must be one of the providers Pi takes a key for"))
+}
+
+fn sign_in_provider(p: &Value) -> Result<&'static KeyProvider, DispatchError> {
+    p["provider"].as_str().filter(|id| sign_in_label(id).is_some()).and_then(provider_row).ok_or_else(|| invalid("provider must be one Pi can sign in to with an account"))
+}
+
+/// Opens a terminal window running `pi auth login <provider>`, which needs a
+/// real terminal: Pi opens the browser and keeps the result itself. The child
+/// gets no Retinue key, and its output never reaches the daemon.
+async fn start_sign_in(provider: &'static KeyProvider) -> Result<Value, DispatchError> {
+    let command_text = format!("pi auth login {}", provider.id);
+    let Some(resolved) = retinue_runtime::resolve_command(PI_COMMAND) else {
+        return Err(unavailable("Pi is not installed, so it cannot sign in.".to_owned()));
+    };
+    let Some(mut command) = console_command(&resolved.executable, &resolved.args, provider.id) else {
+        return Ok(json!({"ok": false, "command": command_text, "detail": "Retinue cannot open a terminal window here. Run the command in a terminal on this machine."}));
+    };
+    command.env("PI_TELEMETRY", "0");
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let mut child = command.spawn().map_err(|_| unavailable("Pi's sign-in window could not be opened.".to_owned()))?;
+    tokio::spawn(async move {
+        if timeout(SIGN_IN_WINDOW_MAX, child.wait()).await.is_err() {
+            let _ = child.start_kill();
+        }
+    });
+    Ok(json!({"ok": true, "command": command_text}))
+}
+
+/// A command that shows Pi's login in its own console window, which closes
+/// when the login ends (CREATE_NEW_CONSOLE).
+#[cfg(windows)]
+fn console_command(exe: &std::path::Path, args: &[String], provider: &str) -> Option<Command> {
+    let mut command = Command::new(exe);
+    command.args(args).args(["auth", "login", provider]).creation_flags(0x0000_0010);
+    Some(command)
+}
+
+#[cfg(target_os = "macos")]
+fn console_command(exe: &std::path::Path, args: &[String], provider: &str) -> Option<Command> {
+    // Each word single-quoted for the shell, then the line escaped for AppleScript.
+    let shell_quote = |text: &str| format!("'{}'", text.replace('\'', "'\\''"));
+    let words = std::iter::once(exe.to_string_lossy().into_owned()).chain(args.iter().cloned()).chain(["auth".to_owned(), "login".to_owned(), provider.to_owned()]);
+    let line = words.map(|word| shell_quote(&word)).collect::<Vec<_>>().join(" ");
+    let script = format!("tell application \"Terminal\" to do script \"{}\"", line.replace('\\', "\\\\").replace('"', "\\\""));
+    let mut command = Command::new("osascript");
+    command.args(["-e", &script, "-e", "tell application \"Terminal\" to activate"]);
+    Some(command)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn console_command(exe: &std::path::Path, args: &[String], provider: &str) -> Option<Command> {
+    if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        return None;
+    }
+    let terminal = retinue_runtime::resolve_command("x-terminal-emulator")?;
+    let mut command = Command::new(&terminal.executable);
+    command.args(&terminal.args).arg("-e").arg(exe).args(args).args(["auth", "login", provider]);
+    Some(command)
+}
+
+/// `pi auth logout <provider>`: Pi removes its own entry. Only the exit status
+/// is read.
+async fn sign_out(provider: &'static KeyProvider) -> Result<Value, DispatchError> {
+    let Some(resolved) = retinue_runtime::resolve_command(PI_COMMAND) else {
+        return Err(unavailable("Pi is not installed, so it cannot sign out.".to_owned()));
+    };
+    let mut command = Command::new(&resolved.executable);
+    retinue_process::prepare_command(&mut command);
+    command.args(&resolved.args).args(["auth", "logout", provider.id]);
+    command.env("PI_TELEMETRY", "0");
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
+    let failed = || json!({"ok": false, "detail": format!("Pi did not sign out of {}.", provider.name)});
+    Ok(match timeout(Duration::from_secs(20), command.status()).await {
+        Ok(Ok(status)) if status.success() => json!({"ok": true}),
+        _ => failed(),
+    })
 }
 
 /// Model counts per Pi provider, from the catalogue the daemon already holds for
@@ -388,6 +530,27 @@ mod tests {
         assert_eq!(env_conflict("opencode", "OPENCODE_API_KEY"), None, "the provider itself is not a conflict");
         crate::secrets::store::delete(&first).unwrap();
         assert!(env_conflict("opencode-go", "OPENCODE_API_KEY").is_none());
+    }
+
+    #[test]
+    fn every_sign_in_provider_is_a_key_row_too() {
+        for (id, label) in SIGN_IN_PROVIDERS {
+            assert!(provider_row(id).is_some(), "{id} has a key row");
+            assert!(!label.is_empty());
+        }
+    }
+
+    #[test]
+    fn only_provider_names_are_read_from_pis_auth_file() {
+        let dir = std::env::temp_dir().join(format!("retinue-pi-auth-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("auth.json");
+        assert!(pi_signed_in(&path).is_empty(), "no file is no sign-in");
+        std::fs::write(&path, r#"{"anthropic":{"type":"oauth","access":"fixture-access","refresh":"r","expires":1},"openai":{"type":"api_key","key":"fixture-key"}}"#).unwrap();
+        assert_eq!(pi_signed_in(&path).into_iter().collect::<Vec<_>>(), vec!["anthropic".to_owned(), "openai".to_owned()]);
+        std::fs::write(&path, "not json").unwrap();
+        assert!(pi_signed_in(&path).is_empty(), "a broken file is no sign-in");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

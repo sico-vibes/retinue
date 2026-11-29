@@ -43,8 +43,8 @@
 :root[data-density="roomy"] .message-action-shell.user { margin-top: 18px; }
 
 /* ── Segmented control (placed by the Director) ──────────────────────── */
-.density-control { display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--radius-pill); background: var(--surface-raised); }
-.density-control button { min-height: 28px; padding: 0 12px; color: var(--text-2); border: 0; border-radius: var(--radius-pill); background: transparent; font-size: var(--fs-xs); cursor: pointer; }
+.density-control { display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--corner); background: var(--surface-raised); }
+.density-control button { min-height: 28px; padding: 0 12px; color: var(--text-2); border: 0; border-radius: var(--corner); background: transparent; font-size: var(--fs-xs); cursor: pointer; }
 .density-control button:hover:not(.active) { color: var(--text-1); }
 .density-control button.active { color: var(--text-inverse); background: var(--text-1); }
 .density-control button:focus-visible { outline: none; box-shadow: var(--focus-ring); }

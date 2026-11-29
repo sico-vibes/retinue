@@ -111,6 +111,10 @@ Every production function, screen, state and error must be demoable in the web p
 
 The task board is on `main` (phase 1, 22 October 2026). Its browser-preview data comes from `apps/desktop/src/preview/fixtureTasks.ts`, a preview-only ledger that mimics the task contract, so the board checks run without the daemon. Any local launch file (`.claude/launch.json`, git-ignored) and worktree from the earlier `exp/board-ui` lane are historical; check them before reuse.
 
+**The preview's cast** (29 November 2026): employees use their real names and photos by default (Ada, Mira, Grey, Wu, Fifi; the CEO is Rio); `?placeholders` brings back the provider-named ones. The Manager has a saved conversation (`session-manager`), so Lanes and the CEO's controls show.
+
+**Showcase link** (29 November 2026): `/?no-intro&clean&busy&settled&scene=team` shows about 120 conversations in every status, the Settled shelf and a CEO conversation with assignments in every state (Demo menu > Showcase). It sets no `mode`, so the + menu or the command palette switches Employees and Professional in place; `&mode=professional` forces Professional.
+
 Useful URLs: `/` (main window; add `?style=retinue|stone`, `&theme=light|dark`, `&wallpaper=`, `&glass=`, `&font=`, `&accent=%23rrggbb`, `&density=`), `/?preview-settings` (settings sheet), `/?companion&mode=home&view=chat|activity|settings`, `/preview.html` (bot art sheet, which shows all six arts, including Flat and Dot that the picker does not offer; `?art=robot|robot-flat|robot-pop|robot-dot|blob|painted`). Pass `?style=retinue` or `?style=stone` for the look; `pop`, `dot` and `legacy` were retired and are not offered, `/launch-preview.html?fixture=in-progress|onboarding-step-1`, `/dictation-preview.html`, `/gallery.html`.
 
 `&busy` (2026-11-26) loads a large seeded workload: seven projects, about 120 conversations with every status, a third settled; combine with `&settled&machines=many&favicon` for the fullest view (demo `busy-workload`). The full UI suite (about 5 minutes) can fail dozens of `App.*.mounted` tests under load; rerun those files alone before calling them broken.

@@ -72,6 +72,11 @@ const workflowRoutes: Record<keyof typeof workflowRpcErrors, { area: string; lab
 }
 
 export const demoEntries: readonly DemoEntry[] = [
+  // Showcase (owner, 29 November 2026): one link with a lot of conversations in every status, settled chats and a CEO
+  // conversation with assignments in every state. The Employees entry leaves the mode free, so the + menu or the command
+  // palette (Switch to Professional mode) flips it in place.
+  demo('showcase', 'Showcase', 'Showcase: everything at once (switch modes from the + menu)', '/?no-intro&clean&busy&settled&scene=team'),
+  demo('showcase-professional', 'Showcase', 'Showcase in Professional mode', '/?no-intro&clean&busy&settled&scene=team&mode=professional'),
   ...Object.entries(workflowRoutes).flatMap(([key, route]) => {
     const method = key as keyof typeof workflowRpcErrors
     return Object.keys(workflowRpcErrors[method]).map((code) => fail(demo(`workflow-${method}-${code}`, route.area, `${route.label}: ${code.replaceAll('_', ' ')}`, route.url, route.steps), method, code))
@@ -277,6 +282,11 @@ export const demoEntries: readonly DemoEntry[] = [
   { id: 'queue-waiting-paused', area: 'Conversation', label: 'Messages waiting in a paused queue, shown on the employee and the conversation', url: '/?no-intro&clean&idle&session=session-codex&agent=agent-codex&queue-paused' },
   { id: 'agents-providers-off', area: 'Coding agents', label: 'Agents page leaves out agents turned off in Providers', url: settings('Agents', '&providers-off') },
   { id: 'agent-keep-up-to-date', area: 'Coding agents', label: 'Keep a coding agent up to date', url: settings('Providers', '&preset=agent-install'), steps: [{ click: 'button[aria-label="Update Pi"]' }, { click: 'button[aria-label="Keep Pi up to date"]' }] },
+  { id: 'pi-keys', area: 'Coding agents', label: 'Pi: provider keys and account sign-in', url: settings('Pi') },
+  { id: 'pi-signin', area: 'Coding agents', label: 'Pi: sign in with an account (Pi finishes after 4 s)', url: settings('Pi'), steps: [{ click: '.pi-row button[title^="Sign in with ChatGPT"]' }] },
+  { id: 'pi-signed-in', area: 'Coding agents', label: 'Pi: signed in to Anthropic', url: settings('Pi', '&pi=signedin') },
+  { id: 'pi-signin-no-window', area: 'Coding agents', label: 'Pi: no terminal window, run the command by hand', url: settings('Pi', '&pi=nowindow'), steps: [{ click: '.pi-row button[title^="Sign in with ChatGPT"]' }] },
+  { id: 'pi-missing', area: 'Coding agents', label: 'Pi is not installed', url: settings('Pi', '&pi=missing') },
   { id: 'import-seen', area: 'Import', label: 'Import: a conversation that is already here', url: '/?no-intro&clean&open=import&import-seen', steps: [{ click: '.import-conversations .blob-dialog-actions .primary-button' }] },
   fail(demo('import-projects-error', 'Import', 'Import: conversations could not be listed', '/?no-intro&clean&open=import', [{ click: '.import-conversations .blob-dialog-actions .primary-button' }]), 'import.projects'),
   { id: 'imported-read-only', area: 'Import', label: 'Imported conversation, read only', url: '/?no-intro&clean&idle&session=session-codex&agent=agent-codex&preset=imported' },
@@ -292,7 +302,7 @@ export const demoEntries: readonly DemoEntry[] = [
   ...GROUPS.flatMap((group) => group.scenarios.map((scenario): DemoEntry => {
     const area = scenario.id === 'main-disconnected' ? 'Connection and service'
       : /[?&]open=schedules(?:&|$)/.test(scenario.url) ? 'Schedules and automations'
-      : /[?&](?:open=usage|usage-bar|quota-error|no-quota)(?:&|$)/.test(scenario.url) ? 'Usage and limits'
+      : /[?&](?:open=usage|no-usage-bar|quota-error|no-quota)(?:&|$)/.test(scenario.url) ? 'Usage and limits'
       : /[?&]open=tasks(?:&|$)/.test(scenario.url) ? 'Tasks'
       : /[?&](?:remote=|open=settings:Remote)/.test(scenario.url) ? 'Remote'
       : areas[group.id] ?? group.title

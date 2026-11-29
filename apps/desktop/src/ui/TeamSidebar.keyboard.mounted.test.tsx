@@ -66,7 +66,7 @@ function row(view: HTMLElement, id: string) {
 describe('employee lock (FIX39 item 13)', () => {
   const openMenu = async (view: HTMLElement, id: string) => {
     await act(async () => { row(view, id).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 })) })
-    return view.querySelector<HTMLElement>('.team-menu')!
+    return document.querySelector<HTMLElement>('.team-menu')!
   }
 
   it('offers Lock employee only while the feature is on, and calls the action', async () => {
@@ -146,7 +146,7 @@ describe('roster keyboard moves', () => {
     const list = actions()
     const view = mount(list)
     await act(async () => { row(view, 'agent-gamma').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, shiftKey: true, bubbles: true })) })
-    const menu = view.querySelector(`[role="menu"][aria-label="Gamma's default project"]`)!
+    const menu = document.querySelector(`[role="menu"][aria-label="Gamma's default project"]`)!
     expect(menu).not.toBeNull()
     expect([...menu.querySelectorAll<HTMLButtonElement>('.team-menu-item')].map((item) => item.textContent)).toEqual(['Korus', 'Site', 'No project'])
     await act(async () => { [...menu.querySelectorAll<HTMLButtonElement>('.team-menu-item')].find((item) => item.textContent === 'Korus')!.click() })

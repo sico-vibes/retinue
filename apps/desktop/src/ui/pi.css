@@ -1,6 +1,6 @@
 /* Settings > Coding agents > Pi (16 November 2026). */
 .pi-status { padding: 10px 12px; display: grid; gap: 8px; }
-.pi-install { justify-self: start; padding: 4px 8px; color: var(--text-1); border-radius: var(--radius-sm); background: var(--line); font: var(--fs-xs) var(--font-mono); user-select: all; }
+.pi-install { justify-self: start; padding: 4px 8px; color: var(--text-1); border-radius: var(--corner); background: var(--line); font: var(--fs-xs) var(--font-mono); user-select: all; }
 .pi-row { padding: 8px 12px; display: grid; gap: 8px; color: var(--text-3); border-top: 1px solid var(--line); }
 .settings-card > .pi-row:first-child { border-top: 0; }
 .pi-row-main { display: flex; align-items: center; gap: 10px; }

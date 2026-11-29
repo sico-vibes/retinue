@@ -11,7 +11,7 @@
 .provider-note { margin: 8px 4px 0; line-height: 1.5; color: var(--text-3); font-size: var(--fs-2xs); }
 .account-sign-in-actions { grid-column: 1 / -1; display: inline-flex; align-items: center; gap: 12px; }
 .account-sign-in small { grid-column: 1 / -1; color: var(--text-3); font-size: var(--fs-2xs); }
-.account-command { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 4px 4px 8px; border-radius: var(--radius-sm); background: var(--surface-hover); }
+.account-command { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 4px 4px 8px; border-radius: var(--corner); background: var(--surface-hover); }
 .account-command code { flex: 1; min-width: 0; overflow-x: auto; color: var(--text-1); font: var(--fs-2xs) var(--font-mono); white-space: nowrap; }
 .account-add { display: flex; gap: 6px; padding: 8px 12px; border-top: 1px solid var(--line); }
 .account-add .text-input { flex: 1; min-width: 0; }
@@ -34,8 +34,8 @@
 /* Phase 6: a schedule's webhook. */
 .webhook-panel { display: grid; gap: 6px; margin: 6px 0; }
 .webhook-toggle { display: inline-flex; align-items: center; gap: 5px; justify-self: start; }
-.webhook-body { display: grid; gap: 8px; padding: 10px; color: var(--text-2); font-size: var(--fs-xs); border: 1px solid var(--line); border-radius: var(--radius-md); }
+.webhook-body { display: grid; gap: 8px; padding: 10px; color: var(--text-2); font-size: var(--fs-xs); border: 1px solid var(--line); border-radius: var(--corner); }
 .webhook-body p { margin: 0; }
 .webhook-line { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; align-items: center; gap: 6px; color: var(--text-3); font-size: var(--fs-2xs); }
-.webhook-line code { overflow-x: auto; padding: 4px 6px; color: var(--text-1); white-space: nowrap; border-radius: var(--radius-sm); background: var(--surface-hover); font: var(--fs-2xs) var(--font-mono); }
+.webhook-line code { overflow-x: auto; padding: 4px 6px; color: var(--text-1); white-space: nowrap; border-radius: var(--corner); background: var(--surface-hover); font: var(--fs-2xs) var(--font-mono); }
 .webhook-actions { display: flex; gap: 6px; }

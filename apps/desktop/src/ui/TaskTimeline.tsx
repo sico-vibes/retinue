@@ -6,6 +6,8 @@ import { BlobCanvas } from '../blob/BlobCanvas'
 import { agentLook } from '../blob/look'
 import { agentColorHex } from './agentColor'
 import { TASK_STATE_LABEL, assignableAgents } from './taskModel'
+import { EmptyState } from './EmptyState'
+import { CalendarClock } from 'lucide-react'
 
 export const TIMELINE_RANGES = [{ minutes: 30, label: '30 minutes', step: 5 }, { minutes: 120, label: '2 hours', step: 20 }, { minutes: 1440, label: '24 hours', step: 240 }] as const
 
@@ -66,7 +68,7 @@ export function TaskTimeline({ tasks, runsByTask, agents, nowMs, onOpen }: TaskT
       <div className="segmented" role="radiogroup" aria-label="Time range">{TIMELINE_RANGES.map((option, index) => <button key={option.minutes} type="button" role="radio" aria-checked={index === rangeIndex} className={index === rangeIndex ? 'on' : undefined} onClick={() => setRangeIndex(index)}>{option.label}</button>)}</div>
     </div>
     {lanes.length === 0
-      ? <p className="delegate-empty">Nothing was recorded in the last {range.label}. Bars appear here when an employee starts or queues a task.</p>
+      ? <EmptyState icon={CalendarClock}>Nothing was recorded in the last {range.label}. Bars appear here when an employee starts or queues a task.</EmptyState>
       : <div className="timeline-grid">
         <div className="timeline-axis" aria-hidden="true"><span className="timeline-axis-spacer" /><div className="timeline-axis-track">{ticks.map((minutes) => <span key={minutes} className="timeline-tick" style={{ left: `${(1 - minutes / range.minutes) * 100}%` }}>{tickLabel(minutes)}</span>)}</div></div>
         {lanes.map(({ agent, bars, rows }) => <div key={agent.id} className="timeline-lane">

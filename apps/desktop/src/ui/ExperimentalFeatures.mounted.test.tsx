@@ -2,7 +2,8 @@
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ChangeReview, MessageSearch, ShortcutSheet, UndoToasts, highlightMatch, type UndoToast } from './ExperimentalFeatures'
+import { ChangeReview } from './ChangeReview'
+import { MessageSearch, ShortcutSheet, UndoToasts, highlightMatch, type UndoToast } from './ExperimentalFeatures'
 
 const h = vi.hoisted(() => ({ rpc: vi.fn() }))
 vi.mock('../tauri', () => ({ rpc: h.rpc }))
@@ -23,14 +24,15 @@ function click(host: HTMLElement, text: string) {
 }
 
 describe('experimental surfaces', () => {
-  it('opens the stored diff, dismisses Keep, and requests confirmation through Revert', () => {
+  it('opens the stored diff, hides a file through Keep, and asks before Undo', () => {
     const file = { id: 'f', path: 'src/a.ts', turnId: 't', detail: { diff: '--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-old\n+new\n' } }
     const onDiff = vi.fn(), onKeep = vi.fn(), onRevert = vi.fn()
     const view = mount(<ChangeReview files={[file]} dismissed={[]} onKeep={onKeep} onRevert={onRevert} onDiff={onDiff} />)
-    expect(view.host.textContent).toContain('+1 / −1')
-    click(view.host, 'src/a.ts'); expect(onDiff).toHaveBeenCalledWith('src/a.ts', file.detail.diff)
-    click(view.host, 'Keep'); expect(onKeep).toHaveBeenCalledWith('f')
-    click(view.host, 'Revert'); expect(onRevert).toHaveBeenCalledWith(file)
+    expect(view.host.querySelector('.change-review-head')?.textContent).toContain('Changed 1 file')
+    expect(view.host.querySelector('li .review-counts')?.getAttribute('aria-label')).toBe('1 added, 1 removed')
+    act(() => view.host.querySelector<HTMLButtonElement>('.review-path')!.click()); expect(onDiff).toHaveBeenCalledWith('src/a.ts', file.detail.diff)
+    click(view.host, 'Keep src/a.ts'); expect(onKeep).toHaveBeenCalledWith(['f'])
+    click(view.host, 'Undo src/a.ts'); expect(onRevert).toHaveBeenCalledWith([file], 'src/a.ts')
     view.render(<ChangeReview files={[file]} dismissed={['f']} onKeep={onKeep} onRevert={onRevert} onDiff={onDiff} />)
     expect(view.host.querySelector('section')).toBeNull()
   })

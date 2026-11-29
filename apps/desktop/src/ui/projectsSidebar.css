@@ -3,7 +3,7 @@
 .projects-sidebar { display: grid; gap: var(--dn-group-gap, 10px); padding: 4px 6px 10px; }
 .ps-project { display: grid; gap: 2px; }
 .ps-project-head { display: flex; align-items: center; gap: 2px; min-height: 32px; }
-.ps-fold { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 8px; border: 0; border-radius: var(--radius-sm, 6px); background: none; color: var(--text-2); font: inherit; font-size: var(--fs-sm); font-weight: 500; text-align: left; cursor: pointer; transition: background-color 120ms ease, color 120ms ease; }
+.ps-fold { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 8px; border: 0; border-radius: var(--corner)); background: none; color: var(--text-2); font: inherit; font-size: var(--fs-sm); font-weight: 500; text-align: left; cursor: pointer; transition: background-color 120ms ease, color 120ms ease; }
 .ps-fold:hover { color: var(--text-1); background: var(--surface-hover); }
 .ps-fold:focus-visible { box-shadow: var(--focus-ring); }
 .ps-fold > svg, .ps-fold > :nth-child(2) { flex: 0 0 auto; }
@@ -18,9 +18,9 @@
 .ps-empty-hire:hover { color: var(--text-1); }
 
 /* An employee: two lines next to a 28px portrait. */
-.ps-bot { display: flex; align-items: center; gap: 2px; border-radius: var(--radius-md, 10px); transition: background-color 140ms ease; }
+.ps-bot { display: flex; align-items: center; gap: 2px; border-radius: var(--corner)); transition: background-color 140ms ease; }
 .ps-bot.selected { background: var(--surface-selected, var(--surface-hover)); }
-.ps-bot-main { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: var(--dn-person-h, 46px); padding: var(--dn-row-pad-y, 6px) 8px; border: 0; border-radius: var(--radius-md, 10px); background: none; color: var(--text-1); font: inherit; text-align: left; cursor: pointer; transition: background-color 140ms ease; }
+.ps-bot-main { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: var(--dn-person-h, 46px); padding: var(--dn-row-pad-y, 6px) 8px; border: 0; border-radius: var(--corner)); background: none; color: var(--text-1); font: inherit; text-align: left; cursor: pointer; transition: background-color 140ms ease; }
 .ps-bot:not(.selected) .ps-bot-main:hover { background: var(--surface-hover); }
 .ps-bot-main:focus-visible, .ps-convo:focus-visible { box-shadow: var(--focus-ring); }
 .ps-bot-main > :first-child { flex: 0 0 auto; }
@@ -43,7 +43,7 @@
 .ps-convos > li:last-child::before { display: none; }
 .ps-convos > li::after { position: absolute; top: calc(-1 * var(--dn-row-gap, 3px)); left: -18px; width: 14px; height: calc(50% + var(--dn-row-gap, 3px)); border-left: 1px solid var(--line-strong); border-bottom: 1px solid var(--line-strong); border-bottom-left-radius: 8px; content: ""; pointer-events: none; }
 .ps-convos > li:first-child::after { top: calc(-1 * var(--dn-nest-gap, 4px) - 4px); height: calc(50% + var(--dn-nest-gap, 4px) + 4px); }
-.ps-convo { width: 100%; display: grid; gap: 2px; padding: var(--dn-card-pad-y, 6px) 10px; border: 0; border-radius: var(--radius-md, 10px); background: none; color: var(--text-2); font: inherit; text-align: left; cursor: pointer; transition: background-color 140ms ease, color 140ms ease; }
+.ps-convo { width: 100%; display: grid; gap: 2px; padding: var(--dn-card-pad-y, 6px) 10px; border: 0; border-radius: var(--corner)); background: none; color: var(--text-2); font: inherit; text-align: left; cursor: pointer; transition: background-color 140ms ease, color 140ms ease; }
 .ps-convo-title { font-size: var(--fs-sm); }
 .ps-convo-meta { display: flex; align-items: center; gap: 5px; min-width: 0; color: var(--text-3); font-size: var(--fs-2xs); white-space: nowrap; }
 .ps-convo:hover { color: var(--text-1); background: var(--surface-hover); }
@@ -61,8 +61,8 @@
 @keyframes ps-shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
 
 /* Projects | Team switch (Projects first since 8 November 2026). */
-.sidebar-view-switch { display: flex; gap: 2px; margin: 8px 8px 4px; padding: 2px; border-radius: var(--radius-md, 10px); background: var(--surface-hover); }
-.sidebar-view-switch button { flex: 1; height: 28px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: var(--radius-sm, 7px); background: none; color: var(--text-2); font: inherit; font-size: var(--fs-xs); cursor: pointer; transition: background-color 140ms ease, color 140ms ease; }
+.sidebar-view-switch { display: flex; gap: 2px; margin: 8px 8px 4px; padding: 2px; border-radius: var(--corner)); background: var(--surface-hover); }
+.sidebar-view-switch button { flex: 1; height: 28px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: var(--corner)); background: none; color: var(--text-2); font: inherit; font-size: var(--fs-xs); cursor: pointer; transition: background-color 140ms ease, color 140ms ease; }
 .sidebar-view-switch button:hover { color: var(--text-1); }
 .sidebar-view-switch button[aria-pressed="true"] { color: var(--text-1); background: var(--surface-selected, var(--surface-1, transparent)); }
 .sidebar-view-switch button:focus-visible { box-shadow: var(--focus-ring); }

@@ -3,7 +3,7 @@
 // stay when the CEO's model changes. The CEO can only propose changes
 // to a locked fact or to the playbook; edits made here apply at once.
 import { useCallback, useEffect, useState } from 'react'
-import { AtSign, BadgeCheck, BriefcaseBusiness, Clock, Hash, Languages, Lock, LockOpen, MessageCircle, Pencil, Plus, RotateCcw, Trash2, UserRound, Wrench } from 'lucide-react'
+import { AtSign, BadgeCheck, BriefcaseBusiness, Clock, Hash, Languages, Lock, LockOpen, MessageCircle, Pencil, Plus, RotateCcw, Trash2, UserRound, Wrench, BookOpen } from 'lucide-react'
 import type { Agent, ManagerFact, PlaybookVersion } from '../types'
 import { listenForDaemonEvents, rpc } from '../tauri'
 import { rpcFailure } from '../executionContract'
@@ -16,7 +16,10 @@ import { DelegationPause } from './DelegationPause'
 import { unwrapMarkdown } from './WhatsNew'
 import { openSafeLink } from './openSafeLink'
 import './managerPage.css'
+import { managerTitle } from './vocabulary'
+import { useWorkMode } from './workMode'
 import { LoadingBlock } from './Skeleton'
+import { EmptyState } from './EmptyState'
 
 export const FACT_CATEGORIES: Array<{ id: ManagerFact['category']; label: string }> = [
   { id: 'identity', label: 'About you' },
@@ -46,6 +49,7 @@ const when = (iso: string | undefined) => {
 type FactDraft = { id?: string; category: ManagerFact['category']; key: string; value: string; locked: boolean }
 
 function FactForm({ draft, busy, onSave, onCancel }: { draft: FactDraft; busy: boolean; onSave: (draft: FactDraft) => void; onCancel: () => void }) {
+  const boss = managerTitle(useWorkMode(), false)
   const [value, setValue] = useState(draft)
   const isNew = !draft.id
   const ready = value.key.trim().length > 0 && value.value.trim().length > 0
@@ -55,7 +59,7 @@ function FactForm({ draft, busy, onSave, onCancel }: { draft: FactDraft; busy: b
       <label className="settings-field"><span>What</span><input className="text-input" placeholder="Preferred language" value={value.key} maxLength={80} autoFocus onChange={(event) => setValue({ ...value, key: event.target.value })} /></label>
     </div>}
     <label className="settings-field"><span>{isNew ? 'Value' : value.key}</span><textarea className="text-input" rows={2} value={value.value} maxLength={FACT_VALUE_LIMIT} autoFocus={!isNew} onChange={(event) => setValue({ ...value, value: event.target.value })} /></label>
-    <label className="manager-fact-lock"><input type="checkbox" checked={value.locked} onChange={(event) => setValue({ ...value, locked: event.target.checked })} />Lock it, so the CEO has to ask before changing it</label>
+    <label className="manager-fact-lock"><input type="checkbox" checked={value.locked} onChange={(event) => setValue({ ...value, locked: event.target.checked })} />Lock it, so the {boss} has to ask before changing it</label>
     <div className="settings-form-actions">
       <button type="button" className="ghost-button small" onClick={onCancel}>Cancel</button>
       <button className="primary-button small" disabled={busy || !ready}>Save</button>
@@ -71,6 +75,8 @@ function FactIcon({ name }: { name: string }) {
 }
 
 export function ManagerPage({ manager, connected = true, onOpenManager, agents = [], onOpenSession }: { manager: Agent | null; connected?: boolean; onOpenManager: (agentId: string) => void; agents?: readonly Agent[]; onOpenSession?: (sessionId: string) => void }) {
+  // Professional mode calls the CEO the orchestrator (owner, 29 November 2026).
+  const boss = managerTitle(useWorkMode(), false)
   const [facts, setFacts] = useState<ManagerFact[] | null>(null)
   const [versions, setVersions] = useState<PlaybookVersion[]>([])
   const [problem, setProblem] = useState<string | null>(null)
@@ -138,7 +144,7 @@ export function ManagerPage({ manager, connected = true, onOpenManager, agents =
     <SettingsGroup title="What it knows about you" action={<button type="button" className="ghost-button small" disabled={busy || !connected || editingFact !== null} onClick={() => setEditingFact({ category: 'workflow', key: '', value: '', locked: true })}><Plus size={13} aria-hidden="true" />Add</button>}>
       {editingFact && !editingFact.id && <FactForm draft={editingFact} busy={busy} onSave={(draft) => void saveFact(draft)} onCancel={() => setEditingFact(null)} />}
       {facts === null && <LoadingBlock label="Loading…" lines={3} variant="text" />}
-      {facts !== null && facts.length === 0 && !editingFact && <p className="settings-empty manager-empty">Nothing yet. The CEO notes what it learns as you work together, and you can add things yourself. Lock what matters, and it will ask before changing it.</p>}
+      {facts !== null && facts.length === 0 && !editingFact && <EmptyState icon={BookOpen}>Nothing yet. The {boss} notes what it learns as you work together, and you can add things yourself. Lock what matters, and it will ask before changing it.</EmptyState>}
       {groups.map((group) => <div key={group.id} className="manager-fact-group">
         <h4>{group.label}</h4>
         <ul className="manager-facts">
@@ -152,7 +158,7 @@ export function ManagerPage({ manager, connected = true, onOpenManager, agents =
                   <small>{SOURCE_WORD[fact.source] ?? fact.source}{fact.updatedAt ? ` · ${when(fact.updatedAt)}` : ''}</small>
                 </span>
                 <span className="manager-fact-actions">
-                  <button type="button" className="icon-button" aria-pressed={fact.locked} aria-label={fact.locked ? `Unlock ${fact.key}` : `Lock ${fact.key}`} title={fact.locked ? 'Locked: the CEO asks before changing it' : 'Lock it'} disabled={busy} onClick={() => void toggleLock(fact)}>{fact.locked ? <Lock size={14} /> : <LockOpen size={14} />}</button>
+                  <button type="button" className="icon-button" aria-pressed={fact.locked} aria-label={fact.locked ? `Unlock ${fact.key}` : `Lock ${fact.key}`} title={fact.locked ? `Locked: the ${boss} asks before changing it` : 'Lock it'} disabled={busy} onClick={() => void toggleLock(fact)}>{fact.locked ? <Lock size={14} /> : <LockOpen size={14} />}</button>
                   <button type="button" className="icon-button" aria-label={`Edit ${fact.key}`} title="Edit" disabled={busy} onClick={() => setEditingFact({ id: fact.id, category: fact.category, key: fact.key, value: fact.value, locked: fact.locked })}><Pencil size={14} /></button>
                   {confirmDelete === fact.id
                     ? <button type="button" className="ghost-button small danger" disabled={busy} onClick={() => void deleteFact(fact)} onBlur={() => setConfirmDelete(null)} autoFocus>Delete?</button>
@@ -165,7 +171,7 @@ export function ManagerPage({ manager, connected = true, onOpenManager, agents =
     </SettingsGroup>
 
     <SettingsGroup title="Playbook" action={editingPlaybook === null && current ? <button type="button" className="ghost-button small" disabled={busy || !connected} onClick={() => setEditingPlaybook(current.text)}><Pencil size={13} aria-hidden="true" />Edit</button> : undefined}>
-      <p className="manager-playbook-intro">How the CEO interviews you, plans a team and works with you. It can propose changes, which you approve in the chat.</p>
+      <p className="manager-playbook-intro">How the {boss} interviews you, plans a team and works with you. It can propose changes, which you approve in the chat.</p>
       {editingPlaybook !== null
         ? <form className="manager-playbook-form" onSubmit={(event) => { event.preventDefault(); if (editingPlaybook.trim()) void savePlaybook(editingPlaybook) }}>
           <textarea className="text-input mono" aria-label="Playbook" rows={16} value={editingPlaybook} maxLength={PLAYBOOK_LIMIT} onChange={(event) => setEditingPlaybook(event.target.value)} />
@@ -185,7 +191,7 @@ export function ManagerPage({ manager, connected = true, onOpenManager, agents =
             const open = comparing === version.version
             return <li key={version.version}>
               <div className="manager-history-row">
-                <span><strong>Version {version.version}</strong>{index === 0 && <em>Current</em>}<small>{AUTHOR_WORD[version.author] ?? version.author}{version.createdAt ? ` · ${when(version.createdAt)}` : ''}</small></span>
+                <span><strong>Version {version.version}</strong>{index === 0 && <em>Current</em>}<small>{version.author === 'manager' ? `Proposed by the ${boss}` : AUTHOR_WORD[version.author] ?? version.author}{version.createdAt ? ` · ${when(version.createdAt)}` : ''}</small></span>
                 {previous && <button type="button" className="ghost-button small" aria-expanded={open} onClick={() => setComparing(open ? null : version.version)}>{open ? 'Hide changes' : 'Changes'}</button>}
                 {index > 0 && <button type="button" className="ghost-button small" disabled={busy || !connected} onClick={() => void restore(version.version)}><RotateCcw size={12} aria-hidden="true" />Restore</button>}
               </div>

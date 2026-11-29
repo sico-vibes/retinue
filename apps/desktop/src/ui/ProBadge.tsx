@@ -3,6 +3,7 @@
 // draft, a half circle is work in progress, a pie is waiting on you, a tick is done. See workMode.ts.
 import type { Session } from '../types'
 import { conversationStatus } from './ProjectsSidebar'
+import { Tip } from './Tip'
 
 export type ProTone = 'draft' | 'working' | 'needs' | 'done' | 'bad' | 'limited' | 'online' | 'offline'
 
@@ -32,7 +33,8 @@ function Icon({ tone }: { tone: ProTone }) {
 /** The status as its icon alone (owner, 25 November 2026): the word is its tooltip and accessible name. Working spins;
  *  waiting on you, failed and limited pulse, so what needs a look moves and what is done keeps still. */
 export function ProStatusIcon({ tone, label }: { tone: ProTone; label: string }) {
-  return <span className={`pro-status ${tone}`} role="img" aria-label={label} title={label}><Icon tone={tone} /></span>
+  // The word shows at once in Retinue's own tooltip, in both modes (owner, 29 November 2026).
+  return <Tip text={label} className="pro-status-tip"><span className={`pro-status ${tone}`} role="img" aria-label={label}><Icon tone={tone} /></span></Tip>
 }
 
 export function ProBadge({ tone, label }: { tone: ProTone; label: string }) {

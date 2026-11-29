@@ -63,6 +63,9 @@ import { useThemeStyle } from '../blob/retinue'
 import './retinueUi.css'
 
 import { FOLLOW_UP_SETTING } from './sessionSuggestions'
+import { BlobCanvas } from '../blob/BlobCanvas'
+import { agentLook } from '../blob/look'
+import { ProfileSettings } from './ProfileSettings'
 
 export type SettingsPageId = 'General' | 'Appearance' | 'Chat' | 'Speech' | 'Keyboard' | 'Companion' | 'Agents' | 'Accounts' | 'Providers' | 'Manager' | 'Approvals' | 'Memory' | 'Skills' | 'Remote' | 'Machines' | 'Connections' | 'Computer' | 'Secrets' | 'Connectors' | 'Vault' | 'Channels' | 'Pi' | 'Web' | 'Updates' | 'Backup' | 'Health' | 'About'
 
@@ -126,7 +129,7 @@ export function providerDisplayName(provider: string | undefined) {
   return providerBrand(provider ?? '').name || labelize(provider, 'Coding agent')
 }
 
-export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, initialPage, initialGroup = null, onClose, onRefresh, onError, onOpenAgent, onOpenSession, onRunSetup = () => undefined, focusUpdates = false, usageBarEnabled = false, onUsageBarChange, onSendShortcutChange, onShortcutBindingsChange, claudeWorkflowsEnabled = false, onClaudeWorkflowsChange, usageTipsEnabled = false, onUsageTipsChange, activityDetails = false, onActivityDetailsChange, runtimeLogos = false, onRuntimeLogosChange, experiments = DEFAULT_EXPERIMENTS, onExperimentChange, speechEnabled = true, onSpeechEnabledChange, speechModel = '', onSpeechModelChange }: {
+export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, initialPage, initialGroup = null, onClose, onRefresh, onError, onOpenAgent, onOpenSession, onRunSetup = () => undefined, focusUpdates = false, usageBarEnabled = true, onUsageBarChange, onSendShortcutChange, onShortcutBindingsChange, claudeWorkflowsEnabled = false, onClaudeWorkflowsChange, usageTipsEnabled = false, onUsageTipsChange, activityDetails = false, onActivityDetailsChange, runtimeLogos = false, onRuntimeLogosChange, experiments = DEFAULT_EXPERIMENTS, onExperimentChange, speechEnabled = true, onSpeechEnabledChange, speechModel = '', onSpeechModelChange }: {
   snapshot: Snapshot | null
   scanStatus?: DiscoveryStatus
   initialPage: SettingsPageId
@@ -629,6 +632,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
           {loading && <SettingsSkeleton />}
 
           {!loading && page === 'General' && <>
+            <ProfileSettings />
             {(platform.autostart || platform.tray) && <SettingsGroup title="Startup">
               {platform.autostart && <SettingsRow label={startAtLoginLabel(platform.os)}>
                 <button type="button" className={`toggle ${startWithWindows ? 'on' : ''}`} role="switch" aria-label={startAtLoginLabel(platform.os)} aria-checked={startWithWindows} onClick={() => void updateAutostart(!startWithWindows)} disabled={saving || !autostartLoaded}><i /></button>
@@ -657,7 +661,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
               </SettingsRow>}
             </SettingsGroup>
             <SettingsGroup title="Usage">
-              <SettingsRow label="Usage bar" hint="Each coding agent's plan limits along the bottom of the window.">{pageSwitch('Usage bar', usageBarEnabled, 'experimental.usageBar', (next) => onUsageBarChange?.(next))}</SettingsRow>
+              <SettingsRow label="Usage bar" hint="Your coding agents' plan limits at the foot of the sidebar.">{pageSwitch('Usage bar', usageBarEnabled, 'experimental.usageBar', (next) => onUsageBarChange?.(next))}</SettingsRow>
               <SettingsRow label="Usage tips" hint="A notice above the message box when a coding agent reports 75%, 90% or 100% of a limit.">{pageSwitch('Usage tips', usageTipsEnabled, 'experimental.usageTips', (next) => onUsageTipsChange?.(next))}</SettingsRow>
               <SettingsRow label="Read sign-ins for usage" hint="Lets Retinue use Claude Code's and OpenCode's saved sign-ins to ask each one for your usage. They're never stored, logged or copied. Codex reports its own.">{pageSwitch('Read sign-ins for usage', readSignIns, 'usage.readCliSignIns', setReadSignIns)}</SettingsRow>
             </SettingsGroup>
@@ -912,7 +916,8 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
 
 function BlobLink({ agent, mode, onOpen }: { agent: Agent; mode: string; onOpen: () => void }) {
   return <div className="blob-link">
-    <span className="blob-link-dot" style={{ background: agentColorHex(agent.color) }} aria-hidden="true" />
+    {/* The employee's own picture, not a colour dot (owner, 29 November 2026). */}
+    <BlobCanvas decorative color={agentColorHex(agent.color)} size={28} mini mood="idle" look={agentLook(agent)} label={agent.name} />
     <span className="settings-row-copy"><strong>{agent.name}</strong><small>{approvalLabel(mode)}</small></span>
     <button type="button" className="ghost-button small" aria-label={`Open ${agent.name}`} onClick={onOpen}>Open</button>
   </div>

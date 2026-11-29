@@ -2363,6 +2363,8 @@ fn validate_setting_value(k:&str,v:&Value)->Result<(),StorageError>{
     if matches!(k,"appearance.font" | "appearance.monoFont") && !v.as_str().is_some_and(|s| s.is_empty() || (s.len()<=40 && s.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c==b'-'))){return Err(StorageError::InvalidAgent)}
     if k=="appearance.accent" && !v.as_str().is_some_and(|s| s.is_empty() || (s.len()==7 && s.starts_with('#') && s[1..].chars().all(|c| c.is_ascii_hexdigit()))){return Err(StorageError::InvalidAgent)}
     if k=="appearance.density" && !v.as_str().is_some_and(|s| ["compact","default","roomy"].contains(&s)){return Err(StorageError::InvalidAgent)}
+    // Haze's corner size (29 November 2026): a preset, or a custom radius from 0 to 24 px.
+    if k=="appearance.corners" && !(v.as_str().is_some_and(|s| ["round","soft","sharp","flat"].contains(&s)) || v.as_u64().is_some_and(|px| px<=24)){return Err(StorageError::InvalidAgent)}
     if k=="hints.seen" && !valid_hints_seen(v){return Err(StorageError::InvalidAgent)}
     if k=="onboarding.tour" && !valid_tour_state(v){return Err(StorageError::InvalidAgent)}
     if k=="companion.focusMode" && !v.is_boolean(){return Err(StorageError::InvalidAgent)}

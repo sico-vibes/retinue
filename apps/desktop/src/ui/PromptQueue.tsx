@@ -2,7 +2,7 @@
 // card, the card's one status line, and the "Send later" popover. State lives in
 // the daemon; this file only renders it.
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUp, Clock, GripVertical, Pencil, Square, X, CircleAlert } from 'lucide-react'
+import { ArrowUp, Clock, GripVertical, ListTree, Pencil, Square, X, CircleAlert } from 'lucide-react'
 import type { QueuedPrompt } from '../types'
 import { moveMenuFocus, usePopoverDismiss } from './ComposerControls'
 import { SEND_LATER_MAX_MS, SEND_LATER_MIN_MS, describeDue, queueRowText, sendLaterPresets, toLocalInputValue } from './queueFormat'
@@ -162,10 +162,10 @@ function Waiting({ waiting, disabled }: { waiting: WaitingLine; disabled?: boole
   const [busy, setBusy] = useState(false)
   const stop = async () => { setBusy(true); try { await waiting.onStop?.() } finally { setBusy(false); setAsking(false) } }
   return <span className="composer-status-waiting" role="status"><span className="composer-status-waiting-text" title={waiting.line ?? undefined}>Waiting on {waiting.count} {waiting.noun}{waiting.line ? ` · ${waiting.line}` : ''}</span>
-    <button type="button" className="queue-link" onClick={waiting.onDetails}>Details</button>
+    <button type="button" className="queue-link" onClick={waiting.onDetails}><ListTree size={12} aria-hidden="true" />Details</button>
     {waiting.onStop && (asking
       ? <><button type="button" className="queue-link danger" disabled={disabled || busy} onClick={() => void stop()}>{busy ? 'Stopping…' : `Stop ${waiting.count === 1 ? 'it' : `all ${waiting.count}`}`}</button><button type="button" className="queue-link" disabled={busy} onClick={() => setAsking(false)}>Keep</button></>
-      : <button type="button" className="queue-link" disabled={disabled} onClick={() => setAsking(true)}>Stop</button>)}
+      : <button type="button" className="queue-link" disabled={disabled} onClick={() => setAsking(true)}><Square size={10} aria-hidden="true" />Stop</button>)}
   </span>
 }
 

@@ -3,11 +3,12 @@
 // and applies them only in a bot's own attended conversations, never in Plan mode.
 // Phase 1A: a rule is for one project or for every project, and can be moved between them.
 import { useCallback, useEffect, useState } from 'react'
-import { Trash2 } from 'lucide-react'
+import { Trash2, ShieldCheck } from 'lucide-react'
 import type { Agent, Project } from '../types'
 import { listenForDaemonEvents, rpc } from '../tauri'
 import { HelpTip, SettingsGroup, SettingsRow } from './SettingsParts'
 import { Select } from './Select'
+import { EmptyState } from './EmptyState'
 
 export type ApprovalRule = { id: string; agentId: string; kind: string; label: string; createdAt?: string; projectId?: string | null; projectName?: string | null }
 
@@ -49,7 +50,7 @@ export function ApprovalRulesPage({ agents, projects = [] }: { agents: Agent[]; 
     <SettingsGroup title="Always allowed" action={<HelpTip align="end" text="An employee can do these again without asking, in its own conversations. Never in Plan mode or scheduled runs." />}>
       {problem && <p className="settings-empty" role="alert">{problem}</p>}
       {rules === null ? <p className="settings-empty" role="status">Reading saved approvals…</p>
-        : rules.length === 0 ? <p className="settings-empty">Nothing yet. Choose Always allow on an approval to add it here.</p>
+        : rules.length === 0 ? <EmptyState icon={ShieldCheck}>Nothing yet. Choose Always allow on an approval to add it here.</EmptyState>
         : [...byBot].map(([agentId, items]) => <SettingsRow key={agentId} label={nameOf(agentId)} stacked>
           <ul className="approval-rule-list">{items.map((rule) => <li key={rule.id}>
             <span className="approval-rule-label">{rule.label}</span>

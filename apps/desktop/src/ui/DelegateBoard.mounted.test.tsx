@@ -66,4 +66,19 @@ describe('DelegateBoard', () => {
     board([])
     expect(host.textContent).toContain('No drafts')
   })
+
+  it('in Professional mode shows only the orchestrator and assigns a task to a coding agent through it', async () => {
+    const onAssign = vi.fn(); const onAssignVia = vi.fn()
+    const ceo = agent('ceo', 'Rio', { systemRole: 'manager', sortOrder: 5 } as Partial<Agent>)
+    act(() => root.render(<DelegateBoard tasks={[task('d1', 'unassigned')]} agents={[...AGENTS, ceo]} projects={[]} nowMs={NOW} connected busy={new Set()} runtimeName={() => 'OpenCode'} runtimeProvider={() => 'opencode'} professional providers={[{ provider: 'claude', name: 'Claude Code' }, { provider: 'codex', name: 'Codex' }]} orchestratorId="ceo" onAssign={onAssign} onAssignVia={onAssignVia} onOpen={vi.fn()} />))
+    expect(host.querySelector('#delegate-bots-title')?.textContent).toBe('Orchestrator')
+    expect(all('.delegate-lane-name strong').map((item) => item.textContent)).toEqual(['Orchestrator'])
+    expect(host.textContent).not.toContain('Rio')
+    await act(async () => { host.querySelector<HTMLButtonElement>('.delegate-draft [aria-haspopup="listbox"]')!.click() })
+    const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+    expect(options.map((item) => item.textContent)).toEqual(['Claude Code', 'Codex'])
+    await act(async () => { options[0].click() })
+    expect(onAssignVia).toHaveBeenCalledWith(expect.objectContaining({ id: 'd1' }), 'claude')
+    expect(onAssign).not.toHaveBeenCalled()
+  })
 })

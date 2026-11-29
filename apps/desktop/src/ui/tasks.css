@@ -13,23 +13,23 @@
 .tasks-notice-text.bad { color: var(--danger-ink); }
 
 .delegate-board { display: grid; grid-template-columns: minmax(250px, 320px) minmax(0, 1fr); gap: 16px; align-items: start; }
-.delegate-backlog, .delegate-bots { min-width: 0; padding: 12px; display: grid; gap: 10px; align-content: start; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface-raised); }
+.delegate-backlog, .delegate-bots { min-width: 0; padding: 12px; display: grid; gap: 10px; align-content: start; border: 1px solid var(--line); border-radius: var(--corner); background: var(--surface-raised); }
 .delegate-head { min-height: 24px; display: flex; align-items: center; gap: 8px; }
 .delegate-head h2 { margin: 0; color: var(--text-2); font-size: var(--fs-sm); font-weight: 500; }
-.delegate-count { min-width: 20px; padding: 1px 6px; color: var(--text-3); font-size: var(--fs-xs); text-align: center; border-radius: var(--radius-sm); background: var(--surface-hover, var(--line)); font-variant-numeric: tabular-nums; }
+.delegate-count { min-width: 20px; padding: 1px 6px; color: var(--text-3); font-size: var(--fs-xs); text-align: center; border-radius: var(--corner); background: var(--surface-hover, var(--line)); font-variant-numeric: tabular-nums; }
 .delegate-hint { margin-left: auto; color: var(--text-3); font-size: var(--fs-xs); }
-.delegate-empty { margin: 0; padding: 18px 8px; color: var(--text-3); font-size: var(--fs-sm); line-height: 1.5; text-align: center; border: 1px dashed var(--line-strong); border-radius: var(--radius-md); }
+.delegate-empty { margin: 0; padding: 18px 8px; color: var(--text-3); font-size: var(--fs-sm); line-height: 1.5; text-align: center; border: 1px dashed var(--line-strong); border-radius: var(--corner); }
 
 .delegate-list, .delegate-lanes, .delegate-chips { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
 .delegate-list.compact { gap: 2px; }
 
-.delegate-draft { display: grid; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--app); cursor: grab; transition: border-color 120ms ease, opacity 120ms ease; }
+.delegate-draft { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 10px; padding: 8px; border: 1px solid var(--line); border-radius: var(--corner); background: var(--app); cursor: grab; transition: border-color 120ms ease, opacity 120ms ease; }
 .delegate-draft:hover { border-color: var(--line-strong); }
 .delegate-draft.dragging { border-style: dashed; background: transparent; }
 .delegate-draft.dragging > * { visibility: hidden; }
 .delegate-draft.busy { opacity: .6; cursor: progress; }
 .delegate-draft-main { width: 100%; padding: 0; display: flex; align-items: flex-start; gap: 6px; color: inherit; text-align: left; border: 0; background: transparent; font: inherit; cursor: inherit; }
-.delegate-draft-main:focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: var(--radius-sm); }
+.delegate-draft-main:focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: var(--corner); }
 .delegate-grip { flex: 0 0 auto; margin-top: 2px; color: var(--text-3); }
 .delegate-draft-text { min-width: 0; display: grid; gap: 2px; }
 .delegate-draft-text strong { color: var(--text-1); font-size: var(--fs-md, 14px); font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; }
@@ -39,14 +39,14 @@
 .delegate-finished-toggle { width: 100%; display: flex; align-items: center; gap: 6px; padding: 4px 2px; color: var(--text-2); border: 0; background: transparent; font: inherit; font-size: var(--fs-sm); cursor: pointer; }
 .delegate-finished-toggle svg { transform: rotate(-90deg); transition: transform 140ms ease; }
 .delegate-finished-toggle svg.open { transform: none; }
-.delegate-finished-toggle:focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: var(--radius-sm); }
-.delegate-done { width: 100%; min-height: 30px; display: flex; align-items: center; gap: 8px; padding: 4px 6px; color: var(--text-2); text-align: left; border: 0; border-radius: var(--radius-sm); background: transparent; font: inherit; font-size: var(--fs-sm); cursor: pointer; }
+.delegate-finished-toggle:focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: var(--corner); }
+.delegate-done { width: 100%; min-height: 30px; display: flex; align-items: center; gap: 8px; padding: 4px 6px; color: var(--text-2); text-align: left; border: 0; border-radius: var(--corner); background: transparent; font: inherit; font-size: var(--fs-sm); cursor: pointer; }
 .delegate-done:hover { background: var(--surface-hover, var(--line)); }
 .delegate-done:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .delegate-done-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .delegate-done small { color: var(--text-3); font-size: var(--fs-xs); }
 
-.delegate-lane { padding: 10px; display: grid; gap: 8px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--app); transition: border-color 120ms ease, background 120ms ease; }
+.delegate-lane { padding: 10px; display: grid; gap: 8px; border: 1px solid var(--line); border-radius: var(--corner); background: var(--app); transition: border-color 120ms ease, background 120ms ease; }
 .delegate-lane { transition: border-color 120ms ease, background 120ms ease; }
 .delegate-lane.over { border-style: solid; border-color: var(--user-accent, var(--text-2)); background: var(--surface-hover, var(--app)); }
 .delegate-lane-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
@@ -60,7 +60,7 @@
 .delegate-availability.tone-attention { color: var(--warning); }
 
 .delegate-chips { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px; }
-.delegate-chip { width: 100%; min-height: 32px; display: flex; align-items: center; gap: 8px; padding: 5px 9px; color: var(--text-1); text-align: left; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-raised); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
+.delegate-chip { width: 100%; min-height: 32px; display: flex; align-items: center; gap: 8px; padding: 5px 9px; color: var(--text-1); text-align: left; border: 1px solid var(--line); border-radius: var(--corner); background: var(--surface-raised); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
 .delegate-chip:hover { border-color: var(--line-strong); }
 .delegate-chip:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .delegate-chip-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -76,7 +76,7 @@
 .task-dialog { width: min(540px, calc(100% - 32px)); max-height: calc(100% - 40px); overflow: auto; gap: 14px; }
 .task-dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .task-dialog-head h2 { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-.task-state { flex: 0 0 auto; padding: 2px 8px; color: var(--text-2); font-size: var(--fs-xs); border-radius: var(--radius-sm); background: var(--surface-hover, var(--line)); white-space: nowrap; }
+.task-state { flex: 0 0 auto; padding: 2px 8px; color: var(--text-2); font-size: var(--fs-xs); border-radius: var(--corner); background: var(--surface-hover, var(--line)); white-space: nowrap; }
 .task-state.tone-running { color: var(--status-working, var(--text-2)); }
 .task-state.tone-needs_you, .task-state.tone-awaiting_review { color: var(--warning); background: var(--surface-warning); }
 .task-state.tone-failed { color: var(--danger-ink); }
@@ -86,7 +86,7 @@
 .task-text { display: grid; gap: 4px; }
 .task-text h3 { margin: 0; color: var(--text-3); font-size: var(--fs-xs); font-weight: 500; }
 .task-text p { margin: 0; color: var(--text-1); font-size: var(--fs-sm); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
-.task-note { margin: 0; padding: 8px 10px; color: var(--warning); font-size: var(--fs-xs); line-height: 1.45; border-radius: var(--radius-sm); background: var(--surface-warning); }
+.task-note { margin: 0; padding: 8px 10px; color: var(--warning); font-size: var(--fs-xs); line-height: 1.45; border-radius: var(--corner); background: var(--surface-warning); }
 .task-runs { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; color: var(--text-2); font-size: var(--fs-xs); }
 .task-runs li { display: flex; gap: 12px; }
 .task-actions { flex-wrap: wrap; }
@@ -99,15 +99,15 @@
 .task-images .composer-attachments { margin: 0; }
 .task-add-image { display: inline-flex; align-items: center; gap: 6px; }
 .task-hint, .task-disclaimer { margin: 0; color: var(--text-3); font-size: var(--fs-xs); line-height: 1.45; }
-.task-disclaimer { padding: 8px 10px; color: var(--text-2); border-radius: var(--radius-sm); background: var(--surface-hover, var(--line)); }
+.task-disclaimer { padding: 8px 10px; color: var(--text-2); border-radius: var(--corner); background: var(--surface-hover, var(--line)); }
 .task-form .segmented { justify-self: start; }
 .task-discard { margin-right: auto; }
 .task-image-strip { margin: 0; }
-.task-image-missing { width: 58px; height: 58px; padding: 4px; display: grid; place-items: center; overflow: hidden; color: var(--text-3); font-size: var(--fs-2xs); text-align: center; border: 1px solid var(--line-strong); border-radius: 12px; }
+.task-image-missing { width: 58px; height: 58px; padding: 4px; display: grid; place-items: center; overflow: hidden; color: var(--text-3); font-size: var(--fs-2xs); text-align: center; border: 1px solid var(--line-strong); border-radius: var(--corner); }
 
 /* Scheduled tasks wait in their own list under the drafts; they cannot be dragged, the schedule starts them. */
 .delegate-scheduled { display: grid; gap: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
-.delegate-scheduled-card { width: 100%; padding: 8px; display: flex; align-items: flex-start; gap: 6px; color: inherit; text-align: left; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--app); font: inherit; cursor: pointer; }
+.delegate-scheduled-card { width: 100%; padding: 8px; display: flex; align-items: flex-start; gap: 6px; color: inherit; text-align: left; border: 1px solid var(--line); border-radius: var(--corner); background: var(--app); font: inherit; cursor: pointer; }
 .delegate-scheduled-card:hover { border-color: var(--line-strong); }
 .delegate-scheduled-card:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 @media (max-width: 560px) { .task-field-row { grid-template-columns: minmax(0, 1fr); } }
@@ -132,14 +132,14 @@
 .task-tree li:only-child { padding-top: 20px; }
 .task-tree > ul > li::before, .task-tree > ul > li::after { display: none; }
 .task-tree li:first-child::before, .task-tree li:last-child::after { border: 0 none; }
-.task-tree li:last-child::before { border-right: 1px solid var(--line-strong); border-top-right-radius: 6px; }
-.task-tree li:first-child::after { border-top-left-radius: 6px; }
+.task-tree li:last-child::before { border-right: 1px solid var(--line-strong); border-top-right-radius: var(--corner); }
+.task-tree li:first-child::after { border-top-left-radius: var(--corner); }
 .tree-standalone { display: grid; gap: 8px; }
 .tree-standalone h3 { margin: 0; color: var(--text-2); font-size: var(--fs-sm); font-weight: 500; }
 .tree-standalone > ul { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 10px; }
 .tree-standalone li { padding: 0; }
 .tree-node { position: relative; width: 220px; display: grid; justify-items: stretch; }
-.tree-card { width: 100%; padding: 9px 10px; display: grid; gap: 6px; color: inherit; text-align: left; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-raised); font: inherit; cursor: pointer; }
+.tree-card { width: 100%; padding: 9px 10px; display: grid; gap: 6px; color: inherit; text-align: left; border: 1px solid var(--line); border-radius: var(--corner); background: var(--surface-raised); font: inherit; cursor: pointer; }
 .tree-card:hover { border-color: var(--line-strong); }
 .tree-card:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .tree-card-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
@@ -149,7 +149,7 @@
 .tree-state { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px; color: var(--text-3); font-size: var(--fs-xs); }
 .tree-title { color: var(--text-1); font-size: var(--fs-sm); font-weight: 500; line-height: 1.35; display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
 .tree-time { color: var(--text-3); font-size: var(--fs-xs); }
-.tree-toggle { position: absolute; left: 50%; bottom: -11px; transform: translateX(-50%); min-width: 34px; height: 22px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; gap: 2px; color: var(--text-2); font-size: var(--fs-xs); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface-raised); cursor: pointer; z-index: 1; }
+.tree-toggle { position: absolute; left: 50%; bottom: -11px; transform: translateX(-50%); min-width: 34px; height: 22px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; gap: 2px; color: var(--text-2); font-size: var(--fs-xs); border: 1px solid var(--line-strong); border-radius: var(--corner); background: var(--surface-raised); cursor: pointer; z-index: 1; }
 .tree-toggle svg { transform: rotate(-90deg); transition: transform 140ms ease; }
 .tree-toggle svg.open { transform: none; }
 .tree-toggle:focus-visible { outline: none; box-shadow: var(--focus-ring); }
@@ -158,7 +158,7 @@
 .task-timeline { display: grid; gap: 12px; }
 .timeline-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
 .timeline-caption { color: var(--text-2); font-size: var(--fs-sm); }
-.timeline-grid { padding: 12px; display: grid; gap: 4px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface-raised); }
+.timeline-grid { padding: 12px; display: grid; gap: 4px; border: 1px solid var(--line); border-radius: var(--corner); background: var(--surface-raised); }
 .timeline-axis, .timeline-lane { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 12px; align-items: start; }
 .timeline-axis-track { position: relative; height: 18px; }
 .timeline-tick { position: absolute; top: 0; transform: translateX(-50%); color: var(--text-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -169,7 +169,7 @@
 .timeline-face { width: 22px; height: 22px; flex: 0 0 auto; display: grid; place-items: center; }
 .timeline-track { position: relative; min-width: 0; }
 .timeline-gridline { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--line); opacity: .6; }
-.timeline-bar { position: absolute; height: 24px; min-width: 6px; padding: 0 8px; display: flex; align-items: center; overflow: hidden; color: var(--text-1); text-align: left; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface-hover, var(--line)); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
+.timeline-bar { position: absolute; height: 24px; min-width: 6px; padding: 0 8px; display: flex; align-items: center; overflow: hidden; color: var(--text-1); text-align: left; border: 1px solid var(--line-strong); border-radius: var(--corner); background: var(--surface-hover, var(--line)); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
 .timeline-bar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .timeline-bar:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .timeline-bar { border: 0; background: var(--surface-selected); }
@@ -182,8 +182,8 @@
 @media (max-width: 880px) { .timeline-axis, .timeline-lane { grid-template-columns: minmax(0, 1fr); gap: 4px; } .timeline-axis-spacer { display: none; } }
 
 /* Segmented switch (the main window has no base style for it; Pop and Dot restyle it themselves). */
-.tasks-page .segmented { padding: 2px; display: inline-flex; gap: 2px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--app); }
-.tasks-page .segmented button { height: 28px; padding: 0 12px; color: var(--text-2); border: 0; border-radius: var(--radius-sm); background: transparent; font: inherit; font-size: var(--fs-sm); cursor: pointer; }
+.tasks-page .segmented { padding: 2px; display: inline-flex; gap: 2px; border: 1px solid var(--line); border-radius: var(--corner); background: var(--app); }
+.tasks-page .segmented button { height: 28px; padding: 0 12px; color: var(--text-2); border: 0; border-radius: var(--corner); background: transparent; font: inherit; font-size: var(--fs-sm); cursor: pointer; }
 .tasks-page .segmented button:hover { color: var(--text-1); }
 .tasks-page .segmented button.on { color: var(--text-1); background: var(--surface-hover, var(--line)); }
 .tasks-page .segmented button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
@@ -198,7 +198,7 @@
 .task-detail-content .task-text p { font-size: inherit; line-height: inherit; }
 .task-detail-dialog > .task-actions { flex: 0 0 auto; margin: 0; padding: 14px 24px; border-top: 1px solid var(--line); align-items: center; justify-content: space-between; gap: 10px; }
 .task-action-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; justify-content: flex-end; align-items: center; }
-.task-detail-dialog .task-actions button { height: 34px; border-radius: var(--radius-md); }
+.task-detail-dialog .task-actions button { height: 34px; border-radius: var(--corner); }
 .task-retry-select { margin-right: auto; }
 .task-retry-select .select-trigger { padding: 0 12px; color: var(--text-1); border: 1px solid var(--line-strong); background: transparent; font-size: var(--fs-sm); }
 .delegate-drag-card { position: fixed; z-index: 10000; top: 0; left: 0; display: grid; gap: 6px; border-color: var(--line-strong); background: var(--surface-overlay); box-shadow: var(--shadow-pop); pointer-events: none; cursor: grabbing; will-change: transform; }
@@ -211,3 +211,6 @@
 .tasks-coming-soon { min-height: 320px; display: grid; place-content: center; justify-items: center; gap: 8px; color: var(--text-3); text-align: center; }
 .tasks-coming-soon strong { color: var(--text-1); font-size: var(--fs-md, 15px); font-weight: 600; }
 .tasks-coming-soon span { font-size: var(--fs-sm); }
+
+/* Assign sits on the right of its card, level with the title (owner, 29 November 2026). */
+.delegate-draft > .delegate-assign { justify-self: end; }

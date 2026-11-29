@@ -347,6 +347,12 @@ if (flags().has('busy')) {
     }
   }
 }
+// The showcase (`?busy`) also carries a finished turn that edited the same files more than once, so the review card
+// under its reply (one row per file, Keep all / Undo all) is there to look at (29 November 2026).
+if (flags().has('busy')) {
+  const review = sceneFor('review-turn')
+  if (review) sessions.push({ id: 'session-showcase-review', runtimeId: 'runtime-codex', agentId: 'agent-codex', title: review.title ?? 'Review a turn', projectId: 'project-board', projectPath: 'C:/work/korus', state: 'idle', model: 'gpt-6.1-sol', updatedAt: minutesAgo(1), lastMessageAt: minutesAgo(1), messages: review.messages ?? [], tools: [], files: review.files ?? [] } as unknown as Session)
+}
 const teamMainId = 'session-team-leader'
 const teamSideId = 'session-team-side'
 sessions.push({
@@ -389,20 +395,30 @@ sessions.push({
   ],
 })
 
+// The CEO's own conversation (29 November 2026): opening the Manager in the preview shows a saved chat, so the
+// composer's Lanes and the rest of the CEO's controls appear as they do in the installed app.
+if (!flags().has('empty') && !flags().has('demo-first-run')) sessions.push({
+  id: 'session-manager', runtimeId: 'runtime-opencode', agentId: 'agent-manager', title: 'Plan the pricing relaunch', projectId: 'project-board', projectPath: 'C:/work/korus', state: 'idle', updatedAt: minutesAgo(6), lastMessageAt: minutesAgo(6),
+  messages: [
+    { id: 'mgr-u1', sequence: 1, turnId: 'mgr-t1', role: 'user', content: 'Plan the pricing relaunch and split it across the team.', createdAt: minutesAgo(9) },
+    { id: 'mgr-a1', sequence: 2, turnId: 'mgr-t1', role: 'assistant', content: 'Here is the split: copy to Claude, the pricing table to Codex, and a competitor scan to OpenCode. Set lanes below if you want me to route this kind of work without asking.', createdAt: minutesAgo(6) },
+  ],
+} as unknown as Session)
 // Professional mode (25 November 2026) never shows an employee's name: the demo conversation speaks of the provider instead.
 const professionalFixture = (() => { try { return new URLSearchParams(window.location.search).get('mode') === 'professional' || window.localStorage.getItem('retinue.workMode') === 'professional' } catch { return false } })()
 if (professionalFixture) sessions = sessions.map((session) => { const text = JSON.stringify(session); return text.includes('Pololo') ? JSON.parse(text.split('Pololo').join('OpenCode')) as Session : session })
 
-// `?demo` (website screenshots): the placeholder employees become real hires with profile photos,
-// and every message, title and delegation uses their names.
-if (flags().has('demo')) {
+// The cast (owner, 29 November 2026: the default, no placeholders): the preview's employees are real hires with their
+// names and profile photos, and every message, title and delegation uses them. The CEO is Rio. `?placeholders` keeps
+// the old provider-named employees for a check that needs them.
+if (!flags().has('placeholders')) {
   const cast: Record<string, { name: string; role: string; photo: `photo-${string}`; was: string }> = {
     'agent-codex': { name: 'Ada', role: 'Backend engineer', photo: 'photo-17', was: 'Codex' },
     'agent-claude': { name: 'Mira', role: 'Data scientist', photo: 'photo-21', was: 'Claude' },
     'agent-opencode': { name: 'Grey', role: 'Research and planning', photo: 'photo-27', was: 'OpenCode' },
     'agent-invoice': { name: 'Wu', role: 'Full-stack engineer', photo: 'photo-05', was: 'Invoice helper' },
     'agent-pololo': { name: 'Fifi', role: 'UI designer', photo: 'photo-24', was: 'Pololo' },
-    'agent-manager': { name: 'CEO', role: 'Runs the team', photo: 'photo-43', was: 'Manager' },
+    'agent-manager': { name: 'Rio', role: 'CEO', photo: 'photo-43', was: 'Manager' },
   }
   agents = agents.map((agent) => {
     const role = cast[agent.id]
@@ -947,11 +963,11 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
   if (method === 'quota.list') return { quotas: fixtureQuotas() } as T
   if (method === 'quota.refresh') { window.setTimeout(() => notifyFixtureDaemon('quota.updated', {}), 600); return { started: true } as T }
   if (method === 'settings.get') {
-    // Preview flags: ?activity turns on Agent activity, ?usage-bar the usage bar, ?chat=small|medium|large sizes the companion chat.
+    // Preview flags: ?activity turns on Agent activity, ?no-usage-bar turns the usage bar (the sidebar usage line) off, ?chat=small|medium|large sizes the companion chat.
     if (flags().has('experiments')) for (const { name } of EXPERIMENTS) fixtureSettings[`experimental.${name}`] = true
     if (flags().has('activity')) fixtureSettings['experimental.activityDetails'] = true
     if (flags().has('thinking')) fixtureSettings['chat.showThinking'] = true
-    if (flags().has('usage-bar')) fixtureSettings['experimental.usageBar'] = true
+    if (flags().has('no-usage-bar')) fixtureSettings['experimental.usageBar'] = false
     if (flags().has('logos')) fixtureSettings['experimental.runtimeLogos'] = true
     if (flags().get('style')) fixtureSettings['appearance.style'] = flags().get('style')
     if (flags().get('style') && ['haze','stone'].includes(String(flags().get('style')))) localStorage.setItem('retinue.style', String(flags().get('style')))
@@ -3165,6 +3181,22 @@ let previewChannels: Array<Record<string, unknown>> = [
   previewChannelOff('whatsapp-cloud'),
 ]
 const previewPiKeys = new Set<string>(['anthropic'])
+/** id, name, key variable, model count (null = not counted yet), Pi's sign-in words (null = key only). Mirrors pi.rs. */
+const PREVIEW_PI_PROVIDERS: [string, string, string, number | null, string | null][] = [
+  ['anthropic', 'Anthropic', 'ANTHROPIC_API_KEY', 9, 'Claude Pro or Max'],
+  ['openai', 'OpenAI', 'OPENAI_API_KEY', 14, 'ChatGPT'],
+  ['openrouter', 'OpenRouter', 'OPENROUTER_API_KEY', null, 'OpenRouter'],
+  ['github-copilot', 'GitHub Copilot', 'COPILOT_GITHUB_TOKEN', 11, 'GitHub Copilot'],
+  ['xai', 'xAI', 'XAI_API_KEY', 6, 'SuperGrok or X Premium'],
+  ['meta', 'Meta', 'META_API_KEY', null, 'Meta'],
+  ['kimi-coding', 'Kimi For Coding', 'KIMI_API_KEY', 3, 'Kimi Code'],
+  ['deepseek', 'DeepSeek', 'DEEPSEEK_API_KEY', 4, null],
+  ['google', 'Google Gemini', 'GEMINI_API_KEY', 7, null],
+  ['groq', 'Groq', 'GROQ_API_KEY', null, null],
+  ['mistral', 'Mistral', 'MISTRAL_API_KEY', 8, null],
+  ['opencode-go', 'OpenCode Go', 'OPENCODE_API_KEY', 5, null],
+]
+const previewPiSignedIn = new Set<string>(flags().get('pi') === 'signedin' ? ['anthropic'] : [])
 function previewQr() {
   let rects = ''
   for (let y = 0; y < 21; y += 1) for (let x = 0; x < 21; x += 1) {
@@ -3226,15 +3258,13 @@ function previewVaultChannelsPi(method: string, params: Record<string, unknown>)
     case 'web.signinLink': return { url: `http://127.0.0.1:${previewWeb.port}/#token=preview-only-link-not-real-0000000000000`, port: previewWeb.port, expiresInSecs: 300 }
     case 'web.sessions.list': seedPreviewWeb(); return { sessions: previewWebSessions }
     case 'web.sessions.revoke': previewWebSessions = previewWebSessions.filter((row) => row.id !== params.sessionId); return { revoked: true }
-    case 'pi.providers': return flags().get('pi') === 'missing' ? { installed: false, version: null, providers: [] } : { installed: true, version: '1.5.2', providers: [
-      { id: 'anthropic', name: 'Anthropic', keyEnv: 'ANTHROPIC_API_KEY', hasKey: previewPiKeys.has('anthropic'), models: 9, docsUrl: 'https://console.anthropic.com/settings/keys' },
-      { id: 'openai', name: 'OpenAI', keyEnv: 'OPENAI_API_KEY', hasKey: previewPiKeys.has('openai'), models: 14, docsUrl: 'https://platform.openai.com/api-keys' },
-      { id: 'google', name: 'Google Gemini', keyEnv: 'GEMINI_API_KEY', hasKey: previewPiKeys.has('google'), models: 7, docsUrl: 'https://aistudio.google.com/apikey' },
-      { id: 'openrouter', name: 'OpenRouter', keyEnv: 'OPENROUTER_API_KEY', hasKey: previewPiKeys.has('openrouter'), models: null, docsUrl: 'https://openrouter.ai/keys' },
-    ] }
+    case 'pi.providers': return flags().get('pi') === 'missing' ? { installed: false, version: null, providers: [] } : { installed: true, version: '1.5.2', providers: PREVIEW_PI_PROVIDERS.map(([id, name, keyEnv, models, signIn]) => ({ id, name, keyEnv, hasKey: previewPiKeys.has(id), models, docsUrl: 'https://pi.dev/models', signIn, signedIn: previewPiSignedIn.has(id) })) }
     case 'pi.key.set': previewPiKeys.add(String(params.provider)); return { ok: true }
     case 'pi.key.delete': previewPiKeys.delete(String(params.provider)); return { ok: true }
     case 'pi.key.test': return { ok: true, detail: 'The key works. 9 models available.' }
+    // `?pi=nowindow` shows the reply where no terminal window can be opened; otherwise Pi "finishes" signing in after 4 s.
+    case 'pi.signin.start': { const id = String(params.provider); if (flags().get('pi') === 'nowindow') return { ok: false, command: `pi auth login ${id}`, detail: 'Retinue cannot open a terminal window here. Run the command in a terminal on this machine.' }; window.setTimeout(() => previewPiSignedIn.add(id), 4000); return { ok: true, command: `pi auth login ${id}` } }
+    case 'pi.signin.logout': previewPiSignedIn.delete(String(params.provider)); return { ok: true }
     default: throw new Error(`${method} is not in the preview`)
   }
 }

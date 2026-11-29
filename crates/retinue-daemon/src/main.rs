@@ -1605,7 +1605,7 @@ async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Value, Dispat
         "backup.export" | "backup.preview" | "backup.import" => backup::rpc(st, method, &p).await,
         // Section C: Pi's providers and the keys Retinue holds for it. Desktop
         // only: a key never crosses to a device, and no method returns one.
-        "pi.providers" | "pi.key.set" | "pi.key.delete" | "pi.key.test" => pi::rpc(st, method, &p).await,
+        "pi.providers" | "pi.key.set" | "pi.key.delete" | "pi.key.test" | "pi.signin.start" | "pi.signin.logout" => pi::rpc(st, method, &p).await,
         "diagnostics.preview" | "diagnostics.export" | "diagnostics.issueDraft" | "diagnostics.issuePost" => diagnostics::rpc(st, method, &p).await,
         "fanout.start" | "fanout.get" | "fanout.list" | "fanout.pick" | "fanout.delete" => fanout::rpc(st, method, &p).await,
         "stash.add" | "stash.list" | "stash.update" | "stash.image" | "stash.restore" | "stash.delete" => stash::rpc(st, method, &p).await,
@@ -2470,7 +2470,7 @@ async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Value, Dispat
             }
             let value = validate_setting(k, &p["value"])?;
             if k == "permissions.default_mode" && value == "bypass" && p["confirm"] != true { return Err(derr("invalid_argument", "Confirm making Full access the default first.", StatusCode::BAD_REQUEST)); }
-            let validation_key = k.starts_with("agents.")||k.starts_with("exec_gate.")||k=="permissions.default_mode"||k=="notifications.enabled"||k=="experimental.autoRetry"||k=="experimental.memory"||k=="memory.sharedAgentWrites"||k=="skills.enabled"||k=="profile.about"||k=="retry.maxWaitSecs"||k=="automations.paused"||k=="automations.maxConcurrent"||k=="task.concurrency.max"||k=="task.globalPaused"||k=="questions.expirySecs"||k=="appearance.style"||k=="appearance.accent"||k=="appearance.density"||k=="appearance.wallpaper"||k=="appearance.glass"||k=="appearance.font"||k=="appearance.monoFont"||k=="hints.seen"||k=="onboarding.tour"||k=="companion.focusMode"||k=="companion.positions"||k=="concurrency.botsAtOnce"||k=="usage.readCliSignIns"||k=="projects.folder"||k==project_share::SETTING_ENABLED||k==project_share::SETTING_FOLDER||k=="composer.sendShortcut"||k=="shortcuts.bindings"||k=="experimental.ownerComputer"||k=="ownerComputer.denyList"||k=="prompts.contextFirst"||k=="chat.followUpSuggestions"||k=="chat.showThinking"||k=="orchestrator.lanes";
+            let validation_key = k.starts_with("agents.")||k.starts_with("exec_gate.")||k=="permissions.default_mode"||k=="notifications.enabled"||k=="experimental.autoRetry"||k=="experimental.memory"||k=="memory.sharedAgentWrites"||k=="skills.enabled"||k=="profile.about"||k=="retry.maxWaitSecs"||k=="automations.paused"||k=="automations.maxConcurrent"||k=="task.concurrency.max"||k=="task.globalPaused"||k=="questions.expirySecs"||k=="appearance.style"||k=="appearance.accent"||k=="appearance.density"||k=="appearance.corners"||k=="appearance.wallpaper"||k=="appearance.glass"||k=="appearance.font"||k=="appearance.monoFont"||k=="hints.seen"||k=="onboarding.tour"||k=="companion.focusMode"||k=="companion.positions"||k=="concurrency.botsAtOnce"||k=="usage.readCliSignIns"||k=="projects.folder"||k==project_share::SETTING_ENABLED||k==project_share::SETTING_FOLDER||k=="composer.sendShortcut"||k=="shortcuts.bindings"||k=="experimental.ownerComputer"||k=="ownerComputer.denyList"||k=="prompts.contextFirst"||k=="chat.followUpSuggestions"||k=="chat.showThinking"||k=="orchestrator.lanes";
             let events=st.db.set_setting(k, &value).map_err(|e| {
                 derr(
                     if validation_key{"invalid_argument"}else{"internal"},
@@ -17600,6 +17600,24 @@ mod task_board_tests {
         // Bounded supervision is not implemented in this slice.
         let unsupported=dispatch(&st,"task.create",json!({"title":"Bounded","supervisionPolicy":"bounded"})).await.unwrap_err();
         assert_eq!(unsupported.1.code,"unsupported");
+    }
+
+    #[tokio::test]
+    async fn task_dispatch_via_a_provider_goes_only_to_the_orchestrator_and_keeps_the_provider(){
+        // Professional mode (29 November 2026): a task given to a coding agent is routed through the orchestrator.
+        let(st,_)=task_state();
+        let bot=task_bot(&st).await;
+        let task=task_draft(&st,"Route me").await;
+        let id=task["id"].as_str().unwrap().to_owned();
+        let refused=dispatch(&st,"task.dispatch",json!({"taskId":id,"assigneeAgentId":bot,"expectedVersion":1,"idempotencyKey":"via-1","viaProvider":"claude"})).await.unwrap_err();
+        assert_eq!(refused.1.code,"invalid_argument");
+        let bad=dispatch(&st,"task.dispatch",json!({"taskId":id,"assigneeAgentId":bot,"expectedVersion":1,"idempotencyKey":"via-2","viaProvider":"Not a provider!"})).await.unwrap_err();
+        assert_eq!(bad.1.code,"invalid_argument");
+        let(manager,_)=st.db.agent_create(&json!({"name":"Manager","runtimeId":"rt-test","systemRole":"manager","role":"Manager"})).unwrap();
+        let manager_id=manager["id"].as_str().unwrap().to_owned();
+        let _=dispatch(&st,"task.dispatch",json!({"taskId":id,"assigneeAgentId":manager_id,"expectedVersion":1,"idempotencyKey":"via-3","viaProvider":"claude"})).await;
+        assert_eq!(st.db.settings().unwrap()[format!("internal.taskVia.{id}")],"claude");
+        assert!(tasks::via_instruction_for_test("claude").contains("subagent on Claude Code"));
     }
 
     #[tokio::test]

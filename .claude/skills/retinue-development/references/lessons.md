@@ -2436,3 +2436,28 @@ signature is the only trap.
 
 **Fix.** Use `tokio::process::Command::new(...)` at a spawn that needs the console
 hidden. `spawn()` on it is still synchronous (returns `io::Result<Child>`).
+
+## Production showed a different usage indicator from the preview (29 November 2026)
+
+- **Symptom:** the installed app showed a bottom row of every provider's `5h`/`wk` limits; the web preview showed one usage line in the sidebar.
+- **Cause:** not a build difference. `experimental.usageBar` was on in the owner's install and off in the preview fixture, and the two values rendered different components (`QuotaBar` versus `SidebarUsage`).
+- **Fix:** the owner wants one indicator. The setting now gates the sidebar line only (default on), the bottom bar is deleted, and the preview's `?no-usage-bar` demos the off state.
+- **Lesson:** when the owner reports "production differs from the preview", compare the owner's settings with the fixture defaults (`preview/fixtureBridge.ts`) before suspecting the bundle.
+
+## The review card listed one row per edit (29 November 2026)
+
+- **Symptom:** "Review changes" under a reply showed the same file twice (`catalog.rs` with two partial counts), fourteen Keep/Revert buttons and no total; the top banner's totals disagreed with it.
+- **Cause:** `session.files` holds one record per edit event. The card mapped them one to one; the banner kept only each path's latest edit.
+- **Fix:** `ui/ChangeReview.tsx` groups by path (`reviewFiles`) and both surfaces use it. Undo of a grouped file reverses its edits newest first (`newestFirst`, ties broken by the conversation's own order).
+- **Preview:** `/?scene=review-turn`.
+- **Gotcha while editing:** a Python heredoc that writes TypeScript must not contain `'\n'` meant as a two-character escape; it reached the file as a real newline twice. Build such strings with `chr(92) + 'n'`.
+
+## A preview that goes blank after many edits (29 November 2026)
+
+- **Symptom:** the preview tab shows an empty body; the console has `[vite] ReferenceError: Cannot access 'previewMode' before initialization` and "Failed to reload".
+- **Cause:** hot reload after edits to modules in an import cycle, and a very slow first transform while the full test suite runs at the same time.
+- **Fix:** restart the preview server, then wait 20 to 30 seconds for the first load (longer while tests run). Avoid new cycles: shared helpers used by two sidebars live in their own module (`ui/workTimer.tsx`), not in one sidebar imported by the other.
+
+- **Symptom:** Pi needs an interactive terminal to sign in (`pi auth login <provider>`), but Retinue's daemon terminal belongs to a conversation and a project.
+- **Fix:** open the login in its own OS terminal window (Windows `CREATE_NEW_CONSOLE`, macOS Terminal through `osascript`, Linux `x-terminal-emulator` when a display exists), and return the command to run by hand where none can open. Let Pi keep the credential; Retinue reads only which provider names have an entry, with `serde::de::IgnoredAny` so no value is built.
+- **Also:** in this shell, a Python heredoc whose body holds many quotes and backslashes can fail with `unexpected EOF`. Write the script to the scratchpad with the Write tool and run it from there. Never "reset" a file with `git checkout` in this checkout: it holds many uncommitted changes from other work.

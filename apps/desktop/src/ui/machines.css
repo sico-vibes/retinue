@@ -6,7 +6,7 @@
 .machine-row-copy small { color: var(--text-3); font-size: var(--fs-2xs); }
 .machine-row-detail { color: var(--text-2); }
 .machine-state { display: inline-flex; align-items: center; gap: 5px; }
-.machine-state i { width: 7px; height: 7px; border-radius: 2px; background: var(--text-3); }
+.machine-state i { width: 7px; height: 7px; border-radius: var(--corner); background: var(--text-3); }
 .machine-state.online i { background: var(--status-success); }
 .machine-state.revoked i { background: var(--status-danger); }
 .machine-name-input { width: 220px; }
@@ -16,15 +16,15 @@
 .machine-pair-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .machine-code { font-family: var(--font-mono); letter-spacing: 0.04em; }
 .machine-fingerprint { display: grid; gap: 6px; color: var(--text-2); font-size: var(--fs-xs); }
-.machine-fingerprint code { padding: 6px 8px; overflow-wrap: anywhere; color: var(--text-1); border-radius: var(--radius-sm); background: var(--surface-hover); font: var(--fs-2xs) var(--font-mono); }
+.machine-fingerprint code { padding: 6px 8px; overflow-wrap: anywhere; color: var(--text-1); border-radius: var(--corner); background: var(--surface-hover); font: var(--fs-2xs) var(--font-mono); }
 
 /* The other machine's bots in the sidebar. */
 .machine-group .team-group-head { gap: 6px; }
-.machine-group-state { flex: none; width: 7px; height: 7px; border-radius: 2px; background: var(--text-3); }
+.machine-group-state { flex: none; width: 7px; height: 7px; border-radius: var(--corner); background: var(--text-3); }
 .machine-group-state.online { background: var(--status-success); }
 .machine-group-state.revoked { background: var(--status-danger); }
 .machine-group-note { margin: 0; padding: 4px 12px 8px; color: var(--text-3); font-size: var(--fs-2xs); }
-.machine-bot-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 12px; color: var(--text-2); text-align: left; border: 0; border-radius: var(--radius-sm); background: transparent; cursor: pointer; }
+.machine-bot-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 12px; color: var(--text-2); text-align: left; border: 0; border-radius: var(--corner); background: transparent; cursor: pointer; }
 .machine-bot-row:hover { background: var(--surface-hover); }
 .machine-bot-row:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .machine-bot-row[aria-current="true"] { background: var(--surface-selected, var(--surface-hover)); }
@@ -40,8 +40,8 @@
 .machine-view-title h2 { margin: 0; overflow: hidden; color: var(--text-1); font-size: var(--fs-lg); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .machine-view-title small { color: var(--text-3); font-size: var(--fs-2xs); }
 .machine-view-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(180px, 260px) minmax(0, 1fr); gap: 12px; }
-.machine-view-list { min-height: 0; margin: 0; padding: 4px; overflow-y: auto; list-style: none; border: 1px solid var(--line); border-radius: var(--radius-md); }
-.machine-view-list button { display: grid; gap: 1px; width: 100%; padding: 6px 8px; text-align: left; color: var(--text-2); border: 0; border-radius: var(--radius-sm); background: transparent; cursor: pointer; }
+.machine-view-list { min-height: 0; margin: 0; padding: 4px; overflow-y: auto; list-style: none; border: 1px solid var(--line); border-radius: var(--corner); }
+.machine-view-list button { display: grid; gap: 1px; width: 100%; padding: 6px 8px; text-align: left; color: var(--text-2); border: 0; border-radius: var(--corner); background: transparent; cursor: pointer; }
 .machine-view-list button:hover { background: var(--surface-hover); }
 .machine-view-list button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .machine-view-list button[aria-current="true"] { background: var(--surface-selected, var(--surface-hover)); }
@@ -49,20 +49,20 @@
 .machine-view-list strong { color: var(--text-1); font-size: var(--fs-xs); font-weight: 500; }
 .machine-view-list small { color: var(--text-3); font-size: var(--fs-2xs); }
 .machine-view-main { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
-.machine-transcript { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 12px; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius-md); }
+.machine-transcript { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 12px; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--corner); }
 .machine-message { display: grid; gap: 3px; color: var(--text-1); font-size: var(--fs-sm); }
 .machine-message > small { color: var(--text-3); font-size: var(--fs-2xs); }
-.machine-message.user > div { justify-self: end; max-width: 80%; padding: 8px 10px; border-radius: var(--radius-md); background: var(--surface-hover); white-space: pre-wrap; }
+.machine-message.user > div { justify-self: end; max-width: 80%; padding: 8px 10px; border-radius: var(--corner); background: var(--surface-hover); white-space: pre-wrap; }
 .machine-message.user > small { justify-self: end; }
 .machine-message.notice { color: var(--text-3); font-size: var(--fs-xs); text-align: center; }
-.machine-owner-bar { display: flex; align-items: center; gap: 10px; padding: 8px 12px; color: var(--text-2); font-size: var(--fs-xs); border: 1px solid var(--line); border-radius: var(--radius-md); }
+.machine-owner-bar { display: flex; align-items: center; gap: 10px; padding: 8px 12px; color: var(--text-2); font-size: var(--fs-xs); border: 1px solid var(--line); border-radius: var(--corner); }
 .machine-owner-bar > span { flex: 1; min-width: 0; }
 .machine-owner-bar strong { color: var(--text-1); font-weight: 500; }
 
 /* Talking to an employee on another machine. */
 .machine-view-side { min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 6px; }
 .machine-view-new { justify-self: start; display: inline-flex; align-items: center; gap: 5px; }
-.machine-composer { display: grid; gap: 6px; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-md); background: var(--surface-raised); }
+.machine-composer { display: grid; gap: 6px; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: var(--corner); background: var(--surface-raised); }
 .machine-composer:focus-within { border-color: var(--text-3); }
 .machine-composer textarea { width: 100%; min-height: 40px; max-height: 180px; padding: 2px; resize: none; color: var(--text-1); border: 0; background: transparent; font: inherit; font-size: var(--fs-sm); line-height: 1.5; }
 .machine-composer textarea:focus-visible { outline: none; box-shadow: none; }
@@ -83,7 +83,7 @@
 .take-over-steps li[data-status="failed"] { color: var(--danger-ink); }
 
 /* A conversation that moved away: in place of the composer. */
-.moved-bar { display: flex; align-items: center; gap: 10px; margin: 0 auto 12px; width: min(760px, calc(100% - 32px)); padding: 10px 14px; color: var(--text-2); font-size: var(--fs-sm); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-raised); }
+.moved-bar { display: flex; align-items: center; gap: 10px; margin: 0 auto 12px; width: min(760px, calc(100% - 32px)); padding: 10px 14px; color: var(--text-2); font-size: var(--fs-sm); border: 1px solid var(--line); border-radius: var(--corner); background: var(--surface-raised); }
 .moved-bar > span { flex: 1; min-width: 0; }
 .moved-bar strong { color: var(--text-1); font-weight: 500; }
 
@@ -93,18 +93,18 @@
 
 /* The companion. */
 .companion-machine-bots { display: grid; gap: 1px; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
-.companion-machine-bot { display: grid; justify-items: start; gap: 2px; width: 100%; padding: 4px 8px; color: var(--text-1); font-size: var(--fs-xs); text-align: left; border: 0; border-radius: var(--radius-sm); background: transparent; cursor: pointer; }
+.companion-machine-bot { display: grid; justify-items: start; gap: 2px; width: 100%; padding: 4px 8px; color: var(--text-1); font-size: var(--fs-xs); text-align: left; border: 0; border-radius: var(--corner); background: transparent; cursor: pointer; }
 .companion-machine-bot:hover { background: var(--surface-hover); }
 .companion-machine-bot:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .companion-machine-bot strong { max-width: 100%; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .companion-moved { display: inline-flex; align-items: center; gap: 6px; }
 
 /* The name of the machine a bot is running on. */
-.machine-badge { display: inline-flex; align-items: center; gap: 3px; max-width: 110px; padding: 1px 5px; overflow: hidden; color: var(--text-3); font-size: var(--fs-2xs); text-overflow: ellipsis; white-space: nowrap; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.machine-badge { display: inline-flex; align-items: center; gap: 3px; max-width: 110px; padding: 1px 5px; overflow: hidden; color: var(--text-3); font-size: var(--fs-2xs); text-overflow: ellipsis; white-space: nowrap; border: 1px solid var(--line); border-radius: var(--corner); }
 .machine-badge svg { flex: none; }
 
 /* Phase 6: visual replies, the bot's commands, sidebar groups. */
-.visual-frame { display: block; width: 100%; height: 360px; min-height: 120px; resize: vertical; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-md); background: #fff; }
+.visual-frame { display: block; width: 100%; height: 360px; min-height: 120px; resize: vertical; overflow: auto; border: 1px solid var(--line); border-radius: var(--corner); background: #fff; }
 .bot-commands { height: 100%; display: flex; flex-direction: column; gap: 10px; padding: 10px 12px; overflow-y: auto; font: var(--fs-xs) var(--font-mono); }
 .bot-command { display: grid; gap: 4px; }
 .bot-command code { color: var(--text-1); white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
@@ -124,7 +124,7 @@
 .machine-step { display: flex; align-items: baseline; gap: 6px; margin: 2px 0; color: var(--text-3); font-size: var(--fs-xs); }
 .machine-step code { overflow: hidden; max-width: 100%; color: var(--text-2); text-overflow: ellipsis; white-space: nowrap; }
 .machine-step[data-state="failed"] { color: var(--danger-ink); }
-.machine-approval { display: grid; gap: 8px; margin: 8px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-md, 12px); background: var(--surface-raised); }
+.machine-approval { display: grid; gap: 8px; margin: 8px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--corner)); background: var(--surface-raised); }
 .machine-approval-actions { display: flex; gap: 8px; justify-content: flex-end; }
 .machine-live-mark { display: inline-flex; align-items: center; gap: 4px; color: var(--text-3); font-size: var(--fs-2xs); }
 .machine-live-mark i { width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); }
@@ -133,14 +133,14 @@
 .machine-remote { width: min(560px, calc(100vw - 32px)); }
 .machine-remote-body { display: grid; gap: 10px; }
 .machine-remote-tabs { display: flex; gap: 6px; }
-.machine-remote-tabs button { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--text-3); font-size: var(--fs-xs); cursor: pointer; }
+.machine-remote-tabs button { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--line); border-radius: var(--corner); background: transparent; color: var(--text-3); font-size: var(--fs-xs); cursor: pointer; }
 .machine-remote-tabs button.active { border-color: var(--accent); color: var(--text-1); }
-.machine-browse { display: grid; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: var(--radius-md, 12px); }
+.machine-browse { display: grid; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: var(--corner)); }
 .machine-browse-path { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .machine-browse-path code { overflow: hidden; min-width: 0; color: var(--text-2); font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
 .machine-browse-list { display: grid; max-height: 220px; margin: 0; padding: 0; overflow: auto; list-style: none; }
 .machine-browse-list li { display: flex; align-items: center; gap: 6px; padding: 3px 4px; font-size: var(--fs-sm); }
-.machine-browse-list button { display: flex; align-items: center; gap: 6px; width: 100%; padding: 3px 4px; border: 0; border-radius: 6px; background: transparent; color: var(--text-1); text-align: left; cursor: pointer; }
+.machine-browse-list button { display: flex; align-items: center; gap: 6px; width: 100%; padding: 3px 4px; border: 0; border-radius: var(--corner); background: transparent; color: var(--text-1); text-align: left; cursor: pointer; }
 .machine-browse-list button:hover { background: var(--surface-hover, var(--surface-raised)); }
 .machine-clone { display: flex; align-items: center; gap: 6px; margin: 0; font-size: var(--fs-sm); }
 .machine-clone.failed { color: var(--danger-ink); }
@@ -156,12 +156,12 @@
 
 /* Other machines: foldable groups (23 November 2026). The header's left side is one button; the body folds with a grid-rows transition. */
 .machine-group .team-group-head { align-items: center; }
-.machine-group-toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 4px 6px; margin: 0 -6px; color: inherit; text-align: left; border: 0; border-radius: var(--radius-sm); background: transparent; cursor: pointer; font: inherit; }
+.machine-group-toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 4px 6px; margin: 0 -6px; color: inherit; text-align: left; border: 0; border-radius: var(--corner); background: transparent; cursor: pointer; font: inherit; }
 .machine-group-toggle:hover { background: var(--surface-hover); }
 .machine-group-toggle:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .machine-group-chevron { flex: none; color: var(--text-3); transition: transform 220ms var(--z-ease-emphasized, ease); }
 .machine-group.folded .machine-group-chevron { transform: rotate(-90deg); }
-.machine-group-count { flex: none; min-width: 18px; padding: 0 5px; color: var(--text-3); font-size: var(--fs-2xs); line-height: 16px; text-align: center; border-radius: 6px; background: var(--surface-hover); font-variant-numeric: tabular-nums; }
+.machine-group-count { flex: none; min-width: 18px; padding: 0 5px; color: var(--text-3); font-size: var(--fs-2xs); line-height: 16px; text-align: center; border-radius: var(--corner); background: var(--surface-hover); font-variant-numeric: tabular-nums; }
 .machine-group-body { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 260ms var(--z-ease-emphasized, ease), opacity 200ms ease; }
 .machine-group-body-inner { min-height: 0; overflow: hidden; }
 .machine-group.folded .machine-group-body { grid-template-rows: 0fr; opacity: 0; }
@@ -173,9 +173,9 @@
 .machine-pane:focus-visible { outline: none; }
 @keyframes machine-pane-in { from { opacity: 0; transform: translateX(10px); } }
 .machine-pane-avatar { position: relative; flex: none; display: grid; place-items: center; width: 40px; height: 40px; }
-.machine-pane-device { position: absolute; right: -3px; bottom: -3px; display: grid; place-items: center; width: 17px; height: 17px; color: var(--text-1); border-radius: 6px; background: var(--surface-raised); box-shadow: 0 0 0 2px var(--surface-app); }
+.machine-pane-device { position: absolute; right: -3px; bottom: -3px; display: grid; place-items: center; width: 17px; height: 17px; color: var(--text-1); border-radius: var(--corner); background: var(--surface-raised); box-shadow: 0 0 0 2px var(--surface-app); }
 .machine-view-title h2 { display: flex; align-items: center; gap: 8px; }
-.machine-remote-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; color: var(--text-2); font-size: var(--fs-2xs); font-weight: 500; border-radius: 7px; background: var(--surface-hover); }
+.machine-remote-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; color: var(--text-2); font-size: var(--fs-2xs); font-weight: 500; border-radius: var(--corner); background: var(--surface-hover); }
 .machine-remote-chip svg { color: var(--text-3); }
 .machine-pane .machine-view-layout { grid-template-columns: minmax(0, 1fr); }
 @media (prefers-reduced-motion: reduce) { .machine-pane { animation: none; } }
@@ -188,7 +188,7 @@
 .machine-group-actions { opacity: 0; transition: opacity 120ms linear; }
 .machine-group:hover .machine-group-actions, .machine-group:focus-within .machine-group-actions { opacity: 1; }
 .machine-bot-avatar { position: relative; flex: none; display: grid; place-items: center; width: 24px; height: 24px; }
-.machine-bot-device { position: absolute; right: -4px; bottom: -3px; display: grid; place-items: center; width: 12px; height: 12px; color: var(--text-1); border-radius: 4px; background: var(--surface-raised); box-shadow: 0 0 0 1.5px var(--surface-sidebar, var(--surface-app)); }
+.machine-bot-device { position: absolute; right: -4px; bottom: -3px; display: grid; place-items: center; width: 12px; height: 12px; color: var(--text-1); border-radius: var(--corner); background: var(--surface-raised); box-shadow: 0 0 0 1.5px var(--surface-sidebar, var(--surface-app)); }
 
 /* The remote employee's conversations take the Conversations column, as a local employee's do (24 November 2026). */
 .app-shell.remote-open .conversations-panel > :not(.machine-convos) { display: none; }

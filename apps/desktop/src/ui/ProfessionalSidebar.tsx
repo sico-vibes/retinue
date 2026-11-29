@@ -2,8 +2,8 @@
 // (this computer, a remote PC, a VPS, a phone), grouped by project (or one flat list), working and waiting ones on top.
 // Other devices keep their own groups below; every settled conversation, from any device, sits in one shelf docked at the
 // bottom. See workMode.ts.
-import { useEffect, useMemo, useState, type DragEvent, type ReactNode } from 'react'
-import { CheckCheck, ChevronRight, FolderOpen, GitBranch, ListFilter, MoreHorizontal, Plus, Search } from 'lucide-react'
+import { useMemo, useState, type DragEvent, type ReactNode } from 'react'
+import { CheckCheck, ChevronRight, FolderOpen, GitBranch, ListFilter, MoreHorizontal, Plus, Search, MessageSquare } from 'lucide-react'
 import type { Agent, Project, Runtime, Session } from '../types'
 import { RuntimeMark, providerBrand } from './providerBrand'
 import { ProBadge, ProStatusIcon, proBadgeFor, type ProTone } from './ProBadge'
@@ -14,12 +14,13 @@ import { attentionOrder, attentionRank } from './sidebarOrder'
 import { isSettled, useSettledChoices } from './settledStore'
 import { activityAt, isEmptyConversation } from './teamSelectors'
 import { shortTime } from './rosterSelectors'
-import { formatElapsed } from './CompanionPanels'
 import { LOCAL_WHERE, DeviceMenu, WhereIcon, useDevicePrefs, useDeviceRows, whereKindOf, type Where } from './ProfessionalDevices'
 import { rememberRemoteTab } from './ProfessionalTabs'
 import type { Machine, MachineBot, MachineSessionRow } from './machines'
 import { previewPolish } from './workMode'
+import { WorkTimer, workingSince } from './workTimer'
 import './professional.css'
+import { EmptyState } from './EmptyState'
 
 const FLAT_KEY = 'retinue.pro.flat'
 const FOLDED_KEY = 'retinue.pro.folded'
@@ -46,12 +47,6 @@ function projectKeyOf(session: Session, byId: ReadonlyMap<string, Project>, byPa
 }
 
 /** How long a working chat has been at it, ticking each second on its own so the list does not re-render. */
-function WorkTimer({ since }: { since: string }) {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => { const id = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(id) }, [])
-  const start = Date.parse(since)
-  return <time className="pro-row-time pro-row-timer" dateTime={since} aria-label="Working for">{Number.isFinite(start) ? formatElapsed(Math.max(0, now - start)) : '—'}</time>
-}
 
 /** One chat: provider logo, title and the time of its last message (or, while it works, how long it has been working) on the
  *  first line; its project, status and place on the second. The project starts under the title; the status sits under the time. */
@@ -65,11 +60,6 @@ export function ProRow({ title, provider, badge, project, projectIcon, stamp, si
 }
 
 /** When the work under way began: the current turn if the record has it, else the message that started it. */
-const workingSince = (session: Session): string | null => {
-  const turn = session.turns?.at(-1) as { createdAt?: unknown; startedAt?: unknown } | undefined
-  const value = turn?.startedAt ?? turn?.createdAt ?? session.lastMessageAt ?? session.updatedAt
-  return typeof value === 'string' ? value : null
-}
 
 /** A row in any list, wherever the chat lives: this computer or another device. */
 type Item = { key: string; title: string; provider: string | null | undefined; badge: { tone: ProTone; label: string }; project: string | null; projectNode: ReactNode; stamp: string; since: string | null; where: Where; selected: boolean; dimmed: boolean; onOpen: () => void }
@@ -210,14 +200,14 @@ export function ProfessionalSidebar({ agents, projects, sessions, runtimes, sele
           {!flat && <div className="pro-group-head">
             <button type="button" className="pro-group-fold" aria-expanded={!isFolded} onClick={() => toggleFold(group.key)}>
               <ChevronRight size={12} aria-hidden="true" className={`fold-chevron${isFolded ? '' : ' open'}`} />
-              <ProjectIcon project={group.project} size={16} /><span className="pro-group-name">{group.label}</span>{isFolded && <span className="pro-count">{group.sessions.length}</span>}
+              <span className={`project-icon-wrap${group.sessions.some((session) => ['working', 'starting', 'cancelling'].includes(String(session.state))) ? ' working' : ''}`}><ProjectIcon project={group.project} size={16} /></span><span className="pro-group-name">{group.label}</span>{isFolded && <span className="pro-count">{group.sessions.length}</span>}
             </button>
             <button type="button" className="icon-button tiny pro-group-add" aria-haspopup="menu" aria-label={`New chat in ${group.label}`} title="New chat here" onClick={(event) => openNew(event, group.project?.id ?? null)}><Plus size={13} aria-hidden="true" /></button>
           </div>}
           <Collapse open={flat || !isFolded}><ul role="tree" className="pro-list">{group.sessions.map((session) => renderItem(localItem(session)))}</ul></Collapse>
         </section>
       })}
-      {!anyRows && <p className="pro-empty">No chats yet. Start one with the plus.</p>}
+      {!anyRows && <EmptyState icon={MessageSquare}>No chats yet. Start one with the plus.</EmptyState>}
 
       {machines.length > 0 && <div className="pro-machines">
         <div className="pro-head pro-machines-label"><span>Other devices</span></div>

@@ -11,6 +11,7 @@ import { useDialogAccessibility, useDialogEntered } from './dialogFocus'
 import { SettingsGroup } from './SettingsParts'
 import { useEntityNoun } from './vocabulary'
 import './accounts.css'
+import { EmptyState } from './EmptyState'
 
 const messageOf = (reason: unknown, fallback: string) => reason instanceof Error && reason.message ? reason.message : typeof reason === 'string' && reason ? reason : fallback
 
@@ -43,7 +44,7 @@ export function SecretsPage() {
   return <>
     <p className="settings-intro">Values stay in {secretStoreName(hostPlatform().os)}, not plain text.{secretStoreFallbackNote(hostPlatform().os)} A coding agent can read its own environment, so only give a secret to {nouns} you trust.</p>
     <SettingsGroup title="Saved">
-      {!secrets.length && <p className="settings-empty">No secrets yet.</p>}
+      {!secrets.length && <EmptyState icon={KeyRound}>No secrets yet.</EmptyState>}
       {secrets.map((secret) => <div key={secret.name} className="secret-row">
         <KeyRound size={14} aria-hidden="true" />
         <span className="account-row-copy"><strong>{secret.name}</strong><small>{secret.usedBy.length ? `Used by ${secret.usedBy.join(', ')}` : 'Not in use'}</small></span>

@@ -1,6 +1,6 @@
 /* OpenUI replies (ui/openui): Retinue's own surfaces, flat, rounded rectangles, status colour only on tone. */
 .oui-block { display: grid; gap: 6px; margin: 6px 0; }
-.oui-surface { padding: 14px; border: 1px solid var(--line); border-radius: var(--radius-lg, 12px); background: var(--surface-raised); }
+.oui-surface { padding: 14px; border: 1px solid var(--line); border-radius: var(--corner)); background: var(--surface-raised); }
 .oui-stack, .oui-card-body, .oui-tab-panel, .oui-form { display: grid; gap: 10px; min-width: 0; }
 .oui-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .oui-grid { display: grid; grid-template-columns: repeat(var(--oui-columns, 3), minmax(0, 1fr)); gap: 10px; }
@@ -9,16 +9,16 @@
 h2.oui-heading { font-size: 17px; } h3.oui-heading { font-size: 15px; } h4.oui-heading { font-size: 13.5px; }
 .oui-text { margin: 0; color: var(--text-1); line-height: 1.55; }
 .oui-text.muted { color: var(--text-2); }
-.oui-card { min-width: 0; border: 1px solid var(--line); border-radius: var(--radius-md, 10px); background: var(--surface-subtle, transparent); overflow: hidden; }
+.oui-card { min-width: 0; border: 1px solid var(--line); border-radius: var(--corner)); background: var(--surface-subtle, transparent); overflow: hidden; }
 .oui-card > header { display: grid; gap: 2px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
 .oui-card > header strong { font-size: 13.5px; font-weight: 600; }
 .oui-card > header span { color: var(--text-3); font-size: var(--fs-xs); }
 .oui-card-body { padding: 12px; }
-.oui-stat { display: grid; gap: 2px; min-width: 120px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-md, 10px); }
+.oui-stat { display: grid; gap: 2px; min-width: 120px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--corner)); }
 .oui-stat-label { color: var(--text-2); font-size: var(--fs-xs); }
 .oui-stat-value { font-size: 22px; font-weight: 600; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
 .oui-stat-change { font-size: var(--fs-xs); }
-.oui-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 6px; font-size: var(--fs-xs); background: var(--surface-selected); }
+.oui-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: var(--corner); font-size: var(--fs-xs); background: var(--surface-selected); }
 .oui-tone-neutral { color: var(--text-2); }
 .oui-tone-info { color: var(--status-info); }
 .oui-tone-good { color: var(--status-success); }
@@ -27,14 +27,14 @@ h2.oui-heading { font-size: 17px; } h3.oui-heading { font-size: 15px; } h4.oui-h
 .oui-progress { display: grid; gap: 4px; }
 .oui-progress-head { display: flex; justify-content: space-between; font-size: var(--fs-xs); color: var(--text-2); }
 .oui-progress-track { height: 6px; border-radius: 3px; background: var(--surface-selected); overflow: hidden; }
-.oui-progress-fill { display: block; height: 100%; border-radius: 3px; background: currentColor; }
+.oui-progress-fill { display: block; height: 100%; border-radius: var(--corner); background: currentColor; }
 .oui-progress-fill.oui-tone-neutral { color: var(--text-1); }
-.oui-callout { display: grid; gap: 2px; padding: 10px 12px; border-left: 3px solid currentColor; border-radius: 8px; background: var(--surface-selected); }
+.oui-callout { display: grid; gap: 2px; padding: 10px 12px; border-left: 3px solid currentColor; border-radius: var(--corner); background: var(--surface-selected); }
 .oui-callout span { color: var(--text-1); }
 .oui-divider { width: 100%; margin: 2px 0; border: 0; border-top: 1px solid var(--line); }
 .oui-list { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
-.oui-code { margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--surface-input); font: 12px/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-.oui-button { height: 30px; padding: 0 12px; color: var(--text-1); border: 1px solid var(--line-strong); border-radius: var(--radius-sm, 8px); background: transparent; font: inherit; font-size: var(--fs-sm); cursor: pointer; }
+.oui-code { margin: 0; padding: 10px 12px; border-radius: var(--corner); background: var(--surface-input); font: 12px/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.oui-button { height: 30px; padding: 0 12px; color: var(--text-1); border: 1px solid var(--line-strong); border-radius: var(--corner)); background: transparent; font: inherit; font-size: var(--fs-sm); cursor: pointer; }
 .oui-button:hover { background: var(--surface-hover); }
 .oui-button.primary { color: var(--text-inverse, #111); border-color: transparent; background: var(--text-1); }
 .oui-button:focus-visible { outline: none; box-shadow: var(--focus-ring); }

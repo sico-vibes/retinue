@@ -217,6 +217,30 @@ fn task_prompt(task: &Value) -> String {
     text
 }
 
+/// Professional mode (owner, 29 November 2026): a task the owner gives to a coding agent goes to the orchestrator, which
+/// runs it as a subagent on that provider inside its own conversation. The chosen provider is kept beside the task until
+/// the run starts, so a queued run still carries it.
+fn via_key(task_id: &str) -> String { format!("internal.taskVia.{task_id}") }
+
+fn via_provider_name(provider: &str) -> String {
+    match provider {
+        "claude" => "Claude Code".to_owned(),
+        "codex" => "Codex".to_owned(),
+        "opencode" => "OpenCode".to_owned(),
+        "antigravity" => "Antigravity".to_owned(),
+        "cursor" => "Cursor".to_owned(),
+        other => { let mut chars = other.chars(); chars.next().map(|first| first.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default() }
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn via_instruction_for_test(provider: &str) -> String { via_instruction(provider) }
+
+fn via_instruction(provider: &str) -> String {
+    let name = via_provider_name(provider);
+    format!("Routing: the owner gave this task to {name}. Do not do the work yourself. Run it as a subagent on {name} in this conversation (spawn_subbots, or your {name} lane), steer it, check its result against the Done goal, then report here.")
+}
+
 /// Whether this bot already has a live turn (its own chat, a delegation or an
 /// automation), and how many turns the daemon holds in total.
 async fn live_turns(st: &AppState, agent_id: &str) -> (bool, usize) {
@@ -384,6 +408,18 @@ async fn dispatch(st: &AppState, p: &Value, scheduled: bool) -> Result<Value, Di
     if agent["archived"] == true {
         return Err(derr("conflict", "That bot is archived, so it cannot take a task.", StatusCode::CONFLICT));
     }
+    // A coding agent chosen in Professional mode: only the orchestrator takes such a task.
+    let via = match p.get("viaProvider") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(provider)) if !provider.is_empty() && provider.len() <= 32 && provider.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') => Some(provider.clone()),
+        Some(_) => return Err(derr("invalid_argument", "viaProvider must be a provider id.", StatusCode::BAD_REQUEST)),
+    };
+    if via.is_some() && agent["systemRole"].as_str() != Some("manager") {
+        return Err(derr("invalid_argument", "Only the orchestrator takes a task meant for a coding agent.", StatusCode::BAD_REQUEST));
+    }
+    if let Some(provider) = &via {
+        st.db.set_setting(&via_key(task_id), &json!(provider)).map_err(|e| derr("internal", &e.to_string(), StatusCode::INTERNAL_SERVER_ERROR))?;
+    }
     let settings = st.db.settings().unwrap_or(Value::Null);
     let reason = queue_reason(st, agent_id, &settings).await;
     let queued = reason.is_some();
@@ -446,6 +482,11 @@ async fn start_claimed(st: &AppState, task: &Value, run: &Value) -> Result<(Valu
     emit_task(st, &task).await;
     emit_run(st, &run).await;
     let mut text = task_prompt(&task);
+    let via = st.db.settings().ok().and_then(|settings| settings[via_key(&task_id)].as_str().map(str::to_owned));
+    if let Some(provider) = via {
+        text.push_str("\n\n");
+        text.push_str(&via_instruction(&provider));
+    }
     // A run that starts from a planned check carries the fixed nudge, whichever
     // path started it (a free slot now or a queued start later).
     if from_check {

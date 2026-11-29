@@ -2,7 +2,7 @@
 // in a turn (like "Message from"), opening in place to a row per bot with its art, a status the daemon recorded, elapsed time, and a way into the teammate's
 // own conversation. Approving stays in that conversation; nothing here decides anything for the owner.
 import { useContext, useEffect, useState } from 'react'
-import { ArrowUpRight, ChevronDown, ChevronRight, Square } from 'lucide-react'
+import { ArrowUpRight, ChevronDown, ChevronRight, FileDiff, FolderOpen, GitBranch, Square } from 'lucide-react'
 import { rpc } from '../tauri'
 import type { Agent, Runtime } from '../types'
 import { BlobCanvas } from '../blob/BlobCanvas'
@@ -44,9 +44,9 @@ function Workspace({ row, active }: { row: DelegationRowModel; active: boolean }
   const changed = data?.gitRepo ? data.files.length : null
   const place = !folder ? 'Not recorded' : own ? `Own copy of ${row.worktree!.repo ? baseName(row.worktree!.repo) : 'the project'}` : `Shared folder ${folder}`
   return <dl className="delegation-facts">
-    <div><dt>Workspace</dt><dd title={row.workspacePath ?? undefined}>{place}</dd></div>
-    <div><dt>Branch</dt><dd>{branch ? <code>{branch}</code> : data && !data.gitRepo ? 'Not a Git folder' : repository.loading ? 'Reading…' : 'Unknown'}{branch && !own && <span className="delegation-note"> · the folder's current branch</span>}{branch && own && <span className="delegation-note"> · {professional ? 'its own branch' : "this employee's own branch"}</span>}</dd></div>
-    {changed !== null && <div><dt>Changes</dt><dd title={own ? undefined : 'Git reports the whole folder, so these changes are not attributed to one subagent.'}>{changed === 0 ? 'None' : `${changed} file${changed === 1 ? '' : 's'}`}{changed > 0 && data && <span className="delegation-note"> · +{data.addedLines} −{data.removedLines}{own ? '' : professional ? ' · whole folder' : ' · whole folder, not only this employee'}</span>}</dd></div>}
+    <div><dt><FolderOpen size={13} aria-hidden="true" />Workspace</dt><dd title={row.workspacePath ?? undefined}>{place}</dd></div>
+    <div><dt><GitBranch size={13} aria-hidden="true" />Branch</dt><dd>{branch ? <code>{branch}</code> : data && !data.gitRepo ? 'Not a Git folder' : repository.loading ? 'Reading…' : 'Unknown'}{branch && !own && <span className="delegation-note"> · the folder's current branch</span>}{branch && own && <span className="delegation-note"> · {professional ? 'its own branch' : "this employee's own branch"}</span>}</dd></div>
+    {changed !== null && <div><dt><FileDiff size={13} aria-hidden="true" />Changes</dt><dd title={own ? undefined : 'Git reports the whole folder, so these changes are not attributed to one subagent.'}>{changed === 0 ? 'None' : `${changed} file${changed === 1 ? '' : 's'}`}{changed > 0 && data && <span className="delegation-note"> · +{data.addedLines} −{data.removedLines}{own ? '' : professional ? ' · whole folder' : ' · whole folder, not only this employee'}</span>}</dd></div>}
   </dl>
 }
 
@@ -97,8 +97,9 @@ function Row({ row, now, onOpen, onError, onFollowUp }: { row: DelegationRowMode
       {row.bucket === 'interrupted' && <p className="delegation-hint">Retinue restarted before this finished. It was not sent again, so open the conversation to see what was done.</p>}
       {row.bucket === 'queued' && <p className="delegation-hint">Waiting for a free slot. It starts by itself.</p>}
       {!row.recorded && <p className="delegation-hint">Sent before assignments were recorded{row.bucket === 'earlier' ? ', so its own result is in the conversation.' : '; this is the conversation’s current state.'}</p>}
-      {onFollowUp && row.bucket !== 'queued' && <button type="button" className="delegation-followup" onClick={() => onFollowUp(row)}>Ask for an update</button>}
       <Workspace row={row} active={open} />
+      {/* The card's one action sits last, at the bottom right, in both modes (owner, 29 November 2026). */}
+      {onFollowUp && row.bucket !== 'queued' && <div className="delegation-detail-actions"><button type="button" className="delegation-followup" onClick={() => onFollowUp(row)}>Ask for an update</button></div>}
     </div>}
   </li>
 }

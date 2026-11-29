@@ -94,3 +94,21 @@ async fn an_unknown_provider_or_an_empty_key_is_an_invalid_argument() {
     assert_eq!(tested["ok"], false);
     assert!(tested["detail"].as_str().is_some_and(|detail| detail.contains("No key is stored")), "{tested}");
 }
+
+#[tokio::test]
+async fn pi_sign_in_is_offered_only_where_pi_has_an_account_login() {
+    let (st, _events) = state();
+    let reply = pi_call(&st, "pi.providers", json!({})).await.unwrap();
+    let rows = reply["providers"].as_array().unwrap();
+    let row = |id: &str| rows.iter().find(|row| row["id"] == id).cloned().unwrap();
+    assert_eq!(row("openai")["signIn"], "ChatGPT");
+    assert!(row("deepseek")["signIn"].is_null(), "a key-only provider has no sign-in");
+    assert!(rows.iter().all(|row| row["signedIn"].is_boolean()));
+    // A provider Pi cannot sign in to is refused before anything starts.
+    for method in ["pi.signin.start", "pi.signin.logout"] {
+        let refused = pi_call(&st, method, json!({"provider": "deepseek"})).await.unwrap_err();
+        assert_eq!(refused.1.code, "invalid_argument", "{method}");
+        let unknown = pi_call(&st, method, json!({"provider": "nobody"})).await.unwrap_err();
+        assert_eq!(unknown.1.code, "invalid_argument", "{method}");
+    }
+}

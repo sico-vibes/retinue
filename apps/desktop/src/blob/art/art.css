@@ -47,7 +47,7 @@
 .look-style-group { display: grid; gap: 6px; }
 .look-style-heading { color: var(--text-3); font-size: var(--fs-2xs); font-weight: 600; letter-spacing: .05em; text-transform: uppercase; }
 .look-style-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 6px; }
-.look-style-option { min-width: 0; padding: 8px 4px 6px; display: grid; justify-items: center; gap: 5px; color: var(--text-3); border: 1px solid transparent; border-radius: 12px; background: transparent; cursor: pointer; transition: background 140ms ease, border-color 140ms ease, color 140ms ease; }
+.look-style-option { min-width: 0; padding: 8px 4px 6px; display: grid; justify-items: center; gap: 5px; color: var(--text-3); border: 1px solid transparent; border-radius: var(--corner); background: transparent; cursor: pointer; transition: background 140ms ease, border-color 140ms ease, color 140ms ease; }
 .look-style-option:hover { color: var(--text-1); background: var(--surface-hover); }
 .look-style-option.selected { color: var(--text-1); border-color: color-mix(in srgb, var(--look-accent) 55%, var(--line-strong)); background: color-mix(in srgb, var(--look-accent) 9%, var(--surface-selected)); }
 .look-style-option:focus-visible { outline: none; box-shadow: var(--focus-ring); }

@@ -21,7 +21,8 @@ const brands = {
 
 export function providerBrand(provider: string) {
   const key = provider.toLowerCase()
-  return brands[key as keyof typeof brands] ?? { name: provider || 'Coding agent', mark: (provider || '?').slice(0, 1).toUpperCase(), file: '' }
+  // A name always starts with a capital, even for a provider Retinue has no brand for (owner, 29 November 2026).
+  return brands[key as keyof typeof brands] ?? { name: provider ? provider.charAt(0).toUpperCase() + provider.slice(1) : 'Coding agent', mark: (provider || '?').slice(0, 1).toUpperCase(), file: '' }
 }
 
 export function ProviderLogo({ provider, size = 18 }: { provider: string; size?: number }) {

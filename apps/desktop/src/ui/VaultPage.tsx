@@ -5,7 +5,7 @@ import { platform as hostPlatform } from '../transport/platform'
 import { secretStoreName } from './platformCopy'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Copy, CreditCard, Eye, EyeOff, FileText, Globe, KeyRound, Pencil, Plus, Search, ShieldCheck, Trash2 } from 'lucide-react'
+import { Copy, CreditCard, Eye, EyeOff, FileText, Globe, KeyRound, Pencil, Plus, Search, ShieldCheck, Trash2, Vault, History } from 'lucide-react'
 import { listenForDaemonEvents, rpc } from '../tauri'
 import { ConfirmDialog } from './BlobPage'
 import { useDialogAccessibility, useDialogEntered } from './dialogFocus'
@@ -13,6 +13,7 @@ import { SettingsGroup } from './SettingsParts'
 import { secondsLeft } from './SecretsPage'
 import './accounts.css'
 import './vault.css'
+import { EmptyState } from './EmptyState'
 
 export type VaultKind = 'login' | 'card' | 'apiKey' | 'note'
 export type VaultItem = {
@@ -227,7 +228,7 @@ export function VaultPage() {
     </div>}>
       {(items?.length ?? 0) > 5 && <label className="vault-search"><Search size={13} aria-hidden="true" /><input className="text-input" value={query} placeholder="Search the vault" aria-label="Search the vault" onChange={(event) => setQuery(event.target.value)} /></label>}
       {items === null && <p className="settings-empty">Opening the vault…</p>}
-      {items !== null && !items.length && <p className="settings-empty">Nothing saved yet. Add a login, a card or an API key.</p>}
+      {items !== null && !items.length && <EmptyState icon={Vault}>Nothing saved yet. Add a login, a card or an API key.</EmptyState>}
       {items !== null && items.length > 0 && !shown.length && <p className="settings-empty">Nothing matches “{query.trim()}”.</p>}
       {shown.map((item) => {
         const Icon = KIND_ICON[item.kind]
@@ -248,7 +249,7 @@ export function VaultPage() {
       {problem && <p className="new-project-error vault-problem" role="alert">{problem}</p>}
     </SettingsGroup>
     <SettingsGroup title="Recent activity">
-      {!activity.length && <p className="settings-empty">No activity yet. Every use and reveal is listed here, never the value.</p>}
+      {!activity.length && <EmptyState icon={History}>No activity yet. Every use and reveal is listed here, never the value.</EmptyState>}
       {activity.map((row) => <div key={row.id} className={`vault-activity-row action-${row.action}`}><span>{activityLine(row)}</span><time dateTime={row.at}>{new Date(row.at).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</time></div>)}
     </SettingsGroup>
     {(adding || editing) && <VaultEditor item={editing} kind={editing?.kind ?? adding ?? 'login'} onClose={() => { setAdding(null); setEditing(null) }} onSaved={() => { setAdding(null); setEditing(null); load() }} />}

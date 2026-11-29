@@ -1,5 +1,5 @@
 /* The sidebar foot: flat rows that share one height and one icon column, with no cards or borders (owner, 31 October 2026). */
-.foot-row { width: calc(100% - 16px); height: 36px; margin: 0 8px; padding: 0 10px; display: flex; align-items: center; gap: 10px; color: var(--text-2); border: 0; border-radius: var(--radius-sm); background: transparent; font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; transition: color 120ms ease, background 120ms ease; }
+.foot-row { width: calc(100% - 16px); height: 36px; margin: 0 8px; padding: 0 10px; display: flex; align-items: center; gap: 10px; color: var(--text-2); border: 0; border-radius: var(--corner); background: transparent; font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; transition: color 120ms ease, background 120ms ease; }
 .foot-row:hover, .foot-row[aria-expanded="true"] { color: var(--text-1); background: var(--surface-hover); }
 .foot-row-icon { width: 20px; height: 20px; flex: 0 0 20px; display: grid; place-items: center; }
 .foot-row-label { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -8,7 +8,7 @@ import { Check, Download, ExternalLink, RefreshCw, TriangleAlert } from 'lucide-
 import { listenForDaemonEvents, rpc } from '../tauri'
 import { useDialogAccessibility, useDialogEntered } from './dialogFocus'
 import { openSafeLink } from './openSafeLink'
-import { ProviderLogo } from './providerBrand'
+import { ProviderLogo, providerBrand } from './providerBrand'
 import './agentInstall.css'
 
 /** Every coding agent the daemon's install table knows; the rest have no button. */
@@ -179,7 +179,7 @@ export function AgentInstallDialog({ provider, found, onClose, onChanged }: { pr
     } catch (reason) { setError(message(reason, 'Retinue\'s copy could not be removed.')) } finally { setBusy(false) }
   }
 
-  const name = plan?.displayName ?? provider
+  const name = plan?.displayName ?? providerBrand(provider).name
   const verb = plan?.mode === 'adopt' || found ? 'Update' : 'Install'
   const blocked = !plan || !plan.supported || !plan.version || (plan.mode === 'adopt' && plan.runsTurn)
   return <div className={`sheet-backdrop blob-dialog-backdrop ${entered ? 'is-entered' : ''}`}>

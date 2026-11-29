@@ -128,7 +128,9 @@ function startApp() {
 }
 
 function buttonNamed(root: ParentNode, name: string) {
-  return [...root.querySelectorAll('button')].find((button) => (button.textContent ?? '').replace(/\s+/g, ' ').trim() === name || button.getAttribute('aria-label') === name)
+  // Menus draw at the page root, so a name not found in the app is looked for in the whole page.
+  const named = (button: Element) => (button.textContent ?? '').replace(/\s+/g, ' ').trim() === name || button.getAttribute('aria-label') === name
+  return [...root.querySelectorAll('button')].find(named) ?? [...document.querySelectorAll('button')].find(named)
 }
 
 async function click(element: Element | null | undefined) {
@@ -189,8 +191,7 @@ describe('sidebar usage analytics', () => {
   it('shows all supported structured provider quotas in the shell and Usage sheet', async () => {
     h.rpc.mockImplementation(async (method: string) => {
       if (method === 'events.replay') return { replayAvailable: true, events: [] }
-      // The bottom usage bar is an experimental feature, off unless enabled.
-      if (method === 'settings.get') return { settings: { 'experimental.usageBar': true } }
+      // The usage bar (the sidebar's usage line) is on unless turned off.
       if (method === 'quota.list') return { quotas: [
         { provider: 'codex', runtimeId: 'runtime-codex', fetchedAt: '2026-10-02T11:55:00Z', snapshot: { limits: [{ label: 'Codex', primary: { usedPercent: 62, remainingPercent: 38, windowDurationMins: 300, resetsAt: '2026-10-02T17:00:00Z' }, secondary: { usedPercent: 27, remainingPercent: 73, windowDurationMins: 10080, resetsAt: '2026-10-09T17:00:00Z' } }] } },
         { provider: 'claude', runtimeId: 'runtime-claude', fetchedAt: '2026-10-02T11:55:00Z', snapshot: { limits: [{ label: 'Claude Code', primary: { usedPercent: 10, windowDurationMins: 300, resetsAt: '2026-10-02T17:00:00Z' }, secondary: null }] } },
@@ -207,21 +208,13 @@ describe('sidebar usage analytics', () => {
     expect(view.host.querySelector('[role="progressbar"][aria-label="Context window used"]')?.getAttribute('aria-valuenow')).toBe('50')
     expect(view.host.querySelector('.context-window-ring-value')?.getAttribute('stroke-dasharray')).toBeTruthy()
     expect(view.host.querySelector('.context-window-center')).toBeNull()
-    const row = view.host.querySelector<HTMLButtonElement>('.quota-bar-trigger')
-    // Status bar: one chip per supported provider, ordered Claude, Codex, OpenCode Go.
-    expect([...row!.querySelectorAll('.quota-chip')].map((chip) => chip.getAttribute('data-provider'))).toEqual(['claude', 'codex', 'opencode'])
-    expect(row?.textContent).toContain('5h 62%')
-    expect(row?.textContent).toContain('wk 27%')
-    expect(row?.textContent).not.toContain('Generic provider')
-    expect(row?.getAttribute('aria-label')).toContain('Codex: Session 62% used')
-    expect(row?.getAttribute('aria-label')).toContain('OpenCode Go: Session 100% used')
-    expect(row?.querySelector('.quota-chip[data-provider="codex"] .quota-meter > b')?.getAttribute('style')).toContain('width: 62%')
-    expect(row?.querySelector('.quota-chip[data-provider="opencode"] .quota-meter > b')?.getAttribute('style')).toContain('width: 100%')
-    expect(row?.querySelector('.quota-chip[data-provider="opencode"] .quota-meter')?.classList.contains('tone-critical')).toBe(true)
-    expect(row?.querySelector('.quota-chip[data-provider="opencode"]')?.classList.contains('stale')).toBe(true)
-    for (const provider of ['claude', 'codex', 'opencode']) {
-      expect(view.host.querySelector(`.quota-chip[data-provider="${provider}"] .provider-logo`)?.getAttribute('aria-hidden')).toBe('true')
-    }
+    // One line at the foot of the sidebar: the limit closest to running out, among current readings.
+    expect(view.host.querySelector('.quota-bar')).toBeNull()
+    const row = view.host.querySelector<HTMLButtonElement>('.sidebar-usage')
+    expect(row?.textContent).toContain('62%')
+    expect(row?.getAttribute('aria-label')).toContain('Codex Session: 62% used')
+    expect(row?.querySelector('.provider-logo')?.getAttribute('aria-hidden')).toBe('true')
+    expect(row?.querySelector('.quota-meter > b')?.getAttribute('style')).toContain('width: 62%')
     // One panel with every provider's limits; nothing behind hover or a mode.
     await click(row)
     await view.settle()
@@ -243,12 +236,27 @@ describe('sidebar usage analytics', () => {
     expect(view.host.querySelector('.analytics-page')).not.toBeNull()
   })
 
+  it('hides the usage line when the usage bar is turned off', async () => {
+    h.rpc.mockImplementation(async (method: string) => {
+      if (method === 'events.replay') return { replayAvailable: true, events: [] }
+      if (method === 'settings.get') return { settings: { 'experimental.usageBar': false } }
+      if (method === 'quota.list') return { quotas: [
+        { provider: 'codex', runtimeId: 'runtime-codex', fetchedAt: '2026-10-02T11:55:00Z', snapshot: { limits: [{ label: 'Codex', primary: { usedPercent: 62, windowDurationMins: 300, resetsAt: '2026-10-02T17:00:00Z' }, secondary: null }] } },
+      ] }
+      return {}
+    })
+    const view = startApp()
+    await view.settle()
+    expect(view.host.querySelector('.sidebar-usage')).toBeNull()
+    expect(view.host.querySelector('.quota-bar')).toBeNull()
+  })
+
   it('opens analytics from Usage, requests the local timezone, and returns focus on Back', async () => {
     const view = startApp()
     await view.settle()
     const profile = view.host.querySelector<HTMLButtonElement>('.profile-button')
     await click(profile)
-    const usage = [...view.host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((button) => button.textContent?.includes('Usage'))
+    const usage = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((button) => button.textContent?.includes('Usage'))
     expect(usage?.disabled).toBe(false)
     await click(usage)
     await view.settle()

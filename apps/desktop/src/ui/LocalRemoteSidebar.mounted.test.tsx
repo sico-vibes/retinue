@@ -52,7 +52,7 @@ describe('Local | Remote sidebar', () => {
     expect(window.localStorage.getItem('retinue.sidebar.place')).toBe('remote')
     cleanup?.(); cleanup = null
     host = mount(sidebar())
-    expect(host.textContent).toContain('No other devices are linked')
+    expect(host.textContent).toContain('No other devices')
   })
   it('shows Local | Remote in the installed app too (owner, 28 November 2026)', () => {
     h.preview = false

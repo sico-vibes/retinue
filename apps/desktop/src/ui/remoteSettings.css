@@ -1,5 +1,5 @@
 /* Settings > Remote */
-.remote-preview-note { margin: 0 0 14px; padding: 8px 12px; color: var(--text-2); font-size: var(--fs-xs); border: 1px dashed var(--line-strong); border-radius: var(--radius-md); }
+.remote-preview-note { margin: 0 0 14px; padding: 8px 12px; color: var(--text-2); font-size: var(--fs-xs); border: 1px dashed var(--line-strong); border-radius: var(--corner); }
 .remote-hero { margin: 0 4px; display: flex; gap: 12px; align-items: center; }
 .remote-hero h3 { margin: 0 0 6px; font-size: var(--fs-md); font-weight: 600; }
 .remote-hero p { margin: 0; color: var(--text-3); font-size: var(--fs-xs); line-height: 1.5; text-wrap: pretty; }
@@ -16,7 +16,7 @@
 .remote-status small { color: var(--text-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 
 .remote-pair { padding: 16px; display: flex; gap: 20px; align-items: center; }
-.qr-glyph { flex: 0 0 auto; color: #111; padding: 8px; background: #fff; border-radius: 10px; }
+.qr-glyph { flex: 0 0 auto; color: #111; padding: 8px; background: #fff; border-radius: var(--corner); }
 .remote-pair-copy { min-width: 0; display: grid; gap: 6px; }
 .remote-pair-copy small { color: var(--text-3); font-size: var(--fs-2xs); letter-spacing: .08em; text-transform: uppercase; }
 .remote-pair-copy p { margin: 0; color: var(--text-2); font-size: var(--fs-xs); line-height: 1.5; }
@@ -34,7 +34,7 @@
 
 .remote-device { padding: 12px 16px; display: flex; align-items: center; gap: 12px; border-top: 1px solid var(--line); }
 .remote-device:first-of-type { border-top: 0; }
-.remote-device-icon { width: 34px; height: 34px; flex: 0 0 auto; display: grid; place-items: center; color: var(--text-2); border-radius: var(--radius-md); background: var(--surface-selected); }
+.remote-device-icon { width: 34px; height: 34px; flex: 0 0 auto; display: grid; place-items: center; color: var(--text-2); border-radius: var(--corner); background: var(--surface-selected); }
 .remote-device-copy { min-width: 0; flex: 1; display: grid; gap: 2px; }
 .remote-device-copy strong { overflow: hidden; font-size: var(--fs-sm); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .remote-device-copy small { color: var(--text-3); font-size: var(--fs-xs); }
@@ -56,7 +56,7 @@
 .remote-fix ol { margin: 0; padding-left: 18px; display: grid; gap: 4px; color: var(--text-2); font-size: var(--fs-xs); line-height: 1.5; }
 .remote-fix button { display: inline-flex; align-items: center; gap: 6px; }
 .remote-status > div { min-width: 0; flex: 1; }
-.remote-address { min-width: 0; max-width: 55%; height: 28px; padding: 0 10px; display: inline-flex; align-items: center; gap: 8px; color: var(--text-2); border: 1px solid var(--line-strong); border-radius: var(--radius-md); background: transparent; font: 12px/1 var(--font-mono); cursor: pointer; }
+.remote-address { min-width: 0; max-width: 55%; height: 28px; padding: 0 10px; display: inline-flex; align-items: center; gap: 8px; color: var(--text-2); border: 1px solid var(--line-strong); border-radius: var(--corner); background: transparent; font: 12px/1 var(--font-mono); cursor: pointer; }
 .remote-address span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .remote-address svg { flex: 0 0 auto; }
 .remote-address:hover { color: var(--text-1); background: var(--surface-hover); }
@@ -69,18 +69,18 @@
 .remote-request-copy small { color: var(--text-2); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .remote-request-actions { margin-top: 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .remote-request-actions .select-root, .remote-request-actions > :first-child { min-width: 170px; }
-.remote-rename { width: 100%; height: 26px; padding: 0 8px; color: var(--text-1); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: transparent; font: inherit; font-size: var(--fs-sm); }
+.remote-rename { width: 100%; height: 26px; padding: 0 8px; color: var(--text-1); border: 1px solid var(--line-strong); border-radius: var(--corner); background: transparent; font: inherit; font-size: var(--fs-sm); }
 .remote-rename:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 @media (prefers-reduced-motion: reduce) { .remote-request { animation: none; } }
 
 /* How devices connect: Tailscale or Direct. */
 .remote-method { padding: 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.remote-method-option { min-width: 0; padding: 12px; display: flex; align-items: flex-start; gap: 10px; color: var(--text-2); text-align: left; border: 1px solid var(--line); border-radius: var(--radius-md); background: transparent; cursor: pointer; }
+.remote-method-option { min-width: 0; padding: 12px; display: flex; align-items: flex-start; gap: 10px; color: var(--text-2); text-align: left; border: 1px solid var(--line); border-radius: var(--corner); background: transparent; cursor: pointer; }
 .remote-method-option:hover:not(:disabled) { border-color: var(--line-strong); background: var(--surface-hover); }
 .remote-method-option.on { color: var(--text-1); border-color: var(--line-strong); background: var(--surface-selected); }
 .remote-method-option:disabled { opacity: .5; cursor: default; }
 .remote-method-option:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-.remote-method-icon { width: 30px; height: 30px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 8px; background: var(--surface-raised); }
+.remote-method-icon { width: 30px; height: 30px; flex: 0 0 auto; display: grid; place-items: center; border-radius: var(--corner); background: var(--surface-raised); }
 .remote-method-copy { min-width: 0; display: grid; gap: 3px; }
 .remote-method-copy strong { font-size: var(--fs-sm); font-weight: 600; }
 .remote-method-copy small { color: var(--text-3); font-size: var(--fs-xs); line-height: 1.45; }

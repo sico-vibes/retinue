@@ -63,8 +63,9 @@ export function useTasks(active: boolean, connected: boolean) {
   const update = useCallback(async (task: BoardTask, input: TaskInput) => { const result = await rpc<{ task: BoardTask }>('task.update', { ...input, taskId: task.id, expectedVersion: task.version }); merge(result.task); return result.task }, [])
   /** One stored image as a data URL, for its thumbnail. */
   const image = useCallback(async (taskId: string, imageId: string) => (await rpc<{ dataUrl: string }>('task.image', { taskId, imageId })).dataUrl, [])
-  const dispatch = useCallback(async (task: BoardTask, assigneeAgentId: string, idempotencyKey: string) => {
-    const result = await rpc<TaskDispatchResult>('task.dispatch', { taskId: task.id, assigneeAgentId, expectedVersion: task.version, idempotencyKey })
+  /** `viaProvider` (Professional mode): the coding agent the orchestrator runs the task on, as a subagent. */
+  const dispatch = useCallback(async (task: BoardTask, assigneeAgentId: string, idempotencyKey: string, viaProvider?: string) => {
+    const result = await rpc<TaskDispatchResult>('task.dispatch', { taskId: task.id, assigneeAgentId, expectedVersion: task.version, idempotencyKey, ...(viaProvider ? { viaProvider } : {}) })
     merge(result.task)
     return result
   }, [])

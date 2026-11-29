@@ -56,7 +56,7 @@ describe('MemoryPage', () => {
   it('starts empty, off, and explains that unreviewed notes stay unused', async () => {
     await mount()
     expect(host.textContent).toContain('Shared notes wait for your approval')
-    expect(q('.memory-empty')?.textContent).toContain('No notes yet')
+    expect(q('.empty-state')?.textContent).toContain('No notes yet')
     expect(q('[aria-label="Let employees use memory"]')?.getAttribute('aria-checked')).toBe('false')
   })
 

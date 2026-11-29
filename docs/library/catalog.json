@@ -1,7 +1,7 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "ecf80b6a",
+  "revision": "eeba8e7b",
   "documentCount": 479,
   "assets": [
     {
@@ -6544,7 +6544,7 @@
       "title": "Retinue collaboration instructions",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "f6786a3f7eab7310f713446de5706401549b7a2cba5a8e696e62eff5218d2263",
+      "sha256": "c43aa9edac0341e481ad08e12452aac33ae0bf976dea332d7580328d7fe09b82",
       "headings": [
         {
           "id": "resume-1-october-2026-evening-superseded-by-delegation-pipeline-above",
@@ -6574,7 +6574,7 @@
       "title": "Retinue daemon IPC contract (v1)",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "b84bad38d0a41a2568d20c011d5c5677ad0beb8f92ea19e704e14d0bbde86383",
+      "sha256": "c6ed5b8370c86a06de09ed273f583a5c0eb5e47b6a83b49b76096f2b38a8eb99",
       "headings": [
         {
           "id": "update-commands",
@@ -9358,7 +9358,7 @@
       "title": "Retinue Components",
       "section": "Design & product",
       "status": "Design rule",
-      "sha256": "ac1bbc229c0f03fd9bd855d60afc0e50ca91e971caf81acb0b3b49a15c1f3154",
+      "sha256": "a7ac031e6ecf46a86da6a55abb29551bebf5a5a15128b1d7ee3a797cff1d559f",
       "headings": [
         {
           "id": "the-test-for-anything-new",
@@ -26014,7 +26014,7 @@
       "title": "Remote mode: threat model",
       "section": "Remote specifications",
       "status": "Remote specification",
-      "sha256": "c86ec1fbd53980eba58222300303fe61660bd28e79a3b34faeb81b9efb856813",
+      "sha256": "40eebbafa8aee16047c6131bc2f2b83b614fc036b2d54501c402c7729229284b",
       "headings": [
         {
           "id": "1-the-core-fact",

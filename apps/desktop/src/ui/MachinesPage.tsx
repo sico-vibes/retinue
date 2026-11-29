@@ -2,13 +2,14 @@
 // Linking uses the other machine's Remote: its owner shows a code or signs in, and approves
 // this machine there. A password is sent once and never kept.
 import { useEffect, useRef, useState } from 'react'
-import { CircleAlert, CircleCheck, Laptop, LoaderCircle, Pencil, RefreshCw, X } from 'lucide-react'
+import { CircleAlert, CircleCheck, Laptop, LoaderCircle, Pencil, RefreshCw, X, Monitor } from 'lucide-react'
 import { openProjectFolder, rpc } from '../tauri'
 import { ConfirmDialog } from './BlobPage'
 import { SettingsGroup, SettingsRow } from './SettingsParts'
 import { machineStateWord, machineUrlProblem, useMachines, type Machine, type MachineProbe, type PairJob } from './machines'
 import { useEntityNoun } from './vocabulary'
 import './machines.css'
+import { EmptyState } from './EmptyState'
 
 const messageOf = (reason: unknown, fallback: string) => reason instanceof Error && reason.message ? reason.message : typeof reason === 'string' && reason ? reason : fallback
 const TIER_WORD: Record<Machine['tier'], string> = { viewer: 'can read', chat: 'can read', operator: 'can read and take over' }
@@ -226,7 +227,7 @@ export function MachinesPage() {
     <ThisMachine />
     <ProjectsFromDevices />
     <SettingsGroup title="Other machines">
-      {loaded && !machines.length && !pairing && <p className="settings-empty">No other machines yet.</p>}
+      {loaded && !machines.length && !pairing && <EmptyState icon={Monitor}>No other machines yet.</EmptyState>}
       {machines.map((machine) => <MachineRow key={machine.id} machine={machine}
         onRename={(name) => void act(rpc('machine.rename', { id: machine.id, name }), 'That name could not be saved.')}
         onRefresh={() => void act(rpc('machine.refresh', { id: machine.id }), `${machine.name} could not be checked.`)}

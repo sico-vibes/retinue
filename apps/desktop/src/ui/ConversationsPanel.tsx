@@ -5,13 +5,12 @@
 import { useQueueWaiting, waitingLabel } from './queueOverview'
 import { Collapse } from './Collapse'
 import { Marquee } from './Marquee'
-import { StatusLabel, conversationStatus } from './ProjectsSidebar'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { MachineBadge } from './MachineBots'
 import { McpMark } from './McpMark'
 import { attentionOrder, attentionRank, hasSettled, settleOrder } from './sidebarOrder'
 import { isSettled, setSettledChoice, useSettledChoices } from './settledStore'
-import { Archive, ArchiveRestore, ArrowLeftRight, CheckCheck, BellOff, BellRing, ChevronDown, ChevronRight, Copy, FolderOpen, FolderPlus, MoreHorizontal, Pencil, Plus, Search, SlidersHorizontal, Smile, Tag, Trash2 } from 'lucide-react'
+import { Archive, ArchiveRestore, ArrowLeftRight, CheckCheck, BellOff, BellRing, ChevronDown, ChevronRight, Copy, FolderOpen, FolderPlus, MoreHorizontal, Pencil, Plus, Search, SlidersHorizontal, Smile, Tag, Trash2, MessageSquare } from 'lucide-react'
 import type { Agent, Project, Session } from '../types'
 import { BlobCanvas } from '../blob/BlobCanvas'
 import { agentLook } from '../blob/look'
@@ -23,6 +22,9 @@ import { ProjectIcon, ProjectIconPicker, type ProjectIconChoice } from './Projec
 import { localRemoteSidebar } from './workMode'
 import './conversationsPanel.css'
 import './professional.css'
+import { EmptyState } from './EmptyState'
+import { ProStatusIcon, proBadgeFor } from './ProBadge'
+import { WorkTimer, workingSince } from './workTimer'
 
 const COLLAPSED_KEY = 'retinue.collapsedProjects'
 
@@ -189,7 +191,12 @@ export function ConversationsPanel({ agent, agents, projects = [], sessions, sel
               <span className="convo-title-line">{session.origin?.kind === 'mcp' && <McpMark client={session.origin.client} />}<Marquee className="convo-title" text={title} active={active} /></span>
               {node.kind === 'side'
                 ? <span className="convo-sub">{node.role === 'sender' ? `Asked ${peerName}` : `From ${peerName}`}</span>
-                : <span className="convo-sub convo-meta"><time>{relativeTime(session.lastMessageAt ?? session.updatedAt ?? session.createdAt, now)}</time><span aria-hidden="true">·</span><StatusLabel {...conversationStatus({ ...session, state: presentedSessionState(session) }, false)} />{projectName !== undefined && <><span aria-hidden="true">·</span><span className="convo-shelf-project"><ProjectIcon project={projectNode ?? null} size={11} /><span>{projectName}</span></span></>}{waitingQueues.get(session.id) && <><span aria-hidden="true">·</span><span className={`convo-waiting${waitingQueues.get(session.id)!.paused ? ' paused' : ''}`}>{waitingLabel(waitingQueues.get(session.id)!)}</span></>}</span>}
+                : <span className="convo-sub convo-meta"><time>{relativeTime(session.lastMessageAt ?? session.updatedAt ?? session.createdAt, now)}</time>{projectName !== undefined && <><span aria-hidden="true">·</span><span className="convo-shelf-project"><ProjectIcon project={projectNode ?? null} size={11} /><span>{projectName}</span></span></>}{waitingQueues.get(session.id) && <><span aria-hidden="true">·</span><span className={`convo-waiting${waitingQueues.get(session.id)!.paused ? ' paused' : ''}`}>{waitingLabel(waitingQueues.get(session.id)!)}</span></>}{(() => {
+                // Status on the second line's right edge, small, as Professional mode draws it (owner, 29 November 2026).
+                const badge = proBadgeFor({ ...session, state: presentedSessionState(session) }, needsYou)
+                const since = badge.tone === 'working' ? workingSince(session) : null
+                return <span className="convo-state">{since && <WorkTimer since={since} />}<ProStatusIcon tone={badge.tone} label={badge.label} /></span>
+              })()}</span>}
             </span>
             {session.link?.movedTo ? <MachineBadge name={session.link.movedTo.name} /> : node.kind !== 'side' ? null : needsYou ? <span className="convo-flag needs">Needs you</span> : failed ? <span className="convo-flag failed">Failed</span> : busy ? <i className="convo-dot" aria-label="Working" /> : node.kind === 'side' ? <time className="convo-time">{relativeTime(session.lastMessageAt ?? session.updatedAt ?? session.createdAt, now)}</time> : null}
           </button>}
@@ -221,8 +228,8 @@ export function ConversationsPanel({ agent, agents, projects = [], sessions, sel
     </div>
     {total > FILTER_THRESHOLD && <label className="convo-filter"><Search size={13} aria-hidden="true" /><input type="search" value={query} placeholder="Find a conversation" aria-label="Find a conversation" spellCheck={false} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape' && query) { event.preventDefault(); event.stopPropagation(); setQuery('') } }} /></label>}
     <div className="convo-scroll">
-      {tree.length > 0 && shown.length === 0 && <p className="convo-empty">No conversation matches “{query.trim()}”.</p>}
-      {tree.length === 0 && <p className="convo-empty">No conversations with {agent.name} yet.</p>}
+      {tree.length > 0 && shown.length === 0 && <EmptyState icon={Search}>No conversation matches “{query.trim()}”.</EmptyState>}
+      {tree.length === 0 && <EmptyState icon={MessageSquare}>No conversations with {agent.name} yet.</EmptyState>}
       {groups.map(({ key, project, nodes }) => {
         const name = project?.name ?? 'No project'
         const folded = collapsedProjects.has(key)
@@ -234,14 +241,21 @@ export function ConversationsPanel({ agent, agents, projects = [], sessions, sel
           <h3 className="convo-group convo-project-head">
             <button type="button" className="convo-project-fold" aria-expanded={!folded} aria-label={`${folded ? 'Expand' : 'Collapse'} ${name}`} title={folded ? 'Show conversations' : 'Hide conversations'} onClick={() => toggleProject(key)}>
               <ChevronRight size={12} aria-hidden="true" className={`fold-chevron${folded ? '' : ' open'}`} />
-              <ProjectIcon project={project} size={13} />
+              {/* A project with a conversation at work says so on its icon (owner, 29 November 2026). */}
+              <span className={`project-icon-wrap${nodes.some((node) => ['working', 'starting', 'cancelling'].includes(String(node.session.state))) ? ' working' : ''}`} title={nodes.some((node) => ['working', 'starting', 'cancelling'].includes(String(node.session.state))) ? 'A conversation here is working' : undefined}><ProjectIcon project={project} size={13} /></span>
               <span className="convo-project-name" title={project?.path ?? undefined}>{name}</span>
-              {folded && <span className="convo-project-count">{nodes.length}</span>}
             </button>
             {project?.tags && project.tags.length > 0 && <span className="project-tags" title={project.tags.join(', ')}>{project.tags.map((tag) => <span key={tag} className="project-tag">{tag}</span>)}</span>}
-            <span className="convo-project-tools">
-              <button type="button" className="convo-action" aria-label={`New conversation in ${name}`} title="New conversation here" disabled={!canCreate || (!!project && !project.path)} onClick={() => onNew(project?.id ?? null)}><Plus size={12} aria-hidden="true" /></button>
-              {project && projectActions && <button type="button" className="convo-action" aria-label={`${name} options`} aria-haspopup="menu" title="Project options" onClick={(event) => openMenu(event.currentTarget, `${name} actions`, projectItems(project))}><MoreHorizontal size={12} aria-hidden="true" /></button>}
+            {/* One slot on the right, as on Professional's device rows (owner, 29 November 2026): the count at rest, the ⋯ menu on
+                hover or focus, which also starts a conversation here. */}
+            <span className="convo-project-end">
+              <span className="convo-project-count" aria-hidden="true">{nodes.length}</span>
+              <span className="convo-project-tools">
+                <button type="button" className="convo-action" aria-label={`${name} options`} aria-haspopup="menu" title="Options" onClick={(event) => openMenu(event.currentTarget, `${name} actions`, [
+                  { label: 'New conversation here', icon: <Plus size={15} />, disabled: !canCreate || (!!project && !project.path), onSelect: () => onNew(project?.id ?? null) },
+                  ...(project && projectActions ? ['separator' as const, ...projectItems(project)] : []),
+                ])}><MoreHorizontal size={12} aria-hidden="true" /></button>
+              </span>
             </span>
           </h3>
           <Collapse open={!folded}><ul role="tree" className="convo-list">{live.map((node) => renderNode(node, 0))}</ul>

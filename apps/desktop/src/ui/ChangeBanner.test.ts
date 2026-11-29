@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Session } from '../types'
-import { lastTurnChanges } from './ChangeBanner'
+import { lastTurnChanges, lastTurnEdits } from './ChangeBanner'
+import { reviewFiles } from './ChangeReview'
 
 const base = (extra: Partial<Session>): Session => ({ id: 's', runtimeId: 'rt', state: 'completed', ...extra })
 
@@ -15,6 +16,13 @@ describe('change banner', () => {
 
   it('shows only the latest finished turn, one row per path, without reverted files', () => {
     expect(lastTurnChanges(base({ turns, files })).map((file) => file.id)).toEqual(['f3'])
+  })
+
+  it('sums every edit of a file, the same totals as the review card', () => {
+    const edits = lastTurnEdits(base({ turns, files }))
+    expect(edits.map((file) => file.id)).toEqual(['f2', 'f3'])
+    const [row] = reviewFiles(edits, [])
+    expect([row.path, row.added, row.removed, row.edits.length]).toEqual(['src/a.ts', 3, 1, 2])
   })
 
   it('stays quiet while a turn is running', () => {

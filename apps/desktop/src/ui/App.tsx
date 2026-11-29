@@ -4,7 +4,7 @@ import { Fragment, useCallback, useContext, useMemo, useEffect, useLayoutEffect,
 import { ProfessionalTabs } from './ProfessionalTabs'
 import { currentWorkMode, localRemoteSidebar, setWorkMode, useWorkMode } from './workMode'
 import { agentForProvider } from './ProfessionalSidebar'
-import { KeyRound, Users, LayoutList, Activity, ArrowDown, Download, UserPlus, Stethoscope, Cable, Clock, Split, SquareTerminal, ListChecks, ListPlus, ArrowUp, ArrowUpRight, ChevronDown, ChevronLeft, ChevronUp, CircleAlert, ClipboardCopy, Code2, FileDown, FileText, FolderOpen, FolderInput, FolderPlus, Hash, Import, Gauge, GitCompare, GitPullRequest, LoaderCircle, MessageCircle, Maximize2, Minimize2, MoreHorizontal, PanelLeft, PanelLeftClose, PanelRight, Paperclip, Plus, RefreshCw, RotateCw, Settings2, ShieldAlert, Sparkles, Square, SquarePen, Terminal, Volume2, VolumeX, X, BriefcaseBusiness } from 'lucide-react'
+import { ArrowLeft, KeyRound, Users, LayoutList, Activity, ArrowDown, Download, UserPlus, Stethoscope, Cable, Clock, Split, SquareTerminal, ListChecks, ListPlus, ArrowUp, ArrowUpRight, ChevronDown, ChevronLeft, ChevronUp, CircleAlert, ClipboardCopy, Code2, FileDown, FileText, FolderOpen, FolderInput, FolderPlus, Hash, Import, Gauge, GitCompare, GitPullRequest, LoaderCircle, MessageCircle, Maximize2, Minimize2, MoreHorizontal, PanelLeft, PanelLeftClose, PanelRight, Paperclip, Plus, RefreshCw, RotateCw, Settings2, ShieldAlert, Sparkles, Square, SquarePen, Terminal, Volume2, VolumeX, X, BriefcaseBusiness } from 'lucide-react'
 import { outsideSender } from './messageOrigin'
 import { agentLook, SHAPE_LABELS, type BlobLook } from '../blob/look'
 import { MAX_COMPANION_PEERS } from '../blob/companionLayout'
@@ -79,7 +79,7 @@ import { DiffBody, DiffModeSwitch, useDiffMode } from './DiffBody'
 import { pullRequestPrompt, repositoryRefreshKey, useSessionRepository, type RepositoryState } from './sessionRepository'
 import { WorkingBotsPanel } from './WorkingBotsPanel'
 import { DelegationGroup } from './DelegationGroup'
-import { RuntimesContext, usePeerIdentity } from './peerIdentity'
+import { RuntimesContext, providerNameOf, usePeerIdentity } from './peerIdentity'
 import { rememberRemoteTab } from './ProfessionalTabs'
 import { ProSidebarResize } from './ProSidebarResize'
 import { buildDelegationRows, delegationRuns, newestNoticeBySide, useDelegations } from './delegations'
@@ -115,7 +115,8 @@ import { usePlatform } from '../transport/platform'
 import { stampCompanionDragRegions } from './companionDrag'
 import { CompanionResizeHandles } from './CompanionResize'
 import { DEFAULT_EXPERIMENTS, EXPERIMENTS, filesUnderReply, waitingBlobCount, type ExperimentName } from './experiments'
-import { ChangeReview, MessageSearch, ShortcutSheet, UndoToasts, type MessageSearchResult } from './ExperimentalFeatures'
+import { ChangeReview } from './ChangeReview'
+import { MessageSearch, ShortcutSheet, UndoToasts, type MessageSearchResult } from './ExperimentalFeatures'
 import { openSafeLink } from './openSafeLink'
 import { markWhatsNewSeen, readSeenVersion, releaseNotes, shouldShowWhatsNew, WhatsNewDialog } from './WhatsNew'
 import { DiagnosticsDialog } from './DiagnosticsDialog'
@@ -148,7 +149,6 @@ import { SessionExecutionControls } from './SessionExecutionControls'
 import { composerMaxHeight, useAutosizeTextarea } from './useAutosize'
 import { getDraft, holdDraft, releaseDraft, restoreDraft, setDraft as saveDraft, setDraftFocus, useDraft } from './draftStore'
 import { ContextWindowIndicator } from './ContextWindowIndicator'
-import { QuotaBar } from './QuotaBar'
 import { planProgress, planSteps } from './planProgress'
 import { SidebarUsage } from './SidebarUsage'
 import { RemoteChip } from './RemoteChip'
@@ -189,6 +189,7 @@ import type { QuickSwitcherItem } from './quickSwitcherModel'
 import { entityNoun, useEntityNoun } from './vocabulary'
 import { setRuntimeProviders } from '../blob/haze/runtimeRegistry'
 import { ensureDaemon, selectBackupExportPath, writeBackupExport, fetchSnapshot, getActiveRuntime, getActiveSession, inDesktop, inspectLocalFile, listenForActiveRuntime, listenForActiveSession, listenForDaemonConnection, listenForDaemonEvents, listenForOpenSettings, openInEditor, openProjectFolder, previewMode, quitRetinue, readBlobImport, readClipboardImage, refreshTrayMenu, resolveProjectFile, revealInExplorer, rpc, selectBlobImportPath, selectLocalFile, selectMarkdownExportPath, setActiveRuntime, setActiveSession, setCompanionMode, setCompanionMonitor, setCompanionSizePreset, setCompanionVisibility, showMainSettings, showMainWindow, stagePromptAttachment, startDaemonEventStream, writeMarkdownExport, currentCompanionMonitor } from '../tauri'
+import { hydrateCorners } from './corners'
 
 type AppliedModelState = { sessionId: string; model: string | null; hasSnapshot: boolean; loading: boolean }
 type MessageMenuTarget = { x: number; y: number; sessionId: string; messageId: string; text: string; latest: boolean; references: NonNullable<ChatMessage['references']>; attachments: Array<{ name: string; path: string }>; replyTo: ReplyTarget | null }
@@ -226,7 +227,7 @@ export function App() {
   /** Off by default: the plan-usage bar along the bottom. */
   // Cached per window so the bar is in place on the first frame instead of
   // arriving with the setting and pushing a border in (8 November 2026).
-  const [usageBarEnabled, setUsageBarEnabled] = useState(() => { try { return localStorage.getItem('retinue.usageBar') === '1' } catch { return false } })
+  const [usageBarEnabled, setUsageBarEnabled] = useState(() => { try { return localStorage.getItem('retinue.usageBar') !== '0' } catch { return true } })
   useEffect(() => { try { localStorage.setItem('retinue.usageBar', usageBarEnabled ? '1' : '0') } catch { /* the cache only avoids a jump */ } }, [usageBarEnabled])
   const [claudeWorkflowsEnabled, setClaudeWorkflowsEnabled] = useState(true)
   /** Separate from the bottom usage bar. */
@@ -266,7 +267,7 @@ export function App() {
   const [searchTarget, setSearchTarget] = useState<MessageSearchResult | null>(null)
   const [stopTarget, setStopTarget] = useState<{ sessionId: string } | null>(null)
   const [reviewDismissals, setReviewDismissals] = useState<Record<string, string[]>>({})
-  const [revertTarget, setRevertTarget] = useState<{ sessionId: string; file: Record<string, unknown> } | null>(null)
+  const [revertTarget, setRevertTarget] = useState<{ sessionId: string; edits: Record<string, unknown>[]; label: string } | null>(null)
   const undoToasts = useUndoToasts()
   const changeExperiment = useCallback((name: ExperimentName, enabled: boolean) => setExperiments((current) => ({ ...current, [name]: enabled })), [])
   /** True once the daemon has sent `appearance.style`, retiring the legacy retinue switch. */
@@ -282,7 +283,8 @@ export function App() {
     if (key === 'exec_gate.codex.steer') { setSteerRevision(v => v + 1); return }
     const experiment = EXPERIMENTS.find(({ name }) => key === `experimental.${name}`)
     if (experiment) { changeExperiment(experiment.name, typeof value === 'boolean' ? value : DEFAULT_EXPERIMENTS[experiment.name]); return }
-    if (key === 'experimental.usageBar') setUsageBarEnabled(value === true)
+    // The usage bar (the sidebar's usage line) is on unless turned off.
+    if (key === 'experimental.usageBar') setUsageBarEnabled(value !== false)
     if (key === 'automations.paused') { setSchedulesPaused(value === true); return }
     if (key === 'power.keepAwake') { setKeepAwakeEnabled(value === true); return }
     if (key === 'speech.engine') { setDictationEnginePrefs({ engine: normalizeEngineChoice(value) }); return }
@@ -303,6 +305,7 @@ export function App() {
     else if (key === 'appearance.accent') setAccentColor(normalizeAccent(value))
     else if (key === 'appearance.font' || key === 'appearance.monoFont') { try { localStorage.setItem(key === 'appearance.font' ? 'retinue.font' : 'retinue.monoFont', typeof value === 'string' ? value : '') } catch {}; void applyFonts(cachedFont('retinue.font'), cachedFont('retinue.monoFont'), themeStyle()) }
     else if (key === 'appearance.density') hydrateDensity(value)
+    else if (key === 'appearance.corners') hydrateCorners(value)
     else if (key === 'appearance.theme' || key === 'appearance.textSize') {
       try {
         const saved = JSON.parse(localStorage.getItem('retinue.appearance') || '{}') as { theme?: ThemeChoice; textSize?: TextSizeChoice }
@@ -428,7 +431,7 @@ export function App() {
   const [diffViewer, setDiffViewer] = useState<{ path: string; content: string } | null>(null)
   /** The repository the owner is about to ask a pull request for; set by the Changes card's Create PR. */
   const [pullRequestFor, setPullRequestFor] = useState<{ sessionId: string; repository: RepositoryState } | null>(null)
-  const [changesFor, setChangesFor] = useState<{ sessionId: string; path: string | null } | null>(null)
+  const [changesFor, setChangesFor] = useState<{ sessionId: string; path: string | null; scope?: 'turn'; turnId?: string | null } | null>(null)
   const [projectSearchOpen, setProjectSearchOpen] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
   const [createMenuOpen, setCreateMenuOpen] = useState(false)
@@ -606,7 +609,7 @@ export function App() {
     void rpc<Record<string, unknown>>('settings.get').then((result) => {
       const values = result.settings && typeof result.settings === 'object' ? result.settings as Record<string, unknown> : result
       if (!active) return
-      for (const key of ['appearance.style', 'appearance.accent', 'appearance.density', 'appearance.font', 'appearance.monoFont', 'appearance.theme', 'appearance.textSize', 'hints.seen', 'onboarding.tour', 'claude.enableWorkflows', 'automations.paused', 'power.keepAwake', 'speech.engine', 'speech.cloud.consent', 'composer.sendShortcut', 'shortcuts.bindings', 'experimental.retinue', 'experimental.usageBar', 'experimental.usageTips', 'experimental.usageTipDismissals', 'experimental.activityDetails', 'experimental.runtimeLogos', ...EXPERIMENTS.map(({ name }) => `experimental.${name}`), 'companion.pinnedBlobs', 'speech.enabled', 'speech.model', FOLLOW_UP_SETTING, BUSY_SEND_SETTING, 'exec_gate.codex.steer']) applyWindowSetting(key, values[key])
+      for (const key of ['appearance.style', 'appearance.accent', 'appearance.density', 'appearance.corners', 'appearance.font', 'appearance.monoFont', 'appearance.theme', 'appearance.textSize', 'hints.seen', 'onboarding.tour', 'claude.enableWorkflows', 'automations.paused', 'power.keepAwake', 'speech.engine', 'speech.cloud.consent', 'composer.sendShortcut', 'shortcuts.bindings', 'experimental.retinue', 'experimental.usageBar', 'experimental.usageTips', 'experimental.usageTipDismissals', 'experimental.activityDetails', 'experimental.runtimeLogos', ...EXPERIMENTS.map(({ name }) => `experimental.${name}`), 'companion.pinnedBlobs', 'speech.enabled', 'speech.model', FOLLOW_UP_SETTING, BUSY_SEND_SETTING, 'exec_gate.codex.steer']) applyWindowSetting(key, values[key])
       setWindowSettingsLoaded(true)
     }).catch(() => undefined)
     return () => { active = false }
@@ -789,7 +792,7 @@ export function App() {
     })
     return () => cancelAnimationFrame(frame)
   }, [searchTarget, selectedSession?.id, selectedSession?.messages])
-  const dismissReviewFile = (sessionId: string, id: string) => setReviewDismissals((current) => ({ ...current, [sessionId]: [...(current[sessionId] ?? []), id] }))
+  const dismissReviewFile = (sessionId: string, id: string | string[]) => setReviewDismissals((current) => ({ ...current, [sessionId]: [...(current[sessionId] ?? []), ...(Array.isArray(id) ? id : [id])] }))
   useEffect(() => {
     if (seenLoaded.current || !snapshot || companion) return
     let stored: SeenSessions | null = null
@@ -954,7 +957,13 @@ export function App() {
   }, [attentionSessionId, companion, connection])
   // Leaving the conversation ends the edit and gives that box its earlier draft back.
   useEffect(() => { setQueueEdit((edit) => { if (edit && edit.key !== composerKey) { saveDraft(edit.key, edit.previous); return null } return edit }) }, [composerKey])
-  const agentName = sideSession ? sideAgent?.name ?? 'Teammate' : activeSelectedAgent?.name ?? (selectedRuntime ? labelize(selectedRuntime.provider) : 'No runtime selected')
+  // Professional mode names a teammate by its provider, never by the employee (owner, 25 and 29 November 2026).
+  const peerProfessional = useWorkMode() === 'professional'
+  const peerName = (agent: Agent | null | undefined, fallback: string) => peerProfessional ? providerNameOf(agent, runtimes, fallback) : agent?.name ?? fallback
+  const peerArt = (agent: Agent | null | undefined) => !agent ? null : peerProfessional
+    ? <span className="peer-logo" style={{ width: 20, height: 20 }} aria-hidden="true"><RuntimeMark provider={runtimes.find((runtime) => runtime.id === agent.runtimeId)?.provider} size={16} /></span>
+    : <BlobCanvas decorative color={agentColorHex(agent.color)} size={20} mood="idle" look={agentLook(agent)} label={agent.name} />
+  const agentName = sideSession ? peerName(sideAgent, 'Teammate') : activeSelectedAgent?.name ?? (selectedRuntime ? labelize(selectedRuntime.provider) : 'No runtime selected')
   const outlineItems = outlineItemsFromMessages(
     groupedConversationItems.filter((item): item is ConversationItem & { kind: 'message' } => item.kind === 'message'),
     agentName,
@@ -2123,13 +2132,13 @@ export function App() {
     }
     if (role === 'user' && meta?.kind === 'blob_message') {
       const from = agents.find((agent) => agent.id === meta.fromAgentId)
-      return <article key={key} id={`conversation-message-${encodeURIComponent(key)}`} className="message-row agent group-start side-peer" aria-label={meta.fromName ?? 'Teammate'}>
-        <div className="message-content"><span className="message-author">{from && <BlobCanvas decorative color={agentColorHex(from.color)} size={20} mood="idle" look={agentLook(from)} label={from.name} />}{meta.fromName ?? 'Teammate'}</span><div className="message-bubble">{renderText(text)}</div></div>
+      return <article key={key} id={`conversation-message-${encodeURIComponent(key)}`} className="message-row agent group-start side-peer" aria-label={from ? peerName(from, 'Teammate') : meta.fromName ?? 'Teammate'}>
+        <div className="message-content"><span className="message-author">{peerArt(from)}{from ? peerName(from, 'Teammate') : meta.fromName ?? 'Teammate'}</span><div className="message-bubble">{renderText(text)}</div></div>
       </article>
     }
     if (sideSession && role === 'assistant' && text.trim()) {
-      return <article key={key} id={`conversation-message-${encodeURIComponent(key)}`} className="message-row agent group-start side-peer side-target" aria-label={sideAgent?.name ?? 'Teammate'}>
-        <div className="message-content"><span className="message-author target">{sideAgent && <BlobCanvas decorative color={agentColorHex(sideAgent.color)} size={20} mood="idle" look={agentLook(sideAgent)} label={sideAgent.name} />}{sideAgent?.name ?? 'Teammate'}</span><div className="message-bubble">{renderText(text)}</div></div>
+      return <article key={key} id={`conversation-message-${encodeURIComponent(key)}`} className="message-row agent group-start side-peer side-target" aria-label={peerName(sideAgent, 'Teammate')}>
+        <div className="message-content"><span className="message-author target">{peerArt(sideAgent)}{peerName(sideAgent, 'Teammate')}</span><div className="message-bubble">{renderText(text)}</div></div>
       </article>
     }
     if (role === 'plan') {
@@ -3233,7 +3242,7 @@ ${fileReferenceText(sentFile)}` : typed
               {plusMenuOpen && <div className="menu-surface more-menu" role="menu" aria-label="New">
                 {professional ? <>
                   {/* Professional mode (owner, 28 November 2026): no hiring words. A chat starts on a coding agent's default agent. */}
-                  {runtimes.filter((runtime) => runtimeUsable(runtime)).map((runtime) => { const agent = agentForProvider(agents, runtime.id); return <button key={runtime.id} className="menu-item" role="menuitem" disabled={!agent} onClick={() => { setPlusMenuOpen(false); if (agent) { leavePages(); newSession(agent.id) } }}><RuntimeMark provider={runtime.provider} size={15} />New chat with {runtime.displayName ?? runtime.provider}</button> })}
+                  {runtimes.filter((runtime) => runtimeUsable(runtime)).map((runtime) => { const agent = agentForProvider(agents, runtime.id); return <button key={runtime.id} className="menu-item" role="menuitem" disabled={!agent} onClick={() => { setPlusMenuOpen(false); if (agent) { leavePages(); newSession(agent.id) } }}><RuntimeMark provider={runtime.provider} size={15} />New chat with {runtime.displayName ?? providerBrand(runtime.provider).name}</button> })}
                   <button className="menu-item" role="menuitem" onClick={() => { setPlusMenuOpen(false); void openNewProject() }}><FolderPlus size={15} />New project…</button>
                   <button className="menu-item" role="menuitem" onClick={() => { setPlusMenuOpen(false); setTasksOpen(true); setSchedulesOpen(false) }}><ListPlus size={15} />New task…</button>
                   <button className="menu-item" role="menuitem" onClick={() => { setPlusMenuOpen(false); setImportOpen(true) }}><Download size={15} />Import conversations…</button>
@@ -3294,7 +3303,7 @@ ${fileReferenceText(sentFile)}` : typed
           onOpenRuntimeSettings: () => { setSettingsInitialPage('Agents'); setSettingsFocus(null); setSettingsSheet(true) },
         }} />
         <RemoteChip onOpen={() => { setSettingsInitialPage('Remote'); setSettingsFocus(null); setSettingsSheet(true) }} />
-        {!usageBarEnabled && <SidebarUsage provider={professional ? viewedMachineBot?.provider ?? selectedRuntime?.provider ?? null : undefined} quotas={snapshot?.quotas ?? []} refreshing={quotaRefreshing} onRefresh={refreshQuota} onOpenDetails={showUsage} onTurnOn={openUsageSetting} />}
+        {usageBarEnabled && <SidebarUsage provider={professional ? viewedMachineBot?.provider ?? selectedRuntime?.provider ?? null : undefined} quotas={snapshot?.quotas ?? []} refreshing={quotaRefreshing} onRefresh={refreshQuota} onOpenDetails={showUsage} onTurnOn={openUsageSetting} />}
         {platform.updater && <UpdateBadge sidebar />}
         <ProfileMenu
           connection={connection}
@@ -3327,6 +3336,9 @@ ${fileReferenceText(sentFile)}` : typed
         <header className="chat-header">
           <div className="chat-title">
             {activeSelectedAgent && !sideSession && !professional && <button className="icon-button chat-convos-toggle" title={convosOpen ? 'Hide conversations' : 'Show conversations'} aria-label={convosOpen ? 'Hide conversations' : 'Show conversations'} aria-pressed={convosOpen} onClick={() => setConvosVisible(!convosOpen)}>{convosOpen ? <PanelLeftClose size={16} /> : <PanelLeft size={16} />}</button>}
+            {/* A side conversation says whose work it is on the header's own line, after a back arrow to the conversation it
+                came from (owner, 29 November 2026: both modes). */}
+            {sideSession && (() => { const parentId = sideSession.link?.spawnedFromSessionId ?? sideSession.link?.originSessionId; const parent = parentId ? sessions.find((session) => session.id === parentId) : undefined; const owner = parent ? agents.find((agent) => agent.id === parent.agentId) : undefined; const words = waitingProfessional ? (parent ? `Subagent of ${parent.title?.trim() || 'a chat'}` : 'Subagent') : owner ? `Working for ${owner.name}` : null; return <span className="side-lineage"><button type="button" className="icon-button tiny side-back" aria-label={parent ? `Back to ${parent.title?.trim() || 'the conversation'}` : 'Back'} title="Back" onClick={closeSideConversation}><ArrowLeft size={14} aria-hidden="true" /></button>{words && <span title={words}>{words}</span>}</span> })()}
             {sideSession
               ? <SideConversationHeader peer={sidePeer} peerName={sidePeer?.name ?? sideSession.link?.peerName ?? 'Teammate'} target={sideAgent} targetName={sideAgent?.name ?? 'Teammate'} topic={sideTopic(sideSession)} />
               : activeSelectedAgent
@@ -3349,7 +3361,6 @@ ${fileReferenceText(sentFile)}` : typed
           </div>
         </header>
         {/* Lineage (28 November 2026, after T3 Code): a child conversation says whose it is, fixed under the header. */}
-        {sideSession && (() => { const parentId = sideSession.link?.spawnedFromSessionId ?? sideSession.link?.originSessionId; const parent = parentId ? sessions.find((session) => session.id === parentId) : undefined; const owner = parent ? agents.find((agent) => agent.id === parent.agentId) : undefined; const words = waitingProfessional ? (parent ? `Subagent of ${parent.title?.trim() || 'a chat'}` : 'Subagent') : owner ? `Works for ${owner.name}` : null; return words ? <div className="side-lineage" role="note"><span title={words}>{words}</span><button type="button" className="queue-link" onClick={closeSideConversation}>Back</button></div> : null })()}
 
         <ConnectionBanner state={connection} attempts={reconnectAttempts} failed={reconnectFailed} onRetry={retryConnection} />
 
@@ -3357,7 +3368,7 @@ ${fileReferenceText(sentFile)}` : typed
         {archiveNotice && <div className="inline-error" role="status"><span>{archiveNotice}</span><button aria-label="Dismiss notice" onClick={() => setArchiveNotice(null)}><X size={15} /></button></div>}
 
         {!selectedSession ? <>{activePermission && <ApprovalCard permission={activePermission} onReply={(choice, options) => answerPermission(activePermission, choice, options)} /> }<EmptyConversation connected={connection === 'connected'} hasRuntime={runtimes.length > 0} hasAgent={!!activeSelectedAgent} runtimeReady={runtimeReady} runtimeStatus={selectedRuntime?.status} accent={accent} mood={selectedMood} agentName={agentName} look={activeSelectedAgent ? agentLook(activeSelectedAgent) : null} onNewSession={(anchor) => newSession(undefined, anchor)} needsCeo={!managerOf(agents)} onHireCeo={() => setCeoSetupSignal((value) => value + 1)} onCreate={() => openCreate()} onRefresh={() => void refreshRuntimes()} /></> : <>
-          {!sideSession && <ChangeBanner session={selectedSession} dismissed={reviewDismissals[selectedSession.id] ?? []} onDiff={(path, content) => setDiffViewer({ path, content })} onUndo={(file) => setRevertTarget({ sessionId: selectedSession.id, file })} onDismiss={(ids) => setReviewDismissals((current) => ({ ...current, [selectedSession.id]: [...(current[selectedSession.id] ?? []), ...ids] }))} onNewConversation={() => newSession()} />}
+          {!sideSession && <ChangeBanner session={selectedSession} dismissed={reviewDismissals[selectedSession.id] ?? []} onDiff={(path, content) => setDiffViewer({ path, content })} onUndo={(edits, label) => setRevertTarget({ sessionId: selectedSession.id, edits, label })} onDismiss={(ids) => setReviewDismissals((current) => ({ ...current, [selectedSession.id]: [...(current[selectedSession.id] ?? []), ...ids] }))} onNewConversation={() => newSession()} />}
           <div className="conversation-frame">
             {conversationScrollable && <ConversationOutline key={selectedSession.id} sessionId={selectedSession.id} items={outlineItems} />}
           <section ref={messageListRef} className="message-list" aria-label="Conversation" onScroll={(event) => { const node = event.currentTarget; const gap = node.scrollHeight - node.scrollTop - node.clientHeight; stickToBottom.current = gap < 72; setFarFromBottom(gap > 360); if (transcriptStart > 0 && !stickToBottom.current && node.scrollTop < LOAD_EARLIER_WITHIN) loadEarlierRows() }}>
@@ -3401,7 +3412,7 @@ ${fileReferenceText(sentFile)}` : typed
                     const rect = row.getBoundingClientRect()
                     row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: rect.left + Math.min(rect.width, 120), clientY: rect.top + Math.min(rect.height, 48) }))
                   }}>{content}<MessageActions text={text} time={messageClock(message?.createdAt)} reactions={Array.isArray(message.reactions) ? message.reactions as string[] : []} canReply={!!text.trim() && !!message.id} onReply={() => stageMessageReply(message)} onToggleReaction={(emoji) => toggleMessageReaction(selectedSession.id, String(message.id), emoji)} onError={setError} /></div> : content}
-                  {files.length > 0 && <ChangeReview files={files} folder={(selectedSession.link?.worktree as { path?: string } | undefined)?.path ?? selectedSession.projectPath} dismissed={reviewDismissals[selectedSession.id] ?? []} onKeep={(id) => dismissReviewFile(selectedSession.id, id)} onRevert={(file) => setRevertTarget({ sessionId: selectedSession.id, file })} onDiff={(path, content) => setDiffViewer({ path, content })} />}
+                  {files.length > 0 && <ChangeReview files={files} folder={(selectedSession.link?.worktree as { path?: string } | undefined)?.path ?? selectedSession.projectPath} dismissed={reviewDismissals[selectedSession.id] ?? []} onKeep={(ids) => dismissReviewFile(selectedSession.id, ids)} onRevert={(edits, label) => setRevertTarget({ sessionId: selectedSession.id, edits, label })} onDiff={(path, content) => setDiffViewer({ path, content })} onReview={() => setChangesFor({ sessionId: selectedSession.id, path: null, scope: 'turn', turnId: typeof message?.turnId === 'string' ? message.turnId : null })} />}
                 </Fragment>
               })}
               {visiblePendingSends.map((item) => <article key={item.id} className={`message-row user pending ${item.status}`} aria-label="You, sending" aria-busy={item.status === 'sending'}>
@@ -3515,7 +3526,6 @@ ${fileReferenceText(sentFile)}` : typed
 
       {!companion && <ContextualHints enabled={connection === 'connected' && !launchVisible && !onboardingVisible && !settingsSheet && !quickSwitcherOpen && !whatsNewOpen} />}
       {!companion && <TourHost enabled={connection === 'connected' && !launchVisible && !onboardingVisible && !settingsSheet} justOnboarded={onboardingCompleteThisRun} agentColor={activeSelectedAgent?.color ?? '#b7a7f4'} />}
-      {!companion && usageBarEnabled && <QuotaBar quotas={snapshot?.quotas ?? []} refreshing={quotaRefreshing} onRefresh={refreshQuota} onOpenDetails={showUsage} onTurnOn={openUsageSetting} />}
       {quickSwitcherOpen && <QuickSwitcher items={quickSwitcherItems} onChoose={chooseQuickSwitcherItem} onClose={() => setQuickSwitcherOpen(false)} />}
       {settingsSheet && <SettingsSheet experiments={experiments} onExperimentChange={changeExperiment} scanStatus={discoveryStatus} snapshot={snapshot} usageBarEnabled={usageBarEnabled} onUsageBarChange={setUsageBarEnabled} onSendShortcutChange={setSendShortcut} onShortcutBindingsChange={setShortcutBindings} claudeWorkflowsEnabled={claudeWorkflowsEnabled} onClaudeWorkflowsChange={setClaudeWorkflowsEnabled} usageTipsEnabled={usageTipsEnabled} onUsageTipsChange={setUsageTipsEnabled} activityDetails={activityDetails} onActivityDetailsChange={setActivityDetails} runtimeLogos={runtimeLogos} onRuntimeLogosChange={setRuntimeLogos} speechEnabled={speechEnabled} onSpeechEnabledChange={setSpeechEnabled} speechModel={speechModel} onSpeechModelChange={setSpeechModel} initialPage={settingsInitialPage} initialGroup={settingsGroup} focusUpdates={settingsFocus === 'updates'} onClose={() => { setSettingsSheet(false); setSettingsFocus(null); setSettingsGroup(null) }} onRefresh={refreshRuntimes} onError={setError} onRunSetup={() => { setSettingsSheet(false); setOnboardingVisible(true) }} onOpenAgent={(agentId) => { const target = agents.find((agent) => agent.id === agentId); setSettingsSheet(false); if (target) openEdit(target) }} onOpenSession={(sessionId) => { const target = sessions.find((item) => item.id === sessionId); setSettingsSheet(false); setSettingsFocus(null); if (!target) return; if (isSideSession(target)) openSideConversation(sessionId); else { setSideSessionId(null); selectSession(target) } }} />}
       {messageMenu && selectedSession?.id === messageMenu.sessionId && <MessageContextMenu position={messageMenu} canRetry={messageMenu.latest && connection === 'connected' && runtimeReady && !busy && !sessionBusy} onClose={closeMessageMenu} onRetry={() => {
@@ -3564,14 +3574,21 @@ ${fileReferenceText(sentFile)}` : typed
       {staffProject && !companion && <StaffProjectDialog project={staffProject} ceoName={managerOf(agents)?.name ?? 'the CEO'} canAskCeo={!!managerOf(agents) && connection === 'connected'} onAskCeo={() => { const id = staffProject.id; setStaffProject(null); void askCeoToStaff(id) }} onHire={() => { const id = staffProject.id; setStaffProject(null); openTeam('hire', id) }} onSkip={() => setStaffProject(null)} />}
       <UndoToasts toasts={undoToasts} onRemove={removeUndoToast} onError={setError} />
       {importOpen && <ImportDialog agents={agents} ceo={agents.find((agent) => agent.systemRole === 'manager' && !agent.archived) ?? null} onClose={() => { setImportOpen(false); void refresh() }} onOpen={(sessionId) => { void refresh().then(() => { const session = snapshotRef.current?.sessions?.find((item) => item.id === sessionId); if (session) selectSession(session) }) }} />}
-      {revertTarget && <ConfirmDialog title={`Revert ${String(revertTarget.file.path)}?`} body="Only this turn’s saved change will be reversed. Later edits that conflict with it prevent the revert." confirmLabel="Revert change" cancelLabel="Keep it" tone="warning" onConfirm={async () => {
+      {revertTarget && <ConfirmDialog title={revertTarget.label.startsWith('all ') ? `Undo ${revertTarget.label}?` : `Revert ${revertTarget.label}?`} body={revertTarget.edits.length === 1 ? 'Only this turn’s saved change will be reversed. Later edits that conflict with it prevent the revert.' : `This turn’s ${revertTarget.edits.length} saved edits are reversed, newest first. Later edits that conflict with them stop the undo where it is.`} confirmLabel={revertTarget.edits.length === 1 ? 'Revert change' : 'Undo changes'} cancelLabel="Keep it" tone="warning" onConfirm={async () => {
+        const { sessionId, edits } = revertTarget
+        const done: string[] = []
         try {
-          await rpc('file.revert', { sessionId: revertTarget.sessionId, fileChangeId: revertTarget.file.id })
-          dismissReviewFile(revertTarget.sessionId, String(revertTarget.file.id))
+          // One edit at a time, newest first: each reverse applies to the text the next one left.
+          for (const edit of edits) {
+            await rpc('file.revert', { sessionId, fileChangeId: edit.id })
+            done.push(String(edit.id))
+          }
+          dismissReviewFile(sessionId, done)
           setRevertTarget(null)
         } catch (reason) {
+          if (done.length) dismissReviewFile(sessionId, done)
           setRevertTarget(null)
-          setError(messageOf(reason))
+          setError(done.length ? `Undid ${done.length} of ${edits.length} edits, then stopped: ${messageOf(reason)}` : messageOf(reason))
         }
       }} onCancel={() => setRevertTarget(null)} />}
       {diffViewer && <DiffViewer path={diffViewer.path} content={diffViewer.content} onClose={() => setDiffViewer(null)} />}
@@ -3581,7 +3598,7 @@ ${fileReferenceText(sentFile)}` : typed
       {actionMachine && machineAction?.kind === 'project' && !companion && <NewProjectOnMachine machine={actionMachine} initialMode={machineAction.mode} onClose={() => setMachineAction(null)} onStarted={(bot, sessionId) => { setMachineAction(null); setMachineView({ machineId: actionMachine.id, botId: bot.id, sessionId }) }} />}
       {actionMachine && machineAction?.kind === 'manage' && !companion && <ManageMachine machine={actionMachine} onClose={() => setMachineAction(null)} />}
       {viewedMachine && viewedMachineBot && !companion && <MachineConversation key={`${viewedMachine.id}-${viewedMachineBot.id}-${machineView?.sessionId ?? ''}`} initialSessionId={machineView?.sessionId ?? null} machine={viewedMachine} bot={viewedMachineBot} selfId={machineSelfId} onClose={() => setMachineView(null)} onMoved={(sessionId) => { setMachineView(null); setMovedHere(sessionId); void refresh(); void reloadMachines() }} />}
-      {changesFor && selectedSession?.id === changesFor.sessionId && !companion && <ChangesView sessionId={changesFor.sessionId} initialPath={changesFor.path} botName={activeSelectedAgent?.name ?? 'The employee'} onClose={() => setChangesFor(null)} onSendComments={(text) => sendReviewComments(changesFor.sessionId, text)} onCreatePr={(repository) => { setChangesFor(null); setPullRequestFor({ sessionId: changesFor.sessionId, repository }) }} />}
+      {changesFor && selectedSession?.id === changesFor.sessionId && !companion && <ChangesView sessionId={changesFor.sessionId} initialPath={changesFor.path} initialScope={changesFor.scope} initialTurnId={changesFor.turnId ?? null} botName={activeSelectedAgent?.name ?? 'The employee'} onClose={() => setChangesFor(null)} onSendComments={(text) => sendReviewComments(changesFor.sessionId, text)} onCreatePr={(repository) => { setChangesFor(null); setPullRequestFor({ sessionId: changesFor.sessionId, repository }) }} />}
       {pullRequestFor && selectedSession?.id === pullRequestFor.sessionId && <PullRequestDialog sessionId={pullRequestFor.sessionId} onCreated={() => void refresh()} repository={pullRequestFor.repository} botName={activeSelectedAgent?.name ?? 'The employee'} busy={['working', 'starting', 'waiting_permission', 'cancelling'].includes(selectedSession.state ?? '')} onSend={() => requestPullRequest(pullRequestFor.sessionId, pullRequestFor.repository)} onClose={() => setPullRequestFor(null)} />}
       {archivedBotsOpen && <ArchivedBots onClose={() => setArchivedBotsOpen(false)} onRestore={restoreAgent} onDelete={setPurgeTarget} />}
       {purgeTarget && <ConfirmDialog title={`Permanently delete ${agents.find((agent) => agent.id === purgeTarget.id)?.name || purgeTarget.name || 'this employee'}?`} body="This permanently removes the employee, all its conversations, and every side-conversation it took part in, including those shown under other employees. Its scheduled automations and private memory are also removed. This cannot be undone. Project files and the coding agent's own history are kept. Stop any running work first." confirmLabel="Delete employee and conversations" cancelLabel="Keep employee" holdToConfirm successTitle="Employee deleted" successBody="The employee and its conversations were permanently removed from Retinue." onConfirm={async () => { await rpc('agent.purge', { agentId: purgeTarget.id, confirm: true }); await refresh() }} onComplete={() => setPurgeTarget(null)} onCancel={() => setPurgeTarget(null)} />}

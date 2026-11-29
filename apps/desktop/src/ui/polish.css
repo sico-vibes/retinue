@@ -25,7 +25,7 @@
 .composer-box:focus-within { border-color: var(--line-focus); box-shadow: none; }
 
 /* ── Numbers and headings ──────────────────────────────────────────────── */
-.quota-chip, .sidebar-usage-line, .permission-deadline, .context-window-indicator, .message-time, time { font-variant-numeric: tabular-nums; }
+.sidebar-usage-line, .permission-deadline, .context-window-indicator, .message-time, time { font-variant-numeric: tabular-nums; }
 .session-first-state h1, .onboarding-step h1, .empty-conversation h1 { text-wrap: balance; }
 .session-first-state p, .onboarding-step > p { text-wrap: pretty; }
 
@@ -45,7 +45,7 @@
 }
 
 /* ── Starter chips: quiet outlines that read as things you can click ───── */
-.session-starters .ghost-button { height: 30px; padding: 0 13px; color: var(--text-2); border: 1px solid var(--line-strong); border-radius: var(--radius-pill); background: transparent; transition: color 140ms ease, border-color 140ms ease, background 140ms ease, transform 90ms ease; }
+.session-starters .ghost-button { height: 30px; padding: 0 13px; color: var(--text-2); border: 1px solid var(--line-strong); border-radius: var(--corner); background: transparent; transition: color 140ms ease, border-color 140ms ease, background 140ms ease, transform 90ms ease; }
 .session-starters .ghost-button:hover { color: var(--text-1); border-color: var(--user-accent, var(--text-3)); background: var(--surface-hover); }
 @media (prefers-reduced-motion: reduce) { .session-starters .ghost-button { transition: none; } }
 
@@ -53,9 +53,29 @@
 input:not([type="checkbox"], [type="radio"], [type="range"]):focus-visible, textarea:focus-visible { box-shadow: none !important; }
 /* Ideas to start with, read from the project's folder (wave 3, 17 November 2026). */
 .project-suggestions { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; width: min(640px, 100%); margin: 14px auto 0; padding: 0; list-style: none; }
-.project-suggestion { display: flex; align-items: flex-start; gap: 8px; width: 100%; height: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-md, 12px); background: var(--surface-raised); color: var(--text-1); text-align: left; cursor: pointer; }
+.project-suggestion { display: flex; align-items: flex-start; gap: 8px; width: 100%; height: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--corner)); background: var(--surface-raised); color: var(--text-1); text-align: left; cursor: pointer; }
 .project-suggestion:hover { border-color: var(--accent); }
 .project-suggestion svg { flex: none; margin-top: 2px; color: var(--text-3); }
 .project-suggestion span { display: grid; gap: 2px; min-width: 0; }
 .project-suggestion strong { font-size: var(--fs-sm); font-weight: 500; }
 .project-suggestion small { overflow: hidden; color: var(--text-3); font-size: var(--fs-2xs); text-overflow: ellipsis; white-space: nowrap; }
+/* One hover shape (owner, 29 November 2026): an icon-only button's highlight is a rounded square in every look and mode,
+   never a circle. Filled controls (send, colour swatches, toggles) keep their own shape. */
+:root:not(.companion-surface):not(.dictation-surface) :is(.icon-button, .icon-button.tiny, .composer-icon-button, .queue-icon, .pro-tab-close, .pro-tab-pin, .pro-tab-add, .change-banner-close, .usage-popover-refresh, .usage-tip-dismiss, .delegation-stop, .help-tip-trigger) { border-radius: var(--corner); }
+/* Small text actions are quiet buttons everywhere, never underlined links (owner, 29 November 2026; audit of the same day):
+   no underline at rest or on hover, a rounded-square highlight on hover, the same in both modes. */
+:root:not(.companion-surface):not(.dictation-surface) :is(.rail-link, .link-button, .change-banner-link, .change-banner-undo, .ps-empty-hire, button.markdown-link) { height: 22px; padding: 0 7px; display: inline-flex; align-items: center; gap: 5px; color: var(--text-2); border: 0; border-radius: var(--corner); background: transparent; font-weight: 500; text-decoration: none; }
+:root:not(.companion-surface):not(.dictation-surface) :is(.rail-link, .link-button, .change-banner-link, .change-banner-undo, .ps-empty-hire, button.markdown-link):hover:not(:disabled) { color: var(--text-1); background: var(--surface-hover); text-decoration: none; }
+:root:not(.companion-surface):not(.dictation-surface) :is(.delegation-open, .delegation-stop):hover:not(:disabled) { text-decoration: none; background: var(--surface-hover); }
+:root:not(.companion-surface):not(.dictation-surface) :is(.delegation-open, .delegation-stop) { padding: 0 7px; border-radius: var(--corner); }
+.delegation-row-toggle:hover strong, .team-chip-more:hover { text-decoration: none; }
+/* Leftover circle hovers (audit, 29 November 2026). */
+:root:not(.companion-surface):not(.dictation-surface) :is(.dictation-button, .slash-chip-remove, .context-window-indicator) { border-radius: var(--corner); }
+
+/* A project with a conversation at work: a small spinning ring on the icon's top corner (owner, 29 November 2026). */
+.project-icon-wrap { position: relative; flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; line-height: 0; }
+/* A working project shows a small spinner beside its name, after the folder icon (owner, 29 November 2026). */
+.project-icon-wrap.working::after { content: ''; flex: 0 0 auto; width: 9px; height: 9px; box-sizing: border-box; border: 1.5px solid color-mix(in srgb, #e8923a 30%, transparent); border-top-color: #e8923a; border-radius: 50%; animation: project-spin 900ms linear infinite; pointer-events: none; }
+@keyframes project-spin { to { rotate: 360deg; } }
+@media (prefers-reduced-motion: reduce) { .project-icon-wrap.working::after { animation: none; border-color: #e8923a; } }
+.corner-slider { width: 200px; accent-color: var(--accent); }

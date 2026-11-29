@@ -10,6 +10,7 @@ import { DiffBody, DiffModeSwitch, commentsMessage, useDiffMode, type LineCommen
 import { normalizeRepository, type RepositoryFile, type RepositoryState } from './sessionRepository'
 import { pushUndoToast } from './undo'
 import './changesView.css'
+import { FileTypeIcon } from './FileTypeIcon'
 
 type FileDiff = { diff: string | null; truncated: boolean; binary: boolean; change?: string }
 /** What the review screen compares. The daemon says which of these have anything to show. */
@@ -40,9 +41,13 @@ function StageBox({ state, name, disabled, onChange }: { state: Staged; name: st
   return <input type="checkbox" className="changes-stage" aria-label={`Stage ${name}`} title={state === 'partial' ? 'Partly staged' : state === 'all' ? 'Staged' : 'Not staged'} disabled={disabled} checked={state === 'all'} ref={(node) => { if (node) node.indeterminate = state === 'partial' }} onChange={(event) => onChange(event.target.checked)} />
 }
 
-export function ChangesView({ sessionId, initialPath, botName, onClose, onSendComments, onCreatePr }: {
+export function ChangesView({ sessionId, initialPath, initialScope = 'uncommitted', initialTurnId = null, botName, onClose, onSendComments, onCreatePr }: {
   sessionId: string
   initialPath?: string | null
+  /** Where the screen opens: a turn's Review opens on that turn (29 November 2026). */
+  initialScope?: ReviewScope
+  /** With the turn scope: the turn to show, when it isn't the last one. */
+  initialTurnId?: string | null
   botName: string
   onClose: () => void
   /** Sends the comments as an ordinary message; rejects when the daemon refuses it. */
@@ -60,11 +65,12 @@ export function ChangesView({ sessionId, initialPath, botName, onClose, onSendCo
   const [comments, setComments] = useState<LineComment[]>([])
   const [sending, setSending] = useState(false)
   const [revision, setRevision] = useState(0)
-  const [scope, setScope] = useState<ReviewScope>('uncommitted')
+  const [scope, setScope] = useState<ReviewScope>(initialScope)
   const [scopes, setScopes] = useState<ScopeInfo[]>([])
   /** For the branch scope: the daemon's own sentence for what it compared against. */
   const [baseHow, setBaseHow] = useState<string | null>(null)
-  const lastTurnId = scopes.find((item) => item.scope === 'turn')?.lastTurnId ?? null
+  const latestTurnId = scopes.find((item) => item.scope === 'turn')?.lastTurnId ?? null
+  const lastTurnId = initialTurnId ?? latestTurnId
   // Staging and discarding act on the working tree, so they belong to the uncommitted scope only.
   const working = scope === 'uncommitted'
   const scopeParams = working ? {} : { scope, ...(scope === 'turn' && lastTurnId ? { turnId: lastTurnId } : {}) }
@@ -164,7 +170,7 @@ export function ChangesView({ sessionId, initialPath, botName, onClose, onSendCo
           {repository && <small>{repository.detached ? 'Detached HEAD' : repository.branch ?? 'Unknown branch'} · {files.length}{repository.truncated ? '+' : ''} {files.length === 1 ? 'file' : 'files'} · <span className="rail-add">+{repository.addedLines.toLocaleString()}</span> <span className="rail-del">−{repository.removedLines.toLocaleString()}</span></small>}
         </div>
         {scopes.filter((item) => item.available).length > 1 && <span className="diff-mode changes-scope" role="group" aria-label="What to compare">
-          {scopes.filter((item) => item.available).map((item) => <button key={item.scope} type="button" aria-pressed={scope === item.scope} onClick={() => { setScope(item.scope); setDiscarding(false) }}>{SCOPE_LABEL[item.scope]}</button>)}
+          {scopes.filter((item) => item.available).map((item) => <button key={item.scope} type="button" aria-pressed={scope === item.scope} onClick={() => { setScope(item.scope); setDiscarding(false) }}>{item.scope === 'turn' && initialTurnId && initialTurnId !== latestTurnId ? 'That turn' : SCOPE_LABEL[item.scope]}</button>)}
         </span>}
         <DiffModeSwitch mode={mode} onChange={setMode} />
         {onCreatePr && repository && <button type="button" className="secondary-button small" onClick={() => onCreatePr(repository)}><GitPullRequest size={13} aria-hidden="true" />Create PR</button>}
@@ -188,6 +194,7 @@ export function ChangesView({ sessionId, initialPath, botName, onClose, onSendCo
                   {working && <StageBox state={item.staged} name={item.repositoryPath} disabled={busy} onChange={(staged) => void stage([item.repositoryPath], staged)} />}
                   <button type="button" className="changes-file" aria-current={item.repositoryPath === selected ? 'true' : undefined} title={item.repositoryPath} onClick={() => setSelected(item.repositoryPath)}>
                     <span className="changes-letter" data-change={item.change} title={CHANGE_WORD[item.change]}>{CHANGE_LETTER[item.change]}</span>
+                    <FileTypeIcon path={item.repositoryPath} />
                     <span className="changes-name"><strong>{nameOf(item.repositoryPath)}</strong>{folderOf(item.repositoryPath) && <small>{folderOf(item.repositoryPath)}</small>}</span>
                     {count > 0 && <span className="changes-comment-count" aria-label={`${count} comments`}><MessageSquare size={11} aria-hidden="true" />{count}</span>}
                   </button>

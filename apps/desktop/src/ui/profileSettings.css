@@ -1,0 +1,11 @@
+/* Settings › General › Your profile (29 November 2026). */
+.profile-photo-field { display: inline-flex; align-items: center; gap: 10px; }
+.profile-photo-preview { width: 40px; height: 40px; flex: 0 0 auto; display: grid; place-items: center; overflow: hidden; border-radius: 50%; background: var(--surface-avatar); color: var(--text-avatar); font-size: var(--fs-xs); font-weight: 600; }
+.profile-photo-preview > img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.profile-photo-field .secondary-button { display: inline-flex; align-items: center; gap: 6px; }
+.profile-photo-problem { margin: 0; padding: 0 16px 10px; color: var(--status-danger-text, var(--status-danger)); font-size: var(--fs-xs); }
+.profile-name-field { display: inline-flex; align-items: center; gap: 8px; }
+.profile-name-field .text-input { width: 200px; height: 30px; }
+/* The profile button shows the picture when there is one. */
+.profile-avatar.has-photo { overflow: visible; background: none; }
+.profile-avatar > img.profile-avatar-photo { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; display: block; }

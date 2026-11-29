@@ -14,11 +14,11 @@
 .document-tabs { min-height: 40px; padding: 6px 6px 0 8px; display: flex; align-items: flex-end; gap: 4px; border-bottom: 1px solid var(--line); }
 .document-tabs-fill { flex: 1; }
 .document-tabs > .document-icon { margin-bottom: 5px; }
-.document-tab { min-width: 0; max-width: 60%; height: 30px; padding: 0 4px 0 10px; display: flex; align-items: center; gap: 7px; color: var(--text-1); border: 1px solid var(--line); border-bottom-color: var(--surface-panel); border-radius: var(--radius-sm) var(--radius-sm) 0 0; background: var(--surface-raised); font-size: var(--fs-xs); margin-bottom: -1px; }
+.document-tab { min-width: 0; max-width: 60%; height: 30px; padding: 0 4px 0 10px; display: flex; align-items: center; gap: 7px; color: var(--text-1); border: 1px solid var(--line); border-bottom-color: var(--surface-panel); border-radius: var(--corner) var(--corner) 0 0; background: var(--surface-raised); font-size: var(--fs-xs); margin-bottom: -1px; }
 .document-tab > svg { flex: 0 0 auto; color: var(--text-3); }
 .document-tab > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.document-icon { width: 26px; height: 26px; flex: 0 0 auto; display: inline-grid; place-items: center; padding: 0; color: var(--text-3); border: 0; border-radius: var(--radius-sm); background: transparent; box-shadow: none; cursor: pointer; transition: background 120ms ease, color 120ms ease; }
+.document-icon { width: 26px; height: 26px; flex: 0 0 auto; display: inline-grid; place-items: center; padding: 0; color: var(--text-3); border: 0; border-radius: var(--corner); background: transparent; box-shadow: none; cursor: pointer; transition: background 120ms ease, color 120ms ease; }
 .document-icon:hover { color: var(--text-1); background: var(--surface-selected); }
 .document-icon.active { color: var(--text-1); background: var(--surface-selected-strong, var(--surface-selected)); }
 .document-icon:focus-visible { outline: none; box-shadow: var(--focus-ring); }
@@ -32,7 +32,7 @@
 .document-main { min-height: 0; flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); }
 .document-main.with-outline { grid-template-columns: minmax(140px, 200px) minmax(0, 1fr); }
 .document-outline { min-height: 0; padding: 14px 6px 24px 10px; display: flex; flex-direction: column; gap: 1px; overflow: auto; border-right: 1px solid var(--line); scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
-.document-outline button { width: 100%; padding: 4px 8px; overflow: hidden; color: var(--text-3); border: 0; border-radius: var(--radius-sm); background: transparent; box-shadow: none; font-size: var(--fs-2xs); text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.document-outline button { width: 100%; padding: 4px 8px; overflow: hidden; color: var(--text-3); border: 0; border-radius: var(--corner); background: transparent; box-shadow: none; font-size: var(--fs-2xs); text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .document-outline button:hover { color: var(--text-1); background: var(--surface-selected); }
 .document-outline button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .document-outline button.level-1 { color: var(--text-2); font-weight: 600; }

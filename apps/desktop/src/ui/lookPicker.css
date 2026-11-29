@@ -11,7 +11,7 @@
 .look-preview-stage { position: relative; width: min(100%, 640px); margin: 0 auto; aspect-ratio: 16 / 10; }
 .look-preview-caption { min-height: 1.5em; margin: 10px 0 0; color: var(--text-2); font-size: var(--fs-sm, 13px); text-align: center; }
 
-.sp-scene { position: absolute; inset: 0; overflow: hidden; border-radius: 18px; pointer-events: none; }
+.sp-scene { position: absolute; inset: 0; overflow: hidden; border-radius: var(--corner); pointer-events: none; }
 :root:root .sp-scene {
   opacity: 0; transform: translateY(10px) scale(.975);
   transition: opacity 340ms ease, transform 420ms cubic-bezier(.2, .8, .2, 1);
@@ -53,7 +53,7 @@
 
 /* Haze is smoky glass; Legacy keeps the original pixel treatment. */
 /* Haze is frosted glass: the wallpaper's colours come through the window, and the chat shows the picture as its background. */
-:root:root .sp-window[data-look="haze"] { color: #eceef2; border: 1px solid rgb(255 255 255 / .16); border-radius: 14px; background: rgb(22 23 28 / .58); backdrop-filter: blur(16px) saturate(1.15); }
+:root:root .sp-window[data-look="haze"] { color: #eceef2; border: 1px solid rgb(255 255 255 / .16); border-radius: var(--corner); background: rgb(22 23 28 / .58); backdrop-filter: blur(16px) saturate(1.15); }
 :root:root .sp-window[data-look="haze"] .sp-titlebar,
 :root:root .sp-window[data-look="haze"] .sp-side { color: #c9ccd4; border-color: rgb(255 255 255 / .1); background: rgb(22 23 28 / .42); }
 :root:root .sp-window[data-look="haze"] .sp-label, :root:root .sp-window[data-look="haze"] .sp-composer { color: #a3a7b1; }
@@ -64,12 +64,12 @@
 /* Haze's miniature is rounded like the app it shows (owner, 28 November 2026: the square rows, bubbles and composer
    read as broken next to the rounded window). */
 :root:root .sp-window[data-look="haze"] .sp-titlebar i, :root:root .sp-window[data-look="haze"] .sp-dots b { border-radius: 50%; }
-:root:root .sp-window[data-look="haze"] .sp-row { border-radius: 9px; }
-:root:root .sp-window[data-look="haze"] .sp-bubble { border-radius: 14px; }
-:root:root .sp-window[data-look="haze"] .sp-bubble.user { border-bottom-right-radius: 5px; }
-:root:root .sp-window[data-look="haze"] .sp-bubble.bot { border-bottom-left-radius: 5px; }
-:root:root .sp-window[data-look="haze"] .sp-composer { border-radius: 12px; }
-:root:root .sp-window[data-look="haze"] .sp-send { border-radius: 8px; }
+:root:root .sp-window[data-look="haze"] .sp-row { border-radius: var(--corner); }
+:root:root .sp-window[data-look="haze"] .sp-bubble { border-radius: var(--corner); }
+:root:root .sp-window[data-look="haze"] .sp-bubble.user { border-bottom-right-radius: var(--corner); }
+:root:root .sp-window[data-look="haze"] .sp-bubble.bot { border-bottom-left-radius: var(--corner); }
+:root:root .sp-window[data-look="haze"] .sp-composer { border-radius: var(--corner); }
+:root:root .sp-window[data-look="haze"] .sp-send { border-radius: var(--corner); }
 :root:root .sp-window[data-look="haze"] .sp-titlebar i { background: rgb(255 255 255 / .28); }
 .sp-chat-bg { position: absolute; inset: 0; z-index: -1; background: var(--sp-wallpaper) center / cover no-repeat; opacity: .55;
   -webkit-mask-image: linear-gradient(to bottom, #000 0 22%, rgb(0 0 0 / 45%) 50%, transparent 82%); mask-image: linear-gradient(to bottom, #000 0 22%, rgb(0 0 0 / 45%) 50%, transparent 82%); }
@@ -86,16 +86,16 @@
 :root:root .sp-window[data-look="dot"] { border: 1px solid #aaa; background: #171717; color: #eee; }
 
 /* Stone window: soft corners, calm shadow, system type. */
-:root:root .sp-window[data-look="stone"] { border: 1px solid var(--line-strong); border-radius: 14px; box-shadow: 0 18px 44px rgba(0, 0, 0, .28); }
+:root:root .sp-window[data-look="stone"] { border: 1px solid var(--line-strong); border-radius: var(--corner); box-shadow: 0 18px 44px rgba(0, 0, 0, .28); }
 :root:root .sp-window[data-look="stone"] .sp-titlebar i { border-radius: 50%; }
-:root:root .sp-window[data-look="stone"] .sp-row { border-radius: 10px; }
-:root:root .sp-window[data-look="stone"] .sp-bubble { border-radius: 14px; }
-:root:root .sp-window[data-look="stone"] .sp-bubble.user { border-bottom-right-radius: 5px; }
-:root:root .sp-window[data-look="stone"] .sp-bubble.bot { border-bottom-left-radius: 5px; }
-:root:root .sp-window[data-look="stone"] .sp-composer { border-radius: 999px; }
+:root:root .sp-window[data-look="stone"] .sp-row { border-radius: var(--corner); }
+:root:root .sp-window[data-look="stone"] .sp-bubble { border-radius: var(--corner); }
+:root:root .sp-window[data-look="stone"] .sp-bubble.user { border-bottom-right-radius: var(--corner); }
+:root:root .sp-window[data-look="stone"] .sp-bubble.bot { border-bottom-left-radius: var(--corner); }
+:root:root .sp-window[data-look="stone"] .sp-composer { border-radius: var(--corner); }
 :root:root .sp-window[data-look="stone"] .sp-send { border-radius: 50%; }
 :root:root .sp-window[data-look="stone"] .sp-dots b { border-radius: 50%; }
-:root:root .sp-window[data-look="stone"] .sp-side { border-bottom-left-radius: 15px; }
+:root:root .sp-window[data-look="stone"] .sp-side { border-bottom-left-radius: var(--corner); }
 
 @media (max-width: 560px) {
   .sp-body { grid-template-columns: 1fr; }
@@ -147,7 +147,7 @@
    The chosen one carries the same ring, set off by a gap, that marks a chosen avatar. */
 .look-card-picker { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 4px 0 6px; }
 .look-card-choice { min-width: 0; display: grid; gap: 8px; justify-items: center; padding: 0; color: var(--text-2); border: 0; background: transparent; font: inherit; font-size: var(--fs-xs); cursor: pointer; }
-.look-card-frame { width: 100%; display: block; padding: 4px; border: 2px solid transparent; border-radius: 18px; transition: border-color 120ms ease; }
+.look-card-frame { width: 100%; display: block; padding: 4px; border: 2px solid transparent; border-radius: var(--corner); transition: border-color 120ms ease; }
 .look-card-frame .look-swatch { width: 100%; height: 84px; display: block; }
 .look-card-choice:hover .look-card-frame { border-color: var(--line-strong); }
 .look-card-choice[aria-checked="true"] .look-card-frame { border-color: var(--text-1); }

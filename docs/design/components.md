@@ -77,16 +77,16 @@ Small squared corners (6 or 7 px), hairline borders and a flat selected state, a
 
 ## Usage
 
-One set of parts, in `QuotaBar.tsx`, on all three surfaces:
+One set of parts, in `QuotaBar.tsx`, on both surfaces (the sidebar's usage line and the Usage page):
 
 | Part | What it is |
 |---|---|
 | `LimitMeter` | A thin bar of how much is used. Amber from 70%, red from 90%. Its small mark shows how much of the window's time has passed, so a bar past its mark is running ahead |
 | `LimitRow` | One limit on one line: name, meter, percent, time until reset |
 | `ProviderLimits` | A coding agent's name and its rows, or the reason it has none, with **Turn on** when reading is the only thing missing |
-| `UsagePanel` | The quick look, from the bottom bar or the sidebar |
+| `UsagePanel` | The quick look, from the sidebar's usage line |
 
-The bottom bar, the sidebar line and the Usage page never restate each other: with the bar on, the sidebar line is hidden.
+The usage bar is the sidebar line (`SidebarUsage.tsx`): Settings > Experimental > Usage bar shows or hides it, and it is on unless turned off. There is no bottom status bar (removed 29 November 2026).
 
 ## Charts
 

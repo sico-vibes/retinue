@@ -86,6 +86,7 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { page: 'Accounts', group: 'Custom models', label: 'Custom models', keywords: 'model id effort catalog not listed' },
   { page: 'Providers', group: 'Main', label: 'Main coding agents', keywords: 'claude codex opencode always on provider' },
   { page: 'Providers', group: 'Optional', label: 'Optional coding agents', keywords: 'provider toggle switch on off qwen cursor grok antigravity agy' },
+  { page: 'General', group: 'Your profile', label: 'Profile picture', keywords: 'photo avatar picture upload image name me account' },
   { page: 'Manager', group: 'Profile', label: 'CEO', keywords: 'chief of staff model personality name look' },
   { page: 'Manager', group: 'Hand-offs', label: 'Pause new hand-offs', keywords: 'manager delegate assign teammate pause stop new work' },
   { page: 'Manager', group: 'What it knows about you', label: 'What the CEO knows', keywords: 'profile preferences facts lock learned' },

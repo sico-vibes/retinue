@@ -34,3 +34,6 @@
   .tip-bubble.tip-portal,
   .help-tip-bubble.tip-portal { transition: none; }
 }
+
+/* Tooltips appear at once (owner, 29 November 2026): no fade, no delay. */
+.tip-bubble.tip-portal, .help-tip-bubble.tip-portal { transition: none !important; }

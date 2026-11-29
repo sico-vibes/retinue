@@ -8,7 +8,7 @@
   justify-content: center;
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 5px;
+  border-radius: var(--corner);
   background: var(--surface-raised);
   color: var(--text-1);
   font-size: 11px;
@@ -36,12 +36,14 @@
 
 /* Runtime logo beside a blob's name: borderless, a small gap before the name. */
 .runtime-mark-tip { flex: 0 0 auto; margin-right: 6px; vertical-align: middle; }
-.runtime-mark-tip .runtime-mark { width: auto; height: auto; min-width: 0; padding: 0; display: inline-flex; border: 0; border-radius: 4px; background: none; box-shadow: none; }
+.runtime-mark-tip .runtime-mark { width: auto; height: auto; min-width: 0; padding: 0; display: inline-flex; border: 0; border-radius: var(--corner); background: none; box-shadow: none; }
 .runtime-mark .provider-logo { border: 0; background: transparent; }
 .runtime-mark .provider-logo-image { padding: 0; }
 .runtime-mark-tip .tip-bubble { font-weight: 500; white-space: nowrap; }
 .runtime-mark { cursor: help; }
 .runtime-mark:focus-visible { outline: 2px solid var(--blue-border); outline-offset: 3px; }
-.runtime-mark-tooltip-portal { position: fixed; z-index: 10000; max-width: calc(100vw - 16px); padding: 4px 8px; color: var(--text-1); border: 1px solid var(--line); border-radius: 6px; background: var(--surface-raised); box-shadow: 0 4px 12px rgb(0 0 0 / 18%); font-size: 11.5px; font-weight: 500; line-height: 1.35; letter-spacing: .005em; white-space: nowrap; pointer-events: none; }
+.runtime-mark-tooltip-portal { position: fixed; z-index: 10000; max-width: calc(100vw - 16px); padding: 4px 8px; color: var(--text-1); border: 1px solid var(--line); border-radius: var(--corner); background: var(--surface-raised); box-shadow: 0 4px 12px rgb(0 0 0 / 18%); font-size: 11.5px; font-weight: 500; line-height: 1.35; letter-spacing: .005em; white-space: nowrap; pointer-events: none; }
 
 .provider-logo.has-image { border: 0; background: transparent; }
+/* A mark alone in a round or square holder is centred in it: the trailing gap is only for a mark before text (29 November 2026). */
+:is(.delegation-logo, .peer-logo, .pro-row-logo) > .runtime-mark-tip { margin: 0; display: inline-flex; align-items: center; justify-content: center; line-height: 0; }

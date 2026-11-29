@@ -17,6 +17,7 @@ import { SCHEDULE_OUTCOME_LABEL, TASK_STATE_LABEL, taskStateLabel, assignableAge
 import { useTasks, type TaskInput } from './useTasks'
 import './tasks.css'
 import { useWorkMode } from './workMode'
+import { runtimeUsable } from './rosterSelectors'
 
 export interface TasksViewProps {
   agents: readonly Agent[]
@@ -65,6 +66,26 @@ export function TasksView({ agents, projects, runtimes, connected, onBack, onOpe
     } finally { mark(task.id, false) }
   }
 
+  // Professional mode (owner, 29 November 2026): a task goes to a coding agent through the orchestrator, which runs it as a
+  // subagent in its own conversation. Employees mode keeps giving it straight to an employee.
+  const professional = useWorkMode() === 'professional'
+  const orchestrator = agents.find((agent) => agent.systemRole === 'manager' && !agent.archived) ?? null
+  const providers = [...new Map(runtimes.filter((runtime) => runtimeUsable(runtime)).map((runtime) => [runtime.provider, { provider: runtime.provider, name: runtime.displayName ?? providerBrand(runtime.provider).name }])).values()]
+  const assignVia = async (task: BoardTask, provider: string) => {
+    if (!orchestrator) { setNotice({ tone: 'bad', text: 'Set up the orchestrator first: tasks in Professional mode go through it.' }); return }
+    const name = providerBrand(provider).name
+    mark(task.id, true)
+    setNotice(null)
+    board.optimisticDispatch(task, orchestrator.id)
+    try {
+      const result = await board.dispatch(task, orchestrator.id, newIdempotencyKey(task.id), provider)
+      setNotice({ tone: 'ok', text: result.disposition === 'queued' ? `Queued for the orchestrator, to run on ${name}.` : `Sent to the orchestrator, which runs it on ${name}.` })
+    } catch (reason) {
+      setNotice({ tone: 'bad', text: rpcFailure(reason).message })
+      void board.reload()
+    } finally { mark(task.id, false) }
+  }
+
   const openTask = board.tasks.find((task) => task.id === openId) ?? null
 
   return <div className="tasks-page">
@@ -78,7 +99,7 @@ export function TasksView({ agents, projects, runtimes, connected, onBack, onOpe
       <div className="tasks-column">
         {board.error && <p className="tasks-problem" role="alert">{board.error}</p>}
         <div className="tasks-notice" role="status" aria-live="polite">{notice && <span className={`tasks-notice-text ${notice.tone}`}>{notice.text}</span>}</div>
-        {!board.loaded && !board.error ? <p className="tasks-loading">Loading tasks…</p> : view === 'kanban' ? <div className="tasks-coming-soon" role="status"><Columns3 size={30} strokeWidth={1.6} aria-hidden="true" /><strong>Kanban board</strong><span>Coming soon</span></div> : view === 'timeline' ? <TaskTimeline tasks={board.tasks} runsByTask={runsByTask} agents={agents} nowMs={nowMs} onOpen={(task) => setOpenId(task.id)} /> : <DelegateBoard tasks={board.tasks} agents={agents} projects={projects} nowMs={nowMs} connected={connected} busy={busy} runtimeName={runtimeName} onAssign={(task, agent) => void assign(task, agent)} onOpen={(task) => setOpenId(task.id)} />}
+        {!board.loaded && !board.error ? <p className="tasks-loading">Loading tasks…</p> : view === 'kanban' ? <div className="tasks-coming-soon" role="status"><Columns3 size={30} strokeWidth={1.6} aria-hidden="true" /><strong>Kanban board</strong><span>Coming soon</span></div> : view === 'timeline' ? <TaskTimeline tasks={board.tasks} runsByTask={runsByTask} agents={agents} nowMs={nowMs} onOpen={(task) => setOpenId(task.id)} /> : <DelegateBoard tasks={board.tasks} agents={agents} projects={projects} nowMs={nowMs} connected={connected} busy={busy} runtimeName={runtimeName} runtimeProvider={(agent) => runtimes.find((item) => item.id === agent.runtimeId)?.provider} professional={professional} providers={providers} orchestratorId={orchestrator?.id ?? null} onAssignVia={(task, provider) => void assignVia(task, provider)} onAssign={(task, agent) => void assign(task, agent)} onOpen={(task) => setOpenId(task.id)} />}
       </div>
     </div>
     {creating && <TaskFormDialog task={null} agents={agents} projects={projects} connected={connected} loadImage={board.image} onClose={() => setCreating(false)} onSave={async (input, start) => { const created = await board.create(input); setCreating(false); if (start) await assign(created, start) }} />}

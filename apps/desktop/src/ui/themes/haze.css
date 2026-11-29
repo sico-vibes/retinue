@@ -152,7 +152,7 @@
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .composer-box:focus-within { border-color: var(--line-focus); }
 
 /* Sidebar rows: one line, the mark, the name and the status in words. */
-:root[data-style="haze"] .team-row { position: relative; isolation: isolate; overflow: hidden; min-height: var(--dn-team-row-h, 36px); padding-block: 0; padding-left: 10px; gap: 11px; border-radius: 11px; }
+:root[data-style="haze"] .team-row { position: relative; isolation: isolate; overflow: hidden; min-height: var(--dn-team-row-h, 36px); padding-block: 0; padding-left: 10px; gap: 11px; border-radius: var(--corner); }
 :root[data-style="haze"] .team-row.selected { box-shadow: none; }
 :root[data-style="haze"][data-theme="light"] .team-row.selected { background: var(--surface-selected); box-shadow: none; }
 :root[data-style="haze"] .team-row .bot-row-line + .bot-row-line { display: none; }
@@ -234,7 +234,7 @@
 :root[data-style="haze"].companion-surface .island-card.wash::before { opacity: .5; }
 /* The Haze stack: teammates as one column of rows. */
 :root[data-style="haze"].companion-surface .peer-grid { display: flex; flex-direction: column; gap: 2px; }
-:root[data-style="haze"].companion-surface .peer { justify-content: flex-start; min-height: 30px; padding: 0 10px; border-radius: 10px; background: transparent; }
+:root[data-style="haze"].companion-surface .peer { justify-content: flex-start; min-height: 30px; padding: 0 10px; border-radius: var(--corner); background: transparent; }
 :root[data-style="haze"].companion-surface .peer:hover { background: var(--surface-hover); }
 :root[data-style="haze"].companion-surface .peer-state-dot { display: none; }
 :root[data-style="haze"].companion-surface .peer-line { margin-left: auto; color: var(--text-3); font-size: var(--fs-2xs, 11px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
@@ -243,16 +243,16 @@
 :root[data-style="haze"].companion-surface .dictation-island { color: var(--text-1); border-color: var(--line); background: var(--surface-panel); box-shadow: none; backdrop-filter: none; }
 
 /* The compact bar: the focused bot, teammates as small tiles. */
-:root[data-style="haze"].companion-surface .companion-capsule.petit { border-radius: 14px; }
+:root[data-style="haze"].companion-surface .companion-capsule.petit { border-radius: var(--corner); }
 :root[data-style="haze"].companion-surface .companion-compact { gap: 10px; padding: 0 8px 0 12px; }
-:root[data-style="haze"].companion-surface .compact-bot { width: 30px; height: 30px; border-radius: 9px; background: var(--surface-raised); }
+:root[data-style="haze"].companion-surface .compact-bot { width: 30px; height: 30px; border-radius: var(--corner); background: var(--surface-raised); }
 :root[data-style="haze"].companion-surface .compact-bot .haze-mark { width: 20px !important; height: 20px !important; }
 :root[data-style="haze"].companion-surface .compact-name strong { font-weight: 600; font-size: 13px; }
 :root[data-style="haze"].companion-surface .compact-name .role-chip,
 :root[data-style="haze"].companion-surface .compact-name .companion-role { display: none; }
 :root[data-style="haze"].companion-surface .mini-grid { gap: 4px; }
-:root[data-style="haze"].companion-surface .mini-grid > .haze-mark { width: 22px !important; height: 22px !important; padding: 3px; border-radius: 7px; background: var(--surface-raised); }
-:root[data-style="haze"].companion-surface .companion-collapse { border-radius: 8px; }
+:root[data-style="haze"].companion-surface .mini-grid > .haze-mark { width: 22px !important; height: 22px !important; padding: 3px; border-radius: var(--corner); background: var(--surface-raised); }
+:root[data-style="haze"].companion-surface .companion-collapse { border-radius: var(--corner); }
 /* Room for the name: no approval chip, the waiting count as a dot, at most three teammates. */
 :root[data-style="haze"].companion-surface .companion-compact .approval-pill { display: none; }
 :root[data-style="haze"].companion-surface .companion-compact .needs-you > span { display: none; }
@@ -288,15 +288,15 @@
 
 /* Haze's controls (owner, 1 November 2026, after MonoCode): small squared corners, hairline borders, a flat selected state.
    Stone keeps its own. The companion and dictation windows have their own control classes. */
-:root[data-style="haze"]:not(.dictation-surface) { --radius-pill: 7px; --radius-sm: 7px; --radius-md: 10px; }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.primary-button, .secondary-button, .ghost-button) { height: 30px; padding: 0 11px; gap: 6px; border-radius: 6px; font-size: var(--fs-xs); font-weight: 500; }
+:root[data-style="haze"]:not(.dictation-surface) { --radius-pill: var(--corner); --radius-sm: var(--corner); --radius-md: var(--corner); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.primary-button, .secondary-button, .ghost-button) { height: 30px; padding: 0 11px; gap: 6px; border-radius: var(--corner); font-size: var(--fs-xs); font-weight: 500; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.primary-button, .secondary-button, .ghost-button).small { height: 26px; padding: 0 9px; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .secondary-button { color: var(--text-2); border: 1px solid var(--line-strong); background: transparent; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .secondary-button:hover:not(:disabled) { color: var(--text-1); background: var(--surface-selected); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .secondary-button.danger { color: var(--status-danger); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .secondary-button.danger:hover:not(:disabled) { color: var(--status-danger); border-color: color-mix(in srgb, var(--status-danger) 40%, transparent); background: color-mix(in srgb, var(--status-danger) 10%, transparent); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.density-control, .segmented, .analytics-switch) { padding: 2px; gap: 2px; border: 1px solid var(--line-strong); border-radius: 6px; background: transparent; }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.density-control, .segmented, .analytics-switch) button { min-height: 24px; height: 24px; padding: 0 10px; color: var(--text-3); border-radius: 5px; background: transparent; font-size: var(--fs-xs); font-weight: 400; box-shadow: none; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.density-control, .segmented, .analytics-switch) { padding: 2px; gap: 2px; border: 1px solid var(--line-strong); border-radius: var(--corner); background: transparent; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.density-control, .segmented, .analytics-switch) button { min-height: 24px; height: 24px; padding: 0 10px; color: var(--text-3); border-radius: var(--corner); background: transparent; font-size: var(--fs-xs); font-weight: 400; box-shadow: none; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.density-control, .segmented, .analytics-switch) button:hover { color: var(--text-1); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) :is(.density-control button.active, .segmented button.on, .analytics-switch button[aria-pressed="true"]) { color: var(--text-1); background: var(--surface-selected-strong); }
 /* The switch: a pill, as in MonoCode, with a white knob. The accent fills it when one is chosen. */
@@ -307,8 +307,8 @@
 :root[data-style="haze"]:not(.dictation-surface) .rail-remote .toggle.small { width: 28px; height: 16px; }
 :root[data-style="haze"]:not(.dictation-surface) .rail-remote .toggle.small > i { width: 12px; height: 12px; }
 :root[data-style="haze"]:not(.dictation-surface) .rail-remote .toggle.small.on > i { transform: translateX(12px); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-row .select.muted .select-trigger { height: 26px; padding: 0 6px 0 9px; color: var(--text-2); border: 1px solid var(--line-strong); border-radius: 6px; font-size: var(--fs-xs); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .text-input { height: 30px; border-color: var(--line-strong); border-radius: 6px; font-size: var(--fs-xs); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-row .select.muted .select-trigger { height: 26px; padding: 0 6px 0 9px; color: var(--text-2); border: 1px solid var(--line-strong); border-radius: var(--corner); font-size: var(--fs-xs); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .text-input { height: 30px; border-color: var(--line-strong); border-radius: var(--corner); font-size: var(--fs-xs); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) input[type="range"]:not(.look-slider input) { height: 16px; margin: 0; appearance: none; -webkit-appearance: none; background: transparent; cursor: pointer; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) input[type="range"]:not(.look-slider input)::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--text-1) 18%, transparent); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) input[type="range"]:not(.look-slider input)::-webkit-slider-thumb { width: 12px; height: 12px; margin-top: -4px; appearance: none; -webkit-appearance: none; border: 0; border-radius: 50%; background: #fff; }
@@ -320,7 +320,6 @@
 :root[data-style="haze"] { --scroll-thumb: rgb(255 255 255 / .10); --scroll-thumb-hover: rgb(255 255 255 / .24); }
 :root[data-style="haze"][data-theme="light"] { --scroll-thumb: rgb(20 20 20 / .12); --scroll-thumb-hover: rgb(20 20 20 / .26); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) *:hover { scrollbar-color: var(--scroll-thumb-hover) transparent; }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .quota-bar { border-top-color: transparent; background: transparent; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .quota-meter { background: var(--surface-selected); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .quota-meter > b { background: color-mix(in srgb, var(--text-1) 46%, transparent); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .quota-meter.tone-warning > b { background: var(--status-working); }

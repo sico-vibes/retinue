@@ -1,12 +1,13 @@
 // Objective tree: each task is a node under the task it was split from (parentTaskId), joined by connectors. Tasks with no parent and
 // no children are listed separately. Finished branches start collapsed.
 import { useMemo, useState } from 'react'
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown, ListTodo } from 'lucide-react'
 import type { Agent, BoardTask } from '../types'
 import { BlobCanvas } from '../blob/BlobCanvas'
 import { agentLook } from '../blob/look'
 import { agentColorHex } from './agentColor'
 import { taskStateLabel, elapsedLabel, isFinished } from './taskModel'
+import { EmptyState } from './EmptyState'
 
 export interface TaskTreeProps { tasks: readonly BoardTask[]; agents: readonly Agent[]; nowMs: number; onOpen: (task: BoardTask) => void }
 
@@ -54,7 +55,7 @@ export function TaskTree({ tasks, agents, nowMs, onOpen }: TaskTreeProps) {
     </li>
   }
 
-  if (tasks.length === 0) return <p className="delegate-empty">No tasks yet. Drafts and assigned work appear here once they exist.</p>
+  if (tasks.length === 0) return <EmptyState icon={ListTodo}>No tasks yet. Drafts and assigned work appear here once they exist.</EmptyState>
   return <div className="task-tree-wrap">
     {forest.trees.length > 0 && <div className="task-tree" aria-label="Objective tree">{forest.trees.map((root) => <ul key={root.id}>{node(root)}</ul>)}</div>}
     {forest.standalone.length > 0 && <section className="tree-standalone" aria-label="Tasks without a parent">

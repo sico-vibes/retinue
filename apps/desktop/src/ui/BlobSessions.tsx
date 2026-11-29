@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import { StatusDot } from './StatusDot'
-import { Plus } from 'lucide-react'
+import { Plus, MessageSquare } from 'lucide-react'
 import type { Agent, Session } from '../types'
 import { formatUnknownSafe } from '../types'
 import { presentedSessionState } from './sessionOutcome'
 import { projectFolderName, sessionDotClass, shortTime } from './rosterSelectors'
 import { rpc } from '../tauri'
 import { useEntityNoun } from './vocabulary'
+import { EmptyState } from './EmptyState'
 
 /** Recent conversations of one blob, as a group on the blob editor. */
 export function BlobSessions({ agent, sessions, legacyCount, canCreate, onOpenSession, onNewSession, limit = 6 }: {
@@ -35,7 +36,7 @@ export function BlobSessions({ agent, sessions, legacyCount, canCreate, onOpenSe
       </span>
     </div>
     <div className="settings-card">
-      {recent.length === 0 && <p className="settings-empty">No conversations yet.</p>}
+      {recent.length === 0 && <EmptyState icon={MessageSquare}>No conversations yet.</EmptyState>}
       {recent.map((session) => {
         const dot = sessionDotClass(presentedSessionState(session))
         return <button type="button" className="settings-row blob-session-row" key={session.id} onClick={() => onOpenSession(session)}>

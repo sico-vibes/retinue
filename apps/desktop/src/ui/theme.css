@@ -110,10 +110,13 @@
   --fs-2xl: 22px;
 
   /* Shape */
-  --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
-  --radius-pill: 999px;
+  /* One corner for everything (owner, 29 November 2026): controls, highlights, cards, menus, dialogs and tooltips all
+     use --corner. Stone keeps its own; Haze takes it from Settings > Appearance > Corners. Circles stay circles. */
+  --corner: 14px;
+  --radius-sm: var(--corner);
+  --radius-md: var(--corner);
+  --radius-lg: var(--corner);
+  --radius-pill: var(--corner);
   --shadow-pop: 0 12px 32px #000000b3, 0 0 0 1px var(--line);
   --focus-ring: 0 0 0 2px #ffffff8c;
   --surface-primary-hover: #ffffff;
@@ -335,7 +338,7 @@ input:not([type="checkbox"], [type="radio"], [type="range"]):focus-visible, text
 /* ── Buttons ─────────────────────────────────────────────────────────── */
 .primary-button, .secondary-button, .ghost-button {
   height: 32px; padding: 0 14px; display: inline-flex; align-items: center; justify-content: center; gap: 7px;
-  border: 1px solid transparent; border-radius: var(--radius-pill); font-size: var(--fs-sm); font-weight: 500; white-space: nowrap;
+  border: 1px solid transparent; border-radius: var(--corner); font-size: var(--fs-sm); font-weight: 500; white-space: nowrap;
   transition: background 120ms ease, border-color 120ms ease;
 }
 .primary-button { color: var(--text-inverse); background: var(--text-1); }
@@ -346,12 +349,12 @@ input:not([type="checkbox"], [type="radio"], [type="range"]):focus-visible, text
 .ghost-button:hover:not(:disabled) { color: var(--text-1); background: var(--surface-hover); }
 .primary-button.small, .secondary-button.small, .ghost-button.small { height: 28px; padding: 0 12px; font-size: var(--fs-xs); }
 .danger-button { color: var(--status-danger-text); border-color: var(--status-danger); }
-.icon-button { width: 32px; height: 32px; padding: 0; display: grid; place-items: center; flex: 0 0 auto; color: var(--text-2); border: 0; border-radius: var(--radius-sm); background: transparent; }
+.icon-button { width: 32px; height: 32px; padding: 0; display: grid; place-items: center; flex: 0 0 auto; color: var(--text-2); border: 0; border-radius: var(--corner); background: transparent; }
 .icon-button:hover:not(:disabled), .icon-button.active { color: var(--text-1); background: var(--surface-hover); }
 .icon-button.quiet { width: 26px; height: 26px; }
 
 /* ── Toggle (monochrome switch) ──────────────────────────────────────── */
-.toggle { width: 36px; height: 20px; flex: 0 0 auto; padding: 2px; display: flex; align-items: center; border: 0; border-radius: var(--radius-pill); background: var(--surface-toggle-off); transition: background 160ms ease; }
+.toggle { width: 36px; height: 20px; flex: 0 0 auto; padding: 2px; display: flex; align-items: center; border: 0; border-radius: var(--corner); background: var(--surface-toggle-off); transition: background 160ms ease; }
 .toggle > :is(i, b, span) { width: 16px; height: 16px; display: block; border-radius: 50%; background: var(--surface-toggle-knob); transition: transform 160ms ease, background 160ms ease; }
 .toggle.on { background: var(--text-1); }
 .toggle.on > :is(i, b, span) { transform: translateX(16px); background: var(--text-inverse); }
@@ -374,13 +377,13 @@ input[type="checkbox"]:focus-visible { outline: none; box-shadow: var(--focus-ri
 @media (prefers-reduced-motion: reduce) { input[type="checkbox"], input[type="checkbox"]::before { transition: none; } }
 
 /* ── Text inputs ─────────────────────────────────────────────────────── */
-.text-input { width: 100%; min-width: 0; height: 34px; padding: 0 12px; color: var(--text-1); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface-input); font-size: var(--fs-sm); }
+.text-input { width: 100%; min-width: 0; height: 34px; padding: 0 12px; color: var(--text-1); border: 1px solid var(--line-strong); border-radius: var(--corner); background: var(--surface-input); font-size: var(--fs-sm); }
 .text-input::placeholder { color: var(--text-3); }
 .text-input:focus { outline: none; border-color: var(--line-focus); }
 
 /* ── Select (custom dropdown) ────────────────────────────────────────── */
 .select { position: relative; display: inline-flex; min-width: 0; }
-.select-trigger { max-width: 100%; height: 30px; padding: 0 8px 0 10px; display: inline-flex; align-items: center; gap: 6px; color: var(--text-1); border: 0; border-radius: var(--radius-sm); background: transparent; font-size: var(--fs-sm); text-align: left; }
+.select-trigger { max-width: 100%; height: 30px; padding: 0 8px 0 10px; display: inline-flex; align-items: center; gap: 6px; color: var(--text-1); border: 0; border-radius: var(--corner); background: transparent; font-size: var(--fs-sm); text-align: left; }
 .select-trigger:hover:not(:disabled), .select.open .select-trigger { background: var(--surface-hover); }
 .select-trigger > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .select-trigger > svg { flex: 0 0 auto; color: var(--text-3); }
@@ -388,14 +391,14 @@ input[type="checkbox"]:focus-visible { outline: none; box-shadow: var(--focus-ri
 .select.muted .select-trigger { color: var(--text-2); }
 .select-menu, .menu-surface {
   position: absolute; z-index: 60; min-width: 100%; max-width: 340px; max-height: 300px; padding: 5px; overflow-x: hidden; overflow-y: auto;
-  border-radius: var(--radius-md); background: var(--surface-overlay); box-shadow: var(--shadow-pop); scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent;
+  border-radius: var(--corner); background: var(--surface-overlay); box-shadow: var(--shadow-pop); scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent;
 }
 .select-menu { top: calc(100% + 4px); right: 0; width: max-content; }
 .select-menu.open-up { top: auto; bottom: calc(100% + 4px); }
 .select-menu.align-left { left: 0; right: auto; }
 .select-option, .menu-item {
   width: 100%; min-height: 32px; padding: 0 10px; display: flex; align-items: center; gap: 9px;
-  color: var(--text-1); border: 0; border-radius: var(--radius-sm); background: transparent; font-size: var(--fs-sm); text-align: left; white-space: nowrap;
+  color: var(--text-1); border: 0; border-radius: var(--corner); background: transparent; font-size: var(--fs-sm); text-align: left; white-space: nowrap;
 }
 .select-option > span { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; }
 .select-option > svg { flex: 0 0 auto; color: var(--text-1); }
@@ -404,7 +407,7 @@ input[type="checkbox"]:focus-visible { outline: none; box-shadow: var(--focus-ri
 .select-group-label { padding: 8px 10px 4px; color: var(--text-3); font-size: var(--fs-2xs); }
 /* Searchable lists: the field stays put while the options scroll under it. */
 .select-menu-search { max-height: 340px; padding: 0; display: flex; flex-direction: column; overflow: hidden; min-width: max(100%, 240px); }
-.select-search { flex: 0 0 auto; height: 36px; margin: 5px 5px 2px; padding: 0 10px; display: flex; align-items: center; gap: 7px; color: var(--text-3); border-radius: var(--radius-sm); background: var(--surface-input); }
+.select-search { flex: 0 0 auto; height: 36px; margin: 5px 5px 2px; padding: 0 10px; display: flex; align-items: center; gap: 7px; color: var(--text-3); border-radius: var(--corner); background: var(--surface-input); }
 .select-search input { min-width: 0; flex: 1; height: 100%; padding: 0; color: var(--text-1); border: 0; outline: none; background: transparent; font: inherit; font-size: var(--fs-sm); }
 .select-search input:focus-visible { outline: none; box-shadow: none; }
 .select-list { min-height: 0; flex: 1 1 auto; padding: 3px 5px 5px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
@@ -434,7 +437,7 @@ input[type="checkbox"]:focus-visible { outline: none; box-shadow: var(--focus-ri
 .help-tip { position: relative; display: inline-flex; }
 .help-tip-trigger { width: 20px; height: 20px; padding: 0; display: grid; place-items: center; color: var(--text-3); border: 0; border-radius: 50%; background: transparent; cursor: help; }
 .help-tip-trigger:hover, .help-tip-trigger:focus-visible { color: var(--text-1); }
-.help-tip-bubble { position: absolute; z-index: 40; bottom: calc(100% + 8px); left: 50%; width: 260px; padding: 9px 11px; color: var(--text-1); border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface-raised); box-shadow: 0 10px 28px #00000066; font-size: var(--fs-xs); font-weight: 400; line-height: 1.45; white-space: normal; opacity: 0; visibility: hidden; transform: translate(-50%, 4px); transition: opacity 120ms ease, transform 120ms ease, visibility 0s linear 120ms; pointer-events: none; }
+.help-tip-bubble { position: absolute; z-index: 40; bottom: calc(100% + 8px); left: 50%; width: 260px; padding: 9px 11px; color: var(--text-1); border: 1px solid var(--line-strong); border-radius: var(--corner); background: var(--surface-raised); box-shadow: 0 10px 28px #00000066; font-size: var(--fs-xs); font-weight: 400; line-height: 1.45; white-space: normal; opacity: 0; visibility: hidden; transform: translate(-50%, 4px); transition: opacity 120ms ease, transform 120ms ease, visibility 0s linear 120ms; pointer-events: none; }
 .help-tip:hover .help-tip-bubble, .help-tip:focus-within .help-tip-bubble { opacity: 1; visibility: visible; transform: translate(-50%, 0); transition: opacity 120ms ease, transform 120ms ease; }
 /* Row titles carry their explanation as a "?" beside the label. */
 .settings-row-title { min-width: 0; display: flex; align-items: center; gap: 4px; }

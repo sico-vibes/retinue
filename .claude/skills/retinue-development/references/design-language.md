@@ -160,7 +160,7 @@ Haze character portraits keep their source SVG colours. Small marks and picker c
 
 ## Usage (owner, 31 October 2026)
 
-One set of parts in `ui/QuotaBar.tsx`: `LimitMeter` (its mark shows how much of the window's time has passed), `LimitRow`, `ProviderLimits`, `UsagePanel`. The panel opens from the bottom bar and the sidebar line; there is no usage dialog. With the bar on, the sidebar line hides. The Usage page's stat tiles also pick what the chart plots.
+One set of parts in `ui/QuotaBar.tsx`: `LimitMeter` (its mark shows how much of the window's time has passed), `LimitRow`, `ProviderLimits`, `UsagePanel`. The panel opens from the sidebar line (`ui/SidebarUsage.tsx`); there is no usage dialog. **The usage bar *is* the sidebar line** (owner, 29 November 2026): Settings > Experimental > Usage bar (`experimental.usageBar`) shows or hides that line, on unless it is an explicit `false`. The old bottom status bar (`QuotaBar`, `.quota-bar`, `.quota-chip`) is gone; production and the preview show the same line. Preview: `?no-usage-bar` turns it off. The Usage page's stat tiles also pick what the chart plots.
 
 ## Projects first, room and motion (owner, 8 November 2026)
 
@@ -268,3 +268,38 @@ Professional mode, 25 November 2026 additions: a chat on another machine renders
 - **A child conversation** names its parent under the header ("Subagent of …" / "Works for …") with Back; never a divider in the transcript.
 - **Thinking line**: off by default (`chat.showThinking`, Settings › Messages). The newest thought's last sentence, one line, `--text-3`, a static brain glyph, no shimmer (shimmer stays WorkingMark's); it folds into the summary ("thought 2 times") when the turn ends.
 - **Tool rows** never show a provider logo; Retinue's own tools read as sentences and wear the Retinue mark (`.step-retinue-mark`, a mask over the mark so it takes the text colour). A summary shows at most three clauses, then "+N more".
+
+## One card, both modes (owner, 29 November 2026)
+
+- Employees and Professional mode draw the same cards; only names differ (employee name versus provider). A layout change to a card lands in both.
+- An expanded assignment row (`ui/DelegationGroup.tsx`) reads top to bottom: what was asked, notes, then the facts, each with an icon (**Workspace** `FolderOpen`, **Branch** `GitBranch`, **Changes** `FileDiff`), and its one action last, at the bottom right (**Ask for an update**, `.delegation-detail-actions`).
+- Change lists group by file, never by edit; see `docs/research/change-review-2026-11-29.md`. `ui/ChangeReview.tsx` (`reviewFiles`, `newestFirst`) is the one grouping: the card under a reply and the top `ChangeBanner` both use it, so their totals always agree. The card: a header "Changed N files · +A −R" with **Review** (opens `ChangesView` on that turn, `initialScope`/`initialTurnId`), **Keep all**, **Undo all**; rows show the change letter, the file name, the folder dimmed, aligned counts; a row's Keep and Undo replace its counts on hover; more than eight rows fold behind "Show all N". Undo reverses a file's edits newest first, one `file.revert` at a time, and stops at the first conflict.
+
+## Consistency rules (owner, 29 November 2026; Haiku audit the same day)
+
+- **One component per pattern, both modes.** Employees and Professional mode draw the same parts; only names differ (employee name and photo versus provider name and logo). Professional never names an employee.
+- **Status:** `ProStatusIcon` (`ui/ProBadge.tsx`) everywhere a status shows, in both modes: the employee list (`.team-row-state`), conversation rows on the right edge (`.convo-state`), and Professional rows. The word is its tooltip. Working adds a live `WorkTimer` (`ui/workTimer.tsx`, with `workingSince`).
+- **Tooltips:** `Tip` (`ui/Tip.tsx`), never a native `title` for anything the owner reads; they show at once (no fade or delay, `tooltipPortal.css`).
+- **Hover shapes:** an icon-only button's highlight is a rounded square (`--radius-sm`), never a circle (`polish.css`). Filled controls (send, swatches, toggles, avatars) keep their shape.
+- **Text actions:** small quiet buttons (`.queue-link`, `.rail-link`, `.link-button` and friends in `polish.css`): no underline at rest or on hover, a rounded-square highlight, an icon where one helps, and a gap between neighbours.
+- **Dropdowns:** the app's `Select` (`ui/Select.tsx`) with `provider` logos, never a native `<select>`.
+- **Menus:** `TeamMenu` renders in a portal on `document.body`, so a transformed or blurred panel cannot move it away from its button. Tests look for menus in `document`, not the app root.
+- **Empty states:** a whole list or page that is empty uses `EmptyState` (`ui/EmptyState.tsx`): centred, an icon in a square above, the text centred below. A note inside a group stays a quiet line.
+- **Icons:** provider marks alone in a holder have no trailing margin; file lists show `FileTypeIcon` (`ui/FileTypeIcon.tsx`).
+- **Names:** a provider is always shown by `providerBrand(id).name`, and an unknown one still starts with a capital.
+- **Project rows (Employees mode):** the count sits on the right and gives way to the ⋯ menu on hover; the menu starts a conversation there.
+- **Side conversations:** a back arrow and "Working for <name>" (Professional: "Subagent of <chat>") on the header's own line; the bubbles look the same in both modes.
+- **Lanes:** Employees mode hands a lane to an employee, Professional to a coding agent; existing lanes read in the open mode's terms (`LaneWho`).
+- **CEO badge:** a star centred in an 18 px rounded square, before the name, with an instant tooltip.
+- **Status animation:** working spins, needs-you rings (the bell), failed gives a short shake now and then (`pro-shake`); nothing pulses. A row shows one status: the unread dot hides while a status icon is shown.
+- **Live timers shimmer** (`.pro-row-timer`, `pro-shimmer`) wherever they show.
+- **Conversation rows (Employees mode):** title line with ⋯; second line with time and project on the left and the small status icon (and timer) on the right.
+- **Working projects:** a project with a conversation at work shows a small spinning ring between its folder icon and its name (`.project-icon-wrap.working::after`, in the flow, both modes). The owner rejected a shimmer across the icon and then a ring on the icon's top corner (29 November 2026).
+- **Row hover never moves the second line:** only the title line makes room for the ⋯ (`.convo-title-line` padding on hover), so the status keeps its place.
+- **Lanes open in place:** click a lane to see and change who does it, the model, effort and where it applies (`LaneForm` with `initial`). An existing lane opens in the mode's terms (a coding agent's lane shows the employee who uses it in Employees mode, and the reverse in Professional).
+- **Tasks in Professional mode** (owner, 29 November 2026): the board shows one Orchestrator lane, and each task's Assign lists coding agents. Choosing one dispatches the task to the orchestrator with `viaProvider`; the daemon keeps it as `internal.taskVia.<taskId>` and adds a routing line to the task prompt, so the orchestrator runs it as a subagent on that provider in its own conversation (`tasks.rs`, `via_instruction`). Employees mode still gives a task straight to an employee.
+- **One corner size** (owner, 29 November 2026): every radius reads `--corner` (controls, hover highlights, cards, menus, dialogs, tooltips). `--radius-sm/md/lg/pill` and Haze's `--z-radius-*` all equal it. Only circles keep their own shape: avatars, status dots, switch tracks and knobs, swatches, progress bars and meters, scrollbars and photos. Stone uses the theme's 14 px. Haze takes it from Settings > Appearance > Corners (`ui/corners.ts`: Round 14, Soft 9, Sharp 5, Flat 2, or Custom 0 to 24 px; setting `appearance.corners`, validated in storage and kept in backups). Write new CSS with `var(--corner)`, never a pixel radius.
+- **Rounded cards keep highlights inside their corners:** the first and last child of `.settings-card` inherit its radius.
+- **Your profile** (Settings > General): your name and your own picture. The picture is cropped and scaled to 256 px and kept only in this window's storage (`ui/profilePhoto.ts`), never sent to the daemon, a backup or another device; the profile button shows it.
+- **Service logos:** connectors and chat channels show the service's real mark (`ui/ServiceLogo.tsx`, `assets/connectors/`, from Simple Icons, CC0; see `SOURCE.md`) with the status as a dot on the corner.
+

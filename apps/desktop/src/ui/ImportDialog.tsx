@@ -303,7 +303,7 @@ export function ImportDialog({ agents, ceo, initialAgentId, onClose, onOpen }: {
           <button type="button" role="radio" aria-checked={who === 'one'} onClick={() => setWho('one')}><User size={16} aria-hidden="true" /><strong>One employee</strong><small>All {chosen.length} go to the employee you pick.</small></button>
           <button type="button" role="radio" aria-checked={who === 'ceo'} onClick={() => setWho('ceo')}><Users size={16} aria-hidden="true" /><strong>{ceoName}</strong><small>All of them go to the CEO, who knows every project.</small></button>
         </div>
-        {who === 'one' && <label className="blob-field">Employee<select value={agentId} onChange={(event) => setAgentId(event.target.value)}>{bots.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}{agent.role ? ` · ${agent.role}` : ''}</option>)}</select></label>}
+        {who === 'one' && <div className="blob-field"><span>Employee</span><Select ariaLabel="Employee" variant="field" align="left" value={agentId} onChange={setAgentId} placeholder="Pick an employee" options={bots.map((agent) => ({ value: agent.id, label: agent.role ? `${agent.name} · ${agent.role}` : agent.name }))} /></div>}
         <div className="blob-dialog-actions"><button type="button" className="secondary-button" onClick={() => setStep('projects')}>Back</button><button type="button" className="primary-button" disabled={busy || (who === 'one' && !agentId)} onClick={next}>{who === 'distribute' ? busy ? 'Suggesting…' : 'Next' : `Import ${chosen.length}`}</button></div>
       </div>}
 

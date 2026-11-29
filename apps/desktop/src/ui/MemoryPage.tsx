@@ -3,7 +3,7 @@
 // remove notes, and write a few lines about themselves.
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { RowCopy } from './SettingsParts'
-import { Check, Pencil, Plus, Trash2, Pin } from 'lucide-react'
+import { Check, Pencil, Plus, Trash2, Pin, Brain } from 'lucide-react'
 import type { Agent, MemoryRecord, Project } from '../types'
 import { isMemoryRecord } from '../types'
 import { rpc } from '../tauri'
@@ -15,6 +15,7 @@ import { entityNoun, useEntityNoun } from './vocabulary'
 import { themeStyle } from '../blob/retinue'
 import './memory.css'
 import { LoadingBlock } from './Skeleton'
+import { EmptyState } from './EmptyState'
 
 export const ABOUT_LIMIT = 1500
 export const TITLE_LIMIT = 120
@@ -143,7 +144,7 @@ export function MemoryPage({ agents, projects, enabled, sharedWrites, about, con
       </div>
       {problem && <p className="memory-problem" role="alert">{problem}</p>}
       {records === null && <LoadingBlock label="Loading…" lines={3} />}
-      {records !== null && records.length === 0 && !problem && <p className="memory-empty">No notes yet. {Nouns} save them as they work once memory is on, or you can add one.</p>}
+      {records !== null && records.length === 0 && !problem && <EmptyState icon={Brain}>No notes yet. {Nouns} save them as they work once memory is on, or you can add one.</EmptyState>}
       {review.length > 0 && <>
         <h3 className="memory-heading">Needs your review <b>{review.length}</b></h3>
         <ul className="memory-list">{review.map(row)}</ul>

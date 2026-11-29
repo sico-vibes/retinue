@@ -60,8 +60,8 @@ function mount(onNew = vi.fn(), actions = projectActions()) {
   return host
 }
 
-function menuItem(view: HTMLElement, label: string) {
-  return [...view.querySelectorAll<HTMLButtonElement>('.team-menu .team-menu-item')].find((button) => button.textContent === label)
+function menuItem(_view: HTMLElement, label: string) {
+  return [...document.querySelectorAll<HTMLButtonElement>('.team-menu .team-menu-item')].find((button) => button.textContent === label)
 }
 
 describe('conversations by project (Phase 1A)', () => {
@@ -107,7 +107,9 @@ describe('conversations by project (Phase 1A)', () => {
   it('starts a conversation in a project from its heading and from the picker', async () => {
     const onNew = vi.fn()
     const view = mount(onNew)
-    await act(async () => { view.querySelector<HTMLButtonElement>('button[aria-label="New conversation in Site"]')!.click() })
+    // The heading's ⋯ menu starts a conversation there (29 November 2026: the count and the menu share one slot).
+    await act(async () => { view.querySelector<HTMLButtonElement>('button[aria-label="Site options"]')!.click() })
+    await act(async () => { menuItem(view, 'New conversation here')!.click() })
     expect(onNew).toHaveBeenLastCalledWith('p2')
     await act(async () => { view.querySelector<HTMLButtonElement>('button[aria-label="Choose the project for a new conversation"]')!.click() })
     await act(async () => { menuItem(view, 'No project')!.click() })

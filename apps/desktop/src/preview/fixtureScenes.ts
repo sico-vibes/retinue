@@ -348,6 +348,22 @@ const SCENES: Record<string, () => Scene> = {
     { port: 5173, url: 'http://127.0.0.1:5173/', pid: 4242, process: 'node.exe', answeredHtml: true },
     { port: 8787, url: 'http://127.0.0.1:8787/', pid: 4250, process: 'node.exe', answeredHtml: false },
   ] }),
+  // 29 November 2026: a turn that edited the same files more than once. The review card shows one row per file with the
+  // edits summed, and the clipped diff keeps Undo off for that file and for the turn.
+  'review-turn': () => ({
+    title: 'Fix the start-up timeout',
+    messages: [user('The coding agent times out at launch. Find out why and fix it.'), bot('Fixed: the catalog probe now waits for the ACP handshake, with a test.', { turnId: 'scene-turn' })],
+    files: [
+    { id: 'rt-1', turnId: 'scene-turn', sequence: 81, path: 'crates/retinue-daemon/src/catalog.rs', createdAt: ago(19), detail: { path: 'crates/retinue-daemon/src/catalog.rs', change: 'modify', diff: '@@ -1,2 +1,4 @@\n-old line 0\n-old line 1\n+new line 0\n+new line 1\n+new line 2\n+new line 3' } },
+    { id: 'rt-2', turnId: 'scene-turn', sequence: 82, path: 'crates/retinue-adapter-acp/src/catalog.rs', createdAt: ago(18), detail: { path: 'crates/retinue-adapter-acp/src/catalog.rs', change: 'modify', diff: '@@ -1,2 +1,5 @@\n-old line 0\n-old line 1\n+new line 0\n+new line 1\n+new line 2\n+new line 3\n+new line 4' } },
+    { id: 'rt-3', turnId: 'scene-turn', sequence: 83, path: 'crates/retinue-adapter-acp/tests/acp_exec.rs', createdAt: ago(17), detail: { path: 'crates/retinue-adapter-acp/tests/acp_exec.rs', change: 'modify', diff: '@@ -1,0 +1,13 @@\n+new line 0\n+new line 1\n+new line 2\n+new line 3\n+new line 4\n+new line 5\n+new line 6\n+new line 7\n+new line 8\n+new line 9\n+new line 10\n+new line 11\n+new line 12' } },
+    { id: 'rt-4', turnId: 'scene-turn', sequence: 84, path: 'crates/retinue-daemon/src/catalog.rs', createdAt: ago(16), detail: { path: 'crates/retinue-daemon/src/catalog.rs', change: 'modify', diff: '@@ -1,3 +1,6 @@\n-old line 0\n-old line 1\n-old line 2\n+new line 0\n+new line 1\n+new line 2\n+new line 3\n+new line 4\n+new line 5' } },
+    { id: 'rt-5', turnId: 'scene-turn', sequence: 85, path: 'crates/retinue-adapter-acp/src/catalog.rs', createdAt: ago(15), detail: { path: 'crates/retinue-adapter-acp/src/catalog.rs', change: 'modify', diff: '@@ -1,3 +1,3 @@\n-old line 0\n-old line 1\n-old line 2\n+new line 0\n+new line 1\n+new line 2' } },
+    { id: 'rt-6', turnId: 'scene-turn', sequence: 86, path: 'crates/retinue-adapter-acp/src/lib.rs', createdAt: ago(14), detail: { path: 'crates/retinue-adapter-acp/src/lib.rs', change: 'modify', diff: '@@ -1,3 +1,1 @@\n-old line 0\n-old line 1\n-old line 2\n+new line 0' } },
+    { id: 'rt-7', turnId: 'scene-turn', sequence: 87, path: '.claude/skills/retinue-development/references/lessons.md', createdAt: ago(13), detail: { path: '.claude/skills/retinue-development/references/lessons.md', change: 'modify', diff: '@@ -1,1 +1,2 @@\n-old line 0\n+new line 0\n+new line 1' } },
+    { id: 'rt-8', turnId: 'scene-turn', sequence: 88, path: 'crates/retinue-daemon/src/catalog.rs', createdAt: ago(12), detail: { path: 'crates/retinue-daemon/src/catalog.rs', change: 'modify', diff: '@@ -1,4 +1,9 @@\n-old line 0\n-old line 1\n-old line 2\n-old line 3\n+new line 0\n+new line 1\n+new line 2\n+new line 3\n+new line 4\n+new line 5\n+new line 6\n+new line 7\n+new line 8', diffClipped: true } },
+    ],
+  }),
   'review-long-path': () => ({
     title: 'Review a long file path',
     session: { link: { worktree: { path: longReviewFolder } } },

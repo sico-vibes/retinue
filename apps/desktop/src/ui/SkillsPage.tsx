@@ -3,7 +3,7 @@
 // guards; this page lists it, imports from the coding agents' own skill folders
 // or any folder, shows a skill read-only, and switches skills on or off.
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Check, Eye, FolderOpen, RefreshCw, Trash2, X } from 'lucide-react'
+import { Check, Eye, FolderOpen, RefreshCw, Trash2, X, Sparkles } from 'lucide-react'
 import { listenForDaemonEvents, openProjectFolder, rpc } from '../tauri'
 import { useDialogAccessibility, useDialogEntered } from './dialogFocus'
 import { ConfirmDialog } from './BlobPage'
@@ -12,6 +12,7 @@ import { RowCopy } from './SettingsParts'
 import { Skeleton } from './Skeleton'
 import { useEntityNoun } from './vocabulary'
 import './skills.css'
+import { EmptyState } from './EmptyState'
 
 export interface SkillRow {
   name: string
@@ -267,7 +268,7 @@ export function SkillsPage({ connected }: { connected: boolean }) {
       {notice && <p className="skills-notice" role="status">{notice}<button type="button" className="queue-icon" aria-label="Dismiss" onClick={() => setNotice(null)}><X size={13} /></button></p>}
       {problem && <p className="memory-problem" role="alert">{problem}</p>}
       {skills === null && <Skeleton lines={3} />}
-      {skills !== null && skills.length === 0 && !problem && <p className="memory-empty">No skills yet. Import the ones your coding agents already have, or a folder with a SKILL.md.</p>}
+      {skills !== null && skills.length === 0 && !problem && <EmptyState icon={Sparkles}>No skills yet. Import the ones your coding agents already have, or a folder with a SKILL.md.</EmptyState>}
       {visible.length > 0 && <ul className={`skills-list${poolOn ? '' : ' paused'}`}>{visible.map(row)}</ul>}
       {skills !== null && skills.length > 0 && visible.length === 0 && <p className="memory-empty">No skills match that search.</p>}
     </section>

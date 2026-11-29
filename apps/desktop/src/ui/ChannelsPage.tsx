@@ -10,6 +10,7 @@ import { openSafeLink } from './openSafeLink'
 import { SegmentedControl } from './SegmentedControl'
 import './accounts.css'
 import './channels.css'
+import { ServiceLogo } from './ServiceLogo'
 
 export type ChannelKind = 'telegram' | 'whatsapp-web' | 'whatsapp-cloud'
 export type Channel = {
@@ -39,8 +40,9 @@ export function channelStatusLine(channel: Channel): string {
   }
 }
 
-function StatusDot({ channel }: { channel: Channel }) {
-  return <span className={`channel-dot status-${channel.status}`} aria-hidden="true" />
+/** The channel's own logo, with its status on the corner (owner, 29 November 2026: real logos, not dots). */
+function StatusDot({ channel, service }: { channel: Channel; service: 'telegram' | 'whatsapp' }) {
+  return <ServiceLogo id={service} name={service === 'telegram' ? 'Telegram' : 'WhatsApp'} size={28} status={channel.status} />
 }
 
 function CandidateCard({ channel, busy, onAnswer }: { channel: Channel; busy: boolean; onAnswer: (approve: boolean) => void }) {
@@ -70,7 +72,7 @@ function TelegramCard({ channel, busy, run }: { channel: Channel; busy: boolean;
   const [confirmOff, setConfirmOff] = useState(false)
   const off = channel.status === 'off' || channel.status === 'error'
   return <SettingsGroup title="Telegram">
-    <div className="channel-head"><StatusDot channel={channel} /><span className="account-row-copy"><strong>{channel.account ?? 'Telegram bot'}</strong><small>{channelStatusLine(channel)}</small></span></div>
+    <div className="channel-head"><StatusDot channel={channel} service="telegram" /><span className="account-row-copy"><strong>{channel.account ?? 'Telegram bot'}</strong><small>{channelStatusLine(channel)}</small></span></div>
     {off && <form className="channel-form" autoComplete="off" onSubmit={(event) => { event.preventDefault(); if (token.trim()) run('channel.telegram.connect', { botToken: token.trim() }, () => setToken('')) }}>
       <ol className="channel-steps">
         <li>In Telegram, open <button type="button" className="markdown-link" onClick={() => void openSafeLink('https://t.me/BotFather')}>@BotFather</button> and send <code>/newbot</code>.</li>
@@ -107,7 +109,7 @@ function WhatsAppCard({ web, cloud, busy, run }: { web: Channel; cloud: Channel;
   const off = channel.status === 'off' || channel.status === 'error'
   const locked = active.status !== 'off' && active.status !== 'error'
   return <SettingsGroup title="WhatsApp">
-    <div className="channel-head"><StatusDot channel={channel} /><span className="account-row-copy"><strong>{channel.account ?? 'WhatsApp'}</strong><small>{channelStatusLine(channel)}</small></span></div>
+    <div className="channel-head"><StatusDot channel={channel} service="whatsapp" /><span className="account-row-copy"><strong>{channel.account ?? 'WhatsApp'}</strong><small>{channelStatusLine(channel)}</small></span></div>
     {!locked && <div className="channel-method"><SegmentedControl label="How to connect WhatsApp" value={method} options={[{ value: 'whatsapp-web', label: 'Your number (QR)' }, { value: 'whatsapp-cloud', label: 'Business API' }]} onChange={setMethod} /></div>}
     {method === 'whatsapp-web' && off && <div className="channel-form">
       <p className="channel-note">Links like WhatsApp Desktop: scan a QR code with your phone. This isn't an official WhatsApp connection, and WhatsApp can block numbers that use one, so a spare number is safest.</p>

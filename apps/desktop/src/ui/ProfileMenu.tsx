@@ -5,6 +5,7 @@ import { ArchiveRestore, CalendarClock, ChevronsUpDown, Compass, Gauge, LogOut, 
 import { startTour } from './tour/startTour'
 import { useRemoteStatus } from '../remote/useRemote'
 import type { ConnectionState } from '../types'
+import { useProfilePhoto } from './profilePhoto'
 
 const NAME_KEY = 'retinue.profile.name'
 
@@ -56,6 +57,7 @@ export function ProfileMenu({ connection, usageActive, schedulesActive = false, 
   onSettings: () => void
   onQuit: () => void
 }) {
+  const photo = useProfilePhoto()
   const [name, setName] = useState(readProfileName)
   const { available: remoteAvailable } = useRemoteStatus()
   const [open, setOpen] = useState(false)
@@ -162,7 +164,7 @@ export function ProfileMenu({ connection, usageActive, schedulesActive = false, 
       title={hasName ? name : 'Set your name'}
       onClick={() => { if (!hasName) { setDraft(name); setEditing(true); return } if (open) closeMenu(false); else setOpen(true) }}
     >
-      <span className={`profile-avatar ${initials ? '' : 'empty'}`} aria-hidden="true">{initials || '?'}<i className={`presence ${connection}`} /></span>
+      <span className={`profile-avatar ${photo ? 'has-photo' : initials ? '' : 'empty'}`} aria-hidden="true">{photo ? <img className="profile-avatar-photo" src={photo} alt="" /> : initials || '?'}<i className={`presence ${connection}`} /></span>
       <span className="profile-copy"><strong>{name || 'Your profile'}</strong><small>{statusText}</small></span>
       {!trailing && <ChevronsUpDown size={14} aria-hidden="true" />}
     </button>

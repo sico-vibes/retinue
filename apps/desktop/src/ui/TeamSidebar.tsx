@@ -5,6 +5,7 @@ import { ProfessionalSidebar, type ProDevices } from './ProfessionalSidebar'
 import { localRemoteSidebar, previewSidebarPlace, useWorkMode } from './workMode'
 import { useQueueWaiting, type QueueWaiting } from './queueOverview'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { ProjectIcon } from './ProjectIcon'
 import { Archive, ArrowDownUp, Users, Check, ChevronRight, Copy, Eye, EyeOff, FolderInput, FolderOpen, FolderPlus, Lock, LockOpen, MailOpen, Mail, Pencil, Pin, PinOff, Plus, Settings2, Tag, Trash2, X, Copy as Duplicate, Download, Star, MonitorSmartphone } from 'lucide-react'
 import type { Agent, Project, Runtime, Session } from '../types'
@@ -25,6 +26,10 @@ import { SubbotRows } from './SubbotViews'
 import { SIDEBAR_SORTS, groupBotsByProject, sortBots, storeSidebarGrouping, storeSidebarSort, storeSidebarView, storedSidebarGrouping, storedSidebarSort, storedSidebarView, storeSidebarPlace, storedSidebarPlace, type SidebarPlace, type SidebarView } from './sidebarOrder'
 import { ProjectsSidebar } from './ProjectsSidebar'
 import { useProjectMembers } from './projectMembers'
+import { EmptyState } from './EmptyState'
+import { Tip } from './Tip'
+import { ProStatusIcon } from './ProBadge'
+import { WorkTimer, workingSince } from './workTimer'
 
 export type MenuItem = { label: string; icon?: ReactNode; onSelect?: () => void; disabled?: boolean; danger?: boolean; checked?: boolean; submenu?: MenuItem[] } | 'separator'
 
@@ -50,11 +55,13 @@ export function TeamMenu({ items, position, label, onClose }: { items: MenuItem[
   }
   const left = Math.max(8, Math.min(position.x, window.innerWidth - 236))
   const top = Math.max(8, Math.min(position.y, window.innerHeight - 40 - items.length * 34))
-  return <div ref={ref} className="team-menu" role="menu" aria-label={label} style={{ left, top }} onKeyDown={(event) => move(event, ref.current)}>
+  // Drawn at the page root: a panel with a transform or backdrop filter would otherwise move a fixed menu away
+  // from the button that opened it (owner, 29 November 2026).
+  return createPortal(<div ref={ref} className="team-menu" role="menu" aria-label={label} style={{ left, top }} onKeyDown={(event) => move(event, ref.current)}>
     {items.map((item, index) => item === 'separator'
       ? <span key={`sep-${index}`} className="team-menu-separator" role="separator" />
       : <MenuButton key={item.label} item={item} open={open === index} onOpen={() => setOpen(item.submenu ? index : null)} onClose={onClose} />)}
-  </div>
+  </div>, document.body)
 }
 
 function MenuButton({ item, open, onOpen, onClose }: { item: Exclude<MenuItem, 'separator'>; open: boolean; onOpen: () => void; onClose: () => void }) {
@@ -426,9 +433,10 @@ export function TeamSidebar({ agents, projects, sessions, runtimes, runtimeLogos
       </span>
       <span className="bot-row-copy">
         <span className="bot-row-line">
-          <span className="team-row-name">{runtimeLogos && !haze && <RuntimeMark provider={runtime?.provider} />}<strong>{agent.name}</strong>{isManager(agent) && <span className="leader-star" title="CEO" aria-label="CEO"><Star size={11} fill="currentColor" strokeWidth={0} /></span>}<RuntimeProblemMarker runtime={runtime} inline idSuffix={agent.id} showTooltip={runtimeTooltipAgentId === agent.id} />{agent.role?.trim() && <span className="role-chip">{agent.role.trim()}</span>}</span>
-          {(unread || approval || failedPreview) && <i className={`unread-dot ${approval ? 'approval' : failedPreview || (unread && failed) ? 'failed' : ''}`} aria-hidden="true" />}
-          {haze && (waiting || failed || working) ? <span className={`haze-row-state ${waiting ? 'needs' : failed ? 'failed' : 'working'}`}>{waiting ? 'Needs you' : failed ? 'Failed' : 'Working'}</span> : (session?.lastMessageAt ?? session?.updatedAt) && <time>{shortTime((session.lastMessageAt ?? session.updatedAt)!)}</time>}
+          <span className="team-row-name">{runtimeLogos && !haze && <RuntimeMark provider={runtime?.provider} />}{/* The CEO badge sits before the name: a star centred in a small square, named on hover (owner, 29 November 2026). */}{isManager(agent) && <Tip text="CEO: runs the team" className="leader-star-tip"><span className="leader-star" aria-label="CEO" role="img"><Star size={10} fill="currentColor" strokeWidth={0} /></span></Tip>}<strong>{agent.name}</strong><RuntimeProblemMarker runtime={runtime} inline idSuffix={agent.id} showTooltip={runtimeTooltipAgentId === agent.id} />{agent.role?.trim() && <span className="role-chip">{agent.role.trim()}</span>}</span>
+          {(unread || approval || failedPreview) && !(waiting || failed || working) && <i className={`unread-dot ${approval ? 'approval' : failedPreview || (unread && failed) ? 'failed' : ''}`} aria-hidden="true" />}
+          {/* The same status icons as Professional mode, with the word as a tooltip; working counts up live (owner, 29 November 2026). */}
+          {(waiting || failed || working) ? <span className="team-row-state">{working && !waiting && !failed && session && workingSince(session) && <WorkTimer since={workingSince(session)!} />}<ProStatusIcon tone={waiting ? 'needs' : failed ? 'bad' : 'working'} label={waiting ? 'Needs you' : failed ? 'Failed' : 'Working'} /></span> : (session?.lastMessageAt ?? session?.updatedAt) && <time>{shortTime((session.lastMessageAt ?? session.updatedAt)!)}</time>}
         </span>
         <span className="bot-row-line"><span className={`bot-row-preview ${waiting ? 'waiting' : working ? 'active' : failedPreview ? 'failed' : queuedPreview ? 'queued' : ''}`}>{failedPreview ?? queuedPreview ?? preview}</span></span>
       </span>
@@ -468,10 +476,10 @@ export function TeamSidebar({ agents, projects, sessions, runtimes, runtimeLogos
           ? groups.map((group) => <div key={group.id} role="group" aria-label={group.name}><div className="team-subgroup-head">{group.name}</div><div className="team-group-rows">{group.agents.map(withSubbots)}</div></div>)
           : <div className="team-group-rows" role="group">{rows.map(withSubbots)}</div>}
       </section>}
-      {!remoteView && agents.filter((agent) => !agent.archived).length === 0 && <p className="team-group-empty">No {nouns} yet. Create one to start chatting.</p>}
+      {!remoteView && agents.filter((agent) => !agent.archived).length === 0 && <EmptyState icon={Users}>No {nouns} yet. Create one to start chatting.</EmptyState>}
       {!projectsView && !remoteView && <button type="button" className="team-hidden-toggle" aria-pressed={teamOpen} onClick={() => onOpenTeam ? onOpenTeam('hire') : actions.onCreate(null)}><Plus size={13} aria-hidden="true" />Hire an employee</button>}
       </div>
-      {placeSwitch ? remoteView && (machines ?? <p className="team-group-empty">No other devices are linked. Pair a computer in Settings, Machines, or a phone in Settings, Remote.</p>) : machines}
+      {placeSwitch ? remoteView && (machines ?? <EmptyState icon={MonitorSmartphone} title="No other devices">Pair a computer in Settings, Machines, or a phone in Settings, Remote.</EmptyState>) : machines}
       {hiddenCount > 0 && !remoteView && <button type="button" className="team-hidden-toggle" onClick={() => setShowHidden((value) => !value)}>{showHidden ? <EyeOff size={13} /> : <Eye size={13} />}{showHidden ? `Hide hidden ${nouns}` : `Show ${hiddenCount} hidden ${noun}${hiddenCount === 1 ? '' : 's'}`}</button>}
     </>}</nav>
     {sortMenu && <TeamMenu label={`Sort ${nouns}`} position={sortMenu} onClose={() => { setSortMenu(null); requestAnimationFrame(() => menuTrigger.current?.focus()) }} items={[

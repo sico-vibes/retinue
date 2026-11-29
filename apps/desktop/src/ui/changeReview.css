@@ -1,0 +1,31 @@
+/* What a turn changed, one row per file (29 November 2026). */
+.change-review { margin: 12px 0 20px; padding: 4px 0 6px; border: 1px solid var(--line); border-radius: var(--corner); color: var(--text-2); font-size: var(--fs-xs, 12px); }
+.change-review-head { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 8px 6px 12px; color: var(--text-3); }
+.change-review-head > strong { color: var(--text-1); font-weight: 600; white-space: nowrap; }
+.change-review-actions { margin-left: auto; display: inline-flex; gap: 4px; }
+.change-review-button { height: 24px; padding: 0 8px; display: inline-flex; align-items: center; gap: 4px; color: var(--text-2); border: 0; border-radius: var(--corner); background: transparent; font: inherit; cursor: pointer; white-space: nowrap; }
+.change-review-button:hover:not(:disabled) { color: var(--text-1); background: var(--surface-hover); }
+.change-review-button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.change-review-button:disabled { opacity: .45; cursor: default; }
+.change-review ul { margin: 0; padding: 0 4px; list-style: none; border-top: 1px solid var(--line); padding-top: 4px; }
+.change-review li { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 28px; padding: 0 8px; border-radius: var(--corner); }
+.change-review li:hover, .change-review li:focus-within { background: var(--surface-hover); }
+.review-path { min-width: 0; height: 28px; padding: 0; display: flex; align-items: center; gap: 8px; color: var(--text-1); border: 0; background: transparent; font: inherit; text-align: left; cursor: pointer; }
+.review-path:disabled { cursor: default; }
+.review-path:focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: var(--corner); }
+.review-change { width: 12px; flex: 0 0 auto; color: var(--text-3); font-family: var(--font-mono, ui-monospace, monospace); font-size: 11px; font-style: normal; text-align: center; }
+.review-change.change-A { color: var(--status-success); }
+.review-change.change-D { color: var(--status-danger); }
+.review-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.review-folder { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); direction: rtl; text-align: left; }
+.review-counts { display: inline-grid; grid-template-columns: 5ch 5ch; gap: 6px; text-align: right; font-family: var(--font-mono, ui-monospace, monospace); font-size: 11px; font-variant-numeric: tabular-nums; }
+.change-review-head .review-counts { display: inline-flex; gap: 6px; }
+.review-counts .add { color: var(--status-success); }
+.review-counts .del { color: var(--status-danger); }
+/* A file's own actions stay quiet until its row is hovered or focused; they cover the counts so the column never moves. */
+.review-row-actions { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); display: none; gap: 2px; }
+.change-review li:hover .review-row-actions, .change-review li:focus-within .review-row-actions { display: inline-flex; }
+.change-review li:hover > .review-counts, .change-review li:focus-within > .review-counts { visibility: hidden; }
+.change-review-more { margin: 4px 0 0 12px; height: 24px; padding: 0 6px; color: var(--text-3); border: 0; border-radius: var(--corner); background: transparent; font: inherit; cursor: pointer; }
+.change-review-more:hover { color: var(--text-1); background: var(--surface-hover); }
+@media (hover: none) { .review-row-actions { position: static; transform: none; display: inline-flex; } .change-review li > .review-counts { visibility: visible !important; } .change-review li { grid-template-columns: minmax(0, 1fr) auto auto; } }

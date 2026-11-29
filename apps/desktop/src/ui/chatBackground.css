@@ -10,7 +10,7 @@
 .chat-bg-strong { filter: blur(var(--chat-bg-strong)); -webkit-mask-image: linear-gradient(to bottom, transparent 28%, #000 76%); mask-image: linear-gradient(to bottom, transparent 28%, #000 76%); }
 
 .chat-bg-source { gap: 10px; }
-.chat-bg-preview, .chat-bg-choose { position: relative; isolation: isolate; width: 100%; height: 128px; overflow: hidden; border: 1px solid var(--line-strong); border-radius: 8px; }
+.chat-bg-preview, .chat-bg-choose { position: relative; isolation: isolate; width: 100%; height: 128px; overflow: hidden; border: 1px solid var(--line-strong); border-radius: var(--corner); }
 .chat-bg-preview > span { position: absolute; left: 9px; bottom: 7px; color: var(--text-3); font-size: var(--fs-2xs); }
 .chat-bg-choose { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--text-3); background: transparent; font: inherit; font-size: var(--fs-xs); cursor: pointer; }
 .chat-bg-choose:hover:not(:disabled) { color: var(--text-1); background: var(--surface-hover); }
@@ -23,8 +23,8 @@
 .chat-bg-presets { gap: 10px; }
 .chat-bg-presets-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; color: var(--text-1); }
 .chat-bg-preset-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
-.chat-bg-preset { min-width: 0; aspect-ratio: 16 / 10; padding: 3px; border: 2px solid transparent; border-radius: 10px; background: transparent; cursor: pointer; transition: border-color 120ms ease; }
-.chat-bg-preset img { width: 100%; height: 100%; display: block; object-fit: cover; border-radius: 6px; background: var(--surface-raised); }
+.chat-bg-preset { min-width: 0; aspect-ratio: 16 / 10; padding: 3px; border: 2px solid transparent; border-radius: var(--corner); background: transparent; cursor: pointer; transition: border-color 120ms ease; }
+.chat-bg-preset img { width: 100%; height: 100%; display: block; object-fit: cover; border-radius: var(--corner); background: var(--surface-raised); }
 .chat-bg-preset:hover:not(:disabled) { border-color: var(--line-strong); }
 .chat-bg-preset[aria-checked="true"] { border-color: var(--text-1); }
 .chat-bg-preset:focus-visible { outline: none; box-shadow: var(--focus-ring); }

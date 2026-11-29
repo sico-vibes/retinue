@@ -33,11 +33,11 @@
 }
 
 /* Other machines in Haze: no outlines, plates like the rest of the shell. */
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .machine-pane { background: var(--z-page); border-radius: var(--z-radius-pane, 12px); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .machine-pane :is(.machine-view-list, .machine-transcript, .machine-owner-bar) { border: 0; background: var(--z-surface); border-radius: var(--z-radius-card, 18px); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .machine-pane .machine-composer { border: 0; background: var(--z-surface); border-radius: var(--z-radius-card, 18px); box-shadow: var(--z-shine-top); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .machine-message.user > div { background: color-mix(in srgb, var(--text-1) 8%, transparent); border-radius: var(--z-radius-card, 18px); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .machine-bot-row { border-radius: var(--z-radius-row, 12px); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .machine-pane { background: var(--z-page); border-radius: var(--corner)); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .machine-pane :is(.machine-view-list, .machine-transcript, .machine-owner-bar) { border: 0; background: var(--z-surface); border-radius: var(--corner)); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .machine-pane .machine-composer { border: 0; background: var(--z-surface); border-radius: var(--corner)); box-shadow: var(--z-shine-top); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .machine-message.user > div { background: color-mix(in srgb, var(--text-1) 8%, transparent); border-radius: var(--corner)); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .machine-bot-row { border-radius: var(--corner)); }
 
 /* Usage in Haze (23 November 2026): provider cards, two-line limit rows with full-width bars, bars that grow in. */
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) {
@@ -47,7 +47,7 @@
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .analytics-limits-grid { gap: 12px; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .analytics-limits-grid > .usage-provider,
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .analytics-limits-grid > .usage-provider:first-child,
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .analytics-limits-grid > .usage-provider:last-child { padding: 14px 16px 16px; gap: 14px; border: 0; border-radius: var(--z-radius-card, 18px); background: var(--z-surface); box-shadow: var(--z-shine-top); transition: background-color 200ms ease, transform 300ms var(--polish-ease); animation: polish-rise 420ms var(--polish-ease) backwards; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .analytics-limits-grid > .usage-provider:last-child { padding: 14px 16px 16px; gap: 14px; border: 0; border-radius: var(--corner)); background: var(--z-surface); box-shadow: var(--z-shine-top); transition: background-color 200ms ease, transform 300ms var(--polish-ease); animation: polish-rise 420ms var(--polish-ease) backwards; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .analytics-limits-grid > .usage-provider:nth-child(2) { animation-delay: 60ms; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .analytics-limits-grid > .usage-provider:nth-child(3) { animation-delay: 120ms; }
 @media (hover: hover) and (pointer: fine) { :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .analytics-limits-grid > .usage-provider:hover { background: var(--z-raised); transform: translateY(-1px); } }
@@ -102,7 +102,7 @@
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .analytics-card:nth-child(3) [data-figure] { animation-delay: 140ms; }
 
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sidebar-view-switch { position: relative; isolation: isolate; }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sidebar-view-switch::before { content: ''; position: absolute; z-index: -1; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / 2); border-radius: 9px; background: var(--z-control-hover); box-shadow: var(--z-shine-top); transition: transform 220ms var(--polish-ease); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sidebar-view-switch::before { content: ''; position: absolute; z-index: -1; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / 2); border-radius: var(--corner); background: var(--z-control-hover); box-shadow: var(--z-shine-top); transition: transform 220ms var(--polish-ease); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sidebar-view-switch:has(> button:last-child[aria-pressed="true"])::before { transform: translateX(100%); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sidebar-view-switch > button[aria-pressed="true"] { background: transparent; box-shadow: none; }
 @media (prefers-reduced-motion: reduce) {

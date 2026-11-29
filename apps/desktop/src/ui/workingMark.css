@@ -2,7 +2,7 @@
    step shows its icon with a small motion of its own and shimmering words. */
 .working-step { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 .working-step.is-doing .lattice-loader__grid { display: none; }
-.working-step-icon { position: relative; flex: 0 0 auto; width: 22px; height: 22px; display: inline-grid; place-items: center; color: var(--text-1); border-radius: 6px; background: color-mix(in srgb, var(--text-1) 9%, transparent); }
+.working-step-icon { position: relative; flex: 0 0 auto; width: 22px; height: 22px; display: inline-grid; place-items: center; color: var(--text-1); border-radius: var(--corner); background: color-mix(in srgb, var(--text-1) 9%, transparent); }
 /* The step's words shimmer: a lighter band runs across the text. */
 .working-step.is-doing .lattice-loader__text[data-active] { color: transparent; background: linear-gradient(90deg, var(--text-3) 0%, var(--text-3) 35%, var(--text-1) 50%, var(--text-3) 65%, var(--text-3) 100%) 0 0 / 250% 100%; -webkit-background-clip: text; background-clip: text; animation: working-step-shimmer 2s linear infinite; }
 @keyframes working-step-shimmer { from { background-position: 100% 0; } to { background-position: -150% 0; } }

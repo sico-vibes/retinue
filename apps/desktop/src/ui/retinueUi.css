@@ -17,7 +17,7 @@
 
 /* The robot editor: outline cards and colour rows. */
 .bot-shapes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-.bot-shape { min-width: 0; padding: 10px 6px 8px; display: grid; justify-items: center; gap: 6px; color: var(--text-2); border: 1px solid var(--line); border-radius: var(--radius-md, 10px); background: var(--surface-raised); cursor: pointer; }
+.bot-shape { min-width: 0; padding: 10px 6px 8px; display: grid; justify-items: center; gap: 6px; color: var(--text-2); border: 1px solid var(--line); border-radius: var(--corner)); background: var(--surface-raised); cursor: pointer; }
 .bot-shape:hover { color: var(--text-1); border-color: var(--line-strong); }
 .bot-shape[aria-checked="true"] { color: var(--text-1); border-color: var(--text-2); background: var(--surface-selected); }
 .bot-shape:focus-visible { outline: none; box-shadow: var(--focus-ring); }

@@ -125,4 +125,4 @@
 .badge-look-stage { padding: 0 0 12px; }
 .employee-badge { position: relative; flex: 1; width: 100%; min-height: 380px; display: grid; place-items: center; }
 .employee-badge > .rb-lanyard { position: absolute; inset: 0; }
-.employee-badge-still { width: 62%; max-width: 160px; height: auto; border-radius: 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, .35); }
+.employee-badge-still { width: 62%; max-width: 160px; height: auto; border-radius: var(--corner); box-shadow: 0 10px 30px rgba(0, 0, 0, .35); }
