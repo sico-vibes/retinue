@@ -8,6 +8,7 @@ import { rpcFailure } from '../executionContract'
 import { AttachmentTray, MAX_COMPOSER_ATTACHMENTS, prepareImageBytes, type ComposerAttachment } from './ComposerControls'
 import { ScheduleWhen } from './ScheduleWhen'
 import { Select } from './Select'
+import { useWorkMode } from './workMode'
 import { defaultDraft, draftToSchedule, localTimeZone, scheduleToDraft, type ScheduleDraft, type SchedulePreset } from './automationSchedule'
 import { previewSchedule } from './schedulePreview'
 import { SCHEDULE_DISCLAIMER, SCHEDULE_OUTCOME_LABEL, TIME_LIMIT_CHOICES, assignableAgents } from './taskModel'
@@ -40,6 +41,8 @@ export function TaskForm({ task, agents, projects, connected, heading, headingId
   /** Drops the draft (only an existing task has one). */
   onDiscard?: () => Promise<void>
 }) {
+  // Professional mode says what runs the task, not who (owner, 28 November 2026).
+  const runWith = useWorkMode() === 'professional' ? 'Run with' : 'Employee'
   const bots = useMemo(() => assignableAgents(agents), [agents])
   const [title, setTitle] = useState(task?.title ?? '')
   const [brief, setBrief] = useState(task?.brief ?? '')
@@ -142,7 +145,7 @@ export function TaskForm({ task, agents, projects, connected, heading, headingId
     </div>
     <div className="task-field-row">
       <div className="blob-field"><span>Project</span><Select ariaLabel="Project" variant="field" value={projectId} placeholder="No project" onChange={setProjectId} options={[{ value: '', label: 'No project' }, ...projects.map((project) => ({ value: project.id, label: project.name }))]} /></div>
-      <div className="blob-field"><span>Employee</span><Select ariaLabel="Employee" variant="field" value={botId} placeholder="Choose later" onChange={setBotId} options={[...(timed ? [] : [{ value: '', label: 'Choose later' }]), ...bots.map((agent) => ({ value: agent.id, label: agent.name }))]} /></div>
+      <div className="blob-field"><span>{runWith}</span><Select ariaLabel={runWith} variant="field" value={botId} placeholder="Choose later" onChange={setBotId} options={[...(timed ? [] : [{ value: '', label: 'Choose later' }]), ...bots.map((agent) => ({ value: agent.id, label: agent.name }))]} /></div>
     </div>
     <div className="blob-field"><span>When</span>
       <div className="segmented" role="radiogroup" aria-label="When it runs">{WHEN_OPTIONS.map((option) => <button key={option.value} type="button" role="radio" aria-checked={when === option.value} className={when === option.value ? 'on' : undefined} onClick={() => switchWhen(option.value)}>{option.label}</button>)}</div>
