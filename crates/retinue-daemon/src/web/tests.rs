@@ -8,11 +8,13 @@
 use super::*;
 use crate::remote::web::StaticFiles;
 use axum::http::StatusCode;
+use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message};
 
 struct Harness {
     /// Keeps the test's own data folder and a quiet environment for its life.
@@ -311,6 +313,72 @@ async fn a_web_session_calls_the_desktop_reach_but_not_the_refused_families() {
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, body) = harness.rpc(Some(&cookie), "settings.get", json!({})).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+// ---------------------------------------------------------------------------
+// The terminal in a tab (Lane W, 28 November 2026)
+
+#[tokio::test]
+async fn a_terminal_frame_reaches_a_signed_in_tab_and_never_a_device() {
+    let harness = harness(None).await;
+    let cookie = harness.sign_in().await;
+
+    // The six methods pass through the tab's own `/v1/rpc`: `session_refusal`
+    // does not block them, because a shell on this machine is the owner's reach.
+    for method in ["terminal.list", "terminal.open", "terminal.state", "terminal.write", "terminal.resize", "terminal.close"] {
+        assert!(session_refusal(method).is_none(), "{method} is a signed-in tab's own reach at this machine");
+    }
+    let (status, body) = harness.rpc(Some(&cookie), "terminal.list", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["ok"].as_bool().unwrap(), "{body}");
+
+    // The tab's event socket carries the four live frame types.
+    let mut request = format!("ws://127.0.0.1:{}/v1/events", harness.port).into_client_request().expect("a websocket request");
+    request.headers_mut().insert("cookie", cookie.parse().unwrap());
+    request.headers_mut().insert("origin", harness.origin().parse().unwrap());
+    let (mut socket, _) = tokio_tungstenite::connect_async(request).await.expect("the tab's socket upgrade");
+    socket.send(Message::Text(json!({"v":1,"afterSequence":0}).to_string().into())).await.unwrap();
+    loop {
+        let message = tokio::time::timeout(Duration::from_secs(10), socket.next())
+            .await
+            .expect("a replay frame arrives")
+            .expect("the socket stays open")
+            .expect("a readable frame");
+        if let Message::Text(text) = message {
+            let frame: Value = serde_json::from_str(&text).expect("a JSON frame");
+            if frame["type"] == "events.replay.complete" {
+                break;
+            }
+        }
+    }
+
+    harness.st.terminal.send_test_frame("terminal.output", json!({"id": "term-9", "seq": 1, "data": "hi"}));
+    let frame = loop {
+        let message = tokio::time::timeout(Duration::from_secs(10), socket.next())
+            .await
+            .expect("the terminal frame arrives")
+            .expect("the socket stays open")
+            .expect("a readable frame");
+        if let Message::Text(text) = message {
+            let frame: Value = serde_json::from_str(&text).expect("a JSON frame");
+            if frame["type"] == "terminal.output" {
+                break frame;
+            }
+        }
+    };
+    assert_eq!(frame["live"], true, "a terminal frame is live only: {frame}");
+    assert_eq!(frame["payload"]["id"], "term-9");
+    assert_eq!(frame["payload"]["data"], "hi");
+    assert!(frame["sequence"].as_u64().is_some(), "the envelope keeps a sequence field: {frame}");
+
+    // The Remote device socket subscribes only to `daemon.events`, and the policy
+    // drops every terminal type whatever the device's kind. Neither is bypassed
+    // by the web listener that relays the same daemon.
+    for kind in ["phone", "tablet", "browser", "machine"] {
+        assert_eq!(crate::remote::policy::redact_event_for(&frame, kind), None, "{kind} must never be sent a terminal frame");
+    }
+
+    let _ = socket.close(None).await;
 }
 
 // ---------------------------------------------------------------------------

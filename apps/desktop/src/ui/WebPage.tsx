@@ -91,7 +91,7 @@ export function WebPage() {
         </div></div>)}
       </SettingsGroup>
       <SettingsGroup title="What stays in the app">
-        <p className="settings-empty">A browser tab never shows a vault value and never starts control of your computer. The terminal, dictation, file dialogs and updates stay in the app for now.</p>
+        <p className="settings-empty">A browser tab never shows a vault value and never starts control of your computer. Dictation, file dialogs and updates stay in the app for now.</p>
       </SettingsGroup>
     </>}
   </>

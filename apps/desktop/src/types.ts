@@ -461,6 +461,8 @@ export interface PlaybookVersion extends JsonRecord {
 export interface DaemonEvent extends JsonRecord {
   v?: number
   sequence?: number
+  /** A live frame (the daemon's terminal) is outside the replay window and never moves a cursor. */
+  live?: boolean
   type: string
   payload?: JsonRecord
 }
@@ -486,6 +488,10 @@ export function eventSessionId(event: DaemonEvent) {
 }
 
 export function applyEvent(snapshot: Snapshot, event: DaemonEvent): Snapshot {
+  // Lane W (28 November 2026): a terminal frame is live only. Its sequence is the current global one,
+  // not its own, so applying it would raise the snapshot's cursor past persisted events the window has
+  // not read. The dock reads these frames itself.
+  if (event.live === true) return snapshot
   const payload = event.payload ?? {}
   const sessionId = eventSessionId(event)
   const sequence = typeof event.sequence === 'number' ? event.sequence : snapshot.sequence

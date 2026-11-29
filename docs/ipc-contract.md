@@ -341,7 +341,7 @@ The PTY runs in `retinued` (`crates/retinue-daemon/src/terminal.rs`), not in the
 
 `sequence` is the current global sequence, for context only. `live: true` marks a frame outside the replay window: a client must not move its event cursor because of it, and it is not part of any snapshot. Unknown fields and event types are ignored as usual.
 
-**A client must check `live` before its persisted-cursor filter.** The desktop bridge (`apps/desktop/src-tauri/src/lib.rs`, the `daemon-event` reader) currently discards any event whose `sequence <= last` and then advances `last`. A live frame carries the current global sequence, which is normally equal to `last`, so without a `live` check first it would drop every terminal frame. The order is: if `live` is true, emit the frame to the window and leave `last` and the cursor untouched; otherwise apply the existing sequence rule. The web tab's event reader needs the same check.
+**A client must check `live` before its persisted-cursor filter.** A live frame carries the current global sequence, which is normally equal to the client's cursor, so the "discard anything at or below the cursor" rule would drop every terminal frame. The order is: if `live` is true, emit the frame and leave the cursor untouched; otherwise apply the existing sequence rule. All three readers do this since Lane W (28 November 2026): the desktop bridge (`apps/desktop/src-tauri/src/lib.rs`, `advance_event`, with a unit test), the web tab (`web/webTransport.ts` and `web/webTauri.ts`), and the window's reducer (`applyEvent` in `types.ts`, a live frame never changes the snapshot or its `sequence`).
 
 **Methods:**
 

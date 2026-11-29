@@ -346,19 +346,27 @@ export async function listenForSpeechDownload(handler: (progress: { modelId: str
 export { createRemoteTransport }
 export type { RemoteTransport, RemoteConnectionStatus }
 
-// Terminals are a native, local-only feature: a paired phone never gets a shell on the host.
-export type TerminalShell = 'powershell' | 'pwsh' | 'cmd'
-export type TerminalOpened = { id: string; pid: number | null; shell: string; cwd: string }
-export type TerminalInfo = TerminalOpened & { running: boolean; exitCode: number | null }
+// Terminals are the daemon's own and reach only this machine's window and a local web tab. A paired
+// phone never gets a shell on the host, so every function refuses in one plain sentence.
+export type TerminalShell = 'powershell' | 'pwsh' | 'cmd' | 'git-bash' | 'sh' | 'bash' | 'zsh' | 'fish'
+export type TerminalStatus = 'running' | 'exited'
+export type TerminalOpened = { id: string; sessionId: string; projectPath: string; cwd: string; shell: string; cols: number; rows: number; status: TerminalStatus; pid: number | null; exitCode: number | null; startedAt: string }
+export type TerminalInfo = TerminalOpened & { running: boolean }
 export type TerminalOutput = { id: string; seq: number; data: string }
 export type TerminalExit = { id: string; exitCode: number | null }
-export async function terminalOpen(projectPath: string, options: { cwd?: string | null; shell?: TerminalShell; cols?: number; rows?: number } = {}): Promise<TerminalOpened> { void projectPath; void options; throw notAvailable() }
+export type TerminalGap = { id: string; from: number; to: number }
+export type TerminalChanged = { id: string; status: TerminalStatus | 'closed' }
+export type TerminalState = { terminal: TerminalOpened; history: string; seq: number }
+export async function terminalOpen(sessionId: string, options: { cwd?: string | null; shell?: TerminalShell; cols?: number; rows?: number } = {}): Promise<TerminalOpened> { void sessionId; void options; throw notAvailable() }
 export async function terminalWrite(id: string, data: string): Promise<void> { void id; void data; throw notAvailable() }
 export async function terminalResize(id: string, cols: number, rows: number): Promise<void> { void id; void cols; void rows; throw notAvailable() }
 export async function terminalClose(id: string): Promise<void> { void id; throw notAvailable() }
-export async function terminalList(): Promise<TerminalInfo[]> { return [] }
+export async function terminalList(sessionId?: string | null): Promise<TerminalInfo[]> { void sessionId; return [] }
+export async function terminalState(id: string): Promise<TerminalState> { void id; throw notAvailable() }
 export async function listenForTerminalOutput(handler: (output: TerminalOutput) => void): Promise<UnlistenFn> { void handler; return () => undefined }
 export async function listenForTerminalExit(handler: (exit: TerminalExit) => void): Promise<UnlistenFn> { void handler; return () => undefined }
+export async function listenForTerminalGap(handler: (gap: TerminalGap) => void): Promise<UnlistenFn> { void handler; return () => undefined }
+export async function listenForTerminalChanged(handler: (change: TerminalChanged) => void): Promise<UnlistenFn> { void handler; return () => undefined }
 
 /** A device has no native window, so there is no frosted backdrop to apply or read. */
 const NO_DEVICE_BACKDROP: WindowBackdrop = { effect: 'none', active: false, transparencyOff: false, reason: 'Not running in the desktop app.' }
@@ -366,7 +374,7 @@ export async function mainWindowReady(): Promise<void> { /* a device has no nati
 export async function applyWindowBackdrop(enabled: boolean, dark: boolean): Promise<WindowBackdrop> { void enabled; void dark; return NO_DEVICE_BACKDROP }
 export async function windowBackdropState(): Promise<WindowBackdrop> { return NO_DEVICE_BACKDROP }
 
-/** A phone has no desktop window, so it claims no window abilities. */
+/** A phone has no desktop window, so it claims no window abilities, and it never gets a terminal. */
 export type PlatformCapabilities = {
   os: string
   sessionType: 'win32' | 'x11' | 'wayland' | 'unknown'
@@ -374,7 +382,8 @@ export type PlatformCapabilities = {
   alwaysOnTop: boolean
   globalShortcuts: boolean
   positionWindows: boolean
+  terminal: boolean
 }
 export async function platformCapabilities(): Promise<PlatformCapabilities> {
-  return { os: 'web', sessionType: 'unknown', glass: false, alwaysOnTop: false, globalShortcuts: false, positionWindows: false }
+  return { os: 'web', sessionType: 'unknown', glass: false, alwaysOnTop: false, globalShortcuts: false, positionWindows: false, terminal: false }
 }

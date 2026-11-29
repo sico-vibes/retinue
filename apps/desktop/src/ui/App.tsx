@@ -3496,7 +3496,7 @@ ${fileReferenceText(sentFile)}` : typed
           </div>}
         </>}
         </>}
-        {!tasksOpen && !compareOpen && <TerminalDock session={selectedSession && !isDraftSession(selectedSession) ? selectedSession : null} botName={activeSelectedAgent?.name ?? 'The employee'} open={terminalDockOpen} projectPath={selectedSession && !isDraftSession(selectedSession) ? selectedSession.projectPath ?? null : null} onHide={() => setTerminalDockOpen(false)} onError={(message) => setError(message)} />}
+        {!tasksOpen && !compareOpen && <TerminalDock session={selectedSession && !isDraftSession(selectedSession) ? selectedSession : null} sessionId={selectedSession && !isDraftSession(selectedSession) ? selectedSession.id : null} botName={activeSelectedAgent?.name ?? 'The employee'} open={terminalDockOpen} projectPath={selectedSession && !isDraftSession(selectedSession) ? selectedSession.projectPath ?? null : null} onHide={() => setTerminalDockOpen(false)} onError={(message) => setError(message)} />}
       </section>
 
       {docVisible && openDoc && <DocumentPane doc={openDoc} expanded={docExpanded} onToggleExpanded={() => setDocExpanded((value) => !value)} onOpenLink={(url) => void openSafeLink(url)} />}
@@ -4686,6 +4686,7 @@ function Companion({ suggestion, dismissSuggestion, sendShortcut = 'enter', deli
                 </section>
                 <section className="cset-section" aria-labelledby="cset-place">
                   <h3 id="cset-place">Placement</h3>
+                  {!platform.windowPlacement && <p className="cset-note" role="note">On Wayland the companion cannot stay on top of other windows or remember where you put it: your desktop decides where it opens.</p>}
                   <div className="cset-row">
                     <CompanionSettingCopy label="Reset position" hint={startPosition === 'last' ? 'Forgets where this display last left the island.' : 'Returns to the bottom centre of this display.'} />
                     <button type="button" className="btn small secondary" aria-label="Reset companion position" onClick={resetPosition}>Reset</button>

@@ -1034,7 +1034,9 @@ async fn events_get(State(state): State<WebState>, headers: HeaderMap, upgrade: 
 
 async fn events_loop(mut socket: WebSocket, state: WebState, device: DeviceAuth, mut kick: mpsc::Receiver<()>, socket_id: u64) {
     // The live subscription is registered before replay, so a client may see a
-    // duplicate sequence and must discard it (PROTOCOL §6).
+    // duplicate sequence and must discard it (PROTOCOL §6). Lane W (28 November
+    // 2026): the daemon's terminal frames live on their own channel, which this
+    // socket never subscribes to, so no paired device can receive one.
     let mut live = state.daemon.events.subscribe();
     let Ok(Some(Ok(Message::Text(first)))) = tokio::time::timeout(FIRST_MESSAGE_TIMEOUT, socket.next()).await else {
         return;

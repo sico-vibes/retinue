@@ -201,6 +201,14 @@ impl Terminals {
             .collect()
     }
 
+    /// Test-only: put one frame on the live channel, so a socket test can prove
+    /// a frame is routed without spawning a real shell. Never compiled into the
+    /// daemon.
+    #[cfg(test)]
+    pub(crate) fn send_test_frame(&self, kind: &str, payload: Value) {
+        self.frames.send(kind, payload);
+    }
+
     /// The conversations that have a shell, so a deleted one can be found.
     fn session_ids(&self) -> HashSet<String> {
         let sessions = self.sessions.lock().unwrap_or_else(|error| error.into_inner());

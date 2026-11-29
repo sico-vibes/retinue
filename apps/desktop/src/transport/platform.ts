@@ -26,6 +26,10 @@ export interface PlatformCapabilities {
   updater: boolean
   fileDrop: 'paths' | 'files' | 'none'
   keepAwake: boolean
+  /** A shell in the daemon's own terminal (Lane W, 28 November 2026): the window, a web tab, never the phone. */
+  terminal: boolean
+  /** The companion can float on top and keep its place. False on Wayland (the shell's `platform_capabilities`). */
+  windowPlacement: boolean
 }
 
 /** The Tauri desktop app: everything is available. */
@@ -42,6 +46,8 @@ export const DESKTOP_PLATFORM: PlatformCapabilities = {
   updater: true,
   fileDrop: 'paths',
   keepAwake: true,
+  terminal: true,
+  windowPlacement: true,
 }
 
 /** The browser preview: behaves like desktop so previews do not change. */
@@ -61,6 +67,8 @@ export const BROWSER_PLATFORM: PlatformCapabilities = {
   updater: false,
   fileDrop: 'files',
   keepAwake: false,
+  terminal: false,
+  windowPlacement: false,
 }
 
 /**
@@ -71,7 +79,10 @@ export const BROWSER_PLATFORM: PlatformCapabilities = {
 function detectPlatform(): PlatformCapabilities {
   if (isNative()) return { ...DESKTOP_PLATFORM, os: osFromUserAgent(globalThis.navigator?.userAgent ?? '') }
   // The preview stands in for Windows unless the demo menu asks for Linux (`?demo-os=linux`).
-  if (import.meta.env.MODE === 'test' || previewMode) return { ...PREVIEW_PLATFORM, os: previewOs() }
+  if (import.meta.env.MODE === 'test' || previewMode) return { ...PREVIEW_PLATFORM, os: previewOs(), windowPlacement: !previewWayland() }
+  // Retinue Web is the main window in a browser on this machine, so it has the daemon's terminal; a
+  // phone (the remote client) is the same kind of browser and does not (Lane W, 28 November 2026).
+  if (import.meta.env.MODE === 'web') return { ...BROWSER_PLATFORM, os: osFromUserAgent(globalThis.navigator?.userAgent ?? ''), terminal: true }
   return BROWSER_PLATFORM
 }
 
@@ -80,6 +91,11 @@ export function osFromUserAgent(userAgent: string): HostOs {
   if (/Windows/i.test(userAgent)) return 'windows'
   if (/Linux/i.test(userAgent) && !/Android/i.test(userAgent)) return 'linux'
   return 'other'
+}
+
+/** `?demo-os=linux&wayland` shows the window limits a Wayland session has. */
+function previewWayland(): boolean {
+  try { const query = new URLSearchParams(globalThis.location?.search ?? ''); return query.get('demo-os') === 'linux' && query.has('wayland') } catch { return false }
 }
 
 function previewOs(): HostOs {

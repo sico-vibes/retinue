@@ -196,4 +196,13 @@ describe('daemon event reconciliation', () => {
     expect(next.sessions?.[0].state).toBe('limited')
     expect(next.sessions?.[0].turns?.[0]).toMatchObject({ state: 'error', recoveryHandled: true })
   })
+
+  // Lane W (28 November 2026): a terminal frame carries the current global sequence, not its own, so
+  // applying it would move the snapshot's cursor past persisted events the window has not read.
+  it('leaves the snapshot untouched by a live terminal frame', () => {
+    const original = base()
+    const frame = { ...event('terminal.output', 99, { id: 'term-1', seq: 1, data: 'hi' }), live: true }
+    expect(applyEvent(original, frame)).toBe(original)
+    expect(applyEvent(original, frame).sequence).toBe(4)
+  })
 })

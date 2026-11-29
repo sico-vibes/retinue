@@ -43,6 +43,12 @@ From `docs/research/linux-desktop/` (Grey, research only; nothing built). Facts 
 - **`Command::new` in a `retinue-*` crate is scanned by `spawn_window_tests`.** A new Unix-only spawn (`xdg-open` for an OAuth sign-in, the login shell probe) needs an `ALLOWED` row with its reason and exact count, even though it never runs on Windows.
 
 
+## 2026-11-29 · Backend/UI seam · A live frame's `sequence` is the global one, so every reader must check `live` first
+- **Symptom (would have been):** the terminal dock stayed blank in the window and the tab even though the daemon sent output. A reader that drops `sequence <= cursor` loses every frame, because a live frame carries the *current global* sequence (normally equal to the cursor), not its own.
+- **Where it bites:** three readers, not one — the shell's `daemon-event` loop (`apps/desktop/src-tauri/src/lib.rs`, now `advance_event`), the tab's socket (`apps/desktop/src/web/webTransport.ts` `after`, and `webTauri.ts`'s shared `cursor`), and the window reducer (`applyEvent` in `types.ts`, where applying a live frame would raise `snapshot.sequence` past persisted events not yet read).
+- **Rule:** `if (event.live === true) { deliver it; leave the cursor (and the snapshot) alone }` comes before the sequence rule. The shell's unit test is `daemon_event_tests`; `types.test.ts` pins the reducer.
+- **Also (Vitest mocks):** `vi.mock('../tauri', …)` tolerates a named export it does not define, but *calling* one throws synchronously. `startTerminalHub()` therefore subscribes inside an `async` IIFE with a `catch`, so an App-mounting test whose mock predates the four frame listeners still mounts.
+
 ## 2026-11-28 · Backend · ConPTY waits for a cursor report before it prints anything
 - **Symptom:** the real-daemon terminal test opened a `cmd` shell, wrote `echo MARKER\r`, and 30 seconds later had seen only `ESC[6n`; no prompt, no echo.
 - **Cause:** `portable-pty 0.9` always creates its pseudoconsole with `PSUEDOCONSOLE_INHERIT_CURSOR` (`~/.cargo/registry/.../portable-pty-0.9.0/src/win/psuedocon.rs:87`), so ConPTY asks the terminal for its cursor position and holds the shell's first output until it is answered. xterm.js answers by itself; a raw test driving the pty does not.
