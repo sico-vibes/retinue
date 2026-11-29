@@ -2,8 +2,9 @@
 // reply that opens into each step, and each step opens into its details
 // (command and output, tool input and result, search query, file and diff).
 // Shown only when Settings → Chat → "Agent activity" is on.
+import { lastSentence } from './thinking'
 import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, ChevronRight, FileText, Globe, Image as ImageIcon, ShieldAlert, Terminal, Wrench } from 'lucide-react'
+import { Brain, ChevronDown, ChevronRight, FileText, Globe, Image as ImageIcon, ShieldAlert, Terminal, Wrench } from 'lucide-react'
 import type { JsonRecord } from '../types'
 import { activityCategory, activityInput, activitySummary, activityToolName, subagentOutput, type ActivityGroup, type ConversationItem } from './conversation'
 import { TAIL_LINES, lastLine, maskSecrets, outputStreaming, tailOf, useActivityProvider } from './liveOutput'
@@ -16,6 +17,21 @@ const TEAM_TOOLS: Record<string, string> = {
   message_blob: 'Messaged a teammate',
   list_skills: 'Checked the skills',
   read_skill_file: 'Read a skill file',
+  // Retinue's own tools read as sentences (28 November 2026, after T3 Code).
+  spawn_subbots: 'Started subagents',
+  ask_user: 'Asked you a question',
+  assign_task: 'Proposed a task',
+  propose_hires: 'Proposed new hires',
+  remember_about_user: 'Remembered something about you',
+  list_projects: 'Checked the projects',
+  create_task: 'Created a task',
+}
+
+/** A tool Retinue itself serves (its MCP server), not one of the coding agent's own. */
+export function isRetinueTool(item: ConversationItem): boolean {
+  const tool = String(detailOf(item).tool ?? item.activity?.title ?? '').toLowerCase()
+  const name = tool.split(' · ').pop() ?? ''
+  return tool.includes('retinue') || name in TEAM_TOOLS || name === 'load_skill'
 }
 
 /** The skill a `load_skill` call named, from its input (an object or JSON text). */
@@ -54,6 +70,8 @@ export function activityTitle(item: ConversationItem): string {
   const subagent = detail.subagent && typeof detail.subagent === 'object' ? detail.subagent as JsonRecord : null
   if (subagent) return `Sub-agent: ${short(text(subagent.description) ?? text(subagent.type) ?? 'working')}`
   if (toolName === 'load_skill') { const name = loadedSkillName(detail.input ?? detail.arguments); return name ? `Used skill: ${name}` : 'Used a skill' }
+  if (toolName === 'message_blob') { const input = detail.input && typeof detail.input === 'object' ? detail.input as JsonRecord : {}; const who = text(input.blob); return who ? `Messaged ${short(who)}` : TEAM_TOOLS.message_blob }
+  if (toolName === 'spawn_subbots') { const input = detail.input && typeof detail.input === 'object' ? detail.input as JsonRecord : {}; const many = Array.isArray(input.subbots) ? input.subbots.length : Array.isArray(input.helpers) ? input.helpers.length : 0; return many ? `Started ${many} ${many === 1 ? 'subagent' : 'subagents'}` : TEAM_TOOLS.spawn_subbots }
   if (toolName && TEAM_TOOLS[toolName]) return TEAM_TOOLS[toolName]
   const label = text(detail.label)
   const title = text(activity.title)
@@ -99,6 +117,8 @@ function StepIcon({ item }: { item: ConversationItem }) {
   if (category === 'file' || category === 'read') return <FileText size={13} aria-hidden="true" />
   if (category === 'search') return <Globe size={13} aria-hidden="true" />
   if (category === 'command') return <Terminal size={13} aria-hidden="true" />
+  // Retinue's own tools wear its mark, never a provider logo (28 November 2026, after T3 Code).
+  if (isRetinueTool(item)) return <span className="step-retinue-mark" aria-hidden="true" />
   return <Wrench size={13} aria-hidden="true" />
 }
 
@@ -189,9 +209,11 @@ function Step({ item, onDiff }: { item: ConversationItem; onDiff?: (path: string
 }
 
 /** "Ran 3 commands · used 2 tools", collapsed, under the reply it belongs to. */
-export function ActivitySummaryLine({ group, onDiff }: { group: ActivityGroup; onDiff?: (path: string, content: string) => void }) {
+export function ActivitySummaryLine({ group, onDiff, thought }: { group: ActivityGroup; onDiff?: (path: string, content: string) => void; /** The newest thought of this turn, when the owner shows thinking. */ thought?: { text: string; count: number } | null }) {
   const [open, setOpen] = useState(false)
-  const summary = group.runningTitle ? `Working · ${activitySummary(group)}` : activitySummary(group)
+  const thinking = thought ? lastSentence(thought.text) : null
+  const thoughtCount = thought && !group.runningTitle ? ` · thought ${thought.count === 1 ? 'once' : `${thought.count} times`}` : ''
+  const summary = (group.runningTitle ? `Working · ${activitySummary(group)}` : activitySummary(group)) + thoughtCount
   // Owner, 14 November 2026: while a bot is making an image, the chat shows a placeholder where it will appear.
   const making = group.items.filter((entry) => isMakingImage(entry))
   const line = <section className={`activity-summary${group.failed ? ' has-failed' : ''}${open ? ' open' : ''}`}>
@@ -200,6 +222,9 @@ export function ActivitySummaryLine({ group, onDiff }: { group: ActivityGroup; o
       <span>{summary}{group.failed > 0 ? ` · ${group.failed} failed` : ''}</span>
       {open ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
     </button>
+    {/* One quiet line while the turn runs; it folds into the summary when the turn ends. No shimmer: that belongs to WorkingMark. */}
+    {thinking && group.runningTitle && <p className="activity-thinking" title={thought!.text.slice(0, 300)}><Brain size={12} aria-hidden="true" /><span>{thinking}</span></p>}
+    {open && thought && !group.runningTitle && <p className="activity-thinking settled" title={thought.text.slice(0, 300)}><Brain size={12} aria-hidden="true" /><span>{lastSentence(thought.text)}</span></p>}
     {open && <GroupedSteps items={group.items} onDiff={onDiff} />}
   </section>
   return making.length ? <>{line}<div className="image-making-strip">{making.map((entry) => <ImageMakingCard key={entry.id} since={String(entry.activity?.startedAt ?? entry.activity?.createdAt ?? '')} />)}</div></> : line

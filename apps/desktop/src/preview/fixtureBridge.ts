@@ -416,7 +416,7 @@ if (flags().has('demo')) {
 const fixtureScene = sceneFor(flags().get('scene'))
 let sceneQueueSeeded = false
 if (fixtureScene) {
-  setPreviewSelection('agent-codex')
+  setPreviewSelection(fixtureScene.agent ?? 'agent-codex')
   sessions.push({ id: SCENE_SESSION_ID, runtimeId: 'runtime-codex', agentId: 'agent-codex', title: fixtureScene.title ?? 'Preview', projectPath: 'C:/work/korus', state: fixtureScene.state ?? 'idle', model: 'gpt-6.1-sol', updatedAt: new Date().toISOString(), messages: fixtureScene.messages ?? [], tools: fixtureScene.tools ?? [], files: fixtureScene.files ?? [], ...fixtureScene.session } as Session)
   for (const extra of fixtureScene.extraSessions ?? []) sessions.push(extra as unknown as Session)
 }
@@ -590,6 +590,23 @@ function delegationFixtures() {
     const record = normalizeDelegation(row)
     return record ? [[record.id, record]] : []
   }))
+}
+const fixtureLanes: { global: Array<Record<string, unknown>>; project: Array<Record<string, unknown>>; chat: Array<Record<string, unknown>> } = {
+  global: [
+    { id: 'frontend', label: 'Frontend', runtimeId: 'runtime-claude', provider: 'claude', model: 'claude-opus-5-5', thinking: 'high' },
+    { id: 'backend', label: 'Backend', agentId: 'agent-codex' },
+    { id: 'research', label: 'Research', runtimeId: 'runtime-opencode', provider: 'opencode', model: 'deepseek-v4.1-flash' },
+    ...(flags().has('lane-unusable') ? [{ id: 'testing', label: 'Testing', runtimeId: 'runtime-gemini', provider: 'gemini', model: 'gemini-3-pro' }] : []),
+  ],
+  project: [],
+  chat: [],
+}
+const laneRows = (value: unknown): Array<Record<string, unknown>> => value && typeof value === 'object' && Array.isArray((value as { lanes?: unknown }).lanes) ? (value as { lanes: Array<Record<string, unknown>> }).lanes : []
+function laneView(lane: Record<string, unknown>) {
+  const agent = typeof lane.agentId === 'string' ? agents.find((entry) => entry.id === lane.agentId) : undefined
+  const unusable = lane.provider === 'gemini' ? 'Gemini CLI is not set up on this computer' : null
+  const provider = ({ claude: 'Claude', codex: 'Codex', opencode: 'OpenCode' } as Record<string, string>)[String(lane.provider)] ?? String(lane.provider ?? '')
+  return { agentId: null, runtimeId: null, provider: null, model: null, thinking: null, ...lane, usable: !unusable, unusableReason: unusable, described: unusable ? null : agent ? agent.name : `${provider} · ${String(lane.model)}${lane.thinking ? ` · ${String(lane.thinking)}` : ''}` }
 }
 function delegationWire(row: DelegationRecord) {
   return { ...row, workspace: { path: row.workspacePath, worktree: row.worktree } }
@@ -926,6 +943,7 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     // Preview flags: ?activity turns on Agent activity, ?usage-bar the usage bar, ?chat=small|medium|large sizes the companion chat.
     if (flags().has('experiments')) for (const { name } of EXPERIMENTS) fixtureSettings[`experimental.${name}`] = true
     if (flags().has('activity')) fixtureSettings['experimental.activityDetails'] = true
+    if (flags().has('thinking')) fixtureSettings['chat.showThinking'] = true
     if (flags().has('usage-bar')) fixtureSettings['experimental.usageBar'] = true
     if (flags().has('logos')) fixtureSettings['experimental.runtimeLogos'] = true
     if (flags().get('style')) fixtureSettings['appearance.style'] = flags().get('style')
@@ -979,6 +997,16 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
   if (method === 'automation.webhook.enable' || method === 'automation.webhook.rotate') return { url: 'https://example.ts.net/api/hook/' + String(params.id), secret: 'preview-secret-shown-once', webhook: { enabled: true, includeBody: false } } as T
   if (method === 'automation.webhook.update') return { webhook: { enabled: true, includeBody: params.includeBody === true } } as T
   if (method === 'automation.webhook.disable') return { webhook: { enabled: false, includeBody: false } } as T
+  // Orchestration lanes (28 November 2026): three layers in memory, resolved as the daemon does.
+  if (method === 'orchestrator.lanes.get' || method === 'orchestrator.lanes.set' || method === 'session.orchestrator.assignments.set') {
+    if (method === 'session.orchestrator.assignments.set') fixtureLanes.chat = laneRows(params.lanes)
+    else if (method === 'orchestrator.lanes.set') { if (typeof params.projectId === 'string') fixtureLanes.project = laneRows(params.lanes); else fixtureLanes.global = laneRows(params.lanes) }
+    const scope: Array<keyof typeof fixtureLanes> = typeof params.sessionId === 'string' && method !== 'orchestrator.lanes.set' ? ['global', 'project', 'chat'] : typeof params.projectId === 'string' ? ['global', 'project'] : ['global']
+    const merged = new Map<string, Record<string, unknown>>()
+    for (const layer of scope) for (const lane of fixtureLanes[layer]) merged.set(String(lane.id), { ...lane, source: layer })
+    return { lanes: [...merged.values()].map(laneView), source: 'global' } as T
+  }
+  if (method === 'agent.ensureDefaults') return { created: [], agents: agents.filter((agent) => ['agent-claude', 'agent-codex', 'agent-opencode'].includes(agent.id)) } as T
   if (method === 'delegation.list') {
     return { delegations: [...delegationFixtures().values()].filter((item) => item.originSessionId === params.originSessionId).map(delegationWire) } as T
   }

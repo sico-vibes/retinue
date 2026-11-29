@@ -1,8 +1,10 @@
+import { SHOW_THINKING_SETTING, thoughtsByTurn } from './thinking'
 import { systemName } from './platformCopy'
 import { Fragment, useCallback, useContext, useMemo, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import { ProfessionalTabs } from './ProfessionalTabs'
-import { localRemoteSidebar, useWorkMode } from './workMode'
-import { KeyRound, Activity, ArrowDown, Download, UserPlus, Stethoscope, Cable, Clock, Split, SquareTerminal, ListChecks, ListPlus, ArrowUp, ArrowUpRight, ChevronDown, ChevronLeft, ChevronUp, CircleAlert, ClipboardCopy, Code2, FileDown, FileText, FolderOpen, FolderInput, FolderPlus, Hash, Import, Gauge, GitCompare, GitPullRequest, LoaderCircle, MessageCircle, Maximize2, Minimize2, MoreHorizontal, PanelLeft, PanelLeftClose, PanelRight, Paperclip, Plus, RefreshCw, RotateCw, Settings2, ShieldAlert, Sparkles, Square, SquarePen, Terminal, Volume2, VolumeX, X, BriefcaseBusiness } from 'lucide-react'
+import { currentWorkMode, localRemoteSidebar, setWorkMode, useWorkMode } from './workMode'
+import { agentForProvider } from './ProfessionalSidebar'
+import { KeyRound, Users, LayoutList, Activity, ArrowDown, Download, UserPlus, Stethoscope, Cable, Clock, Split, SquareTerminal, ListChecks, ListPlus, ArrowUp, ArrowUpRight, ChevronDown, ChevronLeft, ChevronUp, CircleAlert, ClipboardCopy, Code2, FileDown, FileText, FolderOpen, FolderInput, FolderPlus, Hash, Import, Gauge, GitCompare, GitPullRequest, LoaderCircle, MessageCircle, Maximize2, Minimize2, MoreHorizontal, PanelLeft, PanelLeftClose, PanelRight, Paperclip, Plus, RefreshCw, RotateCw, Settings2, ShieldAlert, Sparkles, Square, SquarePen, Terminal, Volume2, VolumeX, X, BriefcaseBusiness } from 'lucide-react'
 import { outsideSender } from './messageOrigin'
 import { agentLook, SHAPE_LABELS, type BlobLook } from '../blob/look'
 import { MAX_COMPANION_PEERS } from '../blob/companionLayout'
@@ -154,9 +156,10 @@ import { TourHost } from './tour/TourHost'
 import { ContextualHints } from './tour/ContextualHints'
 import { startTour } from './tour/startTour'
 import { ComposerStatus, type LimitLine } from './PromptQueue'
+import { LanesMenu } from './LanesMenu'
 import { AttachMenu, AttachmentTray, MAX_COMPOSER_ATTACHMENTS, MessageAttachments, PermissionModeControl, prepareImageBytes, sessionApprovalMode, type ComposerAttachment } from './ComposerControls'
 import { WorkingMark } from './WorkingMark'
-import { doingNowStep } from './doingNow'
+import { doingNowFor, doingNowStep } from './doingNow'
 import { ProjectsContext, splitProjectTags } from './projectMentions'
 import { ProjectIcon } from './ProjectIcon'
 import { ImportDialog } from './ImportDialog'
@@ -268,8 +271,11 @@ export function App() {
   const changeExperiment = useCallback((name: ExperimentName, enabled: boolean) => setExperiments((current) => ({ ...current, [name]: enabled })), [])
   /** True once the daemon has sent `appearance.style`, retiring the legacy retinue switch. */
   const [followUpSuggestions, setFollowUpSuggestions] = useState(true)
+  // The thinking line (28 November 2026): off until the owner turns it on.
+  const [showThinking, setShowThinking] = useState(false)
   const applyWindowSetting = useCallback((key: string, value: unknown) => {
     if (key === FOLLOW_UP_SETTING) { setFollowUpSuggestions(value !== false); return }
+    if (key === SHOW_THINKING_SETTING) { setShowThinking(value === true); return }
     if (key === 'composer.sendShortcut') { setSendShortcut(normalizeSendShortcut(value)); return }
     if (key === 'shortcuts.bindings') { setShortcutBindings(normalizeBindings(value)); return }
     if (key === BUSY_SEND_SETTING) { setBusyMode(busySendMode(value)); return }
@@ -2930,6 +2936,25 @@ ${fileReferenceText(sentFile)}` : typed
     ...(limitPerConversation ? { onResumeAtReset: setLimitResume, onSnooze: setLimitSnooze } : {}),
   } : null
   const queueWaitNote = sessionBusy ? busyDelivery('steer', false, selectedSession?.state, steerAvailable).reason : null
+  // "Waiting on N subagents" (28 November 2026): the open conversation's own assignments still at work.
+  const activeDelegations = [...delegationLedger.records.values()].filter((record) => record.status === 'queued' || record.status === 'running').sort((a, b) => (b.startedAt ?? b.createdAt ?? '').localeCompare(a.startedAt ?? a.createdAt ?? ''))
+  const waitingProfessional = useWorkMode() === 'professional'
+  // Professional mode's default agents (owner, 28 November 2026, option A): one per coding agent, each with an unused
+  // picture, created by the daemon when the window asks. An older daemon without the method is left alone.
+  const defaultsAsked = useRef(false)
+  useEffect(() => {
+    if (!waitingProfessional || connection !== 'connected' || defaultsAsked.current || !runtimes.some((runtime) => runtimeUsable(runtime))) return
+    defaultsAsked.current = true
+    void rpc<{ created?: unknown[] }>('agent.ensureDefaults', {}).then((result) => { if (result?.created?.length) void refresh() }).catch(() => undefined)
+  }, [waitingProfessional, connection, runtimes, refresh])
+  const thoughts = useMemo(() => showThinking ? thoughtsByTurn(selectedSession) : new Map<string, { text: string; count: number }>(), [showThinking, selectedSession])
+  const waitingLine = activeDelegations.length && selectedSession ? {
+    count: activeDelegations.length,
+    noun: waitingProfessional ? (activeDelegations.length === 1 ? 'subagent' : 'subagents') : (activeDelegations.length === 1 ? 'teammate' : 'teammates'),
+    line: doingNowFor(sessions.find((session) => session.id === activeDelegations[0].sideSessionId)) ?? null,
+    onDetails: () => { const groups = document.querySelectorAll<HTMLElement>('.delegation-group'); const group = groups[groups.length - 1]; if (!group) return; group.scrollIntoView({ block: 'center', behavior: 'smooth' }); if (!group.classList.contains('open')) group.querySelector<HTMLButtonElement>('.delegation-head')?.click() },
+    onStop: async () => { try { await rpc('delegation.cancelGroup', { originSessionId: selectedSession.id, delegationIds: activeDelegations.map((record) => record.id) }) } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) } },
+  } : null
   sendPromptRef.current = sendPrompt
   shortcutHandlers.current = {
     'app.searchProject': () => { if (inDesktop) setProjectSearchOpen(true) },
@@ -3204,11 +3229,23 @@ ${fileReferenceText(sentFile)}` : typed
             <div className="more-menu-wrap" onKeyDown={(event) => { if (event.key === 'Escape') setPlusMenuOpen(false) }}>
               <button data-testid="create-blob" className="icon-button" title="New" aria-label="New project or employee" aria-haspopup="menu" aria-expanded={plusMenuOpen} disabled={connection !== 'connected' || busy} onClick={() => { setCreateMenuOpen(false); setPlusMenuOpen((open) => !open) }}><Plus size={17} /></button>
               {plusMenuOpen && <div className="menu-surface more-menu" role="menu" aria-label="New">
-                <button className="menu-item" role="menuitem" onClick={() => { setPlusMenuOpen(false); openTeam('hire') }}><BriefcaseBusiness size={15} />Hire an employee…</button>
-                <button className="menu-item" role="menuitem" disabled={runtimes.length === 0} onClick={() => { setPlusMenuOpen(false); openCreate() }}><UserPlus size={15} />Create your own employee…</button>
-                <button className="menu-item" role="menuitem" onClick={() => { setPlusMenuOpen(false); setImportOpen(true) }}><Download size={15} />Import conversations…</button>
-                <span className="menu-separator" role="separator" />
-                <button className="menu-item" role="menuitem" onClick={() => { setPlusMenuOpen(false); void openNewProject().then((project) => { if (project) setStaffProject(project) }) }}><FolderPlus size={15} />New project…</button>
+                {professional ? <>
+                  {/* Professional mode (owner, 28 November 2026): no hiring words. A chat starts on a coding agent's default agent. */}
+                  {runtimes.filter((runtime) => runtimeUsable(runtime)).map((runtime) => { const agent = agentForProvider(agents, runtime.id); return <button key={runtime.id} className="menu-item" role="menuitem" disabled={!agent} onClick={() => { setPlusMenuOpen(false); if (agent) { leavePages(); newSession(agent.id) } }}><RuntimeMark provider={runtime.provider} size={15} />New chat with {runtime.displayName ?? runtime.provider}</button> })}
+                  <button className="menu-item" role="menuitem" onClick={() => { setPlusMenuOpen(false); void openNewProject() }}><FolderPlus size={15} />New project…</button>
+                  <button className="menu-item" role="menuitem" onClick={() => { setPlusMenuOpen(false); setTasksOpen(true); setSchedulesOpen(false) }}><ListPlus size={15} />New task…</button>
+                  <button className="menu-item" role="menuitem" onClick={() => { setPlusMenuOpen(false); setImportOpen(true) }}><Download size={15} />Import conversations…</button>
+                  <span className="menu-separator" role="separator" />
+                  <button className="menu-item" role="menuitem" onClick={() => { setPlusMenuOpen(false); setWorkMode('employees') }}><Users size={15} />Switch to Employees mode</button>
+                </> : <>
+                  <button className="menu-item" role="menuitem" onClick={() => { setPlusMenuOpen(false); openTeam('hire') }}><BriefcaseBusiness size={15} />Hire an employee…</button>
+                  <button className="menu-item" role="menuitem" disabled={runtimes.length === 0} onClick={() => { setPlusMenuOpen(false); openCreate() }}><UserPlus size={15} />Create your own employee…</button>
+                  <button className="menu-item" role="menuitem" onClick={() => { setPlusMenuOpen(false); setImportOpen(true) }}><Download size={15} />Import conversations…</button>
+                  <span className="menu-separator" role="separator" />
+                  <button className="menu-item" role="menuitem" onClick={() => { setPlusMenuOpen(false); void openNewProject().then((project) => { if (project) setStaffProject(project) }) }}><FolderPlus size={15} />New project…</button>
+                  <span className="menu-separator" role="separator" />
+                  <button className="menu-item" role="menuitem" onClick={() => { setPlusMenuOpen(false); setWorkMode('professional') }}><LayoutList size={15} />Switch to Professional mode</button>
+                </>}
               </div>}
             </div>
             <div className="more-menu-wrap" onKeyDown={(event) => { if (event.key === 'Escape') { setCreateMenuOpen(false); restoreCreateFocus() } }}>
@@ -3231,7 +3268,8 @@ ${fileReferenceText(sentFile)}` : typed
         <TeamSidebar remoteCount={machines.length} canCreate={runtimeReady} onOpenTeam={(tab) => openTeam(tab)} teamOpen={!!teamPage} onHire={(projectId) => openTeam('hire', projectId)} onAskCeo={(projectId) => void askCeoToStaff(projectId)} onOpenConversation={(agent, session) => { leavePages(); selectAgent(agent); selectConversation(session) }} onStartInProject={(agent, projectId) => { leavePages(); newSession(agent.id, null, projectId) }} selectedSessionId={sideSessionId ?? selectedSession?.id ?? null} onOpenSubbot={openSideConversation} proDevices={professional && machines.length ? { machines, selected: machineView, onOpen: (machine, bot, sessionId) => setMachineView({ machineId: machine.id, botId: bot.id, sessionId }), onReload: () => void reloadMachines(), onNewProject: (machine, mode) => setMachineAction({ kind: 'project', machineId: machine.id, mode }), onStartChat: (machine, bot) => void startRemoteChat(machine, bot) } : undefined} machines={machines.length && !professional ? <MachineGroups bare={localRemoteSidebar()} machines={machines} selected={machineView} onOpen={(machine, bot) => setMachineView({ machineId: machine.id, botId: bot.id })} onNewProject={(machine) => setMachineAction({ kind: 'project', machineId: machine.id })} onManage={(machine) => setMachineAction({ kind: 'manage', machineId: machine.id })} /> : null} banner={!managerOf(agents) && connection === 'connected' ? <ManagerSetupCard runtimes={runtimes.filter((runtime) => runtimeUsable(runtime))} disabled={connection !== 'connected'} onCreate={createOnboardedBlob} openSignal={ceoSetupSignal} /> : null} agents={agents} projects={projects} sessions={sessions} runtimes={runtimes} runtimeLogos={runtimeLogos} sidebarModel={experiments.sidebarModel} botLock={experiments.botLock} connected={connection === 'connected'} now={now} pinnedIds={pins.favorites ?? []} unreadSessionIds={unreadSessionIds} approvalSessionIds={approvalSessionIds} selectedAgentId={activeSelectedAgent?.id ?? null} onOpenSearch={openQuickSwitcher} actions={{
           onSelect: (agent) => { leavePages(); selectAgent(agent) },
           onCreate: (projectId) => openCreate(projectId),
-          onCreateProject: () => void openNewProject().then((project) => { if (project) setStaffProject(project) }),
+          // Professional mode skips "Staff this project?" (owner, 28 November 2026): the project just opens.
+          onCreateProject: () => void openNewProject().then((project) => { if (project && !professional) setStaffProject(project) }),
           onEdit: openEdit,
           onArchive: setArchiveTarget,
           onDeleteBot: setPurgeTarget,
@@ -3308,6 +3346,8 @@ ${fileReferenceText(sentFile)}` : typed
             </div>
           </div>
         </header>
+        {/* Lineage (28 November 2026, after T3 Code): a child conversation says whose it is, fixed under the header. */}
+        {sideSession && (() => { const parentId = sideSession.link?.spawnedFromSessionId ?? sideSession.link?.originSessionId; const parent = parentId ? sessions.find((session) => session.id === parentId) : undefined; const owner = parent ? agents.find((agent) => agent.id === parent.agentId) : undefined; const words = waitingProfessional ? (parent ? `Subagent of ${parent.title?.trim() || 'a chat'}` : 'Subagent') : owner ? `Works for ${owner.name}` : null; return words ? <div className="side-lineage" role="note"><span title={words}>{words}</span><button type="button" className="queue-link" onClick={closeSideConversation}>Back</button></div> : null })()}
 
         <ConnectionBanner state={connection} attempts={reconnectAttempts} failed={reconnectFailed} onRetry={retryConnection} />
 
@@ -3338,7 +3378,7 @@ ${fileReferenceText(sentFile)}` : typed
 ` : ''}Check on ${row.name}'s work on "${row.topic}" and tell me where it stands.`); requestAnimationFrame(() => composerRef.current?.focus()) }} rows={buildDelegationRows(delegationRun, delegationLedger.records, sessions, agents, delegationApprovals, newestLegacyBySide, Date.now(), delegationQuestions)} onOpen={openSideConversation} /></div>
                 const team = item.kind === 'message' ? teamItem(item.value!, item.id) : null
                 const content = item.kind === 'activity-group'
-                  ? (activityDetails || sideSession || !item.items.every((entry) => isMakingImage(entry)) ? <ActivitySummaryLine group={item} onDiff={(path, content) => setDiffViewer({ path, content })} /> : <ImageMakingCards group={item} />)
+                  ? (activityDetails || sideSession || !item.items.every((entry) => isMakingImage(entry)) ? <ActivitySummaryLine group={item} thought={showThinking && item.turnId ? thoughts.get(item.turnId) ?? null : null} onDiff={(path, content) => setDiffViewer({ path, content })} /> : <ImageMakingCards group={item} />)
                   : item.kind === 'message'
                     ? (team && experiments.search && !team.props.id ? <div id={`conversation-message-${encodeURIComponent(item.id)}`}>{team}</div> : team) ?? <MessageItem id={`conversation-message-${encodeURIComponent(item.id)}`} message={item.value!} accent={accent} agentName={agentName} avatar={activeSelectedAgent ? <BlobCanvas decorative color={accent} size={36} look={agentLook(activeSelectedAgent)} label={agentName} /> : undefined} showAvatar={!isUserMessage(item.value) && (index === 0 || isPreviousItemNonMessageOrUser(groupedConversationItems, index))} mood={index === lastAgentIndex ? selectedMood : 'idle'} agents={agents} onOpenReference={openSideConversation} sourceSessionId={selectedSession?.id ?? ''} sourceMessages={sessionMessages} onJumpToMessage={jumpToMessage} onContextMenu={item.value?.role === 'user' && !sideSession ? (event) => openUserMessageMenu(event, item.value!) : undefined} onToggleReaction={experiments.messageActions && !sideSession && item.value?.id ? (emoji) => { void toggleMessageReaction(selectedSession.id, String(item.value!.id), emoji).catch(() => setError('Could not save your reaction. Try again.')) } : undefined} onTroubleshoot={managerOf(agents) && activeSelectedAgent && activeSelectedAgent.systemRole !== 'manager' ? (turnId) => void askCeoToTroubleshoot(selectedSession.id, turnId) : undefined} />
                     : <ActivityItem item={item} onDiff={(path, content) => setDiffViewer({ path, content })} runtime={selectedRuntime} onSignedIn={() => void refresh()} onRetry={item === lastStop ? retryLastStop : undefined} onTroubleshoot={item.activityKind === 'turn' && item.activity?.state !== 'cancelled' && managerOf(agents) && activeSelectedAgent && activeSelectedAgent.systemRole !== 'manager' ? () => void askCeoToTroubleshoot(selectedSession.id, typeof item.activity?.id === 'string' ? item.activity.id : null) : undefined} />
@@ -3391,7 +3431,7 @@ ${fileReferenceText(sentFile)}` : typed
             {farFromBottom && <button type="button" className="jump-latest" aria-label="Back to the latest message" title="Back to the latest message" onClick={() => { const node = messageListRef.current; if (!node) return; stickToBottom.current = true; node.scrollTo({ top: node.scrollHeight, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }) }}><ArrowDown size={15} aria-hidden="true" /></button>}
             {usageTip && <UsageTip tip={usageTip} onDismiss={() => dismissUsageTip(usageTip)} onViewUsage={() => showUsage()} />}
             <div data-tour="composer" className={`composer-box ${composerDropActive ? 'drop-active' : ''}`} onDragOver={(event) => { if (!imagesSupported || !Array.from(event.dataTransfer.items).some((item) => item.kind === 'file')) return; event.preventDefault(); setComposerDropActive(true) }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setComposerDropActive(false) }} onDrop={(event) => { setComposerDropActive(false); if (!imagesSupported) return; const files = Array.from(event.dataTransfer.files); if (!files.length) return; event.preventDefault(); addAttachments(files) }}>
-              <ComposerStatus onInterrupt={turnLive && composer.trim() && !busy ? () => void interruptAndSend() : undefined} items={promptQueue?.items ?? []} paused={promptQueue?.paused ?? false} sessionBusy={sessionBusy} notice={resumeNote ?? deliveryNotice} queueError={queueAction?.error} resuming={queueAction?.resuming} nowMs={queueNowMs} disabled={connection !== 'connected' || queueAction?.pending} limit={limitLine} editing={queueEdit && queueEdit.key === composerKey ? { id: queueEdit.id, onCancel: cancelQueueEdit } : null} botName={agentName} steer={steerAvailable && selectedSession?.state === 'working'} waitNote={queueWaitNote} onResume={resumeQueue} onSendNow={sendQueuedNow} onSteer={(id) => void steerQueued(id)} onStopAndSend={turnLive ? (id) => void stopAndSendQueued(id) : undefined} onEdit={editQueued} onDelete={(id) => { if (queueEdit?.id === id) cancelQueueEdit(); deleteQueued(id) }} onReorder={reorderQueued} onCancelRetry={cancelAutoRetry} />
+              <ComposerStatus onInterrupt={turnLive && composer.trim() && !busy ? () => void interruptAndSend() : undefined} items={promptQueue?.items ?? []} paused={promptQueue?.paused ?? false} sessionBusy={sessionBusy} notice={resumeNote ?? deliveryNotice} queueError={queueAction?.error} resuming={queueAction?.resuming} nowMs={queueNowMs} disabled={connection !== 'connected' || queueAction?.pending} limit={limitLine} editing={queueEdit && queueEdit.key === composerKey ? { id: queueEdit.id, onCancel: cancelQueueEdit } : null} botName={agentName} waiting={waitingLine} steer={steerAvailable && selectedSession?.state === 'working'} waitNote={queueWaitNote} onResume={resumeQueue} onSendNow={sendQueuedNow} onSteer={(id) => void steerQueued(id)} onStopAndSend={turnLive ? (id) => void stopAndSendQueued(id) : undefined} onEdit={editQueued} onDelete={(id) => { if (queueEdit?.id === id) cancelQueueEdit(); deleteQueued(id) }} onReorder={reorderQueued} onCancelRetry={cancelAutoRetry} />
               {replyTarget && <ReplyContextStrip target={replyTarget} onCancel={() => { replyTargetRef.current = null; setReplyTarget(null) }} />}
               <AnnotationTray annotations={annotations} onRemove={(index) => setAnnotations((current) => current.filter((_, position) => position !== index))} />
               <AttachmentTray attachments={attachments} onRemove={removeAttachment} />
@@ -3438,6 +3478,7 @@ ${fileReferenceText(sentFile)}` : typed
               <div className="composer-control-strip" data-tour="controls">
                 <div className="composer-controls-start">
                   <AttachMenu imagesSupported={imagesSupported} imagesDisabled={connection !== 'connected' || busy || !runtimeReady} imageCount={attachments.length} fileDisabled={connection !== 'connected' || busy || !runtimeReady || !selectedSession} onImages={addAttachments} onGenerateImage={generatesImages && connection === 'connected' && !busy && runtimeReady ? askForImage : undefined} onPickFile={() => { void (async () => { try { const path = await selectLocalFile(); if (!path) return; const info = await inspectLocalFile(path); setLocalFile({ fileName: info.fileName, path: info.path, sizeBytes: info.sizeBytes }); setLocalFileError(null) } catch (reason) { setLocalFileError(messageOf(reason)) } })() }} />
+                  {selectedSession && !isDraftSession(selectedSession) && activeSelectedAgent?.systemRole === 'manager' && selectedSession.link?.kind !== 'side' && <LanesMenu sessionId={selectedSession.id} projectId={selectedSession.projectId ?? null} agents={agents} runtimes={runtimes} professional={waitingProfessional} disabled={connection !== 'connected'} />}
                   <StashMenu disabled={connection !== 'connected' || busy} canStash={!!composer.trim() || attachments.some((item) => item.status === 'ready')} onStash={stashDraft} onRestored={restoreStashedDraft} onError={setError} />
                   <PermissionModeControl planOn={planOn} planDisabled={sessionBusy} onPlanChange={(enabled) => void setPlanMode(enabled)} session={selectedSession} agent={activeSelectedAgent} disabled={connection !== 'connected' || activeSelectedAgent?.locked === true} locked={activeSelectedAgent?.locked === true} onSessionUpdated={(updated) => setSnapshot((current) => current ? mergeHydratedSession(current, updated.id, updated) : current)} onAgentUpdated={(updated) => mergeAgent(updated)} onError={(reason) => setError(messageOf(reason))} />
                 </div>
@@ -3622,7 +3663,8 @@ function EmptyConversation({ connected, hasRuntime, hasAgent, runtimeReady, runt
   const canvas = hasAgent ? <BlobCanvas color={accent} size={128} mood={connected ? mood : 'offline'} effectOverscanTop={135} look={look} label={agentName} /> : <BlobCanvas color="#e6e9ee" size={128} mood={connected ? 'idle' : 'offline'} effectOverscanTop={135} label="Frost" />
   const needsRuntimeRecovery = hasAgent && !runtimeReady
   // With no CEO yet, the first hire is the CEO (owner, 16 November 2026): the button opens its form in the sidebar.
-  const hireCeo = connected && !hasAgent && hasRuntime && needsCeo && !!onHireCeo
+  // Professional mode never asks to hire (owner, 28 November 2026): its default agents start chats.
+  const hireCeo = connected && !hasAgent && hasRuntime && needsCeo && !!onHireCeo && currentWorkMode() !== 'professional'
   const heading = !connected ? 'Connect to your local runtime' : needsRuntimeRecovery ? 'Coding agent needs attention' : hasAgent ? `Start a conversation with ${agentName}` : hireCeo ? 'Hire your CEO' : hasRuntime ? `Create your first ${noun}` : 'Find your coding agent'
   const description = !connected ? 'Reconnect to load the latest state.' : needsRuntimeRecovery ? runtimeStatus === 'error' ? 'Update or repair this CLI in Settings → Coding agents, then scan again.' : 'This coding agent is offline. Open Settings → Coding agents and scan again before starting a conversation.' : hasAgent ? 'Your coding agent starts when you send the first message.' : hireCeo ? `Your CEO plans the work with you and hires the rest of your team.` : hasRuntime ? `An ${noun} is a teammate on one of your coding agents.` : 'Scan this computer for Claude Code, Codex or OpenCode.'
   const label = !connected ? 'Try again' : needsRuntimeRecovery ? 'Scan again' : hasAgent ? 'New conversation' : hireCeo ? 'Hire your CEO' : hasRuntime ? `Create your first ${noun}` : 'Scan for agents'

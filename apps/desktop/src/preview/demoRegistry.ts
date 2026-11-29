@@ -31,6 +31,7 @@ const areas: Record<string, string> = {
 
 const demo = (id: string, area: string, label: string, route: string, steps?: readonly Step[]): DemoEntry => ({ id, area, label, url: route, steps })
 const click = (clickText: string): Step => ({ clickText })
+const tap = (selector: string): Step => ({ click: selector })
 const settings = (page: string, query = '') => `/?no-intro&clean&open=settings:${page}${query}`
 const fail = (entry: DemoEntry, method: string, code?: string): DemoEntry => ({
   ...entry, url: `${entry.url}&demo-rpc-error=${method}${code ? `&demo-error-code=${code}` : ''}`,
@@ -88,6 +89,19 @@ export const demoEntries: readonly DemoEntry[] = [
   demo('professional-remote-chat', 'Main shell', 'Professional mode: a chat on another machine opens in a tab, like a local one', '/?no-intro&clean&idle&session=session-codex&agent=agent-codex&machines=2&favicon&mode=professional&open-remote'),
   demo('professional-add-project-menu', 'Main shell', 'Professional mode: add a project here or on another device', '/?no-intro&clean&idle&session=session-codex&agent=agent-codex&machines=2&favicon&mode=professional&pro-menu=project'),
   demo('professional-new-chat-menu', 'Main shell', 'Professional mode: start a chat here or on another device', '/?no-intro&clean&idle&session=session-codex&agent=agent-codex&machines=2&favicon&mode=professional&pro-menu=chat'),
+  // 28 November 2026: orchestration, Lanes, thinking and Professional-mode agents.
+  demo('orchestration-subagents', 'Conversation', 'Professional mode: the orchestrator’s subagents, one working, two done with their last words, one failed; Waiting on 1 subagent above the composer', '/?no-intro&clean&scene=orchestration&mode=professional&favicon'),
+  demo('orchestration-messaged', 'Conversation', 'Employees mode: the same assignments as the Messaged chip, with each reply under its row', '/?no-intro&clean&scene=orchestration'),
+  demo('orchestration-lanes-menu', 'Conversation', 'The Lanes menu in the CEO’s conversation: who does each kind of work', '/?no-intro&clean&scene=orchestration&mode=professional&favicon', [tap('.lanes-trigger')]),
+  demo('orchestration-lanes-unusable', 'Conversation', 'The Lanes menu with a lane whose coding agent is not set up here', '/?no-intro&clean&scene=orchestration&lane-unusable', [tap('.lanes-trigger')]),
+  demo('orchestration-lanes-add', 'Conversation', 'Adding a lane: the work, who does it, the model, the effort and where it applies', '/?no-intro&clean&scene=orchestration&mode=professional&favicon', [tap('.lanes-trigger'), click('Add a lane')]),
+  demo('orchestration-retinue-tools', 'Conversation', 'Retinue’s own tools read as sentences with the Retinue mark', '/?no-intro&clean&scene=orchestration&activity'),
+  demo('orchestration-lineage', 'Conversation', 'A child conversation names its parent under the header', '/?no-intro&clean&scene=orchestration&mode=professional&favicon', [click('Open')]),
+  demo('thinking-line-live', 'Conversation', 'The thinking line while a reply is being written (Settings › Messages)', '/?no-intro&clean&scene=thinking-line&thinking'),
+  demo('thinking-line-settled', 'Conversation', 'The thinking line folded into the summary once the turn ends', '/?no-intro&clean&scene=thinking-line-done&thinking', [click('thought once')]),
+  demo('thinking-line-off', 'Conversation', 'Thinking off (the default): no thinking line', '/?no-intro&clean&scene=thinking-line'),
+  demo('professional-plus-menu', 'Main shell', 'Professional mode: the + menu starts chats, projects and tasks, with no hiring words', '/?no-intro&clean&idle&session=session-codex&agent=agent-codex&mode=professional&favicon', [tap('[data-testid="create-blob"]')]),
+  demo('employees-plus-menu', 'Main shell', 'Employees mode: the + menu, with a switch to Professional mode', '/?no-intro&clean&idle&session=session-codex&agent=agent-codex', [tap('[data-testid="create-blob"]')]),
   demo('professional-device-menu', 'Main shell', 'Professional mode: new chat, folder or clone on one device', '/?no-intro&clean&idle&session=session-codex&agent=agent-codex&machines=2&favicon&mode=professional&pro-menu=device'),
   demo('professional-remote-folder', 'Main shell', 'Professional mode: open a folder on another machine', '/?no-intro&clean&idle&session=session-codex&agent=agent-codex&machines=2&favicon&mode=professional&remote-project=folder'),
   demo('professional-remote-clone', 'Main shell', 'Professional mode: clone a repository on another machine', '/?no-intro&clean&idle&session=session-codex&agent=agent-codex&machines=2&favicon&mode=professional&remote-project=clone'),

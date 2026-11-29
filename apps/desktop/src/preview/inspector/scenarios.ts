@@ -69,6 +69,8 @@ export const GROUPS: Group[] = [
     scene('user-messages', 'Your own messages', 'Short.', 'Short, long, attachments, comments on a reply, reactions, a reply to a message, and a message from another app.'),
     scene('overflow', 'Worst cases for layout', 'One unbroken word', 'A very long title, an unbroken word, wide code and a 14-column table. Nothing should push the window wider.'),
     scene('thinking', 'Thinking and plans', 'That is the plan'),
+    scene('thinking-line', 'The thinking line, live', 'npm test -- export', 'Turned on with ?thinking (Settings › Messages); one quiet line above the work.', { url: '/?scene=thinking-line&thinking' }),
+    scene('thinking-line-done', 'The thinking line, settled', 'Safari drops the download', 'Folds into the summary once the turn ends.', { url: '/?scene=thinking-line-done&thinking' }),
     scene('notices', 'Every notice', 'And a normal reply', 'Limits, context resets, images, a pull request, retries, setup scripts and a restored copy.'),
     { id: 'messages-links', title: 'Links and a table of projects', url: '/?preset=message-links', expect: 'dicebear' },
     { id: 'messages-images', title: 'Generated images', url: '/?preset=generated-image&session=session-codex&agent=agent-codex', expect: "couldn't be generated" },
@@ -114,6 +116,7 @@ export const GROUPS: Group[] = [
   ] },
   { id: 'team', title: 'Teams and helpers', description: 'Employees working with employees.', scenarios: [
     scene('team', 'Assignments in every state', 'Research the picker', 'Running, waiting for a slot, waiting for a busy employee, done, failed, stopped and interrupted.'),
+    scene('orchestration', 'The orchestrator’s subagents and lanes', 'Fixed-width settings dialog', 'One working, two done with their last words, one failed; the Lanes button in the composer.'),
     scene('chips', 'Team messages', 'Pololo found it', 'Sent, failed, waiting for approval, a question, a reply and a new employee.'),
     { id: 'team-live', title: 'A real-looking team conversation', url: '/?session=session-team-leader&agent=agent-codex&idle', expect: 'Pololo found it' },
     { id: 'team-side', title: 'A side conversation', url: '/?open=side:session-team-side&agent=agent-codex', expect: 'UI research done' },

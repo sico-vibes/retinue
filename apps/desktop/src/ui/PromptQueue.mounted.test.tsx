@@ -231,6 +231,20 @@ describe('ComposerStatus', () => {
     expect(host.querySelectorAll('.queue-item')).toHaveLength(2)
   })
 
+  it('says what an idle conversation waits on, with Details and a confirmed Stop (28 November 2026)', async () => {
+    const onDetails = vi.fn(); const onStop = vi.fn(async () => {})
+    status({ sessionBusy: true, waiting: { count: 2, noun: 'subagents', line: 'Editing App.tsx', onDetails, onStop } })
+    expect(q('.composer-status-waiting')).toBeNull()
+    status({ sessionBusy: false, waiting: { count: 2, noun: 'subagents', line: 'Editing App.tsx', onDetails, onStop } })
+    expect(q('.composer-status-waiting-text')?.textContent).toBe('Waiting on 2 subagents · Editing App.tsx')
+    click([...host.querySelectorAll<HTMLButtonElement>('.composer-status-waiting button')].find((button) => button.textContent === 'Details')!)
+    expect(onDetails).toHaveBeenCalled()
+    click([...host.querySelectorAll<HTMLButtonElement>('.composer-status-waiting button')].find((button) => button.textContent === 'Stop')!)
+    expect(onStop).not.toHaveBeenCalled()
+    click([...host.querySelectorAll<HTMLButtonElement>('.composer-status-waiting button')].find((button) => button.textContent === 'Stop all 2')!)
+    expect(onStop).toHaveBeenCalled()
+  })
+
   it('says when the queue is paused, when a message failed and when a retry is waiting', () => {
     const failed = [item({ id: 'a', text: 'first', status: 'failed', error: 'The provider refused.' })]
     const handlers = status({ items: failed, paused: true })

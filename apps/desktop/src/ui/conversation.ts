@@ -261,12 +261,14 @@ export function groupConversationActivity(items: ConversationItem[], live?: bool
 /** "Ran 3 commands · used 2 tools · searched the web · edited 1 file" */
 export function activitySummary(group: ActivityGroup) {
   const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
-  const line = [
+  const clauses = [
     group.subagents ? `started ${plural(group.subagents, 'sub-agent', 'sub-agents')}` : '',
     group.commands ? `ran ${plural(group.commands, 'command', 'commands')}` : '',
     group.tools ? `used ${plural(group.tools, 'tool', 'tools')}` : '',
     group.searches ? `searched the web${group.searches > 1 ? ` ${group.searches} times` : ''}` : '',
     group.files ? `edited ${plural(group.files, 'file', 'files')}` : '',
-  ].filter(Boolean).join(' · ')
+  ].filter(Boolean)
+  // At most three clauses, then a count (28 November 2026, after T3 Code): a long turn still reads at a glance.
+  const line = (clauses.length > 3 ? [...clauses.slice(0, 3), `+${clauses.length - 3} more`] : clauses).join(' · ')
   return line ? `${line[0].toUpperCase()}${line.slice(1)}` : plural(group.items.length, 'step', 'steps')
 }

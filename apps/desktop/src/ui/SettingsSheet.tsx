@@ -1,3 +1,5 @@
+import { SHOW_THINKING_SETTING } from './thinking'
+import { currentWorkMode } from './workMode'
 import { startAtLoginLabel } from './platformCopy'
 import { AboutPage } from './AboutPage'
 import { EXPERIMENTS, DEFAULT_EXPERIMENTS, type Experiments, type ExperimentName } from './experiments'
@@ -56,7 +58,7 @@ import { DEFAULT_SOUND_VOLUME } from '../blob/soundVolume'
 import { applySoundPrefs, previewSoundVolume, saveSoundsEnabled, saveSoundVolume as persistSoundVolume, soundPrefsFromSettings, subscribeSoundPrefs } from './soundPrefs'
 import { focusModeFromSettings, saveFocusMode, subscribeFocusMode } from './companionPrefs'
 import { clearCompanionPosition } from './companionPositions'
-import { useEntityNoun } from './vocabulary'
+import { managerTitle, useEntityNoun } from './vocabulary'
 import { useThemeStyle } from '../blob/retinue'
 import './retinueUi.css'
 
@@ -80,7 +82,7 @@ const NAV: Array<{ label: string; tabs: SettingsTab[] }> = [
   ] },
   { label: 'Work', tabs: [
     { label: 'Chat', icon: MessageSquare, pages: [{ id: 'Chat', label: 'Messages' }] },
-    { label: 'CEO', icon: BriefcaseBusiness, pages: [{ id: 'Manager', label: 'CEO' }] },
+    { get label() { return managerTitle(currentWorkMode()) }, icon: BriefcaseBusiness, pages: [{ id: 'Manager', get label() { return managerTitle(currentWorkMode()) } }] },
     { label: 'Coding agents', icon: Bot, pages: [{ id: 'Agents', label: 'Agents' }, { id: 'Accounts', label: 'Accounts' }, { id: 'Providers', label: 'Providers' }, { id: 'Pi', label: 'Pi' }] },
     { label: 'Memory', icon: Brain, pages: [{ id: 'Memory', label: 'Memory' }] },
     { label: 'Skills', icon: Wand2, pages: [{ id: 'Skills', label: 'Skills' }] },
@@ -223,6 +225,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
   const [readSignIns, setReadSignIns] = useState(false)
   // Wave 3 (17 November 2026): the context blocks before the owner's words, off for one release to compare.
   const [followUpSuggestions, setFollowUpSuggestions] = useState(true)
+  const [showThinking, setShowThinking] = useState(false)
   const [contextFirst, setContextFirst] = useState(false)
   const [sendShortcut, setSendShortcut] = useState<SendShortcut>('enter')
   const [bindings, setBindings] = useState<ShortcutBindings>({})
@@ -258,6 +261,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
       setBindings(normalizeBindings(settings['shortcuts.bindings']))
       setReadSignIns(settings['usage.readCliSignIns'] === true)
       setFollowUpSuggestions(settings[FOLLOW_UP_SETTING] !== false)
+      setShowThinking(settings[SHOW_THINKING_SETTING] === true)
       setContextFirst(settings['prompts.contextFirst'] === true)
       setDisabledRuntimes(Array.isArray(settings['runtimes.disabled']) ? (settings['runtimes.disabled'] as unknown[]).filter((item): item is string => typeof item === 'string') : [])
       if (typeof settings['companion.openAtStartup'] === 'boolean') setCompanionOpenAtStartup(settings['companion.openAtStartup'])
@@ -683,6 +687,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
             </SettingsGroup>
             <SettingsGroup title="Conversations">
               <SettingsRow label="Show follow-up suggestions" hint="Suggests a next message after a reply.">{pageSwitch('Show follow-up suggestions', followUpSuggestions, FOLLOW_UP_SETTING, setFollowUpSuggestions)}</SettingsRow>
+              <SettingsRow label="Show the model's thinking" hint="One quiet line under the work while a reply is being written. It stays on this computer; paired devices never get it.">{pageSwitch("Show the model's thinking", showThinking, SHOW_THINKING_SETTING, setShowThinking)}</SettingsRow>
               <SettingsRow label="Agent activity" hint="What the coding agent did during a reply, as one line you can open.">{pageSwitch('Agent activity', activityDetails, 'experimental.activityDetails', (next) => onActivityDetailsChange?.(next))}</SettingsRow>
               {featureRow('messageActions')}
               {featureRow('changeReview')}
