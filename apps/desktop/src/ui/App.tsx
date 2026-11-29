@@ -2945,7 +2945,7 @@ ${fileReferenceText(sentFile)}` : typed
   useEffect(() => {
     if (!waitingProfessional || connection !== 'connected' || defaultsAsked.current || !runtimes.some((runtime) => runtimeUsable(runtime))) return
     defaultsAsked.current = true
-    void rpc<{ created?: unknown[] }>('agent.ensureDefaults', {}).then((result) => { if (result?.created?.length) void refresh() }).catch(() => undefined)
+    void rpc<{ agents?: unknown[] }>('agent.ensureDefaults', {}).then((result) => { if (result?.agents?.length) void refresh() }).catch(() => undefined)
   }, [waitingProfessional, connection, runtimes, refresh])
   const thoughts = useMemo(() => showThinking ? thoughtsByTurn(selectedSession) : new Map<string, { text: string; count: number }>(), [showThinking, selectedSession])
   const waitingLine = activeDelegations.length && selectedSession ? {

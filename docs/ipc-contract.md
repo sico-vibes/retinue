@@ -94,6 +94,7 @@ Events:
 | `session.new` | `{ "agentId"?: string, "runtimeId"?: string, "projectPath": string, "projectId"?: string, "title"?: string }` | Exactly one of `agentId` or `runtimeId` is required. Agent selection derives its runtime; legacy runtime-only creation leaves `agentId:null`. `projectId` opens the conversation in that registered project's folder (it replaces `projectPath`): `not_found` for an unknown project, `invalid_argument` ("That project has no folder on this computer.") when it has no folder. The session is stamped with the project, and sessions (`session.get`, the snapshot, `session.changed`) carry `projectId` and `projectName` (null for none). |
 | `agent.list` | `{ "includeArchived"?: boolean, "runtimeId"?: string }` | `{ "agents": Agent[] }`; active agents by default, ordered by runtime and sort position. |
 | `agent.get` | `{ "agentId": string }` | `{ "agent": Agent }`; returns active or archived agent. |
+| `agent.ensureDefaults` | `{}` | `{ "agents": Agent[] }`; one bot per installed coding agent for Professional mode, made or adopted by this call, empty when nothing was needed. Desktop-only; the remote gateway refuses it. Rules and the `defaultFor` field below. |
 | `agent.create` | `{ "name": string, "runtimeId": string, "description"?: string, "instructions"?: string, "color"?: string, "outfit"?: Outfit, "model"?: string|null, "thinking"?: string|null, "serviceTier"?: string|null, "approvalMode"?: "ask"|"auto"|"bypass"|null, "customArgs"?: string[], "customEnv"?: object, "maxConcurrency"?: integer, "defaultProject"?: string|null }` | `{ "agent": Agent }`; appends an active agent for the runtime. Outfit is `auto`, `none`, `party-hat`, `beanie`, `crown`, `sunglasses`, `round-glasses`, `bow`, `scarf`, `witch-hat`, or `santa-hat`; omitted outfit defaults to `auto`. |
 | `agent.update` | `{ "agentId": string, "name"?: string, "runtimeId"?: string, "description"?: string, "instructions"?: string, "color"?: string, "outfit"?: Outfit, "model"?: string|null, "thinking"?: string|null, "serviceTier"?: string|null, "approvalMode"?: "ask"|"auto"|"bypass"|null, "customArgs"?: string[], "customEnv"?: object, "maxConcurrency"?: integer, "defaultProject"?: string|null }` | `{ "agent": Agent }`; omitted fields remain unchanged, explicit nullable fields clear their values, and archived agents cannot be edited. |
 | `permissions.policy.get` | `{}` | `{ "defaultMode": "ask"|"auto", "perAgent": [{"agentId": string, "mode": "ask"|"auto"|"bypass"|null, "effectiveMode": "ask"|"auto"|"bypass"}] }`. |
@@ -1160,3 +1161,38 @@ plan card and then the progress.
 row in Settings › Providers are the Director's lane; this is the contract they use.
 A daemon that does not know these methods answers `unsupported`, and an older
 window ignores the event.
+
+## Default bots (28 November 2026)
+
+**Professional mode has one bot per coding agent.** `agent.ensureDefaults {}` makes
+or adopts them and returns `{agents}`: the bots that became the default in this
+call, empty when every installed coding agent already had one. It is idempotent,
+creates nothing when every agent already has a bot, and is `never` for a remote
+device (`apps/desktop/src/remote/tiers.json`).
+
+**The field.** `defaultFor` is on every Agent DTO (`agent.get`, `agent.list`, the
+snapshot, every `agent.changed`): the runtime id the bot is the default for, or
+`null`. `agent.create` accepts it (a non-string, an empty string, more than 64
+characters, or a runtime that is not installed is `invalid_argument`/`not_found`).
+`agent.update` never moves it, so a renamed or edited default stays recognised.
+One bot per runtime answers for it; a second claim or create is `conflict`.
+
+**The rules, in order** (`crates/retinue-daemon/src/default_bots.rs`). A coding
+agent whose default the owner deleted is recorded in `agent_default_tombstones`
+keyed by **provider**, so an updated CLI with a new runtime id stays deleted and
+`agent.ensureDefaults` never makes one again; a purged default writes that row in
+`agent.purge`'s own transaction. Then: an existing default is left alone; a bot the
+owner already has on that runtime is adopted (nothing is created, and its own look
+is left alone); otherwise a bot named after the coding agent is made, with no model
+and no approval mode of its own, so it starts at Ask rather than the Full access an
+owner-made bot gets, and it wears the first shipped portrait (`photo-01`…`photo-80`,
+the files in `apps/desktop/src/blob/photos/`) that no bot wears, tracked within the
+call, so two defaults made together never share one. One default per coding agent,
+not per installed copy. A coding agent or runtime that is switched
+off is skipped, and gets its default when the owner turns it on. If the name is
+already held by a bot on another runtime, that coding agent is left without a
+default rather than renaming the owner's bot.
+
+**Who is affected.** The window's Professional mode calls this once on show and
+uses `defaultFor` to tell a default bot from one the owner made; a daemon without
+the method answers `unsupported` to an older window that never calls it.

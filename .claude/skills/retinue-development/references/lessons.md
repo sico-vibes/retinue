@@ -2,6 +2,12 @@
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this file; if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-11-28 - Backend - Bots the app creates for the owner must not go through `agent_create_from_rpc`
+- **Symptom:** writing `agent.ensureDefaults` (one default bot per coding agent), the obvious helper was `agent_create_from_rpc` in `main.rs`; reusing it would have made a bot with Full access and cost a multi-second catalog probe.
+- **Cause:** that helper is the *owner's* create path. It inserts `approvalMode: "bypass"` for every new bot, calls `provider_gate::refuse_off_runtime`, and does a `catalog::Mode::Fresh` read. A bot the app makes on its own behalf should start at Ask and needs no catalog read: it sets no model, so the runtime's default applies.
+- **Fix:** call `st.db.agent_create(&fields)` directly with `approvalMode` absent (it inherits `permissions.default_mode`, Ask) and broadcast the returned events yourself. Also: `ensure_name_free` is global across runtimes, so a bot named after a coding agent can be `AgentConflict` when the owner already used that name - skip that coding agent, never rename their bot.
+- **Avoid:** before reusing a daemon helper, read whether it writes policy (approval mode, gates) or does network work. `default_bots.rs` is the reference for an app-made bot.
+
 ## 2026-11-28 · Daemon · `session.changed` is keyed `id`, and a conversation title now has a provenance
 - **Symptom:** a new test waited for `session.changed` and asserted `payload["sessionId"]`; it was `null` although the title had changed.
 - **Cause:** `session.changed` sends `session_event_summary`, whose conversation key is `id` (`session_event_summary_locked`, `retinue-storage/src/lib.rs`), while events the daemon builds inline (for example `turn.completed`) use `sessionId`. Read the summary query before asserting an event's fields.
@@ -1408,6 +1414,12 @@ The computer's screen (`computer.view`, `computer.rs`) is the first route on the
 # Lessons (living log)
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this file; if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
+
+## 2026-11-28 - Backend - Bots the app creates for the owner must not go through `agent_create_from_rpc`
+- **Symptom:** writing `agent.ensureDefaults` (one default bot per coding agent), the obvious helper was `agent_create_from_rpc` in `main.rs`; reusing it would have made a bot with Full access and cost a multi-second catalog probe.
+- **Cause:** that helper is the *owner's* create path. It inserts `approvalMode: "bypass"` for every new bot, calls `provider_gate::refuse_off_runtime`, and does a `catalog::Mode::Fresh` read. A bot the app makes on its own behalf should start at Ask and needs no catalog read: it sets no model, so the runtime's default applies.
+- **Fix:** call `st.db.agent_create(&fields)` directly with `approvalMode` absent (it inherits `permissions.default_mode`, Ask) and broadcast the returned events yourself. Also: `ensure_name_free` is global across runtimes, so a bot named after a coding agent can be `AgentConflict` when the owner already used that name - skip that coding agent, never rename their bot.
+- **Avoid:** before reusing a daemon helper, read whether it writes policy (approval mode, gates) or does network work. `default_bots.rs` is the reference for an app-made bot.
 
 ## 2026-11-17 · Rust · `value["key"]` on a `&mut Value` inserts a null key
 

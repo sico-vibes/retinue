@@ -1006,7 +1006,7 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     for (const layer of scope) for (const lane of fixtureLanes[layer]) merged.set(String(lane.id), { ...lane, source: layer })
     return { lanes: [...merged.values()].map(laneView), source: 'global' } as T
   }
-  if (method === 'agent.ensureDefaults') return { created: [], agents: agents.filter((agent) => ['agent-claude', 'agent-codex', 'agent-opencode'].includes(agent.id)) } as T
+  if (method === 'agent.ensureDefaults') return { agents: [] } as T
   if (method === 'delegation.list') {
     return { delegations: [...delegationFixtures().values()].filter((item) => item.originSessionId === params.originSessionId).map(delegationWire) } as T
   }

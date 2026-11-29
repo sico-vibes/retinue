@@ -54,6 +54,8 @@ The owner approved generating a PNG from the Nuphos reference family first, then
 3. The UI call in `apps/desktop/src/tauri.ts`, mirrored in `apps/desktop/src/preview/fixtureBridge.ts` (fixture behaviour) and `apps/desktop/src/remote/remoteTauri.ts` (a refusing stub if native-only); the parity tests check all three export the same names.
 4. Document it in `docs/ipc-contract.md`.
 
+   The method list in `docs/remote/PROTOCOL.md` is generated (`npx vite-node scripts/print-remote-tiers.mjs`) and no test compares it, so it drifts silently: add or move the row by hand when the worktree has no `node_modules`, and keep the never-remote rows together in `tiers.json` so the generated table keeps its grouping.
+
    **A live-only event** (content that must never be stored) cannot simply skip `db.push_event`: both event sockets forward only `sequence > after`. Use `AppState::emit_live(marker_kind, marker, kind, payload)`, which stores a content-free marker row for the sequence, broadcasts the payload live, and exposes the content through an RPC (see `follow_up.rs` and the 2026-11-21 lesson).
 
 ## Add a task RPC or a board change (22 October 2026)

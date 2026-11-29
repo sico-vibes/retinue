@@ -216,6 +216,8 @@ export interface Agent extends JsonRecord {
   computerWorkplace?: boolean
   /** May put icons and emoji in tables and lists (owner, 14 November 2026). */
   replyIcons?: boolean
+  /** The runtime this bot is the default for in Professional mode, or null (28 November 2026). */
+  defaultFor?: string | null
   /** Phase 1A: the default project for new conversations (null = none); bots work in every project. */
   projectId?: string | null
   /** Phase 1A: the project of the bot's most recent conversation, the first default for a new one. */

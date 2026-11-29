@@ -41,6 +41,10 @@ mod catalog;
 mod accounts;
 // 11 November 2026: the main providers are always on, the rest behind switches.
 mod provider_gate;
+// 28 November 2026: one default bot per coding agent, for Professional mode.
+mod default_bots;
+#[cfg(test)]
+mod default_bots_tests;
 mod custom_models;
 mod diagnostics;
 // Test-only: a test's own data folder and a quiet environment (plan idea 5).
@@ -1678,6 +1682,10 @@ async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Value, Dispat
             st.db.agent_list(include,runtime).map(|agents|json!({"agents":secrets::with_refs_all(st,json!(agents))})).map_err(agent_error)
         }
         "agent.get" => { let id=p["agentId"].as_str().ok_or_else(||derr("invalid_argument","agentId is required",StatusCode::BAD_REQUEST))?; st.db.agent_get(id).map(|agent|json!({"agent":secrets::with_refs(st,agent)})).map_err(agent_error) }
+        // 28 November 2026: Professional mode asks for one bot per coding agent.
+        // The window may call this in either mode; the daemon never learns which
+        // one (`default_bots.rs`).
+        "agent.ensureDefaults" => default_bots::ensure(st).await,
         "permissions.policy.get" => { let default=st.db.default_approval_mode().map_err(agent_error)?;let agents=st.db.agent_list(false,None).map_err(agent_error)?;let per_agent=agents.iter().map(|a|json!({"agentId":a["id"],"mode":a["approvalMode"],"effectiveMode":a["effectiveApprovalMode"]})).collect::<Vec<_>>();Ok(json!({"defaultMode":default,"perAgent":per_agent})) }
         "manager.get" => st.db.manager_agent().map(|manager| json!({"manager": manager})).map_err(agent_error),
         "manager.profile.list" | "manager.profile.set" | "manager.profile.delete" | "manager.playbook.get" | "manager.playbook.history" | "manager.playbook.set" | "manager.playbook.revert" => knowledge::rpc(st, method, &p).await,
