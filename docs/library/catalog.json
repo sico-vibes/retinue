@@ -1,8 +1,8 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "8660281e",
-  "documentCount": 478,
+  "revision": "d80e898b",
+  "documentCount": 479,
   "assets": [
     {
       "source": "scripts/docs-library.mjs",
@@ -6574,7 +6574,7 @@
       "title": "Retinue daemon IPC contract (v1)",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "1a6009117200d58b33335fc934088c50e41bf951143814b8e29d71784d19266d",
+      "sha256": "b84bad38d0a41a2568d20c011d5c5677ad0beb8f92ea19e704e14d0bbde86383",
       "headings": [
         {
           "id": "update-commands",
@@ -6639,6 +6639,11 @@
         {
           "id": "t3-additions-26-october-2026",
           "text": "T3 additions (26 October 2026)",
+          "level": 3
+        },
+        {
+          "id": "the-daemons-terminal-28-november-2026-lane-b",
+          "text": "The daemon's terminal (28 November 2026, lane B)",
           "level": 3
         },
         {
@@ -6859,6 +6864,11 @@
         {
           "id": "installing-and-updating-the-coding-agent-clis-21-november-2026",
           "text": "Installing and updating the coding-agent CLIs (21 November 2026)",
+          "level": 2
+        },
+        {
+          "id": "default-bots-28-november-2026",
+          "text": "Default bots (28 November 2026)",
           "level": 2
         }
       ]
@@ -25479,6 +25489,31 @@
       ]
     },
     {
+      "id": "project/releases/0.2.0-beta.16",
+      "source": "docs/releases/0.2.0-beta.16.md",
+      "title": "Retinue 0.2.0-beta.16",
+      "section": "Release notes",
+      "status": "Release note",
+      "sha256": "2a16843ef5489c826f877a320e73ba678797f58d4e9997cf862ebd9cdebb0859",
+      "headings": [
+        {
+          "id": "new",
+          "text": "New",
+          "level": 2
+        },
+        {
+          "id": "changed",
+          "text": "Changed",
+          "level": 2
+        },
+        {
+          "id": "installation",
+          "text": "Installation",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "project/releases/0.2.0-beta.2",
       "source": "docs/releases/0.2.0-beta.2.md",
       "title": "Retinue 0.2.0-beta.2",
@@ -26244,7 +26279,7 @@
       "title": "Retinue remote protocol (v1)",
       "section": "Remote specifications",
       "status": "Remote specification",
-      "sha256": "2985adf7b491008e8106b6c079d06a78df76b2dad992fe7025b4b905e977324d",
+      "sha256": "73163420fe60d78136485958a1fe668ac50188ad14c44af5b52d8cd423c16459",
       "headings": [
         {
           "id": "1-scope-and-non-goals",
