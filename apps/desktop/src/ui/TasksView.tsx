@@ -16,6 +16,7 @@ import { TaskImageStrip } from './TaskImageStrip'
 import { SCHEDULE_OUTCOME_LABEL, TASK_STATE_LABEL, taskStateLabel, assignableAgents, dispatchMessage, elapsedLabel, newIdempotencyKey, scheduleSummary } from './taskModel'
 import { useTasks, type TaskInput } from './useTasks'
 import './tasks.css'
+import { useWorkMode } from './workMode'
 
 export interface TasksViewProps {
   agents: readonly Agent[]
@@ -129,6 +130,7 @@ function TaskDetailDialog({ task, agents, projects, connected, nowMs, board, onC
   const project = projects.find((item) => item.id === task.projectId)
   useEffect(() => { let live = true; void board.runs(task.id).then((list) => { if (live) setRuns(list) }).catch(() => undefined); return () => { live = false } }, [task.id, task.version]) // eslint-disable-line react-hooks/exhaustive-deps
   const latest = useMemo(() => runs.slice().sort((a, b) => b.attempt - a.attempt)[0] ?? null, [runs])
+  const runWith = useWorkMode() === 'professional' ? 'Run with' : 'Employee'
   const run = async (action: () => Promise<unknown>) => { setWorking(true); setFailure(null); try { await action() } catch (reason) { setFailure(rpcFailure(reason).message) } finally { setWorking(false) } }
   const when = (value?: string | null) => value ? new Date(value).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : null
   const took = task.startedAt ? elapsedLabel(task.startedAt, task.completedAt, nowMs) : null
@@ -138,7 +140,7 @@ function TaskDetailDialog({ task, agents, projects, connected, nowMs, board, onC
       <header className="task-dialog-head"><h2 id="task-detail-title">{task.title}</h2><span className={`task-state tone-${state}`}>{taskStateLabel(task)}</span></header>
       <div className="task-detail-content">
       <dl className="task-facts">
-        {assignee && <><dt>Employee</dt><dd>{assignee.name}</dd></>}
+        {assignee && <><dt>{runWith}</dt><dd>{assignee.name}</dd></>}
         {project && <><dt>Project</dt><dd>{project.name}</dd></>}
         {task.startedAt && <><dt>Started</dt><dd>{when(task.startedAt)}</dd></>}
         {took && <><dt>{task.completedAt ? 'Took' : 'Running for'}</dt><dd>{took}</dd></>}

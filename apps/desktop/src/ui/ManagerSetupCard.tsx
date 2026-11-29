@@ -1,4 +1,6 @@
 // Sidebar setup stays available until a Manager exists.
+import { currentWorkMode, useWorkMode } from './workMode'
+import { managerTitle } from './vocabulary'
 import { useEffect, useRef, useState } from 'react'
 import { BriefcaseBusiness } from 'lucide-react'
 import type { Agent, Runtime } from '../types'
@@ -24,7 +26,7 @@ export function ManagerSetupCard({ runtimes, disabled, onCreate, openSignal = 0 
     nameInput.current?.focus()
     nameInput.current?.select()
   }, [openSignal, open])
-  const [name, setName] = useState('CEO')
+  const [name, setName] = useState(() => currentWorkMode() === 'professional' ? 'Orchestrator' : 'CEO')
   const [runtimeId, setRuntimeId] = useState(runtimes[0]?.id ?? '')
   const [busy, setBusy] = useState(false)
   const selectedRuntimeId = runtimes.find((runtime) => runtime.id === runtimeId)?.id ?? runtimes[0]?.id ?? ''
@@ -36,12 +38,14 @@ export function ManagerSetupCard({ runtimes, disabled, onCreate, openSignal = 0 
       await onCreate(draft)
     } finally { setBusy(false) }
   }
-  return <section ref={card} className="manager-setup" aria-label="Set up your CEO">
+  const professional = useWorkMode() === 'professional'
+  const title = managerTitle(professional ? 'professional' : 'employees', false)
+  return <section ref={card} className="manager-setup" aria-label={`Set up your ${title}`}>
     <header>
       <span className="manager-setup-icon" aria-hidden="true"><BriefcaseBusiness size={14} /></span>
-      <strong>Meet your CEO</strong>
+      <strong>Meet your {title}</strong>
     </header>
-    <p>Plans the work with you across every employee. It has Full access on this device, and team changes need your approval.</p>
+    <p>{professional ? 'Plans the work with you and hands parts to other agents, using the lanes you set. It has Full access on this device.' : 'Plans the work with you across every employee. It has Full access on this device, and team changes need your approval.'}</p>
     {!selectedRuntimeId && <p role="status">No coding agent is ready yet.</p>}
     {!open
       ? <button type="button" className="primary-button small" disabled={disabled || !selectedRuntimeId} onClick={() => setOpen(true)}>Set it up</button>
@@ -50,7 +54,7 @@ export function ManagerSetupCard({ runtimes, disabled, onCreate, openSignal = 0 
         <div className="settings-field"><span>Coding agent</span><Select ariaLabel="Coding agent" variant="field" value={selectedRuntimeId} disabled={disabled || busy || !selectedRuntimeId} onChange={setRuntimeId} options={runtimes.map((runtime) => ({ value: runtime.id, label: providerBrand(runtime.provider).name, provider: runtime.provider }))} /></div>
         <div className="manager-setup-actions">
           <button type="button" className="ghost-button small" onClick={() => setOpen(false)}>Cancel</button>
-          <button type="button" className="primary-button small" disabled={busy || disabled || !selectedRuntimeId} onClick={() => void create()}>{busy ? 'Setting up…' : 'Create CEO'}</button>
+          <button type="button" className="primary-button small" disabled={busy || disabled || !selectedRuntimeId} onClick={() => void create()}>{busy ? 'Setting up…' : `Create ${title}`}</button>
         </div>
       </div>}
   </section>

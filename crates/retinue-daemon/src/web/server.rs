@@ -361,6 +361,11 @@ async fn events_loop(mut socket: WebSocket, daemon: AppState) {
     if !send_json(&mut socket, complete).await {
         return;
     }
+    // 28 November 2026 (Lane W): terminal frames ride the same socket on their
+    // own channel, exactly as on the daemon's own listener. They are live only:
+    // sending one never moves `after`, and a lagged tab is sent one gap per
+    // terminal so it can ask for `terminal.state` instead of losing its socket.
+    let mut frames = daemon.terminal.subscribe();
     loop {
         tokio::select! {
             item = live.recv() => match item {
@@ -375,6 +380,23 @@ async fn events_loop(mut socket: WebSocket, daemon: AppState) {
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                     let _ = send_json(&mut socket, replay_gap(&json!({"replayAvailable": false}))).await;
                     break;
+                }
+                Err(_) => break,
+            },
+            frame = frames.recv() => match frame {
+                Ok(frame) => {
+                    let value = serde_json::to_value(&frame).unwrap_or(Value::Null);
+                    if !send_json(&mut socket, value).await {
+                        break;
+                    }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                    for gap in daemon.terminal.gap_frames() {
+                        let value = serde_json::to_value(&gap).unwrap_or(Value::Null);
+                        if !send_json(&mut socket, value).await {
+                            return;
+                        }
+                    }
                 }
                 Err(_) => break,
             },

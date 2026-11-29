@@ -9,7 +9,7 @@
 //! holds a host and a path only — never a user, a password or a token — and it is the one project
 //! field that crosses to another machine.
 
-use super::{params, project_rows, push_team_event, validate_project_icon, Connection, SecondsFormat, Storage, StorageError, TransactionBehavior, Utc};
+use super::{params, project_rows, push_team_event, validate_lanes, validate_project_icon, Connection, SecondsFormat, Storage, StorageError, TransactionBehavior, Utc};
 use serde_json::{json, Value};
 
 /// Additive and idempotent, like every other `ensure_*` schema.
@@ -121,6 +121,26 @@ impl Storage {
         match icon {
             Some(icon) => tx.execute("UPDATE projects SET overrides_json=json_set(CASE WHEN json_valid(overrides_json) THEN overrides_json ELSE '{}' END,'$.icon',json(?2)),updated_at=?3 WHERE id=?1", params![id, icon.to_string(), now])?,
             None => tx.execute("UPDATE projects SET overrides_json=json_remove(CASE WHEN json_valid(overrides_json) THEN overrides_json ELSE '{}' END,'$.icon'),updated_at=?2 WHERE id=?1", params![id, now])?,
+        };
+        let project = project_rows(&tx)?.into_iter().find(|project| project["id"] == id).ok_or(StorageError::AgentNotFound)?;
+        let event = push_team_event(&tx, "project.changed", &json!({"action":"updated","project":project}))?;
+        tx.commit()?;
+        Ok((project, vec![event]))
+    }
+    /// This project's lane presets, stored in its overrides: `Some(lanes)` overrides
+    /// the global `orchestrator.lanes` list for this project and `None` goes back to
+    /// it. Stored-only like the icon, so `project.update` never sets or clears it and
+    /// `orchestrator.lanes.set` is the one writer.
+    pub fn project_set_lanes(&self, id: &str, lanes: Option<&Value>) -> Result<(Value, Vec<Value>), StorageError> {
+        let lanes = lanes.map(validate_lanes).transpose()?;
+        let mut c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)", [id], |r| r.get(0))?;
+        if !exists { return Err(StorageError::AgentNotFound); }
+        let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+        match lanes {
+            Some(lanes) => tx.execute("UPDATE projects SET overrides_json=json_set(CASE WHEN json_valid(overrides_json) THEN overrides_json ELSE '{}' END,'$.lanes',json(?2)),updated_at=?3 WHERE id=?1", params![id, lanes.to_string(), now])?,
+            None => tx.execute("UPDATE projects SET overrides_json=json_remove(CASE WHEN json_valid(overrides_json) THEN overrides_json ELSE '{}' END,'$.lanes'),updated_at=?2 WHERE id=?1", params![id, now])?,
         };
         let project = project_rows(&tx)?.into_iter().find(|project| project["id"] == id).ok_or(StorageError::AgentNotFound)?;
         let event = push_team_event(&tx, "project.changed", &json!({"action":"updated","project":project}))?;

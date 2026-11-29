@@ -1,5 +1,6 @@
 // OpenUI mounts its own Inspect widget (a floating dog button) in development builds; Retinue never shows it.
 ;(globalThis as Record<symbol, unknown>)[Symbol.for('openui.devtools.autoMount')] = true
+import { platform, setPlatform } from './transport/platform'
 import React, { Suspense } from 'react'
 import ReactDOM from 'react-dom/client'
 import { App } from './ui/App'
@@ -7,7 +8,7 @@ import { DictationBubble } from './ui/DictationBubble'
 import { WindowFrame } from './ui/WindowFrame'
 import { startWindowBackdrop } from './ui/windowBackdrop'
 import { watchFrameStrain } from './ui/frameStrain'
-import { mainWindowReady, previewMode } from './tauri'
+import { inDesktop, mainWindowReady, platformCapabilities, previewMode } from './tauri'
 import './ui/hazeTuning'
 import './ui/fonts/system/system.css'
 import './ui/theme.css'
@@ -40,6 +41,9 @@ const companionWindow = new URLSearchParams(window.location.search).has('compani
 const WebGate = import.meta.env.MODE === 'web' ? React.lazy(() => import('./web/WebGate')) : null
 // The native frosted backdrop belongs to the main window only (the helper also skips the companion).
 if (!dictation) startWindowBackdrop()
+// What this window system allows (Linux, 28 November 2026): Wayland cannot float or place the companion, so
+// its settings say so. A shell too old to answer reports `os: 'web'` and changes nothing.
+if (inDesktop) void platformCapabilities().then((caps) => { if (caps.os !== 'web') setPlatform({ kind: platform().kind, windowPlacement: caps.positionWindows && caps.alwaysOnTop }) })
 // Haze's frosted sheets use their solid colour while frames are long (frameStrain.ts).
 if (!dictation) watchFrameStrain()
 

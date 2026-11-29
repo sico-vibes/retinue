@@ -354,6 +354,33 @@ function fileNameOf(path: string): string {
   return segments.length > 0 ? segments[segments.length - 1] : path
 }
 
+/**
+ * A one-line message preview as a device may read it: every word that is wholly a
+ * host path is cut to its last two segments, with the punctuation around it kept
+ * (28 November 2026, orchestration B1 — the same rule `turn.error` follows).
+ */
+function messagePreview(text: string): string {
+  return text.split(' ').map(previewWord).join(' ')
+}
+
+function previewWord(word: string): string {
+  const characters = Array.from(word)
+  const start = characters.findIndex(isPathPart)
+  if (start < 0) return word
+  let end = start
+  for (let index = characters.length - 1; index >= start; index--) {
+    if (isPathPart(characters[index])) { end = index + 1; break }
+  }
+  const body = characters.slice(start, end).join('')
+  if (!isAbsolutePath(body)) return word
+  return characters.slice(0, start).join('') + reducedPath(body) + characters.slice(end).join('')
+}
+
+/** The characters a path's own body is made of, a sentence mark or quote being around it. */
+function isPathPart(character: string): boolean {
+  return /[A-Za-z0-9]/.test(character) || '\\/:_-'.includes(character)
+}
+
 function argCount(entry: unknown): unknown {
   return { argCount: Array.isArray(entry) ? entry.length : 0 }
 }
@@ -379,6 +406,7 @@ type FieldPolicy =
   | 'pathTail'
   | 'toolDetail'
   | 'toolTitle'
+  | 'messagePreview'
 
 /** The title a remote device sees in place of a tool's real one (FIX39 item 17). */
 const GENERIC_TOOL_TITLE = 'Tool'
@@ -417,6 +445,12 @@ function fieldPolicy(path: readonly string[]): FieldPolicy {
     // Wave 13: an assignment's isolated copy names the host's repository and folder, so it never leaves.
     case 'worktree':
       return 'drop'
+    // 28 November 2026 (orchestration, B1): an assignment's brief and its child's
+    // reply are message content a device may read, so a host path inside either is
+    // cut the same way `turn.error` is.
+    case 'briefPreview':
+    case 'replyPreview':
+      return 'messagePreview'
     case 'settings':
       return path.length === 1 ? 'settings' : 'default'
     case 'detail': {
@@ -440,7 +474,16 @@ function fieldPolicy(path: readonly string[]): FieldPolicy {
 }
 
 function redactNode(value: unknown, path: readonly string[], options: RedactOptions): unknown {
-  if (Array.isArray(value)) return value.map((entry) => redactNode(entry, [...path, '[]'], options))
+  if (Array.isArray(value)) {
+    // 28 November 2026 (orchestration, B7): the model's thinking never reaches a
+    // device, whatever its kind. A `messages` row with `role: "thinking"` is
+    // dropped, a linked machine included.
+    const messages = path.length >= 1 && path[path.length - 1] === 'messages'
+    const items = messages
+      ? value.filter((entry) => !(entry && typeof entry === 'object' && (entry as Record<string, unknown>).role === 'thinking'))
+      : value
+    return items.map((entry) => redactNode(entry, [...path, '[]'], options))
+  }
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {}
     for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
@@ -466,6 +509,9 @@ function redactNode(value: unknown, path: readonly string[], options: RedactOpti
           continue
         case 'pathTail':
           out[key] = typeof entry === 'string' ? reducedPath(entry) : redactNode(entry, childPath, options)
+          continue
+        case 'messagePreview':
+          out[key] = typeof entry === 'string' ? messagePreview(entry) : redactNode(entry, childPath, options)
           continue
         case 'toolDetail':
           // A machine link reads the work log; a value that is a host path inside
@@ -710,6 +756,10 @@ function redactEventPayload(type: string, payload: unknown, options: RedactOptio
  * keys. Anything not on EVENT_POLICY returns `null` (for example
  * `tool.changed`, `hook.observed`, `exec.options.*`, `settings.changed`).
  *
+ * A thinking delta, and a completed thinking message, are dropped whole for every
+ * device kind (28 November 2026, orchestration B7): the model's own words never
+ * travel, a linked machine included.
+ *
  * A `linked` type is one the host sends to a phone, tablet or browser only. This
  * client is only ever one of those, and it cannot see the kind of the device it
  * runs as, so it accepts them; the host refuses them to anything else.
@@ -721,5 +771,14 @@ export function redactEventForRemote(event: unknown, options: RedactOptions = {}
   if (typeof type !== 'string') return null
   const policy = EVENT_POLICY[type]
   if (policy !== 'allow' && policy !== 'linked') return null
+  if (isThinkingEvent(type, envelope.payload)) return null
   return { ...envelope, payload: redactEventPayload(type, envelope.payload, options) }
+}
+
+function isThinkingEvent(type: string, payload: unknown): boolean {
+  const body = ownKeys(payload)
+  if (!body) return false
+  if (type === 'message.delta') return body.role === 'thinking'
+  if (type === 'message.completed') return body.role === 'thinking' || ownKeys(body.message)?.role === 'thinking'
+  return false
 }

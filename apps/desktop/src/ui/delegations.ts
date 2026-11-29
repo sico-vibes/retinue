@@ -36,6 +36,12 @@ export type DelegationRecord = {
   silent?: boolean
   /** What must be true for the assignment to count as done, when it was given one. */
   doneGoal?: string | null
+  /** The start of the child's final reply, cut and redacted by the daemon (28 November 2026). */
+  replyPreview?: string | null
+  /** The orchestration lane this work belongs to ("backend"), and what the child ran. */
+  role?: string | null
+  provider?: string | null
+  model?: string | null
 }
 
 const STATUSES: readonly DelegationStatus[] = ['queued', 'running', 'completed', 'failed', 'cancelled', 'interrupted']
@@ -63,6 +69,7 @@ export function normalizeDelegation(raw: unknown): DelegationRecord | null {
     queueReason: value.queueReason === 'busy' || value.queueReason === 'slots' ? value.queueReason : null,
     silent: value.silent === true,
     doneGoal: text(value.doneGoal),
+    replyPreview: text(value.replyPreview), role: text(value.role), provider: text(value.provider), model: text(value.model),
   }
 }
 
@@ -155,6 +162,11 @@ export type DelegationRowModel = {
   asking?: boolean
   /** True when the daemon's ledger recorded this assignment; false for an older message read from the conversation. */
   recorded: boolean
+  /** The start of the child's final reply, when the daemon recorded one. */
+  reply?: string | null
+  /** The lane ("backend") and the model the child ran, when recorded. */
+  role?: string | null
+  model?: string | null
 }
 
 /** A delegation notice found in the conversation (a message the daemon wrote when it sent the brief or could not). */
@@ -259,7 +271,7 @@ export function buildDelegationRows(notices: readonly DelegationNotice[], record
       const bucket: DelegationBucket = approval ? 'approval' : record.status === 'running' ? 'working' : record.status === 'completed' ? 'done' : record.status
       // A teammate that asked the owner a question keeps its assignment open; say so instead of "Needs approval".
       const asking = approval && !!sideSessionId && questionSessions.has(sideSessionId)
-      return { ...base, asking, bucket, label: asking ? 'Has a question' : bucket === 'queued' ? queuedLabel(record.queueReason) : bucket === 'done' && record.silent ? 'Done, nothing to report' : bucket === 'working' ? doingNowFor(sideSession) ?? BUCKET_LABEL.working : BUCKET_LABEL[bucket], startedAt: parse(record.startedAt ?? record.createdAt), endedAt: parse(record.finishedAt), preview: record.briefPreview, doneGoal: record.doneGoal ?? null, error: record.error, workspacePath: record.workspacePath, worktree: record.worktree, recorded: true }
+      return { ...base, asking, bucket, label: asking ? 'Has a question' : bucket === 'queued' ? queuedLabel(record.queueReason) : bucket === 'done' && record.silent ? 'Done, nothing to report' : bucket === 'working' ? doingNowFor(sideSession) ?? BUCKET_LABEL.working : BUCKET_LABEL[bucket], startedAt: parse(record.startedAt ?? record.createdAt), endedAt: parse(record.finishedAt), preview: record.briefPreview, reply: record.replyPreview ?? null, role: record.role ?? null, model: record.model ?? null, doneGoal: record.doneGoal ?? null, error: record.error, workspacePath: record.workspacePath, worktree: record.worktree, recorded: true }
     }
     const startedAt = parse(notice.createdAt)
     const fallback = { ...base, startedAt, endedAt: null, preview: notice.text, error: notice.failed ? notice.text : null, workspacePath: sideSession?.projectPath ?? null, worktree: null, recorded: false }

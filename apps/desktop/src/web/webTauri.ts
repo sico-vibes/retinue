@@ -1,9 +1,10 @@
 // Retinue Web's stand-in for `src/tauri.ts` (owner, 28 November 2026; AGENTS.md "Retinue Web"), wired by the
 // `../tauri` alias in `vite.web.config.ts`. It is the full main window in the owner's own browser on this
 // computer, so `inDesktop` is true and every daemon call goes to the daemon's loopback web listener
-// (`webTransport.ts`). What only the desktop shell can do (windows, tray, dialogs, dictation, updates, the
-// terminal) answers as the phone client does: a harmless empty value where a caller expects one, or
-// "use the desktop app" for an action. `webTauri.parity.test.ts` fails when an export goes missing.
+// (`webTransport.ts`). The terminal is the daemon's own (Lane W), so a tab runs one too. What only the
+// desktop shell can do (windows, tray, dialogs, dictation, updates) answers as the phone client does: a
+// harmless empty value where a caller expects one, or "use the desktop app" for an action.
+// `webTauri.parity.test.ts` fails when an export goes missing.
 
 import { parsePermissionsPolicy, type PermissionsPolicy } from '../approvalContract'
 import type { UsageAnalyticsRequest } from '../analyticsTypes'
@@ -66,7 +67,12 @@ function publishConnection(status: WebConnectionStatus): void {
 function ensureSubscription(): void {
   if (unsubscribe) return
   unsubscribe = openEvents({
-    onEvent: (event) => { if (typeof event.sequence === 'number') cursor = Math.max(cursor, event.sequence); for (const handler of [...eventHandlers]) handler(event) },
+    // A live frame (the daemon's terminal) is outside the replay window: it is delivered as it is and
+    // never moves the cursor, whose value is normally the frame's own sequence (Lane W).
+    onEvent: (event) => {
+      if (event.live !== true && typeof event.sequence === 'number') cursor = Math.max(cursor, event.sequence)
+      for (const handler of [...eventHandlers]) handler(event)
+    },
     onStatus: publishConnection,
     onResync: () => { void resyncFromSnapshot() },
   }, () => cursor)
@@ -306,19 +312,41 @@ export async function listenForSpeechDownload(handler: (progress: { modelId: str
   return () => undefined
 }
 
-// The terminal lives in the desktop shell today; a daemon-side terminal for the browser is a later phase (docs/research/terminal/).
-export type TerminalShell = 'powershell' | 'pwsh' | 'cmd'
-export type TerminalOpened = { id: string; pid: number | null; shell: string; cwd: string }
-export type TerminalInfo = TerminalOpened & { running: boolean; exitCode: number | null }
+// The terminal is the daemon's own (Lane W, 28 November 2026), so a signed-in tab runs one through
+// `/v1/rpc` and receives its four live frames on the tab's `/v1/events` socket.
+export type TerminalShell = 'powershell' | 'pwsh' | 'cmd' | 'git-bash' | 'sh' | 'bash' | 'zsh' | 'fish'
+export type TerminalStatus = 'running' | 'exited'
+export type TerminalOpened = { id: string; sessionId: string; projectPath: string; cwd: string; shell: string; cols: number; rows: number; status: TerminalStatus; pid: number | null; exitCode: number | null; startedAt: string }
+export type TerminalInfo = TerminalOpened & { running: boolean }
 export type TerminalOutput = { id: string; seq: number; data: string }
 export type TerminalExit = { id: string; exitCode: number | null }
-export async function terminalOpen(projectPath: string, options: { cwd?: string | null; shell?: TerminalShell; cols?: number; rows?: number } = {}): Promise<TerminalOpened> { void projectPath; void options; throw notAvailable() }
-export async function terminalWrite(id: string, data: string): Promise<void> { void id; void data; throw notAvailable() }
-export async function terminalResize(id: string, cols: number, rows: number): Promise<void> { void id; void cols; void rows; throw notAvailable() }
-export async function terminalClose(id: string): Promise<void> { void id; throw notAvailable() }
-export async function terminalList(): Promise<TerminalInfo[]> { return [] }
-export async function listenForTerminalOutput(handler: (output: TerminalOutput) => void): Promise<UnlistenFn> { void handler; return () => undefined }
-export async function listenForTerminalExit(handler: (exit: TerminalExit) => void): Promise<UnlistenFn> { void handler; return () => undefined }
+export type TerminalGap = { id: string; from: number; to: number }
+export type TerminalChanged = { id: string; status: TerminalStatus | 'closed' }
+export type TerminalState = { terminal: TerminalOpened; history: string; seq: number }
+export async function terminalOpen(sessionId: string, options: { cwd?: string | null; shell?: TerminalShell; cols?: number; rows?: number } = {}): Promise<TerminalOpened> {
+  const reply = await rpc<{ terminal: TerminalOpened }>('terminal.open', { sessionId, cwd: options.cwd ?? null, shell: options.shell ?? null, cols: options.cols ?? null, rows: options.rows ?? null })
+  return reply.terminal
+}
+export async function terminalWrite(id: string, data: string): Promise<void> { await rpc('terminal.write', { id, data }) }
+export async function terminalResize(id: string, cols: number, rows: number): Promise<void> { await rpc('terminal.resize', { id, cols, rows }) }
+export async function terminalClose(id: string): Promise<void> { await rpc('terminal.close', { id }) }
+export async function terminalList(sessionId?: string | null): Promise<TerminalInfo[]> {
+  const reply = await rpc<{ terminals?: TerminalOpened[] }>('terminal.list', sessionId ? { sessionId } : {})
+  return (reply.terminals ?? []).map((terminal) => ({ ...terminal, running: terminal.status === 'running' }))
+}
+export async function terminalState(id: string): Promise<TerminalState> { return rpc<TerminalState>('terminal.state', { id }) }
+export async function listenForTerminalOutput(handler: (output: TerminalOutput) => void): Promise<UnlistenFn> {
+  return listenForDaemonEvents((event) => { if (event.type === 'terminal.output') handler(event.payload as TerminalOutput) })
+}
+export async function listenForTerminalExit(handler: (exit: TerminalExit) => void): Promise<UnlistenFn> {
+  return listenForDaemonEvents((event) => { if (event.type === 'terminal.exit') handler(event.payload as TerminalExit) })
+}
+export async function listenForTerminalGap(handler: (gap: TerminalGap) => void): Promise<UnlistenFn> {
+  return listenForDaemonEvents((event) => { if (event.type === 'terminal.gap') handler(event.payload as TerminalGap) })
+}
+export async function listenForTerminalChanged(handler: (change: TerminalChanged) => void): Promise<UnlistenFn> {
+  return listenForDaemonEvents((event) => { if (event.type === 'terminal.changed') handler(event.payload as TerminalChanged) })
+}
 
 /** Retinue Web has no native window, so there is no frosted backdrop to apply or read. */
 const NO_WEB_BACKDROP: WindowBackdrop = { effect: 'none', active: false, transparencyOff: false, reason: 'Not running in the desktop app.' }
@@ -326,7 +354,7 @@ export async function mainWindowReady(): Promise<void> { /* Retinue Web has no n
 export async function applyWindowBackdrop(enabled: boolean, dark: boolean): Promise<WindowBackdrop> { void enabled; void dark; return NO_WEB_BACKDROP }
 export async function windowBackdropState(): Promise<WindowBackdrop> { return NO_WEB_BACKDROP }
 
-/** A browser tab has no desktop window, so it claims no window abilities. */
+/** A browser tab has no desktop window, so it claims no window abilities; its terminal is the daemon's. */
 export type PlatformCapabilities = {
   os: string
   sessionType: 'win32' | 'x11' | 'wayland' | 'unknown'
@@ -334,7 +362,8 @@ export type PlatformCapabilities = {
   alwaysOnTop: boolean
   globalShortcuts: boolean
   positionWindows: boolean
+  terminal: boolean
 }
 export async function platformCapabilities(): Promise<PlatformCapabilities> {
-  return { os: 'web', sessionType: 'unknown', glass: false, alwaysOnTop: false, globalShortcuts: false, positionWindows: false }
+  return { os: 'web', sessionType: 'unknown', glass: false, alwaysOnTop: false, globalShortcuts: false, positionWindows: false, terminal: true }
 }

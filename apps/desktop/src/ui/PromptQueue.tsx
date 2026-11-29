@@ -154,7 +154,24 @@ export interface LimitLine {
  * is nothing to say (no queue, no usage limit, no pause, retry or notice), so an
  * idle composer has no blank strip above the input.
  */
-export function ComposerStatus({ items, paused, sessionBusy, notice, queueError, resuming, limit, editing, nowMs, disabled, onResume, onCancelRetry, onInterrupt, ...queue }: Omit<QueueBannerProps, 'editingId'> & {
+/** Children still at work while this conversation is idle (28 November 2026, after T3 Code's "Waiting on N subagents"). */
+export type WaitingLine = { count: number; noun: string; line: string | null; onDetails: () => void; onStop?: () => Promise<void> }
+
+function Waiting({ waiting, disabled }: { waiting: WaitingLine; disabled?: boolean }) {
+  const [asking, setAsking] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const stop = async () => { setBusy(true); try { await waiting.onStop?.() } finally { setBusy(false); setAsking(false) } }
+  return <span className="composer-status-waiting" role="status"><span className="composer-status-waiting-text" title={waiting.line ?? undefined}>Waiting on {waiting.count} {waiting.noun}{waiting.line ? ` · ${waiting.line}` : ''}</span>
+    <button type="button" className="queue-link" onClick={waiting.onDetails}>Details</button>
+    {waiting.onStop && (asking
+      ? <><button type="button" className="queue-link danger" disabled={disabled || busy} onClick={() => void stop()}>{busy ? 'Stopping…' : `Stop ${waiting.count === 1 ? 'it' : `all ${waiting.count}`}`}</button><button type="button" className="queue-link" disabled={busy} onClick={() => setAsking(false)}>Keep</button></>
+      : <button type="button" className="queue-link" disabled={disabled} onClick={() => setAsking(true)}>Stop</button>)}
+  </span>
+}
+
+export function ComposerStatus({ items, paused, sessionBusy, notice, queueError, resuming, limit, editing, nowMs, disabled, onResume, onCancelRetry, onInterrupt, waiting, ...queue }: Omit<QueueBannerProps, 'editingId'> & {
+  /** Children (subagents or teammates) still working while this conversation is idle. */
+  waiting?: WaitingLine | null
   /** Stop the running turn, wait for it to end, then send what is in the box as a fresh message. Absent when there is nothing to send. */
   onInterrupt?: () => void
   paused: boolean
@@ -170,13 +187,15 @@ export function ComposerStatus({ items, paused, sessionBusy, notice, queueError,
   const failed = items.filter((item) => item.status === 'failed').length
   const retrying = items.some((item) => item.kind === 'retry')
   const interrupt = sessionBusy && onInterrupt && !editing
-  const line = !!(limit || editing || interrupt || paused || resuming || retrying || notice || queueError)
+  const showWaiting = !!waiting && waiting.count > 0 && !sessionBusy
+  const line = !!(limit || editing || interrupt || paused || resuming || retrying || notice || queueError || showWaiting)
   if (!items.length && !line) return null
   const armed = !!limit && limit.resumes && !limit.snoozed
   return <div className="composer-status" role="group" aria-label="Delivery status">
     {line && <div className="composer-status-line">
       {limit && <span className="composer-status-limit" role="status"><b>Usage limit</b> · {limit.at ? `${armed ? 'resumes' : 'resets'} ${limit.at}` : 'reset time unknown'}{limit.snoozed ? ' · snoozed' : ''}</span>}
       {editing && <span className="composer-status-editing" role="status">Editing a queued message<button type="button" className="queue-link" onClick={editing.onCancel}>Cancel</button></span>}
+      {showWaiting && <Waiting waiting={waiting!} disabled={disabled} />}
       {(paused || resuming) && <span className="composer-status-paused" role="status">{failed ? 'Paused: a message could not be sent' : 'Paused until you resume'}<button type="button" className="queue-link" disabled={disabled || resuming} onClick={onResume}>{resuming ? 'Resuming?' : 'Resume'}</button></span>}
       {retrying && <span className="composer-status-retry" role="status">Retrying automatically{onCancelRetry && <button type="button" className="queue-link" disabled={disabled} onClick={onCancelRetry}>Cancel</button>}</span>}
       {queueError ? <span className="composer-status-feedback composer-file-error" role="alert">{queueError}</span> : notice && <span className="composer-status-feedback composer-status-note" title={notice} role="status">{notice}</span>}

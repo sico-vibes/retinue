@@ -144,6 +144,10 @@ describe('the sidebar order', () => {
     const groups = groupBotsByProject([agent('a', 'A', 'p2'), agent('b', 'B'), agent('c', 'C', 'p1'), agent('d', 'D', 'gone')], projects)
     expect(groups.map((group) => [group.name, group.agents.map((item) => item.id)])).toEqual([['One', ['c']], ['Two', ['a']], ['No project', ['b', 'd']]])
   })
+  it('puts the default agents with no project in a Direct group before No project (28 November 2026)', () => {
+    const groups = groupBotsByProject([{ ...agent('x', 'Claude'), defaultFor: 'rt-claude' } as Agent, agent('b', 'B')], [])
+    expect(groups.map((group) => [group.name, group.agents.map((item) => item.id)])).toEqual([['Direct', ['x']], ['No project', ['b']]])
+  })
   it('a finished conversation settles only when read and an hour old', () => {
     const now = Date.parse('2026-10-31T12:00:00Z')
     const old = new Date(now - SETTLE_AFTER_MS - 1000).toISOString()

@@ -25,6 +25,16 @@ describe('assignment rows', () => {
   })
 })
 
+describe('orchestration fields (28 November 2026)', () => {
+  it('carries the reply preview, the lane and the model from the daemon to the row', () => {
+    const raw = { ...record({}), workspace: { path: null, worktree: null }, replyPreview: 'All green.', role: 'backend', provider: 'codex', model: 'gpt-6.2-sol' }
+    const parsed = normalizeDelegation(raw)!
+    expect([parsed.replyPreview, parsed.role, parsed.provider, parsed.model]).toEqual(['All green.', 'backend', 'codex', 'gpt-6.2-sol'])
+    const row = buildDelegationRows([notice], new Map([['d1', parsed]]), [], [], new Set(), new Map(), Date.now())[0]!
+    expect([row.reply, row.role, row.model]).toEqual(['All green.', 'backend', 'gpt-6.2-sol'])
+  })
+})
+
 describe('daemon records', () => {
   // The quiet flag and the goal must survive the trip from the daemon (wave 12 shipped without them).
   it('keeps the quiet flag and the done goal', () => {

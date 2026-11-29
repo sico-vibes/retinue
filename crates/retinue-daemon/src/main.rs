@@ -41,6 +41,10 @@ mod catalog;
 mod accounts;
 // 11 November 2026: the main providers are always on, the rest behind switches.
 mod provider_gate;
+// 28 November 2026: one default bot per coding agent, for Professional mode.
+mod default_bots;
+#[cfg(test)]
+mod default_bots_tests;
 mod custom_models;
 mod diagnostics;
 // Test-only: a test's own data folder and a quiet environment (plan idea 5).
@@ -81,6 +85,9 @@ mod external;
 mod tasks;
 // FIX47: the durable ledger of Manager assignments into side conversations.
 mod delegations;
+// 28 November 2026 (orchestration): lane presets, the CEO's routing block, and the
+// answer a conversation remembers.
+mod orchestrator;
 mod backup;
 mod memory;
 mod questions;
@@ -91,6 +98,7 @@ mod skills;
 mod suggestions;
 // 21 November 2026: the composer's follow-up suggestion, held in memory only.
 mod follow_up;
+mod model_title;
 mod commands;
 // Wave 12, part F: the Doctor's read-only checks and their safe fixes.
 mod doctor;
@@ -109,6 +117,10 @@ mod worktree_attach;
 mod workspace;
 // Lane 7: the local dev servers one conversation started (`preview.servers`).
 mod preview;
+// 28 November 2026 (lane B): the daemon's own terminal. Its output lives on its
+// own live-only channel, never on `events`, so it is never persisted and never
+// reaches a paired device.
+mod terminal;
 // FIX45: the actual repository changes of a conversation's project folder.
 mod repository;
 mod git_ops;
@@ -266,6 +278,9 @@ struct AppState {
     /// 21 November 2026: the agent installs this boot has run, and the one job
     /// each provider may have at a time. Memory only.
     agent_install: Arc<agent_install::Installs>,
+    /// 28 November 2026 (lane B): the daemon's terminal sessions, their replay
+    /// rings and the live-only frame channel. Memory only, never remote.
+    terminal: Arc<terminal::Terminals>,
 }
 
 /// Whether the window's first request has arrived (21 November 2026).
@@ -358,6 +373,7 @@ impl AppState {
             if self.deleted_sessions.lock().await.contains(id) { return; }
         }
         let Ok((sequence, event_id, _)) = self.db.push_event(marker_kind, &marker) else { return };
+        self.terminal.note_sequence(sequence);
         let _ = self.events.send(EventEnvelope {
             v: 1,
             event_id,
@@ -370,6 +386,9 @@ impl AppState {
     /// The one way an event reaches the log and the live sockets.
     fn persist_event(&self, kind: &str, payload: &Value) {
         if let Ok((sequence, event_id, timestamp)) = self.db.push_event(kind, payload) {
+            // Lane B: live terminal frames carry the current global sequence as
+            // context only, so the socket keeps it current without a read per frame.
+            self.terminal.note_sequence(sequence);
             let _ = self.events.send(EventEnvelope {
                 v: 1,
                 event_id,
@@ -382,6 +401,7 @@ impl AppState {
     }
     fn broadcast_persisted(&self, events: Vec<Value>) {
         for event in events {
+            self.terminal.note_sequence(event["sequence"].as_u64().unwrap_or(0));
             let _ = self.events.send(EventEnvelope { v:1,event_id:event["eventId"].as_str().unwrap_or("").to_owned(),sequence:event["sequence"].as_u64().unwrap_or(0),timestamp:event["timestamp"].as_str().unwrap_or("").to_owned(),event_type:event["type"].as_str().unwrap_or("").to_owned(),payload:event["payload"].clone() });
         }
     }
@@ -1572,6 +1592,9 @@ async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Value, Dispat
         "automation.create" | "automation.list" | "automation.get" | "automation.update" | "automation.pause" | "automation.resume" | "automation.delete" | "automation.run_now" | "automation.runs" | "automation.preview" => automations::rpc(st, method, &p).await,
         "task.create" | "task.list" | "task.get" | "task.update" | "task.dispatch" | "task.unassign" | "task.reorder" | "task.cancel" | "task.stop" | "task.review" | "task.runs" | "task.image" | "task.checkBack" => tasks::rpc(st, method, &p).await,
         "delegation.list" | "delegation.cancel" | "delegation.cancelGroup" => delegations::rpc(st, method, &p).await,
+        // 28 November 2026 (orchestration): the Lanes menu and the answer a
+        // conversation remembers. Desktop only; both are `never` in tiers.json.
+        "orchestrator.lanes.get" | "orchestrator.lanes.set" | "session.orchestrator.assignments.set" => orchestrator::rpc(st, method, &p).await,
         "memory.list" | "memory.get" | "memory.create" | "memory.update" | "memory.approve" | "memory.delete" | "memory.restore" => memory::rpc(st, method, &p).await,
         // Section D: connectors. Desktop only, `never` remote.
         "connector.list" | "connector.add" | "connector.update" | "connector.remove" | "connector.test" | "connector.tools" | "connector.tool.rule" => connectors::rpc(st, method, &p).await,
@@ -1659,6 +1682,10 @@ async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Value, Dispat
             st.db.agent_list(include,runtime).map(|agents|json!({"agents":secrets::with_refs_all(st,json!(agents))})).map_err(agent_error)
         }
         "agent.get" => { let id=p["agentId"].as_str().ok_or_else(||derr("invalid_argument","agentId is required",StatusCode::BAD_REQUEST))?; st.db.agent_get(id).map(|agent|json!({"agent":secrets::with_refs(st,agent)})).map_err(agent_error) }
+        // 28 November 2026: Professional mode asks for one bot per coding agent.
+        // The window may call this in either mode; the daemon never learns which
+        // one (`default_bots.rs`).
+        "agent.ensureDefaults" => default_bots::ensure(st).await,
         "permissions.policy.get" => { let default=st.db.default_approval_mode().map_err(agent_error)?;let agents=st.db.agent_list(false,None).map_err(agent_error)?;let per_agent=agents.iter().map(|a|json!({"agentId":a["id"],"mode":a["approvalMode"],"effectiveMode":a["effectiveApprovalMode"]})).collect::<Vec<_>>();Ok(json!({"defaultMode":default,"perAgent":per_agent})) }
         "manager.get" => st.db.manager_agent().map(|manager| json!({"manager": manager})).map_err(agent_error),
         "manager.profile.list" | "manager.profile.set" | "manager.profile.delete" | "manager.playbook.get" | "manager.playbook.history" | "manager.playbook.set" | "manager.playbook.revert" => knowledge::rpc(st, method, &p).await,
@@ -2084,6 +2111,8 @@ async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Value, Dispat
                 st.knowledge.forget(id);
                 st.skills.forget(id);
                 st.emit("session.deleted", json!({"sessionId":id})).await;
+                // Lane B (28 November 2026): a shell lives with its conversation.
+                terminal::close_for_session(st, id);
                 // The conversation's copied images go with it.
                 if let Ok(dir) = message_images_dir(st) {
                     for file in &attachment_files {
@@ -2116,6 +2145,10 @@ async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Value, Dispat
         "session.pr.create" => pull_request::create(st,&p).await,
         // DELEGATION item 4: where this conversation is working, read-only.
         "session.workspace" => workspace::rpc(st, &p).await,
+        // Lane B (28 November 2026): the daemon's own terminal. Every method is
+        // `never` remote, and its frames travel on a channel the remote gateway
+        // never subscribes to.
+        "terminal.list" | "terminal.open" | "terminal.state" | "terminal.write" | "terminal.resize" | "terminal.close" => terminal::rpc(st, method, &p).await,
         // Lane 7: the loopback dev servers this conversation started, read-only.
         "preview.servers" => preview::servers(st, &p).await,
         "session.new" => new_session(st, p).await,
@@ -2425,6 +2458,11 @@ async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Value, Dispat
             if k.starts_with("mcp.external.") {
                 return Err(derr("invalid_argument", "use external.enable", StatusCode::BAD_REQUEST));
             }
+            // 28 November 2026 (orchestration): the lane list checks each lane's bot,
+            // coding agent and effort, so it moves only through its own method.
+            if k == "orchestrator.lanes" {
+                return Err(derr("invalid_argument", "use orchestrator.lanes.set", StatusCode::BAD_REQUEST));
+            }
             // A one-time migration marker is written by the daemon, not by a
             // client; it records that a rule has already been applied once.
             if k.starts_with("migration.") {
@@ -2432,7 +2470,7 @@ async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Value, Dispat
             }
             let value = validate_setting(k, &p["value"])?;
             if k == "permissions.default_mode" && value == "bypass" && p["confirm"] != true { return Err(derr("invalid_argument", "Confirm making Full access the default first.", StatusCode::BAD_REQUEST)); }
-            let validation_key = k.starts_with("agents.")||k.starts_with("exec_gate.")||k=="permissions.default_mode"||k=="notifications.enabled"||k=="experimental.autoRetry"||k=="experimental.memory"||k=="memory.sharedAgentWrites"||k=="skills.enabled"||k=="profile.about"||k=="retry.maxWaitSecs"||k=="automations.paused"||k=="automations.maxConcurrent"||k=="task.concurrency.max"||k=="task.globalPaused"||k=="questions.expirySecs"||k=="appearance.style"||k=="appearance.accent"||k=="appearance.density"||k=="appearance.wallpaper"||k=="appearance.glass"||k=="appearance.font"||k=="appearance.monoFont"||k=="hints.seen"||k=="onboarding.tour"||k=="companion.focusMode"||k=="companion.positions"||k=="concurrency.botsAtOnce"||k=="usage.readCliSignIns"||k=="projects.folder"||k==project_share::SETTING_ENABLED||k==project_share::SETTING_FOLDER||k=="composer.sendShortcut"||k=="shortcuts.bindings"||k=="experimental.ownerComputer"||k=="ownerComputer.denyList"||k=="prompts.contextFirst"||k=="chat.followUpSuggestions";
+            let validation_key = k.starts_with("agents.")||k.starts_with("exec_gate.")||k=="permissions.default_mode"||k=="notifications.enabled"||k=="experimental.autoRetry"||k=="experimental.memory"||k=="memory.sharedAgentWrites"||k=="skills.enabled"||k=="profile.about"||k=="retry.maxWaitSecs"||k=="automations.paused"||k=="automations.maxConcurrent"||k=="task.concurrency.max"||k=="task.globalPaused"||k=="questions.expirySecs"||k=="appearance.style"||k=="appearance.accent"||k=="appearance.density"||k=="appearance.wallpaper"||k=="appearance.glass"||k=="appearance.font"||k=="appearance.monoFont"||k=="hints.seen"||k=="onboarding.tour"||k=="companion.focusMode"||k=="companion.positions"||k=="concurrency.botsAtOnce"||k=="usage.readCliSignIns"||k=="projects.folder"||k==project_share::SETTING_ENABLED||k==project_share::SETTING_FOLDER||k=="composer.sendShortcut"||k=="shortcuts.bindings"||k=="experimental.ownerComputer"||k=="ownerComputer.denyList"||k=="prompts.contextFirst"||k=="chat.followUpSuggestions"||k=="chat.showThinking"||k=="orchestrator.lanes";
             let events=st.db.set_setting(k, &value).map_err(|e| {
                 derr(
                     if validation_key{"invalid_argument"}else{"internal"},
@@ -2559,6 +2597,12 @@ fn validate_setting(k: &str, value: &Value) -> Result<Value, DispatchError> {
     if k == "memory.sharedAgentWrites" && !value.is_boolean() { return Err(derr("invalid_argument", "memory.sharedAgentWrites requires a JSON boolean", StatusCode::BAD_REQUEST)); }
     if k == "skills.enabled" && !value.is_boolean() { return Err(derr("invalid_argument", "skills.enabled requires a JSON boolean", StatusCode::BAD_REQUEST)); }
     if k == "conversations.autoTitle" && !value.is_boolean() { return Err(derr("invalid_argument", "conversations.autoTitle requires a JSON boolean", StatusCode::BAD_REQUEST)); }
+    // 28 November 2026 (orchestration): whether the window shows the model's thinking.
+    if k == "chat.showThinking" && !value.is_boolean() { return Err(derr("invalid_argument", "chat.showThinking requires a JSON boolean", StatusCode::BAD_REQUEST)); }
+    // The lane list's shape lives in storage, so a backup restore and this path agree.
+    if k == "orchestrator.lanes" {
+        return retinue_storage::validate_lanes(value).map_err(|_| derr("invalid_argument", "orchestrator.lanes must be {\"version\":1,\"lanes\":[...]}: at most 20 lanes, each an employee or a coding agent with a model", StatusCode::BAD_REQUEST));
+    }
     if k == "appearance.style" && !value.as_str().is_some_and(|v| ["haze", "stone"].contains(&v)) { return Err(derr("invalid_argument", "appearance.style must be haze or stone", StatusCode::BAD_REQUEST)); }
     if k == "appearance.wallpaper" && !value.as_str().is_some_and(|v| ["lake", "dusk", "bloom", "sand", "custom"].contains(&v)) { return Err(derr("invalid_argument", "appearance.wallpaper must be lake, dusk, bloom, sand or custom", StatusCode::BAD_REQUEST)); }
     if k == "appearance.glass" && !value.as_str().is_some_and(|v| ["solid", "balanced", "clear"].contains(&v)) { return Err(derr("invalid_argument", "appearance.glass must be solid, balanced or clear", StatusCode::BAD_REQUEST)); }
@@ -6555,6 +6599,9 @@ async fn forward_events_with_timeouts(
                 // database here and answers off this loop.
                 if let Some(t) = turn.as_deref() {
                     crate::follow_up::after_turn(&st, &sid, t).await;
+                    // 28 November 2026: the first reply may replace the rule
+                    // title with one a model writes; it runs off this loop.
+                    crate::model_title::after_turn(&st, &sid, t).await;
                 }
                 (
                     "turn.completed",
@@ -6799,8 +6846,25 @@ async fn ws_client(mut socket: WebSocket, st: AppState) {
     {
         return;
     }
+    // Lane B (28 November 2026): terminal frames ride the same socket on their own
+    // channel. They are live only: sending one never moves `after`, and a lagged
+    // receiver is asked to resync instead of having its socket closed.
+    let mut frames = st.terminal.subscribe();
     loop {
-        tokio::select! {item=live.recv()=>match item{Ok(e)if e.sequence>after=>{if socket.send(Message::Text(serde_json::to_string(&e).unwrap_or_default().into())).await.is_err(){break}after=e.sequence},Ok(_)=>{},Err(broadcast::error::RecvError::Lagged(_))=>{let _=socket.send(Message::Text(json!({"v":1,"eventId":"gap","sequence":after,"timestamp":Utc::now().to_rfc3339(),"type":"replay.gap","payload":{"replayAvailable":false}}).to_string().into())).await;break},Err(_)=>break},msg=socket.next()=>match msg{Some(Ok(Message::Close(_)))|None=>break,_=>{}}}
+        tokio::select! {
+            item=live.recv()=>match item{
+                Ok(e)if e.sequence>after=>{if socket.send(Message::Text(serde_json::to_string(&e).unwrap_or_default().into())).await.is_err(){break}after=e.sequence},
+                Ok(_)=>{},
+                Err(broadcast::error::RecvError::Lagged(_))=>{let _=socket.send(Message::Text(json!({"v":1,"eventId":"gap","sequence":after,"timestamp":Utc::now().to_rfc3339(),"type":"replay.gap","payload":{"replayAvailable":false}}).to_string().into())).await;break},
+                Err(_)=>break
+            },
+            frame=frames.recv()=>match frame{
+                Ok(frame)=>{let frame=serde_json::to_string(&frame).unwrap_or_default();if socket.send(Message::Text(frame.into())).await.is_err(){break}},
+                Err(broadcast::error::RecvError::Lagged(_))=>{for gap in st.terminal.gap_frames(){let gap=serde_json::to_string(&gap).unwrap_or_default();if socket.send(Message::Text(gap.into())).await.is_err(){return}}},
+                Err(_)=>break
+            },
+            msg=socket.next()=>match msg{Some(Ok(Message::Close(_)))|None=>break,_=>{}}
+        }
     }
 }
 async fn start_ws(
@@ -7014,6 +7078,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         probe_cache: Arc::new(Mutex::new(retinue_runtime::ProbeCache::at(data_dir.as_ref().map(|dir| dir.join("runtime-probes.json"))))),
         first_request: Arc::new(FirstRequest::default()),
         agent_install: Arc::new(agent_install::Installs::default()),
+        terminal: Arc::new(terminal::Terminals::new()),
     };
     // A send right after boot must not fail with "runtime is not installed":
     // show the saved roster until discovery replaces it. `validate_spawn_target`
@@ -7116,6 +7181,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // is left forwarding the port after Remote has stopped.
     remote::shutdown(&st).await;
     console::shutdown(&st);
+    // Lane B (28 November 2026): no shell outlives the daemon.
+    terminal::shutdown(&st).await;
     let sessions = std::mem::take(&mut *st.sessions.lock().await);
     for (_, s) in sessions {
         let _ = s.adapter.close_session(&s.handle).await;
@@ -8717,7 +8784,7 @@ mod phase2a_tests {
     /// a second state on the same file.
     pub(crate) fn state_with(db:Storage)->(AppState,broadcast::Receiver<EventEnvelope>){
         let db=Arc::new(db);db.upsert_runtime(&json!({"id":"rt-test","provider":"codex","status":"offline"})).unwrap();let(events,rx)=broadcast::channel(64);
-        let st=AppState{token:Arc::new("test-only".into()),started:Instant::now(),db,events,runtimes:Arc::new(RwLock::new(vec![json!({"id":"rt-test","provider":"codex","status":"offline"})])),catalog:Arc::new(catalog::CatalogCache::default()),discovery:Arc::new(Mutex::new(None)),adapters:Arc::new(Adapters{acp:Arc::new(AcpAdapter::default()),codex:Arc::new(CodexAdapter::default()),claude:Arc::new(ClaudeAdapter::default())}),sessions:Arc::new(Mutex::new(HashMap::new())),active_turns:Arc::new(Mutex::new(HashMap::new())),denied_turns:Arc::new(Mutex::new(HashSet::new())),accepted_turns:Arc::new(Mutex::new(HashSet::new())),session_gates:Arc::new(Mutex::new(HashMap::new())),deleted_sessions:Arc::new(Mutex::new(HashSet::new())),quota_poll_gate:Arc::new(Mutex::new(QuotaPollGate::default())),stopping:Arc::new(tokio::sync::Notify::new()),team:Arc::new(team::Team::default()),queue:Arc::new(queue::Queue::default()),automations:Arc::new(automations::Automations::default()),outside:Arc::new(outside::Outside::default()),external:Arc::new(external::External::default()),memory:Arc::new(memory::Memory::default()),knowledge:Arc::new(knowledge::Knowledge::default()),skills:Arc::new(skills::Skills::default()),backup_previews:Arc::new(backup::BackupPreviews::default()),remote:Arc::new(remote::RemoteState::new()),web:Arc::new(web::WebState::default()),machines:Arc::new(machines::Machines::default()),activation_locks:Arc::new(Mutex::new(HashMap::new())),starting_cancels:Arc::new(Mutex::new(HashSet::new())),warm_lru:Arc::new(Mutex::new(Vec::new())),preview:Arc::new(preview::Preview::default()),attention:Arc::new(attention::Attention::default()),computer:Arc::new(computer::Computer::default()),browser:Arc::new(browser::Browser::default()),owner_computer:Arc::new(owner_computer::OwnerComputer::default()),channels:Arc::new(channels::Channels::default()),console:Arc::new(console::Console::default()),follow_up:Arc::new(follow_up::FollowUp::default()),probe_cache:Arc::new(Mutex::new(retinue_runtime::ProbeCache::empty())),first_request:Arc::new(FirstRequest::default()),agent_install:Arc::new(agent_install::Installs::default())};(st,rx)
+        let st=AppState{token:Arc::new("test-only".into()),started:Instant::now(),db,events,runtimes:Arc::new(RwLock::new(vec![json!({"id":"rt-test","provider":"codex","status":"offline"})])),catalog:Arc::new(catalog::CatalogCache::default()),discovery:Arc::new(Mutex::new(None)),adapters:Arc::new(Adapters{acp:Arc::new(AcpAdapter::default()),codex:Arc::new(CodexAdapter::default()),claude:Arc::new(ClaudeAdapter::default())}),sessions:Arc::new(Mutex::new(HashMap::new())),active_turns:Arc::new(Mutex::new(HashMap::new())),denied_turns:Arc::new(Mutex::new(HashSet::new())),accepted_turns:Arc::new(Mutex::new(HashSet::new())),session_gates:Arc::new(Mutex::new(HashMap::new())),deleted_sessions:Arc::new(Mutex::new(HashSet::new())),quota_poll_gate:Arc::new(Mutex::new(QuotaPollGate::default())),stopping:Arc::new(tokio::sync::Notify::new()),team:Arc::new(team::Team::default()),queue:Arc::new(queue::Queue::default()),automations:Arc::new(automations::Automations::default()),outside:Arc::new(outside::Outside::default()),external:Arc::new(external::External::default()),memory:Arc::new(memory::Memory::default()),knowledge:Arc::new(knowledge::Knowledge::default()),skills:Arc::new(skills::Skills::default()),backup_previews:Arc::new(backup::BackupPreviews::default()),remote:Arc::new(remote::RemoteState::new()),web:Arc::new(web::WebState::default()),machines:Arc::new(machines::Machines::default()),activation_locks:Arc::new(Mutex::new(HashMap::new())),starting_cancels:Arc::new(Mutex::new(HashSet::new())),warm_lru:Arc::new(Mutex::new(Vec::new())),preview:Arc::new(preview::Preview::default()),attention:Arc::new(attention::Attention::default()),computer:Arc::new(computer::Computer::default()),browser:Arc::new(browser::Browser::default()),owner_computer:Arc::new(owner_computer::OwnerComputer::default()),channels:Arc::new(channels::Channels::default()),console:Arc::new(console::Console::default()),follow_up:Arc::new(follow_up::FollowUp::default()),probe_cache:Arc::new(Mutex::new(retinue_runtime::ProbeCache::empty())),first_request:Arc::new(FirstRequest::default()),agent_install:Arc::new(agent_install::Installs::default()),terminal:Arc::new(terminal::Terminals::new())};(st,rx)
     }
     #[tokio::test]
     async fn bot_purge_is_confirmed_atomic_and_removes_both_sides_only() {
@@ -15731,6 +15798,10 @@ mod phase2a_tests {
     // Phase 9 (Gogo's lane): employees, hiring and the CEO.
     include!("phase9_tests.rs");
 
+    // 28 November 2026 (orchestration lane O): lane presets, the CEO's routing
+    // block, the remembered answer, and the lane on an assignment.
+    include!("orchestrator_tests.rs");
+
     // Providers behind switches: main providers always on, the rest off by default.
     include!("provider_gate_tests.rs");
 
@@ -15784,6 +15855,9 @@ mod phase2a_tests {
 
     // 21 November 2026: the composer's follow-up suggestion, which is memory only.
     include!("follow_up_tests.rs");
+
+    // 28 November 2026: the conversation title a model writes from the first exchange.
+    include!("model_title_tests.rs");
 
     #[tokio::test]
     async fn team_update_project_move_does_not_archive() {

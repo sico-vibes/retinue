@@ -52,7 +52,9 @@ export function groupBotsByProject(agents: readonly Agent[], projects: readonly 
   const groups = [...projects].sort((a, b) => a.sortOrder - b.sortOrder).map((project) => ({ id: project.id, name: project.name, agents: agents.filter((agent) => agent.projectId === project.id) }))
   const known = new Set(projects.map((project) => project.id))
   const rest = agents.filter((agent) => !agent.projectId || !known.has(agent.projectId))
-  return [...groups, { id: 'no-project', name: 'No project', agents: rest }].filter((group) => group.agents.length > 0)
+  // Professional mode's default agents (one per coding agent, 28 November 2026) sit in their own Direct group here.
+  const direct = rest.filter((agent) => !!agent.defaultFor)
+  return [...groups, { id: 'direct', name: 'Direct', agents: direct }, { id: 'no-project', name: 'No project', agents: rest.filter((agent) => !agent.defaultFor) }].filter((group) => group.agents.length > 0)
 }
 
 /** How much a conversation wants the owner: needs an answer (0), working (1), everything else (2). */

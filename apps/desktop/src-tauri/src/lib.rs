@@ -31,7 +31,6 @@ mod clipboard;
 mod speech;
 mod power;
 mod backdrop;
-mod pty;
 mod distribution;
 
 #[cfg(test)]
@@ -215,8 +214,25 @@ struct DaemonEvent {
     timestamp: String,
     #[serde(rename = "type")]
     event_type: String,
+    /// 28 November 2026 (Lane W): a terminal frame is live only. It is outside
+    /// the replay window, so it is delivered as it is and never moves the
+    /// cursor; its `sequence` is the current global one, not this frame's.
+    #[serde(default)]
+    live: bool,
     #[serde(default)]
     payload: Value,
+}
+
+/// Whether the window should receive one event off the socket, and the cursor
+/// afterwards. A live frame (the daemon's terminal) is always delivered and
+/// leaves the cursor alone, because the same sequence number is normally equal
+/// to `last`; a persisted event must be after the cursor to be delivered and
+/// becomes the cursor when it is.
+fn advance_event(event: &DaemonEvent, last: u64) -> Option<u64> {
+    if event.live {
+        return Some(last);
+    }
+    (event.sequence > last).then_some(event.sequence)
 }
 
 #[derive(Deserialize, Serialize)]
@@ -1315,11 +1331,13 @@ fn event_loop(
                             }
                             break;
                         }
-                        if event.sequence <= last {
+                        let Some(next) = advance_event(&event, last) else {
                             continue;
+                        };
+                        if !event.live {
+                            last = next;
+                            cursor.store(last, Ordering::Release);
                         }
-                        last = event.sequence;
-                        cursor.store(last, Ordering::Release);
                         let _ = app.emit("daemon-event", event);
                     }
                     if stream_connected {
@@ -4024,7 +4042,6 @@ pub fn run() {
         .manage(speech::SpeechState::default())
         .manage(power::PowerState::default())
         .manage(backdrop::BackdropState::default())
-        .manage(pty::PtyService::default())
         .setup(|app| {
             log_shell("info", concat!("desktop started version ", env!("CARGO_PKG_VERSION")));
             let mut start_at_last_position = false;
@@ -4127,10 +4144,8 @@ pub fn run() {
                             let _ = main_for_event.hide();
                         }
                     } else if let WindowEvent::Destroyed = event {
-                        // No shell survives the window that could show it.
-                        if let Some(terminals) = app_for_event.try_state::<pty::PtyService>() {
-                            terminals.shutdown();
-                        }
+                        // Lane W (28 November 2026): a terminal belongs to the daemon,
+                        // and its shells end with the daemon, so nothing here owns one.
                     }
                 });
             }
@@ -4228,12 +4243,7 @@ pub fn run() {
             power::set_keep_awake,
             power::keep_awake_state,
             backdrop::window_backdrop_apply,
-            backdrop::window_backdrop_state,
-            pty::terminal_open,
-            pty::terminal_write,
-            pty::terminal_resize,
-            pty::terminal_close,
-            pty::terminal_list
+            backdrop::window_backdrop_state
         ])
         .build(tauri::generate_context!())
         .expect("Retinue desktop application failed to start")
@@ -4248,9 +4258,6 @@ pub fn run() {
                 }
                 if let Some(state) = app.try_state::<AppState>() {
                     state.stop_child();
-                }
-                if let Some(terminals) = app.try_state::<pty::PtyService>() {
-                    terminals.shutdown();
                 }
             }
         });
@@ -4737,5 +4744,34 @@ mod daemon_copy_name_tests {
         for other in ["retinued-log.txt", "retinued-", "retinued-1-2-3", "retinued-a-b", "retinued-.partial", "other-1-2"] {
             assert!(!is_daemon_copy_name(other), "{other}");
         }
+    }
+}
+
+/// Lane W (28 November 2026): the daemon's terminal frames ride the event
+/// socket but are live only. Their `sequence` is the current global one, which
+/// is normally equal to the window's cursor, so the old "sequence <= last" rule
+/// would drop every one of them and the cursor rule must not apply to them.
+#[cfg(test)]
+mod daemon_event_tests {
+    use super::{advance_event, DaemonEvent};
+
+    fn event(text: &str) -> DaemonEvent {
+        serde_json::from_str(text).expect("a daemon event")
+    }
+
+    #[test]
+    fn a_live_frame_is_delivered_even_when_its_sequence_equals_the_cursor() {
+        let frame = event(r#"{"v":1,"eventId":"tl_term-3_41","sequence":7512,"timestamp":"2026-11-28T10:00:00Z","type":"terminal.output","live":true,"payload":{"id":"term-3","seq":41,"data":"hi"}}"#);
+        assert_eq!(advance_event(&frame, 7512), Some(7512), "a live frame at the cursor is still delivered and the cursor stays where it was");
+        assert_eq!(advance_event(&frame, 0), Some(0), "a live frame never moves the cursor, even forward");
+        assert_eq!(advance_event(&frame, 9999), Some(9999), "nor backward");
+    }
+
+    #[test]
+    fn a_persisted_event_still_follows_the_sequence_rule() {
+        let replayed = event(r#"{"v":1,"eventId":"e1","sequence":7512,"type":"message.completed","payload":{}}"#);
+        assert_eq!(advance_event(&replayed, 7512), None, "a persisted event at the cursor is a replay");
+        let fresh = event(r#"{"v":1,"eventId":"e2","sequence":7513,"type":"message.completed","payload":{}}"#);
+        assert_eq!(advance_event(&fresh, 7512), Some(7513));
     }
 }

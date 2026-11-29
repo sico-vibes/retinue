@@ -416,7 +416,7 @@ if (flags().has('demo')) {
 const fixtureScene = sceneFor(flags().get('scene'))
 let sceneQueueSeeded = false
 if (fixtureScene) {
-  setPreviewSelection('agent-codex')
+  setPreviewSelection(fixtureScene.agent ?? 'agent-codex')
   sessions.push({ id: SCENE_SESSION_ID, runtimeId: 'runtime-codex', agentId: 'agent-codex', title: fixtureScene.title ?? 'Preview', projectPath: 'C:/work/korus', state: fixtureScene.state ?? 'idle', model: 'gpt-6.1-sol', updatedAt: new Date().toISOString(), messages: fixtureScene.messages ?? [], tools: fixtureScene.tools ?? [], files: fixtureScene.files ?? [], ...fixtureScene.session } as Session)
   for (const extra of fixtureScene.extraSessions ?? []) sessions.push(extra as unknown as Session)
 }
@@ -590,6 +590,23 @@ function delegationFixtures() {
     const record = normalizeDelegation(row)
     return record ? [[record.id, record]] : []
   }))
+}
+const fixtureLanes: { global: Array<Record<string, unknown>>; project: Array<Record<string, unknown>>; chat: Array<Record<string, unknown>> } = {
+  global: [
+    { id: 'frontend', label: 'Frontend', runtimeId: 'runtime-claude', provider: 'claude', model: 'claude-opus-5-5', thinking: 'high' },
+    { id: 'backend', label: 'Backend', agentId: 'agent-codex' },
+    { id: 'research', label: 'Research', runtimeId: 'runtime-opencode', provider: 'opencode', model: 'deepseek-v4.1-flash' },
+    ...(flags().has('lane-unusable') ? [{ id: 'testing', label: 'Testing', runtimeId: 'runtime-gemini', provider: 'gemini', model: 'gemini-3-pro' }] : []),
+  ],
+  project: [],
+  chat: [],
+}
+const laneRows = (value: unknown): Array<Record<string, unknown>> => value && typeof value === 'object' && Array.isArray((value as { lanes?: unknown }).lanes) ? (value as { lanes: Array<Record<string, unknown>> }).lanes : []
+function laneView(lane: Record<string, unknown>) {
+  const agent = typeof lane.agentId === 'string' ? agents.find((entry) => entry.id === lane.agentId) : undefined
+  const unusable = lane.provider === 'gemini' ? 'Gemini CLI is not set up on this computer' : null
+  const provider = ({ claude: 'Claude', codex: 'Codex', opencode: 'OpenCode' } as Record<string, string>)[String(lane.provider)] ?? String(lane.provider ?? '')
+  return { agentId: null, runtimeId: null, provider: null, model: null, thinking: null, ...lane, usable: !unusable, unusableReason: unusable, described: unusable ? null : agent ? agent.name : `${provider} · ${String(lane.model)}${lane.thinking ? ` · ${String(lane.thinking)}` : ''}` }
 }
 function delegationWire(row: DelegationRecord) {
   return { ...row, workspace: { path: row.workspacePath, worktree: row.worktree } }
@@ -886,6 +903,13 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
 
   if (method === 'app.snapshot') return await fetchSnapshot() as T
   if (method === 'permissions.policy.get') return await permissionsPolicyGet() as T
+  // Lane W (28 November 2026): the daemon's terminal, stood in for by the preview's fake shell.
+  if (method === 'terminal.list') return { terminals: await terminalList(typeof params.sessionId === 'string' ? params.sessionId : null) } as T
+  if (method === 'terminal.open') return { terminal: await terminalOpen(String(params.sessionId ?? ''), { cwd: typeof params.cwd === 'string' ? params.cwd : null, shell: typeof params.shell === 'string' ? params.shell as TerminalShell : undefined, cols: typeof params.cols === 'number' ? params.cols : undefined, rows: typeof params.rows === 'number' ? params.rows : undefined }) } as T
+  if (method === 'terminal.state') return await terminalState(String(params.id ?? '')) as T
+  if (method === 'terminal.write') { await terminalWrite(String(params.id ?? ''), String(params.data ?? '')); return {} as T }
+  if (method === 'terminal.resize') { await terminalResize(String(params.id ?? ''), Number(params.cols ?? 80), Number(params.rows ?? 24)); return {} as T }
+  if (method === 'terminal.close') { await terminalClose(String(params.id ?? '')); return {} as T }
   if (method === 'session.prompt' || method.startsWith('session.suggestion.')) { const reply = (await import('./fixtureSuggestions')).fixtureSuggestionRpc(method, params, fixtureSettings, daemonListeners, notifyFixtureDaemon); if (reply !== undefined) return reply as T }
   if (method === 'remote.preview.pair') {
     // Preview only: act as the phone submitting the code for the live offer. It
@@ -926,6 +950,7 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     // Preview flags: ?activity turns on Agent activity, ?usage-bar the usage bar, ?chat=small|medium|large sizes the companion chat.
     if (flags().has('experiments')) for (const { name } of EXPERIMENTS) fixtureSettings[`experimental.${name}`] = true
     if (flags().has('activity')) fixtureSettings['experimental.activityDetails'] = true
+    if (flags().has('thinking')) fixtureSettings['chat.showThinking'] = true
     if (flags().has('usage-bar')) fixtureSettings['experimental.usageBar'] = true
     if (flags().has('logos')) fixtureSettings['experimental.runtimeLogos'] = true
     if (flags().get('style')) fixtureSettings['appearance.style'] = flags().get('style')
@@ -979,6 +1004,16 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
   if (method === 'automation.webhook.enable' || method === 'automation.webhook.rotate') return { url: 'https://example.ts.net/api/hook/' + String(params.id), secret: 'preview-secret-shown-once', webhook: { enabled: true, includeBody: false } } as T
   if (method === 'automation.webhook.update') return { webhook: { enabled: true, includeBody: params.includeBody === true } } as T
   if (method === 'automation.webhook.disable') return { webhook: { enabled: false, includeBody: false } } as T
+  // Orchestration lanes (28 November 2026): three layers in memory, resolved as the daemon does.
+  if (method === 'orchestrator.lanes.get' || method === 'orchestrator.lanes.set' || method === 'session.orchestrator.assignments.set') {
+    if (method === 'session.orchestrator.assignments.set') fixtureLanes.chat = laneRows(params.lanes)
+    else if (method === 'orchestrator.lanes.set') { if (typeof params.projectId === 'string') fixtureLanes.project = laneRows(params.lanes); else fixtureLanes.global = laneRows(params.lanes) }
+    const scope: Array<keyof typeof fixtureLanes> = typeof params.sessionId === 'string' && method !== 'orchestrator.lanes.set' ? ['global', 'project', 'chat'] : typeof params.projectId === 'string' ? ['global', 'project'] : ['global']
+    const merged = new Map<string, Record<string, unknown>>()
+    for (const layer of scope) for (const lane of fixtureLanes[layer]) merged.set(String(lane.id), { ...lane, source: layer })
+    return { lanes: [...merged.values()].map(laneView), source: 'global' } as T
+  }
+  if (method === 'agent.ensureDefaults') return { agents: [] } as T
   if (method === 'delegation.list') {
     return { delegations: [...delegationFixtures().values()].filter((item) => item.originSessionId === params.originSessionId).map(delegationWire) } as T
   }
@@ -3025,19 +3060,88 @@ export async function windowBackdropState(): Promise<WindowBackdrop> {
   return previewBackdrop(document.documentElement.dataset.style === 'haze')
 }
 
-// The browser preview has no shell: terminals are a desktop-only feature.
-export type TerminalShell = 'powershell' | 'pwsh' | 'cmd'
-export type TerminalOpened = { id: string; pid: number | null; shell: string; cwd: string }
-export type TerminalInfo = TerminalOpened & { running: boolean; exitCode: number | null }
+// The preview's terminal demo (Lane W, 28 November 2026): the daemon's own terminal, stood in for by
+// a fake shell that echoes. Opening one, typing, resizing, closing and the exit state are all
+// reachable in the browser, so the dock has a demo instead of an error.
+export type TerminalShell = 'powershell' | 'pwsh' | 'cmd' | 'git-bash' | 'sh' | 'bash' | 'zsh' | 'fish'
+export type TerminalStatus = 'running' | 'exited'
+export type TerminalOpened = { id: string; sessionId: string; projectPath: string; cwd: string; shell: string; cols: number; rows: number; status: TerminalStatus; pid: number | null; exitCode: number | null; startedAt: string }
+export type TerminalInfo = TerminalOpened & { running: boolean }
 export type TerminalOutput = { id: string; seq: number; data: string }
 export type TerminalExit = { id: string; exitCode: number | null }
-export async function terminalOpen(_projectPath: string, _options: { cwd?: string | null; shell?: TerminalShell; cols?: number; rows?: number } = {}): Promise<TerminalOpened> { throw new Error('Terminals run in the desktop app, not in the browser preview.') }
-export async function terminalWrite(_id: string, _data: string): Promise<void> {}
-export async function terminalResize(_id: string, _cols: number, _rows: number): Promise<void> {}
-export async function terminalClose(_id: string): Promise<void> {}
-export async function terminalList(): Promise<TerminalInfo[]> { return [] }
-export async function listenForTerminalOutput(_handler: (output: TerminalOutput) => void): Promise<Unlisten> { return noop }
-export async function listenForTerminalExit(_handler: (exit: TerminalExit) => void): Promise<Unlisten> { return noop }
+export type TerminalGap = { id: string; from: number; to: number }
+export type TerminalChanged = { id: string; status: TerminalStatus | 'closed' }
+export type TerminalState = { terminal: TerminalOpened; history: string; seq: number }
+
+const PREVIEW_TERMINAL_FOLDER = 'C:\\Projects\\retinue'
+const PREVIEW_TERMINAL_PROMPT = '\u001b[2mC:\\Projects\\retinue\u001b[0m> '
+const previewTerminals = new Map<string, { terminal: TerminalOpened; history: string; seq: number }>()
+let previewTerminalSerial = 0
+
+function previewTerminalFrame(type: string, payload: Record<string, unknown>) {
+  for (const handler of daemonListeners) handler({ v: 1, sequence: ++sequence, live: true, type, payload } as DaemonEvent)
+}
+
+function previewTerminalOutput(terminal: { history: string; seq: number }, id: string, data: string) {
+  terminal.seq += 1
+  terminal.history = (terminal.history + data).slice(-256 * 1024)
+  previewTerminalFrame('terminal.output', { id, seq: terminal.seq, data })
+}
+
+export async function terminalOpen(sessionId: string, options: { cwd?: string | null; shell?: TerminalShell; cols?: number; rows?: number } = {}): Promise<TerminalOpened> {
+  if (previewTerminals.size >= 6) throw new Error('Close a terminal before opening another one: Retinue keeps 6 open at a time.')
+  previewTerminalSerial += 1
+  const terminal: TerminalOpened = {
+    id: `term-${previewTerminalSerial}`,
+    sessionId,
+    projectPath: PREVIEW_TERMINAL_FOLDER,
+    cwd: options.cwd ?? PREVIEW_TERMINAL_FOLDER,
+    shell: options.shell ?? 'powershell',
+    cols: options.cols ?? 80,
+    rows: options.rows ?? 24,
+    status: 'running',
+    pid: 4000 + previewTerminalSerial,
+    exitCode: null,
+    startedAt: new Date().toISOString(),
+  }
+  const entry = { terminal, history: `Retinue preview terminal (${terminal.shell})\r\n${PREVIEW_TERMINAL_PROMPT}`, seq: 1 }
+  previewTerminals.set(terminal.id, entry)
+  previewTerminalFrame('terminal.changed', { id: terminal.id, status: 'running' })
+  return terminal
+}
+export async function terminalWrite(id: string, data: string): Promise<void> {
+  const entry = previewTerminals.get(id)
+  if (!entry) throw new Error('The terminal has closed.')
+  // Echo what was typed, then answer a line the way the fake shell's prompt does.
+  window.setTimeout(() => {
+    if (!previewTerminals.has(id)) return
+    previewTerminalOutput(entry, id, data.replaceAll('\r', '\r\n'))
+    if (data.includes('\r')) window.setTimeout(() => { if (previewTerminals.has(id)) previewTerminalOutput(entry, id, PREVIEW_TERMINAL_PROMPT) }, 40)
+  }, 20)
+}
+export async function terminalResize(id: string, cols: number, rows: number): Promise<void> {
+  const entry = previewTerminals.get(id)
+  if (!entry) return
+  entry.terminal = { ...entry.terminal, cols, rows }
+}
+export async function terminalClose(id: string): Promise<void> {
+  if (!previewTerminals.delete(id)) return
+  previewTerminalFrame('terminal.changed', { id, status: 'closed' })
+}
+export async function terminalList(sessionId?: string | null): Promise<TerminalInfo[]> {
+  return [...previewTerminals.values()]
+    .filter((entry) => !sessionId || entry.terminal.sessionId === sessionId)
+    .map((entry) => ({ ...entry.terminal, running: entry.terminal.status === 'running' }))
+}
+export async function terminalState(id: string): Promise<TerminalState> {
+  const entry = previewTerminals.get(id)
+  if (!entry) throw new Error('The terminal has closed.')
+  return { terminal: entry.terminal, history: entry.history, seq: entry.seq }
+}
+export async function listenForTerminalOutput(handler: (output: TerminalOutput) => void): Promise<Unlisten> { return listenForDaemonEvents((event) => { if (event.type === 'terminal.output') handler(event.payload as TerminalOutput) }) }
+export async function listenForTerminalExit(handler: (exit: TerminalExit) => void): Promise<Unlisten> { return listenForDaemonEvents((event) => { if (event.type === 'terminal.exit') handler(event.payload as TerminalExit) }) }
+export async function listenForTerminalGap(handler: (gap: TerminalGap) => void): Promise<Unlisten> { return listenForDaemonEvents((event) => { if (event.type === 'terminal.gap') handler(event.payload as TerminalGap) }) }
+export async function listenForTerminalChanged(handler: (change: TerminalChanged) => void): Promise<Unlisten> { return listenForDaemonEvents((event) => { if (event.type === 'terminal.changed') handler(event.payload as TerminalChanged) }) }
 
 // ---- Preview-only vault, chat apps and Pi (16 November 2026). Shapes follow docs/plans/vault-channels-pi.md.
 type PreviewVaultItem = { id: string; kind: 'login' | 'card' | 'apiKey' | 'note'; title: string; origin: string | null; username: string | null; holder: string | null; brand: string | null; last4: string | null; expiry: string | null; service: string | null; hasTotp: boolean; createdAt: string; updatedAt: string; lastUsedAt: string | null; useCount: number }
@@ -3207,3 +3311,6 @@ function previewConnectorsRpc(method: string, params: Record<string, unknown>): 
     default: throw new Error(`${method} is not in the preview`)
   }
 }
+
+/** The preview takes its window abilities from the URL (transport/platform.ts), so it reports nothing here. */
+export async function platformCapabilities() { return { os: 'web', sessionType: 'unknown' as const, glass: false, alwaysOnTop: false, globalShortcuts: false, positionWindows: false, terminal: true } }

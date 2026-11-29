@@ -1,0 +1,28 @@
+/* The Lanes menu (LanesMenu.tsx, 28 November 2026): a quiet panel above the composer, rows of label · who · scope. */
+.lanes-trigger { width: auto; gap: 5px; padding: 0 8px; font-size: var(--fs-xs); }
+.lanes-trigger span { color: var(--text-2); }
+.lanes-menu { width: min(440px, calc(100vw - 32px)); padding-bottom: 8px; }
+.lanes-intro, .lanes-empty { margin: 0 10px 8px; color: var(--text-3); font-size: var(--fs-xs); line-height: 1.45; }
+.lanes-list { display: grid; gap: 1px; margin: 0 4px 6px; padding: 0; list-style: none; }
+.lanes-list li { display: grid; grid-template-columns: minmax(70px, auto) minmax(0, 1fr) auto 24px; align-items: center; gap: 8px; min-height: 32px; padding: 0 4px 0 6px; border-radius: var(--radius-sm); }
+.lanes-list li:hover { background: var(--surface-hover); }
+.lanes-label { font-size: var(--fs-sm); font-weight: 500; }
+.lanes-who { display: inline-flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; color: var(--text-2); font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
+.lanes-list li.unusable .lanes-who { color: var(--warning); }
+.lanes-source { color: var(--text-3); font-size: var(--fs-2xs); white-space: nowrap; }
+.lanes-remove { display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-3); cursor: pointer; }
+.lanes-remove:hover { color: var(--text-1); background: var(--surface-hover); }
+.lanes-actions, .lanes-form-actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 8px 0; }
+.lanes-form-actions { justify-content: flex-end; padding-top: 4px; }
+.lanes-button { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: transparent; color: var(--text-1); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
+.lanes-button:hover:not(:disabled) { background: var(--surface-hover); }
+.lanes-button.primary { border-color: transparent; background: var(--accent); color: var(--accent-ink, #fff); }
+.lanes-button:disabled { cursor: default; opacity: .5; }
+.lanes-button:focus-visible, .lanes-remove:focus-visible, .lanes-suggest button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.lanes-form { display: grid; gap: 7px; margin: 2px 8px 0; padding: 10px; border-radius: var(--radius-sm); background: var(--surface-raised); }
+.lanes-field { display: grid; grid-template-columns: 76px minmax(0, 1fr); align-items: center; gap: 8px; color: var(--text-3); font-size: var(--fs-xs); }
+.lanes-field input, .lanes-field select { min-width: 0; height: 28px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface-app, transparent); color: var(--text-1); font: inherit; font-size: var(--fs-xs); }
+.lanes-suggest { display: flex; flex-wrap: wrap; gap: 4px; padding-left: 84px; }
+.lanes-suggest button { height: 22px; padding: 0 7px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: transparent; color: var(--text-2); font: inherit; font-size: var(--fs-2xs); cursor: pointer; }
+.lanes-suggest button:hover, .lanes-suggest button.on { color: var(--text-1); border-color: var(--line-strong); background: var(--surface-hover); }
+.lanes-error { margin: 0 10px 6px; color: var(--danger-ink); font-size: var(--fs-xs); }

@@ -412,7 +412,8 @@ runtime profile writes, session deletion, daemon shutdown, hooks, and the retire
 | `agent.update` | never | — | A remote device must not edit blobs. |
 | `agent.delete` | never | — | A remote device must not archive blobs. |
 | `agent.restore` | never | — | A remote device must not restore blobs. |
-| `agent.reorder` | never | — | A remote device must not reorder blobs. |
+| `agent.reorder` | never | — | A remote device must not reorder bots. |
+| `agent.ensureDefaults` | never | — | Making the default bot for each coding agent is a desktop action: a phone or another machine must not create bots. |
 | `agent.team.update` | never | — | A remote device must not change blob teams. |
 | `project.create` | never | — | A remote device must not create projects. |
 | `project.update` | never | — | A remote device must not edit projects. |

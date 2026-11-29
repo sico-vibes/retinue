@@ -1509,6 +1509,63 @@
       }
     },
     {
+      "name": "assignment-reply-preview-paths",
+      "method": "delegation.list",
+      "options": {},
+      "input": {
+        "delegations": [
+          {
+            "id": "d1",
+            "replyPreview": "Saved C:\\Users\\sam\\repos\\site\\notes.txt and C:\\tmp\\a.md.",
+            "provider": "codex",
+            "model": "gpt-6-luna",
+            "role": "implementation"
+          }
+        ]
+      },
+      "expect": {
+        "delegations": [
+          {
+            "id": "d1",
+            "replyPreview": "Saved site/notes.txt and tmp/a.md.",
+            "provider": "codex",
+            "model": "gpt-6-luna",
+            "role": "implementation"
+          }
+        ]
+      }
+    },
+    {
+      "name": "session-thinking-message-dropped",
+      "method": "session.get",
+      "options": {},
+      "input": {
+        "sessionId": "s_1",
+        "messages": [
+          {
+            "id": "m1",
+            "role": "thinking",
+            "content": "PRIVATE REASONING at C:\\Users\\sam\\notes.txt"
+          },
+          {
+            "id": "m2",
+            "role": "assistant",
+            "content": "Done."
+          }
+        ]
+      },
+      "expect": {
+        "sessionId": "s_1",
+        "messages": [
+          {
+            "id": "m2",
+            "role": "assistant",
+            "content": "Done."
+          }
+        ]
+      }
+    },
+    {
       "name": "phase5-env-refs-hidden",
       "method": "agent.get",
       "options": {},
@@ -2064,6 +2121,43 @@
                     "path": "a.png"
                   }
                 ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "snapshot-drops-thinking-messages",
+      "options": {},
+      "input": {
+        "sessions": [
+          {
+            "id": "s_1",
+            "messages": [
+              {
+                "id": "m_1",
+                "role": "thinking",
+                "content": "PRIVATE REASONING"
+              },
+              {
+                "id": "m_2",
+                "role": "assistant",
+                "content": "Done."
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "sessions": [
+          {
+            "id": "s_1",
+            "messages": [
+              {
+                "id": "m_2",
+                "role": "assistant",
+                "content": "Done."
               }
             ]
           }
@@ -2800,6 +2894,21 @@
           }
         }
       }
+    },
+    {
+      "name": "message-delta-thinking-dropped",
+      "input": {
+        "v": 1,
+        "type": "message.delta",
+        "payload": {
+          "sessionId": "s_1",
+          "turnId": "t1",
+          "messageId": "m1",
+          "role": "thinking",
+          "delta": "PRIVATE REASONING"
+        }
+      },
+      "expect": null
     },
     {
       "name": "phase5-dropped-secret-request-changed",

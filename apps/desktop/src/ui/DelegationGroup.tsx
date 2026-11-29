@@ -25,9 +25,9 @@ const baseName = (path: string) => path.replace(/[\\/]+$/, '').split(/[\\/]/).po
 /** In Professional mode a delegate shows its provider's logo, not a cartoon (24 November 2026). */
 const BADGE: Record<DelegationBucket, ProTone> = { queued: 'draft', working: 'working', approval: 'needs', done: 'done', failed: 'bad', cancelled: 'limited', interrupted: 'limited', earlier: 'done' }
 
-function Art({ agent, name, size, mood }: { agent: Agent | undefined; name: string; size: number; mood: BlobMood }) {
+function Art({ agent, name, size, mood, tone }: { agent: Agent | undefined; name: string; size: number; mood: BlobMood; /** Professional rows: a status dot in the logo's corner, as T3 Code draws a child (28 November 2026). */ tone?: ProTone }) {
   const runtimes = useContext(RuntimesContext)
-  if (useWorkMode() === 'professional') return <span className="delegation-logo" style={{ width: size, height: size }} aria-hidden="true"><RuntimeMark provider={runtimes.find((runtime) => runtime.id === agent?.runtimeId)?.provider} size={Math.round(size * 0.72)} /></span>
+  if (useWorkMode() === 'professional') return <span className="delegation-logo" style={{ width: size, height: size }} aria-hidden="true"><RuntimeMark provider={runtimes.find((runtime) => runtime.id === agent?.runtimeId)?.provider} size={Math.round(size * 0.72)} />{tone && <i className={`delegation-dot ${tone}`} />}</span>
   return agent
     ? <BlobCanvas decorative color={agentColorHex(agent.color)} size={size} mini mood={mood} look={agentLook(agent)} label={name} />
     : <span className="delegation-art-fallback" style={{ width: size, height: size }} aria-hidden="true">{name.slice(0, 1)}</span>
@@ -73,15 +73,19 @@ function Row({ row, now, onOpen, onError, onFollowUp }: { row: DelegationRowMode
   const who = professional ? providerNameOf(row.agent, runtimes) : row.name
   const panel = `delegation-${row.key}`.replace(/[^A-Za-z0-9_-]/g, '')
   const elapsed = rowElapsed(row, now)
+  // The child's own last words, once it has finished (28 November 2026, after T3 Code): the status word then says nothing new.
+  const reply = row.reply && !isActiveBucket(row.bucket) ? row.reply : null
+  const quietStatus = row.bucket === 'done' && !!reply
+  const lane = row.role ? `${row.role} lane` : null
   return <li className={`delegation-row ${row.bucket}`} data-delegation-id={row.delegationId ?? undefined} data-status={row.bucket}>
     <div className="delegation-row-main">
       <button type="button" className="delegation-row-toggle" aria-expanded={open} aria-controls={panel} onClick={() => setOpen((value) => !value)}>
         <ChevronRight size={12} className={open ? 'open' : ''} aria-hidden="true" />
-        <Art agent={row.agent} name={row.name} size={24} mood={MOOD[row.bucket]} />
-        <span className="delegation-row-copy">{professional ? <><strong title={row.topic}>{row.topic}</strong><span className="delegation-row-topic">{who}</span></> : <><strong>{row.name}</strong><span className="delegation-row-topic" title={row.topic}>{row.topic}</span></>}</span>
+        <Art agent={row.agent} name={row.name} size={24} mood={MOOD[row.bucket]} tone={BADGE[row.bucket]} />
+        <span className="delegation-row-copy">{professional ? <><strong title={row.topic}>{row.topic}</strong><span className="delegation-row-topic">{[who, row.model, lane].filter(Boolean).join(' · ')}</span></> : <><strong>{row.name}</strong><span className="delegation-row-topic" title={row.topic}>{lane ? `${row.topic} · ${lane}` : row.topic}</span></>}{reply && <span className="delegation-row-reply" title={reply}>{reply}</span>}</span>
       </button>
       {/* Its own column, so the status sits on the same line as Open (owner, 28 October 2026). */}
-      <span className="delegation-status">{professional ? <ProBadge tone={BADGE[row.bucket]} label={row.label} /> : <><i className="delegation-mark" aria-hidden="true" />{row.label}</>}{elapsed !== '—' && <><span aria-hidden="true"> · </span><time aria-label="Elapsed time">{elapsed}</time></>}</span>
+      <span className={`delegation-status${quietStatus ? ' quiet' : ''}`}>{quietStatus ? null : professional ? <ProBadge tone={BADGE[row.bucket]} label={row.label} /> : <><i className="delegation-mark" aria-hidden="true" />{row.label}</>}{elapsed !== '—' && <>{!quietStatus && <span aria-hidden="true"> · </span>}<time aria-label="Elapsed time">{elapsed}</time></>}</span>
       {stoppable(row) && <StopControl row={row} onError={onError} />}
       <button type="button" className="delegation-open" disabled={!row.sideSessionId} onClick={() => row.sideSessionId && onOpen(row.sideSessionId)} aria-label={`${row.bucket === 'approval' ? 'Open to approve' : 'Open'} the conversation with ${who}: ${row.topic}`}>{row.bucket === 'approval' ? 'Review' : 'Open'}<ArrowUpRight size={12} aria-hidden="true" /></button>
     </div>

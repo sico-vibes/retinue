@@ -19,6 +19,8 @@ export type Scene = {
   servers?: Array<Record<string, unknown>>
   session?: Partial<Session> & Record<string, unknown>
   extraSessions?: Array<Record<string, unknown>>
+  /** The employee the scene opens on (default Codex). */
+  agent?: string
 }
 
 export const SCENE_SESSION_ID = 'session-scene'
@@ -262,6 +264,43 @@ const SCENES: Record<string, () => Scene> = {
   'proposal-permission': () => ({ title: 'Proposal: permission', state: 'waiting_permission', messages: lead(), permissions: [proposal('permission', { conversation: 'Invoice parser tests', mode: 'auto' }, 'Change this employee to Auto')] }),
   'proposal-open': () => ({ title: 'Proposal: open a conversation', state: 'waiting_permission', messages: lead(), permissions: [proposal('task', { action: 'open', title: 'Effort picker research', conversation: 'session-team-side' }, 'Open a conversation')] }),
 
+  // 28 November 2026: the CEO as orchestrator. Four children, one still working, two done with their last words and
+  // one failed, each on a lane; the conversation is idle, so the composer says what it waits on. Retinue's own tools
+  // wear its mark.
+  orchestration: () => ({ title: 'Ship the settings polish', state: 'idle', agent: 'agent-manager', session: { agentId: 'agent-manager', runtimeId: 'runtime-opencode' }, messages: [
+    user('Polish the settings dialog: fixed width, the usage chart line, and the onboarding corners. Frontend to Claude, backend to Codex, research to OpenCode.'),
+    bot('Splitting it into four parts on your lanes.'),
+    sent('o1', 'agent-claude', 'Claude', 'Fixed-width settings dialog'),
+    sent('o2', 'agent-codex', 'Codex', 'Model-written titles'),
+    sent('o3', 'agent-opencode', 'OpenCode', 'How T3 Code shows subagents'),
+    sent('o4', 'agent-claude', 'Claude', 'Onboarding preview corners'),
+  ], tools: [
+    tool('o-t1', 'mcpToolCall', 'retinue · list_blobs', 'completed', { tool: 'retinue · list_blobs' }),
+    tool('o-t2', 'mcpToolCall', 'retinue · message_blob', 'completed', { tool: 'retinue · message_blob', input: { blob: 'Claude', message: 'Make the settings dialog a fixed width.' } }),
+    tool('o-t3', 'mcpToolCall', 'retinue · spawn_subbots', 'completed', { tool: 'retinue · spawn_subbots', input: { subbots: [{ name: 'Research' }] } }),
+  ], delegations: [
+    ledger('o1', 'completed', 'Fixed-width settings dialog', 'agent-claude', { role: 'frontend', provider: 'claude', model: 'claude-opus-5-5', replyPreview: 'Done: the dialog is min(1080px, 100vw - 56px) wide in both looks, and switching pages no longer changes it.' }),
+    ledger('o2', 'running', 'Model-written titles', 'agent-codex', { role: 'backend', provider: 'codex', model: 'gpt-6.2-sol' }),
+    ledger('o3', 'completed', 'How T3 Code shows subagents', 'agent-opencode', { role: 'research', provider: 'opencode', model: 'deepseek-v4.1-flash', replyPreview: "One record per child with a provider mark, a status dot, the reply's first line and the elapsed time; the header dims when nothing runs." }),
+    ledger('o4', 'failed', 'Onboarding preview corners', 'agent-claude', { role: 'frontend', provider: 'claude', model: 'claude-opus-5-5', error: 'The usage limit was reached. Resets at 18:00.' }),
+  ], extraSessions: [side('o1', 'Fixed-width settings dialog', 'agent-claude', 'idle'), side('o2', 'Model-written titles', 'agent-codex', 'working'), side('o3', 'How T3 Code shows subagents', 'agent-opencode', 'idle'), side('o4', 'Onboarding preview corners', 'agent-claude', 'idle')] }),
+  // 28 November 2026: the thinking line, live (one quiet line above the work) with `?thinking`.
+  'thinking-line': () => ({ title: 'Thinking, shown', state: 'working', messages: [
+    user('Why does the export button do nothing on Safari?'),
+    say('thinking', 'The click handler is attached in a useEffect. Safari blocks downloads that do not come from a user gesture. **Checking the handler.** The export builds a Blob URL after an await, so the gesture is lost by then. I should create the link synchronously and fill it later.'),
+  ], tools: [
+    tool('th1', 'read', 'Read src/export.ts', 'completed', { path: 'src/export.ts' }),
+    tool('th2', 'commandExecution', 'npm test -- export', 'running', { command: 'npm test -- export' }),
+  ] }),
+  // The same turn once it has finished: the line folds into "thought once" on the summary.
+  'thinking-line-done': () => ({ title: 'Thinking, settled', state: 'idle', messages: [
+    user('Why does the export button do nothing on Safari?'),
+    say('thinking', 'Safari blocks downloads that do not come from a user gesture. The Blob URL is made after an await, so the gesture is lost. I will create the link synchronously.'),
+    bot('Safari drops the download because the link is created after an `await`. I now create it inside the click and fill it when the file is ready.'),
+  ], tools: [
+    tool('td1', 'read', 'Read src/export.ts', 'completed', { path: 'src/export.ts' }),
+    tool('td2', 'edit', 'Edited src/export.ts', 'completed', { path: 'src/export.ts' }),
+  ] }),
   team: () => ({ title: 'Assignments in every state', state: 'idle', messages: [
     user('Split this up across the team.'),
     bot('Sending it out now.'),

@@ -28,8 +28,11 @@ const readSet = (key: string) => { try { return new Set<string>(JSON.parse(windo
 const write = (key: string, value: string) => { try { window.localStorage.setItem(key, value) } catch { /* kept until the window closes */ } }
 
 /** The employee a provider's new chats go to: the first live one on that provider (the default agent it was created with). */
+/** The agent a new chat on this coding agent runs as: its default agent (`agent.ensureDefaults`, 28 November 2026), else
+ *  a plain teammate on it, else anyone on it, the CEO last. */
 export function agentForProvider(agents: readonly Agent[], runtimeId: string): Agent | undefined {
-  return agents.filter((agent) => !agent.archived && agent.runtimeId === runtimeId).sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))[0]
+  const rank = (agent: Agent) => (agent as Agent & { defaultFor?: string | null }).defaultFor === runtimeId ? 0 : agent.systemRole === 'manager' ? 3 : agent.hidden ? 2 : 1
+  return agents.filter((agent) => !agent.archived && agent.runtimeId === runtimeId).sort((a, b) => rank(a) - rank(b) || (a.sortOrder ?? 0) - (b.sortOrder ?? 0))[0]
 }
 /** Conversations Professional mode lists: the owner's own, not a teammate's side conversation or an automation's. */
 export const listedConversation = (session: Session) => !session.archived && session.link?.kind !== 'side' && session.link?.kind !== 'automation' && !isEmptyConversation(session)

@@ -17,6 +17,7 @@ mod phase6;
 mod phase8;
 mod phase9; // Phase 9: employees, hiring and the CEO
 pub use phase9::agent_accepts_preset;
+mod default_agents; // 28 November 2026: the default bot for each coding agent
 mod phase10; // Phase 10: conversations imported from other coding agents
 mod secret_refs; // Phase 5: environment references to secrets
 mod web_sessions; // Retinue Web (28 November 2026): browsers signed in to the loopback listener
@@ -1458,6 +1459,17 @@ fn ensure_delegation_schema(c: &Connection) -> Result<(), StorageError> {
     // neither re-offers one nor reads the silence as a lost message.
     let present: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('delegations') WHERE name='silent')", [], |r| r.get(0))?;
     if !present { c.execute_batch("ALTER TABLE delegations ADD COLUMN silent INTEGER NOT NULL DEFAULT 0;")?; }
+    // 28 November 2026 (orchestration, B1): the lane a Manager assigned the work to
+    // (`orchestrator.lanes` id), what ran it, and the child's own last line. `role`
+    // is a lane id, never prose; `reply_preview` is the child's final reply or the
+    // error, one line, cut to 280 characters at write time; `provider`, `model` and
+    // `thinking` are the target bot's, so a row names what ran, not only who.
+    for column in ["role", "reply_preview", "provider", "model", "thinking"] {
+        let present: bool = c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('delegations') WHERE name=?1)", [column], |r| r.get(0),
+        )?;
+        if !present { c.execute_batch(&format!("ALTER TABLE delegations ADD COLUMN {column} TEXT;"))?; }
+    }
     c.execute_batch(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_delegations_dedupe ON delegations(dedupe_key) WHERE dedupe_key IS NOT NULL;
          CREATE INDEX IF NOT EXISTS idx_delegations_side_turn ON delegations(side_session_id, side_turn_id);
@@ -1538,7 +1550,7 @@ pub const QUEUE_NOT_SENT_ERROR: &str = "Retinue stopped before sending this. It 
 /// this module except for a restart's redelivery. `dedupe_key` and `turn_ids` are
 /// bookkeeping as well: the first is only compared inside an insert, the second
 /// only searched by [`Storage::delegation_open_rows_for_turn`].
-const DELEGATION_COLUMNS: &str = "'id',id,'originSessionId',origin_session_id,'originTurnId',origin_turn_id,'sideSessionId',side_session_id,'sideTurnId',side_turn_id,'fromAgentId',from_agent_id,'targetAgentId',target_agent_id,'topic',topic,'briefPreview',brief_preview,'status',status,'error',error,'workspacePath',workspace_path,'worktree',json(worktree_json),'createdAt',created_at,'startedAt',started_at,'finishedAt',finished_at,'updatedAt',updated_at,'queueReason',queue_reason,'doneGoal',done_goal,'silent',json(CASE WHEN silent=1 THEN 'true' ELSE 'false' END)";
+const DELEGATION_COLUMNS: &str = "'id',id,'originSessionId',origin_session_id,'originTurnId',origin_turn_id,'sideSessionId',side_session_id,'sideTurnId',side_turn_id,'fromAgentId',from_agent_id,'targetAgentId',target_agent_id,'topic',topic,'briefPreview',brief_preview,'replyPreview',reply_preview,'role',role,'provider',provider,'model',model,'thinking',thinking,'status',status,'error',error,'workspacePath',workspace_path,'worktree',json(worktree_json),'createdAt',created_at,'startedAt',started_at,'finishedAt',finished_at,'updatedAt',updated_at,'queueReason',queue_reason,'doneGoal',done_goal,'silent',json(CASE WHEN silent=1 THEN 'true' ELSE 'false' END)";
 
 /// One stored row (as built by [`DELEGATION_COLUMNS`]) to the wire DTO: the
 /// workspace becomes one object with its folder and, when the lane was isolated,
@@ -2251,6 +2263,82 @@ fn migrate_approval_modes(c:&mut Connection,path:Option<&Path>,backup_done:bool)
     Ok(())
 }
 
+/// One lane id, as an assignment names it and as `orchestrator.lanes` stores it:
+/// 1 to 40 of lower-case letters, digits and hyphens.
+pub fn valid_lane_id(id: &str) -> bool {
+    (1..=40).contains(&id.len()) && id.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
+/// The most lanes one preset list may hold (design, `03-design.md` §2.2).
+pub const MAX_LANES: usize = 20;
+
+/// `orchestrator.lanes`: `{"version": 1, "lanes": [...]}` with at most
+/// [`MAX_LANES`] entries. Each lane is `{id, label, agentId, runtimeId, provider,
+/// model, thinking}`: `id` is [`valid_lane_id`] and unique, `label` is 1 to 60
+/// characters, and a lane is **either** an employee (`agentId`, every model field
+/// null) **or** a model (`runtimeId`, `provider` and `model`, with an optional
+/// `thinking` effort). Both at once, or neither, is refused. The answer is
+/// normalised: every key is present, null when it is absent, so the daemon and
+/// the window read the same shape whatever was typed.
+///
+/// The effort is only checked against the model's catalog by the daemon (the
+/// catalog is not this crate's); a lane whose runtime retired is kept, so an old
+/// preset still reads as what it said (the daemon marks it unusable).
+pub fn validate_lanes(v: &Value) -> Result<Value, StorageError> {
+    let map = v.as_object().ok_or(StorageError::InvalidAgent)?;
+    if map.keys().any(|key| !["version", "lanes"].contains(&key.as_str())) { return Err(StorageError::InvalidAgent); }
+    if map.get("version").and_then(Value::as_u64) != Some(1) { return Err(StorageError::InvalidAgent); }
+    let rows = map.get("lanes").and_then(Value::as_array).ok_or(StorageError::InvalidAgent)?;
+    if rows.len() > MAX_LANES { return Err(StorageError::InvalidAgent); }
+    let mut seen: Vec<String> = Vec::new();
+    let mut lanes = Vec::with_capacity(rows.len());
+    for row in rows {
+        let lane = row.as_object().ok_or(StorageError::InvalidAgent)?;
+        if lane.keys().any(|key| !["id", "label", "agentId", "runtimeId", "provider", "model", "thinking"].contains(&key.as_str())) { return Err(StorageError::InvalidAgent); }
+        let id = lane.get("id").and_then(Value::as_str).filter(|id| valid_lane_id(id)).ok_or(StorageError::InvalidAgent)?;
+        if seen.iter().any(|known| known == id) { return Err(StorageError::InvalidAgent); }
+        seen.push(id.to_owned());
+        let label = lane.get("label").and_then(Value::as_str).map(str::trim)
+            .filter(|label| !label.is_empty() && label.chars().count() <= 60 && !label.chars().any(char::is_control))
+            .ok_or(StorageError::InvalidAgent)?;
+        let text = |key: &str, limit: usize| -> Result<Option<String>, StorageError> {
+            match lane.get(key) {
+                None | Some(Value::Null) => Ok(None),
+                Some(Value::String(value)) => {
+                    let value = value.trim();
+                    if value.is_empty() || value.chars().count() > limit || value.chars().any(char::is_control) { return Err(StorageError::InvalidAgent); }
+                    Ok(Some(value.to_owned()))
+                }
+                Some(_) => Err(StorageError::InvalidAgent),
+            }
+        };
+        let agent = text("agentId", 128)?;
+        let runtime = text("runtimeId", 128)?;
+        let provider = text("provider", 40)?;
+        let model = text("model", 200)?;
+        let thinking = text("thinking", 40)?;
+        let mut out = json!({"id":id,"label":label,"agentId":Value::Null,"runtimeId":Value::Null,"provider":Value::Null,"model":Value::Null,"thinking":Value::Null});
+        match (agent, runtime, provider, model) {
+            // An employee lane names the bot and nothing else: the bot already runs
+            // on a runtime, a model and an effort of its own.
+            (Some(agent), None, None, None) => {
+                if thinking.is_some() { return Err(StorageError::InvalidAgent); }
+                out["agentId"] = json!(agent);
+            }
+            (None, Some(runtime), Some(provider), Some(model)) => {
+                if !provider.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' || byte == b'_') { return Err(StorageError::InvalidAgent); }
+                out["runtimeId"] = json!(runtime);
+                out["provider"] = json!(provider);
+                out["model"] = json!(model);
+                if let Some(effort) = thinking { out["thinking"] = json!(effort); }
+            }
+            _ => return Err(StorageError::InvalidAgent),
+        }
+        lanes.push(out);
+    }
+    Ok(json!({"version": 1, "lanes": lanes}))
+}
+
 /// The value validation a setting must pass before it is written. Shared by
 /// `settings.set` and the backup importer, so a restored value is held to
 /// exactly the same rules as one the user typed.
@@ -2282,6 +2370,10 @@ fn validate_setting_value(k:&str,v:&Value)->Result<(),StorageError>{
     if k=="profile.about" && v.as_str().is_none_or(|text| text.trim().chars().count() > 1500){return Err(StorageError::InvalidAgent)}
     if k=="conversations.autoTitle" && !v.is_boolean(){return Err(StorageError::InvalidAgent)}
     if k=="chat.followUpSuggestions" && !v.is_boolean(){return Err(StorageError::InvalidAgent)}
+    // 28 November 2026 (orchestration, B3/B7): whether the window shows the model's
+    // thinking. Off unless the owner turns it on; the value never leaves this machine.
+    if k=="chat.showThinking" && !v.is_boolean(){return Err(StorageError::InvalidAgent)}
+    if k=="orchestrator.lanes" { validate_lanes(v)?; }
     if k=="usage.readCliSignIns" && !v.is_boolean(){return Err(StorageError::InvalidAgent)}
     if k=="composer.sendShortcut" && !valid_send_shortcut(v){return Err(StorageError::InvalidAgent)}
     if k=="shortcuts.bindings" && !valid_shortcut_bindings(v){return Err(StorageError::InvalidAgent)}
@@ -2709,7 +2801,7 @@ impl Storage {
     fn migrate(conn: Connection, path: Option<&Path>) -> Result<Self, StorageError> {
         let storage = Self::migrate_versions(conn, path)?;
         { let mut c = storage.conn.lock().map_err(|_| StorageError::Poisoned)?; ensure_agent_accept_edits(&mut c, path)?; }
-        { let c = storage.conn.lock().map_err(|_| StorageError::Poisoned)?; phase1b::ensure_phase1b_schema(&c)?; phase2::ensure_phase2_schema(&c)?; phase4::ensure_phase4_schema(&c)?; phase5::ensure_phase5_schema(&c)?; phase6::ensure_phase6_schema(&c)?; phase8::ensure_phase8_schema(&c)?; phase9::ensure_phase9_schema(&c)?; phase10::ensure_phase10_schema(&c)?; ensure_tasks_schema(&c)?; connectors::ensure_connectors_schema(&c)?; ensure_delegation_schema(&c)?; ensure_permission_rules_schema(&c)?; ensure_team_queue_schema(&c)?; ensure_client_message_id_indexes(&c)?; integrity::ensure_schema(&c)?; }
+        { let c = storage.conn.lock().map_err(|_| StorageError::Poisoned)?; phase1b::ensure_phase1b_schema(&c)?; phase2::ensure_phase2_schema(&c)?; phase4::ensure_phase4_schema(&c)?; phase5::ensure_phase5_schema(&c)?; phase6::ensure_phase6_schema(&c)?; phase8::ensure_phase8_schema(&c)?; phase9::ensure_phase9_schema(&c)?; phase10::ensure_phase10_schema(&c)?; default_agents::ensure_schema(&c)?; ensure_tasks_schema(&c)?; connectors::ensure_connectors_schema(&c)?; ensure_delegation_schema(&c)?; ensure_permission_rules_schema(&c)?; ensure_team_queue_schema(&c)?; ensure_client_message_id_indexes(&c)?; integrity::ensure_schema(&c)?; }
         { let c = storage.conn.lock().map_err(|_| StorageError::Poisoned)?; phase9::ensure_phase9_data(&c)?; }
         { let c = storage.conn.lock().map_err(|_| StorageError::Poisoned)?; channels::ensure_channel_schema(&c)?; }
         { let c = storage.conn.lock().map_err(|_| StorageError::Poisoned)?; secret_refs::ensure_secret_refs_schema(&c)?; computer_link::ensure_computer_link_schema(&c)?; vault::ensure_vault_schema(&c)?; ensure_pi_gates(&c)?; wave2::ensure_wave2_schema(&c)?; web_sessions::ensure_web_sessions_schema(&c)?; }
@@ -3047,7 +3139,7 @@ impl Storage {
     }
     pub fn agent_list(&self, include_archived: bool, runtime_id: Option<&str>) -> Result<Vec<Value>, StorageError> {
         self.read_in(&self.read_conn, |c| {
-            let mut q=c.prepare("SELECT json_object('id',id,'name',name,'description',description,'instructions',instructions,'color',color,'outfit',outfit,'runtimeId',runtime_id,'accountId',account_id,'model',model,'thinking',thinking,'serviceTier',service_tier,'approvalMode',approval_mode,'effectiveApprovalMode',COALESCE(approval_mode,(SELECT json_extract(value,'$') FROM settings WHERE key='permissions.default_mode'),'ask'),'customArgs',json(custom_args),'customEnv',json(custom_env),'maxConcurrency',max_concurrency,'defaultProject',default_project,'sortOrder',sort_order,'archived',json(CASE WHEN archived=1 THEN 'true' ELSE 'false' END),'createdAt',created_at,'updatedAt',updated_at,'projectId',project_id,'role',role,'leader',json(CASE WHEN leader=1 THEN 'true' ELSE 'false' END),'systemRole',system_role,'hidden',json(CASE WHEN hidden=1 THEN 'true' ELSE 'false' END),'parentAgentId',parent_agent_id,'look',json(look),'personality',json(personality),'notificationLevel',COALESCE(notification_level,'all'),'locked',json(CASE WHEN locked=1 THEN 'true' ELSE 'false' END),'tags',json(tags),'computerWorkplace',json(CASE WHEN computer_workplace=1 THEN 'true' ELSE 'false' END),'replyIcons',json(CASE WHEN reply_icons=1 THEN 'true' ELSE 'false' END),'lastProjectId',(SELECT COALESCE((SELECT p.id FROM projects p WHERE p.id=json_extract(s.data,'$.projectId')),(SELECT p.id FROM projects p WHERE p.path=s.project_path LIMIT 1)) FROM sessions s WHERE ((s.agent_id=agents.id AND (json_extract(s.data,'$.link.kind') IS NULL OR json_extract(s.data,'$.link.kind') NOT IN ('automation','handoff'))) OR (json_extract(s.data,'$.link.kind')='side' AND json_extract(s.data,'$.link.peerAgentId')=agents.id)) AND s.archived=0 ORDER BY s.updated_at DESC LIMIT 1)) FROM agents WHERE (?1 OR archived=0) AND (?2 IS NULL OR runtime_id=?2) ORDER BY runtime_id,sort_order,created_at,id")?;
+            let mut q=c.prepare("SELECT json_object('id',id,'name',name,'description',description,'instructions',instructions,'color',color,'outfit',outfit,'runtimeId',runtime_id,'accountId',account_id,'model',model,'thinking',thinking,'serviceTier',service_tier,'approvalMode',approval_mode,'effectiveApprovalMode',COALESCE(approval_mode,(SELECT json_extract(value,'$') FROM settings WHERE key='permissions.default_mode'),'ask'),'customArgs',json(custom_args),'customEnv',json(custom_env),'maxConcurrency',max_concurrency,'defaultProject',default_project,'sortOrder',sort_order,'archived',json(CASE WHEN archived=1 THEN 'true' ELSE 'false' END),'createdAt',created_at,'updatedAt',updated_at,'projectId',project_id,'role',role,'leader',json(CASE WHEN leader=1 THEN 'true' ELSE 'false' END),'systemRole',system_role,'hidden',json(CASE WHEN hidden=1 THEN 'true' ELSE 'false' END),'parentAgentId',parent_agent_id,'look',json(look),'personality',json(personality),'notificationLevel',COALESCE(notification_level,'all'),'locked',json(CASE WHEN locked=1 THEN 'true' ELSE 'false' END),'tags',json(tags),'computerWorkplace',json(CASE WHEN computer_workplace=1 THEN 'true' ELSE 'false' END),'replyIcons',json(CASE WHEN reply_icons=1 THEN 'true' ELSE 'false' END),'defaultFor',default_for,'lastProjectId',(SELECT COALESCE((SELECT p.id FROM projects p WHERE p.id=json_extract(s.data,'$.projectId')),(SELECT p.id FROM projects p WHERE p.path=s.project_path LIMIT 1)) FROM sessions s WHERE ((s.agent_id=agents.id AND (json_extract(s.data,'$.link.kind') IS NULL OR json_extract(s.data,'$.link.kind') NOT IN ('automation','handoff'))) OR (json_extract(s.data,'$.link.kind')='side' AND json_extract(s.data,'$.link.peerAgentId')=agents.id)) AND s.archived=0 ORDER BY s.updated_at DESC LIMIT 1)) FROM agents WHERE (?1 OR archived=0) AND (?2 IS NULL OR runtime_id=?2) ORDER BY runtime_id,sort_order,created_at,id")?;
             let vals=q.query_map(params![include_archived,runtime_id],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
             vals.into_iter().map(|v|Ok(serde_json::from_str(&v)?)).collect()
         })
@@ -3132,6 +3224,12 @@ impl Storage {
             // only `project_set_icon` changes it. A stored value that no longer validates is dropped.
             let stored_icon: Option<String> = tx.query_row("SELECT json_extract(overrides_json,'$.icon') FROM projects WHERE id=?1", [id], |r| r.get::<_, Option<String>>(0)).optional()?.flatten();
             if let Some(icon) = stored_icon.and_then(|icon| serde_json::from_str::<Value>(&icon).ok()).and_then(|icon| validate_project_icon(&icon).ok()) { next["icon"] = icon; }
+            // 28 November 2026 (orchestration, B3): this project's lane presets are kept the same
+            // way: `project.update` never sets, changes or clears them, and only
+            // `orchestrator.lanes.set {projectId}` writes them. A stored value that no longer
+            // validates is dropped, so a damaged row cannot block a project save.
+            let stored_lanes: Option<String> = tx.query_row("SELECT json_extract(overrides_json,'$.lanes') FROM projects WHERE id=?1", [id], |r| r.get::<_, Option<String>>(0)).optional()?.flatten();
+            if let Some(lanes) = stored_lanes.and_then(|lanes| serde_json::from_str::<Value>(&lanes).ok()).and_then(|lanes| validate_lanes(&lanes).ok()) { next["lanes"] = lanes; }
             tx.execute("UPDATE projects SET overrides_json=?2,updated_at=?3 WHERE id=?1", params![id, next.to_string(), now])?;
         }
         if let Some(identity) = repo_identity {
@@ -3888,6 +3986,18 @@ impl Storage {
         let text = rows.join("\n\n").trim().to_owned();
         Ok((!text.is_empty()).then_some(text))
     }
+    /// The first user message of a turn: what started it. Used to name a
+    /// conversation from its first exchange without reading a transcript.
+    pub fn turn_user_text(&self, session: &str, turn: &str) -> Result<Option<String>, StorageError> {
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        Ok(c.query_row("SELECT content FROM messages WHERE session_id=?1 AND turn_id=?2 AND role='user' ORDER BY sequence LIMIT 1", params![session, turn], |r| r.get::<_, String>(0)).optional()?)
+    }
+    /// Whether a conversation already had an assistant reply in another turn, so
+    /// a title written after the first reply can never be written again.
+    pub fn session_replied_before(&self, session: &str, turn: &str) -> Result<bool, StorageError> {
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM messages WHERE session_id=?1 AND role='assistant' AND turn_id IS NOT ?2)", params![session, turn], |r| r.get(0))?)
+    }
 
     pub fn agent_get(&self, id:&str)->Result<Value,StorageError>{ validate_agent_id(id)?;self.read_in(&self.read_conn,|c| agent_read(c,id)) }
     pub fn agent_create(&self, input:&Value)->Result<(Value,Vec<Value>),StorageError>{
@@ -3895,6 +4005,9 @@ impl Storage {
         let mut c=self.conn.lock().map_err(|_|StorageError::Poisoned)?; let tx=c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if input["systemRole"].as_str()==Some("manager"){let taken:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM agents WHERE system_role='manager')",[],|r|r.get(0))?;if taken{return Err(StorageError::AgentConflict)}}
         let runtime=input["runtimeId"].as_str().unwrap(); if !runtime_exists(&tx,runtime)?{return Err(StorageError::AgentNotFound)}
+        // 28 November 2026: one default per runtime, and the store says so before
+        // the row is written (the unique index behind it is only a backstop).
+        if let Some(marker)=input["defaultFor"].as_str(){ if default_agents::runtime_taken(&tx,marker,None)?{ return Err(StorageError::AgentConflict); } }
         let id=Uuid::new_v4().to_string(); let now=Utc::now().to_rfc3339_opts(SecondsFormat::Millis,true);
         let name=trimmed(input,"name"); let key=name.to_lowercase(); ensure_name_free(&tx,&key,None)?;
         let pos:i64=tx.query_row("SELECT COALESCE(MAX(sort_order)+1,0) FROM agents WHERE runtime_id=?1 AND archived=0 AND parent_agent_id IS NULL",[runtime],|r|r.get(0))?;
@@ -4007,6 +4120,9 @@ impl Storage {
         tx.execute("DELETE FROM app_events WHERE event_type='agent.changed' AND json_extract(payload,'$.agentId')=?1", [id])?;
         // Phase 9: a purged bot leaves every project's team.
         tx.execute("DELETE FROM project_members WHERE agent_id=?1", [id])?;
+        // 28 November 2026: a purged default leaves a marker keyed by its coding
+        // agent, so `agent.ensureDefaults` never makes it again.
+        default_agents::tombstone_on_purge(&tx, id, &Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true))?;
         tx.execute("DELETE FROM agents WHERE id=?1", [id])?;
         let event = push_agent_event(&tx, "deleted", &agent)?;
         tx.commit()?;
@@ -4324,7 +4440,7 @@ impl Storage {
     pub fn session_brief(&self, id: &str) -> Result<Value, StorageError> {
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         let raw: Option<String> = c.query_row(
-            "SELECT json_object('id',id,'runtimeId',runtime_id,'agentId',agent_id,'provider',provider,'providerSessionId',provider_session_id,'projectPath',project_path,'title',COALESCE(title_override,title),'state',state,'archived',json(CASE WHEN archived=1 THEN 'true' ELSE 'false' END),'projectId',COALESCE((SELECT p.id FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.id FROM projects p WHERE p.path=sessions.project_path)),'link',json_extract(data,'$.link'),'importMeta',json_extract(data,'$.import'),'resumableNow',json(CASE WHEN resumable!=0 AND provider_session_id IS NOT NULL AND EXISTS(SELECT 1 FROM agents a JOIN runtimes r ON r.id=a.runtime_id WHERE a.id=sessions.agent_id AND r.provider=sessions.provider) THEN 'true' ELSE 'false' END),'lastMessageAt',(SELECT m.created_at FROM messages m WHERE m.session_id=sessions.id AND m.role IN ('user','assistant') ORDER BY m.sequence DESC LIMIT 1)) FROM sessions WHERE id=?1",
+            "SELECT json_object('id',id,'runtimeId',runtime_id,'agentId',agent_id,'provider',provider,'providerSessionId',provider_session_id,'projectPath',project_path,'title',COALESCE(title_override,title),'titleOverride',title_override,'titleSource',json_extract(data,'$.titleSource'),'state',state,'archived',json(CASE WHEN archived=1 THEN 'true' ELSE 'false' END),'projectId',COALESCE((SELECT p.id FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.id FROM projects p WHERE p.path=sessions.project_path)),'link',json_extract(data,'$.link'),'importMeta',json_extract(data,'$.import'),'resumableNow',json(CASE WHEN resumable!=0 AND provider_session_id IS NOT NULL AND EXISTS(SELECT 1 FROM agents a JOIN runtimes r ON r.id=a.runtime_id WHERE a.id=sessions.agent_id AND r.provider=sessions.provider) THEN 'true' ELSE 'false' END),'lastMessageAt',(SELECT m.created_at FROM messages m WHERE m.session_id=sessions.id AND m.role IN ('user','assistant') ORDER BY m.sequence DESC LIMIT 1)) FROM sessions WHERE id=?1",
             [id],
             |r| r.get(0),
         ).optional()?;
@@ -4350,13 +4466,32 @@ impl Storage {
     /// still carries a default title (`'New chat'` or the agent's own name), no
     /// user message exists yet, the row is not a side conversation and the user
     /// has not renamed it. It writes `title`, never `title_override`, so a user
-    /// rename always wins. Returns the summary when a row changed.
+    /// rename always wins, and marks the title's provenance `rule` in
+    /// `data.titleSource` so a later model title (28 November 2026) may replace
+    /// exactly this one. Returns the summary when a row changed.
     pub fn session_auto_title(&self, id: &str, title: &str) -> Result<Option<Value>, StorageError> {
         let title = title.trim();
         if title.is_empty() || title.chars().count() > 120 { return Ok(None); }
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         let changed = c.execute(
-            "UPDATE sessions SET title=?2,updated_at=?3 WHERE id=?1 AND title_override IS NULL AND (title='New chat' OR title=COALESCE((SELECT name FROM agents WHERE agents.id=sessions.agent_id),'')) AND json_extract(data,'$.link.kind') IS NOT 'side' AND NOT EXISTS(SELECT 1 FROM messages m WHERE m.session_id=sessions.id AND m.role='user')",
+            "UPDATE sessions SET title=?2,updated_at=?3,data=json_set(COALESCE(NULLIF(data,''),'{}'),'$.titleSource','rule') WHERE id=?1 AND title_override IS NULL AND (title='New chat' OR title=COALESCE((SELECT name FROM agents WHERE agents.id=sessions.agent_id),'')) AND json_extract(data,'$.link.kind') IS NOT 'side' AND NOT EXISTS(SELECT 1 FROM messages m WHERE m.session_id=sessions.id AND m.role='user')",
+            params![id, title, Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)],
+        )?;
+        if changed == 0 { return Ok(None); }
+        Ok(Some(session_event_summary_locked(&c, id)?))
+    }
+    /// Writes the model-written title after a conversation's first reply, and
+    /// only while the row still shows the title the automatic rule wrote
+    /// (`data.titleSource = 'rule'`), has no owner rename and is not a side
+    /// conversation. A provider title or an owner rename is therefore never
+    /// overwritten. It writes `title`, never `title_override`, and marks the
+    /// source `model`. Returns the summary when a row changed.
+    pub fn session_model_title(&self, id: &str, title: &str) -> Result<Option<Value>, StorageError> {
+        let title = title.trim();
+        if title.is_empty() || title.chars().count() > 120 { return Ok(None); }
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        let changed = c.execute(
+            "UPDATE sessions SET title=?2,updated_at=?3,data=json_set(COALESCE(NULLIF(data,''),'{}'),'$.titleSource','model') WHERE id=?1 AND title_override IS NULL AND json_extract(data,'$.titleSource')='rule' AND json_extract(data,'$.link.kind') IS NOT 'side'",
             params![id, title, Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)],
         )?;
         if changed == 0 { return Ok(None); }
@@ -4457,7 +4592,7 @@ impl Storage {
         if !(1..=120).contains(&count) { return Err(StorageError::InvalidAgent); }
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         let changed = c.execute(
-            "UPDATE sessions SET title=?2,updated_at=?3 WHERE id=?1 AND title_override IS NULL",
+            "UPDATE sessions SET title=?2,updated_at=?3,data=json_set(COALESCE(NULLIF(data,''),'{}'),'$.titleSource','provider') WHERE id=?1 AND title_override IS NULL",
             params![id, title, Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)],
         )?;
         if changed == 0 {
@@ -4959,6 +5094,13 @@ impl Storage {
         // The observable "done when" for the work, if the Manager supplied one.
         let done_goal = input["doneGoal"].as_str().map(str::trim).filter(|goal| !goal.is_empty()).map(|goal| goal.chars().take(4000).collect::<String>());
         let queue_reason = match input["queueReason"].as_str() { Some(reason @ ("busy" | "slots")) => Some(reason.to_owned()), _ => None };
+        // Orchestration, B1: the lane this assignment belongs to, and what ran it.
+        // A lane id is `[a-z0-9-]{1,40}` (the shape `orchestrator.lanes` uses), so a
+        // bad one is refused here as well as at the tool edge.
+        let role = match input.get("role") { None | Some(Value::Null) => None, Some(value) => Some(value.as_str().filter(|role| valid_lane_id(role)).ok_or(StorageError::InvalidAgent)?.to_owned()) };
+        let provider = input["provider"].as_str().map(str::trim).filter(|text| !text.is_empty() && text.len() <= 40).map(str::to_owned);
+        let model = input["model"].as_str().map(str::trim).filter(|text| !text.is_empty() && text.chars().count() <= 200).map(str::to_owned);
+        let thinking = input["thinking"].as_str().map(str::trim).filter(|text| !text.is_empty() && text.len() <= 40).map(str::to_owned);
         let id = Uuid::new_v4().to_string();
         let now = task_stamp();
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
@@ -4969,8 +5111,8 @@ impl Storage {
             if !c.query_row("SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1)", [session], |r| r.get::<_, bool>(0))? { return Err(StorageError::AgentNotFound); }
         }
         let inserted = c.execute(
-            "INSERT OR IGNORE INTO delegations(id,origin_session_id,origin_turn_id,side_session_id,side_turn_id,from_agent_id,target_agent_id,topic,brief_preview,status,error,delivery_text,delivery_depth,workspace_path,worktree_json,created_at,started_at,finished_at,updated_at,dedupe_key,queue_reason,done_goal) VALUES(?1,?2,?3,?4,NULL,?5,?6,?7,?8,'queued',NULL,?9,?10,?11,?12,?13,NULL,NULL,?13,?14,?15,?16)",
-            params![id, origin, origin_turn, side, from_agent, target_agent, topic, preview, delivery, depth, workspace, worktree, now, dedupe, queue_reason, done_goal],
+            "INSERT OR IGNORE INTO delegations(id,origin_session_id,origin_turn_id,side_session_id,side_turn_id,from_agent_id,target_agent_id,topic,brief_preview,status,error,delivery_text,delivery_depth,workspace_path,worktree_json,created_at,started_at,finished_at,updated_at,dedupe_key,queue_reason,done_goal,role,provider,model,thinking) VALUES(?1,?2,?3,?4,NULL,?5,?6,?7,?8,'queued',NULL,?9,?10,?11,?12,?13,NULL,NULL,?13,?14,?15,?16,?17,?18,?19,?20)",
+            params![id, origin, origin_turn, side, from_agent, target_agent, topic, preview, delivery, depth, workspace, worktree, now, dedupe, queue_reason, done_goal, role, provider, model, thinking],
         )?;
         // A concurrent replay won the unique index between the lookup above and
         // this insert: return its row instead of a second assignment.
@@ -5021,14 +5163,17 @@ impl Storage {
 
     /// The assignment ended. A terminal row is never rewritten, so a late
     /// duplicate turn ending cannot move it; the brief is dropped for good.
-    pub fn delegation_mark_terminal(&self, id: &str, status: &str, error: Option<&str>) -> Result<Value, StorageError> {
+    /// `reply_preview` is the child's own last line (a completion's reply, or the
+    /// error), collapsed to one line and cut to 280 characters by the caller.
+    pub fn delegation_mark_terminal(&self, id: &str, status: &str, error: Option<&str>, reply_preview: Option<&str>) -> Result<Value, StorageError> {
         if !matches!(status, "completed" | "failed" | "cancelled" | "interrupted") { return Err(StorageError::InvalidAgent); }
         let error = match status { "failed" | "interrupted" => error.map(|text| text.chars().take(300).collect::<String>()), _ => None };
+        let preview = reply_preview.map(|text| text.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|text| !text.is_empty()).map(|text| text.chars().take(280).collect::<String>());
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         let now = task_stamp();
         c.execute(
-            "UPDATE delegations SET status=?2,error=?3,delivery_text=NULL,finished_at=COALESCE(finished_at,?4),updated_at=?4 WHERE id=?1 AND status IN ('queued','running')",
-            params![id, status, error, now],
+            "UPDATE delegations SET status=?2,error=?3,reply_preview=?5,delivery_text=NULL,finished_at=COALESCE(finished_at,?4),updated_at=?4 WHERE id=?1 AND status IN ('queued','running')",
+            params![id, status, error, now, preview],
         )?;
         delegation_read(&c, id)
     }
@@ -7863,7 +8008,7 @@ impl Storage {
         })
     }
     fn agent_rows_locked(&self,c:&Connection,include_archived:bool)->Result<Vec<Value>,StorageError>{
-        let sql="SELECT json_object('id',id,'name',name,'description',description,'instructions',instructions,'color',color,'outfit',outfit,'runtimeId',runtime_id,'accountId',account_id,'model',model,'thinking',thinking,'serviceTier',service_tier,'approvalMode',approval_mode,'effectiveApprovalMode',COALESCE(approval_mode,(SELECT json_extract(value,'$') FROM settings WHERE key='permissions.default_mode'),'ask'),'customArgs',json(custom_args),'customEnv',json(custom_env),'maxConcurrency',max_concurrency,'defaultProject',default_project,'sortOrder',sort_order,'archived',json(CASE WHEN archived=1 THEN 'true' ELSE 'false' END),'createdAt',created_at,'updatedAt',updated_at,'projectId',project_id,'role',role,'leader',json(CASE WHEN leader=1 THEN 'true' ELSE 'false' END),'systemRole',system_role,'hidden',json(CASE WHEN hidden=1 THEN 'true' ELSE 'false' END),'parentAgentId',parent_agent_id,'look',json(look),'personality',json(personality),'notificationLevel',COALESCE(notification_level,'all'),'locked',json(CASE WHEN locked=1 THEN 'true' ELSE 'false' END),'computerWorkplace',json(CASE WHEN computer_workplace=1 THEN 'true' ELSE 'false' END),'replyIcons',json(CASE WHEN reply_icons=1 THEN 'true' ELSE 'false' END),'lastProjectId',(SELECT COALESCE((SELECT p.id FROM projects p WHERE p.id=json_extract(s.data,'$.projectId')),(SELECT p.id FROM projects p WHERE p.path=s.project_path LIMIT 1)) FROM sessions s WHERE ((s.agent_id=agents.id AND (json_extract(s.data,'$.link.kind') IS NULL OR json_extract(s.data,'$.link.kind') NOT IN ('automation','handoff'))) OR (json_extract(s.data,'$.link.kind')='side' AND json_extract(s.data,'$.link.peerAgentId')=agents.id)) AND s.archived=0 ORDER BY s.updated_at DESC LIMIT 1)) FROM agents WHERE (?1 OR archived=0) ORDER BY runtime_id,sort_order,created_at,id";
+        let sql="SELECT json_object('id',id,'name',name,'description',description,'instructions',instructions,'color',color,'outfit',outfit,'runtimeId',runtime_id,'accountId',account_id,'model',model,'thinking',thinking,'serviceTier',service_tier,'approvalMode',approval_mode,'effectiveApprovalMode',COALESCE(approval_mode,(SELECT json_extract(value,'$') FROM settings WHERE key='permissions.default_mode'),'ask'),'customArgs',json(custom_args),'customEnv',json(custom_env),'maxConcurrency',max_concurrency,'defaultProject',default_project,'sortOrder',sort_order,'archived',json(CASE WHEN archived=1 THEN 'true' ELSE 'false' END),'createdAt',created_at,'updatedAt',updated_at,'projectId',project_id,'role',role,'leader',json(CASE WHEN leader=1 THEN 'true' ELSE 'false' END),'systemRole',system_role,'hidden',json(CASE WHEN hidden=1 THEN 'true' ELSE 'false' END),'parentAgentId',parent_agent_id,'look',json(look),'personality',json(personality),'notificationLevel',COALESCE(notification_level,'all'),'locked',json(CASE WHEN locked=1 THEN 'true' ELSE 'false' END),'computerWorkplace',json(CASE WHEN computer_workplace=1 THEN 'true' ELSE 'false' END),'replyIcons',json(CASE WHEN reply_icons=1 THEN 'true' ELSE 'false' END),'defaultFor',default_for,'lastProjectId',(SELECT COALESCE((SELECT p.id FROM projects p WHERE p.id=json_extract(s.data,'$.projectId')),(SELECT p.id FROM projects p WHERE p.path=s.project_path LIMIT 1)) FROM sessions s WHERE ((s.agent_id=agents.id AND (json_extract(s.data,'$.link.kind') IS NULL OR json_extract(s.data,'$.link.kind') NOT IN ('automation','handoff'))) OR (json_extract(s.data,'$.link.kind')='side' AND json_extract(s.data,'$.link.peerAgentId')=agents.id)) AND s.archived=0 ORDER BY s.updated_at DESC LIMIT 1)) FROM agents WHERE (?1 OR archived=0) ORDER BY runtime_id,sort_order,created_at,id";
         let mut q=c.prepare(sql)?;let vals=q.query_map([include_archived],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;vals.into_iter().map(|v|Ok(serde_json::from_str(&v)?)).collect()
     }
     /// A conversation for a lazy snapshot: what `session_detail_locked` returns
@@ -9055,6 +9200,9 @@ fn validate_agent_fields(v:&Value,create:bool)->Result<(),StorageError>{
     if v.get("computerWorkplace").is_some_and(|flag| !flag.is_null() && !flag.is_boolean()) { return Err(StorageError::InvalidAgent); }
     // 14 November 2026: a bot may mark replies with an emoji or a Lucide icon. Boolean, null means off.
     if v.get("replyIcons").is_some_and(|flag| !flag.is_null() && !flag.is_boolean()) { return Err(StorageError::InvalidAgent); }
+    // 28 November 2026: the runtime id a bot is the default for, or null. Never
+    // anything else, and never longer than a runtime id can be.
+    if v.get("defaultFor").is_some_and(|value| !default_agents::default_for_is_valid(value)) { return Err(StorageError::InvalidAgent); }
     if create &&(!v["name"].is_string()||!v["runtimeId"].is_string()){return Err(StorageError::InvalidAgent)}
     if let Some(name)=v["name"].as_str(){let n=name.trim();if n.chars().count()==0||n.chars().count()>60{return Err(StorageError::InvalidAgent)}}
     if v["description"].as_str().is_some_and(|x|x.chars().count()>255)||v["instructions"].as_str().is_some_and(|x|x.contains('\0')){return Err(StorageError::InvalidAgent)}
@@ -9319,6 +9467,8 @@ fn empty_project_overrides() -> Value { json!({"models": {}, "approvalMode": nul
 /// is carried through only when present, so a project without trust keeps the five usual keys.
 /// `icon` is the project's own icon (see `validate_project_icon`), carried through only when present,
 /// for the same reason: `project.update` refuses it and `project_set_icon` is its only writer.
+/// `lanes` is this project's lane presets (see `validate_lanes`), stored-only and carried through
+/// only when present, so `orchestrator.lanes.set {projectId}` is its only writer.
 /// The Full access confirmation for `bypass` is the caller's (it belongs to the request, not the data).
 pub fn validate_project_overrides(v: &Value) -> Result<Value, StorageError> {
     validate_overrides(v, false)
@@ -9354,7 +9504,7 @@ pub fn validate_project_icon(v: &Value) -> Result<Value, StorageError> {
 
 fn validate_overrides(v: &Value, stored: bool) -> Result<Value, StorageError> {
     let map = v.as_object().ok_or(StorageError::InvalidAgent)?;
-    let allowed: &[&str] = if stored { &["models", "approvalMode", "setupScript", "copyFiles", "initSubmodules", "trustedSharedHash", "icon"] } else { &["models", "approvalMode", "setupScript", "copyFiles", "initSubmodules"] };
+    let allowed: &[&str] = if stored { &["models", "approvalMode", "setupScript", "copyFiles", "initSubmodules", "trustedSharedHash", "icon", "lanes"] } else { &["models", "approvalMode", "setupScript", "copyFiles", "initSubmodules"] };
     if map.keys().any(|key| !allowed.contains(&key.as_str())) { return Err(StorageError::InvalidAgent); }
     let mut out = empty_project_overrides();
     match map.get("models") {
@@ -9417,6 +9567,13 @@ fn validate_overrides(v: &Value, stored: bool) -> Result<Value, StorageError> {
         None | Some(Value::Null) => {}
         Some(icon) => out["icon"] = validate_project_icon(icon)?,
     }
+    // 28 November 2026 (orchestration, B3): this project's lane presets, stored-only like the trust
+    // hash and the icon, so a settings save never sets, changes or clears them. Absent means "use
+    // the global list", and the DTO keeps the five usual keys.
+    match map.get("lanes") {
+        None | Some(Value::Null) => {}
+        Some(lanes) => out["lanes"] = validate_lanes(lanes)?,
+    }
     Ok(out)
 }
 /// The most files a project may copy into a conversation's worktree.
@@ -9441,8 +9598,8 @@ fn push_team_event(tx: &Transaction<'_>, event_type: &str, payload: &Value) -> R
     tx.execute("INSERT INTO app_events(event_id,timestamp,event_type,payload) VALUES(?1,?2,?3,?4)", params![id, ts, event_type, payload.to_string()])?;
     Ok(json!({"v":1,"eventId":id,"sequence":tx.last_insert_rowid(),"timestamp":ts,"type":event_type,"payload":payload}))
 }
-fn agent_read(c:&Connection,id:&str)->Result<Value,StorageError>{let raw:Option<String>=c.query_row("SELECT json_object('id',id,'name',name,'description',description,'instructions',instructions,'color',color,'outfit',outfit,'runtimeId',runtime_id,'accountId',account_id,'model',model,'thinking',thinking,'serviceTier',service_tier,'approvalMode',approval_mode,'effectiveApprovalMode',COALESCE(approval_mode,(SELECT json_extract(value,'$') FROM settings WHERE key='permissions.default_mode'),'ask'),'customArgs',json(custom_args),'customEnv',json(custom_env),'maxConcurrency',max_concurrency,'defaultProject',default_project,'sortOrder',sort_order,'archived',json(CASE WHEN archived=1 THEN 'true' ELSE 'false' END),'createdAt',created_at,'updatedAt',updated_at,'projectId',project_id,'role',role,'leader',json(CASE WHEN leader=1 THEN 'true' ELSE 'false' END),'systemRole',system_role,'hidden',json(CASE WHEN hidden=1 THEN 'true' ELSE 'false' END),'parentAgentId',parent_agent_id,'look',json(look),'personality',json(personality),'notificationLevel',COALESCE(notification_level,'all'),'locked',json(CASE WHEN locked=1 THEN 'true' ELSE 'false' END),'tags',json(tags),'computerWorkplace',json(CASE WHEN computer_workplace=1 THEN 'true' ELSE 'false' END),'replyIcons',json(CASE WHEN reply_icons=1 THEN 'true' ELSE 'false' END),'lastProjectId',(SELECT COALESCE((SELECT p.id FROM projects p WHERE p.id=json_extract(s.data,'$.projectId')),(SELECT p.id FROM projects p WHERE p.path=s.project_path LIMIT 1)) FROM sessions s WHERE ((s.agent_id=agents.id AND (json_extract(s.data,'$.link.kind') IS NULL OR json_extract(s.data,'$.link.kind') NOT IN ('automation','handoff'))) OR (json_extract(s.data,'$.link.kind')='side' AND json_extract(s.data,'$.link.peerAgentId')=agents.id)) AND s.archived=0 ORDER BY s.updated_at DESC LIMIT 1)) FROM agents WHERE id=?1",[id],|r|r.get(0)).optional()?;Ok(serde_json::from_str(&raw.ok_or(StorageError::AgentNotFound)?)?)}
-fn insert_agent(tx:&Transaction<'_>,id:&str,v:&Value,name:&str,key:&str,pos:i64,now:&str)->Result<(),StorageError>{let color=v["color"].as_str().unwrap_or("mint");let color=if color.starts_with('#'){color.to_ascii_uppercase()}else{color.into()};tx.execute("INSERT INTO agents(id,name,name_key,description,instructions,color,outfit,runtime_id,model,thinking,service_tier,approval_mode,custom_args,custom_env,max_concurrency,default_project,sort_order,archived,created_at,updated_at,notification_level,role,system_role) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,0,?18,?18,?19,?20,?21)",params![id,name,key,v["description"].as_str().unwrap_or(""),v["instructions"].as_str().unwrap_or(""),color,v["outfit"].as_str().unwrap_or("auto"),v["runtimeId"].as_str().unwrap_or(""),nullable(&v["model"]),nullable(&v["thinking"]),nullable(&v["serviceTier"]),nullable(&v["approvalMode"]),v.get("customArgs").cloned().unwrap_or(json!([])).to_string(),v.get("customEnv").cloned().unwrap_or(json!({})).to_string(),v["maxConcurrency"].as_i64().unwrap_or(1),nullable(&v["defaultProject"]),pos,now,nullable(&v["notificationLevel"]),v["role"].as_str().unwrap_or(""),if v["systemRole"].as_str()==Some("manager"){Some("manager")}else{None}])?;tx.execute("UPDATE agents SET look=?2 WHERE id=?1",params![id,look_column(&v["look"])])?;tx.execute("UPDATE agents SET personality=?2 WHERE id=?1",params![id,phase9::personality_column(&v["personality"])])?;tx.execute("UPDATE agents SET account_id=?2 WHERE id=?1",params![id,nullable(&v["accountId"])])?;tx.execute("UPDATE agents SET computer_workplace=?2 WHERE id=?1",params![id,v["computerWorkplace"].as_bool().unwrap_or(false)])?;tx.execute("UPDATE agents SET reply_icons=?2 WHERE id=?1",params![id,v["replyIcons"].as_bool().unwrap_or(false)])?;Ok(())}
+fn agent_read(c:&Connection,id:&str)->Result<Value,StorageError>{let raw:Option<String>=c.query_row("SELECT json_object('id',id,'name',name,'description',description,'instructions',instructions,'color',color,'outfit',outfit,'runtimeId',runtime_id,'accountId',account_id,'model',model,'thinking',thinking,'serviceTier',service_tier,'approvalMode',approval_mode,'effectiveApprovalMode',COALESCE(approval_mode,(SELECT json_extract(value,'$') FROM settings WHERE key='permissions.default_mode'),'ask'),'customArgs',json(custom_args),'customEnv',json(custom_env),'maxConcurrency',max_concurrency,'defaultProject',default_project,'sortOrder',sort_order,'archived',json(CASE WHEN archived=1 THEN 'true' ELSE 'false' END),'createdAt',created_at,'updatedAt',updated_at,'projectId',project_id,'role',role,'leader',json(CASE WHEN leader=1 THEN 'true' ELSE 'false' END),'systemRole',system_role,'hidden',json(CASE WHEN hidden=1 THEN 'true' ELSE 'false' END),'parentAgentId',parent_agent_id,'look',json(look),'personality',json(personality),'notificationLevel',COALESCE(notification_level,'all'),'locked',json(CASE WHEN locked=1 THEN 'true' ELSE 'false' END),'tags',json(tags),'computerWorkplace',json(CASE WHEN computer_workplace=1 THEN 'true' ELSE 'false' END),'replyIcons',json(CASE WHEN reply_icons=1 THEN 'true' ELSE 'false' END),'defaultFor',default_for,'lastProjectId',(SELECT COALESCE((SELECT p.id FROM projects p WHERE p.id=json_extract(s.data,'$.projectId')),(SELECT p.id FROM projects p WHERE p.path=s.project_path LIMIT 1)) FROM sessions s WHERE ((s.agent_id=agents.id AND (json_extract(s.data,'$.link.kind') IS NULL OR json_extract(s.data,'$.link.kind') NOT IN ('automation','handoff'))) OR (json_extract(s.data,'$.link.kind')='side' AND json_extract(s.data,'$.link.peerAgentId')=agents.id)) AND s.archived=0 ORDER BY s.updated_at DESC LIMIT 1)) FROM agents WHERE id=?1",[id],|r|r.get(0)).optional()?;Ok(serde_json::from_str(&raw.ok_or(StorageError::AgentNotFound)?)?)}
+fn insert_agent(tx:&Transaction<'_>,id:&str,v:&Value,name:&str,key:&str,pos:i64,now:&str)->Result<(),StorageError>{let color=v["color"].as_str().unwrap_or("mint");let color=if color.starts_with('#'){color.to_ascii_uppercase()}else{color.into()};tx.execute("INSERT INTO agents(id,name,name_key,description,instructions,color,outfit,runtime_id,model,thinking,service_tier,approval_mode,custom_args,custom_env,max_concurrency,default_project,sort_order,archived,created_at,updated_at,notification_level,role,system_role) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,0,?18,?18,?19,?20,?21)",params![id,name,key,v["description"].as_str().unwrap_or(""),v["instructions"].as_str().unwrap_or(""),color,v["outfit"].as_str().unwrap_or("auto"),v["runtimeId"].as_str().unwrap_or(""),nullable(&v["model"]),nullable(&v["thinking"]),nullable(&v["serviceTier"]),nullable(&v["approvalMode"]),v.get("customArgs").cloned().unwrap_or(json!([])).to_string(),v.get("customEnv").cloned().unwrap_or(json!({})).to_string(),v["maxConcurrency"].as_i64().unwrap_or(1),nullable(&v["defaultProject"]),pos,now,nullable(&v["notificationLevel"]),v["role"].as_str().unwrap_or(""),if v["systemRole"].as_str()==Some("manager"){Some("manager")}else{None}])?;tx.execute("UPDATE agents SET look=?2 WHERE id=?1",params![id,look_column(&v["look"])])?;tx.execute("UPDATE agents SET personality=?2 WHERE id=?1",params![id,phase9::personality_column(&v["personality"])])?;tx.execute("UPDATE agents SET account_id=?2 WHERE id=?1",params![id,nullable(&v["accountId"])])?;tx.execute("UPDATE agents SET computer_workplace=?2 WHERE id=?1",params![id,v["computerWorkplace"].as_bool().unwrap_or(false)])?;tx.execute("UPDATE agents SET reply_icons=?2 WHERE id=?1",params![id,v["replyIcons"].as_bool().unwrap_or(false)])?;tx.execute("UPDATE agents SET default_for=?2 WHERE id=?1",params![id,nullable(&v["defaultFor"])])?;Ok(())}
 fn push_agent_event(tx:&Transaction<'_>,action:&str,a:&Value)->Result<Value,StorageError>{let payload=json!({"action":action,"agentId":a["id"],"runtimeId":a["runtimeId"],"updatedAt":a["updatedAt"],"archived":a["archived"],"sortOrder":a["sortOrder"],"notificationLevel":a["notificationLevel"]});let id=Uuid::new_v4().to_string();let ts=Utc::now().to_rfc3339_opts(SecondsFormat::Millis,true);tx.execute("INSERT INTO app_events(event_id,timestamp,event_type,payload) VALUES(?1,?2,'agent.changed',?3)",params![id,ts,payload.to_string()])?;Ok(json!({"v":1,"eventId":id,"sequence":tx.last_insert_rowid(),"timestamp":ts,"type":"agent.changed","payload":payload}))}
 fn snapshot_requested(v:&Value)->Value{
     let mut result=json!({"model":v["model"],"thinking":v["thinking"],"serviceTier":v["serviceTier"],"approvalMode":v["approvalMode"],"instructionsPresent":v["instructionsPresent"].as_bool().unwrap_or(false),"extraArgs":[],"maxConcurrency":v["maxConcurrency"].as_u64().unwrap_or(1)});
@@ -10278,6 +10435,79 @@ mod tests {
             }
             assert_eq!(db.project_get(&id).unwrap()["overrides"]["copyFiles"],json!(["note.txt","docs/readme.md"]),"a refused write changes nothing");}
         let _=fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn lane_presets_are_validated_and_normalised(){
+        // The shapes the daemon stores: an employee lane, a model lane with and
+        // without an effort, and an empty list (back to no lanes).
+        for good in [
+            json!({"version":1,"lanes":[{"id":"research","label":"Research","agentId":"ag_grey"}]}),
+            json!({"version":1,"lanes":[{"id":"implementation","label":"Implementation","runtimeId":"rt_codex","provider":"codex","model":"gpt-6-luna","thinking":"high"}]}),
+            json!({"version":1,"lanes":[{"id":"docs","label":"Docs","runtimeId":"rt_c","provider":"claude","model":"claude-sonnet-5-5"}]}),
+            json!({"version":1,"lanes":[]}),
+        ] { assert!(validate_lanes(&good).is_ok(),"{good}"); }
+        assert_eq!(
+            validate_lanes(&json!({"version":1,"lanes":[{"id":"research","label":"Research","agentId":"ag_grey"}]})).unwrap(),
+            json!({"version":1,"lanes":[{"id":"research","label":"Research","agentId":"ag_grey","runtimeId":null,"provider":null,"model":null,"thinking":null}]}),
+            "the stored shape carries every key, null where the lane says nothing",
+        );
+        for bad in [
+            json!({"version":2,"lanes":[]}),                                                    // wrong version
+            json!({"lanes":[]}),                                                                // version missing
+            json!({"version":1}),                                                               // lanes missing
+            json!({"version":1,"lanes":{}}),                                                    // lanes not a list
+            json!({"version":1,"lanes":[{"id":"Implementation","label":"I","agentId":"a"}]}),   // id charset
+            json!({"version":1,"lanes":[{"id":"two words","label":"I","agentId":"a"}]}),
+            json!({"version":1,"lanes":[{"id":"a","label":"I","agentId":"x"},{"id":"a","label":"J","agentId":"y"}]}), // duplicate id
+            json!({"version":1,"lanes":[{"id":"a","label":"I"}]}),                              // neither agent nor model
+            json!({"version":1,"lanes":[{"id":"a","label":"I","agentId":"x","model":"m"}]}),    // both
+            json!({"version":1,"lanes":[{"id":"a","label":"I","agentId":"x","thinking":"high"}]}), // effort on an employee lane
+            json!({"version":1,"lanes":[{"id":"a","label":"I","runtimeId":"rt","provider":"codex"}]}), // no model
+            json!({"version":1,"lanes":[{"id":"a","label":"I","runtimeId":"rt","provider":"Codex","model":"m"}]}), // provider charset
+            json!({"version":1,"lanes":vec![json!({"id":"lane","label":"L","agentId":"a"});21]}), // more than twenty
+            json!({"version":1,"lanes":[{"id":"a","label":"","agentId":"x"}]}),                  // empty label
+            json!({"version":1,"lanes":[],"extra":true}),                                        // unknown key
+        ] { assert!(validate_lanes(&bad).is_err(),"{bad}"); }
+    }
+    #[test]
+    fn project_lane_presets_are_stored_only_and_survive_a_settings_save(){
+        let db=Storage::open_in_memory().unwrap();
+        let id=db.project_create("Lanes",Some("C:/lanes")).unwrap().0["id"].as_str().unwrap().to_owned();
+        let lanes=json!({"version":1,"lanes":[{"id":"backend","label":"Backend","agentId":"ag_ada"}]});
+        let (updated,_)=db.project_set_lanes(&id,Some(&lanes)).unwrap();
+        assert_eq!(updated["overrides"]["lanes"]["lanes"][0]["id"],"backend");
+        assert!(validate_project_overrides(&updated["overrides"]).is_err(),"project.update refuses the stored key");
+        // A settings save keeps the project's lanes exactly as stored, and writes its own keys.
+        let (saved,_)=db.project_update_with_overrides(&id,&json!({}),Some(&json!({"models":{"codex":"gpt-6-luna"}}))).unwrap();
+        assert_eq!(saved["overrides"]["lanes"]["lanes"][0]["id"],"backend","a settings save never clears the lanes");
+        assert_eq!(saved["overrides"]["models"]["codex"],"gpt-6-luna");
+        // Clearing goes back to the global list, and a bad list is refused.
+        let (cleared,_)=db.project_set_lanes(&id,None).unwrap();
+        assert!(cleared["overrides"].get("lanes").is_none());
+        assert!(db.project_set_lanes(&id,Some(&json!({"version":1,"lanes":[{"id":"A","label":"x","agentId":"a"}]}))).is_err());
+    }
+    #[test]
+    fn an_assignment_records_its_lane_what_ran_and_the_child_reply(){
+        let db=Storage::open_in_memory().unwrap();
+        db.create_session_for_agent("d-origin","rt","codex",".","Origin",None).unwrap();
+        db.create_session_for_agent("d-side","rt","codex",".","Side",None).unwrap();
+        let input=json!({"originSessionId":"d-origin","sideSessionId":"d-side","fromAgentId":"a","targetAgentId":"b","topic":"Work","briefPreview":"Do it","workspacePath":".","role":"backend","provider":"codex","model":"gpt-6-luna","thinking":"high"});
+        let (row,created)=db.delegation_create(&input).unwrap();
+        assert!(created);
+        assert_eq!(row["role"],"backend");
+        assert_eq!(row["provider"],"codex");
+        assert_eq!(row["model"],"gpt-6-luna");
+        assert_eq!(row["thinking"],"high");
+        assert_eq!(row["replyPreview"],Value::Null,"a live row has no reply to show");
+        let done=db.delegation_mark_terminal(row["id"].as_str().unwrap(),"completed",None,Some("  Done.\n\nThe parser passes.  ")).unwrap();
+        assert_eq!(done["replyPreview"],"Done. The parser passes.","one line, trimmed");
+        let second=db.delegation_create(&json!({"originSessionId":"d-origin","sideSessionId":"d-side","fromAgentId":"a","targetAgentId":"b","topic":"Long","briefPreview":"Go","workspacePath":"."})).unwrap().0;
+        let long="x".repeat(400);
+        let cut=db.delegation_mark_terminal(second["id"].as_str().unwrap(),"completed",None,Some(&long)).unwrap();
+        assert_eq!(cut["replyPreview"].as_str().unwrap().chars().count(),280,"a long reply is cut");
+        // A lane id is never prose: a bad one is refused before any row exists.
+        let mut bad=input.clone(); bad["role"]=json!("Backend Work");
+        assert!(matches!(db.delegation_create(&bad),Err(StorageError::InvalidAgent)));
     }
     #[test]
     fn an_unrecognised_agents_check_does_not_block_opening(){

@@ -495,40 +495,77 @@ export async function setApprovalBadge(count: number): Promise<void> {
   if (inDesktop) await invoke('set_approval_badge', { count: Math.max(0, Math.floor(count)) })
 }
 
-/** A real shell in a pseudo-terminal, owned by the desktop shell (never the daemon, never remote). */
-export type TerminalShell = 'powershell' | 'pwsh' | 'cmd'
-export type TerminalOpened = { id: string; pid: number | null; shell: string; cwd: string }
-export type TerminalInfo = TerminalOpened & { running: boolean; exitCode: number | null }
+/**
+ * The terminal dock's shells, owned by the daemon so the window, a Retinue Web tab and (on Linux) a
+ * headless host reach one implementation. Six methods and four live frame types; the contract is in
+ * `docs/ipc-contract.md`. Nothing here writes a transcript, and a paired phone never gets one.
+ */
+export type TerminalShell = 'powershell' | 'pwsh' | 'cmd' | 'git-bash' | 'sh' | 'bash' | 'zsh' | 'fish'
+export type TerminalStatus = 'running' | 'exited'
+/** One terminal as the daemon reports it. `sessionId` is the conversation the tab belongs to. */
+export type TerminalOpened = { id: string; sessionId: string; projectPath: string; cwd: string; shell: string; cols: number; rows: number; status: TerminalStatus; pid: number | null; exitCode: number | null; startedAt: string }
+/** The list's row: the terminal plus the one word the dock reads. */
+export type TerminalInfo = TerminalOpened & { running: boolean }
 export type TerminalOutput = { id: string; seq: number; data: string }
 export type TerminalExit = { id: string; exitCode: number | null }
+/** The tab lagged and must repaint from `terminal.state`. */
+export type TerminalGap = { id: string; from: number; to: number }
+/** `closed` is the event's own word and is not a `TerminalStatus`. */
+export type TerminalChanged = { id: string; status: TerminalStatus | 'closed' }
+export type TerminalState = { terminal: TerminalOpened; history: string; seq: number }
 
-export async function terminalOpen(projectPath: string, options: { cwd?: string | null; shell?: TerminalShell; cols?: number; rows?: number } = {}): Promise<TerminalOpened> {
+const asTerminal = (value: unknown): TerminalOpened => value as TerminalOpened
+const asTerminalInfo = (value: unknown): TerminalInfo => { const terminal = asTerminal(value); return { ...terminal, running: terminal.status === 'running' } }
+
+export async function terminalOpen(sessionId: string, options: { cwd?: string | null; shell?: TerminalShell; cols?: number; rows?: number } = {}): Promise<TerminalOpened> {
   if (!inDesktop) throw new Error('Terminals are available only in the desktop app.')
-  return invoke<TerminalOpened>('terminal_open', { projectPath, cwd: options.cwd ?? null, shell: options.shell ?? null, cols: options.cols ?? null, rows: options.rows ?? null })
+  const reply = await rpc<{ terminal: unknown }>('terminal.open', { sessionId, cwd: options.cwd ?? null, shell: options.shell ?? null, cols: options.cols ?? null, rows: options.rows ?? null })
+  return asTerminal(reply.terminal)
 }
 export async function terminalWrite(id: string, data: string): Promise<void> {
   if (!inDesktop) return
-  await invoke('terminal_write', { id, data })
+  await rpc('terminal.write', { id, data })
 }
 export async function terminalResize(id: string, cols: number, rows: number): Promise<void> {
   if (!inDesktop) return
-  await invoke('terminal_resize', { id, cols, rows })
+  await rpc('terminal.resize', { id, cols, rows })
 }
 export async function terminalClose(id: string): Promise<void> {
   if (!inDesktop) return
-  await invoke('terminal_close', { id })
+  await rpc('terminal.close', { id })
 }
-export async function terminalList(): Promise<TerminalInfo[]> {
+/** Every terminal, or one conversation's. Live ones first, then exited ones not yet closed. */
+export async function terminalList(sessionId?: string | null): Promise<TerminalInfo[]> {
   if (!inDesktop) return []
-  return invoke<TerminalInfo[]>('terminal_list')
+  const reply = await rpc<{ terminals?: unknown[] }>('terminal.list', sessionId ? { sessionId } : {})
+  return (reply.terminals ?? []).map(asTerminalInfo)
+}
+/** The ring's last output and its sequence, so a reloaded page or a second window repaints. */
+export async function terminalState(id: string): Promise<TerminalState> {
+  if (!inDesktop) throw new Error('Terminals are available only in the desktop app.')
+  const reply = await rpc<{ terminal: unknown; history: string; seq: number }>('terminal.state', { id })
+  return { terminal: asTerminal(reply.terminal), history: reply.history, seq: reply.seq }
+}
+
+/** The daemon's live terminal frames, routed off the one `daemon-event` stream. */
+async function listenForTerminalFrames(handler: (event: DaemonEvent) => void): Promise<UnlistenFn> {
+  return listenForDaemonEvents((event) => { if (event.type.startsWith('terminal.')) handler(event) })
 }
 export async function listenForTerminalOutput(handler: (output: TerminalOutput) => void): Promise<UnlistenFn> {
   if (!inDesktop) return () => undefined
-  return listen<TerminalOutput>('terminal://output', (event) => handler(event.payload))
+  return listenForTerminalFrames((event) => { if (event.type === 'terminal.output') handler(event.payload as TerminalOutput) })
 }
 export async function listenForTerminalExit(handler: (exit: TerminalExit) => void): Promise<UnlistenFn> {
   if (!inDesktop) return () => undefined
-  return listen<TerminalExit>('terminal://exit', (event) => handler(event.payload))
+  return listenForTerminalFrames((event) => { if (event.type === 'terminal.exit') handler(event.payload as TerminalExit) })
+}
+export async function listenForTerminalGap(handler: (gap: TerminalGap) => void): Promise<UnlistenFn> {
+  if (!inDesktop) return () => undefined
+  return listenForTerminalFrames((event) => { if (event.type === 'terminal.gap') handler(event.payload as TerminalGap) })
+}
+export async function listenForTerminalChanged(handler: (change: TerminalChanged) => void): Promise<UnlistenFn> {
+  if (!inDesktop) return () => undefined
+  return listenForTerminalFrames((event) => { if (event.type === 'terminal.changed') handler(event.payload as TerminalChanged) })
 }
 
 /** What the UI may show when the native backdrop is not what was asked for. */
@@ -579,11 +616,13 @@ export type PlatformCapabilities = {
   globalShortcuts: boolean
   /** Absolute window placement (the companion and the dictation bubble use it). */
   positionWindows: boolean
+  /** The daemon's own terminal: one shell implementation for the window and a web tab, never the phone. */
+  terminal: boolean
 }
 
 /** Nothing is claimed when the page is not in the desktop shell. */
 const NO_PLATFORM_CAPABILITIES: PlatformCapabilities = {
-  os: 'web', sessionType: 'unknown', glass: false, alwaysOnTop: false, globalShortcuts: false, positionWindows: false,
+  os: 'web', sessionType: 'unknown', glass: false, alwaysOnTop: false, globalShortcuts: false, positionWindows: false, terminal: false,
 }
 
 /**
@@ -596,7 +635,8 @@ const NO_PLATFORM_CAPABILITIES: PlatformCapabilities = {
 export async function platformCapabilities(): Promise<PlatformCapabilities> {
   if (!inDesktop) return NO_PLATFORM_CAPABILITIES
   try {
-    return await invoke<PlatformCapabilities>('platform_capabilities')
+    // The terminal is the daemon's, so the shell's own report does not name it.
+    return { ...(await invoke<PlatformCapabilities>('platform_capabilities')), terminal: true }
   } catch {
     return NO_PLATFORM_CAPABILITIES
   }

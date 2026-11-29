@@ -697,3 +697,10 @@
 .launch-ascii { position: absolute; inset: 0; z-index: 0; opacity: .85; transition: opacity 700ms ease; }
 .launch-backdrop[data-dim="true"] .launch-ascii { opacity: .4; }
 .launch-intro-content { position: relative; z-index: 1; }
+
+/* The thinking line (28 November 2026, after T3 Code): one quiet line, no shimmer; the Retinue mark on its own tool rows. */
+.activity-thinking { display: flex; align-items: center; gap: 6px; min-width: 0; margin: 2px 0 0; padding-left: 2px; color: var(--text-3); font-size: var(--fs-sm); line-height: 1.4; }
+.activity-thinking > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.activity-thinking > svg { flex: none; opacity: .8; }
+.activity-thinking.settled { margin: 6px 0 2px; }
+.step-retinue-mark { display: inline-block; flex: none; width: 13px; height: 13px; background: currentColor; -webkit-mask: url('../assets/brand/retinue-mark-white.png') center / contain no-repeat; mask: url('../assets/brand/retinue-mark-white.png') center / contain no-repeat; }

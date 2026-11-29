@@ -475,3 +475,5 @@ button.compact-copy:active { transform: none; }
 .chip.companion-changes-ready { padding: 2px 4px 2px 3px; }
 .chip.companion-changes-ready .companion-changes-open { width: auto; height: auto; display: inline-flex; align-items: center; gap: 5px; padding: 2px 6px; color: inherit; border-radius: var(--radius-pill); font-size: inherit; cursor: pointer; }
 .chip.companion-changes-ready .companion-changes-open:hover { background: var(--surface-hover); }
+/* Wayland cannot float or place the companion (28 November 2026). */
+.cset-note { margin: 0 0 6px; color: var(--text-3); font-size: var(--fs-xs); line-height: 1.45; }

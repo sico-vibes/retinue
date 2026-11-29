@@ -6,6 +6,7 @@ import { Bot, ChevronDown, Plus, RotateCcw, SquareTerminal, X } from 'lucide-rea
 import { terminalClose, terminalList, terminalOpen, terminalResize, terminalWrite, type TerminalExit, type TerminalShell } from '../tauri'
 import { attachTerminal, forgetTerminal, startTerminalHub } from './terminalHub'
 import type { Session } from '../types'
+import { usePlatform } from '../transport/platform'
 import { BotCommands, botCommands } from './BotCommands'
 import { openSafeLink } from './openSafeLink'
 import { terminalLinks } from './terminalLinks'
@@ -15,8 +16,10 @@ type Tab = { id: string; shell: string; cwd: string; exited: boolean; exitCode: 
 
 const HEIGHT_KEY = 'retinue.terminal.height'
 const MIN_HEIGHT = 140
-const SHELLS: Array<{ id: TerminalShell; label: string }> = [{ id: 'powershell', label: 'PowerShell' }, { id: 'pwsh', label: 'PowerShell 7' }, { id: 'cmd', label: 'Command Prompt' }]
-const shellLabel = (id: string) => SHELLS.find((shell) => shell.id === id)?.label ?? 'Shell'
+const SHELLS: Array<{ id: TerminalShell; label: string }> = [{ id: 'powershell', label: 'PowerShell' }, { id: 'pwsh', label: 'PowerShell 7' }, { id: 'cmd', label: 'Command Prompt' }, { id: 'git-bash', label: 'Git Bash' }]
+/** The daemon's Linux ids: the owner's login shell by its own name. */
+const UNIX_SHELLS: Array<{ id: TerminalShell; label: string }> = [{ id: 'bash', label: 'Bash' }, { id: 'zsh', label: 'Zsh' }, { id: 'fish', label: 'Fish' }, { id: 'sh', label: 'Shell' }]
+const shellLabel = (id: string) => [...SHELLS, ...UNIX_SHELLS].find((shell) => shell.id === id)?.label ?? 'Shell'
 const folderOf = (path: string) => path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path
 
 function storedHeight() {
@@ -134,10 +137,14 @@ function TerminalView({ tab, active, onExit, onFocusLost }: { tab: Tab; active: 
 }
 
 /**
- * Real shells in the selected project's folder (Windows ConPTY through the desktop shell). The dock stays mounted
- * while hidden, so closing it does not end a running command; closing a tab does.
+ * Real shells in the selected project's folder (the daemon's own terminal, so a browser tab on this
+ * computer sees the same shells). The dock stays mounted while hidden, so closing it does not end a
+ * running command; closing a tab does.
  */
-export function TerminalDock({ open, projectPath, onHide, onError, session, botName = 'The employee' }: { open: boolean; projectPath: string | null; onHide: () => void; onError: (message: string) => void; session?: Session | null; botName?: string }) {
+export function TerminalDock({ open, projectPath, sessionId, onHide, onError, session, botName = 'The employee' }: { open: boolean; projectPath: string | null; sessionId: string | null; onHide: () => void; onError: (message: string) => void; session?: Session | null; botName?: string }) {
+  const platform = usePlatform()
+  const shells = platform.os === 'linux' ? UNIX_SHELLS : SHELLS
+  const defaultShell: TerminalShell | undefined = platform.os === 'linux' ? undefined : 'powershell'
   const [tabs, setTabs] = useState<Tab[]>([])
   const [botView, setBotView] = useState(false)
   const commandCount = botCommands(session).length
@@ -150,11 +157,11 @@ export function TerminalDock({ open, projectPath, onHide, onError, session, botN
   const adopted = useRef(false)
   const opening = useRef(false)
 
-  // Terminals that outlived a reload of the page are still running in the shell; pick them up again.
+  // Terminals that outlived a reload of the page are still running in the daemon; pick them up again.
   useEffect(() => {
     if (adopted.current) return
     adopted.current = true
-    void startTerminalHub().then(() => terminalList()).then((list) => {
+    void startTerminalHub().then(() => terminalList(sessionId)).then((list) => {
       const running = list.filter((item) => item.running)
       if (!running.length) return
       setTabs((current) => [...current, ...running.filter((item) => !current.some((tab) => tab.id === item.id)).map((item): Tab => ({ id: item.id, shell: item.shell, cwd: item.cwd, exited: false, exitCode: null }))])
@@ -162,23 +169,23 @@ export function TerminalDock({ open, projectPath, onHide, onError, session, botN
     }).catch(() => undefined)
   }, [])
 
-  const create = useCallback(async (shell: TerminalShell, cwd?: string) => {
+  const create = useCallback(async (shell: TerminalShell | undefined, cwd?: string) => {
     const root = cwd ?? projectPath
-    if (!root || opening.current) return
+    if (!root || !sessionId || opening.current) return
     opening.current = true
     setBusy(true)
     try {
       await startTerminalHub()
-      const info = await terminalOpen(root, { shell })
+      const info = await terminalOpen(sessionId, { shell, cwd: cwd ?? null })
       setTabs((current) => [...current, { id: info.id, shell: info.shell, cwd: info.cwd, exited: false, exitCode: null }])
       setActiveId(info.id)
     } catch (reason) {
       onError(reason instanceof Error ? reason.message : String(reason))
     } finally { opening.current = false; setBusy(false) }
-  }, [projectPath, onError])
+  }, [projectPath, sessionId, onError])
 
   // Showing the dock with nothing in it starts one shell.
-  useEffect(() => { if (open && adopted.current && !tabs.length && projectPath && !busy) void create('powershell') }, [open, projectPath]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (open && adopted.current && !tabs.length && projectPath && sessionId && !busy) void create(defaultShell) }, [open, projectPath, sessionId]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const closeTab = useCallback((id: string) => {
     void terminalClose(id).catch(() => undefined)
@@ -191,10 +198,10 @@ export function TerminalDock({ open, projectPath, onHide, onError, session, botN
   }, [])
 
   const restart = useCallback(async (tab: Tab) => {
-    const shell = (SHELLS.find((item) => item.id === tab.shell)?.id ?? 'powershell') as TerminalShell
+    const shell = [...SHELLS, ...UNIX_SHELLS].find((item) => item.id === tab.shell)?.id ?? defaultShell
     closeTab(tab.id)
     await create(shell, tab.cwd)
-  }, [closeTab, create])
+  }, [closeTab, create, defaultShell])
 
   useEffect(() => {
     if (!menu) return
@@ -245,9 +252,9 @@ export function TerminalDock({ open, projectPath, onHide, onError, session, botN
       </div>
       <div className="terminal-actions">
         <div className="terminal-new" ref={menuRef}>
-          <button type="button" className="terminal-icon" aria-label="New terminal" title={projectPath ? `New terminal in ${folderOf(projectPath)}` : 'Open a conversation in a project first'} disabled={!projectPath || busy} onClick={() => void create('powershell')}><Plus size={14} aria-hidden="true" /></button>
-          <button type="button" className="terminal-icon small" aria-label="Choose a shell" aria-haspopup="menu" aria-expanded={menu} disabled={!projectPath || busy} onClick={() => setMenu((value) => !value)}><ChevronDown size={12} aria-hidden="true" /></button>
-          {menu && <div className="menu-surface terminal-menu" role="menu">{SHELLS.map((shell) => <button type="button" role="menuitem" className="menu-item" key={shell.id} onClick={() => { setMenu(false); void create(shell.id) }}>{shell.label}</button>)}</div>}
+          <button type="button" className="terminal-icon" aria-label="New terminal" title={projectPath && sessionId ? `New terminal in ${folderOf(projectPath)}` : 'Open a conversation in a project first'} disabled={!projectPath || !sessionId || busy} onClick={() => void create(defaultShell)}><Plus size={14} aria-hidden="true" /></button>
+          <button type="button" className="terminal-icon small" aria-label="Choose a shell" aria-haspopup="menu" aria-expanded={menu} disabled={!projectPath || !sessionId || busy} onClick={() => setMenu((value) => !value)}><ChevronDown size={12} aria-hidden="true" /></button>
+          {menu && <div className="menu-surface terminal-menu" role="menu">{shells.map((shell) => <button type="button" role="menuitem" className="menu-item" key={shell.id} onClick={() => { setMenu(false); void create(shell.id) }}>{shell.label}</button>)}</div>}
         </div>
         <button type="button" className="terminal-icon" aria-label="Hide terminal" title="Hide terminal (Ctrl+` or Shift+Esc). Commands keep running." onClick={onHide}><X size={14} aria-hidden="true" /></button>
       </div>
