@@ -3106,6 +3106,7 @@ ${fileReferenceText(sentFile)}` : typed
     { id: 'usage', kind: 'action', category: 'Go to', icon: 'usage', title: 'Usage', subtitle: 'Plan limits and tokens', searchText: 'Usage limits quota tokens' },
     { id: 'remote-devices', kind: 'action', category: 'Go to', icon: 'remote', title: 'Remote devices', subtitle: 'Reach your employees from a phone', searchText: 'Remote devices phone tablet browser pair mobile settings' },
     { id: 'settings', kind: 'action', category: 'Settings', icon: 'settings', title: 'Settings', subtitle: '', searchText: 'Settings preferences' },
+    { id: 'switch-mode', kind: 'action', category: 'Settings', icon: 'look', title: professional ? 'Switch to Employees mode' : 'Switch to Professional mode', subtitle: professional ? 'Your team, with faces and hiring' : 'A plain list of chats with provider logos', searchText: 'Switch mode professional employees interface view' },
     { id: 'change-look', kind: 'action', category: 'Settings', icon: 'look', title: 'Change look', subtitle: 'Retinue, Stone and more looks, wallpaper, fonts', searchText: 'Change look appearance theme style retinue stone accent legacy pop dot frost wallpaper glass font colour' },
     { id: 'find-agents', kind: 'action', category: 'Settings', icon: 'agents', title: 'Find coding agents', subtitle: 'Scan for Claude Code, Codex and OpenCode', searchText: 'Find coding agents runtime scan claude codex opencode' },
     { id: 'toggle-details', kind: 'action', category: 'Settings', icon: 'details', title: 'Toggle details panel', subtitle: '', searchText: 'Toggle details panel inspector rail' },
@@ -3137,6 +3138,7 @@ ${fileReferenceText(sentFile)}` : typed
       if (item.id === 'new-session' && activeSelectedAgent) newSession(activeSelectedAgent.id)
       else if (item.id === 'new-blob') openCreate()
       else if (item.id === 'usage') showUsage()
+      else if (item.id === 'switch-mode') setWorkMode(professional ? 'employees' : 'professional')
       else if (item.id === 'settings') { setSettingsInitialPage('General'); setSettingsFocus(null); setSettingsSheet(true) }
       else if (item.id === 'find-agents') { setSettingsInitialPage('Agents'); setSettingsFocus(null); setSettingsSheet(true); void refreshRuntimes() }
       else if (item.id === 'toggle-details') toggleInspector()
