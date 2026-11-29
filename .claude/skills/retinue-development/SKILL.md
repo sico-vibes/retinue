@@ -19,7 +19,7 @@ Retinue is a Windows desktop app (Tauri 2) that runs *bots*: named, styled perso
 2. **The daemon owns decisions.** Sessions, permission/approval decisions, usage and storage live in the daemon. The UI never fabricates success, usage or prices, and shows unknown as unknown. Budgets are retired: `budget.*` returns `unsupported`, so never claim budget enforcement; unattended work (automations) must bring its own runtime limit, concurrency limit, global pause, and a permission mode that is never bypass.
 3. **No copied provider authentication, no scraping the provider's terminal, no raw provider JSON in React, prompts go through stdin/protocol (never shell command text).** The one owner-approved exception is opt-in cloud dictation: it may read the Codex CLI's `auth.json` read-only to call `chatgpt.com/backend-api/transcribe`, with on-device dictation as the default and fallback, matching the accepted request shape only on that path, keeping `originator` and the User-Agent as Retinue, and never replaying cookies, solving challenges or retrying in loops (`AGENTS.md`, 12 and 14 October amendments). Never log or print credentials, tokens, capability secrets, audio, transcripts or message content.
 4. **Design language is law** (see `references/design-language.md`): rounded rectangles like the logo for controls and surfaces in both looks (no pills or circles, except the required circular Manager and locked-bot avatar badges and the look orbs; bot artwork keeps its own shapes), flat surfaces, no glow, no halo, no decorative gradients, plain sentence-case copy, status colour only when something is happening.
-5. **Verify where users run it.** The browser preview runs Vite's dev server; the installed app runs the production bundle in WebView2. Some bugs exist only in production (see `references/lessons.md`, FIX42). For anything that loads assets, styles or native APIs, verify the production build or the installed app, not only the preview.
+5. **Verify where users run it.** The browser preview runs Vite's dev server; the installed app runs the production bundle in WebView2. Some bugs exist only in production (see `references/lessons/`, FIX42). For anything that loads assets, styles or native APIs, verify the production build or the installed app, not only the preview.
 6. **Lanes never commit.** Implementation lanes (Codex, OpenCode) leave changes in their worktree; the Director reviews, runs the gates, commits, merges, releases. Follow the current pipeline in `AGENTS.md` and `references/pipeline.md`.
 7. **Run the gates** in `references/verification.md` before calling anything done, and report failures honestly with output.
 8. **Never weaken or delete a test to make it pass.** Update a test only when the owner changed the behaviour it pins, and say so.
@@ -27,7 +27,7 @@ Retinue is a Windows desktop app (Tauri 2) that runs *bots*: named, styled perso
 
 ## How to do a task
 
-1. **Orient.** Read `AGENTS.md`, this file, and the matching reference: UI or design → `design-language.md`; where code lives → `codebase-map.md`; a common change (look, bot art, setting, RPC, page) → `recipes.md`; checking work → `verification.md`; lanes, worktrees, releases → `pipeline.md`; past pitfalls → `lessons.md` (search it for your area first; it saves hours).
+1. **Orient.** Read `AGENTS.md`, this file, and the matching reference: UI or design → `design-language.md`; where code lives → `codebase-map.md`; a common change (look, bot art, setting, RPC, page) → `recipes.md`; checking work → `verification.md`; lanes, worktrees, releases → `pipeline.md`; past pitfalls → `lessons.md`, the index of `lessons/` (one file per area; search the folder first, it saves hours).
 2. **Find the real code.** Use `references/codebase-map.md`, then search. Cite `path:line` in notes and reports.
 3. **Change the smallest correct thing**, matching the surrounding code style (dense one-line JSX and long lines are normal here; sparse comments; British-neutral sentence-case copy).
 4. **Test it**: add or update tests next to the code (`*.test.ts`, `*.mounted.test.tsx`, Rust `#[cfg(test)]`), then run the gates.
@@ -38,12 +38,12 @@ Retinue is a Windows desktop app (Tauri 2) that runs *bots*: named, styled perso
 
 Retinue has a long, written history, and most problems have been met before. Whenever something fails in a way you do not understand, a fix does not take, a gate fails for an unclear reason, the preview and the app disagree, or you are about to guess, stop and search before you invent anything:
 
-1. `references/lessons.md` in this skill: known pitfalls with their causes and fixes.
+1. `references/lessons/` in this skill (index: `references/lessons.md`): known pitfalls with their causes and fixes, one file per area. `grep -rn` the folder.
 2. The documentation library: open `docs/DOCUMENTATION.html` (or read its sources in `docs/library/content/`) for how the subsystem is meant to work.
 3. The wave history: `docs/history/fix-NN/` holds every brief, report, decision and review since the start; search it for the symptom, the file name, the setting key or the error text (for example `rg -n "<error text or symbol>" docs/history docs/reference docs/operations`). `docs/operations/implementation-status.md` and `docs/operations/session-handoff.md` give the latest state, and `docs/history/director-log.md` the reasoning behind past decisions.
 4. Git history for the files involved (`git log -p --follow <file>`, `git log -S "<symbol>"`): why the code looks the way it does.
 
-If the answer was there, follow it and say where you found it. If it was not, and you then solve the problem, record it in `references/lessons.md` so the next agent finds it in step 1.
+If the answer was there, follow it and say where you found it. If it was not, and you then solve the problem, record it in the matching `references/lessons/<area>.md` so the next agent finds it in step 1.
 
 ## Keep this skill current (mandatory)
 
@@ -51,7 +51,7 @@ At the end of every task, before you report it done, ask: *did this task teach a
 
 | What happened | Where to record it | Form |
 |---|---|---|
-| You fixed a bug whose cause was not obvious | `references/lessons.md` | A dated entry: symptom, root cause (with evidence), fix, how to avoid it |
+| You fixed a bug whose cause was not obvious | `references/lessons/<area>.md` (ui, daemon, native, gates, process) | A dated entry, at the top: symptom, root cause (with evidence), fix, how to avoid it |
 | A design decision or visual rule changed (spacing, alignment, a colour, a component's shape, copy wording) | `references/design-language.md` | Edit the rule in place (do not append a contradicting rule); add the date and the owner's wording if given |
 | A new pattern, module, setting, RPC, look or art was added | `references/codebase-map.md` and, if it is a repeatable change, `references/recipes.md` | Update the map entry; add or adjust the recipe steps |
 | A gate, tool, flag or environment fact changed (toolchain, CLI version, sandbox behaviour) | `references/verification.md` or `references/pipeline.md` | Replace the outdated instruction; note the date |
@@ -73,5 +73,5 @@ Rules for updating:
 - `references/recipes.md`: step-by-step changes that recur (add a look, a bot art or painted shape, a settings key, a daemon RPC, a settings page, a preview fixture).
 - `references/verification.md`: gates, the browser preview, production checks, inspecting the installed app, flaky-test causes.
 - `references/pipeline.md`: the Director and lane workflow, launching Codex and OpenCode lanes, worktrees, cleanup, and the release procedure.
-- `references/lessons.md`: dated pitfalls and their fixes (the living log).
+- `references/lessons.md`: the index of `references/lessons/`, dated pitfalls and their fixes by area (the living log).
 - The native Rust (GPUI) app in `apps/native` is on hold and internal only (owner, 9 November 2026): it is not in the repository, builds or gates. Don't build, test or reference it unless the owner asks.

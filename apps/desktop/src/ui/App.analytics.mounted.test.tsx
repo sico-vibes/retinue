@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { StrictMode, act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Agent, DaemonEvent, Runtime, Session, Snapshot } from '../types'
 import { analyticsFixtures } from './analyticsFixtures'
 import { buildAnalyticsRequest, resolvedTimeZone } from './analyticsFormat'
@@ -186,6 +186,10 @@ afterEach(() => {
   vi.unstubAllGlobals()
   window.history.replaceState({}, '', '/')
 })
+
+// The Usage screen loads on first use (the app preloads it when idle). These tests run on fake
+// timers, so load its module before they mount the app, as the idle preload would have.
+beforeAll(async () => { await import('./AnalyticsView') })
 
 describe('sidebar usage analytics', () => {
   it('shows all supported structured provider quotas in the shell and Usage sheet', async () => {

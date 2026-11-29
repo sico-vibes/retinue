@@ -1,16 +1,14 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { Terminal as XTerm, type ITheme } from '@xterm/xterm'
-import { FitAddon } from '@xterm/addon-fit'
-import '@xterm/xterm/css/xterm.css'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { Bot, ChevronDown, Plus, RotateCcw, SquareTerminal, X } from 'lucide-react'
-import { terminalClose, terminalList, terminalOpen, terminalResize, terminalWrite, type TerminalExit, type TerminalShell } from '../tauri'
-import { attachTerminal, forgetTerminal, startTerminalHub } from './terminalHub'
+import { terminalClose, terminalList, terminalOpen, type TerminalShell } from '../tauri'
+import { forgetTerminal, startTerminalHub } from './terminalHub'
 import type { Session } from '../types'
 import { usePlatform } from '../transport/platform'
 import { BotCommands, botCommands } from './BotCommands'
-import { openSafeLink } from './openSafeLink'
-import { terminalLinks } from './terminalLinks'
 import './terminal.css'
+
+// xterm is about a third of a megabyte: it loads with the first shell, not with the app.
+const TerminalView = lazy(() => import('./TerminalView'))
 
 type Tab = { id: string; shell: string; cwd: string; exited: boolean; exitCode: number | null }
 
@@ -24,116 +22,6 @@ const folderOf = (path: string) => path.replace(/[\\/]+$/, '').split(/[\\/]/).po
 
 function storedHeight() {
   try { const value = Number(window.localStorage.getItem(HEIGHT_KEY)); return Number.isFinite(value) && value >= MIN_HEIGHT ? value : 280 } catch { return 280 }
-}
-
-/** Whether a CSS colour is dark, read through a 1x1 canvas so any colour syntax the page uses works. */
-function isDark(color: string): boolean {
-  try {
-    const canvas = document.createElement('canvas')
-    canvas.width = canvas.height = 1
-    const context = canvas.getContext('2d', { willReadFrequently: true })!
-    context.fillStyle = '#000'
-    context.fillStyle = color
-    context.fillRect(0, 0, 1, 1)
-    const [r, g, b] = context.getImageData(0, 0, 1, 1).data
-    return (0.2126 * r! + 0.7152 * g! + 0.0722 * b!) < 128
-  } catch { return true }
-}
-
-const DARK_ANSI = { black: '#2b2d30', red: '#ff6b6b', green: '#3ddc97', yellow: '#ffae42', blue: '#6ea8ff', magenta: '#d68cf0', cyan: '#5fd1d9', white: '#d7d7d4', brightBlack: '#6b6e73', brightRed: '#ff8f8f', brightGreen: '#6ee7b0', brightYellow: '#ffc470', brightBlue: '#93bdff', brightMagenta: '#e4aef5', brightCyan: '#8be0e6', brightWhite: '#f3f3f2' }
-const LIGHT_ANSI = { black: '#2b2d30', red: '#c9304a', green: '#117a55', yellow: '#8a5a00', blue: '#2556b8', magenta: '#8a3fb0', cyan: '#0e7a86', white: '#70726f', brightBlack: '#55585c', brightRed: '#d23a52', brightGreen: '#14875f', brightYellow: '#a86a00', brightBlue: '#2f6bd6', brightMagenta: '#a04bc8', brightCyan: '#12909e', brightWhite: '#1b1b1a' }
-
-/** The terminal wears the look's own tokens; the dock surface behind it supplies the background. */
-function themeFor(host: HTMLElement): ITheme {
-  const css = getComputedStyle(host)
-  const text = css.getPropertyValue('--text-1').trim() || '#f3f3f2'
-  const dark = !isDark(text)
-  return { ...(dark ? DARK_ANSI : LIGHT_ANSI), background: '#00000000', foreground: text, cursor: text, cursorAccent: css.getPropertyValue('--surface-panel').trim() || '#161616', selectionBackground: dark ? 'rgba(120, 160, 255, 0.35)' : 'rgba(47, 107, 214, 0.28)' }
-}
-
-function TerminalView({ tab, active, onExit, onFocusLost }: { tab: Tab; active: boolean; onExit: (exit: TerminalExit) => void; onFocusLost: () => void }) {
-  const host = useRef<HTMLDivElement | null>(null)
-  const term = useRef<XTerm | null>(null)
-  const fit = useRef<FitAddon | null>(null)
-  const onExitRef = useRef(onExit)
-  onExitRef.current = onExit
-
-  useEffect(() => {
-    const node = host.current
-    if (!node) return
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    const css = getComputedStyle(node)
-    const instance = new XTerm({
-      allowTransparency: true,
-      cursorBlink: !reduced,
-      cursorStyle: 'bar',
-      fontFamily: css.getPropertyValue('--font-mono').trim() || 'Consolas, monospace',
-      fontSize: 13,
-      lineHeight: 1.25,
-      scrollback: 5000,
-      // Text must stay readable on whatever the dock sits over, in every look.
-      minimumContrastRatio: 4.5,
-      theme: themeFor(node),
-    })
-    const fitAddon = new FitAddon()
-    instance.loadAddon(fitAddon)
-    instance.open(node)
-    const links = instance.registerLinkProvider({
-      provideLinks: (lineNumber, callback) => {
-        const line = instance.buffer.active.getLine(lineNumber - 1)?.translateToString(true) ?? ''
-        const found = terminalLinks(line)
-        callback(found.length ? found.map((link) => ({ text: link.url, range: { start: { x: link.start, y: lineNumber }, end: { x: link.end, y: lineNumber } }, activate: () => openSafeLink(link.url) })) : undefined)
-      },
-    })
-    term.current = instance
-    fit.current = fitAddon
-    // Keys the app keeps: Ctrl+` hides the dock; copy and paste behave like the rest of Windows.
-    instance.attachCustomKeyEventHandler((event) => {
-      if (event.type !== 'keydown') return true
-      if (event.ctrlKey && event.code === 'Backquote') return false
-      if (event.ctrlKey && !event.shiftKey && event.code === 'KeyC' && instance.hasSelection()) { void navigator.clipboard.writeText(instance.getSelection()).catch(() => undefined); instance.clearSelection(); return false }
-      if (event.ctrlKey && !event.altKey && event.code === 'KeyV') return false
-      if (event.ctrlKey && event.shiftKey && event.code === 'KeyC') { if (instance.hasSelection()) void navigator.clipboard.writeText(instance.getSelection()).catch(() => undefined); return false }
-      return true
-    })
-    const input = instance.onData((data) => { void terminalWrite(tab.id, data).catch(() => undefined) })
-    const resized = instance.onResize(({ cols, rows }) => { void terminalResize(tab.id, cols, rows).catch(() => undefined) })
-    const detach = attachTerminal(tab.id, {
-      write: (data) => instance.write(data),
-      exit: (exit) => { instance.write(`\r\n\x1b[2m[Process exited${exit.exitCode === null ? '' : ` with code ${exit.exitCode}`}]\x1b[0m\r\n`); onExitRef.current(exit) },
-    })
-    let frame = 0
-    const refit = () => {
-      cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(() => { if (node.offsetParent !== null && node.clientWidth > 0 && node.clientHeight > 0) { try { fitAddon.fit() } catch { /* hidden while measuring */ } } })
-    }
-    const observer = new ResizeObserver(refit)
-    observer.observe(node)
-    // A look or theme change repaints the terminal with the new tokens.
-    const retheme = new MutationObserver(() => { instance.options.theme = themeFor(node) })
-    retheme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-style', 'data-surface-theme'] })
-    refit()
-    return () => {
-      cancelAnimationFrame(frame)
-      observer.disconnect()
-      retheme.disconnect()
-      links.dispose()
-      detach()
-      input.dispose()
-      resized.dispose()
-      instance.dispose()
-      term.current = null
-      fit.current = null
-    }
-  }, [tab.id])
-
-  useEffect(() => {
-    if (!active) return
-    const frame = requestAnimationFrame(() => { try { fit.current?.fit() } catch { /* not measurable yet */ } term.current?.focus() })
-    return () => cancelAnimationFrame(frame)
-  }, [active])
-
-  return <div className="terminal-view" hidden={!active} ref={host} role="group" aria-label={`${shellLabel(tab.shell)} terminal in ${folderOf(tab.cwd)}`} onKeyDown={(event) => { if (event.key === 'Escape' && event.shiftKey) { event.preventDefault(); onFocusLost() } }} />
 }
 
 /**
@@ -260,7 +148,7 @@ export function TerminalDock({ open, projectPath, sessionId, onHide, onError, se
       </div>
     </header>
     <div className="terminal-body">
-      {tabs.map((tab) => <TerminalView key={tab.id} tab={tab} active={tab.id === activeId && open && !botView} onFocusLost={onHide} onExit={(exit) => setTabs((current) => current.map((item) => (item.id === tab.id ? { ...item, exited: true, exitCode: exit.exitCode } : item)))} />)}
+      {tabs.length > 0 && <Suspense fallback={null}>{tabs.map((tab) => <TerminalView key={tab.id} tabId={tab.id} label={`${shellLabel(tab.shell)} terminal in ${folderOf(tab.cwd)}`} active={tab.id === activeId && open && !botView} onFocusLost={onHide} onExit={(exit) => setTabs((current) => current.map((item) => (item.id === tab.id ? { ...item, exited: true, exitCode: exit.exitCode } : item)))} />)}</Suspense>}
       {botView && session && <BotCommands session={session} botName={botName} />}
       {!botView && !tabs.length && <div className="terminal-empty">{projectPath ? (busy ? 'Starting a terminal…' : 'No terminal is open.') : 'Open a conversation in a project to start a terminal in its folder.'}</div>}
       {!botView && active?.exited && <div className="terminal-exited" role="status"><span>The shell ended{active.exitCode === null ? '' : ` with code ${active.exitCode}`}.</span><button type="button" className="secondary-button small" onClick={() => void restart(active)}><RotateCcw size={12} aria-hidden="true" />Restart</button></div>}

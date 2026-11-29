@@ -4,7 +4,7 @@ Last reviewed: 2026-10-26. Each recipe lists every place that must change togeth
 
 ## Add a settings key
 
-1. Daemon validation, both layers: `crates/retinue-storage/src/lib.rs` `validate_setting_value` and `crates/retinue-daemon/src/main.rs` `validate_setting` (enum or regex; add the key to the `validation_key` list in the `settings.set` handler so bad values return `invalid_argument`). Extend the appearance or settings test there. Never let a key that contains `token`, `secret` or `password` through.
+1. Daemon validation, both layers: `crates/retinue-storage/src/lib.rs` `validate_setting_value` and `crates/retinue-daemon/src/setting_rules.rs` `validate_setting` (enum or regex; add the key to the `validation_key` list in the `settings.set` handler so bad values return `invalid_argument`). Extend the appearance or settings test there. Never let a key that contains `token`, `secret` or `password` through.
 2. Backup, if it should travel: `crates/retinue-daemon/src/backup.rs` `SETTING_ALLOWLIST` (a fixed-size array: update the length).
 3. Remote, if a paired phone may read it: `apps/desktop/src/remote/tiers.json` `settingsAllowlist`.
 4. Window: `apps/desktop/src/ui/App.tsx` reads it on connect (the key list near `settings.get`) and live (`settings.changed` → `applyWindowSetting`). Cache it in localStorage (try/catch around every access) if the first paint needs it, and add it to `index.html`'s pre-paint script only if a flash would be visible.
@@ -49,7 +49,7 @@ The owner approved generating a PNG from the Nuphos reference family first, then
 
 ## Add a daemon RPC or event
 
-1. Handler in `crates/retinue-daemon/src/main.rs` `dispatch()` (or its module), with tests.
+1. Handler: an arm in `crates/retinue-daemon/src/router.rs` `dispatch()` that calls the area module, with tests. Add the method to `apps/desktop/src/remote/tiers.json` too: the parity test reads the arms from `router.rs`.
 2. A row in `apps/desktop/src/remote/tiers.json` (the parity tests `remoteTiers.parity.test.ts` fail without one); decide its tier (`never` for anything that changes settings, agents, files or the gateway).
 3. The UI call in `apps/desktop/src/tauri.ts`, mirrored in `apps/desktop/src/preview/fixtureBridge.ts` (fixture behaviour) and `apps/desktop/src/remote/remoteTauri.ts` (a refusing stub if native-only); the parity tests check all three export the same names.
 4. Document it in `docs/ipc-contract.md`.
@@ -61,10 +61,10 @@ The owner approved generating a PNG from the Nuphos reference family first, then
 ## Add a task RPC or a board change (22 October 2026)
 
 1. Storage first: the `task_*` function in `crates/retinue-storage/src/lib.rs` (one `Immediate` transaction, a version check, the state rule the methods above it follow; append a `task_run_events` row for any run change). `ensure_tasks_schema` uses `CREATE TABLE IF NOT EXISTS`, so a new column on an existing table needs its own guarded `ALTER`.
-2. Handler: the arm in `crates/retinue-daemon/src/tasks.rs` `rpc()`; emit only the safe projection (`safe_task_event`, `run_event`). Route it from `dispatch()` in `main.rs` (the `"task.create" | ... | "task.runs"` arm), or the call is `not_found`.
+2. Handler: the arm in `crates/retinue-daemon/src/tasks.rs` `rpc()`; emit only the safe projection (`safe_task_event`, `run_event`). Route it from `dispatch()` in `router.rs` (the `"task.create" | ... | "task.runs"` arm), or the call is `not_found`.
 3. Remote: a row in `apps/desktop/src/remote/tiers.json` (every `task.*` method is `never` today; the parity test fails without a row).
 4. UI: the call in `apps/desktop/src/ui/useTasks.ts` through `apps/desktop/src/tauri.ts`; mirror it in `preview/fixtureBridge.ts` (or the preview board shows nothing) and in `remote/remoteTauri.ts` if the name is exported there.
-5. Tests: the storage test next to the function, a daemon test in `main.rs` (the `task_*` tests), and the mounted or `taskModel` test for any view change.
+5. Tests: the storage test next to the function, a daemon test in `fix39_p6_tests.rs` (the `task_board_tests` module), and the mounted or `taskModel` test for any view change.
 6. Document: the table in `docs/ipc-contract.md` and the library pages `reference/task-board.md` and `guides/tasks.md`.
 
 ## Add a downloadable speech model (FIX43, Whistle)

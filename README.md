@@ -60,7 +60,7 @@ This is the local NSIS path (`bundle.targets` is `nsis` only in `apps/desktop/sr
 | --- | --- |
 | `apps/desktop/src/` | Main and companion UI, analytics, approval and execution contracts |
 | `apps/desktop/src-tauri/` | Native windows, tray, authenticated daemon proxy, file actions |
-| `crates/retinue-daemon/` | Sessions, permissions, usage analytics, quota RPCs and the durable task board (`src/tasks.rs`). Budgets are retired: `budget.*` returns `unsupported` (the `budget.list` arm of `dispatch` in `crates/retinue-daemon/src/main.rs`) |
+| `crates/retinue-daemon/` | Sessions, permissions, usage analytics, quota RPCs and the durable task board (`src/tasks.rs`). Budgets are retired: `budget.*` returns `unsupported` (the `budget.list` arm of `dispatch` in `crates/retinue-daemon/src/router.rs`) |
 | `crates/retinue-adapter-*` | OpenCode ACP, Codex app-server, and Claude adapters |
 | `crates/retinue-storage/` | SQLite, migrations, usage analytics |
 | `crates/retinue-runtime/` | CLI discovery and launch specifications |

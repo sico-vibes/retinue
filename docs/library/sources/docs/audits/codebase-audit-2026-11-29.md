@@ -125,3 +125,20 @@ Today's in-progress work was committed first (`ec8e1cde`), after fixing its line
 Not done, waiting on the owner: F9 (splitting the daemon's `main.rs`), F11 (the 40 MB documentation bundle in git), F12 (old design prototypes), F16 (bundle size, needs a WebView2 measurement), and splitting `lessons.md` by area.
 
 Final gates: typecheck, `check:architecture`, `check:format`, `check:corners`, `test:scripts` (64), the UI suite (254 files, 1,922 tests, on a quiet machine; the first run with a build alongside showed 90 load timeouts in four `App.*.mounted` files that all passed alone and in the clean run), the production build, Rust clippy, `docs:check`. The desktop crate (`retinue-desktop`) was not built: it needs a short path, and the only change touching it is the CSP split in `tauri.conf.json`.
+
+## Owner decisions, second round (29 November 2026)
+
+The owner: "do the desktop build check and split the daemon's, keep the documentation as is and keep old designs under reference and split main bundle size as well as lessons."
+
+| Item | Done | Evidence |
+|---|---|---|
+| Desktop crate | Built and tested from a short-path worktree (`D:\dc1`, `TAURI_CONFIG` without sidecars). | `cargo test -p retinue-desktop --lib`: 86 passed. The `devCsp` key compiles through `generate_context!`; the app was not started in a dev window |
+| F9 | The daemon's `main.rs` went from 18,000 to about 1,300 lines with no logic change. Production code moved into ten area modules (`router.rs` holds `dispatch()`; `sessions.rs`, `prompting.rs`, `turn_events.rs`, `exec_rules.rs`, `runtimes.rs`, `quota_poll.rs`, `provider_errors.rs`, `setting_rules.rs`, `attachments.rs`). Each starts with `use super::*;` and `main.rs` re-imports it, so no caller changed. The inline test modules moved to `phase2a_tests.rs`, `cli_only_tests.rs`, `readiness_tests.rs` and `fix39_p12/p5/p6_tests.rs`. | `cargo check` and clippy clean on the first build. Three tests that read source by file name were pointed at the new files (`connectors_oauth_tests.rs`, `spawn_window_tests.rs`, `remoteTiers.parity.test.ts`) |
+| F11 | Kept as is (owner). | — |
+| F12 | The old studies moved under `reference/`: pages in `apps/desktop/reference/` (`preview1-3.html`, `redesign-preview.html`, with a README), sources in `src/preview/reference/`. `polish-preview.html` previews live components and stays. | Both kinds of page render in the preview at their new paths |
+| F16 | `SettingsSheet`, `SchedulesView`, `AnalyticsView` and `ImportDialog` load on first use and are preloaded when the window is idle; the terminal loads xterm (`TerminalView.tsx`) with the first shell. The main bundle went from 2,734 kB (835 kB gzipped) to 2,057 kB (646 kB gzipped). | `vite build` output; Settings and the terminal checked in the preview. Not measured in WebView2 |
+| Lessons | `lessons.md` is now an index of `references/lessons/` (`ui`, `daemon`, `native`, `gates`, `process`); all 212 entries placed. | Section count matches |
+
+`App.lifecycle.mounted.test.tsx` now loads the Settings module before its tests (`beforeAll`): it runs on fake timers, so the real module load would otherwise not finish inside a test. The assertions are unchanged.
+
+Final gates for this round: typecheck, `check:architecture`, `check:format`, `check:corners`, `test:scripts` (64), the production build, Rust clippy (workspace without the desktop crate), `docs:check`, and the desktop crate's tests (86) from a short path. Rust tests: 2,126 passed in the full workspace run; 12 daemon tests (machine handoff and one timing test) failed there while the UI build and docs build ran alongside, and all 12 passed when rerun alone. UI suite: 1,914 passed; the 8 failures were all in `App.drafts.mounted.test.tsx`, which passed 10 of 10 alone (the run before had 3 different load timeouts, which also passed alone). Not done: the app was not started in a dev window, and the bundle's start-up time was not measured in WebView2.

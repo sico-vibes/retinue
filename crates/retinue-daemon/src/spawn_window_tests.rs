@@ -58,7 +58,6 @@ const ALLOWED: &[Allowed] = &[
     Allowed { path: "crates/retinue-adapter-acp/src/catalog.rs", needle: r#"Command::new("fake-opencode")"#, count: 1, reason: TEST_HELPER },
     Allowed { path: "crates/retinue-adapter-acp/src/exec.rs", needle: r#"Command::new("fake-opencode")"#, count: 1, reason: TEST_HELPER },
     Allowed { path: "crates/retinue-daemon/src/experiments.rs", needle: r#"Command::new("git")"#, count: 2, reason: TEST_HELPER },
-    Allowed { path: "crates/retinue-daemon/src/main.rs", needle: r#"Command::new("git")"#, count: 4, reason: TEST_HELPER },
     Allowed { path: "crates/retinue-daemon/src/worktree.rs", needle: r#"Command::new("git")"#, count: 2, reason: TEST_HELPER },
     Allowed { path: "crates/retinue-daemon/src/worktree.rs", needle: r#"Command::new("ping")"#, count: 1, reason: TEST_HELPER },
     Allowed { path: "crates/retinue-daemon/src/worktree_cleanup.rs", needle: r#"Command::new("git")"#, count: 4, reason: TEST_HELPER },

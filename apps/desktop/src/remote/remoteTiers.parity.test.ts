@@ -14,7 +14,10 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { EVENT_POLICY, METHOD_RULES } from './remoteTiers'
 
+// dispatch() and the event forwarder left main.rs on 29 November 2026 (router.rs, turn_events.rs).
+const ROUTER_RS = fileURLToPath(new URL('../../../../crates/retinue-daemon/src/router.rs', import.meta.url))
 const MAIN_RS = fileURLToPath(new URL('../../../../crates/retinue-daemon/src/main.rs', import.meta.url))
+const TURN_EVENTS_RS = fileURLToPath(new URL('../../../../crates/retinue-daemon/src/turn_events.rs', import.meta.url))
 const DAEMON_SRC = fileURLToPath(new URL('../../../../crates/retinue-daemon/src', import.meta.url))
 const STORAGE_SRC = fileURLToPath(new URL('../../../../crates/retinue-storage/src', import.meta.url))
 
@@ -33,7 +36,7 @@ interface ParsedDispatch {
  */
 function bodyOf(source: string, signature: string): string {
   const at = source.indexOf(signature)
-  if (at < 0) throw new Error(`parity: could not find \`${signature}\` in ${MAIN_RS}`)
+  if (at < 0) throw new Error(`parity: could not find \`${signature}\` in the daemon source`)
   const open = source.indexOf('{', at)
   if (open < 0) throw new Error(`parity: \`${signature}\` has no body`)
   let depth = 0
@@ -98,7 +101,9 @@ function parseDispatch(source: string): ParsedDispatch {
   return { methods: [...methods], arms, guards: [...guards] }
 }
 
-const dispatch = parseDispatch(readFileSync(MAIN_RS, 'utf8'))
+// The arms are in router.rs; method prefix guards (`mcp.`, `ext.`, `console.`) also sit in main.rs's request handler.
+const dispatch = parseDispatch(`${readFileSync(ROUTER_RS, 'utf8')}
+${readFileSync(MAIN_RS, 'utf8')}`)
 
 const isFamily = (method: string) => method.endsWith('.*')
 const familyPrefix = (method: string) => method.slice(0, -1)
@@ -165,7 +170,7 @@ function daemonEventTypes(): string[] {
   }
   // The event-forwarding match returns `("type", payload)` tuples rather than
   // calling `emit` with a literal (`message.delta`, `tool.changed`, ...).
-  const forwarded = bodyOf(readFileSync(MAIN_RS, 'utf8'), 'async fn forward_events_with_timeouts(')
+  const forwarded = bodyOf(readFileSync(TURN_EVENTS_RS, 'utf8'), 'async fn forward_events_with_timeouts(')
   for (const match of forwarded.matchAll(/\(\s*"([a-z][a-zA-Z0-9_.]*)"\s*,/g)) {
     if (match[1].includes('.')) types.add(match[1])
   }

@@ -1,0 +1,962 @@
+//! Running a turn: session gates, failure and cancel bookkeeping, and the provider event stream with its timeouts.
+//! Moved out of `main.rs` on 29 November 2026 with no logic change.
+
+use super::*;
+
+pub(crate) async fn gate_for_session(st: &AppState, id: &str) -> Arc<Mutex<()>> {
+    let mut gates = st.session_gates.lock().await;
+    gates.entry(id.to_owned()).or_insert_with(|| Arc::new(Mutex::new(()))).clone()
+}
+
+pub(crate) async fn remove_session_gate(st: &AppState, id: &str, gate: &Arc<Mutex<()>>) {
+    let mut gates = st.session_gates.lock().await;
+    if gates.get(id).is_some_and(|current| Arc::ptr_eq(current, gate)) { gates.remove(id); }
+}
+
+pub(crate) async fn session_gate_is_current(st: &AppState, id: &str, gate: &Arc<Mutex<()>>) -> bool {
+    st.session_gates.lock().await.get(id).is_some_and(|current| Arc::ptr_eq(current, gate))
+}
+
+pub(crate) async fn session_is_deleted(st: &AppState, id: &str) -> bool {
+    st.deleted_sessions.lock().await.contains(id)
+}
+
+pub(crate) async fn restore_cancel_state(st: &AppState, id: &str, gate: &Arc<Mutex<()>>) {
+    let _guard = gate.lock().await;
+    if session_is_deleted(st, id).await || st.db.session_state(id).ok().flatten().as_deref() != Some("cancelling") { return; }
+    let _ = st.db.update_session_state(id, "working");
+    if let Ok(summary) = st.db.session_event_summary(id) { st.emit("session.changed", summary).await; }
+}
+
+/// A delayed cancel result must never change the state of a later turn.
+pub(crate) async fn restore_cancel_state_for_turn(st: &AppState, id: &str, gate: &Arc<Mutex<()>>, expected_turn: &str) {
+    let _guard = gate.lock().await;
+    if session_is_deleted(st, id).await
+        || st.active_turns.lock().await.get(id).map(String::as_str) != Some(expected_turn)
+        || st.db.session_state(id).ok().flatten().as_deref() != Some("cancelling") { return; }
+    let _ = st.db.update_session_state(id, "working");
+    if let Ok(summary) = st.db.session_event_summary(id) { st.emit("session.changed", summary).await; }
+}
+
+/// The single failure-finalisation path: turn outcome, session state, active
+/// turn release, the `session.changed` summary and the `turn.error` event.
+/// `team::after_turn` stays with the caller so it runs exactly once per turn.
+pub(crate) async fn finish_turn_failed(
+    st: &AppState,
+    sid: &str,
+    turn_id: &str,
+    failure_class: &str,
+    public_message: &str,
+    detail: Option<String>,
+    session_state: &str,
+) {
+    if st.db.turn_data(turn_id).unwrap_or(Value::Null)["watchdogCrashed"] == true {
+        let active = st.sessions.lock().await.remove(sid);
+        if let Some(active) = active { let _ = active.adapter.close_session(&active.handle).await; }
+    }
+    let _ = st.db.update_turn_outcome(turn_id, "error", Some(failure_class));
+    // Wave 2: remember the model's own trouble across restarts, so unattended
+    // work stops paying for the same failure. An owner's turn never reads this.
+    model_health::note_failure(st, sid, failure_class, detail.as_deref());
+    let _ = st.db.update_session_state(sid, session_state);
+    st.active_turns.lock().await.remove(sid);
+    finish_turn_delivery(st, turn_id, true).await;
+    if failure_class == "timeout" {
+        let _ = st.db.watchdog_interrupted(sid);
+        retry::note_failure(st, sid, turn_id, failure_class, "");
+    }
+    retry::after_failed_turn(st, sid, Some(turn_id)).await;
+    let recovering = st.db.turn_data(turn_id).unwrap_or(Value::Null)["recoveryHandled"] == true;
+    let state = st.db.session_state(sid).ok().flatten().unwrap_or_else(|| session_state.to_owned());
+    if let Ok(summary) = st.db.session_event_summary(sid) { st.emit("session.changed", summary).await; }
+    st.emit("turn.error", json!({"sessionId":sid,"turnId":turn_id,"message":public_message,"failureClass":failure_class,"detail":detail,"state":state,"recoveryHandled":recovering})).await;
+}
+
+/// Intermediate recovery releases capacity and pauses the prompt queue, but
+/// does not tell a delegating bot that the task failed. Only the final outcome
+/// is relayed; the side conversation keeps its visible recovery notice.
+pub(crate) fn after_provider_failure(st: &AppState, sid: &str, turn: &str, detail: Option<String>) {
+    let recovering = st.db.turn_data(turn).unwrap_or(Value::Null)["recoveryHandled"] == true;
+    let automation = st.db.session_detail(sid).ok().is_some_and(|row| is_unattended(&row["link"]));
+    if recovering && !automation {
+        let state = st.clone();
+        let sid = sid.to_owned();
+        tokio::spawn(async move {
+            crate::queue::after_turn(&state,&sid,"turn.error").await;
+            team::drain_queued_deliveries(&state,Some(&sid)).await;
+        });
+    } else {
+        team::after_turn(st,sid,Some(turn.to_owned()),"turn.error",detail);
+    }
+}
+
+/// Records the provider-delivery fact for an ending turn. A turn that never
+/// saw `PromptAccepted` is recorded as `unknown` for error/completed endings;
+/// a cancelled turn just forgets its pending state.
+pub(crate) async fn finish_turn_delivery(st: &AppState, turn_id: &str, infer_unknown: bool) {
+    let accepted = st.accepted_turns.lock().await.remove(turn_id);
+    if infer_unknown && !accepted {
+        let _ = st.db.merge_turn_data(turn_id, &json!({"delivery":"unknown"}));
+    }
+}
+
+/// How long a conversation's first turn may take to produce its first output.
+pub(crate) const TURN_START_LIMIT: std::time::Duration = std::time::Duration::from_secs(45);
+/// The same window for a turn that resumes an existing provider session: a long
+/// conversation takes longer to answer its first prompt after a resume
+/// (11 November 2026: a message into a long OpenCode conversation was stopped
+/// with no tool calls started, because the resume produced nothing for 45 s).
+pub(crate) const RESUMED_TURN_START_LIMIT: std::time::Duration = std::time::Duration::from_secs(180);
+/// The window once output has started. It is the same for every turn.
+pub(crate) const TURN_SILENCE_LIMIT: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// The start window for one forwarder. `first_turn` and `resumed_turn` are
+/// parameters so a test can stand in short durations for the real limits.
+pub(crate) fn start_limit(resumes_provider_session: bool, first_turn: std::time::Duration, resumed_turn: std::time::Duration) -> std::time::Duration {
+    if resumes_provider_session { resumed_turn } else { first_turn }
+}
+
+/// Whether the forwarder serves a turn that continues an existing provider
+/// session: the conversation has a provider session id and at least one prompt
+/// has already been delivered to that context. A fresh context (a new
+/// conversation, or a resume that fell back to a new session) reads as a first
+/// turn, because starting a provider session is not the slow part.
+pub(crate) fn resumes_provider_session(st: &AppState, sid: &str) -> bool {
+    st.db.session_had_provider_turns(sid).unwrap_or(false)
+        && st.db.session_brief(sid).ok().is_some_and(|row| row["providerSessionId"].as_str().is_some_and(|id| !id.is_empty()))
+}
+
+pub(crate) async fn forward_events(
+    st: AppState,
+    sid: String,
+    provider: String,
+    runtime_id: String,
+    rx: tokio::sync::mpsc::Receiver<AgentEvent>,
+) {
+    let start = start_limit(resumes_provider_session(&st, &sid), TURN_START_LIMIT, RESUMED_TURN_START_LIMIT);
+    forward_events_with_timeouts(st, sid, provider, runtime_id, rx, start, TURN_SILENCE_LIMIT).await;
+}
+
+/// Writes the buffered assistant text as one row append and one `message.delta`
+/// (21 November 2026). The payload is the same shape a per-token delta had, with
+/// the concatenated text, so the window's append applies it unchanged and a
+/// replay rebuilds the same transcript. One `push_event` is one commit, which is
+/// the point: a flush is one commit pair instead of one per token.
+pub(crate) async fn flush_delta_buffer(st: &AppState, sid: &str, buffer: &mut Option<coalesce::DeltaBuffer>) {
+    let Some(pending) = buffer.as_mut() else { return };
+    let text = pending.take();
+    let turn = pending.turn().to_owned();
+    *buffer = None;
+    if text.is_empty() { return; }
+    let m = st.db.append_message_delta(sid, &turn, &text).unwrap_or(Value::Null);
+    let turn_id = if turn.is_empty() { Value::Null } else { Value::String(turn) };
+    st.emit(
+        "message.delta",
+        json!({"sessionId":sid,"turnId":turn_id,"id":m["id"],"messageId":m["id"],"sequence":m["sequence"],"createdAt":m["createdAt"],"role":"assistant","delta":text}),
+    ).await;
+}
+
+pub(crate) fn completed_tool_state(raw: &Value) -> &'static str {
+    let error_reported = !raw["error"].is_null() && raw["error"] != false && raw["error"].as_str() != Some("");
+    if matches!(raw["status"].as_str(), Some("failed" | "declined")) || raw["success"] == false || error_reported {
+        "failed"
+    } else {
+        "completed"
+    }
+}
+
+// One parameter per measurement field keeps the previous/next pairing explicit.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn merge_context_measurement(
+    previous_used: Option<u64>,
+    previous_size: Option<u64>,
+    previous_model: Option<String>,
+    previous_estimated: bool,
+    used: Option<u64>,
+    size: Option<u64>,
+    model: Option<String>,
+    estimated: bool,
+) -> (Option<u64>, Option<u64>, Option<String>, bool) {
+    let changed_model = model.as_ref().is_some_and(|current| previous_model.as_ref().is_some_and(|previous| previous != current));
+    let context_used = if changed_model { used } else { used.or(previous_used) };
+    let context_size = if changed_model { size } else { size.or(previous_size) };
+    let context_estimated = if changed_model || used.is_some() { estimated }
+        else if previous_used.is_some() { previous_estimated }
+        else if size.is_some() { estimated }
+        else { previous_estimated };
+    (context_used, context_size, model.or(previous_model), context_estimated)
+}
+
+/// How many of the most recent conversations a lazy snapshot still sends in
+/// full. Zero since 2026-11-01: a detailed conversation still costs tens of
+/// milliseconds on the owner's data (the tool payloads dominate what is left),
+/// so keeping fifteen of them made startup seconds long. Every at-rest
+/// conversation now arrives as a summary carrying its last three messages, and
+/// the window loads the one on screen with `session.get`, which is under a
+/// millisecond once the transcript's own lookups are indexed. A conversation
+/// that is not at rest (a turn is running) is still sent in full, because the
+/// window has nothing else to show.
+pub(crate) const LAZY_SNAPSHOT_KEEP: usize = 0;
+
+/// How much longer a turn may stay quiet while one of its tools is still running.
+pub(crate) const RUNNING_TOOL_FACTOR: u32 = 6;
+
+/// Wave 13: the reason a silent turn was stopped, naming the coding agent and the
+/// window that ran out, so the owner knows it was a timeout and not an error.
+pub(crate) fn silence_message(provider: &str, started: bool, limit: std::time::Duration) -> String {
+    let name = provider_display_name(provider);
+    let secs = limit.as_secs();
+    let span = if secs >= 120 { format!("{} minutes", secs / 60) } else if secs == 60 { "a minute".to_owned() } else { format!("{secs} seconds") };
+    if started { format!("{name} sent nothing for {span}, so Retinue stopped this turn. Send a message to try again.") }
+    else { format!("{name} did not start answering within {span}, so Retinue stopped this turn. Send a message to try again.") }
+}
+
+pub(crate) async fn forward_events_with_timeouts(
+    st: AppState,
+    sid: String,
+    provider: String,
+    runtime_id: String,
+    mut rx: tokio::sync::mpsc::Receiver<AgentEvent>,
+    startup_no_progress_timeout: std::time::Duration,
+    semantic_inactivity_timeout: std::time::Duration,
+) {
+    let gate = gate_for_session(&st, &sid).await;
+    let mut watched_turn: Option<String> = None;
+    let mut last_semantic_progress = Instant::now();
+    let mut saw_semantic_progress = false;
+    let mut was_waiting = false;
+    // Wave 13: tools that started and have not finished. A long command (a build,
+    // an install, a test run) is quiet while it works, so the window widens to
+    // RUNNING_TOOL_FACTOR times the inactivity window until it completes.
+    let mut open_tools: HashSet<String> = HashSet::new();
+    // Phase 8: text a provider's own sub-agent produced for a parent row that
+    // the adapter has not reported yet, kept until that row appears.
+    let mut pending_subagent_text: HashMap<String, String> = HashMap::new();
+    // 21 November 2026: this turn's assistant text between flushes. One buffer
+    // per session loop; a delta from another turn, any other event, a terminal
+    // event or the end of the loop flushes it first.
+    let mut delta_buffer: Option<coalesce::DeltaBuffer> = None;
+    loop {
+        // A window that closed while nothing else arrived is written and sent
+        // here, before the loop decides what to wait for next.
+        if delta_buffer.as_ref().is_some_and(|buffer| buffer.is_due(Instant::now())) {
+            flush_delta_buffer(&st, &sid, &mut delta_buffer).await;
+        }
+        // While the user is being asked, the provider is legitimately idle:
+        // neither window applies, and leaving that state restarts the window.
+        let session_waiting = st.db.session_state(&sid).ok().flatten().as_deref() == Some("waiting_permission");
+        if session_waiting || was_waiting { last_semantic_progress = Instant::now(); }
+        was_waiting = session_waiting;
+        let active_turn = st.active_turns.lock().await.get(&sid).cloned();
+        let received = if let Some(turn_id) = active_turn.as_ref() {
+            if watched_turn.as_deref() != Some(turn_id.as_str()) {
+                watched_turn = Some(turn_id.clone());
+                last_semantic_progress = Instant::now();
+                saw_semantic_progress = false;
+                open_tools.clear();
+            }
+            let limit = if !open_tools.is_empty() {
+                semantic_inactivity_timeout.saturating_mul(RUNNING_TOOL_FACTOR)
+            } else if saw_semantic_progress {
+                semantic_inactivity_timeout
+            } else {
+                startup_no_progress_timeout
+            };
+            let remaining = limit.saturating_sub(last_semantic_progress.elapsed());
+            // While text waits to be flushed, wake at its window, whichever is
+            // sooner, so a stream that pauses still reaches the window.
+            let flush_in = match &delta_buffer {
+                Some(buffer) => buffer.time_to_due(Instant::now()),
+                None => remaining,
+            };
+            let flush_wait = flush_in < remaining;
+            match tokio::time::timeout(remaining.min(flush_in), rx.recv()).await {
+                Ok(event) => event,
+                Err(_) => {
+                    // The buffer's own window closed, not the silence limit: the
+                    // provider is streaming, only the text was waiting.
+                    if flush_wait {
+                        flush_delta_buffer(&st, &sid, &mut delta_buffer).await;
+                        continue;
+                    }
+                    // The turn may be about to fail or close: its terminal event
+                    // must not overtake text the provider already sent.
+                    flush_delta_buffer(&st, &sid, &mut delta_buffer).await;
+                    let session_waiting = st.db.session_state(&sid).ok().flatten().as_deref() == Some("waiting_permission");
+                    if session_waiting || was_waiting {
+                        last_semantic_progress = Instant::now();
+                        was_waiting = session_waiting;
+                        continue;
+                    }
+                    let active = {
+                        let _guard = gate.lock().await;
+                        if !session_gate_is_current(&st, &sid, &gate).await
+                            || session_is_deleted(&st, &sid).await
+                            || !st.db.session_exists(&sid).unwrap_or(false)
+                        { break; }
+                        st.sessions.lock().await.remove(&sid)
+                    };
+                    let mut resumed = None;
+                    let mut provider_diagnostic = None;
+                    if let Some(active) = active {
+                        provider_diagnostic = active.adapter.diagnostic(&active.handle.session_id).await;
+                        let _ = active.adapter.close_session(&active.handle).await;
+                        if let Ok(row) = st.db.session_detail(&sid) {
+                            let options = exec_options_for_session(&st, &row).unwrap_or_default();
+                            let (fresh_tx, fresh_rx) = tokio::sync::mpsc::channel(256);
+                            if let Ok(handle) = active.adapter.resume_session(
+                                &active.runtime,
+                                ResumeSessionRequest {
+                                    session_id: sid.clone(),
+                                    provider_session_id: active.handle.provider_session_id.clone(),
+                                    project_path: PathBuf::from(row["projectPath"].as_str().unwrap_or("")),
+                                    exec_options: options,
+                                },
+                                fresh_tx,
+                            ).await {
+                                resumed = Some((ActiveSession {
+                                    handle,
+                                    runtime: active.runtime.clone(),
+                                    adapter: active.adapter.clone(),
+                                    launch_approval_mode: active.launch_approval_mode,
+                                }, fresh_rx));
+                            }
+                        }
+                    }
+                    let _guard = gate.lock().await;
+                    if !session_gate_is_current(&st, &sid, &gate).await
+                        || session_is_deleted(&st, &sid).await
+                        || !st.db.session_exists(&sid).unwrap_or(false)
+                    {
+                        drop(_guard);
+                        if let Some((active, _)) = resumed { let _ = active.adapter.close_session(&active.handle).await; }
+                        break;
+                    }
+                    if let Some((active, fresh_rx)) = resumed {
+                        st.sessions.lock().await.insert(sid.clone(), active);
+                        rx = fresh_rx;
+                    }
+                    let resumed_session = st.sessions.lock().await.contains_key(&sid);
+                    let detail = safe_timeout_diagnostic(&provider, provider_diagnostic);
+                    let public_message = silence_message(&provider, saw_semantic_progress, limit);
+                    let after_detail = detail.clone().or(Some(public_message.clone()));
+                    // The adapter went quiet: the turn fails here, and the failure
+                    // is recorded so the owner's diagnostics bundle carries it.
+                    crate::diagnostics::record_failure("stalled_turn", if saw_semantic_progress { "silent" } else { "no_start" });
+                    finish_turn_failed(&st, &sid, turn_id, "timeout", &public_message, detail, if resumed_session { "idle" } else { "error" }).await;
+                    after_provider_failure(&st, &sid, turn_id, after_detail);
+                    retry::after_failed_turn(&st, &sid, Some(turn_id)).await;
+                    watched_turn = None;
+                    continue;
+                }
+            }
+        } else {
+            watched_turn = None;
+            // No turn is running, so nothing else will carry the text: write it
+            // before waiting for the next event.
+            flush_delta_buffer(&st, &sid, &mut delta_buffer).await;
+            match tokio::time::timeout(std::time::Duration::from_millis(100), rx.recv()).await {
+                Ok(event) => event,
+                Err(_) => continue,
+            }
+        };
+        let Some(ev) = received else { break; };
+        let mut event_guard = Some(gate.lock().await);
+        if !session_gate_is_current(&st, &sid, &gate).await
+            || session_is_deleted(&st, &sid).await
+            || !st.db.session_exists(&sid).unwrap_or(false)
+            || !st.sessions.lock().await.contains_key(&sid)
+        { break; }
+        // Replay order holds because nothing overtakes buffered text: any other
+        // event for this session flushes it before it is handled, and a delta
+        // that belongs to a different turn closes the previous turn's buffer.
+        match &ev {
+            AgentEvent::AssistantDelta { .. } => {
+                let delta_turn = st.active_turns.lock().await.get(&sid).cloned();
+                if delta_buffer.as_ref().is_some_and(|buffer| Some(buffer.turn()) != delta_turn.as_deref()) {
+                    flush_delta_buffer(&st, &sid, &mut delta_buffer).await;
+                }
+            }
+            _ => flush_delta_buffer(&st, &sid, &mut delta_buffer).await,
+        }
+        match &ev {
+            AgentEvent::ToolStarted { tool_call_id, .. } => { open_tools.insert(tool_call_id.clone()); }
+            AgentEvent::ToolCompleted { tool_call_id, .. } => { open_tools.remove(tool_call_id); }
+            _ => {}
+        }
+        if matches!(
+            &ev,
+            AgentEvent::AssistantDelta { .. }
+                | AgentEvent::AssistantMessage { .. }
+                | AgentEvent::ThinkingDelta { .. }
+                | AgentEvent::ToolStarted { .. }
+                | AgentEvent::ToolUpdated { .. }
+                | AgentEvent::ToolCompleted { .. }
+                | AgentEvent::SubagentText { .. }
+                | AgentEvent::PlanUpdated { .. }
+                | AgentEvent::FileChanged { .. }
+                | AgentEvent::PermissionRequested { .. }
+        ) {
+            saw_semantic_progress = true;
+            last_semantic_progress = Instant::now();
+        }
+        let turn = st.active_turns.lock().await.get(&sid).cloned();
+        let (ty, payload) = match ev {
+            AgentEvent::SessionStarted {
+                provider_session_id,
+            } => {
+                let _ = st
+                    .db
+                    .set_session_provider_id(&sid, &provider_session_id, st.db.session_had_provider_turns(&sid).unwrap_or(false));
+                if let Some(active) = st.sessions.lock().await.get_mut(&sid) {
+                    active.handle.provider_session_id = provider_session_id.clone();
+                }
+                let session = st.db.session_event_summary(&sid).unwrap_or(Value::Null);
+                ("session.changed", session)
+            }
+            AgentEvent::SessionTitle { title } => {
+                let Some(title) = normalize_provider_title(&title) else { continue; };
+                match st.db.session_provider_title(&sid, &title) {
+                    Ok(Some(session)) => ("session.changed", session),
+                    Ok(None) | Err(_) => continue,
+                }
+            }
+            AgentEvent::ContextUpdated { used, size, model, estimated } => {
+                let (previous_used, previous_size, previous_model, previous_estimated) = st.db.session_context_state(&sid).unwrap_or((None, None, None, false));
+                let model_changed = model.as_ref().is_some_and(|current| previous_model.as_ref() != Some(current));
+                let (context_used, context_size, context_model, context_estimated) = merge_context_measurement(previous_used, previous_size, previous_model, previous_estimated, used, size, model, estimated);
+                if context_used.is_none() && context_size.is_none() && !model_changed { continue; }
+                ("session.context.updated", json!({"sessionId":sid,"contextUsed":context_used,"contextSize":context_size,"contextModel":context_model,"contextEstimated":context_estimated}))
+            }
+            AgentEvent::ContextReset => ("session.context.reset", json!({"sessionId":sid})),
+            AgentEvent::AssistantDelta { text } => {
+                // 21 November 2026: hold the text for its window instead of
+                // writing and sending it per token. The turn's row, the event
+                // and its sequence are unchanged; only how often they are
+                // written is.
+                let turn_id = turn.as_deref().unwrap_or("");
+                match &mut delta_buffer {
+                    Some(buffer) if buffer.turn() == turn_id => buffer.push(&text),
+                    _ => {
+                        delta_buffer = Some(coalesce::DeltaBuffer::new(turn_id));
+                        if let Some(buffer) = delta_buffer.as_mut() { buffer.push(&text); }
+                    }
+                }
+                if delta_buffer.as_ref().is_some_and(|buffer| buffer.is_due(Instant::now())) {
+                    flush_delta_buffer(&st, &sid, &mut delta_buffer).await;
+                }
+                continue;
+            }
+            AgentEvent::AssistantMessage { text } => {
+                let m = st
+                    .db
+                    .finalize_latest_assistant(&sid, turn.as_deref().unwrap_or(""), &text)
+                    .unwrap_or(Value::Null);
+                // Report the text finalized on the row: when a delegation notice
+                // split the turn, that is only this row's part of the turn.
+                let completed = m["content"].as_str().unwrap_or(text.as_str());
+                (
+                    "message.completed",
+                    json!({"id":m["id"],"messageId":m["id"],"sessionId":sid,"turnId":turn,"sequence":m["sequence"],"createdAt":m["createdAt"],"role":"assistant","content":completed}),
+                )
+            }
+            AgentEvent::ToolStarted {
+                tool_call_id,
+                kind,
+                title,
+                raw,
+                parent_tool_call_id,
+            } => {
+                let mut tool = st
+                    .db
+                    .upsert_tool_in_turn(&sid, turn.as_deref(), &tool_call_id, &kind, &title, "running", &raw, parent_tool_call_id.as_deref())
+                    .unwrap_or(Value::Null);
+                // A sub-agent's text can arrive before its parent's row does;
+                // nothing is dropped, it is attached when the row appears.
+                if let Some(text) = pending_subagent_text.remove(&tool_call_id) {
+                    if let Ok(Some(updated)) = st.db.append_tool_output(&tool_call_id, &text) { tool = updated; }
+                }
+                (
+                    "tool.changed",
+                    json!({"sessionId":sid,"turnId":turn,"id":tool_call_id,"kind":tool["kind"],"title":tool["title"],"state":"running","startedAt":tool["startedAt"],"completedAt":tool["completedAt"],"parentToolCallId":tool["parentToolCallId"],"detail":tool["detail"]}),
+                )
+            }
+            AgentEvent::ToolUpdated { tool_call_id, raw } => {
+                let tool = st
+                    .db
+                    .upsert_tool_in_turn(&sid, turn.as_deref(), &tool_call_id, "other", "Activity", "running", &raw, None)
+                    .unwrap_or(Value::Null);
+                (
+                    "tool.changed",
+                    json!({"sessionId":sid,"turnId":turn,"id":tool_call_id,"kind":tool["kind"],"title":tool["title"],"state":"running","startedAt":tool["startedAt"],"completedAt":tool["completedAt"],"parentToolCallId":tool["parentToolCallId"],"detail":tool["detail"]}),
+                )
+            }
+            AgentEvent::ToolCompleted { tool_call_id, raw, parent_tool_call_id } => {
+                let state = completed_tool_state(&raw);
+                let tool = st
+                    .db
+                    .upsert_tool_in_turn(&sid, turn.as_deref(), &tool_call_id, "other", "Tool", state, &raw, parent_tool_call_id.as_deref())
+                    .unwrap_or(Value::Null);
+                (
+                    "tool.changed",
+                    json!({"sessionId":sid,"turnId":turn,"id":tool_call_id,"kind":tool["kind"],"title":tool["title"],"state":tool["state"],"startedAt":tool["startedAt"],"completedAt":tool["completedAt"],"parentToolCallId":tool["parentToolCallId"],"detail":tool["detail"]}),
+                )
+            }
+            AgentEvent::SubagentText { parent_tool_call_id, text } => {
+                // A sub-agent's words are the output of the row that started
+                // it, never the bot's reply. A row that has not arrived yet
+                // holds the text instead of losing it.
+                let appended = st.db.append_tool_output(&parent_tool_call_id, &text).unwrap_or(None);
+                let Some(tool) = appended else {
+                    let held = pending_subagent_text.entry(parent_tool_call_id.clone()).or_default();
+                    if !held.is_empty() { held.push('\n'); }
+                    held.push_str(&text);
+                    continue;
+                };
+                (
+                    "tool.changed",
+                    json!({"sessionId":sid,"turnId":turn,"id":tool["id"],"kind":tool["kind"],"title":tool["title"],"state":tool["state"],"startedAt":tool["startedAt"],"completedAt":tool["completedAt"],"parentToolCallId":tool["parentToolCallId"],"detail":tool["detail"]}),
+                )
+            }
+            AgentEvent::PlanUpdated { items } => {
+                // The task list is the turn's own, replaced whole on every
+                // update. It is stored on the turn so a reopened conversation
+                // shows it, and never becomes message text or a tool row.
+                let updated_at = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+                let items: Vec<Value> = items
+                    .iter()
+                    .take(PLAN_ITEMS_LIMIT)
+                    .map(|item| json!({"text": item.text, "status": item.status.as_str()}))
+                    .collect();
+                if let Some(t) = turn.as_deref() {
+                    let _ = st.db.merge_turn_data(t, &json!({"plan":{"items":items,"updatedAt":updated_at}}));
+                }
+                // Wave 2 (nod idea 4): the conversation keeps the list too, so a
+                // plan survives the turn that made it. An empty list clears both.
+                crate::plan::record(&st, &sid, turn.as_deref(), &items);
+                ("session.plan", json!({"sessionId":sid,"turnId":turn,"items":items,"updatedAt":updated_at}))
+            }
+            AgentEvent::FileChanged { path, raw } => {
+                let _ = st.db.insert_file_in_turn(&sid, turn.as_deref(), &path, &raw);
+                (
+                    "file.changed",
+                    json!({"sessionId":sid,"turnId":turn,"path":path,"createdAt":Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),"detail":retinue_storage::file_detail(&path, &raw)}),
+                )
+            }
+            // Phase 2: the row, the sweep and the transcript notice are in
+            // `crate::media`; this arm becomes their entry point.
+            AgentEvent::ImageRequested { tool_call_id, stem, saved_path, inline_base64, failure } => {
+                crate::media::requested(&st, &sid, turn.as_deref(), &provider, &tool_call_id, stem, saved_path, inline_base64, failure).await;
+                continue;
+            }
+            AgentEvent::PermissionRequested {
+                provider_request_id,
+                title,
+                detail,
+                choices,
+                raw,
+            } => {
+                let id = Uuid::new_v4().to_string();
+                let session=st.db.session_detail(&sid).unwrap_or(Value::Null);
+                // A default of bypass is never the fallback when the options cannot be read.
+                let default=st.db.default_approval_mode().ok().filter(|mode|mode!="bypass").unwrap_or_else(||"ask".into());
+                let (mode,plan_mode)=exec_options_for_session(&st,&session).map(|options|(options.approval_mode.as_str().to_owned(),options.plan_mode)).unwrap_or((default,false));
+                let turn_id=turn.clone();
+                let (kind,normalized)=normalized_permission(&provider,&raw);
+                let project=PathBuf::from(session["projectPath"].as_str().unwrap_or(""));
+                let base_summary=retinue_agent_core::permission_summary(&kind,&normalized,&project);
+                let is_automation = is_unattended(&session["link"]);
+                let is_team_tool = is_team_tool_permission(&raw);
+                let classified=retinue_agent_core::classify_permission(&kind,&normalized,&project);
+                // Wave 12, part A: what "Always allow" would save here. Only a bot
+                // conversation offers it, never a team tool (the daemon already
+                // answers those), never an unattended run, and only for a category
+                // the `auto` mode would allow, so destructive, network-wide and
+                // out-of-project requests can never be remembered.
+                let agent_id=session["agentId"].as_str().filter(|id|!id.is_empty()).map(str::to_owned);
+                let match_key=permission_match_key(&kind,&normalized,&project);
+                let remember_label=permission_rule_label(&kind,&match_key);
+                let rememberable=agent_id.is_some()&&!is_team_tool&&!is_automation&&classified.allowed&&!match_key.is_empty();
+                // The conversation's project, so the card can say "Always allow in
+                // <project>" and a rule is matched against the right project.
+                let (card_project_id,card_project_name)=if rememberable {(session["projectId"].clone(),session["projectName"].clone())} else {(Value::Null,Value::Null)};
+                let marks=json!({"kind":kind.clone(),"matchKey":match_key.clone(),"rememberable":rememberable,"rememberLabel":remember_label.clone(),"projectId":card_project_id.clone(),"projectName":card_project_name.clone()});
+                let inserted = st.db.insert_permission(
+                    &id,
+                    &sid,
+                    &provider_request_id,
+                    &title,
+                    detail.as_deref(),
+                    &choices,
+                    &raw,
+                    &marks,
+                );
+                // A remembered rule answers this request before any mode does, in
+                // `ask` and `auto` alike: the owner already allowed this exact
+                // target for this bot. Never in plan mode, and never unattended.
+                let rule= match agent_id.as_deref() {
+                    Some(agent) if !is_team_tool && !is_automation && !plan_mode => st.db.permission_rule_find(agent,&kind,&match_key,session["projectId"].as_str()).ok().flatten(),
+                    _ => None,
+                };
+                let rule_id=rule.as_ref().and_then(|rule|rule["id"].as_str()).map(str::to_owned);
+                let (summary,decision)=if is_team_tool { (base_summary,Some(("policy:team".to_owned(),"TEAM".to_owned()))) }
+                else if let Some(rule_id)=&rule_id { (classified.summary.clone(),Some((format!("policy:rule:{rule_id}"),classified.category.to_owned()))) }
+                else if mode=="bypass" { (base_summary,Some(("policy:bypass".to_owned(),"BYPASS".to_owned()))) }
+                else if mode=="auto" || is_automation {
+                    let decision=(mode=="auto"&&classified.allowed).then(||("policy:auto".to_owned(),classified.category.to_owned()));(classified.summary,decision)
+                } else if mode=="accept_edits" {
+                    // Only a file edit or read the classifier places inside the project; every command asks.
+                    if classified.allowed&&matches!(classified.category,"EDIT"|"READ") { let category=classified.category.to_owned();(classified.summary,Some(("policy:accept_edits".to_owned(),category))) } else {(base_summary,None)}
+                } else {(base_summary,None)};
+                let auto_approved = decision.is_some();
+                if inserted.is_ok() && session["state"]=="working" && st.active_turns.lock().await.contains_key(&sid) {
+                    if let Some((resolved_by,category))=decision {
+                        let choice=choices.iter().find(|c|["allow","allow_once","accept","yes"].contains(&c.as_str())).cloned();
+                        if let Some(choice)=choice {
+                        if let Some((_,reserved_provider_id))=st.db.begin_permission_reply(&id,&choice).ok().flatten() {
+                        let active = { st.sessions.lock().await.get(&sid).cloned() };
+                        if let Some(active)=active {
+                            drop(event_guard.take());
+                            let reply_result = active.adapter.reply_permission(&reserved_provider_id,&choice).await;
+                            let _event_guard = gate.lock().await;
+                            if !session_gate_is_current(&st, &sid, &gate).await || session_is_deleted(&st, &sid).await
+                                || !st.db.session_exists(&sid).unwrap_or(false) || !st.sessions.lock().await.contains_key(&sid)
+                            { break; }
+                            if reply_result.is_ok() {
+                                let _=st.db.finish_permission_policy_reply(&id,true,&resolved_by,&choice);
+                                st.emit("permission.auto_resolved",json!({"permissionId":id,"sessionId":sid,"turnId":turn_id,"agentId":session["agentId"],"mode":mode,"decision":choice,"category":category,"ruleId":rule_id,"summary":summary.chars().take(160).collect::<String>()})).await;
+                                st.emit("permission.resolved",json!({"permissionId":id,"sessionId":sid,"choice":choice})).await;
+                                continue;
+                            } else { let _=st.db.finish_permission_policy_reply(&id,false,&resolved_by,&choice); }
+                        } else { let _=st.db.finish_permission_policy_reply(&id,false,&resolved_by,&choice); }
+                            }
+                        }
+                    }
+                }
+                // Unattended rail: an automation-run permission the classifier did
+                // not approve under `auto` is auto-denied, never left pending.
+                if is_automation && !auto_approved && inserted.is_ok() && session["state"]=="working" && st.active_turns.lock().await.contains_key(&sid) {
+                    let deny_choice=choices.iter().find(|c|["deny","reject","no","deny_once","deny_always"].contains(&c.as_str())).cloned()
+                        .or_else(|| choices.iter().find(|c|!["allow","allow_once","accept","yes"].contains(&c.as_str())).cloned());
+                    if let Some(choice)=deny_choice {
+                        if let Some((_,reserved_provider_id))=st.db.begin_permission_reply(&id,&choice).ok().flatten() {
+                            let active = { st.sessions.lock().await.get(&sid).cloned() };
+                            if let Some(active)=active {
+                                drop(event_guard.take());
+                                let reply_result = active.adapter.reply_permission(&reserved_provider_id,&choice).await;
+                                let _event_guard = gate.lock().await;
+                                if !session_gate_is_current(&st, &sid, &gate).await || session_is_deleted(&st, &sid).await
+                                    || !st.db.session_exists(&sid).unwrap_or(false) || !st.sessions.lock().await.contains_key(&sid)
+                                { break; }
+                                if reply_result.is_ok() {
+                                    let _=st.db.finish_permission_policy_reply(&id,true,"policy:automation",&choice);
+                                    let category=retinue_agent_core::classify_permission(&kind,&normalized,&PathBuf::from(session["projectPath"].as_str().unwrap_or(""))).category.to_owned();
+                                    st.emit("permission.auto_denied",json!({"permissionId":id,"sessionId":sid,"automationId":session["link"]["automationId"],"runId":session["link"]["runId"],"category":category,"summary":summary.chars().take(160).collect::<String>()})).await;
+                                    st.emit("permission.resolved",json!({"permissionId":id,"sessionId":sid,"choice":choice})).await;
+                                    continue;
+                                } else { let _=st.db.finish_permission_policy_reply(&id,false,"policy:automation",&choice); }
+                            } else { let _=st.db.finish_permission_policy_reply(&id,false,"policy:automation",&choice); }
+                        }
+                    }
+                }
+                if inserted.is_ok() && session["state"] == "working" {
+                    let _ = st.db.update_session_state(&sid, "waiting_permission");
+                    if let Ok(summary) = st.db.session_event_summary(&sid) {
+                        st.emit("session.changed", summary).await;
+                    }
+                }
+                // A side conversation's request that is left pending for the owner
+                // wakes its Manager, once per request and with no authority: the
+                // Manager can neither answer nor approve it. A request a policy
+                // (including policy:team) already answered, and an unattended run's
+                // request, wakes nothing.
+                if inserted.is_ok() && !auto_approved && !is_automation && session["link"]["kind"] == "side" {
+                    let (attention_st, attention_sid, attention_request, attention_title) = (st.clone(), sid.clone(), id.clone(), title.clone());
+                    tokio::spawn(async move {
+                        crate::delegations::attention(&attention_st, &attention_sid, &attention_request, "approval", &attention_title).await;
+                    });
+                }
+                // A board task waiting for this approval is not "running" on
+                // the board until someone answers.
+                crate::tasks::permission_pending(&st, &sid).await;
+                ("permission.requested",json!({"id":id,"sessionId":sid,"runtimeId":runtime_id,"category":"other","title":title,"detail":detail,"risk":"unknown","choices":choices,"expiresAt":null,"status":"pending","rememberable":rememberable,"rememberLabel":rememberable.then(||remember_label.clone()),"projectId":card_project_id,"projectName":card_project_name}))
+            }
+            AgentEvent::UsageUpdated {
+                raw: _,
+                input_tokens,
+                output_tokens,
+                cache_read_tokens,
+                cache_write_tokens,
+                model,
+            } => {
+                let timestamp = Utc::now().to_rfc3339();
+                let usage_status = if [input_tokens, output_tokens, cache_read_tokens, cache_write_tokens].iter().any(Option::is_some) { "partial" } else { "unreported" };
+                let usage = json!({"id":Uuid::new_v4().to_string(),"runtimeId":runtime_id,"sessionId":sid,"turnId":turn,"provider":provider,"model":model,"timestamp":timestamp,"inputTokens":input_tokens,"outputTokens":output_tokens,"cacheReadTokens":cache_read_tokens,"cacheWriteTokens":cache_write_tokens,"reasoningTokens":null,"source":"fallback","raw":{},"usageStatus":usage_status});
+                let _ = st.db.insert_usage(&usage);
+                (
+                    "usage.updated",
+                    json!({"id":usage["id"],"runtimeId":runtime_id,"sessionId":sid,"turnId":turn,"provider":provider,"model":model,"timestamp":usage["timestamp"],"inputTokens":input_tokens,"outputTokens":output_tokens,"cacheReadTokens":cache_read_tokens,"cacheWriteTokens":cache_write_tokens,"reasoningTokens":null,"source":"fallback","usageStatus":usage_status}),
+                )
+            }
+            AgentEvent::ExecApplied { turn_id, mut outcomes } => {
+                if retinue_runtime::is_acp_provider(&provider) {
+                    for outcome in outcomes.values_mut() {
+                        outcome.reason = outcome.reason.as_deref().and_then(safe_provider_error_detail);
+                    }
+                }
+                if let Ok((_snapshot,event))=st.db.update_exec_snapshot_evidence(&turn_id,&serde_json::to_value(&outcomes).unwrap_or(Value::Null)) {
+                    st.broadcast_persisted(vec![event.clone()]);
+                    ("exec.options.changed",event["payload"].clone())
+                } else {
+                    let session = st.db.session_detail(&sid).unwrap_or(Value::Null);
+                    ("exec.options.changed", json!({"sessionId":sid,"turnId":turn_id,"agentId":session["agentId"],"runtimeId":runtime_id,"applied":outcomes}))
+                }
+            }
+            AgentEvent::UsageReport { turn_id, report } => {
+                let timestamp = Utc::now().to_rfc3339();
+                let model = report.model.clone();
+                if report.context_used.is_some() || report.context_size.is_some() || report.model.is_some() {
+                    let (previous_used, previous_size, previous_model, previous_estimated) = st.db.session_context_state(&sid).unwrap_or((None, None, None, false));
+                    let (context_used, context_size, context_model, context_estimated) = merge_context_measurement(previous_used, previous_size, previous_model, previous_estimated, report.context_used, report.context_size, report.model.clone(), false);
+                    st.emit("session.context.updated", json!({
+                        "sessionId": sid,
+                        "contextUsed": context_used,
+                        "contextSize": context_size,
+                        "contextModel": context_model,
+                        "contextEstimated": context_estimated,
+                    })).await;
+                }
+                let provider_update_id = report
+                    .provider_update_id
+                    .as_deref()
+                    .map(|id| format!("{}:{}", turn_id, id));
+                let usage = json!({"id":Uuid::new_v4().to_string(),"runtimeId":runtime_id,"sessionId":sid,"turnId":turn_id,"provider":provider,"model":model,"timestamp":timestamp,"inputTokens":report.input_tokens,"outputTokens":report.output_tokens,"cacheReadTokens":report.cache_read_tokens,"cacheWriteTokens":report.cache_write_tokens,"reasoningTokens":report.reasoning_tokens,"source":"terminal","raw":{},"providerUpdateId":provider_update_id,"usageStatus":report.usage_status,"contextUsed":report.context_used,"contextSize":report.context_size});
+                let _ = st.db.insert_usage(&usage);
+                // Wave 2 (idea 4.2): an automation run keeps the cost its
+                // provider reported, and only that. General usage still ignores
+                // reported money (the retired monetary model), so this is the
+                // one narrow store and the schedules screen is its only reader.
+                if let Ok(Some((automation_id, run_id))) = st.db.automation_link_for_session(&sid) {
+                    let _ = st.db.automation_cost_add(&run_id, &automation_id, report.reported_cost_decimal.as_deref(), "USD");
+                }
+                ("usage.updated", json!({"id":usage["id"],"runtimeId":runtime_id,"sessionId":sid,"turnId":turn_id,"provider":provider,"model":model,"timestamp":timestamp,"inputTokens":report.input_tokens,"outputTokens":report.output_tokens,"cacheReadTokens":report.cache_read_tokens,"cacheWriteTokens":report.cache_write_tokens,"reasoningTokens":report.reasoning_tokens,"source":"stream","usageStatus":report.usage_status,"contextUsed":report.context_used,"contextSize":report.context_size}))
+            }
+            AgentEvent::TurnCompleted => {
+                let _ = st.db.watchdog_reset(&sid);
+                if let Some(t) = turn.as_deref() { st.denied_turns.lock().await.remove(t); }
+                if let Some(t) = turn.as_deref() {
+                    let _ = st.db.update_turn_state(t, "completed");
+                    finish_turn_delivery(&st, t, true).await;
+                }
+                // A completed turn proves the CLI sign-in works again.
+                clear_runtime_sign_in_failed_after_success(&st, &runtime_id).await;
+                // Wave 2: and that the model works again, so unattended work on it
+                // is no longer paused.
+                model_health::note_success(&st, &sid);
+                let _ = st.db.update_session_state(&sid, "completed");
+                st.active_turns.lock().await.remove(&sid);
+                if let Ok(summary) = st.db.session_event_summary(&sid) {
+                    st.emit("session.changed", summary).await;
+                }
+                // 21 November 2026: a turn that completed is the one moment a
+                // follow-up suggestion may be asked for. It decides from the
+                // database here and answers off this loop.
+                if let Some(t) = turn.as_deref() {
+                    crate::follow_up::after_turn(&st, &sid, t).await;
+                    // 28 November 2026: the first reply may replace the rule
+                    // title with one a model writes; it runs off this loop.
+                    crate::model_title::after_turn(&st, &sid, t).await;
+                }
+                (
+                    "turn.completed",
+                    json!({"sessionId":sid,"turnId":turn,"state":"completed"}),
+                )
+            }
+            AgentEvent::TurnCancelled => {
+                if let Some(t) = turn.as_deref() { st.denied_turns.lock().await.remove(t); }
+                if let Some(t) = turn.as_deref() {
+                    let _ = st.db.update_turn_outcome(t, "cancelled", Some("cancelled"));
+                    finish_turn_delivery(&st, t, false).await;
+                }
+                let _ = st.db.update_session_state(&sid, "cancelled");
+                st.active_turns.lock().await.remove(&sid);
+                if let Ok(summary) = st.db.session_event_summary(&sid) {
+                    st.emit("session.changed", summary).await;
+                }
+                (
+                    "turn.cancelled",
+                    json!({"sessionId":sid,"turnId":turn,"state":"cancelled"}),
+                )
+            }
+            AgentEvent::ContextExhausted => {
+                if let Some(t) = turn.as_deref() {
+                    retry::note_failure(&st,&sid,t,"context","");
+                    let _ = st.db.update_turn_outcome(t, "error", Some("context"));
+                    finish_turn_delivery(&st, t, true).await;
+                }
+                let _ = st.db.update_session_state(&sid, "error");
+                st.active_turns.lock().await.remove(&sid);
+                if let Ok(summary) = st.db.session_event_summary(&sid) {
+                    st.emit("session.changed", summary).await;
+                }
+                (
+                    "turn.error",
+                    json!({
+                        "sessionId": sid,
+                        "turnId": turn,
+                        "message": "Context window is full. Start a new conversation.",
+                        "failureClass": "context",
+                        "canRetireSession": true
+                    }),
+                )
+            }
+            AgentEvent::PromptAccepted => {
+                if let Some(t) = turn.as_deref() {
+                    let _ = st.db.merge_turn_data(t, &json!({"delivery":"acknowledged"}));
+                    st.accepted_turns.lock().await.insert(t.to_owned());
+                }
+                continue;
+            }
+            AgentEvent::RecoveryHint { kind, retry_after_secs } => {
+                if let Some(t) = turn.as_deref() {
+                    let _ = st.db.merge_turn_data(t, &json!({"hint":{"kind":kind.as_str(),"retryAfterSecs":retry_after_secs}}));
+                }
+                continue;
+            }
+            AgentEvent::ContextChanged { reason, context_lost } => {
+                // The context that is being replaced counts: a provider session
+                // that never received a prompt (Codex crash/respawn before the
+                // first turn) is replaced silently.
+                let previous_had_turns = st.db.session_had_provider_turns(&sid).unwrap_or(false);
+                if matches!(reason, ContextChangeReason::FreshSession) {
+                    let _ = st.db.reset_session_provider_turns(&sid);
+                    if !previous_had_turns { let _ = st.db.clear_session_context_quietly(&sid); }
+                }
+                if !previous_had_turns { continue; }
+                memory::forget_catalog(&st, &sid);
+                knowledge::forget_context(&st, &sid);
+                skills::forget_index(&st, &sid);
+                // FIX39 item 20: an adapter-announced fresh session arms the same
+                // bounded recap; a compaction keeps the plain notice.
+                if matches!(reason, ContextChangeReason::FreshSession) {
+                    knowledge::announce_context_loss(&st, &sid).await;
+                } else {
+                    let notice = context_change_notice(reason);
+                    let meta = json!({"kind":"context_reset","reason":reason.as_str(),"contextLost":context_lost});
+                    team::note(&st, &sid, notice, meta).await;
+                }
+                st.emit("session.replaced", json!({"sessionId":sid,"reason":reason.as_str(),"contextLost":context_lost})).await;
+                if context_lost {
+                    st.emit("session.context.reset", json!({"sessionId":sid})).await;
+                }
+                continue;
+            }
+            AgentEvent::Error { message: provider_message } => {
+                let denied = if let Some(t) = turn.as_deref() { st.denied_turns.lock().await.remove(t) } else { false };
+                let preliminary_class = if denied { "permission_denied" } else { "provider_error" };
+                let (detail, sign_in) = failure_detail_and_sign_in(&provider, preliminary_class, &provider_message);
+                // An expired CLI sign-in is its own failure class: the app can
+                // offer a sign-in path instead of a generic provider error.
+                let failure_class = if sign_in { "unauthenticated" } else { preliminary_class };
+                let message = if sign_in { "The coding agent's sign-in expired." } else { failure_public_message(failure_class) };
+                if sign_in { mark_runtime_sign_in_failed(&st, &runtime_id).await; }
+                if sign_in { demote_provider_context_after_sign_in_failure(&st, &sid, true); }
+                if let Some(t) = turn.as_deref() {
+                    retry::note_failure(&st,&sid,t,failure_class,&provider_message);
+                    finish_turn_failed(&st,&sid,t,failure_class,message,detail.clone(),"error").await;
+                    after_provider_failure(&st,&sid,t,detail.or_else(|| Some(message.to_owned())));
+                } else {
+                    // An adapter error that arrives with no watched turn is not
+                    // a turn outcome: the CLI can exit after its turn ended.
+                    // The latest genuine terminal outcome stands, so a finished
+                    // success or cancellation keeps its state (and is not shown
+                    // as Failed); a session still in flight does fail, exactly as
+                    // it did before recovery existed.
+                    let state = st.db.session_state(&sid).ok().flatten().unwrap_or_default();
+                    let in_flight = matches!(state.as_str(), "starting" | "working" | "waiting_permission" | "cancelling");
+                    if in_flight { let _ = st.db.update_session_state(&sid, "error"); }
+                    st.active_turns.lock().await.remove(&sid);
+                    if let Ok(summary) = st.db.session_event_summary(&sid) { st.emit("session.changed", summary).await; }
+                    let reported_state = if in_flight { "error".to_owned() } else { state };
+                    st.emit("turn.error", json!({"sessionId":sid,"turnId":turn,"message":message,"failureClass":failure_class,"detail":detail,"state":reported_state})).await;
+                }
+                continue;
+            }
+            AgentEvent::ThinkingDelta { text } => {
+                let m = st
+                    .db
+                    .append_typed_message_delta(
+                        &sid,
+                        turn.as_deref().unwrap_or(""),
+                        "thinking",
+                        &text,
+                    )
+                    .unwrap_or(Value::Null);
+                (
+                    "message.delta",
+                    json!({"sessionId":sid,"turnId":turn,"id":m["id"],"messageId":m["id"],"sequence":m["sequence"],"role":"thinking","delta":text}),
+                )
+            }
+            AgentEvent::QuestionRequested { provider_request_id, title, questions } => {
+                // Unattended rail: an automation run cannot wait on a question.
+                // Dismiss it so the turn can finish.
+                let is_automation = st.db.session_detail(&sid).map(|row| is_unattended(&row["link"])).unwrap_or(false);
+                if is_automation {
+                    let active = st.sessions.lock().await.get(&sid).cloned();
+                    if let Some(active)=active {
+                        drop(event_guard.take());
+                        let _ = active.adapter.answer_question(&provider_request_id, None).await;
+                        let _event_guard = gate.lock().await;
+                    }
+                    continue;
+                }
+                let id = Uuid::new_v4().to_string();
+                let questions = serde_json::to_value(&questions).unwrap_or(Value::Null);
+                if st.db.insert_question(&id, &sid, &provider_request_id, &title, &questions, None).is_err() { continue; }
+                // The card belongs to the assignment whose turn asked it, exactly
+                // as the `ask_user` tool's card does: the id comes from the
+                // daemon's own ledger lookup, never from the request, and a
+                // question with no owner stays unlinked. A native answer is
+                // delivered to the provider (which continues the same turn), so
+                // no answer hold is created here.
+                if let Some(row) = crate::delegations::question_owner_row(&st, &sid).await {
+                    if let Some(delegation_id) = row["id"].as_str() { let _ = st.db.question_set_delegation(&id, delegation_id); }
+                }
+                // The Manager of a side conversation that asked this is told once,
+                // from its own task so a slow delivery cannot delay the event loop.
+                let (wake_st, wake_sid, wake_id, wake_title) = (st.clone(), sid.clone(), id.clone(), title.clone());
+                tokio::spawn(async move {
+                    crate::delegations::attention(&wake_st, &wake_sid, &wake_id, "question", &wake_title).await;
+                });
+                let _ = st.db.update_session_state(&sid, "waiting_permission");
+                if let Ok(summary) = st.db.session_event_summary(&sid) { st.emit("session.changed", summary).await; }
+                crate::tasks::permission_pending(&st, &sid).await;
+                ("permission.requested", json!({"id":id,"sessionId":sid,"runtimeId":runtime_id,"kind":"question","category":"question","title":title,"detail":null,"risk":"none","choices":["answer","dismiss"],"questions":questions,"expiresAt":null,"status":"pending"}))
+            }
+            AgentEvent::PlanProposed { markdown } => {
+                let message = st.db.append_message_with_data(&sid, turn.as_deref().unwrap_or(""), "plan", &markdown, &json!({"meta":{"kind":"plan"}})).unwrap_or(Value::Null);
+                if message.is_null() { continue; }
+                ("message.completed", json!({"sessionId":sid,"turnId":turn,"messageId":message["id"],"role":"plan","message":message}))
+            }
+            AgentEvent::SessionIdle => {
+                if st.db.session_state(&sid).ok().flatten().is_some_and(|state| matches!(state.as_str(), "limited" | "retrying")) { continue; }
+                let _ = st.db.update_session_state(&sid, "idle");
+                let session = st.db.session_event_summary(&sid).unwrap_or(Value::Null);
+                ("session.changed", session)
+            }
+        };
+        if ty == "exec.options.changed" && payload.get("snapshotId").is_some() { continue; }
+        let finished = matches!(ty, "turn.completed" | "turn.error" | "turn.cancelled").then(|| payload["detail"].as_str().or_else(|| payload["message"].as_str()).map(str::to_owned));
+        st.emit(ty, payload).await;
+        if let Some(detail) = finished { team::after_turn(&st, &sid, turn.clone(), ty, detail); }
+        // Automatic retry is decided on the same terminal path, after the
+        // team/queue bookkeeping above has already touched the queue.
+        if ty == "turn.error" { retry::after_failed_turn(&st, &sid, turn.as_deref()).await; }
+    }
+    // Wave 2: the "now" line belongs to the turn that wrote it. This is the one
+    // point every terminal path passes through, so the window never has to time
+    // a note out. Nothing is emitted for a turn that wrote no note.
+    // Any text still buffered is written first: a clean end loses nothing.
+    flush_delta_buffer(&st, &sid, &mut delta_buffer).await;
+    crate::working_note::announce_clear(&st, &sid).await;
+}

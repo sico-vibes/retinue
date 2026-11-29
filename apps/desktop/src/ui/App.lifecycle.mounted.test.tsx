@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { StrictMode, act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const h = vi.hoisted(() => ({
   rpc: vi.fn(), fetchSnapshot: vi.fn(), ensureDaemon: vi.fn(), startDaemonEventStream: vi.fn(),
@@ -192,6 +192,10 @@ afterEach(() => {
 
 /** Every live listener hears the event, as with the real event bus: App is not the only one. */
 const broadcast = (event: any) => { for (const listener of [...h.daemonEventHandlers]) listener(event) }
+
+// The Settings sheet loads on first use (the app preloads it when idle). These tests run on fake
+// timers, so load its module before they mount the app, as the idle preload would have.
+beforeAll(async () => { await import('./SettingsSheet') })
 
 describe('App mounted lifecycle', () => {
   it('keeps scanning out of the profile menu and starts it from quick-switcher Agents settings', async () => {

@@ -594,7 +594,9 @@ fn oauth_methods_are_reachable_through_dispatch() {
     for method in ["connector.oauth.start", "connector.oauth.status", "connector.oauth.cancel"] {
         assert!(source.contains(&format!("\"{method}\"")), "{method} is routed in its module");
     }
+    // The router moved out of main.rs on 29 November 2026; the module is still declared there.
+    let router = include_str!("router.rs");
+    assert!(router.contains("\"connector.oauth.start\" | \"connector.oauth.status\" | \"connector.oauth.cancel\" => connectors_oauth::rpc"), "the dispatch arm names all three");
     let main = include_str!("main.rs");
-    assert!(main.contains("\"connector.oauth.start\" | \"connector.oauth.status\" | \"connector.oauth.cancel\" => connectors_oauth::rpc"), "the dispatch arm names all three");
     assert!(main.contains("mod connectors_oauth;"));
 }

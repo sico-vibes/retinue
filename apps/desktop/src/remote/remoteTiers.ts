@@ -8,7 +8,7 @@
 // policy being enforced is a P1 gateway job.
 //
 // The table is kept honest by `remoteTiers.parity.test.ts`, which reads the
-// daemon's dispatch in `crates/retinue-daemon/src/main.rs` and fails when a
+// daemon's dispatch in `crates/retinue-daemon/src/router.rs` and fails when a
 // dispatched method has no rule here, or a rule has outlived its dispatch arm.
 //
 // Since FIX29 (WP6a) the data itself lives in `./tiers.json`, next to this

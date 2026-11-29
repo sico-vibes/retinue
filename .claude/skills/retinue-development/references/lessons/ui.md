@@ -1,0 +1,281 @@
+# Lessons: UI, styles and the preview
+
+Components, CSS, looks, the composer, the companion, the browser preview and what the window shows. Part of the living log indexed in [../lessons.md](../lessons.md).
+
+Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
+
+## 2026-11-29 · UI · A row label that never shrinks pushes its own controls out of view
+
+- **Symptom:** at the minimum window width (1000 px) the "Messaged" assignment head ran 87 px past the chat pane and its open/close arrow disappeared (`?busy&settled&scene=team`).
+- **Cause:** `.delegation-summary` had `flex: 0 0 auto`, so the bucket summary kept its full width and the row's later children were clipped by the pane.
+- **Fix:** `flex: 0 1 auto; min-width: 0` plus a one-line ellipsis (`delegationGroup.css`). Any text in a one-line flex row needs `min-width: 0` and a truncation; the icons after it keep `flex: none`.
+- **Check:** at 1000 px, `el.scrollWidth > el.clientWidth` on the text and the last icon's `right` inside the row.
+
+## 2026-11-25: every tooltip and menu sat 32px low in the preview
+- **Symptom:** in the browser preview, provider-logo tooltips and sidebar menus opened 32px below their anchor; fine in the installed app.
+- **Cause:** `preview/productionFrame.css` transformed `<body>` (`translateY(32px)`) to draw the title bar. A transformed body is the containing block for `position: fixed`, and portals on `<body>` are placed with `getBoundingClientRect` (tab coordinates), so they were shifted by the caption height.
+- **Fix:** the body is offset with `margin-top` and only `#root` is transformed (`translateZ(0)`), so the app's own fixed layers still fill the client area while body portals land exactly. Don't transform `<body>` in the preview again.
+- **Also:** headless Edge screenshots (Playwright, `channel: 'msedge'`; Chrome isn't installed on this machine) crash or time out while a full `vitest run` is going. Run them one after the other.
+
+## 2026-11-21 · Composer queue · Resume appeared to do nothing
+
+- Queue mutations in `ui/App.tsx` used a shared RPC wrapper with a global error and an empty catch. The composer showed no error or pending state. Keep queue feedback scoped to the conversation, clear it at the next queue mutation, and render it on the composer status line.
+- `queue.rs::resume` clears the pause before attempting a drain and returns `paused: false` even if the drain re-pauses. Read `session.queue.list` after the mutation, and use visible turn, limit and item state to explain waits. A specific reason for an otherwise unexplained wait requires the daemon to return a drain outcome.
+
+## 2026-11-21 · Failed turns in the desktop transcript
+
+- `read_conversation` synthesizes an error message from a failed turn in `external::conversation_items`. The desktop snapshot carries the turn's `failureClass`, `failureMessage` and `detail` separately. The live reducer used to update only existing turns, so startup failures without a turn row left the sidebar in an error state and no card in the chat. Upsert terminal events, render terminal turn records even when there are no replies or tools, and treat stored error-role messages as the same kind of card. Exercise both delivery paths in mounted tests.
+- The silence watchdog records `stalled_turn` in the daemon's adapter-event loop and calls `finish_turn_failed`. It writes a timeout outcome and emits `turn.error`. On reload the snapshot carries the timeout explanation and any saved diagnostic detail. A cancellation similarly comes from the recorded outcome, while the session itself can be idle.
+
+## 2026-11-17 · UI · A failed conversation hid behind a newer one
+
+- **Symptom:** an Ada lane stopped with an error, but Ada's row showed no error and the bell stayed empty.
+- **Cause:** the employee row reads only `mainSessionFor` (the newest conversation), and a newer Ada lane had finished; the bell (`NeedsYou.tsx`) listed only approvals, questions and proposals. The Windows notification on failure is skipped while the window is in front (`mainAttention`).
+- **Fix:** `unseenFailures` (`teamSelectors.ts`) finds every failed, unopened, unarchived conversation of an employee; the row shows a red dot and "A conversation stopped with an error". `needsYouItems` takes `unread` and lists each one as a `failure` row that opens the conversation; opening it marks it seen and clears both. Preview: `?preset=failure`. Tests: `failureAttention.test.ts`.
+
+## 2026-11-16 · UI · A dialog opened from Settings must not be a body portal
+
+- **Symptom:** the vault editor opened from Settings was invisible: it was in the DOM but behind the sheet.
+- **Cause:** `.sheet-backdrop` is `z-index: 40` and `.settings-backdrop` is 45 (`settings.css:4`); a `createPortal(..., document.body)` dialog sits below Settings. `ConfirmDialog` works there because it renders inline inside the sheet.
+- **Fix:** render dialogs opened from a Settings page inline, like `ConfirmDialog`. A card that can arrive at any time with a deadline (`VaultUseRequests`) is a portal with its own layer above tour hints (`.coach` is 130), so `vault-use-backdrop` is 140.
+
+## 2026-11-15 · UI · WebGL canvases turned into sad-face squares after live reloads
+
+- **Symptom:** in the dev app the launch logo and the top-left logo became white squares with a sad face.
+- **Cause:** `reactbits/MetallicPaint.tsx` deleted its shaders and buffers on unmount but never released the WebGL context. Every hover (the top-left paint mounted on hover) and every live reload leaked one; past Chromium's limit of about 16 it kills the oldest, which draws the sad face. Making the paint always on reached the limit sooner.
+- **Second, bigger cause:** `canPaintMetal()` (`ui/MetallicMark.tsx`) probed with `document.createElement('canvas').getContext('webgl2')` on every call and kept the context, and `LaunchIntro` calls it on every render; after enough of them Chromium refused WebGL in that window, so the background vanished too. A reload did not help; restarting the app did.
+- **Fix:** the probe runs once per window and releases its context; dispose calls `gl.getExtension('WEBGL_lose_context')?.loseContext()`, and a lost canvas hides itself so the PNG beneath shows. The ported Lanyard calls `renderer.forceContextLoss()`. Any WebGL probe must release what it creates.
+- **To avoid:** every WebGL component releases its context on unmount, and shows a still fallback when the context is lost.
+
+## 2026-11-15 · UI · Lazy Lucide icons need their own import path
+
+- `import('lucide-react').then((m) => m.icons)` would pull all 1,500 icons into the main bundle, because the package is imported statically everywhere. `ui/replyIcons.tsx` imports `lucide-react/dist/esm/icons/index.js` (typed in `src/lucide-icons.d.ts`), which Vite splits into its own chunk. In Vitest that path transforms 1,544 modules (about 17 s), so mock it in tests (`SafeMarkdown.mounted.test.tsx`). A Vitest module mock throws on a missing export, so the lookup catches and treats it as unknown.
+
+## 2026-11-14: conversations moved in the sidebar when only opened
+
+- **Symptom:** clicking or cycling through conversations moved them up or down the sidebar with no message sent.
+- **Cause:** every list ordering used `session.updatedAt` (`teamSelectors.ts` `mainSessionFor`, `sideSessionsFor`, `updatedAtOf`; `sidebarOrder.ts` `latest` and `hasSettled`). The daemon writes `updated_at` on state changes, renames, model locks, error-to-completed recovery and app restarts (`state='closed'`), so opening a conversation could reorder it. `list_conversations` showed several closed conversations with the same `updatedAt` minute after a restart.
+- **Fix:** one helper, `activityAt(session)` = `lastMessageAt ?? createdAt ?? updatedAt`, used by every ordering. `lastMessageAt` comes from the newest user or assistant message.
+- **Avoid:** never sort a list the owner reads by `updatedAt`.
+
+## 2026-11-14: a dialog inside the message list can't blur the window
+
+- The old image viewer was a `position: fixed` element inside the conversation, so the side panels stacked above its backdrop. A full-window overlay must be a portal on `document.body` (`ImageLightbox`). Tests then query `document`, not the mounted host.
+
+## 2026-11-14: React Bits
+
+- Components come from `DavidHDev/react-bits` `src/ts-default/<Category>/<Name>/` (`gh api repos/DavidHDev/react-bits/contents/... -H "Accept: application/vnd.github.raw"`). Licence: MIT + Commons Clause (use inside the app is allowed; never ship them as a component pack). Several need `motion` and Hugeicons, which Retinue doesn't install: rewrite those in CSS (`EffortTrack`, `TurnPlan`). Copied ones live in `apps/desktop/src/ui/reactbits/` with a header and a line in `docs/legal/third-party-notices.md`.
+- `MetallicPaint`'s `scale` is the pattern scale; a large value (2.2) made the logo invisible. Use the defaults. `GradientASCII` needs light colours to show on a dark page.
+
+## 2026-11-11 · Work log · A turn that ended kept saying "Working"
+
+Symptom: a finished turn's work-log line read "Working · Ran 153 commands" for ever. Cause: `groupConversationActivity` (`ui/conversation.ts`) took any step whose last report was "running" at its word, and a turn that ends while its sub-agents are still open leaves such steps behind. Fix: the function takes what is live (false, true, or the running turn's id); a step in a turn that is not running is shown as "Did not finish". While a turn runs, only the newest group or the one with its turn id can be working.
+
+## 2026-11-11 · Composer · The queue could vanish on first load: the first snapshot overwrote it
+
+Symptom: in the preview, `?scene=queue` sometimes showed no queued messages until one was added. Cause: `loadQueue` (`ui/App.tsx`) had already stored the queue when the first-load path ran `setSnapshot(initial)` again (React StrictMode remounts in dev; any second initial load does it), and a fresh snapshot carries no queues. Nothing reloaded it, because the conversation and connection had not changed. Fix: that write goes through `carryQueues(initial, current)`, like every other snapshot refresh. Rule: never write a whole snapshot without `carryQueues`.
+
+Also learned: "Send now" from a queue row is two existing calls in the window, `session.steer` then `session.queue.delete`, in that order so a failure leaves the message in the queue. A plain refusal (`unsupported`, `conflict`) falls back to `session.queue.send_now`. This is a stopgap until the daemon does it in one step. `session.limit.resume` and `session.limit.snooze` exist only in the preview bridge. Editing a queued message in the box writes through the draft store, so a `beforeunload` handler restores the earlier draft before the store flushes on `pagehide`. A daemon error code is the prefix of the message (`conflict: ...`), which is what a test must throw.
+
+## 2026-11-09 · Employees · Every preset employee wears its own profile photo
+
+Profile photos are `apps/desktop/src/blob/photos/photo-NN.webp`, 256px crops of the owner's renders in `assets/profile` (the oldest file is `photo-01`; crop a 78% square at 11% from the left and 3.7% from the top, WebP quality 82). The renders are numbered by file modification time, so new ones get the next numbers; on 10 November 2026, photos 55–80 were added this way. `PROFILE_PHOTOS` picks up every file in the folder with no code change, and `valid_photo` accepts any two- or three-digit `photo-NN`. `assets/profile` (the source renders, about 140 MB) is not in git, so only this machine can recrop them; a clone has the crops and needs nothing else. Each preset in `apps/desktop/src/team/presets.json` names its `photo`. The daemon puts it in the hired employee's look (`presets.rs` `look()`) and on CEO hire proposals, and `valid_look` accepts `photo` as `photo-NN` or a base64 PNG, JPEG or WebP data URL of at most 160,000 characters (`valid_photo`). The window shows presets with `BlobCanvas` and `presetLook()`, not `HazeMark`. **To avoid:** adding a look field in the window only; the daemon drops any look key `valid_look` does not list.
+
+## 2026-11-08 · Looks · `valid_look` refuses a `style` key, so a preset cannot carry `{"style":"haze"}`
+
+Haze is a *look theme*, chosen in the UI; the stored `agents.look` is `{shape, seed, traits, bot, art, paint, icon}` and `valid_look` rejects any other key. A Haze portrait is therefore `{"shape":"circle","icon":"char-..."}`. The same shape is what `normalizeLook`/`agentLook` in `apps/desktop/src/blob/look/index.ts` read back. **To avoid:** before writing a look from the daemon, check it against `valid_look`, not against the UI's `BlobLook` type.
+
+## 2026-11-01 · Composer · `#` names a project now, not a side conversation
+
+Owner decision: a bot works in many projects, so what a request needs to say is *where*, and `#` is the natural token. `#` in the composer now opens `ProjectPicker` (`teamSelectors.projectMatches`: exact name, then prefix, then substring, then tag). A new conversation's `projectId` is read back from the sent words (`projectNamedInText`), never kept beside them: a separate ref let the words and the folder disagree (a deleted `#Board` still opened in Board; a reopened draft showed `#Board` and opened elsewhere). Naming a bot with `@` appends `#` and opens the project step at once; that `#` is the app's, so a word no project fits, a space, Escape or sending takes it back out (`leaveProjectStep`), or "Ask @Codex fix it" goes out as "Ask @Codex #fix it". A `#` the owner typed is never removed, and `# ` with a space opens no picker. Tests that only pick from the list miss all of this: test carrying on typing too. Side conversations are still referenceable from a message's own menu (`MessageMenu` → `conversationRefs`), and `splitReferences` still renders stored ones.
+
+The daemon resolves the same three ways in one place, `team::project_named`: id, exact name, unique tag, ignoring a leading `#`. An ambiguous tag or name is an error **naming the candidates**, so the Manager asks with real options instead of guessing; `message_blob`/`start_conversation`/`assign_task`/`propose_bot` all go through it. The Manager's instruction (team.rs) now says to read `#Name` from the message and to `ask_user` with the projects when none is named, and every bot is told that `#Name` is a project to pass on `message_blob` (an existing conversation stays in its folder). The approval card's `projectForDraft` resolves tags the same way, or a bot proposal shows the raw tag. The per-turn `<retinue_manager>` workspace block lists each project's tags.
+
+The daemon no longer reads `Agent.defaultProject` (a path) to decide where a bot works: `external.rs project_path_of` dropped its fallback. The bot editor's "Working folder" box still writes it and `rosterSelectors.recentProjects` still lists it as a recent project, but it decides nothing — remove the box, that read and the column together when someone has the test fixtures to spare.
+
+## 2026-11-01 · CSS · A component's stylesheet can load before `theme.css`
+
+The icon picker rendered 1,300 px wide and the bell panel ran off the window. `main.tsx` imports `App` first, so a stylesheet imported by a component arrives before `theme.css`, and `.menu-surface` then wins any tie. Fix: give the rule more weight (`.menu-surface.project-icon-picker`). Avoid: never restyle a shared class at equal specificity from a component's own CSS. Tests can't see this; look at the screen.
+
+## 2026-11-01 · Preview · Renaming a file blanked every page
+
+Renaming `chatBackground.ts` left Vite serving a stale module, and every page came up empty with a 404 in the console. Restart the dev server after renaming a file. Also, `ChatBackground.tsx` and `chatBackground.ts` can't sit side by side: Windows and TypeScript treat them as one name.
+
+## 2026-10-31 · Inspector · `?clean` still showed What's New
+
+`clean` stored a seen version of `9.9.9`, and `shouldShowWhatsNew` opens on any seen version that differs from the app's, so the dialog covered every screen. Clearing the key is what hides it: no seen version means a first run, which shows nothing. Fixed in `preview/fixtureBridge.ts`.
+
+## 2026-10-31 · Focus · A search box drew two outlines
+
+The global `:focus-visible` ring landed on the `<input>` while its wrapper drew its own `:focus-within` ring. Fix: a text field never takes the ring (`theme.css`), and wrappers change `border-color` only. Check any new wrapped field for this.
+
+## 2026-10-27 · Looks and art · Frost, the 2D robot and pixel icons retired (owner)
+
+- **What went:**
+  - The Frost look, with its stylesheet, wallpapers and the wallpaper/glass settings UI.
+  - The flat, 2D (`robot-pop`) and dot robot renderers.
+  - The 16 pixel icons.
+
+  The rules and migration are in `AGENTS.md` (27 October amendment) and `design-language.md`.
+- **What a dropped value must not do:** every place that parses a look must map retired values, not just reject them. `normalizeLook` dropped an unknown `art`, so a saved `robot-pop` would have become Automatic (Glossy) instead of the 3D robot; it now maps `RETIRED_ROBOT_ARTS` to `robot` and `px-*` to `logo-tint`.
+- **How the daemon handles them:** it keeps accepting the retired values (`RETIRED_ARTS`, `RETIRED_ICONS` in `valid_look`) and rewrites them in `look_column`, so old backups, pending proposals and older phones keep working.
+- **Left in place:** the native wallpaper commands and their bridge exports (`selectWallpaperImage`, `importWallpaper`, `readWallpaper`, `clearWallpaper` in `tauri.ts`, its mirrors and `src-tauri/src/lib.rs`), plus the daemon's `appearance.wallpaper` and `appearance.glass` validation. They are unused now. They were left because those files belonged to the wave12 backend lane at the time; remove them once that lane merges.
+- **Left in place:** `data-retinue="on"` selectors from Legacy still sit in several stylesheets. Nothing sets that marker; they are dead CSS.
+
+## 2026-10-25 · CSS · Message buttons sat above the bubble's middle (FIX43)
+- **Symptom:** the time, copy, reply and reaction buttons beside a message were 7 px above the bubble's vertical centre (half of the 14 px row margin), more with a reaction badge.
+- **Root cause:** `.message-action-shell` centres the buttons on its own box, but the `.message-row` inside it still had `margin-top: 14px` from `.message-row.user` / `.group-start` (`shell.css`) and 18 px from `:has(.message-reaction-badge)` (`experiments.css`). Those selectors tie with `.message-action-shell > .message-row { margin: 0 }`, and the later stylesheet wins.
+- **Fix:** `.message-action-shell > .message-row:is(.user, .group-start, :has(.message-reaction-badge)) { margin: 0 }` (`experiments.css`); the shell owns the spacing. Measured 0 px in Haze, Frost, Stone and the companion; `messageActionsLayout.test.ts` pins the rule.
+- **Avoid:** measure centring with `getBoundingClientRect` on the buttons and the bubble (`?experiments` turns the actions on in the preview); do not trust a screenshot.
+
+## 2026-10-25 · UI · A `Select` inside a dialog grew the dialog (FIX43)
+- **Symptom:** opening Project in the New task dialog drew the list inside the dialog and made it taller.
+- **Root cause:** `.select-menu` is `position: absolute` under the trigger, so inside a scrolling, transformed dialog it extends the scroll area.
+- **Fix:** `ui/Select.tsx` floats the list when its trigger sits inside `[role="dialog"]`: a portal into `document.body`, `position: fixed`, placed from the trigger's rect, flipped upwards when there is no room, re-placed on scroll and resize. Outside-click checks both the root and the floating list. Never use `visibility: hidden` for the first frame: it stops the list taking focus, so Escape would reach the dialog and close it.
+- **Tests:** a Select in a dialog has its list outside the host. `ui/testSelect.ts` finds the list through the trigger's `aria-controls` (an older `trigger.parentElement.querySelector` fails for any Select in a dialog, as `MemoryPage.mounted.test.tsx` did).
+
+## 2026-10-25 · Companion · The stick-to-bottom effect needs `mode` (FIX43)
+`ui/App.tsx` follows new messages only while the log is at the bottom. Its reset branch (`chatSessionRef`) first ran when `view` changed, which used to mount the log; with the split layout the log mounts when the companion expands. Add `mode` to the effect's dependencies, or the first delivery after expanding resets the stick flag and the "New messages" pill never shows.
+
+## 2026-10-21 · UI · A handed-off UI lane drifted from the owner's reference images
+- **Symptom:** the Codex UI lane's screens passed fixture screenshots and mounted tests but did not look like the owner's references. The tree was an indented list, not a node graph; the timeline bars were unlabelled; the board's main action was a native select plus Assign; the connections page had a duplicated heading and text-only cards; onboarding showed fixture chips.
+- **Root cause:** the briefs described features, not the reference composition, and passing mounted tests was taken as acceptance of the UI.
+- **Avoid:** put the reference image beside each UI brief and name the composition to match it. The Director compares each screen with its reference in the preview before accepting it. Fixture screenshots are not native or live evidence. Check new pages for duplicated headings and raw native controls such as `<select>`.
+
+## 2026-10-21 · UI · A new page's segmented control was not styled in the main window
+- **Symptom:** the Tasks page used the shared `segmented` class (`ui/SegmentedControl.tsx`) and needed its own styling in the main window. The visible symptom was not recorded in detail.
+- **Root cause (corrected the same day; the first version named the wrong cause):** `ui/companion.css` has an unscoped `.segmented` rule, and `main.tsx` loads that sheet in the main window too. The rule reads companion-only tokens (`--companion-alpha-07`, `--c-tab-on`, `--c-dim-2`), which are defined only under `.companion-surface` and `.companion-root` (`companion.css:4`). In the main window those tokens are undefined, so the background and colours fall back to their initial values. Pop, Dot and Legacy, now removed, had styled the control under their own scopes.
+- **Fix:** the Tasks page's own stylesheet adds a scoped rule, `.tasks-page .segmented` (`ui/tasks.css`, on branch `exp/board-ui`).
+- **Avoid:** before using a shared class in a new page, grep for its rules (`rg -n "\.segmented" apps/desktop/src`) and check which tokens each rule reads. A token defined only under the companion scope does not apply in the main window.
+
+## 2026-10-20 · Selection, paste and development isolation
+- Runtime-selection echoes must not choose a different bot. A newly selected bot may have only a local draft; preserve it and publish a session only once one exists. `App.emptyConversation.mounted.test.tsx` covers an old runtime echo and companion round trips.
+- Some WebView2 image pastes have no DOM paste event. The composer also reads the native clipboard from Ctrl+V, invalidates duplicate reads when DOM image files arrive, and keeps ordinary text pastes intact. OpenCode images use advertised ACP image capability and base64 content blocks, rather than a blanket provider rejection.
+- Live probes must copy the daemon executable into their own temp folder before spawning it; otherwise a concurrent Cargo build can hit Windows error 5. `live-composer.mjs` now follows the shell's private-copy pattern.
+
+## 2026-10-19 · Looks · Frost and Pop never applied in the installed app (FIX42)
+- **Symptom:** beta.35 installed: Settings showed Retinue and a wallpaper selected, the window stayed plain dark; the browser preview looked right.
+- **Root cause:** `loadStyle` in `apps/desktop/src/blob/retinue.ts` picked the look stylesheet with a nested ternary of three CSS-only `import()` calls. Vite's production build turned it into one `__vitePreload(..., __vite__mapDeps([7]))` whose dependency list was only the last branch (`dot.css`), so Frost and Pop loaded Dot's CSS. Proven over the WebView2 debugging port (loaded sheets: `index`, `inter`, `dot`) and in the built JS. The dev server does not rewrite preloads, so the preview hid it.
+- **Fix:** all look stylesheets are static imports in `apps/desktop/src/main.tsx`; `src/ui/themeBuild.test.ts` forbids dynamic imports of look CSS (`098831e`, merged in `c119f93`, shipped in v0.1.0-beta.36). Since 20 October 2026 the only look stylesheet is `ui/themes/frost.css`; the Dot and Pop sheets named above were removed in `5eb6879`.
+- **Avoid:** never put several `import()` calls in one conditional expression; give each its own arrow function (as `ui/fonts.ts` does). Check bundling-sensitive changes in `npm run build` output or the installed app, not only the preview.
+
+## 2026-10-19 · Design · Selected rows in filled looks
+Dot and Pop were removed on 20 October 2026, but the rule stands for any filled look. Dot (inverted) and Pop (butter) selections both shipped with unreadable descendants at first (white title on white; cream role chip and amber status on butter) because base rules for `.role-chip`, row times and `.bot-row-preview.waiting` are more specific. Scope the overrides under the selected element with enough specificity and check every descendant in dark and light.
+
+## 2026-10-19 · Design · Frost glass level
+At tint .84 the Lake wallpaper's bright band bled through all panels as a stripe; Solid is tint .93 / blur 24 px. The owner wants Solid as the default and no glow anywhere.
+
+## 2026-10-19 · CSS · Mini avatars
+`ArtFrame` marks small avatars with `data-mini`, not a class; style them with `.art-frame[data-mini] ...`.
+
+## 2026-10-19 · Links · Safe opener
+Chat links are `<a href target="_blank">` routed through `openSafeLink`; middle-click and Ctrl/Cmd/Shift-click must also go through it (`onAuxClick`), and the desktop app must never fall back to `window.open` inside the webview.
+
+## 2026-10-24 · Preview · Portals into a React-owned node
+Portaling tooltips and drag ghosts into the page's root `.mini` element (rendered by React) threw `removeChild ... not a child of this node` on unmount. Portal into an empty host element that React renders but never fills (`<div id="mini-portal" />`) and keep it inside the themed root so its CSS variables still apply. A page that is both a Vite entry and edited live also re-runs `createRoot` on hot reload; keep the root on the container (`host.miniRoot ??= createRoot(host)`).
+
+## 2026-10-24 · CSS · Lifting content above a background layer broke absolutely placed children
+- **Symptom:** in Haze the side-conversation pill shrank to 23 px around one logo, and the companion focus card's avatar slid onto the name.
+- **Root cause:** `.chat-header > :not(.haze-aura) { position: relative; z-index: 1 }` (and the same on `.island-card.focus`) made `.chat-title` the containing block of the absolutely centred `.side-header`, and overrode `.card-bot`'s `position: absolute`.
+- **Fix:** keep the children as they are; give the parent `isolation: isolate` and the background layer `z-index: -1`.
+- **Avoid:** never re-position a component's children from a theme to stack them; push the decoration down instead. Likewise, a theme token used as a page background (`--surface-panel`, `--surface-app`) is also used by popovers and ring cut-outs: making it transparent made the profile menu see-through and the usage rings pies (rings now cut their centre with a mask).
+
+## 2026-10-25 · Composer · Model confirmation and effort / attachment geometry
+- **Model confirmation (FIX44):** the dialog is now tied to real context loss, not to “any changed model”. `main.rs:update_session_model` requires `confirmModelChange` only when the conversation has user messages, a delivered provider context (`session_had_provider_turns`) or a provider session on record (`providerSessionId`, `contextUsed`, `contextModel`); otherwise a first choice in an empty chat applies silently. The composer mirrors this in `modelChangeNeedsWarning` (`SessionExecutionControls.tsx`) and also reacts to a `confirmation_required` refusal by showing the same dialog, so the daemon contract still holds. A model change now writes `session.model.update` **before** `agent.update`, so cancelling leaves both the conversation and the bot untouched; effort and speed changes keep the old bot-first order that the open picker relies on.
+- **Geometry (FIX44):** `.composer-attachment-remove` is a 24px box with `padding: 0`, `place-items: center` and a `--focus-ring` on `:focus-visible`. `.session-effort-popover` is `width: max-content` with `min-width: min(320px, calc(100vw - 24px))` and `max-width: min(460px, calc(100vw - 24px))`; labels are `min-width: max-content` in a wrapping flex row, so they are never ellipsized and a narrow window wraps them. The old 320/404px fixed widths and the ellipsis on `.session-effort-value` are gone.
+- **Sent chat images (FIX44):** `session.prompt` copies each accepted image into `<data dir>/message-images/<turn>-<n>.<ext>` and records `file` on the message (older messages keep only `path`). The new `message.image` RPC takes `{sessionId, messageId, index}` — never a path — checks the message belongs to the conversation, re-checks the image signature, and returns a data URL; a missing/damaged file is `not_found`, which the UI renders as a placeholder. Deleting a conversation removes its copied files. `MessageAttachments` shows thumbnails with a viewer (Escape/backdrop close, focus returns); without a session/message identity it falls back to the old filename chip.
+- **Steer queue (FIX44):** the queue banner and the steer/queue line moved inside `.composer-box` as `ComposerStatus` (`PromptQueue.tsx`): one 22px row that always exists, a count chip that unfolds the rows, and paused/retry/queue-reason text in that same row. Do not put the queue banner back outside the card; it stacks and crowds the composer.
+- **Saved chats and titles (FIX44):** `experiments::title_from_prompt` now strips fenced code and code-looking first lines, drops leading greetings/openers ("hey, can you fix the login bug" → "fix the login bug"), and falls back to `Shared N images`, `Code review`, `Quick hello` or `Quick chat` for prompts that name nothing. The storage write still refuses a renamed row, a side conversation and any conversation with a prior user message.
+- **Permission reversion (FIX44):** `permissionWrite` (`ComposerControls.tsx`) writes `null` only when the choice *is* the bot's default, and **always** writes `bypass` for Full access. Writing `null` for bypass cleared the bot's setting whenever the bot already defaulted to bypass, so the conversation fell back to the global Ask. A model lock's permission pin still applies from the next turn only. Separately, the snapshot's agents (`Storage::snapshot` → `agent_rows_locked`) did not select `approval_mode`, so after a reload the composer showed the global default even though the bot was bypass; the snapshot now carries `approvalMode` and `effectiveApprovalMode`. The UI never calls `permissions.policy.get`, so the snapshot is the only source.
+- **A reload mounts before the daemon answers.** `message.image` is now in `retry_startup_read` (`src-tauri/src/lib.rs`), and `MessageImage` retries a "daemon is not running" refusal (not a `not_found`) before showing its placeholder. Any new read RPC that the transcript calls on mount needs both, or a reload shows a permanent placeholder.
+- **Avoid:** when diagnosing a “new chat” warning, check the session id/persisted-vs-draft state and message count separately. For picker geometry, inspect computed button padding as well as grid alignment.
+
+## 2026-10-26 · Task dragging and details
+
+The board's internal task drag must use pointer capture, a movement threshold and elementFromPoint hit-testing against data-agent-id lanes. WebView2 native file drag handling can intercept the HTML drag path; do not disable native file drops globally to fix an internal board gesture. A drop still uses the existing connected/busy checks and daemon dispatch; suppress the task-open click only after a drag. Plain clicks and the Assign menu remain available.
+
+Task detail dialogs close on a direct backdrop pointer-down. Only the detail body scrolls; header/actions stay visible. Render brief/goal/report via SafeMarkdown and openSafeLink rather than raw paragraphs. Keep Retry left, Close/Open conversation and state actions right, with matching control radii. The tree/timeline structure is unchanged. Owner requested rapid edits without a test sweep.
+
+## 2026-10-26 (T3 wave)
+
+- **A second dev app must not share the identifier.** `tauri-plugin-single-instance` is keyed by the bundle identifier, so `scripts/dev-windows.ps1`'s `com.retinue.desktop.dev` can fold into an already running review build. The T3 preview uses `com.retinue.desktop.t3dev` and Vite ports 1440 to 1459, with its own `RETINUE_DB_PATH`.
+- **Media and CSP.** `img-src` already allowed `data:`/`blob:`; audio and video needed `media-src 'self' blob:`. `fetch(dataUrl)` is blocked (`connect-src` has no `data:`), so decode base64 yourself into a Blob. WebView2's PDF viewer does not run in our CSP or inside a sandboxed iframe, so PDFs are a card, not an inline view.
+- **A delegation turn can end before its row is "running".** `team::after_turn` runs in its own task, so a fast turn can finish before `delegations::started`; `started` must read the turn's stored state back and finish the row itself.
+- **Rich tables must keep the author's text.** Converting "12%" or "$1,200" to a number for display drops the unit; keep the cell text and read the number only to sort or plot.
+- **Heredocs and regex backslashes.** Writing a Node patch script through an unquoted shell heredoc strips backslashes in regexes (`\s` becomes `s`); write the script with the file tool, then run it.
+- **node_modules is shared through the worktree junctions.** Adding a package: run `npm install <pkg> --workspace @retinue/desktop --package-lock-only` in one worktree, then put the package into the main `node_modules` (or run `npm install` in main); the lanes' junctions see it at once. A lane worktree the Director created may have **no** junction at all (17 November 2026: `tsc` not found), and `git status` will not say so: `cmd /c mklink /J "<lane>\node_modules" "<any lane>\node_modules"` makes one in a second, and `npm run typecheck` and `npx vitest run` then work.
+- **Two spawn sites can close a future-type cycle (E0391).** A request hook in `forward_events` that awaited `deliver` made `session_prompt_impl` depend on itself; a synchronous `spawn_update` (a plain `fn` that spawns) breaks the cycle. Spawning an `async` block that awaits the delivery path does not.
+- **Do not type-check tests when the owner says no tests.** `apps/desktop/tsconfig.json` includes the test files, so `tsc -p apps/desktop`, `tsc -b` and `npm run build` all compile them. For a no-tests wave use a temporary tsconfig that extends it and excludes `*.test.ts(x)` (`apps/desktop/tsconfig.prod.tmp.json`, untracked), and `npx vite build` for the bundle.
+- **A PDF viewer needs three things in a Tauri CSP.** The worker must be your own bundled file (`...worker.min.mjs?url`), the viewer must draw to a canvas (no iframe), and `isEvalSupported` must be false. WebView2's built-in PDF viewer is not available in our setup.
+- **A question holds its assignment open.** A side conversation's turn that ends with a pending `ask_user` card is not a result: `delegations::after_turn` returns `TurnEnd::Waiting` (no finish, no reply claim, no relay) and the answer's turn is adopted by the same running row. Anything that finishes a side assignment (cancel, fail, interrupt, restart) must also close that session's pending cards without prompting the child. The side-conversation gate in `session_prompt_impl` has to allow `PromptOrigin::QuestionAnswer`, or the answer is refused `read_only` and pauses the queue.
+
+## 2026-11-01 · Usage · A `quota.updated` event with no snapshot loses its reason
+
+- **Symptom:** Claude and OpenCode Go read "Unavailable" in the usage panel while Codex shows its meters, and the panel offers no way to turn reading on.
+- **Cause:** the daemon's row is honest (`snapshot: null`, `lastError: "read_off"`), but `applyEvent` in `apps/desktop/src/types.ts` builds the fallback row for an event whose `quota.snapshot` is not an object, and that fallback hard-codes `lastError: null` with `snapshot: quota`. `quotaModel.ts` then has no windows and no error, so it says `Unavailable`, and `QuotaBar.tsx`'s "Turn on" (which needs `readOff`) never renders. Codex is fine because its snapshot is an object and takes the other branch.
+- **Why it hides:** `quota.list` is fetched once per connection (`App.tsx`), and the honest row lives only milliseconds; every poll (5 minutes, `runtime.changed`, and each `read_off` persist) rewrites it through the event path.
+- **Check the DB, not the UI:** `quota_snapshots` in `%LOCALAPPDATA%\Retinue\retinue.db` holds `last_error` per provider (`read_off`, `no_credentials`, `unavailable`, …). A missing `usage.readCliSignIns` row means the owner never allowed the read, which is the default.
+- **Rule:** an event reducer must carry every field the list row carries. When a payload nests a nullable snapshot, keep `lastError`, `failureCount` and `retryAfter` rather than inventing a fresh row.
+
+## 2026-11-09 · Polish batch 1 · What it taught
+
+- **Opening a conversation woke it up.** Symptom: clicking a conversation started it working ("Picking up where it left off", "Continuing automatically") and its sidebar time jumped to now. Cause: selecting a conversation calls `session.warm` (`App.tsx`, 400 ms after selection), which ran `activate_session(Owner::Warm)`, and that called `retry::continue_on_activation`, enqueueing "Continue where you left off." for any conversation with `continuation_pending=1` (every conversation that was working when Retinue closed: `recover_after_restart`). Separately, every state change bumps `sessions.updated_at`, and the sidebar showed and sorted by it. Fix: only an explicit `session.resume` (`Owner::Rpc`) continues; warming never does (`main.rs` `activate_session`, test `p8_killed_turn_continues_on_activation_with_recap_after_resume_failure`). Sessions now carry `lastMessageAt` (last user/assistant message), and the sidebar, conversation list and companion picker show and sort by it.
+- **A new npm dependency in the running preview can load React twice** ("Invalid hook call", `useRef` of null in the new package). Vite's dependency cache was optimised before the install. Restart the preview server (`preview_stop` then `preview_start`); a page reload is not enough.
+- **OpenUI (`@openuidev/react-lang` 1.1.0, MIT) runs no model code**: no `eval`/`new Function`; its only network call is opt-in PostHog telemetry from `library.prompt()` in Node/Bun/Deno (needs `OPENUI_RUNTIME_TELEMETRY_ENABLED`), never in a browser window. Its form state arrives as `{ [formName]: { field: { value } } }`; flatten it (`ui/openui/OpenUiBlock.tsx` `replyText`).
+- **Lane worktrees export with `git add -A -N` then `git diff --binary`.** `git apply --3way` refuses when the main checkout has unstaged edits to the same file ("does not match index") and applies nothing; plain `git apply --reject` merges and leaves `.rej` files for real conflicts.
+- **Daemon tests that call `dispatch` many times can overflow the 2 MiB test stack**; run the daemon suite with `RUST_MIN_STACK=33554432`.
+- **A new agent column must be added to all three agent JSON selects in storage** (`agent_read` among them), or the field silently disappears from some paths. Tests that install library skills must set `st.team.data_dir`. For quick daemon checks skip the slow git tests: `-- --skip machines_tests --skip handoff_tests`.
+- **The docs library only reads tracked Markdown** (`git ls-files`), so untracking files (the native app, 9 Nov 2026) needs `node scripts/docs-library.mjs build` before `check` passes.
+
+## 2026-11-10 · Haze onboarding on a white window
+
+- **Symptom:** the first-run "Choose your look" screen in the installed app showed near-white text on a white window once Haze was picked. **Cause:** Haze sets `--surface-app: transparent` and relies on `<AppWallpaper />` (`.haze-backdrop`), but `App.tsx` returned `<LaunchIntro>` and `<FirstRunOnboarding>` early, before the fragment that renders the wallpaper, so those screens sat on the bare transparent WebView. The browser preview hid it: `launch-preview.html` didn't import `themes/haze.css`, and its page background is dark. **Fix:** both early returns render `<AppWallpaper />` first; `preview/launchPreview.tsx` imports `haze.css` and draws the wallpaper too; test `draws the Haze backdrop behind onboarding…` in `App.agent.mounted.test.tsx`. **Avoid:** any screen App returns early needs the wallpaper in Haze, and a preview harness must import every look's CSS it claims to show.
+
+## 2026-11-10 · Dropdowns opened behind the hire dialog
+
+- **Symptom:** the Model list in the hire dialog opened behind the dialog. **Cause:** `Select` portals its list to `<body>` when it is inside a `[role="dialog"]` and gave it `zIndex: 200`, but the team dialogs (hire, staff a project) sit on `.team-dialog-backdrop` at z-index 400 (`teamPage.css`). **Fix:** `FLOATING_MENU_Z = 1000` in `Select.tsx` (above every dialog, below tooltips at 10000); `Select.dialog.mounted.test.tsx` asserts it is above 400. **Avoid:** a new overlay above 1000 must also raise `FLOATING_MENU_Z`.
+
+## 2026-11-23: top-left logo showed Chromium's sad-face square
+
+- **Symptom:** in the browser preview (headless Edge, software GL) the logo top left was a white square with a sad face instead of the tile.
+- **Cause:** `BrandLockup` hides the PNG tile (`.brand-lockup.painting`) for as long as the metal paint is mounted; when the WebGL 2 canvas is lost or never gets a context, Chromium draws its sad-face placeholder and the PNG stays hidden.
+- **Fix:** `MetallicPaint` takes `onUnavailable` (no context, failed shader or link, `webglcontextlost`, or already lost after setup); `MetallicPaintOverlay` passes it through; `BrandLockup` drops `painting` and unmounts the overlay, so the tile shows. Any new place that hides a picture for a WebGL paint must do the same.
+- **Check:** `msedge --headless=new --window-size=300,100 --force-device-scale-factor=4 --virtual-time-budget=20000 --screenshot=<file> "http://127.0.0.1:5174/?style=haze&theme=dark"` works as a screenshot tool when no browser pane is available.
+
+## 2026-11-24 The preview is not the window: frame, backdrop and what a "flaky" test really was
+- **Symptom:** Haze looked different in the browser preview than in the installed app.
+- **Cause:** the shell makes a transparent window with a native acrylic blur and sets `data-backdrop` on `<html>`; Haze then paints a translucent tint (`haze.css` `[data-backdrop]`). The preview's fixture bridge always reported "no backdrop", so it drew the opaque composition, with no title bar and no 1000x680 minimum.
+- **Fix:** `apps/desktop/src/preview/productionFrame.ts` (+ `.css`, `frameState.ts`) draws a stand-in desktop, acrylic, the title bar and the minimum size around `/`, and `fixtureBridge` reports acrylic while it is on. `?frame=0` turns it off. The body is `transform`ed so the app's `position: fixed` layers fill the client area. The wallpaper and tint are approximations (not measured against Windows); the Demo badge is mounted on `<html>` in the title bar. Companion, dictation, iframes and other HTML pages get no frame.
+- **Still different on purpose:** fixture data, no native windows (companion, dictation, tray), Vite dev rather than the production bundle, headless Edge has no WebGL (so the launch backdrop and logo paint don't show in screenshots).
+- **Not a flaky test:** the CI failures on 22-24 November were the scheduled `hygiene` secret scan hitting `context deadline exceeded`, and the beta.12 release failure was the `require-ci` gate firing before CI finished. `the_other_machines_conversations_are_listed_from_memory` passed 6 of 6 alone; check the job log before blaming a test.
+
+## 2026-11-25 Hiding a grid item is not removing its track
+- **Symptom:** Professional mode still showed an empty column where the old Conversations list had been.
+- **Cause:** the app shell is a four-track grid and its children auto-place; `display: none` on the panel would shift the chat pane into the zero-width track, and the track widths live in several rules (inspector, document, narrow screens).
+- **Fix:** in `professional.css` set the columns explicitly for every shell state, pin the panel to track 2 as a zero-width placeholder and the pane to track 3.
+- **Also:** a mode that hides the employee layer must change the name everywhere it appears, not only the sidebar: chips, mentions, side header and delegation rows all read `usePeerIdentity`.
+
+## Production showed a different usage indicator from the preview (29 November 2026)
+
+- **Symptom:** the installed app showed a bottom row of every provider's `5h`/`wk` limits; the web preview showed one usage line in the sidebar.
+- **Cause:** not a build difference. `experimental.usageBar` was on in the owner's install and off in the preview fixture, and the two values rendered different components (`QuotaBar` versus `SidebarUsage`).
+- **Fix:** the owner wants one indicator. The setting now gates the sidebar line only (default on), the bottom bar is deleted, and the preview's `?no-usage-bar` demos the off state.
+- **Lesson:** when the owner reports "production differs from the preview", compare the owner's settings with the fixture defaults (`preview/fixtureBridge.ts`) before suspecting the bundle.
+
+## The review card listed one row per edit (29 November 2026)
+
+- **Symptom:** "Review changes" under a reply showed the same file twice (`catalog.rs` with two partial counts), fourteen Keep/Revert buttons and no total; the top banner's totals disagreed with it.
+- **Cause:** `session.files` holds one record per edit event. The card mapped them one to one; the banner kept only each path's latest edit.
+- **Fix:** `ui/ChangeReview.tsx` groups by path (`reviewFiles`) and both surfaces use it. Undo of a grouped file reverses its edits newest first (`newestFirst`, ties broken by the conversation's own order).
+- **Preview:** `/?scene=review-turn`.
+- **Gotcha while editing:** a Python heredoc that writes TypeScript must not contain `'\n'` meant as a two-character escape; it reached the file as a real newline twice. Build such strings with `chr(92) + 'n'`.
+
+## A preview that goes blank after many edits (29 November 2026)
+
+- **Symptom:** the preview tab shows an empty body; the console has `[vite] ReferenceError: Cannot access 'previewMode' before initialization` and "Failed to reload".
+- **Cause:** hot reload after edits to modules in an import cycle, and a very slow first transform while the full test suite runs at the same time.
+- **Fix:** restart the preview server, then wait 20 to 30 seconds for the first load (longer while tests run). Avoid new cycles: shared helpers used by two sidebars live in their own module (`ui/workTimer.tsx`), not in one sidebar imported by the other.
+
+- **Symptom:** Pi needs an interactive terminal to sign in (`pi auth login <provider>`), but Retinue's daemon terminal belongs to a conversation and a project.
+- **Fix:** open the login in its own OS terminal window (Windows `CREATE_NEW_CONSOLE`, macOS Terminal through `osascript`, Linux `x-terminal-emulator` when a display exists), and return the command to run by hand where none can open. Let Pi keep the credential; Retinue reads only which provider names have an entry, with `serde::de::IgnoredAny` so no value is built.
+- **Also:** in this shell, a Python heredoc whose body holds many quotes and backslashes can fail with `unexpected EOF`. Write the script to the scratchpad with the Write tool and run it from there. Never "reset" a file with `git checkout` in this checkout: it holds many uncommitted changes from other work.

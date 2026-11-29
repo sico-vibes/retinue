@@ -15,9 +15,9 @@ Retinue is a local Windows control plane for the coding-agent CLIs Claude Code, 
 - The desktop shell (`apps/desktop/src-tauri`) is a Tauri application. It creates the native windows, the tray and the file actions, and it proxies calls to the daemon. The React code in `apps/desktop/src` runs in those windows.
 - The daemon (`crates/retinue-daemon`, shipped as the sidecar `retinued`) owns sessions, permissions, usage and storage. It is listed as an external binary in `apps/desktop/src-tauri/tauri.conf.json:46`.
 
-**Daemon API.** The daemon serves an axum router with two routes: `POST /v1/rpc` for requests and `GET /v1/events` for the event stream (`crates/retinue-daemon/src/main.rs:4295-4297`). Its listener binds to `127.0.0.1` on an ephemeral port (`crates/retinue-daemon/src/main.rs:4299`). Every request is checked against the daemon capability (`crates/retinue-daemon/src/main.rs:349-380`). The full method, event and error contract is in [../ipc-contract.md](../ipc-contract.md).
+**Daemon API.** The daemon serves an axum router with two routes: `POST /v1/rpc` for requests and `GET /v1/events` for the event stream (`crates/retinue-daemon/src/main.rs`, `run`). Its listener binds to `127.0.0.1` on an ephemeral port (`crates/retinue-daemon/src/main.rs:4299`). Every request is checked against the daemon capability (`crates/retinue-daemon/src/main.rs:349-380`). The full method, event and error contract is in [../ipc-contract.md](../ipc-contract.md).
 
-**Dispatch.** Requests are routed by `dispatch()` (`crates/retinue-daemon/src/main.rs:819`). The `budget.*` methods return `unsupported` (`crates/retinue-daemon/src/main.rs:1240`), because budgets are retired ([AGENTS.md](../../AGENTS.md), 12 October 2026 amendment).
+**Dispatch.** Requests are routed by `dispatch()` (`crates/retinue-daemon/src/router.rs`). The `budget.*` methods return `unsupported` (the `budget.list` arm in `crates/retinue-daemon/src/router.rs`), because budgets are retired ([AGENTS.md](../../AGENTS.md), 12 October 2026 amendment).
 
 **Provider adapters.** Each provider has an adapter crate, and the daemon depends on the ones it uses (`crates/retinue-daemon/Cargo.toml`):
 
@@ -30,7 +30,7 @@ Retinue is a local Windows control plane for the coding-agent CLIs Claude Code, 
 
 **Shared crates.** `retinue-protocol` holds the RPC request and response types (`crates/retinue-protocol/src/lib.rs:8-30`). `retinue-agent-core` holds the shared agent logic. `retinue-storage` is the SQLite store and its migrations. `retinue-security` holds the capability and loopback checks. `retinue-runtime` finds the provider CLIs and builds their launch specifications. `retinue-usage` holds the usage helpers and the official price table. `retinue-speech` is the on-device dictation engine (`crates/retinue-speech/src/lib.rs:1`). `tools/retinue-hook` is the bounded Claude hook helper.
 
-**Storage and migrations.** The database path is `RETINUE_DB_PATH` when it is set (`crates/retinue-daemon/src/main.rs:4221`). Otherwise the desktop uses the data folder `%LOCALAPPDATA%\Retinue` (`apps/desktop/src-tauri/src/lib.rs:873-879`). Development and tests point `RETINUE_DB_PATH` at a scratch file.
+**Storage and migrations.** The database path is `RETINUE_DB_PATH` when it is set (`crates/retinue-daemon/src/paths.rs`). Otherwise the desktop uses the data folder `%LOCALAPPDATA%\Retinue` (`apps/desktop/src-tauri/src/lib.rs:873-879`). Development and tests point `RETINUE_DB_PATH` at a scratch file.
 
 Schema changes are versioned migrations in `crates/retinue-storage/src/lib.rs`. Each migration is its own `migrate_*` function. Most migrations that change the schema take a verified backup before the DDL (`verified_backup` at `crates/retinue-storage/src/lib.rs:57` and `crates/retinue-storage/src/lib.rs:129`). At least one does not (`migrate_context_failure_class` at `crates/retinue-storage/src/lib.rs:1218`). Each applied version is recorded in the `schema_migrations` table and in `PRAGMA user_version` (`crates/retinue-storage/src/lib.rs:39-60` and `crates/retinue-storage/src/lib.rs:94-95`). To test a change, run it against a scratch database and never against `%LOCALAPPDATA%\Retinue`.
 

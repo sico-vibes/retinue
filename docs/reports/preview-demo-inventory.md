@@ -5,7 +5,7 @@ Read-only audit, 20 November 2026. Repository: `apps/desktop` (Retinue, Windows 
 ## Method
 
 1. **Production surface.** Walked `apps/desktop/src` (`ui/`, `remote/`, `blob/`, `tauri.ts`, `types.ts`, `ui/errorCopy.ts`, `ui/companionStatus.ts`, `ui/ConnectionBanner.tsx`, `ui/App.tsx` overlay state and the `?open=` table at `ui/App.tsx:1688-1721`). Every production RPC name used by the UI (247 distinct names) and every daemon event type the UI matches on (about 290 literals) was extracted by script.
-2. **Preview surface.** `src/preview/fixtureBridge.ts` (the `rpc()` switch, the `flags()` query switches, `notifyFixtureDaemon`), `fixtureTasks.ts`, `remoteFixture.ts`, `fixtureScenes.ts` (`?scene=` ids), `inspector/scenarios.ts` (about 105 scenario entries, including `phone-*`, `settings`, `dialog`, `companion`, `launch`), and the entry points `gallery.html` (launch, onboarding, dictation, companion, import, settings, characters), `launch-preview.html`, `dictation-preview.html`, `preview.html` (character sheet), `polish-preview.html`, `redesign-preview.html`, `inspector.html`, `inspector-sheet.html`.
+2. **Preview surface.** `src/preview/fixtureBridge.ts` (the `rpc()` switch, the `flags()` query switches, `notifyFixtureDaemon`), `fixtureTasks.ts`, `remoteFixture.ts`, `fixtureScenes.ts` (`?scene=` ids), `inspector/scenarios.ts` (about 105 scenario entries, including `phone-*`, `settings`, `dialog`, `companion`, `launch`), and the entry points `gallery.html` (launch, onboarding, dictation, companion, import, settings, characters), `launch-preview.html`, `dictation-preview.html`, `preview.html` (character sheet), `polish-preview.html`, `reference/redesign-preview.html`, `inspector.html`, `inspector-sheet.html`.
 3. **Diff.** Each production surface was matched to the preview route that renders it. RPCs and events were compared by name.
 
 Two facts shape most of the table:
@@ -400,7 +400,7 @@ Path notes: where a component has no `export` line that could be cited, the file
 | Companion (island) | Companion sound and volume | `ui/SoundVolumeSlider.tsx`, `blob/soundCues.ts` | partly: plays in the browser where allowed | none | no |
 | Looks and appearance | Look picker (Haze, Stone) | `ui/LookPicker.tsx:22` | yes: onboarding and Settings > Appearance | none | no |
 | Looks and appearance | Look editor (colour, orb, art) | `ui/LookEditor.tsx:17` | yes: bot editor | none | no |
-| Looks and appearance | Bot art variants (3D robot, Glossy, Hand-painted, portraits, logo marks) | `blob/art/art.ts`, `blob/BlobCanvas.tsx` | yes: `/preview.html` (character sheet), `/redesign-preview.html?bots=glossy` | none | no |
+| Looks and appearance | Bot art variants (3D robot, Glossy, Hand-painted, portraits, logo marks) | `blob/art/art.ts`, `blob/BlobCanvas.tsx` | yes: `/preview.html` (character sheet), `/reference/redesign-preview.html?bots=glossy` | none | no |
 | Looks and appearance | Chat background (dither and others) | `ui/ChatBackground.tsx:38` | yes: inspector "Appearance, chat background" (`?chatbg=dither`) | none | no |
 | Looks and appearance | Window wallpaper | `ui/AppWallpaper.tsx`, `ui/windowBackdrop.ts` | yes: `?wallpaper=…` | none | no |
 | Looks and appearance | Density, font, accent, text size | `ui/DensityControl.tsx:23`, `ui/AccentPicker.tsx:36` | yes: `?density=`, `?font=`, `?accent=` | none | no |

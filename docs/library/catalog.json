@@ -1,8 +1,8 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "ec8e1cde",
-  "documentCount": 484,
+  "revision": "9cad78b7",
+  "documentCount": 485,
   "assets": [
     {
       "source": "scripts/docs-library.mjs",
@@ -2946,7 +2946,7 @@
       "title": "Architecture",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "c34bc3f663453ab46fd8d77909d75ea014490dba9851c16e25659bc7f4633331",
+      "sha256": "fe5ce1b53309887538224a38d0d086f20ba2228f7a6ab717e690ac68fee24273",
       "headings": [
         {
           "id": "purpose",
@@ -3335,7 +3335,7 @@
       "title": "Demo inventory: production app vs the browser preview",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "1863b4ef2bd85e29d034e2f60c49816574b776edf9ea895f0b821fa97a701576",
+      "sha256": "a2da1708789b6a3c724307a61300a83708860c3ae1a45f9c6f0c71a196d19430",
       "headings": [
         {
           "id": "method",
@@ -4075,7 +4075,7 @@
       "title": "Invariants",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "f247ec3c48ae5eb6ec1eafec02d0e42f1e499a804ae9d5674ba62bfa1ef259da",
+      "sha256": "b731943498c8ac8dbb089c3976418fa8266b41470ab4adfd3cbca806d7902441",
       "headings": [
         {
           "id": "safety-and-privacy",
@@ -6023,6 +6023,15 @@
       ]
     },
     {
+      "id": "repository/apps/desktop/reference/README",
+      "source": "apps/desktop/reference/README.md",
+      "title": "Old design studies, kept as reference",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "f9079fd21938638bf72e8dadf13d356d4dd2bf355fddfeb718e1a5fd033377e0",
+      "headings": []
+    },
+    {
       "id": "repository/crates/retinue-daemon/src/openui_guide",
       "source": "crates/retinue-daemon/src/openui_guide.md",
       "title": "openui_guide",
@@ -6523,7 +6532,7 @@
       "title": "Retinue",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "607f30684fd55d31c60b871be14795c8ce795720571a7bcb3b8e8d70cf87061b",
+      "sha256": "7b6a2b9a97c84e123bf449d68409cac95189852bf3ca86b6fa2c2c1122ef391a",
       "headings": [
         {
           "id": "documentation",
@@ -6598,7 +6607,7 @@
       "title": "Retinue collaboration instructions",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "e118fc7ccc8b2ea84e24e32103dab1d20fb5feb59ea39f22e997918bb7e05985",
+      "sha256": "1cbcdfc4533ffe084d571ea1d2499d74054891d796bd9d2363628a7b2a6e7401",
       "headings": []
     },
     {
@@ -27077,7 +27086,7 @@
       "title": "Codebase audit, 29 November 2026",
       "section": "Audits & inventory",
       "status": "Audit",
-      "sha256": "cb1d18432f0776683db82a7081220f79599454265a2cbb5e21432767ce158396",
+      "sha256": "b8a98c816bd8fef8426b8bdfc523373e76499e6d076580357bc51c5f145aa864",
       "headings": [
         {
           "id": "how-this-was-done-and-what-was-not-covered",
@@ -27127,6 +27136,11 @@
         {
           "id": "implementation-29-november-2026-owner-commit-todays-work-and-go-with-the-phases",
           "text": "Implementation (29 November 2026, owner: \"commit today's work and go with the phases\")",
+          "level": 2
+        },
+        {
+          "id": "owner-decisions-second-round-29-november-2026",
+          "text": "Owner decisions, second round (29 November 2026)",
           "level": 2
         }
       ]

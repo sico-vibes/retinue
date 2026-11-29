@@ -1,4 +1,4 @@
-// Development-only design study at /redesign-preview.html: three candidate
+// Development-only design study at /reference/redesign-preview.html: three candidate
 // directions for the primary (Retinue) look, drawn from fixtures. Nothing here
 // is wired into the app; it exists so the owner can compare directions before
 // one is applied.
@@ -10,8 +10,8 @@ import {
   Plus, RefreshCw, Search, Settings, ShieldCheck, SlidersHorizontal, Smartphone, Square, SquarePen, Star, Sun, Terminal,
   Users, X, Zap,
 } from 'lucide-react'
-import { BlobCanvas, type BlobMood } from '../blob/BlobCanvas'
-import type { BlobShape } from '../blob/look'
+import { BlobCanvas, type BlobMood } from '../../blob/BlobCanvas'
+import type { BlobShape } from '../../blob/look'
 import { PAINTED_SHAPES, PaintedBot, paintedLabel, type PaintedShape } from './paintedBots'
 import './redesign.css'
 
