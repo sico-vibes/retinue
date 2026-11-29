@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { friendlyError, friendlyErrorText, type FriendlyErrorInput } from './errorCopy'
+import { friendlyError, friendlyErrorText, reasonText, type FriendlyErrorInput } from './errorCopy'
 
 type Row = [label: string, input: FriendlyErrorInput, title: string, action: string | null, tone: string]
 
@@ -58,5 +58,16 @@ describe('friendlyError', () => {
   it('joins title and detail for single-line callers', () => {
     expect(friendlyErrorText('provider_unavailable: x')).toBe('The coding agent is not available. It may be offline or need an update. Check Settings, then try again.')
     expect(friendlyErrorText('internal: x')).toBe('Something went wrong on your device. Try again. If it keeps happening, open the logs.')
+  })
+})
+
+describe('reasonText', () => {
+  it('uses an Error message or a non-empty string, else the fallback', () => {
+    expect(reasonText(new Error('disk full'), 'fallback')).toBe('disk full')
+    expect(reasonText(new Error(''), 'fallback')).toBe('fallback')
+    expect(reasonText('no route', 'fallback')).toBe('no route')
+    expect(reasonText('', 'fallback')).toBe('fallback')
+    expect(reasonText({ message: 'object' }, 'fallback')).toBe('fallback')
+    expect(reasonText(undefined, 'fallback')).toBe('fallback')
   })
 })

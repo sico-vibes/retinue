@@ -13,6 +13,7 @@ import { Skeleton } from './Skeleton'
 import { useEntityNoun } from './vocabulary'
 import './skills.css'
 import { EmptyState } from './EmptyState'
+import { reasonText } from './errorCopy'
 
 export interface SkillRow {
   name: string
@@ -79,7 +80,6 @@ export function candidateKey(candidate: Pick<SkillCandidate, 'source' | 'name'>)
   return `${candidate.source}:${candidate.name}`
 }
 
-const messageOf = (reason: unknown, fallback: string) => reason instanceof Error ? reason.message : typeof reason === 'string' ? reason : fallback
 
 function SourceBadge({ source }: { source: string }) {
   return <span className="skill-source">{PROVIDER_SOURCES.has(source) && <ProviderLogo provider={source} size={12} />}{sourceLabel(source)}</span>
@@ -119,7 +119,7 @@ export function SkillsPage({ connected }: { connected: boolean }) {
       setProblem(null)
     } catch (reason) {
       setSkills([])
-      setProblem(messageOf(reason, 'Skills could not be loaded.'))
+      setProblem(reasonText(reason, 'Skills could not be loaded.'))
     }
   }, [])
   useEffect(() => { if (connected) void load() }, [connected, load])
@@ -135,7 +135,7 @@ export function SkillsPage({ connected }: { connected: boolean }) {
   const run = async (work: () => Promise<unknown>, failure: string) => {
     setBusy(true)
     setProblem(null)
-    try { await work(); await load() } catch (reason) { setProblem(messageOf(reason, failure)) } finally { setBusy(false) }
+    try { await work(); await load() } catch (reason) { setProblem(reasonText(reason, failure)) } finally { setBusy(false) }
   }
 
   const reportImport = (result: { imported?: unknown[]; skipped?: Array<{ name?: string; reason?: string }> }) => {
@@ -156,7 +156,7 @@ export function SkillsPage({ connected }: { connected: boolean }) {
       setCandidates(found)
       setPicks(defaultPicks(found))
     } catch (reason) {
-      setProblem(messageOf(reason, 'Your coding agents’ skills could not be read.'))
+      setProblem(reasonText(reason, 'Your coding agents’ skills could not be read.'))
     } finally { setScanning(false) }
   }
 
@@ -298,14 +298,14 @@ function LearnedSkillEditor({ skill, onClose, onSaved }: { skill: LearnedSkill; 
   const [problem, setProblem] = useState<string | null>(null)
   useEffect(() => {
     let cancelled = false
-    rpc<SkillDetail>('skills.get', { name: skill.name }).then((result) => { if (!cancelled) setBody(result.body) }).catch((reason) => { if (!cancelled) setProblem(messageOf(reason, 'This skill could not be read.')) })
+    rpc<SkillDetail>('skills.get', { name: skill.name }).then((result) => { if (!cancelled) setBody(result.body) }).catch((reason) => { if (!cancelled) setProblem(reasonText(reason, 'This skill could not be read.')) })
     return () => { cancelled = true }
   }, [skill.name])
   const save = async () => {
     if (body === null) return
     setSaving(true); setProblem(null)
     try { await rpc('skills.learned.edit', { name: skill.name, description: description.trim(), body }); onSaved() }
-    catch (reason) { setProblem(messageOf(reason, 'That could not be saved.')) } finally { setSaving(false) }
+    catch (reason) { setProblem(reasonText(reason, 'That could not be saved.')) } finally { setSaving(false) }
   }
   return <div className={`sheet-backdrop blob-dialog-backdrop ${entered ? 'is-entered' : ''}`}>
     <section ref={ref} className="blob-dialog skill-viewer" role="dialog" aria-modal="true" aria-labelledby="skill-editor-title" tabIndex={-1}>
@@ -334,7 +334,7 @@ function SkillViewer({ name, onClose }: { name: string; onClose: () => void }) {
     let cancelled = false
     rpc<SkillDetail>('skills.get', { name })
       .then((result) => { if (!cancelled) setDetail(result) })
-      .catch((reason) => { if (!cancelled) setProblem(messageOf(reason, 'This skill could not be read.')) })
+      .catch((reason) => { if (!cancelled) setProblem(reasonText(reason, 'This skill could not be read.')) })
     return () => { cancelled = true }
   }, [name])
   return <div className={`sheet-backdrop blob-dialog-backdrop ${entered ? 'is-entered' : ''}`}>

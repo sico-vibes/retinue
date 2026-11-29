@@ -11,6 +11,7 @@ import { SegmentedControl } from './SegmentedControl'
 import './accounts.css'
 import './channels.css'
 import { ServiceLogo } from './ServiceLogo'
+import { reasonText } from './errorCopy'
 
 export type ChannelKind = 'telegram' | 'whatsapp-web' | 'whatsapp-cloud'
 export type Channel = {
@@ -27,7 +28,6 @@ export type Channel = {
   candidate?: { name: string; handle: string | null; at: string } | null
 }
 
-const messageOf = (reason: unknown, fallback: string) => reason instanceof Error && reason.message ? reason.message : typeof reason === 'string' && reason ? reason : fallback
 const NAME: Record<ChannelKind, string> = { telegram: 'Telegram', 'whatsapp-web': 'WhatsApp', 'whatsapp-cloud': 'WhatsApp' }
 
 export function channelStatusLine(channel: Channel): string {
@@ -145,7 +145,7 @@ export function ChannelsPage() {
   const [channels, setChannels] = useState<Channel[] | null>(null)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
-  const load = useCallback(() => { void rpc<{ channels?: Channel[] }>('channel.list', {}).then((reply) => setChannels(reply?.channels ?? [])).catch((reason) => { setChannels([]); setProblem(messageOf(reason, 'Chat apps could not be read.')) }) }, [])
+  const load = useCallback(() => { void rpc<{ channels?: Channel[] }>('channel.list', {}).then((reply) => setChannels(reply?.channels ?? [])).catch((reason) => { setChannels([]); setProblem(reasonText(reason, 'Chat apps could not be read.')) }) }, [])
   useEffect(() => {
     load()
     let live = true
@@ -161,7 +161,7 @@ export function ChannelsPage() {
   }, [load])
   const run = (method: string, params: Record<string, unknown>, after?: (reply: unknown) => void) => {
     setBusy(true); setProblem(null)
-    void rpc(method, params).then((reply) => { after?.(reply); load() }).catch((reason) => setProblem(messageOf(reason, 'That could not be done.'))).finally(() => setBusy(false))
+    void rpc(method, params).then((reply) => { after?.(reply); load() }).catch((reason) => setProblem(reasonText(reason, 'That could not be done.'))).finally(() => setBusy(false))
   }
   const find = (kind: ChannelKind) => channels?.find((channel) => channel.kind === kind) ?? offChannel(kind)
   return <>

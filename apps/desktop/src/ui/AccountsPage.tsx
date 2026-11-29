@@ -13,8 +13,8 @@ import { SettingsGroup, SettingsRow } from './SettingsParts'
 import { useEntityNoun } from './vocabulary'
 import './accounts.css'
 import { EmptyState } from './EmptyState'
+import { reasonText } from './errorCopy'
 
-const messageOf = (reason: unknown, fallback: string) => reason instanceof Error && reason.message ? reason.message : typeof reason === 'string' && reason ? reason : fallback
 
 export type RuntimeAccount = { label: string | null; plan: string | null; source: string | null }
 export type Account = { id: string; provider: string; name: string; signedIn: boolean; label: string | null; plan: string | null; bots: number }
@@ -65,14 +65,14 @@ function AccountRow({ account, onChanged, onProblem }: { account: Account; onCha
   const [deleting, setDeleting] = useState(false)
   const act = async (method: string, params: Record<string, unknown>, fallback: string) => {
     onProblem(null)
-    try { await rpc(method, { id: account.id, ...params }); onChanged() } catch (reason) { onProblem(messageOf(reason, fallback)) }
+    try { await rpc(method, { id: account.id, ...params }); onChanged() } catch (reason) { onProblem(reasonText(reason, fallback)) }
   }
   const save = () => { const name = draft.trim(); setRenaming(false); if (name && name !== account.name) void act('account.rename', { name }, 'That name could not be saved.') }
   /** The provider's own sign-in was opened in a terminal for this account. */
   const [opened, setOpened] = useState(false)
   const showCommand = async () => {
     onProblem(null)
-    try { setCommand((await rpc<{ command: string }>('account.signIn', { id: account.id })).command) } catch (reason) { onProblem(messageOf(reason, 'The sign-in command could not be made.')) }
+    try { setCommand((await rpc<{ command: string }>('account.signIn', { id: account.id })).command) } catch (reason) { onProblem(reasonText(reason, 'The sign-in command could not be made.')) }
   }
   // The coding agent's own sign-in runs in a terminal pointed at this account's folder; Retinue never sees the credential.
   // Where no terminal can be opened (or for a coding agent with no fixed sign-in command) the command to copy is shown instead.
@@ -80,7 +80,7 @@ function AccountRow({ account, onChanged, onProblem }: { account: Account; onCha
     onProblem(null)
     if (!inDesktop || !TERMINAL_SIGN_IN.includes(account.provider)) { await showCommand(); return }
     try { await runtimeTerminal(account.provider as 'claude' | 'codex' | 'opencode', 'login', account.id); setOpened(true); setCommand(null) }
-    catch (reason) { setOpened(false); onProblem(messageOf(reason, 'The sign-in window could not be opened. Run the command below instead.')); await showCommand().catch(() => undefined) }
+    catch (reason) { setOpened(false); onProblem(reasonText(reason, 'The sign-in window could not be opened. Run the command below instead.')); await showCommand().catch(() => undefined) }
   }
   const checkAfterSignIn = async () => { await act('account.check', {}, 'That account could not be checked.'); setOpened(false) }
   return <div className="account-row">
@@ -123,7 +123,7 @@ function AddAccount({ provider, onAdded, onProblem }: { provider: string; onAdde
     const trimmed = name.trim()
     if (!trimmed) return
     setBusy(true); onProblem(null)
-    try { await rpc('account.create', { provider, name: trimmed }); setName(''); onAdded() } catch (reason) { onProblem(messageOf(reason, 'That account could not be added.')) } finally { setBusy(false) }
+    try { await rpc('account.create', { provider, name: trimmed }); setName(''); onAdded() } catch (reason) { onProblem(reasonText(reason, 'That account could not be added.')) } finally { setBusy(false) }
   }
   return <form className="account-add" onSubmit={(event) => { event.preventDefault(); void add() }}>
     <input className="text-input" value={name} maxLength={60} placeholder="Work account" aria-label={`Name for a new ${providerBrand(provider).name} account`} onChange={(event) => setName(event.target.value)} />
@@ -147,12 +147,12 @@ function CustomModels({ provider }: { provider: string }) {
     try {
       await rpc('model.custom.save', { id: null, provider, modelId: modelId.trim(), label: label.trim() || modelId.trim(), efforts: parseEfforts(efforts) })
       setModelId(''); setLabel(''); setEfforts(''); load()
-    } catch (error) { setProblem(messageOf(error, 'That model could not be saved.')) }
+    } catch (error) { setProblem(reasonText(error, 'That model could not be saved.')) }
   }
   return <div className="custom-models">
     {models.map((model) => <div key={model.id} className="custom-model">
       <span><strong>{model.label || model.modelId}</strong><small><code>{model.modelId}</code>{model.efforts.length ? ` · ${model.efforts.join(', ')}` : ''}</small></span>
-      <button type="button" className="icon-button" aria-label={`Remove ${model.label || model.modelId}`} title="Remove" onClick={() => { void rpc('model.custom.delete', { id: model.id }).then(load).catch((error) => setProblem(messageOf(error, 'That model could not be removed.'))) }}><X size={14} aria-hidden="true" /></button>
+      <button type="button" className="icon-button" aria-label={`Remove ${model.label || model.modelId}`} title="Remove" onClick={() => { void rpc('model.custom.delete', { id: model.id }).then(load).catch((error) => setProblem(reasonText(error, 'That model could not be removed.'))) }}><X size={14} aria-hidden="true" /></button>
     </div>)}
     <form className="custom-model-form" onSubmit={(event) => { event.preventDefault(); void save() }}>
       <input className="text-input" value={modelId} spellCheck={false} placeholder="Model id" aria-label="Model id" aria-invalid={!!local} onChange={(event) => setModelId(event.target.value)} />

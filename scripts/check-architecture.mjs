@@ -21,13 +21,11 @@ import { pathToFileURL } from 'node:url'
 /** A crate may depend only on these repository crates (one row each). */
 const CRATE_DEPENDENCIES = {
   'crates/retinue-agent-core': [],
-  'crates/retinue-budget': [],
   'crates/retinue-process': [],
   'crates/retinue-protocol': [],
   'crates/retinue-security': [],
   'crates/retinue-speech': [],
   'crates/retinue-usage': [],
-  'crates/retinue-wsl': [],
   'crates/retinue-storage': ['retinue-usage'],
   'crates/retinue-runtime': ['retinue-process', 'retinue-protocol'],
   'crates/retinue-adapter-claude': ['retinue-agent-core', 'retinue-process'],

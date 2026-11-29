@@ -12,8 +12,8 @@ import { SettingsGroup } from './SettingsParts'
 import { useEntityNoun } from './vocabulary'
 import './accounts.css'
 import { EmptyState } from './EmptyState'
+import { reasonText } from './errorCopy'
 
-const messageOf = (reason: unknown, fallback: string) => reason instanceof Error && reason.message ? reason.message : typeof reason === 'string' && reason ? reason : fallback
 
 export type SecretRow = { name: string; updatedAt: string | null; usedBy: string[] }
 export type SecretRequest = { id: string; sessionId: string; name: string; reason: string; botName: string; expiresAt: string | null }
@@ -39,7 +39,7 @@ export function SecretsPage() {
   const replacing = secrets.some((item) => item.name === name)
   const save = async () => {
     setBusy(true); setProblem(null)
-    try { await rpc('secret.set', { name, value, confirm: true }); setName(''); setValue(''); load() } catch (reason) { setProblem(messageOf(reason, 'That secret could not be saved.')) } finally { setBusy(false) }
+    try { await rpc('secret.set', { name, value, confirm: true }); setName(''); setValue(''); load() } catch (reason) { setProblem(reasonText(reason, 'That secret could not be saved.')) } finally { setBusy(false) }
   }
   return <>
     <p className="settings-intro">Values stay in {secretStoreName(hostPlatform().os)}, not plain text.{secretStoreFallbackNote(hostPlatform().os)} A coding agent can read its own environment, so only give a secret to {nouns} you trust.</p>
@@ -58,7 +58,7 @@ export function SecretsPage() {
       {(nameProblem || problem) && <p className="new-project-error" role="alert">{nameProblem ?? problem}</p>}
     </SettingsGroup>
     {removing && <ConfirmDialog title={`Delete ${removing.name}?`} body={`It's removed from ${hostPlatform().os === 'windows' ? 'the Windows Credential Manager' : secretStoreName(hostPlatform().os)}, and it can't be read back.`} confirmLabel="Delete" cancelLabel="Keep it" tone="warning"
-      onConfirm={() => { const target = removing; setRemoving(null); setProblem(null); void rpc('secret.delete', { name: target.name, confirm: true }).then(load).catch((reason) => setProblem(messageOf(reason, 'That secret could not be deleted.'))) }}
+      onConfirm={() => { const target = removing; setRemoving(null); setProblem(null); void rpc('secret.delete', { name: target.name, confirm: true }).then(load).catch((reason) => setProblem(reasonText(reason, 'That secret could not be deleted.'))) }}
       onCancel={() => setRemoving(null)} />}
   </>
 }
@@ -86,7 +86,7 @@ function SecretRequestDialog({ request, onDone }: { request: SecretRequest; onDo
       await rpc(method, method === 'secret.request.answer' ? { id: request.id, value } : { id: request.id })
       setValue('')
       onDone()
-    } catch (reason) { setProblem(messageOf(reason, 'That could not be done.')); setBusy(false) }
+    } catch (reason) { setProblem(reasonText(reason, 'That could not be done.')); setBusy(false) }
   }
   return createPortal(<div className={`sheet-backdrop blob-dialog-backdrop ${entered ? 'is-entered' : ''}`}>
     <form ref={ref as unknown as React.RefObject<HTMLFormElement>} className="blob-dialog secret-request" role="dialog" aria-modal="true" aria-labelledby="secret-request-title" tabIndex={-1} autoComplete="off" onSubmit={(event) => { event.preventDefault(); if (value) void send('secret.request.answer') }}>

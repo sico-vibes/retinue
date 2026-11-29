@@ -5,11 +5,11 @@ import { Check, Copy, Webhook } from 'lucide-react'
 import { rpc } from '../tauri'
 import { ConfirmDialog } from './BlobPage'
 import './accounts.css'
+import { reasonText } from './errorCopy'
 
 export type WebhookState = { enabled: boolean; includeBody: boolean; url?: string | null }
 type Reply = { url?: string | null; secret?: string; webhook?: WebhookState }
 
-const messageOf = (reason: unknown, fallback: string) => reason instanceof Error && reason.message ? reason.message : typeof reason === 'string' && reason ? reason : fallback
 
 function CopyLine({ label, value }: { label: string; value: string }) {
   const [copied, setCopied] = useState(false)
@@ -36,7 +36,7 @@ export function WebhookPanel({ automationId, name, webhook, onChanged }: { autom
       if (reply.secret) setSecret(reply.secret)
       if (reply.url !== undefined) setUrl(reply.url ?? null)
       onChanged()
-    } catch (reason) { setProblem(messageOf(reason, 'That could not be done.')) } finally { setBusy(false) }
+    } catch (reason) { setProblem(reasonText(reason, 'That could not be done.')) } finally { setBusy(false) }
   }
   return <div className="webhook-panel">
     <button type="button" className="queue-link webhook-toggle" aria-expanded={open} onClick={() => setOpen((value) => !value)}><Webhook size={12} aria-hidden="true" />{state.enabled ? 'Webhook on' : 'Start from a webhook'}</button>

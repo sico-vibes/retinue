@@ -60,11 +60,11 @@ This is the local NSIS path (`bundle.targets` is `nsis` only in `apps/desktop/sr
 | --- | --- |
 | `apps/desktop/src/` | Main and companion UI, analytics, approval and execution contracts |
 | `apps/desktop/src-tauri/` | Native windows, tray, authenticated daemon proxy, file actions |
-| `crates/retinue-daemon/` | Sessions, permissions, usage analytics, quota RPCs and the durable task board (`src/tasks.rs`). Budgets are retired: `budget.*` returns `unsupported` (`crates/retinue-daemon/src/main.rs:1270`) |
+| `crates/retinue-daemon/` | Sessions, permissions, usage analytics, quota RPCs and the durable task board (`src/tasks.rs`). Budgets are retired: `budget.*` returns `unsupported` (the `budget.list` arm of `dispatch` in `crates/retinue-daemon/src/main.rs`) |
 | `crates/retinue-adapter-*` | OpenCode ACP, Codex app-server, and Claude adapters |
 | `crates/retinue-storage/` | SQLite, migrations, usage analytics |
 | `crates/retinue-runtime/` | CLI discovery and launch specifications |
-| `crates/retinue-usage/`, `retinue-budget/`, `retinue-wsl/` | Usage helpers and the official price table (`crates/retinue-usage/data/official-prices.json`); `retinue-budget` is a workspace member that no crate depends on (budgets are retired); WSL helpers |
+| `crates/retinue-usage/` | Usage helpers and the official price table (`crates/retinue-usage/data/official-prices.json`) |
 | `tools/retinue-hook/` | Bounded Claude hook helper |
 | `scripts/` | Windows dev, sidecar staging, and installer entry points |
 

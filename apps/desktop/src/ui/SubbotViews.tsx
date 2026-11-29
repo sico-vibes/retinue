@@ -12,8 +12,8 @@ import { agentColorHex } from './agentColor'
 import { providerBrand } from './providerBrand'
 import { SUBBOT_WORD, fleetCount, isActiveSubbot, orderFleet, subbotLine, useSubbots, type Subbot } from './subbots'
 import './subbots.css'
+import { reasonText } from './errorCopy'
 
-const messageOf = (reason: unknown, fallback: string) => reason instanceof Error && reason.message ? reason.message : typeof reason === 'string' && reason ? reason : fallback
 
 function Art({ parent, name, status }: { parent?: Agent; name: string; status: Subbot['status'] }) {
   // Professional mode (24 November 2026): a sub-agent is a plain branch glyph, not its parent's cartoon.
@@ -41,7 +41,7 @@ function FleetRow({ subbot, parent, onOpen, onProblem }: { subbot: Subbot; paren
   const stop = async () => {
     if (!subbot.delegationId) return
     setBusy(true)
-    try { await rpc('delegation.cancel', { delegationId: subbot.delegationId }) } catch (reason) { onProblem(messageOf(reason, `${subbot.name} could not be stopped.`)) } finally { setBusy(false) }
+    try { await rpc('delegation.cancel', { delegationId: subbot.delegationId }) } catch (reason) { onProblem(reasonText(reason, `${subbot.name} could not be stopped.`)) } finally { setBusy(false) }
   }
   const brand = subbot.provider ? providerBrand(subbot.provider).name : null
   return <li className={`fleet-row ${subbot.status}`}>
@@ -66,7 +66,7 @@ export function SubbotFleet({ sessionId, parent, onOpen }: { sessionId: string; 
   const count = fleetCount(subbots)
   const stopAll = async () => {
     setStopping(true); setProblem(null)
-    try { await rpc('delegation.cancelGroup', { originSessionId: sessionId, delegationIds: active.flatMap((item) => item.delegationId ?? []) }) } catch (reason) { setProblem(messageOf(reason, 'The helpers could not be stopped.')) } finally { setStopping(false) }
+    try { await rpc('delegation.cancelGroup', { originSessionId: sessionId, delegationIds: active.flatMap((item) => item.delegationId ?? []) }) } catch (reason) { setProblem(reasonText(reason, 'The helpers could not be stopped.')) } finally { setStopping(false) }
   }
   return <section className="subbot-fleet" aria-label="Helpers in this conversation">
     <header>
@@ -87,7 +87,7 @@ export function SubbotComposer({ sessionId, name, onClose }: { sessionId: string
     const message = text.trim()
     if (!message) return
     setBusy(true); setProblem(null)
-    try { await rpc('session.prompt', { sessionId, text: message }); setText('') } catch (reason) { setProblem(messageOf(reason, 'That message could not be sent.')) } finally { setBusy(false) }
+    try { await rpc('session.prompt', { sessionId, text: message }); setText('') } catch (reason) { setProblem(reasonText(reason, 'That message could not be sent.')) } finally { setBusy(false) }
   }
   return <form className="subbot-composer" onSubmit={(event) => { event.preventDefault(); void send() }}>
     <textarea className="text-input" rows={2} value={text} aria-label={`Message ${name}`} placeholder={`Message ${name}`} onChange={(event) => setText(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void send() } }} />

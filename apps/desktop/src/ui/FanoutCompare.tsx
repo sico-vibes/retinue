@@ -16,6 +16,7 @@ import { SafeMarkdown } from './SafeMarkdown'
 import { Select } from './Select'
 import { defaultProjectFor, rosterAgents } from './teamSelectors'
 import './fanout.css'
+import { reasonText } from './errorCopy'
 
 export const MIN_FANOUT_BOTS = 2
 export const MAX_FANOUT_BOTS = 6
@@ -61,7 +62,6 @@ export function durationLabel(ms: number | null): string | null {
   return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`
 }
 
-const messageOf = (reason: unknown, fallback: string) => reason instanceof Error && reason.message ? reason.message : typeof reason === 'string' && reason ? reason : fallback
 
 /** Chooses the bots and the project, and starts the comparison. */
 export function FanoutDialog({ agents, projects, runtimes, initialAgent, onCancel, onStarted }: {
@@ -92,7 +92,7 @@ export function FanoutDialog({ agents, projects, runtimes, initialAgent, onCance
       const fanout = normalizeFanout(result?.fanout)
       if (!fanout) throw new Error('The comparison could not be started.')
       onStarted(fanout)
-    } catch (reason) { setProblem(messageOf(reason, 'The comparison could not be started.')); setBusy(false) }
+    } catch (reason) { setProblem(reasonText(reason, 'The comparison could not be started.')); setBusy(false) }
   }
   return <div className={`sheet-backdrop blob-dialog-backdrop ${entered ? 'is-entered' : ''}`}>
     <section ref={ref} className="blob-dialog fanout-dialog" role="dialog" aria-modal="true" aria-labelledby="fanout-title" tabIndex={-1}>
@@ -166,11 +166,11 @@ export function CompareView({ initialId, agents, connected, onBack, onOpenSessio
   }, [anyLive, openId, loadOpen])
   const pick = async (fanout: Fanout, sessionId: string | null) => {
     try { const result = await rpc<{ fanout?: unknown }>('fanout.pick', { id: fanout.id, sessionId }); setOpen(normalizeFanout(result?.fanout)) }
-    catch (reason) { setProblem(messageOf(reason, 'That choice could not be saved.')) }
+    catch (reason) { setProblem(reasonText(reason, 'That choice could not be saved.')) }
   }
   const remove = async (fanout: Fanout) => {
     try { await rpc('fanout.delete', { id: fanout.id }); setOpenId(null); await loadList() }
-    catch (reason) { setProblem(messageOf(reason, 'That comparison could not be removed.')) }
+    catch (reason) { setProblem(reasonText(reason, 'That comparison could not be removed.')) }
   }
   const agentOf = (id: string) => agents.find((agent) => agent.id === id) ?? null
   return <div className="compare-page">

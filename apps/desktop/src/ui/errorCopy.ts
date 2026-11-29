@@ -326,3 +326,10 @@ export function usageLimitLabel(reset: unknown): string {
   const date = typeof reset === 'string' ? new Date(reset) : null
   return date && Number.isFinite(date.getTime()) ? `Limited until ${date.toLocaleString()}` : 'Limited — try again later'
 }
+
+/** The text of a caught failure: an Error's message or a non-empty string, else `fallback`. One helper for every page (audit F6, 29 November 2026). */
+export function reasonText(reason: unknown, fallback: string): string {
+  if (reason instanceof Error && reason.message) return reason.message
+  if (typeof reason === 'string' && reason) return reason
+  return fallback
+}

@@ -10,6 +10,7 @@ import { useDialogAccessibility, useDialogEntered } from './dialogFocus'
 import { CloneProject, DiscoverProjects } from './ProjectSources'
 import './newProject.css'
 import './diffBody.css'
+import { reasonText } from './errorCopy'
 
 export type ScaffoldStatus = { git: boolean; gh: { available: boolean; login: string | null; loginChecked?: boolean } }
 export type ScaffoldStep = { id: string; status: 'done' | 'failed' | 'skipped'; detail: string | null }
@@ -40,7 +41,6 @@ export function scaffoldPlan(name: string, parent: string, git: boolean, github:
   ]
 }
 
-const messageOf = (reason: unknown, fallback: string) => reason instanceof Error && reason.message ? reason.message : typeof reason === 'string' && reason ? reason : fallback
 
 export function NewProjectDialog({ onCancel, onDone }: { onCancel: () => void; onDone: (project: Project | null) => void }) {
   const entered = useDialogEntered()
@@ -85,7 +85,7 @@ export function NewProjectDialog({ onCancel, onDone }: { onCancel: () => void; o
     try {
       const made = await rpc<ScaffoldResult>('project.scaffold', { name: name.trim(), parentPath: parent, git, github: wantsGithub ? { visibility } : null, confirm: true })
       setResult({ project: made?.project ?? null, steps: Array.isArray(made?.steps) ? made.steps : [], githubUrl: made?.githubUrl ?? null })
-    } catch (reason) { setProblem(messageOf(reason, 'The project could not be created.')) }
+    } catch (reason) { setProblem(reasonText(reason, 'The project could not be created.')) }
     finally { setBusy(false) }
   }
   return <div className={`sheet-backdrop blob-dialog-backdrop ${entered ? 'is-entered' : ''}`}>

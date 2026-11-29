@@ -1,6 +1,0 @@
-[package]
-name = "retinue-wsl"
-version.workspace = true
-edition.workspace = true
-[dependencies]
-tokio.workspace = true

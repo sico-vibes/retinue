@@ -120,6 +120,9 @@ jobs:
       - name: Import and dependency boundaries
         run: node scripts/check-architecture.mjs
 
+      - name: One corner size (no new pixel radii)
+        run: node scripts/check-corners.mjs
+
       - name: Tests of the checks themselves
         run: node --test "scripts/**/*.test.mjs"
 

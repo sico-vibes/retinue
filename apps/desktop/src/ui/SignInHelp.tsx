@@ -7,6 +7,7 @@ import { Download, LogIn, RefreshCw } from 'lucide-react'
 import { rpc, runtimeTerminal } from '../tauri'
 import { providerBrand } from './providerBrand'
 import './signInHelp.css'
+import { reasonText } from './errorCopy'
 
 export type SignInProvider = 'claude' | 'codex' | 'opencode'
 
@@ -21,7 +22,6 @@ export function needsSignIn(runtime: { authState?: string } | null | undefined):
   return state === 'sign_in_failed' || state === 'unauthenticated' || state === 'signed_out'
 }
 
-const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : typeof reason === 'string' ? reason : 'The terminal could not be opened.'
 
 export function SignInHelp({ provider, runtimeId, mode = 'login', compact = false, onChecked }: {
   provider: string | null | undefined
@@ -40,7 +40,7 @@ export function SignInHelp({ provider, runtimeId, mode = 'login', compact = fals
   const open = async () => {
     setBusy(true)
     setProblem(null)
-    try { await runtimeTerminal(key, mode); setOpened(true) } catch (reason) { setProblem(messageOf(reason)) } finally { setBusy(false) }
+    try { await runtimeTerminal(key, mode); setOpened(true) } catch (reason) { setProblem(reasonText(reason, 'The terminal could not be opened.')) } finally { setBusy(false) }
   }
   const check = async () => {
     setBusy(true)
@@ -49,7 +49,7 @@ export function SignInHelp({ provider, runtimeId, mode = 'login', compact = fals
       if (runtimeId) await rpc('runtime.auth.clear', { runtimeId })
       else await rpc('runtime.refresh')
       onChecked?.()
-    } catch (reason) { setProblem(messageOf(reason)) } finally { setBusy(false) }
+    } catch (reason) { setProblem(reasonText(reason, 'The terminal could not be opened.')) } finally { setBusy(false) }
   }
   return <div className={`sign-in-help${compact ? ' compact' : ''}`}>
     <div className="sign-in-help-actions">

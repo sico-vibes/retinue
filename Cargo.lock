@@ -4858,14 +4858,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "retinue-budget"
-version = "0.2.0-beta.16"
-dependencies = [
- "serde",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "retinue-daemon"
 version = "0.2.0-beta.16"
 dependencies = [
@@ -5048,13 +5040,6 @@ dependencies = [
  "chrono",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "retinue-wsl"
-version = "0.2.0-beta.16"
-dependencies = [
- "tokio",
 ]
 
 [[package]]

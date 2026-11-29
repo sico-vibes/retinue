@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { rpc } from '../tauri'
 import { SettingsGroup } from './SettingsParts'
 import { LoadingBlock } from './Skeleton'
+import { reasonText } from './errorCopy'
 
 export type AbandonedWorktree = { id: string; repo: string; path: string; branch: string; reason: 'conversation_deleted' | 'conversation_archived' | 'folder_missing'; dirtyFiles: number; commitsAhead: number; lastActivityAt: string | null }
 
@@ -14,7 +15,6 @@ const REASONS: Record<AbandonedWorktree['reason'], string> = {
 }
 const nameOf = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`
-const messageOf = (reason: unknown, fallback: string) => reason instanceof Error && reason.message ? reason.message : fallback
 
 /** What removing this copy would lose, in words, or null when nothing would be. */
 export function wouldLose(item: Pick<AbandonedWorktree, 'dirtyFiles' | 'commitsAhead'>, deleteBranch: boolean): string | null {
@@ -37,7 +37,7 @@ function Row({ item, onRemoved }: { item: AbandonedWorktree; onRemoved: () => vo
       const reply = await rpc<{ removed?: boolean; detail?: string }>('worktree.removeAbandoned', { id: item.id, deleteBranch, force: !!lose, confirm: true })
       if (reply?.removed === false) { setProblem(reply.detail ?? 'That task copy could not be removed.'); setBusy(false); setConfirming(false); return }
       onRemoved()
-    } catch (reason) { setProblem(messageOf(reason, 'That task copy could not be removed.')); setBusy(false); setConfirming(false) }
+    } catch (reason) { setProblem(reasonText(reason, 'That task copy could not be removed.')); setBusy(false); setConfirming(false) }
   }
   const facts = [REASONS[item.reason], item.dirtyFiles > 0 ? `${plural(item.dirtyFiles, 'uncommitted file')}` : null, item.commitsAhead > 0 ? `${plural(item.commitsAhead, 'commit')} ahead` : null].filter(Boolean).join(' · ')
   return <li className="worktree-row">

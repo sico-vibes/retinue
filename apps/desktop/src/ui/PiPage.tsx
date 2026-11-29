@@ -13,6 +13,7 @@ import { SettingsGroup } from './SettingsParts'
 import { openSafeLink } from './openSafeLink'
 import './accounts.css'
 import './pi.css'
+import { reasonText } from './errorCopy'
 
 export type PiProvider = { id: string; name: string; keyEnv: string; hasKey: boolean; models: number | null; docsUrl: string | null; /** The words of Pi's account login, or null where Pi takes a key only. */ signIn?: string | null; signedIn?: boolean }
 type SignInReply = { ok: boolean; command?: string; detail?: string | null }
@@ -20,7 +21,6 @@ type SignInReply = { ok: boolean; command?: string; detail?: string | null }
 const SIGN_IN_WAIT_MS = 10 * 60_000
 export type PiState = { installed: boolean; version: string | null; installHint?: string | null; providers: PiProvider[] }
 
-const messageOf = (reason: unknown, fallback: string) => reason instanceof Error && reason.message ? reason.message : typeof reason === 'string' && reason ? reason : fallback
 
 function ProviderRow({ provider, onChanged, waiting, onWait }: { provider: PiProvider; onChanged: () => void; waiting: boolean; onWait: (id: string | null) => void }) {
   const [editing, setEditing] = useState(false)
@@ -30,7 +30,7 @@ function ProviderRow({ provider, onChanged, waiting, onWait }: { provider: PiPro
   const [removing, setRemoving] = useState(false)
   const act = async (work: () => Promise<unknown>, fallback: string) => {
     setBusy(true); setNote(null)
-    try { await work() } catch (reason) { setNote({ ok: false, text: messageOf(reason, fallback) }) } finally { setBusy(false) }
+    try { await work() } catch (reason) { setNote({ ok: false, text: reasonText(reason, fallback) }) } finally { setBusy(false) }
   }
   const save = () => act(async () => { await rpc('pi.key.set', { provider: provider.id, key: key.trim() }); setKey(''); setEditing(false); onChanged() }, 'That key could not be saved.')
   const signIn = () => act(async () => {
@@ -71,7 +71,7 @@ function ProviderRow({ provider, onChanged, waiting, onWait }: { provider: PiPro
 export function PiPage() {
   const [state, setState] = useState<PiState | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
-  const load = useCallback(() => { void rpc<PiState>('pi.providers', {}).then(setState).catch((reason) => { setProblem(messageOf(reason, 'Pi could not be checked.')); setState({ installed: false, version: null, providers: [] }) }) }, [])
+  const load = useCallback(() => { void rpc<PiState>('pi.providers', {}).then(setState).catch((reason) => { setProblem(reasonText(reason, 'Pi could not be checked.')); setState({ installed: false, version: null, providers: [] }) }) }, [])
   useEffect(load, [load])
   const [waiting, setWaiting] = useState<string | null>(null)
   // While Pi's login window is open, check every few seconds whether it has finished.

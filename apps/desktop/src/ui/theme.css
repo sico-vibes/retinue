@@ -435,8 +435,11 @@ input[type="checkbox"]:focus-visible { outline: none; box-shadow: var(--focus-ri
 
 /* HelpTip: a "?" that explains something on hover or focus (SettingsParts.tsx). Global: used in settings, the bot editor, onboarding and the companion. */
 .help-tip { position: relative; display: inline-flex; }
-.help-tip-trigger { width: 20px; height: 20px; padding: 0; display: grid; place-items: center; color: var(--text-3); border: 0; border-radius: 50%; background: transparent; cursor: help; }
+.help-tip-trigger { width: 20px; height: 20px; padding: 0; display: grid; place-items: center; color: var(--text-3); border: 0; border-radius: var(--corner); background: transparent; cursor: help; }
 .help-tip-trigger:hover, .help-tip-trigger:focus-visible { color: var(--text-1); }
+/* Small icon controls keep their drawn size but get at least a 24 px hit area (WCAG 2.5.8). `:where` keeps any position a surface already sets. */
+:where(.icon-button.tiny, .convo-twisty, .convo-project-tools .convo-action, .help-tip-trigger) { position: relative; }
+:is(.icon-button.tiny, .convo-twisty, .convo-project-tools .convo-action, .help-tip-trigger)::after { content: ""; position: absolute; inset: -3px; }
 .help-tip-bubble { position: absolute; z-index: 40; bottom: calc(100% + 8px); left: 50%; width: 260px; padding: 9px 11px; color: var(--text-1); border: 1px solid var(--line-strong); border-radius: var(--corner); background: var(--surface-raised); box-shadow: 0 10px 28px #00000066; font-size: var(--fs-xs); font-weight: 400; line-height: 1.45; white-space: normal; opacity: 0; visibility: hidden; transform: translate(-50%, 4px); transition: opacity 120ms ease, transform 120ms ease, visibility 0s linear 120ms; pointer-events: none; }
 .help-tip:hover .help-tip-bubble, .help-tip:focus-within .help-tip-bubble { opacity: 1; visibility: visible; transform: translate(-50%, 0); transition: opacity 120ms ease, transform 120ms ease; }
 /* Row titles carry their explanation as a "?" beside the label. */

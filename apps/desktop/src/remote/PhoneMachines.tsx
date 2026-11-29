@@ -12,8 +12,8 @@ import { agentColorHex } from '../ui/agentColor'
 import { ApprovalCard } from '../ui/ApprovalCard'
 import { normalizeMachineSessions, normalizeMachines, type Machine, type MachineBot, type MachineSessionRow } from '../ui/machines'
 import type { RemoteTier } from './remoteContract'
+import { reasonText } from '../ui/errorCopy'
 
-const messageOf = (reason: unknown, fallback: string) => reason instanceof Error && reason.message ? reason.message : typeof reason === 'string' && reason ? reason : fallback
 const TIER_RANK: Record<string, number> = { viewer: 0, chat: 1, operator: 2 }
 
 /** The level the phone works at on another machine: the lower of its own and the host's link. */
@@ -111,7 +111,7 @@ function PhoneMachineChat({ machine, bot, sessionId, hostName, level, reachable,
   const [sending, setSending] = useState(false)
   const logRef = useRef<HTMLDivElement>(null)
   const load = useCallback(() => {
-    void rpc<{ session?: Session }>('machine.conversation', { machineId: machine.id, sessionId }).then((reply) => setSession(reply?.session ?? null)).catch((reason) => setProblem(messageOf(reason, `${machine.name} can't be reached right now.`)))
+    void rpc<{ session?: Session }>('machine.conversation', { machineId: machine.id, sessionId }).then((reply) => setSession(reply?.session ?? null)).catch((reason) => setProblem(reasonText(reason, `${machine.name} can't be reached right now.`)))
     void rpc<{ permissions?: PermissionRequest[] }>('machine.permissions', { machineId: machine.id, sessionId }).then((reply) => setApprovals(Array.isArray(reply?.permissions) ? reply.permissions.filter((card) => card.kind !== 'question' && card.kind !== 'proposal') : [])).catch(() => setApprovals([]))
   }, [machine.id, sessionId, machine.name])
   useEffect(() => { load() }, [load, tick])
@@ -126,9 +126,9 @@ function PhoneMachineChat({ machine, bot, sessionId, hostName, level, reachable,
     if (!text || !canSend) return
     setSending(true); setProblem(null)
     try { await rpc(busy ? 'machine.steer' : 'machine.prompt', { machineId: machine.id, sessionId, text }); setDraft(''); load() }
-    catch (reason) { setProblem(messageOf(reason, `${machine.name} didn't take that message.`)) } finally { setSending(false) }
+    catch (reason) { setProblem(reasonText(reason, `${machine.name} didn't take that message.`)) } finally { setSending(false) }
   }
-  const stop = async () => { try { await rpc('machine.cancel', { machineId: machine.id, sessionId }); load() } catch (reason) { setProblem(messageOf(reason, `${machine.name} didn't stop it.`)) } }
+  const stop = async () => { try { await rpc('machine.cancel', { machineId: machine.id, sessionId }); load() } catch (reason) { setProblem(reasonText(reason, `${machine.name} didn't stop it.`)) } }
   const pending = approvals[0] ?? null
   return <section className="rm-chat rm-machine-chat">
     <header className="rm-machine-head"><button type="button" className="rm-icon" aria-label="Back" onClick={onBack}><ArrowLeft size={18} /></button><strong>{bot.name}</strong><small>{session?.title?.trim() || 'Conversation'} · {machine.name}</small></header>
@@ -139,7 +139,7 @@ function PhoneMachineChat({ machine, bot, sessionId, hostName, level, reachable,
       {busy && <p className="rm-msg notice">{bot.name} is working on {machine.name}…</p>}
     </div>
     {pending && (level === 'operator'
-      ? <div className="rm-approval"><ApprovalCard permission={pending} focusOnMount={false} onReply={async (choice) => { try { await rpc('machine.permission.reply', { machineId: machine.id, permissionId: pending.id, choice }); load(); return true } catch (reason) { setProblem(messageOf(reason, `${machine.name} didn't take that answer.`)); return false } }} /></div>
+      ? <div className="rm-approval"><ApprovalCard permission={pending} focusOnMount={false} onReply={async (choice) => { try { await rpc('machine.permission.reply', { machineId: machine.id, permissionId: pending.id, choice }); load(); return true } catch (reason) { setProblem(reasonText(reason, `${machine.name} didn't take that answer.`)); return false } }} /></div>
       : <p className="rm-approval locked" role="status">{bot.name} is asking permission on {machine.name}. Answering needs Chat and approve, here and on {hostName}'s link.</p>)}
     {problem && <p className="rm-send-problem" role="alert">{problem}</p>}
     <form className="rm-composer" onSubmit={(event) => { event.preventDefault(); void send() }}>

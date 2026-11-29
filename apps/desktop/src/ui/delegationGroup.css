@@ -13,7 +13,7 @@
 .delegation-more { margin-left: 3px; color: var(--text-3); font-size: var(--fs-2xs); }
 .delegation-art-fallback { display: inline-grid; place-items: center; border-radius: var(--corner); background: var(--surface-selected-strong); color: var(--text-1); font-size: 11px; font-weight: 700; }
 .delegation-names { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.delegation-summary { flex: 0 0 auto; color: var(--text-3); font-style: normal; font-variant-numeric: tabular-nums; }
+.delegation-summary { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-style: normal; font-variant-numeric: tabular-nums; }
 .delegation-list { margin: 6px 0 0; padding: 4px 0; list-style: none; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .delegation-row { padding: 2px 0; }
 .delegation-row + .delegation-row { border-top: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }

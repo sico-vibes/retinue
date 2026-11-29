@@ -25,8 +25,8 @@ import { WhereIcon, whereKindOf } from './ProfessionalDevices'
 import { sessionIsBusy } from './teamSelectors'
 import './machines.css'
 import { LoadingBlock } from './Skeleton'
+import { reasonText } from './errorCopy'
 
-const messageOf = (reason: unknown, fallback: string) => reason instanceof Error && reason.message ? reason.message : typeof reason === 'string' && reason ? reason : fallback
 const POLL_MS = 3000
 /** With a live link, a slow safety read in case an event was missed. */
 const LIVE_POLL_MS = 20000
@@ -65,7 +65,7 @@ export function TakeOverDialog({ machine, sessionId, onClose, onMoved }: { machi
     let live = true
     void rpc<TakeOverPreview>('machine.takeOver.preview', { machineId: machine.id, sessionId })
       .then((reply) => { if (live) setPreview(reply) })
-      .catch((reason) => { if (live) setFailure(messageOf(reason, 'This conversation could not be checked.')) })
+      .catch((reason) => { if (live) setFailure(reasonText(reason, 'This conversation could not be checked.')) })
     return () => { live = false }
   }, [machine.id, sessionId])
 
@@ -89,7 +89,7 @@ export function TakeOverDialog({ machine, sessionId, onClose, onMoved }: { machi
     try {
       const reply = await rpc<{ job: TakeOverJob }>('machine.takeOver', { machineId: machine.id, sessionId, projectId: preview?.project?.id ?? null, commitUncommitted: needsConsent && consent, confirm: true })
       setJob(reply.job)
-    } catch (reason) { setFailure(messageOf(reason, 'This conversation could not be taken over.')) } finally { setStarting(false) }
+    } catch (reason) { setFailure(reasonText(reason, 'This conversation could not be taken over.')) } finally { setStarting(false) }
   }
   const done = job?.state === 'done'
 
@@ -182,11 +182,11 @@ function MachineComposer({ machine, bot, sessionId, busy, onSent }: { machine: M
       await rpc(busy ? 'machine.steer' : 'machine.prompt', { machineId: machine.id, sessionId, text: text.trim() })
       setText('')
       onSent()
-    } catch (reason) { setProblem(messageOf(reason, `${machine.name} didn't take that message.`)) } finally { setSending(null) }
+    } catch (reason) { setProblem(reasonText(reason, `${machine.name} didn't take that message.`)) } finally { setSending(null) }
   }
   const stop = async () => {
     setSending('stop'); setProblem(null)
-    try { await rpc('machine.cancel', { machineId: machine.id, sessionId }); onSent() } catch (reason) { setProblem(messageOf(reason, `${machine.name} didn't stop it.`)) } finally { setSending(null) }
+    try { await rpc('machine.cancel', { machineId: machine.id, sessionId }); onSent() } catch (reason) { setProblem(reasonText(reason, `${machine.name} didn't stop it.`)) } finally { setSending(null) }
   }
   if (professional) return <div className="composer-wrap pro-remote-composer"><form className="composer-box" onSubmit={(event) => { event.preventDefault(); void send() }}>
     <textarea value={text} rows={1} aria-label={`Message ${label} on ${machine.name}`} placeholder={busy ? `Add to what ${label} is doing` : `Message ${label}`} onChange={(event) => setText(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() } }} />
@@ -236,7 +236,7 @@ export function MachineConversation({ machine, bot, initialSessionId, selfId, on
         setSelected(id)
       }
       setReread((value) => value + 1)
-    } catch (reason) { setFailure(messageOf(reason, `${machine.name} didn't start a conversation.`)) } finally { setStarting(false) }
+    } catch (reason) { setFailure(reasonText(reason, `${machine.name} didn't start a conversation.`)) } finally { setStarting(false) }
   }
 
   useEffect(() => {
@@ -254,7 +254,7 @@ export function MachineConversation({ machine, bot, initialSessionId, selfId, on
       const rows = known.filter((row) => row.agentId === bot.id && !row.archived).map((row): Conversation => ({ id: row.id, title: row.title, updatedAt: row.updatedAt, projectName: row.projectName, state: row.state, offline: true }))
       setConversations((current) => rows.length ? rows : current ?? [])
       setSelected((current) => current ?? rows[0]?.id ?? null)
-      setFailure(messageOf(reason, `${machine.name} can't be reached right now.`))
+      setFailure(reasonText(reason, `${machine.name} can't be reached right now.`))
     })
     void load()
     const timer = window.setInterval(() => void load(), machine.live ? LIVE_POLL_MS : 15000)
@@ -269,7 +269,7 @@ export function MachineConversation({ machine, bot, initialSessionId, selfId, on
     const load = () => {
       void rpc<{ session?: Session }>('machine.conversation', { machineId: machine.id, sessionId: selected }).then((reply) => {
         if (live) { setSession(reply?.session ?? null); setFailure(null) }
-      }).catch((reason) => { if (live) setFailure(messageOf(reason, `${machine.name} can't be reached right now.`)) })
+      }).catch((reason) => { if (live) setFailure(reasonText(reason, `${machine.name} can't be reached right now.`)) })
       // Approvals waiting there, so they can be answered here. An older machine has no such read.
       void rpc<{ permissions?: PermissionRequest[] }>('machine.permissions', { machineId: machine.id, sessionId: selected }).then((reply) => {
         if (live) setApprovals(Array.isArray(reply?.permissions) ? reply.permissions.filter((card) => card && typeof card.id === 'string' && card.kind !== 'question' && card.kind !== 'proposal') : [])
@@ -315,7 +315,7 @@ export function MachineConversation({ machine, bot, initialSessionId, selfId, on
       await rpc('machine.permission.reply', { machineId: machine.id, permissionId: card.id, choice: allow ? 'allow_once' : 'deny' })
       setApprovals((rows) => rows.filter((row) => row.id !== card.id))
       setReread((value) => value + 1)
-    } catch (reason) { setFailure(messageOf(reason, `${machine.name} didn't take that answer.`)) } finally { setAnswering(null) }
+    } catch (reason) { setFailure(reasonText(reason, `${machine.name} didn't take that answer.`)) } finally { setAnswering(null) }
   }
   const busy = sessionIsBusy(session)
   const movedAway = !!session?.link?.movedTo

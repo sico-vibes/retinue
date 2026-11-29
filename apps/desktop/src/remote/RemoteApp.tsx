@@ -20,6 +20,7 @@ import { codeFromHash, createPreviewDeviceApi, describeThisDevice, errorCode, pr
 import { applyUpdate, onUpdateReady } from './serviceWorker'
 import { PushCard } from './PushCard'
 import { MachinePicker, PhoneMachine, usePhoneMachines } from './PhoneMachines'
+import { reasonText } from '../ui/errorCopy'
 
 type Screen = 'checking' | 'connect' | 'waiting' | 'bots' | 'chat' | 'device'
 const TIER_WORD: Record<RemoteTier, string> = { viewer: 'View only', chat: 'Chat', operator: 'Chat and approve' }
@@ -79,7 +80,7 @@ export function loginProblem(reason: unknown): string {
     case 'rate_limited': return 'Sign-in is paused after too many tries. Wait a few minutes, then try again.'
     case 'forbidden_origin': return 'This page must be opened from the address shown on the computer.'
     case 'network': return 'Could not reach the computer. Check that it is awake and that Remote is on.'
-    default: return messageOf(reason, 'Could not sign in. Try again.')
+    default: return reasonText(reason, 'Could not sign in. Try again.')
   }
 }
 
@@ -90,13 +91,12 @@ export function connectProblem(reason: unknown): string {
     case 'forbidden_origin': return 'This page must be opened from the address shown on the computer.'
     case 'rate_limited': return 'Too many tries. Wait a minute, then show a new code and try again.'
     case 'network': return 'Could not reach the computer. Check that it is awake and on Tailscale.'
-    default: return messageOf(reason, 'That code did not work. Check it, or show a new one on the computer.')
+    default: return reasonText(reason, 'That code did not work. Check it, or show a new one on the computer.')
   }
 }
 
 const deviceNameFor = (name: string, kind: string) => name.trim() || (kind === 'phone' ? 'My phone' : kind === 'tablet' ? 'My tablet' : 'My browser')
 
-const messageOf = (reason: unknown, fallback: string) => reason instanceof Error && reason.message ? reason.message : fallback
 
 /** Words for a refused send, by the gateway's code. */
 function sendProblem(reason: unknown, hostName: string): string {
@@ -105,7 +105,7 @@ function sendProblem(reason: unknown, hostName: string): string {
     case 'tier_required': return 'This device can only view. Ask for Chat on the computer, in Settings › Remote.'
     case 'rate_limited': return 'Too many messages at once. Wait a moment and try again.'
     case 'network': return `Could not reach ${hostName}. Your message was not sent.`
-    default: return messageOf(reason, 'The message was not sent.')
+    default: return reasonText(reason, 'The message was not sent.')
   }
 }
 

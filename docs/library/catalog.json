@@ -1,8 +1,8 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "eeba8e7b",
-  "documentCount": 479,
+  "revision": "ec8e1cde",
+  "documentCount": 484,
   "assets": [
     {
       "source": "scripts/docs-library.mjs",
@@ -2886,6 +2886,21 @@
       ]
     },
     {
+      "id": "repository/apps/site/AGENTS",
+      "source": "apps/site/AGENTS.md",
+      "title": "AGENTS",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "063098f6cb31bb44c6f8fbea25b3876de7ee1e5f7d00a50dbab506f6415eb7f0",
+      "headings": [
+        {
+          "id": "this-is-not-the-nextjs-you-know",
+          "text": "This is NOT the Next.js you know",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "project/reference/approval-modes",
       "source": "docs/reference/approval-modes.md",
       "title": "Approval modes contract: ask, auto-approve and bypass",
@@ -2931,7 +2946,7 @@
       "title": "Architecture",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "48f0102acdfd005887a95fdd936a2d453c43fc9057dc61a2444532ac323836b4",
+      "sha256": "c34bc3f663453ab46fd8d77909d75ea014490dba9851c16e25659bc7f4633331",
       "headings": [
         {
           "id": "purpose",
@@ -3306,6 +3321,15 @@
       ]
     },
     {
+      "id": "repository/apps/desktop/src/assets/connectors/SOURCE",
+      "source": "apps/desktop/src/assets/connectors/SOURCE.md",
+      "title": "Connector and channel logos",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "24593422a73cb3ed0480de4f2abc21e373d4d33bde49d7b23ceffc628078c969",
+      "headings": []
+    },
+    {
       "id": "project/reports/preview-demo-inventory",
       "source": "docs/reports/preview-demo-inventory.md",
       "title": "Demo inventory: production app vs the browser preview",
@@ -3526,6 +3550,36 @@
         {
           "id": "protected-paths",
           "text": "Protected paths",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/change-review-2026-11-29",
+      "source": "docs/research/change-review-2026-11-29.md",
+      "title": "How other apps show the files an agent changed (29 November 2026)",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "a0ab155479560b75118df685dd4cb766e8ab344cb3e512210a7d1b36c3fa8297",
+      "headings": [
+        {
+          "id": "what-is-wrong-with-ours",
+          "text": "What is wrong with ours",
+          "level": 2
+        },
+        {
+          "id": "what-the-others-do",
+          "text": "What the others do",
+          "level": 2
+        },
+        {
+          "id": "what-they-agree-on",
+          "text": "What they agree on",
+          "level": 2
+        },
+        {
+          "id": "proposal-for-retinue",
+          "text": "Proposal for Retinue",
           "level": 2
         }
       ]
@@ -6469,7 +6523,7 @@
       "title": "Retinue",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "6867c6b9f7d1d753acfc25874bfc86f819c296ba5f01dc42afb82760815652e1",
+      "sha256": "607f30684fd55d31c60b871be14795c8ce795720571a7bcb3b8e8d70cf87061b",
       "headings": [
         {
           "id": "documentation",
@@ -6544,29 +6598,8 @@
       "title": "Retinue collaboration instructions",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "c43aa9edac0341e481ad08e12452aac33ae0bf976dea332d7580328d7fe09b82",
-      "headings": [
-        {
-          "id": "resume-1-october-2026-evening-superseded-by-delegation-pipeline-above",
-          "text": "Resume — 1 October 2026, evening (superseded by Delegation pipeline above)",
-          "level": 2
-        },
-        {
-          "id": "users-current-working-arrangement-superseded-by-delegation-pipeline-above",
-          "text": "User's current working arrangement (superseded by Delegation pipeline above)",
-          "level": 2
-        },
-        {
-          "id": "ownership",
-          "text": "Ownership",
-          "level": 2
-        },
-        {
-          "id": "scope-and-invariants",
-          "text": "Scope and invariants",
-          "level": 2
-        }
-      ]
+      "sha256": "e118fc7ccc8b2ea84e24e32103dab1d20fb5feb59ea39f22e997918bb7e05985",
+      "headings": []
     },
     {
       "id": "project/ipc-contract",
@@ -11065,6 +11098,31 @@
       "status": "Historical record",
       "sha256": "13855ebd4381de8c98f3c0f28fd127a06e09cad8633671869c60c0fe0a52b3ea",
       "headings": []
+    },
+    {
+      "id": "project/history/agents-amendments",
+      "source": "docs/history/agents-amendments.md",
+      "title": "AGENTS.md amendments that are history",
+      "section": "History records",
+      "status": "Historical record",
+      "sha256": "2eb96ca0d787c2b0f2168bb2ce1692d7c7624185cf9fb90c5b4a7a0f60ff2ba4",
+      "headings": [
+        {
+          "id": "resume-1-october-2026-evening-superseded-by-delegation-pipeline-above",
+          "text": "Resume — 1 October 2026, evening (superseded by Delegation pipeline above)",
+          "level": 2
+        },
+        {
+          "id": "users-current-working-arrangement-superseded-by-delegation-pipeline-above",
+          "text": "User's current working arrangement (superseded by Delegation pipeline above)",
+          "level": 2
+        },
+        {
+          "id": "ownership",
+          "text": "Ownership",
+          "level": 2
+        }
+      ]
     },
     {
       "id": "project/history/haze/backend-brief",
@@ -27014,6 +27072,66 @@
       ]
     },
     {
+      "id": "project/audits/codebase-audit-2026-11-29",
+      "source": "docs/audits/codebase-audit-2026-11-29.md",
+      "title": "Codebase audit, 29 November 2026",
+      "section": "Audits & inventory",
+      "status": "Audit",
+      "sha256": "cb1d18432f0776683db82a7081220f79599454265a2cbb5e21432767ce158396",
+      "headings": [
+        {
+          "id": "how-this-was-done-and-what-was-not-covered",
+          "text": "How this was done, and what was not covered",
+          "level": 2
+        },
+        {
+          "id": "baseline-gates",
+          "text": "Baseline gates",
+          "level": 2
+        },
+        {
+          "id": "findings",
+          "text": "Findings",
+          "level": 2
+        },
+        {
+          "id": "p0",
+          "text": "P0",
+          "level": 3
+        },
+        {
+          "id": "p1",
+          "text": "P1",
+          "level": 3
+        },
+        {
+          "id": "p2",
+          "text": "P2",
+          "level": 3
+        },
+        {
+          "id": "p3",
+          "text": "P3",
+          "level": 3
+        },
+        {
+          "id": "checked-and-fine",
+          "text": "Checked and fine",
+          "level": 3
+        },
+        {
+          "id": "plan-for-approval",
+          "text": "Plan for approval",
+          "level": 2
+        },
+        {
+          "id": "implementation-29-november-2026-owner-commit-todays-work-and-go-with-the-phases",
+          "text": "Implementation (29 November 2026, owner: \"commit today's work and go with the phases\")",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "project/audits/docs-audit-2026-10-14",
       "source": "docs/audits/docs-audit-2026-10-14.md",
       "title": "Documentation audit (14 October 2026)",
@@ -27412,6 +27530,12 @@
     }
   ],
   "unresolvedLinks": [
+    {
+      "source": "docs/history/agents-amendments.md",
+      "href": "docs/plans/e2e-plan-v2.md",
+      "target": "docs/history/docs/plans/e2e-plan-v2.md",
+      "kind": "missing"
+    },
     {
       "source": "docs/research/n8n-nod/09-system-prompt.md",
       "href": "crates/retinue-daemon/src/team.rs#L574-L578",

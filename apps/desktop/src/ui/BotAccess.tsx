@@ -7,8 +7,8 @@ import type { Account } from './AccountsPage'
 import type { SecretRow } from './SecretsPage'
 import { Select } from './Select'
 import './accounts.css'
+import { reasonText } from './errorCopy'
 
-const messageOf = (reason: unknown, fallback: string) => reason instanceof Error && reason.message ? reason.message : typeof reason === 'string' && reason ? reason : fallback
 
 /** Why this environment name can't be used, or null. The daemon checks again. */
 export function envKeyProblem(key: string): string | null {
@@ -35,7 +35,7 @@ export function BotAccess({ agentId, provider, locked = false }: { agentId: stri
   useEffect(load, [load])
   const save = async (params: Record<string, unknown>) => {
     setProblem(null)
-    try { await rpc('agent.update', { agentId, ...params }); return true } catch (reason) { setProblem(messageOf(reason, 'That could not be saved.')); load(); return false }
+    try { await rpc('agent.update', { agentId, ...params }); return true } catch (reason) { setProblem(reasonText(reason, 'That could not be saved.')); load(); return false }
   }
   const chooseAccount = (value: string) => { const next = value || null; setAccountId(next); void save({ accountId: next }) }
   const saveRefs = (next: Record<string, string>) => { setRefs(next); void save({ envRefs: next }) }

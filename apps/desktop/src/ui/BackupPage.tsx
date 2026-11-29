@@ -9,6 +9,7 @@ import { Select } from './Select'
 import { SettingsGroup, SettingsRow } from './SettingsParts'
 import { useEntityNoun } from './vocabulary'
 import './backup.css'
+import { reasonText } from './errorCopy'
 
 export type BackupPreview = Awaited<ReturnType<typeof previewBackupImport>>
 type BotChoice = 'rename' | 'replace' | 'skip'
@@ -41,7 +42,6 @@ export function importResolutions(bots: Record<string, BotChoice>, skills: Recor
   return { bots, skills, default: 'rename' as const }
 }
 
-const messageOf = (reason: unknown, fallback: string) => reason instanceof Error ? reason.message : typeof reason === 'string' ? reason : fallback
 
 export function BackupPage({ connected }: { connected: boolean }) {
   const noun = useEntityNoun()
@@ -65,7 +65,7 @@ export function BackupPage({ connected }: { connected: boolean }) {
   const exportTemplate = async () => {
     setExportProblem(null)
     setExported(null)
-    const token = await selectBackupExportPath().catch((reason) => { setExportProblem(messageOf(reason, 'The save dialog could not open.')); return null })
+    const token = await selectBackupExportPath().catch((reason) => { setExportProblem(reasonText(reason, 'The save dialog could not open.')); return null })
     if (!token) return
     setTemplating(true)
     try {
@@ -75,28 +75,28 @@ export function BackupPage({ connected }: { connected: boolean }) {
       const result = await writeBackupExport(token, { memory: true, skills: true, automations: true, settings: false, agentIds })
       setExported(`Saved ${statsSentence(result.stats, botWord)} to ${result.path}.`)
     } catch (reason) {
-      setExportProblem(messageOf(reason, 'The template could not be saved.'))
+      setExportProblem(reasonText(reason, 'The template could not be saved.'))
     } finally { setTemplating(false) }
   }
 
   const exportNow = async () => {
     setExportProblem(null)
     setExported(null)
-    const token = await selectBackupExportPath().catch((reason) => { setExportProblem(messageOf(reason, 'The save dialog could not open.')); return null })
+    const token = await selectBackupExportPath().catch((reason) => { setExportProblem(reasonText(reason, 'The save dialog could not open.')); return null })
     if (!token) return
     setExporting(true)
     try {
       const result = await writeBackupExport(token, include)
       setExported(`Saved ${statsSentence(result.stats, botWord)} to ${result.path}.`)
     } catch (reason) {
-      setExportProblem(messageOf(reason, 'The backup could not be saved.'))
+      setExportProblem(reasonText(reason, 'The backup could not be saved.'))
     } finally { setExporting(false) }
   }
 
   const chooseFile = async () => {
     setImportProblem(null)
     setImported(null)
-    const token = await selectBackupImportPath().catch((reason) => { setImportProblem(messageOf(reason, 'The file dialog could not open.')); return null })
+    const token = await selectBackupImportPath().catch((reason) => { setImportProblem(reasonText(reason, 'The file dialog could not open.')); return null })
     if (!token) return
     setReading(true)
     try {
@@ -106,7 +106,7 @@ export function BackupPage({ connected }: { connected: boolean }) {
       setSkillChoices(Object.fromEntries(next.conflicts.skills.filter((skill) => !skill.same).map((skill) => [skill.name, 'skip' as SkillChoice])))
     } catch (reason) {
       setPreview(null)
-      setImportProblem(messageOf(reason, 'That file could not be read as a Retinue backup.'))
+      setImportProblem(reasonText(reason, 'That file could not be read as a Retinue backup.'))
     } finally { setReading(false) }
   }
 
@@ -125,9 +125,9 @@ export function BackupPage({ connected }: { connected: boolean }) {
       ].filter(Boolean).join(' '))
       setPreview(null)
     } catch (reason) {
-      setImportProblem(messageOf(reason, 'The backup could not be restored.'))
+      setImportProblem(reasonText(reason, 'The backup could not be restored.'))
       // An expired preview cannot be retried; the file has to be chosen again.
-      if (/expired|not_found/i.test(messageOf(reason, ''))) setPreview(null)
+      if (/expired|not_found/i.test(reasonText(reason, ''))) setPreview(null)
     } finally { setImporting(false) }
   }
 

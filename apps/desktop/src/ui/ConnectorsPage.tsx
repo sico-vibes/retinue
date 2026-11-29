@@ -13,6 +13,7 @@ import './accounts.css'
 import './connectors.css'
 import { EmptyState } from './EmptyState'
 import { ServiceLogo } from './ServiceLogo'
+import { reasonText } from './errorCopy'
 
 export type Connector = { id: string; name: string; url: string; auth: 'none' | 'token' | 'oauth'; enabled: boolean; status: 'ok' | 'error' | 'unchecked'; detail: string | null; toolCount: number | null; unattended: 'off' | 'readOnly'; lastCheckedAt: string | null }
 export type ConnectorTool = { name: string; title: string | null; description: string; readOnly: boolean | null; rule: 'ask' | 'allow' | 'deny' }
@@ -29,7 +30,6 @@ export function signInLine(signIn: ConnectorSignIn | null): string {
   return 'Not signed in yet'
 }
 
-const messageOf = (reason: unknown, fallback: string) => reason instanceof Error && reason.message ? reason.message : typeof reason === 'string' && reason ? reason : fallback
 
 /** Why this address can't be used, or null. The daemon checks again, including DNS. */
 export function connectorUrlProblem(url: string): string | null {
@@ -78,10 +78,10 @@ function AddForm({ preset, busy, onAdd, onCancel }: { preset: CatalogueEntry | n
 function ToolList({ connector }: { connector: Connector }) {
   const [tools, setTools] = useState<ConnectorTool[] | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
-  useEffect(() => { void rpc<{ tools?: ConnectorTool[] }>('connector.tools', { id: connector.id }).then((reply) => setTools(reply?.tools ?? [])).catch((reason) => { setTools([]); setProblem(messageOf(reason, 'The tools could not be listed.')) }) }, [connector.id])
+  useEffect(() => { void rpc<{ tools?: ConnectorTool[] }>('connector.tools', { id: connector.id }).then((reply) => setTools(reply?.tools ?? [])).catch((reason) => { setTools([]); setProblem(reasonText(reason, 'The tools could not be listed.')) }) }, [connector.id])
   const setRule = (tool: ConnectorTool, rule: ConnectorTool['rule']) => {
     setTools((list) => (list ?? []).map((item) => item.name === tool.name ? { ...item, rule } : item))
-    void rpc('connector.tool.rule', { id: connector.id, tool: tool.name, rule }).catch((reason) => { setProblem(messageOf(reason, 'That rule could not be saved.')); setTools((list) => (list ?? []).map((item) => item.name === tool.name ? tool : item)) })
+    void rpc('connector.tool.rule', { id: connector.id, tool: tool.name, rule }).catch((reason) => { setProblem(reasonText(reason, 'That rule could not be saved.')); setTools((list) => (list ?? []).map((item) => item.name === tool.name ? tool : item)) })
   }
   if (tools === null) return <p className="connector-tools-note">Loading tools…</p>
   return <div className="connector-tools">
@@ -101,7 +101,7 @@ function SignInLine({ connector, busy, run, signIn }: { connector: Connector; bu
   const start = async () => {
     setProblem(null)
     try { const reply = await rpc<{ authorizationUrl?: string }>('connector.oauth.start', { id: connector.id }); setPageUrl(reply?.authorizationUrl ?? null) }
-    catch (reason) { setProblem(messageOf(reason, 'The sign-in could not start.')) }
+    catch (reason) { setProblem(reasonText(reason, 'The sign-in could not start.')) }
   }
   const status = signIn?.status ?? null
   return <div className="connector-signin" data-status={status ?? 'loading'}>
@@ -153,7 +153,7 @@ export function ConnectorsPage() {
     for (const connector of connectors.filter((item) => item.auth === 'oauth')) {
       void rpc<ConnectorSignIn>('connector.oauth.status', { id: connector.id }).then((signIn) => { if (signIn?.id) setSignIns((current) => ({ ...current, [signIn.id]: signIn })) }).catch(() => undefined)
     }
-  }).catch((reason) => { setState({ connectors: [], catalogue: [] }); setProblem(messageOf(reason, 'Connectors could not be read.')) }) }, [])
+  }).catch((reason) => { setState({ connectors: [], catalogue: [] }); setProblem(reasonText(reason, 'Connectors could not be read.')) }) }, [])
   useEffect(load, [load])
   useEffect(() => {
     let stop: (() => void) | null = null
@@ -168,7 +168,7 @@ export function ConnectorsPage() {
   }, [load])
   const run = (method: string, params: Record<string, unknown>, after?: () => void) => {
     setBusy(true); setProblem(null)
-    void rpc(method, params).then(() => { after?.(); load() }).catch((reason) => setProblem(messageOf(reason, 'That could not be done.'))).finally(() => setBusy(false))
+    void rpc(method, params).then(() => { after?.(); load() }).catch((reason) => setProblem(reasonText(reason, 'That could not be done.'))).finally(() => setBusy(false))
   }
   const added = new Set(state?.connectors.map((connector) => connector.url) ?? [])
   const suggestions = state?.catalogue.filter((entry) => !added.has(entry.url)) ?? []
@@ -185,7 +185,7 @@ export function ConnectorsPage() {
         setBusy(true); setProblem(null)
         void rpc<{ connector?: Connector }>('connector.add', { name: body.name, url: body.url, auth: 'oauth' })
           .then((reply) => { setAdding(null); load(); return reply?.connector?.id ? rpc('connector.oauth.start', { id: reply.connector.id }) : null })
-          .catch((reason) => setProblem(messageOf(reason, 'That connector could not be added.')))
+          .catch((reason) => setProblem(reasonText(reason, 'That connector could not be added.')))
           .finally(() => setBusy(false))
       }} />}
     </SettingsGroup>

@@ -10,8 +10,8 @@ import { machineStateWord, machineUrlProblem, useMachines, type Machine, type Ma
 import { useEntityNoun } from './vocabulary'
 import './machines.css'
 import { EmptyState } from './EmptyState'
+import { reasonText } from './errorCopy'
 
-const messageOf = (reason: unknown, fallback: string) => reason instanceof Error && reason.message ? reason.message : typeof reason === 'string' && reason ? reason : fallback
 const TIER_WORD: Record<Machine['tier'], string> = { viewer: 'can read', chat: 'can read', operator: 'can read and take over' }
 
 function ThisMachine() {
@@ -29,7 +29,7 @@ function ThisMachine() {
     setEditing(false)
     if (!name || name === self?.name) return
     try { setSelf(await rpc<{ id: string; name: string; version: string }>('machine.self.rename', { name })); setProblem(null) }
-    catch (reason) { setProblem(messageOf(reason, 'That name could not be saved.')) }
+    catch (reason) { setProblem(reasonText(reason, 'That name could not be saved.')) }
   }
   return <SettingsGroup title="This machine">
     <SettingsRow label={editing ? 'Name' : self?.name ?? 'This machine'} hint="Other machines show your employees under this name.">
@@ -97,7 +97,7 @@ export function PairMachine({ onDone, onCancel }: { onDone: () => void; onCancel
       if (!reply.reachable) setProblem('That address can\'t be reached. Check that Remote is on over there.')
       else if (!reply.isRetinue) setProblem('That address isn\'t a Retinue machine.')
       else setProbe(reply)
-    } catch (reason) { setProblem(messageOf(reason, 'That address could not be checked.')) } finally { setBusy(false) }
+    } catch (reason) { setProblem(reasonText(reason, 'That address could not be checked.')) } finally { setBusy(false) }
   }
 
   const start = async () => {
@@ -108,7 +108,7 @@ export function PairMachine({ onDone, onCancel }: { onDone: () => void; onCancel
       const reply = await rpc<{ job: PairJob }>('machine.pair.begin', params)
       setPassword('')
       setJob(reply.job)
-    } catch (reason) { setProblem(messageOf(reason, 'Pairing could not start.')) } finally { setBusy(false) }
+    } catch (reason) { setProblem(reasonText(reason, 'Pairing could not start.')) } finally { setBusy(false) }
   }
 
   const cancel = () => {
@@ -194,7 +194,7 @@ export function ProjectsFromDevices() {
   }, [])
   const save = async (key: string, value: unknown) => {
     setProblem(null)
-    try { await rpc('settings.set', { key, value }); return true } catch (reason) { setProblem(messageOf(reason, 'That could not be saved.')); return false }
+    try { await rpc('settings.set', { key, value }); return true } catch (reason) { setProblem(reasonText(reason, 'That could not be saved.')); return false }
   }
   const choose = async () => {
     const path = await openProjectFolder().catch(() => null)
@@ -219,7 +219,7 @@ export function MachinesPage() {
   const [problem, setProblem] = useState<string | null>(null)
   const act = async (work: Promise<unknown>, fallback: string) => {
     setProblem(null)
-    try { await work } catch (reason) { setProblem(messageOf(reason, fallback)) }
+    try { await work } catch (reason) { setProblem(reasonText(reason, fallback)) }
     await reload()
   }
   return <>

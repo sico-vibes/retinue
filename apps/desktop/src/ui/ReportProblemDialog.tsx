@@ -7,6 +7,7 @@ import { rpc } from '../tauri'
 import { useDialogAccessibility, useDialogEntered } from './dialogFocus'
 import { openSafeLink } from './openSafeLink'
 import './newProject.css'
+import { reasonText } from './errorCopy'
 
 export type IssueDraft = { repo: string; title: string; body: string; gh: { available: boolean; login: string | null } }
 
@@ -18,7 +19,6 @@ export function issueUrl(repo: string, title: string, body: string): string {
   return `https://github.com/${repo}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(cut)}`
 }
 
-const messageOf = (reason: unknown, fallback: string) => reason instanceof Error && reason.message ? reason.message : typeof reason === 'string' && reason ? reason : fallback
 
 export function ReportProblemDialog({ onClose }: { onClose: () => void }) {
   const entered = useDialogEntered()
@@ -32,7 +32,7 @@ export function ReportProblemDialog({ onClose }: { onClose: () => void }) {
   const [copied, setCopied] = useState(false)
   useEffect(() => {
     let live = true
-    void rpc<IssueDraft>('diagnostics.issueDraft', {}).then((next) => { if (!live) return; setDraft(next); setTitle(next?.title ?? ''); setBody(next?.body ?? '') }).catch((reason) => { if (live) setProblem(messageOf(reason, 'The report could not be prepared.')) })
+    void rpc<IssueDraft>('diagnostics.issueDraft', {}).then((next) => { if (!live) return; setDraft(next); setTitle(next?.title ?? ''); setBody(next?.body ?? '') }).catch((reason) => { if (live) setProblem(reasonText(reason, 'The report could not be prepared.')) })
     return () => { live = false }
   }, [])
   const ready = !!draft && !!title.trim() && !busy
@@ -42,7 +42,7 @@ export function ReportProblemDialog({ onClose }: { onClose: () => void }) {
     if (!ready) return
     setBusy(true); setProblem(null)
     try { const result = await rpc<{ url?: string }>('diagnostics.issuePost', { title: title.trim(), body, confirm: true }); setPosted(result?.url ?? '') }
-    catch (reason) { setProblem(messageOf(reason, 'The issue could not be posted.')) }
+    catch (reason) { setProblem(reasonText(reason, 'The issue could not be posted.')) }
     finally { setBusy(false) }
   }
   const copy = async () => {

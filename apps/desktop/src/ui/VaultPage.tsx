@@ -14,6 +14,7 @@ import { secondsLeft } from './SecretsPage'
 import './accounts.css'
 import './vault.css'
 import { EmptyState } from './EmptyState'
+import { reasonText } from './errorCopy'
 
 export type VaultKind = 'login' | 'card' | 'apiKey' | 'note'
 export type VaultItem = {
@@ -25,7 +26,6 @@ export type VaultItem = {
 export type VaultActivity = { id: string; at: string; itemId: string | null; itemTitle: string | null; action: 'fill' | 'reveal' | 'create' | 'update' | 'delete' | 'denied' | 'expired' | 'uncertain'; where: 'browser' | 'cloud' | 'owner' | 'desktop'; origin: string | null; bot: string | null; sessionId: string | null }
 export type VaultUseRequest = { requestId: string; sessionId: string; bot: string; itemId: string; itemTitle: string; kind: VaultKind; field: string; surface: 'browser' | 'cloud' | 'owner'; origin: string | null; expiresAt: string | null }
 
-const messageOf = (reason: unknown, fallback: string) => reason instanceof Error && reason.message ? reason.message : typeof reason === 'string' && reason ? reason : fallback
 
 export const KIND_LABEL: Record<VaultKind, string> = { login: 'Login', card: 'Card', apiKey: 'API key', note: 'Note' }
 const KIND_ICON = { login: Globe, card: CreditCard, apiKey: KeyRound, note: FileText }
@@ -137,7 +137,7 @@ function VaultEditor({ item, kind, onClose, onSaved }: { item: VaultItem | null;
     try {
       await rpc(item ? 'vault.update' : 'vault.create', item ? { id: item.id, ...body } : { kind: draft.kind, ...body, secrets })
       onSaved()
-    } catch (reason) { setProblem(messageOf(reason, 'That could not be saved.')); setBusy(false) }
+    } catch (reason) { setProblem(reasonText(reason, 'That could not be saved.')); setBusy(false) }
   }
   const text = (label: string, value: string, onChange: (value: string) => void, extra: Partial<React.InputHTMLAttributes<HTMLInputElement>> = {}, hint?: string) =>
     <label className="new-project-field"><span>{label}</span><input className="text-input" value={value} spellCheck={false} onChange={(event) => onChange(event.target.value)} {...extra} />{hint && <small className="project-settings-note">{hint}</small>}</label>
@@ -194,7 +194,7 @@ export function VaultPage() {
   const [revealed, setRevealed] = useState<{ itemId: string; field: string; value: string } | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const load = useCallback(() => {
-    void rpc<{ items?: VaultItem[] }>('vault.list', {}).then((reply) => setItems(reply?.items ?? [])).catch((reason) => { setItems([]); setProblem(messageOf(reason, 'The vault could not be read.')) })
+    void rpc<{ items?: VaultItem[] }>('vault.list', {}).then((reply) => setItems(reply?.items ?? [])).catch((reason) => { setItems([]); setProblem(reasonText(reason, 'The vault could not be read.')) })
     void rpc<{ rows?: VaultActivity[] }>('vault.activity', { limit: 12 }).then((reply) => setActivity(reply?.rows ?? [])).catch(() => undefined)
   }, [])
   useEffect(() => {
@@ -215,7 +215,7 @@ export function VaultPage() {
       const reply = field === 'totp' ? await rpc<{ code: string }>('vault.totp', { id: item.id }) : await rpc<{ value: string }>('vault.reveal', { id: item.id, field })
       setRevealed({ itemId: item.id, field, value: 'code' in reply ? reply.code : reply.value })
       load()
-    } catch (reason) { setProblem(messageOf(reason, 'That could not be revealed.')) }
+    } catch (reason) { setProblem(reasonText(reason, 'That could not be revealed.')) }
   }
   const hideRevealed = useCallback(() => setRevealed(null), [])
   return <>
@@ -256,7 +256,7 @@ export function VaultPage() {
     {revealing && <ConfirmDialog title={`Reveal the ${FIELD_LABEL[revealing.field]} for ${revealing.item.title}?`} body="It shows here for 30 seconds. The reveal is added to the vault's activity." confirmLabel="Reveal" cancelLabel="Cancel"
       onConfirm={() => void reveal(revealing.item, revealing.field)} onCancel={() => setRevealing(null)} />}
     {removing && <ConfirmDialog title={`Delete ${removing.title}?`} body={`It's removed from the vault and from ${secretStoreName(hostPlatform().os)}. Employees can't use it any more, and it can't be brought back.`} confirmLabel="Delete" cancelLabel="Keep it" tone="warning"
-      onConfirm={() => { const target = removing; setRemoving(null); setProblem(null); void rpc('vault.delete', { id: target.id, confirm: true }).then(load).catch((reason) => setProblem(messageOf(reason, 'That item could not be deleted.'))) }}
+      onConfirm={() => { const target = removing; setRemoving(null); setProblem(null); void rpc('vault.delete', { id: target.id, confirm: true }).then(load).catch((reason) => setProblem(reasonText(reason, 'That item could not be deleted.'))) }}
       onCancel={() => setRemoving(null)} />}
   </>
 }
@@ -271,7 +271,7 @@ function VaultUseDialog({ request, onDone }: { request: VaultUseRequest; onDone:
   const left = secondsLeft(request.expiresAt, now)
   const answer = async (decision: 'allow' | 'deny') => {
     setBusy(true); setProblem(null)
-    try { await rpc('vault.use.answer', { requestId: request.requestId, decision }); onDone() } catch (reason) { setProblem(messageOf(reason, 'That could not be done.')); setBusy(false) }
+    try { await rpc('vault.use.answer', { requestId: request.requestId, decision }); onDone() } catch (reason) { setProblem(reasonText(reason, 'That could not be done.')); setBusy(false) }
   }
   const Icon = KIND_ICON[request.kind]
   return createPortal(<div className={`sheet-backdrop blob-dialog-backdrop vault-use-backdrop ${entered ? 'is-entered' : ''}`}>

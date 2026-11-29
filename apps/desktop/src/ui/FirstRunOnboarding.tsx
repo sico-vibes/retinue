@@ -10,7 +10,7 @@ import { ProviderLogo, providerBrand } from './providerBrand'
 import { runtimeAuthSummary } from './launchChecks'
 import { CheckAgainButton } from './ScanRecovery'
 import { SignInHelp } from './SignInHelp'
-import { friendlyError } from './errorCopy'
+import { friendlyError, reasonText } from './errorCopy'
 import { previewBackupImport, rpc, selectBackupImportPath } from '../tauri'
 import { importResolutions, statsSentence, type BackupPreview } from './BackupPage'
 import './machines.css'
@@ -35,13 +35,12 @@ export function ImportTemplate({ onImported }: { onImported: () => void }) {
   const [preview, setPreview] = useState<BackupPreview | null>(null)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
-  const messageOf = (reason: unknown, fallback: string) => reason instanceof Error && reason.message ? reason.message : typeof reason === 'string' && reason ? reason : fallback
   const choose = async () => {
     setProblem(null)
-    const token = await selectBackupImportPath().catch((reason) => { setProblem(messageOf(reason, 'The file dialog could not open.')); return null })
+    const token = await selectBackupImportPath().catch((reason) => { setProblem(reasonText(reason, 'The file dialog could not open.')); return null })
     if (!token) return
     setBusy(true)
-    try { setPreview(await previewBackupImport(token)) } catch (reason) { setProblem(messageOf(reason, 'That file could not be read as a Retinue template.')) } finally { setBusy(false) }
+    try { setPreview(await previewBackupImport(token)) } catch (reason) { setProblem(reasonText(reason, 'That file could not be read as a Retinue template.')) } finally { setBusy(false) }
   }
   const restore = async () => {
     if (!preview) return
@@ -49,7 +48,7 @@ export function ImportTemplate({ onImported }: { onImported: () => void }) {
     try {
       await rpc('backup.import', { previewId: preview.previewId, resolutions: importResolutions({}, {}) })
       onImported()
-    } catch (reason) { setProblem(messageOf(reason, 'The template could not be brought in.')); setBusy(false) }
+    } catch (reason) { setProblem(reasonText(reason, 'The template could not be brought in.')); setBusy(false) }
   }
   return <div className="onboarding-template">
     {!preview && <p>Already use Retinue on another computer? <button type="button" className="link-btn" disabled={busy} onClick={() => void choose()}>{busy ? 'Reading…' : 'Bring your ' + nouns + ' from a template'}</button></p>}

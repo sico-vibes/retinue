@@ -13,8 +13,8 @@ import { Select } from './Select'
 import { shortTime } from './rosterSelectors'
 import type { Machine, MachineBot, MachineTier } from './machines'
 import './machines.css'
+import { reasonText } from './errorCopy'
 
-const messageOf = (reason: unknown, fallback: string) => reason instanceof Error && reason.message ? reason.message : typeof reason === 'string' && reason ? reason : fallback
 
 type BrowseEntry = { name: string; kind: 'folder' | 'file' }
 type Browse = { base: string; path: string; parent: string | null; entries: BrowseEntry[]; truncated: boolean }
@@ -61,7 +61,7 @@ export function NewProjectOnMachine({ machine, onClose, onStarted, initialMode =
   const open = useCallback(async (path?: string) => {
     setLoading(true); setBrowseProblem(null)
     try { setBrowse(await rpc<Browse>('machine.project.browse', { machineId: machine.id, ...(path ? { path } : {}) })) }
-    catch (reason) { setBrowseProblem(messageOf(reason, `${machine.name} didn't list its folders.`)) }
+    catch (reason) { setBrowseProblem(reasonText(reason, `${machine.name} didn't list its folders.`)) }
     finally { setLoading(false) }
   }, [machine.id, machine.name])
   useEffect(() => { void open() }, [open])
@@ -76,7 +76,7 @@ export function NewProjectOnMachine({ machine, onClose, onStarted, initialMode =
         if (!next) return
         setJob(next)
         if (next.state === 'done' && next.project) setMade(next.project)
-      }).catch((reason) => setProblem(messageOf(reason, `${machine.name} stopped answering about the clone.`)))
+      }).catch((reason) => setProblem(reasonText(reason, `${machine.name} stopped answering about the clone.`)))
     }, 2000)
     return () => window.clearInterval(timer)
   }, [jobId, machine.id, machine.name])
@@ -88,7 +88,7 @@ export function NewProjectOnMachine({ machine, onClose, onStarted, initialMode =
     try {
       const reply = await rpc<{ project?: MadeProject }>('machine.project.create', { machineId: machine.id, path: here, ...(name.trim() ? { name: name.trim() } : {}) })
       if (reply?.project) setMade(reply.project)
-    } catch (reason) { setProblem(messageOf(reason, `${machine.name} didn't add that folder.`)) } finally { setBusy(false) }
+    } catch (reason) { setProblem(reasonText(reason, `${machine.name} didn't add that folder.`)) } finally { setBusy(false) }
   }
   const clone = async () => {
     if (!here || !url.trim()) return
@@ -96,7 +96,7 @@ export function NewProjectOnMachine({ machine, onClose, onStarted, initialMode =
     try {
       const reply = await rpc<{ job?: CloneJob }>('machine.project.clone', { machineId: machine.id, url: url.trim(), parent: here, ...(name.trim() ? { name: name.trim() } : {}), confirm: true })
       if (reply?.job) { setJob(reply.job); if (reply.job.state === 'done' && reply.job.project) setMade(reply.job.project) }
-    } catch (reason) { setProblem(messageOf(reason, `${machine.name} didn't start the clone.`)) } finally { setBusy(false) }
+    } catch (reason) { setProblem(reasonText(reason, `${machine.name} didn't start the clone.`)) } finally { setBusy(false) }
   }
   const start = async (bot: MachineBot) => {
     if (!made) return
@@ -104,7 +104,7 @@ export function NewProjectOnMachine({ machine, onClose, onStarted, initialMode =
     try {
       const reply = await rpc<{ sessionId?: string }>('machine.start', { machineId: machine.id, agentId: bot.id, projectId: made.id })
       if (reply?.sessionId) onStarted(bot, reply.sessionId)
-    } catch (reason) { setProblem(messageOf(reason, `${machine.name} didn't start a conversation.`)) } finally { setStarting(null) }
+    } catch (reason) { setProblem(reasonText(reason, `${machine.name} didn't start a conversation.`)) } finally { setStarting(null) }
   }
   const cloning = job?.state === 'running'
   const urlProblem = url.trim() ? cloneUrlProblem(url) : null
@@ -181,7 +181,7 @@ export function ManageMachine({ machine, onClose }: { machine: Machine; onClose:
         rpc<{ entries?: Activity[] }>('machine.activity', { ...base, limit: 30 }),
       ])
       setStatus(nextStatus); setDevices(list?.devices ?? []); setActivity(log?.entries ?? []); setProblem(null)
-    } catch (reason) { setDevices((current) => current ?? []); setProblem(messageOf(reason, `${machine.name} can't be managed from here right now.`)) }
+    } catch (reason) { setDevices((current) => current ?? []); setProblem(reasonText(reason, `${machine.name} can't be managed from here right now.`)) }
   }, [machine.id, machine.name]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { void load() }, [load])
   // No event reaches another machine for a waiting request, so it is read every 2 seconds while this is open.
@@ -195,7 +195,7 @@ export function ManageMachine({ machine, onClose }: { machine: Machine; onClose:
 
   const act = async (key: string, work: () => Promise<unknown>) => {
     setBusy(key); setProblem(null)
-    try { await work(); await load() } catch (reason) { setProblem(messageOf(reason, `${machine.name} refused that.`)) } finally { setBusy(null) }
+    try { await work(); await load() } catch (reason) { setProblem(reasonText(reason, `${machine.name} refused that.`)) } finally { setBusy(null) }
   }
 
   return <Shell title={`Manage ${machine.name}`} onClose={onClose} busy={!!busy} className="machine-manage">

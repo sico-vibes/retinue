@@ -24,7 +24,7 @@ $tauriConfig.build.beforeDevCommand = "npm run dev -- --host 127.0.0.1 --port $d
 $tauriConfig.identifier = 'com.retinue.desktop.dev'
 $tauriConfig.app.windows | Where-Object { $_.label -eq 'main' } | ForEach-Object { $_.title = 'Retinue Development' }
 $connectSource = "http://127.0.0.1:$devPort ws://127.0.0.1:$devPort"
-$tauriConfig.app.security.csp = $tauriConfig.app.security.csp -replace 'connect-src ([^;]+);', "connect-src `$1 $connectSource;"
+$tauriConfig.app.security.devCsp = $tauriConfig.app.security.csp -replace 'connect-src ([^;]+);', "connect-src `$1 $connectSource;"
 [System.IO.File]::WriteAllText($tauriConfigPath, (ConvertTo-Json -InputObject $tauriConfig -Depth 100 -Compress), [System.Text.UTF8Encoding]::new($false))
 Write-Host "Using Vite development server at http://127.0.0.1:$devPort"
 Push-Location (Join-Path $PSScriptRoot '..\apps\desktop')

@@ -11,6 +11,7 @@ import { normalizeRepository, type RepositoryFile, type RepositoryState } from '
 import { pushUndoToast } from './undo'
 import './changesView.css'
 import { FileTypeIcon } from './FileTypeIcon'
+import { reasonText } from './errorCopy'
 
 type FileDiff = { diff: string | null; truncated: boolean; binary: boolean; change?: string }
 /** What the review screen compares. The daemon says which of these have anything to show. */
@@ -33,7 +34,6 @@ type Staged = RepositoryFile['staged']
 
 const CHANGE_LETTER: Record<RepositoryFile['change'], string> = { added: 'A', modified: 'M', deleted: 'D', renamed: 'R' }
 const CHANGE_WORD: Record<RepositoryFile['change'], string> = { added: 'Added', modified: 'Modified', deleted: 'Deleted', renamed: 'Renamed' }
-const messageOf = (reason: unknown, fallback: string) => reason instanceof Error && reason.message ? reason.message : typeof reason === 'string' && reason ? reason : fallback
 const nameOf = (path: string) => path.split('/').pop() || path
 const folderOf = (path: string) => { const at = path.lastIndexOf('/'); return at > 0 ? path.slice(0, at) : '' }
 
@@ -93,7 +93,7 @@ export function ChangesView({ sessionId, initialPath, initialScope = 'uncommitte
       if (!next) { setFailure('The repository could not be read just now.'); return }
       setRepository(next)
       setSelected((current) => next.files.some((file) => file.repositoryPath === current) ? current : next.files[0]?.repositoryPath ?? null)
-    }).catch((reason) => { if (live) setFailure(messageOf(reason, 'The repository could not be read just now.')) })
+    }).catch((reason) => { if (live) setFailure(reasonText(reason, 'The repository could not be read just now.')) })
     return () => { live = false }
   }, [sessionId, revision, scopeKey])
 
@@ -103,7 +103,7 @@ export function ChangesView({ sessionId, initialPath, initialScope = 'uncommitte
     setDiscarding(false)
     void rpc<FileDiff>('session.git.diff', { sessionId, repositoryPath: selected, ...scopeParams })
       .then((value) => { if (live) setDiff({ path: selected, value }) })
-      .catch((reason) => { if (live) setDiff({ path: selected, error: messageOf(reason, 'This diff could not be read.') }) })
+      .catch((reason) => { if (live) setDiff({ path: selected, error: reasonText(reason, 'This diff could not be read.') }) })
     return () => { live = false }
   }, [sessionId, selected, revision, scopeKey])
 
@@ -123,7 +123,7 @@ export function ChangesView({ sessionId, initialPath, initialScope = 'uncommitte
   const stage = async (paths: string[], staged: boolean) => {
     setBusy(true); setFailure(null)
     try { applyFiles(await rpc('session.git.stage', { sessionId, paths, staged })) }
-    catch (reason) { setFailure(messageOf(reason, 'That could not be staged.')) }
+    catch (reason) { setFailure(reasonText(reason, 'That could not be staged.')) }
     finally { setBusy(false) }
   }
   const discard = async (target: RepositoryFile) => {
@@ -139,14 +139,14 @@ export function ChangesView({ sessionId, initialPath, initialScope = 'uncommitte
         deadline: Date.now() + 10_000,
         undo: async () => { await rpc('session.git.revertUndo', { sessionId, undoId }); setRevision((value) => value + 1) },
       })
-    } catch (reason) { setFailure(messageOf(reason, 'Those changes could not be discarded.')) }
+    } catch (reason) { setFailure(reasonText(reason, 'Those changes could not be discarded.')) }
     finally { setBusy(false) }
   }
   const sendComments = async () => {
     if (!comments.length || sending) return
     setSending(true); setFailure(null)
     try { await onSendComments(commentsMessage(comments)); setComments([]); close() }
-    catch (reason) { setFailure(messageOf(reason, 'The comments could not be sent.')) }
+    catch (reason) { setFailure(reasonText(reason, 'The comments could not be sent.')) }
     finally { setSending(false) }
   }
   const body = () => {

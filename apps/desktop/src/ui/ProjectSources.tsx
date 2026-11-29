@@ -5,8 +5,8 @@ import { useEffect, useRef, useState } from 'react'
 import { CircleAlert, CircleCheck, FolderOpen, GitBranch, LoaderCircle } from 'lucide-react'
 import type { Project } from '../types'
 import { openProjectFolder, rpc } from '../tauri'
+import { reasonText } from './errorCopy'
 
-const messageOf = (reason: unknown, fallback: string) => reason instanceof Error && reason.message ? reason.message : typeof reason === 'string' && reason ? reason : fallback
 
 export type CloneJob = { id: string; url: string; target: string; state: 'running' | 'done' | 'failed' | 'cancelled'; detail: string | null; project: Project | null }
 
@@ -82,7 +82,7 @@ export function CloneProject({ onCancel, onDone, onBusy }: { onCancel: () => voi
       const reply = await rpc<{ job?: CloneJob }>('project.clone', { url: url.trim(), parent: folder, name: name.trim() || null, confirm: true })
       setJob(reply?.job ?? null)
       if (!reply?.job) setProblem('The clone could not start.')
-    } catch (reason) { setProblem(messageOf(reason, 'The clone could not start.')) }
+    } catch (reason) { setProblem(reasonText(reason, 'The clone could not start.')) }
     finally { setStarting(false) }
   }
   if (job && job.state !== 'running') {
@@ -135,7 +135,7 @@ export function DiscoverProjects({ onCancel, onDone }: { onCancel: () => void; o
     setLooking(true); setProblem(null); setRepos(null); setChosen(new Set())
     void rpc<{ repos?: FoundRepo[]; truncated?: boolean }>('project.discover', { folder, depth: null })
       .then((reply) => { if (mine === request.current) { setRepos(reply?.repos ?? []); setTruncated(reply?.truncated === true) } })
-      .catch((reason) => { if (mine === request.current) { setRepos([]); setProblem(messageOf(reason, 'That folder could not be searched.')) } })
+      .catch((reason) => { if (mine === request.current) { setRepos([]); setProblem(reasonText(reason, 'That folder could not be searched.')) } })
       .finally(() => { if (mine === request.current) setLooking(false) })
   }, [folder])
   const toggle = (path: string) => setChosen((current) => { const next = new Set(current); if (next.has(path)) next.delete(path); else next.add(path); return next })
