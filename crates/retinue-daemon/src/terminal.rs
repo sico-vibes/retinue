@@ -727,6 +727,7 @@ struct ShellChoice {
     args: Vec<String>,
 }
 
+#[cfg(windows)]
 fn on_path(exe: &str) -> bool {
     let Some(path) = std::env::var_os("PATH") else { return false };
     std::env::split_paths(&path).any(|dir| !dir.as_os_str().is_empty() && dir.join(exe).is_file())
