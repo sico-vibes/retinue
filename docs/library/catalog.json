@@ -1,7 +1,7 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "c88375dd",
+  "revision": "4b78c2a0",
   "documentCount": 486,
   "assets": [
     {
@@ -9980,7 +9980,7 @@
       "title": "Release checklist",
       "section": "Operations",
       "status": "Operations",
-      "sha256": "ed5cfa18e4db62ddd5baede8e4255e4b94b6c57901ddc78c7da58c02d25b72ab",
+      "sha256": "ce4fbbc0ddd12d84e374790d7bee8aba9e1bacf73128e9e778a709cf1c32efc4",
       "headings": [
         {
           "id": "release-command",
