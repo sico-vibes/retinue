@@ -467,7 +467,18 @@ pub async fn project_status(st: &AppState, args: &Value) -> Result<String, Strin
     let tags = project["tags"].as_array().map(|tags| tags.iter().filter_map(Value::as_str).collect::<Vec<_>>()).unwrap_or_default();
     let agents = st.db.agent_list(false, None).map_err(|error| error.to_string())?;
     let sessions = st.db.session_list(false).unwrap_or_default();
-    let rows = agents.iter().filter(|agent| agent["projectId"].as_str() == Some(project_id)).map(|agent| {
+    // A bot works in a project when that project is its default or when it was
+    // hired into it (project_members). The list is the union, each bot once:
+    // default-project bots first, then the hired ones in the project's order.
+    let members = st.db.project_members(project_id).map_err(|error| error.to_string())?;
+    let by_id = agents.iter().filter_map(|agent| agent["id"].as_str().map(|id| (id, agent))).collect::<std::collections::HashMap<_, _>>();
+    let mut seen = std::collections::HashSet::new();
+    let mut working = agents.iter().filter(|agent| agent["projectId"].as_str() == Some(project_id)).collect::<Vec<_>>();
+    for id in working.iter().filter_map(|agent| agent["id"].as_str()) { seen.insert(id); }
+    for agent in members.iter().filter_map(|member| member["agentId"].as_str()).filter_map(|id| by_id.get(id).copied()) {
+        if agent["id"].as_str().is_some_and(|id| seen.insert(id)) { working.push(agent); }
+    }
+    let rows = working.iter().map(|agent| {
         let agent_id = agent["id"].as_str().unwrap_or("");
         let latest = sessions.iter().filter(|session| session["agentId"].as_str() == Some(agent_id)).max_by_key(|session| session["updatedAt"].as_str().unwrap_or("").to_owned());
         let (title, state, activity) = match latest {

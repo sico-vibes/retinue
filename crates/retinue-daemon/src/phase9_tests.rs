@@ -249,6 +249,44 @@ async fn a_stock_photo_is_worn_by_one_employee_and_a_preset_falls_back_to_the_si
     assert!(ada["look"]["photo"].is_null(), "{}", ada["look"]);
 }
 
+// A project's team is its `project_members` rows, and `project_status` must read
+// the same table the project panel does (30 November 2026): before this it only
+// looked at a bot's default project, so a project staffed through `project.hire`
+// answered "has no bots yet" while its employees were listed in the panel.
+#[tokio::test]
+async fn project_status_lists_hired_members_and_says_empty_only_when_nobody_works_there() {
+    let (st, _events) = state();
+    let project = a_project(&st, "Waveora");
+    let boss = dispatch(&st, "manager.ensure", json!({"runtimeId":"rt-test"})).await.unwrap()["manager"].clone();
+    let boss_id = boss["id"].as_str().unwrap().to_owned();
+    st.db.create_session_for_agent("ceo-main", "rt-test", "codex", ".", "CEO", Some(&boss_id)).unwrap();
+    st.db.update_session_state("ceo-main", "idle").unwrap();
+    // A helper: the sentence the tool answers with.
+    async fn status_text(st: &AppState, project: &str) -> String {
+        let reply = call_tool(st, "ceo-main", "project_status", json!({"project":project})).await;
+        assert_ne!(reply["isError"], true, "{reply}");
+        reply["content"][0]["text"].as_str().unwrap_or("").to_owned()
+    }
+    // Nobody works there yet: the sentence stays.
+    let empty = status_text(&st, "Waveora").await;
+    assert_eq!(empty, "Project \"Waveora\" has no bots yet.");
+    // A preset hire gives a membership and no default project, so only
+    // `project_members` knows this bot works in the project.
+    let hired = dispatch(&st, "project.hire", json!({"projectId":project,"presetId":"ada"})).await.unwrap();
+    let ada = hired["agentId"].as_str().unwrap().to_owned();
+    assert!(st.db.agent_get(&ada).unwrap()["projectId"].is_null(), "the hire sets no default project");
+    let status = status_text(&st, "Waveora").await;
+    assert_eq!(status, "Project \"Waveora\":\n- Ada — unknown · \"(no conversation)\" · last active  UTC", "{status}");
+    // A bot whose default project is this one is listed once, not twice, when it
+    // is also hired (a default project hires its bot).
+    let solo = st.db.agent_create(&json!({"name":"Solo","runtimeId":"rt-test"})).unwrap().0["id"].as_str().unwrap().to_owned();
+    dispatch(&st, "agent.team.update", json!({"agentId":solo,"projectId":project})).await.unwrap();
+    let both = status_text(&st, "Waveora").await;
+    assert_eq!(both.matches("- Solo — ").count(), 1, "{both}");
+    assert_eq!(both.matches("- Ada — ").count(), 1, "{both}");
+    assert_eq!(both.lines().count(), 3, "the sentence line plus one row per bot: {both}");
+}
+
 // Coding agents the owner turned off (9 November 2026). Since 11 November 2026 a
 // main provider cannot be turned off by its provider id; one installed copy is
 // still switched off by its runtime id.

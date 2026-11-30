@@ -4,6 +4,13 @@ The Rust daemon, its RPCs and events, storage, adapters and coding agents, Remot
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-11-30 · Daemon · A project's team is `project_members`, not a bot's default project
+
+- **Symptom:** `project_status {project: "Waveora"}` answered `Project "Waveora" has no bots yet.` while three employees were listed in that project's panel.
+- **Cause:** `project_status` (`crates/retinue-daemon/src/proposals.rs`) filtered `st.db.agent_list(false, None)` on `agent["projectId"] == project_id`. A hire adds only a `project_members` row: `project.hire` / `hire_from_preset` never set the bot's default project (`team.rs` `project_hire`), and `project.members` reads the table (`team.rs` ~1872). So every bot hired into a project was invisible to this tool.
+- **Fix (30 November 2026):** the rows are the union of default-project bots and `st.db.project_members(project_id)` agent ids, each bot once (a `HashSet` of ids; default-project bots first, members in `sort_order`). The row text and the "has no bots yet" sentence are unchanged, shown only when the union is empty. A member row whose bot is archived or gone is skipped, matching `agent_list(false, …)` and the panel. Test: `phase9_tests::project_status_lists_hired_members_and_says_empty_only_when_nobody_works_there`.
+- **Avoid:** whenever a tool lists a project's bots, read `project_members`; two sources agree on a project only because `agent_set_team` auto-hires a default project (`auto_hire`), never because a hire sets a default. When testing, hire a preset: it gives a membership with `projectId: null`, which is exactly the case the old filter missed.
+
 ## 2026-11-29 · Daemon · Splitting a large Rust root module without touching callers
 
 - **What worked:** move contiguous regions into child modules that start with `use super::*;`, make each moved top-level item, struct field and inherent method `pub(crate)` (never a method in an `impl Trait for` block, where a visibility is an error), and re-import them in the root with `use <module>::*;`. Every `crate::x`, `super::x` and test `use super::*` keeps resolving; `cargo check` and clippy were clean on the first run.
