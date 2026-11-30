@@ -47,6 +47,11 @@
 .rich-block th.rich-num .rich-sort { margin-left: auto; }
 .rich-open-col { width: 28px; padding: 0 0 0 6px !important; }
 .rich-cell { max-width: 34ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Only a cut cell is focusable (it shows its whole value on focus); the ring sits on the cell, not the table. */
+.rich-cell[tabindex]:focus-visible { outline: none; border-radius: var(--corner); box-shadow: var(--focus-ring); }
+/* The tooltip's trigger wraps a cut cell. It must be a block, not Tip's inline-flex:
+   a flex item refuses to shrink below its text, which would spill a narrow column. */
+.tip.rich-cell-tip { display: block; }
 .rich-sort { display: flex; align-items: center; gap: 5px; height: 26px; max-width: 100%; padding: 0 8px 0 0; white-space: nowrap; border-radius: var(--corner); font-weight: inherit; color: inherit; }
 .rich-sort:hover { color: var(--text-1); }
 .rich-sort-spacer { width: 12px; height: 12px; }

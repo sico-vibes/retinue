@@ -23,6 +23,14 @@
 .tip-bubble.tip-portal { max-width: min(260px, calc(100vw - 16px)); }
 .help-tip-bubble.tip-portal { max-width: calc(100vw - 16px); }
 
+/* A table cell that cuts its text shows the whole value (RichCell in
+   RichTable.tsx): wider than a label tooltip, and it wraps over several lines. */
+.tip-bubble.tip-portal.tip-wide {
+  max-width: min(420px, calc(100vw - 16px));
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .tip-bubble.tip-portal[data-open="true"],
 .help-tip-bubble.tip-portal[data-open="true"] {
   opacity: 1;

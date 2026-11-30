@@ -1,11 +1,54 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, BarChart3, ChevronRight, Copy, Search, Table2 } from 'lucide-react'
 import { RichChart } from './RichChart'
+import { Tip } from './Tip'
 import { chartableColumns, chartFromTable, sortRows, tableToCsv, type Cell, type ChartKind, type DataTable, type SortState } from './richData'
 import './richBlocks.css'
 
 const INITIAL_ROWS = 12
 const FILTER_FROM = 9
+
+// A table can hold a thousand rows of cut cells, so every cell shares one
+// observer and one window listener rather than owning its own.
+const widthChecks = new Map<Element, () => void>()
+let widthObserver: ResizeObserver | null = null
+let windowWatched = false
+
+/** Runs `check` when the element or the window changes width; returns the cleanup. */
+function watchWidth(node: Element, check: () => void) {
+  widthChecks.set(node, check)
+  if (typeof ResizeObserver !== 'undefined') (widthObserver ??= new ResizeObserver((entries) => { for (const entry of entries) widthChecks.get(entry.target)?.() })).observe(node)
+  if (!windowWatched && typeof window !== 'undefined') { windowWatched = true; window.addEventListener('resize', () => { for (const run of widthChecks.values()) run() }) }
+  return () => { widthChecks.delete(node); widthObserver?.unobserve(node) }
+}
+
+/**
+ * One cell of a rich table. The column cuts long text with an ellipsis, so a
+ * cut cell shows its whole value on hover or keyboard focus; a cell that fits
+ * gets neither a tooltip nor a tab stop. Cut-off is measured on the element
+ * (`scrollWidth > clientWidth`), never guessed from the text's length.
+ */
+function RichCell({ value, children }: { value: string; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null)
+  const [tip, setTip] = useState<string | null>(null)
+  useLayoutEffect(() => {
+    const node = box.current
+    if (!node) return
+    const check = () => {
+      const whole = (node.textContent ?? '').trim()
+      setTip(value && whole && node.scrollWidth > node.clientWidth ? whole : null)
+    }
+    check()
+    return watchWidth(node, check)
+    // The tooltip wraps the cell in its own trigger, so the div is remounted
+    // when it appears: re-attach the measurement to the new node.
+  }, [value, tip === null])
+  const cell = <div ref={box} className="rich-cell" tabIndex={tip ? 0 : undefined}>{children}</div>
+  return tip ? <Tip text={tip} className="rich-cell-tip" bubbleClassName="tip-wide">{cell}</Tip> : cell
+}
+
+/** The cell's text, for the tooltip; an empty cell shows a dash and needs none. */
+const cellValue = (cell: Cell): string => (cell === null || cell === '' ? '' : String(cell))
 
 function nextSort(current: SortState, column: number): SortState {
   if (!current || current.column !== column) return { column, direction: 'asc' }
@@ -91,7 +134,7 @@ export function RichTable({ table, label, renderCell }: { table: DataTable; labe
               return [
                 <tr key={`r${id}`} className={expanded ? 'open' : undefined}>
                   <td className="rich-open-col"><button type="button" className="rich-row-toggle" aria-expanded={expanded} aria-label={expanded ? 'Hide row details' : 'Show row details'} onClick={() => toggleRow(id)}><ChevronRight size={13} aria-hidden="true" /></button></td>
-                  {row.map((cell, index) => <td key={index} className={table.columns[index]?.kind === 'number' ? 'rich-num' : undefined}><div className="rich-cell">{text(cell, `r${id}c${index}`)}</div></td>)}
+                  {row.map((cell, index) => <td key={index} className={table.columns[index]?.kind === 'number' ? 'rich-num' : undefined}><RichCell value={cellValue(cell)}>{text(cell, `r${id}c${index}`)}</RichCell></td>)}
                 </tr>,
                 expanded && <tr key={`d${id}`} className="rich-details"><td colSpan={table.columns.length + 1}>
                   <dl>{table.columns.map((column, index) => <div key={index}><dt>{column.blank ? '' : column.label}</dt><dd>{text(row[index] ?? null, `d${id}c${index}`)}</dd></div>)}</dl>
