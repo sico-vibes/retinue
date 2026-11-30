@@ -125,6 +125,15 @@
 .context-popover-link { justify-self: start; margin-top: 3px; padding: 5px 9px; display: inline-flex; align-items: center; gap: 4px; color: var(--text-1); border: 1px solid var(--line); border-radius: var(--corner); background: var(--surface-selected); font-size: var(--fs-xs); cursor: pointer; }
 .context-popover-link:hover { background: var(--surface-selected-strong); }
 
+/* The employees and projects a draft names with @ and #, as chips above the box.
+   Display only: they follow the text and change nothing that is sent. */
+.composer-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
+.composer-tag { max-width: 220px; min-height: 24px; padding: 0 8px 0 4px; display: inline-flex; align-items: center; gap: 5px; color: var(--text-2); border: 1px solid var(--line); border-radius: var(--corner); background: var(--surface-selected); font-size: var(--fs-xs); font-weight: 500; line-height: 1; white-space: nowrap; }
+.composer-tag > :not(.composer-tag-name) { flex: none; }
+.composer-tag-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.composer-tag-agent { color: color-mix(in srgb, var(--mention, var(--text-1)) 70%, var(--text-1)); }
+.composer-tag .blob-canvas { pointer-events: none; }
+
 /* Attachments */
 .composer-attachments { margin: 0 0 2px; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; list-style: none; }
 .clipboard-paste-status { margin: 0 0 6px; color: var(--text-3); font-size: var(--fs-2xs); }

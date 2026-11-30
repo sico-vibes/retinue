@@ -31,7 +31,7 @@ import { announceMembersChanged } from './projectMembers'
 import { hireSiblings } from './proposalGroups'
 import { TeamSidebar } from './TeamSidebar'
 import { RuntimeProblemMarker } from './RuntimeProblemMarker'
-import { AutoRetryNotice, ContextResetDivider, CreatedBotChip, HandoffDialog, DelegationChip, MentionPicker, PlanCard, ProjectPicker, QuestionCard, ReplyChip, SideConversationHeader, UpdateChip, UsageLimitNotice, mentionMatches } from './TeamMessages'
+import { AutoRetryNotice, ContextResetDivider, CreatedBotChip, HandoffDialog, DelegationChip, MentionPicker, MiniBlob, PlanCard, ProjectPicker, QuestionCard, ReplyChip, SideConversationHeader, UpdateChip, UsageLimitNotice, mentionMatches } from './TeamMessages'
 import { SignInHelp } from './SignInHelp'
 import { TONE_ICON } from './ToneNote'
 import { ProposalCard } from './ProposalCard'
@@ -3436,6 +3436,7 @@ ${fileReferenceText(sentFile)}` : typed
               {replyTarget && <ReplyContextStrip target={replyTarget} onCancel={() => { replyTargetRef.current = null; setReplyTarget(null) }} />}
               <AnnotationTray annotations={annotations} onRemove={(index) => setAnnotations((current) => current.filter((_, position) => position !== index))} />
               <AttachmentTray attachments={attachments} onRemove={removeAttachment} />
+              <ComposerTags text={composer} agents={agents} projects={projects} />
               {(localFile || localFileError) && <div className="composer-file-ref" role="group" aria-label="Attached file">
                 {localFile && <span className="composer-file-chip" title={localFile.path}><Paperclip size={12} aria-hidden="true" /><strong>{localFile.fileName}</strong><small>{formatBytes(localFile.sizeBytes)} · sent as a path</small><button type="button" aria-label={`Remove ${localFile.fileName}`} onClick={() => { setLocalFile(null); setLocalFileError(null) }}><X size={12} aria-hidden="true" /></button></span>}
                 {localFileError && <span className="composer-file-error" role="alert">{localFileError}</span>}
@@ -3659,6 +3660,27 @@ function MentionChip({ agent }: { agent: Agent }) {
   return <span className="mention" style={{ ['--mention' as string]: agentColorHex(agent.color) }} title={`@${who.name}`}>
     {who.professional ? who.logo(16) : <BlobCanvas decorative color={agentColorHex(agent.color)} size={18} mood="idle" look={agentLook(agent)} label={agent.name} />}{who.name}
   </span>
+}
+
+/** An employee named with @ in the draft, as a face and a name (Professional mode shows the provider instead). */
+function ComposerAgentTag({ agent }: { agent: Agent }) {
+  const who = usePeerIdentity(agent, agent.name)
+  return <span className="composer-tag composer-tag-agent" style={{ ['--mention' as string]: agentColorHex(agent.color) }} title={`@${who.name}`}>
+    <MiniBlob agent={agent} name={who.name} size={16} /><span className="composer-tag-name">{who.name}</span>
+  </span>
+}
+
+/** The employees and projects a draft names with @ and #, shown as chips while typing.
+ *  Display only: it reads the draft and never changes the text, the pickers or keystrokes. */
+function ComposerTags({ text, agents, projects }: { text: string; agents: readonly Agent[]; projects: readonly Project[] }) {
+  type Segment = { text: string; agent?: Agent; project?: Project }
+  const chips = splitMentions(text, agents).flatMap((part): Segment[] => part.agent ? [part] : splitProjectTags(part.text, projects)).filter((segment) => segment.agent || segment.project)
+  if (!chips.length) return null
+  return <div className="composer-tags" role="group" aria-label="People and projects named in this draft">
+    {chips.map((segment, index) => segment.agent
+      ? <ComposerAgentTag key={index} agent={segment.agent} />
+      : <span key={index} className="composer-tag composer-tag-project" title={`#${segment.project!.name}`}><ProjectIcon project={segment.project} size={13} /><span className="composer-tag-name">{segment.project!.name}</span></span>)}
+  </div>
 }
 
 function ConversationCrumb({ project, title }: { project: string | null; title: string }) {
