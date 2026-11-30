@@ -19,6 +19,13 @@ Newest first. One entry per lesson: date, area, symptom, root cause with evidenc
 - **Test:** `ui/ComposerTags.mounted.test.tsx` mounts `App`, types into `.composer-box textarea`, and asserts the agent chip (a `canvas.blob-canvas`), a project's emoji icon, another project's `Folder` placeholder, that deleting one token removes only its chip, and that a plain draft shows none.
 - **Gotcha:** a lane worktree may have no `node_modules` at all (not even the junction the 2026-10-26 entry describes). `npx vitest` then fails with `Cannot find package 'vite'`. `cmd /c mklink /J "<lane>\node_modules" "<main checkout>\node_modules"` fixes it; never recurse through the junction when cleaning up.
 
+## 2026-11-30 · UI · A tooltip trigger wrapped around a truncated cell must not be a flex box
+
+- **What:** a cut `td` cell (`RichTable.tsx` `RichCell`; `.rich-cell` caps at 34ch with an ellipsis) now shows its whole value in `Tip` on hover or keyboard focus. Truncation is measured on the element (`scrollWidth > clientWidth`), never guessed from the text's length, and re-checked through one shared `ResizeObserver` plus one window `resize` listener (`watchWidth`), so a 1,000-row table adds no per-cell listeners. A cell that fits renders no Tip and takes no tab stop; a cut one is `tabIndex={0}` with `.rich-cell[tabindex]:focus-visible` for the ring.
+- **Why the wrapper matters:** `.tip` is `display: inline-flex` (`composer.css:246`). A flex item will not shrink below its text's min-content, so wrapping `.rich-cell` in Tip made a narrow column spill past its `td`. Fix: `.tip.rich-cell-tip { display: block }` in `richBlocks.css`. Checked in headless Edge with the real stylesheets: `clientWidth`/`scrollWidth` read 238/443 with and without the wrapper, and neither spills.
+- **Wider bubble:** `Tip` gained `bubbleClassName` (the prop `HelpTip` already had). `.tip-wide` in `tooltipPortal.css` is `max-width: min(420px, calc(100vw - 16px))`, `white-space: pre-wrap`, `overflow-wrap: anywhere`; every other Tip keeps 260 px.
+- **Tests:** happy-dom has no layout. Stub `scrollWidth` on `Element.prototype` but `clientWidth` on `HTMLElement.prototype` (`vi.spyOn(Element.prototype, 'clientWidth')` throws "clientWidth does not exist"). happy-dom's `ResizeObserver` never fires, so the resize test dispatches a window `resize` event. Test: `ui/RichTable.tooltip.mounted.test.tsx`.
+
 ## 2026-11-29 · UI · A row label that never shrinks pushes its own controls out of view
 
 - **Symptom:** at the minimum window width (1000 px) the "Messaged" assignment head ran 87 px past the chat pane and its open/close arrow disappeared (`?busy&settled&scene=team`).
