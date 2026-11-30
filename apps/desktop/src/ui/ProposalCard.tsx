@@ -76,7 +76,7 @@ export function proposalEdits(original: JsonRecord, edited: JsonRecord): JsonRec
 
 export function ProposalCard({ request, managerName = 'The CEO', projects, runtimes = [], siblings = [], onDecided, onError }: {
   request: PermissionRequest
-  /** Other waiting `hire` proposals from the same `propose_hires` call (same groupId), for Hire all. */
+  /** Other waiting proposals in the same group: hire candidates for Hire all, or the tasks of one batch for Approve all. */
   siblings?: readonly PermissionRequest[]
   managerName?: string
   projects: readonly Project[]
@@ -102,6 +102,11 @@ export function ProposalCard({ request, managerName = 'The CEO', projects, runti
   // FIX39 P10: a merge card has no fields to edit; it offers merge, keep or discard.
   const merging = kind === 'merge'
   const hiring = kind === 'hire'
+  // A task assignment can be one of several from the same CEO turn or named batch.
+  const assigning = kind === 'task' && !opening && !issue
+  const groupId = text(draft.groupId)
+  const hireGroup = hiring ? siblings.filter((item) => item.proposal?.kind === 'hire') : []
+  const taskGroup = assigning ? siblings.filter((item) => item.proposal?.kind === 'task') : []
   const mergeFiles = Array.isArray(draft.files) ? draft.files.map(text).filter(Boolean) : []
   const { title, Icon } = updating
     ? { title: kind === 'bot' ? 'Update an employee' : 'Update a project', Icon: Pencil }
@@ -140,11 +145,25 @@ export function ProposalCard({ request, managerName = 'The CEO', projects, runti
     setBusy(true)
     setDecisionError(null)
     try {
-      for (const item of [request, ...siblings]) if (item.proposal?.id) await rpc('proposal.decide', { id: item.proposal.id, decision: 'approve' })
+      for (const item of [request, ...hireGroup]) if (item.proposal?.id) await rpc('proposal.decide', { id: item.proposal.id, decision: 'approve' })
       announceMembersChanged()
       onDecided?.('approve')
     } catch (reason) {
       const message = friendlyErrorText(reason instanceof Error ? reason.message : String(reason))
+      setDecisionError(message)
+      onError?.(message)
+    } finally { setBusy(false) }
+  }
+  const approveAllTasks = async () => {
+    if (!groupId) return
+    setBusy(true)
+    setDecisionError(null)
+    try {
+      await rpc('proposal.decideAll', { groupId })
+      onDecided?.('approve')
+    } catch (reason) {
+      const raw = reason instanceof Error ? reason.message : typeof reason === 'string' ? reason : ''
+      const message = raw ? friendlyErrorText(raw) : 'Could not complete this proposal. Check your connection and try again.'
       setDecisionError(message)
       onError?.(message)
     } finally { setBusy(false) }
@@ -184,7 +203,8 @@ export function ProposalCard({ request, managerName = 'The CEO', projects, runti
           {text(draft.reason) && <p>{text(draft.reason)}</p>}
         </div>
       </div>}
-      {hiring && siblings.length > 0 && <p className="proposal-hint">{siblings.length} more {siblings.length === 1 ? 'candidate is' : 'candidates are'} waiting after this one.</p>}
+      {hiring && hireGroup.length > 0 && <p className="proposal-hint">{hireGroup.length} more {hireGroup.length === 1 ? 'candidate is' : 'candidates are'} waiting after this one.</p>}
+      {assigning && taskGroup.length > 0 && <p className="proposal-hint">{taskGroup.length} more {taskGroup.length === 1 ? 'task is' : 'tasks are'} waiting after this one.</p>}
       {kind === 'project' && !updating && <>
         {field('name', 'Name', { max: 80 })}
         {field('description', 'What it is for', { multiline: true, max: 500 })}
@@ -301,7 +321,8 @@ export function ProposalCard({ request, managerName = 'The CEO', projects, runti
       {needsFolder && <small className="proposal-hint">Choose where the new folder goes, then approve.</small>}
       {merging && <button type="button" className="ghost-button small" disabled={busy} onClick={() => void decide('reject', true)}>Discard</button>}
       <button type="button" className="ghost-button small" disabled={busy} onClick={() => void decide('reject')}>{merging ? 'Keep branch' : hiring ? 'Skip' : 'Reject'}</button>
-      {hiring && siblings.length > 0 && <button type="button" className="secondary-button small" disabled={busy} onClick={() => void hireAll()}>Hire all {siblings.length + 1}</button>}
+      {hiring && hireGroup.length > 0 && <button type="button" className="secondary-button small" disabled={busy} onClick={() => void hireAll()}>Hire all {hireGroup.length + 1}</button>}
+      {assigning && taskGroup.length > 0 && groupId && <button type="button" className="secondary-button small" disabled={busy} onClick={() => void approveAllTasks()}>Approve all {taskGroup.length + 1}</button>}
       <button type="button" className="primary-button small" disabled={busy || needsFolder} onClick={() => void decide('approve')}>{merging ? 'Merge' : hiring ? 'Hire' : 'Approve'}</button>
     </footer>
   </section>

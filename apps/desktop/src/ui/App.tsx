@@ -28,7 +28,7 @@ import { applyEvent, formatUnknownSafe, isPermissionReplyAllowed, labelize, isAu
 import { agentColorHex } from './agentColor'
 import { TeamPage, type TeamTab } from './TeamPage'
 import { announceMembersChanged } from './projectMembers'
-import { hireSiblings } from './proposalGroups'
+import { proposalSiblings } from './proposalGroups'
 import { TeamSidebar } from './TeamSidebar'
 import { RuntimeProblemMarker } from './RuntimeProblemMarker'
 import { AutoRetryNotice, ContextResetDivider, CreatedBotChip, HandoffDialog, DelegationChip, MentionPicker, PlanCard, ProjectPicker, QuestionCard, ReplyChip, SideConversationHeader, UpdateChip, UsageLimitNotice, mentionMatches } from './TeamMessages'
@@ -3412,7 +3412,7 @@ ${fileReferenceText(sentFile)}` : typed
               </article>)}
               {activePermission && waitingWithActive > 1 && <p className="approval-count" role="status">{waitingWithActive} requests are waiting here. They come one at a time.</p>}
               {activePermission && (activePermission.kind === 'proposal'
-                ? <ProposalCard key={activePermission.id} request={activePermission} managerName={managerOf(agents)?.name} projects={projects} runtimes={snapshot?.runtimes ?? []} siblings={hireSiblings(snapshot?.permissions ?? [], activePermission)} onDecided={() => void refresh()} />
+                ? <ProposalCard key={activePermission.id} request={activePermission} managerName={managerOf(agents)?.name} projects={projects} runtimes={snapshot?.runtimes ?? []} siblings={proposalSiblings(snapshot?.permissions ?? [], activePermission)} onDecided={() => void refresh()} />
                 : activePermission.kind === 'question'
                 ? <QuestionCard request={activePermission} onAnswer={(answers) => answerQuestion(activePermission, answers)} onDismiss={() => void answerQuestion(activePermission, null)} />
                 : <ApprovalCard permission={activePermission} focusOnMount={approvalFocusOnMount} onReply={(choice, options) => answerPermission(activePermission, choice, options)} />)}

@@ -2541,6 +2541,14 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     notifyFixtureDaemon('proposal.changed', { id: 'perm-proposal', kind: 'bot', sessionId: teamMainId, status: decision })
     return { id: 'perm-proposal', decision } as T
   }
+  if (method === 'proposal.decideAll' && typeof params.groupId === 'string') {
+    // A scene holds one conversation's cards; the live daemon decides them one by
+    // one, and every waiting card of the group is answered here the same way.
+    const group = params.groupId
+    const cards = (currentSnapshot().permissions ?? []).filter((item) => item.kind === 'proposal' && (item.proposal?.payload as Record<string, unknown> | undefined)?.groupId === group)
+    for (const card of cards) resolveFixturePermission(card, 'approve')
+    return { groupId: group, count: cards.length, skipped: 0, failed: 0, refusal: null } as T
+  }
   if (method === 'usage.analytics') return answerUsageAnalytics(params, flags().get('analytics')) as T
   recordUnknownRpc(method)
   return {} as T

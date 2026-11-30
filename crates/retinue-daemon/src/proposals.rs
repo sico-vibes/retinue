@@ -48,9 +48,10 @@ pub fn tool_schemas() -> Vec<Value> {
             "model":{"type":"string","description":"A model id from that runtime's catalog (optional)."},
             "project":{"type":"string","description":"A project id, exact project name or unique tag to attach the bot to (optional; absent makes a casual bot)."}
         },"required":["name","provider"],"additionalProperties":false}}),
-        json!({"name":"assign_task","description":"Propose a task for one of your bots. It is delivered like message_blob when the user approves: a private side conversation, and the reply comes back here. Nothing is assigned until they approve it.","inputSchema":{"type":"object","properties":{
+        json!({"name":"assign_task","description":"Propose a task for one of your bots. It is delivered like message_blob when the user approves: a private side conversation, and the reply comes back here. Nothing is assigned until they approve it. Tasks from one turn are approved together.","inputSchema":{"type":"object","properties":{
             "bot":{"type":"string","description":"The bot's name or id."},
             "project":{"type":"string","description":"A project id, exact project name or unique tag the task belongs to (optional)."},
+            "group":{"type":"string","description":"A batch name, up to 60 characters. Tasks from different turns that share it are approved together (optional)."},
             "brief":{"type":"string","description":crate::team::BRIEF_LINES}
         },"required":["bot","brief"],"additionalProperties":false}}),
         json!({"name":"project_status","description":"Show a project's bots with their latest conversation title, state and last activity.","inputSchema":{"type":"object","properties":{
@@ -206,9 +207,10 @@ async fn validate_bot(st: &AppState, args: &Value) -> Result<Value, String> {
 
 fn validate_task(args: &Value) -> Result<Value, String> {
     let map = args.as_object().ok_or("the task proposal must be an object.")?;
-    reject_unknown(map, &["bot", "project", "brief", "doneGoal", "reportBack", "topic", "conversation", "botName", "projectName", "role"], "the task proposal")?;
+    reject_unknown(map, &["bot", "project", "brief", "doneGoal", "reportBack", "topic", "conversation", "botName", "projectName", "role", "group", "groupId"], "the task proposal")?;
     let bot = required_str(map, "bot", 80)?;
     let project = optional_str(map, "project", 200)?;
+    let group = optional_str(map, "group", 60)?;
     let brief = required_str(map, "brief", 180_000)?;
     let done = required_str(map, "doneGoal", 4000)?;
     let report = required_str(map, "reportBack", 4000)?;
@@ -217,7 +219,7 @@ fn validate_task(args: &Value) -> Result<Value, String> {
     // Orchestration, B2: the lane, shape-checked here (the tool edge names the
     // lanes it knows) and stored on the ledger row when the task is delivered.
     let role = crate::orchestrator::role_arg(args, "role", &[])?;
-    Ok(json!({"bot":bot,"project":project,"brief":brief,"doneGoal":done,"reportBack":report,"topic":topic,"conversation":conversation,"role":role}))
+    Ok(json!({"bot":bot,"project":project,"group":group,"brief":brief,"doneGoal":done,"reportBack":report,"topic":topic,"conversation":conversation,"role":role}))
 }
 
 /// FIX39 item 19: a permission change for one side conversation. Full access is
@@ -321,6 +323,14 @@ pub async fn assign_task(st: &AppState, session_id: &str, args: &Value) -> Resul
     if let Some(project) = payload["project"].as_str().filter(|project| !project.is_empty()) {
         detail = format!("{project}: {detail}");
     }
+    // The owner assigns several tasks at once: cards from one turn (or one named
+    // batch, which can span turns) share a groupId, so they are approved together
+    // and the CEO gets one notice for the batch.
+    let group = payload["group"].as_str().unwrap_or("").trim().to_owned();
+    let group_id = if group.is_empty() {
+        st.active_turns.lock().await.get(session_id).cloned().filter(|turn| !turn.is_empty()).unwrap_or_else(|| session_id.to_owned())
+    } else { group };
+    payload["groupId"] = json!(group_id);
     let id = create_proposal(st, session_id, &manager, "task", payload, format!("Assign a task to {bot}"), Some(detail)).await?;
     Ok(waiting(&id))
 }
@@ -922,6 +932,114 @@ async fn post_note(st: &AppState, session_id: &str, text: &str, id: &str, kind: 
     crate::team::note(st, session_id, text, json!({"kind":"proposal","proposalId":id,"proposalKind":kind,"decision":decision})).await;
 }
 
+/// Whether every card of a proposal group has been decided. `proposal.decide`
+/// holds the decision lock here, so no other card of the group can be
+/// mid-decision.
+fn proposal_group_settled(st: &AppState, kind: &str, group_id: &str) -> bool {
+    !st.db.proposals_pending().unwrap_or_default().iter()
+        .any(|row| row["kind"] == kind && row["payload"]["groupId"].as_str() == Some(group_id))
+}
+
+/// The employees a hire group approved, oldest card first, as
+/// (proposalId, agentId, name). Each decided row keeps its result, so the hire's
+/// own result names it.
+fn approved_group_hires(st: &AppState, group_id: &str) -> Vec<(String, String, String)> {
+    let mut hires: Vec<(String, String, String, String, String)> = Vec::new();
+    for row in st.db.proposals_recent_decisions(50).unwrap_or_default() {
+        if row["kind"].as_str() != Some("hire") || row["status"].as_str() != Some("approved") { continue; }
+        if row["payload"]["groupId"].as_str() != Some(group_id) { continue; }
+        let Some(id) = row["id"].as_str().filter(|id| !id.is_empty()) else { continue };
+        let Ok(stored) = st.db.proposal_get(id) else { continue };
+        let result = &stored["result"];
+        let agent_id = result["agentId"].as_str().or_else(|| stored["payload"]["agentId"].as_str()).unwrap_or("").to_owned();
+        let name = result["agent"]["name"].as_str().filter(|name| !name.is_empty())
+            .or_else(|| stored["payload"]["nickname"].as_str())
+            .unwrap_or("an employee").to_owned();
+        let created = stored["createdAt"].as_str().unwrap_or("").to_owned();
+        let decided = stored["decidedAt"].as_str().unwrap_or("").to_owned();
+        hires.push((created, decided, id.to_owned(), agent_id, name));
+    }
+    hires.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    hires.into_iter().map(|(_, _, id, agent_id, name)| (id, agent_id, name)).collect()
+}
+
+/// The tasks a task group approved, oldest card first, as (proposalId, bot).
+/// The delivered task's result names the bot it went to.
+fn approved_group_tasks(st: &AppState, group_id: &str) -> Vec<(String, String)> {
+    let mut tasks: Vec<(String, String, String, String)> = Vec::new();
+    for row in st.db.proposals_recent_decisions(50).unwrap_or_default() {
+        if row["kind"].as_str() != Some("task") || row["status"].as_str() != Some("approved") { continue; }
+        if row["payload"]["groupId"].as_str() != Some(group_id) { continue; }
+        let Some(id) = row["id"].as_str().filter(|id| !id.is_empty()) else { continue };
+        let Ok(stored) = st.db.proposal_get(id) else { continue };
+        let bot = stored["result"]["bot"].as_str().filter(|bot| !bot.is_empty())
+            .or_else(|| stored["payload"]["botName"].as_str())
+            .unwrap_or("a bot").to_owned();
+        let created = stored["createdAt"].as_str().unwrap_or("").to_owned();
+        let decided = stored["decidedAt"].as_str().unwrap_or("").to_owned();
+        tasks.push((created, decided, id.to_owned(), bot));
+    }
+    tasks.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    tasks.into_iter().map(|(_, _, id, bot)| (id, bot)).collect()
+}
+
+/// "one", "one and two", "one, two and three": a list the way a sentence reads.
+fn and_list(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first, second] => format!("{first} and {second}"),
+        _ => { let (last, rest) = names.split_last().expect("a non-empty list"); format!("{} and {last}", rest.join(", ")) }
+    }
+}
+
+/// The distinct names in order, so five tasks for one bot name it once.
+fn distinct_names(names: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for name in names { if !out.contains(&name) { out.push(name); } }
+    out
+}
+
+/// One notice per proposal group, posted when its last pending card is decided.
+/// Hires name every employee the group hired; tasks name the bots and the count.
+/// A group of one task keeps the card's own summary ("started a task for Ada").
+/// Returns false when there is nothing to say, so the caller falls back to the
+/// card's own notice.
+async fn post_group_note(st: &AppState, session_id: &str, triggered_by: &str, kind: &str, group_id: &str, payload: &Value, summary: Option<&str>) -> bool {
+    let (text, meta) = match kind {
+        "hire" => {
+            let hires = approved_group_hires(st, group_id);
+            let names: Vec<String> = hires.iter().map(|(_, _, name)| name.clone()).collect();
+            let agent_ids: Vec<String> = hires.iter().map(|(_, agent_id, _)| agent_id.clone()).collect();
+            if names.is_empty() { return false; }
+            // The notice is about the approvals, so its card is the last approved
+            // hire even when a rejected card was the one that closed the group.
+            let proposal_id = hires.last().map(|(id, _, _)| id.as_str()).unwrap_or(triggered_by);
+            let project_name = payload["projectName"].as_str().unwrap_or("the project");
+            (format!("Approved: hired {} into {project_name}", and_list(&names)), json!({
+                "kind":"proposal","proposalId":proposal_id,"proposalKind":"hire","decision":"approved",
+                "agentIds":agent_ids,"names":names,"projectName":project_name
+            }))
+        }
+        "task" => {
+            let tasks = approved_group_tasks(st, group_id);
+            if tasks.is_empty() { return false; }
+            let count = tasks.len();
+            let bots = distinct_names(tasks.iter().map(|(_, bot)| bot.clone()).collect());
+            let proposal_id = tasks.last().map(|(id, _)| id.as_str()).unwrap_or(triggered_by);
+            let text = match summary.filter(|_| count == 1) {
+                Some(summary) => format!("Approved: {summary}"),
+                None if count == 1 => format!("Approved: assigned 1 task to {}", and_list(&bots)),
+                None => format!("Approved: assigned {count} tasks to {}", and_list(&bots)),
+            };
+            (text, json!({"kind":"proposal","proposalId":proposal_id,"proposalKind":"task","decision":"approved"}))
+        }
+        _ => return false,
+    };
+    crate::team::note(st, session_id, &text, meta).await;
+    true
+}
+
 /// `proposal.decide { id, decision, edits? }`.
 pub async fn decide(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
     let id = p["id"].as_str().map(str::trim).filter(|id| !id.is_empty()).ok_or_else(|| invalid("id is required.".into()))?;
@@ -939,6 +1057,9 @@ pub async fn decide(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
         merge_payload(&mut payload, edits);
     }
     let decided_at = iso(Utc::now());
+    // Cards from one `propose_hires` call or one CEO turn share a group: they get
+    // one notice for the whole group, posted when the last of them is decided.
+    let group_id = if matches!(kind.as_str(), "hire" | "task") { payload["groupId"].as_str().filter(|group| !group.is_empty()).map(str::to_owned) } else { None };
     if decision == "reject" {
         // FIX39 P10 audit F3: discarding a copy the task is still editing would
         // race the bot and leave an orphan folder. Refuse and leave the card
@@ -970,6 +1091,11 @@ pub async fn decide(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
             }
         }
         post_note(st, &session_id, &note, id, &kind, "rejected").await;
+        // A rejected last card still closes its group: the cards approved before
+        // it were waiting for this decision and are named in the one notice.
+        if let Some(group_id) = group_id.as_deref().filter(|group| proposal_group_settled(st, &kind, group)) {
+            post_group_note(st, &session_id, id, &kind, group_id, &payload, None).await;
+        }
         st.emit("permission.resolved", json!({"permissionId": id, "choice": "reject", "status": "rejected"})).await;
         st.emit("proposal.changed", json!({"id":id,"kind":kind,"sessionId":session_id,"status":"rejected","result":Value::Null,"decidedAt":decided_at})).await;
         return Ok(json!({"id": id, "decision": "rejected"}));
@@ -981,10 +1107,45 @@ pub async fn decide(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
     if !st.db.proposal_decide(id, "approved", Some(&result), "approve", &decided_at).map_err(agent_error)? {
         return Err(derr("conflict", "That proposal has already been decided.", StatusCode::CONFLICT));
     }
-    post_note(st, &session_id, &format!("Approved: {summary}"), id, &kind, "approved").await;
+    // One notice per group: quiet until its last pending card is decided, then
+    // name every employee hired or every task assigned. A single-card group
+    // behaves as before because the reading returns its one card.
+    match group_id.as_deref().filter(|group| proposal_group_settled(st, &kind, group)) {
+        Some(group_id) => {
+            if !post_group_note(st, &session_id, id, &kind, group_id, &payload, Some(&summary)).await {
+                post_note(st, &session_id, &format!("Approved: {summary}"), id, &kind, "approved").await;
+            }
+        }
+        None if group_id.is_some() => {}
+        None => post_note(st, &session_id, &format!("Approved: {summary}"), id, &kind, "approved").await,
+    }
     st.emit("permission.resolved", json!({"permissionId": id, "choice": "approve", "status": "resolved"})).await;
     st.emit("proposal.changed", json!({"id":id,"kind":kind,"sessionId":session_id,"status":"approved","result":result,"decidedAt":decided_at})).await;
     Ok(json!({"id": id, "decision": "approved", "result": result}))
+}
+
+/// `proposal.decideAll { groupId }`: approve every waiting card of one group in
+/// creation order. Each card goes through `decide`, so it takes the same
+/// `proposal_decision` mutex and runs the same apply path; a card another caller
+/// already decided is skipped, and a refusal is reported while the rest are still
+/// tried. Answers with the counts and the first refusal.
+pub async fn decide_all(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
+    let group_id = p["groupId"].as_str().map(str::trim).filter(|group| !group.is_empty()).ok_or_else(|| invalid("groupId is required.".into()))?;
+    // `proposals_pending` is oldest first, which is the card order on screen.
+    let ids: Vec<String> = st.db.proposals_pending().unwrap_or_default().into_iter()
+        .filter(|row| row["payload"]["groupId"].as_str() == Some(group_id))
+        .filter_map(|row| row["id"].as_str().map(str::to_owned))
+        .collect();
+    let (mut count, mut skipped, mut failed) = (0, 0, 0);
+    let mut refusal: Option<String> = None;
+    for id in &ids {
+        match decide(st, &json!({"id": id, "decision": "approve"})).await {
+            Ok(_) => count += 1,
+            Err(error) if error.1.code == "conflict" => skipped += 1,
+            Err(error) => { failed += 1; if refusal.is_none() { refusal = Some(error.1.message.clone()); } }
+        }
+    }
+    Ok(json!({"groupId": group_id, "count": count, "skipped": skipped, "failed": failed, "refusal": refusal}))
 }
 
 /// Expire proposals whose 24 hours have lapsed. Called from the same periodic

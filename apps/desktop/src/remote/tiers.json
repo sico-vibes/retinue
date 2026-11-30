@@ -828,6 +828,13 @@
       "params": null
     },
     {
+      "method": "proposal.decideAll",
+      "class": "approve",
+      "minTier": "operator",
+      "why": "Approves every waiting card of one proposal group one at a time, as proposal.decide does; only when the host allows approvals from remote.",
+      "params": null
+    },
+    {
       "method": "settings.set",
       "class": "never",
       "minTier": null,
