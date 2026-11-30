@@ -12,6 +12,13 @@ Newest first. One entry per lesson: date, area, symptom, root cause with evidenc
 - **Test:** `ui/ProposalNoticeChip.mounted.test.tsx` mocks `BlobCanvas` and pins both paths (with and without `agentIds`).
 - **Avoid:** making the chip a `<button>` with an action; `CreatedBotChip` opens the bot, but a hire notice has no safe target.
 
+## 2026-11-30 · Composer · Draft chips read the text, they never change it
+
+- **What:** the composer shows the `@Employee` and `#Project` tokens in its draft as chips above the box, the way sent messages do. `ComposerTags` in `ui/App.tsx` (rendered next to `AttachmentTray`) splits the live `composer` text with `splitMentions` then `splitProjectTags`, and draws `MiniBlob` (now exported from `ui/TeamMessages.tsx`) and `ProjectIcon` (its `Folder` placeholder when the project has no icon or favicon). Styles are `.composer-tags`/`.composer-tag` in `ui/composer.css`.
+- **Why it stays display-only:** the chips are derived from the `composer` state on every render, so they appear and disappear with their tokens and cannot alter what is sent, the pickers (`mentionQuery`/`hashQuery`) or keystroke handling. Never make a chip an editor: no mutation, no extra state.
+- **Test:** `ui/ComposerTags.mounted.test.tsx` mounts `App`, types into `.composer-box textarea`, and asserts the agent chip (a `canvas.blob-canvas`), a project's emoji icon, another project's `Folder` placeholder, that deleting one token removes only its chip, and that a plain draft shows none.
+- **Gotcha:** a lane worktree may have no `node_modules` at all (not even the junction the 2026-10-26 entry describes). `npx vitest` then fails with `Cannot find package 'vite'`. `cmd /c mklink /J "<lane>\node_modules" "<main checkout>\node_modules"` fixes it; never recurse through the junction when cleaning up.
+
 ## 2026-11-29 · UI · A row label that never shrinks pushes its own controls out of view
 
 - **Symptom:** at the minimum window width (1000 px) the "Messaged" assignment head ran 87 px past the chat pane and its open/close arrow disappeared (`?busy&settled&scene=team`).

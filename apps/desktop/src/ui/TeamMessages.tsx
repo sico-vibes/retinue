@@ -14,7 +14,7 @@ import { useEntityNoun } from './vocabulary'
 import { FileMentionOptions, type FileMatch } from './ProjectSearch'
 import { ProjectIcon } from './ProjectIcon'
 
-function MiniBlob({ agent, name, size = 18 }: { agent: Agent | null | undefined; name: string; size?: number }) {
+export function MiniBlob({ agent, name, size = 18 }: { agent: Agent | null | undefined; name: string; size?: number }) {
   const who = usePeerIdentity(agent, name)
   if (who.professional) return <>{who.logo(size)}</>
   return agent
