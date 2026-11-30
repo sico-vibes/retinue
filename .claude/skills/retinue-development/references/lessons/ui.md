@@ -35,6 +35,13 @@ Newest first. One entry per lesson: date, area, symptom, root cause with evidenc
 - **Tests:** `teamSelectors.test.ts` "counts every conversation for presence, not only the main one"; `TeamSidebar.presence.mounted.test.tsx` (Working with a live timer, Needs you, Sleeping from an old main only, main preview kept while a newer finished session keeps the blob awake); `ProjectsSidebar.mounted.test.tsx` "shows Working for an employee working in a side conversation it does not list".
 - **Still stale:** the companion's sound cue (`App.tsx` `companionStatus.mood`) and its `activityLabel` prop still come from the selected session; the blob and status line are fixed, the cue is not.
 
+## 2026-11-30 · UI · A group action on a proposal card must be kind-filtered, and the siblings come from one helper
+
+- **What it is:** `ui/proposalGroups.ts` finds the other waiting cards of a group by `payload.groupId`: `proposalSiblings` (any kind) feeds `App.tsx`'s `<ProposalCard siblings=…>`, and `hireSiblings` keeps the old `propose_hires` reading for existing callers. The card itself picks the action by kind: "Hire all N" loops `proposal.decide` per hire and refreshes members; "Approve all N" (`task` cards that are not `action: open`/`issue`) makes one `proposal.decideAll { groupId }` call.
+- **Why the filter matters:** once task groups exist, a same-group list can hold both kinds if a name ever collides. `ProposalCard` filters `siblings` by `proposal.kind` before counting, or "Hire all" would try to post a task card and the count would overstate the batch. `proposalSiblings` also requires the same `sessionId`, because a named task group can repeat in another CEO conversation.
+- **Test shape:** `ProposalCard.mounted.test.tsx` mounts with a `siblings` prop (`mountWithSiblings`) and asserts two task cards show `Approve all 2` and that one `proposal.decideAll` call is made. The mounted test mocks `../tauri`'s `rpc`, so reset it in `beforeEach` and set `mockResolvedValue` before the click.
+- **Setup gotcha:** this worktree may have no `node_modules`; `npm ci` at the repo root installs from the lockfile (no dependency change) instead of borrowing another lane's folder.
+
 ## 2026-11-29 · UI · A row label that never shrinks pushes its own controls out of view
 
 - **Symptom:** at the minimum window width (1000 px) the "Messaged" assignment head ran 87 px past the chat pane and its open/close arrow disappeared (`?busy&settled&scene=team`).

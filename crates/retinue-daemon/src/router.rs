@@ -771,6 +771,7 @@ pub(crate) async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Va
             Ok(result)
         }
         "proposal.decide" => crate::proposals::decide(st, &p).await,
+        "proposal.decideAll" => crate::proposals::decide_all(st, &p).await,
         // Wave 12, part A: the rules "Always allow" saved, and their removal. Both
         // are host-only (`never` in remote/tiers.json): the list names the owner's
         // projects and commands.

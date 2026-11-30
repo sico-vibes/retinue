@@ -195,6 +195,88 @@ async fn the_ceo_proposes_hires_as_one_group_and_approval_hires() {
     assert_eq!(refused["isError"], true);
 }
 
+/// A CEO conversation and one pending hire group of three cards in a new project.
+async fn a_pending_hire_group() -> (AppState, Vec<Value>) {
+    let (st, _events) = state();
+    let project = a_project(&st, "Waveora");
+    let boss = dispatch(&st, "manager.ensure", json!({"runtimeId":"rt-test"})).await.unwrap()["manager"].clone();
+    let boss_id = boss["id"].as_str().unwrap().to_owned();
+    st.db.create_session_for_agent("ceo-main", "rt-test", "codex", ".", "CEO", Some(&boss_id)).unwrap();
+    st.db.update_session_state("ceo-main", "idle").unwrap();
+    let text = call_tool(&st, "ceo-main", "propose_hires", json!({"project":project,"candidates":[
+        {"preset":"wu","reason":"Full-stack"},
+        {"preset":"ada","reason":"Backend"},
+        {"preset":"wolfie","reason":"Frontend"}
+    ]})).await;
+    assert_ne!(text["isError"], true, "{text}");
+    let pending = st.db.proposals_pending().unwrap();
+    assert_eq!(pending.len(), 3, "one card per candidate");
+    (st, pending)
+}
+
+/// The hire notices in the CEO's conversation: one per hire group, never per card.
+fn hire_notices(st: &AppState) -> Vec<Value> {
+    st.db.session_detail("ceo-main").unwrap()["messages"].as_array().cloned().unwrap_or_default()
+        .into_iter()
+        .filter(|message| message["role"] == "notice" && message["meta"]["kind"] == "proposal" && message["meta"]["proposalKind"] == "hire")
+        .collect()
+}
+
+#[tokio::test]
+async fn hire_group_proposals_post_one_notice_naming_every_hire() {
+    let (st, pending) = a_pending_hire_group().await;
+    let mut hired_ids = Vec::new();
+    for row in &pending {
+        let decided = dispatch(&st, "proposal.decide", json!({"id":row["id"],"decision":"approve"})).await.unwrap();
+        hired_ids.push(decided["result"]["agentId"].as_str().unwrap().to_owned());
+        if hired_ids.len() < pending.len() {
+            assert!(hire_notices(&st).is_empty(), "no per-card notice while the group still has a waiting card");
+        }
+    }
+    // The whole group was approved: exactly one notice, naming all three hires.
+    let notices = hire_notices(&st);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    let message = &notices[0];
+    let meta = &message["meta"];
+    assert_eq!(meta["decision"], "approved");
+    assert_eq!(meta["proposalKind"], "hire");
+    assert!(meta["proposalId"].is_string(), "an approved hire's card is named");
+    assert!(pending.iter().any(|row| row["id"] == meta["proposalId"]), "the proposal id belongs to this group");
+    assert_eq!(meta["projectName"], "Waveora");
+    let names = meta["names"].as_array().unwrap().iter().map(|name| name.as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    assert_eq!(names.len(), 3);
+    let mut sorted_names = names.clone();
+    sorted_names.sort();
+    assert_eq!(sorted_names, vec!["Ada".to_owned(), "Wolfie".to_owned(), "Wu".to_owned()]);
+    let ids = meta["agentIds"].as_array().unwrap().iter().map(|id| id.as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    let mut sorted_ids = ids.clone();
+    sorted_ids.sort();
+    hired_ids.sort();
+    assert_eq!(sorted_ids, hired_ids, "each agent id comes from that hire's own result");
+    let content = message["content"].as_str().unwrap();
+    assert_eq!(content, format!("Approved: hired {}, {} and {} into Waveora", names[0], names[1], names[2]), "one sentence names every hire");
+    // Exactly one notice in the whole conversation: no per-card hire notices.
+    assert_eq!(st.db.session_detail("ceo-main").unwrap()["messages"].as_array().unwrap().iter().filter(|message| message["role"] == "notice").count(), 1, "one notice, not one per card");
+}
+
+#[tokio::test]
+async fn hire_group_proposals_wait_for_the_last_card_before_the_notice() {
+    let (st, pending) = a_pending_hire_group().await;
+    for row in &pending[..2] {
+        dispatch(&st, "proposal.decide", json!({"id":row["id"],"decision":"approve"})).await.unwrap();
+    }
+    assert_eq!(st.db.proposals_pending().unwrap().len(), 1, "one card is still waiting");
+    assert!(hire_notices(&st).is_empty(), "two of three approvals post no notice yet");
+    // The third decision closes the group and posts the one notice.
+    let decided = dispatch(&st, "proposal.decide", json!({"id":pending[2]["id"],"decision":"approve"})).await.unwrap();
+    assert_eq!(decided["decision"], "approved");
+    let notices = hire_notices(&st);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    let names = notices[0]["meta"]["names"].as_array().unwrap();
+    assert_eq!(names.len(), 3, "every hire of the group is named");
+    for name in ["Wu", "Ada", "Wolfie"] { assert!(names.iter().any(|listed| listed == name), "{names:?}"); }
+}
+
 #[tokio::test]
 async fn list_presets_filters_and_is_read_only() {
     let (st, _events) = state();

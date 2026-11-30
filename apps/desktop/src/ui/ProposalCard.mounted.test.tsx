@@ -34,6 +34,13 @@ async function mountWith(request: PermissionRequest, projects: readonly Project[
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
   await act(async () => { root!.render(<ProposalCard request={request} managerName="Max" projects={projects} />) })
 }
+/** Mounts the card with the other waiting proposals of its group. */
+async function mountWithSiblings(request: PermissionRequest, siblings: PermissionRequest[]) {
+  if (root) act(() => root!.unmount())
+  host?.remove()
+  host = document.createElement('div'); document.body.append(host); root = createRoot(host)
+  await act(async () => { root!.render(<ProposalCard request={request} managerName="Max" projects={[]} siblings={siblings} />) })
+}
 const proposal = (kind: string, payload: Record<string, unknown>): PermissionRequest => ({ id: 'perm-1', sessionId: 's', runtimeId: 'rt', status: 'pending', kind: 'proposal', choices: ['approve', 'reject'], proposal: { id: 'prop-1', kind, payload } })
 
 describe('proposal helpers', () => {
@@ -219,4 +226,27 @@ it('does not open a rejected proposal', async () => {
   await mount(proposal('task', { action: 'open', conversation: 'side-1', title: 'Research' }))
   await act(async () => { button('Reject').click() })
   expect(h.setActiveSession).not.toHaveBeenCalled()
+})
+
+// Task batches: several tasks from one CEO turn (or one named group) are approved
+// with one call, instead of clicking each card.
+describe('task groups', () => {
+  const task = (id: string, groupId: string): PermissionRequest => ({ id, sessionId: 's', runtimeId: 'rt', status: 'pending', kind: 'proposal', choices: ['approve', 'reject'], proposal: { id, kind: 'task', payload: { bot: 'Worker', brief: 'Fix the build', doneGoal: 'The build passes', reportBack: 'Results', groupId } } })
+
+  it('shows Approve all for the group and makes one proposal.decideAll call', async () => {
+    const one = task('t1', 'waveora-fixes')
+    await mountWithSiblings(one, [task('t2', 'waveora-fixes')])
+    const all = button('Approve all 2')
+    expect(all).toBeTruthy()
+    h.rpc.mockResolvedValue({ groupId: 'waveora-fixes', count: 2, skipped: 0, failed: 0, refusal: null })
+    await act(async () => { all.click() })
+    await flush()
+    expect(h.rpc).toHaveBeenCalledTimes(1)
+    expect(h.rpc).toHaveBeenCalledWith('proposal.decideAll', { groupId: 'waveora-fixes' })
+  })
+
+  it('offers no group action for a single task', async () => {
+    await mountWithSiblings(task('t1', 'solo-batch'), [])
+    expect(button('Approve all 1')).toBeUndefined()
+  })
 })

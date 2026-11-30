@@ -7672,6 +7672,59 @@ async fn approving_a_bot_proposal_creates_the_edited_bot_and_assign_task_matches
 }
 
 #[tokio::test]
+async fn task_group_proposals_share_one_group_and_decide_all_approves_them() {
+    let (st, _rx, _data, _boss, _worker) = proposal_state().await;
+    st.db.set_setting("exec_gate.codex.instructions", &json!(true)).unwrap();
+    let before = st.db.session_list(false).unwrap().len();
+    for (index, topic) in ["One", "Two", "Three"].iter().enumerate() {
+        let response = call_tool(&st, "boss-main", "assign_task", json!({
+            "bot":"Worker","brief":format!("Task {index}"),"doneGoal":"The task is done","reportBack":"Results","topic":topic,"group":"waveora-fixes"
+        })).await;
+        assert_ne!(response["isError"], true, "{response}");
+    }
+    // Three cards, one group, one groupId.
+    let tasks: Vec<Value> = st.db.proposals_pending().unwrap().into_iter().filter(|row| row["kind"] == "task").collect();
+    assert_eq!(tasks.len(), 3, "one card per task");
+    for row in &tasks { assert_eq!(row["payload"]["groupId"], "waveora-fixes", "the whole batch shares one group"); }
+    let ids: Vec<String> = tasks.iter().map(|row| row["id"].as_str().unwrap().to_owned()).collect();
+    // One call approves them all, in card order, through the decision mutex.
+    let answer = dispatch(&st, "proposal.decideAll", json!({"groupId":"waveora-fixes"})).await.unwrap();
+    assert_eq!(answer["count"], 3, "{answer}");
+    assert_eq!(answer["skipped"], 0);
+    assert_eq!(answer["refusal"], Value::Null);
+    for id in &ids { assert_eq!(st.db.proposal_get(id).unwrap()["status"], "approved"); }
+    assert_eq!(st.db.session_list(false).unwrap().len(), before + 3, "one side conversation per task");
+    // One notice for the batch, naming the count and the bot, never one per card.
+    let messages = st.db.session_detail("boss-main").unwrap()["messages"].as_array().cloned().unwrap_or_default();
+    let notices: Vec<&Value> = messages.iter().filter(|message| message["role"] == "notice" && message["meta"]["proposalKind"] == "task").collect();
+    assert_eq!(notices.len(), 1, "{messages:?}");
+    assert_eq!(notices[0]["content"], "Approved: assigned 3 tasks to Worker");
+    assert_eq!(notices[0]["meta"]["decision"], "approved");
+}
+
+#[tokio::test]
+async fn a_task_group_of_one_proposal_still_posts_its_single_notice() {
+    let (st, _rx, _data, _boss, _worker) = proposal_state().await;
+    let response = call_tool(&st, "boss-main", "assign_task", json!({"bot":"Worker","brief":"Only task","doneGoal":"Task done","reportBack":"Results","topic":"Solo","group":"solo-batch"})).await;
+    assert_ne!(response["isError"], true, "{response}");
+    let pending = st.db.proposals_pending().unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0]["payload"]["groupId"], "solo-batch");
+    let answer = dispatch(&st, "proposal.decideAll", json!({"groupId":"solo-batch"})).await.unwrap();
+    assert_eq!(answer["count"], 1, "{answer}");
+    let messages = st.db.session_detail("boss-main").unwrap()["messages"].as_array().cloned().unwrap_or_default();
+    let notices: Vec<&Value> = messages.iter().filter(|message| message["role"] == "notice" && message["meta"]["proposalKind"] == "task").collect();
+    assert_eq!(notices.len(), 1, "a group of one still says what happened: {messages:?}");
+    let content = notices[0]["content"].as_str().unwrap();
+    assert!(content.starts_with("Approved: ") && content.contains("Worker"), "{content}");
+    // With no group named, the CEO turn that asked is the group.
+    st.active_turns.lock().await.insert("boss-main".into(), "turn-42".into());
+    let _ = call_tool(&st, "boss-main", "assign_task", json!({"bot":"Worker","brief":"Turn task","doneGoal":"Task done","reportBack":"Results","topic":"Next"})).await;
+    let next = st.db.proposals_pending().unwrap().into_iter().find(|row| row["payload"]["brief"] == "Turn task").unwrap();
+    assert_eq!(next["payload"]["groupId"], "turn-42", "the turn that asked groups its cards");
+}
+
+#[tokio::test]
 async fn lapsed_proposals_expire_after_a_day_and_cannot_be_decided() {
     let (st, mut events, _data, _boss, _worker) = proposal_state().await;
     let _ = call_tool(&st, "boss-main", "propose_project", json!({"name":"Slow","folder":{"mode":"new"}})).await;
