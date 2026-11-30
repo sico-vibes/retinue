@@ -22,7 +22,7 @@ import { McpMark } from './McpMark'
 import type { MembersByProject } from './projectMembers'
 import { shortTime } from './rosterSelectors'
 import { attentionOrder, attentionRank } from './sidebarOrder'
-import { activityAt, isManager, isSideSession, projectOfSession, sessionIsBusy } from './teamSelectors'
+import { activityAt, agentIsBusy, isManager, isSideSession, projectOfSession, sessionIsBusy } from './teamSelectors'
 import { TeamMenu, type MenuItem } from './TeamSidebar'
 import { latestTurnStop, turnStopCopy } from './conversation'
 import { useTooltip } from './useTooltip'
@@ -189,8 +189,8 @@ export function ProjectsSidebar({ agents, projects, sessions, members = null, se
               const rowKey = `${block.key}:${agent.id}`
               const holdsSelection = recent.some((session) => session.id === selectedSessionId)
               const expanded = recent.length > 0 && (folds.get(rowKey) ?? holdsSelection)
-              const working = list.some((session) => sessionIsBusy(session))
-              const needsYou = list.some((session) => approvalSessionIds?.has(session.id))
+              const working = agentIsBusy(sessions, agent.id)
+              const needsYou = sessions.some((session) => session.agentId === agent.id && !session.archived && (approvalSessionIds?.has(session.id) || String(session.state ?? '') === 'waiting_permission'))
               return <li key={agent.id} role="none" className="ps-bot-item">
                 <div className={`ps-bot marquee-host${holdsSelection ? ' selected' : ''}`}>
                   <button type="button" role="treeitem" aria-expanded={recent.length ? expanded : undefined} className="ps-bot-main" onClick={() => { if (!latest) { onStartInProject(agent, block.project?.id ?? null); return } if (!expanded) setOpenFor(rowKey, true); onOpenConversation(agent, latest) }} title={latest ? undefined : `Start a conversation with ${agent.name}`}>

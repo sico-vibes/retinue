@@ -40,7 +40,7 @@ import { CompanionMachineBots } from './MachineConversation'
 import { MachineBadge } from './MachineBots'
 import { CompanionFleetChip, SubbotCount } from './SubbotViews'
 import { repositoryRefreshKey, useSessionRepository } from './sessionRepository'
-import { mainSessionFor, projectOfSession } from './teamSelectors'
+import { isSideSession, mainSessionFor, presenceSessionFor, projectOfSession } from './teamSelectors'
 import { effectiveApprovalMode } from '../approvalContract'
 import { activeAgents, runtimeUsable } from './rosterSelectors'
 import { ApprovalPill } from './approvalUi'
@@ -162,9 +162,15 @@ export function Companion({ suggestion, dismissSuggestion, sendShortcut = 'enter
   const clock = useClock(10_000)
   // Wave 13: Claude Code sessions the owner started outside Retinue, when watching is on.
   const outsideSessions = useOutsideSessions(connected)
-  const derived = deriveCompanionStatus({ connected, runtime, session, permissionPending: !!permission, composing: !!draft.trim(), now: clock })
+  // A delegated task runs in a side conversation, so while it works the employee's own conversation is idle. Read the
+  // newest conversation of this employee for the status, or the companion says Sleeping beside running work
+  // (30 November 2026). The side pane keeps its own header; this only changes the status line and the blob's mood.
+  const presence = agent && session && session.agentId === agent.id && !isSideSession(session) ? presenceSessionFor(sessions, agent.id) : null
+  const presenceMoved = !!presence && presence.id !== session?.id
+  const statusSession = presenceMoved ? presence : session
+  const derived = deriveCompanionStatus({ connected, runtime, session: statusSession, permissionPending: !!permission, composing: !!draft.trim(), now: clock })
   const displayMood = derived.mood
-  const activity = derived.mood === 'listening' ? derived.label : activityLabel
+  const activity = derived.mood === 'listening' || presenceMoved ? derived.label : activityLabel
   const fileStage = dropActive ? 'drop' : preparingFile ? 'preparing' : fileError ? 'error' : droppedFile ? (sending ? 'sending' : 'ready') : undefined
   const fsmRef = useRef<CompanionFsm | null>(null)
   const capsuleRef = useRef<HTMLDivElement>(null)

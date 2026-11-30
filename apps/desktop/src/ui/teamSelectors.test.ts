@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Agent, Project, Session } from '../types'
-import { ancestorIds, conversationPlaceName, conversationPreview, conversationTree, groupAgentsByProject, isWaitingDelegation, leaderOf, mainSessionFor, mentionedAgents, mentionQuery, hashQuery, leaveProjectStep, projectMatches, projectNamedInText, sessionIsLimited, sideSessionsFor, sidebarSubtitle, splitMentions, splitReferences } from './teamSelectors'
+import { ancestorIds, agentIsBusy, agentWaitingForPermission, busySessionFor, conversationPlaceName, conversationPreview, conversationTree, groupAgentsByProject, isWaitingDelegation, leaderOf, mainSessionFor, mentionedAgents, mentionQuery, hashQuery, leaveProjectStep, presenceSessionFor, projectMatches, projectNamedInText, sessionIsLimited, sideSessionsFor, sidebarSubtitle, splitMentions, splitReferences } from './teamSelectors'
 
 const agent = (id: string, name: string, extra: Partial<Agent> = {}): Agent => ({ id, name, description: '', instructions: '', color: 'mint', runtimeId: 'rt', model: null, thinking: null, serviceTier: null, customArgs: [], customEnv: {}, maxConcurrency: 1, defaultProject: null, sortOrder: 0, archived: false, createdAt: '2026-10-01T00:00:00Z', updatedAt: '2026-10-01T00:00:00Z', ...extra })
 const session = (id: string, extra: Partial<Session> = {}): Session => ({ id, runtimeId: 'rt', updatedAt: '2026-10-01T00:00:00Z', ...extra })
@@ -76,6 +76,27 @@ describe('team selectors', () => {
     ]
     expect(mainSessionFor(sessions, 'a')?.id).toBe('main')
     expect(mainSessionFor([sessions[1]], 'a')).toBeNull()
+  })
+
+  // 30 November 2026: a delegated task runs in a side conversation, so presence must count every conversation an
+  // employee runs, not only its main one, or it reads as Sleeping while it works.
+  it('counts every conversation for presence, not only the main one', () => {
+    const sessions = [
+      session('main', { agentId: 'a', updatedAt: '2026-10-01T00:00:00Z', state: 'idle' }),
+      session('side', { agentId: 'a', updatedAt: '2026-10-02T00:00:00Z', state: 'working', link: { kind: 'side', peerAgentId: 'b' } }),
+      session('run', { agentId: 'a', updatedAt: '2026-10-03T00:00:00Z', state: 'completed', link: { kind: 'automation', automationId: 'x', runId: 'r' } }),
+      session('archived', { agentId: 'a', updatedAt: '2026-10-04T00:00:00Z', archived: true, state: 'working' }),
+      session('other', { agentId: 'b', updatedAt: '2026-10-05T00:00:00Z', state: 'working' }),
+    ]
+    expect(mainSessionFor(sessions, 'a')?.id).toBe('main')
+    expect(presenceSessionFor(sessions, 'a')?.id).toBe('run')
+    expect(busySessionFor(sessions, 'a')?.id).toBe('side')
+    expect(agentIsBusy(sessions, 'a')).toBe(true)
+    expect(agentWaitingForPermission(sessions, 'a')).toBe(false)
+    expect(presenceSessionFor([sessions[0]!], 'a')?.id).toBe('main')
+    expect(agentIsBusy([sessions[0]!], 'a')).toBe(false)
+    expect(presenceSessionFor(sessions, 'nobody')).toBeNull()
+    expect(agentWaitingForPermission([...sessions, session('ask', { agentId: 'a', updatedAt: '2026-10-06T00:00:00Z', state: 'waiting_permission' })], 'a')).toBe(true)
   })
 
   it('keeps one main conversation per blob and lists side conversations for both sides', () => {

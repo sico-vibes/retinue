@@ -4,6 +4,15 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-11-30 · Roster · An employee working on a delegated task read as Sleeping
+
+- **Symptom:** an employee (Ada) with five assigned tasks showed as Sleeping in the roster, project tree and companion while it worked; its main conversation was idle.
+- **Cause:** the roster row (`TeamSidebar.tsx` `renderRow`) and `ProjectsSidebar.tsx` per-bot flags read only `mainSessionFor`, which excludes side conversations. A delegated task runs in a side conversation (`link.kind === 'side'`, `agentId` is the target bot), so `deriveCompanionStatus` saw an idle main session and fell to `sleeping` after `SLEEP_AFTER_MS` (10 minutes).
+- **Fix:** `teamSelectors.ts` gained `presenceSessionFor` (newest non-archived session of any kind for the employee, by `updatedAt`), `busySessionFor`, `agentIsBusy` and `agentWaitingForPermission`. `TeamSidebar` derives the row's status from `busySessionFor ?? presenceSessionFor`, takes `waiting`/`working` from the whole set, and runs the timer on the busy session; `mainSessionFor` still supplies the preview, unread dot, approvals and conversation list. `ProjectsSidebar` reads `agentIsBusy(sessions, agent.id)` and any approval/waiting session, because `projectBlocks` drops side sessions from `list`. `Companion.tsx` derives its status from the employee's presence session when the conversation it shows is not itself a side one.
+- **Avoid:** any new "is this employee working?" read must use `agentIsBusy`/`busySessionFor`, never `mainSessionFor`. A quieter trap: a surface fed by `projectBlocks` has no side sessions, so its per-bot flags need the full `sessions` prop.
+- **Tests:** `teamSelectors.test.ts` "counts every conversation for presence, not only the main one"; `TeamSidebar.presence.mounted.test.tsx` (Working with a live timer, Needs you, Sleeping from an old main only, main preview kept while a newer finished session keeps the blob awake); `ProjectsSidebar.mounted.test.tsx` "shows Working for an employee working in a side conversation it does not list".
+- **Still stale:** the companion's sound cue (`App.tsx` `companionStatus.mood`) and its `activityLabel` prop still come from the selected session; the blob and status line are fixed, the cue is not.
+
 ## 2026-11-29 · UI · A row label that never shrinks pushes its own controls out of view
 
 - **Symptom:** at the minimum window width (1000 px) the "Messaged" assignment head ran 87 px past the chat pane and its open/close arrow disappeared (`?busy&settled&scene=team`).

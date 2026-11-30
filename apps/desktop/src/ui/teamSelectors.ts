@@ -53,6 +53,42 @@ export function sessionIsBusy(session: Session | null | undefined) {
   return BUSY.includes(String(session?.state ?? '').toLowerCase())
 }
 
+/** Every conversation an employee runs: its own main one, a side or delegated one, a sub-bot's and a scheduled run's. */
+function employeeSessions(sessions: readonly Session[], agentId: string) {
+  return sessions.filter((session) => session.agentId === agentId && !session.archived)
+}
+
+/** How recently a conversation saw any activity. The daemon bumps `updatedAt` on every state change, which is what presence reads. */
+const presenceAt = (session: Session) => {
+  const stamp = Date.parse(String(session.updatedAt ?? session.createdAt ?? ''))
+  return Number.isFinite(stamp) ? stamp : 0
+}
+
+/**
+ * The conversation that carries an employee's presence: the newest non-archived
+ * one it runs, of any kind (30 November 2026). A delegated task runs in a side
+ * conversation, so the main conversation alone says nothing about whether the
+ * employee is working; `mainSessionFor` still picks the one the lists read.
+ */
+export function presenceSessionFor(sessions: readonly Session[], agentId: string): Session | null {
+  return employeeSessions(sessions, agentId).sort((a, b) => presenceAt(b) - presenceAt(a))[0] ?? null
+}
+
+/** The employee's newest conversation that is starting, working, cancelling or waiting for permission. */
+export function busySessionFor(sessions: readonly Session[], agentId: string): Session | null {
+  return employeeSessions(sessions, agentId).filter(sessionIsBusy).sort((a, b) => presenceAt(b) - presenceAt(a))[0] ?? null
+}
+
+/** True when anything the employee runs is busy, in any of its conversations. */
+export function agentIsBusy(sessions: readonly Session[], agentId: string) {
+  return busySessionFor(sessions, agentId) !== null
+}
+
+/** True when any conversation the employee runs is waiting for the owner's permission. */
+export function agentWaitingForPermission(sessions: readonly Session[], agentId: string) {
+  return employeeSessions(sessions, agentId).some((session) => String(session.state ?? '').toLowerCase() === 'waiting_permission')
+}
+
 /**
  * FIX39 item 18: the conversation's last message is a delegation notice saying
  * the delivery is queued behind the global limit. A delegated conversation in
