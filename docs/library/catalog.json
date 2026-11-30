@@ -1,8 +1,8 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "4b78c2a0",
-  "documentCount": 486,
+  "revision": "7a16183c",
+  "documentCount": 487,
   "assets": [
     {
       "source": "scripts/docs-library.mjs",
@@ -2906,7 +2906,7 @@
       "title": "Approval modes contract: ask, auto-approve and bypass",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "4de63c4310cde35266ffcdddb46bf883506cfeb106e9c069055a30ec6ef292f1",
+      "sha256": "e45913f72a58c0fe1ca3ea27d21dfa3344120945a96d887ade582ecd07094ad4",
       "headings": [
         {
           "id": "modes",
@@ -2936,6 +2936,11 @@
         {
           "id": "rpc-events-ui",
           "text": "RPC, events, UI",
+          "level": 2
+        },
+        {
+          "id": "full-access-on-the-ceo-conversation-owner-decision-30-november-2026",
+          "text": "Full access on the CEO conversation (owner decision, 30 November 2026)",
           "level": 2
         }
       ]
@@ -4075,7 +4080,7 @@
       "title": "Invariants",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "b731943498c8ac8dbb089c3976418fa8266b41470ab4adfd3cbca806d7902441",
+      "sha256": "ccdf39f43605c6691e63e4aa780a2cd0fe812fd72fb74fd89120691691ca6bac",
       "headings": [
         {
           "id": "safety-and-privacy",
@@ -6607,7 +6612,7 @@
       "title": "Retinue collaboration instructions",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "1cbcdfc4533ffe084d571ea1d2499d74054891d796bd9d2363628a7b2a6e7401",
+      "sha256": "789fa7b32df789e4d1becece5f059785d7b57e2867eba0f4ff6d9c6549377f54",
       "headings": []
     },
     {
@@ -6616,7 +6621,7 @@
       "title": "Retinue daemon IPC contract (v1)",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "c6ed5b8370c86a06de09ed273f583a5c0eb5e47b6a83b49b76096f2b38a8eb99",
+      "sha256": "d2f226022c00badb1a7bcec62b62c87595f77355e2d17022a2f5423b5a099462",
       "headings": [
         {
           "id": "update-commands",
@@ -8491,7 +8496,7 @@
       "title": "Tools, by who may call them",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "db20786883303f4c259b388a07b05bedbd223ed221d15f09c89a9b5c980164c8",
+      "sha256": "308e91b54e22bd8d3ca3d9f27aced2b046ce3a5e3a25006e956ff89331823926",
       "headings": [
         {
           "id": "every-bot",
@@ -25587,6 +25592,36 @@
       "section": "Release notes",
       "status": "Release note",
       "sha256": "7f122838e9203d63752fd54f1a98739494d330dba553e89ff61abf6887df1a15",
+      "headings": [
+        {
+          "id": "new",
+          "text": "New",
+          "level": 2
+        },
+        {
+          "id": "changed",
+          "text": "Changed",
+          "level": 2
+        },
+        {
+          "id": "fixed",
+          "text": "Fixed",
+          "level": 2
+        },
+        {
+          "id": "installation",
+          "text": "Installation",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/releases/0.2.0-beta.18",
+      "source": "docs/releases/0.2.0-beta.18.md",
+      "title": "Retinue 0.2.0-beta.18",
+      "section": "Release notes",
+      "status": "Release note",
+      "sha256": "bda68961859ca2fbcd192468d5392d819424d6ed072c0c5b31a0ef525dc257a3",
       "headings": [
         {
           "id": "new",

@@ -70,7 +70,7 @@ export function FirstRunOnboarding({ runtimes, scanning, error, onScan, onCreate
   const [name, setName] = useState('')
   // The first bot is a full draft, so its look, colour, role and description are chosen here, not later.
   // Onboarding sets up the CEO: the one bot that runs the team.
-  const [draft, setDraft] = useState<AgentDraft>(() => ({ ...createDraft(runtimes, null), name: 'CEO', color: 'violet' }))
+  const [draft, setDraft] = useState<AgentDraft>(() => ({ ...createDraft(runtimes, null), name: 'CEO', color: 'violet', approvalMode: 'auto' }))
   const [models, setModels] = useState<CatalogModel[]>([])
   const [modelLoading, setModelLoading] = useState(false)
   const [modelError, setModelError] = useState<string | null>(null)

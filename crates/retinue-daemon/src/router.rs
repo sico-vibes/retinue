@@ -124,6 +124,10 @@ pub(crate) async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Va
             if !fields["name"].is_string() { fields["name"] = json!("CEO"); }
             if !fields["description"].is_string() { fields["description"] = json!(MANAGER_DESCRIPTION); }
             if !fields["instructions"].is_string() { fields["instructions"] = json!(MANAGER_INSTRUCTIONS); }
+            // The owner's decision of 30 November 2026: a new CEO starts at Auto and
+            // asks for its actions; Full access is the owner's own switch, never the
+            // default. An explicit mode in the request still wins.
+            if fields.get("approvalMode").is_none() { fields["approvalMode"] = json!("auto"); }
             fields["role"] = json!("CEO");
             fields["systemRole"] = json!("manager");
             let agent = agent_create_from_rpc(st, fields).await?;

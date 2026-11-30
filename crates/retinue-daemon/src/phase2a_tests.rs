@@ -609,7 +609,8 @@ async fn manager_ensure_is_idempotent_and_manager_get_reports_it() {
     let manager = first["manager"].clone();
     assert_eq!((manager["name"].as_str(), manager["role"].as_str(), manager["systemRole"].as_str()), (Some("CEO"), Some("CEO"), Some("manager")));
     assert_eq!(manager["description"], "Runs your team: knows every project and employee, staffs each project and asks before it acts.");
-    assert_eq!(manager["effectiveApprovalMode"], "bypass");
+    // Owner decision, 30 November 2026: a new CEO starts at Auto.
+    assert_eq!(manager["effectiveApprovalMode"], "auto");
     assert!(manager["projectId"].is_null());
     assert!(manager["instructions"].as_str().unwrap().chars().count() < 1200, "the manager persona stays short");
     // A second call returns the same bot and creates nothing, whatever it is asked for.
@@ -2920,7 +2921,9 @@ async fn new_bot_full_access_default_preserves_existing_and_explicit_modes() {
     let inherited = dispatch(&st, "agent.create", json!({"name":"Chosen inheritance", "runtimeId":"rt-test", "approvalMode":null})).await.unwrap();
     assert_eq!(inherited["agent"]["approvalMode"], Value::Null);
     let manager = dispatch(&st, "manager.ensure", json!({"runtimeId":"rt-test"})).await.unwrap();
-    assert_eq!(manager["manager"]["approvalMode"], "bypass");
+    // Owner decision, 30 November 2026: a new CEO starts at Auto, never Full access.
+    // Every other new bot keeps the window's own default above.
+    assert_eq!(manager["manager"]["approvalMode"], "auto");
     let unchanged = st.db.agent_get(existing["id"].as_str().unwrap()).unwrap();
     assert_eq!(unchanged["approvalMode"], Value::Null);
     assert_eq!(unchanged["effectiveApprovalMode"], "ask");
@@ -9038,4 +9041,55 @@ fn provider_error_detail_tests() {
     for private_value in ["PRIVATE_PROMPT", "PRIVATE_MODEL", "PRIVATE_ENV"] {
         assert!(!opaque.contains(private_value));
     }
+}
+
+// ---------------------------------------------------------------------------
+// Full access (owner decision, 30 November 2026): the CEO's own proposals apply
+// at once, and the three things the owner kept as cards stay cards.
+
+#[tokio::test]
+async fn full_access_applies_the_ceos_task_and_leaves_no_card() {
+    let (st, _rx, _data, boss_id, _worker_id) = proposal_state().await;
+    st.db.agent_update(&boss_id, &json!({"approvalMode":"bypass"})).unwrap();
+    let answer = call_tool(&st, "boss-main", "assign_task", json!({"bot":"Worker","brief":"Check the build","doneGoal":"Done","reportBack":"Output"})).await;
+    assert_ne!(answer["isError"], true, "{answer}");
+    let text = answer["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("Done (Full access):"), "{text}");
+    assert!(st.db.proposals_pending().unwrap().is_empty(), "Full access leaves nothing waiting");
+}
+
+#[tokio::test]
+async fn auto_mode_still_raises_a_card() {
+    let (st, _rx, _data, _boss_id, _worker_id) = proposal_state().await;
+    // `manager.ensure` creates the CEO at Auto: the default is a card, not Full access.
+    let answer = call_tool(&st, "boss-main", "assign_task", json!({"bot":"Worker","brief":"Check the build","doneGoal":"Done","reportBack":"Output"})).await;
+    assert_ne!(answer["isError"], true, "{answer}");
+    let text = answer["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("Waiting for the user's approval"), "{text}");
+    assert_eq!(st.db.proposals_pending().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn full_access_never_changes_a_locked_preference() {
+    let (st, _rx, _data, boss_id, _worker_id) = proposal_state().await;
+    st.db.agent_update(&boss_id, &json!({"approvalMode":"bypass"})).unwrap();
+    dispatch(&st, "manager.profile.set", json!({"category":"style","key":"tone","value":"Direct","locked":true})).await.unwrap();
+    let answer = call_tool(&st, "boss-main", "remember_about_user", json!({"category":"style","key":"tone","value":"Gentle","source":"said"})).await;
+    assert_ne!(answer["isError"], true, "{answer}");
+    let text = answer["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("locked"), "{text}");
+    assert_eq!(st.db.proposals_pending().unwrap().len(), 1, "a locked preference is still a card under Full access");
+    let fact = st.db.manager_profile_get("style", "tone").unwrap().unwrap();
+    assert_eq!(fact["value"], "Direct", "the locked value is untouched until the owner approves");
+}
+
+#[tokio::test]
+async fn full_access_never_posts_a_github_issue() {
+    let (st, _rx, _data, boss_id, _worker_id) = proposal_state().await;
+    st.db.agent_update(&boss_id, &json!({"approvalMode":"bypass"})).unwrap();
+    let answer = call_tool(&st, "boss-main", "open_issue", json!({"title":"Crash on open","body":"Steps to reproduce."})).await;
+    assert_ne!(answer["isError"], true, "{answer}");
+    let text = answer["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("waiting for the owner's approval"), "{text}");
+    assert_eq!(st.db.proposals_pending().unwrap().len(), 1, "an issue is always the owner's card");
 }

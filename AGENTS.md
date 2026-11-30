@@ -2,6 +2,15 @@
 
 **Every agent, whatever the model: before working in this repository, read `.claude/skills/retinue-development/SKILL.md` and the reference it points to for your task. Before you report a task done, update that skill with anything the task taught (a fix and its root cause, a changed design rule, a new pattern, a changed tool or gate), as its "Keep this skill current" section describes. If your sandbox is read-only, put the proposed update in your report.**
 
+# Amendment (30 November 2026): the CEO acts on its own under Full access
+
+Owner decisions of 30 November 2026 (live session, four answers). It amends the Full access rules and the 16 November amendment's proposal cards for this path only; the contract is `docs/reference/approval-modes.md`.
+
+- **Full access means no proposal cards for the CEO.** With `bypass` on the CEO conversation, its own proposals (project, bot, task, hire, update, permission, playbook, profile) apply at once through the same path `proposal.decide` uses, are recorded as approved, and post one `Done (Full access): …` note. Only `ask_user` questions, a choice between options and plan approval may ask.
+- **Four things stay cards:** the merge offer after a task, a new project with no folder chosen (any refusal returns the error so the CEO asks instead), a locked preference, and `open_issue` — the one action that leaves the machine.
+- **A new CEO starts at Auto.** Onboarding and "Hire your CEO" create it at `auto`, and `manager.ensure` supplies `approvalMode: "auto"` when the request omits it. Full access stays a switch the owner turns on, never the default.
+- **Task cards group.** `assign_task` stamps a `groupId` (a named `group`, else the CEO turn), a group posts one notice when its last card is decided, and `proposal.decideAll {groupId}` approves the batch; the window shows "Approve all N".
+
 # Amendment (29 November 2026): Pi signs in with the owner's account
 
 Owner decision of 29 November 2026 ("Yes, allow it", live session). It amends the 16 November "Pi, with keys held by Retinue" rule and "no copied provider authentication" for this path only. The rows are `docs/remote/THREAT_MODEL.md` P9 to P11.

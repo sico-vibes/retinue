@@ -9,6 +9,7 @@ import { isSideSession, isWaitingDelegation, sessionIsBusy } from './teamSelecto
 import { Collapse } from './Collapse'
 import { usePeerIdentity } from './peerIdentity'
 import { useWorkMode } from './workMode'
+import { RunningNow } from './RunningNow'
 import './workingBotsPanel.css'
 
 /** Queued delivery notices are authoritative until a new message/turn arrives. */
@@ -46,7 +47,7 @@ export function taskElapsed(session: Session, status: string, now: number): stri
 }
 
 /** Global assigned tasks stay visible while the owner moves between bots. */
-export function WorkingBotsPanel({ sessions, agents, selectedId, onOpen }: { sessions: readonly Session[]; agents: readonly Agent[]; selectedId: string | null; onOpen: (id: string) => void }) {
+export function WorkingBotsPanel({ sessions, agents, selectedId, onOpen, selectedSessionId = null, onOpenSession, onStop }: { sessions: readonly Session[]; agents: readonly Agent[]; selectedId: string | null; onOpen: (id: string) => void; selectedSessionId?: string | null; onOpenSession?: (id: string) => void; onStop?: (id: string) => void }) {
   const [expanded, setExpanded] = useState(true)
   const [showFinished, setShowFinished] = useState(false)
   const [now, setNow] = useState(Date.now)
@@ -59,12 +60,13 @@ export function WorkingBotsPanel({ sessions, agents, selectedId, onOpen }: { ses
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(timer)
   }, [expanded, active.length])
-  if (!tasks.length) return null
+  const running = <RunningNow sessions={sessions} agents={agents} selectedId={selectedSessionId} onOpenSession={onOpenSession} onStop={onStop} />
+  if (!tasks.length) return running
   const row = ({ session, status }: typeof tasks[number]) => <TaskRow key={session.id} session={session} status={status} agent={agents.find(a => a.id === session.agentId)} selected={selectedId === session.id} now={now} onOpen={onOpen} />
-  return <section className="working-bots" aria-label="Working employees">
+  return <>{running}<section className="working-bots" aria-label="Working employees">
     {active.length > 0 && <button type="button" className="working-bots-heading" aria-expanded={expanded} onClick={() => setExpanded(v => !v)}><ChevronRight size={12} className={expanded ? 'open' : ''} aria-hidden="true" /><strong>{professional ? 'Subagents' : 'Working employees'}</strong><span>{active.length}</span></button>}
     {(expanded || !active.length) && <>{active.length > 0 && <ul>{active.map(row)}</ul>}{finished.length > 0 && <div className="working-bots-finished"><button type="button" className="working-bots-finished-toggle" aria-expanded={showFinished} onClick={() => setShowFinished((value) => !value)}><ChevronRight size={12} aria-hidden="true" className={`fold-chevron${showFinished ? ' open' : ''}`} /><span>{finished.length} finished</span>{professional && <span className="working-bots-finished-hint">{finished.length === 1 ? 'subagent' : 'subagents'}</span>}</button><Collapse open={showFinished}><ul>{finished.map(row)}</ul></Collapse></div>}</>}
-  </section>
+  </section></>
 }
 
 /** One assigned task. In Professional mode a teammate reads as its provider, with its logo, never a name or cartoon. */

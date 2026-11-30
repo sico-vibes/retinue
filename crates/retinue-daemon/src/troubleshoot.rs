@@ -188,7 +188,13 @@ pub(crate) async fn open_issue_tool(st: &AppState, session_id: &str, args: &Valu
     let body = map.get("body").and_then(Value::as_str).map(|text| crate::issue_report::clean(text.trim())).filter(|text| !text.is_empty()).ok_or("body is required.")?;
     if body.chars().count() > MAX_ISSUE_BODY { return Err(format!("body must be at most {MAX_ISSUE_BODY} characters.")); }
     let payload = json!({"action":"issue","title":title,"body":body});
-    let id = crate::proposals::create_proposal(st, session_id, &manager, "task", payload, format!("Open a GitHub issue: {title}"), Some(body)).await?;
+    // Posting to GitHub is the one action the owner chose to keep as a card even
+    // under Full access: it leaves the machine.
+    let recorded = crate::proposals::create_proposal_with(st, session_id, &manager, "task", payload, format!("Open a GitHub issue: {title}"), Some(body), false).await?;
+    let id = match recorded {
+        crate::proposals::Recorded::Waiting { id, .. } => id,
+        crate::proposals::Recorded::Applied(_) => return Err("An issue must be approved by the owner.".into()),
+    };
     Ok(format!("The issue card is waiting for the owner's approval (proposal {id}). Nothing is posted until they approve it; the outcome arrives here as a note. Tell the user the card is ready and end your turn."))
 }
 

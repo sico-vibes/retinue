@@ -356,7 +356,7 @@ describe('turn stop cards', () => {
 })
 
 describe('blob roster and editor', () => {
-  it('sets up the Manager from onboarding with the detected runtime id and Ask approval', async () => {
+  it('sets up the Manager from onboarding with the detected runtime id and Auto approval', async () => {
     configure(snapshot({ runtimes: [codexRuntime], agents: [], sessions: [] }))
     const view = startApp()
     await view.settle()
@@ -371,7 +371,7 @@ describe('blob roster and editor', () => {
     await click(buttonNamed(view.host, 'Create CEO'))
     await view.settle()
     const create = h.rpc.mock.calls.find(([method]) => method === 'manager.ensure')
-    expect(create?.[1]).toMatchObject({ name: 'Codex', runtimeId: 'runtime-codex', color: 'violet', approvalMode: 'bypass' })
+    expect(create?.[1]).toMatchObject({ name: 'Codex', runtimeId: 'runtime-codex', color: 'violet', approvalMode: 'auto' })
   })
 
   it('draws the Haze backdrop behind onboarding, whose own background is transparent in Haze', async () => {

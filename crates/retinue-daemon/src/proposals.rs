@@ -247,8 +247,24 @@ pub(crate) fn manager_of_session(st: &AppState, session_id: &str) -> Result<Valu
     Ok(agent)
 }
 
-/// Write the proposal down and announce its card. Returns the proposal id.
-pub(crate) async fn create_proposal(st: &AppState, session_id: &str, manager: &Value, kind: &str, payload: Value, title: String, detail: Option<String>) -> Result<String, String> {
+/// What a propose_* tool did: waited for a card, or applied at once because the
+/// owner gave the CEO conversation Full access.
+pub(crate) enum Recorded { Waiting { id: String, text: String }, Applied(String) }
+
+impl Recorded {
+    pub(crate) fn text(self) -> String { match self { Self::Waiting { text, .. } | Self::Applied(text) => text } }
+}
+
+/// Write the proposal down and announce its card, or apply it now when the CEO
+/// conversation runs in Full access. Returns the proposal id, or the applied text.
+pub(crate) async fn create_proposal(st: &AppState, session_id: &str, manager: &Value, kind: &str, payload: Value, title: String, detail: Option<String>) -> Result<Recorded, String> {
+    create_proposal_with(st, session_id, manager, kind, payload, title, detail, true).await
+}
+
+/// `allow_full_access` false forces a card even under Full access: a locked
+/// preference and a GitHub issue are the two actions the owner chose to keep.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn create_proposal_with(st: &AppState, session_id: &str, manager: &Value, kind: &str, payload: Value, title: String, detail: Option<String>, allow_full_access: bool) -> Result<Recorded, String> {
     let id = Uuid::new_v4().to_string();
     let at = Utc::now();
     let created_at = iso(at);
@@ -261,6 +277,28 @@ pub(crate) async fn create_proposal(st: &AppState, session_id: &str, manager: &V
         "title": title, "detail": detail, "risk": "none", "choices": ["approve", "reject"],
         "proposal": proposal, "expiresAt": expires_at, "status": "pending"
     });
+    if allow_full_access && full_access_applies(st, session_id, manager, kind) {
+        // The owner's Full access: run the action through the same path
+        // `proposal.decide` uses, then record it as approved so history and the
+        // window still show what happened. Applied before the row is written, so
+        // a refusal leaves no card behind (storage cannot delete one).
+        let _decision_guard = st.team.proposal_decision.lock().await;
+        let decided_at = iso(Utc::now());
+        let (result, summary) = match apply(st, session_id, manager["id"].as_str(), kind, &record["payload"]).await {
+            Ok(value) => value,
+            Err(error) => return Err(error.1.message),
+        };
+        st.db.insert_proposal(&record, &permission, &created_at, &expires_at)
+            .map_err(|error| format!("The proposal could not be recorded: {error}"))?;
+        if !st.db.proposal_decide(&id, "approved", Some(&result), "approve", &decided_at).map_err(|error| error.to_string())? {
+            return Err("That proposal has already been decided.".to_owned());
+        }
+        crate::team::note(st, session_id, &format!("Done (Full access): {summary}"), json!({
+            "kind":"proposal","proposalId":&id,"proposalKind":kind,"decision":"approved"
+        })).await;
+        st.emit("proposal.changed", json!({"id":id,"kind":kind,"sessionId":session_id,"status":"approved","result":result,"decidedAt":decided_at})).await;
+        return Ok(Recorded::Applied(format!("Done (Full access): {summary}.")));
+    }
     st.db
         .insert_proposal(&record, &permission, &created_at, &expires_at)
         .map_err(|error| format!("The proposal could not be recorded: {error}"))?;
@@ -268,7 +306,16 @@ pub(crate) async fn create_proposal(st: &AppState, session_id: &str, manager: &V
     let mut event = permission;
     event["runtimeId"] = session["runtimeId"].clone();
     st.emit("permission.requested", event).await;
-    Ok(id)
+    Ok(Recorded::Waiting { text: waiting(&id), id })
+}
+
+/// Whether the owner's Full access on this CEO conversation turns a proposal into
+/// an action: the mode is `bypass`, the conversation is not archived and is not an
+/// automation, and the card is not a merge offer (that stays the owner's review).
+fn full_access_applies(st: &AppState, session_id: &str, manager: &Value, kind: &str) -> bool {
+    if kind == "merge" { return false; }
+    if manager["effectiveApprovalMode"].as_str() != Some("bypass") { return false; }
+    st.db.session_detail(session_id).map(|row| row["archived"] != true && row["link"]["kind"].as_str() != Some("automation")).unwrap_or(false)
 }
 
 fn waiting(id: &str) -> String {
@@ -280,8 +327,8 @@ pub async fn propose_project(st: &AppState, session_id: &str, args: &Value) -> R
     let payload = validate_project(args)?;
     let name = payload["name"].as_str().unwrap_or("").to_owned();
     let detail = payload["description"].as_str().filter(|d| !d.is_empty()).map(str::to_owned);
-    let id = create_proposal(st, session_id, &manager, "project", payload, format!("Create the project \"{name}\""), detail).await?;
-    Ok(waiting(&id))
+    let recorded = create_proposal(st, session_id, &manager, "project", payload, format!("Create the project \"{name}\""), detail).await?;
+    Ok(recorded.text())
 }
 
 pub async fn propose_bot(st: &AppState, session_id: &str, args: &Value) -> Result<String, String> {
@@ -291,8 +338,8 @@ pub async fn propose_bot(st: &AppState, session_id: &str, args: &Value) -> Resul
     let role = payload["role"].as_str().unwrap_or("");
     let provider = payload["provider"].as_str().unwrap_or("");
     let detail = if role.is_empty() { provider.to_owned() } else { format!("{role} · {provider}") };
-    let id = create_proposal(st, session_id, &manager, "bot", payload, format!("Create the bot \"{name}\""), Some(detail)).await?;
-    Ok(waiting(&id))
+    let recorded = create_proposal(st, session_id, &manager, "bot", payload, format!("Create the bot \"{name}\""), Some(detail)).await?;
+    Ok(recorded.text())
 }
 
 pub async fn assign_task(st: &AppState, session_id: &str, args: &Value) -> Result<String, String> {
@@ -331,8 +378,8 @@ pub async fn assign_task(st: &AppState, session_id: &str, args: &Value) -> Resul
         st.active_turns.lock().await.get(session_id).cloned().filter(|turn| !turn.is_empty()).unwrap_or_else(|| session_id.to_owned())
     } else { group };
     payload["groupId"] = json!(group_id);
-    let id = create_proposal(st, session_id, &manager, "task", payload, format!("Assign a task to {bot}"), Some(detail)).await?;
-    Ok(waiting(&id))
+    let recorded = create_proposal(st, session_id, &manager, "task", payload, format!("Assign a task to {bot}"), Some(detail)).await?;
+    Ok(recorded.text())
 }
 
 /// FIX39 item 19: propose a permission change for a side conversation the
@@ -355,8 +402,8 @@ pub async fn propose_permission(st: &AppState, session_id: &str, args: &Value) -
     let mode = payload["mode"].as_str().unwrap_or("ask").to_owned();
     let target = st.db.agent_get(&target_id).ok().and_then(|agent| agent["name"].as_str().map(str::to_owned)).unwrap_or_else(|| "the bot".into());
     let detail = format!("Conversation {conversation} · applies from the next turn");
-    let id = create_proposal(st, session_id, &manager, "permission", payload, format!("Change {target}'s permission to {mode}"), Some(detail)).await?;
-    Ok(waiting(&id))
+    let recorded = create_proposal(st, session_id, &manager, "permission", payload, format!("Change {target}'s permission to {mode}"), Some(detail)).await?;
+    Ok(recorded.text())
 }
 
 /// Phase 9: `list_presets` — the catalogue, read-only, so the CEO can pick a
@@ -404,6 +451,7 @@ pub async fn propose_hires(st: &AppState, session_id: &str, args: &Value) -> Res
     let candidates = map.get("candidates").and_then(Value::as_array).filter(|list| !list.is_empty() && list.len() <= 8).ok_or("candidates must be 1 to 8 entries.")?;
     let group_id = Uuid::new_v4().to_string();
     let mut waiting: Vec<String> = Vec::new();
+    let mut applied = 0usize;
     let mut skipped: Vec<String> = Vec::new();
     for (index, candidate) in candidates.iter().enumerate() {
         let number = index + 1;
@@ -454,13 +502,17 @@ pub async fn propose_hires(st: &AppState, session_id: &str, args: &Value) -> Res
         payload.insert("portrait".into(), json!(portrait));
         if !photo.is_empty() { payload.insert("photo".into(), json!(photo)); }
         let detail = if role.is_empty() { payload.get("reason").and_then(Value::as_str).unwrap_or("").to_owned() } else { format!("{role} · {}", payload.get("reason").and_then(Value::as_str).unwrap_or("")) };
-        let id = create_proposal(st, session_id, &manager, "hire", Value::Object(payload), format!("Hire {nickname} into {project_name}"), Some(detail)).await?;
-        waiting.push(format!("- Hire {nickname} into {project_name} (proposal {id})"));
+        let recorded = create_proposal(st, session_id, &manager, "hire", Value::Object(payload), format!("Hire {nickname} into {project_name}"), Some(detail)).await?;
+        match recorded {
+            Recorded::Waiting { id, .. } => { waiting.push(format!("- Hire {nickname} into {project_name} (proposal {id})")); }
+            Recorded::Applied(line) => { applied += 1; waiting.push(format!("- {line}")); }
+        }
     }
     if waiting.is_empty() {
         return Ok(format!("Nothing to hire: {}", skipped.join(" ")));
     }
-    let mut text = format!("Waiting for the user's approval:\n{}", waiting.join("\n"));
+    let header = if applied == 0 { "Waiting for the user's approval" } else if applied == waiting.len() { "Done (Full access)" } else { "Some hires applied by Full access; the rest wait for your approval" };
+    let mut text = format!("{header}:\n{}", waiting.join("\n"));
     if !skipped.is_empty() { text.push_str(&format!("\nSkipped: {}", skipped.join(" "))); }
     Ok(text)
 }
@@ -1253,8 +1305,8 @@ async fn validate_update(st: &AppState, kind: &str, args: &Value) -> Result<Valu
 pub async fn propose_update(st: &AppState, session_id: &str, kind: &str, args: &Value) -> Result<String, String> {
     let manager = manager_of_session(st, session_id)?;
     let payload = validate_update(st, kind, args).await?;
-    let id = create_proposal(st,session_id,&manager,kind,payload,format!("Update {kind} settings"),None).await?;
-    Ok(waiting(&id))
+    let recorded = create_proposal(st,session_id,&manager,kind,payload,format!("Update {kind} settings"),None).await?;
+    Ok(recorded.text())
 }
 
 async fn apply_update(st: &AppState, kind: &str, payload: &Value) -> Result<(Value,String), DispatchError> {
@@ -1337,8 +1389,8 @@ pub async fn propose_open(st: &AppState, session_id: &str, args: &Value) -> Resu
     let id = required_str(map,"conversation",80)?;
     let row = crate::team::readable_conversation(st,&id)?;
     let payload = json!({"action":"open","conversation":id,"title":row["title"]});
-    let id = create_proposal(st,session_id,&manager,"task",payload,"Open a conversation".into(),None).await?;
-    Ok(waiting(&id))
+    let recorded = create_proposal(st,session_id,&manager,"task",payload,"Open a conversation".into(),None).await?;
+    Ok(recorded.text())
 }
 
 pub async fn propose_start(st: &AppState, session_id: &str, args: &Value) -> Result<String,String> {

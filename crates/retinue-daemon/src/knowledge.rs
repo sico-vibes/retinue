@@ -192,9 +192,14 @@ pub async fn tool_remember(st: &AppState, session_id: &str, args: &Value) -> Res
         Some(fact) => {
             if fact["locked"] == true {
                 let payload = json!({"op":"set","category":category,"key":key,"value":value,"source":source});
-                let id = crate::proposals::create_proposal(st, session_id, &manager, "profile", payload, format!("Change the locked preference \"{key}\""), Some(category.clone())).await?;
+                // A locked preference is one of the two things the owner chose to
+                // keep as a card even under Full access.
+                let recorded = crate::proposals::create_proposal_with(st, session_id, &manager, "profile", payload, format!("Change the locked preference \"{key}\""), Some(category.clone()), false).await?;
                 st.emit("manager.profile.changed", json!({"action":"proposed","category":category,"key":key})).await;
-                return Ok(format!("That preference is locked, so I asked the user to approve the change (proposal {id}). It applies when they approve it."));
+                return match recorded {
+                    crate::proposals::Recorded::Waiting { id, .. } => Ok(format!("That preference is locked, so I asked the user to approve the change (proposal {id}). It applies when they approve it.")),
+                    crate::proposals::Recorded::Applied(text) => Ok(text),
+                };
             }
             let fact = st.db.manager_profile_put(&category, &key, &value, &source, None).map_err(|error| error.to_string())?;
             st.emit("manager.profile.changed", json!({"action":"updated","fact":fact.clone()})).await;
@@ -218,9 +223,12 @@ pub async fn tool_forget(st: &AppState, session_id: &str, args: &Value) -> Resul
     };
     if fact["locked"] == true {
         let payload = json!({"op":"forget","category":category,"key":key});
-        let id = crate::proposals::create_proposal(st, session_id, &manager, "profile", payload, format!("Forget the locked preference \"{key}\""), Some(category.clone())).await?;
+        let recorded = crate::proposals::create_proposal_with(st, session_id, &manager, "profile", payload, format!("Forget the locked preference \"{key}\""), Some(category.clone()), false).await?;
         st.emit("manager.profile.changed", json!({"action":"proposed","category":category,"key":key})).await;
-        return Ok(format!("That preference is locked, so I asked the user to approve forgetting it (proposal {id})."));
+        return match recorded {
+            crate::proposals::Recorded::Waiting { id, .. } => Ok(format!("That preference is locked, so I asked the user to approve forgetting it (proposal {id}).")),
+            crate::proposals::Recorded::Applied(text) => Ok(text),
+        };
     }
     let removed = st.db.manager_profile_delete(fact["id"].as_str().unwrap_or("")).map_err(|error| error.to_string())?;
     if removed {
@@ -260,8 +268,11 @@ pub async fn tool_update_playbook(st: &AppState, session_id: &str, args: &Value)
     let reason = args["reason"].as_str().map(str::trim).unwrap_or("").chars().take(280).collect::<String>();
     let base_version = st.db.manager_playbook_current().map_err(|error| error.to_string())?["version"].clone();
     let payload = json!({"text": text, "reason": reason, "baseVersion": base_version});
-    let id = crate::proposals::create_proposal(st, session_id, &manager, "playbook", payload, "Update the CEO's playbook".to_owned(), if reason.is_empty() { None } else { Some(reason) }).await?;
-    Ok(format!("I proposed an update to my playbook. It applies when the user approves it (proposal {id})."))
+    let recorded = crate::proposals::create_proposal(st, session_id, &manager, "playbook", payload, "Update the CEO's playbook".to_owned(), if reason.is_empty() { None } else { Some(reason) }).await?;
+    Ok(match recorded {
+        crate::proposals::Recorded::Applied(text) => text,
+        crate::proposals::Recorded::Waiting { id, .. } => format!("I proposed an update to my playbook. It applies when the user approves it (proposal {id})."),
+    })
 }
 
 // ---------------------------------------------------------------------------

@@ -314,7 +314,9 @@ describe('App mounted lifecycle', () => {
     const handler = broadcast
     act(() => handler({ sequence: 21, type: 'session.changed', payload: { session: { ...sessionA, title: 'Alpha updated', state: 'working' } } }))
     expect(view.host.querySelector('.context-pane')?.textContent).toContain('Beta task')
-    expect(view.host.querySelector('.context-pane')?.textContent).not.toContain('Alpha updated')
+    // The running list may name other conversations' work; the selected one must not switch.
+    expect(view.host.querySelector('.conversation-crumb')?.textContent).toContain('Beta task')
+    expect(view.host.querySelector('.conversation-crumb')?.textContent).not.toContain('Alpha updated')
     expect(h.setActiveSession.mock.calls.some(([id]) => id === 'session-a')).toBe(false)
   })
 

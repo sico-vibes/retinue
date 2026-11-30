@@ -34,7 +34,7 @@ export function ManagerSetupCard({ runtimes, disabled, onCreate, openSignal = 0 
     if (busy || disabled || !selectedRuntimeId) return
     setBusy(true)
     try {
-      const draft: AgentDraft = { ...createDraft(runtimes, selectedRuntimeId), name: name.trim() || 'CEO', runtimeId: selectedRuntimeId, color: 'violet' }
+      const draft: AgentDraft = { ...createDraft(runtimes, selectedRuntimeId), name: name.trim() || 'CEO', runtimeId: selectedRuntimeId, color: 'violet', approvalMode: 'auto' }
       await onCreate(draft)
     } finally { setBusy(false) }
   }

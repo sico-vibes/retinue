@@ -2,7 +2,7 @@
 
 > **What this is:** The contract for the three permission modes (ask, auto and bypass): who decides, the safety rails and the RPC shape.
 > **Status:** current; the budget clauses are historical (AGENTS.md, 12 October 2026 amendment)
-> **Last updated:** 2026-10-15
+> **Last updated:** 2026-11-30
 
 User request (2 Oct 2026): Retinue must offer auto-approve and bypass modes. The invariant "the daemon owns permission decisions" stays true: the daemon is the component that decides to approve automatically, records every automatic decision, and keeps the kill switch in force. Budgets are retired (AGENTS.md, 12 October 2026 amendment); the budget clauses below are historical.
 
@@ -54,3 +54,16 @@ Adapters keep the typed-field rule: modes are never exposed as free-form argumen
 - `agent.create/update`: `approvalMode` (nullable). New RPC `permissions.policy.get` returns `{defaultMode, perAgent:[{agentId, mode, effectiveMode}]}`; `settings.set` of `permissions.default_mode` validates `ask|auto` and emits the existing settings audit event. Events: `permission.auto_resolved`, `permission.bypass_active`, plus `agent.changed` for mode changes.
 - UI: Blob page Settings "Permissions" card (mode selector with plain-language descriptions, the typed confirmation for `bypass`), Settings > Permissions page (global default ask/auto; list of blobs not in `ask`; link to each), badges as above, and an "Auto-approved actions" list in the Activity/Errors surfaces (read-only, newest first, with the safe summaries and category).
 - Tests: classifier (every category, every refusal, path traversal and symlink cases, shell operator cases), resolution order, bypass-only-per-blob validation, audit events for every automatic decision, fail-closed unknowns, mode change effect on the next request/turn, adapter mapping with fake peers (flags/JSON-RPC fields), UI confirmation flow and badges.
+
+## Full access on the CEO conversation (owner decision, 30 November 2026)
+
+`bypass` on the CEO's own conversation covers its consequential proposals, not only its tool calls: `create_proposal` (`crates/retinue-daemon/src/proposals.rs`) applies a proposal at once through the same path `proposal.decide` uses, records it as approved, posts a `Done (Full access): …` note and answers the tool with that sentence, instead of raising a card. The conversation must not be archived and must not be an automation.
+
+Four things stay cards even then, because the owner chose them or because they cannot be invented:
+
+- the **merge offer** after a task turn (`kind: "merge"`), which is the owner's review;
+- a **new project with no folder chosen** (and any refused action), which returns the daemon's error so the CEO asks a question instead;
+- a **locked preference** (`remember_about_user`/`forget_about_user` on a pinned fact);
+- opening a **GitHub issue** (`open_issue`), the one action that leaves the machine.
+
+A new CEO starts at `auto`, never `bypass`: onboarding and "Hire your CEO" create it at Auto, and `manager.ensure` fills `approvalMode: "auto"` when the request leaves it out. Full access remains a setting the owner turns on.

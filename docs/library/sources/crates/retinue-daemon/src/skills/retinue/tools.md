@@ -41,7 +41,7 @@ Every tool here is a Retinue tool, reached over the MCP bridge that this convers
 | `propose_hires` | Proposal: hire 1 to 8 preset employees (or existing bots) into a project, each with one line of reason. The cards appear as one group with Hire all. |
 | `update_blob` | Proposal: change an existing bot's name, description, role, instructions, model, effort, tags or look. Never Full access. A locked bot refuses every edit. |
 | `update_project` | Proposal: change a project's description or tags. |
-| `assign_task` | Proposal: a task for one bot. Requires `bot`, `brief`, `doneGoal`, `reportBack`; optional `project`, `topic`, `conversation` (continue one you started). Delivered like `message_blob` once approved. |
+| `assign_task` | Proposal: a task for one bot. Requires `bot`, `brief`, `doneGoal`, `reportBack`; optional `project`, `topic`, `conversation` (continue one you started) and `group` (a batch name, up to 60 characters, so cards from one turn or one name are approved together with `proposal.decideAll`). Delivered like `message_blob` once approved. |
 | `create_task` | A board draft: `title`, `brief`, `doneGoal`, `reportBack`, optional `projectId`, `parentTaskId`, `images`. Unassigned; it never assigns, runs or schedules itself. |
 | `start_conversation` | Proposal: a new parallel side conversation with a bot. Requires `bot`, `brief`, `doneGoal`, `reportBack`, `topic`. |
 | `open_conversation` | Proposal: open an existing conversation in the window. Takes its id. |
