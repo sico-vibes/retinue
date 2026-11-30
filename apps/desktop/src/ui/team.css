@@ -63,6 +63,11 @@
 .team-chip.failed { color: var(--danger-ink); }
 .team-chip-dot { width: 18px; height: 18px; display: inline-grid; place-items: center; color: var(--text-1); border-radius: 50%; background: var(--surface-selected-strong); font-size: 10px; font-weight: 700; }
 .team-chip .blob-canvas { pointer-events: none; }
+/* A hire approval's notice: the new employees' faces, not a link. */
+.team-chip.hire { cursor: default; }
+.team-chip.hire:hover { background: transparent; }
+.team-chip-faces { display: inline-flex; align-items: center; }
+.team-chip-faces > * + * { margin-left: -5px; }
 .team-chip-caret { color: var(--text-3); transition: transform 120ms ease; }
 .team-chip-block { display: grid; justify-items: center; gap: 6px; max-width: min(620px, 100%); }
 .team-chip-block.open .team-chip-caret { transform: rotate(180deg); }

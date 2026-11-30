@@ -35,6 +35,7 @@ import { AutoRetryNotice, ContextResetDivider, CreatedBotChip, HandoffDialog, De
 import { SignInHelp } from './SignInHelp'
 import { TONE_ICON } from './ToneNote'
 import { ProposalCard } from './ProposalCard'
+import { HireNoticeChip } from './ProposalNoticeChip'
 import { ManagerSetupCard } from './ManagerSetupCard'
 import { DRAFT_SESSION_PREFIX, draftSessionFor, isDraftSession, managerOf } from './teamSelectors'
 import { PhotoOwnersContext, photoOwners } from './photoOwners'
@@ -2096,7 +2097,7 @@ export function App() {
   const renderText = (text: string) => <SafeMessageText text={text} />
   /** Team messages render as chips and cards instead of chat bubbles. */
   const teamItem = (message: Record<string, unknown>, key: string) => {
-    const meta = (message.meta && typeof message.meta === 'object' ? message.meta : null) as { kind?: string; direction?: string; peerAgentId?: string; peerName?: string; fromAgentId?: string; fromName?: string; sideSessionId?: string; topic?: string } | null
+    const meta = (message.meta && typeof message.meta === 'object' ? message.meta : null) as { kind?: string; direction?: string; peerAgentId?: string; peerName?: string; fromAgentId?: string; fromName?: string; sideSessionId?: string; topic?: string; proposalKind?: string } | null
     const role = String(message.role ?? '')
     const text = typeof message.content === 'string' ? message.content : ''
     if (role === 'notice' && meta?.kind === 'delegation') {
@@ -2156,6 +2157,11 @@ export function App() {
     if (role === 'notice' && meta?.kind === 'pull_request' && typeof (message.meta as { url?: unknown }).url === 'string') {
       const url = (message.meta as { url: string }).url
       return <div key={key} className="team-chip-row"><button type="button" className="team-notice pull-request-notice" title={url} onClick={() => void openSafeLink(url)}><GitPullRequest size={11} aria-hidden="true" />Opened a pull request</button></div>
+    }
+    if (role === 'notice' && meta?.kind === 'proposal' && meta.proposalKind === 'hire') {
+      // With agent ids the notice wears the hired employee's face; without them
+      // the chip renders the same plain notice as before.
+      return <HireNoticeChip key={key} text={text} meta={message.meta} agents={agents} />
     }
     if (role === 'notice') {
       return <div key={key} className="team-chip-row"><span className="team-notice">{text}</span></div>
