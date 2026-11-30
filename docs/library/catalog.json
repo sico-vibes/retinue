@@ -1,8 +1,8 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "9cad78b7",
-  "documentCount": 485,
+  "revision": "c88375dd",
+  "documentCount": 486,
   "assets": [
     {
       "source": "scripts/docs-library.mjs",
@@ -25571,6 +25571,36 @@
         {
           "id": "changed",
           "text": "Changed",
+          "level": 2
+        },
+        {
+          "id": "installation",
+          "text": "Installation",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/releases/0.2.0-beta.17",
+      "source": "docs/releases/0.2.0-beta.17.md",
+      "title": "Retinue 0.2.0-beta.17",
+      "section": "Release notes",
+      "status": "Release note",
+      "sha256": "7f122838e9203d63752fd54f1a98739494d330dba553e89ff61abf6887df1a15",
+      "headings": [
+        {
+          "id": "new",
+          "text": "New",
+          "level": 2
+        },
+        {
+          "id": "changed",
+          "text": "Changed",
+          "level": 2
+        },
+        {
+          "id": "fixed",
+          "text": "Fixed",
           "level": 2
         },
         {
