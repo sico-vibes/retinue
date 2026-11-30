@@ -4,6 +4,14 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-11-30 · UI · A richer notice chip must fall back to the plain notice
+
+- **What:** a hire approval's notice (`role: 'notice'`, `meta.kind: 'proposal'`, `meta.proposalKind: 'hire'`) renders `HireNoticeChip` (`ui/ProposalNoticeChip.tsx`): one face per `meta.agentIds` (drawn like `MiniBlob`), the names, "Hired", and `meta.projectName` as "into X". It is a non-interactive `<span className="team-chip hire">`; there is no click target yet.
+- **Why it can land before the daemon:** `proposals.rs::post_note` already sends `kind` and `proposalKind`; `agentIds`, `names` and `projectName` arrive in a separate daemon lane. With no `agentIds` the component renders exactly the old `<div className="team-chip-row"><span className="team-notice">…</span></div>`, so the notice is unchanged until the fields exist.
+- **Lookup:** resolve ids against the whole `agents` snapshot, not a visible/hidden-filtered list, because a hired employee may be hidden.
+- **Test:** `ui/ProposalNoticeChip.mounted.test.tsx` mocks `BlobCanvas` and pins both paths (with and without `agentIds`).
+- **Avoid:** making the chip a `<button>` with an action; `CreatedBotChip` opens the bot, but a hire notice has no safe target.
+
 ## 2026-11-29 · UI · A row label that never shrinks pushes its own controls out of view
 
 - **Symptom:** at the minimum window width (1000 px) the "Messaged" assignment head ran 87 px past the chat pane and its open/close arrow disappeared (`?busy&settled&scene=team`).
