@@ -18,7 +18,7 @@ import { agentColorHex } from './agentColor'
 import { deriveCompanionStatus } from './companionStatus'
 import { RuntimeProblemMarker, runtimeProblem } from './RuntimeProblemMarker'
 import { shortTime } from './rosterSelectors'
-import { conversationPreview, isManager, mainSessionFor, managerOf, rosterAgents, sessionIsBusy, sessionIsLimited, sidebarSubtitle, unseenFailures } from './teamSelectors'
+import { agentIsBusy, agentWaitingForPermission, busySessionFor, conversationPreview, isManager, mainSessionFor, managerOf, presenceSessionFor, rosterAgents, sessionIsBusy, sessionIsLimited, sidebarSubtitle, unseenFailures } from './teamSelectors'
 import { friendlyErrorText } from './errorCopy'
 import { readCachedCatalogModels, useCatalogVersion } from './catalogCache'
 import { useEntityNoun } from './vocabulary'
@@ -350,18 +350,24 @@ export function TeamSidebar({ agents, projects, sessions, runtimes, runtimeLogos
   const waitingQueues = useQueueWaiting()
   const renderRow = (agent: Agent) => {
     const session = mainSessionFor(sessions, agent.id)
+    // Presence counts every conversation the employee runs, not only its main one: a delegated task runs in a side
+    // conversation, and its main one is idle meanwhile (owner, 30 November 2026). The lists, preview and badges still read `session`.
+    const presence = presenceSessionFor(sessions, agent.id)
+    const workingSession = busySessionFor(sessions, agent.id)
     const runtime = runtimes.find((item) => item.id === agent.runtimeId)
-    const status = deriveCompanionStatus({ connected, runtime, session, now })
+    const status = deriveCompanionStatus({ connected, runtime, session: workingSession ?? presence, now })
+    // Idle, the main conversation still decides the error/limit copy as it always has.
+    const mainStatus = session && session.id !== (workingSession ?? presence)?.id ? deriveCompanionStatus({ connected, runtime, session, now }) : status
     const selected = agent.id === selectedAgentId
     const unread = !!session && unreadSessionIds.has(session.id)
     const approval = !!session && approvalSessionIds.has(session.id)
-    const waiting = String(session?.state ?? '') === 'waiting_permission'
-    const working = sessionIsBusy(session) && !waiting
-    const preview = !connected ? 'Offline' : (status.mood === 'offline' || status.mood === 'error' || sessionIsLimited(session) || session?.state === 'retrying') ? status.label : waiting ? 'Waiting for you' : working ? status.label : sidebarModel ? sidebarSubtitle(agent, runtime?.provider, readCachedCatalogModels(agent.runtimeId)) : conversationPreview(session) ?? (agent.description?.trim() || 'Say hi to get started')
+    const waiting = agentWaitingForPermission(sessions, agent.id)
+    const working = agentIsBusy(sessions, agent.id) && !waiting
+    const preview = !connected ? 'Offline' : (mainStatus.mood === 'offline' || mainStatus.mood === 'error' || sessionIsLimited(session) || session?.state === 'retrying') ? mainStatus.label : waiting ? 'Waiting for you' : working ? status.label : sidebarModel ? sidebarSubtitle(agent, runtime?.provider, readCachedCatalogModels(agent.runtimeId)) : conversationPreview(session) ?? (agent.description?.trim() || 'Say hi to get started')
     const runtimeIssue = runtimeProblem(runtime)
     // Any unopened failure counts, not only the newest conversation's (owner, 17 November 2026).
     const otherFailures = connected ? unseenFailures(sessions, agent.id, unreadSessionIds).filter((item) => item.id !== session?.id) : []
-    const failed = connected && (status.mood === 'error' || otherFailures.length > 0)
+    const failed = connected && (mainStatus.mood === 'error' || otherFailures.length > 0)
     const failedPreview = otherFailures.length && !waiting && !working ? (otherFailures.length === 1 ? 'A conversation stopped with an error' : `${otherFailures.length} conversations stopped with an error`) : null
     // Messages waiting in a queue, in any of this employee's conversations (22 November 2026).
     const queued = sessions.filter((item) => item.agentId === agent.id).map((item) => waitingQueues.get(item.id)).filter((entry): entry is QueueWaiting => !!entry)
@@ -436,7 +442,7 @@ export function TeamSidebar({ agents, projects, sessions, runtimes, runtimeLogos
           <span className="team-row-name">{runtimeLogos && !haze && <RuntimeMark provider={runtime?.provider} />}{/* The CEO badge sits before the name: a star centred in a small square, named on hover (owner, 29 November 2026). */}{isManager(agent) && <Tip text="CEO: runs the team" className="leader-star-tip"><span className="leader-star" aria-label="CEO" role="img"><Star size={10} fill="currentColor" strokeWidth={0} /></span></Tip>}<strong>{agent.name}</strong><RuntimeProblemMarker runtime={runtime} inline idSuffix={agent.id} showTooltip={runtimeTooltipAgentId === agent.id} />{agent.role?.trim() && <span className="role-chip">{agent.role.trim()}</span>}</span>
           {(unread || approval || failedPreview) && !(waiting || failed || working) && <i className={`unread-dot ${approval ? 'approval' : failedPreview || (unread && failed) ? 'failed' : ''}`} aria-hidden="true" />}
           {/* The same status icons as Professional mode, with the word as a tooltip; working counts up live (owner, 29 November 2026). */}
-          {(waiting || failed || working) ? <span className="team-row-state">{working && !waiting && !failed && session && workingSince(session) && <WorkTimer since={workingSince(session)!} />}<ProStatusIcon tone={waiting ? 'needs' : failed ? 'bad' : 'working'} label={waiting ? 'Needs you' : failed ? 'Failed' : 'Working'} /></span> : (session?.lastMessageAt ?? session?.updatedAt) && <time>{shortTime((session.lastMessageAt ?? session.updatedAt)!)}</time>}
+          {(waiting || failed || working) ? <span className="team-row-state">{working && !waiting && !failed && workingSession && workingSince(workingSession) && <WorkTimer since={workingSince(workingSession)!} />}<ProStatusIcon tone={waiting ? 'needs' : failed ? 'bad' : 'working'} label={waiting ? 'Needs you' : failed ? 'Failed' : 'Working'} /></span> : (session?.lastMessageAt ?? session?.updatedAt) && <time>{shortTime((session.lastMessageAt ?? session.updatedAt)!)}</time>}
         </span>
         <span className="bot-row-line"><span className={`bot-row-preview ${waiting ? 'waiting' : working ? 'active' : failedPreview ? 'failed' : queuedPreview ? 'queued' : ''}`}>{failedPreview ?? queuedPreview ?? preview}</span></span>
       </span>

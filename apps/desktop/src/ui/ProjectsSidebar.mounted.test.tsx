@@ -26,6 +26,36 @@ describe('ProjectsSidebar', () => {
     } finally { act(() => root.unmount()); host.remove() }
   })
 
+  // 30 November 2026: a delegated task runs in a side conversation, which this tree never lists, so its working or
+  // waiting state must come from the employee's conversations as a whole.
+  it('shows Working for an employee working in a side conversation it does not list', async () => {
+    const host = document.createElement('div'); document.body.append(host)
+    const root = createRoot(host)
+    const sessions = [
+      session('main', '2026-11-08T10:00:00Z'),
+      { ...session('side', '2026-11-08T12:00:00Z', 'working'), link: { kind: 'side', peerAgentId: 'other' } } as Session,
+    ]
+    try {
+      await act(async () => root.render(<ProjectsSidebar agents={[agent]} projects={[project]} sessions={sessions} selectedSessionId="main" canCreate onOpenConversation={vi.fn()} onStartInProject={vi.fn()} onCreateProject={vi.fn()} />))
+      expect(host.querySelectorAll('.ps-convo')).toHaveLength(1)
+      expect(host.querySelector('.ps-bot-line .ps-state.working')?.textContent).toBe('Working')
+      expect(host.querySelector('.ps-bot .profile-photo-mark')?.className).not.toContain('is-resting')
+    } finally { act(() => root.unmount()); host.remove() }
+  })
+
+  it('shows Needs you when a side conversation waits for permission', async () => {
+    const host = document.createElement('div'); document.body.append(host)
+    const root = createRoot(host)
+    const sessions = [
+      session('main', '2026-11-08T10:00:00Z'),
+      { ...session('side', '2026-11-08T12:00:00Z', 'waiting_permission'), link: { kind: 'side', peerAgentId: 'other' } } as Session,
+    ]
+    try {
+      await act(async () => root.render(<ProjectsSidebar agents={[agent]} projects={[project]} sessions={sessions} selectedSessionId="main" canCreate onOpenConversation={vi.fn()} onStartInProject={vi.fn()} onCreateProject={vi.fn()} />))
+      expect(host.querySelector('.ps-bot-line .ps-state.needs')?.textContent).toBe('Needs you')
+    } finally { act(() => root.unmount()); host.remove() }
+  })
+
   it('marks Needs you with an icon', async () => {
     const host = document.createElement('div'); document.body.append(host)
     const root = createRoot(host)
