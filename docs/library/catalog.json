@@ -1,8 +1,8 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "9481f04a",
-  "documentCount": 487,
+  "revision": "6003ac69",
+  "documentCount": 488,
   "assets": [
     {
       "source": "scripts/docs-library.mjs",
@@ -25641,6 +25641,51 @@
         {
           "id": "installation",
           "text": "Installation",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/releases/0.2.0-beta.19",
+      "source": "docs/releases/0.2.0-beta.19.md",
+      "title": "Retinue 0.2.0-beta.19",
+      "section": "Release notes",
+      "status": "Release note",
+      "sha256": "1c23ca27991af8cd4a2c1f76874ae861a1a5409809d32a29ab3141dec1ce3507",
+      "headings": [
+        {
+          "id": "conversation-titles-for-every-coding-agent",
+          "text": "Conversation titles, for every coding agent",
+          "level": 2
+        },
+        {
+          "id": "suggested-prompts-beyond-claude-and-codex",
+          "text": "Suggested prompts, beyond Claude and Codex",
+          "level": 2
+        },
+        {
+          "id": "the-right-column-and-the-transcript-no-longer-scroll-sideways",
+          "text": "The right column, and the transcript, no longer scroll sideways",
+          "level": 2
+        },
+        {
+          "id": "watch-a-command-run",
+          "text": "Watch a command run",
+          "level": 2
+        },
+        {
+          "id": "your-message-stays-where-you-put-it",
+          "text": "Your message stays where you put it",
+          "level": 2
+        },
+        {
+          "id": "retinues-tools-survive-a-restart",
+          "text": "Retinue's tools survive a restart",
+          "level": 2
+        },
+        {
+          "id": "a-lighter-phone-build",
+          "text": "A lighter phone build",
           "level": 2
         }
       ]
