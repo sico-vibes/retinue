@@ -86,6 +86,20 @@ impl Team {
     }
     #[cfg(test)]
     pub(crate) fn token_for_test(&self, session_id: &str) -> String { self.token_for(session_id) }
+    /// Where this conversation's endpoint file lives: the address and token its
+    /// bridge reads again when the daemon it was spawned under is gone.
+    pub(crate) fn endpoint_path(&self, session_id: &str) -> Option<PathBuf> {
+        self.data_dir.lock().unwrap().clone().map(|dir| dir.join("mcp-sessions").join(format!("{session_id}.json")))
+    }
+    /// Gives the conversation its capability and writes the endpoint file beside
+    /// it. Returns the path when the file was written; a failure only costs the
+    /// restart recovery, never the turn.
+    pub(crate) fn publish_endpoint(&self, session_id: &str, address: &str) -> Option<PathBuf> {
+        let token = self.token_for(session_id);
+        let path = self.endpoint_path(session_id)?;
+        write_session_endpoint(&path, address, &token);
+        Some(path)
+    }
     pub fn grant(&self, token: &str) -> Option<String> {
         let grants = self.grants.lock().unwrap();
         grants.iter().find(|(candidate, _)| retinue_security::capability_matches(candidate, token)).map(|(_, session)| session.clone())
@@ -100,6 +114,27 @@ impl Team {
     pub fn forget(&self, session_id: &str) {
         if let Some(token) = self.tokens.lock().unwrap().remove(session_id) { self.grants.lock().unwrap().remove(&token); }
         self.depth.lock().unwrap().remove(session_id);
+        // The capability file goes with the token: nothing may read it later.
+        if let Some(path) = self.endpoint_path(session_id) { let _ = std::fs::remove_file(path); }
+    }
+
+    /// Removes the endpoint files a previous run left behind: their tokens died
+    /// with that process, so a bridge reading one can only be refused.
+    pub fn sweep_endpoints(dir: &Path) {
+        let _ = std::fs::remove_dir_all(dir.join("mcp-sessions"));
+    }
+
+    /// Writes this run's endpoint file for every live conversation, so a bridge
+    /// spawned under an earlier daemon recovers on its next call instead of
+    /// waiting for that conversation's next turn (owner report, 1 December 2026).
+    pub fn mint_endpoints(st: &AppState) {
+        let Some(address) = st.team.address.lock().unwrap().clone() else { return };
+        let Ok(sessions) = st.db.sessions() else { return };
+        for session in sessions {
+            let Some(id) = session["id"].as_str() else { continue };
+            if session["archived"] == true { continue; }
+            let _ = st.team.publish_endpoint(id, &address);
+        }
     }
     /// A restart puts a persisted brief back behind whatever the queue already
     /// holds. It writes no notice: the "Waiting for" line is already in the
@@ -603,6 +638,19 @@ pub fn runtime_instructions_in(st: &AppState, agent: &Value, link: &Value, works
     format!("<retinue_team>\n{}\n</retinue_team>", lines.join("\n"))
 }
 
+/// Where a conversation's MCP endpoint file lives: the address and token its
+/// bridge reads again when the daemon it was spawned under is gone. Owner-only
+/// in the sense the rest of the data folder is; it holds one conversation's
+/// capability, never another's.
+fn write_session_endpoint(path: &Path, address: &str, token: &str) {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    // A failure here costs the restart recovery, never the conversation: the
+    // bridge still has its environment.
+    let _ = std::fs::write(path, json!({"address": address, "token": token}).to_string());
+}
+
 /// Adds team instructions and the MCP bridge to a blob session's options.
 ///
 /// `folder` and `project_id` are the conversation's own; the project section of
@@ -624,11 +672,18 @@ pub fn attach(st: &AppState, session_id: &str, agent_id: Option<&str>, link: &Va
     let address = st.team.address.lock().unwrap().clone();
     if let (Some(address), Ok(exe)) = (address, std::env::current_exe()) {
         let token = st.team.token_for(session_id);
+        // The conversation's own endpoint file: the address and token a restarted
+        // daemon will not recognise in the bridge's environment. The bridge reads
+        // it again on 401, so a restart costs no tools (1 December 2026).
+        let mut env = BTreeMap::from([("RETINUE_DAEMON_ADDR".to_owned(), address.clone()), ("RETINUE_MCP_TOKEN".to_owned(), token.clone())]);
+        if let Some(path) = st.team.publish_endpoint(session_id, &address) {
+            env.insert("RETINUE_MCP_ENDPOINT".to_owned(), path.to_string_lossy().into_owned());
+        }
         options.mcp_servers = vec![McpServerSpec {
             name: SERVER_NAME.into(),
             command: exe,
             args: vec!["mcp-bridge".into()],
-            env: BTreeMap::from([("RETINUE_DAEMON_ADDR".to_owned(), address), ("RETINUE_MCP_TOKEN".to_owned(), token)]),
+            env,
         }];
         // The linked computer's tools, when the owner has one switched on. It is
         // a second server so its tools sit outside the team bridge's reach; the
@@ -2298,4 +2353,49 @@ async fn manager_blobs(st: &AppState, session_id: &str, args: &Value) -> Result<
         .filter(|bot| tag.as_ref().is_none_or(|tag| bot["tags"].as_array().is_some_and(|tags| tags.iter().any(|actual| actual.as_str().is_some_and(|actual| actual.eq_ignore_ascii_case(tag))))))
         .map(|bot| { let mut out = selected_fields(bot,&["id","name","role","description","tags","projectId","locked"]); out["projectIds"] = json!(projects_of(bot, &hired)); out["busy"] = json!(sessions.iter().any(|session| session["agentId"] == bot["id"] && matches!(session["state"].as_str(),Some("starting"|"working"|"waiting_permission")))); out }).collect::<Vec<_>>();
     Ok(json!({"bots":bots,"ifNone":"Propose a suitable bot for the resolved project, or a free bot when no project was named. Ask the user with options if the project is unclear."}).to_string())
+}
+
+#[cfg(test)]
+mod session_endpoint_tests {
+    use super::*;
+
+    /// The daemon half of the 1 December 2026 restart fix: the file a bridge reads
+    /// again holds this conversation's address and token, and it is removed with
+    /// the token so nothing can read a dead capability later.
+    #[test]
+    fn a_session_endpoint_file_holds_its_address_and_token_and_is_removed_with_it() {
+        let dir = std::env::temp_dir().join(format!("retinue-session-endpoint-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let team = Team::default();
+        *team.data_dir.lock().unwrap() = Some(dir.clone());
+        let session = "s-endpoint";
+        let token = team.token_for(session);
+
+        let path = team.publish_endpoint(session, "127.0.0.1:9").expect("the data folder is set");
+        assert_eq!(path, dir.join("mcp-sessions").join(format!("{session}.json")), "the bridge is told the same path it was written to");
+        let written: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(written["address"], "127.0.0.1:9");
+        assert_eq!(written["token"], token.as_str(), "the file names this conversation's own capability");
+
+        team.forget(session);
+        assert!(!path.exists(), "the capability file goes with the token");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A previous run's files name tokens that died with that process, so they go
+    /// before this run mints its own; a bridge must never read one of those.
+    #[test]
+    fn a_previous_runs_endpoint_files_are_swept() {
+        let dir = std::env::temp_dir().join(format!("retinue-sweep-endpoints-{}", Uuid::new_v4()));
+        let stale = dir.join("mcp-sessions").join("s-old.json");
+        std::fs::create_dir_all(stale.parent().unwrap()).unwrap();
+        std::fs::write(&stale, "{\"address\":\"127.0.0.1:1\",\"token\":\"dead\"}").unwrap();
+
+        Team::sweep_endpoints(&dir);
+
+        assert!(!stale.exists(), "last run's capability file is gone");
+        assert!(!dir.join("mcp-sessions").exists(), "the folder goes with it");
+        assert!(dir.exists(), "the rest of the data folder is untouched");
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

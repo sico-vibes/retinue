@@ -1,8 +1,8 @@
 /* Schedules: automations that prompt a blob by itself. Monochrome; color only for run state. */
 .schedules-page { min-height: 0; flex: 1; display: flex; flex-direction: column; background: var(--app); }
 .schedules-new { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
-.schedules-scroll { min-height: 0; flex: 1; overflow: auto; }
-.schedules-column { width: min(760px, calc(100% - 48px)); margin: 0 auto; padding: 16px 0 32px; display: grid; gap: 14px; }
+.schedules-scroll { min-height: 0; flex: 1; overflow-x: hidden; overflow-y: auto; }
+.schedules-column { width: min(760px, calc(100% - 48px)); margin: 0 auto; padding: 16px 0 32px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .schedules-global { padding: 12px 14px; display: flex; align-items: center; justify-content: space-between; gap: 16px; border-radius: var(--corner); background: var(--surface-raised); }
 .schedules-global strong { font-size: var(--fs-md, 14px); font-weight: 500; }
 .schedules-global p { margin: 4px 0 0; color: var(--text-3); font-size: var(--fs-xs); line-height: 1.45; }
@@ -10,12 +10,12 @@
 .schedules-empty { padding: 36px 20px; display: grid; justify-items: center; gap: 8px; color: var(--text-3); text-align: center; border: 1px dashed var(--line-strong); border-radius: var(--corner); }
 .schedules-empty strong { color: var(--text-1); font-weight: 500; }
 .schedules-empty p { max-width: 54ch; margin: 0; font-size: var(--fs-sm); line-height: 1.5; }
-.schedules-group { display: grid; gap: 8px; }
+.schedules-group { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .schedules-group h3 { margin: 0; color: var(--text-2); font-size: var(--fs-sm); font-weight: 500; }
 .schedules-note { margin: -4px 0 0; color: var(--text-3); font-size: var(--fs-xs); }
-.schedules-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.schedules-list { min-width: 0; margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 
-.schedule-card { padding: 12px 14px; display: grid; gap: 8px; border: 1px solid var(--line); border-radius: var(--corner); background: var(--surface-raised); }
+.schedule-card { min-width: 0; padding: 12px 14px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; border: 1px solid var(--line); border-radius: var(--corner); background: var(--surface-raised); }
 .schedule-card.off .schedule-name { color: var(--text-2); }
 .schedule-card.running { border-color: var(--line-strong); }
 .schedule-row { display: flex; align-items: center; gap: 12px; }
@@ -30,8 +30,8 @@
 .schedule-expand.open svg { transform: rotate(180deg); }
 .schedule-proposal { margin: 0; padding: 8px 10px; color: var(--warning); border-radius: var(--corner); background: var(--surface-warning); font-size: var(--fs-xs); line-height: 1.45; }
 .schedule-last { margin: 0; display: flex; align-items: center; gap: 7px; color: var(--text-3); font-size: var(--fs-xs); }
-.schedule-history { padding-top: 6px; display: grid; gap: 8px; border-top: 1px solid var(--line); }
-.schedule-prompt { margin: 0; color: var(--text-2); font-size: var(--fs-xs); line-height: 1.5; display: -webkit-box; overflow: hidden; -webkit-line-clamp: 3; -webkit-box-orient: vertical; white-space: pre-wrap; }
+.schedule-history { min-width: 0; padding-top: 6px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; border-top: 1px solid var(--line); }
+.schedule-prompt { margin: 0; color: var(--text-2); font-size: var(--fs-xs); line-height: 1.5; display: -webkit-box; overflow: hidden; -webkit-line-clamp: 3; -webkit-box-orient: vertical; white-space: pre-wrap; overflow-wrap: anywhere; }
 .schedule-runs { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
 .schedule-runs li { min-height: 26px; display: flex; align-items: center; gap: 8px; font-size: var(--fs-xs); }
 .run-when { color: var(--text-2); font-variant-numeric: tabular-nums; }

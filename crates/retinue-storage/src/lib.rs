@@ -7029,7 +7029,20 @@ impl Storage {
         turn: &str,
         delta: &str,
     ) -> Result<Value, StorageError> {
-        self.append_typed_message_delta(session, turn, "assistant", delta)
+        self.append_message_delta_block(session, turn, delta, false)
+    }
+    /// Appends assistant text. `new_block` starts a new row even when an
+    /// assistant row exists: the provider finished a text block (a tool call
+    /// came between), so the two blocks never share a paragraph. The split row
+    /// is persisted like every other row, so replay keeps the same order.
+    pub fn append_message_delta_block(
+        &self,
+        session: &str,
+        turn: &str,
+        delta: &str,
+        new_block: bool,
+    ) -> Result<Value, StorageError> {
+        self.append_typed_message_delta_inner(session, turn, "assistant", delta, new_block)
     }
     pub fn append_typed_message_delta(
         &self,
@@ -7038,13 +7051,26 @@ impl Storage {
         role: &str,
         delta: &str,
     ) -> Result<Value, StorageError> {
+        self.append_typed_message_delta_inner(session, turn, role, delta, false)
+    }
+    fn append_typed_message_delta_inner(
+        &self,
+        session: &str,
+        turn: &str,
+        role: &str,
+        delta: &str,
+        new_block: bool,
+    ) -> Result<Value, StorageError> {
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         let exists: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1)", [session], |r| r.get(0))?;
         if !exists { return Ok(Value::Null); }
-        // A delegation notice split the turn: assistant text streamed after it
-        // belongs to a new row, not the row that came before the notice. The
-        // decision reads persisted notices, so replay keeps the same order.
-        let row:Option<(String,String,i64,String)>=c.query_row("SELECT id,content,sequence,created_at FROM messages WHERE session_id=?1 AND role=?2 AND ((?3='' AND turn_id IS NULL) OR turn_id=?3) AND (?2<>'assistant' OR sequence>COALESCE((SELECT MAX(sequence) FROM messages WHERE session_id=?1 AND role='notice' AND json_extract(data,'$.meta.kind')='delegation'),0)) ORDER BY sequence DESC LIMIT 1",params![session,role,turn],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?;
+        // A delegation notice or a steered owner prompt split the turn:
+        // assistant text streamed after one belongs to a new row, not the row
+        // that came before it. The decision reads persisted rows, so replay
+        // keeps the same order. A tool call between two text blocks is the
+        // same boundary, but only the live event loop sees it; `new_block`
+        // carries it and the resulting split row is persisted too.
+        let row:Option<(String,String,i64,String)>= if new_block { None } else { c.query_row("SELECT id,content,sequence,created_at FROM messages WHERE session_id=?1 AND role=?2 AND ((?3='' AND turn_id IS NULL) OR turn_id=?3) AND (?2<>'assistant' OR sequence>COALESCE((SELECT MAX(sequence) FROM messages WHERE session_id=?1 AND ((role='notice' AND json_extract(data,'$.meta.kind')='delegation') OR (role='user' AND json_extract(data,'$.meta.kind')='steer'))),0)) ORDER BY sequence DESC LIMIT 1",params![session,role,turn],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()? };
         if let Some((id, content, sequence, created_at)) = row {
             let content = format!("{content}{delta}");
             c.execute(
@@ -13487,5 +13513,29 @@ mod task_ledger_tests {
             }
         }
         let _ = fs::remove_file(&path);
+    }
+
+    /// A steered owner prompt ends the assistant row it interrupted. The
+    /// post-steer text is a new row after the steer, so the transcript and a
+    /// replay of the stored sequences both show pre-steer text, the owner's
+    /// message, then the reply continuing below it.
+    #[test]
+    fn a_steered_prompt_splits_the_assistant_row_it_interrupted() {
+        let db = Storage::open_in_memory().unwrap();
+        db.create_session("s-steer", "rt", "opencode", ".", "Steer").unwrap();
+        db.create_turn("t-steer", "s-steer").unwrap();
+        let before = db.append_message_delta("s-steer", "t-steer", "Before the steer. ").unwrap();
+        let steer = db.append_message_with_data("s-steer", "t-steer", "user", "Also check the tests.", &json!({"meta":{"kind":"steer"}})).unwrap();
+        let after = db.append_message_delta("s-steer", "t-steer", "After the steer.").unwrap();
+        assert_ne!(before["id"], after["id"], "a steer ends the assistant row it interrupted");
+        let shape: Vec<(String, String, i64)> = db.session_detail("s-steer").unwrap()["messages"].as_array().unwrap().iter()
+            .map(|m| (m["role"].as_str().unwrap_or("").to_owned(), m["content"].as_str().unwrap_or("").to_owned(), m["sequence"].as_i64().unwrap_or(0)))
+            .collect();
+        assert_eq!(shape, vec![
+            ("assistant".to_owned(), "Before the steer. ".to_owned(), before["sequence"].as_i64().unwrap()),
+            ("user".to_owned(), "Also check the tests.".to_owned(), steer["sequence"].as_i64().unwrap()),
+            ("assistant".to_owned(), "After the steer.".to_owned(), after["sequence"].as_i64().unwrap()),
+        ], "the owner's steer sits between the two assistant blocks, and the stored sequences replay that order");
+        assert!(before["sequence"].as_i64() < steer["sequence"].as_i64() && steer["sequence"].as_i64() < after["sequence"].as_i64());
     }
 }

@@ -7,21 +7,16 @@
 //! backup or a push. The contract is in `docs/ipc-contract.md` ("Follow-up
 //! suggestions") and the rule is in `docs/reference/invariants.md`.
 //!
-//! # How each runtime answers, checked against the installed CLIs on 21 November 2026
+//! # How each runtime answers
 //!
-//! * **Claude** runs `claude -p --output-format json --permission-mode default
-//!   --no-session-persistence` with the prompt on stdin: the same one-shot call
-//!   the Claude adapter's model-catalog probe already makes. The cheapest model
-//!   the runtime reports (a Haiku alias) is named with `--model`.
-//! * **Codex** runs `codex exec --ephemeral --sandbox read-only
-//!   --skip-git-repo-check -C <temp> --output-last-message <temp> -` with the
-//!   prompt on stdin. `--ephemeral` keeps no session files, and the CLI's own
-//!   `--help` documents reading the prompt from stdin when `-` is named.
-//! * **OpenCode**, the other ACP providers and **Pi** get no suggestion.
-//!   OpenCode's `run` has no stdin form, and putting the prompt in `argv` would
-//!   break Retinue's rule that a prompt reaches an agent through stdin or its
-//!   own protocol. ACP and Pi have no clean one-shot side session either, so
-//!   they answer nothing rather than open a second conversation.
+//! The command is [`one_shot`], shared with the model-written conversation
+//! title (`model_title.rs`) so the two paths cannot drift. Claude runs
+//! `claude -p` with no tools; Codex `exec --ephemeral` in the temp folder with a
+//! read-only sandbox; OpenCode `run --format json --archived --standalone` with
+//! the prompt on stdin; Antigravity `-p=` over its stream-json input. Pi, Qwen,
+//! Grok and Gemini have commands too, but stay off in [`SUGGESTION_PROVIDERS`]
+//! until their one-shot is proven on the owner's machine; Cursor has no clean
+//! non-interactive form.
 //!
 //! Nothing here logs the owner's message, the reply or the suggestion.
 
@@ -33,6 +28,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use uuid::Uuid;
 
 /// The suggestion is one line of at most this many characters.
 pub const MAX_CHARS: usize = 200;
@@ -276,50 +272,248 @@ pub(crate) struct Ask {
     pub(crate) program: OsString,
     pub(crate) args: Vec<String>,
     pub(crate) cwd: PathBuf,
+    /// Where a CLI reads its prompt when it has no stdin form (Grok's
+    /// `--prompt-file`). Removed after the call.
+    pub(crate) input: Option<PathBuf>,
     /// Where Codex writes its final message.
     pub(crate) output: Option<PathBuf>,
     pub(crate) prompt: String,
 }
 
+/// Providers whose one-shot has been run against the real CLI on this machine.
+/// The rest have a command in [`one_shot`] but stay off until the owner proves
+/// them; Cursor has no clean non-interactive form at all.
+const SUGGESTION_PROVIDERS: &[(&str, bool)] = &[
+    ("claude", true),
+    ("codex", true),
+    ("opencode", true),
+    ("antigravity", true),
+    ("pi", false),
+    ("qwen", false),
+    ("grok", false),
+    ("gemini", false),
+];
+
+/// Whether this provider's one-shot is proven for suggestions.
+pub(crate) fn suggestion_enabled(provider: &str) -> bool {
+    SUGGESTION_PROVIDERS.iter().any(|(id, on)| *id == provider && *on)
+}
+
 /// Builds the command for one runtime, or `None` when it has no clean way to
-/// answer a one-off question (see the module note).
+/// answer a one-off question (see the module note). Only an allowlisted
+/// provider gets a suggestion; the title path calls [`one_shot`] directly.
 pub(crate) fn ask_for(st: &AppState, summary: &Value, runtime: &Value, prompt: String) -> Option<Ask> {
     let provider = summary["provider"].as_str()?;
+    if !suggestion_enabled(provider) { return None; }
+    // A suggestion is never worth guessing a model id: no cheap model the
+    // runtime reports means no call at all.
+    cheap_model(st, runtime, provider)?;
+    one_shot(st, provider, runtime, summary["agentId"].as_str().unwrap_or(""), prompt)
+}
+
+/// The one one-shot command each provider has, shared with the model-written
+/// conversation title (`model_title.rs`) so the two paths cannot drift.
+pub(crate) fn one_shot(st: &AppState, provider: &str, runtime: &Value, agent_id: &str, prompt: String) -> Option<Ask> {
     let spec = crate::runtime_from(runtime);
     if spec.executable.as_os_str().is_empty() { return None; }
-    let agent_id = summary["agentId"].as_str().unwrap_or("").to_owned();
+    let agent_id = agent_id.to_owned();
     let dir = std::env::temp_dir();
-    match provider {
+    let (args, model, input, output, prompt) = match provider {
         "claude" => {
             let mut args = spec.args.clone();
-            args.extend(["-p".to_owned(), "--output-format".to_owned(), "json".to_owned(), "--permission-mode".to_owned(), "default".to_owned(), "--no-session-persistence".to_owned()]);
-            let model = cheapest_model(st, runtime);
+            args.extend([
+                "-p".to_owned(), "--output-format".to_owned(), "json".to_owned(),
+                "--permission-mode".to_owned(), "default".to_owned(), "--no-session-persistence".to_owned(),
+                // No tools at all: a title or a suggestion needs no file and runs nothing.
+                "--tools".to_owned(), String::new(),
+            ]);
+            let model = cheap_model(st, runtime, "claude");
             if let Some(model) = model.as_ref() { args.push("--model".to_owned()); args.push(model.clone()); }
-            Some(Ask { provider: provider.to_owned(), runtime_id: spec.runtime_id, agent_id, model, program: spec.executable.into_os_string(), args, cwd: dir, output: None, prompt })
+            args.extend(["--effort".to_owned(), "low".to_owned()]);
+            (args, model, None, None, prompt)
         }
         "codex" => {
-            let out = dir.join(format!("retinue-suggestion-{}.txt", uuid::Uuid::new_v4()));
+            let out = dir.join(format!("retinue-one-shot-{}.txt", Uuid::new_v4()));
             let mut args = spec.args.clone();
             args.extend([
                 "exec".to_owned(), "--ephemeral".to_owned(), "--sandbox".to_owned(), "read-only".to_owned(),
                 "--skip-git-repo-check".to_owned(), "-C".to_owned(), dir.to_string_lossy().into_owned(),
+            ]);
+            let model = cheap_model(st, runtime, "codex");
+            if let Some(model) = model.as_ref() { args.push("--model".to_owned()); args.push(model.clone()); }
+            args.extend(["--config".to_owned(), "model_reasoning_effort=\"low\"".to_owned()]);
+            args.extend([
                 "--output-last-message".to_owned(), out.to_string_lossy().into_owned(), "-".to_owned(),
             ]);
-            Some(Ask { provider: provider.to_owned(), runtime_id: spec.runtime_id, agent_id, model: None, program: spec.executable.into_os_string(), args, cwd: dir, output: Some(out), prompt })
+            (args, model, None, Some(out), prompt)
         }
-        _ => None,
+        // OpenCode 2.4: `run` reads the prompt from stdin when no message is
+        // given (checked here), `--archived` keeps the throwaway session out of
+        // the owner's list, and `--standalone` gives it a server of its own.
+        "opencode" => {
+            let model = cheap_model(st, runtime, provider)?;
+            let mut args = spec.args.clone();
+            args.extend(["run".to_owned(), "--format".to_owned(), "json".to_owned(), "--archived".to_owned(), "--standalone".to_owned()]);
+            args.push("--model".to_owned()); args.push(model.clone());
+            (args, Some(model), None, None, prompt)
+        }
+        // Antigravity 1.5: `--print` takes no prompt from the command line, but
+        // its stream-json input does. Plan mode keeps the throwaway turn
+        // read-only. The model id itself names its level (`...-low`), so no
+        // separate effort flag is passed.
+        "antigravity" => {
+            let model = cheap_model(st, runtime, provider)?;
+            let mut args = spec.args.clone();
+            args.extend([
+                "-p=".to_owned(), "--input-format".to_owned(), "stream-json".to_owned(),
+                "--output-format".to_owned(), "stream-json".to_owned(),
+                "--mode".to_owned(), "plan".to_owned(), "--disable-slash-commands".to_owned(),
+            ]);
+            args.push("--model".to_owned()); args.push(model.clone());
+            (args, Some(model), None, None, framed(provider, &prompt))
+        }
+        // Qwen Code: `-p` is the headless switch, and structured input is its
+        // documented stdin form. `--no-session-persistence` keeps no history,
+        // and its reasoning ladder starts at low.
+        "qwen" => {
+            let model = cheap_model(st, runtime, provider)?;
+            let mut args = spec.args.clone();
+            args.extend([
+                "-p".to_owned(), "--input-format".to_owned(), "stream-json".to_owned(),
+                "--output-format".to_owned(), "stream-json".to_owned(),
+                "--no-session-persistence".to_owned(),
+                "--reasoning-effort".to_owned(), "low".to_owned(),
+            ]);
+            args.push("--model".to_owned()); args.push(model.clone());
+            (args, Some(model), None, None, framed(provider, &prompt))
+        }
+        // Pi: print mode with an in-memory session and no tools at all.
+        "pi" => {
+            let model = cheap_model(st, runtime, provider)?;
+            let mut args = spec.args.clone();
+            args.extend([
+                "--print".to_owned(), "--no-session".to_owned(), "--no-tools".to_owned(),
+                "--no-extensions".to_owned(), "--thinking".to_owned(), "off".to_owned(),
+            ]);
+            args.push("--model".to_owned()); args.push(model.clone());
+            (args, Some(model), None, None, prompt)
+        }
+        // Gemini CLI's headless mode: `-p` enters it, and stdin is appended to
+        // the (empty) prompt. Its runtime is disabled today; the row is here so
+        // an old conversation still gets a suggestion if it is ever turned back on.
+        "gemini" => {
+            let model = cheap_model(st, runtime, provider)?;
+            let mut args = spec.args.clone();
+            args.extend(["-p".to_owned(), String::new(), "-o".to_owned(), "json".to_owned(), "--skip-trust".to_owned()]);
+            args.push("--model".to_owned()); args.push(model.clone());
+            (args, Some(model), None, None, prompt)
+        }
+        // Grok documents `--prompt-file` as its stdin-free one-shot form, so the
+        // prompt goes to a file only this call reads and the answer comes back
+        // as one JSON object in `text`.
+        "grok" => {
+            let model = cheap_model(st, runtime, provider)?;
+            let input = dir.join(format!("retinue-one-shot-{}.txt", Uuid::new_v4()));
+            std::fs::write(&input, &prompt).ok()?;
+            let mut args = spec.args.clone();
+            args.extend([
+                "--prompt-file".to_owned(), input.to_string_lossy().into_owned(),
+                "--output-format".to_owned(), "json".to_owned(),
+                "--effort".to_owned(), "low".to_owned(), "--no-auto-update".to_owned(),
+            ]);
+            args.push("--model".to_owned()); args.push(model.clone());
+            (args, Some(model), Some(input), None, prompt)
+        }
+        // Cursor's print mode takes the prompt as a command-line argument only
+        // (its stdin support is undocumented and contradictory), so it keeps
+        // the rule title and gets no suggestion.
+        _ => return None,
+    };
+    Some(Ask {
+        provider: provider.to_owned(), runtime_id: spec.runtime_id, agent_id, model,
+        program: spec.executable.into_os_string(), args, cwd: dir, input, output, prompt,
+    })
+}
+
+/// The one stdin frame a provider's structured input wants. A plain prompt
+/// passes through for every CLI that reads text.
+fn framed(provider: &str, prompt: &str) -> String {
+    match provider {
+        "antigravity" => format!("{}\n", serde_json::json!({"event":"user","message":{"role":"user","content":prompt}})),
+        "qwen" => format!("{}\n", serde_json::json!({"type":"user","message":{"content":prompt}})),
+        _ => prompt.to_owned(),
     }
 }
 
-/// The cheapest model the runtime reports, from the provider's own catalog. Only
-/// Claude names one: its cheapest family is Haiku, and an unknown catalog leaves
-/// the CLI its own default rather than guessing a model id.
-fn cheapest_model(st: &AppState, runtime: &Value) -> Option<String> {
-    let served = crate::catalog::cached(st, runtime)?;
-    served.value["models"].as_array()?.iter().find_map(|model| {
-        let id = model["id"].as_str()?;
-        id.to_ascii_lowercase().contains("haiku").then(|| id.to_owned())
+/// The cheapest model the runtime itself reports. Claude's cheap family is
+/// Haiku; Codex's small families are Mini, Luna, Spark and Flash. The other
+/// providers get a model only when the catalog names one: a request that
+/// guesses a model id would spend the owner's money on an unknown account.
+/// OpenCode's effort is a `#variant` on `--model`; the runtime lists the levels
+/// lowest first.
+fn cheap_model(st: &AppState, runtime: &Value, provider: &str) -> Option<String> {
+    let models = crate::catalog::cached(st, runtime)?;
+    let list = models.value["models"].as_array()?;
+    let families: &[&str] = match provider {
+        "claude" => &["haiku"],
+        "codex" => &["mini", "luna", "spark", "flash"],
+        "opencode" => &["free", "flash", "mini", "haiku", "lite", "nano"],
+        "antigravity" | "gemini" => &["flash-lite", "flash", "lite", "mini", "nano"],
+        "qwen" => &["flash", "lite", "mini", "nano"],
+        "pi" => &["haiku", "flash-lite", "flash", "mini", "lite", "nano"],
+        "grok" => &["fast", "mini", "flash", "lite", "nano"],
+        _ => return None,
+    };
+    // Claude and Codex keep the choice they have always made: the first model
+    // whose id names a small family, or none at all (the CLI's own default).
+    if provider == "claude" || provider == "codex" {
+        return families.iter().find_map(|family| list.iter().find_map(|model| {
+            let id = model["id"].as_str()?;
+            id.to_ascii_lowercase().contains(family).then(|| id.to_owned())
+        }));
+    }
+    for family in families {
+        let matching = list.iter()
+            .filter(|model| model["id"].as_str().is_some_and(|id| id.to_ascii_lowercase().contains(family)))
+            .collect::<Vec<_>>();
+        if matching.is_empty() { continue; }
+        let model = matching.iter().find(|model| is_low_effort(model)).copied().unwrap_or(matching[0]);
+        let id = model["id"].as_str()?.to_owned();
+        return Some(lowest_variant(provider, model, id));
+    }
+    // Antigravity's catalog names its families without a cheapness word (Neon,
+    // Carbon, Hydrogen, in 1.5.20), so the only signal the runtime gives is the
+    // lowest level already in the id: take the first Gemini one, else the first.
+    if provider == "antigravity" {
+        let gemini_low = list.iter().find(|model| {
+            is_low_effort(model) && model["id"].as_str().is_some_and(|id| id.to_ascii_lowercase().contains("gemini"))
+        });
+        if let Some(model) = gemini_low.or_else(|| list.iter().find(|model| is_low_effort(model))) {
+            return model["id"].as_str().map(str::to_owned);
+        }
+    }
+    // One model reported is the cheapest by definition; several with no cheap
+    // family is a catalog we will not guess from.
+    if list.len() == 1 { return list[0]["id"].as_str().map(str::to_owned); }
+    None
+}
+
+/// Whether a reported model id already names the lowest reasoning level.
+fn is_low_effort(model: &Value) -> bool {
+    model["id"].as_str().is_some_and(|id| {
+        let id = id.to_ascii_lowercase();
+        id.ends_with("-low") || id.ends_with("-minimal") || id.ends_with("-none")
     })
+}
+
+/// OpenCode's lowest effort is the first real level the runtime reports;
+/// `default` is the model's own choice, not a level.
+fn lowest_variant(provider: &str, model: &Value, id: String) -> String {
+    if provider != "opencode" { return id; }
+    let Some(level) = model["supportedThinking"].as_array()
+        .and_then(|levels| levels.iter().filter_map(Value::as_str).find(|level| *level != "default"))
+    else { return id; };
+    format!("{id}#{level}")
 }
 
 /// The side question: the two parts, trimmed and bounded, and nothing else.
@@ -339,6 +533,16 @@ fn clip(text: &str, limit: usize) -> &str {
 /// stopped afterwards. No shell, no credential of its own: the CLI uses its own
 /// stored sign-in, exactly as it does for a turn.
 pub(crate) async fn answer_with(st: &AppState, ask: &Ask, limit: Duration) -> Option<(String, Option<Value>)> {
+    let answer = answer_once(st, ask, limit).await;
+    // A prompt file and a final-message file both live in the temporary folder
+    // and are gone whatever happened, including a failed start.
+    if let Some(path) = ask.input.as_ref() { let _ = std::fs::remove_file(path); }
+    if let Some(path) = ask.output.as_ref() { let _ = std::fs::remove_file(path); }
+    answer
+}
+
+/// The one run, before its temporary files are removed.
+async fn answer_once(st: &AppState, ask: &Ask, limit: Duration) -> Option<(String, Option<Value>)> {
     let mut command = tokio::process::Command::new(&ask.program);
     retinue_process::prepare_command(&mut command);
     command
@@ -362,23 +566,80 @@ pub(crate) async fn answer_with(st: &AppState, ask: &Ask, limit: Duration) -> Op
     };
     let output = tokio::time::timeout(limit, work).await.ok().flatten();
     let _ = tree.terminate();
-    let answer = output.filter(|output| output.status.success()).and_then(|output| interpret(ask, &output));
-    if let Some(path) = ask.output.as_ref() { let _ = std::fs::remove_file(path); }
-    answer
+    output.filter(|output| output.status.success()).and_then(|output| interpret(ask, &output))
 }
 
-/// Reads the answer out of what the CLI printed, in its own shape.
+/// Reads the answer out of what the CLI printed, in its own shape. Every
+/// provider the daemon can title a conversation for is here; a shape that does
+/// not parse is silence, never the rule title read as text.
 fn interpret(ask: &Ask, output: &std::process::Output) -> Option<(String, Option<Value>)> {
     if ask.provider == "codex" {
         let text = std::fs::read_to_string(ask.output.as_ref()?).ok()?;
         return normalize_answer(&text).map(|text| (text, None));
     }
     let raw = String::from_utf8_lossy(&output.stdout[..output.stdout.len().min(MAX_OUTPUT_BYTES)]).into_owned();
-    let body = serde_json::from_str::<Value>(raw.trim()).ok();
-    if body.as_ref().is_some_and(|body| body["is_error"] == true) { return None; }
-    let usage = body.as_ref().and_then(|body| usage_of(body, ask.model.as_deref()));
-    let text = body.as_ref().and_then(|body| body["result"].as_str()).map(str::to_owned).unwrap_or(raw);
-    normalize_answer(&text).map(|text| (text, usage))
+    let text = match ask.provider.as_str() {
+        // OpenCode `run --format json`: one JSON event per line, its text parts
+        // in `part.text` (`retinue` already reads the same shape in `evals/`).
+        "opencode" => {
+            let mut text = String::new();
+            for event in ndjson(&raw) {
+                let part = &event["part"];
+                if part["type"] == "text" {
+                    if let Some(chunk) = part["text"].as_str() { text.push_str(chunk); }
+                }
+            }
+            text
+        }
+        // Antigravity `--output-format stream-json`: the final `result` event
+        // carries the answer in `result.response`, and only `SUCCESS` is one.
+        "antigravity" => {
+            let mut text = None;
+            for event in ndjson(&raw) {
+                if event["event"] != "result" { continue; }
+                if event["result"]["status"] != "SUCCESS" { return None; }
+                text = event["result"]["response"].as_str().map(str::to_owned);
+            }
+            text?
+        }
+        // Qwen Code's stream-json ends with a Gemini-shaped `result` event.
+        "qwen" => {
+            let mut text = None;
+            for event in ndjson(&raw) {
+                if event["type"] != "result" { continue; }
+                if event["is_error"] == true || event["subtype"] == "error" { return None; }
+                text = event["result"].as_str().map(str::to_owned);
+            }
+            text?
+        }
+        // Grok's `--output-format json` is one object with the answer in `text`.
+        "grok" => {
+            let body = serde_json::from_str::<Value>(raw.trim()).ok()?;
+            if body["type"] == "error" { return None; }
+            body["text"].as_str()?.to_owned()
+        }
+        // Gemini CLI's headless JSON object carries the answer in `response`.
+        "gemini" => {
+            let body = serde_json::from_str::<Value>(raw.trim()).ok()?;
+            if body["error"].is_object() || body["error"].is_string() { return None; }
+            body["response"].as_str().or_else(|| body["result"].as_str())?.to_owned()
+        }
+        // Claude's JSON envelope, and the plain text of Pi's `--print`.
+        _ => {
+            let body = serde_json::from_str::<Value>(raw.trim()).ok();
+            if body.as_ref().is_some_and(|body| body["is_error"] == true) { return None; }
+            let usage = body.as_ref().and_then(|body| usage_of(body, ask.model.as_deref()));
+            let text = body.as_ref().and_then(|body| body["result"].as_str()).map(str::to_owned).unwrap_or(raw);
+            return normalize_answer(&text).map(|text| (text, usage));
+        }
+    };
+    normalize_answer(&text).map(|text| (text, None))
+}
+
+/// The JSON objects in a newline-delimited stream, skipping any line that is
+/// not one (a CLI's own warning on stdout never becomes the answer).
+fn ndjson(raw: &str) -> impl Iterator<Item = Value> + '_ {
+    raw.lines().filter_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
 }
 
 /// What the CLI reported for this call, in the shape the usage table keeps. A

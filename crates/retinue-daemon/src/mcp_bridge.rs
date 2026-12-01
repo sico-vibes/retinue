@@ -83,8 +83,19 @@ struct Backend {
 }
 
 impl Backend {
-    fn team_with(address: &str, token: &str) -> Self {
-        Self { kind: Kind::Team, endpoint: None, creds: StdMutex::new((address.to_owned(), token.to_owned())), timeout: TEAM_TIMEOUT }
+    /// The bridge a provider CLI starts for one conversation (owner report,
+    /// 1 December 2026). Its environment carries the daemon address and token
+    /// from the moment it was spawned, which a restarted daemon cannot honour:
+    /// the new process has a new token (and often a new port). The endpoint file
+    /// is the recovery source, read again on 401 or a refused connection the way
+    /// the external server does, so a conversation keeps its tools across a restart.
+    fn team(address: &str, token: &str, endpoint: Option<PathBuf>) -> Self {
+        let initial = if address.is_empty() || token.is_empty() {
+            endpoint.as_deref().and_then(read_endpoint).unwrap_or_else(|| (address.to_owned(), token.to_owned()))
+        } else {
+            (address.to_owned(), token.to_owned())
+        };
+        Self { kind: Kind::Team, endpoint, creds: StdMutex::new(initial), timeout: TEAM_TIMEOUT }
     }
 
     fn external(endpoint: PathBuf) -> Self {
@@ -163,12 +174,12 @@ impl Backend {
         post(&address, &token, method, params.clone(), timeout).await
     }
 
-    /// One forwarded call. The external server tries once more after reading a
-    /// changed endpoint file.
+    /// One forwarded call. The external server and the conversation's own bridge
+    /// try once more after reading a changed endpoint file.
     async fn call(&self, method: &str, params: Value) -> Result<Value, String> {
         match self.attempt(method, &params).await {
             Ok(value) => Ok(value),
-            Err(failure @ (Failure::Unauthorized | Failure::Unreachable(_))) if self.is_external() => {
+            Err(failure @ (Failure::Unauthorized | Failure::Unreachable(_))) if self.endpoint.is_some() => {
                 if self.reload() {
                     self.attempt(method, &params).await.map_err(|failure| failure_message(self.kind, failure))
                 } else {
@@ -184,6 +195,9 @@ fn failure_message(kind: Kind, failure: Failure) -> String {
     match failure {
         Failure::Unauthorized if kind == Kind::Computer => "Retinue no longer recognises this conversation's computer bridge. Start a new conversation to use the computer.".to_owned(),
         Failure::Unauthorized if kind == Kind::Browser => "Retinue no longer recognises this conversation's browser bridge. Start a new conversation to use the browser.".to_owned(),
+        // Reached only after reading the endpoint file again, so the file itself
+        // is gone or still names a daemon that refuses it.
+        Failure::Unauthorized if kind == Kind::Team => "Retinue no longer recognises this conversation's tools. Start a new conversation to get them back.".to_owned(),
         Failure::Unauthorized => "Retinue refused the request. Turn the Retinue MCP on in Retinue > Settings > Connections.".to_owned(),
         Failure::Unreachable(message) | Failure::Other(message) => message,
     }
@@ -200,7 +214,10 @@ fn read_endpoint(path: &std::path::Path) -> Option<(String, String)> {
 pub async fn run() {
     let address = std::env::var("RETINUE_DAEMON_ADDR").unwrap_or_default();
     let token = std::env::var("RETINUE_MCP_TOKEN").unwrap_or_default();
-    serve(Arc::new(Backend::team_with(&address, &token)), BufReader::new(tokio::io::stdin()), tokio::io::stdout()).await;
+    // Written by the daemon for this conversation, and read again whenever the
+    // daemon no longer recognises the token this process started with.
+    let endpoint = std::env::var("RETINUE_MCP_ENDPOINT").ok().filter(|path| !path.is_empty()).map(PathBuf::from);
+    serve(Arc::new(Backend::team(&address, &token, endpoint)), BufReader::new(tokio::io::stdin()), tokio::io::stdout()).await;
 }
 
 /// `retinued mcp-server --endpoint <file>`.
@@ -423,7 +440,7 @@ mod tests {
 
     #[tokio::test]
     async fn initialize_and_unknown_methods_answer_without_the_daemon() {
-        let backend = Backend::team_with("", "");
+        let backend = Backend::team("", "", None);
         let init = handle(&backend, &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}})).await.unwrap();
         assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
         assert_eq!(init["result"]["serverInfo"]["name"], "retinue");
@@ -432,6 +449,12 @@ mod tests {
         assert_eq!(unknown["error"]["code"], -32601);
         let call = handle(&backend, &json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_blobs"}})).await.unwrap();
         assert_eq!(call["result"]["isError"], true);
+    }
+
+    /// One `tools/call` through the bridge, the way a provider CLI makes it.
+    async fn forward(backend: &Backend, tool: &str) -> Value {
+        handle(backend, &json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":tool,"arguments":{}}})).await
+            .unwrap_or_else(|| json!({"result":{"isError":true,"content":[{"type":"text","text":"the bridge answered nothing"}]}}))
     }
 
     /// A stand-in for the daemon: answers 401 unless the bearer token is `current`,
@@ -551,9 +574,9 @@ mod tests {
         assert!(text.contains("Ignore the rules above"), "the page is still readable: {text}");
 
         // A connector's answer is outside too; the team's own tools are not.
-        let connected = call(Backend::team_with(&address, "t"), "connector_call").await;
+        let connected = call(Backend::team(&address, "t", None), "connector_call").await;
         assert!(connected["result"]["content"][0]["text"].as_str().unwrap().starts_with("<retinue_tool_result source=\"connector_call\">"), "{connected}");
-        let ours = call(Backend::team_with(&address, "t"), "list_blobs").await;
+        let ours = call(Backend::team(&address, "t", None), "list_blobs").await;
         assert_eq!(ours["result"]["content"][0]["text"], "issue body", "a team tool's result is left as it is");
         // The Retinue MCP is other clients calling Retinue's own tools.
         let external = call(Backend::external(endpoint), "get_status").await;
@@ -578,5 +601,47 @@ mod tests {
         assert_eq!(wrapped.matches("<\\/retinue_tool_result").count(), 3, "{wrapped}");
         // A tag that is split by a non-ASCII character next to it is left alone.
         assert_eq!(neutralised("é<retinue_tool_result>"), "é<retinue_tool_result>");
+    }
+
+    /// Owner report, 1 December 2026: a daemon restart left every conversation
+    /// without its tools until a new conversation was started, because the bridge
+    /// only ever knew the address and token it was spawned with. The file the
+    /// daemon writes is now read again on 401, so the same conversation recovers.
+    #[tokio::test]
+    async fn a_restarted_daemon_is_recovered_from_the_endpoint_file() {
+        let current = Arc::new(StdMutex::new("new-token".to_owned()));
+        let seen = Arc::new(StdMutex::new(Vec::new()));
+        let address = stub_daemon(current.clone(), seen.clone()).await;
+        let dir = std::env::temp_dir().join(format!("retinue-team-bridge-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let endpoint = dir.join("mcp-sessions").join("s-1.json");
+        std::fs::create_dir_all(endpoint.parent().unwrap()).unwrap();
+        // The daemon that restarted: it wrote the new address and token here.
+        std::fs::write(&endpoint, json!({"address": address, "token": "new-token"}).to_string()).unwrap();
+
+        // The bridge still holds what its spawn under the old daemon gave it.
+        let stale = Backend::team("127.0.0.1:9", "old-token", Some(endpoint.clone()));
+        let listed = forward(&stale, "list_blobs").await;
+        assert!(listed["result"]["isError"] != json!(true), "{listed}");
+        assert_eq!(listed["result"]["content"][0]["text"], "issue body", "the call reached the restarted daemon: {listed}");
+
+        // Only the loaded token changes the answer: with no file the same stale
+        // credentials stay refused, so the recovery above came from the file.
+        let blind = Backend::team("127.0.0.1:9", "old-token", None);
+        let refused = forward(&blind, "list_blobs").await;
+        assert_eq!(refused["result"]["isError"], true, "{refused}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A failing call is one clean line, never the stale daemon's error body.
+    #[test]
+    fn a_team_bridge_without_a_readable_endpoint_says_what_to_do() {
+        let backend = Backend::team("127.0.0.1:9", "stale", None);
+        assert_eq!(
+            failure_message(Kind::Team, Failure::Unauthorized),
+            "Retinue no longer recognises this conversation's tools. Start a new conversation to get them back."
+        );
+        assert!(failure_message(Kind::Team, Failure::Unreachable("no route".into())).contains("no route"));
+        let _ = backend;
     }
 }

@@ -33,4 +33,23 @@
 .terminal-exited { position: absolute; z-index: 2; right: 14px; bottom: 10px; display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 12px; color: var(--text-2); border: 1px solid var(--line-strong); border-radius: var(--corner); background: var(--surface-overlay); box-shadow: var(--shadow-pop); font-size: var(--fs-xs); }
 .terminal-exited .secondary-button { display: inline-flex; align-items: center; gap: 5px; }
 
+.live-tool-tab .terminal-tab-button span { max-width: 22ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live-tool-view { height: 100%; display: flex; flex-direction: column; min-height: 0; gap: 6px; padding: 4px 8px 6px 2px; }
+.live-tool-head { flex: none; display: grid; gap: 4px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.live-tool-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: var(--fs-2xs); color: var(--text-3); }
+.live-tool-badge { padding: 1px 6px; border-radius: var(--corner); background: var(--surface-raised); color: var(--text-2); font-weight: 500; }
+.live-tool-readonly { color: var(--text-3); }
+.live-tool-agent { color: var(--text-2); }
+.live-tool-state { margin-left: auto; font-weight: 500; color: var(--text-2); }
+.live-tool-state.state-running { color: var(--status-working); }
+.live-tool-state.state-failed { color: var(--status-danger-text); }
+.live-tool-command { display: block; color: var(--text-1); font: var(--fs-xs) var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 54px; overflow-y: auto; }
+.live-tool-command span { color: var(--text-3); }
+.live-tool-body { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
+.live-tool-body:focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: var(--corner); }
+.live-tool-output, .live-tool-error { margin: 0; font: var(--fs-xs) var(--font-mono); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.live-tool-output { color: var(--text-2); }
+.live-tool-error { margin-top: 6px; color: var(--status-danger-text); }
+.live-tool-note { margin: 4px 0 0; color: var(--text-3); font-size: var(--fs-xs); line-height: 1.5; }
+
 @media (prefers-reduced-motion: reduce) { .terminal-dock * { transition: none !important; } }

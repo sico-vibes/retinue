@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
+import { SquareTerminal } from 'lucide-react'
 import type { Agent, Session } from '../types'
 import { BlobCanvas } from '../blob/BlobCanvas'
 import { agentLook } from '../blob/look'
 import { agentColorHex } from './agentColor'
 import { doingNowLabel } from './doingNow'
+import type { LiveToolTarget } from './LiveToolView'
 
 /** A tool the daemon reports as in flight; the same states the status line treats as running. */
 const RUNNING = ['running', 'pending', 'started']
@@ -15,6 +17,7 @@ type ToolRecord = Record<string, unknown> & { detail?: Record<string, unknown> |
 export type RunningRow = {
   key: string
   sessionId: string
+  toolId: string | null
   agentId: string | null
   title: string
   label: string
@@ -36,9 +39,11 @@ export function runningRows(sessions: readonly Session[]): RunningRow[] {
     const sessionStart = Date.parse(String(session.updatedAt ?? session.createdAt ?? ''))
     for (const tool of running) {
       const stamp = Date.parse(String(tool.startedAt ?? tool.createdAt ?? ''))
+      const toolId = text(tool.id) || null
       rows.push({
-        key: `${session.id}:${text(tool.id) || text(tool.title) || rows.length}`,
+        key: `${session.id}:${toolId || text(tool.title) || rows.length}`,
         sessionId: session.id,
+        toolId,
         agentId: session.agentId ?? null,
         title,
         label: doingNowLabel(tool),
@@ -50,6 +55,7 @@ export function runningRows(sessions: readonly Session[]): RunningRow[] {
       rows.push({
         key: session.id,
         sessionId: session.id,
+        toolId: null,
         agentId: session.agentId ?? null,
         title,
         label: String(session.state ?? '').toLowerCase() === 'starting' ? 'Starting' : 'Working',
@@ -73,12 +79,13 @@ function elapsed(from: number | null, now: number): string {
  * been going, and a Stop that cancels that conversation's turn (the same
  * `session.cancel` the Stop button uses).
  */
-export function RunningNow({ sessions, agents, selectedId, onOpenSession, onStop }: {
+export function RunningNow({ sessions, agents, selectedId, onOpenSession, onStop, onWatchTool }: {
   sessions: readonly Session[]
   agents: readonly Agent[]
   selectedId: string | null
   onOpenSession?: (sessionId: string) => void
   onStop?: (sessionId: string) => void
+  onWatchTool?: (target: LiveToolTarget) => void
 }) {
   const [now, setNow] = useState(Date.now)
   const rows = useMemo(() => runningRows(sessions), [sessions])
@@ -103,6 +110,7 @@ export function RunningNow({ sessions, agents, selectedId, onOpenSession, onStop
               <span className="running-now-sub"><span>{name} · {row.title}</span><time aria-label="Running for">{elapsed(row.startedAt, now)}</time></span>
             </span>
           </button>
+          {onWatchTool && row.toolId && <button type="button" className="running-now-watch" aria-label={`Watch ${row.label} live in ${name}'s conversation`} title="Watch live in the terminal dock (read-only)" onClick={() => onWatchTool({ sessionId: row.sessionId, toolId: row.toolId!, label: row.label, agentName: name })}><SquareTerminal size={12} aria-hidden="true" /></button>}
           {onStop && <button type="button" className="running-now-stop" aria-label={`Stop ${row.label} in ${name}'s conversation`} title="Stop this turn" onClick={() => onStop(row.sessionId)}>Stop</button>}
         </div>
       </li>

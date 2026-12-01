@@ -1,8 +1,12 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SafeMarkdown, SafeMarkdownInline } from './SafeMarkdown'
+
+const shellCss = readFileSync(resolve(process.cwd(), 'src/ui/shell.css'), 'utf8')
 
 // The full Lucide set is 1,500 modules that Vitest transforms one by one (about 17 s); one icon stands in for it.
 vi.mock('lucide-react/dist/esm/icons/index.js', async () => ({ Crown: (await import('lucide-react')).Crown }))
@@ -95,6 +99,66 @@ describe('SafeMarkdown mounted', () => {
     expect(host.textContent?.endsWith('.')).toBe(true)
     act(() => link.click())
     expect(onOpenLink).toHaveBeenCalledExactlyOnceWith(link.href)
+  })
+
+  it('clamps long unbroken tokens, link URLs and fenced code blocks inside the transcript column', () => {
+    const style = document.createElement('style')
+    style.textContent = shellCss
+    document.head.append(style)
+    try {
+      const longToken = 'detail.command/detail.input.command/' + 'segment_'.repeat(20)
+      const longUrl = 'https://example.invalid/' + 'very_long_unbroken_path_segment_'.repeat(6)
+      const markdown = [
+        `Inline \`${longToken}\` and [${longUrl}](${longUrl}).`,
+        '',
+        '- [TerminalDock.liveTool.mounted.test.tsx](file:///D:/Basem\'s/Coding/Retinue/apps/desktop/src/ui/TerminalDock.liveTool.mounted.test.tsx)',
+        '',
+        '```ts',
+        `const veryLongLine = "${'x'.repeat(180)}"`,
+        '```'
+      ].join('\n')
+      host = document.createElement('div'); document.body.append(host); root = createRoot(host)
+      act(() => root.render(
+        <section className="message-list">
+          <div className="conversation-layout">
+            <div className="chat-column">
+              <article className="message-row agent">
+                <div className="message-content">
+                  <div className="message-bubble">
+                    <SafeMarkdown text={markdown} onOpenLink={vi.fn()} />
+                  </div>
+                </div>
+              </article>
+            </div>
+          </div>
+        </section>
+      ))
+      const list = host.querySelector<HTMLElement>('.message-list')!
+      const row = host.querySelector<HTMLElement>('.message-row')!
+      const content = host.querySelector<HTMLElement>('.message-content')!
+      const bubble = host.querySelector<HTMLElement>('.message-bubble')!
+      const prose = host.querySelector<HTMLElement>('.safe-markdown')!
+      const inlineCode = host.querySelector<HTMLElement>('.safe-markdown p code')!
+      const link = host.querySelector<HTMLAnchorElement>('a.markdown-link')!
+      const codeBox = host.querySelector<HTMLElement>('.message-code')!
+      const pre = host.querySelector<HTMLElement>('.message-code pre')!
+
+      expect(shellCss).toMatch(/\.message-content\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/)
+      expect(getComputedStyle(list).overflowX).toBe('hidden')
+      expect(getComputedStyle(list).minWidth).toMatch(/^0(px)?$/)
+      expect(getComputedStyle(row).minWidth).toMatch(/^0(px)?$/)
+      expect(getComputedStyle(content).minWidth).toMatch(/^0(px)?$/)
+      expect(getComputedStyle(bubble).minWidth).toMatch(/^0(px)?$/)
+      expect(getComputedStyle(prose).minWidth).toMatch(/^0(px)?$/)
+      expect(getComputedStyle(prose).overflowWrap).toBe('anywhere')
+      expect(getComputedStyle(inlineCode).overflowWrap).toBe('anywhere')
+      expect(getComputedStyle(link).overflowWrap).toBe('anywhere')
+      expect(getComputedStyle(codeBox).minWidth).toMatch(/^0(px)?$/)
+      expect(getComputedStyle(codeBox).maxWidth).toBe('100%')
+      expect(getComputedStyle(pre).overflowX).toBe('auto')
+    } finally {
+      style.remove()
+    }
   })
 
 })

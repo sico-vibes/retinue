@@ -38,17 +38,31 @@ pub struct DeltaBuffer {
     turn: String,
     text: String,
     opened: Instant,
+    /// The first text of a new block: the provider finished the previous one
+    /// (a tool call came between), so the storage must not append this text to
+    /// the row before it.
+    new_block: bool,
 }
 
 impl DeltaBuffer {
     pub fn new(turn: &str) -> Self {
-        Self { turn: turn.to_owned(), text: String::new(), opened: Instant::now() }
+        Self::after_block(turn, false)
+    }
+
+    /// A buffer whose first flush starts a new assistant row.
+    pub fn after_block(turn: &str, new_block: bool) -> Self {
+        Self { turn: turn.to_owned(), text: String::new(), opened: Instant::now(), new_block }
     }
 
     /// The turn the buffered text belongs to (empty when the session had no
     /// active turn, exactly as `message.delta` reported it before).
     pub fn turn(&self) -> &str {
         &self.turn
+    }
+
+    /// Whether this text starts a new block.
+    pub fn new_block(&self) -> bool {
+        self.new_block
     }
 
     pub fn push(&mut self, text: &str) {
@@ -108,5 +122,12 @@ mod tests {
         assert!(buffer.is_due(opened + DELTA_FLUSH_INTERVAL));
         assert_eq!(buffer.time_to_due(opened + DELTA_FLUSH_INTERVAL), Duration::ZERO);
         assert_eq!(DeltaBuffer::new("turn").turn(), "turn");
+    }
+
+    #[test]
+    fn a_buffer_knows_whether_its_text_starts_a_new_block() {
+        assert!(!DeltaBuffer::new("turn").new_block(), "a plain buffer continues the row");
+        assert!(DeltaBuffer::after_block("turn", true).new_block(), "text after a tool call starts a new row");
+        assert!(!DeltaBuffer::after_block("turn", false).new_block());
     }
 }

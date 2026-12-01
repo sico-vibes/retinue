@@ -1,5 +1,5 @@
 /* The right-hand rail: stacked cards for the open conversation. */
-.session-rail { min-height: 0; flex: 1; padding: 4px 12px 20px; display: grid; align-content: start; gap: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
+.session-rail { min-height: 0; flex: 1; padding: 4px 12px 20px; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 0; overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
 .rail-empty { margin: 16px 20px; color: var(--text-3); font-size: var(--fs-xs); line-height: 1.5; text-align: center; }
 .rail-card { min-width: 0; border-top: 1px solid var(--line); }
 .rail-card:has(.schedule-overview-note) { display: none; }
@@ -10,7 +10,7 @@
 .rail-card-toggle { padding: 0; color: var(--text-2); }
 .rail-card-toggle:hover { color: var(--text-1); background: transparent; }
 .rail-card-toggle:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-.rail-card-body { padding: 0 12px 12px; display: grid; gap: 7px; }
+.rail-card-body { min-width: 0; padding: 0 12px 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; }
 .rail-row { min-width: 0; min-height: 24px; display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: var(--fs-xs); }
 .rail-row > svg { flex: 0 0 auto; color: var(--text-3); }
 .rail-row-main { min-width: 0; flex: 1; overflow: hidden; color: var(--text-1); text-overflow: ellipsis; white-space: nowrap; }
@@ -18,7 +18,7 @@
 .rail-link { padding: 0; color: var(--text-2); border: 0; background: transparent; font-size: var(--fs-2xs); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; justify-self: start; }
 .rail-link:hover { color: var(--text-1); }
 .rail-row-aside { color: var(--text-3); font-size: var(--fs-2xs); }
-.rail-note { margin: 0; color: var(--text-3); font-size: var(--fs-xs); line-height: 1.5; }
+.rail-note { min-width: 0; margin: 0; color: var(--text-3); font-size: var(--fs-xs); line-height: 1.5; overflow-wrap: anywhere; }
 .rail-context-line { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: var(--fs-xs); }
 .rail-context-line b { color: var(--text-1); font-weight: 600; }
 .rail-context-line span { color: var(--text-3); font-variant-numeric: tabular-nums; }
@@ -104,7 +104,7 @@
 .rail-changes-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .rail-changes-actions .rail-pr { height: 26px; padding: 0 8px; color: var(--text-2); border: 1px solid var(--line-strong); border-radius: var(--corner); background: transparent; font: inherit; font-size: var(--fs-xs); font-weight: 500; }
 .rail-changes-actions .rail-pr:hover:not(:disabled) { color: var(--text-1); border-color: var(--line-strong); background: var(--surface-selected); }
-.rail-scope { margin: 0; color: var(--text-3); font-size: var(--fs-2xs); line-height: 1.4; }
+.rail-scope { min-width: 0; margin: 0; color: var(--text-3); font-size: var(--fs-2xs); line-height: 1.4; overflow-wrap: anywhere; }
 .rail-file { position: relative; min-height: 26px; gap: 8px; padding: 0 2px; }
 .rail-file > .rail-file-open > svg:not(.file-type-icon) { display: none; }
 .rail-file-open { min-height: 26px; padding: 0; gap: 8px; }

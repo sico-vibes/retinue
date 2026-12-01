@@ -60,13 +60,14 @@ impl Drop for SuggestionStub {
     fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.dir); }
 }
 
-/// A state with one Claude conversation, a stub CLI as its runtime, a Haiku in
-/// the catalog and the window looking at it.
+/// A state with one conversation, a stub CLI as its runtime, the provider's
+/// reported models and the window looking at it.
 struct Fixture {
     st: AppState,
     events: broadcast::Receiver<EventEnvelope>,
     stub: SuggestionStub,
     runtime: Value,
+    catalog: Value,
 }
 
 const SESSION: &str = "follow-up-session";
@@ -74,12 +75,16 @@ const TURN: &str = "follow-up-turn";
 
 impl Fixture {
     fn new(label: &str, answer: &str) -> Self {
+        Self::for_provider(label, answer, "claude", json!({"models":[{"id":"claude-haiku-5-5","displayName":"Haiku"},{"id":"claude-sonnet-5-5","displayName":"Sonnet"}]}))
+    }
+
+    fn for_provider(label: &str, answer: &str, provider: &str, catalog: Value) -> Self {
         let (st, events) = state();
         let stub = SuggestionStub::install(label);
         stub.answer(answer);
-        let runtime = json!({"id":"rt-follow-up","provider":"claude","status":"online","executablePath": stub.program().to_string_lossy()});
-        let fixture = Self { st, events, stub, runtime };
-        fixture.st.db.create_session(SESSION, "rt-follow-up", "claude", ".", "Chat").unwrap();
+        let runtime = json!({"id":"rt-follow-up","provider":provider,"status":"online","executablePath": stub.program().to_string_lossy()});
+        let fixture = Self { st, events, stub, runtime, catalog };
+        fixture.st.db.create_session(SESSION, "rt-follow-up", provider, ".", "Chat").unwrap();
         fixture.st.db.update_session_state(SESSION, "idle").unwrap();
         fixture.st.db.create_turn(TURN, SESSION).unwrap();
         fixture.st.db.append_message_with_data(SESSION, TURN, "user", "Make the parser handle empty files", &json!({"meta":{"kind":"text"}})).unwrap();
@@ -89,7 +94,7 @@ impl Fixture {
 
     async fn ready(&self) {
         *self.st.runtimes.write().await = vec![self.runtime.clone()];
-        crate::catalog::seed(&self.st, &self.runtime, json!({"models":[{"id":"claude-haiku-5-5","displayName":"Haiku"},{"id":"claude-sonnet-5-5","displayName":"Sonnet"}]}));
+        crate::catalog::seed(&self.st, &self.runtime, self.catalog.clone());
         self.st.attention.report_focus(Some(SESSION.to_owned()), true, Instant::now());
     }
 
@@ -268,12 +273,84 @@ async fn a_call_that_runs_too_long_is_stopped_and_answers_nothing() {
     assert!(started.elapsed() < Duration::from_secs(4), "and is stopped rather than waited for: {:?}", started.elapsed());
 }
 
+#[test]
+fn only_the_verified_providers_are_enabled_for_suggestions() {
+    for provider in ["claude", "codex", "opencode", "antigravity"] {
+        assert!(crate::follow_up::suggestion_enabled(provider), "{provider} has a verified one-shot");
+    }
+    for provider in ["pi", "qwen", "grok", "gemini", "cursor", ""] {
+        assert!(!crate::follow_up::suggestion_enabled(provider), "{provider} is documented-only, blocked or has no one-shot");
+    }
+}
+
 #[tokio::test]
-async fn a_runtime_with_no_clean_side_call_is_skipped() {
+async fn an_allowlisted_off_provider_is_skipped() {
     let (st, _events) = state();
-    for provider in ["opencode", "pi", "grok"] {
+    for provider in ["pi", "qwen", "grok", "gemini", "cursor"] {
         let summary = json!({"provider":provider,"agentId":""});
         let runtime = json!({"id":"rt-other","provider":provider,"executablePath":"opencode"});
-        assert!(crate::follow_up::ask_for(&st, &summary, &runtime, "Ask".to_owned()).is_none(), "{provider} has no stdin one-shot, so it gets no suggestion");
+        assert!(crate::follow_up::ask_for(&st, &summary, &runtime, "Ask".to_owned()).is_none(), "{provider} stays off, so it gets no suggestion");
     }
+}
+
+#[tokio::test]
+async fn opencode_gets_a_suggestion_from_its_own_json_events() {
+    let fixture = Fixture::for_provider(
+        "opencode-suggestion",
+        "{\"type\":\"text\",\"part\":{\"type\":\"text\",\"text\":\"Add a test for the empty case\"}}\n",
+        "opencode",
+        json!({"models":[
+            {"id":"opencode-go/glm-5.3","displayName":"GLM"},
+            {"id":"opencode-go/qwen3.8-flash","displayName":"Qwen Flash","supportedThinking":["low","high"]}
+        ]}),
+    );
+    fixture.ready().await;
+    let summary = fixture.st.db.session_event_summary(SESSION).unwrap();
+    let ask = crate::follow_up::ask_for(&fixture.st, &summary, &fixture.runtime, "Ask the question".to_owned())
+        .expect("opencode has a clean one-shot call");
+    assert_eq!(ask.provider, "opencode");
+    assert_eq!(ask.model.as_deref(), Some("opencode-go/qwen3.8-flash#low"), "the cheapest family at its lowest level");
+    let args = ask.args.join(" ");
+    assert!(args.contains("run --format json --archived --standalone --model"), "{args}");
+    assert!(!args.contains("Ask the question"), "the owner's words are never in argv: {args}");
+    let (text, _usage) = crate::follow_up::answer_with(&fixture.st, &ask, Duration::from_secs(10)).await.expect("the stub answers");
+    assert_eq!(text, "Add a test for the empty case", "the text part of OpenCode's JSON events is the suggestion");
+    assert!(fixture.stub.stdin().contains("Ask the question"), "the prompt travels on stdin");
+}
+
+#[tokio::test]
+async fn antigravity_gets_a_suggestion_from_its_stream_json_result() {
+    let fixture = Fixture::for_provider(
+        "antigravity-suggestion",
+        "{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"Add a test for the empty case\"}}\n",
+        "antigravity",
+        json!({"models":[
+            {"id":"gemini-3.8-flash-high","displayName":"High"},
+            {"id":"gemini-3.8-flash-low","displayName":"Low"}
+        ]}),
+    );
+    fixture.ready().await;
+    let summary = fixture.st.db.session_event_summary(SESSION).unwrap();
+    let ask = crate::follow_up::ask_for(&fixture.st, &summary, &fixture.runtime, "Ask the question".to_owned())
+        .expect("antigravity has a clean one-shot call");
+    assert_eq!(ask.provider, "antigravity");
+    assert_eq!(ask.model.as_deref(), Some("gemini-3.8-flash-low"));
+    let args = ask.args.join(" ");
+    assert!(args.contains("-p= --input-format stream-json --output-format stream-json --mode plan --disable-slash-commands --model"), "{args}");
+    assert!(!args.contains("Ask the question"), "the owner's words are never in argv: {args}");
+    assert!(ask.prompt.contains("\"event\":\"user\"") && ask.prompt.contains("\"message\""), "the prompt travels in Antigravity's input frame: {}", ask.prompt);
+    let (text, _usage) = crate::follow_up::answer_with(&fixture.st, &ask, Duration::from_secs(10)).await.expect("the stub answers");
+    assert_eq!(text, "Add a test for the empty case", "the result event's response is the suggestion");
+    assert!(fixture.stub.stdin().contains("\"event\":\"user\""), "the frame travels on stdin");
+}
+
+#[tokio::test]
+async fn a_provider_without_a_cheap_reported_model_gets_no_suggestion() {
+    let fixture = Fixture::for_provider(
+        "opencode-no-cheap", "", "opencode",
+        json!({"models":[{"id":"alpha-pro","displayName":"Pro"},{"id":"beta-max","displayName":"Max"}]}),
+    );
+    fixture.ready().await;
+    let summary = fixture.st.db.session_event_summary(SESSION).unwrap();
+    assert!(crate::follow_up::ask_for(&fixture.st, &summary, &fixture.runtime, "Ask".to_owned()).is_none(), "no model, no call");
 }

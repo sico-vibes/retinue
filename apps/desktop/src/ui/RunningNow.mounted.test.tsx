@@ -1,9 +1,14 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Agent, Session } from '../types'
 import { RunningNow, runningRows } from './RunningNow'
+
+const sessionRailCss = readFileSync(resolve(process.cwd(), 'src/ui/sessionRail.css'), 'utf8')
+const workingBotsCss = readFileSync(resolve(process.cwd(), 'src/ui/workingBotsPanel.css'), 'utf8')
 
 const agent = { id: 'a1', name: 'Ada', runtimeId: 'rt', color: 'mint' } as Agent
 let root: Root
@@ -13,7 +18,7 @@ afterEach(() => { if (root) act(() => root.unmount()); host?.remove(); vi.unstub
 
 const session = (extra: Partial<Session> = {}): Session => ({ id: 's1', agentId: 'a1', title: 'Fix the build', state: 'working', createdAt: '2026-11-30T10:00:00.000Z', updatedAt: '2026-11-30T10:00:00.000Z', ...extra } as Session)
 
-function mount(sessions: Session[], handlers: { onOpenSession?: (id: string) => void; onStop?: (id: string) => void } = {}) {
+function mount(sessions: Session[], handlers: { onOpenSession?: (id: string) => void; onStop?: (id: string) => void; onWatchTool?: (target: { sessionId: string; toolId: string; label: string; agentName: string }) => void } = {}) {
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
   return act(() => root.render(<RunningNow sessions={sessions} agents={[agent]} selectedId={null} {...handlers} />))
 }
@@ -35,6 +40,20 @@ describe('running now', () => {
     expect(onStop).toHaveBeenCalledWith('s1')
   })
 
+  it('offers a live watch button beside Stop for running tools, not for pre-tool rows', async () => {
+    const onWatchTool = vi.fn()
+    const onStop = vi.fn()
+    await mount([
+      session({ id: 's1', tools: [{ id: 't1', state: 'running', kind: 'bash', detail: { label: 'Ran cargo test', input: { command: 'cargo test --lib' } } }] }),
+      session({ id: 's2', state: 'starting', tools: [] })
+    ], { onWatchTool, onStop })
+    const watchButtons = host.querySelectorAll<HTMLButtonElement>('.running-now-watch')
+    expect(watchButtons).toHaveLength(1)
+    await act(async () => watchButtons[0]!.click())
+    expect(onWatchTool).toHaveBeenCalledWith({ sessionId: 's1', toolId: 't1', label: 'Running cargo test', agentName: 'Ada' })
+    expect(onStop).not.toHaveBeenCalled()
+  })
+
   it('shows a busy conversation before its first tool and nothing when idle', async () => {
     await mount([session({ state: 'starting', tools: [] })])
     expect(host.textContent).toContain('Starting')
@@ -48,5 +67,44 @@ describe('running now', () => {
       session({ id: 'b', state: 'idle', tools: [] })
     ])
     expect(rows.map((row) => row.sessionId)).toEqual(['a'])
+  })
+
+  it('clamps a long single-token label inside the rail instead of widening the panel', async () => {
+    const style = document.createElement('style')
+    style.textContent = `${sessionRailCss}\n${workingBotsCss}`
+    document.head.append(style)
+    try {
+      const longPattern = '*fn\\.*title|title_for|initial_title|very_long_single_token_regex_without_spaces'
+      host = document.createElement('div')
+      document.body.append(host)
+      root = createRoot(host)
+      await act(() => root.render(
+        <div className="session-rail">
+          <RunningNow sessions={[session({ tools: [{ id: 't1', state: 'running', kind: 'search', detail: { pattern: longPattern } }] })]} agents={[agent]} selectedId={null} onStop={() => undefined} />
+        </div>
+      ))
+      const rail = host.querySelector<HTMLElement>('.session-rail')!
+      const section = host.querySelector<HTMLElement>('.running-now')!
+      const row = host.querySelector<HTMLElement>('.running-now-row')!
+      const open = host.querySelector<HTMLButtonElement>('.running-now-open')!
+      const copy = host.querySelector<HTMLElement>('.running-now-copy')!
+      const line = host.querySelector<HTMLElement>('.running-now-line')!
+
+      expect(sessionRailCss).toMatch(/\.session-rail\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/)
+      expect(sessionRailCss).toMatch(/\.rail-card-body\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/)
+      expect(sessionRailCss).toMatch(/\.rail-note\s*\{[^}]*overflow-wrap:\s*anywhere/)
+      expect(getComputedStyle(rail).overflowX).toBe('hidden')
+      expect(getComputedStyle(section).minWidth).toMatch(/^0(px)?$/)
+      expect(getComputedStyle(row).minWidth).toMatch(/^0(px)?$/)
+      expect(getComputedStyle(open).minWidth).toMatch(/^0(px)?$/)
+      expect(getComputedStyle(copy).minWidth).toMatch(/^0(px)?$/)
+      expect(getComputedStyle(line).overflow).toBe('hidden')
+      expect(getComputedStyle(line).textOverflow).toBe('ellipsis')
+      expect(getComputedStyle(line).whiteSpace).toBe('nowrap')
+      expect(open.title).toContain('Searching for “*fn\\.*title|title_for')
+      expect(workingBotsCss).not.toContain('var(--corner))')
+    } finally {
+      style.remove()
+    }
   })
 })

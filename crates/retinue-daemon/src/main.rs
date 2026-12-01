@@ -942,11 +942,14 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
     *st.team.address.lock().unwrap() = Some(addr.to_string());
-    if let Some(dir) = data_dir.as_deref() { secrets::sweep_leftovers(dir); if let Some(started) = secrets::set_data_folder(dir) { note_secret_store(started); } computer::sweep_endpoints(dir); browser::sweep_endpoints(dir); owner_computer::sweep_endpoints(dir); }
+    if let Some(dir) = data_dir.as_deref() { secrets::sweep_leftovers(dir); if let Some(started) = secrets::set_data_folder(dir) { note_secret_store(started); } computer::sweep_endpoints(dir); browser::sweep_endpoints(dir); owner_computer::sweep_endpoints(dir); team::Team::sweep_endpoints(dir); }
     *st.team.data_dir.lock().unwrap() = data_dir;
     // The data folder is restricted to the owner, and stale bridge endpoints are
     // gone, before anything is served from them.
     sandbox::at_startup(&st);
+    // This run's endpoint file for every live conversation: a bridge spawned under
+    // the daemon that just stopped reads it again instead of losing its tools.
+    team::Team::mint_endpoints(&st);
     console::startup(&st);
     // 21 November 2026: the version folders beyond the current one and the one
     // kept for going back, and any staging folder a crash left. An in-use file is

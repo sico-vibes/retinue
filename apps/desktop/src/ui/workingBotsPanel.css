@@ -1,4 +1,4 @@
-.working-bots { border-bottom: 1px solid var(--line); margin-bottom: 12px; padding-bottom: 8px; }
+.working-bots { min-width: 0; border-bottom: 1px solid var(--line); margin-bottom: 12px; padding-bottom: 8px; }
 .working-bots ul { list-style: none; margin: 0; padding: 0; }
 .working-bots-heading { display: flex; align-items: center; gap: 6px; width: 100%; padding: 8px; border: 0; background: transparent; color: var(--text-2); text-align: left; font-size: var(--fs-xs); cursor: pointer; }
 .working-bots-heading strong { flex: 1; font-weight: 500; }
@@ -12,24 +12,26 @@
 .working-bot-line { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .working-bot-line strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .working-bot-status { margin-left: auto; flex-shrink: 0; }
-.working-bots-finished-toggle { width: 100%; padding: 8px; display: flex; align-items: center; gap: 6px; border: 0; border-radius: var(--corner)); background: none; font: inherit; font-size: var(--fs-xs); font-weight: 500; text-align: left; cursor: pointer; }
+.working-bots-finished-toggle { width: 100%; padding: 8px; display: flex; align-items: center; gap: 6px; border: 0; border-radius: var(--corner); background: none; font: inherit; font-size: var(--fs-xs); font-weight: 500; text-align: left; cursor: pointer; }
 .working-bots-finished-toggle:hover { color: var(--text-1); background: var(--surface-hover); }
 .working-bots-finished-toggle:focus-visible { box-shadow: var(--focus-ring); }
 
 /* Running now: one row per tool in flight, with its conversation and a Stop. */
-.running-now { margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.running-now { min-width: 0; margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .running-now-heading { display: flex; align-items: center; gap: 6px; padding: 4px 8px 6px; color: var(--text-2); font-size: var(--fs-xs); }
 .running-now-heading strong { flex: 1; font-weight: 500; }
 .running-now ul { list-style: none; margin: 0; padding: 0; }
-.running-now-row { display: flex; align-items: center; gap: 6px; border-radius: var(--corner); }
+.running-now-row { min-width: 0; display: flex; align-items: center; gap: 6px; border-radius: var(--corner); }
 .running-now-row:hover, .running-now-row.active { background: var(--surface-hover); }
 .running-now-open { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; padding: 6px 8px; border: 0; border-radius: var(--corner); background: transparent; color: var(--text-1); text-align: left; cursor: pointer; }
-.running-now-open:focus-visible, .running-now-stop:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.running-now-open:focus-visible, .running-now-watch:focus-visible, .running-now-stop:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .running-now-copy { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 2px; }
 .running-now-line { overflow: hidden; font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
 .running-now-line strong { font-weight: 500; }
 .running-now-sub { display: flex; align-items: baseline; gap: 8px; min-width: 0; color: var(--text-3); font-size: var(--fs-2xs); }
 .running-now-sub span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .running-now-sub time { margin-left: auto; flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.running-now-watch { flex: none; display: grid; place-items: center; width: 24px; height: 22px; padding: 0; border: 1px solid var(--line); border-radius: var(--corner); background: transparent; color: var(--text-2); cursor: pointer; }
+.running-now-watch:hover { color: var(--text-1); border-color: var(--line-strong); }
 .running-now-stop { flex: none; margin-right: 6px; padding: 3px 8px; border: 1px solid var(--line); border-radius: var(--corner); background: transparent; color: var(--text-2); font: inherit; font-size: var(--fs-2xs); cursor: pointer; }
 .running-now-stop:hover { color: var(--text-1); border-color: var(--line-strong); }

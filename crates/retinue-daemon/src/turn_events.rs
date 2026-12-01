@@ -146,9 +146,10 @@ pub(crate) async fn flush_delta_buffer(st: &AppState, sid: &str, buffer: &mut Op
     let Some(pending) = buffer.as_mut() else { return };
     let text = pending.take();
     let turn = pending.turn().to_owned();
+    let new_block = pending.new_block();
     *buffer = None;
     if text.is_empty() { return; }
-    let m = st.db.append_message_delta(sid, &turn, &text).unwrap_or(Value::Null);
+    let m = st.db.append_message_delta_block(sid, &turn, &text, new_block).unwrap_or(Value::Null);
     let turn_id = if turn.is_empty() { Value::Null } else { Value::String(turn) };
     st.emit(
         "message.delta",
@@ -236,6 +237,9 @@ pub(crate) async fn forward_events_with_timeouts(
     // per session loop; a delta from another turn, any other event, a terminal
     // event or the end of the loop flushes it first.
     let mut delta_buffer: Option<coalesce::DeltaBuffer> = None;
+    // A tool call ends the text block before it: the next text starts a new
+    // assistant row, so the two blocks never share a paragraph.
+    let mut new_block = false;
     loop {
         // A window that closed while nothing else arrived is written and sent
         // here, before the loop decides what to wait for next.
@@ -254,6 +258,7 @@ pub(crate) async fn forward_events_with_timeouts(
                 last_semantic_progress = Instant::now();
                 saw_semantic_progress = false;
                 open_tools.clear();
+                new_block = false;
             }
             let limit = if !open_tools.is_empty() {
                 semantic_inactivity_timeout.saturating_mul(RUNNING_TOOL_FACTOR)
@@ -380,8 +385,8 @@ pub(crate) async fn forward_events_with_timeouts(
             _ => flush_delta_buffer(&st, &sid, &mut delta_buffer).await,
         }
         match &ev {
-            AgentEvent::ToolStarted { tool_call_id, .. } => { open_tools.insert(tool_call_id.clone()); }
-            AgentEvent::ToolCompleted { tool_call_id, .. } => { open_tools.remove(tool_call_id); }
+            AgentEvent::ToolStarted { tool_call_id, .. } => { open_tools.insert(tool_call_id.clone()); new_block = true; }
+            AgentEvent::ToolCompleted { tool_call_id, .. } => { open_tools.remove(tool_call_id); new_block = true; }
             _ => {}
         }
         if matches!(
@@ -438,7 +443,8 @@ pub(crate) async fn forward_events_with_timeouts(
                 match &mut delta_buffer {
                     Some(buffer) if buffer.turn() == turn_id => buffer.push(&text),
                     _ => {
-                        delta_buffer = Some(coalesce::DeltaBuffer::new(turn_id));
+                        delta_buffer = Some(if new_block { coalesce::DeltaBuffer::after_block(turn_id, true) } else { coalesce::DeltaBuffer::new(turn_id) });
+                        new_block = false;
                         if let Some(buffer) = delta_buffer.as_mut() { buffer.push(&text); }
                     }
                 }

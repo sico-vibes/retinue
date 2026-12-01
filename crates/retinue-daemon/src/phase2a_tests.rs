@@ -2623,7 +2623,29 @@ async fn a_tool_event_mid_stream_flushes_the_text_before_it_and_order_is_kept() 
     let delta_at = position(&seen, "message.delta").unwrap();
     let tool_at = position(&seen, "tool.changed").unwrap();
     assert!(delta_at < tool_at, "the buffered text is written before the tool event: {seen:?}");
-    assert_eq!(assistant_text(&st, sid), "Hello, world", "the stored row is the concatenation");
+    assert_eq!(assistant_text(&st, sid), "Hello, world", "the stored rows read as the concatenation");
+}
+
+#[tokio::test]
+async fn two_assistant_text_blocks_around_a_tool_are_stored_as_separate_rows() {
+    let (st, mut events) = state();
+    let (sid, turn) = ("two-blocks", "two-blocks-turn");
+    let (tx, task) = streaming(&st, sid, turn).await;
+    tx.send(AgentEvent::AssistantDelta { text: "OpenCode ships a compiled binary.".into() }).await.unwrap();
+    tx.send(AgentEvent::ToolStarted { tool_call_id: "tool-1".into(), kind: "execute".into(), title: "Check the licence".into(), raw: json!({}), parent_tool_call_id: None }).await.unwrap();
+    tx.send(AgentEvent::AssistantDelta { text: "OpenCode is open source: MIT.".into() }).await.unwrap();
+    tx.send(AgentEvent::TurnCompleted).await.unwrap();
+    drop(tx);
+    task.await.unwrap();
+    let _ = events_until(&mut events, "turn.completed").await;
+    let rows: Vec<String> = st.db.session_detail(sid).unwrap()["messages"].as_array().unwrap().iter()
+        .filter(|message| message["role"] == "assistant")
+        .map(|message| message["content"].as_str().unwrap_or("").to_owned())
+        .collect();
+    assert_eq!(rows, vec![
+        "OpenCode ships a compiled binary.".to_owned(),
+        "OpenCode is open source: MIT.".to_owned(),
+    ], "a tool call ends the text block: two rows, never one glued paragraph");
 }
 
 #[tokio::test]

@@ -10,6 +10,7 @@ import { Collapse } from './Collapse'
 import { usePeerIdentity } from './peerIdentity'
 import { useWorkMode } from './workMode'
 import { RunningNow } from './RunningNow'
+import type { LiveToolTarget } from './LiveToolView'
 import './workingBotsPanel.css'
 
 /** Queued delivery notices are authoritative until a new message/turn arrives. */
@@ -47,7 +48,7 @@ export function taskElapsed(session: Session, status: string, now: number): stri
 }
 
 /** Global assigned tasks stay visible while the owner moves between bots. */
-export function WorkingBotsPanel({ sessions, agents, selectedId, onOpen, selectedSessionId = null, onOpenSession, onStop }: { sessions: readonly Session[]; agents: readonly Agent[]; selectedId: string | null; onOpen: (id: string) => void; selectedSessionId?: string | null; onOpenSession?: (id: string) => void; onStop?: (id: string) => void }) {
+export function WorkingBotsPanel({ sessions, agents, selectedId, onOpen, selectedSessionId = null, onOpenSession, onStop, onWatchTool }: { sessions: readonly Session[]; agents: readonly Agent[]; selectedId: string | null; onOpen: (id: string) => void; selectedSessionId?: string | null; onOpenSession?: (id: string) => void; onStop?: (id: string) => void; onWatchTool?: (target: LiveToolTarget) => void }) {
   const [expanded, setExpanded] = useState(true)
   const [showFinished, setShowFinished] = useState(false)
   const [now, setNow] = useState(Date.now)
@@ -60,7 +61,7 @@ export function WorkingBotsPanel({ sessions, agents, selectedId, onOpen, selecte
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(timer)
   }, [expanded, active.length])
-  const running = <RunningNow sessions={sessions} agents={agents} selectedId={selectedSessionId} onOpenSession={onOpenSession} onStop={onStop} />
+  const running = <RunningNow sessions={sessions} agents={agents} selectedId={selectedSessionId} onOpenSession={onOpenSession} onStop={onStop} onWatchTool={onWatchTool} />
   if (!tasks.length) return running
   const row = ({ session, status }: typeof tasks[number]) => <TaskRow key={session.id} session={session} status={status} agent={agents.find(a => a.id === session.agentId)} selected={selectedId === session.id} now={now} onOpen={onOpen} />
   return <>{running}<section className="working-bots" aria-label="Working employees">

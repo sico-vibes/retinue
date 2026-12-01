@@ -69,9 +69,9 @@
 .team-chip-faces { display: inline-flex; align-items: center; }
 .team-chip-faces > * + * { margin-left: -5px; }
 .team-chip-caret { color: var(--text-3); transition: transform 120ms ease; }
-.team-chip-block { display: grid; justify-items: center; gap: 6px; max-width: min(620px, 100%); }
+.team-chip-block { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 6px; max-width: min(620px, 100%); }
 .team-chip-block.open .team-chip-caret { transform: rotate(180deg); }
-.team-chip-panel { width: 100%; padding: 10px 12px; display: grid; gap: 8px; border: 1px solid var(--line); border-radius: var(--corner); background: var(--surface-raised); }
+.team-chip-panel { min-width: 0; width: 100%; padding: 10px 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; border: 1px solid var(--line); border-radius: var(--corner); background: var(--surface-raised); }
 .team-chip-text { margin: 0; color: var(--text-2); font-size: var(--fs-xs); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .team-chip-text.clamped { display: -webkit-box; -webkit-line-clamp: 6; line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
 .team-chip-more, .team-chip-link { justify-self: start; padding: 0; color: var(--text-1); border: 0; background: transparent; font-size: var(--fs-xs); cursor: pointer; }

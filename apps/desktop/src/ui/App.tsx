@@ -156,7 +156,8 @@ import { DocumentPane, useDocumentPanelSlot } from './DocumentPane'
 import { useOpenDocument } from './documentStore'
 import { VaultUseRequests } from './VaultPage'
 import { setActivityProvider } from './liveOutput'
-import { TerminalDock } from './TerminalDock'
+import { TerminalDock, type WatchToolRequest } from './TerminalDock'
+import type { LiveToolTarget } from './LiveToolView'
 import { NeedsYouBell } from './NeedsYou'
 import { ChatBackgroundLayer } from './ChatBackground'
 import { HazeSkyClock } from './sky/HomeSky'
@@ -332,6 +333,11 @@ export function App() {
   const newProjectResolve = useRef<((project: Project | null) => void) | null>(null)
   const [annotations, setAnnotations] = useState<ReplyAnnotation[]>([])
   const [terminalDockOpen, setTerminalDockOpen] = useState(false)
+  const [watchTool, setWatchTool] = useState<WatchToolRequest | null>(null)
+  const handleWatchTool = useCallback((target: LiveToolTarget) => {
+    setTerminalDockOpen(true)
+    setWatchTool((current) => ({ target, nonce: (current?.nonce ?? 0) + 1 }))
+  }, [])
   const [handoffOpen, setHandoffOpen] = useState(false)
   const [handoffBusy, setHandoffBusy] = useState(false)
   // The coding agent whose usage limit opened the handoff picker, if one did.
@@ -1243,10 +1249,53 @@ export function App() {
     return () => window.clearTimeout(timer)
   }, [snapshot?.permissions, permissionClock])
 
+  const lastOwnerSendRef = useRef<{ sessionId: string | null; hadMessages: boolean; ownerUserCount: number; pendingIds: Set<string>; scrolledPendingCount: number }>({
+    sessionId: null,
+    hadMessages: false,
+    ownerUserCount: 0,
+    pendingIds: new Set(),
+    scrolledPendingCount: 0
+  })
+
   useLayoutEffect(() => {
     const element = messageListRef.current
-    if (element && stickToBottom.current) element.scrollTop = element.scrollHeight
-  }, [selectedSession?.id, sessionMessages, selectedSession?.tools, selectedSession?.files, selectedSession?.turns])
+    const sessionId = selectedSession?.id ?? null
+    const hadMessages = Array.isArray(selectedSession?.messages)
+    const ownerUserCount = sessionMessages.filter((message) => {
+      if (!isUserMessage(message)) return false
+      const kind = String((message.meta as Record<string, unknown> | undefined)?.kind ?? '')
+      return !['blob_reply', 'blob_update', 'blob_message', 'delegation', 'auto_retry'].includes(kind)
+    }).length
+    const sessionPendingIds = sessionId && !sideSession ? pendingSends.filter((item) => item.sessionId === sessionId).map((item) => item.id) : []
+    const prev = lastOwnerSendRef.current
+    let ownerJustSent = false
+    if (prev.sessionId !== sessionId || (!prev.hadMessages && hadMessages && sessionPendingIds.length === 0)) {
+      lastOwnerSendRef.current = { sessionId, hadMessages, ownerUserCount, pendingIds: new Set(sessionPendingIds), scrolledPendingCount: 0 }
+    } else {
+      const newPendingCount = sessionPendingIds.filter((id) => !prev.pendingIds.has(id)).length
+      const addedOwnerUsers = prev.hadMessages ? Math.max(0, ownerUserCount - prev.ownerUserCount) : 0
+      const alreadyScrolled = Math.min(addedOwnerUsers, prev.scrolledPendingCount)
+      const unannouncedOwnerUsers = addedOwnerUsers - alreadyScrolled
+      ownerJustSent = newPendingCount > 0 || unannouncedOwnerUsers > 0
+      lastOwnerSendRef.current = {
+        sessionId,
+        hadMessages: prev.hadMessages || hadMessages,
+        ownerUserCount,
+        pendingIds: new Set(sessionPendingIds),
+        scrolledPendingCount: prev.scrolledPendingCount - alreadyScrolled + newPendingCount
+      }
+    }
+    if (!element) return
+    if (ownerJustSent) {
+      stickToBottom.current = true
+      setFarFromBottom(false)
+      const behavior = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+      if (typeof element.scrollTo === 'function') element.scrollTo({ top: element.scrollHeight, behavior })
+      else element.scrollTop = element.scrollHeight
+      return
+    }
+    if (stickToBottom.current) element.scrollTop = element.scrollHeight
+  }, [selectedSession?.id, selectedSession?.messages, sessionMessages, selectedSession?.tools, selectedSession?.files, selectedSession?.turns, pendingSends, sideSession])
   useEffect(() => { transcriptSessionId.current = selectedSession?.id ?? null }, [selectedSession?.id])
   // A jump to a row outside the mounted page mounts the whole conversation first, synchronously (transcriptWindow.ts).
   useEffect(() => onTranscriptShowAll(() => flushSync(() => setTranscriptPage({ id: transcriptSessionId.current, shown: Number.POSITIVE_INFINITY }))), [])
@@ -3502,7 +3551,7 @@ ${fileReferenceText(sentFile)}` : typed
           </div>}
         </>}
         </>}
-        {!tasksOpen && !compareOpen && <TerminalDock session={selectedSession && !isDraftSession(selectedSession) ? selectedSession : null} sessionId={selectedSession && !isDraftSession(selectedSession) ? selectedSession.id : null} botName={activeSelectedAgent?.name ?? 'The employee'} open={terminalDockOpen} projectPath={selectedSession && !isDraftSession(selectedSession) ? selectedSession.projectPath ?? null : null} onHide={() => setTerminalDockOpen(false)} onError={(message) => setError(message)} />}
+        {!tasksOpen && !compareOpen && <TerminalDock session={selectedSession && !isDraftSession(selectedSession) ? selectedSession : null} sessions={sessions} sessionId={selectedSession && !isDraftSession(selectedSession) ? selectedSession.id : null} botName={activeSelectedAgent?.name ?? 'The employee'} open={terminalDockOpen} projectPath={selectedSession && !isDraftSession(selectedSession) ? selectedSession.projectPath ?? null : null} watchRequest={watchTool} onHide={() => setTerminalDockOpen(false)} onError={(message) => setError(message)} />}
       </section>
 
       {docVisible && openDoc && <DocumentPane doc={openDoc} expanded={docExpanded} onToggleExpanded={() => setDocExpanded((value) => !value)} onOpenLink={(url) => void openSafeLink(url)} />}
@@ -3516,7 +3565,7 @@ ${fileReferenceText(sentFile)}` : typed
           <h2>{agentName}</h2>
           {(() => { const line = selectedSession?.title?.trim() || (selectedRuntime ? [labelize(selectedRuntime.provider), selectedRuntime.version].filter(Boolean).join(' · ') : 'No coding agent selected'); return line.toLowerCase() === agentName.trim().toLowerCase() ? null : <p>{line}</p> })()}
         </section>}
-        <SessionRail agents={agents} isManager={activeSelectedAgent?.systemRole === 'manager'} onOpenSessionById={(sessionId) => { const target = sessions.find((item) => item.id === sessionId); if (!target) return; if (isSideSession(target)) openSideConversation(sessionId); else { setSideSessionId(null); selectSession(target) } }} onOpenSchedules={() => setSchedulesOpen(true)} active={detailsVisible} botName={activeSelectedAgent?.name ?? 'The employee'} canCreatePr={connection === 'connected' && !!selectedSession && !isDraftSession(selectedSession) && !selectedSession.archived && runtimeUsable(selectedRuntime)} onCreatePr={(repository) => selectedSession && setPullRequestFor({ sessionId: selectedSession.id, repository })} onReview={inDesktop && selectedSession && !isDraftSession(selectedSession) ? (path) => setChangesFor({ sessionId: selectedSession.id, path }) : undefined} workingBots={<WorkingBotsPanel sessions={sessions} agents={agents} selectedId={sideSessionId} selectedSessionId={selectedSession?.id ?? null} onOpen={openSideConversation} onOpenSession={(sessionId) => { const target = sessions.find((item) => item.id === sessionId); if (!target) return; if (isSideSession(target)) { setSideSessionId(sessionId) } else { setSideSessionId(null); selectSession(target) } }} onStop={(sessionId) => void doRpc('session.cancel', { sessionId }).then(() => { void refreshTrayMenu().catch(() => undefined); return refresh() })} />} session={selectedSession} usage={snapshot?.usage ?? []} appliedModel={appliedModelState?.sessionId === selectedSession?.id ? appliedModelState?.model ?? null : null} onOpenFile={(path) => void openInEditor(path, selectedSession?.projectPath).catch((reason) => setError(messageOf(reason)))} onRevealFile={(path) => void revealInExplorer(path, selectedSession?.projectPath).catch((reason) => setError(messageOf(reason)))} onCopyPath={async (path) => { try { await navigator.clipboard.writeText(await resolveProjectFile(path, selectedSession?.projectPath)) } catch (reason) { setError(messageOf(reason)) } }} onDiff={(path, content) => setDiffViewer({ path, content })} onOpenFolder={(path) => void revealInExplorer(path, path).catch((reason) => setError(messageOf(reason)))} onOpenRemote={() => { setSettingsInitialPage('Remote'); setSettingsFocus(null); setSettingsSheet(true) }} runtimeFacts={selectedRuntime ? [`${labelize(selectedRuntime.provider)} ${selectedRuntime.version ?? ''}`.trim(), `Sign-in: ${labelize(selectedRuntime.authState, 'unknown')}`, selectedRuntime.executablePath ? `Executable: ${selectedRuntime.executablePath}` : null].filter(Boolean).join(' · ') : undefined} />
+        <SessionRail agents={agents} isManager={activeSelectedAgent?.systemRole === 'manager'} onOpenSessionById={(sessionId) => { const target = sessions.find((item) => item.id === sessionId); if (!target) return; if (isSideSession(target)) openSideConversation(sessionId); else { setSideSessionId(null); selectSession(target) } }} onOpenSchedules={() => setSchedulesOpen(true)} active={detailsVisible} botName={activeSelectedAgent?.name ?? 'The employee'} canCreatePr={connection === 'connected' && !!selectedSession && !isDraftSession(selectedSession) && !selectedSession.archived && runtimeUsable(selectedRuntime)} onCreatePr={(repository) => selectedSession && setPullRequestFor({ sessionId: selectedSession.id, repository })} onReview={inDesktop && selectedSession && !isDraftSession(selectedSession) ? (path) => setChangesFor({ sessionId: selectedSession.id, path }) : undefined} workingBots={<WorkingBotsPanel sessions={sessions} agents={agents} selectedId={sideSessionId} selectedSessionId={selectedSession?.id ?? null} onOpen={openSideConversation} onOpenSession={(sessionId) => { const target = sessions.find((item) => item.id === sessionId); if (!target) return; if (isSideSession(target)) { setSideSessionId(sessionId) } else { setSideSessionId(null); selectSession(target) } }} onStop={(sessionId) => void doRpc('session.cancel', { sessionId }).then(() => { void refreshTrayMenu().catch(() => undefined); return refresh() })} onWatchTool={handleWatchTool} />} session={selectedSession} usage={snapshot?.usage ?? []} appliedModel={appliedModelState?.sessionId === selectedSession?.id ? appliedModelState?.model ?? null : null} onOpenFile={(path) => void openInEditor(path, selectedSession?.projectPath).catch((reason) => setError(messageOf(reason)))} onRevealFile={(path) => void revealInExplorer(path, selectedSession?.projectPath).catch((reason) => setError(messageOf(reason)))} onCopyPath={async (path) => { try { await navigator.clipboard.writeText(await resolveProjectFile(path, selectedSession?.projectPath)) } catch (reason) { setError(messageOf(reason)) } }} onDiff={(path, content) => setDiffViewer({ path, content })} onOpenFolder={(path) => void revealInExplorer(path, path).catch((reason) => setError(messageOf(reason)))} onOpenRemote={() => { setSettingsInitialPage('Remote'); setSettingsFocus(null); setSettingsSheet(true) }} runtimeFacts={selectedRuntime ? [`${labelize(selectedRuntime.provider)} ${selectedRuntime.version ?? ''}`.trim(), `Sign-in: ${labelize(selectedRuntime.authState, 'unknown')}`, selectedRuntime.executablePath ? `Executable: ${selectedRuntime.executablePath}` : null].filter(Boolean).join(' · ') : undefined} />
       </aside>
 
       {!companion && <ContextualHints enabled={connection === 'connected' && !launchVisible && !onboardingVisible && !settingsSheet && !quickSwitcherOpen && !whatsNewOpen} />}

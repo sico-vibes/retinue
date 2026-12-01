@@ -1,16 +1,19 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { Bot, ChevronDown, Plus, RotateCcw, SquareTerminal, X } from 'lucide-react'
+import { Bot, ChevronDown, Plus, Radio, RotateCcw, SquareTerminal, X } from 'lucide-react'
 import { terminalClose, terminalList, terminalOpen, type TerminalShell } from '../tauri'
 import { forgetTerminal, startTerminalHub } from './terminalHub'
 import type { Session } from '../types'
 import { usePlatform } from '../transport/platform'
 import { BotCommands, botCommands } from './BotCommands'
+import { findLiveTool, LiveToolView, readLiveTool, type LiveToolSnapshot, type LiveToolTarget } from './LiveToolView'
 import './terminal.css'
 
 // xterm is about a third of a megabyte: it loads with the first shell, not with the app.
 const TerminalView = lazy(() => import('./TerminalView'))
 
 type Tab = { id: string; shell: string; cwd: string; exited: boolean; exitCode: number | null }
+type ToolTab = LiveToolTarget & { key: string }
+export type WatchToolRequest = { target: LiveToolTarget; nonce: number }
 
 const HEIGHT_KEY = 'retinue.terminal.height'
 const MIN_HEIGHT = 140
@@ -29,11 +32,13 @@ function storedHeight() {
  * computer sees the same shells). The dock stays mounted while hidden, so closing it does not end a
  * running command; closing a tab does.
  */
-export function TerminalDock({ open, projectPath, sessionId, onHide, onError, session, botName = 'The employee' }: { open: boolean; projectPath: string | null; sessionId: string | null; onHide: () => void; onError: (message: string) => void; session?: Session | null; botName?: string }) {
+export function TerminalDock({ open, projectPath, sessionId, onHide, onError, session, sessions, botName = 'The employee', watchRequest = null }: { open: boolean; projectPath: string | null; sessionId: string | null; onHide: () => void; onError: (message: string) => void; session?: Session | null; sessions?: readonly Session[]; botName?: string; watchRequest?: WatchToolRequest | null }) {
   const platform = usePlatform()
   const shells = platform.os === 'linux' ? UNIX_SHELLS : SHELLS
   const defaultShell: TerminalShell | undefined = platform.os === 'linux' ? undefined : 'powershell'
   const [tabs, setTabs] = useState<Tab[]>([])
+  const [toolTabs, setToolTabs] = useState<ToolTab[]>([])
+  const [activeToolKey, setActiveToolKey] = useState<string | null>(null)
   const [botView, setBotView] = useState(false)
   const commandCount = botCommands(session).length
   const [activeId, setActiveId] = useState<string | null>(null)
@@ -44,6 +49,21 @@ export function TerminalDock({ open, projectPath, sessionId, onHide, onError, se
   const menuRef = useRef<HTMLDivElement | null>(null)
   const adopted = useRef(false)
   const opening = useRef(false)
+  const lastWatchNonce = useRef(0)
+  const lastSeenTools = useRef<Map<string, LiveToolSnapshot>>(new Map())
+
+  // Open or focus a read-only live tab for a tool clicked from "Running now", without touching shell tabs.
+  useEffect(() => {
+    if (!watchRequest || watchRequest.nonce === lastWatchNonce.current) return
+    lastWatchNonce.current = watchRequest.nonce
+    const { target } = watchRequest
+    const key = `${target.sessionId}:${target.toolId}`
+    setToolTabs((current) => current.some((tab) => tab.key === key)
+      ? current.map((tab) => (tab.key === key ? { ...tab, ...target } : tab))
+      : [...current, { ...target, key }])
+    setBotView(false)
+    setActiveToolKey(key)
+  }, [watchRequest])
 
   // Terminals that outlived a reload of the page are still running in the daemon; pick them up again.
   useEffect(() => {
@@ -66,14 +86,24 @@ export function TerminalDock({ open, projectPath, sessionId, onHide, onError, se
       await startTerminalHub()
       const info = await terminalOpen(sessionId, { shell, cwd: cwd ?? null })
       setTabs((current) => [...current, { id: info.id, shell: info.shell, cwd: info.cwd, exited: false, exitCode: null }])
+      setBotView(false)
+      setActiveToolKey(null)
       setActiveId(info.id)
     } catch (reason) {
       onError(reason instanceof Error ? reason.message : String(reason))
     } finally { opening.current = false; setBusy(false) }
   }, [projectPath, sessionId, onError])
 
-  // Showing the dock with nothing in it starts one shell.
-  useEffect(() => { if (open && adopted.current && !tabs.length && projectPath && sessionId && !busy) void create(defaultShell) }, [open, projectPath, sessionId]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Showing the dock with nothing in it starts one shell. Do not auto-spawn one when opening a live tool tab.
+  useEffect(() => { if (open && adopted.current && !tabs.length && !toolTabs.length && !watchRequest && projectPath && sessionId && !busy) void create(defaultShell) }, [open, projectPath, sessionId]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const closeToolTab = useCallback((key: string) => {
+    setToolTabs((current) => {
+      const next = current.filter((tab) => tab.key !== key)
+      setActiveToolKey((active) => (active === key ? next[next.length - 1]?.key ?? null : active))
+      return next
+    })
+  }, [])
 
   const closeTab = useCallback((id: string) => {
     void terminalClose(id).catch(() => undefined)
@@ -126,16 +156,43 @@ export function TerminalDock({ open, projectPath, sessionId, onHide, onError, se
   }
 
   const active = tabs.find((tab) => tab.id === activeId) ?? null
+  const allSessions = sessions ?? (session ? [session] : [])
+  const snapshotFor = (tab: ToolTab): LiveToolSnapshot => {
+    const live = readLiveTool(findLiveTool(allSessions, tab.sessionId, tab.toolId), tab.label)
+    if (live) {
+      lastSeenTools.current.set(tab.key, live)
+      return live
+    }
+    const cached = lastSeenTools.current.get(tab.key)
+    if (cached) return cached
+    return { command: tab.label, output: '', result: '', error: '', state: 'done', exitCode: null, masked: false }
+  }
+  const activeToolTab = activeToolKey ? toolTabs.find((tab) => tab.key === activeToolKey) ?? null : null
+  const activeToolSnapshot = activeToolTab ? snapshotFor(activeToolTab) : null
+
   return <section ref={dock} className="terminal-dock" hidden={!open} style={{ height }} aria-label="Terminal">
     <div className="terminal-resize" role="separator" aria-orientation="horizontal" aria-label="Resize terminal" aria-valuenow={height} aria-valuemin={MIN_HEIGHT} tabIndex={0} onPointerDown={startResize} onKeyDown={resizeByKey} />
     <header className="terminal-head">
       <div className="terminal-tabs" role="tablist" aria-label="Terminals">
-        {tabs.map((tab) => <div key={tab.id} className={`terminal-tab${tab.id === activeId ? ' active' : ''}${tab.exited ? ' exited' : ''}`}>
-          <button type="button" role="tab" aria-selected={tab.id === activeId} className="terminal-tab-button" onClick={() => { setBotView(false); setActiveId(tab.id) }} title={tab.cwd}><SquareTerminal size={13} aria-hidden="true" /><span>{shellLabel(tab.shell)}</span><small>{folderOf(tab.cwd)}</small></button>
-          <button type="button" className="terminal-tab-close" aria-label={`Close ${shellLabel(tab.shell)} in ${folderOf(tab.cwd)}`} title="Close terminal" onClick={() => closeTab(tab.id)}><X size={12} aria-hidden="true" /></button>
-        </div>)}
-        {session && <div className={`terminal-tab${botView ? ' active' : ''}`}>
-          <button type="button" role="tab" aria-selected={botView} className="terminal-tab-button" title={`Commands ${botName} ran, read only`} onClick={() => setBotView(true)}><Bot size={13} aria-hidden="true" /><span>{botName}</span><small>{commandCount}</small></button>
+        {tabs.map((tab) => {
+          const selected = tab.id === activeId && !botView && !activeToolKey
+          return <div key={tab.id} className={`terminal-tab${selected ? ' active' : ''}${tab.exited ? ' exited' : ''}`}>
+            <button type="button" role="tab" aria-selected={selected} className="terminal-tab-button" onClick={() => { setBotView(false); setActiveToolKey(null); setActiveId(tab.id) }} title={tab.cwd}><SquareTerminal size={13} aria-hidden="true" /><span>{shellLabel(tab.shell)}</span><small>{folderOf(tab.cwd)}</small></button>
+            <button type="button" className="terminal-tab-close" aria-label={`Close ${shellLabel(tab.shell)} in ${folderOf(tab.cwd)}`} title="Close terminal" onClick={() => closeTab(tab.id)}><X size={12} aria-hidden="true" /></button>
+          </div>
+        })}
+        {toolTabs.map((tab) => {
+          const snap = snapshotFor(tab)
+          const selected = tab.key === activeToolKey
+          const finished = snap.state !== 'running'
+          const tag = snap.state === 'running' ? 'Live' : snap.state === 'failed' ? 'Failed' : snap.state === 'stopped' ? 'Stopped' : 'Done'
+          return <div key={tab.key} className={`terminal-tab live-tool-tab${selected ? ' active' : ''}${finished ? ' exited' : ''}`}>
+            <button type="button" role="tab" aria-selected={selected} className="terminal-tab-button" onClick={() => { setBotView(false); setActiveToolKey(tab.key) }} title={`Live from the agent (read-only): ${snap.command}`}><Radio size={12} aria-hidden="true" /><span>{tab.label}</span><small>{tag}</small></button>
+            <button type="button" className="terminal-tab-close" aria-label={`Close live view for ${tab.label}`} title="Close live view" onClick={() => closeToolTab(tab.key)}><X size={12} aria-hidden="true" /></button>
+          </div>
+        })}
+        {session && <div className={`terminal-tab${botView && !activeToolKey ? ' active' : ''}`}>
+          <button type="button" role="tab" aria-selected={botView && !activeToolKey} className="terminal-tab-button" title={`Commands ${botName} ran, read only`} onClick={() => { setActiveToolKey(null); setBotView(true) }}><Bot size={13} aria-hidden="true" /><span>{botName}</span><small>{commandCount}</small></button>
         </div>}
       </div>
       <div className="terminal-actions">
@@ -148,10 +205,11 @@ export function TerminalDock({ open, projectPath, sessionId, onHide, onError, se
       </div>
     </header>
     <div className="terminal-body">
-      {tabs.length > 0 && <Suspense fallback={null}>{tabs.map((tab) => <TerminalView key={tab.id} tabId={tab.id} label={`${shellLabel(tab.shell)} terminal in ${folderOf(tab.cwd)}`} active={tab.id === activeId && open && !botView} onFocusLost={onHide} onExit={(exit) => setTabs((current) => current.map((item) => (item.id === tab.id ? { ...item, exited: true, exitCode: exit.exitCode } : item)))} />)}</Suspense>}
-      {botView && session && <BotCommands session={session} botName={botName} />}
-      {!botView && !tabs.length && <div className="terminal-empty">{projectPath ? (busy ? 'Starting a terminal…' : 'No terminal is open.') : 'Open a conversation in a project to start a terminal in its folder.'}</div>}
-      {!botView && active?.exited && <div className="terminal-exited" role="status"><span>The shell ended{active.exitCode === null ? '' : ` with code ${active.exitCode}`}.</span><button type="button" className="secondary-button small" onClick={() => void restart(active)}><RotateCcw size={12} aria-hidden="true" />Restart</button></div>}
+      {tabs.length > 0 && <Suspense fallback={null}>{tabs.map((tab) => <TerminalView key={tab.id} tabId={tab.id} label={`${shellLabel(tab.shell)} terminal in ${folderOf(tab.cwd)}`} active={tab.id === activeId && open && !botView && !activeToolKey} onFocusLost={onHide} onExit={(exit) => setTabs((current) => current.map((item) => (item.id === tab.id ? { ...item, exited: true, exitCode: exit.exitCode } : item)))} />)}</Suspense>}
+      {activeToolTab && activeToolSnapshot && <LiveToolView target={activeToolTab} snapshot={activeToolSnapshot} />}
+      {botView && !activeToolKey && session && <BotCommands session={session} botName={botName} />}
+      {!botView && !activeToolKey && !tabs.length && <div className="terminal-empty">{projectPath ? (busy ? 'Starting a terminal…' : 'No terminal is open.') : 'Open a conversation in a project to start a terminal in its folder.'}</div>}
+      {!botView && !activeToolKey && active?.exited && <div className="terminal-exited" role="status"><span>The shell ended{active.exitCode === null ? '' : ` with code ${active.exitCode}`}.</span><button type="button" className="secondary-button small" onClick={() => void restart(active)}><RotateCcw size={12} aria-hidden="true" />Restart</button></div>}
     </div>
   </section>
 }

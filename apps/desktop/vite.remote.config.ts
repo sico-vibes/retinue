@@ -128,6 +128,11 @@ export default defineConfig({
       { find: /^\.\.\/tauri$/, replacement: remote('remoteTauri.ts') },
       { find: /^\.\.\/desktopIntegrations$/, replacement: remote('remoteDesktopIntegrations.ts') },
       { find: /^\.\/PdfViewer$/, replacement: remote('remotePdfViewer.tsx') },
+      // 1 December 2026: the preset profile pictures are 674 kB of the phone
+      // precache and are not shipped there (see remotePhotos.ts).
+      { find: /^\.\/photos$/, replacement: remote('remotePhotos.ts') },
+      { find: /^\.\.\/photos$/, replacement: remote('remotePhotos.ts') },
+      { find: /^\.\.\/blob\/photos$/, replacement: remote('remotePhotos.ts') },
       { find: /^@tauri-apps\/api\/(event|window|core|webviewWindow)$/, replacement: remote('remoteTauriAppsStub.ts') },
       { find: /^@tauri-apps\/plugin-.*$/, replacement: remote('remoteTauriAppsStub.ts') },
     ],

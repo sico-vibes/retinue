@@ -11,13 +11,19 @@
 //! The rules, all from the owner's brief:
 //!
 //! - The conversation's own coding agent answers, in a separate one-shot process:
-//!   its cheapest model where the runtime reports one, and lowest effort. Claude
-//!   gets `claude -p` with no tools; Codex gets `codex exec --ephemeral` in the
-//!   temp folder with a read-only sandbox. The other providers have no clean
-//!   one-shot request, so they keep the rule title (never an error).
+//!   its cheapest model where the runtime reports one, and lowest effort.
+//!   Claude gets `claude -p` with no tools; Codex gets `codex exec --ephemeral`
+//!   in the temp folder with a read-only sandbox; OpenCode gets `opencode run`
+//!   with the prompt on stdin and an archived, standalone session; Antigravity
+//!   gets `agy --print` over its stream-json input; Qwen gets its stream-json
+//!   input; Pi gets `pi --print` with no session and no tools; Gemini, if its
+//!   runtime ever exists again, gets `gemini -p` on stdin; Grok gets its
+//!   `--prompt-file`. Cursor CLI has no clean non-interactive form that keeps
+//!   the prompt off the command line, so it keeps the rule title (never an
+//!   error).
 //! - The call runs after the reply, off the turn's own loop, with a hard time
-//!   limit. A failure, a timeout or an answer that says NONE keeps the rule
-//!   title silently.
+//!   limit. A failure, a timeout, a missing model or an answer that says NONE
+//!   keeps the rule title silently.
 //! - Only a row the rule titled is replaced: an owner rename (`title_override`)
 //!   and a provider title (`data.titleSource = 'provider'`) win, and a side
 //!   conversation is never retitled. `conversations.autoTitle` off means no
@@ -30,8 +36,12 @@ use super::*;
 use std::time::Duration;
 
 /// How long the one-shot request may take before it is stopped and the rule
-/// title stays. The turn never waits for it.
-pub const TIMEOUT: Duration = follow_up::TIMEOUT;
+/// title stays. The turn never waits for it. Antigravity's own one-shot took
+/// 21 to 26 seconds cold on this machine (its startup, not the answer), so the
+/// title keeps its own bound instead of the follow-up's 20 seconds. Claude's
+/// and Codex's commands are unchanged; only a hung child would now live longer
+/// before the same silent fallback.
+pub const TIMEOUT: Duration = Duration::from_secs(60);
 /// How much of the first message and of the reply are sent.
 const USER_CAP: usize = 2_000;
 const REPLY_CAP: usize = 2_000;
@@ -110,64 +120,12 @@ pub(crate) async fn apply(st: &AppState, plan: &Plan, answer: &str) {
     }
 }
 
-/// Builds the one-shot command for this runtime, or `None` when the provider has
-/// no clean way to answer a one-off question (see the module note).
+/// Asks the shared one-shot builder for this provider's command (see
+/// `follow_up::one_shot`). The title and the follow-up suggestion must never
+/// drift into two copies of the same CLI flags.
 fn ask_for(st: &AppState, brief: &Value, runtime: &Value, prompt: String) -> Option<follow_up::Ask> {
     let provider = brief["provider"].as_str()?;
-    let spec = crate::runtime_from(runtime);
-    if spec.executable.as_os_str().is_empty() { return None; }
-    let agent_id = brief["agentId"].as_str().unwrap_or("").to_owned();
-    let dir = std::env::temp_dir();
-    match provider {
-        "claude" => {
-            let mut args = spec.args.clone();
-            args.extend([
-                "-p".to_owned(), "--output-format".to_owned(), "json".to_owned(),
-                "--permission-mode".to_owned(), "default".to_owned(), "--no-session-persistence".to_owned(),
-                // No tools at all: a title needs no file and runs nothing.
-                "--tools".to_owned(), String::new(),
-            ]);
-            let model = cheap_model(st, runtime, "claude");
-            if let Some(model) = model.as_ref() { args.push("--model".to_owned()); args.push(model.clone()); }
-            // Lowest effort, like the follow-up suggestion's one-shot calls.
-            args.extend(["--effort".to_owned(), "low".to_owned()]);
-            Some(follow_up::Ask { provider: provider.to_owned(), runtime_id: spec.runtime_id, agent_id, model, program: spec.executable.into_os_string(), args, cwd: dir, output: None, prompt })
-        }
-        "codex" => {
-            let out = dir.join(format!("retinue-title-{}.txt", Uuid::new_v4()));
-            let mut args = spec.args.clone();
-            args.extend([
-                "exec".to_owned(), "--ephemeral".to_owned(), "--sandbox".to_owned(), "read-only".to_owned(),
-                "--skip-git-repo-check".to_owned(), "-C".to_owned(), dir.to_string_lossy().into_owned(),
-            ]);
-            let model = cheap_model(st, runtime, "codex");
-            if let Some(model) = model.as_ref() { args.push("--model".to_owned()); args.push(model.clone()); }
-            // Lowest effort for the smallest useful answer.
-            args.extend(["--config".to_owned(), "model_reasoning_effort=\"low\"".to_owned()]);
-            args.extend([
-                "--output-last-message".to_owned(), out.to_string_lossy().into_owned(), "-".to_owned(),
-            ]);
-            Some(follow_up::Ask { provider: provider.to_owned(), runtime_id: spec.runtime_id, agent_id, model, program: spec.executable.into_os_string(), args, cwd: dir, output: Some(out), prompt })
-        }
-        _ => None,
-    }
-}
-
-/// The cheapest model the runtime itself reports, or `None` to leave the CLI its
-/// own default. Claude's cheap family is Haiku; for Codex the small families are
-/// named Mini, Luna, Spark and Flash. Only a model id the catalog carries is
-/// ever sent, so an unknown or edited catalog never guesses.
-fn cheap_model(st: &AppState, runtime: &Value, provider: &str) -> Option<String> {
-    let models = crate::catalog::cached(st, runtime)?;
-    let list = models.value["models"].as_array()?;
-    let families: &[&str] = match provider {
-        "claude" => &["haiku"],
-        _ => &["mini", "luna", "spark", "flash"],
-    };
-    families.iter().find_map(|family| list.iter().find_map(|model| {
-        let id = model["id"].as_str()?;
-        id.to_ascii_lowercase().contains(family).then(|| id.to_owned())
-    }))
+    follow_up::one_shot(st, provider, runtime, brief["agentId"].as_str().unwrap_or(""), prompt)
 }
 
 /// The side question: the two parts, trimmed and bounded, and nothing else.
