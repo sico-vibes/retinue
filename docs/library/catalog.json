@@ -1,8 +1,8 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "bed82656",
-  "documentCount": 488,
+  "revision": "cfe3f9a7",
+  "documentCount": 489,
   "assets": [
     {
       "source": "scripts/docs-library.mjs",
@@ -25721,6 +25721,21 @@
         {
           "id": "installation",
           "text": "Installation",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/releases/0.2.0-beta.20",
+      "source": "docs/releases/0.2.0-beta.20.md",
+      "title": "Retinue 0.2.0-beta.20",
+      "section": "Release notes",
+      "status": "Release note",
+      "sha256": "cdd496720d0b74975cc490c5735a26a51ac1404215617f2e1206ec1541d69458",
+      "headings": [
+        {
+          "id": "a-replys-paragraphs-stay-apart",
+          "text": "A reply's paragraphs stay apart",
           "level": 2
         }
       ]
