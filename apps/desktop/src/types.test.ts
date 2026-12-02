@@ -110,6 +110,22 @@ describe('daemon event reconciliation', () => {
     expect(completed.sessions?.[0].messages?.[0].content).toBe('hello world')
   })
 
+  it('keeps two assistant rows of one turn apart when the daemon splits them', () => {
+    // Owner report, 2 December 2026: "behind it.Got the landscape:" — the daemon
+    // had split the row (a tool call came between), but the window appended the
+    // second block to the first because it matched by turn and role.
+    const first = applyEvent(base(), event('message.delta', 6, { sessionId: 's-a', turnId: 't-a', messageId: 'm-1', role: 'assistant', delta: 'I’ll start by looking.' }))
+    const second = applyEvent(first, event('message.delta', 7, { sessionId: 's-a', turnId: 't-a', messageId: 'm-2', role: 'assistant', delta: 'Got the landscape.' }))
+    const messages = second.sessions?.[0].messages ?? []
+    expect(messages.slice(-2).map((item) => item.id)).toEqual(['m-1', 'm-2'])
+    expect(messages.at(-2)?.content).toBe('I’ll start by looking.')
+    expect(messages.at(-1)?.content).toBe('Got the landscape.')
+    // A second delta for the same row still lands on that row.
+    const third = applyEvent(second, event('message.delta', 8, { sessionId: 's-a', turnId: 't-a', messageId: 'm-2', role: 'assistant', delta: ' Now I’ll check.' }))
+    expect(third.sessions?.[0].messages?.at(-1)?.content).toBe('Got the landscape. Now I’ll check.')
+    expect(third.sessions?.[0].messages?.at(-2)?.content).toBe('I’ll start by looking.')
+  })
+
   it('places a notice above the message it names, and appends one that names nothing', () => {
     const streamed = applyEvent(base(), event('message.delta', 6, { sessionId: 's-a', turnId: 't-a', messageId: 'm-text', role: 'assistant', delta: 'I asked them.' }))
     const above = applyEvent(streamed, event('message.completed', 7, { sessionId: 's-a', messageId: 'n-sent', role: 'notice', beforeMessageId: 'm-text', message: { id: 'n-sent', role: 'notice', content: 'Messaged Mate' } }))

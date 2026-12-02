@@ -641,8 +641,15 @@ export function applyEvent(snapshot: Snapshot, event: DaemonEvent): Snapshot {
         const messageId = typeof payload.messageId === 'string' ? payload.messageId : message.id
           ?? (turnId && role ? `stream:${sessionId}:${turnId}:${role}` : undefined)
         const index = messageId ? messages.findIndex((item) => item.id === messageId) : -1
-        // Streamed text finds its row by turn and role. A turn can hold many notices, so a notice only matches its own id.
-        const matchingIndex = index >= 0 ? index : turnId && role && role !== 'notice'
+        // A real row id decides: an assistant row id the list has not seen yet is
+        // a NEW row. The daemon splits a turn's assistant text at a steer or a tool
+        // call (1 December 2026), and matching by turn and role would append that
+        // block to the one before it ("behind it.Got the landscape:"). Without a
+        // row id the window streams into one synthetic `stream:` row on purpose,
+        // and other roles keep the fallback so a persisted row still replaces the
+        // one drawn optimistically. A notice only ever matches its own id.
+        const hasRowId = typeof payload.messageId === 'string' || typeof message.id === 'string'
+        const matchingIndex = index >= 0 ? index : turnId && role && role !== 'notice' && (role !== 'assistant' || !hasRowId)
           ? messages.findIndex((item) => item.turnId === turnId && item.role === role)
           : -1
         if (matchingIndex >= 0) {
