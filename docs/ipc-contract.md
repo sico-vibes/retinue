@@ -798,20 +798,32 @@ An account is a named config folder for one provider. The default account is the
 
 **Bots.** `agent.accountId` is a string or `null`, through `agent.create` and `agent.update` and readable in `agent.list`. An id that does not exist, or that belongs to another provider than the bot's runtime, is `invalid_argument`. It never travels in a backup (`backup::export_bot` is an allowlist that does not name it) or in a handoff, which carries that same bot export: a restored or moved bot gets `null` and lands on the default account. At spawn the account's variables join `options.env` beside `customEnv`; `options.env` is part of the shared-process key in the Codex and ACP adapters, so two bots on different accounts get separate provider processes, and Claude spawns per conversation anyway.
 
-### In-app sign-in for Antigravity and Grok Build (3 December 2026)
+### In-app sign-in for every coding agent (3 and 4 December 2026)
 
-The owner decided on 3 December 2026 that Settings may start the vendor's own login command as a daemon child and read its output for **one thing only**: the sign-in link on the vendor's host and, for a device code, the short code beside it. The credential stays the CLI's own; Retinue never reads a token. Code: `crates/retinue-daemon/src/signin.rs`. Threat model: `docs/remote/THREAT_MODEL.md` section 27. Only `antigravity` (`agy acp --login`, needs a pasted code) and `grok` (`grok login --device-auth`, device code, finishes in the browser) are served; Claude Code, Codex and OpenCode keep the terminal window and answer `invalid_argument`.
+The owner decided on 3 December 2026 that Settings may start the vendor's own login command as a daemon child and read its output for **one thing only**: the sign-in link on the vendor's host and, for a device code, the short code beside it. The credential stays the CLI's own; Retinue never reads a token. Code: `crates/retinue-daemon/src/signin.rs`. Threat model: `docs/remote/THREAT_MODEL.md` section 27. Since 4 December 2026 every supported agent is served, each by a fixed `(provider, method)` row in `METHODS`, the first row the default:
+
+| provider | method | command | what the owner does | confirmed by |
+|---|---|---|---|---|
+| `claude` | `browser` | `claude auth login` | finishes in the browser the CLI opens; may paste a code the page shows (`acceptsCode`) | `claude auth status` (`loggedIn`) |
+| `codex` | `browser` | `codex login` | finishes in the browser the CLI opens (the CLI's own loopback catches it) | Codex's account read |
+| `opencode` | `chatgpt` | `opencode auth login openai --method chatgpt-browser` | finishes in the browser | `opencode auth list --format json` has `openai` with a connection |
+| `opencode` | `copilot` | `opencode auth login github-copilot --method device` | enters the device code on github.com | `opencode auth list` has `github-copilot` |
+| `antigravity` | `code` | `agy acp --login` | pastes the code Google's page shows (`needsCode`) | the ACP probe |
+| `grok` | `browser` | `grok login --oauth` | finishes in the browser the CLI opens | the ACP probe |
+| `grok` | `code` | `grok login --device-auth` | enters the device code ("Use a code instead") | the ACP probe |
+
+OpenCode providers that take only an API key (Anthropic, OpenCode Go and the rest) have no row: they keep the terminal window, because a key passed as `--answer` would sit on a command line. An unknown provider or method answers `invalid_argument`.
 
 Every reply is the flow's current shape:
 
 ```
-{ flowId, provider, phase, needsCode, url: string | null, userCode: string | null, expiresAt, reason? }
+{ flowId, provider, method, accountId: string | null, phase, needsCode, acceptsCode, opensBrowser, url: string | null, userCode: string | null, expiresAt, reason? }
 ```
 
 `phase` is `starting`, `waiting`, `verifying`, `succeeded`, `failed` (`reason` is `no_link`, `exited` or `not_signed_in`), `expired` or `cancelled`. `expiresAt` is RFC 3339. The event `account.signIn.changed` carries exactly `{provider, flowId, phase}`: it never carries the URL, the code or any other output.
 
-- **`account.signIn.start {provider}`** spawns the CLI in its own process tree, through `retinue_process::prepare_command`, with piped stdin/stdout/stderr and no shell, using the executable and environment the runtime already resolved for that provider. It answers the shape at once; a second start while a flow runs for that provider answers the running flow. If no accepted HTTPS link arrives within 30 s the flow is `failed` with `reason: no_link`.
-- **`account.signIn.submit {flowId, code}`** (Antigravity only) trims the code (1 to 512 printable characters, no control characters), writes it once to the child's stdin with a newline, and answers `verifying`. The code is never stored and never appears in an error.
+- **`account.signIn.start {provider, method?, accountId?}`** spawns the CLI in its own process tree, through `retinue_process::prepare_command`, with piped stdin/stdout/stderr and no shell, using the executable and environment the runtime already resolved for that provider. It answers the shape at once; a second start while a flow runs for that provider and account answers the running flow. With `accountId` the daemon resolves the account's folder itself (it must exist and belong to that provider, else `not_found` or `invalid_argument`), sets its variables (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, OpenCode's XDG folders) on the child, confirms with the CLI's status read in that folder, and reads the account again on success. `opensBrowser` says the CLI opens the browser itself, so the window shows the link only as a fallback and never opens it a second time. If no accepted HTTPS link arrives within 30 s the flow is `failed` with `reason: no_link`.
+- **`account.signIn.submit {flowId, code}`** (a flow with `needsCode` or `acceptsCode`: Antigravity, and Claude Code when its page shows a code) trims the code (1 to 512 printable characters, no control characters), writes it once to the child's stdin with a newline, and answers `verifying`. The code is never stored and never appears in an error.
 - **`account.signIn.cancel {flowId}`** terminates the child's whole tree and answers `cancelled`.
 - **`account.signIn.status {flowId}`** answers the current shape, for a window that reconnected.
 - A CLI that exits 0 is **not** success on its own: the daemon runs the provider's ACP `initialize` + `session/new` probe and answers `succeeded` only when a session opens, otherwise `failed` with `reason: not_signed_in`. A non-zero exit is `failed` with `reason: exited`; the whole flow is killed at 300 s as `expired`. On success the runtime row's `authState` becomes `authenticated`, the catalog cache is cleared, and the existing `runtime.changed` event tells the window to read the row again.

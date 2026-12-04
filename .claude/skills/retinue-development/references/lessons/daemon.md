@@ -676,3 +676,15 @@ The computer's screen (`computer.view`, `computer.rs`) is the first route on the
 - **Root cause:** tool rows written after their turn ended (or with no turn) were never closed, and Stop only acted on a live session.
 - **Fix:** `close_open_tool_calls(None)` at startup also cancels running rows whose turn is missing (`ORPHAN_TOOL_CLOSE_SQL`); `cancel_session_turn_matched` with nothing running calls `close_session_open_tool_calls`, emits `tool.changed` for each and answers `closedStaleSteps`. Still `not_found` when there was nothing to close.
 
+
+## 2026-12-04 · Daemon · Browser sign-in for every coding agent, with no terminal
+
+- **Owner decision:** the 4 December amendment in `AGENTS.md`. Claude Code, Codex, OpenCode (ChatGPT and Copilot), Antigravity and Grok Build sign in through `account.signIn.start`, which runs the vendor's own login as a windowless daemon child. Retinue never runs the OAuth itself and never holds the token. OpenBot does both: it uses Claude Code's public client id with PKCE and keeps the `sk-ant-oat` token. Retinue forbids that.
+- **Shape:** `signin.rs` `METHODS` is one fixed row per `(provider, method)`. Each row holds the command args, `needs_code`/`accepts_code`/`device_code`/`opens_browser`, a host family for `host_allowed` (`claude`, `openai`, `github`, `antigravity`, `grok`) and a `Verify` (`Acp` probe, `Account` = `retinue_runtime::read_account`, `OpenCode(integration)` = `opencode auth list --format json` through `opencode_list_has`). An empty method means the first row. `StartRequest {provider, method, account_id}`; an account's env comes from `accounts::sign_in_environment` (the account must exist and belong to that provider), and success calls `accounts::refresh_after_sign_in`.
+- **CLI facts (verified on this PC, 4 Dec 2026):**
+  - `claude auth login` prints the `https://claude.ai/oauth/authorize?…` link and "Paste code here if prompted".
+  - `claude auth status` prints JSON `loggedIn` and exits 1 when signed out.
+  - `codex login` starts its own loopback on `localhost:1455` and prints an `auth.openai.com` link.
+  - `grok login --oauth` prints an `auth.x.ai` link with a 127.0.0.1 redirect.
+  - `opencode auth login <target> --method <id>` runs without prompts. Anthropic and OpenCode Go are API key only and refuse without a terminal, so they keep `runtime_terminal`: a key passed as `--answer` would sit on a command line.
+- **Test fixture:** the sign-in script sends `auth status`/`auth list` to its probe branch (`Probe::ClaudeSignedIn` prints `{"loggedIn": true}`). The window decides not to open the link itself when `opensBrowser` is set, so the page never opens twice.

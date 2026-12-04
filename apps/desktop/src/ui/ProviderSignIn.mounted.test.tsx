@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// In-app sign-in for Antigravity and Grok Build (owner, 3 December 2026).
+// In-app sign-in for every coding agent (owner, 3 and 4 December 2026).
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -52,11 +52,12 @@ describe('in-app sign-in', () => {
     expect(view.host.querySelector('[data-sign-in="succeeded"]')?.textContent).toBe('Signed in to Antigravity.')
   })
 
-  it('shows Grok Build its device code with no code field', async () => {
+  it('shows Grok Build its device code with no code field when the owner picks a code', async () => {
     h.rpc.mockResolvedValue({ flowId: 'g1', provider: 'grok', phase: 'waiting', url: 'https://accounts.x.ai/device', userCode: 'WDJB-MJHT', needsCode: false })
     const view = mount(<ProviderSignIn provider="grok" />); views.push(view)
-    await act(async () => { button(view.host, 'Sign in to Grok Build')!.click() })
+    await act(async () => { button(view.host, 'Use a code instead')!.click() })
     await view.settle()
+    expect(h.rpc).toHaveBeenCalledWith('account.signIn.start', { provider: 'grok', method: 'code' })
     expect(view.host.querySelector('[data-sign-in-code]')?.textContent).toBe('WDJB-MJHT')
     expect(view.host.querySelector('input')).toBeNull()
   })
@@ -96,9 +97,47 @@ describe('in-app sign-in', () => {
     expect(button(view.host, 'Try again')).toBeTruthy()
   })
 
-  it('keeps the terminal sign-in for Claude Code, Codex and OpenCode', () => {
-    const view = mount(<SignInHelp provider="codex" />); views.push(view)
-    expect(button(view.host, 'Sign in to Codex')).toBeTruthy()
+  it('signs Claude Code in without a terminal and leaves opening the browser to the CLI', async () => {
+    h.rpc.mockResolvedValue({ flowId: 'c1', provider: 'claude', method: 'browser', phase: 'waiting', url: 'https://claude.ai/oauth/authorize?code=true', needsCode: false, acceptsCode: true, opensBrowser: true })
+    const view = mount(<SignInHelp provider="claude" />); views.push(view)
+    await act(async () => { button(view.host, 'Sign in to Claude Code')!.click() })
+    await view.settle()
+    expect(h.terminal).not.toHaveBeenCalled()
+    expect(h.rpc).toHaveBeenCalledWith('account.signIn.start', { provider: 'claude' })
+    expect(h.open).not.toHaveBeenCalled()
+    expect(button(view.host, 'Browser didn’t open?')).toBeTruthy()
+    // The code box shows only when the owner says the page showed a code.
+    expect(view.host.querySelector('input')).toBeNull()
+    await act(async () => { button(view.host, 'The page showed a code?')!.click() })
+    expect(view.host.querySelector('input[aria-label="Claude Code sign-in code"]')).not.toBeNull()
+  })
+
+  it('offers OpenCode its ChatGPT and Copilot sign-ins in the app and the terminal for API keys', async () => {
+    h.rpc.mockResolvedValue({ flowId: 'o1', provider: 'opencode', method: 'copilot', phase: 'waiting', url: 'https://github.com/login/device', userCode: '8F3A-1C2D', needsCode: false })
+    const view = mount(<SignInHelp provider="opencode" />); views.push(view)
+    expect(button(view.host, 'Sign in with ChatGPT')).toBeTruthy()
+    expect(button(view.host, 'Use an API key')).toBeTruthy()
+    await act(async () => { button(view.host, 'Sign in with GitHub Copilot')!.click() })
+    await view.settle()
+    expect(h.rpc).toHaveBeenCalledWith('account.signIn.start', { provider: 'opencode', method: 'copilot' })
+    expect(view.host.querySelector('[data-sign-in-code]')?.textContent).toBe('8F3A-1C2D')
+    h.terminal.mockResolvedValue({ launched: true, terminal: 'wt' })
+    await act(async () => { button(view.host, 'Use an API key')!.click() })
+    await view.settle()
+    expect(h.terminal).toHaveBeenCalledWith('opencode', 'login')
+  })
+
+  it('signs a named account in with its own id', async () => {
+    h.rpc.mockResolvedValue({ flowId: 'a1', provider: 'codex', phase: 'waiting', url: 'https://auth.openai.com/oauth/authorize', needsCode: false, opensBrowser: true })
+    const view = mount(<ProviderSignIn provider="codex" accountId="acct-1" />); views.push(view)
+    await act(async () => { button(view.host, 'Sign in to Codex')!.click() })
+    await view.settle()
+    expect(h.rpc).toHaveBeenCalledWith('account.signIn.start', { provider: 'codex', accountId: 'acct-1' })
+  })
+
+  it('keeps the terminal for installing', () => {
+    const view = mount(<SignInHelp provider="codex" mode="install" />); views.push(view)
+    expect(button(view.host, 'Install Codex')).toBeTruthy()
     expect(view.host.querySelector('[data-sign-in]')).toBeNull()
     const agy = mount(<SignInHelp provider="antigravity" />); views.push(agy)
     expect(agy.host.querySelector('[data-sign-in="idle"]')).not.toBeNull()

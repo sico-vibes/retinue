@@ -359,3 +359,10 @@ Task detail dialogs close on a direct backdrop pointer-down. Only the detail bod
 - **Symptom:** the coding-agent updates card read "Update 1" and, after a click, "Skipped" with the reason only in a tooltip; the owner could not tell why.
 - **Fix:** `updateButtonLabel` says "Update all", "Update Claude Code" or "Update 2 agents", counting only rows the daemon will run now (`installable`: `canUpdate && !blocked`). A row that needs the owner's OK says "Needs your OK once: Review", and Review becomes the primary button when nothing else can run; an `unsupported` row shows the daemon's own `reason` sentence. While an installer runs, its latest line shows under the row (`.cli-updates-line`, one line, ellipsis, full text as tooltip) and in the Settings dialog (`.agent-install-line`). Names for the closing summary are captured when the run starts: a finished row leaves the list before the summary is written. Demos: `agent-updates-reasons`, `agent-updates-running` (`?agent-updates=mixed`).
 
+
+## 2026-12-04 · UI · One in-app sign-in component for all five coding agents
+
+- `ui/ProviderSignIn.tsx` serves every agent. `SIGN_IN_CHOICES` lists the buttons per provider (OpenCode: ChatGPT and GitHub Copilot), and `OTHER_WAY` is the link under them (Grok Build's "Use a code instead"). `accountId` signs in a named account.
+- When `opensBrowser` is set, the link shows only as "Browser didn't open? Open sign-in page". When `acceptsCode` is set, the code box appears after "The page showed a code?".
+- `SignInHelp` still uses `TerminalSignInHelp` for install and for OpenCode's `mode="key"` ("Use an API key"). The Accounts page opens `ProviderSignIn` inline, and keeps "Show the command instead" and the OpenCode terminal as fallbacks.
+- **Preview:** `?signin-cli` signs Claude, Codex and OpenCode out. `?demo-auth` now signs out OpenCode, not Codex, so the terminal "check again" demo still has a terminal path. The demos are `signin-claude`, `signin-claude-code`, `signin-codex`, `signin-opencode-chatgpt`, `signin-opencode-copilot`, `signin-grok`, `signin-grok-code` and `signin-account`. They target `.runtime-sign-in[data-provider=…]`.

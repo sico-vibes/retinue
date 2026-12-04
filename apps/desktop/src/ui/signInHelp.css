@@ -5,3 +5,5 @@
 .sign-in-help-actions button { display: inline-flex; align-items: center; gap: 6px; }
 .sign-in-help-note { color: var(--text-3); font-size: var(--fs-2xs); line-height: 1.45; }
 .sign-in-help-problem { color: var(--danger-ink); font-size: var(--fs-xs); }
+.sign-in-help-choices { display: grid; gap: 10px; min-width: 0; }
+.sign-in-help-choices > .sign-in-help { margin-top: 0; }

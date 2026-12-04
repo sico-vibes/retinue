@@ -67,11 +67,15 @@ describe('accounts', () => {
     expect(called('account.create')).toEqual([{ provider: 'claude', name: 'Work' }])
   })
 
-  it('shows the sign-in command, and deletes only after asking', async () => {
-    replies({ 'account.list': { accounts: [{ id: 'a', provider: 'claude', name: 'Work', signedIn: false, label: null, plan: null, bots: 1 }] }, 'account.signIn': { command: "$env:CLAUDE_CONFIG_DIR='C:\\x'; claude auth login" } })
+  it('signs an account in inside the app, can show the command, and deletes only after asking', async () => {
+    replies({ 'account.list': { accounts: [{ id: 'a', provider: 'claude', name: 'Work', signedIn: false, label: null, plan: null, bots: 1 }] }, 'account.signIn': { command: "$env:CLAUDE_CONFIG_DIR='C:\\x'; claude auth login" }, 'account.signIn.start': { flowId: 'f', provider: 'claude', phase: 'waiting', url: 'https://claude.ai/oauth/authorize', needsCode: false, opensBrowser: true } })
     await render(<AccountsPage runtimes={[runtime({})]} />)
     expect(document.body.textContent).toContain('Not signed in')
     await click(button('Sign in'))
+    await click(button('Sign in to Claude Code'))
+    expect(called('account.signIn.start')).toEqual([{ provider: 'claude', accountId: 'a' }])
+    await click(button('Cancel sign-in'))
+    await click(button('Show the command instead'))
     expect(document.querySelector('.account-command code')?.textContent).toContain('claude auth login')
     await click(button('Delete Work'))
     expect(called('account.delete')).toEqual([])

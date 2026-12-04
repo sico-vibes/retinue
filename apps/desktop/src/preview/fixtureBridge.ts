@@ -89,15 +89,18 @@ function ensureRemoteFixture() {
 }
 remoteSimulator.subscribe((event) => { notifyFixtureDaemon(event.type, event.payload as Record<string, unknown>) })
 
-const baseRuntimes: Runtime[] = [
+/** `?signin-cli` signs the three CLI agents out in the preview, so their in-app sign-in shows. */
+const signedOutCli = (runtime: Runtime): Runtime => flags().has('signin-cli') && ['claude', 'codex', 'opencode'].includes(String(runtime.provider)) ? { ...runtime, authState: 'signed_out' } : runtime
+const baseRuntimes: Runtime[] = ([
   { id: 'runtime-codex', provider: 'codex', status: 'online', protocolFamily: 'codex_app_server', version: 'codex-cli 0.159.3', authState: 'signed_in' },
   { id: 'runtime-claude', provider: 'claude', status: 'online', protocolFamily: 'claude_stream', version: '2.1.286' },
   { id: 'runtime-opencode', provider: 'opencode', status: 'online', protocolFamily: 'acp', version: '1.18.34', authState: 'authenticated', gatewayAuthStates: { opencode: 'authenticated', 'opencode-go': 'authenticated' } },
   // `?signin-agents`: Antigravity and Grok Build installed but signed out, so the in-app sign-in panel shows (3 December 2026).
+  // `?signin-cli`: Claude Code, Codex and OpenCode signed out too (in-app since 4 December 2026); see `signedOutCli` below.
   ...(flags().has('signin-agents') ? [{ id: 'runtime-antigravity', provider: 'antigravity', status: 'online', protocolFamily: 'acp', version: '1.5.22', authState: 'signed_out' }, { id: 'runtime-grok', provider: 'grok', status: 'online', protocolFamily: 'acp', version: '2.0.3', authState: 'signed_out' }] as Runtime[] : []),
   // `?providers-off`: both optional coding agents switched off in Providers (3 December 2026).
   ...(flags().has('providers-off') ? [{ id: 'runtime-antigravity', provider: 'antigravity', status: 'online', protocolFamily: 'acp', version: '1.5.14', authState: 'authenticated' }, { id: 'runtime-grok', provider: 'grok', status: 'online', protocolFamily: 'acp', version: '0.4.0' }] as Runtime[] : []),
-]
+] as Runtime[]).map(signedOutCli)
 
 // All catalog/session values below are preview-only visual fixtures. They do
 // not represent installed models, provider capabilities, or user conversations.
@@ -516,7 +519,8 @@ function currentSnapshot(): Snapshot {
   const search = flags()
   const empty = search.has('empty') || search.has('demo-first-run')
   const runtimes = baseRuntimes.map((runtime) => {
-    if (search.has('demo-auth') && runtime.id === 'runtime-codex' && !clearedSignIns.has(runtime.id)) return { ...runtime, status: 'auth_required', authState: 'signed_out' }
+    // `?demo-auth`: OpenCode signed out, so its "Use an API key" terminal and "check again" show.
+    if (search.has('demo-auth') && runtime.id === 'runtime-opencode' && !clearedSignIns.has(runtime.id)) return { ...runtime, status: 'auth_required', authState: 'signed_out' }
     if (fixturePreset() === 'opencode-runtime-error' && runtime.id === 'runtime-opencode') return { ...runtime, status: 'error', probeStep: 'Protocol check', probeError: 'The CLI does not advertise the required protocol.' }
     return search.has('offline') && runtime.id === 'runtime-codex' ? { ...runtime, status: 'offline' } : { ...runtime }
   })
@@ -1139,17 +1143,30 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
   if (method === 'account.rename') { fixtureAccounts = fixtureAccounts.map((item) => item.id === params.id ? { ...item, name: String(params.name) } : item); return { ok: true } as T }
   if (method === 'account.delete') { fixtureAccounts = fixtureAccounts.filter((item) => item.id !== params.id); return { ok: true } as T }
   if (method === 'account.check') { fixtureAccounts = fixtureAccounts.map((item) => item.id === params.id ? { ...item, signedIn: true, label: 'work@example.com', plan: 'pro' } : item); return { ok: true } as T }
-  // In-app sign-in for Antigravity and Grok Build (3 December 2026). `?signin=no-link` fails the start,
-  // `?signin=expired` lets it expire; otherwise Antigravity waits for a pasted code and Grok Build for
-  // its device code to be approved (three seconds here).
+  // In-app sign-in for every coding agent (3 and 4 December 2026). `?signin=no-link` fails the start,
+  // `?signin=expired` lets it expire; otherwise Antigravity waits for a pasted code, a device code
+  // (Grok Build's "Use a code instead", OpenCode's Copilot) waits to be approved, and a browser
+  // sign-in the CLI opens itself (Claude Code, Codex, OpenCode's ChatGPT, Grok Build) finishes
+  // after three seconds here.
   if (method === 'account.signIn.start') {
     const provider = String(params.provider)
-    if (provider !== 'antigravity' && provider !== 'grok') throw rpcError('invalid_argument', 'Only Antigravity and Grok Build sign in here.')
+    const choices: Record<string, Record<string, { url: string; userCode?: string; needsCode?: boolean; acceptsCode?: boolean; opensBrowser?: boolean }>> = {
+      claude: { browser: { url: 'https://claude.ai/oauth/authorize?code=true&client_id=preview', acceptsCode: true, opensBrowser: true } },
+      codex: { browser: { url: 'https://auth.openai.com/oauth/authorize?client_id=preview', opensBrowser: true } },
+      opencode: { chatgpt: { url: 'https://auth.openai.com/oauth/authorize?client_id=preview', opensBrowser: true }, copilot: { url: 'https://github.com/login/device', userCode: '8F3A-1C2D' } },
+      antigravity: { code: { url: 'https://accounts.google.com/o/oauth2/v2/auth?client_id=preview&state=preview', needsCode: true, acceptsCode: true } },
+      grok: { browser: { url: 'https://auth.x.ai/oauth2/authorize?client_id=preview', opensBrowser: true }, code: { url: 'https://accounts.x.ai/device?preview=1', userCode: 'WDJB-MJHT' } },
+    }
+    const methods = choices[provider]
+    if (!methods) throw rpcError('invalid_argument', 'Retinue cannot sign in to that coding agent.')
+    const chosen = String(params.method ?? '') || Object.keys(methods)[0]
+    const shape = methods[chosen]
+    if (!shape) throw rpcError('invalid_argument', 'That coding agent has no such sign-in.')
     const mode = flags().get('signin')
-    const flow = { flowId: `preview-signin-${provider}`, provider, needsCode: provider === 'antigravity', expiresAt: new Date(Date.now() + 300_000).toISOString(), startedAt: Date.now(),
+    const flow = { flowId: `preview-signin-${provider}-${chosen}`, provider, method: chosen, accountId: params.accountId ?? null, needsCode: !!shape.needsCode, acceptsCode: !!shape.acceptsCode, opensBrowser: !!shape.opensBrowser,
+      expiresAt: new Date(Date.now() + 300_000).toISOString(), startedAt: Date.now(),
       phase: mode === 'no-link' ? 'failed' : mode === 'expired' ? 'expired' : 'waiting', reason: mode === 'no-link' ? 'no_link' : null,
-      url: mode ? null : provider === 'antigravity' ? 'https://accounts.google.com/o/oauth2/v2/auth?client_id=preview&state=preview' : 'https://accounts.x.ai/device?preview=1',
-      userCode: provider === 'grok' && !mode ? 'WDJB-MJHT' : null }
+      url: mode ? null : shape.url, userCode: mode ? null : shape.userCode ?? null }
     previewSignIns.set(flow.flowId, flow)
     return { ...flow } as T
   }
@@ -1159,7 +1176,10 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     const flow = previewSignIns.get(String(params.flowId))
     if (!flow) throw rpcError('not_found', 'That sign-in has ended.')
     if (flow.phase === 'verifying' && Date.now() - Number(flow.verifyingAt) > 1200) flow.phase = 'succeeded'
-    if (flow.phase === 'waiting' && flow.provider === 'grok' && Date.now() - Number(flow.startedAt) > 3000) flow.phase = 'succeeded'
+    if (flow.phase === 'waiting' && !flow.needsCode && Date.now() - Number(flow.startedAt) > 3000) {
+      flow.phase = 'succeeded'
+      if (flow.accountId) fixtureAccounts = fixtureAccounts.map((item) => item.id === flow.accountId ? { ...item, signedIn: true, label: 'work@example.com', plan: 'pro' } : item)
+    }
     return { ...flow } as T
   }
   if (method === 'account.signIn') return { command: `$env:CLAUDE_CONFIG_DIR='C:\\Users\\you\\AppData\\Local\\Retinue\\accounts\\${params.id}'; claude auth login` } as T

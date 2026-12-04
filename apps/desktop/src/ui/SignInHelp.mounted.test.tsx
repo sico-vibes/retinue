@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const h = vi.hoisted(() => ({ rpc: vi.fn(), runtimeTerminal: vi.fn() }))
-vi.mock('../tauri', () => ({ rpc: h.rpc, runtimeTerminal: h.runtimeTerminal }))
+vi.mock('../tauri', () => ({ rpc: h.rpc, runtimeTerminal: h.runtimeTerminal, listenForDaemonEvents: async () => () => undefined }))
 import { needsSignIn, SignInHelp } from './SignInHelp'
 import { runtimeAuthSummary } from './launchChecks'
 import { runtimeProblem } from './RuntimeProblemMarker'
@@ -27,16 +27,16 @@ async function mount(node: React.ReactNode) {
 }
 
 describe('sign-in help', () => {
-  it('opens the provider sign-in, then clears the flag when the user says they are done', async () => {
+  it('opens OpenCode\'s API-key sign-in in a terminal, then clears the flag when the user says they are done', async () => {
     const onChecked = vi.fn()
-    await mount(<SignInHelp provider="claude" runtimeId="rt-claude" onChecked={onChecked} />)
-    expect(host!.textContent).toContain('Type /login there')
-    await act(async () => { button('Sign in to Claude Code')!.click() })
+    await mount(<SignInHelp provider="opencode" runtimeId="rt-opencode" onChecked={onChecked} />)
+    expect(host!.textContent).toContain('OpenCode Go')
+    await act(async () => { button('Use an API key')!.click() })
     await flush()
-    expect(h.runtimeTerminal).toHaveBeenCalledWith('claude', 'login')
+    expect(h.runtimeTerminal).toHaveBeenCalledWith('opencode', 'login')
     await act(async () => { button('I’ve signed in')!.click() })
     await flush()
-    expect(h.rpc).toHaveBeenCalledWith('runtime.auth.clear', { runtimeId: 'rt-claude' })
+    expect(h.rpc).toHaveBeenCalledWith('runtime.auth.clear', { runtimeId: 'rt-opencode' })
     expect(onChecked).toHaveBeenCalled()
   })
 

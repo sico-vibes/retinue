@@ -159,6 +159,27 @@ pub async fn check_account(st: &AppState, id: &str) -> Result<Value, DispatchErr
     }))
 }
 
+/// The environment an in-app sign-in for account `id` runs with (4 December
+/// 2026): the account must exist and belong to `provider`, and its folder is
+/// resolved here from the id, never taken from the window.
+pub(crate) fn sign_in_environment(st: &AppState, id: &str, provider: &str) -> Result<Vec<(String, String)>, DispatchError> {
+    let row = st.db.account_get(id).map_err(|_| derr("internal", "Could not read the account.", StatusCode::INTERNAL_SERVER_ERROR))?.ok_or_else(|| derr("not_found", "Account not found.", StatusCode::NOT_FOUND))?;
+    if row["provider"].as_str() != Some(provider) {
+        return Err(derr("invalid_argument", "That account belongs to another coding agent.", StatusCode::BAD_REQUEST));
+    }
+    let dir = data_dir(st)?;
+    let folder = account_folder(&dir, id).ok_or_else(|| derr("internal", "Could not read the account folder.", StatusCode::INTERNAL_SERVER_ERROR))?;
+    std::fs::create_dir_all(&folder).map_err(|_| derr("internal", "Could not prepare the account folder.", StatusCode::INTERNAL_SERVER_ERROR))?;
+    Ok(account_environment(provider, &folder))
+}
+
+/// After an account's sign-in is confirmed: read it again, so the Accounts page
+/// shows who is signed in. The window hears of it through the flow's own
+/// `account.signIn.changed` (`succeeded`).
+pub(crate) async fn refresh_after_sign_in(st: &AppState, id: &str) {
+    let _ = check_account(st, id).await;
+}
+
 /// Phase 5: a bot's account must exist and belong to the bot's own provider.
 pub async fn check_bot_account(st: &AppState, account: Option<&str>, runtime_id: Option<&str>) -> Result<(), DispatchError> {
     let Some(account) = account else { return Ok(()) };

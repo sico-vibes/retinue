@@ -10,7 +10,7 @@
 
 use crate::{
     phase2a_tests::state,
-    signin::{allowed_url, allowed_url_in_line, cancel, start_with, status, submit, user_code_in, Timeouts},
+    signin::{allowed_url, allowed_url_in_line, cancel, opencode_list_has, start_with, status, submit, user_code_in, StartRequest, Timeouts},
 };
 use serde_json::{json, Value};
 use std::{
@@ -37,6 +37,8 @@ enum Login {
     GrokDevice,
     /// A link, then exit 0, so the probe alone decides the outcome.
     GrokExit,
+    /// Claude Code's `auth login`: its browser line and link, then exit 0.
+    ClaudeExit,
     /// A link, then a sleep, then a marker file; a killed child never writes it.
     SleepThenMark { seconds: u32, file: &'static str },
 }
@@ -44,6 +46,8 @@ enum Login {
 enum Probe {
     SignedIn,
     SignedOut,
+    /// `claude auth status` answering signed in.
+    ClaudeSignedIn,
 }
 
 fn fixture(login: Login, probe: Probe) -> (PathBuf, PathBuf) {
@@ -53,11 +57,11 @@ fn fixture(login: Login, probe: Probe) -> (PathBuf, PathBuf) {
     let (probe_win, probe_unix) = probe_body(&probe);
     let (name, content) = if cfg!(windows) {
         (name, format!(
-            "@echo off\r\nif \"%1\"==\"acp\" if not \"%2\"==\"--login\" goto probe\r\nif \"%1\"==\"agent\" goto probe\r\ngoto login\r\n:login\r\n{login_win}\r\nexit /b 0\r\n:probe\r\n{probe_win}\r\nexit /b 0\r\n"
+            "@echo off\r\nif \"%1\"==\"acp\" if not \"%2\"==\"--login\" goto probe\r\nif \"%1\"==\"agent\" goto probe\r\nif \"%1\"==\"auth\" if \"%2\"==\"status\" goto probe\r\nif \"%1\"==\"auth\" if \"%2\"==\"list\" goto probe\r\ngoto login\r\n:login\r\n{login_win}\r\nexit /b 0\r\n:probe\r\n{probe_win}\r\nexit /b 0\r\n"
         ))
     } else {
         (name, format!(
-            "#!/bin/sh\r\nlogin() {{\r\n{login_unix}\r\n  exit 0\r\n}}\r\nprobe() {{\r\n{probe_unix}\r\n  exit 0\r\n}}\r\ncase \"$1\" in\r\n  acp) if [ \"$2\" = \"--login\" ]; then login; else probe; fi ;;\r\n  agent) probe ;;\r\n  *) login ;;\r\nesac\r\n"
+            "#!/bin/sh\r\nlogin() {{\r\n{login_unix}\r\n  exit 0\r\n}}\r\nprobe() {{\r\n{probe_unix}\r\n  exit 0\r\n}}\r\ncase \"$1\" in\r\n  acp) if [ \"$2\" = \"--login\" ]; then login; else probe; fi ;;\r\n  agent) probe ;;\r\n  auth) if [ \"$2\" = \"status\" ] || [ \"$2\" = \"list\" ]; then probe; else login; fi ;;\r\n  *) login ;;\r\nesac\r\n"
         ))
     };
     // A shell script with CR line endings fails on Linux (`sleep 5\r` is an
@@ -127,6 +131,11 @@ fn login_body(login: &Login) -> (&'static str, String, String) {
             "echo Open https://auth.x.ai/device and enter code ABCD-EFGH".to_owned(),
             "  echo 'Open https://auth.x.ai/device and enter code ABCD-EFGH'".to_owned(),
         ),
+        Login::ClaudeExit => (
+            if cfg!(windows) { "login.cmd" } else { "login.sh" },
+            ["echo Opening browser to sign in...", "echo https://claude.ai/oauth/authorize?code=true^&client_id=abc"].join("\r\n"),
+            ["  echo 'Opening browser to sign in...'", "  echo 'https://claude.ai/oauth/authorize?code=true&client_id=abc'"].join("\r\n"),
+        ),
         Login::SleepThenMark { seconds, file } => (
             if cfg!(windows) { "login.cmd" } else { "login.sh" },
             format!(
@@ -160,6 +169,10 @@ fn probe_body(probe: &Probe) -> (String, String) {
             ]
             .join("\r\n"),
         ),
+        Probe::ClaudeSignedIn => (
+            "echo {\"loggedIn\": true, \"authMethod\": \"claude.ai\"}".to_owned(),
+            "  printf '%s\\n' '{\"loggedIn\": true, \"authMethod\": \"claude.ai\"}'".to_owned(),
+        ),
         Probe::SignedOut => (
             [
                 "echo {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}",
@@ -188,6 +201,12 @@ fn command(script: &Path) -> (PathBuf, Vec<String>) {
     {
         (PathBuf::from("/bin/sh"), vec![script.display().to_string()])
     }
+}
+
+/// Grok Build's device-code sign-in ("Use a code instead"); its default is
+/// the browser login.
+fn grok_code() -> StartRequest {
+    StartRequest { provider: "grok".into(), method: "code".into(), account_id: None }
 }
 
 fn timeouts(no_link: Duration, total: Duration) -> Timeouts {
@@ -221,7 +240,7 @@ async fn only_an_allowed_https_url_is_surfaced_and_nothing_else_is_read() {
     let _guard = serial().lock().await;
     let (st, mut rx) = state();
     let (script, _dir) = fixture(Login::UrlWithNoise, Probe::SignedIn);
-    let started = start_with(&st, "antigravity", Some(command(&script)), timeouts(Duration::from_secs(3), Duration::from_secs(5)))
+    let started = start_with(&st, StartRequest::provider("antigravity"), Some(command(&script)), timeouts(Duration::from_secs(3), Duration::from_secs(5)))
         .await
         .unwrap();
     let flow_id = started["flowId"].as_str().unwrap().to_owned();
@@ -249,7 +268,7 @@ async fn a_look_alike_or_insecure_link_is_never_surfaced_and_fails_no_link() {
     let _guard = serial().lock().await;
     let (st, _rx) = state();
     let (script, _dir) = fixture(Login::OnlyDisallowed, Probe::SignedIn);
-    let started = start_with(&st, "antigravity", Some(command(&script)), timeouts(Duration::from_millis(400), Duration::from_secs(2)))
+    let started = start_with(&st, StartRequest::provider("antigravity"), Some(command(&script)), timeouts(Duration::from_millis(400), Duration::from_secs(2)))
         .await
         .unwrap();
     let flow_id = started["flowId"].as_str().unwrap().to_owned();
@@ -265,7 +284,7 @@ async fn the_code_goes_to_stdin_and_success_waits_for_the_probe() {
     let _guard = serial().lock().await;
     let (st, _rx) = state();
     let (script, dir) = fixture(Login::ReadCode, Probe::SignedIn);
-    let started = start_with(&st, "antigravity", Some(command(&script)), timeouts(Duration::from_secs(3), Duration::from_secs(6)))
+    let started = start_with(&st, StartRequest::provider("antigravity"), Some(command(&script)), timeouts(Duration::from_secs(3), Duration::from_secs(6)))
         .await
         .unwrap();
     let flow_id = started["flowId"].as_str().unwrap().to_owned();
@@ -295,7 +314,7 @@ async fn a_login_that_exits_zero_is_still_not_success_until_the_probe_agrees() {
     let _guard = serial().lock().await;
     let (st, _rx) = state();
     let (script, _dir) = fixture(Login::GrokExit, Probe::SignedOut);
-    let started = start_with(&st, "grok", Some(command(&script)), timeouts(Duration::from_secs(3), Duration::from_secs(6)))
+    let started = start_with(&st, grok_code(), Some(command(&script)), timeouts(Duration::from_secs(3), Duration::from_secs(6)))
         .await
         .unwrap();
     let flow_id = started["flowId"].as_str().unwrap().to_owned();
@@ -312,7 +331,7 @@ async fn a_grok_device_code_is_shown_while_the_cli_waits() {
     let _guard = serial().lock().await;
     let (st, _rx) = state();
     let (script, _dir) = fixture(Login::GrokDevice, Probe::SignedIn);
-    let started = start_with(&st, "grok", Some(command(&script)), timeouts(Duration::from_secs(5), Duration::from_secs(5)))
+    let started = start_with(&st, grok_code(), Some(command(&script)), timeouts(Duration::from_secs(5), Duration::from_secs(5)))
         .await
         .unwrap();
     let flow_id = started["flowId"].as_str().unwrap().to_owned();
@@ -328,7 +347,7 @@ async fn the_total_timeout_expires_the_flow_and_kills_the_child() {
     let _guard = serial().lock().await;
     let (st, _rx) = state();
     let (script, dir) = fixture(Login::SleepThenMark { seconds: 3, file: "alive.txt" }, Probe::SignedIn);
-    let started = start_with(&st, "antigravity", Some(command(&script)), timeouts(Duration::from_secs(2), Duration::from_millis(400)))
+    let started = start_with(&st, StartRequest::provider("antigravity"), Some(command(&script)), timeouts(Duration::from_secs(2), Duration::from_millis(400)))
         .await
         .unwrap();
     let flow_id = started["flowId"].as_str().unwrap().to_owned();
@@ -344,7 +363,7 @@ async fn cancel_kills_the_child_and_answers_cancelled() {
     let _guard = serial().lock().await;
     let (st, _rx) = state();
     let (script, dir) = fixture(Login::SleepThenMark { seconds: 3, file: "alive.txt" }, Probe::SignedIn);
-    let started = start_with(&st, "antigravity", Some(command(&script)), timeouts(Duration::from_secs(5), Duration::from_secs(5)))
+    let started = start_with(&st, StartRequest::provider("antigravity"), Some(command(&script)), timeouts(Duration::from_secs(5), Duration::from_secs(5)))
         .await
         .unwrap();
     let flow_id = started["flowId"].as_str().unwrap().to_owned();
@@ -360,10 +379,10 @@ async fn a_second_start_joins_the_flow_already_running() {
     let _guard = serial().lock().await;
     let (st, _rx) = state();
     let (script, _dir) = fixture(Login::UrlWithNoise, Probe::SignedIn);
-    let first = start_with(&st, "antigravity", Some(command(&script)), timeouts(Duration::from_secs(4), Duration::from_secs(5)))
+    let first = start_with(&st, StartRequest::provider("antigravity"), Some(command(&script)), timeouts(Duration::from_secs(4), Duration::from_secs(5)))
         .await
         .unwrap();
-    let second = start_with(&st, "antigravity", Some(command(&script)), timeouts(Duration::from_secs(4), Duration::from_secs(5)))
+    let second = start_with(&st, StartRequest::provider("antigravity"), Some(command(&script)), timeouts(Duration::from_secs(4), Duration::from_secs(5)))
         .await
         .unwrap();
     assert_eq!(first["flowId"], second["flowId"], "one flow per provider answers the running one");
@@ -374,9 +393,79 @@ async fn a_second_start_joins_the_flow_already_running() {
 async fn an_unsupported_provider_is_refused() {
     let _guard = serial().lock().await;
     let (st, _rx) = state();
-    for provider in ["claude", "codex", "opencode", "cursor", ""] {
-        let refused = start_with(&st, provider, None, Timeouts::default()).await.unwrap_err();
+    for provider in ["cursor", "pi", ""] {
+        let refused = start_with(&st, StartRequest::provider(provider), None, Timeouts::default()).await.unwrap_err();
         assert_eq!(refused.1.code, "invalid_argument", "{provider}");
+    }
+    // A method the provider does not have is refused, not guessed.
+    let refused = start_with(&st, StartRequest { provider: "claude".into(), method: "copilot".into(), account_id: None }, None, Timeouts::default()).await.unwrap_err();
+    assert_eq!(refused.1.code, "invalid_argument");
+    // A named account must exist; its folder is never taken from the window.
+    let refused = start_with(&st, StartRequest { provider: "claude".into(), method: String::new(), account_id: Some("nope".into()) }, None, Timeouts::default()).await.unwrap_err();
+    assert_eq!(refused.1.code, "not_found");
+}
+
+/// 4 December 2026: Claude Code signs in through its own `claude auth login`,
+/// with no terminal window; success is `claude auth status`, not the exit code.
+#[tokio::test]
+async fn claude_signs_in_with_its_own_login_and_its_own_status() {
+    let _guard = serial().lock().await;
+    let (st, _rx) = state();
+    let (script, _dir) = fixture(Login::ClaudeExit, Probe::ClaudeSignedIn);
+    let started = start_with(&st, StartRequest::provider("claude"), Some(command(&script)), timeouts(Duration::from_secs(3), Duration::from_secs(6)))
+        .await
+        .unwrap();
+    assert_eq!(started["method"], "browser");
+    assert_eq!(started["opensBrowser"], true, "the CLI opens the browser; the link is the fallback");
+    assert_eq!(started["acceptsCode"], true, "Claude's page may show a code to paste");
+    assert_eq!(started["needsCode"], false);
+    let flow_id = started["flowId"].as_str().unwrap().to_owned();
+    let done = wait_for(&flow_id, |value| value["phase"] == "succeeded" || value["phase"] == "failed").await;
+    assert_eq!(done["phase"], "succeeded", "{done}");
+    assert_eq!(done["url"], json!("https://claude.ai/oauth/authorize?code=true&client_id=abc"));
+}
+
+#[tokio::test]
+async fn a_claude_status_that_says_signed_out_is_not_success() {
+    let _guard = serial().lock().await;
+    let (st, _rx) = state();
+    // The ACP-shaped probe prints no `loggedIn: true`, so the account read is empty.
+    let (script, _dir) = fixture(Login::ClaudeExit, Probe::SignedOut);
+    let started = start_with(&st, StartRequest::provider("claude"), Some(command(&script)), timeouts(Duration::from_secs(3), Duration::from_secs(6)))
+        .await
+        .unwrap();
+    let flow_id = started["flowId"].as_str().unwrap().to_owned();
+    let done = wait_for(&flow_id, |value| value["phase"] == "failed" || value["phase"] == "succeeded").await;
+    assert_eq!(done["reason"], "not_signed_in", "{done}");
+}
+
+#[test]
+fn opencode_counts_only_the_named_integration_with_a_connection() {
+    let list = r#"[{"id":"opencode-go","name":"OpenCode Go","connections":[{"id":"a","label":"x","method":"key","type":"api"}]},{"id":"openai","name":"OpenAI","connections":[]}]"#;
+    assert!(opencode_list_has(list, "opencode-go"));
+    assert!(!opencode_list_has(list, "openai"), "listed without a connection is not signed in");
+    assert!(!opencode_list_has(list, "github-copilot"));
+    assert!(!opencode_list_has("not json", "openai"));
+}
+
+#[test]
+fn each_vendors_own_sign_in_hosts_are_accepted_and_no_other() {
+    for (family, url) in [
+        ("claude", "https://claude.ai/oauth/authorize?code=true"),
+        ("claude", "https://console.anthropic.com/oauth/code/callback"),
+        ("openai", "https://auth.openai.com/oauth/authorize?response_type=code"),
+        ("github", "https://github.com/login/device"),
+    ] {
+        assert!(allowed_url(family, url), "{family} {url}");
+    }
+    for (family, url) in [
+        ("claude", "https://claude.ai.evil.example/x"),
+        ("claude", "https://auth.openai.com/x"),
+        ("openai", "https://openai.com.evil.example/x"),
+        ("openai", "http://127.0.0.1:1455/auth/callback"),
+        ("github", "https://gist.github.io/x"),
+    ] {
+        assert!(!allowed_url(family, url), "{family} {url}");
     }
 }
 

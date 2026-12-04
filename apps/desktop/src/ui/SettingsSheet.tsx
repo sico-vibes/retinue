@@ -777,7 +777,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
                     <span className="settings-value">{off ? 'Turned off' : owned.length === 1 ? `1 ${noun}` : `${owned.length} ${nouns}`}</span>
                     {open ? <ChevronDown size={15} className="row-chevron" aria-hidden="true" /> : <ChevronRight size={15} className="row-chevron" aria-hidden="true" />}
                   </button>
-                  {needsSignIn(runtime) && <div className="runtime-sign-in"><SignInHelp provider={runtime.provider} runtimeId={runtime.id} onChecked={() => void onRefresh()} /></div>}
+                  {needsSignIn(runtime) && <div className="runtime-sign-in" data-provider={runtime.provider}><SignInHelp provider={runtime.provider} runtimeId={runtime.id} onChecked={() => void onRefresh()} /></div>}
                   {open && <div className="runtime-entry-body">
                     <SettingsRow label="Use this coding agent" hint={off ? 'Off: Retinue doesn’t check it at startup, count its usage or offer it to employees.' : 'Turn it off to hide it, skip it at startup and leave it out of usage.'}><button type="button" className={`toggle ${off ? '' : 'on'}`} role="switch" aria-checked={!off} aria-label={`Use ${providerDisplayName(runtime.provider)}`} disabled={saving} onClick={() => setRuntimeOff(runtime, !off)}><i /></button></SettingsRow>
                     <dl className="settings-facts">

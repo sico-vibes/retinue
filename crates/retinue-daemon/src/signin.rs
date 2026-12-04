@@ -1,5 +1,7 @@
-//! 3 December 2026: the in-app sign-in for Antigravity (`agy`) and Grok Build
-//! (`grok`).
+//! The in-app sign-in: Antigravity (`agy`) and Grok Build (`grok`) since 3
+//! December 2026; Claude Code, Codex and OpenCode since 4 December 2026, when
+//! the owner retired their terminal-window sign-in ("Yes swtich them and the
+//! same for grok bot and antigravity as well", AGENTS.md amendment of that day).
 //!
 //! Owner decision of 3 December 2026 ("Yes, approve it"): Settings may start the
 //! vendor's own login command as a child of the daemon and read its standard
@@ -11,8 +13,15 @@
 //! written by the CLI in its own place; success is confirmed by the ACP
 //! `initialize` + `session/new` probe, not by the login command's word alone.
 //!
-//! Claude Code, Codex and OpenCode keep their terminal-window sign-in: they are
-//! refused here, and `account.signIn` still answers the command for them.
+//! Each provider's own login opens the browser to the vendor's page and catches
+//! the answer on its own loopback port (Claude, Codex, Grok, OpenCode's ChatGPT
+//! sign-in); Antigravity's page shows a code the owner pastes (as in T3 Code),
+//! and a device code (Grok's "use a code", GitHub Copilot) is shown beside its
+//! link. Unlike OpenBot, which runs the vendor's OAuth itself and keeps the
+//! token, Retinue never holds the credential. A named account (`accountId`)
+//! runs the same command with that account's folder in the environment.
+//! OpenCode providers that take only an API key keep `account.signIn`'s
+//! terminal command: a key passed on a command line would be visible there.
 
 use crate::{derr, AppState, DispatchError};
 use axum::http::StatusCode;
@@ -49,24 +58,68 @@ const ACP_PROBE_TIMEOUT: Duration = Duration::from_secs(25);
 /// can read its last phase.
 const RETAIN_FINISHED: Duration = Duration::from_secs(600);
 
-/// The two providers whose own login prints a link the window can show.
-struct SignInProvider {
+/// How a finished login is proved: never by the login command's word alone.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Verify {
+    /// ACP `initialize` + `session/new` opens a session.
+    Acp,
+    /// The CLI's own account read (`claude auth status`, Codex's
+    /// `account/read`), with the same account folder the login used.
+    Account,
+    /// `opencode auth list --format json` names this integration with a
+    /// connection.
+    OpenCode(&'static str),
+}
+
+/// One way to sign in: the provider's own login command and what its output
+/// may carry.
+struct SignInMethod {
     provider: &'static str,
+    /// `browser` (the CLI opens the vendor's page and catches the answer
+    /// itself), `code` (a device code, or a code the page shows), or an
+    /// OpenCode integration (`chatgpt`, `copilot`).
+    method: &'static str,
     command: &'static str,
     sign_in_args: &'static [&'static str],
+    /// The page shows a code the owner must paste back (Antigravity).
     needs_code: bool,
+    /// The page may show a code to paste, but the CLI usually finishes alone
+    /// (Claude Code's "Paste code here if prompted").
+    accepts_code: bool,
+    /// A device code is printed beside the link and shown to the owner.
+    device_code: bool,
+    /// The CLI opens the browser itself; the link is the fallback.
+    opens_browser: bool,
+    /// Which vendor hosts the link may be on (see `host_allowed`).
+    hosts: &'static str,
+    verify: Verify,
 }
 
-const PROVIDERS: [SignInProvider; 2] = [
-    SignInProvider { provider: "antigravity", command: "agy", sign_in_args: &["acp", "--login"], needs_code: true },
-    SignInProvider { provider: "grok", command: "grok", sign_in_args: &["login", "--device-auth"], needs_code: false },
+/// The first row of a provider is its default method.
+const METHODS: [SignInMethod; 7] = [
+    SignInMethod { provider: "claude", method: "browser", command: "claude", sign_in_args: &["auth", "login"], needs_code: false, accepts_code: true, device_code: false, opens_browser: true, hosts: "claude", verify: Verify::Account },
+    SignInMethod { provider: "codex", method: "browser", command: "codex", sign_in_args: &["login"], needs_code: false, accepts_code: false, device_code: false, opens_browser: true, hosts: "openai", verify: Verify::Account },
+    SignInMethod { provider: "opencode", method: "chatgpt", command: "opencode", sign_in_args: &["auth", "login", "openai", "--method", "chatgpt-browser"], needs_code: false, accepts_code: false, device_code: false, opens_browser: true, hosts: "openai", verify: Verify::OpenCode("openai") },
+    SignInMethod { provider: "opencode", method: "copilot", command: "opencode", sign_in_args: &["auth", "login", "github-copilot", "--method", "device"], needs_code: false, accepts_code: false, device_code: true, opens_browser: false, hosts: "github", verify: Verify::OpenCode("github-copilot") },
+    SignInMethod { provider: "antigravity", method: "code", command: "agy", sign_in_args: &["acp", "--login"], needs_code: true, accepts_code: true, device_code: false, opens_browser: false, hosts: "antigravity", verify: Verify::Acp },
+    SignInMethod { provider: "grok", method: "browser", command: "grok", sign_in_args: &["login", "--oauth"], needs_code: false, accepts_code: false, device_code: false, opens_browser: true, hosts: "grok", verify: Verify::Acp },
+    SignInMethod { provider: "grok", method: "code", command: "grok", sign_in_args: &["login", "--device-auth"], needs_code: false, accepts_code: false, device_code: true, opens_browser: false, hosts: "grok", verify: Verify::Acp },
 ];
 
-fn provider_row(provider: &str) -> Option<&'static SignInProvider> {
-    PROVIDERS.iter().find(|row| row.provider == provider)
+/// The named method, or the provider's default when `method` is empty.
+fn method_row(provider: &str, method: &str) -> Option<&'static SignInMethod> {
+    METHODS.iter().find(|row| row.provider == provider && (method.is_empty() || row.method == method))
 }
 
-/// Whether `host` is one the vendor's own sign-in page is served from.
+fn provider_known(provider: &str) -> bool {
+    METHODS.iter().any(|row| row.provider == provider)
+}
+
+/// Whether `host` is one the vendor's own sign-in page is served from. `family`
+/// is a method's `hosts`: `claude` (claude.ai, claude.com, anthropic.com, the
+/// hosts `claude auth login` prints), `openai` (auth.openai.com and chatgpt.com,
+/// for Codex and OpenCode's ChatGPT sign-in), `github` (GitHub's device page),
+/// `antigravity` and `grok`.
 ///
 /// Antigravity's link is Google's account page (`accounts.google.com`, the host
 /// T3 Code checks with `startsWith("https://accounts.google.com/")`), plus the
@@ -74,8 +127,12 @@ fn provider_row(provider: &str) -> Option<&'static SignInProvider> {
 /// Grok Build's is xAI's OAuth host `auth.x.ai` plus the product's own `x.ai`,
 /// `grok.com` and `cursor.com` pages (`docs.grok.com/build/cli/reference`,
 /// `cursor.com/docs/cli/reference/authentication`). A look-alike is refused.
-fn host_allowed(provider: &str, host: &str) -> bool {
-    match provider {
+fn host_allowed(family: &str, host: &str) -> bool {
+    let within = |domain: &str| host == domain || host.ends_with(&format!(".{domain}"));
+    match family {
+        "claude" => within("claude.ai") || within("claude.com") || within("anthropic.com"),
+        "openai" => within("openai.com") || within("chatgpt.com"),
+        "github" => within("github.com"),
         "antigravity" => host == "accounts.google.com" || host == "antigravity.google" || host.ends_with(".antigravity.google"),
         "grok" => {
             host == "x.ai"
@@ -186,8 +243,16 @@ struct FlowState {
 struct Flow {
     id: String,
     provider: &'static str,
+    row: &'static SignInMethod,
+    /// The named account this sign-in is for; `None` is the CLI's own folder.
+    account: Option<String>,
     executable: PathBuf,
+    /// The runtime's own launch arguments (an npm shim's script), before the
+    /// login or probe arguments.
+    base_args: Vec<String>,
     probe_args: Vec<String>,
+    /// The account folder's variables, for the login and for its check.
+    environment: Vec<(String, String)>,
     needs_code: bool,
     created: Instant,
     state: StdMutex<FlowState>,
@@ -208,16 +273,21 @@ impl Flow {
     fn snapshot(&self) -> Value {
         let Ok(state) = self.state.lock() else {
             return json!({
-                "flowId": self.id, "provider": self.provider, "phase": "failed",
-                "needsCode": self.needs_code, "url": null, "userCode": null,
+                "flowId": self.id, "provider": self.provider, "method": self.row.method, "phase": "failed",
+                "needsCode": self.needs_code, "acceptsCode": self.row.accepts_code, "opensBrowser": self.row.opens_browser,
+                "accountId": self.account, "url": null, "userCode": null,
                 "expiresAt": "", "reason": "internal"
             });
         };
         let mut value = json!({
             "flowId": self.id,
             "provider": self.provider,
+            "method": self.row.method,
+            "accountId": self.account,
             "phase": state.phase,
             "needsCode": state.needs_code,
+            "acceptsCode": self.row.accepts_code,
+            "opensBrowser": self.row.opens_browser,
             "url": state.url,
             "userCode": state.user_code,
             "expiresAt": state.expires_at,
@@ -252,15 +322,15 @@ impl Flow {
         }
     }
 
-    /// Reads one line and keeps only an allowed URL and, for Grok, the short
-    /// code beside it. The line itself is dropped by the caller.
+    /// Reads one line and keeps only an allowed URL and, for a device-code
+    /// method, the short code beside it. The line itself is dropped by the caller.
     async fn observe_line(&self, line: &str) {
         let line = line.trim_matches(|c: char| c == '\r' || c.is_whitespace());
         if line.is_empty() {
             return;
         }
-        let url = allowed_url_in_line(self.provider, line);
-        let code = if self.provider == "grok" { user_code_in(line) } else { None };
+        let url = allowed_url_in_line(self.row.hosts, line);
+        let code = if self.row.device_code { user_code_in(line) } else { None };
         let changed = {
             let Ok(mut state) = self.state.lock() else { return };
             if !matches!(state.phase, "starting" | "waiting") {
@@ -346,7 +416,7 @@ async fn resolved_command(st: &AppState, provider: &str) -> Option<(PathBuf, Vec
             return Some((PathBuf::from(path), args));
         }
     }
-    let name = provider_row(provider)?.command;
+    let name = method_row(provider, "")?.command;
     Some(match retinue_runtime::resolve_command(name) {
         Some(resolved) => (resolved.executable, resolved.args),
         None => (PathBuf::from(name), Vec::new()),
@@ -583,14 +653,55 @@ async fn run(flow: Arc<Flow>, running: Running) {
                 flow.set_phase("failed", Some("exited")).await;
                 return;
             }
-            if probe_authenticated(&flow.executable, &flow.probe_args).await {
+            if verified(&flow).await {
                 flow.set_phase("succeeded", None).await;
-                remember_signed_in(&flow.st, flow.provider).await;
+                match flow.account.as_deref() {
+                    Some(account) => crate::accounts::refresh_after_sign_in(&flow.st, account).await,
+                    None => remember_signed_in(&flow.st, flow.provider).await,
+                }
             } else {
                 flow.set_phase("failed", Some("not_signed_in")).await;
             }
         }
     }
+}
+
+/// The CLI's own word that the sign-in took, by the method's rule.
+async fn verified(flow: &Flow) -> bool {
+    match flow.row.verify {
+        Verify::Acp => probe_authenticated(&flow.executable, &flow.probe_args).await,
+        Verify::Account => retinue_runtime::read_account(flow.provider, &flow.executable, &flow.base_args, &flow.environment).await.is_some(),
+        Verify::OpenCode(integration) => opencode_connected(&flow.executable, &flow.base_args, &flow.environment, integration).await,
+    }
+}
+
+/// Whether `opencode auth list --format json` names `integration` with at least
+/// one connection. Only ids and the count are read; the list holds no secret.
+async fn opencode_connected(executable: &Path, base_args: &[String], environment: &[(String, String)], integration: &str) -> bool {
+    let mut command = Command::new(executable);
+    prepare_command(&mut command);
+    command
+        .args(base_args)
+        .args(["auth", "list", "--format", "json"])
+        .envs(environment.iter().map(|(name, value)| (name.as_str(), value.as_str())))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+    let Ok(Ok(output)) = timeout(ACP_PROBE_TIMEOUT, command.output()).await else { return false };
+    if !output.status.success() || output.stdout.len() > 1024 * 1024 {
+        return false;
+    }
+    opencode_list_has(&String::from_utf8_lossy(&output.stdout), integration)
+}
+
+pub(crate) fn opencode_list_has(text: &str, integration: &str) -> bool {
+    serde_json::from_str::<Value>(text.trim())
+        .ok()
+        .and_then(|value| value.as_array().cloned())
+        .is_some_and(|rows| {
+            rows.iter().any(|row| row["id"] == integration && row["connections"].as_array().is_some_and(|connections| !connections.is_empty()))
+        })
 }
 
 impl Flow {
@@ -599,26 +710,46 @@ impl Flow {
     }
 }
 
-/// Starts a flow, joining the one already running for that provider.
-pub(crate) async fn start(st: &AppState, provider: &str) -> Result<Value, DispatchError> {
-    start_with(st, provider, None, Timeouts::default()).await
+/// What a start names: the provider, an optional method (its default when
+/// empty) and an optional named account.
+#[derive(Default, Clone)]
+pub(crate) struct StartRequest {
+    pub(crate) provider: String,
+    pub(crate) method: String,
+    pub(crate) account_id: Option<String>,
+}
+
+impl StartRequest {
+    pub(crate) fn provider(provider: &str) -> Self {
+        Self { provider: provider.to_owned(), ..Self::default() }
+    }
+}
+
+/// Starts a flow, joining the one already running for that provider and account.
+pub(crate) async fn start(st: &AppState, request: StartRequest) -> Result<Value, DispatchError> {
+    start_with(st, request, None, Timeouts::default()).await
 }
 
 /// `command` is for tests only: the production path resolves the runtime's own
 /// executable for the provider.
 pub(crate) async fn start_with(
     st: &AppState,
-    provider: &str,
+    request: StartRequest,
     command: Option<(PathBuf, Vec<String>)>,
     timeouts: Timeouts,
 ) -> Result<Value, DispatchError> {
-    let row = provider_row(provider).ok_or_else(|| {
-        derr(
-            "invalid_argument",
-            "That coding agent signs in from its own terminal window.",
-            StatusCode::BAD_REQUEST,
-        )
-    })?;
+    let provider = request.provider.as_str();
+    if !provider_known(provider) {
+        return Err(derr("invalid_argument", "Retinue cannot sign in to that coding agent.", StatusCode::BAD_REQUEST));
+    }
+    let row = method_row(provider, &request.method)
+        .ok_or_else(|| derr("invalid_argument", "That coding agent has no such sign-in.", StatusCode::BAD_REQUEST))?;
+    // A named account runs the same login with its own folder; the folder is
+    // resolved from the id here, never taken from the window.
+    let environment = match request.account_id.as_deref() {
+        Some(id) => crate::accounts::sign_in_environment(st, id, provider)?,
+        None => Vec::new(),
+    };
     let (executable, base_args) = match command {
         Some(command) => command,
         None => resolved_command(st, provider).await.ok_or_else(|| {
@@ -630,13 +761,13 @@ pub(crate) async fn start_with(
     let mut table = flows().lock().map_err(|_| derr("internal", "The sign-in table is unavailable.", StatusCode::INTERNAL_SERVER_ERROR))?;
     // Finished flows stay answerable for a while; older ones are dropped.
     table.retain(|_, flow| !flow.is_terminal() || flow.created.elapsed() < RETAIN_FINISHED);
-    if let Some(running) = table.values().find(|flow| flow.provider == provider && !flow.is_terminal()) {
+    if let Some(running) = table.values().find(|flow| flow.provider == provider && flow.account == request.account_id && !flow.is_terminal()) {
         return Ok(running.snapshot());
     }
 
     let mut args = base_args.clone();
     args.extend(row.sign_in_args.iter().map(|arg| (*arg).to_owned()));
-    let mut probe_args = base_args;
+    let mut probe_args = base_args.clone();
     probe_args.extend(retinue_runtime::acp_launch_args(provider).iter().map(|arg| (*arg).to_owned()));
 
     let scratch = ScratchDir::new(provider, &flow_id)
@@ -646,6 +777,7 @@ pub(crate) async fn start_with(
     quiet_environment(&mut command, &executable);
     command
         .args(&args)
+        .envs(environment.iter().map(|(name, value)| (name.as_str(), value.as_str())))
         .current_dir(scratch.path())
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -663,8 +795,12 @@ pub(crate) async fn start_with(
     let flow = Arc::new(Flow {
         id: flow_id,
         provider: row.provider,
+        row,
+        account: request.account_id.clone(),
         executable,
+        base_args,
         probe_args,
+        environment,
         needs_code: row.needs_code,
         created: Instant::now(),
         state: StdMutex::new(FlowState {
@@ -703,7 +839,7 @@ pub(crate) async fn start_with(
 /// the child's stdin. It is never stored and never appears in an answer.
 pub(crate) async fn submit(flow_id: &str, code: &str) -> Result<Value, DispatchError> {
     let flow = find(flow_id)?;
-    if flow.provider != "antigravity" || !flow.needs_code {
+    if !flow.row.needs_code && !flow.row.accepts_code {
         return Err(derr("invalid_argument", "That sign-in finishes in your browser.", StatusCode::BAD_REQUEST));
     }
     let code = checked_code(code)?;
@@ -752,7 +888,14 @@ pub(crate) async fn status(flow_id: &str) -> Result<Value, DispatchError> {
 
 pub(crate) async fn dispatch(_st: &AppState, method: &str, params: &Value) -> Result<Value, DispatchError> {
     match method {
-        "account.signIn.start" => start(_st, params["provider"].as_str().unwrap_or("")).await,
+        "account.signIn.start" => {
+            let request = StartRequest {
+                provider: params["provider"].as_str().unwrap_or("").to_owned(),
+                method: params["method"].as_str().unwrap_or("").to_owned(),
+                account_id: params["accountId"].as_str().filter(|id| !id.is_empty()).map(str::to_owned),
+            };
+            start(_st, request).await
+        }
         "account.signIn.submit" => submit(params["flowId"].as_str().unwrap_or(""), params["code"].as_str().unwrap_or("")).await,
         "account.signIn.cancel" => cancel(params["flowId"].as_str().unwrap_or("")).await,
         "account.signIn.status" => status(params["flowId"].as_str().unwrap_or("")).await,

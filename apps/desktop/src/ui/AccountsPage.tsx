@@ -1,6 +1,7 @@
 // Phase 5: Settings > Accounts. Who each coding agent is signed in as, extra accounts in their
 // own config folders, and models a catalog doesn't list. Retinue reads a name from the agent's
-// own command, never a token, and the owner signs in with the agent's own command.
+// own command, never a token, and the owner signs in with the agent's own command, which the
+// daemon runs with the account's folder and no window (owner, 4 December 2026).
 import { useCallback, useEffect, useState } from 'react'
 import { PrivateEmail } from './PrivateEmail'
 import { Check, Copy, Pencil, Plus, RefreshCw, Trash2, X, UserRound } from 'lucide-react'
@@ -14,6 +15,7 @@ import { useEntityNoun } from './vocabulary'
 import './accounts.css'
 import { EmptyState } from './EmptyState'
 import { reasonText } from './errorCopy'
+import { ProviderSignIn, inAppSignInProvider } from './ProviderSignIn'
 
 
 export type RuntimeAccount = { label: string | null; plan: string | null; source: string | null }
@@ -74,9 +76,17 @@ function AccountRow({ account, onChanged, onProblem }: { account: Account; onCha
     onProblem(null)
     try { setCommand((await rpc<{ command: string }>('account.signIn', { id: account.id })).command) } catch (reason) { onProblem(reasonText(reason, 'The sign-in command could not be made.')) }
   }
-  // The coding agent's own sign-in runs in a terminal pointed at this account's folder; Retinue never sees the credential.
-  // Where no terminal can be opened (or for a coding agent with no fixed sign-in command) the command to copy is shown instead.
+  /** The in-app sign-in for this account is open (the daemon runs the agent's own login with the account's folder). */
+  const [signingIn, setSigningIn] = useState(false)
+  const inApp = inAppSignInProvider(account.provider)
+  // The coding agent's own sign-in runs pointed at this account's folder; Retinue never sees the credential.
+  // A coding agent with no in-app sign-in opens a terminal there, and where no terminal can be opened the command to copy is shown instead.
   const signIn = async () => {
+    onProblem(null)
+    if (inApp) { setSigningIn(true); setOpened(false); setCommand(null); return }
+    await openTerminal()
+  }
+  const openTerminal = async () => {
     onProblem(null)
     if (!inDesktop || !TERMINAL_SIGN_IN.includes(account.provider)) { await showCommand(); return }
     try { await runtimeTerminal(account.provider as 'claude' | 'codex' | 'opencode', 'login', account.id); setOpened(true); setCommand(null) }
@@ -96,6 +106,14 @@ function AccountRow({ account, onChanged, onProblem }: { account: Account; onCha
       {!renaming && <button type="button" className="icon-button" aria-label={`Rename ${account.name}`} title="Rename" onClick={() => { setDraft(account.name); setRenaming(true) }}><Pencil size={14} aria-hidden="true" /></button>}
       <button type="button" className="icon-button" aria-label={`Delete ${account.name}`} title="Delete" onClick={() => setDeleting(true)}><Trash2 size={14} aria-hidden="true" /></button>
     </div>
+    {signingIn && inApp && <div className="account-sign-in in-app">
+      <ProviderSignIn provider={inApp} accountId={account.id} compact onSignedIn={() => { setSigningIn(false); onChanged() }} />
+      <button type="button" className="icon-button" aria-label="Close sign-in" onClick={() => setSigningIn(false)}><X size={14} aria-hidden="true" /></button>
+      <span className="account-sign-in-actions">
+        {account.provider === 'opencode' && <button type="button" className="queue-link" onClick={() => { setSigningIn(false); void openTerminal() }}>Use an API key in a terminal</button>}
+        <button type="button" className="queue-link" onClick={() => { setSigningIn(false); void showCommand() }}>Show the command instead</button>
+      </span>
+    </div>}
     {opened && <div className="account-sign-in opened" role="status">
       <small>Finish signing in in the terminal window that opened, then check.</small>
       <span className="account-sign-in-actions">
