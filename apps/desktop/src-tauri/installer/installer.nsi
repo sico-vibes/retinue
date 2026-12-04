@@ -1,4 +1,4 @@
-﻿; Retinue's installer: Tauri 2.12.1's NSIS template (crates/tauri-bundler/src/
+; Retinue's installer: Tauri 2.12.1's NSIS template (crates/tauri-bundler/src/
 ; bundle/windows/nsis/installer.nsi), forked on 4 December 2026 for the styled
 ; one-window installer. Only the installer's pages changed: Welcome, Installing
 ; and Finished live in pages.nsh; the reinstall/uninstall-first page is gone (a
