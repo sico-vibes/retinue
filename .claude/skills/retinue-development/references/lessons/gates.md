@@ -4,6 +4,12 @@ Checks and test harnesses, toolchains, CI, the docs build, releases and the site
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-04 · Gates · A shell fixture written with CRLF passes on Windows and fails only on CI's Linux job
+
+- **Symptom:** five `signin_tests` failed on CI's `linux` job only (the flow went `failed`/`not_signed_in` at once); every Windows gate was green, so it showed up only after the push, blocking the release build's `require-ci`.
+- **Cause:** the test wrote one script body for both systems and joined the Unix lines with `\r\n`; `sh` read `sleep 5\r` as an invalid interval and the fake login exited at once.
+- **Fix:** the Unix script is written with `\n` only (`content.replace("\r\n", "\n")` when not Windows). Any test that writes a `#!/bin/sh` fixture must use LF; Windows cannot catch this, so read such fixtures in review.
+
 ## 2026-12-04 · Tests · Daemon test shapes that are easy to get wrong (after 0a2b7a30)
 
 - **Card detail:** `db.proposals_pending()` returns id, kind, payload and createdAt only. A card's title and detail are on its permission row: `db.permission_get(proposal["id"])["detail"]` (the auto-merge conflict test read `proposal["detail"]`, always null; the code was right).

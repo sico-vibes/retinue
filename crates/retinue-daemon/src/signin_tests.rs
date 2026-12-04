@@ -149,8 +149,13 @@ fn probe_body(probe: &Probe) -> (String, String) {
                 "echo {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"s1\"}}",
             ]
             .join("\r\n"),
+            // Like a real agent, read each request before answering: a fixture
+            // that exits first breaks the pipe the next request goes to (Linux CI).
             [
+                "  IFS= read -r _",
                 "  printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}'",
+                "  IFS= read -r _",
+                "  IFS= read -r _",
                 "  printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"s1\"}}'",
             ]
             .join("\r\n"),
@@ -162,7 +167,10 @@ fn probe_body(probe: &Probe) -> (String, String) {
             ]
             .join("\r\n"),
             [
+                "  IFS= read -r _",
                 "  printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}'",
+                "  IFS= read -r _",
+                "  IFS= read -r _",
                 "  printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":{\"code\":-32000,\"message\":\"Authentication required\"}}'",
             ]
             .join("\r\n"),
