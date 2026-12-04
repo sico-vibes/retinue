@@ -1,8 +1,8 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "83686750",
-  "documentCount": 489,
+  "revision": "4c575283",
+  "documentCount": 503,
   "assets": [
     {
       "source": "scripts/docs-library.mjs",
@@ -2546,6 +2546,171 @@
       ]
     },
     {
+      "id": "project/research/updater-installer-2026-12/retinue-silent-update",
+      "source": "docs/research/updater-installer-2026-12/retinue-silent-update.md",
+      "title": "A silent, in-app update for Retinue: Tauri 2 updater + our NSIS installer",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "518b447f9c92b203b73146a2f6f26b957ef0c98cff88f9e162462021d32702af",
+      "headings": [
+        {
+          "id": "1-what-retinue-does-today-exactly",
+          "text": "1. What Retinue does today, exactly",
+          "level": 2
+        },
+        {
+          "id": "11-the-configuration",
+          "text": "1.1 The configuration",
+          "level": 3
+        },
+        {
+          "id": "12-the-flow-from-click-to-restart",
+          "text": "1.2 The flow from click to restart",
+          "level": 3
+        },
+        {
+          "id": "13-what-dies-with-the-shell-and-what-does-not",
+          "text": "1.3 What dies with the shell, and what does not",
+          "level": 3
+        },
+        {
+          "id": "2-the-three-windows-install-modes-and-what-each-actually-runs",
+          "text": "2. The three Windows install modes, and what each actually runs",
+          "level": 2
+        },
+        {
+          "id": "3-does-quiet-mode-need-elevation-for-a-per-user-install",
+          "text": "3. Does quiet mode need elevation for a per-user install?",
+          "level": 2
+        },
+        {
+          "id": "4-how-the-app-comes-back",
+          "text": "4. How the app comes back",
+          "level": 2
+        },
+        {
+          "id": "5-what-the-owner-will-see-if-we-switch-to-quiet",
+          "text": "5. What the owner will see, if we switch to quiet",
+          "level": 2
+        },
+        {
+          "id": "6-failure-cases-and-what-each-looks-like-to-the-owner",
+          "text": "6. Failure cases, and what each looks like to the owner",
+          "level": 2
+        },
+        {
+          "id": "7-recommended-design-as-steps",
+          "text": "7. Recommended design, as steps",
+          "level": 2
+        },
+        {
+          "id": "71-backend-lane-rust-appsdesktopsrc-tauri",
+          "text": "7.1 Backend lane (Rust, apps/desktop/src-tauri)",
+          "level": 3
+        },
+        {
+          "id": "72-frontend-lane-react-appsdesktopsrc",
+          "text": "7.2 Frontend lane (React, apps/desktop/src)",
+          "level": 3
+        },
+        {
+          "id": "73-what-we-deliberately-do-not-do",
+          "text": "7.3 What we deliberately do not do",
+          "level": 3
+        },
+        {
+          "id": "8-open-questions-i-could-not-settle",
+          "text": "8. Open questions I could not settle",
+          "level": 2
+        },
+        {
+          "id": "9-sources",
+          "text": "9. Sources",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/updater-installer-2026-12/retinue-installer",
+      "source": "docs/research/updater-installer-2026-12/retinue-installer.md",
+      "title": "A stylized Retinue installer with Tauri's NSIS bundler",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "2df510f7e86ef9058f7cc1272c06a6ddac808e35243cf61a6f9272245d57ba37",
+      "headings": [
+        {
+          "id": "1-what-retinue-has-today",
+          "text": "1. What Retinue has today",
+          "level": 2
+        },
+        {
+          "id": "2-step-1-brand-it-through-configuration-only",
+          "text": "2. Step 1 — brand it through configuration only",
+          "level": 2
+        },
+        {
+          "id": "3-the-desktop-shortcut-as-the-stock-template-handles-it",
+          "text": "3. The desktop shortcut, as the stock template handles it",
+          "level": 2
+        },
+        {
+          "id": "31-what-an-installer-hook-can-and-cannot-do-here",
+          "text": "3.1 What an installer hook can and cannot do here",
+          "level": 3
+        },
+        {
+          "id": "32-the-clean-version-one-custom-page",
+          "text": "3.2 The clean version: one custom page",
+          "level": 3
+        },
+        {
+          "id": "4-step-3-a-custom-template-and-what-it-costs",
+          "text": "4. Step 3 — a custom template, and what it costs",
+          "level": 2
+        },
+        {
+          "id": "5-making-it-look-like-retinue-not-like-nsis",
+          "text": "5. Making it look like Retinue, not like NSIS",
+          "level": 2
+        },
+        {
+          "id": "6-plan",
+          "text": "6. Plan",
+          "level": 2
+        },
+        {
+          "id": "61-backend-lane-config-template-hook",
+          "text": "6.1 Backend lane (config, template, hook)",
+          "level": 3
+        },
+        {
+          "id": "62-director-art-and-copy-following-docsdesigndesign-systemmd",
+          "text": "6.2 Director (art and copy, following docs/design/design-system.md)",
+          "level": 3
+        },
+        {
+          "id": "63-demo-coverage",
+          "text": "6.3 Demo coverage",
+          "level": 3
+        },
+        {
+          "id": "7-risks-and-what-to-verify-before-shipping",
+          "text": "7. Risks and what to verify before shipping",
+          "level": 2
+        },
+        {
+          "id": "8-open-questions",
+          "text": "8. Open questions",
+          "level": 2
+        },
+        {
+          "id": "9-sources",
+          "text": "9. Sources",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "project/research/accounts-and-openbot-2026-11",
       "source": "docs/research/accounts-and-openbot-2026-11.md",
       "title": "Accounts, sign-in, and how OpenBot runs coding bots",
@@ -2951,7 +3116,7 @@
       "title": "Architecture",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "fe5ce1b53309887538224a38d0d086f20ba2228f7a6ab717e690ac68fee24273",
+      "sha256": "6c2266f599314f2cdce7070e0609a196c74c6ba71e070c99ef234a0b482ce5a9",
       "headings": [
         {
           "id": "purpose",
@@ -3560,6 +3725,86 @@
       ]
     },
     {
+      "id": "project/research/providers-2026-12/openbot-login",
+      "source": "docs/research/providers-2026-12/openbot-login.md",
+      "title": "How OpenBot signs in, and how that flow would work for AGY",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "4f5a0c263a082b7e67f5e2554fbf0200170364218e66711276cf78db290aaea9",
+      "headings": [
+        {
+          "id": "1-the-screen-as-the-person-meets-it",
+          "text": "1. The screen, as the person meets it",
+          "level": 2
+        },
+        {
+          "id": "2-each-flow-precisely-who-holds-the-token-where-and-how-it-renews",
+          "text": "2. Each flow, precisely: who holds the token, where, and how it renews",
+          "level": 2
+        },
+        {
+          "id": "21-anthropic-a-plan-sign-in-with-my-plan",
+          "text": "2.1 Anthropic — a plan (\"Sign in with my plan\")",
+          "level": 3
+        },
+        {
+          "id": "22-openai-a-plan-connect-with-chatgpt",
+          "text": "2.2 OpenAI — a plan (\"Connect with ChatGPT\")",
+          "level": 3
+        },
+        {
+          "id": "23-xai-the-device-code-sign-in",
+          "text": "2.3 xAI — the device code (\"Sign in\")",
+          "level": 3
+        },
+        {
+          "id": "24-cloudflare-pkce-to-a-fixed-port-new-this-round",
+          "text": "2.4 Cloudflare — PKCE to a fixed port (new this round)",
+          "level": 3
+        },
+        {
+          "id": "25-google-the-flow-that-was-removed",
+          "text": "2.5 Google — the flow that was removed",
+          "level": 3
+        },
+        {
+          "id": "26-what-is-common-to-all-five",
+          "text": "2.6 What is common to all five",
+          "level": 3
+        },
+        {
+          "id": "3-mapping-that-flow-onto-agy",
+          "text": "3. Mapping that flow onto AGY",
+          "level": 2
+        },
+        {
+          "id": "31-the-flow-as-the-owner-would-see-it-in-retinue",
+          "text": "3.1 The flow, as the owner would see it in Retinue",
+          "level": 3
+        },
+        {
+          "id": "32-the-one-place-openbots-shape-must-change-for-us",
+          "text": "3.2 The one place OpenBot's shape must change for us",
+          "level": 3
+        },
+        {
+          "id": "33-the-multi-account-question-answered-by-t3",
+          "text": "3.3 The multi-account question, answered by T3",
+          "level": 3
+        },
+        {
+          "id": "4-what-to-take-and-what-to-leave",
+          "text": "4. What to take, and what to leave",
+          "level": 2
+        },
+        {
+          "id": "5-unknowns",
+          "text": "5. Unknowns",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "project/research/change-review-2026-11-29",
       "source": "docs/research/change-review-2026-11-29.md",
       "title": "How other apps show the files an agent changed (29 November 2026)",
@@ -3585,6 +3830,141 @@
         {
           "id": "proposal-for-retinue",
           "text": "Proposal for Retinue",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/providers-2026-12/t3code-cli-updates",
+      "source": "docs/research/providers-2026-12/t3code-cli-updates.md",
+      "title": "How T3 Code notices a newer CLI and updates them all from one button",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "e3186d185616e988235e49a0c58ee6449db51a1fb1de2543a379ea8fbe33b568",
+      "headings": [
+        {
+          "id": "1-where-it-lives-in-one-paragraph",
+          "text": "1. Where it lives, in one paragraph",
+          "level": 2
+        },
+        {
+          "id": "2-noticing-that-a-cli-is-behind",
+          "text": "2. Noticing that a CLI is behind",
+          "level": 2
+        },
+        {
+          "id": "21-the-version-the-app-knows",
+          "text": "2.1 The version the app knows",
+          "level": 3
+        },
+        {
+          "id": "22-the-lookup-cached-and-shared",
+          "text": "2.2 The lookup, cached and shared",
+          "level": 3
+        },
+        {
+          "id": "23-what-triggers-a-check",
+          "text": "2.3 What triggers a check",
+          "level": 3
+        },
+        {
+          "id": "24-what-the-person-sees-before-clicking",
+          "text": "2.4 What the person sees before clicking",
+          "level": 3
+        },
+        {
+          "id": "3-the-button-its-states-and-its-copy",
+          "text": "3. The button, its states and its copy",
+          "level": 2
+        },
+        {
+          "id": "4-update-all-the-sequence",
+          "text": "4. \"Update all\": the sequence",
+          "level": 2
+        },
+        {
+          "id": "41-one-providers-update-server-side",
+          "text": "4.1 One provider's update, server side",
+          "level": 3
+        },
+        {
+          "id": "42-the-running-turn-guard-precisely",
+          "text": "4.2 The running-turn guard, precisely",
+          "level": 3
+        },
+        {
+          "id": "43-progress-and-failure-as-shown",
+          "text": "4.3 Progress and failure, as shown",
+          "level": 3
+        },
+        {
+          "id": "5-two-smaller-screens-that-do-the-same-job-alone",
+          "text": "5. Two smaller screens that do the same job alone",
+          "level": 2
+        },
+        {
+          "id": "6-what-retinue-already-has-and-the-gap",
+          "text": "6. What Retinue already has, and the gap",
+          "level": 2
+        },
+        {
+          "id": "7-the-design-to-build-in-behaviour",
+          "text": "7. The design to build, in behaviour",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/providers-2026-12/t3code-providers",
+      "source": "docs/research/providers-2026-12/t3code-providers.md",
+      "title": "How T3 Code runs each of the five providers Retinue keeps",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "982f66b1ad2f16a05e520f70b133bfffdb356b5377bfbcee72755ab0c8b4b6c9",
+      "headings": [
+        {
+          "id": "1-first-what-grok-build-aka-cursor-is",
+          "text": "1. First, what \"Grok Build aka cursor\" is",
+          "level": 2
+        },
+        {
+          "id": "2-the-five-in-one-table",
+          "text": "2. The five in one table",
+          "level": 2
+        },
+        {
+          "id": "3-claude-code",
+          "text": "3. Claude Code",
+          "level": 2
+        },
+        {
+          "id": "4-codex",
+          "text": "4. Codex",
+          "level": 2
+        },
+        {
+          "id": "5-opencode",
+          "text": "5. OpenCode",
+          "level": 2
+        },
+        {
+          "id": "6-antigravity-agy",
+          "text": "6. Antigravity (agy)",
+          "level": 2
+        },
+        {
+          "id": "7-grok-build-cursor-in-code-and-the-new-grok-cli",
+          "text": "7. Grok Build (Cursor), in code, and the new grok CLI",
+          "level": 2
+        },
+        {
+          "id": "8-provider-ids-retinue-should-keep",
+          "text": "8. Provider ids Retinue should keep",
+          "level": 2
+        },
+        {
+          "id": "9-what-is-not-settled",
+          "text": "9. What is not settled",
           "level": 2
         }
       ]
@@ -3640,6 +4020,76 @@
         {
           "id": "9-what-retinue-should-copy-from-this-and-what-it-cannot",
           "text": "9. What Retinue should copy from this, and what it cannot",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/updater-installer-2026-12/codex-in-app-update",
+      "source": "docs/research/updater-installer-2026-12/codex-in-app-update.md",
+      "title": "How the Codex app updates on Windows without an installer window",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "2fc059ffc1c14124e42605793b61f4af46a5d2b40738520cc4dad403e969483a",
+      "headings": [
+        {
+          "id": "1-what-the-owner-sees-today",
+          "text": "1. What the owner sees today",
+          "level": 2
+        },
+        {
+          "id": "2-what-actually-installs-the-update",
+          "text": "2. What actually installs the update",
+          "level": 2
+        },
+        {
+          "id": "21-the-app-is-a-package-not-a-folder-of-files-an-installer-wrote",
+          "text": "2.1 The app is a package, not a folder of files an installer wrote",
+          "level": 3
+        },
+        {
+          "id": "22-the-update-path-is-the-storeappx-deployment-api",
+          "text": "2.2 The update path is the Store/AppX deployment API",
+          "level": 3
+        },
+        {
+          "id": "23-the-restart-is-windows-job-not-the-installers",
+          "text": "2.3 The restart is Windows' job, not the installer's",
+          "level": 3
+        },
+        {
+          "id": "24-it-is-an-electron-app-inside-that-package",
+          "text": "2.4 It is an Electron app inside that package",
+          "level": 3
+        },
+        {
+          "id": "25-where-the-bytes-go",
+          "text": "2.5 Where the bytes go",
+          "level": 3
+        },
+        {
+          "id": "3-why-this-looks-so-smooth-and-what-it-costs",
+          "text": "3. Why this looks so smooth — and what it costs",
+          "level": 2
+        },
+        {
+          "id": "4-what-is-directly-transferable-to-retinue-and-what-is-not",
+          "text": "4. What is directly transferable to Retinue, and what is not",
+          "level": 2
+        },
+        {
+          "id": "5-the-three-things-worth-copying-exactly",
+          "text": "5. The three things worth copying exactly",
+          "level": 2
+        },
+        {
+          "id": "6-not-settled-here",
+          "text": "6. Not settled here",
+          "level": 2
+        },
+        {
+          "id": "7-sources",
+          "text": "7. Sources",
           "level": 2
         }
       ]
@@ -4080,7 +4530,7 @@
       "title": "Invariants",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "ccdf39f43605c6691e63e4aa780a2cd0fe812fd72fb74fd89120691691ca6bac",
+      "sha256": "e1c5d41acabbabbdfb2600e47444c4af844fb8b4820b743a100c0bb57f00b0ab",
       "headings": [
         {
           "id": "safety-and-privacy",
@@ -6092,6 +6542,111 @@
       ]
     },
     {
+      "id": "project/research/provider-support-2026-12/orca",
+      "source": "docs/research/provider-support-2026-12/orca.md",
+      "title": "Orca: how it drives the five coding agents, and what Retinue can learn",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "39860f64ca4d93e6ca22eb2f2619e70260c519981f494a0ebd12bc440c6eadcc",
+      "headings": [
+        {
+          "id": "1-which-project-orca-is",
+          "text": "1. Which project \"Orca\" is",
+          "level": 2
+        },
+        {
+          "id": "2-how-orca-starts-and-supervises-each-agent",
+          "text": "2. How Orca starts and supervises each agent",
+          "level": 2
+        },
+        {
+          "id": "21-the-shared-shape",
+          "text": "2.1 The shared shape",
+          "level": 3
+        },
+        {
+          "id": "22-antigravity-agy-acp",
+          "text": "2.2 Antigravity (agy acp)",
+          "level": 3
+        },
+        {
+          "id": "23-claude-code-stream-json-through-the-agent-sdk",
+          "text": "2.3 Claude Code (stream-json through the Agent SDK)",
+          "level": 3
+        },
+        {
+          "id": "24-codex-app-server",
+          "text": "2.4 Codex (app-server)",
+          "level": 3
+        },
+        {
+          "id": "25-opencode-two-shapes-at-once",
+          "text": "2.5 OpenCode (two shapes at once)",
+          "level": 3
+        },
+        {
+          "id": "26-grok-build-grok-agent-stdio-acp-with-xai-extensions",
+          "text": "2.6 Grok Build (grok agent stdio, ACP with x.ai extensions)",
+          "level": 3
+        },
+        {
+          "id": "3-sign-in-account-status-and-usage",
+          "text": "3. Sign-in, account status and usage",
+          "level": 2
+        },
+        {
+          "id": "4-update-checks-and-install",
+          "text": "4. Update checks and install",
+          "level": 2
+        },
+        {
+          "id": "5-speed-cold-starts-warm-processes-caching-batching",
+          "text": "5. Speed: cold starts, warm processes, caching, batching",
+          "level": 2
+        },
+        {
+          "id": "6-what-retinue-already-does-and-what-to-do-about-each-finding",
+          "text": "6. What Retinue already does, and what to do about each finding",
+          "level": 2
+        },
+        {
+          "id": "7-the-top-five-things-retinue-should-do",
+          "text": "7. The top five things Retinue should do",
+          "level": 2
+        },
+        {
+          "id": "1-finish-antigravity-sub-agents-follow-them-show-them-and-hold-the-turn-until-they-settle",
+          "text": "1. Finish Antigravity sub-agents: follow them, show them, and hold the turn until they settle",
+          "level": 3
+        },
+        {
+          "id": "2-antigravity-steering-wakeups-and-background-tasks",
+          "text": "2. Antigravity steering, wakeups and background tasks",
+          "level": 3
+        },
+        {
+          "id": "3-read-groks-xai-notifications",
+          "text": "3. Read Grok's x.ai/* notifications",
+          "level": 3
+        },
+        {
+          "id": "4-antigravity-error-precision-a-lost-session-a-stale-usage-figure-and-a-readable-tool-row",
+          "text": "4. Antigravity error precision: a lost session, a stale usage figure, and a readable tool row",
+          "level": 3
+        },
+        {
+          "id": "5-make-a-pooled-server-notice-an-upgraded-cli",
+          "text": "5. Make a pooled server notice an upgraded CLI",
+          "level": 3
+        },
+        {
+          "id": "8-what-i-could-not-verify",
+          "text": "8. What I could not verify",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "project/research/orchestration/00-summary",
       "source": "docs/research/orchestration/00-summary.md",
       "title": "Orchestration: T3 Code vs Retinue",
@@ -6612,7 +7167,7 @@
       "title": "Retinue collaboration instructions",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "789fa7b32df789e4d1becece5f059785d7b57e2867eba0f4ff6d9c6549377f54",
+      "sha256": "b90a905591ce9d040ff43e75fa1a771aaf85241e696b8e24f3e68774fc3dcd2f",
       "headings": []
     },
     {
@@ -6621,7 +7176,7 @@
       "title": "Retinue daemon IPC contract (v1)",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "d2f226022c00badb1a7bcec62b62c87595f77355e2d17022a2f5423b5a099462",
+      "sha256": "1bc5aa1bfb9345ba9092734dc72384e212dac0201f03d1864c060e3bd9c1973d",
       "headings": [
         {
           "id": "update-commands",
@@ -6809,8 +7364,8 @@
           "level": 2
         },
         {
-          "id": "phase-5-section-3-gemini-cli-and-qwen-code-over-acp",
-          "text": "Phase 5, section 3: Gemini CLI and Qwen Code over ACP",
+          "id": "phase-5-section-3-antigravity-and-grok-build-over-acp",
+          "text": "Phase 5, section 3: Antigravity and Grok Build over ACP",
           "level": 2
         },
         {
@@ -6844,8 +7399,8 @@
           "level": 3
         },
         {
-          "id": "custom-models-31-october-2026",
-          "text": "Custom models (31 October 2026)",
+          "id": "in-app-sign-in-for-antigravity-and-grok-build-3-december-2026",
+          "text": "In-app sign-in for Antigravity and Grok Build (3 December 2026)",
           "level": 3
         },
         {
@@ -6884,8 +7439,8 @@
           "level": 2
         },
         {
-          "id": "section-c-pi-as-a-coding-agent-and-the-keys-retinue-holds-for-it-16-november-2026",
-          "text": "Section C: Pi as a coding agent, and the keys Retinue holds for it (16 November 2026)",
+          "id": "section-c-pi-as-a-coding-agent-and-the-keys-retinue-holds-for-it-16-november-2026-retired-3-december-2026",
+          "text": "Section C: Pi as a coding agent, and the keys Retinue holds for it (16 November 2026) — retired 3 December 2026",
           "level": 2
         },
         {
@@ -7676,6 +8231,141 @@
       ]
     },
     {
+      "id": "project/research/providers-2026-12/safety-and-plan",
+      "source": "docs/research/providers-2026-12/safety-and-plan.md",
+      "title": "Safety map, and the plan to build it",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "614e71fbb9e4a3fb4eccb9e0d5b15efb98c39bd80d11ab9e3aee7771c0412036",
+      "headings": [
+        {
+          "id": "1-the-rules-as-they-stand",
+          "text": "1. The rules as they stand",
+          "level": 2
+        },
+        {
+          "id": "2-the-safe-pattern-stated-as-five-rules",
+          "text": "2. The safe pattern, stated as five rules",
+          "level": 2
+        },
+        {
+          "id": "3-per-provider-what-we-ask-what-we-run-what-we-never-touch",
+          "text": "3. Per provider: what we ask, what we run, what we never touch",
+          "level": 2
+        },
+        {
+          "id": "31-claude-code-claude",
+          "text": "3.1 Claude Code (claude)",
+          "level": 3
+        },
+        {
+          "id": "32-codex-codex",
+          "text": "3.2 Codex (codex)",
+          "level": 3
+        },
+        {
+          "id": "33-opencode-opencode",
+          "text": "3.3 OpenCode (opencode)",
+          "level": 3
+        },
+        {
+          "id": "34-antigravity-agy",
+          "text": "3.4 Antigravity (agy)",
+          "level": 3
+        },
+        {
+          "id": "35-grok-build-grok",
+          "text": "3.5 Grok Build (grok)",
+          "level": 3
+        },
+        {
+          "id": "36-what-is-removed-and-why-that-is-a-safety-win",
+          "text": "3.6 What is removed, and why that is a safety win",
+          "level": 3
+        },
+        {
+          "id": "4-what-would-need-an-owner-amendment-and-what-would-not",
+          "text": "4. What would need an owner amendment, and what would not",
+          "level": 2
+        },
+        {
+          "id": "5-decisions-the-owner-must-make",
+          "text": "5. Decisions the owner must make",
+          "level": 2
+        },
+        {
+          "id": "6-backend-plan",
+          "text": "6. Backend plan",
+          "level": 2
+        },
+        {
+          "id": "61-the-provider-table-one-small-change-no-new-machinery",
+          "text": "6.1 The provider table (one small change, no new machinery)",
+          "level": 3
+        },
+        {
+          "id": "62-status-reads-one-new-branch-one-deletion",
+          "text": "6.2 Status reads (one new branch, one deletion)",
+          "level": 3
+        },
+        {
+          "id": "63-sign-in-flow-new-accountsignin",
+          "text": "6.3 Sign-in flow (new, account.signIn.*)",
+          "level": 3
+        },
+        {
+          "id": "64-update-all-new-run-object",
+          "text": "6.4 Update-all (new run object)",
+          "level": 3
+        },
+        {
+          "id": "65-threat-model",
+          "text": "6.5 Threat model",
+          "level": 3
+        },
+        {
+          "id": "7-frontend-plan-in-independent-lanes",
+          "text": "7. Frontend plan, in independent lanes",
+          "level": 2
+        },
+        {
+          "id": "lane-a-provider-list-five-rows-small",
+          "text": "Lane A — Provider list, five rows (small)",
+          "level": 3
+        },
+        {
+          "id": "lane-b-sign-in-panel-medium-depends-on-63",
+          "text": "Lane B — Sign-in panel (medium, depends on §6.3)",
+          "level": 3
+        },
+        {
+          "id": "lane-c-footer-update-control-and-update-all-medium-depends-on-64",
+          "text": "Lane C — Footer update control and \"Update all\" (medium, depends on §6.4)",
+          "level": 3
+        },
+        {
+          "id": "lane-d-remove-pi-small-mechanical-no-dependency",
+          "text": "Lane D — Remove Pi (small, mechanical, no dependency)",
+          "level": 3
+        },
+        {
+          "id": "lane-e-docs-and-the-skill-small-last",
+          "text": "Lane E — Docs and the skill (small, last)",
+          "level": 3
+        },
+        {
+          "id": "gates-per-lane",
+          "text": "Gates, per lane",
+          "level": 3
+        },
+        {
+          "id": "8-open-items-in-the-order-they-would-bite",
+          "text": "8. Open items, in the order they would bite",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "project/reports/headless-console-setup",
       "source": "docs/reports/headless-console-setup.md",
       "title": "Setting a headless host up from its own terminal",
@@ -8171,6 +8861,66 @@
       ]
     },
     {
+      "id": "project/research/updater-installer-2026-12/deepseek-installer",
+      "source": "docs/research/updater-installer-2026-12/deepseek-installer.md",
+      "title": "The DeepSeek Harness installer, and what a stylized Retinue installer can learn from it",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "99eae29b18a17e4f78f5693cbf7024c443f6488dd4df7fde47fd16b3b5e730d1",
+      "headings": [
+        {
+          "id": "1-the-project",
+          "text": "1. The project",
+          "level": 2
+        },
+        {
+          "id": "2-what-the-screens-look-like",
+          "text": "2. What the screens look like",
+          "level": 2
+        },
+        {
+          "id": "21-one-600-600-window-not-a-wizard",
+          "text": "2.1 One 600 × 600 window, not a wizard",
+          "level": 3
+        },
+        {
+          "id": "22-the-pages",
+          "text": "2.2 The pages",
+          "level": 3
+        },
+        {
+          "id": "23-how-the-styling-is-actually-done",
+          "text": "2.3 How the styling is actually done",
+          "level": 3
+        },
+        {
+          "id": "3-what-the-installer-does-about-updates",
+          "text": "3. What the installer does about updates",
+          "level": 2
+        },
+        {
+          "id": "4-what-transfers-to-tauri-and-what-does-not",
+          "text": "4. What transfers to Tauri, and what does not",
+          "level": 2
+        },
+        {
+          "id": "5-what-i-recommend-taking-from-it",
+          "text": "5. What I recommend taking from it",
+          "level": 2
+        },
+        {
+          "id": "6-not-settled-here",
+          "text": "6. Not settled here",
+          "level": 2
+        },
+        {
+          "id": "7-sources",
+          "text": "7. Sources",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "project/research/owner-computer-driver-2026-11-14",
       "source": "docs/research/owner-computer-driver-2026-11-14.md",
       "title": "The driver for the owner's Windows computer (Phase C), 14 November 2026",
@@ -8376,7 +9126,7 @@
       "title": "The prompt layers",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "9831685ad5d91ba2f1dcb58535cdecca8b7717d8201567aa009010edd32d0794",
+      "sha256": "f33716f820d73c97c7727e330d5979cf1b95e9b70582bcfcef4daefa1f1b9380",
       "headings": [
         {
           "id": "the-layers",
@@ -9715,7 +10465,7 @@
       "title": "Auto-update and release contract",
       "section": "Operations",
       "status": "Operations",
-      "sha256": "3c4b3aac34bc6d4593ce0461558a8911c26ce5d8a4f1d9b395b45f5a8b88a6c1",
+      "sha256": "14898ff5c43610d52d66a33d6fe1fcbc790f2b393b94691d8c78f279567c3f69",
       "headings": [
         {
           "id": "decisions",
@@ -9735,6 +10485,11 @@
         {
           "id": "tauri-commands-and-events-ui-contract",
           "text": "Tauri commands and events (UI contract)",
+          "level": 2
+        },
+        {
+          "id": "installer-and-desktop-shortcut-3-december-2026",
+          "text": "Installer and desktop shortcut (3 December 2026)",
           "level": 2
         },
         {
@@ -9985,11 +10740,16 @@
       "title": "Release checklist",
       "section": "Operations",
       "status": "Operations",
-      "sha256": "0f2f75ea6b18758acd57653d91226ea6e258285ac749f19c0d692c9188dc0e0c",
+      "sha256": "9ea6067f3059effbf7939d9303a73e0f299819a515baf7c606f1854772b9063a",
       "headings": [
         {
           "id": "release-command",
           "text": "Release command",
+          "level": 2
+        },
+        {
+          "id": "installer-check-3-december-2026",
+          "text": "Installer check (3 December 2026)",
           "level": 2
         },
         {
@@ -10055,7 +10815,7 @@
       "title": "Retinue on a Linux host: install, start, update, stop",
       "section": "Operations",
       "status": "Operations",
-      "sha256": "014077ff4fe1af1b0751244d17c816f60b80f6429c5e2d031e8e940a075c63c4",
+      "sha256": "8add4bcbbb82e58dfb99336e4102b28b0fc74db9a8e61896a848ea1b2815116b",
       "headings": [
         {
           "id": "1-what-you-need-on-the-host",
@@ -10450,7 +11210,7 @@
       "title": "Third-party notices",
       "section": "Legal",
       "status": "Legal notice",
-      "sha256": "cb701941aefaa09e49a30ce1a922e76370f4070952705813caa488a026ab11e3",
+      "sha256": "55261753e0c16364c3ea2efea977559dbd8e36d74f9db58262341464b2561183",
       "headings": [
         {
           "id": "bundled-fonts",
@@ -10533,8 +11293,8 @@
           "level": 2
         },
         {
-          "id": "pis-mark",
-          "text": "Pi's mark",
+          "id": "pis-mark-retired",
+          "text": "Pi's mark (retired)",
           "level": 2
         },
         {
@@ -10675,6 +11435,606 @@
       ]
     },
     {
+      "id": "project/plans/cleanup-2026-12/bugs",
+      "source": "docs/plans/cleanup-2026-12/bugs.md",
+      "title": "Codebase Bugs and Risks Audit (2026-12-03)",
+      "section": "Plans & briefs",
+      "status": "Plan",
+      "sha256": "1bf65a352d822525f632ecccb079d6c1eae1ed227377e0c5b961ac59f5a00d2a",
+      "headings": [
+        {
+          "id": "1-security-and-invariant-violations",
+          "text": "1. Security and Invariant Violations",
+          "level": 2
+        },
+        {
+          "id": "b-01-arbitrary-approval-bypass-via-substring-match-in-isteamtoolpermission",
+          "text": "B-01. Arbitrary approval bypass via substring match in is_team_tool_permission",
+          "level": 3
+        },
+        {
+          "id": "b-02-ownercomputer-consent-cards-can-be-approved-from-remote-retinue-web-and-external-mcp",
+          "text": "B-02. owner_computer consent cards can be approved from Remote, Retinue Web, and External MCP",
+          "level": 3
+        },
+        {
+          "id": "b-03-revoked-or-disabled-retinue-web-sessions-keep-open-v1events-websockets-streaming-forever",
+          "text": "B-03. Revoked or disabled Retinue Web sessions keep open /v1/events WebSockets streaming forever",
+          "level": 3
+        },
+        {
+          "id": "b-04-native-remote-tls-listener-has-a-single-connection-head-of-line-dos",
+          "text": "B-04. Native Remote TLS listener has a single-connection head-of-line DoS",
+          "level": 3
+        },
+        {
+          "id": "b-05-loopback-host-check-accepts-attacker-domains-starting-with-127-over-cleartext-http",
+          "text": "B-05. Loopback host check accepts attacker domains starting with 127. over cleartext HTTP",
+          "level": 3
+        },
+        {
+          "id": "b-06-external-mcp-endpoint-file-written-without-restrictive-permissions-on-unix",
+          "text": "B-06. External MCP endpoint file written without restrictive permissions on Unix",
+          "level": 3
+        },
+        {
+          "id": "b-07-filesystem-paths-logged-to-the-daemon-rolling-log-exported-in-diagnostics-bundles",
+          "text": "B-07. Filesystem paths logged to the daemon rolling log (exported in diagnostics bundles)",
+          "level": 3
+        },
+        {
+          "id": "b-08-claudeadapterstart-leaks-secret-bearing-mcp-config-temp-file-when-processtreeattach-fails",
+          "text": "B-08. ClaudeAdapter::start leaks secret-bearing MCP config temp file when ProcessTree::attach fails",
+          "level": 3
+        },
+        {
+          "id": "b-09-cloud-dictation-cachesreplays-cloudflare-cookies-and-retries-challenges",
+          "text": "B-09. Cloud dictation caches/replays Cloudflare cookies and retries challenges",
+          "level": 3
+        },
+        {
+          "id": "2-daemon-core-concurrency-and-resource-leak-bugs",
+          "text": "2. Daemon Core, Concurrency, and Resource-Leak Bugs",
+          "level": 2
+        },
+        {
+          "id": "b-10-ownercomputer-never-records-driver-pid-stop-cannot-kill-driver-and-permanently-locks-out-a-session-on-timeoutcancel",
+          "text": "B-10. owner_computer never records driver PID (Stop cannot kill driver) and permanently locks out a session on timeout/cancel",
+          "level": 3
+        },
+        {
+          "id": "b-11-permissionrequested-drops-eventguard-on-reply-error-and-stalls-unattended-automations",
+          "text": "B-11. PermissionRequested drops event_guard on reply error and stalls unattended automations",
+          "level": 3
+        },
+        {
+          "id": "b-12-timeout-auto-resume-silently-drops-all-bot-secrets-envrefs-and-keeps-stale-launchapprovalmode",
+          "text": "B-12. Timeout auto-resume silently drops all bot secrets (envRefs) and keeps stale launch_approval_mode",
+          "level": 3
+        },
+        {
+          "id": "b-13-proposalsfullaccessapplies-checks-the-ceo-bots-mode-instead-of-the-conversations-effective-mode-and-misses-unattended-board-tasks",
+          "text": "B-13. proposals::full_access_applies checks the CEO bot's mode instead of the conversation's effective mode and misses unattended board tasks",
+          "level": 3
+        },
+        {
+          "id": "b-14-adapter-io-executed-while-holding-per-session-gate-mutex-deadlock-with-forwardevents",
+          "text": "B-14. Adapter I/O executed while holding per-session gate mutex (deadlock with forward_events)",
+          "level": 3
+        },
+        {
+          "id": "b-15-global-stactiveturns-mutex-held-across-disk-io-5-sqlite-calls-and-3-stemitawait-calls",
+          "text": "B-15. Global st.active_turns mutex held across disk I/O, 5 SQLite calls, and 3 st.emit().await calls",
+          "level": 3
+        },
+        {
+          "id": "b-16-stalled-turns-call-retryafterfailedturn-twice",
+          "text": "B-16. Stalled turns call retry::after_failed_turn twice",
+          "level": 3
+        },
+        {
+          "id": "b-17-connectorsensureallowed-leaks-static-pending-entry-on-future-cancellation",
+          "text": "B-17. connectors::ensure_allowed leaks static Pending entry on future cancellation",
+          "level": 3
+        },
+        {
+          "id": "b-18-followup-leaks-temp-files-containing-promptreply-and-skips-treeterminate-on-cancel",
+          "text": "B-18. follow_up leaks temp files containing prompt+reply and skips tree.terminate() on cancel",
+          "level": 3
+        },
+        {
+          "id": "b-19-stopserving-nativedisable-stall-on-open-device-sockets-concurrent-remoteenable-leaks-listeners",
+          "text": "B-19. stop_serving / native::disable stall on open device sockets; concurrent remote.enable leaks listeners",
+          "level": 3
+        },
+        {
+          "id": "b-20-unbounded-in-memory-maps-in-remotestate-appstate-and-followup-agentpurge-leaks-ptys",
+          "text": "B-20. Unbounded in-memory maps in RemoteState, AppState, and FollowUp; agent.purge leaks PTYs",
+          "level": 3
+        },
+        {
+          "id": "b-21-flushdeltabuffer-races-with-sessiondelete-closesession-outside-gate",
+          "text": "B-21. flush_delta_buffer races with session.delete / close_session outside gate",
+          "level": 3
+        },
+        {
+          "id": "b-22-toctou-races-missed-wakeups-in-oauth-handoff-team-channels-and-machine-stream",
+          "text": "B-22. TOCTOU races & missed wakeups in OAuth, Handoff, Team, Channels, and Machine Stream",
+          "level": 3
+        },
+        {
+          "id": "b-23-prompt-queue-refuses-image-attachments-for-acp-providers-automations-hardcode-concurrency-cap-4-clionly-omits-web-root-path-projectshare-check-fails",
+          "text": "B-23. Prompt queue refuses image attachments for ACP providers; automations hardcode concurrency cap 4; cli_only omits web; root-path project_share check fails",
+          "level": 3
+        },
+        {
+          "id": "3-storage-cratesretinue-storage-bugs",
+          "text": "3. Storage (crates/retinue-storage) Bugs",
+          "level": 2
+        },
+        {
+          "id": "b-24-compactdatabase-permanently-resets-writer-busytimeout-to-0-ms",
+          "text": "B-24. compact_database permanently resets writer busy_timeout to 0 ms",
+          "level": 3
+        },
+        {
+          "id": "b-25-slimstoragebatch-executes-up-to-200-autocommit-updates-outside-a-transaction",
+          "text": "B-25. slim_storage_batch executes up to 200 autocommit updates outside a transaction",
+          "level": 3
+        },
+        {
+          "id": "b-26-sessionagentname-joins-on-jsonextractsdataagentid-instead-of-sagentid",
+          "text": "B-26. session_agent_name joins on json_extract(s.data,'$.agentId') instead of s.agent_id",
+          "level": 3
+        },
+        {
+          "id": "b-27-custommodelsave-maps-all-sqlite-errors-to-agentconflict-subbotagents-races-with-agentpurge",
+          "text": "B-27. custom_model_save maps all SQLite errors to AgentConflict; subbot_agents races with agent_purge",
+          "level": 3
+        },
+        {
+          "id": "4-process-adapter-speech-and-runtime-bugs",
+          "text": "4. Process, Adapter, Speech, and Runtime Bugs",
+          "level": 2
+        },
+        {
+          "id": "b-28-acp-stderr-drain-stops-at-8-kib-and-closes-the-read-pipe-sigpipeepipe-crashes-shared-process",
+          "text": "B-28. ACP stderr drain stops at 8 KiB and closes the read pipe (SIGPIPE/EPIPE crashes shared process)",
+          "level": 3
+        },
+        {
+          "id": "b-29-single-non-utf-8-byte-on-adapter-stdout-kills-the-shared-process-unbounded-line-allocation",
+          "text": "B-29. Single non-UTF-8 byte on adapter stdout kills the shared process; unbounded line allocation",
+          "level": 3
+        },
+        {
+          "id": "b-30-sessioneventsink-relay-task-never-terminates-on-drop-leaks-task-and-eventsender",
+          "text": "B-30. SessionEventSink relay task never terminates on drop (leaks task and EventSender)",
+          "level": 3
+        },
+        {
+          "id": "b-31-acpadaptercancel-timeout-on-a-shared-process-hangs-sessionprompt-forever",
+          "text": "B-31. AcpAdapter::cancel timeout on a shared process hangs session/prompt forever",
+          "level": 3
+        },
+        {
+          "id": "b-32-claudeadapter-inherits-no-op-shutdown-promptawaitingack-race-dead-conn-left-on-restart-failure",
+          "text": "B-32. ClaudeAdapter inherits no-op shutdown(); prompt_awaiting_ack race & dead Conn left on restart failure",
+          "level": 3
+        },
+        {
+          "id": "b-33-retinue-process-invalid-createtoolhelp32snapshot-error-check-unix-pid-reuse-sigkill-stdinwriter-drops-replies-on-full-queue",
+          "text": "B-33. retinue-process: invalid CreateToolhelp32Snapshot error check; Unix PID-reuse SIGKILL; StdinWriter drops replies on full queue",
+          "level": 3
+        },
+        {
+          "id": "b-34-codexadapter-fresh-thread-fallback-drops-updated-instructions-promptaccepted-cancel-race-acpadapter-catalog-hardcodes-acp",
+          "text": "B-34. CodexAdapter fresh-thread fallback drops updated instructions & PromptAccepted cancel race; AcpAdapter catalog hardcodes \"acp\"",
+          "level": 3
+        },
+        {
+          "id": "b-35-retinue-speech-unbounded-silence-buffer-after-a-click-unvalidated-http-status-on-model-download-652-mb-hash-on-async-thread-needlers-leak",
+          "text": "B-35. retinue-speech: unbounded silence buffer after a click; unvalidated HTTP status on model download + 652 MB hash on async thread; needle.rs leak",
+          "level": 3
+        },
+        {
+          "id": "b-36-retinue-runtime-unix-shellrs-head-truncationutf-8-splitorphan-children-accountrs-aborts-on-banner-lines-hardcoded-windows-hostid",
+          "text": "B-36. retinue-runtime: Unix shell.rs head-truncation/UTF-8 split/orphan children; account.rs aborts on banner lines; hardcoded Windows host_id",
+          "level": 3
+        },
+        {
+          "id": "5-desktop-shell-appsdesktopsrc-tauri-bugs",
+          "text": "5. Desktop Shell (apps/desktop/src-tauri) Bugs",
+          "level": 2
+        },
+        {
+          "id": "b-37-daemon-supervisor-permanently-stops-retrying-after-a-single-failed-startdaemon",
+          "text": "B-37. Daemon supervisor permanently stops retrying after a single failed start_daemon",
+          "level": 3
+        },
+        {
+          "id": "b-38-daemon-bootstrap-stderr-pipe-deadlock",
+          "text": "B-38. Daemon bootstrap stderr pipe deadlock",
+          "level": 3
+        },
+        {
+          "id": "b-39-dictationcancel-still-transcribes-uploads-to-chatgpt-dictationstart-sticks-in-starting-on-spawn-failure",
+          "text": "B-39. dictation_cancel still transcribes & uploads to ChatGPT; dictation_start sticks in \"starting\" on spawn failure",
+          "level": 3
+        },
+        {
+          "id": "b-40-synchronous-file-dialogs-and-dictation-teardown-join-freeze-the-tauri-main-thread",
+          "text": "B-40. Synchronous file dialogs and dictation teardown join() freeze the Tauri main thread",
+          "level": 3
+        },
+        {
+          "id": "b-41-eventloop-cursor-regression-replaygap-reconnect-spin-updatesrs-racelinux-waste-harnessupdatesrs-orphan-grandchildren",
+          "text": "B-41. event_loop cursor regression, replay.gap reconnect spin, updates.rs race/Linux waste, harness_updates.rs orphan grandchildren",
+          "level": 3
+        },
+        {
+          "id": "6-frontend-appsdesktopsrc-bugs",
+          "text": "6. Frontend (apps/desktop/src) Bugs",
+          "level": 2
+        },
+        {
+          "id": "b-42-duplicate-esm-imports-break-vitewebconfigts-and-are-invisible-to-tsc",
+          "text": "B-42. Duplicate ESM imports break vite.web.config.ts and are invisible to tsc",
+          "level": 3
+        },
+        {
+          "id": "b-43-replaygap-discards-the-resynced-snapshot-in-retinue-web-and-remote-pwa",
+          "text": "B-43. replay.gap discards the resynced snapshot in Retinue Web and Remote PWA",
+          "level": 3
+        },
+        {
+          "id": "b-44-ctrlv-unconditionally-reads-the-native-image-clipboard-on-every-paste-racing-with-text-paste",
+          "text": "B-44. Ctrl+V unconditionally reads the native image clipboard on every paste, racing with text paste",
+          "level": 3
+        },
+        {
+          "id": "b-45-mergehydratedsession-clobbers-live-streaming-deltas-and-ignores-updated-session-metadata",
+          "text": "B-45. mergeHydratedSession clobbers live streaming deltas and ignores updated session metadata",
+          "level": 3
+        },
+        {
+          "id": "b-46-remote-pwa-freezes-non-newest-conversations-after-first-load-snaps-back-on-earlier-messages-and-leaks-event-listeners",
+          "text": "B-46. Remote PWA freezes non-newest conversations after first load, snaps back on \"Earlier messages\", and leaks event listeners",
+          "level": 3
+        },
+        {
+          "id": "b-47-terminalhubts-permanently-wedges-a-terminal-on-detach-during-gap-terminaldock-leaks-auto-spawn-guard-and-mutates-state-impurely",
+          "text": "B-47. terminalHub.ts permanently wedges a terminal on detach-during-gap; TerminalDock leaks auto-spawn guard and mutates state impurely",
+          "level": 3
+        },
+        {
+          "id": "b-48-usetasksts-side-effect-in-react-19-state-updater-triggers-redundant-tasklist-on-every-event-subbotsts-null-null-event-storm",
+          "text": "B-48. useTasks.ts side-effect in React 19 state updater triggers redundant task.list on every event; subbots.ts null === null event storm",
+          "level": 3
+        },
+        {
+          "id": "b-49-chatshowthinking-never-hydrates-on-startup-send-button-stays-disabled-for-local-file-only-sends-approveplan-sends-even-when-plan-mode-fails-to-disable",
+          "text": "B-49. chat.showThinking never hydrates on startup; Send button stays disabled for local-file-only sends; approvePlan sends even when Plan Mode fails to disable",
+          "level": 3
+        },
+        {
+          "id": "b-50-startup-fetchsnapshot-race-double-enter-false-error-on-draft-send-and-startup-rpcs-dropped-before-connected",
+          "text": "B-50. Startup fetchSnapshot race, double-Enter false error on draft send, and startup RPCs dropped before connected",
+          "level": 3
+        },
+        {
+          "id": "b-51-seven-invalid-border-radius-var--corner-css-declarations-sticky-error-cross-file-comment-leak-in-changesviewdiffbody-timermemory-leaks",
+          "text": "B-51. Seven invalid border-radius: var(--corner)); CSS declarations; sticky error & cross-file comment leak in ChangesView/DiffBody; timer/memory leaks",
+          "level": 3
+        }
+      ]
+    },
+    {
+      "id": "project/plans/cleanup-2026-12/plan",
+      "source": "docs/plans/cleanup-2026-12/plan.md",
+      "title": "Codebase Cleanup, Bug-Fix, Organization, and Performance Plan (2026-12-03)",
+      "section": "Plans & briefs",
+      "status": "Plan",
+      "sha256": "db392ad2eee03d9521aa2d39b394749778af5b2b4527274efb12221380686ed2",
+      "headings": [
+        {
+          "id": "global-constraints-never-violate",
+          "text": "Global Constraints (Never Violate)",
+          "level": 2
+        },
+        {
+          "id": "wave-0-pre-flight-coordination-15-min",
+          "text": "Wave 0 — Pre-Flight Coordination (~15 min)",
+          "level": 2
+        },
+        {
+          "id": "wave-1-security-critical-correctness-fixes",
+          "text": "Wave 1 — Security & Critical Correctness Fixes",
+          "level": 2
+        },
+        {
+          "id": "task-1a-daemon-permission-classifier-auto-resume-and-ceo-full-access-fixes",
+          "text": "Task 1A — Daemon Permission Classifier, Auto-Resume, and CEO Full-Access Fixes",
+          "level": 3
+        },
+        {
+          "id": "task-1b-fence-ownercomputer-cards-close-revoked-web-sockets-fix-ownercomputer-lifecycle-external-mcp-acls",
+          "text": "Task 1B — Fence owner_computer Cards, Close Revoked Web Sockets, Fix owner_computer Lifecycle & External MCP ACLs",
+          "level": 3
+        },
+        {
+          "id": "task-1c-network-dos-loopback-validation-log-path-privacy-connector-lockout-and-remote-shutdownoom-fixes",
+          "text": "Task 1C — Network DoS, Loopback Validation, Log-Path Privacy, Connector Lockout, and Remote Shutdown/OOM Fixes",
+          "level": 3
+        },
+        {
+          "id": "task-1d-storage-maintenance-query-correctness-fixes",
+          "text": "Task 1D — Storage Maintenance & Query Correctness Fixes",
+          "level": 3
+        },
+        {
+          "id": "task-1e-desktop-shell-supervisor-bootstrap-deadlock-dictation-cancel-and-async-dialogs",
+          "text": "Task 1E — Desktop Shell Supervisor, Bootstrap Deadlock, Dictation Cancel, and Async Dialogs",
+          "level": 3
+        },
+        {
+          "id": "task-1f-frontend-web-config-replaygap-resync-remote-pwa-terminalhub-usetasks-subbots-and-broken-css",
+          "text": "Task 1F — Frontend Web Config, replay.gap Resync, Remote PWA, terminalHub, useTasks, subbots, and Broken CSS",
+          "level": 3
+        },
+        {
+          "id": "wave-2-adapter-process-speech-runtime-remaining-frontend-bug-fixes",
+          "text": "Wave 2 — Adapter, Process, Speech, Runtime & Remaining Frontend Bug Fixes",
+          "level": 2
+        },
+        {
+          "id": "task-2a-process-crate-claude-adapter-reliability",
+          "text": "Task 2A — Process Crate & Claude Adapter Reliability",
+          "level": 3
+        },
+        {
+          "id": "task-2b-shared-sessioneventsink-codex-acp-adapter-reliability",
+          "text": "Task 2B — Shared SessionEventSink + Codex & ACP Adapter Reliability",
+          "level": 3
+        },
+        {
+          "id": "task-2c-speech-runtime-correctness",
+          "text": "Task 2C — Speech & Runtime Correctness",
+          "level": 3
+        },
+        {
+          "id": "task-2d-daemon-lock-ordering-cancel-safety-and-lifecycle-races",
+          "text": "Task 2D — Daemon Lock Ordering, Cancel Safety, and Lifecycle Races",
+          "level": 3
+        },
+        {
+          "id": "task-2e-frontend-core-shell-composer-terminaldock-and-review-fixes",
+          "text": "Task 2E — Frontend Core Shell, Composer, TerminalDock, and Review Fixes",
+          "level": 3
+        },
+        {
+          "id": "wave-3-build-speed-cargo-hygiene-test-infrastructure-acceleration",
+          "text": "Wave 3 — Build Speed, Cargo Hygiene & Test Infrastructure Acceleration",
+          "level": 2
+        },
+        {
+          "id": "task-3a-cargo-dependency-crate-hygiene",
+          "text": "Task 3A — Cargo Dependency & Crate Hygiene",
+          "level": 3
+        },
+        {
+          "id": "task-3b-daemon-librs-split-boxed-dispatch-real-test-modules-flake-elimination",
+          "text": "Task 3B — Daemon lib.rs Split, Boxed dispatch(), Real Test Modules & Flake Elimination",
+          "level": 3
+        },
+        {
+          "id": "task-3c-frontend-test-harness-consolidation-brokenduplicate-test-fixes",
+          "text": "Task 3C — Frontend Test Harness Consolidation & Broken/Duplicate Test Fixes",
+          "level": 3
+        },
+        {
+          "id": "task-3d-ci-workflows-release-scripts-evals-hygiene",
+          "text": "Task 3D — CI Workflows, Release Scripts & Evals Hygiene",
+          "level": 3
+        },
+        {
+          "id": "wave-4-daemon-storage-native-performance-boost",
+          "text": "Wave 4 — Daemon, Storage & Native Performance Boost",
+          "level": 2
+        },
+        {
+          "id": "task-4a-coalesce-thinkingdelta-eliminate-idle-100-ms-polling-replace-sessiondetail-over-fetches",
+          "text": "Task 4A — Coalesce ThinkingDelta, Eliminate Idle 100 ms Polling, Replace session_detail() Over-Fetches",
+          "level": 3
+        },
+        {
+          "id": "task-4b-storage-reader-scaling-connectorsql-maintenance-scans-schema-stamp",
+          "text": "Task 4B — Storage Reader Scaling, CONNECTOR_SQL, Maintenance Scans & Schema Stamp",
+          "level": 3
+        },
+        {
+          "id": "task-4c-lazy-endpoint-minting-concurrent-prewarm-offload-blocking-io-direct-web-serialization",
+          "text": "Task 4C — Lazy Endpoint Minting, Concurrent Prewarm, Offload Blocking I/O, Direct Web Serialization",
+          "level": 3
+        },
+        {
+          "id": "task-4d-native-shell-cold-launch-claude-spawn-runtime-probes-acp-catalog-speech-memory",
+          "text": "Task 4D — Native Shell Cold Launch, Claude Spawn, Runtime Probes, ACP Catalog & Speech Memory",
+          "level": 3
+        },
+        {
+          "id": "wave-5-frontend-performance-bundle-diet",
+          "text": "Wave 5 — Frontend Performance & Bundle Diet",
+          "level": 2
+        },
+        {
+          "id": "task-5a-bundle-diet-lazy-screens",
+          "text": "Task 5A — Bundle Diet & Lazy Screens",
+          "level": 3
+        },
+        {
+          "id": "task-5b-react-compiler-restoration-ipc-multiplexing-applyevent",
+          "text": "Task 5B — React Compiler Restoration, IPC Multiplexing & applyEvent",
+          "level": 3
+        },
+        {
+          "id": "task-5c-streaming-markdown-large-list-companion-rendering",
+          "text": "Task 5C — Streaming Markdown, Large List & Companion Rendering",
+          "level": 3
+        },
+        {
+          "id": "task-5d-dead-ui-modules-css-consolidation",
+          "text": "Task 5D — Dead UI Modules & CSS Consolidation",
+          "level": 3
+        },
+        {
+          "id": "wave-6-structural-organization-shared-helpers-documentation-sync",
+          "text": "Wave 6 — Structural Organization, Shared Helpers & Documentation Sync",
+          "level": 2
+        },
+        {
+          "id": "task-6a-split-cratesretinue-storagesrclibrs-13542-lines",
+          "text": "Task 6A — Split crates/retinue-storage/src/lib.rs (13,542 Lines)",
+          "level": 3
+        },
+        {
+          "id": "task-6b-daemon-adapter-helper-deduplication",
+          "text": "Task 6B — Daemon & Adapter Helper Deduplication",
+          "level": 3
+        },
+        {
+          "id": "task-6c-split-apptsx-unify-frontend-bridges-deduplicate-ui-helpers-split-fixturebridgets",
+          "text": "Task 6C — Split App.tsx, Unify Frontend Bridges, Deduplicate UI Helpers & Split fixtureBridge.ts",
+          "level": 3
+        },
+        {
+          "id": "task-6d-documentation-broken-links-and-skill-synchronization",
+          "text": "Task 6D — Documentation, Broken Links, and Skill Synchronization",
+          "level": 3
+        },
+        {
+          "id": "summary-top-10-highest-payoff-changes-wave-timings",
+          "text": "Summary: Top 10 Highest-Payoff Changes & Wave Timings",
+          "level": 2
+        },
+        {
+          "id": "ten-changes-with-the-biggest-payoff",
+          "text": "Ten Changes With the Biggest Payoff",
+          "level": 3
+        },
+        {
+          "id": "estimated-duration-by-wave",
+          "text": "Estimated Duration by Wave",
+          "level": 3
+        },
+        {
+          "id": "proposed-claudeskillsretinue-development-updates-deferred-read-only-scope-this-turn",
+          "text": "Proposed .claude/skills/retinue-development/ Updates (Deferred — Read-Only Scope This Turn)",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/plans/cleanup-2026-12/inventory",
+      "source": "docs/plans/cleanup-2026-12/inventory.md",
+      "title": "Codebase Inventory (2026-12-03)",
+      "section": "Plans & briefs",
+      "status": "Plan",
+      "sha256": "361dc34f7077b575ac5f6b1904591f435460a4c23198617166e1a3043d723e24",
+      "headings": [
+        {
+          "id": "1-size-by-area-tracked-files",
+          "text": "1. Size by Area (Tracked Files)",
+          "level": 2
+        },
+        {
+          "id": "2-largest-files",
+          "text": "2. Largest Files",
+          "level": 2
+        },
+        {
+          "id": "largest-non-test-source-files-rs-ts-tsx-css-excluding-appssite-marketing-site",
+          "text": "Largest Non-Test Source Files (.rs, .ts, .tsx, .css, excluding apps/site marketing site)",
+          "level": 3
+        },
+        {
+          "id": "largest-test-files-and-generated-artifacts",
+          "text": "Largest Test Files and Generated Artifacts",
+          "level": 3
+        },
+        {
+          "id": "3-slowest-test-files-and-heaviest-crates-to-build",
+          "text": "3. Slowest Test Files and Heaviest Crates to Build",
+          "level": 2
+        },
+        {
+          "id": "measurement-method-safe-read-only",
+          "text": "Measurement Method (Safe / Read-Only)",
+          "level": 3
+        },
+        {
+          "id": "measured-slowest-frontend-script-tests",
+          "text": "Measured Slowest Frontend & Script Tests",
+          "level": 3
+        },
+        {
+          "id": "heaviest-rust-crates-to-build-slowest-rust-tests",
+          "text": "Heaviest Rust Crates to Build & Slowest Rust Tests",
+          "level": 3
+        },
+        {
+          "id": "4-duplicated-helpers",
+          "text": "4. Duplicated Helpers",
+          "level": 2
+        },
+        {
+          "id": "rust-crates-and-appsdesktopsrc-tauri",
+          "text": "Rust (crates/ and apps/desktop/src-tauri)",
+          "level": 3
+        },
+        {
+          "id": "typescript-appsdesktopsrc-scripts-scripts",
+          "text": "TypeScript (apps/desktop/src) & Scripts (scripts/)",
+          "level": 3
+        },
+        {
+          "id": "5-dead-exports-dead-modules-and-obsolete-scriptsdocs",
+          "text": "5. Dead Exports, Dead Modules, and Obsolete Scripts/Docs",
+          "level": 2
+        },
+        {
+          "id": "dead-modules-crates",
+          "text": "Dead Modules & Crates",
+          "level": 3
+        },
+        {
+          "id": "dead-code-blocks-unused-exports-inside-live-files",
+          "text": "Dead Code Blocks & Unused Exports Inside Live Files",
+          "level": 3
+        },
+        {
+          "id": "6-unused-duplicate-and-bloated-dependencies",
+          "text": "6. Unused, Duplicate, and Bloated Dependencies",
+          "level": 2
+        },
+        {
+          "id": "cargo-cargotoml-member-crates",
+          "text": "Cargo (Cargo.toml & Member Crates)",
+          "level": 3
+        },
+        {
+          "id": "npm-packagejson-appsdesktoppackagejson",
+          "text": "npm (package.json & apps/desktop/package.json)",
+          "level": 3
+        },
+        {
+          "id": "7-tests-that-prove-nothing-duplicate-each-other-or-are-broken",
+          "text": "7. Tests That Prove Nothing, Duplicate Each Other, or Are Broken",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "project/plans/expansion-plan-v3",
       "source": "docs/plans/expansion-plan-v3.md",
       "title": "Expansion plan v3: the connector",
@@ -10746,6 +12106,106 @@
           "id": "order-and-checks",
           "text": "Order and checks",
           "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/plans/cleanup-2026-12/performance",
+      "source": "docs/plans/cleanup-2026-12/performance.md",
+      "title": "Performance Audit and Hot Paths (2026-12-03)",
+      "section": "Plans & briefs",
+      "status": "Plan",
+      "sha256": "43431d11e79435ac86a1a986f8acbbcae7418fb575512215e913145712e00ff7",
+      "headings": [
+        {
+          "id": "1-daemon-hot-paths",
+          "text": "1. Daemon Hot Paths",
+          "level": 2
+        },
+        {
+          "id": "p-01-systemic-sessiondetail-over-fetching-where-sessionbrief-sessionexists-suffices",
+          "text": "P-01. Systemic session_detail() over-fetching where session_brief() / session_exists() suffices",
+          "level": 3
+        },
+        {
+          "id": "p-02-uncoalesced-thinkingdelta-2-synchronousfull-sqlite-commits-per-thinking-token",
+          "text": "P-02. Uncoalesced ThinkingDelta (2 synchronous=FULL SQLite commits per thinking token)",
+          "level": 3
+        },
+        {
+          "id": "p-03-idle-100-ms-polling-and-per-token-locksqlite-thrashing-in-forwardeventswithtimeouts",
+          "text": "P-03. Idle 100 ms polling and per-token lock/SQLite thrashing in forward_events_with_timeouts",
+          "level": 3
+        },
+        {
+          "id": "p-04-storage-writer-lock-contention-discarded-toolsjson-blobs-and-unindexed-maintenance-scans",
+          "text": "P-04. Storage writer-lock contention, discarded tools_json blobs, and unindexed maintenance scans",
+          "level": 3
+        },
+        {
+          "id": "p-05-daemon-startup-pre-ready-latency",
+          "text": "P-05. Daemon startup & pre-ready latency",
+          "level": 3
+        },
+        {
+          "id": "p-06-event-fan-out-serialization-workspace-wide-serdejsonarbitraryprecision",
+          "text": "P-06. Event fan-out serialization & workspace-wide serde_json/arbitrary_precision",
+          "level": 3
+        },
+        {
+          "id": "p-07-adapter-process-runtime-speech-hook-tauri-shell-hot-paths",
+          "text": "P-07. Adapter, Process, Runtime, Speech, Hook & Tauri Shell Hot Paths",
+          "level": 3
+        },
+        {
+          "id": "2-frontend-window-hot-paths",
+          "text": "2. Frontend / Window Hot Paths",
+          "level": 2
+        },
+        {
+          "id": "p-08-monolithic-apptsx-4026-lines-applyevent-os-m-churn-on-every-token-and-unhandled-event",
+          "text": "P-08. Monolithic App.tsx (4,026 lines) + applyEvent O(S + M) churn on every token and unhandled event",
+          "level": 3
+        },
+        {
+          "id": "p-09-react-compiler-silently-disabled-on-9-hot-components-containing-try-finally",
+          "text": "P-09. React Compiler silently disabled on 9 hot components containing try ... finally",
+          "level": 3
+        },
+        {
+          "id": "p-10-safemarkdowntsx-on²-re-parsing-during-streaming",
+          "text": "P-10. SafeMarkdown.tsx O(N²) re-parsing during streaming",
+          "level": 3
+        },
+        {
+          "id": "p-11-unvirtualized-large-lists-per-delta-recomputation-conversationspanel-diffbody-tasksview-companion",
+          "text": "P-11. Unvirtualized large lists & per-delta recomputation (ConversationsPanel, DiffBody, TasksView, Companion)",
+          "level": 3
+        },
+        {
+          "id": "p-12-tauri-ipc-daemon-event-listener-fan-out-1220-duplicate-native-listeners",
+          "text": "P-12. Tauri IPC daemon-event listener fan-out (12–20+ duplicate native listeners)",
+          "level": 3
+        },
+        {
+          "id": "p-13-production-bundle-size-index-djr6i2nxjs-202-mb-dist-web-255-mb-webremote-non-lazy-snapshot",
+          "text": "P-13. Production bundle size (index-DJR6i2nX.js = 2.02 MB; dist-web = 2.55 MB) & Web/Remote non-lazy snapshot",
+          "level": 3
+        },
+        {
+          "id": "3-build-and-test-execution-hot-paths",
+          "text": "3. Build and Test Execution Hot Paths",
+          "level": 2
+        },
+        {
+          "id": "p-14-rust-daemon-compilelink-bottleneck-499-mb-pdb-925-mb-test-binary-110-mb-single-cgu",
+          "text": "P-14. Rust daemon compile/link bottleneck (499 MB PDB, 92.5 MB test binary, 110 MB single CGU)",
+          "level": 3
+        },
+        {
+          "id": "p-15-vitest-suite-bottlenecks-85-duplicate-tauri-mocks-unmocked-1544-icon-lucide-import-mounts",
+          "text": "P-15. Vitest suite bottlenecks (85 duplicate tauri mocks, unmocked 1,544-icon lucide import, <StrictMode><App /> mounts)",
+          "level": 3
         }
       ]
     },
@@ -25741,6 +27201,41 @@
       ]
     },
     {
+      "id": "project/releases/0.2.0-beta.21",
+      "source": "docs/releases/0.2.0-beta.21.md",
+      "title": "Retinue 0.2.0-beta.21",
+      "section": "Release notes",
+      "status": "Release note",
+      "sha256": "6ae7fbd551b4e74561192c4503609a43d5d9b06f5f37e4f8dd184850d5215a85",
+      "headings": [
+        {
+          "id": "a-new-installer",
+          "text": "A new installer",
+          "level": 2
+        },
+        {
+          "id": "coding-agent-updates-lined-up",
+          "text": "Coding-agent updates, lined up",
+          "level": 2
+        },
+        {
+          "id": "approval-cards-that-can-no-longer-be-answered-clear-themselves",
+          "text": "Approval cards that can no longer be answered clear themselves",
+          "level": 2
+        },
+        {
+          "id": "your-first-message-stays-put",
+          "text": "Your first message stays put",
+          "level": 2
+        },
+        {
+          "id": "safer-under-the-hood",
+          "text": "Safer under the hood",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "project/releases/0.2.0-beta.3",
       "source": "docs/releases/0.2.0-beta.3.md",
       "title": "Retinue 0.2.0-beta.3",
@@ -26206,7 +27701,7 @@
       "title": "Remote mode: threat model",
       "section": "Remote specifications",
       "status": "Remote specification",
-      "sha256": "40eebbafa8aee16047c6131bc2f2b83b614fc036b2d54501c402c7729229284b",
+      "sha256": "ad4109d8e9554fd26edcc1c86548f151d3c08aea00b4b6bb42e9209cfb5abb94",
       "headings": [
         {
           "id": "1-the-core-fact",
@@ -26334,8 +27829,8 @@
           "level": 2
         },
         {
-          "id": "20-pi-with-keys-held-by-retinue-16-november-2026",
-          "text": "20. Pi, with keys held by Retinue (16 November 2026)",
+          "id": "20-pi-with-keys-held-by-retinue-16-november-2026-retired-3-december-2026",
+          "text": "20. Pi, with keys held by Retinue (16 November 2026) — retired 3 December 2026",
           "level": 2
         },
         {
@@ -26366,6 +27861,11 @@
         {
           "id": "26-retinue-web-the-main-window-in-a-local-browser-28-november-2026",
           "text": "26. Retinue Web: the main window in a local browser (28 November 2026)",
+          "level": 2
+        },
+        {
+          "id": "27-in-app-coding-agent-sign-in-3-december-2026",
+          "text": "27. In-app coding-agent sign-in (3 December 2026)",
           "level": 2
         }
       ]

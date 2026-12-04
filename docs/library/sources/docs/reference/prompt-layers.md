@@ -8,10 +8,10 @@
 
 | Layer | What it is | When it is sent | Cap | Built by |
 |---|---|---|---|---|
-| Instructions | The `<retinue_team>` string: identity, the trust and evidence paragraph, role, user, project (with `.retinue.json`), team rules, brief lines, renderer contract, side-conversation or automation rules, workplace and personality | once per provider session, and again when the text changes (the hash restarts the session) | no fixed cap; about 9,000 characters for an ordinary bot (report 09 measured about 7,800 before wave 3 added the trust paragraph) | `team.rs` `runtime_instructions_in` |
+| Instructions | The `<retinue_team>` string: identity, the trust and evidence paragraph, role, user, project (with `.retinue.json`), team rules, brief lines, the to-do paragraph, renderer contract, side-conversation or automation rules, workplace and personality | once per provider session, and again when the text changes (the hash restarts the session) | no fixed cap; about 9,000 characters for an ordinary bot (report 09 measured about 7,800 before wave 3 added the trust paragraph) | `team.rs` `runtime_instructions_in` |
 | Connector lines | one line per enabled connector | with the instructions | small | `connectors::instructions` |
 | Per-turn blocks | setup failure, handover, recap, the CEO's knowledge, the memory catalog, this turn's memory recall, the skills index, the carried plan, referenced conversations, the reply snapshot, a chosen command's directive, the annotations, and the owner's words | every turn | see the table below | `main.rs` `session_prompt_impl` |
-| Tool schemas | `list_blobs`, `list_conversations`, `message_blob`, the schedule and task tools, `ask_user`, `request_secret`, the vault, memory, skills, docs, connectors, the sub-bot tools and the CEO's tools; plus the three app-owned MCP servers and the owner's connectors | with the session | per tool | `team::tools` and each tool's module |
+| Tool schemas | `list_blobs`, `list_conversations`, `message_blob`, the schedule and task tools, `ask_user`, `request_secret`, `update_todos`, the vault, memory, skills, docs, connectors, the sub-bot tools and the CEO's tools; plus the three app-owned MCP servers and the owner's connectors | with the session | per tool | `team::tools` and each tool's module |
 | Outside results | the browser, the linked computer, the owner's computer and a connector's answer, wrapped in `<retinue_tool_result source="…">` | with the tool result | the tool's own cap first | `mcp_bridge.rs` `outside_result`, `wrapped_outside` |
 
 ## The per-turn blocks and their caps
@@ -62,7 +62,8 @@ annotations, the owner's words
 - **Evidence.** A claim that something was changed, fixed, tested or finished needs a result the bot saw. A failed or partial read proves nothing about what is not in it. On a side conversation or an unattended run, `(pass)` may only stand for a check that actually ran.
 - **Permissions.** The app asks with its own approval card; a bot does not ask in chat for permission to run a tool or edit a file. Choices are not permissions, so the CEO's "ask before hiring" rule still stands beside it: hiring is a choice the owner makes.
 - **The brief lines.** One constant, `BRIEF_LINES` (`team.rs`), is interpolated into the instruction and used by every brief tool, so the prompt and the schemas cannot drift.
-- **A helper sub-bot** is not given the chart, table, `openui`, task-list or reply-style blocks, because its reply goes to the bot that started it, not to a screen. It is told who reads it instead.
+- **The to-do paragraph (3 December 2026).** Every bot, on every coding agent, is told in under 80 words to write a to-do list first for any task with more than one step, keep exactly one item in progress, and update it as each step starts and finishes; it names the tool that agent has (`TodoWrite`, `update_plan`, `todowrite`, or "your own plan tool if it has one, otherwise Retinue's `update_todos`"). `agents.todoInstruction` off removes it, and a bot whose own instructions already ask for a list is not told twice. The list is the window's `TurnPlan`, fed by `session.plan`.
+- **A helper sub-bot** is not given the chart, table, `openui` or reply-style blocks, because its reply goes to the bot that started it, not to a screen. It is told who reads it instead. It **is** given the to-do paragraph: it is a bot too, and its conversation can be opened and read.
 - **`ask_user`** is described with its "when": a decision with a few known options is offered as choices, two to six of them, and the owner may still answer in their own words.
 
 ## Tests that pin this page
@@ -78,5 +79,7 @@ annotations, the owner's words
 | `.retinue.json` is instructions only once its exact content is trusted | `team_p7_tests.rs::w3_project_instructions_are_said_to_be_the_owners_only_once_trusted` |
 | The brief sentence carries the one constant | `team_p7_tests.rs::p7_instructions_ask_for_checked_reports_and_a_pass_reply`, `p7_every_brief_tool_names_the_same_lines` |
 | The context-first order is behind a setting that is off by default | `main.rs::the_context_first_prompt_order_is_a_setting_that_is_off_by_default` |
+| Every coding agent is told which to-do tool it has, and the setting turns it off | `team_p7_tests.rs::every_coding_agent_is_told_which_todo_tool_to_use_and_the_setting_turns_it_off` |
+| `update_todos` writes the caller's running turn and refuses anything else | `wave2_tests.rs::update_todos_writes_the_callers_running_turn_and_refuses_everything_else` |
 | Outside results are wrapped, and Retinue's own are not | `mcp_bridge.rs::results_from_outside_retinue_are_wrapped_as_data_and_its_own_are_not` |
 | A closing tag in any case cannot end the wrapper | `mcp_bridge.rs::the_wrapper_defuses_every_closing_tag_and_keeps_other_text_whole` |

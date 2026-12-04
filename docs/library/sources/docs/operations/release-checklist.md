@@ -2,7 +2,7 @@
 
 > **What this is:** The checklist for each Retinue release: gates, publishing, digests, clean-up and open release items.
 > **Status:** current
-> **Last updated:** 2026-11-17
+> **Last updated:** 2026-12-04
 
 **Two refusals added on 17 November 2026 (wave 3, `docs/plans/nod-adoption-plan.md`, release safety).**
 The **Release build** workflow now starts with a `require-ci` job: it refuses to build unless
@@ -24,6 +24,10 @@ Versions read from this worktree: root `package.json`, `package-lock.json`, `app
 ## Release command
 
 **Last step of every release: clean up.** Once the release is published and its asset digests match, remove the build worktree and its `target` and any reviewed lane worktrees, as set out in the 14 October 2026 amendment in `AGENTS.md` (remove the `node_modules` junction first, as a link). Note the space recovered in the release entry below.
+
+## Installer check (3 December 2026)
+
+The in-app update is now a **quiet** install, so nothing on screen reports a failure; the update marker and Retinue's own dialog carry it (`docs/operations/updater.md`). Before publishing, run `npm run installer:smoke` on a built installer: **the installer still installs, updates over itself and uninstalls**, and the owner's desktop shortcut, install location and start-with-Windows value are untouched. It needs an interactive desktop and a Retinue that is not running, so it is never CI. Then one real update on the release machine: install the previous beta, click update, confirm the window closes and reopens on the new version, and confirm `%LOCALAPPDATA%\Retinue\update-in-progress.json` is gone afterwards.
 
 
 Status: **done for 0.2.0-beta.20**. The [v0.2.0-beta.20](https://github.com/sico-vibes/retinue/releases/tag/v0.2.0-beta.20) prerelease was published on 2 December 2026 from release commit `83686750` on `main` (fix `cfe3f9a7`): the window no longer re-joins the assistant rows the daemon splits. Beta.19 fixed storage (a turn's assistant text is split at a steer or a tool call) but `applyEvent` in `apps/desktop/src/types.ts` looked an unseen row id up by turn and role and appended the new block to the bubble before it, so a reply still read "…behind it.Got the landscape:…". A real row id now decides; the synthetic `stream:` id keeps the old path so a persisted row still replaces the optimistic one. Existing conversations needed no re-running, because their rows were always stored apart. Everything in beta.19 is included. CI run 46971469681 on `83686750` passed every job; Release build run 46973338129 passed `require-ci`, `build` and `linux`. Windows `.sig` made locally with `@tauri-apps/cli@1 signer sign` (428 bytes); published by `scripts/release-windows.ps1 -SkipBuild -BundleDir … -LinuxBundleDir …` after a clean `-DryRun` (whose placeholder AppImage `.sig` was deleted first). Installer SHA-256 `e4a4e092164c2a8f47b95eae7eb66d4cb19005b0b1083c8890907efab8e905cf`; `.sig` `ee7ba9a3…`, AppImage `57420c9c…`, updater archive `b425445b…` (and its `.sig` `ba0529fc…`), deb `e6a3ca9a…`, rpm `c9a3db14…`; every GitHub digest equals the local file, `SHA256SUMS.txt` (`47e2dc19…`, 741 bytes, uploaded by hand) lists all seven, and both the release's and `channel-beta`'s `latest.json` offer 0.2.0-beta.20. The release note was staged before `docs:build` this time, so the library (489 documents) saw it and the inventory check passed first time. Local gates before the push: typecheck, format, the full Vitest run (1,950 passed, 1 skipped) including the new split-row test, which fails without the guard. Not checked: installing either build, the in-app update, and the fix in the running window (the gate is the test plus the owner's own screenshot).
