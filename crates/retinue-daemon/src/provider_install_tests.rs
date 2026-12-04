@@ -278,7 +278,13 @@ fn the_provider_table_is_what_the_design_says() {
 async fn a_provider_without_a_digest_story_answers_a_link_and_nothing_else() {
     let _lock = lock().await;
     let (st, _rx, data) = state_with_data("link");
+    // Grok Build answers a link only where no `grok` is installed: an installed
+    // copy is updated by its own `grok update` (see the adopt tests below).
+    let grok_installed = retinue_runtime::find_on_path("grok").is_some();
     for provider in ["grok", "antigravity"] {
+        if provider == "grok" && grok_installed {
+            continue;
+        }
         let reply = agent_install::plan_reply(&st, provider).await.unwrap();
         let plan = &reply["plan"];
         assert_eq!(plan["mode"], "link", "{provider}");
@@ -288,7 +294,7 @@ async fn a_provider_without_a_digest_story_answers_a_link_and_nothing_else() {
         assert!(!data.join("agents").exists(), "{provider} wrote nothing");
     }
     // An install of a link-only provider is refused with its own sentence.
-    let refused = agent_install::rpc(&st, "runtime.install", &json!({"provider": "grok", "confirm": true})).await.unwrap_err();
+    let refused = agent_install::rpc(&st, "runtime.install", &json!({"provider": "antigravity", "confirm": true})).await.unwrap_err();
     assert_eq!(refused.0, axum::http::StatusCode::CONFLICT);
     assert!(refused.1.message.contains("Open its install page"), "{}", refused.1.message);
     let _ = std::fs::remove_dir_all(&data);
@@ -350,7 +356,8 @@ async fn a_managed_install_downloads_checks_and_publishes_a_receipt() {
     assert_eq!(settings[&auto_key], Value::Null, "auto-update is off by default");
     assert_eq!(crate::validate_setting(&consent_key, &json!({})).unwrap_err().1.code, "invalid_argument");
 
-    // The event carries provider, phase, version and bytes, and nothing else.
+    // The event carries provider, phase, version, bytes and the installer's
+    // latest line, and nothing else.
     let mut phases = Vec::new();
     while let Ok(event) = rx.try_recv() {
         if event.event_type != agent_install::EVENT {
@@ -358,7 +365,7 @@ async fn a_managed_install_downloads_checks_and_publishes_a_receipt() {
         }
         let mut keys: Vec<String> = event.payload.as_object().unwrap().keys().cloned().collect();
         keys.sort();
-        assert_eq!(keys, ["bytesDone", "bytesTotal", "phase", "provider", "version"], "{}", event.payload);
+        assert_eq!(keys, ["bytesDone", "bytesTotal", "line", "phase", "provider", "version"], "{}", event.payload);
         let text = event.payload.to_string();
         assert!(!text.contains("http"), "an event never names a URL: {text}");
         assert!(!text.contains(&data.display().to_string()), "an event never names a path: {text}");
@@ -718,10 +725,14 @@ fn the_owner_of_an_install_is_read_from_its_path() {
     let winget_command = agent_install::adopt_command(row, &winget);
     assert!(winget_command.refusal.is_some_and(|sentence| sentence.contains("WinGet")));
     // An npm global install under the user's profile runs npm itself.
+    // It names the global folder the copy lives in, so the update lands on that
+    // copy and not wherever the daemon's own npm would put it (T3 Code does too).
     let npm_command = agent_install::adopt_command(row, &npm);
     if retinue_runtime::resolve_command("npm").is_some() {
         assert_eq!(npm_command.refusal, None);
-        assert_eq!(npm_command.args, vec!["install".to_owned(), "-g".to_owned(), "@anthropic-ai/claude-code@latest".to_owned()]);
+        let tail: Vec<&str> = npm_command.args.iter().map(String::as_str).rev().take(6).collect::<Vec<_>>().into_iter().rev().collect();
+        let prefix = npm.parent().unwrap().to_string_lossy().into_owned();
+        assert_eq!(tail, vec!["install", "-g", "--prefix", prefix.as_str(), "--allow-scripts=@anthropic-ai/claude-code", "@anthropic-ai/claude-code@latest"]);
     } else {
         assert!(npm_command.refusal.is_some_and(|sentence| sentence.contains("npm")));
     }
@@ -732,7 +743,9 @@ fn an_installs_owner_is_read_the_same_way_with_unix_paths() {
     // Whichever platform runs this test reads the same shapes: bun and npm under
     // the home folder, and a distro install under /usr or /opt.
     for (path, owner) in [
-        ("/home/someone/.bun/bin/claude", "npm"),
+        ("/home/someone/.bun/bin/claude", "bun"),
+        ("/home/someone/.local/share/pnpm/codex", "pnpm"),
+        ("/home/someone/.volta/bin/codex", "volta"),
         ("/home/someone/.npm-global/bin/codex", "npm"),
         ("/usr/local/lib/node_modules/opencode/bin/opencode", "system"),
         ("/opt/claude/claude", "system"),
@@ -740,6 +753,90 @@ fn an_installs_owner_is_read_the_same_way_with_unix_paths() {
     ] {
         assert_eq!(agent_install::classify(&PathBuf::from(path)), owner, "{path}");
     }
+}
+
+/// The 4 December 2026 bug: Codex installed by npm on Windows was refused as a
+/// "system-wide" install, because the plan classified the `node.exe` its shim
+/// launches (under Program Files) rather than the shim PATH found.
+#[test]
+fn an_npm_shim_is_classified_where_path_found_it_not_where_node_lives() {
+    let shim = PathBuf::from("C:/Users/someone/AppData/Roaming/npm/codex.cmd");
+    let node = PathBuf::from("C:/Program Files/nodejs/node.exe");
+    assert_eq!(agent_install::classify(&shim), "npm");
+    assert_eq!(agent_install::classify(&node), "system", "what a shim launches says nothing about who installed the CLI");
+    let row = agent_install::ROWS.iter().find(|row| row.provider == "codex").unwrap();
+    let command = agent_install::adopt_command(row, &shim);
+    if retinue_runtime::resolve_command("npm").is_some() {
+        assert_eq!(command.refusal, None, "an npm install of Codex is updated with npm");
+        assert!(command.args.iter().any(|arg| arg == "@openai/codex@latest"), "{:?}", command.args);
+    }
+}
+
+#[test]
+fn each_cli_s_own_updater_runs_only_on_the_copy_its_installer_made() {
+    let home = if cfg!(windows) { "C:/Users/someone" } else { "/home/someone" };
+    let row = |provider: &str| agent_install::ROWS.iter().find(|row| row.provider == provider).unwrap();
+    // Claude Code's native installer: `claude update`.
+    let claude = agent_install::adopt_command(row("claude"), &PathBuf::from(format!("{home}/.local/bin/claude.exe")));
+    assert_eq!((claude.refusal, claude.args.clone()), (None, vec!["update".to_owned()]));
+    // A copy somewhere Retinue cannot name is refused, not guessed at.
+    let stray = agent_install::adopt_command(row("claude"), &PathBuf::from(format!("{home}/tools/claude.exe")));
+    assert!(stray.refusal.is_some_and(|sentence| sentence.contains("cannot tell")), "{:?}", stray.refusal);
+    // Codex's standalone install finds itself through CODEX_HOME.
+    let codex = agent_install::adopt_command(row("codex"), &PathBuf::from(format!("{home}/.codex/packages/standalone/0.174.0/codex.exe")));
+    assert_eq!(codex.args, vec!["update".to_owned()]);
+    assert_eq!(codex.env, vec![("CODEX_HOME", Some(format!("{home}/.codex")))]);
+    // OpenCode's curl installer: the method named, HOME at the copy it replaces.
+    let opencode = agent_install::adopt_command(row("opencode"), &PathBuf::from(format!("{home}/.opencode/bin/opencode")));
+    assert_eq!(opencode.args, vec!["upgrade".to_owned(), "--method".to_owned(), "curl".to_owned()]);
+    assert_eq!(opencode.env, vec![("HOME", Some(home.to_owned()))]);
+    // Antigravity has no updater Retinue may run.
+    let agy = agent_install::adopt_command(row("antigravity"), &PathBuf::from(format!("{home}/AppData/Local/agy/agy.exe")));
+    assert!(agy.refusal.is_some());
+}
+
+#[test]
+fn grok_build_updates_itself_and_a_script_install_keeps_its_home() {
+    let row = agent_install::ROWS.iter().find(|row| row.provider == "grok").unwrap();
+    let home = std::env::temp_dir().join(format!("retinue-grok-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(home.join("bin")).unwrap();
+    std::fs::create_dir_all(home.join("downloads")).unwrap();
+    let exe = home.join("bin").join(if cfg!(windows) { "grok.exe" } else { "grok" });
+    std::fs::write(&exe, b"").unwrap();
+    let script = agent_install::adopt_command(row, &exe);
+    assert_eq!(script.refusal, None);
+    assert_eq!(script.args, vec!["update".to_owned()]);
+    let grok_home = script.env.iter().find(|(key, _)| *key == "GROK_HOME").and_then(|(_, value)| value.clone()).map(PathBuf::from);
+    assert_eq!(grok_home.map(|path| path.canonicalize().unwrap()), Some(home.canonicalize().unwrap()));
+    assert!(script.env.contains(&("npm_config_allow_scripts", Some("@xai-official/grok".to_owned()))));
+    assert!(script.env.contains(&("npm_config_user_agent", None)), "a caller's npm user agent is removed");
+    // An npm install is still Grok's own updater's to update, without a home.
+    let npm = agent_install::adopt_command(row, &PathBuf::from("C:/Users/someone/AppData/Roaming/npm/grok.cmd"));
+    assert_eq!(npm.args, vec!["update".to_owned()]);
+    assert!(!npm.env.iter().any(|(key, _)| *key == "GROK_HOME"));
+    // A system-wide copy is never touched.
+    let system = agent_install::adopt_command(row, &PathBuf::from(if cfg!(windows) { "C:/Program Files/grok/grok.exe" } else { "/usr/bin/grok" }));
+    assert!(system.refusal.is_some());
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn the_installer_s_progress_is_its_latest_clean_line() {
+    // A progress bar redraws one line with \r; the latest redraw is the line.
+    let (lines, rest) = agent_install::split_output_lines("", "added 1 package\r 10% \r 42% ");
+    assert_eq!(lines, vec!["added 1 package".to_owned(), " 10% ".to_owned()]);
+    assert_eq!(rest, " 42% ");
+    // Colours and cursor moves are removed; a line cut inside an escape waits.
+    assert_eq!(agent_install::progress_line("\u{1b}[32m✓\u{1b}[0m  Downloaded   2.1.340"), Some("✓ Downloaded 2.1.340".to_owned()));
+    assert_eq!(agent_install::progress_line("Installing \u{1b}[3"), None);
+    assert_eq!(agent_install::progress_line("   "), None);
+    let long = agent_install::progress_line(&"x".repeat(500)).unwrap();
+    assert_eq!(long.chars().count(), 200);
+    assert!(long.ends_with('…'));
+    // A failure shows the line naming the error, not the hint after it.
+    let reason = agent_install::failure_line("Error: EACCES: permission denied\nTry running claude doctor\n", "Checking for updates\n");
+    assert_eq!(reason, "Error: EACCES: permission denied");
+    assert_eq!(agent_install::failure_line("", "one\nlast words\n"), "last words");
 }
 
 #[test]
@@ -971,6 +1068,7 @@ async fn a_check_lists_only_an_installed_copy_that_is_older() {
         "mode": "manage",
         "canUpdate": true,
         "blocked": "needs_consent",
+        "reason": null,
         "consentHost": "api.github.com",
     }]), "{answer}");
 

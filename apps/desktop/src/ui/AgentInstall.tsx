@@ -69,6 +69,10 @@ export function jobLine(job: InstallJob): string {
 /** Who owns the owner's own copy, in words. */
 export function ownerWords(owner: string | null): string {
   if (owner === 'npm') return 'npm'
+  if (owner === 'pnpm') return 'pnpm'
+  if (owner === 'bun') return 'bun'
+  if (owner === 'yarn') return 'yarn'
+  if (owner === 'volta') return 'Volta'
   if (owner === 'winget') return 'WinGet'
   if (owner === 'own') return 'its own updater'
   if (owner === 'system') return 'a system-wide package manager'
@@ -213,7 +217,8 @@ export function AgentInstallDialog({ provider, found, onClose, onChanged }: { pr
       </>}
       {job && <div className={`agent-install-job${job.phase === 'failed' ? ' failed' : ''}`} role="status">
         {job.phase === 'done' ? <Check size={15} aria-hidden="true" /> : job.phase === 'failed' || job.phase === 'cancelled' ? <TriangleAlert size={15} aria-hidden="true" /> : <RefreshCw size={15} className="spinning" aria-hidden="true" />}
-        <span>{jobLine(job)}{job.phase === 'failed' && job.line ? <small>{job.line}</small> : null}</span>
+        {/* While the owner's own installer runs, its latest line shows under "Installing", as in T3 Code. */}
+        <span>{jobLine(job)}{(job.phase === 'failed' || job.phase === 'installing') && job.line ? <small className="agent-install-line" title={job.line}>{job.line}</small> : null}</span>
         {job.phase === 'downloading' && job.bytesTotal > 0 && <div className="agent-install-bar" aria-hidden="true"><i style={{ width: `${Math.min(100, (job.bytesDone / job.bytesTotal) * 100)}%` }} /></div>}
       </div>}
       {error && <p className="agent-install-error" role="alert">{error}</p>}

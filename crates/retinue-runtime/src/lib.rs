@@ -191,6 +191,32 @@ fn executable_extensions() -> Vec<&'static str> {
     }
 }
 
+/// The file PATH finds for `name`, before any shim is followed: `npm\codex.cmd`,
+/// not the `node.exe` that shim launches. What installed a coding agent is read
+/// from this path (T3 Code reads the same one), because the program a shim runs
+/// lives wherever Node does.
+pub fn find_on_path(name: &str) -> Option<PathBuf> {
+    let paths = env::var_os("PATH")?;
+    for dir in env::split_paths(&paths) {
+        for ext in executable_extensions() {
+            let candidate = dir.join(format!("{name}{ext}"));
+            if !candidate.is_file() {
+                continue;
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let executable = std::fs::metadata(&candidate).map(|metadata| metadata.permissions().mode() & 0o111 != 0).unwrap_or(false);
+                if !executable {
+                    continue;
+                }
+            }
+            return Some(candidate);
+        }
+    }
+    None
+}
+
 pub fn resolve_command(name: &str) -> Option<ResolvedCommand> {
     let paths = env::var_os("PATH")?;
     for dir in env::split_paths(&paths) {

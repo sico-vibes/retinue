@@ -284,6 +284,9 @@ export const demoEntries: readonly DemoEntry[] = [
   { id: 'signin-no-link', area: 'Coding agents', label: 'Sign-in gives no link', url: settings('Agents', '&signin-agents&signin=no-link'), steps: [{ click: 'button:has(svg.lucide-log-in)' }] },
   { id: 'signin-expired', area: 'Coding agents', label: 'Sign-in expired', url: settings('Agents', '&signin-agents&signin=expired'), steps: [{ click: 'button:has(svg.lucide-log-in)' }] },
   // Coding-agent updates above the sidebar's bottom row and the top-bar app update (3 December 2026).
+  // 4 December 2026, after T3 Code: each row says its own reason, and the owner's own installer shows its latest line.
+  { id: 'agent-updates-reasons', area: 'Updates', label: 'Coding-agent updates: ready, needs your OK, cannot update here, own site', url: '/?no-intro&clean&agent-updates=mixed' },
+  { id: 'agent-updates-running', area: 'Updates', label: "Coding-agent update shows the installer's own progress line", url: '/?no-intro&clean&agent-updates=mixed', steps: [{ click: '[data-cli-updates-all]' }] },
   { id: 'app-update-downloading', area: 'Updates', label: 'App update downloading in the top bar', url: '/?no-intro&clean&update=downloading' },
   { id: 'app-update-ready', area: 'Updates', label: 'Restart to update in the top bar', url: '/?no-intro&clean&update=ready' },
   { id: 'app-update-installing', area: 'Updates', label: 'Restarting to install the update', url: '/?no-intro&clean&update=installing' },

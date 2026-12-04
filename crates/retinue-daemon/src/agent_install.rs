@@ -307,7 +307,7 @@ pub(crate) struct Job {
     pub version: Option<String>,
     pub bytes_done: u64,
     pub bytes_total: u64,
-    /// The installer's own last line, redacted and bounded. Never a path.
+    /// The installer's own latest line, redacted and bounded (`progress_line`).
     pub line: Option<String>,
     /// One fixed failure sentence.
     pub error: Option<String>,
@@ -366,6 +366,9 @@ struct UpdateRow {
     mode: &'static str,
     can_update: bool,
     blocked: Option<&'static str>,
+    /// The one fixed sentence saying why an `unsupported` row cannot update here
+    /// (a system-wide install, a WinGet copy, an installer Retinue cannot name).
+    reason: Option<&'static str>,
     host: Option<String>,
     digest_prefix: Option<String>,
 }
@@ -382,6 +385,7 @@ impl UpdateRow {
             "mode": self.mode,
             "canUpdate": self.can_update,
             "blocked": self.blocked,
+            "reason": self.reason,
             "consentHost": consent_host,
         })
     }
@@ -558,6 +562,8 @@ pub(crate) struct Plan {
 pub(crate) struct Adopt {
     pub program: PathBuf,
     pub args: Vec<String>,
+    /// Variables the updater needs (`CODEX_HOME`, `GROK_HOME`…); `None` removes one.
+    pub env: Vec<(&'static str, Option<String>)>,
     /// What to call the owner in one sentence, when it cannot be run at all.
     pub refusal: Option<&'static str>,
 }
@@ -649,33 +655,49 @@ pub(crate) async fn build_plan(st: &AppState, provider: &str) -> Result<Plan, Di
         adopt: None,
         auto_update: auto_update_on(st, row.provider),
     };
-    // A provider whose digest story is not settled: the window shows the page.
+    // No download of Retinue's own: the owner's copy can still be updated by
+    // the installer that owns it (Grok Build's `grok update`, as in T3 Code).
+    // Otherwise the window shows the page.
     let Some(source) = row.source else {
+        if let Some(found) = retinue_runtime::find_on_path(row.command) {
+            let adopt = adopt_command(row, &found);
+            if adopt.refusal.is_none() {
+                plan.mode = MODE_ADOPT;
+                return adopt_plan(plan, row, &found, adopt).await;
+            }
+        }
         plan.mode = MODE_LINK;
         plan.supported = false;
         plan.reason = Some("Retinue does not download this coding agent yet. Open its install page instead.");
         return Ok(plan);
     };
     if plan.mode == MODE_ADOPT {
-        let Some(found) = retinue_runtime::resolve_command(row.command) else {
+        // The path PATH found, never the program its shim launches: an npm shim
+        // runs `node.exe` from wherever Node lives, which says nothing about
+        // who installed the CLI.
+        let Some(found) = retinue_runtime::find_on_path(row.command) else {
             // Nothing to adopt: the sensible default is Manage, and the row says so.
             plan.mode = MODE_MANAGE;
             plan.owner = Some("none");
             return self::managed_plan(plan, source).await;
         };
-        let adopt = adopt_command(row, &found.executable);
-        let owner = classify(&found.executable);
-        plan.owner = Some(owner);
-        plan.version = Some(latest_version(row).await?);
-        plan.source_host = Some(adopt_host(row, owner));
-        plan.supported = adopt.refusal.is_none();
-        plan.reason = adopt.refusal;
-        plan.adopt = Some(adopt);
-        // An owner-owned update writes into the owner's only copy, so it must
-        // never run beside a turn (design 8.6).
-        return Ok(plan);
+        let adopt = adopt_command(row, &found);
+        return adopt_plan(plan, row, &found, adopt).await;
     }
     self::managed_plan(plan, source).await
+}
+
+/// The plan for updating the owner's own copy with `adopt`. An owner-owned update
+/// writes into the owner's only copy, so it never runs beside a turn (design 8.6).
+async fn adopt_plan(mut plan: Plan, row: &'static Row, found: &Path, adopt: Adopt) -> Result<Plan, DispatchError> {
+    let owner = classify(found);
+    plan.owner = Some(owner);
+    plan.version = Some(latest_version(row).await?);
+    plan.source_host = Some(adopt_host(row, owner));
+    plan.supported = adopt.refusal.is_none();
+    plan.reason = adopt.refusal;
+    plan.adopt = Some(adopt);
+    Ok(plan)
 }
 
 async fn managed_plan(mut plan: Plan, source: Source) -> Result<Plan, DispatchError> {
@@ -948,91 +970,221 @@ pub(crate) fn hex_encode(bytes: &[u8]) -> String {
 // ---------------------------------------------------------------------------
 // Adopting the owner's own copy
 
-/// The npm global folder under the user's own profile, a WinGet link folder, a
-/// user-scope install folder, or a machine-wide one. Windows paths and Unix
-/// paths are read by the same rule, with the separators normalised first.
-pub(crate) fn classify(executable: &Path) -> &'static str {
-    let path = executable.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
-    let npm_owned = [
-        "/appdata/roaming/npm/", // npm's global bin on Windows
-        "/appdata/local/pnpm/",
-        "/.bun/bin/",            // bun's global bin, both platforms
-        "/.npm-global/",
-        "/.config/yarn/global/",
-        "/.local/share/pnpm/",
-        "/.volta/bin/",
-        "/.nvm/",
-        "/.fnm/",
-    ];
-    if npm_owned.iter().any(|needle| path.contains(*needle)) {
+// What installed the owner's copy, and the command that updates it. The rules
+// follow T3 Code's maintenance resolver (`packages/provider-core/src/server/
+// maintenanceResolver.ts` and each driver's own rule, read 4 December 2026):
+// read the path PATH found, never the program a shim launches, and run the
+// installer that owns it — npm, pnpm, bun, yarn, Volta, WinGet, or the CLI's
+// own updater — or say in one sentence why Retinue will not.
+
+const REFUSE_SYSTEM: &str = "This install belongs to a system-wide package manager; Retinue will not raise an admin prompt.";
+const REFUSE_UNKNOWN: &str = "Retinue cannot tell what installed this coding agent. Update it the way you installed it, or choose Manage.";
+const REFUSE_NPM_PREFIX: &str = "Retinue could not find npm's global folder for this install. Update it the way you installed it, or choose Manage.";
+
+/// A path with forward slashes and in lower case, for matching. The original
+/// stays untouched wherever a folder is handed to an installer.
+fn slashed(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/").to_ascii_lowercase()
+}
+
+/// The file a Unix link points at (`~/.local/bin/claude` into
+/// `~/.local/share/claude/versions/…`). Windows answers the path itself: its
+/// verbatim `\\?\` form would match nothing, and these installers copy there.
+fn real_path(found: &Path) -> PathBuf {
+    #[cfg(unix)]
+    if let Ok(real) = std::fs::canonicalize(found) {
+        return real;
+    }
+    found.to_path_buf()
+}
+
+/// Who owns a copy found on PATH: `npm`, `pnpm`, `bun`, `yarn`, `volta`,
+/// `winget`, `system`, or `own` (the CLI's own installer, or nothing Retinue
+/// can name). Windows paths and Unix paths are read by the same rule.
+pub(crate) fn classify(found: &Path) -> &'static str {
+    let paths = [slashed(found), slashed(&real_path(found))];
+    let any = |needles: &[&str]| paths.iter().any(|path| needles.iter().any(|needle| path.contains(needle)));
+    if any(&["/.bun/bin/", "/.bun/install/global/"]) {
+        "bun"
+    } else if any(&["/appdata/local/pnpm/", "/.local/share/pnpm/", "/library/pnpm/", "/pnpm/global/"]) {
+        "pnpm"
+    } else if any(&["/.volta/bin/", "/appdata/local/volta/"]) {
+        "volta"
+    } else if any(&["/.config/yarn/global/", "/yarn/global/node_modules/", "/yarn/data/global/node_modules/", "/.yarn/bin/"]) {
+        "yarn"
+    } else if any(&["/appdata/roaming/npm/", "/.npm-global/", "/.nvm/", "/.fnm/", "/.local/share/fnm/"]) {
         "npm"
-    } else if path.contains("/microsoft/winget/") {
+    } else if any(&["/microsoft/winget/"]) {
         "winget"
-    } else if path.contains("/program files")
-        || path.contains("/programdata/chocolatey/")
-        || path.contains("/windows/system32")
-        // On Linux a copy under /usr, /opt, /nix or /snap belongs to the system
-        // package manager (or root); /var/lib covers a distro's own installs.
-        || path.starts_with("/usr/")
-        || path.starts_with("/opt/")
-        || path.starts_with("/nix/store/")
-        || path.starts_with("/snap/")
-        || path.starts_with("/var/lib/")
-    {
+    } else if paths.iter().any(|path| {
+        path.contains("/program files")
+            || path.contains("/programdata/chocolatey/")
+            || path.contains("/windows/system32")
+            // On Linux a copy under /usr, /opt, /nix or /snap belongs to the
+            // system package manager (or root); /var/lib covers a distro's own.
+            || path.starts_with("/usr/")
+            || path.starts_with("/opt/")
+            || path.starts_with("/nix/store/")
+            || path.starts_with("/snap/")
+            || path.starts_with("/var/lib/")
+    }) {
         "system"
     } else {
         "own"
     }
 }
 
-/// Where an owner-owned update fetches from, in the words the card shows: the
-/// registry when npm owns the copy, WinGet's own source when WinGet does, and
-/// otherwise the provider's own release host from the table. A card always names
-/// a host, never "the publisher".
-fn adopt_host(row: &Row, owner: &str) -> &'static str {
-    match owner {
-        "npm" => "registry.npmjs.org",
-        "winget" => "WinGet",
-        _ => match row.source {
-            Some(Source::ClaudeManifest) => "downloads.claude.ai",
-            Some(Source::GitHubAsset { .. }) => "api.github.com",
-            Some(Source::NpmPlatform { .. }) => "registry.npmjs.org",
-            None => "the publisher",
-        },
+/// npm's global folder for an npm-owned copy: on Unix the `<prefix>` of
+/// `<prefix>/lib/node_modules/<package>/` the link points into (else the folder
+/// above `bin`), and on Windows the folder that holds the shim, which is the
+/// prefix itself. `--prefix` sends the update to that copy, not to whichever
+/// global folder the daemon's own npm would pick.
+fn npm_prefix(found: &Path, package: &str) -> Option<PathBuf> {
+    let real = real_path(found);
+    let text = real.to_string_lossy().replace('\\', "/");
+    let needle = format!("/lib/node_modules/{}/", package.to_ascii_lowercase());
+    if let Some(index) = text.to_ascii_lowercase().rfind(&needle) {
+        let prefix = &text[..index];
+        if !prefix.to_ascii_lowercase().contains("/node_modules/") {
+            return Some(PathBuf::from(if prefix.is_empty() { "/" } else { prefix }));
+        }
+    }
+    let dir = found.parent()?;
+    if cfg!(windows) {
+        return Some(dir.to_path_buf());
+    }
+    if dir.file_name().is_some_and(|name| name == "bin") {
+        return dir.parent().map(Path::to_path_buf);
+    }
+    None
+}
+
+/// The folder before `marker` in a path, keeping its own separators and case
+/// (`C:` alone is drive-relative, so a root keeps its slash).
+fn home_before(path: &Path, marker: &str) -> Option<String> {
+    let text = path.to_string_lossy().into_owned();
+    let index = text.replace('\\', "/").to_ascii_lowercase().find(marker)?;
+    let home = &text[..index];
+    let root = home.is_empty() || (home.len() == 2 && home.ends_with(':'));
+    Some(text[..index + usize::from(root)].to_owned())
+}
+
+/// The CLI's own updater, only for the install its own installer made (T3 Code's
+/// `requiresCommandPath`): a copy somewhere else is one that updater cannot see.
+fn native_update(row: &Row, found: &Path) -> Option<Adopt> {
+    let real = real_path(found);
+    let candidates = [found, real.as_path()];
+    let run = |args: &[&str], env: Vec<(&'static str, Option<String>)>| Adopt {
+        program: found.to_path_buf(),
+        args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+        env,
+        refusal: None,
+    };
+    match row.provider {
+        "claude" => candidates
+            .iter()
+            .map(|path| slashed(path))
+            .any(|path| path.ends_with("/.local/bin/claude") || path.ends_with("/.local/bin/claude.exe") || path.contains("/.local/share/claude/") || path.contains("/claude/versions/"))
+            .then(|| run(&["update"], vec![])),
+        // `codex update` finds its install through CODEX_HOME.
+        "codex" => candidates
+            .iter()
+            .find_map(|path| home_before(path, "/packages/standalone/"))
+            .map(|home| run(&["update"], vec![("CODEX_HOME", Some(home))])),
+        // The curl installer's binary, named so OpenCode does not infer it; it
+        // writes under $HOME/.opencode/bin, so HOME points at the copy it replaces.
+        "opencode" => candidates.iter().find_map(|path| {
+            let text = slashed(path);
+            (text.ends_with("/.opencode/bin/opencode") || text.ends_with("/.opencode/bin/opencode.exe"))
+                .then(|| home_before(path, "/.opencode/bin/"))
+                .flatten()
+                .map(|home| run(&["upgrade", "--method", "curl"], vec![("HOME", Some(home))]))
+        }),
+        // `grok update` updates every install it made, npm's included. A script
+        // install keeps its own home (`<home>/bin/grok` beside `<home>/downloads`).
+        // npm 12 blocks the postinstall that moves the binary in unless allowed,
+        // and a caller's npm user agent would steer a script install to npm.
+        "grok" => {
+            let name = real.file_name().map(|name| name.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+            let dir = real.parent();
+            let dir_name = dir.and_then(Path::file_name).map(|name| name.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+            let home = dir.and_then(Path::parent);
+            let script = (dir_name == "downloads" && name.starts_with("grok-"))
+                || (dir_name == "bin"
+                    && ((name.starts_with("grok-") && name[5..].starts_with(|c: char| c.is_ascii_digit()))
+                        || ((name == "grok" || name == "grok.exe") && home.is_some_and(|home| home.join("downloads").is_dir()))));
+            let mut env = vec![("npm_config_allow_scripts", Some("@xai-official/grok".to_owned())), ("npm_config_user_agent", None)];
+            if let (true, Some(home)) = (script, home) {
+                env.push(("GROK_HOME", Some(home.to_string_lossy().into_owned())));
+            }
+            Some(run(&["update"], env))
+        }
+        _ => None,
+    }
+}
+
+/// A package manager's global install, through that manager found on PATH.
+fn package_manager(tool: &'static str, args: Vec<String>, missing: &'static str, found: &Path) -> Adopt {
+    match retinue_runtime::resolve_command(tool) {
+        // A shim resolved to `node <script>` keeps its script first.
+        Some(manager) => Adopt { program: manager.executable, args: manager.args.into_iter().chain(args).collect(), env: vec![], refusal: None },
+        None => Adopt { program: found.to_path_buf(), args: vec![], env: vec![], refusal: Some(missing) },
     }
 }
 
 /// The command that updates the owner's own copy, or the one sentence saying why
 /// Retinue will not run one. Never elevated, never machine-wide.
-pub(crate) fn adopt_command(row: &Row, executable: &Path) -> Adopt {
-    match classify(executable) {
-        "npm" => match row.npm.map(|package| (retinue_runtime::resolve_command("npm"), package)) {
-            Some((Some(npm), package)) => Adopt { program: npm.executable, args: vec!["install".into(), "-g".into(), format!("{package}@latest")], refusal: None },
-            _ => Adopt { program: executable.to_path_buf(), args: vec![], refusal: Some("npm could not be found, so Retinue cannot update this install. Choose Manage instead.") },
-        },
+pub(crate) fn adopt_command(row: &Row, found: &Path) -> Adopt {
+    let refuse = |sentence: &'static str| Adopt { program: found.to_path_buf(), args: vec![], env: vec![], refusal: Some(sentence) };
+    let latest = |package: &str| format!("{package}@latest");
+    match classify(found) {
+        "system" => refuse(REFUSE_SYSTEM),
         // A WinGet-owned link is updated by WinGet itself. Without a checked
         // package id Retinue will not guess one, so it says so.
         "winget" => match row.winget {
             Some(id) => match retinue_runtime::resolve_command("winget") {
-                Some(winget) => Adopt { program: winget.executable, args: vec!["upgrade".into(), "--id".into(), id.into(), "--scope".into(), "user".into(), "--silent".into(), "--accept-package-agreements".into(), "--accept-source-agreements".into()], refusal: None },
-                None => Adopt { program: executable.to_path_buf(), args: vec![], refusal: Some("WinGet could not be found, so Retinue cannot update this install. Choose Manage instead.") },
+                Some(winget) => Adopt { program: winget.executable, args: vec!["upgrade".into(), "--id".into(), id.into(), "--scope".into(), "user".into(), "--silent".into(), "--accept-package-agreements".into(), "--accept-source-agreements".into()], env: vec![], refusal: None },
+                None => refuse("WinGet could not be found, so Retinue cannot update this install. Choose Manage instead."),
             },
-            None => Adopt { program: executable.to_path_buf(), args: vec![], refusal: Some("This install is managed by WinGet. Update it from WinGet; Retinue will not run another installer on it.") },
+            None => refuse("This install is managed by WinGet. Update it from WinGet; Retinue will not run another installer on it."),
         },
-        "system" => Adopt { program: executable.to_path_buf(), args: vec![], refusal: Some("This install belongs to a system-wide package manager; Retinue will not raise an admin prompt.") },
-        // The CLI's own updater, which both Orca and T3 Code use when nothing
-        // else owns the copy.
-        _ => match row.provider {
-            "claude" => Adopt { program: executable.to_path_buf(), args: vec!["update".into()], refusal: None },
-            "codex" => Adopt { program: executable.to_path_buf(), args: vec!["update".into()], refusal: None },
-            "opencode" => Adopt { program: executable.to_path_buf(), args: vec!["upgrade".into()], refusal: None },
-            _ => match row.npm {
-                Some(package) => match retinue_runtime::resolve_command("npm") {
-                    Some(npm) => Adopt { program: npm.executable, args: vec!["install".into(), "-g".into(), format!("{package}@latest")], refusal: None },
-                    None => Adopt { program: executable.to_path_buf(), args: vec![], refusal: Some("npm could not be found, so Retinue cannot update this install. Choose Manage instead.") },
+        _ if row.provider == "grok" => native_update(row, found).unwrap_or_else(|| refuse(REFUSE_UNKNOWN)),
+        owner @ ("npm" | "pnpm" | "bun" | "yarn" | "volta") => {
+            let Some(package) = row.npm else { return refuse(REFUSE_UNKNOWN) };
+            match owner {
+                "npm" => match npm_prefix(found, package) {
+                    Some(prefix) => package_manager(
+                        "npm",
+                        vec!["install".into(), "-g".into(), "--prefix".into(), prefix.to_string_lossy().into_owned(), format!("--allow-scripts={package}"), latest(package)],
+                        "npm could not be found, so Retinue cannot update this install. Choose Manage instead.",
+                        found,
+                    ),
+                    None => refuse(REFUSE_NPM_PREFIX),
                 },
-                None => Adopt { program: executable.to_path_buf(), args: vec![], refusal: Some("Retinue cannot tell what installed this coding agent. Choose Manage instead.") },
-            },
+                "pnpm" => package_manager("pnpm", vec!["add".into(), "-g".into(), latest(package)], "pnpm could not be found, so Retinue cannot update this install. Choose Manage instead.", found),
+                "bun" => package_manager("bun", vec!["add".into(), "-g".into(), latest(package)], "bun could not be found, so Retinue cannot update this install. Choose Manage instead.", found),
+                "yarn" => package_manager("yarn", vec!["global".into(), "add".into(), latest(package)], "yarn could not be found, so Retinue cannot update this install. Choose Manage instead.", found),
+                _ => package_manager("volta", vec!["install".into(), latest(package)], "Volta could not be found, so Retinue cannot update this install. Choose Manage instead.", found),
+            }
+        }
+        _ => native_update(row, found).unwrap_or_else(|| refuse(REFUSE_UNKNOWN)),
+    }
+}
+
+/// Where an owner-owned update fetches from, in the words the card shows: the
+/// registry when a package manager owns the copy, WinGet's own source when
+/// WinGet does, and otherwise the provider's own release host. A card always
+/// names a host, never "the publisher".
+fn adopt_host(row: &Row, owner: &str) -> &'static str {
+    match owner {
+        "npm" | "pnpm" | "bun" | "yarn" | "volta" if row.provider != "grok" => "registry.npmjs.org",
+        "winget" => "WinGet",
+        _ => match (row.source, row.provider) {
+            (Some(Source::ClaudeManifest), _) => "downloads.claude.ai",
+            (Some(Source::GitHubAsset { .. }), _) => "api.github.com",
+            (Some(Source::NpmPlatform { .. }), _) => "registry.npmjs.org",
+            (None, "grok") => "x.ai",
+            (None, _) => "the publisher",
         },
     }
 }
@@ -1216,10 +1368,11 @@ pub(crate) async fn check_all(st: &AppState) -> Value {
 /// cannot be asked. A failure is never "up to date".
 async fn check_one(st: &AppState, provider: &str) -> Option<UpdateRow> {
     let row = row_for(provider)?;
-    if row.source.is_none() {
-        // No settled download: the CLI's own installer may still have a newer
-        // release, and npm can say so. Retinue cannot install it, so the row
-        // says `no_source` and the window offers the provider's page.
+    let plan = build_plan(st, provider).await.ok()?;
+    if plan.mode == MODE_LINK {
+        // No download and no installer Retinue can run: npm may still say a
+        // newer release exists. The row says `no_source` and the window offers
+        // the provider's page.
         let installed = installed_version_of(provider).await?;
         let latest = latest_version(row).await.ok()?;
         if !is_newer(&latest, Some(&installed)) {
@@ -1230,14 +1383,14 @@ async fn check_one(st: &AppState, provider: &str) -> Option<UpdateRow> {
             display_name: row.display_name,
             installed,
             latest,
-            mode: MODE_ADOPT,
+            mode: MODE_LINK,
             can_update: false,
             blocked: Some(BLOCKED_NO_SOURCE),
+            reason: None,
             host: row.npm.map(|_| "registry.npmjs.org".to_owned()),
             digest_prefix: None,
         });
     }
-    let plan = build_plan(st, provider).await.ok()?;
     let latest = plan.version.clone()?;
     let installed = if plan.mode == MODE_MANAGE { plan.installed_version.clone() } else { installed_version_of(provider).await }?;
     if !is_newer(&latest, Some(&installed)) {
@@ -1265,6 +1418,7 @@ async fn check_one(st: &AppState, provider: &str) -> Option<UpdateRow> {
         mode: plan.mode,
         can_update: plan.supported,
         blocked,
+        reason: plan.reason,
         host,
         digest_prefix: plan.pin.as_ref().map(Pin::prefix),
     })
@@ -1379,7 +1533,8 @@ async fn run_job(st: AppState, id: String, plan: Plan) {
     }
 }
 
-/// A job's one event: provider, phase, version and bytes. No path, no URL.
+/// A job's one event: provider, phase, version, bytes and the installer's latest
+/// line. No URL. The event is `drop` in `tiers.json`: it never leaves this machine.
 async fn announce(st: &AppState, job: Value) {
     st.emit(EVENT, json!({
         "provider": job["provider"],
@@ -1387,6 +1542,7 @@ async fn announce(st: &AppState, job: Value) {
         "version": job["version"],
         "bytesDone": job["bytesDone"],
         "bytesTotal": job["bytesTotal"],
+        "line": job["line"],
     }))
     .await;
 }
@@ -1927,20 +2083,57 @@ fn version_matches(installed: &str, target: &str) -> bool {
     installed == target || installed.starts_with(&format!("{target}.")) || target.starts_with(&format!("{installed}."))
 }
 
-/// Runs the owner's updater windowless, with piped stdio (nothing answers it, so a
-/// prompt sees EOF rather than waiting), and keeps only its last line.
+/// How often the installer's latest line reaches the window: every update
+/// re-sends the job, so the line is sampled rather than sent per write (T3 Code
+/// samples once a second too).
+const PROGRESS_EVERY: Duration = Duration::from_secs(1);
+/// An installer may write for minutes without a line ending; only its tail matters.
+const PARTIAL_LINE_MAX: usize = 4096;
+
+/// Runs the owner's updater windowless, with stdin closed (nothing answers it, so
+/// a prompt sees EOF rather than waiting). While it runs, its latest output line
+/// is the job's `line`, once a second; when it fails, the line that names the
+/// error is. There is no timeout of its own beyond the job's: killing an
+/// installer halfway leaves the CLI half-replaced.
 async fn run_update(st: &AppState, id: &str, command: &Adopt) -> Result<String, Failure> {
     let mut cmd = tokio::process::Command::new(&command.program);
     retinue_process::prepare_command(&mut cmd);
+    for (key, value) in &command.env {
+        match value {
+            Some(value) => cmd.env(key, value),
+            None => cmd.env_remove(key),
+        };
+    }
     cmd.args(&command.args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).kill_on_drop(true);
     let mut child = cmd.spawn().map_err(|_| Failure::Message("The update could not be started."))?;
     let _tree = retinue_process::ProcessTree::attach(&mut child).map_err(|_| Failure::Message("The update could not be started."))?;
+    let latest: Arc<StdMutex<Option<String>>> = Arc::default();
+    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    let (for_out, for_errors) = (latest.clone(), latest.clone());
     // Both pipes are drained at once: an installer that writes more than a pipe
     // buffer to stdout while its stderr is read first would block for ever.
-    let (out, errors) = tokio::join!(drain_tail(child.stdout.take()), drain_tail(child.stderr.take()));
+    let readers = async move { tokio::join!(drain_tail(stdout, for_out), drain_tail(stderr, for_errors)) };
+    tokio::pin!(readers);
+    let mut tick = tokio::time::interval(PROGRESS_EVERY);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut shown: Option<String> = None;
+    let (out, errors) = loop {
+        tokio::select! {
+            outputs = &mut readers => break outputs,
+            _ = tick.tick() => {
+                let line = latest.lock().map(|line| line.clone()).unwrap_or(None);
+                if line.is_some() && line != shown {
+                    shown = line.clone();
+                    if let Some(value) = set_phase(st, id, "installing", line) {
+                        announce(st, value).await;
+                    }
+                }
+            }
+        }
+    };
     let status = child.wait().await.map_err(|_| Failure::Message("The update could not be completed."))?;
-    let line = last_line(if errors.trim().is_empty() { &out } else { &errors });
-    if let Some(value) = set_phase(st, id, "installing", Some(line.clone())) {
+    let line = if status.success() { last_line(if errors.trim().is_empty() { &out } else { &errors }) } else { failure_line(&errors, &out) };
+    if let Some(value) = set_phase(st, id, "installing", Some(line.clone()).filter(|line| !line.is_empty())) {
         announce(st, value).await;
     }
     if !status.success() {
@@ -1949,12 +2142,14 @@ async fn run_update(st: &AppState, id: &str, command: &Adopt) -> Result<String, 
     Ok(line)
 }
 
-/// Reads one child stream to the end and keeps its last 8 KiB. Bytes are kept as
-/// bytes: a chunk may split a character, and the conversion happens once at the end.
-async fn drain_tail<R: tokio::io::AsyncRead + Unpin>(stream: Option<R>) -> String {
+/// Reads one child stream to the end and keeps its last 8 KiB, putting its latest
+/// line in `latest` as it goes. A progress bar redraws one line with `\r`, so a
+/// carriage return ends a line here as a newline does.
+async fn drain_tail<R: tokio::io::AsyncRead + Unpin>(stream: Option<R>, latest: Arc<StdMutex<Option<String>>>) -> String {
     use tokio::io::AsyncReadExt as _;
     let Some(mut stream) = stream else { return String::new() };
     let mut tail: Vec<u8> = Vec::new();
+    let mut partial = String::new();
     let mut buffer = [0u8; 4096];
     loop {
         match stream.read(&mut buffer).await {
@@ -1964,17 +2159,104 @@ async fn drain_tail<R: tokio::io::AsyncRead + Unpin>(stream: Option<R>) -> Strin
                 if tail.len() > 16 * 1024 {
                     tail.drain(..tail.len() - 8 * 1024);
                 }
+                let (lines, rest) = split_output_lines(&partial, &String::from_utf8_lossy(&buffer[..read]));
+                partial = rest;
+                if let Some(line) = progress_line(&partial).or_else(|| lines.iter().rev().find_map(|line| progress_line(line))) {
+                    if let Ok(mut slot) = latest.lock() {
+                        *slot = Some(line);
+                    }
+                }
             }
         }
     }
     String::from_utf8_lossy(&tail).into_owned()
 }
 
-/// The last non-empty line of an installer's output, redacted and bounded. Never a
-/// path, never a secret.
+/// The finished lines of `partial` + `text`, and what is left after the last
+/// line ending. A "go to column 1" escape counts as a carriage return.
+pub(crate) fn split_output_lines(partial: &str, text: &str) -> (Vec<String>, String) {
+    let joined = format!("{partial}{text}").replace("\u{1b}[1G", "\r").replace("\u{1b}[G", "\r").replace("\u{1b}[999D", "\r");
+    let mut parts: Vec<String> = joined.split(['\r', '\n']).map(str::to_owned).collect();
+    let mut rest = parts.pop().unwrap_or_default();
+    if rest.len() > PARTIAL_LINE_MAX {
+        let mut cut = rest.len() - PARTIAL_LINE_MAX;
+        while !rest.is_char_boundary(cut) {
+            cut += 1;
+        }
+        rest.drain(..cut);
+    }
+    (parts, rest)
+}
+
+/// One output line as the window shows it: escape codes and control characters
+/// removed, spaces collapsed, secrets redacted, at most 200 characters. `None`
+/// for an empty line or one cut off inside an escape code.
+pub(crate) fn progress_line(line: &str) -> Option<String> {
+    let mut text = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            match chars.next() {
+                // CSI: parameters, then one final byte in @..~.
+                Some('[') => loop {
+                    match chars.next() {
+                        Some(end) if ('@'..='~').contains(&end) => break,
+                        Some(_) => continue,
+                        None => return None,
+                    }
+                },
+                // OSC: up to BEL or ESC \.
+                Some(']') => loop {
+                    match chars.next() {
+                        Some('\u{7}') => break,
+                        Some('\u{1b}') => {
+                            chars.next();
+                            break;
+                        }
+                        Some(_) => continue,
+                        None => return None,
+                    }
+                },
+                Some(_) => {}
+                None => return None,
+            }
+        } else if c.is_control() {
+            text.push(' ');
+        } else {
+            text.push(c);
+        }
+    }
+    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        return None;
+    }
+    let redacted = crate::diagnostics::redact(&collapsed);
+    Some(if redacted.chars().count() <= MAX_LINE_CHARS {
+        redacted
+    } else {
+        let mut cut: String = redacted.chars().take(MAX_LINE_CHARS - 1).collect();
+        cut.push('…');
+        cut
+    })
+}
+
+/// The line that says why an update failed: the last one naming an error or a
+/// failure (an updater may follow its error with a hint, such as "Try running
+/// claude doctor"), stderr first, else the last line at all.
+pub(crate) fn failure_line(errors: &str, out: &str) -> String {
+    let streams: Vec<Vec<String>> = [errors, out].iter().map(|text| text.split(['\r', '\n']).filter_map(progress_line).collect()).collect();
+    let named = streams.iter().find_map(|lines| {
+        lines.iter().rev().find(|line| {
+            let lower = line.to_ascii_lowercase();
+            lower.contains("error") || lower.contains("fail")
+        })
+    });
+    named.or_else(|| streams.iter().find_map(|lines| lines.last())).cloned().unwrap_or_default()
+}
+
+/// The last non-empty line of an installer's output, redacted and bounded.
 pub(crate) fn last_line(text: &str) -> String {
-    let line = text.lines().map(str::trim).rfind(|line| !line.is_empty()).unwrap_or("");
-    crate::diagnostics::redact(line).chars().take(MAX_LINE_CHARS).collect()
+    text.split(['\r', '\n']).filter_map(progress_line).next_back().unwrap_or_default()
 }
 
 async fn installed_version_of(provider: &str) -> Option<String> {
@@ -2022,7 +2304,8 @@ const AUTO_CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 pub(crate) async fn auto_update_once(st: &AppState) -> Vec<String> {
     let mut started = Vec::new();
     for row in ROWS.iter() {
-        if row.source.is_none() || !auto_update_on(st, row.provider) {
+        // A link-only provider's plan is never `supported`, so it stops below.
+        if !auto_update_on(st, row.provider) {
             continue;
         }
         let Ok(plan) = build_plan(st, row.provider).await else { continue };

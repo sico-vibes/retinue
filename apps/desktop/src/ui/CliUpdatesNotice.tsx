@@ -18,11 +18,14 @@ export interface CliUpdate {
   mode: 'adopt' | 'manage' | string
   canUpdate: boolean
   blocked: null | 'running_turn' | 'needs_consent' | 'no_source' | 'unsupported' | string
+  /** Why an `unsupported` row cannot update here, in the daemon's own sentence. */
+  reason?: string | null
 }
 
 interface CliUpdatesReply { checkedAt: string | null; updates: CliUpdate[] }
 interface InstallAllReply { started?: string[]; skipped?: { provider: string; reason: string }[]; joined?: boolean }
-type RowRun = { phase: 'queued' | 'downloading' | 'checking' | 'installing' | 'done' | 'failed' | 'skipped'; bytesDone?: number; bytesTotal?: number; reason?: string }
+/** `line` is the installer's own latest output line, as the daemon samples it once a second. */
+type RowRun = { phase: 'queued' | 'downloading' | 'checking' | 'installing' | 'done' | 'failed' | 'skipped'; bytesDone?: number; bytesTotal?: number; reason?: string; line?: string | null }
 
 export const CLI_UPDATES_DISMISSED_KEY = 'retinue.cliUpdates.dismissed'
 
@@ -33,17 +36,36 @@ export function updatesKey(updates: readonly Pick<CliUpdate, 'provider' | 'lates
 function readDismissed(): string | null { try { return localStorage.getItem(CLI_UPDATES_DISMISSED_KEY) } catch { return null } }
 function writeDismissed(value: string) { try { localStorage.setItem(CLI_UPDATES_DISMISSED_KEY, value) } catch { /* preference only */ } }
 
-export function blockedReason(update: Pick<CliUpdate, 'blocked' | 'displayName'>): string | null {
+export function blockedReason(update: Pick<CliUpdate, 'blocked' | 'displayName'> & { reason?: string | null }): string | null {
   if (update.blocked === 'running_turn') return 'Waits for its current turn'
-  if (update.blocked === 'needs_consent') return 'Approve its download first'
-  if (update.blocked === 'no_source' || update.blocked === 'unsupported') return 'Update it from its own site'
+  if (update.blocked === 'needs_consent') return 'Needs your OK once: Review'
+  // The daemon's own sentence says why (a system-wide copy, a WinGet copy, an installer it cannot name).
+  if (update.blocked === 'unsupported') return update.reason || 'Retinue cannot update this copy'
+  if (update.blocked === 'no_source') return 'Update it from its own site'
   return null
+}
+
+/** Whether "Update all" will run it now: an update the daemon will skip is not counted. */
+export const installable = (update: Pick<CliUpdate, 'canUpdate' | 'blocked'>) => update.canUpdate && !update.blocked
+
+/** The main button's words: never a bare number (owner, 4 December 2026: "don't know why it shows that number 1"). */
+export function updateButtonLabel(updates: readonly Pick<CliUpdate, 'canUpdate' | 'blocked' | 'displayName'>[]): string {
+  const ready = updates.filter(installable)
+  if (ready.length === 0 || ready.length === updates.length) return 'Update all'
+  if (ready.length === 1) return `Update ${ready[0].displayName}`
+  return `Update ${ready.length} agents`
 }
 
 function skippedSentence(reason: string): string {
   if (reason === 'running_turn') return 'Waits for its current turn.'
-  if (reason === 'needs_consent') return 'Needs your approval for its download. Open Coding agents to approve it.'
+  if (reason === 'needs_consent') return 'Retinue asks once before it updates this agent. Choose Review to see what runs and allow it.'
   return 'Could not be updated here.'
+}
+
+function skippedWords(reason: string | undefined): string {
+  if (reason === 'running_turn') return 'After its turn'
+  if (reason === 'needs_consent') return 'Needs your OK'
+  return 'Skipped'
 }
 
 export function finishSentence(names: { done: string[]; failed: string[] }): string {
@@ -92,6 +114,8 @@ export function CliUpdatesNotice({ onOpenAgents }: { onOpenAgents: () => void })
   const [running, setRunning] = useState(false)
   const [finish, setFinish] = useState<string | null>(null)
   const runningRef = useRef(false)
+  // Names as the run began: a finished row leaves the list before the summary is written.
+  const namesRef = useRef<Record<string, string>>({})
   const anchor = useDockAnchor()
   const float = (node: ReactNode) => createPortal(<div className="cli-updates-layer" style={{ left: anchor.left, bottom: anchor.bottom, width: anchor.width || undefined }}>{node}</div>, document.body)
 
@@ -109,10 +133,10 @@ export function CliUpdatesNotice({ onOpenAgents }: { onOpenAgents: () => void })
     void listenForDaemonEvents((event) => {
       if (event.type === 'runtime.updates.changed') { void load(); return }
       if (event.type !== 'runtime.install.changed' || !runningRef.current) return
-      const payload = (event.payload ?? {}) as { provider?: string; phase?: string; bytesDone?: number; bytesTotal?: number }
+      const payload = (event.payload ?? {}) as { provider?: string; phase?: string; bytesDone?: number; bytesTotal?: number; line?: string | null }
       const provider = payload.provider
       if (!provider || !payload.phase) return
-      setRuns((current) => current[provider] ? { ...current, [provider]: { phase: payload.phase as RowRun['phase'], bytesDone: payload.bytesDone, bytesTotal: payload.bytesTotal } } : current)
+      setRuns((current) => current[provider] ? { ...current, [provider]: { phase: payload.phase as RowRun['phase'], bytesDone: payload.bytesDone, bytesTotal: payload.bytesTotal, line: typeof payload.line === 'string' ? payload.line : current[provider].line } } : current)
     }).then((unlisten) => { if (live) stop = unlisten; else unlisten() }).catch(() => undefined)
     return () => { live = false; stop?.() }
   }, [load])
@@ -122,7 +146,7 @@ export function CliUpdatesNotice({ onOpenAgents }: { onOpenAgents: () => void })
     if (!running) return
     const rows = Object.entries(runs)
     if (rows.length === 0 || rows.some(([, run]) => run.phase === 'queued' || run.phase === 'downloading' || run.phase === 'checking' || run.phase === 'installing')) return
-    const name = (provider: string) => updates.find((update) => update.provider === provider)?.displayName ?? provider
+    const name = (provider: string) => namesRef.current[provider] ?? updates.find((update) => update.provider === provider)?.displayName ?? provider
     const done = rows.filter(([, run]) => run.phase === 'done').map(([provider]) => name(provider))
     const failed = rows.filter(([, run]) => run.phase === 'failed').map(([provider]) => name(provider))
     runningRef.current = false
@@ -134,9 +158,10 @@ export function CliUpdatesNotice({ onOpenAgents }: { onOpenAgents: () => void })
   const updateAll = async () => {
     if (runningRef.current) return
     runningRef.current = true
+    namesRef.current = Object.fromEntries(updates.map((update) => [update.provider, update.displayName]))
     setRunning(true)
     setFinish(null)
-    setRuns(Object.fromEntries(updates.filter((update) => update.canUpdate).map((update) => [update.provider, { phase: 'queued' } as RowRun])))
+    setRuns(Object.fromEntries(updates.filter(installable).map((update) => [update.provider, { phase: 'queued' } as RowRun])))
     try {
       const reply = await rpc<InstallAllReply>('runtime.updates.installAll', { confirm: true })
       if (reply?.joined) return
@@ -167,7 +192,8 @@ export function CliUpdatesNotice({ onOpenAgents }: { onOpenAgents: () => void })
     </div>)
   }
 
-  const ready = updates.filter((update) => update.canUpdate)
+  const ready = updates.filter(installable)
+  const needsOk = updates.some((update) => update.blocked === 'needs_consent')
   const title = updates.map((update) => `${update.displayName} ${update.installedVersion ?? '?'} → ${update.latestVersion}${blockedReason(update) ? ` (${blockedReason(update)!.toLowerCase()})` : ''}`).join('\n')
   return float(<section className="cli-updates" aria-label="Coding agent updates" data-cli-updates={running ? 'running' : 'available'} title={title}>
     <header className="cli-updates-head">
@@ -185,16 +211,18 @@ export function CliUpdatesNotice({ onOpenAgents }: { onOpenAgents: () => void })
             ? <span className="cli-updates-run">{run.phase === 'queued' ? 'Waiting' : run.phase === 'downloading' ? <><UpdateBar percent={percent} />{percent != null && <small>{percent}%</small>}</> : run.phase === 'checking' ? 'Checking…' : 'Installing…'}</span>
             : run?.phase === 'done' ? <span className="cli-updates-run is-done"><Check size={12} aria-hidden="true" />{update.latestVersion}</span>
               : run?.phase === 'failed' ? <span className="cli-updates-run is-failed"><TriangleAlert size={12} aria-hidden="true" />Failed</span>
-                : run?.phase === 'skipped' ? <span className="cli-updates-run" title={skippedSentence(run.reason ?? '')}>{run.reason === 'running_turn' ? 'After its turn' : 'Skipped'}</span>
+                : run?.phase === 'skipped' ? <span className="cli-updates-run" title={skippedSentence(run.reason ?? '')}>{skippedWords(run.reason)}</span>
                   : <span className="cli-updates-versions"><span>{update.installedVersion ?? '?'}</span><span aria-hidden="true">→</span><span>{update.latestVersion}</span></span>}
-          {!run && blockedReason(update) && <small className="cli-updates-note">{blockedReason(update)}</small>}
+          {!run && blockedReason(update) && <small className="cli-updates-note" title={update.reason ?? undefined}>{blockedReason(update)}</small>}
+          {run && (run.phase === 'installing' || run.phase === 'failed') && run.line && <small className="cli-updates-note cli-updates-line" title={run.line}>{run.line}</small>}
         </li>
       })}
     </ul>
     {finish && <p className="cli-updates-finish-line" role="status">{finish}</p>}
     <div className="cli-updates-actions">
-      {updates.some((update) => update.blocked === 'needs_consent') && !running && <button type="button" className="ghost-button small" onClick={onOpenAgents}>Review</button>}
-      <button type="button" className="primary-button small" data-cli-updates-all disabled={running || ready.length === 0} onClick={() => void updateAll()}>{running ? 'Updating…' : ready.length === updates.length || ready.length === 0 ? 'Update all' : `Update ${ready.length}`}</button>
+      {/* Nothing runs yet, but one asks for the owner's OK: Review is the main action then. */}
+      {needsOk && !running && <button type="button" className={ready.length === 0 ? 'primary-button small' : 'ghost-button small'} data-cli-updates-review onClick={onOpenAgents}>Review</button>}
+      {(ready.length > 0 || running || !needsOk) && <button type="button" className="primary-button small" data-cli-updates-all disabled={running || ready.length === 0} onClick={() => void updateAll()}>{running ? 'Updating…' : updateButtonLabel(updates)}</button>}
     </div>
   </section>)
 }

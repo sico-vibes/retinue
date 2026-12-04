@@ -685,6 +685,8 @@ function fixtureInstallJobValue(job: NonNullable<typeof fixtureInstallJob>) {
   const value = { jobId: job.jobId, provider: job.provider, mode: job.mode, version: job.version, bytesTotal: total, line: null as string | null, error: null as string | null }
   if (job.cancelled) return { ...value, phase: 'cancelled', bytesDone: 0, error: 'The install was cancelled. Nothing was changed.' }
   if (fixturePreset() === 'agent-install-progress') return { ...value, phase: 'downloading', bytesDone: Math.round(total * 0.41) }
+  // The owner's own installer goes straight to installing and shows its own latest line.
+  if (job.mode === 'adopt' && elapsed < FIXTURE_INSTALLER_LINES.length * 1000) return { ...value, phase: 'installing', bytesDone: 0, line: FIXTURE_INSTALLER_LINES[Math.floor(elapsed / 1000)] }
   if (elapsed < 3000) return { ...value, phase: 'downloading', bytesDone: Math.round(total * Math.min(1, elapsed / 3000)) }
   if (fixturePreset() === 'agent-install-failed') return { ...value, phase: 'failed', bytesDone: total, error: "The download did not match the publisher's checksum. Nothing was installed.", line: 'sha256 mismatch: expected 9f2c41ab07de, got 1d0e77c2b8a4' }
   if (elapsed < 4000) return { ...value, phase: 'checking', bytesDone: total }
@@ -701,11 +703,20 @@ function fixtureImportedIds() {
 // Claude Code 2.1.40 → 2.1.52 and Codex 0.130.0 → 0.133.1, both ready to install.
 // The one button installs them in turn, emitting the daemon's own events and
 // emptying the list as each one lands.
-type FixtureAgentUpdate = { provider: string; displayName: string; installedVersion: string; latestVersion: string; mode: string; canUpdate: boolean; blocked: string | null; consentHost?: string }
-let fixtureAgentUpdates: FixtureAgentUpdate[] = [
+type FixtureAgentUpdate = { provider: string; displayName: string; installedVersion: string; latestVersion: string; mode: string; canUpdate: boolean; blocked: string | null; reason?: string | null; consentHost?: string }
+// `?agent-updates=mixed` (4 December 2026) shows every reason a row can carry: one ready,
+// one waiting for the owner's OK, one Retinue will not touch, one link-only.
+let fixtureAgentUpdates: FixtureAgentUpdate[] = flags().get('agent-updates') === 'mixed' ? [
+  { provider: 'claude', displayName: 'Claude Code', installedVersion: '2.1.332', latestVersion: '2.1.340', mode: 'adopt', canUpdate: true, blocked: null },
+  { provider: 'grok', displayName: 'Grok Build', installedVersion: '1.0.92', latestVersion: '1.0.100', mode: 'adopt', canUpdate: true, blocked: 'needs_consent', consentHost: 'x.ai' },
+  { provider: 'opencode', displayName: 'OpenCode', installedVersion: '2.2.1', latestVersion: '2.2.9', mode: 'adopt', canUpdate: false, blocked: 'unsupported', reason: 'This install belongs to a system-wide package manager; Retinue will not raise an admin prompt.' },
+  { provider: 'antigravity', displayName: 'Antigravity', installedVersion: '1.5.0', latestVersion: '1.6.0', mode: 'link', canUpdate: false, blocked: 'no_source' },
+] : [
   { provider: 'claude', displayName: 'Claude Code', installedVersion: '2.1.40', latestVersion: '2.1.52', mode: 'adopt', canUpdate: true, blocked: null },
   { provider: 'codex', displayName: 'Codex', installedVersion: '0.130.0', latestVersion: '0.133.1', mode: 'manage', canUpdate: true, blocked: null },
 ]
+// What an owner's own installer prints while it runs (synthetic), streamed as the daemon does.
+const FIXTURE_INSTALLER_LINES = ['Checking for updates', 'Downloading · 38%', 'Downloading · 91%', 'Installing the new version']
 let fixtureUpdatesCheckedAt: string | null = '2026-12-03T09:00:00.000Z'
 let fixtureInstallAllRunning = false
 function fixtureAgentUpdateList() {
@@ -722,11 +733,17 @@ function fixtureInstallAllWalk(rows: FixtureAgentUpdate[]) {
     }
     const row = rows[index]
     const total = row.mode === 'manage' ? 62_400_000 : 0
-    const emit = (phase: string, bytesDone: number) => notifyFixtureDaemon('runtime.install.changed', { provider: row.provider, phase, version: row.latestVersion, bytesDone, bytesTotal: total })
+    const emit = (phase: string, bytesDone: number, line: string | null = null) => notifyFixtureDaemon('runtime.install.changed', { provider: row.provider, phase, version: row.latestVersion, bytesDone, bytesTotal: total, line })
     fixtureInstallJob = { jobId: `preview-update-${row.provider}`, provider: row.provider, mode: row.mode, startedAt: Date.now(), version: row.latestVersion, bytesTotal: total, cancelled: false }
-    emit('downloading', Math.round(total * 0.4))
-    window.setTimeout(() => emit('checking', total), 900)
-    window.setTimeout(() => emit('installing', total), 1300)
+    const adopt = row.mode === 'adopt'
+    if (adopt) {
+      // The owner's own installer: no byte count, its own words instead, a line a second.
+      FIXTURE_INSTALLER_LINES.forEach((line, index) => window.setTimeout(() => emit('installing', 0, line), index * 1000))
+    } else {
+      emit('downloading', Math.round(total * 0.4))
+      window.setTimeout(() => emit('checking', total), 900)
+      window.setTimeout(() => emit('installing', total), 1300)
+    }
     window.setTimeout(() => {
       emit('done', total)
       if (row.mode === 'manage') fixtureManagedCopies.add(row.provider)
@@ -734,7 +751,7 @@ function fixtureInstallAllWalk(rows: FixtureAgentUpdate[]) {
       fixtureAgentUpdates = fixtureAgentUpdates.filter((item) => item.provider !== row.provider)
       notifyFixtureDaemon('runtime.updates.changed', { count: fixtureAgentUpdates.length })
       step(index + 1)
-    }, 1600)
+    }, adopt ? FIXTURE_INSTALLER_LINES.length * 1000 + 400 : 1600)
   }
   step(0)
 }
@@ -2091,7 +2108,9 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     if (fixtureInstallAllRunning) return { joined: true } as T
     const ready = fixtureAgentUpdates.filter((row) => row.canUpdate && !row.blocked)
     if (ready.length) fixtureInstallAllWalk(ready)
-    return { started: ready.map((row) => row.provider), skipped: [] } as T
+    // As the daemon does: a row that still needs the owner's OK is named, not run.
+    const skipped = fixtureAgentUpdates.filter((row) => row.canUpdate && row.blocked === 'needs_consent').map((row) => ({ provider: row.provider, reason: 'needs_consent' }))
+    return { started: ready.map((row) => row.provider), skipped } as T
   }
   if (method === 'session.git.scopes') {
     return { sessionId: params.sessionId, scopes: [

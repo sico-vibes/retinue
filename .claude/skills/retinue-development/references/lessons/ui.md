@@ -353,3 +353,9 @@ Task detail dialogs close on a direct backdrop pointer-down. Only the detail bod
 
 - **Root cause:** `updatingLine` treated "no progress yet" as installing, and the progress listener attaches after a lazy import, so a late download event could follow the installing state.
 - **Fix:** no progress reads "Getting … ready…"; `forwardOnly` ignores a download event once installing. Check a staged flow in the preview by sampling the dialog text every 200 ms, not by one screenshot.
+
+## An action button never shows a bare count, and a row says its own reason (4 December 2026)
+
+- **Symptom:** the coding-agent updates card read "Update 1" and, after a click, "Skipped" with the reason only in a tooltip; the owner could not tell why.
+- **Fix:** `updateButtonLabel` says "Update all", "Update Claude Code" or "Update 2 agents", counting only rows the daemon will run now (`installable`: `canUpdate && !blocked`). A row that needs the owner's OK says "Needs your OK once: Review", and Review becomes the primary button when nothing else can run; an `unsupported` row shows the daemon's own `reason` sentence. While an installer runs, its latest line shows under the row (`.cli-updates-line`, one line, ellipsis, full text as tooltip) and in the Settings dialog (`.agent-install-line`). Names for the closing summary are captured when the run starts: a finished row leaves the list before the summary is written. Demos: `agent-updates-reasons`, `agent-updates-running` (`?agent-updates=mixed`).
+
