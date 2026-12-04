@@ -9,6 +9,7 @@ Newest first. One entry per lesson: date, area, symptom, root cause with evidenc
 - **Symptom:** five `signin_tests` failed on CI's `linux` job only (the flow went `failed`/`not_signed_in` at once); every Windows gate was green, so it showed up only after the push, blocking the release build's `require-ci`.
 - **Cause:** the test wrote one script body for both systems and joined the Unix lines with `\r\n`; `sh` read `sleep 5\r` as an invalid interval and the fake login exited at once.
 - **Fix:** the Unix script is written with `\n` only (`content.replace("\r\n", "\n")` when not Windows). Any test that writes a `#!/bin/sh` fixture must use LF; Windows cannot catch this, so read such fixtures in review.
+- **Second Linux-only flake, same fixtures:** the fake ACP agent printed both replies and exited without reading; on Linux the daemon's next write (`session/new`) then hit a closed pipe and the probe said "not signed in". A fake agent must read each request before it answers (`IFS= read -r _` per request), as a real one does.
 
 ## 2026-12-04 · Tests · Daemon test shapes that are easy to get wrong (after 0a2b7a30)
 
