@@ -60,6 +60,9 @@ fn fixture(login: Login, probe: Probe) -> (PathBuf, PathBuf) {
             "#!/bin/sh\r\nlogin() {{\r\n{login_unix}\r\n  exit 0\r\n}}\r\nprobe() {{\r\n{probe_unix}\r\n  exit 0\r\n}}\r\ncase \"$1\" in\r\n  acp) if [ \"$2\" = \"--login\" ]; then login; else probe; fi ;;\r\n  agent) probe ;;\r\n  *) login ;;\r\nesac\r\n"
         ))
     };
+    // A shell script with CR line endings fails on Linux (`sleep 5\r` is an
+    // invalid interval, so the fake login exits at once): `sh` gets LF only.
+    let content = if cfg!(windows) { content } else { content.replace("\r\n", "\n") };
     let path = dir.join(name);
     std::fs::write(&path, content).unwrap();
     (path, dir)
