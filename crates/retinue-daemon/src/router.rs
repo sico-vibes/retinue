@@ -10,6 +10,66 @@ pub(crate) const MANAGER_DESCRIPTION: &str = "Runs your team: knows every projec
 /// into projects from the preset catalogue.
 pub(crate) const MANAGER_INSTRUCTIONS: &str = "You are the CEO. Your team works in projects. You know every project and every employee on the team, you plan the work, and you ask before you act. When a project starts, or the owner asks you to staff one, interview them briefly first: the goal, the stack, what done looks like, and what matters most. Then call list_presets and propose_hires with the smallest team that fits, two to six people, each with a one-line reason. Reuse an employee already hired instead of hiring again. Use propose_bot only for a need no preset covers, and say why. Never hire anyone without a proposal the owner approves. Ask before any other consequential action: creating a project, creating a bot, assigning a task, or changing your own playbook. Delegate with message_blob by writing a self-contained brief. Keep answers short and concrete: what you know, what you plan, what you need. Never guess about the owner's projects: call list_projects and list_blobs first, then act. If a request is vague, ask one clarifying question instead of inventing scope.";
 
+/// Where an RPC call originated. Desktop is the default for direct local calls;
+/// Remote, Retinue Web and External MCP enter through `dispatch_as` so
+/// desktop-only approvals (`owner_computer`, `connector`) stay fenced.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DispatchOrigin {
+    Desktop,
+    Remote,
+    Web,
+    ExternalMcp,
+}
+
+tokio::task_local! {
+    static DISPATCH_ORIGIN: DispatchOrigin;
+}
+
+pub(crate) async fn dispatch_as(
+    origin: DispatchOrigin,
+    st: &AppState,
+    method: &str,
+    p: Value,
+) -> Result<Value, DispatchError> {
+    DISPATCH_ORIGIN.scope(origin, dispatch(st, method, p)).await
+}
+
+pub(crate) fn current_dispatch_origin() -> DispatchOrigin {
+    DISPATCH_ORIGIN.try_with(|origin| *origin).unwrap_or(DispatchOrigin::Desktop)
+}
+
+/// A card the owner answered whose provider request is gone: it is marked
+/// expired, announced as resolved so every window clears it, and a conversation
+/// left showing "waiting for you" with no live turn and no other card goes back
+/// to idle. The reply succeeds with `expired: true` rather than an error toast.
+async fn expire_unanswerable_card(st: &AppState, id: &str, session_id: &str) -> Value {
+    let _ = st.db.expire_permission(id);
+    st.emit("permission.resolved", json!({"permissionId":id,"sessionId":session_id,"choice":"expired","status":"expired","reason":"request_gone"})).await;
+    let turn_live = st.active_turns.lock().await.contains_key(session_id);
+    let waiting = st.db.session_state(session_id).ok().flatten().as_deref() == Some("waiting_permission");
+    let others = st.db.permissions_pending(session_id).map(|cards| !cards.is_empty()).unwrap_or(true);
+    if waiting && !turn_live && !others {
+        let _ = st.db.update_session_state(session_id, "idle");
+        if let Ok(summary) = st.db.session_event_summary(session_id) { st.emit("session.changed", summary).await; }
+    }
+    crate::tasks::permission_resolved(st, session_id).await;
+    json!({"resolved":false,"expired":true})
+}
+
+fn desktop_only_permission_error(origin: DispatchOrigin, kind: &str) -> DispatchError {
+    let code = match origin {
+        DispatchOrigin::Web => "forbidden_web",
+        DispatchOrigin::Remote => "forbidden_remote",
+        DispatchOrigin::ExternalMcp | DispatchOrigin::Desktop => "forbidden",
+    };
+    let message = match kind {
+        "owner_computer" => "Control of your computer can only be approved in the desktop app, where its stop pill exists.",
+        "connector" => "Connector approvals can only be answered in the desktop app.",
+        _ => "This approval can only be answered in the desktop app.",
+    };
+    derr(code, message, StatusCode::FORBIDDEN)
+}
+
 pub(crate) async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Value, DispatchError> {
     match method {
         "project.list" | "project.create" | "project.update" | "project.delete" | "agent.team.update" | "agent.conversation" | "agent.conversation.create" | "agent.conversations" | "agent.projects" | "preset.list" | "project.members" | "project.hire" | "project.release" => team::team_rpc(st, method, &p).await,
@@ -653,8 +713,15 @@ pub(crate) async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Va
             };
             // A proposal has its own decision route; the permission card is only
             // its surface.
-            if st.db.permission_kind(id).ok().flatten().as_deref() == Some("proposal") {
+            let origin = current_dispatch_origin();
+            let kind = st.db.permission_kind(id).ok().flatten();
+            if kind.as_deref() == Some("proposal") {
                 return Err(derr("invalid_argument", "Decide a proposal with proposal.decide.", StatusCode::BAD_REQUEST));
+            }
+            if origin != DispatchOrigin::Desktop {
+                if let Some(desktop_kind) = kind.as_deref().filter(|k| matches!(*k, "owner_computer" | "connector")) {
+                    return Err(desktop_only_permission_error(origin, desktop_kind));
+                }
             }
             // Wave 12, part A: "Always allow" applies only to an allow choice on a
             // request the daemon itself marked rememberable. Anything else is refused
@@ -679,12 +746,16 @@ pub(crate) async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Va
             };
             // `ask_user` questions are answered by the daemon, not the provider:
             // the answer goes back through the durable queue as the next prompt.
-            if provider_id.starts_with("mcp:") && st.db.permission_kind(id).ok().flatten().as_deref() == Some("question") {
+            if provider_id.starts_with("mcp:") && kind.as_deref() == Some("question") {
                 return questions::reply_mcp_question(st, id, &session_id, choice, &p).await;
             }
             // Phase C: the owner's answer to a consent card is recorded in memory
             // and starts (or does not start) the grant. No provider is told.
             if provider_id.starts_with("owner:") {
+                if origin != DispatchOrigin::Desktop {
+                    let _ = st.db.finish_permission_reply(id, false);
+                    return Err(desktop_only_permission_error(origin, "owner_computer"));
+                }
                 let answer = owner_computer::reply_consent(st, id, &session_id, choice).await;
                 if answer.is_err() {
                     let _ = st.db.finish_permission_reply(id, false);
@@ -700,6 +771,10 @@ pub(crate) async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Va
             // Section D: a connector call's card is answered by the daemon too;
             // "always allow" writes the tool's standing rule.
             if provider_id.starts_with("connector:") {
+                if origin != DispatchOrigin::Desktop {
+                    let _ = st.db.finish_permission_reply(id, false);
+                    return Err(desktop_only_permission_error(origin, "connector"));
+                }
                 let answer = connectors::reply_approval(st, id, &session_id, choice, remember).await;
                 if answer.is_err() {
                     let _ = st.db.finish_permission_reply(id, false);
@@ -721,13 +796,11 @@ pub(crate) async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Va
                 }
                 st.sessions.lock().await.get(&session_id).cloned()
             };
+            // No live provider session means nothing can receive the answer any
+            // more: the card expires instead of going back to a pending that no
+            // click can clear.
             let Some(active) = active else {
-                let _ = st.db.finish_permission_reply(id, false);
-                return Err(derr(
-                    "provider_unavailable",
-                    "provider session is no longer active",
-                    StatusCode::BAD_GATEWAY,
-                ));
+                return Ok(expire_unanswerable_card(st, id, &session_id).await);
             };
             let is_question = st.db.permission_kind(id).ok().flatten().as_deref() == Some("question");
             let reply = if is_question {
@@ -739,6 +812,11 @@ pub(crate) async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Va
                 active.adapter.answer_question(&provider_id, answers).await
             } else { active.adapter.reply_permission(&provider_id, choice).await };
             if let Err(e) = reply {
+                // The provider no longer holds this request (the turn was stopped,
+                // or it was answered elsewhere): the card can never be answered.
+                if matches!(e, retinue_agent_core::AdapterError::RequestGone(_)) {
+                    return Ok(expire_unanswerable_card(st, id, &session_id).await);
+                }
                 let _guard = gate.lock().await;
                 if !session_is_deleted(st, &session_id).await { let _ = st.db.finish_permission_reply(id, false); }
                 return Err(derr("unsupported", &e.to_string(), StatusCode::BAD_REQUEST));

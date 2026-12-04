@@ -1367,7 +1367,7 @@ impl AgentAdapter for ClaudeAdapter {
                 return Ok(());
             }
         }
-        Err(AdapterError::Unsupported(
+        Err(AdapterError::RequestGone(
             "Claude permission request is unknown or already answered".into(),
         ))
     }
@@ -1385,7 +1385,7 @@ impl AgentAdapter for ClaudeAdapter {
                 return Ok(());
             }
         }
-        Err(AdapterError::Unsupported("Claude question is unknown or already answered".into()))
+        Err(AdapterError::RequestGone("Claude question is unknown or already answered".into()))
     }
     async fn close_session(&self, h: &SessionHandle) -> Result<(), AdapterError> {
         if let Some(c) = self.sessions.lock().await.remove(&h.session_id) {

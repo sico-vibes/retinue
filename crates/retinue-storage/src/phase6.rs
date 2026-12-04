@@ -106,7 +106,7 @@ impl Storage {
     pub fn session_agent_name(&self, session_id: &str) -> Option<String> {
         let c = self.conn.lock().ok()?;
         c.query_row(
-            "SELECT a.name FROM sessions s JOIN agents a ON a.id = json_extract(s.data,'$.agentId') WHERE s.id=?1",
+            "SELECT a.name FROM sessions s JOIN agents a ON a.id = s.agent_id WHERE s.id=?1",
             params![session_id],
             |r| r.get::<_, String>(0),
         )
@@ -145,5 +145,19 @@ mod tests {
         assert!(!storage.remote_push_delete("phone-1").unwrap());
         assert_eq!(storage.remote_push_get("phone-1").unwrap(), None);
         assert_eq!(storage.remote_push_list().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn session_agent_name_returns_the_bots_name_for_standard_sessions() {
+        let storage = Storage::open_in_memory().unwrap();
+        storage.upsert_runtime(&json!({"id":"rt-6","provider":"codex","status":"offline"})).unwrap();
+        let (agent, _) = storage.agent_create(&json!({"name":"Ada","runtimeId":"rt-6"})).unwrap();
+        let agent_id = agent["id"].as_str().unwrap();
+        storage.create_session_for_agent("s-with-bot", "rt-6", "codex", ".", "Work", Some(agent_id)).unwrap();
+        storage.create_session("s-without-bot", "rt-6", "codex", ".", "Plain").unwrap();
+
+        assert_eq!(storage.session_agent_name("s-with-bot").as_deref(), Some("Ada"));
+        assert_eq!(storage.session_agent_name("s-without-bot"), None);
+        assert_eq!(storage.session_agent_name("s-missing"), None);
     }
 }

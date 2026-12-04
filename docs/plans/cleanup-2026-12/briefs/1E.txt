@@ -1,0 +1,15 @@
+Task 1E from Wave 1.
+
+You are running one task from your own cleanup plan, docs/plans/cleanup-2026-12/plan.md (Wave 1). Read that task's section, the matching entries in docs/plans/cleanup-2026-12/bugs.md, and .claude/skills/retinue-development/SKILL.md (with the references it points to for your files) before changing anything.
+
+Rules for this task:
+- Work only in the git worktree you were started in. Never run git commit, git push, git stash, git checkout of other branches, or git worktree commands. Never edit files outside your task's file list unless a test needs a matching fixture; say so in the report if you do.
+- The owner's order for tonight: do NOT change how the app looks. No visual CSS changes, no copy changes the owner would see, no layout changes. B-51 (the border-radius typos) is excluded from every lane.
+- Verify every bug against the current code first: the lanes that removed Pi/Cursor/Qwen, added coding-agent updates, to-do lists, in-app sign-in and auto-merge are already merged, so line numbers moved. If a bug is already fixed or not real, skip it and say why.
+- Never weaken a test, never weaken tiers.json / policy / sandbox / vault / secrets rules. Fix the root cause.
+- Do not start sub-agents. Do all the work yourself in this conversation.
+- Run the gate listed for your task (and cargo fmt / npx prettier is not used here; keep the file's existing line endings: CRLF stays CRLF). For Rust, also run cargo clippy -p <crate> --all-targets -- -D warnings for each crate you touched. Cargo shares a build lock with other lanes: be patient, do not delete target folders.
+- Do not end your turn until the gates have finished and passed. If something fails that you cannot fix, end with exactly what failed.
+- End with a short report: each bug ID -> fixed / skipped (why), files changed, tests added, gate commands and results, and a "Proposed skill text" section with any lesson for .claude/skills/retinue-development (the Director applies it).
+
+For 1E specifically: apps/desktop/src-tauri/src/updates.rs and updates_marker.rs were just changed by the in-app update work (quiet install, update marker, retinue-updated events). Keep that behaviour exactly. Build src-tauri tests from a short path if paths get too long (see SKILL.md Golden Rule 9), with TAURI_CONFIG={"bundle":{"externalBin":[]}}.

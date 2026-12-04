@@ -170,8 +170,9 @@ fn forget_secret(item_id: &str, field: &str) -> Result<(), DispatchError> {
 // Origins
 
 fn is_loopback_host(host: &str) -> bool {
-    let host = host.trim_matches(|ch| ch == '[' || ch == ']');
-    host.eq_ignore_ascii_case("localhost") || host == "::1" || host.starts_with("127.")
+    let host = host.strip_prefix('[').and_then(|inner| inner.strip_suffix(']')).unwrap_or(host);
+    host.eq_ignore_ascii_case("localhost")
+        || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 /// `scheme://host[:port]` of a page address, with the default port left out.
@@ -1012,6 +1013,16 @@ mod tests {
         assert!(validate_origin("https://user:pass@example.com").is_err(), "no credentials");
         assert_eq!(origin_of_url("https://example.com/a/b?c=1#d").unwrap(), "https://example.com");
         assert!(origin_of_url("file:///c:/x").is_none());
+    }
+
+    #[test]
+    fn a_non_loopback_domain_starting_with_127_is_refused_over_http() {
+        assert!(validate_origin("http://127.evil.example").is_err(), "a domain starting with 127. is not loopback");
+        assert!(validate_origin("http://127.0.0.1.evil.example").is_err(), "a subdomain starting with 127.0.0.1. is not loopback");
+        assert!(validate_origin("http://localhost.evil.example").is_err());
+        assert_eq!(validate_origin("http://127.0.0.1:3000").unwrap(), "http://127.0.0.1:3000");
+        assert_eq!(validate_origin("http://[::1]:3000").unwrap(), "http://[::1]:3000");
+        assert_eq!(validate_origin("http://localhost:3000").unwrap(), "http://localhost:3000");
     }
 
     #[test]

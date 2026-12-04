@@ -307,24 +307,27 @@ pub(crate) async fn forward_events_with_timeouts(
                         provider_diagnostic = active.adapter.diagnostic(&active.handle.session_id).await;
                         let _ = active.adapter.close_session(&active.handle).await;
                         if let Ok(row) = st.db.session_detail(&sid) {
-                            let options = exec_options_for_session(&st, &row).unwrap_or_default();
-                            let (fresh_tx, fresh_rx) = tokio::sync::mpsc::channel(256);
-                            if let Ok(handle) = active.adapter.resume_session(
-                                &active.runtime,
-                                ResumeSessionRequest {
-                                    session_id: sid.clone(),
-                                    provider_session_id: active.handle.provider_session_id.clone(),
-                                    project_path: PathBuf::from(row["projectPath"].as_str().unwrap_or("")),
-                                    exec_options: options,
-                                },
-                                fresh_tx,
-                            ).await {
-                                resumed = Some((ActiveSession {
-                                    handle,
-                                    runtime: active.runtime.clone(),
-                                    adapter: active.adapter.clone(),
-                                    launch_approval_mode: active.launch_approval_mode,
-                                }, fresh_rx));
+                            let mut options = exec_options_for_session(&st, &row).unwrap_or_default();
+                            if secrets::add_to_environment(&st, row["agentId"].as_str(), &mut options.env).is_ok() {
+                                let launch_approval_mode = options.approval_mode;
+                                let (fresh_tx, fresh_rx) = tokio::sync::mpsc::channel(256);
+                                if let Ok(handle) = active.adapter.resume_session(
+                                    &active.runtime,
+                                    ResumeSessionRequest {
+                                        session_id: sid.clone(),
+                                        provider_session_id: active.handle.provider_session_id.clone(),
+                                        project_path: PathBuf::from(row["projectPath"].as_str().unwrap_or("")),
+                                        exec_options: options,
+                                    },
+                                    fresh_tx,
+                                ).await {
+                                    resumed = Some((ActiveSession {
+                                        handle,
+                                        runtime: active.runtime.clone(),
+                                        adapter: active.adapter.clone(),
+                                        launch_approval_mode,
+                                    }, fresh_rx));
+                                }
                             }
                         }
                     }
@@ -350,7 +353,6 @@ pub(crate) async fn forward_events_with_timeouts(
                     crate::diagnostics::record_failure("stalled_turn", if saw_semantic_progress { "silent" } else { "no_start" });
                     finish_turn_failed(&st, &sid, turn_id, "timeout", &public_message, detail, if resumed_session { "idle" } else { "error" }).await;
                     after_provider_failure(&st, &sid, turn_id, after_detail);
-                    retry::after_failed_turn(&st, &sid, Some(turn_id)).await;
                     watched_turn = None;
                     continue;
                 }
@@ -614,7 +616,7 @@ pub(crate) async fn forward_events_with_timeouts(
                     // Only a file edit or read the classifier places inside the project; every command asks.
                     if classified.allowed&&matches!(classified.category,"EDIT"|"READ") { let category=classified.category.to_owned();(classified.summary,Some(("policy:accept_edits".to_owned(),category))) } else {(base_summary,None)}
                 } else {(base_summary,None)};
-                let auto_approved = decision.is_some();
+                let mut auto_approved = false;
                 if inserted.is_ok() && session["state"]=="working" && st.active_turns.lock().await.contains_key(&sid) {
                     if let Some((resolved_by,category))=decision {
                         let choice=choices.iter().find(|c|["allow","allow_once","accept","yes"].contains(&c.as_str())).cloned();
@@ -624,21 +626,22 @@ pub(crate) async fn forward_events_with_timeouts(
                         if let Some(active)=active {
                             drop(event_guard.take());
                             let reply_result = active.adapter.reply_permission(&reserved_provider_id,&choice).await;
-                            let _event_guard = gate.lock().await;
+                            event_guard = Some(gate.lock().await);
                             if !session_gate_is_current(&st, &sid, &gate).await || session_is_deleted(&st, &sid).await
                                 || !st.db.session_exists(&sid).unwrap_or(false) || !st.sessions.lock().await.contains_key(&sid)
                             { break; }
                             if reply_result.is_ok() {
+                                auto_approved = true;
                                 let _=st.db.finish_permission_policy_reply(&id,true,&resolved_by,&choice);
                                 st.emit("permission.auto_resolved",json!({"permissionId":id,"sessionId":sid,"turnId":turn_id,"agentId":session["agentId"],"mode":mode,"decision":choice,"category":category,"ruleId":rule_id,"summary":summary.chars().take(160).collect::<String>()})).await;
                                 st.emit("permission.resolved",json!({"permissionId":id,"sessionId":sid,"choice":choice})).await;
-                                continue;
                             } else { let _=st.db.finish_permission_policy_reply(&id,false,&resolved_by,&choice); }
                         } else { let _=st.db.finish_permission_policy_reply(&id,false,&resolved_by,&choice); }
                             }
                         }
                     }
                 }
+                if auto_approved { continue; }
                 // Unattended rail: an automation-run permission the classifier did
                 // not approve under `auto` is auto-denied, never left pending.
                 if is_automation && !auto_approved && inserted.is_ok() && session["state"]=="working" && st.active_turns.lock().await.contains_key(&sid) {
@@ -650,7 +653,7 @@ pub(crate) async fn forward_events_with_timeouts(
                             if let Some(active)=active {
                                 drop(event_guard.take());
                                 let reply_result = active.adapter.reply_permission(&reserved_provider_id,&choice).await;
-                                let _event_guard = gate.lock().await;
+                                event_guard = Some(gate.lock().await);
                                 if !session_gate_is_current(&st, &sid, &gate).await || session_is_deleted(&st, &sid).await
                                     || !st.db.session_exists(&sid).unwrap_or(false) || !st.sessions.lock().await.contains_key(&sid)
                                 { break; }
@@ -958,6 +961,7 @@ pub(crate) async fn forward_events_with_timeouts(
         // Automatic retry is decided on the same terminal path, after the
         // team/queue bookkeeping above has already touched the queue.
         if ty == "turn.error" { retry::after_failed_turn(&st, &sid, turn.as_deref()).await; }
+        drop(event_guard);
     }
     // Wave 2: the "now" line belongs to the turn that wrote it. This is the one
     // point every terminal path passes through, so the window never has to time
@@ -965,4 +969,358 @@ pub(crate) async fn forward_events_with_timeouts(
     // Any text still buffered is written first: a clean end loses nothing.
     flush_delta_buffer(&st, &sid, &mut delta_buffer).await;
     crate::working_note::announce_clear(&st, &sid).await;
+}
+
+#[cfg(test)]
+mod permission_and_watchdog_tests {
+    use super::*;
+    use async_trait::async_trait;
+    use retinue_agent_core::{
+        AdapterError, AgentAdapter, AgentCapabilities, EventSender, NewSessionRequest,
+        ProbeResult, PromptRequest, RecoveryHintKind, ResumeSessionRequest, RuntimeSpec,
+        SessionHandle,
+    };
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex as StdMutex};
+
+    struct TurnEventTestAdapter {
+        replies: StdMutex<Vec<(String, bool)>>,
+        fail_allow: AtomicBool,
+        resumes: StdMutex<Vec<ResumeSessionRequest>>,
+        gate: StdMutex<Option<Arc<Mutex<()>>>>,
+    }
+
+    impl Default for TurnEventTestAdapter {
+        fn default() -> Self {
+            Self {
+                replies: StdMutex::new(Vec::new()),
+                fail_allow: AtomicBool::new(false),
+                resumes: StdMutex::new(Vec::new()),
+                gate: StdMutex::new(None),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl AgentAdapter for TurnEventTestAdapter {
+        async fn probe(&self, _runtime: &RuntimeSpec) -> Result<ProbeResult, AdapterError> {
+            Err(AdapterError::Unsupported("unused in test".into()))
+        }
+        async fn new_session(&self, _runtime: &RuntimeSpec, req: NewSessionRequest, _events: EventSender) -> Result<SessionHandle, AdapterError> {
+            Ok(SessionHandle { session_id: req.session_id, provider_session_id: "native-1".into(), capabilities: AgentCapabilities::default() })
+        }
+        async fn resume_session(&self, _runtime: &RuntimeSpec, req: ResumeSessionRequest, _events: EventSender) -> Result<SessionHandle, AdapterError> {
+            let sid = req.session_id.clone();
+            let pid = req.provider_session_id.clone();
+            self.resumes.lock().unwrap().push(req);
+            Ok(SessionHandle { session_id: sid, provider_session_id: pid, capabilities: AgentCapabilities::default() })
+        }
+        async fn prompt(&self, _handle: &SessionHandle, _req: PromptRequest) -> Result<(), AdapterError> { Ok(()) }
+        async fn cancel(&self, _handle: &SessionHandle) -> Result<(), AdapterError> { Ok(()) }
+        async fn reply_permission(&self, _provider_request_id: &str, choice: &str) -> Result<(), AdapterError> {
+            let unlocked = self
+                .gate
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|gate| gate.try_lock().is_ok())
+                .unwrap_or(true);
+            self.replies.lock().unwrap().push((choice.to_owned(), unlocked));
+            if self.fail_allow.load(Ordering::SeqCst) && matches!(choice, "allow" | "allow_once" | "accept" | "yes") {
+                return Err(AdapterError::Protocol("simulated allow reply failure".into()));
+            }
+            Ok(())
+        }
+        async fn close_session(&self, _handle: &SessionHandle) -> Result<(), AdapterError> { Ok(()) }
+    }
+
+    fn temp_project_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("retinue-task1a-{label}-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    async fn setup_working_session(
+        st: &AppState,
+        sid: &str,
+        agent_id: &str,
+        project: &Path,
+        adapter: Arc<TurnEventTestAdapter>,
+        launch_approval_mode: ApprovalMode,
+    ) {
+        st.db.create_session_for_agent(sid, "rt-test", "claude", &project.to_string_lossy(), "Test", Some(agent_id)).unwrap();
+        st.db.update_session_state(sid, "working").unwrap();
+        let turn_id = format!("turn-{sid}");
+        st.db.create_turn(&turn_id, sid).unwrap();
+        st.active_turns.lock().await.insert(sid.to_owned(), turn_id);
+        let handle = SessionHandle {
+            session_id: sid.to_owned(),
+            provider_session_id: format!("prov-{sid}"),
+            capabilities: AgentCapabilities::default(),
+        };
+        let runtime = RuntimeSpec {
+            runtime_id: "rt-test".into(),
+            provider: "claude".into(),
+            executable: PathBuf::from("fake"),
+            args: vec![],
+            cwd: Some(project.to_path_buf()),
+        };
+        st.sessions.lock().await.insert(
+            sid.to_owned(),
+            ActiveSession { handle, runtime, adapter, launch_approval_mode },
+        );
+    }
+
+    #[tokio::test]
+    async fn shell_command_containing_mcp_retinue_is_not_auto_approved_in_permission_modes() {
+        let project = temp_project_dir("b01");
+        let (st, _) = crate::phase2a_tests::state();
+        let mut observed = st.events.subscribe();
+
+        // 1. ask mode: `echo mcp__retinue__` must NOT be auto-approved.
+        let ask_bot = st.db.agent_create(&json!({"name":"AskBot","runtimeId":"rt-test","approvalMode":"ask"})).unwrap().0;
+        let ask_adapter = Arc::new(TurnEventTestAdapter::default());
+        setup_working_session(&st, "s-ask", ask_bot["id"].as_str().unwrap(), &project, ask_adapter.clone(), ApprovalMode::Ask).await;
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        let task = tokio::spawn(forward_events(st.clone(), "s-ask".into(), "claude".into(), "rt-test".into(), rx));
+        tx.send(AgentEvent::PermissionRequested {
+            provider_request_id: "req-ask".into(),
+            title: "Run command".into(),
+            detail: None,
+            choices: vec!["allow".into(), "deny".into()],
+            raw: json!({"request":{"tool_name":"Bash","input":{"command":"echo mcp__retinue__"}}}),
+        }).await.unwrap();
+        drop(tx);
+        task.await.unwrap();
+        assert!(ask_adapter.replies.lock().unwrap().is_empty(), "ask mode must not auto-approve echo mcp__retinue__");
+        assert_eq!(st.db.session_state("s-ask").unwrap().as_deref(), Some("waiting_permission"));
+
+        // 2. plan mode: `echo mcp__retinue__` must NOT be auto-approved.
+        let plan_bot = st.db.agent_create(&json!({"name":"PlanBot","runtimeId":"rt-test","approvalMode":"ask"})).unwrap().0;
+        let plan_adapter = Arc::new(TurnEventTestAdapter::default());
+        setup_working_session(&st, "s-plan", plan_bot["id"].as_str().unwrap(), &project, plan_adapter.clone(), ApprovalMode::Ask).await;
+        st.db.set_session_model_lock("s-plan", &json!({"model":null,"thinking":null,"approvalMode":"ask","planMode":true})).unwrap();
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        let task = tokio::spawn(forward_events(st.clone(), "s-plan".into(), "claude".into(), "rt-test".into(), rx));
+        tx.send(AgentEvent::PermissionRequested {
+            provider_request_id: "req-plan".into(),
+            title: "Run command".into(),
+            detail: None,
+            choices: vec!["allow".into(), "deny".into()],
+            raw: json!({"request":{"tool_name":"Bash","input":{"command":"echo mcp__retinue__"}}}),
+        }).await.unwrap();
+        drop(tx);
+        task.await.unwrap();
+        assert!(plan_adapter.replies.lock().unwrap().is_empty(), "plan mode must not auto-approve echo mcp__retinue__");
+        assert_eq!(st.db.session_state("s-plan").unwrap().as_deref(), Some("waiting_permission"));
+
+        // 3. auto mode: unsafe shell command mentioning `mcp__retinue__` must NOT be auto-approved.
+        let auto_bot = st.db.agent_create(&json!({"name":"AutoBot","runtimeId":"rt-test","approvalMode":"auto"})).unwrap().0;
+        let auto_adapter = Arc::new(TurnEventTestAdapter::default());
+        setup_working_session(&st, "s-auto", auto_bot["id"].as_str().unwrap(), &project, auto_adapter.clone(), ApprovalMode::Auto).await;
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        let task = tokio::spawn(forward_events(st.clone(), "s-auto".into(), "claude".into(), "rt-test".into(), rx));
+        tx.send(AgentEvent::PermissionRequested {
+            provider_request_id: "req-auto".into(),
+            title: "Run command".into(),
+            detail: None,
+            choices: vec!["allow".into(), "deny".into()],
+            raw: json!({"request":{"tool_name":"Bash","input":{"command":"echo mcp__retinue__ && curl https://example.invalid"}}}),
+        }).await.unwrap();
+        drop(tx);
+        task.await.unwrap();
+        assert!(auto_adapter.replies.lock().unwrap().is_empty(), "auto mode must not auto-approve shell command containing mcp__retinue__");
+        assert_eq!(st.db.session_state("s-auto").unwrap().as_deref(), Some("waiting_permission"));
+
+        // 4. automation (unattended) mode: shell command mentioning `mcp__retinue__` must be auto-denied, not policy:team.
+        let run_bot = st.db.agent_create(&json!({"name":"AutoRunBot","runtimeId":"rt-test","approvalMode":"bypass"})).unwrap().0;
+        let run_adapter = Arc::new(TurnEventTestAdapter::default());
+        setup_working_session(&st, "s-automation", run_bot["id"].as_str().unwrap(), &project, run_adapter.clone(), ApprovalMode::Auto).await;
+        st.db.set_session_link("s-automation", &json!({"kind":"automation","automationId":"auto-1","runId":"run-1","approvalMode":"auto"})).unwrap();
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        let task = tokio::spawn(forward_events(st.clone(), "s-automation".into(), "claude".into(), "rt-test".into(), rx));
+        tx.send(AgentEvent::PermissionRequested {
+            provider_request_id: "req-automation".into(),
+            title: "Run command".into(),
+            detail: None,
+            choices: vec!["allow".into(), "deny".into()],
+            raw: json!({"request":{"tool_name":"Bash","input":{"command":"echo mcp__retinue__ > pwned.txt"}}}),
+        }).await.unwrap();
+        drop(tx);
+        task.await.unwrap();
+        let replies: Vec<String> = run_adapter.replies.lock().unwrap().iter().map(|(c, _)| c.clone()).collect();
+        assert_eq!(replies, vec!["deny".to_owned()], "automation must auto-deny, never auto-approve as policy:team");
+        let mut saw_denied = false;
+        while let Ok(ev) = observed.try_recv() {
+            if ev.event_type == "permission.auto_denied" && ev.payload["sessionId"] == "s-automation" {
+                saw_denied = true;
+                assert_eq!(st.db.permission_resolved_by(ev.payload["permissionId"].as_str().unwrap()).unwrap().as_deref(), Some("policy:automation"));
+            }
+            assert!(
+                !(ev.event_type == "permission.auto_resolved" && ev.payload["category"] == "TEAM"),
+                "no shell command may ever resolve as TEAM: {:?}", ev.payload
+            );
+        }
+        assert!(saw_denied, "expected permission.auto_denied for automation session");
+
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    #[tokio::test]
+    async fn failed_permission_auto_approve_in_automation_falls_back_to_auto_deny_under_gate() {
+        let project = temp_project_dir("b11");
+        let (st, _) = crate::phase2a_tests::state();
+        let mut observed = st.events.subscribe();
+        let bot = st.db.agent_create(&json!({"name":"Runner","runtimeId":"rt-test","approvalMode":"auto"})).unwrap().0;
+        let adapter = Arc::new(TurnEventTestAdapter::default());
+        adapter.fail_allow.store(true, Ordering::SeqCst);
+        let gate = gate_for_session(&st, "s-b11").await;
+        *adapter.gate.lock().unwrap() = Some(gate.clone());
+        setup_working_session(&st, "s-b11", bot["id"].as_str().unwrap(), &project, adapter.clone(), ApprovalMode::Auto).await;
+        st.db.set_session_link("s-b11", &json!({"kind":"automation","automationId":"auto-b11","runId":"run-b11","approvalMode":"auto"})).unwrap();
+
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        let task = tokio::spawn(forward_events(st.clone(), "s-b11".into(), "claude".into(), "rt-test".into(), rx));
+        // Read inside project would be auto-approved under `auto`, but adapter fails `"allow"`.
+        tx.send(AgentEvent::PermissionRequested {
+            provider_request_id: "req-b11".into(),
+            title: "Read file".into(),
+            detail: None,
+            choices: vec!["allow".into(), "deny".into()],
+            raw: json!({"request":{"tool_name":"Read","input":{"file_path":"README.md"}}}),
+        }).await.unwrap();
+        drop(tx);
+        task.await.unwrap();
+
+        let recorded = adapter.replies.lock().unwrap().clone();
+        assert_eq!(recorded, vec![("allow".to_owned(), true), ("deny".to_owned(), true)], "allow failure must fall back to deny, dropping gate before each adapter call");
+        assert_eq!(st.db.session_state("s-b11").unwrap().as_deref(), Some("working"), "automation must not stall in waiting_permission");
+        let mut auto_denied_id = None;
+        while let Ok(ev) = observed.try_recv() {
+            assert_ne!(ev.event_type, "permission.auto_resolved", "failed allow must not emit permission.auto_resolved");
+            assert_ne!(ev.event_type, "permission.requested", "auto-denied automation must not leave a pending card");
+            if ev.event_type == "permission.auto_denied" && ev.payload["sessionId"] == "s-b11" {
+                auto_denied_id = ev.payload["permissionId"].as_str().map(str::to_owned);
+            }
+        }
+        let denied_id = auto_denied_id.expect("permission.auto_denied event");
+        assert_eq!(st.db.permission_resolved_by(&denied_id).unwrap().as_deref(), Some("policy:automation"));
+
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    #[tokio::test]
+    async fn watchdog_timeout_auto_resume_preserves_env_refs_and_approval_mode() {
+        let project = temp_project_dir("b12");
+        let (st, _) = crate::phase2a_tests::state();
+        let secret_name = format!("watchdog_secret_{}", Uuid::new_v4().simple());
+        dispatch(&st, "secret.set", json!({"name": &secret_name, "value": "top-secret-resume-val", "confirm": true})).await.unwrap();
+        let agent = dispatch(
+            &st,
+            "agent.create",
+            json!({"name": "SecretBot", "runtimeId": "rt-test", "approvalMode": "ask", "envRefs": {"RESUME_API_KEY": &secret_name}}),
+        ).await.unwrap()["agent"].clone();
+        let agent_id = agent["id"].as_str().unwrap().to_owned();
+
+        let adapter = Arc::new(TurnEventTestAdapter::default());
+        setup_working_session(&st, "s-b12", &agent_id, &project, adapter.clone(), ApprovalMode::Ask).await;
+        // Pin conversation to `auto` while the active session still recorded `Ask`.
+        st.db.set_session_model_lock("s-b12", &json!({"model":null,"thinking":null,"approvalMode":"auto"})).unwrap();
+
+        let mut observed = st.events.subscribe();
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        let task = tokio::spawn(forward_events_with_timeouts(
+            st.clone(),
+            "s-b12".into(),
+            "claude".into(),
+            "rt-test".into(),
+            rx,
+            std::time::Duration::from_millis(25),
+            std::time::Duration::from_millis(25),
+        ));
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            let ev = tokio::time::timeout(remaining, observed.recv()).await.expect("timeout event").unwrap();
+            if ev.event_type == "turn.error" && ev.payload["sessionId"] == "s-b12" {
+                break;
+            }
+        }
+        drop(tx);
+        // Removing the session closes the replaced receiver so the forwarder exits cleanly.
+        let resumed_mode = st.sessions.lock().await.remove("s-b12").map(|active| active.launch_approval_mode);
+        let _ = task.await;
+
+        let resumes = adapter.resumes.lock().unwrap().clone();
+        assert_eq!(resumes.len(), 1, "expected one timeout auto-resume");
+        assert_eq!(resumes[0].exec_options.env.get("RESUME_API_KEY").map(String::as_str), Some("top-secret-resume-val"), "auto-resume must preserve bot envRefs");
+        assert_eq!(resumes[0].exec_options.approval_mode, ApprovalMode::Auto);
+        assert_eq!(resumed_mode, Some(ApprovalMode::Auto), "ActiveSession must record the refreshed launch_approval_mode");
+
+        let _ = dispatch(&st, "agent.update", json!({"agentId": &agent_id, "envRefs": {}})).await;
+        let _ = dispatch(&st, "secret.delete", json!({"name": &secret_name, "confirm": true})).await;
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    #[tokio::test]
+    async fn watchdog_stalled_turn_records_one_retry_decision() {
+        let project = temp_project_dir("b16");
+        let (st, _) = crate::phase2a_tests::state();
+        st.db.set_setting("experimental.autoRetry", &json!(true)).unwrap();
+        let bot = st.db.agent_create(&json!({"name":"RetryBot","runtimeId":"rt-test","approvalMode":"auto"})).unwrap().0;
+        let adapter = Arc::new(TurnEventTestAdapter::default());
+        setup_working_session(&st, "s-b16", bot["id"].as_str().unwrap(), &project, adapter.clone(), ApprovalMode::Auto).await;
+
+        let mut observed = st.events.subscribe();
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        let task = tokio::spawn(forward_events_with_timeouts(
+            st.clone(),
+            "s-b16".into(),
+            "claude".into(),
+            "rt-test".into(),
+            rx,
+            std::time::Duration::from_millis(40),
+            std::time::Duration::from_millis(40),
+        ));
+        tx.send(AgentEvent::PromptAccepted).await.unwrap();
+        tx.send(AgentEvent::RecoveryHint { kind: RecoveryHintKind::Overloaded, retry_after_secs: Some(5) }).await.unwrap();
+
+        let mut scheduled_events = 0usize;
+        let mut declined_events = 0usize;
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            let ev = tokio::time::timeout(remaining, observed.recv()).await.expect("turn.error on stall").unwrap();
+            if ev.payload["sessionId"] == "s-b16" {
+                match ev.event_type.as_str() {
+                    "turn.retry_scheduled" => scheduled_events += 1,
+                    "turn.retry_declined" => declined_events += 1,
+                    "turn.error" => break,
+                    _ => {}
+                }
+            }
+        }
+        // Drain any trailing events that could arrive after turn.error if a duplicate retry call ran.
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        while let Ok(ev) = observed.try_recv() {
+            if ev.payload["sessionId"] == "s-b16" {
+                match ev.event_type.as_str() {
+                    "turn.retry_scheduled" => scheduled_events += 1,
+                    "turn.retry_declined" => declined_events += 1,
+                    _ => {}
+                }
+            }
+        }
+        drop(tx);
+        st.sessions.lock().await.remove("s-b16");
+        let _ = task.await;
+
+        assert_eq!(scheduled_events, 1, "stalled turn must schedule retry at most once");
+        assert_eq!(declined_events, 0, "stalled turn must not emit a second retry decline");
+        let turn_data = st.db.turn_data("turn-s-b16").unwrap();
+        assert_eq!(turn_data["retryDecision"]["decision"].as_str(), Some("retry"));
+        assert!(st.db.queue_pending_retry("s-b16").unwrap().is_some());
+
+        let _ = std::fs::remove_dir_all(&project);
+    }
 }

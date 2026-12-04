@@ -277,7 +277,7 @@ pub(crate) async fn create_proposal_with(st: &AppState, session_id: &str, manage
         "title": title, "detail": detail, "risk": "none", "choices": ["approve", "reject"],
         "proposal": proposal, "expiresAt": expires_at, "status": "pending"
     });
-    if allow_full_access && full_access_applies(st, session_id, manager, kind) {
+    if allow_full_access && full_access_applies(st, &session, kind) {
         // The owner's Full access: run the action through the same path
         // `proposal.decide` uses, then record it as approved so history and the
         // window still show what happened. Applied before the row is written, so
@@ -310,12 +310,14 @@ pub(crate) async fn create_proposal_with(st: &AppState, session_id: &str, manage
 }
 
 /// Whether the owner's Full access on this CEO conversation turns a proposal into
-/// an action: the mode is `bypass`, the conversation is not archived and is not an
-/// automation, and the card is not a merge offer (that stays the owner's review).
-fn full_access_applies(st: &AppState, session_id: &str, manager: &Value, kind: &str) -> bool {
+/// an action: the conversation's effective mode is `bypass`, the conversation is
+/// not archived and is not unattended, and the card is not a merge offer (that
+/// stays the owner's review).
+fn full_access_applies(st: &AppState, session: &Value, kind: &str) -> bool {
     if kind == "merge" { return false; }
-    if manager["effectiveApprovalMode"].as_str() != Some("bypass") { return false; }
-    st.db.session_detail(session_id).map(|row| row["archived"] != true && row["link"]["kind"].as_str() != Some("automation")).unwrap_or(false)
+    session["archived"] != true
+        && !crate::is_unattended(&session["link"])
+        && crate::approval_mode_for_session(st, session) == retinue_agent_core::ApprovalMode::Bypass
 }
 
 fn waiting(id: &str) -> String {
@@ -1536,4 +1538,89 @@ pub async fn propose_start(st: &AppState, session_id: &str, args: &Value) -> Res
     required_str(map,"topic",60)?;
     if map.contains_key("conversation") { return Err("start_conversation starts a new topic; use message_blob to continue a conversation.".into()); }
     assign_task(st,session_id,args).await
+}
+
+#[cfg(test)]
+mod full_access_proposal_tests {
+    use super::*;
+    use async_trait::async_trait;
+    use retinue_agent_core::{
+        AdapterError, AgentAdapter, AgentCapabilities, EventSender, NewSessionRequest,
+        ProbeResult, PromptRequest, ResumeSessionRequest, RuntimeSpec, SessionHandle,
+    };
+    use std::sync::Arc;
+
+    #[derive(Default)]
+    struct ProposalTestAdapter;
+
+    #[async_trait]
+    impl AgentAdapter for ProposalTestAdapter {
+        async fn probe(&self, _runtime: &RuntimeSpec) -> Result<ProbeResult, AdapterError> {
+            Err(AdapterError::Unsupported("unused in test".into()))
+        }
+        async fn new_session(&self, _runtime: &RuntimeSpec, req: NewSessionRequest, _events: EventSender) -> Result<SessionHandle, AdapterError> {
+            Ok(SessionHandle { session_id: req.session_id, provider_session_id: "p-1".into(), capabilities: AgentCapabilities::default() })
+        }
+        async fn resume_session(&self, _runtime: &RuntimeSpec, req: ResumeSessionRequest, _events: EventSender) -> Result<SessionHandle, AdapterError> {
+            Ok(SessionHandle { session_id: req.session_id, provider_session_id: req.provider_session_id, capabilities: AgentCapabilities::default() })
+        }
+        async fn prompt(&self, _handle: &SessionHandle, _req: PromptRequest) -> Result<(), AdapterError> { Ok(()) }
+        async fn cancel(&self, _handle: &SessionHandle) -> Result<(), AdapterError> { Ok(()) }
+        async fn reply_permission(&self, _provider_request_id: &str, _choice: &str) -> Result<(), AdapterError> { Ok(()) }
+        async fn close_session(&self, _handle: &SessionHandle) -> Result<(), AdapterError> { Ok(()) }
+    }
+
+    async fn setup_ceo() -> (AppState, String) {
+        let (mut st, _rx) = crate::phase2a_tests::state();
+        let runtime_id = "rt-full-access-test";
+        st.db.upsert_runtime(&json!({"id":runtime_id,"provider":"codex","status":"online"})).unwrap();
+        *st.runtimes.write().await = vec![json!({"id":runtime_id,"provider":"codex","status":"online","executablePath":"unused-test-runtime","launchArgs":[]})];
+        st.adapters = Arc::new(crate::Adapters {
+            acp: Arc::new(retinue_adapter_acp::AcpAdapter::default()),
+            codex: Arc::new(ProposalTestAdapter),
+            claude: Arc::new(retinue_adapter_claude::ClaudeAdapter::default()),
+        });
+        let boss = crate::dispatch(&st, "manager.ensure", json!({"name":"Boss","runtimeId":runtime_id})).await.unwrap()["manager"].clone();
+        let boss_id = boss["id"].as_str().unwrap().to_owned();
+        let worker = st.db.agent_create(&json!({"name":"Worker","runtimeId":runtime_id})).unwrap().0;
+        let worker_id = worker["id"].as_str().unwrap().to_owned();
+        st.db.create_session_for_agent("boss-main", runtime_id, "codex", ".", "Boss", Some(&boss_id)).unwrap();
+        st.db.update_session_state("boss-main", "idle").unwrap();
+        st.db.create_session_for_agent("worker-main", runtime_id, "codex", ".", "Worker", Some(&worker_id)).unwrap();
+        st.db.update_session_state("worker-main", "idle").unwrap();
+        (st, boss_id)
+    }
+
+    #[tokio::test]
+    async fn proposal_full_access_follows_conversation_mode_and_respects_unattended_tasks() {
+        let (st, boss_id) = setup_ceo().await;
+        let args = json!({"bot":"Worker","brief":"Check the build","doneGoal":"Done","reportBack":"Output"});
+
+        // 1. CEO bot defaults to `auto`, but pinning the CEO conversation to `bypass` auto-applies.
+        st.db.set_session_model_lock("boss-main", &json!({"model":null,"thinking":null,"approvalMode":"bypass"})).unwrap();
+        let applied = assign_task(&st, "boss-main", &args).await.unwrap();
+        assert!(applied.contains("Done (Full access):"), "conversation bypass should auto-apply: {applied}");
+        assert!(st.db.proposals_pending().unwrap().is_empty(), "conversation bypass leaves no pending card");
+
+        // 2. CEO bot in `bypass` with conversation pinned to `ask` must still raise a card.
+        st.db.agent_update(&boss_id, &json!({"approvalMode":"bypass"})).unwrap();
+        st.db.set_session_model_lock("boss-main", &json!({"model":null,"thinking":null,"approvalMode":"ask"})).unwrap();
+        let waiting = assign_task(&st, "boss-main", &args).await.unwrap();
+        assert!(waiting.contains("Waiting for the user's approval"), "conversation ask pin must raise a card: {waiting}");
+        assert_eq!(st.db.proposals_pending().unwrap().len(), 1);
+
+        // 3. CEO bot in `bypass` on an unattended scheduled board task must never auto-apply.
+        st.db.create_session_for_agent("boss-unattended-task", "rt-full-access-test", "codex", ".", "Scheduled task", Some(&boss_id)).unwrap();
+        st.db.update_session_state("boss-unattended-task", "idle").unwrap();
+        st.db.set_session_link("boss-unattended-task", &json!({"kind":"task","taskId":"t-1","unattended":true})).unwrap();
+        let unattended_session = st.db.session_detail("boss-unattended-task").unwrap();
+        assert!(!full_access_applies(&st, &unattended_session, "task"), "unattended scheduled task must never get Full access");
+        let task_waiting = assign_task(&st, "boss-unattended-task", &args).await.unwrap();
+        assert!(task_waiting.contains("Waiting for the user's approval"), "unattended board task must raise a card: {task_waiting}");
+        assert_eq!(st.db.proposals_pending().unwrap().len(), 2);
+
+        // 4. Merge cards stay cards even under conversation bypass.
+        let bypass_session = st.db.session_detail("boss-main").unwrap();
+        assert!(!full_access_applies(&st, &bypass_session, "merge"));
+    }
 }

@@ -16,11 +16,16 @@ const sessions = [
   { id: 's3', agentId: 'a2', runtimeId: 'rt', state: 'idle', title: 'Logo ideas', updatedAt: '2026-10-14T09:00:00Z' },
 ]
 const permissions = [{ id: 'p1', sessionId: 's1', runtimeId: 'rt', status: 'pending', kind: 'command', title: 'Run npm test', choices: ['allow', 'deny'] }]
-const h = vi.hoisted(() => ({ rpc: vi.fn() }))
+const h = vi.hoisted(() => ({
+  rpc: vi.fn(),
+  fetchSnapshot: vi.fn(),
+  listenForDaemonEvents: vi.fn(),
+}))
+const defaultSnapshot = () => ({ agents, sessions, runtimes: [{ id: 'rt', provider: 'codex', status: 'ready' }], permissions })
 vi.mock('../tauri', () => ({
   rpc: h.rpc,
-  fetchSnapshot: () => Promise.resolve({ agents, sessions, runtimes: [{ id: 'rt', provider: 'codex', status: 'ready' }], permissions }),
-  listenForDaemonEvents: () => Promise.resolve(() => undefined),
+  fetchSnapshot: () => h.fetchSnapshot(),
+  listenForDaemonEvents: (handler: (event: { type: string }) => void) => h.listenForDaemonEvents(handler),
   previewMode: false,
   inDesktop: false,
 }))
@@ -66,7 +71,18 @@ let root: Root | null = null
 let host: HTMLDivElement | null = null
 const flush = async (ms = 60) => { await act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)) }) }
 
-beforeEach(() => { (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true; localStorage.clear(); vi.restoreAllMocks(); media(390, false); h.rpc.mockReset(); h.rpc.mockResolvedValue({}) })
+beforeEach(() => {
+  ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  localStorage.clear()
+  vi.restoreAllMocks()
+  media(390, false)
+  h.rpc.mockReset()
+  h.rpc.mockResolvedValue({})
+  h.fetchSnapshot.mockReset()
+  h.fetchSnapshot.mockImplementation(() => Promise.resolve(defaultSnapshot()))
+  h.listenForDaemonEvents.mockReset()
+  h.listenForDaemonEvents.mockImplementation(() => Promise.resolve(() => undefined))
+})
 afterEach(() => { if (root) act(() => root?.unmount()); host?.remove(); root = null; host = null })
 
 async function mount(device: RemoteDeviceApi) {
@@ -273,6 +289,141 @@ describe('RemoteApp', () => {
     await flush()
     expect(device.logout).toHaveBeenCalled()
     expect(view.querySelector('.rm-connect h1')?.textContent).toBe('Connect to your computer')
+  })
+
+  it('re-fetches an older conversation when its updatedAt changes after a refresh (including replay.gap)', async () => {
+    const eventHandlers = new Set<(event: { type: string }) => void>()
+    h.listenForDaemonEvents.mockImplementation(async (handler: (event: { type: string }) => void) => {
+      eventHandlers.add(handler)
+      return () => { eventHandlers.delete(handler) }
+    })
+    let s3UpdatedAt = '2026-10-14T09:00:00Z'
+    let s3Messages = [{ id: 'm9', role: 'assistant', content: 'First sketch.' }]
+    h.fetchSnapshot.mockImplementation(async () => ({
+      agents,
+      sessions: [
+        sessions[0],
+        sessions[1],
+        { id: 's3', agentId: 'a2', runtimeId: 'rt', state: 'idle', title: 'Logo ideas', updatedAt: s3UpdatedAt },
+      ],
+      runtimes: [{ id: 'rt', provider: 'codex', status: 'ready' }],
+      permissions,
+    }))
+    h.rpc.mockImplementation(async (method: string, params: { sessionId?: string }) =>
+      method === 'session.get' && params.sessionId === 's3'
+        ? { id: 's3', agentId: 'a2', runtimeId: 'rt', title: 'Logo ideas', updatedAt: s3UpdatedAt, messages: s3Messages }
+        : {})
+
+    const view = await mount(fakeDevice(meFor('chat')))
+    await act(async () => { view.querySelectorAll<HTMLButtonElement>('.rm-bot')[1]!.click() })
+    await act(async () => { view.querySelector<HTMLButtonElement>('.rm-list-button')!.click() })
+    const rows = [...document.querySelectorAll<HTMLButtonElement>('.rm-convos button')]
+    await act(async () => { rows[1]!.click() })
+    await flush()
+    expect(view.querySelector('.rm-log')?.textContent).toContain('First sketch.')
+
+    // Update the older conversation on the host and trigger a replay.gap refresh.
+    s3UpdatedAt = '2026-10-14T09:05:00Z'
+    s3Messages = [
+      { id: 'm9', role: 'assistant', content: 'First sketch.' },
+      { id: 'm10', role: 'assistant', content: 'Updated sketch after reply.' },
+    ]
+    await act(async () => { for (const fn of [...eventHandlers]) fn({ type: 'replay.gap' }) })
+    await flush(320)
+    expect(view.querySelector('.rm-log')?.textContent).toContain('Updated sketch after reply.')
+  })
+
+  it('preserves scroll position when prepending Earlier messages instead of jumping to the bottom', async () => {
+    const truncatedSession = {
+      id: 's1',
+      agentId: 'a1',
+      runtimeId: 'rt',
+      state: 'idle',
+      updatedAt: '2026-10-15T10:00:00Z',
+      messagesTruncated: true,
+      messagesCursor: 'm1',
+      messages: [
+        { id: 'm1', role: 'user', content: 'Latest question' },
+        { id: 'm2', role: 'assistant', content: 'Latest answer' },
+      ],
+    }
+    h.fetchSnapshot.mockResolvedValue({ agents, sessions: [truncatedSession], runtimes: [{ id: 'rt', provider: 'codex', status: 'ready' }], permissions: [] })
+    h.rpc.mockImplementation(async (method: string, params: { beforeMessageId?: string }) =>
+      method === 'session.get' && params.beforeMessageId === 'm1'
+        ? { id: 's1', messagesTruncated: false, messagesCursor: null, messages: [{ id: 'm0', role: 'user', content: 'Earlier question' }] }
+        : {})
+
+    const view = await mount(fakeDevice(meFor('chat')))
+    await act(async () => { view.querySelectorAll<HTMLButtonElement>('.rm-bot')[0]!.click() })
+    await flush()
+
+    const log = view.querySelector<HTMLDivElement>('.rm-log')!
+    Object.defineProperty(log, 'scrollHeight', { configurable: true, get: () => log.querySelectorAll('.rm-msg').length * 250 })
+    log.scrollTop = 20
+    const scrollToSpy = vi.spyOn(log, 'scrollTo').mockImplementation(() => undefined)
+
+    await act(async () => { view.querySelector<HTMLButtonElement>('.rm-earlier')!.click() })
+    await flush()
+
+    expect(view.querySelector('.rm-log')?.textContent).toContain('Earlier question')
+    expect(scrollToSpy).not.toHaveBeenCalled()
+    expect(log.scrollTop).toBe(270)
+  })
+
+  it('unsubscribes listenForDaemonEvents if unmounted before registration resolves', async () => {
+    let resolveListen: ((unsub: () => void) => void) | null = null
+    const unsub = vi.fn()
+    h.listenForDaemonEvents.mockImplementation(() => new Promise<() => void>((resolve) => { resolveListen = resolve }))
+
+    await mount(fakeDevice(meFor('chat')))
+    expect(resolveListen).not.toBeNull()
+
+    // Unmount before listenForDaemonEvents resolves.
+    await act(async () => { root?.unmount() })
+    root = null
+    await act(async () => { resolveListen!(unsub) })
+    await flush()
+    expect(unsub).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps repeated short optimistic messages like yes visible until a newer saved message arrives', async () => {
+    let currentMessages = [
+      { id: 'm1', role: 'user', content: 'yes', createdAt: '2026-10-15T10:00:00Z' },
+      { id: 'm2', role: 'assistant', content: 'Confirmed.', createdAt: '2026-10-15T10:00:05Z' },
+    ]
+    const eventHandlers = new Set<(event: { type: string }) => void>()
+    h.listenForDaemonEvents.mockImplementation(async (handler: (event: { type: string }) => void) => {
+      eventHandlers.add(handler)
+      return () => { eventHandlers.delete(handler) }
+    })
+    h.fetchSnapshot.mockImplementation(async () => ({
+      agents,
+      sessions: [{ id: 's1', agentId: 'a1', runtimeId: 'rt', state: 'idle', updatedAt: '2026-10-15T10:01:00Z', messages: currentMessages }],
+      runtimes: [{ id: 'rt', provider: 'codex', status: 'ready' }],
+      permissions: [],
+    }))
+
+    const view = await mount(fakeDevice(meFor('chat')))
+    await act(async () => { view.querySelectorAll<HTMLButtonElement>('.rm-bot')[0]!.click() })
+    await flush()
+
+    type(view, '.rm-composer textarea', 'yes')
+    await act(async () => { view.querySelector<HTMLButtonElement>('.rm-send')!.click() })
+    await flush()
+
+    // Prior "yes" (m1) must NOT hide the newly sent optimistic "yes".
+    const pendingNodes = [...view.querySelectorAll('.rm-msg.pending')]
+    expect(pendingNodes.map((node) => node.textContent)).toEqual(['yes'])
+
+    // Once the server saves the new "yes" (m3), the pending bubble gives way and is pruned.
+    currentMessages = [
+      ...currentMessages,
+      { id: 'm3', role: 'user', content: 'yes', createdAt: '2026-10-15T10:02:00Z' },
+    ]
+    await act(async () => { for (const fn of [...eventHandlers]) fn({ type: 'message.completed' }) })
+    await flush(320)
+    expect(view.querySelectorAll('.rm-msg.pending')).toHaveLength(0)
+    expect([...view.querySelectorAll('.rm-msg.user')].map((node) => node.textContent)).toEqual(['yes', 'yes'])
   })
 })
 

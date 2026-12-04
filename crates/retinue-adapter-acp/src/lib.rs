@@ -2007,7 +2007,7 @@ impl AgentAdapter for AcpAdapter {
                 return Ok(());
             }
         }
-        Err(AdapterError::Unsupported("ACP permission request not found".into()))
+        Err(AdapterError::RequestGone("ACP permission request not found".into()))
     }
 
     async fn close_session(&self, handle: &SessionHandle) -> Result<(), AdapterError> {

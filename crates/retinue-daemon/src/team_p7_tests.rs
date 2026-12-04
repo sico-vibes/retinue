@@ -740,9 +740,11 @@ async fn every_coding_agent_is_told_which_todo_tool_to_use_and_the_setting_turns
     let agent = st.db.agent_get(&worker).unwrap();
     let cases = [("claude", "`TodoWrite`"), ("codex", "`update_plan`"), ("opencode", "`todowrite`"), ("antigravity", "`update_todos`"), ("grok", "`update_todos`")];
     let mut texts = Vec::new();
+    // A bot's conversation must sit on the bot's own runtime (the storage refuses
+    // any other), so each case keeps that runtime and varies the conversation's
+    // provider, which is what the instruction reads.
+    let runtime = agent["runtimeId"].as_str().unwrap().to_owned();
     for (provider, tool) in cases {
-        let runtime = format!("rt-todo-{provider}");
-        st.db.upsert_runtime(&json!({"id": runtime, "provider": provider, "status": "offline"})).unwrap();
         let sid = format!("todo-{provider}");
         st.db.create_session_for_agent(&sid, &runtime, provider, ".", &sid, Some(&worker)).unwrap();
         st.db.update_session_state(&sid, "idle").unwrap();
@@ -774,7 +776,10 @@ async fn every_coding_agent_is_told_which_todo_tool_to_use_and_the_setting_turns
     let own = st.db.agent_get(&worker).unwrap();
     let text = runtime_instructions_in(&st, &own, &link, path, None, Some("todo-codex"));
     assert!(!text.contains("To-do lists."), "the paragraph is not repeated in other words: {text}");
-    assert!(text.contains("Start with a to-do list"), "the bot's own words stay: {text}");
+    // The bot's own words reach the coding agent on their own channel
+    // (`ExecOptions.instructions`), not inside the Retinue block.
+    let options = crate::exec_options_for_session(&st, &st.db.session_detail("todo-codex").unwrap()).unwrap();
+    assert!(options.instructions.as_deref().is_some_and(|own| own.contains("Start with a to-do list")), "the bot's own words stay: {:?}", options.instructions);
 }
 
 /// Report 09, idea 9, adapted to what our prefix can be: the text is built once

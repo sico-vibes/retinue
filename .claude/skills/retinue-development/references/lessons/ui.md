@@ -4,6 +4,18 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-04 · UI · A floating card must take the width of the row it sits on
+
+- **Symptom:** the coding-agent updates card (and its "Updated claude and codex." note) was wider than the sidebar's bottom row and ran past the sidebar's edge into the conversations column.
+- **Cause:** the portal layer had a fixed `width: 264px` and `left = sidebar.left + 10`, while the bottom row is three separate sidebar children (`.sidebar-foot`, `.remote-chip`, `.sidebar-usage-root`) whose span depends on the look and sidebar width.
+- **Fix:** `useDockAnchor` in `CliUpdatesNotice.tsx` measures the union of those three elements for left, width and top, and re-measures when they resize or appear (`ResizeObserver` on each, `MutationObserver` on the sidebar's children). Anything floated over a row should measure that row, never a fixed width.
+
+## 2026-12-04 · UI · A steer overwrote the brief it followed
+
+- **Symptom:** Ada's lane conversation opened on her reply; the Director's brief (message 1) was missing and there was nothing to scroll up to. The database had both rows.
+- **Cause:** `applyEvent` matched an incoming `message.completed` to an existing row by turn and role when its id was new, for every role but assistant. A steer is saved into the running turn, so it matched the brief (same turn, role `user`) and replaced it in the window until a reload.
+- **Fix:** with a row id, a user row replaces only a row that has no real id yet (`stream:` or `pending-`); the test is in `types.test.ts`. Any future "same turn and role" fallback must check that the row it overwrites is a placeholder.
+
 ## 2026-12-03 · UI · A stray parenthesis silently dropped a border radius
 
 - **Symptom:** the "Back to the latest message" button had square corners, and sat on top of composer popovers such as Lanes.

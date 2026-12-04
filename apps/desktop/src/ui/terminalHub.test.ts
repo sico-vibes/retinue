@@ -13,15 +13,38 @@ const h = vi.hoisted(() => {
   }
   const state = new Map<string, { history: string; seq: number }>()
   const fail = { value: false }
-  return { listeners, state, fail }
+  const failListen = { value: false }
+  const deferState = { resolve: null as ((value: { terminal: { id: string }; history: string; seq: number }) => void) | null }
+  const unsubscribed = { count: 0 }
+  return { listeners, state, fail, failListen, deferState, unsubscribed }
 })
 
 vi.mock('../tauri', () => ({
-  listenForTerminalOutput: async (handler: (value: { id: string; seq: number; data: string }) => void) => { h.listeners.output.push(handler); return () => undefined },
-  listenForTerminalExit: async (handler: (value: { id: string; exitCode: number | null }) => void) => { h.listeners.exit.push(handler); return () => undefined },
-  listenForTerminalGap: async (handler: (value: { id: string; from: number; to: number }) => void) => { h.listeners.gap.push(handler); return () => undefined },
-  listenForTerminalChanged: async (handler: (value: { id: string; status: string }) => void) => { h.listeners.changed.push(handler); return () => undefined },
+  listenForTerminalOutput: async (handler: (value: { id: string; seq: number; data: string }) => void) => {
+    h.listeners.output.push(handler)
+    return () => { h.unsubscribed.count += 1; const i = h.listeners.output.indexOf(handler); if (i >= 0) h.listeners.output.splice(i, 1) }
+  },
+  listenForTerminalExit: async (handler: (value: { id: string; exitCode: number | null }) => void) => {
+    if (h.failListen.value) throw new Error('bridge unavailable')
+    h.listeners.exit.push(handler)
+    return () => { h.unsubscribed.count += 1; const i = h.listeners.exit.indexOf(handler); if (i >= 0) h.listeners.exit.splice(i, 1) }
+  },
+  listenForTerminalGap: async (handler: (value: { id: string; from: number; to: number }) => void) => {
+    h.listeners.gap.push(handler)
+    return () => { h.unsubscribed.count += 1; const i = h.listeners.gap.indexOf(handler); if (i >= 0) h.listeners.gap.splice(i, 1) }
+  },
+  listenForTerminalChanged: async (handler: (value: { id: string; status: string }) => void) => {
+    h.listeners.changed.push(handler)
+    return () => { h.unsubscribed.count += 1; const i = h.listeners.changed.indexOf(handler); if (i >= 0) h.listeners.changed.splice(i, 1) }
+  },
   terminalState: async (id: string) => {
+    if (h.deferState.resolve) {
+      return new Promise((resolve) => {
+        const previous = h.deferState.resolve
+        h.deferState.resolve = (value) => { h.deferState.resolve = null; resolve(value) }
+        void previous
+      })
+    }
     if (h.fail.value) throw new Error('The terminal has closed.')
     const reply = h.state.get(id)
     if (!reply) throw new Error('The terminal has closed.')
@@ -51,6 +74,9 @@ beforeEach(() => {
   h.listeners.changed.length = 0
   h.state.clear()
   h.fail.value = false
+  h.failListen.value = false
+  h.deferState.resolve = null
+  h.unsubscribed.count = 0
 })
 
 describe('terminalHub', () => {
@@ -117,5 +143,45 @@ describe('terminalHub', () => {
     h.listeners.output[0]!({ id: 'term-6', seq: 7, data: 'live' })
     await settle()
     expect(view.writes).toEqual(['live'])
+  })
+
+  it('does not wedge resyncing when a sink detaches while a gap repaint is in flight', async () => {
+    h.state.set('term-7', { history: 'init', seq: 1 })
+    const hub = await freshHub()
+    const first = sink()
+    const detach = hub.attachTerminal('term-7', first.value)
+    await settle()
+
+    // Trigger a gap whose terminalState stays pending while the first sink detaches.
+    h.deferState.resolve = () => undefined
+    h.listeners.gap[0]!({ id: 'term-7', from: 2, to: 5 })
+    const finishGap = h.deferState.resolve!
+    detach()
+    finishGap({ terminal: { id: 'term-7' }, history: 'after-gap', seq: 5 })
+    await settle()
+
+    // A newly attached sink must receive both replay and subsequent live frames.
+    h.state.set('term-7', { history: 'reattached', seq: 6 })
+    const second = sink()
+    hub.attachTerminal('term-7', second.value)
+    await settle()
+    h.listeners.output[0]!({ id: 'term-7', seq: 7, data: ' live-ok' })
+    expect(second.writes).toEqual(['reattached', ' live-ok'])
+  })
+
+  it('clears the cached start promise and cleans up partial listeners on failure so startTerminalHub can retry', async () => {
+    vi.resetModules()
+    const hub = await import('./terminalHub')
+    h.failListen.value = true
+    await hub.startTerminalHub()
+    expect(h.listeners.output).toHaveLength(0)
+    expect(h.unsubscribed.count).toBeGreaterThan(0)
+
+    h.failListen.value = false
+    await hub.startTerminalHub()
+    expect(h.listeners.output).toHaveLength(1)
+    expect(h.listeners.exit).toHaveLength(1)
+    expect(h.listeners.gap).toHaveLength(1)
+    expect(h.listeners.changed).toHaveLength(1)
   })
 })

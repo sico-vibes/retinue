@@ -9,7 +9,7 @@
 
 use super::{Auth, WebState, COOKIE_PREFIX, MAX_BODY_BYTES};
 use crate::remote::web::StaticFiles;
-use crate::{dispatch, AppState};
+use crate::AppState;
 use axum::{
     body::Bytes,
     extract::{
@@ -240,6 +240,7 @@ async fn signout_post(State(ctx): State<WebCtx>, headers: HeaderMap) -> Response
     if let Auth::Live(row) = super::authenticate(&ctx.daemon, &headers, ctx.port) {
         let id = row["id"].as_str().unwrap_or("");
         if ctx.daemon.db.web_session_revoke(id, &super::now_rfc3339()).unwrap_or(false) {
+            ctx.web.close_session_sockets(id);
             crate::remote::audit(&ctx.daemon, None, "web", "A browser signed out of Retinue Web.").await;
         }
     }
@@ -306,33 +307,89 @@ async fn rpc_post(State(ctx): State<WebCtx>, headers: HeaderMap, body: Bytes) ->
         ctx.daemon.first_request.note();
     }
     let id = request.id.clone();
-    let reply = dispatch(&ctx.daemon, &request.method, request.params).await;
+    let reply = crate::router::dispatch_as(
+        crate::router::DispatchOrigin::Web,
+        &ctx.daemon,
+        &request.method,
+        request.params,
+    )
+    .await;
     envelope(StatusCode::OK, id, reply)
+}
+
+struct SocketGuard {
+    web: Arc<WebState>,
+    session_id: String,
+    socket_id: u64,
+}
+
+impl Drop for SocketGuard {
+    fn drop(&mut self) {
+        self.web.forget_socket(&self.session_id, self.socket_id);
+    }
+}
+
+fn kicked(kick: &mut tokio::sync::mpsc::Receiver<()>) -> bool {
+    matches!(
+        kick.try_recv(),
+        Ok(()) | Err(tokio::sync::mpsc::error::TryRecvError::Disconnected)
+    )
 }
 
 /// `GET /v1/events`: the full event stream, as the window gets it. No redaction:
 /// this is the owner's own browser on the owner's own computer.
 async fn events_get(State(ctx): State<WebCtx>, headers: HeaderMap, upgrade: WebSocketUpgrade) -> Response {
-    let auth = super::authenticate(&ctx.daemon, &headers, ctx.port);
-    if !matches!(&auth, Auth::Live(_)) {
-        return not_signed_in(auth);
-    }
-    upgrade.on_upgrade(move |socket| events_loop(socket, ctx.daemon)).into_response()
+    let session_id = match super::authenticate(&ctx.daemon, &headers, ctx.port) {
+        Auth::Live(row) => row["id"].as_str().unwrap_or("").to_owned(),
+        auth => return not_signed_in(auth),
+    };
+    let (kick_tx, kick_rx) = tokio::sync::mpsc::channel::<()>(1);
+    let socket_id = ctx.web.register_socket(&session_id, kick_tx);
+    let web = ctx.web.clone();
+    let daemon = ctx.daemon.clone();
+    upgrade
+        .on_upgrade(move |socket| events_loop(socket, daemon, web, session_id, socket_id, kick_rx))
+        .into_response()
 }
 
-async fn events_loop(mut socket: WebSocket, daemon: AppState) {
+async fn events_loop(
+    mut socket: WebSocket,
+    daemon: AppState,
+    web: Arc<WebState>,
+    session_id: String,
+    socket_id: u64,
+    mut kick: tokio::sync::mpsc::Receiver<()>,
+) {
+    let _guard = SocketGuard { web, session_id, socket_id };
     let mut live = daemon.events.subscribe();
-    let Ok(Some(Ok(Message::Text(first)))) = tokio::time::timeout(FIRST_MESSAGE_TIMEOUT, socket.next()).await else {
-        return;
+    let first = tokio::select! {
+        _ = kick.recv() => {
+            let _ = socket.send(Message::Close(None)).await;
+            return;
+        }
+        res = tokio::time::timeout(FIRST_MESSAGE_TIMEOUT, socket.next()) => {
+            let Ok(Some(Ok(Message::Text(first)))) = res else {
+                return;
+            };
+            first
+        }
     };
     let Ok(cursor) = serde_json::from_str::<Value>(&first) else {
         return;
     };
     let mut after = cursor["afterSequence"].as_u64().unwrap_or(0);
     loop {
+        if kicked(&mut kick) {
+            let _ = socket.send(Message::Close(None)).await;
+            return;
+        }
         let batch = daemon.db.replay_events(after, REPLAY_BATCH).unwrap_or_default();
         let count = batch.len();
         for mut event in batch {
+            if kicked(&mut kick) {
+                let _ = socket.send(Message::Close(None)).await;
+                return;
+            }
             if event["replayAvailable"] == false {
                 let _ = send_json(&mut socket, replay_gap(&event)).await;
                 return;
@@ -349,6 +406,10 @@ async fn events_loop(mut socket: WebSocket, daemon: AppState) {
         if count < REPLAY_BATCH {
             break;
         }
+    }
+    if kicked(&mut kick) {
+        let _ = socket.send(Message::Close(None)).await;
+        return;
     }
     let complete = json!({
         "v": 1,
@@ -368,6 +429,10 @@ async fn events_loop(mut socket: WebSocket, daemon: AppState) {
     let mut frames = daemon.terminal.subscribe();
     loop {
         tokio::select! {
+            _ = kick.recv() => {
+                let _ = socket.send(Message::Close(None)).await;
+                break;
+            }
             item = live.recv() => match item {
                 Ok(event) if event.sequence > after => {
                     let value = serde_json::to_value(&event).unwrap_or(Value::Null);

@@ -105,7 +105,7 @@ export function openEvents(handlers: { onEvent: (event: DaemonEvent) => void; on
     next.onmessage = (message) => {
       let event: DaemonEvent
       try { event = JSON.parse(String(message.data)) as DaemonEvent } catch { return }
-      if (event.type === 'replay.gap') { handlers.onResync(); return }
+      if (event.type === 'replay.gap') { handlers.onResync(); handlers.onEvent(event); return }
       // Lane W (28 November 2026): a live terminal frame carries the current global sequence, not its
       // own; resuming from it would skip persisted events. It is delivered and leaves `after` alone.
       if (event.live !== true && typeof event.sequence === 'number' && event.sequence > after) after = event.sequence

@@ -36,7 +36,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
-use tokio::sync::{Notify, RwLock};
+use tokio::sync::{Mutex as AsyncMutex, Notify, RwLock};
 
 /// `remote.port` default. The gateway binds this on loopback.
 pub const DEFAULT_REMOTE_PORT: u16 = 48620;
@@ -58,6 +58,12 @@ pub const LOGIN_LOCKOUT_SECS: u64 = 15 * 60;
 pub const LOGIN_GLOBAL_FAILURES: usize = 30;
 pub const LOGIN_GLOBAL_WINDOW_SECS: u64 = 60 * 60;
 pub const LOGIN_GLOBAL_PAUSE_SECS: u64 = 30 * 60;
+/// Hard cap on each per-source map in `AbuseState` (and `RemoteState.rate`),
+/// so a scan from many distinct addresses cannot grow memory without bound.
+pub const MAX_ABUSE_ENTRIES: usize = 4_096;
+/// After this long with no requests, a token bucket is full again and can be
+/// dropped with no change in behaviour.
+const BUCKET_IDLE_SECS: u64 = 60;
 /// `remote.activity.list` default page size.
 pub const ACTIVITY_DEFAULT_LIMIT: usize = 100;
 /// The two Remote methods. `remote.method` holds one of these.
@@ -229,6 +235,34 @@ struct AbuseState {
     paused_until: Option<Instant>,
 }
 
+/// Drops the oldest entries from `map` until at most `keep` remain.
+fn evict_oldest_by<V>(map: &mut HashMap<String, V>, keep: usize, stamp: impl Fn(&V) -> Instant) {
+    if map.len() <= keep {
+        return;
+    }
+    if keep == 0 {
+        map.clear();
+        return;
+    }
+    let mut times: Vec<Instant> = map.values().map(&stamp).collect();
+    let drop_count = map.len() - keep;
+    let (_, cutoff, _) = times.select_nth_unstable(drop_count);
+    let cutoff = *cutoff;
+    map.retain(|_, value| stamp(value) >= cutoff);
+    if map.len() > keep {
+        let excess = map.len() - keep;
+        let victims: Vec<String> = map
+            .iter()
+            .filter(|(_, value)| stamp(value) == cutoff)
+            .take(excess)
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in victims {
+            map.remove(&key);
+        }
+    }
+}
+
 /// What one failed sign-in did to the limits.
 pub struct LoginLockout {
     /// The source is now locked out (or was already).
@@ -266,6 +300,9 @@ pub struct RemoteState {
     pub web: web::StaticFiles,
     /// The name devices see for this computer.
     pub host_name: String,
+    /// Serializes `enable`, `disable` and `method_set` so concurrent calls
+    /// cannot bind duplicate listeners or leave one leaked.
+    lifecycle: AsyncMutex<()>,
     inner: StdMutex<Inner>,
     rate: StdMutex<HashMap<String, Bucket>>,
     abuse: StdMutex<AbuseState>,
@@ -301,6 +338,7 @@ impl RemoteState {
             pairing: StdMutex::new(pairing::PairingState::default()),
             web: web::StaticFiles::from_env(),
             host_name: host_name(),
+            lifecycle: AsyncMutex::new(()),
             inner: StdMutex::new(Inner {
                 enabled: false,
                 link: "off",
@@ -391,6 +429,11 @@ impl RemoteState {
     pub fn rate_allow(&self, device_id: &str) -> bool {
         let now = Instant::now();
         let mut buckets = self.rate.lock().unwrap();
+        if !buckets.contains_key(device_id) && buckets.len() >= MAX_ABUSE_ENTRIES {
+            let idle = Duration::from_secs(BUCKET_IDLE_SECS);
+            buckets.retain(|_, bucket| now.saturating_duration_since(bucket.at) < idle);
+            evict_oldest_by(&mut buckets, MAX_ABUSE_ENTRIES - MAX_ABUSE_ENTRIES / 4, |bucket| bucket.at);
+        }
         let bucket = buckets.entry(device_id.to_string()).or_insert(Bucket { tokens: RATE_LIMIT_BURST, at: now });
         let elapsed = now.saturating_duration_since(bucket.at).as_secs_f64();
         bucket.tokens = (bucket.tokens + elapsed * RATE_LIMIT_PER_SECOND).min(RATE_LIMIT_BURST);
@@ -401,6 +444,11 @@ impl RemoteState {
         } else {
             false
         }
+    }
+
+    /// Drops a revoked or signed-out device's rate-limit bucket.
+    pub fn forget_device_rate(&self, device_id: &str) {
+        self.rate.lock().unwrap().remove(device_id);
     }
 
     // -----------------------------------------------------------------------
@@ -453,6 +501,11 @@ impl RemoteState {
     pub fn unauth_allow(&self, source: &str) -> bool {
         let now = Instant::now();
         let mut abuse = self.abuse.lock().unwrap();
+        if !abuse.buckets.contains_key(source) && abuse.buckets.len() >= MAX_ABUSE_ENTRIES {
+            let idle = Duration::from_secs(BUCKET_IDLE_SECS);
+            abuse.buckets.retain(|_, bucket| now.saturating_duration_since(bucket.at) < idle);
+            evict_oldest_by(&mut abuse.buckets, MAX_ABUSE_ENTRIES - MAX_ABUSE_ENTRIES / 4, |bucket| bucket.at);
+        }
         let bucket = abuse.buckets.entry(source.to_string()).or_insert(Bucket {
             tokens: UNAUTH_RATE_BURST,
             at: now,
@@ -493,6 +546,15 @@ impl RemoteState {
         let now = Instant::now();
         let mut abuse = self.abuse.lock().unwrap();
         let window = Duration::from_secs(LOGIN_FAILURE_WINDOW_SECS);
+        if !abuse.per_source.contains_key(source) && abuse.per_source.len() >= MAX_ABUSE_ENTRIES {
+            abuse.per_source.retain(|_, attempts| {
+                attempts.retain(|at| now.saturating_duration_since(*at) < window);
+                !attempts.is_empty()
+            });
+            evict_oldest_by(&mut abuse.per_source, MAX_ABUSE_ENTRIES - MAX_ABUSE_ENTRIES / 4, |attempts| {
+                attempts.last().copied().unwrap_or(now)
+            });
+        }
         let per_source = {
             let entry = abuse.per_source.entry(source.to_string()).or_default();
             entry.retain(|at| now.saturating_duration_since(*at) < window);
@@ -502,11 +564,19 @@ impl RemoteState {
         let global_window = Duration::from_secs(LOGIN_GLOBAL_WINDOW_SECS);
         abuse.global.retain(|at| now.saturating_duration_since(*at) < global_window);
         abuse.global.push(now);
+        if abuse.global.len() > LOGIN_GLOBAL_FAILURES {
+            let drop_count = abuse.global.len() - LOGIN_GLOBAL_FAILURES;
+            abuse.global.drain(..drop_count);
+        }
         let global_count = abuse.global.len();
         let mut locked = false;
         let mut started = false;
         if per_source >= LOGIN_FAILURES_PER_SOURCE {
             let until = now + Duration::from_secs(LOGIN_LOCKOUT_SECS);
+            if !abuse.locked.contains_key(source) && abuse.locked.len() >= MAX_ABUSE_ENTRIES {
+                abuse.locked.retain(|_, expiry| *expiry > now);
+                evict_oldest_by(&mut abuse.locked, MAX_ABUSE_ENTRIES - MAX_ABUSE_ENTRIES / 4, |expiry| *expiry);
+            }
             let already = abuse.locked.get(source).is_some_and(|current| *current > now);
             abuse.locked.insert(source.to_string(), until);
             locked = true;
@@ -595,6 +665,17 @@ impl RemoteState {
     #[cfg(test)]
     pub fn serve_port(&self) -> Option<u16> {
         self.inner.lock().unwrap().serve_port
+    }
+
+    #[cfg(test)]
+    pub fn abuse_counts(&self) -> (usize, usize, usize) {
+        let abuse = self.abuse.lock().unwrap();
+        (abuse.buckets.len(), abuse.per_source.len(), abuse.locked.len())
+    }
+
+    #[cfg(test)]
+    pub fn rate_len(&self) -> usize {
+        self.rate.lock().unwrap().len()
     }
 
     /// The status object of `remote.status`, and of the `remote.changed` event.
@@ -867,6 +948,7 @@ async fn bind_gateway(requested: u16, native_port: u16) -> Result<tokio::net::Tc
 
 /// Turns Remote on: probe Tailscale, bind loopback, publish with `serve`.
 pub async fn enable(st: &AppState) -> Result<Value, DispatchError> {
+    let _lifecycle = st.remote.lifecycle.lock().await;
     if st.remote.is_enabled() {
         return Ok(st.remote.status_value(st));
     }
@@ -928,14 +1010,14 @@ pub async fn enable(st: &AppState) -> Result<Value, DispatchError> {
     match tailscale::run_checked(cli.as_ref(), &on_args) {
         Ok(output) if output.success => {}
         Ok(output) => {
-            stop_server(running).await;
+            stop_servers(&remote, vec![running]).await;
             let message = tailscale::serve_refusal(&output);
             remote.set_link("error", Some(message.clone()));
             emit_status(st).await;
             return Err(derr("unsupported", &message, StatusCode::NOT_IMPLEMENTED));
         }
         Err(message) => {
-            stop_server(running).await;
+            stop_servers(&remote, vec![running]).await;
             remote.set_link("error", Some(message.clone()));
             emit_status(st).await;
             return Err(derr("unsupported", &message, StatusCode::NOT_IMPLEMENTED));
@@ -963,6 +1045,7 @@ pub async fn enable(st: &AppState) -> Result<Value, DispatchError> {
 /// Turns Remote off: close every device socket, stop the listener and remove
 /// only the handler Retinue added. Paired devices are kept.
 pub async fn disable(st: &AppState) -> Result<Value, DispatchError> {
+    let _lifecycle = st.remote.lifecycle.lock().await;
     if st.remote.active_method(st) == METHOD_NATIVE {
         return native::disable(st).await;
     }
@@ -1017,25 +1100,31 @@ fn spawn_server(listener: tokio::net::TcpListener, state: web::WebState) -> Runn
     RunningServer { addr, notify, handle }
 }
 
-async fn stop_server(running: RunningServer) {
-    running.notify.notify_one();
-    let _ = running.handle.await;
+/// Signals every listener to stop accepting, closes all open device sockets so
+/// active WebSockets do not stall graceful shutdown, and awaits every task.
+async fn stop_servers(remote: &RemoteState, servers: Vec<RunningServer>) {
+    for server in &servers {
+        server.notify.notify_one();
+    }
+    remote.close_all_sockets();
+    for server in servers {
+        let _ = server.handle.await;
+    }
+    remote.close_all_sockets();
 }
 
 /// Stops every listener (Tailscale and Native) and closes every device socket.
 async fn stop_serving(remote: &Arc<RemoteState>) {
-    let (running, native_servers) = {
+    let servers = {
         let mut inner = remote.inner.lock().unwrap();
-        (inner.running.take(), std::mem::take(&mut inner.native.servers))
+        let mut servers = std::mem::take(&mut inner.native.servers);
+        if let Some(running) = inner.running.take() {
+            servers.push(running);
+        }
+        servers
     };
-    if let Some(running) = running {
-        stop_server(running).await;
-    }
-    for server in native_servers {
-        stop_server(server).await;
-    }
+    stop_servers(remote, servers).await;
     remote.inner.lock().unwrap().native.bound.clear();
-    remote.close_all_sockets();
 }
 
 // ---------------------------------------------------------------------------
@@ -1086,6 +1175,7 @@ pub async fn rpc(st: &AppState, method: &str, p: &Value) -> Result<Value, Dispat
 /// `remote.method.set`: choose Tailscale or Native. Refused while the other
 /// method is on, so the owner turns Remote off first.
 async fn method_set(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
+    let _lifecycle = st.remote.lifecycle.lock().await;
     let method = p["method"].as_str().filter(|name| matches!(*name, METHOD_TAILSCALE | METHOD_NATIVE));
     let Some(method) = method else {
         return Err(derr("invalid_argument", "method must be tailscale or native", StatusCode::BAD_REQUEST));
@@ -1256,6 +1346,7 @@ async fn devices_revoke(st: &AppState, p: &Value) -> Result<Value, DispatchError
         .remote_device_revoke(device_id, &now_rfc3339())
         .map_err(|error| derr("internal", &error.to_string(), StatusCode::INTERNAL_SERVER_ERROR))?;
     st.remote.close_socket(device_id);
+    st.remote.forget_device_rate(device_id);
     // A revoked device keeps no way to be reached.
     let _ = st.db.remote_push_delete(device_id);
     let name = existing["name"].as_str().unwrap_or("A device");
@@ -1312,4 +1403,135 @@ fn activity_list(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
         .remote_activity_list(limit)
         .map_err(|error| derr("internal", &error.to_string(), StatusCode::INTERNAL_SERVER_ERROR))?;
     Ok(json!({"entries": entries}))
+}
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::pairing::{self, DEVICE_COOKIE};
+    use super::tailscale::tests::{FakeCli, EMPTY_SERVE, RUNNING_STATUS};
+    use super::*;
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    use tokio_tungstenite::tungstenite::Message as ClientMessage;
+
+    #[tokio::test]
+    async fn remote_disable_returns_promptly_with_an_open_websocket() {
+        let (st, _events) = crate::phase2a_tests::state();
+        let fake = Arc::new(FakeCli::new(RUNNING_STATUS, EMPTY_SERVE));
+        st.remote.set_cli(fake);
+        st.db.set_setting("remote.port", &json!(0)).unwrap();
+        enable(&st).await.unwrap();
+        let port = st.remote.bound_address().expect("the listener is bound").port();
+        let origin = st.remote.serve_origin().expect("tailscale serve origin");
+
+        let token = pairing::generate_token();
+        let hash = pairing::hash_token(&token);
+        st.db
+            .remote_device_create(
+                &json!({
+                    "id": "dev-ws-disable",
+                    "name": "Phone",
+                    "kind": "phone",
+                    "platform": "iOS 19",
+                    "tier": "viewer",
+                    "pairedAt": now_rfc3339(),
+                }),
+                &hash,
+            )
+            .unwrap();
+
+        let mut request = format!("ws://127.0.0.1:{port}/api/events").into_client_request().unwrap();
+        request.headers_mut().insert("Origin", origin.parse().unwrap());
+        request.headers_mut().insert("Cookie", format!("{DEVICE_COOKIE}={token}").parse().unwrap());
+        let (mut socket, _) = tokio_tungstenite::connect_async(request).await.expect("websocket connected");
+        socket
+            .send(ClientMessage::Text(json!({"v": 1, "afterSequence": 0}).to_string().into()))
+            .await
+            .unwrap();
+        let frame = tokio::time::timeout(Duration::from_secs(3), socket.next())
+            .await
+            .expect("replay frame arrived")
+            .expect("socket stayed open")
+            .expect("valid frame");
+        assert!(matches!(frame, ClientMessage::Text(_)));
+        assert_eq!(st.remote.connected_count(), 1);
+
+        // With the WebSocket still open on the client side, disable must close
+        // device sockets first and return promptly rather than hanging.
+        let disabled = tokio::time::timeout(Duration::from_secs(3), disable(&st))
+            .await
+            .expect("remote.disable returned promptly with an open WebSocket");
+        assert!(disabled.is_ok(), "{disabled:?}");
+        assert!(!st.remote.is_enabled());
+        assert_eq!(st.remote.connected_count(), 0);
+        drop(socket);
+    }
+
+    #[tokio::test]
+    async fn concurrent_remote_enable_binds_only_one_listener() {
+        let (st, _events) = crate::phase2a_tests::state();
+        let fake = Arc::new(FakeCli::new(RUNNING_STATUS, EMPTY_SERVE));
+        st.remote.set_cli(fake.clone());
+        st.db.set_setting("remote.port", &json!(0)).unwrap();
+
+        let (first, second) = tokio::join!(enable(&st), enable(&st));
+        let first = first.unwrap();
+        let second = second.unwrap();
+        assert_eq!(first["port"], second["port"]);
+        assert!(st.remote.is_enabled());
+        let serve_starts = fake
+            .calls()
+            .iter()
+            .filter(|args| args.iter().any(|arg| arg == "--bg"))
+            .count();
+        assert_eq!(serve_starts, 1, "concurrent enable must only publish one listener");
+
+        disable(&st).await.unwrap();
+    }
+
+    #[test]
+    fn abuse_state_stays_bounded_under_more_than_10000_distinct_ips() {
+        let remote = RemoteState::with_cli(Arc::new(FakeCli::new(RUNNING_STATUS, EMPTY_SERVE)));
+        for index in 0..12_000usize {
+            let source = format!("198.51.100.{index}");
+            assert!(remote.unauth_allow(&source));
+        }
+        for index in 0..10_500usize {
+            let source = format!("203.0.113.{index}");
+            for _ in 0..LOGIN_FAILURES_PER_SOURCE {
+                let _ = remote.record_login_failure(&source);
+            }
+        }
+        let (buckets, per_source, locked) = remote.abuse_counts();
+        assert!(buckets > 0 && buckets <= MAX_ABUSE_ENTRIES, "buckets={buckets}");
+        assert!(per_source > 0 && per_source <= MAX_ABUSE_ENTRIES, "per_source={per_source}");
+        assert!(locked > 0 && locked <= MAX_ABUSE_ENTRIES, "locked={locked}");
+    }
+
+    #[tokio::test]
+    async fn revoking_a_device_removes_its_rate_bucket() {
+        let (st, _events) = crate::phase2a_tests::state();
+        let token = pairing::generate_token();
+        let hash = pairing::hash_token(&token);
+        st.db
+            .remote_device_create(
+                &json!({
+                    "id": "dev-revoke-rate",
+                    "name": "Phone",
+                    "kind": "phone",
+                    "platform": "iOS 19",
+                    "tier": "viewer",
+                    "pairedAt": now_rfc3339(),
+                }),
+                &hash,
+            )
+            .unwrap();
+        assert!(st.remote.rate_allow("dev-revoke-rate"));
+        assert_eq!(st.remote.rate_len(), 1);
+
+        crate::dispatch(&st, "remote.devices.revoke", json!({"deviceId": "dev-revoke-rate"}))
+            .await
+            .unwrap();
+        assert_eq!(st.remote.rate_len(), 0);
+    }
 }

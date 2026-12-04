@@ -2,10 +2,12 @@
 // when an installed CLI has a newer version, a small notice lists each one ("Codex 0.130.0 →
 // 0.133.1") and updates them all with one button. The daemon owns the check and the installs
 // (`runtime.updates.*`, built on `runtime.install.*`); this only shows what it reports.
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { ArrowUpCircle, Check, TriangleAlert, X } from 'lucide-react'
 import { listenForDaemonEvents, rpc } from '../tauri'
 import { UpdateBar } from './UpdateBadge'
+import { ProviderLogo } from './providerBrand'
 import './cliUpdates.css'
 
 export interface CliUpdate {
@@ -51,6 +53,38 @@ export function finishSentence(names: { done: string[]; failed: string[] }): str
   return `Updated ${list(names.done)}. ${list(names.failed)} could not be updated.`
 }
 
+/** Where the card floats: just above the sidebar's bottom row, over whatever is behind it
+ *  (owner, 4 December 2026: "always on top … above the 3 buttons"). */
+function useDockAnchor(): { left: number; bottom: number; width: number } {
+  const [anchor, setAnchor] = useState({ left: 10, bottom: 64, width: 0 })
+  useLayoutEffect(() => {
+    const sidebar = document.querySelector<HTMLElement>('.sidebar')
+    const place = () => {
+      if (!sidebar) return
+      const box = sidebar.getBoundingClientRect()
+      // The bottom row is the profile button, the Remote chip and the usage meter, side by side: the
+      // card takes their combined left edge and width, so it lines up with the buttons below it.
+      const parts = Array.from(sidebar.querySelectorAll<HTMLElement>(':scope > .remote-chip, :scope > .sidebar-usage-root, :scope > .sidebar-foot'))
+        .map((node) => node.getBoundingClientRect()).filter((rect) => rect.width > 0 && rect.height > 0)
+      const top = parts.length ? Math.min(...parts.map((rect) => rect.top)) : box.bottom - 56
+      const left = parts.length ? Math.min(...parts.map((rect) => rect.left)) : box.left + 10
+      const width = parts.length ? Math.max(...parts.map((rect) => rect.right)) - left : box.width - 20
+      const next = { left: Math.round(left), bottom: Math.max(8, Math.round(window.innerHeight - top + 8)), width: Math.max(0, Math.round(width)) }
+      setAnchor((current) => current.left === next.left && current.bottom === next.bottom && current.width === next.width ? current : next)
+    }
+    place()
+    window.addEventListener('resize', place)
+    const observer = typeof ResizeObserver === 'undefined' || !sidebar ? null : new ResizeObserver(place)
+    const watch = () => { if (!sidebar || !observer) return; observer.disconnect(); observer.observe(sidebar); sidebar.querySelectorAll(':scope > .remote-chip, :scope > .sidebar-usage-root, :scope > .sidebar-foot').forEach((node) => observer.observe(node)) }
+    watch()
+    // The usage meter and the Remote chip come and go: watch the row again when they do.
+    const children = typeof MutationObserver === 'undefined' || !sidebar ? null : new MutationObserver(() => { watch(); place() })
+    if (sidebar) children?.observe(sidebar, { childList: true })
+    return () => { window.removeEventListener('resize', place); observer?.disconnect(); children?.disconnect() }
+  }, [])
+  return anchor
+}
+
 export function CliUpdatesNotice({ onOpenAgents }: { onOpenAgents: () => void }) {
   const [updates, setUpdates] = useState<CliUpdate[]>([])
   const [dismissed, setDismissed] = useState<string | null>(() => readDismissed())
@@ -58,6 +92,8 @@ export function CliUpdatesNotice({ onOpenAgents }: { onOpenAgents: () => void })
   const [running, setRunning] = useState(false)
   const [finish, setFinish] = useState<string | null>(null)
   const runningRef = useRef(false)
+  const anchor = useDockAnchor()
+  const float = (node: ReactNode) => createPortal(<div className="cli-updates-layer" style={{ left: anchor.left, bottom: anchor.bottom, width: anchor.width || undefined }}>{node}</div>, document.body)
 
   const load = useCallback(async () => {
     try {
@@ -125,15 +161,15 @@ export function CliUpdatesNotice({ onOpenAgents }: { onOpenAgents: () => void })
   if (!showList && !finish) return null
 
   if (!showList && finish) {
-    return <div className="cli-updates is-finished" role="status" data-cli-updates="finished">
+    return float(<div className="cli-updates is-finished" role="status" data-cli-updates="finished">
       <span className="cli-updates-finish"><Check size={13} aria-hidden="true" />{finish}</span>
       <button type="button" className="cli-updates-close" aria-label="Dismiss" onClick={() => setFinish(null)}><X size={13} /></button>
-    </div>
+    </div>)
   }
 
   const ready = updates.filter((update) => update.canUpdate)
   const title = updates.map((update) => `${update.displayName} ${update.installedVersion ?? '?'} → ${update.latestVersion}${blockedReason(update) ? ` (${blockedReason(update)!.toLowerCase()})` : ''}`).join('\n')
-  return <section className="cli-updates" aria-label="Coding agent updates" data-cli-updates={running ? 'running' : 'available'} title={title}>
+  return float(<section className="cli-updates" aria-label="Coding agent updates" data-cli-updates={running ? 'running' : 'available'} title={title}>
     <header className="cli-updates-head">
       <ArrowUpCircle size={14} aria-hidden="true" />
       <strong>{updates.length === 1 ? '1 coding agent update' : `${updates.length} coding agent updates`}</strong>
@@ -144,7 +180,7 @@ export function CliUpdatesNotice({ onOpenAgents }: { onOpenAgents: () => void })
         const run = runs[update.provider]
         const percent = run?.phase === 'downloading' && run.bytesTotal ? Math.min(100, Math.floor(((run.bytesDone ?? 0) / run.bytesTotal) * 100)) : null
         return <li key={update.provider} data-cli-update={update.provider}>
-          <span className="cli-updates-name">{update.displayName}</span>
+          <span className="cli-updates-name"><ProviderLogo provider={update.provider} size={14} /><span>{update.displayName}</span></span>
           {run && run.phase !== 'skipped' && run.phase !== 'done' && run.phase !== 'failed'
             ? <span className="cli-updates-run">{run.phase === 'queued' ? 'Waiting' : run.phase === 'downloading' ? <><UpdateBar percent={percent} />{percent != null && <small>{percent}%</small>}</> : run.phase === 'checking' ? 'Checking…' : 'Installing…'}</span>
             : run?.phase === 'done' ? <span className="cli-updates-run is-done"><Check size={12} aria-hidden="true" />{update.latestVersion}</span>
@@ -160,5 +196,5 @@ export function CliUpdatesNotice({ onOpenAgents }: { onOpenAgents: () => void })
       {updates.some((update) => update.blocked === 'needs_consent') && !running && <button type="button" className="ghost-button small" onClick={onOpenAgents}>Review</button>}
       <button type="button" className="primary-button small" data-cli-updates-all disabled={running || ready.length === 0} onClick={() => void updateAll()}>{running ? 'Updating…' : ready.length === updates.length || ready.length === 0 ? 'Update all' : `Update ${ready.length}`}</button>
     </div>
-  </section>
+  </section>)
 }

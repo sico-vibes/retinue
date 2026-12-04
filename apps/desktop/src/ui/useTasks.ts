@@ -22,13 +22,16 @@ export function useTasks(active: boolean, connected: boolean) {
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const alive = useRef(true)
+  const knownIds = useRef(new Set<string>())
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
 
   const load = useCallback(async () => {
     try {
       const result = await rpc<{ tasks?: BoardTask[] }>('task.list', {})
       if (!alive.current) return
-      setTasks(result.tasks ?? [])
+      const next = result.tasks ?? []
+      knownIds.current = new Set(next.map((item) => item.id))
+      setTasks(next)
       setError(null)
     } catch (reason) {
       if (alive.current) setError(rpcFailure(reason).message)
@@ -48,16 +51,18 @@ export function useTasks(active: boolean, connected: boolean) {
         // The daemon's task events carry identifiers and lifecycle only (no title or brief): patch the card we have, or reload for a task we have not seen.
         const patch = (event.payload as { task?: Partial<BoardTask> } | undefined)?.task
         if (patch?.id) {
-          let known = false
-          setTasks((current) => current.map((item) => { if (item.id !== patch.id) return item; known = true; return (patch.version ?? 0) >= item.version ? { ...item, ...patch } as BoardTask : item }))
-          if (!known) void load()
+          if (!knownIds.current.has(patch.id)) { void load(); return }
+          setTasks((current) => current.map((item) => item.id === patch.id && (patch.version ?? 0) >= item.version ? { ...item, ...patch } as BoardTask : item))
         } else void load()
       }
     }).then((unlisten) => { if (cancelled) unlisten(); else off = unlisten })
     return () => { cancelled = true; off?.() }
   }, [active, connected, load])
 
-  const merge = (task: BoardTask) => setTasks((current) => current.some((item) => item.id === task.id) ? current.map((item) => item.id === task.id ? task : item) : [task, ...current])
+  const merge = (task: BoardTask) => {
+    knownIds.current.add(task.id)
+    setTasks((current) => current.some((item) => item.id === task.id) ? current.map((item) => item.id === task.id ? task : item) : [task, ...current])
+  }
 
   const create = useCallback(async (input: TaskInput) => { const result = await rpc<{ task: BoardTask }>('task.create', { ...input }); merge(result.task); return result.task }, [])
   const update = useCallback(async (task: BoardTask, input: TaskInput) => { const result = await rpc<{ task: BoardTask }>('task.update', { ...input, taskId: task.id, expectedVersion: task.version }); merge(result.task); return result.task }, [])

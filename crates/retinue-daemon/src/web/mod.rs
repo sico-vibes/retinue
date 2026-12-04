@@ -62,6 +62,11 @@ struct Running {
     handle: tokio::task::JoinHandle<()>,
 }
 
+struct SocketEntry {
+    id: u64,
+    _kick: tokio::sync::mpsc::Sender<()>,
+}
+
 #[derive(Default)]
 struct Inner {
     enabled: bool,
@@ -71,6 +76,10 @@ struct Inner {
     folder: Option<std::path::PathBuf>,
     error: Option<String>,
     running: Option<Running>,
+    next_socket_id: u64,
+    /// Live `/v1/events` WebSockets keyed by web session id. Multiple tabs
+    /// share one session cookie, so each session holds a list of entries.
+    sockets: HashMap<String, Vec<SocketEntry>>,
 }
 
 struct SignIn {
@@ -173,6 +182,38 @@ impl WebState {
         }
         bucket.tokens -= 1.0;
         true
+    }
+
+    /// Registers a live `/v1/events` socket for a web session and returns its
+    /// unique socket id so disconnect removes only its own entry.
+    pub fn register_socket(&self, session_id: &str, kick: tokio::sync::mpsc::Sender<()>) -> u64 {
+        let mut inner = self.inner.lock().unwrap();
+        let id = inner.next_socket_id;
+        inner.next_socket_id += 1;
+        inner.sockets.entry(session_id.to_string()).or_default().push(SocketEntry { id, _kick: kick });
+        id
+    }
+
+    /// Removes one socket's entry on exit without disturbing other tabs.
+    pub fn forget_socket(&self, session_id: &str, id: u64) {
+        let mut inner = self.inner.lock().unwrap();
+        if let Some(entries) = inner.sockets.get_mut(session_id) {
+            entries.retain(|entry| entry.id != id);
+            if entries.is_empty() {
+                inner.sockets.remove(session_id);
+            }
+        }
+    }
+
+    /// Closes every live `/v1/events` socket belonging to one web session at
+    /// once (revoke, sign-out).
+    pub fn close_session_sockets(&self, session_id: &str) {
+        self.inner.lock().unwrap().sockets.remove(session_id);
+    }
+
+    /// Closes every live `/v1/events` socket across all sessions (`web.disable`).
+    pub fn close_all_sockets(&self) {
+        self.inner.lock().unwrap().sockets.clear();
     }
 }
 
@@ -365,6 +406,7 @@ pub async fn disable(st: &AppState) -> Result<Value, DispatchError> {
         inner.error = None;
         inner.running.take()
     };
+    st.web.close_all_sockets();
     if let Some(running) = running {
         stop_server(running).await;
     }
@@ -489,6 +531,7 @@ pub async fn rpc(st: &AppState, method: &str, p: &Value) -> Result<Value, Dispat
             if !revoked {
                 return Err(derr("not_found", "That Retinue Web session has already ended.", StatusCode::NOT_FOUND));
             }
+            st.web.close_session_sockets(id);
             crate::remote::audit(st, None, "web", "A Retinue Web session was signed out.").await;
             Ok(json!({"revoked": true}))
         }

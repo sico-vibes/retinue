@@ -20,6 +20,7 @@ pub(crate) fn adapter_failure_class(error: &retinue_agent_core::AdapterError, pe
         retinue_agent_core::AdapterError::ResumeRejected
         | retinue_agent_core::AdapterError::ResumeFailed(_) => "other",
         retinue_agent_core::AdapterError::Process(_)
+        | retinue_agent_core::AdapterError::RequestGone(_)
         | retinue_agent_core::AdapterError::Other(_) => "other",
     }
 }

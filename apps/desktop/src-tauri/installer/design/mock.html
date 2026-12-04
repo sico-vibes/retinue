@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Retinue Setup — design mock-up</title>
+<style>
+  :root { --corner: 10px; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: #0c0c0e; font: 13px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; color: #f4f4f6; display: flex; flex-wrap: wrap; gap: 32px; align-items: flex-start; justify-content: center; padding: 32px 24px; }
+  .intro { width: 100%; text-align: center; color: rgb(244 244 246 / .5); font-size: 12px; margin: 0 0 4px; }
+  figure { margin: 0; display: grid; gap: 10px; }
+  figcaption { color: rgb(244 244 246 / .55); font-size: 12px; }
+  .win { --bg: #1f1f22; --raised: #26262a; --t1: #f4f4f6; --t2: rgb(244 244 246 / .68); --t3: rgb(244 244 246 / .44); --line: rgb(255 255 255 / .08); --fill: rgb(255 255 255 / .05); --primary: #f4f4f6; --on-primary: #1c1c1f;
+    width: 520px; height: 420px; position: relative; display: flex; flex-direction: column; background: var(--bg); color: var(--t1); border: 1px solid var(--line); border-radius: var(--corner); box-shadow: 0 24px 60px rgb(0 0 0 / .55); overflow: hidden; }
+  .win.light { --bg: #fff; --raised: #f4f4f6; --t1: #1c1c1f; --t2: rgb(28 28 31 / .62); --t3: rgb(28 28 31 / .42); --line: rgb(24 24 27 / .1); --fill: rgb(24 24 27 / .05); --primary: #1c1c1f; --on-primary: #fff; }
+  .cap { height: 36px; flex: 0 0 auto; display: flex; align-items: center; padding-left: 14px; color: var(--t3); font-size: 12px; }
+  .cap span { flex: 1; }
+  .cap i { width: 44px; height: 36px; display: grid; place-items: center; font-style: normal; color: var(--t2); }
+  .cap i:last-child:hover { background: #c42b1c; color: #fff; }
+  .body { flex: 1; display: flex; flex-direction: column; align-items: center; padding: 18px 48px 32px; }
+  .mark { width: 64px; height: 64px; margin-top: 18px; }
+  .light .mark.white, .win:not(.light) .mark.black { display: none; }
+  h1 { margin: 18px 0 4px; font-size: 22px; font-weight: 600; letter-spacing: -.01em; }
+  .sub { margin: 0; color: var(--t2); text-align: center; }
+  .grow { flex: 1; }
+  .field { width: 100%; display: grid; gap: 6px; }
+  .field label { color: var(--t3); font-size: 12px; }
+  .path { display: flex; gap: 6px; }
+  .path div { flex: 1; min-width: 0; height: 34px; display: flex; align-items: center; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--corner); background: var(--fill); color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+  .ghost { height: 34px; padding: 0 14px; border: 1px solid var(--line); border-radius: var(--corner); background: transparent; color: var(--t1); font: inherit; }
+  .check { width: 100%; margin-top: 14px; display: flex; align-items: center; gap: 9px; color: var(--t2); }
+  .box { width: 16px; height: 16px; border-radius: 4px; display: grid; place-items: center; background: var(--primary); color: var(--on-primary); font-size: 11px; font-weight: 700; }
+  .box.off { background: transparent; border: 1px solid var(--line); }
+  .primary { margin-top: 22px; min-width: 140px; height: 40px; padding: 0 22px; border: 0; border-radius: var(--corner); background: var(--primary); color: var(--on-primary); font: inherit; font-weight: 600; }
+  .bar { width: 100%; height: 6px; margin-top: 28px; border-radius: 3px; background: var(--fill); overflow: hidden; }
+  .bar i { display: block; width: 62%; height: 100%; border-radius: 3px; background: var(--primary); }
+  .status { width: 100%; margin-top: 10px; display: flex; justify-content: space-between; color: var(--t3); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .done { width: 22px; height: 22px; margin-top: 18px; border-radius: 50%; display: grid; place-items: center; background: #2fa36b; color: #fff; font-size: 13px; font-weight: 700; }
+  .foot { color: var(--t3); font-size: 11.5px; margin-top: 14px; }
+</style></head>
+<body>
+<p class="intro">Design mock-up for approval. Real installer: one borderless window, drawn by the installer itself, following Windows' light or dark setting. In-app updates never show it.</p>
+
+<figure><figcaption>1. Welcome (dark)</figcaption>
+<div class="win"><div class="cap"><span>Retinue Setup</span><i>–</i><i>✕</i></div>
+<div class="body">
+  <img class="mark white" src="retinue-mark-white.png" alt=""><img class="mark black" src="retinue-mark-black.png" alt="">
+  <h1>Retinue</h1><p class="sub">Your coding agents, working as a team.</p>
+  <div class="grow"></div>
+  <div class="field"><label>Install in</label><div class="path"><div>C:\Users\you\AppData\Local\Retinue</div><button class="ghost">Change…</button></div></div>
+  <div class="check"><span class="box">✓</span>Create a desktop shortcut</div>
+  <button class="primary">Install</button>
+</div></div></figure>
+
+<figure><figcaption>2. Installing</figcaption>
+<div class="win"><div class="cap"><span>Retinue Setup</span><i>–</i><i style="opacity:.35">✕</i></div>
+<div class="body">
+  <img class="mark white" src="retinue-mark-white.png" alt=""><img class="mark black" src="retinue-mark-black.png" alt="">
+  <h1>Installing Retinue</h1><p class="sub">This takes about a minute.</p>
+  <div class="grow"></div>
+  <div class="bar"><i></i></div>
+  <div class="status"><span>Copying files…</span><span>62%</span></div>
+  <p class="foot">You can keep working while this runs.</p>
+</div></div></figure>
+
+<figure><figcaption>3. Finished</figcaption>
+<div class="win"><div class="cap"><span>Retinue Setup</span><i>–</i><i>✕</i></div>
+<div class="body">
+  <img class="mark white" src="retinue-mark-white.png" alt=""><img class="mark black" src="retinue-mark-black.png" alt="">
+  <h1>Retinue is ready</h1><p class="sub">It's in your Start menu and on your desktop.</p>
+  <div class="grow"></div>
+  <div class="check" style="justify-content:center"><span class="box">✓</span>Open Retinue now</div>
+  <button class="primary">Finish</button>
+</div></div></figure>
+
+<figure><figcaption>1. Welcome (light, when Windows uses light mode)</figcaption>
+<div class="win light"><div class="cap"><span>Retinue Setup</span><i>–</i><i>✕</i></div>
+<div class="body">
+  <img class="mark white" src="retinue-mark-white.png" alt=""><img class="mark black" src="retinue-mark-black.png" alt="">
+  <h1>Retinue</h1><p class="sub">Your coding agents, working as a team.</p>
+  <div class="grow"></div>
+  <div class="field"><label>Install in</label><div class="path"><div>C:\Users\you\AppData\Local\Retinue</div><button class="ghost">Change…</button></div></div>
+  <div class="check"><span class="box">✓</span>Create a desktop shortcut</div>
+  <button class="primary">Install</button>
+</div></div></figure>
+</body></html>

@@ -9,7 +9,7 @@ use super::native;
 use super::pairing::{DEVICE_COOKIE, PAIR_COOKIE};
 use super::policy::{self, RedactOptions, RemoteCall, Tier};
 use super::{audit, now_rfc3339, RemoteState, MAX_REQUEST_BYTES};
-use crate::{dispatch, AppState};
+use crate::AppState;
 use axum::{
     body::Bytes,
     extract::{
@@ -750,6 +750,7 @@ async fn logout_post(State(state): State<WebState>, headers: HeaderMap) -> Respo
     };
     let _ = state.daemon.db.remote_device_sign_out(&device.id, &now_rfc3339());
     state.remote.close_socket(&device.id);
+    state.remote.forget_device_rate(&device.id);
     audit(
         &state.daemon,
         Some(&device.id),
@@ -913,7 +914,7 @@ async fn rpc_post(State(state): State<WebState>, headers: HeaderMap, body: Bytes
             None => params = json!({"deviceCall": true}),
         }
     }
-    match dispatch(&state.daemon, &method, params).await {
+    match crate::router::dispatch_as(crate::router::DispatchOrigin::Remote, &state.daemon, &method, params).await {
         Ok(result) => {
             // Step 1, piece 3: a conversation created through this gateway records
             // where it was started from. Ids and a name only, the same idea as
@@ -1032,14 +1033,35 @@ async fn events_get(State(state): State<WebState>, headers: HeaderMap, upgrade: 
     upgrade.on_upgrade(move |socket| events_loop(socket, state_for_socket, device, kick_rx, socket_id))
 }
 
+struct SocketGuard {
+    remote: Arc<RemoteState>,
+    device_id: String,
+    socket_id: u64,
+}
+
+impl Drop for SocketGuard {
+    fn drop(&mut self) {
+        self.remote.forget_socket(&self.device_id, self.socket_id);
+    }
+}
+
 async fn events_loop(mut socket: WebSocket, state: WebState, device: DeviceAuth, mut kick: mpsc::Receiver<()>, socket_id: u64) {
+    let _socket_guard = SocketGuard {
+        remote: state.remote.clone(),
+        device_id: device.id.clone(),
+        socket_id,
+    };
     // The live subscription is registered before replay, so a client may see a
     // duplicate sequence and must discard it (PROTOCOL §6). Lane W (28 November
     // 2026): the daemon's terminal frames live on their own channel, which this
     // socket never subscribes to, so no paired device can receive one.
     let mut live = state.daemon.events.subscribe();
-    let Ok(Some(Ok(Message::Text(first)))) = tokio::time::timeout(FIRST_MESSAGE_TIMEOUT, socket.next()).await else {
-        return;
+    let first = tokio::select! {
+        _ = kick.recv() => return,
+        first = tokio::time::timeout(FIRST_MESSAGE_TIMEOUT, socket.next()) => match first {
+            Ok(Some(Ok(Message::Text(text)))) => text,
+            _ => return,
+        },
     };
     let Ok(cursor) = serde_json::from_str::<Value>(&first) else {
         return;
@@ -1111,7 +1133,6 @@ async fn events_loop(mut socket: WebSocket, state: WebState, device: DeviceAuth,
             },
         }
     }
-    state.remote.forget_socket(&device.id, socket_id);
 }
 
 fn replay_gap(payload: &Value) -> Value {
@@ -1185,11 +1206,8 @@ impl StaticFiles {
             }
             None => {
                 // Files but no entry page: a broken install. Warn once at load
-                // (the folder path only) and fall back to the built-in page.
-                tracing::warn!(
-                    "remote web folder has no remote.html or index.html; serving the built-in page: {}",
-                    root.display()
-                );
+                // (content-free, no filesystem path) and fall back to the built-in page.
+                tracing::warn!("remote web folder has no remote.html or index.html; serving the built-in page");
             }
         }
         Self { manifest }

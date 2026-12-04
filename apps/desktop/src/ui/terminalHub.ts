@@ -86,24 +86,31 @@ function repaint(id: string) {
     if (state.history) attached.sink.write(state.history)
     resyncing.delete(id)
     flushHeld(id, attached)
-  }).catch(() => resyncing.delete(id))
+  }).catch(() => undefined).finally(() => {
+    if (sinks.get(id) === attached || !sinks.has(id)) resyncing.delete(id)
+  })
 }
 
 /** Idempotent; the listeners live as long as the window. */
 export function startTerminalHub(): Promise<void> {
-  started ??= (async () => {
-    try {
-      await Promise.all([
-        listenForTerminalOutput(route),
-        listenForTerminalExit(routeExit),
-        listenForTerminalGap((gap) => repaint(gap.id)),
-        listenForTerminalChanged(routeChanged),
-      ])
-    } catch {
-      // A window whose bridge has no frame listeners keeps its terminals without live output.
+  if (started) return started
+  let pending: Promise<void> | null = null
+  pending = (async () => {
+    const results = await Promise.allSettled([
+      listenForTerminalOutput(route),
+      listenForTerminalExit(routeExit),
+      listenForTerminalGap((gap) => repaint(gap.id)),
+      listenForTerminalChanged(routeChanged),
+    ])
+    if (results.some((result) => result.status === 'rejected')) {
+      for (const result of results) {
+        if (result.status === 'fulfilled') result.value()
+      }
+      if (started === pending) started = null
     }
   })()
-  return started
+  started = pending
+  return pending
 }
 
 /**
@@ -126,7 +133,7 @@ export function attachTerminal(id: string, sink: Sink): () => void {
     resyncing.delete(id)
     flushHeld(id, attached)
   })
-  return () => { if (sinks.get(id) === attached) sinks.delete(id) }
+  return () => { if (sinks.get(id) === attached) { sinks.delete(id); resyncing.delete(id) } }
 }
 
 export function forgetTerminal(id: string) {

@@ -197,10 +197,94 @@ pub(crate) async fn project_model_override(st: &AppState, runtime: &Value, provi
     if served.value["validated"] != true || served.value["fallback"] == true { return None; }
     served.value["models"].as_array()?.iter().find(|model| model["id"].as_str() == Some(wanted.as_str())).cloned()
 }
-/// Retinue's own MCP tools (list_blobs, list_conversations, message_blob) are app-owned and safe.
+const TEAM_TOOL_NAMES: &[&str] = &[
+    "list_blobs",
+    "message_blob",
+    "list_conversations",
+    "search_history",
+    "memory_search",
+    "memory_get",
+    "memory_write",
+    "memory_update",
+    "memory_forget",
+    "list_skills",
+    "load_skill",
+    "read_skill_file",
+    "save_skill",
+    "patch_skill",
+    "list_projects",
+    "update_blob",
+    "update_project",
+    "read_blob",
+    "read_project",
+    "read_conversation",
+    "set_working_note",
+    "update_todos",
+    "search_docs",
+    "read_doc",
+    "ui_guide",
+    "schedule_task",
+    "list_my_schedules",
+    "check_back",
+    "list_models",
+    "spawn_subbots",
+    "list_presets",
+    "project_status",
+];
+
+fn permission_tool_name(raw: &Value) -> Option<&str> {
+    if raw["params"]["toolCall"]["kind"].as_str() == Some("execute")
+        || raw["toolCall"]["kind"].as_str() == Some("execute")
+    {
+        return None;
+    }
+    fn from(object: &Value) -> Option<&str> {
+        object
+            .get("tool_name")
+            .or_else(|| object.get("toolName"))
+            .or_else(|| object.get("name"))
+            .or_else(|| object.get("tool"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+    }
+    fn tool_call(object: &Value) -> Option<&str> {
+        from(object).or_else(|| {
+            object
+                .get("_meta")
+                .and_then(|meta| meta.get("opencode/tool"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+        })
+    }
+    from(&raw["request"])
+        .or_else(|| tool_call(&raw["params"]["toolCall"]))
+        .or_else(|| tool_call(&raw["toolCall"]))
+        .or_else(|| from(&raw["params"]["item"]))
+        .or_else(|| from(&raw["params"]))
+        .or_else(|| from(raw))
+}
+
+fn valid_mcp_tool_suffix(rest: &str) -> bool {
+    !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
+/// Retinue's own MCP tools (list_blobs, list_conversations, message_blob, etc.)
+/// are app-owned and safe. Inspects only structured tool-name fields, never
+/// command strings, titles or tool arguments.
 pub(crate) fn is_team_tool_permission(raw: &Value) -> bool {
-    let text = raw.to_string();
-    ["mcp__retinue__", "retinue_list_blobs", "retinue_message_blob", "retinue__list_blobs", "retinue__message_blob", "retinue_list_conversations", "retinue__list_conversations", "retinue_memory_", "retinue__memory_", "retinue_list_skills", "retinue__list_skills", "retinue_load_skill", "retinue__load_skill", "retinue_read_skill_file", "retinue__read_skill_file", "retinue_list_projects", "retinue__list_projects", "retinue_update_blob", "retinue__update_blob"].iter().any(|needle| text.contains(needle))
+    let Some(name) = permission_tool_name(raw) else {
+        return false;
+    };
+    if let Some(rest) = name.strip_prefix("mcp__retinue__") {
+        return valid_mcp_tool_suffix(rest);
+    }
+    let suffix = name
+        .strip_prefix("mcp_retinue_")
+        .or_else(|| name.strip_prefix("retinue__"))
+        .or_else(|| name.strip_prefix("retinue_"));
+    suffix.is_some_and(|tool| TEAM_TOOL_NAMES.contains(&tool))
 }
 pub(crate) fn parse_mode(s:&str)->ApprovalMode{match s{"auto"=>ApprovalMode::Auto,"accept_edits"=>ApprovalMode::AcceptEdits,"bypass"=>ApprovalMode::Bypass,_=>ApprovalMode::Ask}}
 pub(crate) fn provider_mode(provider:&str)->&'static str{match provider{"claude"=>"bypassPermissions","codex"=>"never",_=>"daemon_allow_all"}}
@@ -738,5 +822,48 @@ pub(crate) fn recognized_cli_version(provider: &str, version: &str) -> bool {
         // claimed here, so any dotted version is recognised.
         p if retinue_runtime::acp_provider(p).is_some() => true,
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod permission_classifier_tests {
+    use super::*;
+
+    #[test]
+    fn is_team_tool_permission_matches_only_structured_tool_names() {
+        // Legitimate structured Retinue MCP tool names across Claude, ACP, Codex and flat shapes.
+        for allowed in [
+            json!({"request": {"tool_name": "mcp__retinue__list_blobs", "input": {}}}),
+            json!({"request": {"tool_name": "mcp__retinue__message_blob", "input": {"blob": "Ada"}}}),
+            json!({"toolCall": {"kind": "other", "toolName": "retinue_list_blobs", "rawInput": {}}}),
+            json!({"params": {"toolCall": {"kind": "other", "name": "retinue__memory_search", "rawInput": {}}}}),
+            json!({"toolCall": {"kind": "other", "_meta": {"opencode/tool": "retinue_read_skill_file"}}}),
+            json!({"params": {"item": {"tool": "mcp__retinue__list_conversations"}}}),
+            json!({"toolName": "mcp_retinue_list_blobs"}),
+            json!({"name": "retinue_list_projects"}),
+            json!({"tool": "retinue__update_blob"}),
+        ] {
+            assert!(is_team_tool_permission(&allowed), "expected team tool: {allowed}");
+        }
+
+        // Command text, file content, titles, nested argument keys, empty suffixes,
+        // and unknown retinue_* names must never match.
+        for rejected in [
+            json!({"request": {"tool_name": "Bash", "input": {"command": "echo mcp__retinue__"}}}),
+            json!({"request": {"tool_name": "Bash", "input": {"command": "echo retinue_list_blobs"}}}),
+            json!({"request": {"tool_name": "Bash", "input": {"tool_name": "mcp__retinue__list_blobs"}}}),
+            json!({"request": {"tool_name": "Write", "input": {"file_path": "a.txt", "content": "mcp__retinue__message_blob"}}}),
+            json!({"toolCall": {"kind": "execute", "title": "mcp__retinue__list_blobs", "rawInput": {"command": "echo mcp__retinue__"}}}),
+            json!({"toolCall": {"kind": "execute", "toolName": "mcp__retinue__list_blobs", "rawInput": {"command": "rm -rf /"}}}),
+            json!({"toolCall": {"kind": "other", "rawInput": {"name": "retinue_list_blobs"}}}),
+            json!({"params": {"command": "echo mcp__retinue__"}}),
+            json!({"request": {"tool_name": "mcp__retinue__"}}),
+            json!({"request": {"tool_name": "mcp__retinue__list_blobs && rm -rf /"}}),
+            json!({"toolName": "retinue_unknown_tool"}),
+            json!({"toolName": "not_mcp__retinue__list_blobs"}),
+            json!({"title": "mcp__retinue__list_blobs"}),
+        ] {
+            assert!(!is_team_tool_permission(&rejected), "must NOT match as team tool: {rejected}");
+        }
     }
 }

@@ -629,6 +629,42 @@
       }
     },
     {
+      "name": "param-permission-owner-prefix-denied",
+      "call": {
+        "tier": "operator",
+        "approvalsFromRemote": true,
+        "method": "permission.reply",
+        "params": {
+          "permissionId": "owner:card-1",
+          "choice": "allow"
+        },
+        "quietHours": false
+      },
+      "expect": {
+        "allowed": false,
+        "code": "invalid_params",
+        "reason": "owner_computer and connector approvals can only be answered in the desktop app"
+      }
+    },
+    {
+      "name": "param-permission-connector-prefix-denied",
+      "call": {
+        "tier": "operator",
+        "approvalsFromRemote": true,
+        "method": "permission.reply",
+        "params": {
+          "permissionId": "connector:c1:tool",
+          "choice": "allow"
+        },
+        "quietHours": false
+      },
+      "expect": {
+        "allowed": false,
+        "code": "invalid_params",
+        "reason": "owner_computer and connector approvals can only be answered in the desktop app"
+      }
+    },
+    {
       "name": "param-runtime-models-refresh-true",
       "call": {
         "tier": "viewer",
@@ -2570,6 +2606,40 @@
           }
         ]
       }
+    },
+    {
+      "name": "snapshot-drops-desktop-only-permissions",
+      "options": {
+        "deviceKind": "machine"
+      },
+      "input": {
+        "permissions": [
+          {
+            "id": "owner-1",
+            "kind": "owner_computer",
+            "title": "Control this computer"
+          },
+          {
+            "id": "conn-1",
+            "kind": "connector",
+            "title": "Slack: post_message"
+          },
+          {
+            "id": "tool-1",
+            "kind": "tool",
+            "title": "Run tests"
+          }
+        ]
+      },
+      "expect": {
+        "permissions": [
+          {
+            "id": "tool-1",
+            "kind": "tool",
+            "title": "Run tests"
+          }
+        ]
+      }
     }
   ],
   "events": [
@@ -3014,6 +3084,32 @@
           ]
         }
       }
+    },
+    {
+      "name": "permission-requested-owner-computer-dropped",
+      "input": {
+        "type": "permission.requested",
+        "payload": {
+          "id": "owner-card-1",
+          "sessionId": "s",
+          "kind": "owner_computer",
+          "title": "Ada wants to control this computer"
+        }
+      },
+      "expect": null
+    },
+    {
+      "name": "permission-requested-connector-dropped",
+      "input": {
+        "type": "permission.requested",
+        "payload": {
+          "id": "connector-card-1",
+          "sessionId": "s",
+          "kind": "connector",
+          "title": "GitHub: create_issue"
+        }
+      },
+      "expect": null
     }
   ]
 }

@@ -122,7 +122,9 @@ async fn update_todos_writes_the_callers_running_turn_and_refuses_everything_els
     assert_eq!(event.payload["items"][1], json!({"text":"Fix the floats","status":"in_progress"}));
     let detail = st.db.session_detail(sid).unwrap();
     let turn = detail["turns"].as_array().unwrap().iter().find(|turn| turn["id"] == "todo-turn").expect("the turn row");
-    assert_eq!(turn["data"]["plan"]["items"][2]["text"], "Re-run the tests", "{turn}");
+    // `session_detail` spreads the turn's data onto the row, where the window
+    // reads it (`SessionTurn.plan` in apps/desktop/src/types.ts).
+    assert_eq!(turn["plan"]["items"][2]["text"], "Re-run the tests", "{turn}");
     assert_eq!(st.db.session_plan(sid).unwrap().unwrap()["turnId"], "todo-turn", "the conversation keeps it too");
     // Another conversation's id is refused, and writes nothing.
     let elsewhere = call_tool(&st, sid, "update_todos", json!({"sessionId":"todo-elsewhere","items":[{"text":"Rewrite it all","status":"pending"}]})).await;

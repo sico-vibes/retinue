@@ -86,7 +86,9 @@ pub(crate) struct Endpoint {
 }
 
 fn loopback_host(host: &str) -> bool {
-    host.eq_ignore_ascii_case("localhost") || host == "::1" || host.starts_with("127.")
+    let host = host.strip_prefix('[').and_then(|inner| inner.strip_suffix(']')).unwrap_or(host);
+    host.eq_ignore_ascii_case("localhost")
+        || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 /// HTTPS only; plain HTTP is allowed solely for a server on this PC, which is
@@ -848,6 +850,16 @@ struct Pending {
     sender: Option<oneshot::Sender<bool>>,
 }
 
+/// Removes the conversation's pending waiter on every exit path, including
+/// early errors, timeouts and future cancellation.
+struct PendingGuard(String);
+
+impl Drop for PendingGuard {
+    fn drop(&mut self) {
+        pending().lock().unwrap_or_else(|poison| poison.into_inner()).remove(&self.0);
+    }
+}
+
 /// Cards waiting for the owner. Memory only: a restart ends them.
 fn pending() -> &'static StdMutex<HashMap<String, Pending>> {
     static PENDING: OnceLock<StdMutex<HashMap<String, Pending>>> = OnceLock::new();
@@ -888,6 +900,7 @@ async fn ensure_allowed(st: &AppState, session_id: &str, session: &Value, connec
         }
         map.insert(id.clone(), Pending { session_id: session_id.to_owned(), sender: Some(sender) });
     }
+    let guard = PendingGuard(id.clone());
     let remember_label = format!("Always allow {connector_name}: {tool}");
     let marks = json!({
         "kind": "connector",
@@ -898,7 +911,6 @@ async fn ensure_allowed(st: &AppState, session_id: &str, session: &Value, connec
         "rememberLabel": remember_label
     });
     if st.db.insert_permission(&id, session_id, &format!("connector:{connector_id}:{tool}"), &title, Some(&detail), &choices, &json!({}), &marks).is_err() {
-        pending().lock().unwrap_or_else(|poison| poison.into_inner()).remove(&id);
         return Err("The owner's answer could not be asked for.".to_owned());
     }
     st.emit("permission.requested", json!({
@@ -913,7 +925,7 @@ async fn ensure_allowed(st: &AppState, session_id: &str, session: &Value, connec
         }
     }
     let outcome = tokio::time::timeout(Duration::from_secs(WAIT_SECS), receiver).await;
-    pending().lock().unwrap_or_else(|poison| poison.into_inner()).remove(&id);
+    drop(guard);
     match outcome {
         Ok(Ok(true)) => Ok(()),
         Ok(Ok(false)) => Err("The owner did not allow this call.".to_owned()),
@@ -1150,5 +1162,96 @@ pub async fn call_tool(st: &AppState, session_id: &str, args: &Value) -> Result<
             announce(st, &id).await;
             Err(detail)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loopback_host_rejects_127_prefix_domains() {
+        assert!(parse_url("http://127.evil.example/mcp").is_err(), "a domain starting with 127. is not loopback");
+        assert!(parse_url("http://127.0.0.1.evil.example/mcp").is_err(), "a subdomain starting with 127.0.0.1. is not loopback");
+        assert!(parse_url("http://localhost.evil.example/mcp").is_err());
+        assert!(parse_url("http://127.0.0.1:8765/mcp").is_ok());
+        assert!(parse_url("http://[::1]:8765/mcp").is_ok());
+        assert!(parse_url("http://localhost:8765/mcp").is_ok());
+    }
+
+    #[tokio::test]
+    async fn cancelling_ensure_allowed_does_not_block_the_next_call() {
+        let (st, _events) = crate::phase2a_tests::state();
+        let agent = st
+            .db
+            .agent_create(&json!({"name": "Cancel tester", "runtimeId": "rt-test"}))
+            .unwrap()
+            .0["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let session_id = format!("conn-cancel-{}", Uuid::new_v4().simple());
+        st.db
+            .create_session_for_agent(&session_id, "rt-test", "codex", ".", "Connector cancel test", Some(&agent))
+            .unwrap();
+        st.db.set_session_link(&session_id, &json!({"kind": "main"})).unwrap();
+        let session = st.db.session_detail(&session_id).unwrap();
+        let connector = json!({"id": "c-cancel", "name": "Fake"});
+
+        let st1 = st.clone();
+        let sid1 = session_id.clone();
+        let sess1 = session.clone();
+        let conn1 = connector.clone();
+        let first = tokio::spawn(async move {
+            ensure_allowed(&st1, &sid1, &sess1, &conn1, "search_issues", None, &json!({})).await
+        });
+
+        let mut first_id = None;
+        for _ in 0..200 {
+            if let Some(row) = st.db.permissions_pending(&session_id).unwrap().into_iter().next() {
+                first_id = row["id"].as_str().map(str::to_owned);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let first_id = first_id.expect("the first connector approval card appeared");
+
+        first.abort();
+        let _ = first.await;
+        assert!(
+            pending()
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .values()
+                .all(|waiting| waiting.session_id != session_id),
+            "cancelling ensure_allowed must remove its pending waiter"
+        );
+
+        let st2 = st.clone();
+        let sid2 = session_id.clone();
+        let sess2 = session.clone();
+        let conn2 = connector.clone();
+        let second = tokio::spawn(async move {
+            ensure_allowed(&st2, &sid2, &sess2, &conn2, "search_issues", None, &json!({})).await
+        });
+
+        let mut second_id = None;
+        for _ in 0..200 {
+            if let Some(id) = st
+                .db
+                .permissions_pending(&session_id)
+                .unwrap()
+                .into_iter()
+                .filter_map(|row| row["id"].as_str().map(str::to_owned))
+                .find(|id| id.as_str() != first_id)
+            {
+                second_id = Some(id);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let second_id = second_id.expect("the second connector approval card appeared after cancellation");
+        reply_approval(&st, &second_id, &session_id, "allow_once", false).await.unwrap();
+        assert!(second.await.unwrap().is_ok());
     }
 }

@@ -268,7 +268,19 @@ impl OwnerComputer {
         }
     }
 
-    fn child_of(&self, session_id: &str) -> Option<u32> {
+    fn clear_child_if(&self, session_id: &str, expected: Option<u32>) {
+        let Some(expected) = expected else { return };
+        let mut pids = lock(&self.pids);
+        if pids.get(session_id).copied() == Some(expected) {
+            pids.remove(session_id);
+        }
+    }
+
+    fn drain_children(&self) -> Vec<u32> {
+        lock(&self.pids).drain().map(|(_, pid)| pid).collect()
+    }
+
+    pub(crate) fn child_of(&self, session_id: &str) -> Option<u32> {
         lock(&self.pids).get(session_id).copied()
     }
 
@@ -502,21 +514,63 @@ pub fn key_is_single(key: &str) -> bool {
 /// `Command` on purpose: Tokio's `.status()` is a future that does nothing until
 /// awaited, so the kill never ran (clippy `let_underscore_future`, 14 November 2026).
 fn kill_tree(pid: u32) {
-    let mut command = std::process::Command::new("taskkill");
-    command.args(["/PID", &pid.to_string(), "/T", "/F"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    let mut command = {
+        let mut command = std::process::Command::new("taskkill");
+        command.args(["/PID", &pid.to_string(), "/T", "/F"]);
+        command
+    };
+    #[cfg(not(windows))]
+    let mut command = {
+        let mut command = std::process::Command::new("kill");
+        command.args(["-9", &pid.to_string()]);
+        command
+    };
+    command.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     retinue_process::hide_std_window(&mut command);
     let _ = command.status();
+}
+
+struct ChildPidGuard<'a> {
+    owner: &'a OwnerComputer,
+    session_id: String,
+    pid: Option<u32>,
+}
+
+impl<'a> ChildPidGuard<'a> {
+    fn new(owner: &'a OwnerComputer, session_id: &str, pid: Option<u32>) -> Self {
+        owner.remember_child(session_id, pid);
+        Self { owner, session_id: session_id.to_owned(), pid }
+    }
+}
+
+impl Drop for ChildPidGuard<'_> {
+    fn drop(&mut self) {
+        self.owner.clear_child_if(&self.session_id, self.pid);
+    }
 }
 
 /// One driver call: start the pinned child, handshake, call one tool, read one
 /// answer, and let the child end. A child per call keeps a hung app's bill to one
 /// call and leaves nothing behind when a grant ends.
-async fn driver_call(exe: &Path, tool: &str, arguments: Value, limit: Duration) -> Result<String, String> {
+async fn driver_call(owner: &OwnerComputer, session_id: &str, exe: &Path, tool: &str, arguments: Value, limit: Duration) -> Result<String, String> {
     verify_driver(exe)?;
+    run_driver_process(owner, session_id, exe, &["mcp"], tool, arguments, limit).await
+}
+
+pub(crate) async fn run_driver_process(
+    owner: &OwnerComputer,
+    session_id: &str,
+    exe: &Path,
+    args: &[&str],
+    tool: &str,
+    arguments: Value,
+    limit: Duration,
+) -> Result<String, String> {
     let mut command = Command::new(exe);
     retinue_process::hide_window(&mut command);
     command
-        .arg("mcp")
+        .args(args)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
@@ -524,6 +578,7 @@ async fn driver_call(exe: &Path, tool: &str, arguments: Value, limit: Duration) 
         .envs(driver_env())
         .kill_on_drop(true);
     let mut child = command.spawn().map_err(|_| "The computer driver could not be started.".to_owned())?;
+    let _pid_guard = ChildPidGuard::new(owner, session_id, child.id());
     match tokio::time::timeout(limit, exchange(&mut child, tool, arguments)).await {
         Ok(Ok(answer)) => Ok(answer),
         Ok(Err(message)) => {
@@ -660,8 +715,9 @@ pub(crate) fn attendance(st: &AppState, session: &Value) -> Result<(), String> {
     if st.team.depth_of(session["id"].as_str().unwrap_or("")) > 0 {
         return Err(UNATTENDED.to_owned());
     }
-    let mode = crate::exec_options_for_session(st, session).map(|options| options.approval_mode.as_str().to_owned()).unwrap_or_default();
-    if mode == "bypass" {
+    let options = crate::exec_options_for_session(st, session)
+        .map_err(|_| "Retinue could not check this conversation's approval mode, so it refused control of the computer.".to_owned())?;
+    if options.approval_mode.as_str() == "bypass" {
         return Err(FULL_ACCESS.to_owned());
     }
     Ok(())
@@ -701,6 +757,26 @@ fn card_note(tool: &str, app: &str) -> String {
     }
 }
 
+struct PendingWaitGuard<'a> {
+    owner: &'a OwnerComputer,
+    id: String,
+    remove_on_drop: bool,
+}
+
+impl Drop for PendingWaitGuard<'_> {
+    fn drop(&mut self) {
+        let mut pending = lock(&self.owner.pending);
+        if self.remove_on_drop {
+            pending.remove(&self.id);
+        } else if let Some(entry) = pending.get_mut(&self.id) {
+            // Once the caller stops waiting (timeout or cancellation), drop the
+            // active waiter so retries are not locked out while still letting a
+            // late owner answer on the card start the grant.
+            entry.waiter = None;
+        }
+    }
+}
+
 /// The consent card, or `Ok(())` when a live grant already covers the call.
 async fn ensure_grant(st: &AppState, session_id: &str, session: &Value, note: &str) -> Result<(), String> {
     if st.owner_computer.live(session_id).is_ok() {
@@ -719,12 +795,13 @@ async fn ensure_grant(st: &AppState, session_id: &str, session: &Value, note: &s
     let (sender, receiver) = oneshot::channel();
     {
         let mut pending = lock(&st.owner_computer.pending);
-        // One card per conversation: a second would only stack cards.
+        // One active waiter per conversation: a second would only stack cards.
         if pending.values().any(|waiting| waiting.session_id == session_id && waiting.waiter.is_some()) {
             return Err("The owner already has a card for this conversation. Wait for their answer.".to_owned());
         }
         pending.insert(id.clone(), Pending { session_id: session_id.to_owned(), agent_id: agent_id.clone(), waiter: Some(sender) });
     }
+    let mut guard = PendingWaitGuard { owner: &st.owner_computer, id: id.clone(), remove_on_drop: true };
     let title = format!("{bot} wants to control this computer");
     let detail = format!("{note} It can read one app's window as text and act on what it finds; it cannot take a picture of your screen. It stops after five minutes, and you can stop it at any time.");
     let choices = vec!["allow".to_owned(), "allow_once".to_owned(), "deny".to_owned()];
@@ -732,9 +809,9 @@ async fn ensure_grant(st: &AppState, session_id: &str, session: &Value, note: &s
     // because a remembered grant would outlive the moment the owner said yes.
     let marks = json!({"kind": "owner_computer", "rememberable": false});
     if st.db.insert_permission(&id, session_id, &format!("owner:{id}"), &title, Some(&detail), &choices, &json!({}), &marks).is_err() {
-        lock(&st.owner_computer.pending).remove(&id);
         return Err("The owner's answer could not be asked for.".to_owned());
     }
+    guard.remove_on_drop = false;
     st.emit(
         "permission.requested",
         json!({
@@ -748,10 +825,7 @@ async fn ensure_grant(st: &AppState, session_id: &str, session: &Value, note: &s
     // The card is answered elsewhere, so this call waits here. An answer that
     // arrives after the wait still starts the grant, and the next call uses it.
     match tokio::time::timeout(limits.consent, receiver).await {
-        Ok(Ok(true)) => {
-            announce(st, session_id, &agent_id).await;
-            Ok(())
-        }
+        Ok(Ok(true)) => Ok(()),
         Ok(Ok(false)) => Err("The owner did not allow the computer.".to_owned()),
         _ => Err("The owner has not answered yet. The card stays in the conversation; ask again once they have.".to_owned()),
     }
@@ -760,17 +834,21 @@ async fn ensure_grant(st: &AppState, session_id: &str, session: &Value, note: &s
 /// The owner's answer to the consent card, from `permission.reply`. The card is
 /// already claimed by the caller, so this only records what was allowed.
 pub(crate) async fn reply_consent(st: &AppState, id: &str, session_id: &str, choice: &str) -> Result<Value, DispatchError> {
-    let Some(pending) = lock(&st.owner_computer.pending).remove(id) else {
-        return Ok(json!({"resolved": true, "allowed": false}));
-    };
-    if pending.session_id != session_id {
-        return Err(conflict("That card belongs to another conversation."));
-    }
     let lowered = choice.to_ascii_lowercase();
     let allowed = matches!(lowered.as_str(), "allow" | "allow_once" | "accept" | "yes");
     if allowed && !enabled(st) {
         return Err(conflict("The owner's computer was switched off, so nothing was allowed."));
     }
+    let pending = {
+        let mut map = lock(&st.owner_computer.pending);
+        match map.get(id) {
+            None => return Ok(json!({"resolved": true, "allowed": false})),
+            Some(waiting) if waiting.session_id != session_id => {
+                return Err(conflict("That card belongs to another conversation."));
+            }
+            Some(_) => map.remove(id).unwrap(),
+        }
+    };
     let turn = st.active_turns.lock().await.get(session_id).cloned().unwrap_or_default();
     if allowed {
         st.owner_computer.begin(session_id, &pending.agent_id, lowered == "allow_once", &turn);
@@ -852,7 +930,7 @@ pub(crate) async fn call_tool(st: &AppState, session_id: &str, name: &str, args:
         other => return Err(format!("Unknown tool {other}.")),
     };
     let tool = driver_tool["tool"].as_str().unwrap_or("").to_owned();
-    let answer = driver_call(&exe, &tool, driver_tool["arguments"].clone(), deadline).await;
+    let answer = driver_call(&st.owner_computer, session_id, &exe, &tool, driver_tool["arguments"].clone(), deadline).await;
     // A failed call is still activity: the idle clock must not end a grant in the
     // middle of an app that keeps refusing.
     let spent = st.owner_computer.note(session_id, &app, observation);
@@ -926,9 +1004,13 @@ pub async fn rpc(st: &AppState, method: &str, p: &Value) -> Result<Value, Dispat
                 }
                 None => {
                     let ended = st.owner_computer.release_all();
-                    let any = !ended.is_empty();
+                    let mut any = !ended.is_empty();
                     for (session_id, grant) in ended {
                         end_grant(st, &session_id, Some(grant)).await;
+                    }
+                    for pid in st.owner_computer.drain_children() {
+                        kill_tree(pid);
+                        any = true;
                     }
                     any
                 }
@@ -943,6 +1025,9 @@ pub async fn rpc(st: &AppState, method: &str, p: &Value) -> Result<Value, Dispat
 pub async fn switch_off(st: &AppState) {
     for (session_id, grant) in st.owner_computer.release_all() {
         end_grant(st, &session_id, Some(grant)).await;
+    }
+    for pid in st.owner_computer.drain_children() {
+        kill_tree(pid);
     }
 }
 

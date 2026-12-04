@@ -989,6 +989,11 @@ pub enum AdapterError {
     TurnErrorReported(String),
     #[error("unsupported capability: {0}")]
     Unsupported(String),
+    /// The approval or question this reply is for is no longer waiting at the
+    /// provider (the turn was stopped, or it was already answered). The card
+    /// can never be answered and should expire.
+    #[error("request is no longer waiting: {0}")]
+    RequestGone(String),
     #[error("provider protocol error: {0}")]
     Protocol(String),
     #[error("operation timed out")]

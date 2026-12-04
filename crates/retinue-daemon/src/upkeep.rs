@@ -94,7 +94,7 @@ pub(crate) async fn slim_old_rows(st: &AppState, database: &Path) {
         }
         match st.db.pre_cleanup_backup(database) {
             Ok(backup) => {
-                tracing::info!(backup = backup["backupPath"].as_str().unwrap_or(""), bytes = backup["bytes"].as_u64().unwrap_or(0), "tool-call cleanup: verified backup written");
+                tracing::info!(bytes = backup["bytes"].as_u64().unwrap_or(0), "tool-call cleanup: verified backup written");
             }
             Err(error) => {
                 // The backup is the line that must not be crossed: without it,

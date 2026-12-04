@@ -4,6 +4,15 @@ Checks and test harnesses, toolchains, CI, the docs build, releases and the site
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-04 · Tests · Daemon test shapes that are easy to get wrong (after 0a2b7a30)
+
+- **Card detail:** `db.proposals_pending()` returns id, kind, payload and createdAt only. A card's title and detail are on its permission row: `db.permission_get(proposal["id"])["detail"]` (the auto-merge conflict test read `proposal["detail"]`, always null; the code was right).
+- **Turn data:** `session_detail` spreads a turn's `data` onto the row, so a plan is `turn["plan"]`, never `turn["data"]["plan"]` (the window reads `SessionTurn.plan`).
+- **A bot's conversation must sit on the bot's runtime:** `create_session_for_agent` returns `InvalidAgent` when `runtime_id` differs from the agent's. To vary the coding agent, keep the agent's runtime and vary the `provider` argument (`agent_provider` reads the conversation's provider first).
+- **A bot's own `instructions` are not in `runtime_instructions_in`:** they go as `ExecOptions.instructions` (`exec_options_for_session`).
+- **Holding a folder on Windows:** `Command::spawn` returns before the child opens its working-folder handle (the child does it during its own start-up), so a holder process can lose the race under load and git deletes the "held" folder. `hold_as_working_folder` (`team_p10_tests.rs`) pipes ping's stdout and waits for its first byte before returning.
+- **Automation tool list:** `update_todos` is allowed in automation runs (`team.rs` automation filter); it writes only the caller's own running turn.
+
 ## 2026-11-29 · Tests · A screen that loads on first use is missing in a fake-timer test
 
 - **Symptom:** after `SettingsSheet` became `React.lazy`, three `App.lifecycle.mounted` tests found no `.settings-sheet` after clicking Settings and `view.settle()`.

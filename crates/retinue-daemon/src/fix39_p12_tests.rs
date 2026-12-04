@@ -151,7 +151,11 @@ async fn the_hidden_log_level_setting_accepts_only_info_and_debug() {
 #[test]
 fn every_log_call_site_is_a_fixed_message() {
     let needles = [
-        concat!("tracing", "::"),
+        concat!("tracing", "::", "warn", "!("),
+        concat!("tracing", "::", "error", "!("),
+        concat!("tracing", "::", "info", "!("),
+        concat!("tracing", "::", "debug", "!("),
+        concat!("tracing", "::", "trace", "!("),
         concat!("log_shell", "("),
         concat!("warn", "!("),
         concat!("error", "!("),
@@ -159,7 +163,21 @@ fn every_log_call_site_is_a_fixed_message() {
         concat!("debug", "!("),
         concat!("trace", "!("),
     ];
-    let forbidden = ["text", "prompt", "content", "message", "command", "secret", "token", "cookie", "password", "credential"];
+    let forbidden = [
+        "text",
+        "prompt",
+        "content",
+        "message",
+        "command",
+        "secret",
+        "token",
+        "cookie",
+        "password",
+        "credential",
+        "display()",
+        "backuppath",
+        "path",
+    ];
     let mut files_scanned = 0usize;
     let mut tracing_calls = 0usize;
     for root in ["../../crates/retinue-daemon/src", "../../apps/desktop/src-tauri/src"] {
@@ -180,17 +198,18 @@ fn every_log_call_site_is_a_fixed_message() {
                         from = start + needle.len();
                         continue;
                     }
-                    let end = source[start..].find(");").map(|offset| start + offset + 2).unwrap_or_else(|| (start + 400).min(source.len()));
+                    let open = start + needle.len() - 1;
+                    let end = log_call_end(&source, open);
                     let call = source[start..end].to_ascii_lowercase();
                     for word in forbidden {
                         assert!(
                             !call.contains(word),
-                            "{} logs a value that could carry user text ({word}): {}",
+                            "{} logs a value that could carry user text or a host path ({word}): {}",
                             file.display(),
                             call.replace('\n', " ")
                         );
                     }
-                    if needle == concat!("tracing", "::") {
+                    if needle.starts_with(concat!("tracing", "::")) {
                         tracing_calls += 1;
                     }
                     calls_in_root += 1;
@@ -202,6 +221,37 @@ fn every_log_call_site_is_a_fixed_message() {
     }
     assert!(files_scanned > 0, "no Rust sources were scanned");
     assert!(tracing_calls > 0, "no `tracing::` call sites were found anywhere");
+}
+
+/// Finds the byte index just past the closing `)` matching the `(` at `open`.
+fn log_call_end(source: &str, open: usize) -> usize {
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (offset, ch) in source[open..].char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '(' => depth += 1,
+            ')' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return open + offset + 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    source.len()
 }
 
 fn source_files(root: &std::path::Path) -> Vec<PathBuf> {

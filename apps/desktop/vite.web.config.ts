@@ -5,8 +5,6 @@
 // fixtures. Nothing from `@tauri-apps` may reach the bundle (the plugin below fails the build).
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { writeFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig, type Plugin } from 'vite'
 import { reactWithCompiler } from './vite.react'

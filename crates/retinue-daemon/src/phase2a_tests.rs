@@ -6650,7 +6650,9 @@ async fn automation_recursion_guard_blocks_tools_and_schedule_task_only_proposes
     let auto_tools=tool_names(&team::mcp_rpc(&st,"guard-auto","mcp.tools.list",&json!({})).await.unwrap());
     // Connector tools are offered too (16 November 2026): `connector_call` refuses an
     // unattended run anything but a read-only tool on a connector set to Read-only.
-    assert_eq!(auto_tools,vec!["list_skills".to_owned(),"load_skill".to_owned(),"read_skill_file".to_owned(),"connector_search".to_owned(),"connector_call".to_owned(),"search_docs".to_owned(),"read_doc".to_owned()],"an automation run gets only the read-only skill and docs tools and the gated connector tools");
+    // `update_todos` too (3 December 2026): it is offered to every bot and writes
+    // only the plan of the caller's own running turn, nothing outside it.
+    assert_eq!(auto_tools,vec!["list_skills".to_owned(),"load_skill".to_owned(),"read_skill_file".to_owned(),"connector_search".to_owned(),"connector_call".to_owned(),"search_docs".to_owned(),"read_doc".to_owned(),"update_todos".to_owned()],"an automation run gets only the read-only skill and docs tools, the gated connector tools and its own to-do list");
     assert_eq!(team::mcp_rpc(&st,"guard-auto","mcp.tools.call",&json!({"name":"schedule_task","arguments":{}})).await.unwrap_err().1.code,"forbidden");
     assert_eq!(team::mcp_rpc(&st,"guard-auto","automation.create",&json!({})).await.unwrap_err().1.code,"forbidden");
 }

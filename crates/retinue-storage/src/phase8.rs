@@ -25,6 +25,20 @@ pub(super) fn ensure_phase8_schema(c: &Connection) -> Result<(), StorageError> {
     Ok(())
 }
 
+/// Reads the agent rows for `ids`, skipping any row that vanished before it
+/// could be read (for example after a concurrent purge).
+fn read_surviving_agents(c: &Connection, ids: &[String]) -> Result<Vec<Value>, StorageError> {
+    let mut out = Vec::with_capacity(ids.len());
+    for id in ids {
+        match agent_read(c, id) {
+            Ok(agent) => out.push(agent),
+            Err(StorageError::AgentNotFound) => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(out)
+}
+
 impl Storage {
     /// Creates a hidden sub-bot of `parent_id`. `input` is an ordinary agent
     /// create body (name, runtimeId, model, thinking, approvalMode, instructions,
@@ -56,14 +70,14 @@ impl Storage {
 
     /// Every sub-bot row of one parent (or of any parent), archived ones included.
     pub fn subbot_agents(&self, parent_id: Option<&str>) -> Result<Vec<Value>, StorageError> {
-        let ids: Vec<String> = {
-            let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
-            let mut q = c.prepare("SELECT id FROM agents WHERE parent_agent_id IS NOT NULL AND (?1 IS NULL OR parent_agent_id=?1) ORDER BY created_at,id")?;
-            let rows = q.query_map([parent_id], |r| r.get(0))?.collect::<Result<Vec<String>, _>>()?;
-            rows
-        };
-        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
-        ids.iter().map(|id| agent_read(&c, id)).collect()
+        self.read_in(&self.read_conn, |c| {
+            let ids: Vec<String> = {
+                let mut q = c.prepare("SELECT id FROM agents WHERE parent_agent_id IS NOT NULL AND (?1 IS NULL OR parent_agent_id=?1) ORDER BY created_at,id")?;
+                let rows = q.query_map([parent_id], |r| r.get(0))?.collect::<Result<Vec<String>, _>>()?;
+                rows
+            };
+            read_surviving_agents(c, &ids)
+        })
     }
 
     /// Archives every live sub-bot of a parent. Returns the rows and their events.
@@ -108,5 +122,71 @@ impl Storage {
             )
             .optional()?;
         Ok(title.flatten())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+
+    #[test]
+    fn subbot_agents_skips_purged_ids_and_tolerates_concurrent_purge() {
+        let dir = std::env::temp_dir().join(format!("retinue-subbot-purge-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("retinue.db");
+        let db = Arc::new(Storage::open(&path).unwrap());
+        db.upsert_runtime(&json!({"id":"rt-8","provider":"codex","status":"offline"})).unwrap();
+        let (parent, _) = db.agent_create(&json!({"name":"Lead","runtimeId":"rt-8"})).unwrap();
+        let parent_id = parent["id"].as_str().unwrap().to_owned();
+
+        // Direct check: missing/purged IDs in the list are skipped without failing.
+        let (survivor, _) = db.subbot_create(&parent_id, &json!({"name":"Survivor","runtimeId":"rt-8"})).unwrap();
+        let survivor_id = survivor["id"].as_str().unwrap().to_owned();
+        let (gone, _) = db.subbot_create(&parent_id, &json!({"name":"Gone","runtimeId":"rt-8"})).unwrap();
+        let gone_id = gone["id"].as_str().unwrap().to_owned();
+        db.agent_purge(&gone_id).unwrap();
+        {
+            let c = db.conn.lock().unwrap();
+            let listed = read_surviving_agents(&c, &[gone_id, survivor_id.clone()]).unwrap();
+            assert_eq!(listed.len(), 1);
+            assert_eq!(listed[0]["id"], survivor_id.as_str());
+        }
+
+        // Concurrent check: listing sub-bots while another thread creates and purges them never fails.
+        let stop = Arc::new(AtomicBool::new(false));
+        let reader_db = Arc::clone(&db);
+        let reader_stop = Arc::clone(&stop);
+        let reader_parent = parent_id.clone();
+        let reader = std::thread::spawn(move || {
+            let mut reads = 0usize;
+            while !reader_stop.load(Ordering::Relaxed) || reads < 5 {
+                let by_parent = reader_db.subbot_agents(Some(&reader_parent)).unwrap();
+                assert!(by_parent.iter().any(|row| row["id"] == survivor_id.as_str()));
+                let all = reader_db.subbot_agents(None).unwrap();
+                assert!(all.iter().any(|row| row["id"] == survivor_id.as_str()));
+                reads += 1;
+            }
+        });
+
+        for index in 0..20 {
+            let (child, _) = db
+                .subbot_create(&parent_id, &json!({"name": format!("Helper {index}"), "runtimeId": "rt-8"}))
+                .unwrap();
+            let child_id = child["id"].as_str().unwrap();
+            db.agent_purge(child_id).unwrap();
+        }
+        stop.store(true, Ordering::Relaxed);
+        reader.join().unwrap();
+
+        let remaining = db.subbot_agents(Some(&parent_id)).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0]["name"], "Survivor");
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

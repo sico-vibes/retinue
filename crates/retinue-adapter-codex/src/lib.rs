@@ -1878,7 +1878,7 @@ impl AgentAdapter for CodexAdapter {
                 return Ok(());
             }
         }
-        Err(AdapterError::Unsupported("Codex question is unknown or already answered".into()))
+        Err(AdapterError::RequestGone("Codex question is unknown or already answered".into()))
     }
     async fn reply_permission(&self, id: &str, choice: &str) -> Result<(), AdapterError> {
         for c in self
@@ -1920,7 +1920,7 @@ impl AgentAdapter for CodexAdapter {
                 return Ok(());
             }
         }
-        Err(AdapterError::Unsupported(
+        Err(AdapterError::RequestGone(
             "Codex approval request not found".into(),
         ))
     }

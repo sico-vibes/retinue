@@ -34,8 +34,7 @@ let cursor = 0
 async function resyncFromSnapshot(): Promise<void> {
   try {
     const snapshot = await rpc<Snapshot>('app.snapshot')
-    if (typeof snapshot?.sequence === 'number') cursor = snapshot.sequence
-    for (const handler of [...resyncHandlers]) handler()
+    if (typeof snapshot?.sequence === 'number') cursor = Math.max(cursor, snapshot.sequence)
   } catch {
     // The socket reconnects and the next snapshot fetch retries.
   }
@@ -53,7 +52,6 @@ export async function fetchSnapshot() {
 
 const eventHandlers = new Set<(event: DaemonEvent) => void>()
 const connectionHandlers = new Set<(connected: boolean) => void>()
-const resyncHandlers = new Set<() => void>()
 let unsubscribe: UnlistenFn | null = null
 let lastStatus: WebConnectionStatus = 'connecting'
 

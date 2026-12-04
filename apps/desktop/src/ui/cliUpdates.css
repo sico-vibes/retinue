@@ -1,6 +1,9 @@
 /* Coding-agent updates above the sidebar's bottom row (owner, 3 December 2026). A flat card like
    the other sidebar surfaces: no pill, no colour unless a row failed. */
-.cli-updates { margin: 4px 10px 6px; padding: 10px 10px 8px; display: grid; gap: 8px; border: 1px solid var(--line-strong); border-radius: var(--corner); background: var(--surface-raised); color: var(--text-1); font-size: var(--fs-xs); }
+/* It floats above the sidebar's bottom row, over the list and any pane behind it (owner, 4 December 2026). */
+.cli-updates-layer { position: fixed; z-index: 70; width: 264px; max-width: calc(100vw - 20px); box-sizing: border-box; }
+.cli-updates-layer > * { box-sizing: border-box; width: 100%; }
+.cli-updates { margin: 0; box-shadow: var(--shadow-pop); padding: 10px 10px 8px; display: grid; gap: 8px; border: 1px solid var(--line-strong); border-radius: var(--corner); background: var(--surface-raised); color: var(--text-1); font-size: var(--fs-xs); }
 .cli-updates-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .cli-updates-head > svg { flex: 0 0 auto; color: var(--text-2); }
 .cli-updates-head strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
@@ -9,7 +12,9 @@
 .cli-updates-close:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .cli-updates-list { margin: 0; padding: 0; display: grid; gap: 4px; list-style: none; }
 .cli-updates-list li { min-height: 20px; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 8px; }
-.cli-updates-name { min-width: 0; overflow: hidden; color: var(--text-2); text-overflow: ellipsis; white-space: nowrap; }
+.cli-updates-name { min-width: 0; display: flex; align-items: center; gap: 7px; color: var(--text-2); }
+.cli-updates-name > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cli-updates-name > :first-child { flex: 0 0 auto; }
 .cli-updates-versions, .cli-updates-run { display: inline-flex; align-items: center; gap: 5px; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cli-updates-versions span:last-child { color: var(--text-1); }
 .cli-updates-run .update-bar { width: 48px; }

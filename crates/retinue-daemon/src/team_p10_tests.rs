@@ -273,9 +273,21 @@ async fn p10_a_task_with_no_changes_keeps_its_copy_without_a_card() {
 
 /// A process with `folder` as its working folder, as a coding agent has, which
 /// stops Windows deleting the folder itself. One process, so killing it frees it.
+///
+/// `spawn` returns before the child holds the folder: Windows opens a new
+/// process's working-folder handle during the child's own start-up, so on a busy
+/// machine git could delete the folder first. Ping writes its first byte only
+/// after start-up, so the folder is held once that byte arrives; the rest of its
+/// output is drained on a thread so the pipe never fills.
 #[cfg(windows)]
 fn hold_as_working_folder(folder: &Path) -> std::process::Child {
-    std::process::Command::new("ping").args(["-n", "60", "127.0.0.1"]).stdout(std::process::Stdio::null()).current_dir(folder).spawn().unwrap()
+    use std::io::Read;
+    let mut child = std::process::Command::new("ping").args(["-n", "60", "127.0.0.1"]).stdout(std::process::Stdio::piped()).current_dir(folder).spawn().unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    let mut first = [0u8; 1];
+    assert_eq!(stdout.read(&mut first).unwrap(), 1, "ping started in the held folder");
+    std::thread::spawn(move || { let _ = std::io::copy(&mut stdout, &mut std::io::sink()); });
+    child
 }
 
 /// What the discard used to leave behind: git has deleted the files and its
@@ -558,8 +570,11 @@ async fn p10_auto_merge_posts_the_card_on_a_conflict() {
     turn_on_auto_merge(&st, &repo).await;
     crate::proposals::after_task_turn(&st, "p10-side", "turn.completed").await;
     let proposal = st.db.proposals_pending().unwrap().into_iter().find(|proposal| proposal["kind"] == "merge").expect("the card is still offered");
-    let detail = proposal["detail"].as_str().unwrap_or("").to_lowercase();
-    assert!(detail.contains("auto-merge could not merge it cleanly"), "{}", proposal["detail"]);
+    // The pending list carries the payload only; the card's detail is on its
+    // permission row, which is what the window shows.
+    let card = st.db.permission_get(proposal["id"].as_str().unwrap()).unwrap();
+    let detail = card["detail"].as_str().unwrap_or("").to_lowercase();
+    assert!(detail.contains("auto-merge could not merge it cleanly"), "{}", card["detail"]);
     assert!(!repo.join("feature.txt").exists(), "nothing merged");
     assert_eq!(std::fs::read_to_string(repo.join("readme.txt")).unwrap(), "main side\n", "the main edit is untouched");
     assert!(worktree.path.exists(), "the copy survives a conflict");

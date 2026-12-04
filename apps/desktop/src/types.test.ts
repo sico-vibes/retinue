@@ -28,6 +28,16 @@ describe('daemon event reconciliation', () => {
     expect(messages[2]?.meta?.status).toBe('pending')
   })
 
+  it('keeps a brief when a steer of the same turn arrives with its own id, and still replaces a row without a real id', () => {
+    const user = (sequence: number, id: string, content: string) => event('message.completed', sequence, { sessionId: 's-a', messageId: id, role: 'user', turnId: 't-a', message: { id, role: 'user', turnId: 't-a', content } })
+    let next = applyEvent(base(), user(5, 'u-brief', 'The brief'))
+    next = applyEvent(next, user(6, 'u-steer', 'A steer'))
+    expect(next.sessions?.[0]?.messages?.map((item) => [item.id, item.content])).toEqual([['m-a', 'Hello'], ['u-brief', 'The brief'], ['u-steer', 'A steer']])
+    const drawn = applyEvent(base(), event('message.delta', 5, { sessionId: 's-a', role: 'user', turnId: 't-b', delta: 'Typed' }))
+    const saved = applyEvent(drawn, event('message.completed', 6, { sessionId: 's-a', messageId: 'u-real', role: 'user', turnId: 't-b', message: { id: 'u-real', role: 'user', turnId: 't-b', content: 'Typed' } }))
+    expect(saved.sessions?.[0]?.messages?.filter((item) => item.role === 'user').map((item) => item.id)).toEqual(['u-real'])
+  })
+
   // A live task list replaces the turn's whole list and is created when the turn
   // row has not arrived yet; the daemon's stored copy comes back on session.get.
   it('keeps the latest task list on its turn, whole each time', () => {

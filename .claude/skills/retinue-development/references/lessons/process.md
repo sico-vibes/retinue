@@ -4,6 +4,16 @@ How work is split and run: lanes, pipelines, owner directions and this skill its
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-04 · Process · TEMP form decides which tests fail: path tests need the long form, clone tests the short one
+
+- With `TEMP` in the 8.3 form (`C:\USERS\SICOVI~1\...`), the repository/worktree path tests fail on `left != right`. With the long form (`C:\Users\Sico Vibes\...`), the six clone tests (`phase3_tests` clone_*, `project_share_tests` clone tests) fail with "That doesn't look like a repository address." because their source repository path contains a space. Neither is a code failure. Run the full suite with the long form and re-run `cargo test -p retinue-daemon -- clone` with the default short form; both must pass.
+
+## 2026-12-04 · Process · Two Rust builds at most, Antigravity lanes that keep building, and the 8.3 TEMP path
+
+- **Memory:** the laptop has 15 GB. Three `retinued` test builds plus the running app crashed Retinue; two at `-j 4` fit. Before starting a build, list `cargo.exe` processes and their parents (an `agy.EXE` or `opencode.exe` parent is a lane): Antigravity lanes report "turn ended" and keep running clippy in the background, so a lane that "finished" may still hold a build slot.
+- **Lane gates:** Wu (Antigravity) lanes end their turn before their gates finish, so their reports rarely contain results. Faster: review the diff, apply the patch to main (`git diff <base> --binary`, `git apply --check` first) and run the gates once there, where `target` is warm; give lanes a "write code, do not run cargo" brief when build slots are full.
+- **TEMP:** a shell whose `TEMP` is the 8.3 form (`C:\USERS\SICOVI~1\...`, as the Claude Code scratchpad sets it) makes the repository/worktree path tests fail on `left != right` paths. Run `cargo test` with `TEMP`/`TMP` set to the long path before treating those as real failures.
+
 ## 2026-11-29 · Skill · Two references had been doubled
 
 - **Symptom:** `lessons.md` held 126 sections twice and `verification.md` repeated its whole body; edits went to one copy, so the twins disagreed.

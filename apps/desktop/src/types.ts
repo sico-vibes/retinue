@@ -648,9 +648,14 @@ export function applyEvent(snapshot: Snapshot, event: DaemonEvent): Snapshot {
         // row id the window streams into one synthetic `stream:` row on purpose,
         // and other roles keep the fallback so a persisted row still replaces the
         // one drawn optimistically. A notice only ever matches its own id.
+        // A user row is the same: a steer saved into the turn of the brief before it
+        // has its own id, and matching by turn and role overwrote the brief, so the
+        // conversation opened on the bot's reply (4 December 2026). With a row id,
+        // only a row that has no real id yet is replaced.
         const hasRowId = typeof payload.messageId === 'string' || typeof message.id === 'string'
+        const synthetic = (id: unknown) => typeof id !== 'string' || id.startsWith('stream:') || id.startsWith('pending-')
         const matchingIndex = index >= 0 ? index : turnId && role && role !== 'notice' && (role !== 'assistant' || !hasRowId)
-          ? messages.findIndex((item) => item.turnId === turnId && item.role === role)
+          ? messages.findIndex((item) => item.turnId === turnId && item.role === role && (!hasRowId || role === 'assistant' || synthetic(item.id)))
           : -1
         if (matchingIndex >= 0) {
           const current = messages[matchingIndex]

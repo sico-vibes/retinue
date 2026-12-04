@@ -461,13 +461,16 @@ impl ParamRuleId {
                 None
             }
             // A remote approval must name the request and one provider-supported
-            // choice.
+            // choice. Owner-computer and connector cards are desktop-only.
             ParamRuleId::PermissionReply => {
                 let Some(params) = params.as_object() else {
                     return Some("permission.reply requires permissionId and choice".to_string());
                 };
-                if !is_non_empty_string(params.get("permissionId")) {
+                let Some(permission_id) = params.get("permissionId").and_then(Value::as_str).filter(|text| !text.is_empty()) else {
                     return Some("permission.reply requires a permissionId".to_string());
+                };
+                if permission_id.starts_with("owner:") || permission_id.starts_with("connector:") {
+                    return Some("owner_computer and connector approvals can only be answered in the desktop app".to_string());
                 }
                 if !is_non_empty_string(params.get("choice")) {
                     return Some("permission.reply requires a choice".to_string());
@@ -597,8 +600,13 @@ fn redact_node(value: &Value, path: &mut Vec<String>, options: &RedactOptions) -
             // a pasted secret. A `messages` row with `role: "thinking"` is dropped
             // for every device kind, a linked machine included.
             let messages = path.len() >= 2 && path[path.len() - 2] == "messages";
+            // Owner-computer and connector approval cards are desktop-only:
+            // never surface them in `app.snapshot`, `session.get` or
+            // `permission.pending` for any remote device.
+            let permissions = path.len() >= 2 && path[path.len() - 2] == "permissions";
             let out = items.iter()
                 .filter(|item| !(messages && item["role"] == "thinking"))
+                .filter(|item| !(permissions && is_desktop_only_permission_kind(item["kind"].as_str())))
                 .map(|item| redact_node(item, path, options))
                 .collect();
             path.pop();
@@ -876,6 +884,9 @@ fn redact_envelope(envelope: &serde_json::Map<String, Value>, event_type: &str, 
     // thinking message, are dropped whole for every device kind. The text is the
     // provider's own words and never travels, a linked machine included.
     if is_thinking_event(event_type, payload) { return None; }
+    // Owner-computer and connector consent cards are desktop-only: drop their
+    // `permission.requested` events whole for every device kind.
+    if is_desktop_only_permission_event(event_type, payload) { return None; }
     let mut out = envelope.clone();
     // A missing payload stays missing: the TypeScript module yields
     // `payload: undefined`, which its JSON serialization drops.
@@ -883,6 +894,15 @@ fn redact_envelope(envelope: &serde_json::Map<String, Value>, event_type: &str, 
         out.insert("payload".to_string(), redact_event_payload(event_type, payload, options));
     }
     Some(Value::Object(out))
+}
+
+fn is_desktop_only_permission_kind(kind: Option<&str>) -> bool {
+    matches!(kind, Some("owner_computer") | Some("connector"))
+}
+
+fn is_desktop_only_permission_event(event_type: &str, payload: Option<&Value>) -> bool {
+    event_type == "permission.requested"
+        && payload.is_some_and(|payload| is_desktop_only_permission_kind(payload["kind"].as_str()))
 }
 
 fn is_thinking_event(event_type: &str, payload: Option<&Value>) -> bool {
@@ -1281,5 +1301,63 @@ mod tests {
         let conversations = json!({ "conversations": [{ "id": "s_1", "projectId": "p_1", "projectName": "Retinue" }] });
         let got = redact_result("agent.conversations", &conversations, &options);
         assert_eq!((got["conversations"][0]["projectId"].as_str(), got["conversations"][0]["projectName"].as_str()), (Some("p_1"), Some("Retinue")));
+    }
+
+    #[test]
+    fn desktop_only_permission_cards_are_dropped_and_refused_for_remote_devices() {
+        for kind in ["owner_computer", "connector"] {
+            let requested = json!({
+                "sequence": 12,
+                "type": "permission.requested",
+                "payload": {
+                    "id": "card-1",
+                    "sessionId": "s_1",
+                    "kind": kind,
+                    "title": "Control computer",
+                }
+            });
+            assert_eq!(redact_event(&requested, &RedactOptions::default()), None, "{kind} must be dropped");
+            for device_kind in ["phone", "tablet", "browser", "machine", "computer"] {
+                assert_eq!(redact_event_for(&requested, device_kind), None, "{kind} must not reach {device_kind}");
+            }
+        }
+        let tool_requested = json!({
+            "sequence": 13,
+            "type": "permission.requested",
+            "payload": {
+                "id": "card-2",
+                "sessionId": "s_1",
+                "kind": "tool",
+                "title": "Run tests",
+            }
+        });
+        assert!(redact_event(&tool_requested, &RedactOptions::default()).is_some());
+
+        let snapshot = json!({
+            "permissions": [
+                { "id": "p-owner", "kind": "owner_computer", "title": "Control" },
+                { "id": "p-conn", "kind": "connector", "title": "Slack" },
+                { "id": "p-tool", "kind": "tool", "title": "Run tests" },
+            ]
+        });
+        let redacted = redact_snapshot(&snapshot, &RedactOptions::for_kind("machine"));
+        let kept = redacted["permissions"].as_array().expect("permissions array");
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0]["id"], "p-tool");
+
+        let pending = redact_result("permission.pending", &snapshot, &RedactOptions::for_kind("machine"));
+        assert_eq!(pending["permissions"].as_array().unwrap().len(), 1);
+        assert_eq!(pending["permissions"][0]["id"], "p-tool");
+
+        for prefix in ["owner:card-1", "connector:c1:tool"] {
+            let call = RemoteCall {
+                tier: Tier::Operator,
+                approvals_from_remote: true,
+                method: "permission.reply".to_string(),
+                params: json!({ "permissionId": prefix, "choice": "allow" }),
+                quiet_hours: false,
+            };
+            assert!(matches!(authorize(&call), Decision::Denied { code: DenialCode::InvalidParams, .. }), "{prefix} must be refused");
+        }
     }
 }

@@ -1,6 +1,6 @@
 // Phase 8: a bot's sub-bots, as the daemon reports them. The ledger owns each one's status: this
 // never invents one, and every sub-bot stays visible until its conversation is gone.
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { listenForDaemonEvents, rpc } from '../tauri'
 
 export type SubbotStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted'
@@ -82,9 +82,13 @@ export function useSubbots(scope: { sessionId?: string | null; agentId?: string 
   const [subbots, setSubbots] = useState<Subbot[]>([])
   const sessionId = scope.sessionId ?? null
   const agentId = scope.agentId ?? null
+  const generation = useRef(0)
   const reload = useCallback(() => {
+    const token = ++generation.current
     if (!sessionId && !agentId) { setSubbots([]); return }
-    void rpc('subbot.list', sessionId ? { sessionId } : { agentId }).then((reply) => setSubbots(normalizeSubbots(reply))).catch(() => undefined)
+    void rpc('subbot.list', sessionId ? { sessionId } : { agentId }).then((reply) => {
+      if (generation.current === token) setSubbots(normalizeSubbots(reply))
+    }).catch(() => undefined)
   }, [sessionId, agentId])
   useEffect(() => {
     if (!active) return
@@ -94,9 +98,11 @@ export function useSubbots(scope: { sessionId?: string | null; agentId?: string 
     void listenForDaemonEvents((event) => {
       if (event.type !== 'subbot.changed') return
       const payload = (event.payload ?? {}) as { parentAgentId?: unknown; sessionId?: unknown }
-      if (payload.sessionId === sessionId || payload.parentAgentId === agentId || (!payload.sessionId && !payload.parentAgentId)) reload()
+      const matchesSession = sessionId !== null && payload.sessionId === sessionId
+      const matchesAgent = agentId !== null && payload.parentAgentId === agentId
+      if (matchesSession || matchesAgent || (!payload.sessionId && !payload.parentAgentId)) reload()
     }).then((unlisten) => { if (live) stop = unlisten; else unlisten() }).catch(() => undefined)
-    return () => { live = false; stop?.() }
+    return () => { live = false; generation.current += 1; stop?.() }
   }, [active, reload, sessionId, agentId])
   return { subbots, reload }
 }

@@ -389,3 +389,195 @@ fn the_window_title_is_read_from_the_drivers_own_header() {
     assert_eq!(owner_computer::window_title(text).as_deref(), Some("Notes - Notepad"));
     assert_eq!(owner_computer::window_title("nothing here"), None);
 }
+
+#[tokio::test]
+async fn stop_kills_recorded_driver_pid_for_in_flight_call() {
+    let (st, _) = state();
+    attended(&st, "pid-one");
+    st.owner_computer.begin("pid-one", "agent-one", false, "turn-one");
+
+    let (exe, args): (std::path::PathBuf, Vec<&str>) = if cfg!(windows) {
+        (std::path::PathBuf::from("ping"), vec!["-n", "30", "127.0.0.1"])
+    } else {
+        (std::path::PathBuf::from("sleep"), vec!["30"])
+    };
+
+    let owner = st.owner_computer.clone();
+    let handle = tokio::spawn(async move {
+        owner_computer::run_driver_process(&owner, "pid-one", &exe, &args, "list_apps", json!({}), Duration::from_secs(20)).await
+    });
+
+    // Wait until the spawned process PID is recorded.
+    let mut recorded = None;
+    for _ in 0..100 {
+        if let Some(pid) = st.owner_computer.child_of("pid-one") {
+            recorded = Some(pid);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(recorded.is_some(), "driver_call must record the child PID so Stop can kill it");
+
+    // Stop kills the driver and finishes the in-flight call promptly.
+    dispatch(&st, "owner_computer.stop", json!({"sessionId": "pid-one"})).await.unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(5), handle)
+        .await
+        .expect("Stop must terminate the running driver child")
+        .expect("task join");
+    assert!(result.is_err(), "killed driver call returns an error");
+    assert_eq!(st.owner_computer.child_of("pid-one"), None, "PID entry is cleaned up after exit");
+}
+
+#[tokio::test]
+async fn consent_timeout_and_cancel_do_not_lock_out_retry_and_grant_emits_once() {
+    let (mut st, mut events) = state();
+    st.owner_computer = Arc::new(OwnerComputer::with_limits(Limits { consent: Duration::from_millis(25), ..Limits::default() }));
+    st.db.set_setting(owner_computer::SETTING, &json!(true)).unwrap();
+    attended(&st, "retry-one");
+
+    // 1. Timeout: next call is not locked out by a stale Pending waiter.
+    let timed_out = owner_computer::call_tool(&st, "retry-one", "owner_apps", &json!({})).await.unwrap_err();
+    assert!(timed_out.contains("has not answered"), "{timed_out}");
+    let second = owner_computer::call_tool(&st, "retry-one", "owner_apps", &json!({})).await.unwrap_err();
+    assert!(second.contains("has not answered"), "timeout must not leave session locked out: {second}");
+
+    // 2. Cancellation mid-wait: next call can still raise a card and be approved.
+    st.owner_computer = Arc::new(OwnerComputer::with_limits(Limits { consent: Duration::from_secs(10), ..Limits::default() }));
+    let st_cancel = st.clone();
+    let waiter = tokio::spawn(async move {
+        owner_computer::call_tool(&st_cancel, "retry-one", "owner_apps", &json!({})).await
+    });
+    let mut cancelled_card = None;
+    for _ in 0..50 {
+        while let Ok(event) = events.try_recv() {
+            if event.event_type == "permission.requested" {
+                cancelled_card = Some(event.payload["id"].as_str().unwrap().to_owned());
+            }
+        }
+        if cancelled_card.is_some() { break; }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(cancelled_card.is_some(), "card was emitted before cancellation");
+    waiter.abort();
+    let _ = waiter.await;
+
+    // 3. After cancellation, a fresh call can wait and be approved; only ONE live grant event is emitted.
+    let dir = std::env::temp_dir().join(format!("retinue-owner-once-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    *st.team.data_dir.lock().unwrap() = Some(dir.clone());
+    let st_approve = st.clone();
+    let active = tokio::spawn(async move {
+        owner_computer::call_tool(&st_approve, "retry-one", "owner_apps", &json!({})).await
+    });
+    let mut fresh_id = None;
+    for _ in 0..50 {
+        while let Ok(event) = events.try_recv() {
+            if event.event_type == "permission.requested" {
+                fresh_id = Some(event.payload["id"].as_str().unwrap().to_owned());
+            }
+        }
+        if fresh_id.is_some() { break; }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let fresh_id = fresh_id.expect("fresh card after cancel must not be locked out");
+    dispatch(&st, "permission.reply", json!({"permissionId": fresh_id, "choice": "allow"})).await.unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(3), active).await.expect("call unblocks").unwrap();
+    // Missing driver in temp dir, proving it passed ensure_grant cleanly.
+    assert!(result.unwrap_err().contains("fetch-owner-computer-driver.mjs"));
+
+    let mut live_grants = 0;
+    while let Ok(event) = events.try_recv() {
+        if event.event_type == "owner_computer.grant" && event.payload["state"] == "live" {
+            live_grants += 1;
+        }
+    }
+    assert_eq!(live_grants, 1, "owner_computer.grant live event must be emitted exactly once");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn switch_off_before_reply_does_not_wedge_pending_card_and_attendance_fails_closed() {
+    let (mut st, mut events) = state();
+    st.owner_computer = Arc::new(OwnerComputer::with_limits(Limits { consent: Duration::from_millis(25), ..Limits::default() }));
+    st.db.set_setting(owner_computer::SETTING, &json!(true)).unwrap();
+    attended(&st, "wedge-one");
+
+    let _ = owner_computer::call_tool(&st, "wedge-one", "owner_apps", &json!({})).await;
+    let mut card_id = None;
+    while let Ok(event) = events.try_recv() {
+        if event.event_type == "permission.requested" {
+            card_id = Some(event.payload["id"].as_str().unwrap().to_owned());
+        }
+    }
+    let card_id = card_id.expect("card raised");
+
+    // Flip setting off directly (without clearing pending): allow must fail WITHOUT losing the pending entry.
+    st.db.set_setting(owner_computer::SETTING, &json!(false)).unwrap();
+    let refused = dispatch(&st, "permission.reply", json!({"permissionId": card_id, "choice": "allow"})).await.unwrap_err();
+    assert_eq!(refused.1.code, "conflict");
+    assert_eq!(st.db.permission_status(&card_id).unwrap().as_deref(), Some("pending"));
+
+    // Turning the switch back on lets the same card succeed cleanly (not wedged).
+    st.db.set_setting(owner_computer::SETTING, &json!(true)).unwrap();
+    let allowed = dispatch(&st, "permission.reply", json!({"permissionId": card_id, "choice": "allow"})).await.unwrap();
+    assert_eq!(allowed["allowed"], json!(true));
+    assert!(st.owner_computer.live("wedge-one").is_ok());
+
+    // attendance() fails closed when exec_options_for_session errors (e.g. missing agent row).
+    let broken_session = json!({"id": "broken-1", "agentId": "nonexistent-agent", "archived": false, "link": {}});
+    assert!(owner_computer::attendance(&st, &broken_session).is_err(), "storage lookup error must fail closed");
+}
+
+#[tokio::test]
+async fn non_desktop_origins_cannot_approve_owner_or_connector_permission_cards() {
+    let (st, _) = state();
+    st.db.set_setting(owner_computer::SETTING, &json!(true)).unwrap();
+    attended(&st, "origin-one");
+    st.db
+        .insert_permission(
+            "owner-p1",
+            "origin-one",
+            "owner:owner-p1",
+            "Control computer",
+            Some("List apps"),
+            &["allow".into(), "deny".into()],
+            &json!({}),
+            &json!({"kind": "owner_computer", "rememberable": false}),
+        )
+        .unwrap();
+    st.db
+        .insert_permission(
+            "conn-p1",
+            "origin-one",
+            "connector:c1:run",
+            "GitHub: run",
+            Some("Call tool"),
+            &["allow_once".into(), "deny".into()],
+            &json!({}),
+            &json!({"kind": "connector", "rememberable": true}),
+        )
+        .unwrap();
+
+    for origin in [
+        crate::router::DispatchOrigin::Remote,
+        crate::router::DispatchOrigin::Web,
+        crate::router::DispatchOrigin::ExternalMcp,
+    ] {
+        for (id, choice) in [("owner-p1", "allow"), ("conn-p1", "allow_once")] {
+            let err = crate::router::dispatch_as(
+                origin,
+                &st,
+                "permission.reply",
+                json!({"permissionId": id, "choice": choice}),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(err.0, axum::http::StatusCode::FORBIDDEN, "{origin:?} {id}");
+            assert_eq!(
+                st.db.permission_status(id).unwrap().as_deref(),
+                Some("pending"),
+                "{origin:?} must leave {id} pending"
+            );
+        }
+    }
+}

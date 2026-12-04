@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useRemoteLayout, type LayoutOverride } from './layout'
 import { Select } from '../ui/Select'
 import { ArrowLeft, Check, Download, Eye, EyeOff, List, LogOut, Monitor, RefreshCw, Send, ShieldAlert, Smartphone, WifiOff } from 'lucide-react'
@@ -130,7 +130,7 @@ export function RemoteApp({ device: deviceProp, pollMs = PAIR_POLL_MS }: { devic
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
   const [agentId, setAgentId] = useState<string | null>(null)
   const [conversationId, setConversationId] = useState<string | null>(null)
-  const [loaded, setLoaded] = useState<Record<string, Session>>({})
+  const [loaded, setLoaded] = useState<Record<string, { session: Session; revision: string }>>({})
   const [listOpen, setListOpen] = useState(false)
   const [updateReady, setUpdateReady] = useState(false)
   const [method, setMethod] = useState<RemoteMethodId>('tailscale')
@@ -148,6 +148,7 @@ export function RemoteApp({ device: deviceProp, pollMs = PAIR_POLL_MS }: { devic
   const signOut = useCallback((message: string | null) => {
     setMe(null)
     setSnapshot(null)
+    setLoaded({})
     setNotice(message)
     setScreen('connect')
   }, [])
@@ -193,15 +194,17 @@ export function RemoteApp({ device: deviceProp, pollMs = PAIR_POLL_MS }: { devic
   useEffect(() => {
     if (!signedIn) return
     void refresh()
+    let cancelled = false
     let stop: (() => void) | null = null
     let timer: number | null = null
     void listenForDaemonEvents((event) => {
-      if (!/^(session|message|turn|permission|agent|queue)\./.test(event.type)) return
+      if (cancelled) return
+      if (event.type !== 'replay.gap' && !/^(session|message|turn|permission|agent|queue)\./.test(event.type)) return
       // Coalesce a burst of events into one snapshot read.
       if (timer !== null) return
       timer = window.setTimeout(() => { timer = null; void refresh() }, 250)
-    }).then((fn) => { stop = fn }).catch(() => undefined)
-    return () => { stop?.(); if (timer !== null) window.clearTimeout(timer) }
+    }).then((fn) => { if (cancelled) fn(); else stop = fn }).catch(() => undefined)
+    return () => { cancelled = true; stop?.(); if (timer !== null) window.clearTimeout(timer) }
   }, [signedIn, refresh])
 
   // While the owner decides, ask every two seconds.
@@ -258,14 +261,21 @@ export function RemoteApp({ device: deviceProp, pollMs = PAIR_POLL_MS }: { devic
   const activeAgent = agents.find((agent) => agent.id === agentId) ?? null
   const conversations = activeAgent ? phoneConversations(sessions, activeAgent.id) : []
   const listed = conversations.find((session) => session.id === conversationId) ?? (activeAgent ? mainSessionFor(sessions, activeAgent.id) : null)
-  // A conversation other than the newest may arrive without its messages; load it once.
-  const activeSession = listed ? (Array.isArray(listed.messages) ? listed : loaded[listed.id] ? { ...loaded[listed.id], ...listed, messages: loaded[listed.id].messages } : listed) : null
+  // A conversation other than the newest may arrive without its messages; re-fetch when its revision changes.
+  const listedRevision = listed
+    ? `${listed.updatedAt ?? ''}|${listed.lastMessageAt ?? ''}|${listed.state ?? ''}|${listed.turnId ?? ''}|${listed.state === 'running' ? String(snapshot?.sequence ?? '') : ''}`
+    : null
+  const cachedSession = listed ? loaded[listed.id]?.session : undefined
+  const activeSession = listed ? (Array.isArray(listed.messages) ? listed : cachedSession ? { ...cachedSession, ...listed, messages: cachedSession.messages } : listed) : null
   useEffect(() => {
-    if (!listed || Array.isArray(listed.messages) || loaded[listed.id]) return
+    if (!listed || Array.isArray(listed.messages) || listedRevision === null) return
+    if (loaded[listed.id]?.revision === listedRevision) return
     let cancelled = false
-    void rpc<Session>('session.get', { sessionId: listed.id }).then((full) => { if (!cancelled && full?.id) setLoaded((current) => ({ ...current, [full.id]: full })) }).catch(() => undefined)
+    void rpc<Session>('session.get', { sessionId: listed.id }).then((full) => {
+      if (!cancelled && full?.id) setLoaded((current) => ({ ...current, [full.id]: { session: full, revision: listedRevision } }))
+    }).catch(() => undefined)
     return () => { cancelled = true }
-  }, [listed, loaded])
+  }, [listed, listedRevision, loaded])
   const openAgent = (id: string) => { setAgentId(id); setConversationId(null); setListOpen(false); setScreen('chat') }
   const preApproval = screen === 'checking' || screen === 'connect' || screen === 'waiting'
   // The machines this host is linked to (17 November 2026); null is this host itself.
@@ -465,9 +475,12 @@ function ChatScreen({ agent, session, permissions, hostName, online, tier, canAp
   agent: Agent; session: Session | null; permissions: PermissionRequest[]; hostName: string; online: boolean; tier: RemoteTier; canApprove: boolean; quiet: boolean; agents?: readonly Agent[]
 }) {
   const [draft, setDraft] = useState('')
-  const [sent, setSent] = useState<Array<{ id: string; text: string }>>([])
+  const [sent, setSent] = useState<Array<{ id: string; text: string; sentAt: number; seenIds: ReadonlySet<string>; latestKnownTs: number; hadMessages: boolean }>>([])
   const [problem, setProblem] = useState<string | null>(null)
   const logRef = useRef<HTMLDivElement>(null)
+  const nextLocalId = useRef(0)
+  const prevTailRef = useRef<string | null>(null)
+  const prependScrollRef = useRef<{ scrollHeight: number; scrollTop: number } | null>(null)
   const canSend = online && tier !== 'viewer' && !quiet && !!session
   // The host sends a long conversation's newest window only (wave 3); earlier pages load on request.
   const [older, setOlder] = useState<{ messages: NonNullable<Session['messages']>; cursor: string | null; more: boolean } | null>(null)
@@ -481,22 +494,72 @@ function ChatScreen({ agent, session, permissions, hostName, online, tier, canAp
     try {
       const page = await rpc<Session>('session.get', { sessionId: session.id, beforeMessageId: cursor })
       const rows = Array.isArray(page?.messages) ? page.messages : []
+      if (logRef.current) prependScrollRef.current = { scrollHeight: logRef.current.scrollHeight, scrollTop: logRef.current.scrollTop }
       setOlder((current) => ({ messages: [...rows, ...(current?.messages ?? [])], cursor: typeof page?.messagesCursor === 'string' ? page.messagesCursor : null, more: page?.messagesTruncated === true && typeof page?.messagesCursor === 'string' }))
     } catch { setProblem('Earlier messages could not be loaded.') } finally { setLoadingOlder(false) }
   }
   const messages = [...(older?.messages ?? []), ...(session?.messages ?? [])].filter((message) => (message.role === 'user' || message.role === 'assistant') && String(message.content ?? '').trim())
-  // A sent message shows at once and gives way to the copy the computer saved.
-  const saved = new Set(messages.filter((message) => message.role === 'user').map((message) => String(message.content).trim()))
-  const local = sent.filter((message) => !saved.has(message.text))
+  // A sent message shows at once and gives way only to a newer saved copy from the computer.
+  const matchedSentIds = useMemo(() => {
+    const used = new Set<string>()
+    const matched = new Set<string>()
+    const recentUser = (session?.messages ?? [])
+      .map((message, index) => ({ message, key: message.id ?? `#${index}` }))
+      .filter(({ message }) => message.role === 'user' && String(message.content ?? '').trim())
+    for (const item of sent) {
+      const hit = recentUser.find(({ message, key }) => {
+        if (used.has(key) || item.seenIds.has(key)) return false
+        if (String(message.content).trim() !== item.text) return false
+        const rawTime = typeof message.createdAt === 'string' ? message.createdAt : typeof message.timestamp === 'string' ? message.timestamp : ''
+        const ts = rawTime ? Date.parse(rawTime) : NaN
+        if (Number.isFinite(ts)) {
+          if (Number.isFinite(item.latestKnownTs) && ts < item.latestKnownTs) return false
+          if (!item.hadMessages && ts < item.sentAt - 60_000) return false
+        }
+        return true
+      })
+      if (hit) { used.add(hit.key); matched.add(item.id) }
+    }
+    return matched
+  }, [sent, session?.messages])
+  useEffect(() => {
+    if (matchedSentIds.size === 0) return
+    setSent((current) => current.filter((message) => !matchedSentIds.has(message.id)))
+  }, [matchedSentIds])
+  const local = sent.filter((message) => !matchedSentIds.has(message.id))
   const pending = permissions.find((item) => item.sessionId === session?.id && item.kind !== 'question') ?? null
-  useEffect(() => { logRef.current?.scrollTo({ top: logRef.current.scrollHeight }) }, [messages.length, local.length])
+  const lastMessageKey = `${messages.at(-1)?.id ?? ''}|${local.at(-1)?.id ?? ''}`
+  useLayoutEffect(() => {
+    const log = logRef.current
+    if (!log) return
+    if (prependScrollRef.current) {
+      const prev = prependScrollRef.current
+      prependScrollRef.current = null
+      log.scrollTop = prev.scrollTop + Math.max(0, log.scrollHeight - prev.scrollHeight)
+      prevTailRef.current = lastMessageKey
+      return
+    }
+    if (prevTailRef.current !== lastMessageKey) {
+      prevTailRef.current = lastMessageKey
+      log.scrollTo({ top: log.scrollHeight })
+    }
+  }, [messages.length, local.length, lastMessageKey])
   const send = async () => {
     const text = draft.trim()
     if (!text || !canSend || !session) return
     setDraft('')
     setProblem(null)
-    const id = `local-${Date.now()}`
-    setSent((current) => [...current, { id, text }])
+    const sentAt = Date.now()
+    const id = `local-${sentAt}-${++nextLocalId.current}`
+    const existing = session.messages ?? []
+    const seenIds = new Set(existing.map((message, index) => message.id ?? `#${index}`))
+    let latestKnownTs = NaN
+    for (const message of existing) {
+      const rawTime = typeof message.createdAt === 'string' ? message.createdAt : typeof message.timestamp === 'string' ? message.timestamp : ''
+      const ts = rawTime ? Date.parse(rawTime) : NaN
+      if (Number.isFinite(ts) && (!Number.isFinite(latestKnownTs) || ts > latestKnownTs)) latestKnownTs = ts
+    }
+    setSent((current) => [...current, { id, text, sentAt, seenIds, latestKnownTs, hadMessages: Array.isArray(session.messages) }])
     try { await rpc('session.prompt', { sessionId: session.id, text }) } catch (reason) {
       setSent((current) => current.filter((message) => message.id !== id))
       setDraft(text)

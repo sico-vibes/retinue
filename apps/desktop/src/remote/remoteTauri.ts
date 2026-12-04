@@ -44,7 +44,17 @@ let client: RemoteTransport | null = null
 async function resyncFromSnapshot(): Promise<void> {
   try {
     const snapshot = await rpc<Snapshot>('app.snapshot')
-    if (typeof snapshot?.sequence === 'number') transport().setCursor(snapshot.sequence)
+    const sequence = typeof snapshot?.sequence === 'number' ? snapshot.sequence : 0
+    if (sequence > 0) transport().setCursor(Math.max(transport().getCursor(), sequence))
+    const gap: DaemonEvent = {
+      v: 1,
+      eventId: 'gap',
+      sequence,
+      timestamp: new Date().toISOString(),
+      type: 'replay.gap',
+      payload: { replayAvailable: false },
+    }
+    for (const handler of [...eventHandlers]) handler(gap)
   } catch {
     // The socket reconnects and the next snapshot fetch retries.
   }

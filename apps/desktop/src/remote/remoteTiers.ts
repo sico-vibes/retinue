@@ -101,6 +101,9 @@ export const permissionReplyRule: ParamRule = {
     const p = ownKeys(params)
     if (!p) return 'permission.reply requires permissionId and choice'
     if (typeof p.permissionId !== 'string' || p.permissionId.length === 0) return 'permission.reply requires a permissionId'
+    if (p.permissionId.startsWith('owner:') || p.permissionId.startsWith('connector:')) {
+      return 'owner_computer and connector approvals can only be answered in the desktop app'
+    }
     if (typeof p.choice !== 'string' || p.choice.length === 0) return 'permission.reply requires a choice'
     return null
   },
@@ -479,9 +482,13 @@ function redactNode(value: unknown, path: readonly string[], options: RedactOpti
     // device, whatever its kind. A `messages` row with `role: "thinking"` is
     // dropped, a linked machine included.
     const messages = path.length >= 1 && path[path.length - 1] === 'messages'
-    const items = messages
+    const permissions = path.length >= 1 && path[path.length - 1] === 'permissions'
+    let items = messages
       ? value.filter((entry) => !(entry && typeof entry === 'object' && (entry as Record<string, unknown>).role === 'thinking'))
       : value
+    if (permissions) {
+      items = items.filter((entry) => !(entry && typeof entry === 'object' && isDesktopOnlyPermissionKind((entry as Record<string, unknown>).kind)))
+    }
     return items.map((entry) => redactNode(entry, [...path, '[]'], options))
   }
   if (value && typeof value === 'object') {
@@ -772,7 +779,18 @@ export function redactEventForRemote(event: unknown, options: RedactOptions = {}
   const policy = EVENT_POLICY[type]
   if (policy !== 'allow' && policy !== 'linked') return null
   if (isThinkingEvent(type, envelope.payload)) return null
+  if (isDesktopOnlyPermissionEvent(type, envelope.payload)) return null
   return { ...envelope, payload: redactEventPayload(type, envelope.payload, options) }
+}
+
+function isDesktopOnlyPermissionKind(kind: unknown): boolean {
+  return kind === 'owner_computer' || kind === 'connector'
+}
+
+function isDesktopOnlyPermissionEvent(type: string, payload: unknown): boolean {
+  if (type !== 'permission.requested') return false
+  const body = ownKeys(payload)
+  return body !== null && isDesktopOnlyPermissionKind(body.kind)
 }
 
 function isThinkingEvent(type: string, payload: unknown): boolean {

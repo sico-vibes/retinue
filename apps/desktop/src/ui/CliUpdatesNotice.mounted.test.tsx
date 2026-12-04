@@ -53,54 +53,54 @@ async function open() {
 describe('coding agent updates notice', () => {
   it('shows nothing when no installed agent is behind', async () => {
     list = []
-    const view = await open()
-    expect(view.host.querySelector('[data-cli-updates]')).toBeNull()
+    await open()
+    expect(document.querySelector('[data-cli-updates]')).toBeNull()
   })
 
   it('lists each agent with both versions and says them in the tooltip', async () => {
-    const view = await open()
-    const notice = view.host.querySelector('[data-cli-updates]')!
+    await open()
+    const notice = document.querySelector('[data-cli-updates]')!
     expect(notice.textContent).toContain('2 coding agent updates')
-    expect(view.host.querySelector('[data-cli-update="codex"]')?.textContent).toContain('0.130.0→0.133.1')
+    expect(document.querySelector('[data-cli-update="codex"]')?.textContent).toContain('0.130.0→0.133.1')
     expect(notice.getAttribute('title')).toBe('Claude Code 2.1.40 → 2.1.52\nCodex 0.130.0 → 0.133.1')
   })
 
   it('updates all with one button, follows each install, then says how it went', async () => {
     const view = await open()
-    await act(async () => { view.host.querySelector<HTMLButtonElement>('[data-cli-updates-all]')!.click() })
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-cli-updates-all]')!.click() })
     await view.settle()
     expect(h.rpc).toHaveBeenCalledWith('runtime.updates.installAll', { confirm: true })
-    expect(view.host.querySelector('[data-cli-updates-all]')?.textContent).toBe('Updating…')
+    expect(document.querySelector('[data-cli-updates-all]')?.textContent).toBe('Updating…')
 
     await act(async () => { h.push({ type: 'runtime.install.changed', payload: { provider: 'claude', phase: 'downloading', bytesDone: 50, bytesTotal: 100 } }) })
-    expect(view.host.querySelector('[data-cli-update="claude"]')?.textContent).toContain('50%')
-    expect(view.host.querySelector('[data-cli-update="claude"] .update-bar')).not.toBeNull()
+    expect(document.querySelector('[data-cli-update="claude"]')?.textContent).toContain('50%')
+    expect(document.querySelector('[data-cli-update="claude"] .update-bar')).not.toBeNull()
 
     list = []
     await act(async () => { h.push({ type: 'runtime.install.changed', payload: { provider: 'claude', phase: 'done' } }) })
     await act(async () => { h.push({ type: 'runtime.install.changed', payload: { provider: 'codex', phase: 'failed' } }) })
     await view.settle()
     expect(h.rpc).toHaveBeenCalledWith('runtime.updates.check')
-    expect(view.host.querySelector('[data-cli-updates="finished"]')?.textContent).toContain('Updated Claude Code. Codex could not be updated.')
+    expect(document.querySelector('[data-cli-updates="finished"]')?.textContent).toContain('Updated Claude Code. Codex could not be updated.')
   })
 
   it('stays dismissed for the same versions and returns for a newer one', async () => {
     const view = await open()
-    await act(async () => { view.host.querySelector<HTMLButtonElement>('button[aria-label="Dismiss until a newer version"]')!.click() })
-    expect(view.host.querySelector('[data-cli-updates]')).toBeNull()
+    await act(async () => { document.querySelector<HTMLButtonElement>('button[aria-label="Dismiss until a newer version"]')!.click() })
+    expect(document.querySelector('[data-cli-updates]')).toBeNull()
     expect(localStorage.getItem(CLI_UPDATES_DISMISSED_KEY)).toBe('claude@2.1.52,codex@0.133.1')
 
     list = [claude, { ...codex, latestVersion: '0.134.0' }]
     await act(async () => { h.push({ type: 'runtime.updates.changed', payload: { count: 2 } }) })
     await view.settle()
-    expect(view.host.querySelector('[data-cli-updates]')).not.toBeNull()
+    expect(document.querySelector('[data-cli-updates]')).not.toBeNull()
   })
 
   it('says why a row cannot update now and never counts it as ready', async () => {
     list = [{ ...claude, canUpdate: false, blocked: 'running_turn' }, codex]
-    const view = await open()
-    expect(view.host.querySelector('[data-cli-update="claude"]')?.textContent).toContain('Waits for its current turn')
-    expect(view.host.querySelector('[data-cli-updates-all]')?.textContent).toBe('Update 1')
+    await open()
+    expect(document.querySelector('[data-cli-update="claude"]')?.textContent).toContain('Waits for its current turn')
+    expect(document.querySelector('[data-cli-updates-all]')?.textContent).toBe('Update 1')
   })
 
   it('writes the closing sentence in plain words', () => {

@@ -1,5 +1,11 @@
 # Lessons: Daemon, storage and providers
 
+## 2026-12-04 · Daemon · A card whose provider request is gone expires instead of erroring
+
+- **Symptom:** after a turn was stopped, its approval card stayed; every click raised "unsupported capability: ACP permission request not found" and the card went back to pending forever.
+- **Cause:** `permission.reply` treated every adapter failure (and "no live provider session") as retryable: `finish_permission_reply(id, false)` returns the card to `pending`.
+- **Fix:** adapters return `AdapterError::RequestGone` when the request id is unknown (ACP, Claude, Codex, for permissions and questions). On that error, or when the conversation has no live provider session, the router calls `expire_unanswerable_card`: `Storage::expire_permission` (status `expired`), `permission.resolved` with `status: "expired"`, the conversation goes back to idle if it was only waiting on that card, and the reply returns `{expired: true}`, not an error. Test: `external_tests.rs`, `a_card_whose_provider_session_is_gone_expires_instead_of_erroring`. A new adapter must return `RequestGone`, not `Unsupported`, for an unknown request id.
+
 ## 2026-12-04 — Daemon — An Antigravity prompt that returns is not the end of its turn
 
 - **Symptom:** a bot called `invoke_subagent` four times; the turn ended as soon as `session/prompt` returned while the children still worked (the reply said it was waiting for the background passes, and nothing was written), and the children's steps never appeared.

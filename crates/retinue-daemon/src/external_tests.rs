@@ -444,6 +444,31 @@ async fn read_conversation_returns_a_bounded_page_with_cursors() {
     let _ = std::fs::remove_dir_all(&c.dir);
 }
 
+// 4 December 2026: a card left after its turn was stopped could never be
+// answered; each click raised "permission request not found". With no live
+// provider session it now expires, clears and lets the conversation go idle.
+#[tokio::test]
+async fn a_card_whose_provider_session_is_gone_expires_instead_of_erroring() {
+    let mut c = fixture("chat", false).await;
+    let st = &c.st;
+    st.db.create_session_for_agent("ext-gone", "ext-rt", "codex", ".", "Stopped", Some(&c.agent)).unwrap();
+    st.db.update_session_state("ext-gone", "waiting_permission").unwrap();
+    st.db.insert_permission("perm-gone", "ext-gone", "provider-gone", "Run git status", Some("git status"), &["allow_once".into(), "deny".into()], &json!({}), &json!({})).unwrap();
+    let replied = crate::router::dispatch(st, "permission.reply", json!({"permissionId": "perm-gone", "choice": "deny"})).await.unwrap();
+    assert_eq!(replied["expired"], true, "{replied}");
+    assert_eq!(st.db.permission_get("perm-gone").unwrap()["status"], "expired");
+    assert!(st.db.permissions_pending("ext-gone").unwrap().is_empty());
+    assert_eq!(st.db.session_state("ext-gone").unwrap().as_deref(), Some("idle"));
+    let mut announced = false;
+    while let Ok(event) = c.events.try_recv() {
+        if event.event_type == "permission.resolved" && event.payload["permissionId"] == "perm-gone" { announced = event.payload["status"] == "expired"; }
+    }
+    assert!(announced, "every window is told the card expired");
+    // A second click finds nothing pending, as for any answered card.
+    assert!(crate::router::dispatch(st, "permission.reply", json!({"permissionId": "perm-gone", "choice": "deny"})).await.is_err());
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
 #[tokio::test]
 async fn external_wait_for_turn_returns_early_on_approval() {
     let c = fixture("chat", false).await;
@@ -1031,4 +1056,60 @@ async fn a_stale_or_missing_endpoint_file_is_rewritten_to_this_run() {
     std::fs::write(&path, "{}").unwrap();
     assert!(!crate::external::heal_endpoint(&ctx.st));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "{}");
+    let _ = std::fs::remove_dir_all(&ctx.dir);
+}
+
+#[tokio::test]
+async fn external_mcp_hides_and_refuses_owner_computer_and_connector_approvals_and_locks_endpoint_file() {
+    let ctx = fixture("operator", false).await;
+    let path = ctx.dir.join("mcp-external.json");
+    assert!(path.is_file(), "endpoint file exists");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "mcp-external.json must be owner-only (0600), got {mode:o}");
+    }
+
+    ctx.st.db.create_session_for_agent("ext-fence", "ext-rt", "codex", ".", "Chat", Some(&ctx.agent)).unwrap();
+    ctx.st
+        .db
+        .insert_permission(
+            "ext-owner-card",
+            "ext-fence",
+            "owner:ext-owner-card",
+            "Control computer",
+            Some("List apps"),
+            &["allow".into(), "deny".into()],
+            &json!({}),
+            &json!({"kind": "owner_computer", "rememberable": false}),
+        )
+        .unwrap();
+    ctx.st
+        .db
+        .insert_permission(
+            "ext-conn-card",
+            "ext-fence",
+            "connector:c1:post",
+            "Slack: post",
+            Some("Post message"),
+            &["allow_once".into(), "deny".into()],
+            &json!({}),
+            &json!({"kind": "connector", "rememberable": true}),
+        )
+        .unwrap();
+
+    // Neither card is counted as a pending MCP approval.
+    let (failed, status) = tool(&ctx.st, "get_status", json!({})).await;
+    assert!(!failed, "{status}");
+    assert_eq!(status["pendingApprovals"], json!(0), "desktop-only cards must not appear as MCP approvals");
+
+    // answer_approval refuses both and leaves them pending.
+    for id in ["ext-owner-card", "ext-conn-card"] {
+        let (failed, reason) = tool(&ctx.st, "answer_approval", json!({"approvalId": id, "decision": "allow"})).await;
+        assert!(failed, "{id} must be refused: {reason}");
+        assert!(reason.as_str().unwrap_or("").contains("desktop app"), "{reason}");
+        assert_eq!(ctx.st.db.permission_status(id).unwrap().as_deref(), Some("pending"));
+    }
+    let _ = std::fs::remove_dir_all(&ctx.dir);
 }

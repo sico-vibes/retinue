@@ -177,11 +177,31 @@ fn bridge_path(st: &AppState) -> Option<PathBuf> {
 }
 
 /// Writes the endpoint file the stdio server reads: this run's address and token.
+/// Created empty with owner-only permissions before the token bytes are written,
+/// matching `computer.rs` and `owner_computer.rs`.
 fn write_endpoint(st: &AppState, token: &str) -> Result<(), DispatchError> {
+    use std::io::Write;
     let (Some(path), Some(address)) = (endpoint_path(st), st.team.address.lock().unwrap().clone()) else {
         return Err(derr("conflict", "Retinue's data folder is not ready yet.", StatusCode::CONFLICT));
     };
-    std::fs::write(path, json!({"address": address, "token": token}).to_string())
+    let body = json!({"address": address, "token": token}).to_string();
+    let dir = path.parent().ok_or_else(|| derr("internal", "The Retinue MCP's endpoint file has no folder.", StatusCode::INTERNAL_SERVER_ERROR))?;
+    std::fs::create_dir_all(dir)
+        .map_err(|_| derr("internal", "The Retinue MCP's endpoint file could not be written.", StatusCode::INTERNAL_SERVER_ERROR))?;
+    let _ = std::fs::remove_file(&path);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(&path)
+        .map_err(|_| derr("internal", "The Retinue MCP's endpoint file could not be written.", StatusCode::INTERNAL_SERVER_ERROR))?;
+    crate::remote::native::apply_key_permissions(&path);
+    file.write_all(body.as_bytes())
+        .and_then(|_| file.flush())
         .map_err(|_| derr("internal", "The Retinue MCP's endpoint file could not be written.", StatusCode::INTERNAL_SERVER_ERROR))
 }
 
@@ -656,9 +676,14 @@ fn doing_now(st: &AppState, session_id: &str) -> Option<String> {
     (!retinue_security::contains_secret_marker(title)).then(|| cap(title, 120))
 }
 
-/// Cards that wait for the owner. Questions and proposals have their own answers, so only permission requests are "approvals".
+/// Cards that wait for the owner. Questions and proposals have their own answers,
+/// and owner-computer/connector consent cards are desktop-only, so none of them
+/// are exposed or answerable as MCP approvals.
 fn is_approval(card: &Value) -> bool {
-    !matches!(card["kind"].as_str(), Some("question") | Some("proposal"))
+    !matches!(
+        card["kind"].as_str(),
+        Some("question") | Some("proposal") | Some("owner_computer") | Some("connector")
+    )
 }
 
 fn card_view(st: &AppState, card: &Value) -> Value {
@@ -1316,11 +1341,23 @@ async fn answer_approval(st: &AppState, args: &Value) -> ToolResult {
     if !matches!(decision, "allow" | "deny") { return Err("decision must be allow or deny.".to_owned()); }
     let card = st.db.permission_get(id).map_err(|_| "That approval was not found.".to_owned())?;
     if st.db.permission_status(id).ok().flatten().as_deref() != Some("pending") { return Err("That approval is no longer waiting.".to_owned()); }
-    if !is_approval(&card) { return Err("That is a question for the owner, not an approval.".to_owned()); }
+    if !is_approval(&card) {
+        if matches!(card["kind"].as_str(), Some("owner_computer") | Some("connector")) {
+            return Err("That approval can only be answered in the desktop app.".to_owned());
+        }
+        return Err("That is a question for the owner, not an approval.".to_owned());
+    }
     let choices: Vec<&str> = card["choices"].as_array().map(|choices| choices.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
     let wanted: &[&str] = if decision == "allow" { &["allow_once", "allow", "accept", "yes"] } else { &["deny", "reject", "decline", "no", "cancel"] };
     let choice = wanted.iter().find(|choice| choices.contains(choice)).ok_or("That approval has no matching choice.")?;
-    crate::dispatch(st, "permission.reply", json!({"permissionId": id, "choice": choice})).await.map_err(fail)?;
+    crate::router::dispatch_as(
+        crate::router::DispatchOrigin::ExternalMcp,
+        st,
+        "permission.reply",
+        json!({"permissionId": id, "choice": choice}),
+    )
+    .await
+    .map_err(fail)?;
     Ok(json!({"approvalId": id, "decision": decision}))
 }
 

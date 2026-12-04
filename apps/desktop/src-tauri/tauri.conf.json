@@ -71,6 +71,8 @@
       },
       "nsis": {
         "installMode": "currentUser",
+        "template": "installer/installer.nsi",
+        "installerHooks": "installer/hooks.nsh",
         "installerIcon": "../../../assets/icon/retinue.ico",
         "uninstallerIcon": "../../../assets/icon/retinue.ico",
         "headerImage": "installer/header.bmp",

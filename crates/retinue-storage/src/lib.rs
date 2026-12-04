@@ -7484,6 +7484,17 @@ impl Storage {
         )?;
         Ok(())
     }
+    /// A card whose provider request is gone (the turn was stopped, or the agent
+    /// dropped the request) can never be answered: it expires instead of going
+    /// back to pending, so the window clears it. Returns whether a row changed.
+    pub fn expire_permission(&self, id: &str) -> Result<bool, StorageError> {
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        let changed = c.execute(
+            "UPDATE permission_requests SET status='expired',data=json_set(data,'$.status','expired') WHERE id=?1 AND status IN ('pending','resolving')",
+            params![id],
+        )?;
+        Ok(changed > 0)
+    }
     pub fn resolve_permission_policy(&self,id:&str,resolved_by:&str,choice:&str)->Result<(),StorageError>{
         if !["policy:auto","policy:accept_edits","policy:bypass","policy:automation"].contains(&resolved_by) && !resolved_by.starts_with("policy:rule:") {return Err(StorageError::InvalidAgent)}
         let c=self.conn.lock().map_err(|_|StorageError::Poisoned)?;

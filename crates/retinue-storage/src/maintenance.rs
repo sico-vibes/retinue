@@ -54,11 +54,37 @@ pub const VACUUM_STEP_PAGES: u32 = 2048;
 
 const SLIM_KEY: &str = "internal.maintenance.slim.v1";
 const EVENTS_KEY: &str = "internal.maintenance.events.v1";
+/// Matches rusqlite's initial connection timeout (5 s) and `open_reader` in
+/// `lib.rs`, so compaction restores the writer's wait instead of leaving it at
+/// 0 ms.
+const DEFAULT_BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+const COMPACT_BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 /// The event types a reader still asks for, by name or payload, after the window
 /// has moved on.
 const PROTECTED_EVENTS: &str = "'turn.error','session.context.updated','session.context.reset'";
 /// The three tables that once carried a provider payload beside their detail.
 const SLIM_TABLES: [(&str, &str); 3] = [("tool_calls", "tool"), ("file_changes", "file"), ("permission_requests", "permission")];
+
+struct RestoreBusyTimeout<'a> {
+    conn: &'a Connection,
+    timeout: std::time::Duration,
+}
+
+impl Drop for RestoreBusyTimeout<'_> {
+    fn drop(&mut self) {
+        let _ = self.conn.busy_timeout(self.timeout);
+    }
+}
+
+fn progress_in(c: &Connection, key: &str) -> Result<Value, StorageError> {
+    let raw: Option<String> = c.query_row("SELECT value FROM settings WHERE key=?1", [key], |r| r.get(0)).optional()?;
+    Ok(raw.and_then(|text| serde_json::from_str::<Value>(&text).ok()).unwrap_or_else(|| json!({})))
+}
+
+fn save_progress_in(c: &Connection, key: &str, value: &Value) -> Result<(), StorageError> {
+    c.execute("INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![key, value.to_string()])?;
+    Ok(())
+}
 
 /// One batch of the old-row cleanup.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -107,14 +133,12 @@ pub struct StorageStats {
 impl Storage {
     fn progress(&self, key: &str) -> Result<Value, StorageError> {
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
-        let raw: Option<String> = c.query_row("SELECT value FROM settings WHERE key=?1", [key], |r| r.get(0)).optional()?;
-        Ok(raw.and_then(|text| serde_json::from_str::<Value>(&text).ok()).unwrap_or_else(|| json!({})))
+        progress_in(&c, key)
     }
 
     fn save_progress(&self, key: &str, value: &Value) -> Result<(), StorageError> {
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
-        c.execute("INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![key, value.to_string()])?;
-        Ok(())
+        save_progress_in(&c, key, value)
     }
 
     /// The cleanup's own record: what it has done so far, for a restart and for
@@ -164,7 +188,8 @@ impl Storage {
     /// or not, so no row is visited twice.
     pub fn slim_storage_batch(&self, batch: usize) -> Result<SlimStep, StorageError> {
         if batch == 0 { return Err(StorageError::InvalidAgent); }
-        let progress = self.progress(SLIM_KEY)?;
+        let mut c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        let progress = progress_in(&c, SLIM_KEY)?;
         let mut stage = progress["stage"].as_u64().unwrap_or(0) as usize;
         if stage >= SLIM_TABLES.len() {
             return Ok(SlimStep { stage: "done".into(), done: true, ..SlimStep::default() });
@@ -175,18 +200,18 @@ impl Storage {
         let mut after = progress["bytesAfter"].as_u64().unwrap_or(0);
         let mut step = SlimStep { stage: SLIM_TABLES[stage].1.to_owned(), ..SlimStep::default() };
         let mut read_bytes = 0u64;
-        {
-            let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
-            let (table, _) = SLIM_TABLES[stage];
-            // The stored size is selected beside the text, so the byte bound is
-            // decided before a row is parsed. A row is a candidate when it still
-            // carries `raw` or is larger than the row cap.
+        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (table, _) = SLIM_TABLES[stage];
+        // The stored size is selected beside the text, so the byte bound is
+        // decided before a row is parsed. A row is a candidate when it still
+        // carries `raw` or is larger than the row cap.
+        let found = {
             let sql = format!(
                 "SELECT rowid, data, length(CAST(data AS BLOB)) FROM {table} WHERE rowid>?1 AND json_valid(data) \
                  AND (json_extract(data,'$.raw') IS NOT NULL OR length(CAST(data AS BLOB))>?3) \
                  ORDER BY rowid LIMIT ?2"
             );
-            let mut q = c.prepare(&sql)?;
+            let mut q = tx.prepare(&sql)?;
             let mut query = q.query(params![cursor, batch as i64, TOOL_ROW_BYTES as i64])?;
             let mut found = Vec::new();
             while let Some(row) = query.next()? {
@@ -198,9 +223,11 @@ impl Storage {
                 // Checked after the push, so one oversized row always advances.
                 if found.len() >= batch || read_bytes >= SLIM_BATCH_BYTES { break; }
             }
-            drop(query);
-            drop(q);
-            step.scanned = found.len() as u64;
+            found
+        };
+        step.scanned = found.len() as u64;
+        {
+            let mut update = tx.prepare(&format!("UPDATE {table} SET data=?2 WHERE rowid=?1"))?;
             for (rowid, text) in &found {
                 cursor = *rowid;
                 let Ok(mut data) = serde_json::from_str::<Value>(text) else { continue };
@@ -209,18 +236,18 @@ impl Storage {
                 let slim = data.to_string();
                 let size_after = slim.len() as u64;
                 if slim != *text {
-                    c.execute(&format!("UPDATE {table} SET data=?2 WHERE rowid=?1"), params![rowid, slim])?;
+                    update.execute(params![rowid, slim])?;
                     step.changed += 1;
                     step.bytes_before += size_before;
                     step.bytes_after += size_after;
                 }
             }
-            // A batch stopped by the byte bound may hold the table's last row;
-            // the next call then reads nothing and moves the stage on.
-            if found.len() < batch && read_bytes < SLIM_BATCH_BYTES {
-                stage += 1;
-                cursor = 0;
-            }
+        }
+        // A batch stopped by the byte bound may hold the table's last row;
+        // the next call then reads nothing and moves the stage on.
+        if found.len() < batch && read_bytes < SLIM_BATCH_BYTES {
+            stage += 1;
+            cursor = 0;
         }
         rows += step.changed;
         before += step.bytes_before;
@@ -229,7 +256,7 @@ impl Storage {
             step.stage = "done".into();
             step.done = true;
         }
-        self.save_progress(SLIM_KEY, &json!({
+        save_progress_in(&tx, SLIM_KEY, &json!({
             "stage": stage,
             "cursor": cursor,
             "rows": rows,
@@ -237,6 +264,7 @@ impl Storage {
             "bytesAfter": after,
             "updatedAt": Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
         }))?;
+        tx.commit()?;
         Ok(step)
     }
 
@@ -340,11 +368,17 @@ impl Storage {
         let before: i64 = c.query_row("PRAGMA page_count", [], |r| r.get(0))?;
         let started = std::time::Instant::now();
         // A reader (a snapshot) can hold the file for a moment; wait instead of
-        // failing the owner's one compaction.
-        c.busy_timeout(std::time::Duration::from_secs(30))?;
-        let outcome = c.execute_batch("PRAGMA auto_vacuum=INCREMENTAL; VACUUM; PRAGMA wal_checkpoint(TRUNCATE);");
-        let _ = c.busy_timeout(std::time::Duration::ZERO);
-        outcome?;
+        // failing the owner's one compaction, and restore the writer's wait on
+        // every exit path (including error or unwind).
+        let restore = c
+            .query_row("PRAGMA busy_timeout", [], |r| r.get::<_, i64>(0))
+            .ok()
+            .filter(|&ms| ms > 0)
+            .map_or(DEFAULT_BUSY_TIMEOUT, |ms| std::time::Duration::from_millis(ms as u64));
+        let busy_guard = RestoreBusyTimeout { conn: &c, timeout: restore };
+        c.busy_timeout(COMPACT_BUSY_TIMEOUT)?;
+        c.execute_batch("PRAGMA auto_vacuum=INCREMENTAL; VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")?;
+        drop(busy_guard);
         let after: i64 = c.query_row("PRAGMA page_count", [], |r| r.get(0))?;
         Ok(json!({
             "beforeBytes": before.max(0) * page_size.max(0),
@@ -654,5 +688,69 @@ mod tests {
         assert_eq!(db.incremental_vacuum(VACUUM_STEP_PAGES).unwrap(), 0);
         drop(db);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn compaction_restores_busy_timeout_on_success_and_failure() {
+        let dir = std::env::temp_dir().join(format!("retinue-busy-timeout-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("retinue.db");
+        let db = Storage::open(&path).unwrap();
+        let expected_ms = DEFAULT_BUSY_TIMEOUT.as_millis() as i64;
+        let initial_ms: i64 = db.conn.lock().unwrap().query_row("PRAGMA busy_timeout", [], |r| r.get(0)).unwrap();
+        assert!(initial_ms > 0, "writer starts with a non-zero busy_timeout");
+        db.compact_database().unwrap();
+        let after_ok_ms: i64 = db.conn.lock().unwrap().query_row("PRAGMA busy_timeout", [], |r| r.get(0)).unwrap();
+        assert_eq!(after_ok_ms, initial_ms, "busy_timeout is preserved after compaction");
+        assert_eq!(after_ok_ms, expected_ms);
+        // VACUUM cannot run inside a transaction; the drop guard must still restore busy_timeout.
+        db.conn.lock().unwrap().execute_batch("BEGIN IMMEDIATE").unwrap();
+        assert!(db.compact_database().is_err(), "compaction fails inside an active transaction");
+        {
+            let c = db.conn.lock().unwrap();
+            let after_err_ms: i64 = c.query_row("PRAGMA busy_timeout", [], |r| r.get(0)).unwrap();
+            assert_eq!(after_err_ms, initial_ms, "busy_timeout is restored after failed compaction");
+            c.execute_batch("ROLLBACK").unwrap();
+        }
+        drop(db);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn slim_storage_batch_is_atomic_for_rows_and_cursor() {
+        let db = db();
+        session(&db, "s-atomic");
+        for index in 0..3 {
+            legacy_tool(&db, "s-atomic", &format!("legacy-{index}"), json!({"aggregatedOutput":"x".repeat(50_000)}), json!({"command":"npm test"}));
+        }
+        // Fail on the second row's UPDATE to verify the first row's UPDATE rolls back too.
+        db.conn.lock().unwrap().execute_batch(
+            "CREATE TRIGGER fail_second_slim BEFORE UPDATE ON tool_calls \
+             WHEN OLD.id = 'legacy-1' BEGIN SELECT RAISE(ABORT, 'mid-batch failure'); END;"
+        ).unwrap();
+        assert!(db.slim_storage_batch(3).is_err());
+        assert!(stored(&db, "tool_calls", "legacy-0").get("raw").is_some(), "first row update rolled back");
+        assert_eq!(db.slim_candidates().unwrap(), 3);
+        assert_eq!(db.slim_progress().unwrap(), json!({}));
+        db.conn.lock().unwrap().execute_batch("DROP TRIGGER fail_second_slim;").unwrap();
+
+        // Fail on writing the progress cursor to verify all row updates roll back with it.
+        db.conn.lock().unwrap().execute_batch(
+            "CREATE TRIGGER fail_slim_cursor BEFORE INSERT ON settings \
+             WHEN NEW.key = 'internal.maintenance.slim.v1' BEGIN SELECT RAISE(ABORT, 'cursor failure'); END;"
+        ).unwrap();
+        assert!(db.slim_storage_batch(3).is_err());
+        for index in 0..3 {
+            assert!(stored(&db, "tool_calls", &format!("legacy-{index}")).get("raw").is_some(), "row {index} rolled back with cursor");
+        }
+        assert_eq!(db.slim_candidates().unwrap(), 3);
+        assert_eq!(db.slim_progress().unwrap(), json!({}));
+        db.conn.lock().unwrap().execute_batch("DROP TRIGGER fail_slim_cursor;").unwrap();
+
+        // Once clear, the batch commits rows and cursor together.
+        let step = db.slim_storage_batch(3).unwrap();
+        assert_eq!(step.changed, 3);
+        assert_eq!(db.slim_candidates().unwrap(), 0);
+        assert_eq!(db.slim_progress().unwrap()["rows"], 3);
     }
 }

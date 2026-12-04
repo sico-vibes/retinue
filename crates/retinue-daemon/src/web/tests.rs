@@ -442,3 +442,199 @@ async fn the_bundle_is_served_with_the_stated_cache_rules() {
     assert_ne!(response.status(), StatusCode::OK);
     let _ = std::fs::remove_dir_all(root);
 }
+
+// ---------------------------------------------------------------------------
+// B-03: Revoked, signed-out and disabled sessions close live sockets at once
+
+async fn open_events_socket(
+    port: u16,
+    origin: &str,
+    cookie: &str,
+) -> tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>> {
+    let mut request = format!("ws://127.0.0.1:{port}/v1/events")
+        .into_client_request()
+        .expect("a websocket request");
+    request.headers_mut().insert("cookie", cookie.parse().unwrap());
+    request.headers_mut().insert("origin", origin.parse().unwrap());
+    let (mut socket, _) = tokio_tungstenite::connect_async(request).await.expect("socket upgrade");
+    socket
+        .send(Message::Text(json!({"v": 1, "afterSequence": 0}).to_string().into()))
+        .await
+        .unwrap();
+    loop {
+        let message = tokio::time::timeout(Duration::from_secs(10), socket.next())
+            .await
+            .expect("replay frame")
+            .expect("socket open")
+            .expect("readable frame");
+        if let Message::Text(text) = message {
+            let frame: Value = serde_json::from_str(&text).expect("json frame");
+            if frame["type"] == "events.replay.complete" {
+                break;
+            }
+        }
+    }
+    socket
+}
+
+async fn assert_socket_closes(
+    socket: &mut tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let next = tokio::time::timeout(remaining, socket.next())
+            .await
+            .expect("revoked socket should close promptly");
+        match next {
+            None | Some(Ok(Message::Close(_))) | Some(Err(_)) => return,
+            Some(Ok(_)) => continue,
+        }
+    }
+}
+
+#[tokio::test]
+async fn revoking_or_signing_out_a_web_session_closes_its_live_event_sockets_immediately() {
+    let harness = harness(None).await;
+    let cookie_a = harness.sign_in().await;
+    let cookie_b = harness.sign_in().await;
+
+    // Two tabs on session A, one tab on session B.
+    let mut tab_a1 = open_events_socket(harness.port, &harness.origin(), &cookie_a).await;
+    let mut tab_a2 = open_events_socket(harness.port, &harness.origin(), &cookie_a).await;
+    let mut tab_b = open_events_socket(harness.port, &harness.origin(), &cookie_b).await;
+
+    let me_a: Value = harness
+        .client
+        .get(harness.url("/web/me"))
+        .header("Cookie", &cookie_a)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let id_a = me_a["session"]["id"].as_str().unwrap().to_owned();
+
+    // Revoking session A closes both of its tabs immediately.
+    crate::dispatch(&harness.st, "web.sessions.revoke", json!({"sessionId": id_a}))
+        .await
+        .unwrap();
+    assert_socket_closes(&mut tab_a1).await;
+    assert_socket_closes(&mut tab_a2).await;
+
+    // Session B stays live and receives new events.
+    harness.st.terminal.send_test_frame("terminal.output", json!({"id": "term-b", "seq": 1, "data": "ok"}));
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let frame = tokio::time::timeout(remaining, tab_b.next())
+            .await
+            .expect("session B stays open and receives terminal frame")
+            .expect("frame")
+            .expect("ok");
+        if let Message::Text(text) = frame {
+            if text.contains("term-b") {
+                break;
+            }
+        }
+    }
+
+    // POST /web/signout closes session B's socket immediately.
+    let signout = harness
+        .client
+        .post(harness.url("/web/signout"))
+        .header("Origin", harness.origin())
+        .header("Cookie", &cookie_b)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(signout.status(), StatusCode::OK);
+    assert_socket_closes(&mut tab_b).await;
+}
+
+#[tokio::test]
+async fn disabling_retinue_web_closes_live_event_sockets_without_stalling() {
+    let env = crate::test_env::TestEnv::new("web-disable-ws");
+    let (st, _rx) = env.state();
+    super::enable(&st, Some(0)).await.expect("enable");
+    let port = st.web.bound_port().expect("port");
+    let origin = format!("http://127.0.0.1:{port}");
+    let cred = st.web.create_signin(SIGNIN_TTL);
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let signin = client
+        .post(format!("{origin}/web/signin"))
+        .header("Origin", &origin)
+        .json(&json!({"token": cred}))
+        .send()
+        .await
+        .unwrap();
+    let cookie = signin
+        .headers()
+        .get("set-cookie")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+
+    let mut socket = open_events_socket(port, &origin, &cookie).await;
+    tokio::time::timeout(Duration::from_secs(5), super::disable(&st))
+        .await
+        .expect("disable must not stall on open websockets")
+        .expect("disable ok");
+    assert_socket_closes(&mut socket).await;
+}
+
+// ---------------------------------------------------------------------------
+// B-02: Retinue Web cannot approve owner_computer or connector cards
+
+#[tokio::test]
+async fn a_web_session_cannot_reply_to_owner_computer_or_connector_cards() {
+    let harness = harness(None).await;
+    let cookie = harness.sign_in().await;
+    harness.st.db.create_session("web-fence", "rt-test", "codex", ".", "Chat").unwrap();
+    harness
+        .st
+        .db
+        .insert_permission(
+            "owner-card",
+            "web-fence",
+            "owner:owner-card",
+            "Control computer",
+            Some("Read Notepad."),
+            &["allow".into(), "deny".into()],
+            &json!({}),
+            &json!({"kind": "owner_computer", "rememberable": false}),
+        )
+        .unwrap();
+    harness
+        .st
+        .db
+        .insert_permission(
+            "conn-card",
+            "web-fence",
+            "connector:c1:post",
+            "Slack: post",
+            Some("Post message"),
+            &["allow_once".into(), "deny".into()],
+            &json!({}),
+            &json!({"kind": "connector", "rememberable": true}),
+        )
+        .unwrap();
+
+    for (id, choice) in [("owner-card", "allow"), ("conn-card", "allow_once")] {
+        let (status, body) = harness
+            .rpc(Some(&cookie), "permission.reply", json!({"permissionId": id, "choice": choice}))
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{id}: {body}");
+        assert_eq!(body["error"]["code"], "forbidden_web", "{id}: {body}");
+        assert_eq!(
+            harness.st.db.permission_status(id).unwrap().as_deref(),
+            Some("pending"),
+            "{id} must stay pending for the desktop app"
+        );
+    }
+}

@@ -150,6 +150,17 @@ impl Storage {
 
 const CUSTOM_MODEL_SQL: &str = "SELECT json_object('id',id,'provider',provider,'modelId',model_id,'label',label,'efforts',json(efforts_json),'source','custom') FROM custom_models";
 
+fn map_custom_model_write_error(error: rusqlite::Error) -> StorageError {
+    if matches!(
+        error.sqlite_error().map(|sqlite| sqlite.extended_code),
+        Some(rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE | rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY)
+    ) {
+        StorageError::AgentConflict
+    } else {
+        StorageError::Sql(error)
+    }
+}
+
 impl Storage {
     /// One provider's custom models, oldest first.
     pub fn custom_model_list(&self, provider: &str) -> Result<Vec<Value>, StorageError> {
@@ -187,7 +198,7 @@ impl Storage {
                 ) {
                     Ok(0) => return Err(StorageError::InvalidAgent),
                     Ok(_) => id.to_owned(),
-                    Err(_) => return Err(StorageError::AgentConflict),
+                    Err(error) => return Err(map_custom_model_write_error(error)),
                 }
             }
             None => {
@@ -195,7 +206,8 @@ impl Storage {
                 c.execute(
                     "INSERT INTO custom_models(id,provider,model_id,label,efforts_json,created_at) VALUES(?1,?2,?3,?4,?5,?6)",
                     params![id, provider, model_id, label, efforts_json, now()],
-                ).map_err(|_| StorageError::AgentConflict)?;
+                )
+                .map_err(map_custom_model_write_error)?;
                 id
             }
         };
@@ -216,5 +228,47 @@ impl Storage {
     pub fn custom_model_delete(&self, id: &str) -> Result<bool, StorageError> {
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         Ok(c.execute("DELETE FROM custom_models WHERE id=?1", [id])? > 0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn custom_model_save_maps_only_unique_constraints_to_conflict() {
+        let db = Storage::open_in_memory().unwrap();
+        let first = db.custom_model_save(None, "claude", "claude-custom-1", Some("One"), &[]).unwrap();
+        let first_id = first["id"].as_str().unwrap().to_owned();
+        let second = db.custom_model_save(None, "claude", "claude-custom-2", Some("Two"), &[]).unwrap();
+        let second_id = second["id"].as_str().unwrap().to_owned();
+
+        // Duplicate (provider, model_id) on insert and update is a conflict.
+        assert!(matches!(
+            db.custom_model_save(None, "claude", "claude-custom-1", None, &[]),
+            Err(StorageError::AgentConflict)
+        ));
+        assert!(matches!(
+            db.custom_model_save(Some(&second_id), "claude", "claude-custom-1", None, &[]),
+            Err(StorageError::AgentConflict)
+        ));
+
+        // CHECK constraint failure is a SQL error, not a duplicate conflict.
+        assert!(matches!(
+            db.custom_model_save(None, "claude", "", None, &[]),
+            Err(StorageError::Sql(_))
+        ));
+
+        // Non-constraint SQLite failures (e.g. read-only / busy / I/O) surface as Sql, not AgentConflict.
+        db.conn.lock().unwrap().execute_batch("PRAGMA query_only = ON").unwrap();
+        assert!(matches!(
+            db.custom_model_save(None, "claude", "claude-custom-3", None, &[]),
+            Err(StorageError::Sql(_))
+        ));
+        assert!(matches!(
+            db.custom_model_save(Some(&first_id), "claude", "claude-custom-renamed", None, &[]),
+            Err(StorageError::Sql(_))
+        ));
+        db.conn.lock().unwrap().execute_batch("PRAGMA query_only = OFF").unwrap();
     }
 }

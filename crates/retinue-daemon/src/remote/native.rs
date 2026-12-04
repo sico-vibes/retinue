@@ -429,11 +429,34 @@ fn tls_config(st: &AppState) -> Result<Arc<rustls::ServerConfig>, String> {
 // ---------------------------------------------------------------------------
 // The TLS listener
 
-/// A `Listener` that completes the TLS handshake before yielding the stream. A
+/// How long a single client may take to finish its TLS handshake before its
+/// socket is dropped.
+const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Maximum number of TLS handshakes allowed in flight at once per listener.
+const MAX_INFLIGHT_HANDSHAKES: usize = 64;
+
+/// A `Listener` that runs each TLS handshake in its own bounded task so one
+/// slow TCP client cannot stall `accept()` for every other client. A
 /// plain-HTTP connection fails the handshake and is dropped: HTTP is refused.
 struct TlsListener {
     inner: TcpListener,
     acceptor: TlsAcceptor,
+    permits: Arc<tokio::sync::Semaphore>,
+    tx: tokio::sync::mpsc::Sender<(tokio_rustls::server::TlsStream<tokio::net::TcpStream>, SocketAddr)>,
+    ready: tokio::sync::mpsc::Receiver<(tokio_rustls::server::TlsStream<tokio::net::TcpStream>, SocketAddr)>,
+}
+
+impl TlsListener {
+    fn new(inner: TcpListener, config: Arc<rustls::ServerConfig>) -> Self {
+        let (tx, ready) = tokio::sync::mpsc::channel(MAX_INFLIGHT_HANDSHAKES);
+        Self {
+            inner,
+            acceptor: TlsAcceptor::from(config),
+            permits: Arc::new(tokio::sync::Semaphore::new(MAX_INFLIGHT_HANDSHAKES)),
+            tx,
+            ready,
+        }
+    }
 }
 
 impl Listener for TlsListener {
@@ -442,14 +465,27 @@ impl Listener for TlsListener {
 
     async fn accept(&mut self) -> (Self::Io, Self::Addr) {
         loop {
-            match self.inner.accept().await {
-                Ok((stream, peer)) => match self.acceptor.accept(stream).await {
-                    Ok(tls) => return (tls, peer),
-                    // A failed handshake (a plain-HTTP client, a probe) is
-                    // refused by closing the socket.
-                    Err(_) => continue,
+            tokio::select! {
+                biased;
+                Some(pair) = self.ready.recv() => return pair,
+                accepted = self.inner.accept() => match accepted {
+                    Ok((stream, peer)) => {
+                        let Ok(permit) = self.permits.clone().try_acquire_owned() else {
+                            continue;
+                        };
+                        let acceptor = self.acceptor.clone();
+                        let tx = self.tx.clone();
+                        tokio::spawn(async move {
+                            let _permit = permit;
+                            // A failed or stalled handshake (plain HTTP, a probe,
+                            // or a slowloris client) is refused by closing the socket.
+                            if let Ok(Ok(tls)) = tokio::time::timeout(TLS_HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await {
+                                let _ = tx.send((tls, peer)).await;
+                            }
+                        });
+                    }
+                    Err(_) => tokio::time::sleep(Duration::from_millis(25)).await,
                 },
-                Err(_) => tokio::time::sleep(Duration::from_millis(25)).await,
             }
         }
     }
@@ -464,10 +500,7 @@ pub(crate) fn spawn_tls(listener: TcpListener, config: Arc<rustls::ServerConfig>
     let notify = Arc::new(Notify::new());
     let shutdown = notify.clone();
     let app = web::router(state);
-    let listener = TlsListener {
-        inner: listener,
-        acceptor: TlsAcceptor::from(config),
-    };
+    let listener = TlsListener::new(listener, config);
     // `tap_io` is what lets `into_make_service_with_connect_info` read the peer
     // address from a custom listener (axum 0.8 `Connected` for `TapIo`).
     let listener = listener.tap_io(|_stream| {});
@@ -546,10 +579,7 @@ pub async fn disable(st: &AppState) -> Result<Value, DispatchError> {
     connectivity::disable(st).await;
     let remote = st.remote.clone();
     let servers = std::mem::take(&mut remote.inner.lock().unwrap().native.servers);
-    for server in servers {
-        super::stop_server(server).await;
-    }
-    remote.close_all_sockets();
+    super::stop_servers(&remote, servers).await;
     {
         let mut inner = remote.inner.lock().unwrap();
         inner.enabled = false;
@@ -600,10 +630,7 @@ pub async fn refresh_cert(st: &AppState) -> Result<bool, String> {
 async fn restart_listeners(st: &AppState) -> Result<(), String> {
     let remote = st.remote.clone();
     let servers = std::mem::take(&mut remote.inner.lock().unwrap().native.servers);
-    for server in servers {
-        super::stop_server(server).await;
-    }
-    remote.close_all_sockets();
+    super::stop_servers(&remote, servers).await;
     remote.inner.lock().unwrap().native.bound.clear();
     let (servers, bound) = bind_listeners(st).await.map_err(|error| error.1.message.clone())?;
     let mut inner = remote.inner.lock().unwrap();
@@ -691,4 +718,46 @@ pub fn status_block(st: &AppState) -> Value {
         "cgnat": cgnat,
         "cgnatReason": cgnat_reason,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn stalled_tcp_connection_does_not_block_a_second_tls_handshake() {
+        let (st, _events) = crate::phase2a_tests::state();
+        let dir = std::env::temp_dir().join(format!("retinue-native-tls-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        *st.team.data_dir.lock().unwrap() = Some(dir.clone());
+        st.remote.seams.lock().unwrap().upnp_active = true;
+        st.db.set_setting("remote.method", &json!("native")).unwrap();
+        st.remote.set_method_cache("native");
+        st.db.set_setting(PORT_SETTING, &json!(0)).unwrap();
+        set_account(&st, "owner", "correct horse battery").unwrap();
+        super::super::enable(&st).await.unwrap();
+        let addr = st.remote.native_bound().expect("the native listener is bound");
+
+        // Hold a raw TCP socket open without sending a TLS ClientHello.
+        let stalled = tokio::net::TcpStream::connect(addr).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        // A second client must still complete its TLS handshake promptly.
+        let client = reqwest::Client::builder()
+            .danger_accept_invalid_certs(true)
+            .no_proxy()
+            .timeout(Duration::from_secs(3))
+            .build()
+            .unwrap();
+        let response = client
+            .get(format!("https://127.0.0.1:{}/api/ping", addr.port()))
+            .send()
+            .await
+            .expect("a second TLS handshake succeeds while another TCP client is stalled");
+        assert_eq!(response.status(), StatusCode::OK);
+
+        super::super::disable(&st).await.unwrap();
+        drop(stalled);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
