@@ -39,6 +39,11 @@ use uuid::Uuid;
 
 mod catalog;
 mod accounts;
+// 3 December 2026: in-app sign-in for Antigravity and Grok Build, whose own
+// login commands print a link (and, for a device code, a short code).
+mod signin;
+#[cfg(test)]
+mod signin_tests;
 // 11 November 2026: the main providers are always on, the rest behind switches.
 mod provider_gate;
 // 28 November 2026: one default bot per coding agent, for Professional mode.
@@ -157,8 +162,10 @@ mod secrets;
 mod connectors;
 // Section D, wave 3: MCP OAuth for a connector (discovery, DCR, PKCE, loopback callback).
 mod connectors_oauth;
-// Section C (16 November 2026): Pi's providers and the keys Retinue holds for it.
-mod pi;
+
+/// 3 December 2026: the coding agents Retinue no longer supports, their stored
+/// bots, and the one-time cleanup of the Pi keys it used to hold.
+mod retired;
 
 /// 16 November 2026: Telegram and WhatsApp channels to the CEO.
 mod channels;
@@ -891,9 +898,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // other provider starts off, applied once and never over what the owner
     // already uses (see `provider_gate`).
     if provider_gate::apply_defaults(&st.db).is_err() { tracing::warn!("provider defaults could not be saved"); }
-    // A provider added after those defaults ran (Pi, 16 November 2026) starts off
-    // the same way, once, unless the owner already uses it.
-    if provider_gate::apply_new_provider_defaults(&st.db).is_err() { tracing::warn!("provider defaults could not be saved"); }
+    // 3 December 2026: the owner kept five coding agents. Pi's keys never reach a
+    // kept child again, so Retinue deletes its own `Retinue/pi/*` entries once.
+    retired::startup(&st.db);
     load_saved_runtimes(&st).await?;
     clock.step("saved-runtimes");
     // 22 November 2026: only a queue that may safely go on is sent after a

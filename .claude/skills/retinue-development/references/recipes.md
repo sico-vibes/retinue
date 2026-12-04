@@ -58,6 +58,16 @@ The owner approved generating a PNG from the Nuphos reference family first, then
 
    **A live-only event** (content that must never be stored) cannot simply skip `db.push_event`: both event sockets forward only `sequence > after`. Use `AppState::emit_live(marker_kind, marker, kind, payload)`, which stores a content-free marker row for the sequence, broadcasts the payload live, and exposes the content through an RPC (see `follow_up.rs` and the 2026-11-21 lesson).
 
+## Add a cached read with a background check (2026-12-03)
+
+The coding-agent update list (`runtime.updates.*`, `agent_install.rs`) is the worked example.
+
+1. Keep the answer in memory on the area's state object (`Installs.updates`), never in `settings` or SQLite: a check is cheap to repeat and nothing survives a restart.
+2. Answer the read from the cache, and say `checkedAt: null` before the first check. An unchecked answer is empty, never "up to date".
+3. The refresh is its own RPC and also a `startup` loop; give each item a timeout, start them with `JoinSet` plus a `Semaphore`, and leave a failed item **out** of the result rather than in it as current.
+4. The refresh emits one content-free event with a count; give it a `tiers.json` row (`drop` unless a similar event is allowed) or `remoteTiers.parity.test.ts` fails. A read-only list is fine at `read`/`viewer`; anything that reaches a publisher or changes the host is `never`.
+5. Do the work through the existing action RPC (`install`), never a copy of it, so receipts, consent and progress events stay in one place.
+
 ## Add a task RPC or a board change (22 October 2026)
 
 1. Storage first: the `task_*` function in `crates/retinue-storage/src/lib.rs` (one `Immediate` transaction, a version check, the state rule the methods above it follow; append a `task_run_events` row for any run change). `ensure_tasks_schema` uses `CREATE TABLE IF NOT EXISTS`, so a new column on an existing table needs its own guarded `ALTER`.

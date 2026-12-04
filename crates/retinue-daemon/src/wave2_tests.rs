@@ -86,6 +86,61 @@ async fn a_plan_is_kept_on_the_conversation_and_carried_into_the_next_turn() {
     assert!(st.db.session_detail(sid).unwrap().get("plan").is_none(), "a cleared plan leaves no field");
 }
 
+/// 3 December 2026 (owner decision): every coding agent keeps its to-do list,
+/// and the ones with no plan tool of their own use Retinue's `update_todos`.
+/// It writes the caller's running turn exactly as a provider's own tool does,
+/// and can write nothing else: not another conversation's list, and not a
+/// conversation with no turn running.
+#[tokio::test]
+async fn update_todos_writes_the_callers_running_turn_and_refuses_everything_else() {
+    let (st, mut events) = state();
+    let agent = memory_agent(&st, "Todo blob");
+    let sid = "todo-session";
+    memory_session(&st, &agent, sid);
+    // The tool is offered to every bot, the plan row included in the rule.
+    let listed = tool_names(&team::mcp_rpc(&st, sid, "mcp.tools.list", &json!({})).await.unwrap());
+    assert!(listed.contains(&"update_todos".to_owned()), "every bot is offered the tool");
+    assert!(retinue_agent_core::is_plan_tool("mcp__retinue__update_todos"), "its row is the plan row");
+    // No turn is running: the list has no turn to sit on, and the bot is told.
+    let idle = call_tool(&st, sid, "update_todos", json!({"items":[{"text":"Read the parser","status":"pending"}]})).await;
+    assert_eq!(idle["isError"], true, "{idle}");
+    assert!(idle["content"][0]["text"].as_str().unwrap().contains("no turn running"), "{idle}");
+    // A running turn: the whole list is stored on the turn and the conversation,
+    // and one `session.plan` reaches the window.
+    st.db.create_turn("todo-turn", sid).unwrap();
+    st.active_turns.lock().await.insert(sid.to_owned(), "todo-turn".to_owned());
+    let saved = call_tool(&st, sid, "update_todos", json!({"items":[
+        {"text":"Read the parser","status":"completed"},
+        {"text":"Fix the floats","status":"inProgress"},
+        {"text":"Re-run the tests","status":"pending"}
+    ]})).await;
+    assert_ne!(saved["isError"], true, "{saved}");
+    assert!(saved["content"][0]["text"].as_str().unwrap().contains("Saved 3 steps"), "{saved}");
+    let event = next_event(&mut events, "session.plan").await;
+    assert_eq!(event.payload["sessionId"], sid);
+    assert_eq!(event.payload["turnId"], "todo-turn");
+    assert_eq!(event.payload["items"][1], json!({"text":"Fix the floats","status":"in_progress"}));
+    let detail = st.db.session_detail(sid).unwrap();
+    let turn = detail["turns"].as_array().unwrap().iter().find(|turn| turn["id"] == "todo-turn").expect("the turn row");
+    assert_eq!(turn["data"]["plan"]["items"][2]["text"], "Re-run the tests", "{turn}");
+    assert_eq!(st.db.session_plan(sid).unwrap().unwrap()["turnId"], "todo-turn", "the conversation keeps it too");
+    // Another conversation's id is refused, and writes nothing.
+    let elsewhere = call_tool(&st, sid, "update_todos", json!({"sessionId":"todo-elsewhere","items":[{"text":"Rewrite it all","status":"pending"}]})).await;
+    assert_eq!(elsewhere["isError"], true, "{elsewhere}");
+    assert_eq!(st.db.session_plan(sid).unwrap().unwrap()["items"][0]["text"], "Read the parser");
+    // The limits hold: 30 steps, 200 characters each, and no unknown field.
+    let too_many: Vec<Value> = (0..=crate::plan::TOOL_ITEMS_LIMIT).map(|index| json!({"text":format!("Step {index}"),"status":"pending"})).collect();
+    assert_eq!(call_tool(&st, sid, "update_todos", json!({"items":too_many})).await["isError"], true);
+    assert_eq!(call_tool(&st, sid, "update_todos", json!({"items":[{"text":"x".repeat(crate::plan::TOOL_TEXT_LIMIT + 1),"status":"pending"}]})).await["isError"], true);
+    assert_eq!(call_tool(&st, sid, "update_todos", json!({"items":[{"text":"x","status":"pending"}],"who":"me"})).await["isError"], true);
+    // An empty list clears both copies; with the turn ended, the tool is refused again.
+    let cleared = call_tool(&st, sid, "update_todos", json!({"items":[]})).await;
+    assert!(cleared["content"][0]["text"].as_str().unwrap().contains("Cleared"), "{cleared}");
+    assert!(st.db.session_plan(sid).unwrap().is_none());
+    st.active_turns.lock().await.remove(sid);
+    assert_eq!(call_tool(&st, sid, "update_todos", json!({"items":[]})).await["isError"], true, "a finished turn takes no list");
+}
+
 #[tokio::test]
 async fn the_docs_tools_answer_from_the_embedded_library() {
     let (st, _) = state();

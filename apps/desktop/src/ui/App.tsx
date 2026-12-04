@@ -81,7 +81,7 @@ import { BlobPage, ConfirmDialog } from './BlobPage'
 import { DictationButton } from './DictationButton'
 import { configureDictation, DEFAULT_SPEECH_MODEL_ID, normalizeEngineChoice, setDictationEnginePrefs } from './dictation'
 import { ArchivedBots } from './ArchivedBots'
-import { UpdateArrow, UpdateBadge } from './UpdateBadge'
+import { UpdateBadge } from './UpdateBadge'
 import type { SettingsPageId } from './SettingsSheet'
 import { ProfileMenu, readProfileName, saveProfileName, syncProfileName } from './ProfileMenu'
 import { emptyPins, readPins, toggleFavorite, writePins, type SidebarPins } from './sidebarPins'
@@ -131,6 +131,8 @@ import { getDraft, holdDraft, releaseDraft, restoreDraft, setDraft as saveDraft,
 import { ContextWindowIndicator } from './ContextWindowIndicator'
 import { planProgress, planSteps } from './planProgress'
 import { SidebarUsage } from './SidebarUsage'
+import { CliUpdatesNotice } from './CliUpdatesNotice'
+import { countInstallAffectedSessions } from '../updatesContract'
 import { RemoteChip } from './RemoteChip'
 import { TourHost } from './tour/TourHost'
 import { ContextualHints } from './tour/ContextualHints'
@@ -907,6 +909,10 @@ export function App() {
     return null
   }, [sideSession, selectedSession])
   const groupedConversationItems = groupConversationActivity(activityDetails || sideSession ? conversationItems : conversationItems.filter((item) => item.kind === 'message' || item.activityKind === 'turn' || isSubagentItem(item) || isMakingImage(item)), liveTurn)
+  // One working line (owner, 3 December 2026): while the turn runs and its newest row is a running
+  // activity group that the transcript shows, that group's summary line is also the working line, and
+  // the separate "is working" row below the transcript stays away.
+  const liveGroupItem = (() => { const last = groupedConversationItems[groupedConversationItems.length - 1]; return last && last.kind === 'activity-group' && last.runningTitle && (activityDetails || sideSession || !last.items.every((entry) => isMakingImage(entry))) ? last : null })()
   // Messages this conversation's bot sent to teammates read as one assignment card per turn, with the daemon's recorded status.
   const delegationLedger = useDelegations(selectedSession && !isDraftSession(selectedSession) ? selectedSession.id : null, connection === 'connected')
   const { runs: delegationRunMap, folded: delegationFolded } = delegationRuns(groupedConversationItems)
@@ -3345,9 +3351,9 @@ ${fileReferenceText(sentFile)}` : typed
           onToggleProjectCollapsed: (project) => void projectAction('project.update', { projectId: project.id, collapsed: !project.collapsed }),
           onOpenRuntimeSettings: () => { setSettingsInitialPage('Agents'); setSettingsFocus(null); setSettingsSheet(true) },
         }} />
+        {inDesktop && <CliUpdatesNotice onOpenAgents={() => { setSettingsInitialPage('Agents'); setSettingsFocus(null); setSettingsSheet(true) }} />}
         <RemoteChip onOpen={() => { setSettingsInitialPage('Remote'); setSettingsFocus(null); setSettingsSheet(true) }} />
         {usageBarEnabled && <SidebarUsage provider={professional ? viewedMachineBot?.provider ?? selectedRuntime?.provider ?? null : undefined} quotas={snapshot?.quotas ?? []} refreshing={quotaRefreshing} onRefresh={refreshQuota} onOpenDetails={showUsage} onTurnOn={openUsageSetting} />}
-        {platform.updater && <UpdateBadge sidebar />}
         <ProfileMenu
           connection={connection}
           onShortcuts={experiments.shortcuts ? () => setShortcutsOpen(true) : undefined}
@@ -3362,7 +3368,6 @@ ${fileReferenceText(sentFile)}` : typed
           schedulesActive={schedulesOpen}
           onSettings={() => { setSettingsInitialPage('General'); setSettingsFocus(null); setSettingsSheet(true) }}
           onQuit={() => void quitRetinue()}
-          trailing={platform.updater ? <UpdateArrow /> : undefined}
         />
       </aside>
 
@@ -3390,6 +3395,8 @@ ${fileReferenceText(sentFile)}` : typed
                   : <>{runtimeLogos && <RuntimeMark provider={selectedRuntime?.provider} size={15} />}<button type="button" className="chat-title-button" aria-label={`Edit ${activeSelectedAgent.name}`} title={`${Noun} settings`} onClick={() => openEdit(activeSelectedAgent)}>{activeSelectedAgent.name}</button><RuntimeProblemMarker runtime={selectedRuntime} onOpenSettings={() => { setSettingsInitialPage('Agents'); setSettingsFocus(null); setSettingsSheet(true) }} />{selectedSession && <ConversationCrumb project={currentProjectName} title={selectedSession.title && selectedSession.title !== activeSelectedAgent.name ? selectedSession.title : 'New chat'} />}</>
                 : hasActiveBlobs ? <strong className="chat-title-text">{agentName}</strong> : null}
           </div>
+          {/* The update control sits at the top bar's right, as in Antigravity (owner, 3 December 2026). */}
+          {platform.updater && <div className="header-update"><UpdateBadge affected={countInstallAffectedSessions(snapshot?.sessions ?? [], snapshot?.permissions ?? [])} onOpenUpdates={() => { setSettingsInitialPage('Updates'); setSettingsFocus(null); setSettingsSheet(true) }} /></div>}
           <div className="header-actions" hidden={!hasActiveBlobs && !selectedSession}>
 
             {sideSession && <ApprovalPill mode={headerMode} />}
@@ -3434,7 +3441,7 @@ ${fileReferenceText(sentFile)}` : typed
 ` : ''}Check on ${row.name}'s work on "${row.topic}" and tell me where it stands.`); requestAnimationFrame(() => composerRef.current?.focus()) }} rows={buildDelegationRows(delegationRun, delegationLedger.records, sessions, agents, delegationApprovals, newestLegacyBySide, Date.now(), delegationQuestions)} onOpen={openSideConversation} /></div>
                 const team = item.kind === 'message' ? teamItem(item.value!, item.id) : null
                 const content = item.kind === 'activity-group'
-                  ? (activityDetails || sideSession || !item.items.every((entry) => isMakingImage(entry)) ? <ActivitySummaryLine group={item} thought={showThinking && item.turnId ? thoughts.get(item.turnId) ?? null : null} onDiff={(path, content) => setDiffViewer({ path, content })} /> : <ImageMakingCards group={item} />)
+                  ? (activityDetails || sideSession || !item.items.every((entry) => isMakingImage(entry)) ? <ActivitySummaryLine group={item} live={item === liveGroupItem && selectedSession?.state === 'working' ? { label: `${agentName} is working`, step: doingNowStep(selectedSession) } : null} thought={showThinking && item.turnId ? thoughts.get(item.turnId) ?? null : null} onDiff={(path, content) => setDiffViewer({ path, content })} /> : <ImageMakingCards group={item} />)
                   : item.kind === 'message'
                     ? (team && experiments.search && !team.props.id ? <div id={`conversation-message-${encodeURIComponent(item.id)}`}>{team}</div> : team) ?? <MessageItem id={`conversation-message-${encodeURIComponent(item.id)}`} message={item.value!} accent={accent} agentName={agentName} avatar={activeSelectedAgent ? <BlobCanvas decorative color={accent} size={36} look={agentLook(activeSelectedAgent)} label={agentName} /> : undefined} showAvatar={!isUserMessage(item.value) && (index === 0 || isPreviousItemNonMessageOrUser(groupedConversationItems, index))} mood={index === lastAgentIndex ? selectedMood : 'idle'} agents={agents} onOpenReference={openSideConversation} sourceSessionId={selectedSession?.id ?? ''} sourceMessages={sessionMessages} onJumpToMessage={jumpToMessage} onContextMenu={item.value?.role === 'user' && !sideSession ? (event) => openUserMessageMenu(event, item.value!) : undefined} onToggleReaction={experiments.messageActions && !sideSession && item.value?.id ? (emoji) => { void toggleMessageReaction(selectedSession.id, String(item.value!.id), emoji).catch(() => setError('Could not save your reaction. Try again.')) } : undefined} onTroubleshoot={managerOf(agents) && activeSelectedAgent && activeSelectedAgent.systemRole !== 'manager' ? (turnId) => void askCeoToTroubleshoot(selectedSession.id, turnId) : undefined} />
                     : <ActivityItem item={item} onDiff={(path, content) => setDiffViewer({ path, content })} runtime={selectedRuntime} onSignedIn={() => void refresh()} onRetry={item === lastStop ? retryLastStop : undefined} onTroubleshoot={item.activityKind === 'turn' && item.activity?.state !== 'cancelled' && managerOf(agents) && activeSelectedAgent && activeSelectedAgent.systemRole !== 'manager' ? () => void askCeoToTroubleshoot(selectedSession.id, typeof item.activity?.id === 'string' ? item.activity.id : null) : undefined} />
@@ -3467,14 +3474,14 @@ ${fileReferenceText(sentFile)}` : typed
               </article>)}
               {activePermission && waitingWithActive > 1 && <p className="approval-count" role="status">{waitingWithActive} requests are waiting here. They come one at a time.</p>}
               {activePermission && (activePermission.kind === 'proposal'
-                ? <ProposalCard key={activePermission.id} request={activePermission} managerName={managerOf(agents)?.name} projects={projects} runtimes={snapshot?.runtimes ?? []} siblings={proposalSiblings(snapshot?.permissions ?? [], activePermission)} onDecided={() => void refresh()} />
+                ? <ProposalCard key={activePermission.id} request={activePermission} managerName={managerOf(agents)?.name} projects={projects} runtimes={snapshot?.runtimes ?? []} agents={agents} siblings={proposalSiblings(snapshot?.permissions ?? [], activePermission)} onDecided={() => void refresh()} />
                 : activePermission.kind === 'question'
                 ? <QuestionCard request={activePermission} onAnswer={(answers) => answerQuestion(activePermission, answers)} onDismiss={() => void answerQuestion(activePermission, null)} />
                 : <ApprovalCard permission={activePermission} focusOnMount={approvalFocusOnMount} onReply={(choice, options) => answerPermission(activePermission, choice, options)} />)}
               {!sideSession && lastTurnWasPlan && !latestPlanId && <div className="plan-ready-bar" role="status"><span>Plan mode is on. Approve the plan to let {agentName} start building.</span><button type="button" className="primary-button small" onClick={() => void approvePlan()}>Approve &amp; build</button></div>}
               {latestPlan && <TurnPlan plan={latestPlan.plan} stopped={(!turnLive && latestPlan.live) || latestPlan.earlier} earlier={latestPlan.earlier} />}
               {selectedSession.state === 'starting' && <div className="working-indicator starting"><WorkingMark label={`Starting ${agentName}…`} timer={false} /></div>}
-              {selectedSession.state === 'working' && <div className="working-indicator"><WorkingMark label={`${agentName} is working`} step={doingNowStep(selectedSession)} /></div>}
+              {selectedSession.state === 'working' && !liveGroupItem && <div className="working-indicator"><WorkingMark label={`${agentName} is working`} step={doingNowStep(selectedSession)} /></div>}
               {waitingDelegation && selectedSession.state !== 'working' && <div className="working-indicator waiting"><WorkingMark label={`Waiting for a free working slot for ${sideAgent?.name ?? agentName}…`} timer={false} /></div>}
               </div>
             </div>

@@ -273,7 +273,7 @@ async fn a_bot_created_from_the_console_is_an_ordinary_bot_that_asks_first() {
     let (status, body) = console_post(&st, Some(&token), "console.bot.create", json!({"name":"Runner","agent":"codex","model":"beta"})).await;
     assert_eq!(status, 409, "{body}");
     // A coding agent the discovery did not find is refused before anything is written.
-    let (status, body) = console_post(&st, Some(&token), "console.bot.create", json!({"name":"Ghost","agent":"cursor"})).await;
+    let (status, body) = console_post(&st, Some(&token), "console.bot.create", json!({"name":"Ghost","agent":"antigravity"})).await;
     assert_eq!(status, 400);
     assert!(body["error"]["message"].as_str().unwrap().contains("not installed on this computer"), "{body}");
     assert!(!dispatch(&st, "agent.list", json!({})).await.unwrap()["agents"].as_array().unwrap().iter().any(|agent| agent["name"] == json!("Ghost")));

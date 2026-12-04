@@ -4,12 +4,13 @@
 // Shown only when Settings → Chat → "Agent activity" is on.
 import { lastSentence } from './thinking'
 import { useEffect, useRef, useState } from 'react'
-import { Brain, ChevronDown, ChevronRight, FileText, Globe, Image as ImageIcon, ShieldAlert, Terminal, Wrench } from 'lucide-react'
+import { Brain, ChevronDown, ChevronRight, FileText, Globe, Image as ImageIcon, ShieldAlert, Terminal, Wrench, Bot, FilePen, SquareTerminal } from 'lucide-react'
 import type { JsonRecord } from '../types'
-import { activityCategory, activityInput, activitySummary, activityToolName, subagentOutput, type ActivityGroup, type ConversationItem } from './conversation'
+import { activityCategory, activityClauses, activityInput, activitySummary, activityToolName, subagentOutput, type ActivityGroup, type ConversationItem } from './conversation'
 import { TAIL_LINES, lastLine, maskSecrets, outputStreaming, tailOf, useActivityProvider } from './liveOutput'
 import './ActivityDetails.css'
 import { WorkingMark } from './WorkingMark'
+import type { DoingKind } from './doingNow'
 
 const TEAM_TOOLS: Record<string, string> = {
   list_blobs: 'Checked the team',
@@ -208,8 +209,10 @@ function Step({ item, onDiff }: { item: ConversationItem; onDiff?: (path: string
   </li>
 }
 
+const CLAUSE_ICON: Record<string, typeof Wrench | undefined> = { subagents: Bot, commands: SquareTerminal, tools: Wrench, searches: Globe, files: FilePen }
+
 /** "Ran 3 commands · used 2 tools", collapsed, under the reply it belongs to. */
-export function ActivitySummaryLine({ group, onDiff, thought }: { group: ActivityGroup; onDiff?: (path: string, content: string) => void; /** The newest thought of this turn, when the owner shows thinking. */ thought?: { text: string; count: number } | null }) {
+export function ActivitySummaryLine({ group, onDiff, thought, live }: { group: ActivityGroup; onDiff?: (path: string, content: string) => void; /** The newest thought of this turn, when the owner shows thinking. */ thought?: { text: string; count: number } | null; /** The turn is running and this is its newest group: the line is also the working line (owner, 3 December 2026), so the conversation shows one row, not two. */ live?: { label: string; step: { kind: DoingKind; label: string } | null } | null }) {
   const [open, setOpen] = useState(false)
   const thinking = thought ? lastSentence(thought.text) : null
   const thoughtCount = thought && !group.runningTitle ? ` · thought ${thought.count === 1 ? 'once' : `${thought.count} times`}` : ''
@@ -218,8 +221,15 @@ export function ActivitySummaryLine({ group, onDiff, thought }: { group: Activit
   const making = group.items.filter((entry) => isMakingImage(entry))
   const line = <section className={`activity-summary${group.failed ? ' has-failed' : ''}${open ? ' open' : ''}`}>
     <button type="button" className="activity-summary-toggle" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-      {group.runningTitle && <WorkingMark label="" timer={false} compact />}
-      <span>{summary}{group.failed > 0 ? ` · ${group.failed} failed` : ''}</span>
+      {live ? <WorkingMark label={live.label} step={live.step} /> : group.runningTitle && <WorkingMark label="" timer={false} compact />}
+      <span className="activity-summary-clauses" title={summary}>
+        {[
+          ...(!live && group.runningTitle ? [<span key="working">Working</span>] : []),
+          ...activityClauses(group).map((clause) => { const Icon = CLAUSE_ICON[clause.kind]; return <span key={clause.kind} className="activity-summary-clause">{Icon && <Icon size={12} aria-hidden="true" />}{clause.text}</span> }),
+          ...(thoughtCount ? [<span key="thought" className="activity-summary-clause">{thoughtCount.replace(/^ · /, '')}</span>] : []),
+          ...(group.failed > 0 ? [<span key="failed" className="activity-summary-clause is-failed">{group.failed} failed</span>] : []),
+        ].flatMap((part, index) => index === 0 ? [part] : [<span key={`sep-${index}`} className="activity-summary-sep" aria-hidden="true"> · </span>, part])}
+      </span>
       {open ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
     </button>
     {/* One quiet line while the turn runs; it folds into the summary when the turn ends. No shimmer: that belongs to WorkingMark. */}

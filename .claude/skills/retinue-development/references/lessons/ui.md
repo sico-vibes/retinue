@@ -4,6 +4,19 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-03 · UI · A stray parenthesis silently dropped a border radius
+
+- **Symptom:** the "Back to the latest message" button had square corners, and sat on top of composer popovers such as Lanes.
+- **Root cause:** `shell.css` had `border-radius: var(--corner));`. The extra `)` makes the whole declaration invalid, so the browser drops it with no warning. Separately the button had `z-index: 3` in the composer area, above popovers with no z-index of their own.
+- **Fix:** the radius typo; `z-index: 1`; and the button hides while a composer control is expanded or a dialog, menu or listbox is open (`:has()` rule next to `.jump-latest`).
+- **Avoid it:** when a style "does not apply", check the declaration in devtools for a struck-through invalid value before chasing specificity; grep `))s*;` in CSS.
+
+## 2026-12-03 · UI · Heavy mounted tests cascade-fail while lanes compile
+
+- **Symptom:** `App.agent.mounted.test.tsx` failed 74 of 84 tests, each after the first with a 5–6 s timeout.
+- **Root cause:** machine load from three Ada lanes running `cargo` builds; clean `main` in a temporary worktree failed the same way, so it was not a regression.
+- **Avoid it:** before treating a cascade as a regression, run the file alone, then on a clean `main` worktree (junction `node_modules`, remove the junction as a link afterwards). Re-run the heavy files after the lanes finish.
+
 ## 2026-11-30 · UI · A richer notice chip must fall back to the plain notice
 
 - **What:** a hire approval's notice (`role: 'notice'`, `meta.kind: 'proposal'`, `meta.proposalKind: 'hire'`) renders `HireNoticeChip` (`ui/ProposalNoticeChip.tsx`): one face per `meta.agentIds` (drawn like `MiniBlob`), the names, "Hired", and `meta.projectName` as "into X". It is a non-interactive `<span className="team-chip hire">`; there is no click target yet.
@@ -317,3 +330,14 @@ Task detail dialogs close on a direct backdrop pointer-down. Only the detail bod
 - **Symptom:** Pi needs an interactive terminal to sign in (`pi auth login <provider>`), but Retinue's daemon terminal belongs to a conversation and a project.
 - **Fix:** open the login in its own OS terminal window (Windows `CREATE_NEW_CONSOLE`, macOS Terminal through `osascript`, Linux `x-terminal-emulator` when a display exists), and return the command to run by hand where none can open. Let Pi keep the credential; Retinue reads only which provider names have an entry, with `serde::de::IgnoredAny` so no value is built.
 - **Also:** in this shell, a Python heredoc whose body holds many quotes and backslashes can fail with `unexpected EOF`. Write the script to the scratchpad with the Write tool and run it from there. Never "reset" a file with `git checkout` in this checkout: it holds many uncommitted changes from other work.
+
+## A dialog inside a card showed the card's switch through it (4 December 2026)
+
+- **Symptom:** the auto-merge confirm, rendered inside `.proposal-actions`, showed the card's own toggle floating over the dialog.
+- **Root cause:** a fixed backdrop rendered inside a card still lives in the card's stacking context, so the card's positioned controls paint above it.
+- **Fix:** `createPortal(dialog, document.body)` (as `DiagnosticsDialog` does). Any dialog opened from a card, a row or a menu goes to `document.body`.
+
+## The update dialog said "Installing" before the download began (4 December 2026)
+
+- **Root cause:** `updatingLine` treated "no progress yet" as installing, and the progress listener attaches after a lazy import, so a late download event could follow the installing state.
+- **Fix:** no progress reads "Getting … ready…"; `forwardOnly` ignores a download event once installing. Check a staged flow in the preview by sampling the dialog text every 200 ms, not by one screenshot.

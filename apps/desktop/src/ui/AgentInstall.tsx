@@ -12,7 +12,7 @@ import { ProviderLogo, providerBrand } from './providerBrand'
 import './agentInstall.css'
 
 /** Every coding agent the daemon's install table knows; the rest have no button. */
-export const INSTALL_PROVIDERS = ['claude', 'codex', 'opencode', 'pi', 'cursor', 'grok', 'antigravity', 'qwen'] as const
+export const INSTALL_PROVIDERS = ['claude', 'codex', 'opencode', 'antigravity', 'grok'] as const
 
 export interface InstallPlan {
   provider: string

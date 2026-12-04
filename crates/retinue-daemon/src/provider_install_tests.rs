@@ -174,19 +174,22 @@ fn state_with_data(tag: &str) -> (AppState, tokio::sync::broadcast::Receiver<ret
     (st, rx, data)
 }
 
-/// The Pi routes: a GitHub release with a zip asset and its `SHA256SUMS`.
-fn pi_routes(origin: &str, zip: &[u8], checksum: &str) -> Vec<(String, Reply)> {
+/// The Codex routes: a GitHub release with a bare `.exe` asset and its
+/// `codex-package_SHA256SUMS`. Codex is the one managed provider left that uses
+/// the GitHub release path, so the pipeline's own tests drive it.
+fn codex_routes(origin: &str, asset: &[u8], checksum: &str) -> Vec<(String, Reply)> {
+    let name = "codex-x86_64-pc-windows-msvc.exe";
     let release = json!({
-        "tag_name": "v1.6.0",
+        "tag_name": "rust-v1.6.0",
         "assets": [
-            { "name": "pi-windows-x64.zip", "size": zip.len(), "browser_download_url": format!("{origin}/asset/pi.zip") },
-            { "name": "SHA256SUMS", "size": 80, "browser_download_url": format!("{origin}/asset/SHA256SUMS") },
+            { "name": name, "size": asset.len(), "browser_download_url": format!("{origin}/asset/codex.exe") },
+            { "name": "codex-package_SHA256SUMS", "size": 80, "browser_download_url": format!("{origin}/asset/SHA256SUMS") },
         ]
     });
     vec![
-        ("/repos/earendil-works/pi/releases/latest".to_owned(), Reply::text(&release.to_string())),
-        ("/asset/pi.zip".to_owned(), Reply::ok(zip.to_vec())),
-        ("/asset/SHA256SUMS".to_owned(), Reply::text(&format!("{checksum}  pi-windows-x64.zip\n"))),
+        ("/repos/openai/codex/releases/latest".to_owned(), Reply::text(&release.to_string())),
+        ("/asset/codex.exe".to_owned(), Reply::ok(asset.to_vec())),
+        ("/asset/SHA256SUMS".to_owned(), Reply::text(&format!("{checksum}  {name}\n"))),
     ]
 }
 
@@ -203,22 +206,22 @@ async fn wait_for_job(st: &AppState, job: &str) -> Value {
     }
 }
 
-/// Starts a manifest-mode Pi install against the stub and answers the job's end.
-async fn run_pi_install(tag: &str, zip: Vec<u8>, checksum: String, slow: bool) -> (String, PathBuf, Vec<String>) {
+/// Starts a managed-mode Codex install against the stub and answers the job's end.
+async fn run_codex_install(tag: &str, asset: Vec<u8>, checksum: String, slow: bool) -> (String, PathBuf, Vec<String>) {
     let (st, mut rx, data) = state_with_data(tag);
     let origin = serve_with(|origin| {
-        let mut routes = pi_routes(origin, &zip, &checksum);
+        let mut routes = codex_routes(origin, &asset, &checksum);
         if slow {
-            routes[1].1 = Reply::slow(zip.clone());
+            routes[1].1 = Reply::slow(asset.clone());
         }
         routes
     })
     .await;
     let _guard = Origin::set(&origin);
-    st.db.set_setting(&agent_install::mode_key("pi"), &json!("manage")).unwrap();
-    let plan = agent_install::plan_reply(&st, "pi").await.unwrap()["plan"].clone();
+    st.db.set_setting(&agent_install::mode_key("codex"), &json!("manage")).unwrap();
+    let plan = agent_install::plan_reply(&st, "codex").await.unwrap()["plan"].clone();
     let started = agent_install::rpc(&st, "runtime.install", &json!({
-        "provider": "pi", "confirm": true, "version": plan["version"], "digestPrefix": plan["digestPrefix"],
+        "provider": "codex", "confirm": true, "version": plan["version"], "digestPrefix": plan["digestPrefix"],
     })).await.unwrap();
     let finished = wait_for_job(&st, started["jobId"].as_str().unwrap()).await;
     let mut phases = Vec::new();
@@ -237,15 +240,12 @@ async fn run_pi_install(tag: &str, zip: Vec<u8>, checksum: String, slow: bool) -
 fn the_provider_table_is_what_the_design_says() {
     // A golden: a provider added without a source, or a page that moved, is a
     // deliberate change to this line, not a silent one.
-    let golden: [(&str, &str, &str, bool, &str); 8] = [
+    let golden: [(&str, &str, &str, bool, &str); 5] = [
         ("claude", "Claude Code", "claude", true, "https://docs.claude.com/en/docs/claude-code/setup"),
         ("codex", "Codex", "codex", true, "https://github.com/openai/codex"),
         ("opencode", "OpenCode", "opencode", true, "https://github.com/sst/opencode"),
-        ("pi", "Pi", "pi", true, "https://pi.dev"),
-        ("cursor", "Cursor CLI", "agent", false, "https://cursor.com/cli"),
-        ("grok", "Grok CLI", "grok", false, "https://x.ai/cli"),
+        ("grok", "Grok Build", "grok", false, "https://x.ai/cli"),
         ("antigravity", "Antigravity", "agy", false, "https://antigravity.google/docs/getting-started"),
-        ("qwen", "Qwen Code", "qwen", false, "https://github.com/QwenLM/qwen-code"),
     ];
     assert_eq!(agent_install::ROWS.len(), golden.len());
     for (row, (provider, display, command, one_click, page)) in agent_install::ROWS.iter().zip(golden) {
@@ -262,7 +262,7 @@ fn the_provider_table_is_what_the_design_says() {
     for provider in retinue_runtime::discovery_ids() {
         assert!(agent_install::ROWS.iter().any(|row| row.provider == provider), "{provider} has no install row");
     }
-    // The four one-click providers download from the hosts Retinue allows.
+    // The three managed providers download from the hosts Retinue allows.
     let sources: Vec<(&str, &str)> = agent_install::ROWS
         .iter()
         .filter_map(|row| row.source.map(|source| (row.provider, match source {
@@ -271,14 +271,14 @@ fn the_provider_table_is_what_the_design_says() {
             agent_install::Source::NpmPlatform { .. } => "registry.npmjs.org",
         })))
         .collect();
-    assert_eq!(sources, vec![("claude", "downloads.claude.ai"), ("codex", "api.github.com"), ("opencode", "registry.npmjs.org"), ("pi", "api.github.com")]);
+    assert_eq!(sources, vec![("claude", "downloads.claude.ai"), ("codex", "api.github.com"), ("opencode", "registry.npmjs.org")]);
 }
 
 #[tokio::test]
 async fn a_provider_without_a_digest_story_answers_a_link_and_nothing_else() {
     let _lock = lock().await;
     let (st, _rx, data) = state_with_data("link");
-    for provider in ["cursor", "grok", "antigravity", "qwen"] {
+    for provider in ["grok", "antigravity"] {
         let reply = agent_install::plan_reply(&st, provider).await.unwrap();
         let plan = &reply["plan"];
         assert_eq!(plan["mode"], "link", "{provider}");
@@ -288,7 +288,7 @@ async fn a_provider_without_a_digest_story_answers_a_link_and_nothing_else() {
         assert!(!data.join("agents").exists(), "{provider} wrote nothing");
     }
     // An install of a link-only provider is refused with its own sentence.
-    let refused = agent_install::rpc(&st, "runtime.install", &json!({"provider": "cursor", "confirm": true})).await.unwrap_err();
+    let refused = agent_install::rpc(&st, "runtime.install", &json!({"provider": "grok", "confirm": true})).await.unwrap_err();
     assert_eq!(refused.0, axum::http::StatusCode::CONFLICT);
     assert!(refused.1.message.contains("Open its install page"), "{}", refused.1.message);
     let _ = std::fs::remove_dir_all(&data);
@@ -301,25 +301,25 @@ async fn a_provider_without_a_digest_story_answers_a_link_and_nothing_else() {
 async fn a_managed_install_downloads_checks_and_publishes_a_receipt() {
     let _lock = lock().await;
     let (st, mut rx, data) = state_with_data("good");
-    let zip = zip_bytes(&[("pi.exe", b"MZ the stub coding agent")]);
-    let checksum = sha256_hex(&zip);
-    let origin = serve_with(|origin| pi_routes(origin, &zip, &checksum)).await;
+    let asset = b"MZ the stub coding agent".to_vec();
+    let checksum = sha256_hex(&asset);
+    let origin = serve_with(|origin| codex_routes(origin, &asset, &checksum)).await;
     let _origin = Origin::set(&origin);
-    st.db.set_setting(&agent_install::mode_key("pi"), &json!("manage")).unwrap();
+    st.db.set_setting(&agent_install::mode_key("codex"), &json!("manage")).unwrap();
 
-    let plan = agent_install::plan_reply(&st, "pi").await.unwrap()["plan"].clone();
+    let plan = agent_install::plan_reply(&st, "codex").await.unwrap()["plan"].clone();
     assert_eq!(plan["mode"], "manage");
     assert_eq!(plan["version"], "1.6.0");
     assert_eq!(plan["sourceHost"], "api.github.com");
     assert_eq!(plan["digestPrefix"], &checksum[..12]);
     assert_eq!(plan["digestAlgorithm"], "sha256");
-    assert_eq!(plan["bytes"], zip.len());
+    assert_eq!(plan["bytes"], asset.len());
     assert!(plan["freeBytes"].as_u64().is_some() || cfg!(not(windows)), "a plan states the free space where the platform answers it");
     assert_eq!(plan["runsTurn"], false);
     assert_eq!(plan["autoUpdate"], false);
 
     let started = agent_install::rpc(&st, "runtime.install", &json!({
-        "provider": "pi", "confirm": true, "version": plan["version"], "digestPrefix": plan["digestPrefix"],
+        "provider": "codex", "confirm": true, "version": plan["version"], "digestPrefix": plan["digestPrefix"],
     })).await.unwrap();
     let job = started["jobId"].as_str().unwrap().to_owned();
     let finished = wait_for_job(&st, &job).await;
@@ -327,20 +327,21 @@ async fn a_managed_install_downloads_checks_and_publishes_a_receipt() {
     assert_eq!(finished["version"], "1.6.0");
 
     // The version folder, the receipt, and discovery's own answer.
-    let folder = data.join("agents").join("pi");
-    assert_eq!(std::fs::read(folder.join("1.6.0").join("pi.exe")).unwrap(), b"MZ the stub coding agent");
-    let entry = retinue_runtime::managed_entry(&data.join("agents"), "pi").expect("the receipt names the installed copy");
+    let folder = data.join("agents").join("codex");
+    let installed = folder.join("1.6.0").join("codex-x86_64-pc-windows-msvc.exe");
+    assert_eq!(std::fs::read(&installed).unwrap(), asset);
+    let entry = retinue_runtime::managed_entry(&data.join("agents"), "codex").expect("the receipt names the installed copy");
     assert_eq!(entry.version, "1.6.0");
     assert_eq!(entry.digest, checksum);
-    assert_eq!(entry.command.executable, folder.join("1.6.0").join("pi.exe"));
+    assert_eq!(entry.command.executable, installed);
     // No staging is left behind.
     let staging = folder.join("staging");
     assert!(!staging.exists() || std::fs::read_dir(&staging).unwrap().next().is_none());
 
     // The consent record names the version and the digest, and no client may set it.
     let settings = st.db.settings().unwrap();
-    let consent_key = agent_install::consent_key("pi");
-    let auto_key = agent_install::auto_update_key("pi");
+    let consent_key = agent_install::consent_key("codex");
+    let auto_key = agent_install::auto_update_key("codex");
     let consent = &settings[&consent_key];
     assert_eq!(consent["version"], "1.6.0");
     assert_eq!(consent["digest"], checksum);
@@ -375,59 +376,63 @@ async fn a_managed_install_downloads_checks_and_publishes_a_receipt() {
 #[tokio::test]
 async fn a_wrong_digest_installs_nothing() {
     let _lock = lock().await;
-    let zip = zip_bytes(&[("pi.exe", b"MZ a build nobody published")]);
-    let (message, data, _) = run_pi_install("digest", zip, sha256_hex(b"something else"), false).await;
+    let zip = zip_bytes(&[("codex.exe", b"MZ a build nobody published")]);
+    let (message, data, _) = run_codex_install("digest", zip, sha256_hex(b"something else"), false).await;
     assert_eq!(message, "The download did not match the publisher's checksum. Nothing was installed.");
-    assert!(!data.join("agents").join("pi").join("1.6.0").exists());
-    assert!(!data.join("agents").join("pi").join("current.json").exists());
+    assert!(!data.join("agents").join("codex").join("1.6.0").exists());
+    assert!(!data.join("agents").join("codex").join("current.json").exists());
     let _ = std::fs::remove_dir_all(&data);
 }
 
 #[tokio::test]
 async fn a_truncated_download_installs_nothing() {
     let _lock = lock().await;
-    let zip = zip_bytes(&[("pi.exe", b"MZ the whole build")]);
+    let zip = zip_bytes(&[("codex.exe", b"MZ the whole build")]);
     let checksum = sha256_hex(&zip);
     let (st, _rx, data) = state_with_data("truncated");
     let origin = serve_with(|origin| {
-        let mut routes = pi_routes(origin, &zip, &checksum);
+        let mut routes = codex_routes(origin, &zip, &checksum);
         routes[1].1 = Reply::truncated(zip.clone(), zip.len() / 2);
         routes
     })
     .await;
     let _origin = Origin::set(&origin);
-    st.db.set_setting(&agent_install::mode_key("pi"), &json!("manage")).unwrap();
-    let plan = agent_install::plan_reply(&st, "pi").await.unwrap()["plan"].clone();
+    st.db.set_setting(&agent_install::mode_key("codex"), &json!("manage")).unwrap();
+    let plan = agent_install::plan_reply(&st, "codex").await.unwrap()["plan"].clone();
     let started = agent_install::rpc(&st, "runtime.install", &json!({
-        "provider": "pi", "confirm": true, "version": plan["version"], "digestPrefix": plan["digestPrefix"],
+        "provider": "codex", "confirm": true, "version": plan["version"], "digestPrefix": plan["digestPrefix"],
     })).await.unwrap();
     let finished = wait_for_job(&st, started["jobId"].as_str().unwrap()).await;
     assert_eq!(finished["phase"], "failed");
     let message = finished["error"].as_str().unwrap_or("");
     assert!(message.contains("stopped before it finished") || message.contains("different size"), "{message}");
-    assert!(!data.join("agents").join("pi").join("1.6.0").exists());
+    assert!(!data.join("agents").join("codex").join("1.6.0").exists());
     let _ = std::fs::remove_dir_all(&data);
 }
 
-#[tokio::test]
-async fn an_archive_entry_that_escapes_is_refused() {
-    let _lock = lock().await;
+#[test]
+fn an_archive_entry_that_escapes_is_refused() {
+    // Codex's own asset is a bare file, so the archive rule is proven directly
+    // on the unpacker: a name that leaves the folder is refused before anything
+    // is written.
     for (tag, name) in [("dotdot", "../escaped.exe"), ("absolute", "/escaped.exe")] {
-        let zip = zip_bytes(&[(name, b"MZ out of bounds")]);
-        let checksum = sha256_hex(&zip);
-        let (message, data, _) = run_pi_install(tag, zip, checksum, false).await;
-        assert_eq!(message, "The archive holds a folder that leaves the install folder. Nothing was installed.", "{tag}");
-        assert!(!data.join("escaped.exe").exists(), "{tag}");
-        assert!(!data.join("agents").join("escaped.exe").exists(), "{tag}");
-        let _ = std::fs::remove_dir_all(&data);
+        let root = temp(&format!("escape-{tag}"));
+        let archive = root.join("a.zip");
+        std::fs::write(&archive, zip_bytes(&[(name, b"MZ out of bounds")])).unwrap();
+        let into = root.join("out");
+        std::fs::create_dir_all(&into).unwrap();
+        let refused = agent_install::extract(&archive, Kind::Zip, &into, &["codex.exe"], None).unwrap_err();
+        assert_eq!(refused, "The archive holds a folder that leaves the install folder. Nothing was installed.", "{tag}");
+        assert!(!root.join("escaped.exe").exists(), "{tag}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
 
 #[test]
 fn a_symlink_entry_is_refused() {
     let root = temp("symlink");
-    let archive = root.join("pi.tgz");
-    std::fs::write(&archive, tar_gz(&[("package/bin/pi", b'2', b"/etc/passwd")])).unwrap();
+    let archive = root.join("codex.tgz");
+    std::fs::write(&archive, tar_gz(&[("package/bin/codex", b'2', b"/etc/passwd")])).unwrap();
     {
         use std::io::Read as _;
         let mut raw = Vec::new();
@@ -437,9 +442,9 @@ fn a_symlink_entry_is_refused() {
     }
     let into = root.join("out");
     std::fs::create_dir_all(&into).unwrap();
-    let refused = agent_install::extract(&archive, Kind::TarGz, &into, &["pi"], None).unwrap_err();
+    let refused = agent_install::extract(&archive, Kind::TarGz, &into, &["codex"], None).unwrap_err();
     assert!(refused.contains("link"), "{refused}");
-    assert!(!into.join("package").join("bin").join("pi").exists(), "nothing from the link is written");
+    assert!(!into.join("package").join("bin").join("codex").exists(), "nothing from the link is written");
     // A containing `..` in a tar entry is refused the same way the zip one is.
     std::fs::write(&archive, tar_gz(&[("../escaped", 0u8, b"MZ")])).unwrap();
     let refused = agent_install::extract(&archive, Kind::TarGz, &into, &["escaped"], None).unwrap_err();
@@ -452,26 +457,26 @@ async fn a_damaged_receipt_is_reported_and_repaired_by_an_install() {
     let _lock = lock().await;
     let (st, _rx, data) = state_with_data("damaged");
     let root = data.join("agents");
-    let folder = root.join("pi");
+    let folder = root.join("codex");
     std::fs::create_dir_all(folder.join("1.6.0")).unwrap();
-    std::fs::write(folder.join("1.6.0").join("pi.exe"), b"MZ").unwrap();
+    std::fs::write(folder.join("1.6.0").join("codex.exe"), b"MZ").unwrap();
     // An entry that leaves its version folder is damage, not a managed copy.
     std::fs::write(folder.join("current.json"), json!({"version": "1.6.0", "entry": "../outside.exe"}).to_string()).unwrap();
-    assert!(retinue_runtime::managed_entry(&root, "pi").is_none());
-    let zip = zip_bytes(&[("pi.exe", b"MZ")]);
+    assert!(retinue_runtime::managed_entry(&root, "codex").is_none());
+    let zip = zip_bytes(&[("codex.exe", b"MZ")]);
     let checksum = sha256_hex(&zip);
-    let origin = serve_with(|origin| pi_routes(origin, &zip, &checksum)).await;
+    let origin = serve_with(|origin| codex_routes(origin, &zip, &checksum)).await;
     let _origin = Origin::set(&origin);
-    st.db.set_setting(&agent_install::mode_key("pi"), &json!("manage")).unwrap();
-    let plan = agent_install::plan_reply(&st, "pi").await.unwrap()["plan"].clone();
+    st.db.set_setting(&agent_install::mode_key("codex"), &json!("manage")).unwrap();
+    let plan = agent_install::plan_reply(&st, "codex").await.unwrap()["plan"].clone();
     assert_eq!(plan["installed"]["damaged"], true);
     assert_eq!(plan["installed"]["version"], Value::Null, "a damaged receipt names no installed copy");
     let started = agent_install::rpc(&st, "runtime.install", &json!({
-        "provider": "pi", "confirm": true, "version": plan["version"], "digestPrefix": plan["digestPrefix"],
+        "provider": "codex", "confirm": true, "version": plan["version"], "digestPrefix": plan["digestPrefix"],
     })).await.unwrap();
     let finished = wait_for_job(&st, started["jobId"].as_str().unwrap()).await;
     assert_eq!(finished["phase"], "done", "{finished}");
-    let entry = retinue_runtime::managed_entry(&root, "pi").expect("the repaired receipt is whole");
+    let entry = retinue_runtime::managed_entry(&root, "codex").expect("the repaired receipt is whole");
     assert_eq!(entry.digest, checksum);
     let _ = std::fs::remove_dir_all(&data);
 }
@@ -513,19 +518,19 @@ fn one_previous_version_is_kept_and_an_in_use_one_is_left() {
 async fn a_cancelled_install_writes_nothing_and_says_so() {
     let _lock = lock().await;
     let (st, _rx, data) = state_with_data("cancel");
-    let zip = zip_bytes(&[("pi.exe", b"MZ")]);
+    let zip = zip_bytes(&[("codex.exe", b"MZ")]);
     let checksum = sha256_hex(&zip);
     let origin = serve_with(|origin| {
-        let mut routes = pi_routes(origin, &zip, &checksum);
+        let mut routes = codex_routes(origin, &zip, &checksum);
         routes[1].1 = Reply::slow(zip.clone());
         routes
     })
     .await;
     let _origin = Origin::set(&origin);
-    st.db.set_setting(&agent_install::mode_key("pi"), &json!("manage")).unwrap();
-    let plan = agent_install::plan_reply(&st, "pi").await.unwrap()["plan"].clone();
+    st.db.set_setting(&agent_install::mode_key("codex"), &json!("manage")).unwrap();
+    let plan = agent_install::plan_reply(&st, "codex").await.unwrap()["plan"].clone();
     let started = agent_install::rpc(&st, "runtime.install", &json!({
-        "provider": "pi", "confirm": true, "version": plan["version"], "digestPrefix": plan["digestPrefix"],
+        "provider": "codex", "confirm": true, "version": plan["version"], "digestPrefix": plan["digestPrefix"],
     })).await.unwrap();
     let job = started["jobId"].as_str().unwrap().to_owned();
     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -534,8 +539,8 @@ async fn a_cancelled_install_writes_nothing_and_says_so() {
     let finished = wait_for_job(&st, &job).await;
     assert_eq!(finished["phase"], "cancelled", "{finished}");
     assert_eq!(finished["error"], "The install was cancelled. Nothing was changed.");
-    assert!(!data.join("agents").join("pi").join("current.json").exists());
-    assert!(!data.join("agents").join("pi").join("1.6.0").exists());
+    assert!(!data.join("agents").join("codex").join("current.json").exists());
+    assert!(!data.join("agents").join("codex").join("1.6.0").exists());
     let _ = std::fs::remove_dir_all(&data);
 }
 
@@ -543,18 +548,18 @@ async fn a_cancelled_install_writes_nothing_and_says_so() {
 async fn an_install_needs_confirmation_and_the_plan_it_was_shown() {
     let _lock = lock().await;
     let (st, _rx, data) = state_with_data("consent");
-    let zip = zip_bytes(&[("pi.exe", b"MZ")]);
+    let zip = zip_bytes(&[("codex.exe", b"MZ")]);
     let checksum = sha256_hex(&zip);
-    let origin = serve_with(|origin| pi_routes(origin, &zip, &checksum)).await;
+    let origin = serve_with(|origin| codex_routes(origin, &zip, &checksum)).await;
     let _origin = Origin::set(&origin);
-    st.db.set_setting(&agent_install::mode_key("pi"), &json!("manage")).unwrap();
+    st.db.set_setting(&agent_install::mode_key("codex"), &json!("manage")).unwrap();
     // No confirmation.
-    let refused = agent_install::rpc(&st, "runtime.install", &json!({"provider": "pi"})).await.unwrap_err();
+    let refused = agent_install::rpc(&st, "runtime.install", &json!({"provider": "codex"})).await.unwrap_err();
     assert!(refused.1.message.contains("confirm: true"), "{}", refused.1.message);
     // A version or digest the owner was not shown.
     for (version, digest) in [("1.5.9", checksum[..12].to_owned()), ("1.6.0", "000000000000".to_owned())] {
         let refused = agent_install::rpc(&st, "runtime.install", &json!({
-            "provider": "pi", "confirm": true, "version": version, "digestPrefix": digest,
+            "provider": "codex", "confirm": true, "version": version, "digestPrefix": digest,
         })).await.unwrap_err();
         assert_eq!(refused.1.message, "The plan changed since it was shown. Review it again.");
     }
@@ -568,32 +573,32 @@ async fn an_install_needs_confirmation_and_the_plan_it_was_shown() {
 async fn auto_update_installs_without_a_second_card_only_from_the_consented_host() {
     let _lock = lock().await;
     let (st, _rx, data) = state_with_data("autoupdate");
-    let zip = zip_bytes(&[("pi.exe", b"MZ")]);
+    let zip = zip_bytes(&[("codex.exe", b"MZ")]);
     let checksum = sha256_hex(&zip);
-    let origin = serve_with(|origin| pi_routes(origin, &zip, &checksum)).await;
+    let origin = serve_with(|origin| codex_routes(origin, &zip, &checksum)).await;
     let _origin = Origin::set(&origin);
-    st.db.set_setting(&agent_install::mode_key("pi"), &json!("manage")).unwrap();
+    st.db.set_setting(&agent_install::mode_key("codex"), &json!("manage")).unwrap();
     // With the switch off, a call that repeats nothing from the plan is refused.
-    let refused = agent_install::rpc(&st, "runtime.install", &json!({"provider": "pi", "confirm": true})).await.unwrap_err();
+    let refused = agent_install::rpc(&st, "runtime.install", &json!({"provider": "codex", "confirm": true})).await.unwrap_err();
     assert!(refused.1.message.contains("version and digestPrefix"), "{}", refused.1.message);
     // The switch on is not enough without a consent for this host...
-    st.db.set_setting(&agent_install::auto_update_key("pi"), &json!(true)).unwrap();
-    let refused = agent_install::rpc(&st, "runtime.install", &json!({"provider": "pi", "confirm": true})).await.unwrap_err();
+    st.db.set_setting(&agent_install::auto_update_key("codex"), &json!(true)).unwrap();
+    let refused = agent_install::rpc(&st, "runtime.install", &json!({"provider": "codex", "confirm": true})).await.unwrap_err();
     assert!(refused.1.message.contains("version and digestPrefix"), "{}", refused.1.message);
     // ...and a consent for a different host is a different card.
-    st.db.set_setting(&agent_install::consent_key("pi"), &json!({"sourceHost": "downloads.claude.ai"})).unwrap();
-    let refused = agent_install::rpc(&st, "runtime.install", &json!({"provider": "pi", "confirm": true})).await.unwrap_err();
+    st.db.set_setting(&agent_install::consent_key("codex"), &json!({"sourceHost": "downloads.claude.ai"})).unwrap();
+    let refused = agent_install::rpc(&st, "runtime.install", &json!({"provider": "codex", "confirm": true})).await.unwrap_err();
     assert!(refused.1.message.contains("version and digestPrefix"), "{}", refused.1.message);
     // The same host, with the switch on: the plan's own version and digest are
     // installed, and the consent is renewed for that version.
-    st.db.set_setting(&agent_install::consent_key("pi"), &json!({"sourceHost": "api.github.com", "version": "1.5.0"})).unwrap();
-    let started = agent_install::rpc(&st, "runtime.install", &json!({"provider": "pi", "confirm": true})).await.unwrap();
+    st.db.set_setting(&agent_install::consent_key("codex"), &json!({"sourceHost": "api.github.com", "version": "1.5.0"})).unwrap();
+    let started = agent_install::rpc(&st, "runtime.install", &json!({"provider": "codex", "confirm": true})).await.unwrap();
     let finished = wait_for_job(&st, started["jobId"].as_str().unwrap()).await;
     assert_eq!(finished["phase"], "done", "{finished}");
-    let entry = retinue_runtime::managed_entry(&data.join("agents"), "pi").expect("the auto-update installed");
+    let entry = retinue_runtime::managed_entry(&data.join("agents"), "codex").expect("the auto-update installed");
     assert_eq!(entry.version, "1.6.0");
     assert_eq!(entry.digest, checksum);
-    let consent = &st.db.settings().unwrap()[&agent_install::consent_key("pi")];
+    let consent = &st.db.settings().unwrap()[&agent_install::consent_key("codex")];
     assert_eq!(consent["version"], "1.6.0");
     assert_eq!(consent["sourceHost"], "api.github.com");
     let _ = std::fs::remove_dir_all(&data);
@@ -616,21 +621,21 @@ fn keep_up_to_date_compares_versions_and_never_installs_from_nothing() {
 async fn keep_up_to_date_updates_only_a_copy_that_is_older_and_consented() {
     let _lock = lock().await;
     let (st, _rx, data) = state_with_data("autopass");
-    let zip = zip_bytes(&[("pi.exe", b"MZ")]);
+    let zip = zip_bytes(&[("codex.exe", b"MZ")]);
     let checksum = sha256_hex(&zip);
-    let origin = serve_with(|origin| pi_routes(origin, &zip, &checksum)).await;
+    let origin = serve_with(|origin| codex_routes(origin, &zip, &checksum)).await;
     let _origin = Origin::set(&origin);
-    st.db.set_setting(&agent_install::mode_key("pi"), &json!("manage")).unwrap();
-    st.db.set_setting(&agent_install::consent_key("pi"), &json!({"sourceHost": "api.github.com", "version": "1.5.0"})).unwrap();
+    st.db.set_setting(&agent_install::mode_key("codex"), &json!("manage")).unwrap();
+    st.db.set_setting(&agent_install::consent_key("codex"), &json!({"sourceHost": "api.github.com", "version": "1.5.0"})).unwrap();
     // The switch off: nothing happens.
     assert!(agent_install::auto_update_once(&st).await.is_empty());
     // On, but nothing installed yet: keep-up-to-date never installs a first copy.
-    st.db.set_setting(&agent_install::auto_update_key("pi"), &json!(true)).unwrap();
+    st.db.set_setting(&agent_install::auto_update_key("codex"), &json!(true)).unwrap();
     assert!(agent_install::auto_update_once(&st).await.is_empty());
-    assert!(retinue_runtime::managed_entry(&data.join("agents"), "pi").is_none());
+    assert!(retinue_runtime::managed_entry(&data.join("agents"), "codex").is_none());
     // Once a copy is installed at the publisher's version, a pass has nothing to do.
-    let plan = agent_install::rpc(&st, "runtime.install.plan", &json!({"provider": "pi"})).await.unwrap();
-    let started = agent_install::rpc(&st, "runtime.install", &json!({"provider": "pi", "confirm": true, "version": plan["plan"]["version"], "digestPrefix": plan["plan"]["digestPrefix"]})).await.unwrap();
+    let plan = agent_install::rpc(&st, "runtime.install.plan", &json!({"provider": "codex"})).await.unwrap();
+    let started = agent_install::rpc(&st, "runtime.install", &json!({"provider": "codex", "confirm": true, "version": plan["plan"]["version"], "digestPrefix": plan["plan"]["digestPrefix"]})).await.unwrap();
     let finished = wait_for_job(&st, started["jobId"].as_str().unwrap()).await;
     assert_eq!(finished["phase"], "done", "{finished}");
     assert!(agent_install::auto_update_once(&st).await.is_empty());
@@ -641,18 +646,18 @@ async fn keep_up_to_date_updates_only_a_copy_that_is_older_and_consented() {
 async fn a_second_install_for_the_same_provider_joins_the_first() {
     let _lock = lock().await;
     let (st, _rx, data) = state_with_data("onejob");
-    let zip = zip_bytes(&[("pi.exe", b"MZ")]);
+    let zip = zip_bytes(&[("codex.exe", b"MZ")]);
     let checksum = sha256_hex(&zip);
     let origin = serve_with(|origin| {
-        let mut routes = pi_routes(origin, &zip, &checksum);
+        let mut routes = codex_routes(origin, &zip, &checksum);
         routes[1].1 = Reply::slow(zip.clone());
         routes
     })
     .await;
     let _origin = Origin::set(&origin);
-    st.db.set_setting(&agent_install::mode_key("pi"), &json!("manage")).unwrap();
-    let plan = agent_install::plan_reply(&st, "pi").await.unwrap()["plan"].clone();
-    let params = json!({"provider": "pi", "confirm": true, "version": plan["version"], "digestPrefix": plan["digestPrefix"]});
+    st.db.set_setting(&agent_install::mode_key("codex"), &json!("manage")).unwrap();
+    let plan = agent_install::plan_reply(&st, "codex").await.unwrap()["plan"].clone();
+    let params = json!({"provider": "codex", "confirm": true, "version": plan["version"], "digestPrefix": plan["digestPrefix"]});
     let first = agent_install::rpc(&st, "runtime.install", &params).await.unwrap();
     let second = agent_install::rpc(&st, "runtime.install", &params).await.unwrap();
     assert_eq!(first["jobId"], second["jobId"], "one install per provider");
@@ -670,18 +675,18 @@ async fn remove_deletes_only_the_managed_copy() {
     let _lock = lock().await;
     let (st, _rx, data) = state_with_data("remove");
     let root = data.join("agents");
-    let folder = root.join("pi");
+    let folder = root.join("codex");
     std::fs::create_dir_all(folder.join("1.6.0")).unwrap();
-    std::fs::write(folder.join("1.6.0").join("pi.exe"), b"MZ").unwrap();
-    std::fs::write(folder.join("current.json"), json!({"version": "1.6.0", "entry": "pi.exe", "digest": "abc"}).to_string()).unwrap();
-    let refused = agent_install::rpc(&st, "runtime.install.remove", &json!({"provider": "pi"})).await.unwrap_err();
+    std::fs::write(folder.join("1.6.0").join("codex.exe"), b"MZ").unwrap();
+    std::fs::write(folder.join("current.json"), json!({"version": "1.6.0", "entry": "codex.exe", "digest": "abc"}).to_string()).unwrap();
+    let refused = agent_install::rpc(&st, "runtime.install.remove", &json!({"provider": "codex"})).await.unwrap_err();
     assert!(refused.1.message.contains("confirm: true"), "{}", refused.1.message);
-    let removed = agent_install::rpc(&st, "runtime.install.remove", &json!({"provider": "pi", "confirm": true})).await.unwrap();
+    let removed = agent_install::rpc(&st, "runtime.install.remove", &json!({"provider": "codex", "confirm": true})).await.unwrap();
     assert_eq!(removed["removed"], true);
     assert_eq!(removed["kept"], json!([]));
     assert!(!folder.exists(), "nothing of the managed copy is left");
     // Nothing left to remove is `not_found`, not a silent success.
-    let again = agent_install::rpc(&st, "runtime.install.remove", &json!({"provider": "pi", "confirm": true})).await.unwrap_err();
+    let again = agent_install::rpc(&st, "runtime.install.remove", &json!({"provider": "codex", "confirm": true})).await.unwrap_err();
     assert_eq!(again.1.code, "not_found");
     let _ = std::fs::remove_dir_all(&data);
 }
@@ -731,7 +736,7 @@ fn an_installs_owner_is_read_the_same_way_with_unix_paths() {
         ("/home/someone/.npm-global/bin/codex", "npm"),
         ("/usr/local/lib/node_modules/opencode/bin/opencode", "system"),
         ("/opt/claude/claude", "system"),
-        ("/home/someone/.local/bin/pi", "own"),
+        ("/home/someone/.local/bin/grok", "own"),
     ] {
         assert_eq!(agent_install::classify(&PathBuf::from(path)), owner, "{path}");
     }
@@ -739,8 +744,8 @@ fn an_installs_owner_is_read_the_same_way_with_unix_paths() {
 
 #[test]
 fn the_managed_assets_are_the_ones_each_platform_publishes() {
-    assert_eq!(agent_install::platform_assets(true), ("codex-x86_64-pc-windows-msvc.exe", "pi-windows-x64.zip", "opencode-windows-x64"));
-    assert_eq!(agent_install::platform_assets(false), ("codex-x86_64-unknown-linux-musl.tar.gz", "pi-linux-x64.tar.gz", "opencode-linux-x64"));
+    assert_eq!(agent_install::platform_assets(true), ("codex-x86_64-pc-windows-msvc.exe", "opencode-windows-x64"));
+    assert_eq!(agent_install::platform_assets(false), ("codex-x86_64-unknown-linux-musl.tar.gz", "opencode-linux-x64"));
 }
 
 #[cfg(unix)]
@@ -762,10 +767,10 @@ fn a_published_binary_is_made_executable() {
 
 #[test]
 fn an_archive_name_never_becomes_a_path_outside_the_folder() {
-    for good in ["pi.exe", "package/bin/pi.exe", "package\\bin\\pi.exe", "./pi.exe"] {
+    for good in ["codex.exe", "package/bin/codex.exe", "package\\bin\\codex.exe", "./codex.exe"] {
         assert!(agent_install::safe_entry_name(good).is_some(), "{good}");
     }
-    for bad in ["../pi.exe", "/pi.exe", "C:/Windows/pi.exe", "package/../../pi.exe", "..\\pi.exe", "a\0b", ":"] {
+    for bad in ["../codex.exe", "/codex.exe", "C:/Windows/codex.exe", "package/../../codex.exe", "..\\codex.exe", "a\0b", ":"] {
         assert!(agent_install::safe_entry_name(bad).is_none(), "{bad:?}");
     }
 }
@@ -773,9 +778,9 @@ fn an_archive_name_never_becomes_a_path_outside_the_folder() {
 #[test]
 fn a_checksum_line_and_an_npm_integrity_are_read_the_way_the_publishers_write_them() {
     let hex = "f5defb6c403ee698f5b3f8886db473e55b78aac670a8ce03620a47f5f0aec57c";
-    assert_eq!(agent_install::sums_lookup(&format!("{hex}  pi-windows-x64.zip\n"), "pi-windows-x64.zip"), Some(hex.to_owned()));
-    assert_eq!(agent_install::sums_lookup(&format!("{hex} *pi-windows-x64.zip\n"), "pi-windows-x64.zip"), Some(hex.to_owned()));
-    assert_eq!(agent_install::sums_lookup(&format!("{hex}  other.zip\n"), "pi-windows-x64.zip"), None);
+    assert_eq!(agent_install::sums_lookup(&format!("{hex}  codex-x86_64-pc-windows-msvc.exe\n"), "codex-x86_64-pc-windows-msvc.exe"), Some(hex.to_owned()));
+    assert_eq!(agent_install::sums_lookup(&format!("{hex} *codex-x86_64-pc-windows-msvc.exe\n"), "codex-x86_64-pc-windows-msvc.exe"), Some(hex.to_owned()));
+    assert_eq!(agent_install::sums_lookup(&format!("{hex}  other.zip\n"), "codex-x86_64-pc-windows-msvc.exe"), None);
     assert_eq!(agent_install::sums_lookup("not a sums file", "x"), None);
     let bytes = b"the published tarball";
     let pin = agent_install::integrity_pin(&sha512_integrity(bytes)).expect("sha512 is read");
@@ -858,15 +863,233 @@ fn a_managed_copy_can_be_a_bare_file_a_zip_or_a_gzipped_tar() {
     // An archive without the executable is refused, not published empty.
     let empty = root.join("empty.zip");
     std::fs::write(&empty, zip_bytes(&[("readme.txt", b"nothing to run")])).unwrap();
-    let refused = agent_install::extract(&empty, Kind::Zip, &into, &["pi.exe"], None).unwrap_err();
+    let refused = agent_install::extract(&empty, Kind::Zip, &into, &["codex.exe"], None).unwrap_err();
     assert!(refused.contains("did not contain"), "{refused}");
     let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
-fn the_whole_pi_release_is_read_from_a_stub_document() {
+fn the_whole_codex_release_is_read_from_a_stub_document() {
     // The publisher reading itself, without an install: a GitHub release with a
-    // digest field is the sha256 path Codex uses, and a sums file is Pi's.
-    let text = "f5defb6c403ee698f5b3f8886db473e55b78aac670a8ce03620a47f5f0aec57c  pi-windows-x64.zip\n";
-    assert_eq!(agent_install::sums_lookup(text, "pi-windows-x64.zip").unwrap().len(), 64);
+    // digest field is the sha256 path Codex uses, and a sums file names the
+    // asset the receipt pins.
+    let text = "f5defb6c403ee698f5b3f8886db473e55b78aac670a8ce03620a47f5f0aec57c  codex-x86_64-pc-windows-msvc.exe\n";
+    assert_eq!(agent_install::sums_lookup(text, "codex-x86_64-pc-windows-msvc.exe").unwrap().len(), 64);
+}
+
+// ---------------------------------------------------------------------------
+// The update list and one button that installs it (3 December 2026)
+
+/// Writes a managed copy the way `publish` does: a version folder plus the
+/// receipt, which is all discovery (and therefore the update check) reads.
+fn managed_copy(data: &std::path::Path, provider: &str, version: &str, entry: &str) {
+    let folder = data.join("agents").join(provider);
+    std::fs::create_dir_all(folder.join(version)).unwrap();
+    std::fs::write(folder.join(version).join(entry), b"MZ the installed copy").unwrap();
+    std::fs::write(folder.join("current.json"), json!({"version": version, "entry": entry, "digest": "abc"}).to_string()).unwrap();
+}
+
+/// Codex's release: one executably named asset with GitHub's own `digest` field.
+fn codex_release_routes(origin: &str, version: &str, binary: &[u8], checksum: &str) -> Vec<(String, Reply)> {
+    let asset = agent_install::platform_assets(true).0;
+    let release = json!({
+        "tag_name": format!("rust-v{version}"),
+        "assets": [{
+            "name": asset,
+            "size": binary.len(),
+            "browser_download_url": format!("{origin}/asset/codex.exe"),
+            "digest": format!("sha256:{checksum}"),
+        }],
+    });
+    vec![
+        ("/repos/openai/codex/releases/latest".to_owned(), Reply::text(&release.to_string())),
+        ("/asset/codex.exe".to_owned(), Reply::ok(binary.to_vec())),
+    ]
+}
+
+/// OpenCode's release: npm's platform package, which is what a managed copy is.
+fn opencode_routes(origin: &str, version: &str, tarball: &[u8]) -> Vec<(String, Reply)> {
+    let platform = agent_install::platform_assets(true).1;
+    let mut optional = serde_json::Map::new();
+    optional.insert(platform.to_owned(), json!(version));
+    let latest = json!({"version": version, "optionalDependencies": optional});
+    let package = json!({"dist": {"integrity": sha512_integrity(tarball), "tarball": format!("{origin}/asset/opencode.tgz")}});
+    vec![
+        ("/opencode-ai/latest".to_owned(), Reply::text(&latest.to_string())),
+        (format!("/{platform}/{version}"), Reply::text(&package.to_string())),
+        ("/asset/opencode.tgz".to_owned(), Reply::ok(tarball.to_vec())),
+    ]
+}
+
+/// Puts a live session with a running turn in the daemon's own two maps, so the
+/// check (and an install-all) sees the provider as busy. No process is started.
+async fn live_turn(st: &AppState, sid: &str, provider: &str) {
+    let runtime = crate::RuntimeSpec { runtime_id: "rt-test".into(), provider: provider.into(), executable: PathBuf::from("fake"), args: vec![], cwd: None };
+    let handle = crate::SessionHandle { session_id: sid.into(), provider_session_id: "native".into(), capabilities: retinue_agent_core::AgentCapabilities::default() };
+    st.sessions.lock().await.insert(sid.into(), crate::ActiveSession { handle, runtime, adapter: st.adapters.codex.clone(), launch_approval_mode: crate::ApprovalMode::Ask });
+    st.active_turns.lock().await.insert(sid.into(), format!("turn-{sid}"));
+}
+
+/// Polls the cached list until it holds `expected` rows.
+async fn wait_for_updates(st: &AppState, expected: usize) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(25);
+    loop {
+        let answer = agent_install::rpc(st, "runtime.updates.list", &json!({})).await.unwrap();
+        if answer["updates"].as_array().map(Vec::len) == Some(expected) {
+            return answer;
+        }
+        assert!(Instant::now() < deadline, "the update list never settled at {expected}: {answer}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test]
+async fn an_update_list_is_empty_until_a_check_has_run() {
+    let (st, _rx) = crate::phase2a_tests::state();
+    let answer = agent_install::rpc(&st, "runtime.updates.list", &json!({})).await.unwrap();
+    assert_eq!(answer, json!({"checkedAt": null, "updates": []}));
+}
+
+#[tokio::test]
+async fn a_check_lists_only_an_installed_copy_that_is_older() {
+    let _lock = lock().await;
+    let (st, mut rx, data) = state_with_data("updates-list");
+    managed_copy(&data, "codex", "0.130.0", "codex.exe");
+    let binary = b"MZ the newer codex".to_vec();
+    let origin = serve_with(|origin| codex_release_routes(origin, "0.133.1", &binary, &sha256_hex(&binary))).await;
+    let _origin = Origin::set(&origin);
+    st.db.set_setting(&agent_install::mode_key("codex"), &json!("manage")).unwrap();
+    assert_eq!(agent_install::rpc(&st, "runtime.updates.list", &json!({})).await.unwrap()["updates"], json!([]), "nothing is listed before a check");
+
+    let answer = agent_install::rpc(&st, "runtime.updates.check", &json!({})).await.unwrap();
+    assert!(answer["checkedAt"].as_str().is_some_and(|at| at.contains('T')), "{answer}");
+    assert_eq!(answer["updates"], json!([{
+        "provider": "codex",
+        "displayName": "Codex",
+        "installedVersion": "0.130.0",
+        "latestVersion": "0.133.1",
+        "mode": "manage",
+        "canUpdate": true,
+        "blocked": "needs_consent",
+        "consentHost": "api.github.com",
+    }]), "{answer}");
+
+    // A list answers the same cached rows, and the event is the count alone.
+    assert_eq!(agent_install::rpc(&st, "runtime.updates.list", &json!({})).await.unwrap(), answer);
+    let mut seen = None;
+    while let Ok(event) = rx.try_recv() {
+        if event.event_type == agent_install::UPDATES_EVENT {
+            seen = Some(event.payload);
+        }
+    }
+    assert_eq!(seen, Some(json!({"count": 1})));
+
+    // The owner updating once records consent for that host, so the next check
+    // has nothing left to ask.
+    st.db.set_setting(&agent_install::consent_key("codex"), &json!({"sourceHost": "api.github.com", "version": "0.130.0"})).unwrap();
+    let answer = agent_install::rpc(&st, "runtime.updates.check", &json!({})).await.unwrap();
+    assert_eq!(answer["updates"][0]["blocked"], Value::Null, "{answer}");
+    assert_eq!(answer["updates"][0]["consentHost"], Value::Null);
+
+    // A copy already at the publisher's version is not an update.
+    managed_copy(&data, "codex", "0.133.1", "codex.exe");
+    let answer = agent_install::rpc(&st, "runtime.updates.check", &json!({})).await.unwrap();
+    assert_eq!(answer["updates"], json!([]), "{answer}");
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+#[tokio::test]
+async fn a_check_that_cannot_read_a_publisher_omits_the_provider() {
+    let _lock = lock().await;
+    let (st, _rx, data) = state_with_data("updates-failed");
+    managed_copy(&data, "codex", "0.130.0", "codex.exe");
+    // The stub answers every publisher route with 404: the installed copy is
+    // older than a release nobody can read, and it must not be reported current.
+    let origin = serve_with(|_| Vec::new()).await;
+    let _origin = Origin::set(&origin);
+    st.db.set_setting(&agent_install::mode_key("codex"), &json!("manage")).unwrap();
+    let answer = agent_install::rpc(&st, "runtime.updates.check", &json!({})).await.unwrap();
+    assert!(answer["checkedAt"].as_str().is_some(), "a failed check still says when it ran: {answer}");
+    assert_eq!(answer["updates"], json!([]), "a failure is never up to date: {answer}");
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+#[tokio::test]
+async fn install_all_skips_a_running_turn_and_a_provider_without_consent() {
+    let _lock = lock().await;
+    let (st, _rx, data) = state_with_data("updates-skip");
+    managed_copy(&data, "codex", "0.130.0", "codex.exe");
+    managed_copy(&data, "opencode", "2.2.1", "opencode.exe");
+    let binary = b"MZ the newer codex".to_vec();
+    let origin = serve_with(|origin| {
+        let mut routes = codex_release_routes(origin, "0.133.1", &binary, &sha256_hex(&binary));
+        routes.extend(opencode_routes(origin, "2.2.9", b"the opencode tarball"));
+        routes
+    })
+    .await;
+    let _origin = Origin::set(&origin);
+    st.db.set_setting(&agent_install::mode_key("codex"), &json!("manage")).unwrap();
+    st.db.set_setting(&agent_install::mode_key("opencode"), &json!("manage")).unwrap();
+    // Codex was updated from its release host once, and a bot is using it now.
+    st.db.set_setting(&agent_install::consent_key("codex"), &json!({"sourceHost": "api.github.com", "version": "0.130.0"})).unwrap();
+    live_turn(&st, "updates-codex-turn", "codex").await;
+
+    let answer = agent_install::rpc(&st, "runtime.updates.check", &json!({})).await.unwrap();
+    let rows = answer["updates"].as_array().unwrap().clone();
+    assert_eq!(rows.len(), 2, "{answer}");
+    assert_eq!((rows[0]["provider"].as_str(), rows[0]["blocked"].as_str()), (Some("codex"), Some("running_turn")), "{answer}");
+    assert_eq!((rows[1]["provider"].as_str(), rows[1]["blocked"].as_str()), (Some("opencode"), Some("needs_consent")), "{answer}");
+    assert_eq!(rows[1]["consentHost"], "registry.npmjs.org");
+
+    let refused = agent_install::rpc(&st, "runtime.updates.installAll", &json!({})).await.unwrap_err();
+    assert!(refused.1.message.contains("confirm: true"), "{}", refused.1.message);
+    let reply = agent_install::rpc(&st, "runtime.updates.installAll", &json!({"confirm": true})).await.unwrap();
+    assert_eq!(reply, json!({
+        "started": [],
+        "skipped": [
+            {"provider": "codex", "reason": "running_turn"},
+            {"provider": "opencode", "reason": "needs_consent"},
+        ],
+    }));
+    // Nothing was installed and nothing was queued.
+    assert_eq!(retinue_runtime::managed_entry(&data.join("agents"), "codex").unwrap().version, "0.130.0");
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+#[tokio::test]
+async fn a_second_install_all_joins_the_first() {
+    let _lock = lock().await;
+    let (st, _rx, data) = state_with_data("updates-join");
+    managed_copy(&data, "codex", "0.130.0", "codex.exe");
+    let binary = b"MZ the newer codex".to_vec();
+    let checksum = sha256_hex(&binary);
+    let origin = serve_with(|origin| {
+        let mut routes = codex_release_routes(origin, "0.133.1", &binary, &checksum);
+        // A download slow enough that the second click lands while the first runs.
+        routes[1].1 = Reply::slow(binary.clone());
+        routes
+    })
+    .await;
+    let _origin = Origin::set(&origin);
+    st.db.set_setting(&agent_install::mode_key("codex"), &json!("manage")).unwrap();
+    st.db.set_setting(&agent_install::consent_key("codex"), &json!({"sourceHost": "api.github.com", "version": "0.130.0"})).unwrap();
+    let checked = agent_install::rpc(&st, "runtime.updates.check", &json!({})).await.unwrap();
+    assert_eq!(checked["updates"][0]["blocked"], Value::Null, "{checked}");
+
+    let first = agent_install::rpc(&st, "runtime.updates.installAll", &json!({"confirm": true})).await.unwrap();
+    assert_eq!(first, json!({"started": ["codex"], "skipped": []}));
+    let second = agent_install::rpc(&st, "runtime.updates.installAll", &json!({"confirm": true})).await.unwrap();
+    assert_eq!(second, json!({"joined": true}), "one install-all at a time");
+
+    // The run installs the new copy through the ordinary install path, then
+    // re-checks, which leaves nothing waiting.
+    let settled = wait_for_updates(&st, 0).await;
+    assert!(settled["checkedAt"].as_str().is_some(), "{settled}");
+    let entry = retinue_runtime::managed_entry(&data.join("agents"), "codex").unwrap();
+    assert_eq!(entry.version, "0.133.1");
+    assert_eq!(entry.digest, checksum);
+    // A later press is a new run, not a join.
+    let third = agent_install::rpc(&st, "runtime.updates.installAll", &json!({"confirm": true})).await.unwrap();
+    assert_eq!(third, json!({"started": [], "skipped": []}));
+    let _ = std::fs::remove_dir_all(&data);
 }

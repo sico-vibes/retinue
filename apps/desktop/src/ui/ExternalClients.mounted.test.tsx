@@ -33,7 +33,6 @@ const rows = (): Row[] => [
   { id: 'codex', name: 'Codex', installed: true, state: 'not_connected', configPath: 'C:/Users/you/.codex/config.toml', addedByRetinue: false, error: null },
   { id: 'opencode', name: 'OpenCode', installed: true, state: 'not_connected', configPath: null, addedByRetinue: false, error: null },
   { id: 'cursor', name: 'Cursor', installed: true, state: 'different', configPath: 'C:/Users/you/.cursor/mcp.json', addedByRetinue: false, error: null },
-  { id: 'qwen', name: 'Qwen Code', installed: false, state: 'not_connected', configPath: null, addedByRetinue: false, error: null },
 ]
 
 /** A small daemon: connect and disconnect change the stored rows, as the real one does. */
@@ -55,11 +54,11 @@ describe('Connect coding agents', () => {
       .toEqual([{ id: 'codex', name: 'Codex', installed: true, state: 'not_connected', configPath: null, addedByRetinue: false, error: null }])
     expect(joinNames(['Codex'])).toBe('Codex')
     expect(joinNames(['Codex', 'Cursor'])).toBe('Codex and Cursor')
-    expect(joinNames(['Codex', 'Cursor', 'Qwen Code'])).toBe('Codex, Cursor and Qwen Code')
+    expect(joinNames(['Codex', 'Cursor', 'Grok Build'])).toBe('Codex, Cursor and Grok Build')
   })
 
   it('lists the installed agents with the right action each, and names the missing ones', async () => {
-    daemon()
+    daemon([...rows(), { id: 'grok', name: 'Grok Build', installed: false, state: 'not_connected', configPath: null, addedByRetinue: false, error: null }])
     const view = await mount(<ExternalClients enabled onNotice={() => undefined} onProblem={() => undefined} />)
     expect([...view.querySelectorAll('.mcp-client strong')].map((item) => item.textContent)).toEqual(['Claude Code', 'Codex', 'OpenCode', 'Cursor'])
     expect(button(view, 'Disconnect Claude Code')).not.toBeNull()
@@ -69,7 +68,7 @@ describe('Connect coding agents', () => {
     expect(cursor.querySelector('button')).toBeNull()
     expect(cursor.textContent).toContain('different “retinue” entry')
     expect(view.textContent).toContain('Not found on this computer')
-    expect(view.textContent).toContain('Qwen Code')
+    expect(view.textContent).toContain('Grok Build')
     expect(view.textContent).toContain('Connected · C:/Users/you/.claude.json')
   })
 

@@ -209,8 +209,8 @@ pub(crate) fn config_option<'a>(options: &'a [Value], id: &str) -> Option<&'a Va
 }
 
 /// Whether the session's `mode` option offers this value. OpenCode offers the
-/// `retinue` agent Retinue wrote into its config; Antigravity, Qwen, Cursor and
-/// Grok have no such agent (22 November 2026).
+/// `retinue` agent Retinue wrote into its config; Antigravity and Grok Build have
+/// no such agent (22 November 2026).
 pub(crate) fn offers_mode(options: &[Value], value: &str) -> bool {
     config_option(options, "mode").is_some_and(|mode| option_values(mode).contains(value))
 }

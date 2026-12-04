@@ -21,6 +21,7 @@
     "stage:daemon": "node scripts/stage-daemon.mjs",
     "desktop:dev": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev-windows.ps1",
     "desktop:bundle": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/bundle-windows.ps1",
+    "installer:smoke": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/installer-smoke.ps1",
     "docs:build": "node scripts/docs-library.mjs build",
     "docs:check": "node scripts/docs-library.mjs check",
     "docs:serve": "node scripts/docs-library.mjs serve",

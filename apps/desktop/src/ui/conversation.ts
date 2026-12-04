@@ -258,6 +258,22 @@ export function groupConversationActivity(items: ConversationItem[], live?: bool
   return output
 }
 
+/** The summary's clauses one by one, so the line can give each its icon (owner, 3 December 2026). Same words and order as activitySummary. */
+export function activityClauses(group: ActivityGroup): { kind: 'subagents' | 'commands' | 'tools' | 'searches' | 'files' | 'more' | 'steps'; text: string }[] {
+  const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
+  const clauses = ([
+    ['subagents', group.subagents ? `started ${plural(group.subagents, 'sub-agent', 'sub-agents')}` : ''],
+    ['commands', group.commands ? `ran ${plural(group.commands, 'command', 'commands')}` : ''],
+    ['tools', group.tools ? `used ${plural(group.tools, 'tool', 'tools')}` : ''],
+    ['searches', group.searches ? `searched the web${group.searches > 1 ? ` ${group.searches} times` : ''}` : ''],
+    ['files', group.files ? `edited ${plural(group.files, 'file', 'files')}` : ''],
+  ] as const).filter(([, text]) => text).map(([kind, text]) => ({ kind, text } as { kind: 'subagents' | 'commands' | 'tools' | 'searches' | 'files' | 'more' | 'steps'; text: string }))
+  const shown: { kind: 'subagents' | 'commands' | 'tools' | 'searches' | 'files' | 'more' | 'steps'; text: string }[] = clauses.length > 3 ? [...clauses.slice(0, 3), { kind: 'more', text: `+${clauses.length - 3} more` }] : clauses
+  if (!shown.length) return [{ kind: 'steps', text: plural(group.items.length, 'step', 'steps').replace(/^./, (c) => c.toUpperCase()) }]
+  shown[0] = { ...shown[0], text: shown[0].text[0].toUpperCase() + shown[0].text.slice(1) }
+  return shown
+}
+
 /** "Ran 3 commands · used 2 tools · searched the web · edited 1 file" */
 export function activitySummary(group: ActivityGroup) {
   const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`

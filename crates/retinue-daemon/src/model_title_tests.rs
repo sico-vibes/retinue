@@ -6,9 +6,8 @@
 // a second reply can never do it again; an owner rename, a provider title, a side
 // conversation and `conversations.autoTitle` off all leave the rule title (and
 // start no call); every provider with a clean one-shot request gets one (Claude,
-// Codex, OpenCode, Antigravity, Pi, Qwen, Gemini and Grok), and Cursor, which has
-// none, keeps the rule title; an answer that says nothing keeps it too; and the
-// one prompt carries only the first message and the reply.
+// Codex, OpenCode, Antigravity and Grok Build); an answer that says nothing keeps
+// it too; and the one prompt carries only the first message and the reply.
 //
 // Included into the daemon's own test module, so `state`, `dispatch`, `json!`,
 // `Value`, `Instant`, `Duration`, `PathBuf`, `broadcast`, `EventEnvelope` and
@@ -371,51 +370,6 @@ async fn antigravity_falls_back_to_the_first_low_model_when_families_are_opaque(
 }
 
 #[tokio::test]
-async fn pi_gets_a_title_in_print_mode_with_no_tools() {
-    provider_title_cases(
-        "pi",
-        json!({"models":[
-            {"id":"claude-sonnet-4-5","displayName":"Sonnet"},
-            {"id":"claude-haiku-4-5","displayName":"Haiku"}
-        ]}),
-        "Fix the login redirect",
-        "claude-haiku-4-5",
-        &["--print --no-session --no-tools --no-extensions --thinking off --model"],
-        false, false,
-    ).await;
-}
-
-#[tokio::test]
-async fn qwen_gets_a_title_over_its_stream_json_input() {
-    provider_title_cases(
-        "qwen",
-        json!({"models":[
-            {"id":"qwen3-coder-plus","displayName":"Plus"},
-            {"id":"qwen3-coder-flash","displayName":"Flash"}
-        ]}),
-        "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"Fix the login redirect.\"}\n",
-        "qwen3-coder-flash",
-        &["-p --input-format stream-json --output-format stream-json --no-session-persistence --reasoning-effort low --model"],
-        true, false,
-    ).await;
-}
-
-#[tokio::test]
-async fn gemini_gets_a_title_from_stdin_when_its_runtime_exists() {
-    provider_title_cases(
-        "gemini",
-        json!({"models":[
-            {"id":"gemini-4-neon-high","displayName":"Neon"},
-            {"id":"gemini-3.5-flash-lite","displayName":"Flash Lite"}
-        ]}),
-        "{\"response\":\"Fix the login redirect.\",\"stats\":{}}",
-        "gemini-3.5-flash-lite",
-        &["-o json --skip-trust --model"],
-        false, false,
-    ).await;
-}
-
-#[tokio::test]
 async fn grok_gets_a_title_from_its_prompt_file() {
     provider_title_cases(
         "grok",
@@ -435,7 +389,7 @@ async fn a_new_provider_without_a_cheap_reported_model_keeps_the_rule_title() {
     // No family the catalog recognizes and more than one model: the request is
     // not made, because a title is never worth guessing a model id.
     let (st, _events, stub, _runtime) = title_fixture_for(
-        "pi", "pi-no-cheap",
+        "grok", "grok-no-cheap",
         json!({"models":[{"id":"alpha-pro","displayName":"Pro"},{"id":"beta-max","displayName":"Max"}]}),
     ).await;
     stub.answer("Fix the login redirect");
@@ -443,22 +397,6 @@ async fn a_new_provider_without_a_cheap_reported_model_keeps_the_rule_title() {
     crate::model_title::after_turn(&st, TITLE_SESSION, TITLE_TURN).await;
     tokio::time::sleep(Duration::from_millis(150)).await;
     assert!(stub.calls().is_empty(), "no model, no call");
-    assert_eq!(title_of(&st), RULE_TITLE);
-}
-
-#[tokio::test]
-async fn cursor_has_no_clean_one_shot_and_keeps_the_rule_title() {
-    // Cursor's print mode takes the prompt as a command-line argument only, so
-    // it keeps the rule title rather than put the owner's words in argv.
-    let (st, _events, stub, _runtime) = title_fixture_for(
-        "cursor", "cursor-none",
-        json!({"models":[{"id":"composer-1","displayName":"Composer"},{"id":"gpt-5-mini","displayName":"Mini"}]}),
-    ).await;
-    stub.answer("Fix the login redirect");
-    assert!(crate::model_title::prepare(&st, TITLE_SESSION, TITLE_TURN).await.is_none());
-    crate::model_title::after_turn(&st, TITLE_SESSION, TITLE_TURN).await;
-    tokio::time::sleep(Duration::from_millis(150)).await;
-    assert!(stub.calls().is_empty(), "no call for a provider with no clean one-shot");
     assert_eq!(title_of(&st), RULE_TITLE);
 }
 

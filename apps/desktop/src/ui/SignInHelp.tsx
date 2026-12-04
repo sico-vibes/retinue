@@ -6,6 +6,7 @@ import { useState } from 'react'
 import { Download, LogIn, RefreshCw } from 'lucide-react'
 import { rpc, runtimeTerminal } from '../tauri'
 import { providerBrand } from './providerBrand'
+import { ProviderSignIn, inAppSignInProvider } from './ProviderSignIn'
 import './signInHelp.css'
 import { reasonText } from './errorCopy'
 
@@ -26,6 +27,20 @@ export function needsSignIn(runtime: { authState?: string } | null | undefined):
 export function SignInHelp({ provider, runtimeId, mode = 'login', compact = false, onChecked }: {
   provider: string | null | undefined
   /** The runtime to clear and check again once the user has signed in. */
+  runtimeId?: string | null
+  mode?: 'login' | 'install'
+  compact?: boolean
+  onChecked?: () => void
+}) {
+  // Antigravity and Grok Build sign in inside the app (owner, 3 December 2026); the other
+  // three keep the terminal window.
+  const inApp = mode === 'login' ? inAppSignInProvider(provider) : null
+  if (inApp) return <ProviderSignIn provider={inApp} compact={compact} onSignedIn={onChecked} />
+  return <TerminalSignInHelp provider={provider} runtimeId={runtimeId} mode={mode} compact={compact} onChecked={onChecked} />
+}
+
+function TerminalSignInHelp({ provider, runtimeId, mode = 'login', compact = false, onChecked }: {
+  provider: string | null | undefined
   runtimeId?: string | null
   mode?: 'login' | 'install'
   compact?: boolean

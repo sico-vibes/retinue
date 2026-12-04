@@ -2,7 +2,7 @@ use std::{
     future::Future,
     pin::Pin,
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
     },
     time::Duration,
@@ -15,7 +15,7 @@ use tauri::{async_runtime::JoinHandle, AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Error as UpdaterError, Update, UpdaterExt};
 use url::Url;
 
-use crate::{connection, rpc_call, AppState};
+use crate::{connection, rpc_call, stop_daemon_for_update, AppState};
 
 const CHANNEL_KEY: &str = "updates.channel";
 const AUTO_CHECK_KEY: &str = "updates.autoCheck";
@@ -29,6 +29,10 @@ const BETA_ENDPOINT: &str =
 const STATE_EVENT: &str = "updates-state";
 const AVAILABLE_EVENT: &str = "retinue-update-available";
 const PROGRESS_EVENT: &str = "retinue-update-progress";
+/// The two outcomes of the marker the last silent install left, emitted once
+/// when the window has painted (`announce_startup`).
+const UPDATED_EVENT: &str = "retinue-updated";
+const INCOMPLETE_EVENT: &str = "retinue-update-incomplete";
 
 /// First background check after start, then the schedule below.
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(30);
@@ -184,6 +188,17 @@ pub struct InstallError {
     message: &'static str,
 }
 
+/// What the last start found in the update marker: `updated` or `incomplete`,
+/// with the two versions it names. Content-free, and kept for the whole run so
+/// a Settings page that mounts late can still ask (`updates_startup_outcome`).
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartupOutcome {
+    outcome: &'static str,
+    from: String,
+    to: String,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CheckFailure {
     Network,
@@ -304,6 +319,10 @@ pub struct UpdateService {
     available: Mutex<Option<UpdateInfo>>,
     staged: Mutex<Option<StagedUpdate>>,
     checker: Mutex<Option<JoinHandle<()>>>,
+    /// The marker's verdict for this run, settled in `setup`.
+    startup: Mutex<Option<StartupOutcome>>,
+    /// The startup event goes out once, on the window's first paint.
+    startup_announced: AtomicBool,
 }
 
 impl UpdateService {
@@ -458,12 +477,17 @@ async fn perform_check(
 ) -> Result<Option<Update>, CheckFailure> {
     probe_manifest(channel).await?;
     let endpoint = Url::parse(channel.endpoint()).map_err(|_| CheckFailure::Unavailable)?;
+    let app_for_exit = app.clone();
     let updater = app
         .updater_builder()
         .endpoints(vec![endpoint])
         .map_err(|error| map_updater_error(&error))?
         .version_comparator(|current, release| is_newer_version(&current, &release.version))
         .configure_client(|client| client.timeout(Duration::from_secs(45)))
+        // The plugin runs the installer and then calls `std::process::exit`, which
+        // runs no destructor: the daemon is stopped here instead of being left to
+        // its parent watchdog, and before the installer's own process check.
+        .on_before_exit(move || stop_daemon_for_update(&app_for_exit))
         .build()
         .map_err(|error| map_updater_error(&error))?;
     updater
@@ -569,15 +593,25 @@ async fn download_source(
 }
 
 /// Installs the staged bytes. Without a staged update there is nothing to do.
-pub(crate) async fn install_staged(
+///
+/// `from` is the version now running and `before_install` runs after the phase
+/// event and before the installer, so the update marker is on disk before the
+/// process exits — the order is pinned by a test.
+pub(crate) async fn install_staged<F>(
     sink: &PhaseSink,
     service: &UpdateService,
-) -> Result<(), &'static str> {
+    from: &str,
+    before_install: F,
+) -> Result<(), &'static str>
+where
+    F: FnOnce(&str, &str),
+{
     let Some(staged) = service.take_staged() else {
         return Err("no_update");
     };
     let StagedUpdate { source, info, bytes } = staged;
-    sink.publish(UpdateStateEvent::installing(Some(info.version)));
+    sink.publish(UpdateStateEvent::installing(Some(info.version.clone())));
+    before_install(from, &info.version);
     match source.install(bytes).await {
         Ok(()) => Ok(()),
         Err(failure) => {
@@ -662,6 +696,14 @@ pub async fn updates_phase(app: AppHandle) -> UpdateStateEvent {
     app.try_state::<UpdateService>()
         .map(|service| service.snapshot())
         .unwrap_or_default()
+}
+
+/// The last silent install's verdict, for a page that mounts after the startup
+/// event has gone out (Settings loads its screens on first use).
+#[tauri::command(rename_all = "camelCase")]
+pub async fn updates_startup_outcome(app: AppHandle) -> Option<StartupOutcome> {
+    app.try_state::<UpdateService>()
+        .and_then(|service| service.startup.lock().ok()?.clone())
 }
 
 #[tauri::command(rename_all = "camelCase")]
@@ -826,7 +868,21 @@ pub async fn updates_install(app: AppHandle) -> Result<(), InstallError> {
         }
     }
 
-    match install_staged(&sink, &service).await {
+    match install_staged(
+        &sink,
+        &service,
+        &app.package_info().version.to_string(),
+        |from, to| {
+            // A write failure must not stop the install: quiet mode's only report
+            // of a failure is this file, so say when it is missing and carry on.
+            if let Err(error) = crate::updates_marker::mark(&app, from, to) {
+                eprintln!("Retinue update marker: {error}");
+                crate::log_shell("warn", &format!("the update marker could not be written: {error}"));
+            }
+        },
+    )
+    .await
+    {
         Ok(()) => Ok(()),
         Err(code) => Err(InstallError {
             code,
@@ -883,10 +939,61 @@ pub fn stop_background_checker(app: &AppHandle) {
     }
 }
 
+/// Reads and clears the marker the last install left. Called once from `setup`,
+/// before anything can ask: the file must not outlive one start, whatever it
+/// says. The verdict is kept for the window rather than shown here.
+pub(crate) fn settle_startup(app: &AppHandle) {
+    let Some(service) = app.try_state::<UpdateService>() else {
+        return;
+    };
+    let outcome = match crate::updates_marker::settle(app) {
+        crate::updates_marker::Settle::Absent => None,
+        crate::updates_marker::Settle::Updated { from, to } => Some(StartupOutcome {
+            outcome: "updated",
+            from,
+            to,
+        }),
+        crate::updates_marker::Settle::Incomplete { from, to } => Some(StartupOutcome {
+            outcome: "incomplete",
+            from,
+            to,
+        }),
+    };
+    if let Some(outcome) = &outcome {
+        crate::log_shell("info", &format!("the last update settled: {}", outcome.outcome));
+    }
+    if let Ok(mut slot) = service.startup.lock() {
+        *slot = outcome;
+    };
+}
+
+/// Emits `retinue-updated` or `retinue-update-incomplete` once, when the main
+/// window reports its first paint. Emitting from `setup` would race the front
+/// end: the listener is registered when the page mounts, after setup returns.
+pub(crate) fn announce_startup(app: &AppHandle) {
+    let Some(service) = app.try_state::<UpdateService>() else {
+        return;
+    };
+    if service.startup_announced.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let outcome = service.startup.lock().ok().and_then(|slot| slot.clone());
+    let Some(outcome) = outcome else {
+        return;
+    };
+    let event = if outcome.outcome == "updated" {
+        UPDATED_EVENT
+    } else {
+        INCOMPLETE_EVENT
+    };
+    let _ = app.emit(event, json!({"from": outcome.from, "to": outcome.to}));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
+    use uuid::Uuid;
 
     fn offer(version: &str) -> UpdateInfo {
         UpdateInfo {
@@ -910,6 +1017,9 @@ mod tests {
         download: Result<Vec<u8>, CheckFailure>,
         installs: Arc<AtomicUsize>,
         install_result: Result<(), CheckFailure>,
+        /// Runs inside `install`, so a test can look at what is on disk at the
+        /// moment the installer would start.
+        on_install: Option<Arc<dyn Fn() + Send + Sync>>,
     }
 
     impl FakeSource {
@@ -921,6 +1031,7 @@ mod tests {
                     download,
                     installs: Arc::clone(&installs),
                     install_result: Ok(()),
+                    on_install: None,
                 },
                 installs,
             )
@@ -947,8 +1058,12 @@ mod tests {
         fn install(&self, _bytes: Vec<u8>) -> BoxFuture<Result<(), CheckFailure>> {
             let installs = Arc::clone(&self.installs);
             let result = self.install_result;
+            let on_install = self.on_install.clone();
             Box::pin(async move {
                 installs.fetch_add(1, Ordering::SeqCst);
+                if let Some(on_install) = on_install {
+                    on_install();
+                }
                 result
             })
         }
@@ -1092,17 +1207,59 @@ mod tests {
         tauri::async_runtime::block_on(run_background_cycle(check_with(source), &sink, &service));
         assert_eq!(installs.load(Ordering::SeqCst), 0);
 
-        tauri::async_runtime::block_on(install_staged(&sink, &service)).unwrap();
+        tauri::async_runtime::block_on(install_staged(&sink, &service, "0.1.0-beta.31", |_, _| {}))
+            .unwrap();
         assert_eq!(installs.load(Ordering::SeqCst), 1);
         assert_eq!(service.snapshot().phase, UpdatePhase::Installing);
         assert!(!service.has_staged());
 
         // A second install has nothing staged and must not touch the installer.
         assert_eq!(
-            tauri::async_runtime::block_on(install_staged(&sink, &service)),
+            tauri::async_runtime::block_on(install_staged(&sink, &service, "0.1.0-beta.31", |_, _| {})),
             Err("no_update")
         );
         assert_eq!(installs.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn the_update_marker_is_on_disk_before_the_installer_starts() {
+        let dir = std::env::temp_dir().join(format!("retinue-update-order-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let marker = dir.join(crate::updates_marker::MARKER_FILE);
+
+        let (sink, _seen, service) = harness();
+        let (mut source, _installs) = FakeSource::new("0.2.0-beta.21", Ok(vec![7, 7]));
+        let seen_at_install = Arc::new(Mutex::new(None));
+        source.on_install = Some({
+            let marker = marker.clone();
+            let seen_at_install = Arc::clone(&seen_at_install);
+            Arc::new(move || {
+                *seen_at_install.lock().unwrap() = Some(marker.exists());
+            })
+        });
+        tauri::async_runtime::block_on(run_background_cycle(check_with(source), &sink, &service));
+
+        tauri::async_runtime::block_on(install_staged(
+            &sink,
+            &service,
+            "0.2.0-beta.20",
+            |from, to| crate::updates_marker::mark_in(&dir, from, to).unwrap(),
+        ))
+        .unwrap();
+
+        assert_eq!(*seen_at_install.lock().unwrap(), Some(true), "the marker exists when install runs");
+        let written: Value = serde_json::from_slice(&std::fs::read(&marker).unwrap()).unwrap();
+        assert_eq!(
+            written.get("from").and_then(Value::as_str),
+            Some("0.2.0-beta.20")
+        );
+        assert_eq!(
+            written.get("to").and_then(Value::as_str),
+            Some("0.2.0-beta.21")
+        );
+        assert!(written.get("startedAt").and_then(Value::as_str).is_some());
+        assert_eq!(written.as_object().map(|object| object.len()), Some(3));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

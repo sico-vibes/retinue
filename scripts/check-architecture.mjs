@@ -32,12 +32,10 @@ const CRATE_DEPENDENCIES = {
   'crates/retinue-adapter-codex': ['retinue-agent-core', 'retinue-process'],
   'crates/retinue-adapter-acp': ['retinue-agent-core', 'retinue-process', 'retinue-runtime'],
   'crates/retinue-adapter-opencode': ['retinue-adapter-acp', 'retinue-agent-core'],
-  'crates/retinue-adapter-pi': ['retinue-agent-core', 'retinue-process'],
   'crates/retinue-daemon': [
     'retinue-adapter-acp',
     'retinue-adapter-claude',
     'retinue-adapter-codex',
-    'retinue-adapter-pi',
     'retinue-agent-core',
     'retinue-process',
     'retinue-protocol',

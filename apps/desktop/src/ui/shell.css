@@ -173,17 +173,26 @@
 .update-badge { height: 26px; padding: 0 10px; display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--text-2); border: 1px solid var(--line-strong); border-radius: var(--corner); background: var(--surface-raised); font-size: var(--fs-xs); white-space: nowrap; cursor: default; }
 .update-badge.is-downloading { color: var(--text-1); }
 .update-badge-label { overflow: hidden; text-overflow: ellipsis; }
-.update-ring { flex: 0 0 auto; }
-.update-ring-track { fill: none; stroke: var(--line-strong); stroke-width: 2; }
-.update-ring-value { fill: none; stroke: var(--text-1); stroke-width: 2; stroke-linecap: round; transform: rotate(-90deg); transform-origin: 50% 50%; transition: stroke-dashoffset 160ms ease; }
-.update-ring.is-indeterminate { animation: update-ring-spin 1.1s linear infinite; }
-@keyframes update-ring-spin { to { transform: rotate(360deg); } }
+/* Top-bar update control (owner, 3 December 2026): a real loading bar and its percentage, then
+   "Restart to update" with a restart icon. */
+.header-update { margin-left: auto; display: flex; align-items: center; min-width: 0; }
+.header-update:empty { display: none; }
+.update-badge.is-compact { padding: 0 8px; }
+.update-badge-percent { min-width: 3ch; color: var(--text-2); font-variant-numeric: tabular-nums; text-align: right; }
+.update-bar { position: relative; width: 64px; height: 4px; flex: 0 0 auto; overflow: hidden; border-radius: 2px; background: var(--surface-disabled); }
+.update-badge.is-compact .update-bar { width: 40px; }
+.update-bar > i { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: inherit; background: var(--text-1); transition: width 200ms ease; }
+.update-bar.is-indeterminate > i { width: 35%; animation: update-bar-slide 1.1s ease-in-out infinite; }
+@keyframes update-bar-slide { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+.update-badge-spin { flex: 0 0 auto; animation: update-spin 0.9s linear infinite; }
+@keyframes update-spin { to { transform: rotate(360deg); } }
 .update-badge-button { height: 26px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .update-badge-button.quiet { padding: 0 10px; color: var(--text-2); border: 1px solid var(--line-strong); border-radius: var(--corner); background: transparent; font-size: var(--fs-xs); }
 .update-badge-button.quiet:hover:not(:disabled) { color: var(--text-1); background: var(--surface-hover); }
 @media (prefers-reduced-motion: reduce) {
-  .update-ring.is-indeterminate { animation: none; }
-  .update-ring-value { transition: none; }
+  .update-bar > i { transition: none; }
+  .update-bar.is-indeterminate > i { width: 100%; animation: none; opacity: .55; }
+  .update-badge-spin { animation: none; }
 }
 
 /* ── Conversation ────────────────────────────────────────────────────── */
@@ -544,6 +553,14 @@
 .activity-summary-toggle { height: 26px; padding: 0 8px 0 4px; display: inline-flex; align-items: center; gap: 6px; color: var(--text-3); border: 0; border-radius: var(--corner); background: transparent; font-size: var(--fs-xs); cursor: pointer; transition: color 120ms ease, background 120ms ease; }
 .activity-summary-toggle:hover, .activity-summary.open .activity-summary-toggle { color: var(--text-1); background: var(--surface-hover); }
 .activity-summary-toggle .typing { transform: scale(.8); }
+/* Each clause with its icon, dots between them; the hover surface gets real room (owner, 3 December 2026). */
+.activity-summary-toggle { height: auto; min-height: 28px; padding: 4px 10px 4px 8px; gap: 8px; }
+.activity-summary-clauses { min-width: 0; display: inline-flex; align-items: center; flex-wrap: wrap; column-gap: 0; row-gap: 2px; }
+.activity-summary-clause { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.activity-summary-sep { margin: 0 2px; color: var(--text-3); white-space: pre; }
+.activity-summary-clause > svg { flex: 0 0 auto; opacity: .8; }
+.activity-summary-clause.is-failed { color: var(--status-danger-text); }
+.activity-summary-toggle .working-step + .activity-summary-clauses::before { content: "·"; margin-right: 7px; color: var(--text-3); }
 .activity-steps { margin: 4px 0 0; padding: 0 0 0 10px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; list-style: none; border-left: 1px solid var(--line); animation: activity-open 160ms ease-out both; }
 .activity-steps.flat { padding: 0; border: 0; }
 .activity-step { min-width: 0; }
@@ -592,9 +609,6 @@
 @media (prefers-reduced-motion: reduce) { .message-pending-note { animation: none; } }
 
 /* Live development review: surfaces keep their own foreground. */
-.sidebar-update { margin: 4px 10px 8px; padding: 10px; min-height: 40px; display: flex; align-items: center; gap: 8px; align-self: stretch; border: 1px solid var(--line-strong); border-radius: var(--corner); background: var(--surface-selected-strong); color: var(--text-1); text-align: left; font-size: var(--fs-xs); }
-.sidebar-update > span:not(.update-badge-label) { flex: 1; }
-.sidebar-update small { margin-left: auto; color: var(--text-2); font-size: var(--fs-2xs); }
 .profile-menu .menu-separator { display: block; flex-shrink: 0; min-height: 1px; background: var(--line-strong); margin: 7px 6px; }
 .safe-markdown :not(pre) > code { color: var(--text-1); background: var(--surface-input); border: 1px solid var(--line); border-radius: var(--corner); padding: 1px 4px; }
 .message-code pre code { color: inherit; background: transparent; border: 0; padding: 0; }
@@ -664,18 +678,13 @@
 :root[data-theme="light"] .theme-on-dark { display: none; }
 :root[data-theme="light"] .theme-on-light { display: revert; }
 /* The update arrow at the profile row's right (owner, 9 November 2026). */
-.profile-anchor:has(> .update-arrow) { display: flex; align-items: center; gap: 4px; }
-.profile-anchor:has(> .update-arrow) > .profile-button { flex: 1; min-width: 0; }
-.update-arrow { width: 28px; height: 28px; flex: 0 0 28px; margin-right: 6px; display: grid; place-items: center; padding: 0; color: var(--surface-sidebar, #111); border: 0; border-radius: 50%; background: var(--text-1); cursor: pointer; transition: transform 120ms ease, opacity 120ms ease; }
-.update-arrow:hover { transform: translateY(1px); }
-.update-arrow:disabled { opacity: .6; cursor: default; }
-.update-arrow:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-.update-arrow.is-downloading { color: var(--text-2); background: transparent; cursor: default; }
 
 /* Back to the latest message (owner, 14 November 2026): sits centred just above the composer. */
-.jump-latest { position: absolute; z-index: 3; left: 50%; top: -38px; width: 32px; height: 32px; display: grid; place-items: center; padding: 0; color: var(--text-1); border: 1px solid var(--border-strong, var(--border)); border-radius: var(--corner)); background: var(--surface-raised, var(--surface-2)); box-shadow: var(--shadow-sm, 0 2px 8px rgb(0 0 0 / .18)); transform: translateX(-50%); cursor: pointer; animation: jump-latest-in 160ms ease-out; }
+.jump-latest { position: absolute; z-index: 1; left: 50%; top: -38px; width: 32px; height: 32px; display: grid; place-items: center; padding: 0; color: var(--text-1); border: 1px solid var(--border-strong, var(--border)); border-radius: var(--corner); background: var(--surface-raised, var(--surface-2)); box-shadow: var(--shadow-sm, 0 2px 8px rgb(0 0 0 / .18)); transform: translateX(-50%); cursor: pointer; animation: jump-latest-in 160ms ease-out; }
 .jump-latest:hover { background: var(--surface-selected-strong); }
 .jump-latest:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+/* Owner, 3 December 2026: the button never sits on top of an open menu, popover or dialog. */
+:has(> .composer-box [aria-expanded="true"]) > .jump-latest, body:has([role="dialog"], [role="menu"], [role="listbox"], .sheet-backdrop) .jump-latest { display: none; }
 @keyframes jump-latest-in { from { opacity: 0; transform: translate(-50%, 6px); } }
 @media (prefers-reduced-motion: reduce) { .jump-latest { animation: none; } }
 
@@ -707,3 +716,4 @@
 .activity-thinking > svg { flex: none; opacity: .8; }
 .activity-thinking.settled { margin: 6px 0 2px; }
 .step-retinue-mark { display: inline-block; flex: none; width: 13px; height: 13px; background: currentColor; -webkit-mask: url('../assets/brand/retinue-mark-white.png') center / contain no-repeat; mask: url('../assets/brand/retinue-mark-white.png') center / contain no-repeat; }
+.update-badge.is-updated svg { color: var(--status-ok, var(--status-success)); }

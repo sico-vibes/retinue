@@ -105,9 +105,21 @@
 .update-summary .settings-row-copy strong { font-weight: 500; }
 .update-results { padding: 0 16px 14px; display: grid; gap: 10px; border-top: 0 !important; }
 .update-status { margin: 0; color: var(--text-2); font-size: var(--fs-sm); line-height: 1.5; }
-.update-offer p { margin: 0; color: var(--text-1); font-size: var(--fs-sm); line-height: 1.5; }
-.update-offer p span { color: var(--text-3); }
-.update-notes { margin-top: 4px !important; color: var(--text-2) !important; white-space: pre-wrap; }
+/* The update card (owner, 3 December 2026): version and state, the action, a loading bar with
+   sizes, then the release note rendered as Markdown in its own scrolling area. */
+.update-card { margin: 0 16px 14px; display: grid; border: 1px solid var(--line); border-radius: var(--corner); background: var(--surface-raised); overflow: hidden; }
+.update-card-head { padding: 12px 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.update-card-title { min-width: 0; display: grid; gap: 2px; }
+.update-card-title strong { color: var(--text-1); font-size: var(--fs-sm); font-weight: 600; }
+.update-card-title small { color: var(--text-3); font-size: var(--fs-xs); }
+.update-card-action { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; }
+.update-card-progress { padding: 0 14px 12px; display: grid; gap: 6px; }
+.update-card-bytes { display: flex; justify-content: space-between; gap: 12px; color: var(--text-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.update-card-notes { max-height: 320px; padding: 4px 14px 14px; overflow-y: auto; border-top: 1px solid var(--line); color: var(--text-2); font-size: var(--fs-sm); line-height: 1.6; scrollbar-width: thin; }
+.update-card-notes h2, .update-card-notes h3 { margin: 14px 0 6px; color: var(--text-1); font-family: inherit; font-size: var(--fs-sm); font-weight: 600; }
+.update-card-notes p { margin: 8px 0; }
+.update-card-notes ul, .update-card-notes ol { margin: 4px 0 8px; padding-left: 18px; }
+.update-card-notes blockquote { margin: 8px 0; padding-left: 10px; border-left: 2px solid var(--line-strong); color: var(--text-3); }
 
 .setup-screen { min-width: 0; min-height: 100%; display: grid; place-items: center; padding: 48px 7vw; overflow-y: auto; }
 .setup-content { width: min(640px, 100%); display: grid; gap: 16px; }
@@ -268,3 +280,15 @@
    last rows take its radius, so no highlight shows a square corner. The card itself stays unclipped for open menus. */
 .settings-card > :first-child { border-top-left-radius: inherit; border-top-right-radius: inherit; }
 .settings-card > :last-child { border-bottom-left-radius: inherit; border-bottom-right-radius: inherit; }
+
+/* The update dialog (owner, 3 December 2026, after Codex): asks once, then shows the update running. */
+.update-dialog { width: min(420px, calc(100vw - 32px)); }
+.update-dialog h2 { display: flex; align-items: center; gap: 8px; }
+.update-dialog-body { display: grid; gap: 10px; }
+.update-dialog-body p { margin: 0; color: var(--text-2); line-height: 1.5; }
+.update-dialog-body small { color: var(--text-3); font-size: var(--fs-xs); }
+.update-dialog-impact { color: var(--text-1); }
+.update-dialog-step { display: flex; justify-content: space-between; gap: 12px; color: var(--text-1); font-size: var(--fs-sm); }
+.update-dialog-percent { color: var(--text-2); font-variant-numeric: tabular-nums; }
+.update-bar.update-dialog-bar { width: 100%; height: 6px; }
+.blob-dialog-actions .primary-button svg { margin-right: 6px; vertical-align: -2px; }

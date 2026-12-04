@@ -70,7 +70,11 @@
         "silent": true
       },
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "installerIcon": "../../../assets/icon/retinue.ico",
+        "uninstallerIcon": "../../../assets/icon/retinue.ico",
+        "headerImage": "installer/header.bmp",
+        "sidebarImage": "installer/sidebar.bmp"
       }
     }
   },
@@ -81,7 +85,7 @@
         "https://github.com/sico-vibes/retinue/releases/latest/download/latest.json"
       ],
       "windows": {
-        "installMode": "passive"
+        "installMode": "quiet"
       }
     }
   }

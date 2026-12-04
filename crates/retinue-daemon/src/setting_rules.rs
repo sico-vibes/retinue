@@ -60,9 +60,15 @@ pub(crate) fn validate_setting(k: &str, value: &Value) -> Result<Value, Dispatch
     // (not in `tiers.json`'s `settingsAllowlist`), on by default, and travelling
     // in a backup like any other preference.
     if k == "chat.followUpSuggestions" && !value.is_boolean() { return Err(derr("invalid_argument", "chat.followUpSuggestions requires a JSON boolean", StatusCode::BAD_REQUEST)); }
+    // 3 December 2026: the standing to-do instruction every bot is given. Desktop
+    // only (not in `tiers.json`'s `settingsAllowlist`), on by default, and
+    // travelling in a backup like any other preference.
+    if k == "agents.todoInstruction" && !value.is_boolean() { return Err(derr("invalid_argument", "agents.todoInstruction requires a JSON boolean", StatusCode::BAD_REQUEST)); }
     // 21 November 2026: the install choice per provider, and its "keep this one up
     // to date" switch. The consent record is the installer's alone.
-    if k.starts_with("agents.") { agent_install::validate_setting(k, value)?; }
+    // `agents.todoInstruction` is an owner preference, not an install key, so it
+    // never reaches the installer's validator.
+    if k.starts_with("agents.") && k != "agents.todoInstruction" { agent_install::validate_setting(k, value)?; }
     if k == "delegation.paused" && !value.is_boolean() { return Err(derr("invalid_argument", "delegation.paused requires a JSON boolean", StatusCode::BAD_REQUEST)); }
     if k == "companion.focusMode" && !value.is_boolean() { return Err(derr("invalid_argument", "companion.focusMode requires a JSON boolean", StatusCode::BAD_REQUEST)); }
     if k == "companion.positions" && !valid_companion_positions(value) { return Err(derr("invalid_argument", "companion.positions must map at most 8 display names to {x,y} numbers", StatusCode::BAD_REQUEST)); }

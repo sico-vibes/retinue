@@ -54,9 +54,15 @@ pub const PLAN_TEXT_LIMIT: usize = 300;
 /// The provider's to-do tool, under any of the names it ships as (`TodoWrite` in
 /// Claude Code, `todowrite` in OpenCode). Its rows are marked `plan` in the tool
 /// list so the window can show the task list instead of the tool row.
+///
+/// Retinue's own `update_todos` reaches a provider under its MCP server's name
+/// (`mcp__retinue__update_todos` in Claude Code and Codex, `retinue_update_todos`
+/// elsewhere), so the part after the server name is what is matched: its row is
+/// the same plan row, not a second row beside the list (3 December 2026).
 pub fn is_plan_tool(name: &str) -> bool {
     let name: String = name.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_lowercase()).collect();
-    matches!(name.as_str(), "todowrite" | "todo" | "todos" | "updatetodos" | "writetodos" | "updatetodo")
+    let bare = name.rsplit_once("retinue").map_or(name.as_str(), |(_, tail)| tail);
+    matches!(bare, "todowrite" | "todo" | "todos" | "updatetodos" | "writetodos" | "updatetodo")
 }
 
 /// The steps in a provider's `{content, status}` array: Claude Code's `TodoWrite`
@@ -1646,7 +1652,11 @@ mod plan_tests {
         for name in ["TodoWrite", "todowrite", "todo_write", "Write Todos", "updateTodos"] {
             assert!(is_plan_tool(name), "{name}");
         }
-        for name in ["Edit", "todowrite_file", "read", "Task"] {
+        // Retinue's own `update_todos`, under the MCP server's prefix.
+        for name in ["mcp__retinue__update_todos", "retinue_update_todos", "update_todos"] {
+            assert!(is_plan_tool(name), "{name}");
+        }
+        for name in ["Edit", "todowrite_file", "read", "Task", "retinue_update_todos_and_more"] {
             assert!(!is_plan_tool(name), "{name}");
         }
     }

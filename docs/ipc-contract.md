@@ -274,6 +274,8 @@ Names and shapes come from the package reports (`docs/FIX39_P<n>_REPORT.md`) and
 
 **Merge proposals** (P10). A coding task that shares its repository with another working task runs in its own git worktree, beside the repository, on a `retinue/<slug>` branch. A researcher-tagged or researcher-role bot never gets one. When the task completes, a proposal of kind `merge` offers the merge. `proposal.decide` with `approve` merges (fast-forward, else a merge commit; never forced) and removes the copy and branch. `reject` keeps the branch unless `discard: true` is sent, which removes the copy and branch. Merge and discard are refused while the task is still working, and a dirty main checkout refuses a merge with the proposal left pending. Remote devices with operator tier can send `discard` when approvals from remote are on (see [remote/THREAT_MODEL.md](remote/THREAT_MODEL.md) §14).
 
+**Auto-merge per repository** (3 December 2026). An owner may let one repository merge its finished task copies without a card. `proposal.autoMerge.get {repo}` answers `{repo, enabled}`; `proposal.autoMerge.set {repo, enabled, confirm}` writes it and answers the same shape. Turning it on needs `confirm: true` (a plain refusal otherwise), and `repo` must be the root of a real git repository where Retinue has made a task copy (the same `<repo>-retinue` family the merge checks). Entries live in the `proposal.autoMerge` setting, one per normalized repository path, and never travel in a backup. With it on, `after_task_turn` tries the merge an approved card runs: a fast-forward or a clean merge commit on a clean base merges, removes the copy and posts one note, `Merged automatically: <task> into <base> (<summary>).`, in the CEO conversation, with no proposal record. A conflict, a dirty base or any other error posts the card as before, its detail saying auto-merge could not merge it cleanly. Nothing is ever pushed, and a bypass conversation changes none of this. The event is `proposal.autoMerge.changed {repo, enabled}`.
+
 **Manager tool set** (P5, P7). These are tools on the local MCP bridge, not daemon RPC methods, and ordinary bots do not get them. Read tools need no approval: `list_blobs`, `read_blob`, `list_projects`, `read_project`, `project_status`, `list_conversations`, `read_conversation` and `get_conversation_permission`. Change tools create a proposal that waits for owner approval: `propose_bot`, `update_blob` (name, description, role, instructions, tags, look, model, effort and permission; never Full access), `propose_project`, `update_project`, `assign_task` (a brief, a done goal and a report-back are required), `message_blob`, `start_conversation`, `open_conversation` and `set_conversation_permission` (only `ask` or `auto`, and only for a side conversation the Manager started). `ask_user` is unchanged. Proposal kinds now stored are `bot`, `project`, `task`, `open`, `permission`, `merge`, plus the FIX36 `playbook` and `profile`. Decisions emit `proposal.changed {id,kind,sessionId,status,result,decidedAt}` with `status` `approved`, `rejected` or `expired`, and `permission.resolved`.
 
 **Tool steps** (P2). A tool step may carry a short `label`, and a `pattern`, `url` or `path` where the provider gave one. Remote devices do not receive these fields by default (see [remote/PROTOCOL.md](remote/PROTOCOL.md) §7).
@@ -617,7 +619,7 @@ The execution snapshot RPCs use `invalid_argument` for malformed IDs, cursors, o
 - `session.replaced` reports that the provider's conversation context changed. Its payload is `{"sessionId","reason","contextLost"}`, where `reason` is `compaction` or `fresh_session` and `contextLost` is true only when earlier context is gone. It is informational; the persisted `message.completed` notice carries the user-facing copy and `session.context.reset` still clears the context meter for a lost context.
 - The daemon's startup/no-progress watchdog is 45 seconds for a conversation's first turn and 180 seconds for a turn that resumes an existing provider session (a stored provider session id and at least one delivered prompt); after the first semantic activity, its semantic-inactivity watchdog is 300 seconds. These are Retinue product choices, not provider CLI facts. Expiry fails the turn with `failureClass: timeout` and closes the adapter session, which kills its owned process tree. The error names the window that ran out.
 - Resume-time context overflow emits `session.context_exhausted` with the safe message and retirement offer; it does not clear the provider-session ID.
-- `session.plan` is the bot's own task list for a turn: `{"sessionId","turnId","items","updatedAt"}`, where `items` is `[{"text","status"}]` and `status` is `pending`, `in_progress` or `completed`. The list is the whole list on every event (replace, never patch; an empty list clears it), comes from the provider's own to-do mechanism (Claude Code's `TodoWrite`, Codex's `turn/plan/updated`, OpenCode's ACP `plan` update or `todowrite` call), and is stored on the turn as `turns.data.plan`, so `session.get` returns `plan: {items, updatedAt}` on the turn rows and a reopened conversation shows the last list. The provider's to-do tool step is still recorded as a tool row, with `kind: "plan"`, so a window can show the list instead of the row. It is never message text, and a task list holds no host path.
+- `session.plan` is the bot's own task list for a turn: `{"sessionId","turnId","items","updatedAt"}`, where `items` is `[{"text","status"}]` and `status` is `pending`, `in_progress` or `completed`. The list is the whole list on every event (replace, never patch; an empty list clears it), comes from the provider's own to-do mechanism (Claude Code's `TodoWrite`, Codex's `turn/plan/updated`, OpenCode's ACP `plan` update or `todowrite` call) or from Retinue's `update_todos` tool (3 December 2026), and is stored on the turn as `turns.data.plan`, so `session.get` returns `plan: {items, updatedAt}` on the turn rows and a reopened conversation shows the last list. The provider's to-do tool step is still recorded as a tool row, with `kind: "plan"`, so a window can show the list instead of the row; Retinue's `update_todos` row is marked the same way. It is never message text, and a task list holds no host path.
 
 ## Wave 14: Retinue MCP
 
@@ -703,11 +705,11 @@ A conversation moves by being **pulled**: the machine that wants it asks the mac
 
 `runtime.list` rows for Codex gain `protocol: {pinned, installed, match}`: `pinned` is the `VERSION` the adapter was checked against, `installed` is what `codex --version` reported (`null` when it reported nothing), and `match` is whether the two are equal. Rows for other providers have `protocol: null`. A mismatch is not a refusal: the agent runs, and `doctor.run` adds one `warn` row, `runtime.<id>.protocolSchema`, with the sentence "Codex x is newer than the version Retinue was checked against (y)." (or "is not the version ..." when the installed CLI is older). The row carries no fix, because nothing needs fixing.
 
-## Phase 5, section 3: Gemini CLI and Qwen Code over ACP
+## Phase 5, section 3: Antigravity and Grok Build over ACP
 
-`crates/retinue-runtime/src/providers.rs` holds one table of the ACP providers Retinue discovers and runs: `{provider, displayName, command, args, signInCommand, installHint}`. Today that is `gemini` (Gemini CLI, `gemini --acp`) and `qwen` (Qwen Code, `qwen --acp`); both CLIs still accept `--experimental-acp` but deprecate it in favour of `--acp`. OpenCode is not a row: it keeps its own discovery, credential read and the `acp` subcommand, and its behaviour is unchanged. `retinue_runtime::is_acp_provider` is the one answer for "does this provider speak ACP" (OpenCode plus the rows), and `acp_launch_args` is the one answer for how to launch it (`acp` for OpenCode, `--acp` for a row).
+`crates/retinue-runtime/src/providers.rs` holds one table of the ACP providers Retinue discovers and runs: `{provider, displayName, command, args, signInCommand, installHint}`. Today that is `antigravity` (Antigravity, `agy acp`) and `grok` (Grok Build, `grok agent stdio`). Gemini CLI (3 November 2026) and Qwen Code and the old Cursor CLI (`agent acp`, replaced by Grok Build) were removed on 3 December 2026 and are no longer rows. OpenCode is not a row: it keeps its own discovery, credential read and the `acp` subcommand, and its behaviour is unchanged. `retinue_runtime::is_acp_provider` is the one answer for "does this provider speak ACP" (OpenCode plus the rows), and `acp_launch_args` is the one answer for how to launch it (`acp` for OpenCode and Antigravity, `agent stdio` for Grok Build).
 
-A provider in the table is discovered like the others — not installed means not listed, an installed CLI whose `--help` does not mention ACP is kept as an error row and retried — and then runs through the existing ACP adapter: sessions, turns, tools, approvals and the models `session/new` reports, with no adapter code of its own. `runtime.list` rows carry `protocolFamily: "acp"`; `runtime.capabilities` gives the same honest row OpenCode gets by the same adapter code (`model`, `thinking` and `instructions` from the session, no `serviceTier`, no `steer`), and `thinking` stays behind its execution gate until a real CLI is verified. `agent.create` and bot proposals accept both new providers; attachments and images are accepted for them as for OpenCode; a sign-in failure names the table's own command (`run gemini in a terminal and sign in there`).
+A provider in the table is discovered like the others — not installed means not listed, an installed CLI whose `--help` does not mention ACP is kept as an error row and retried — and then runs through the existing ACP adapter: sessions, turns, tools, approvals and the models `session/new` reports, with no adapter code of its own. `runtime.list` rows carry `protocolFamily: "acp"`; `runtime.capabilities` gives the same honest row OpenCode gets by the same adapter code (`model`, `thinking` and `instructions` from the session, no `serviceTier`, no `steer`), and `thinking` stays behind its execution gate until a real CLI is verified. `agent.create` and bot proposals accept both providers; attachments and images are accepted for them as for OpenCode; a sign-in failure names the table's own command (`run agy acp --login in a terminal and sign in there`).
 
 No new RPC, no tier change, nothing on the Retinue MCP. Capability rows for an unknown provider stay `false`: nothing is claimed about a coding agent Retinue cannot run.
 
@@ -796,7 +798,26 @@ An account is a named config folder for one provider. The default account is the
 
 **Bots.** `agent.accountId` is a string or `null`, through `agent.create` and `agent.update` and readable in `agent.list`. An id that does not exist, or that belongs to another provider than the bot's runtime, is `invalid_argument`. It never travels in a backup (`backup::export_bot` is an allowlist that does not name it) or in a handoff, which carries that same bot export: a restored or moved bot gets `null` and lands on the default account. At spawn the account's variables join `options.env` beside `customEnv`; `options.env` is part of the shared-process key in the Codex and ACP adapters, so two bots on different accounts get separate provider processes, and Claude spawns per conversation anyway.
 
-### Custom models (31 October 2026)
+### In-app sign-in for Antigravity and Grok Build (3 December 2026)
+
+The owner decided on 3 December 2026 that Settings may start the vendor's own login command as a daemon child and read its output for **one thing only**: the sign-in link on the vendor's host and, for a device code, the short code beside it. The credential stays the CLI's own; Retinue never reads a token. Code: `crates/retinue-daemon/src/signin.rs`. Threat model: `docs/remote/THREAT_MODEL.md` section 27. Only `antigravity` (`agy acp --login`, needs a pasted code) and `grok` (`grok login --device-auth`, device code, finishes in the browser) are served; Claude Code, Codex and OpenCode keep the terminal window and answer `invalid_argument`.
+
+Every reply is the flow's current shape:
+
+```
+{ flowId, provider, phase, needsCode, url: string | null, userCode: string | null, expiresAt, reason? }
+```
+
+`phase` is `starting`, `waiting`, `verifying`, `succeeded`, `failed` (`reason` is `no_link`, `exited` or `not_signed_in`), `expired` or `cancelled`. `expiresAt` is RFC 3339. The event `account.signIn.changed` carries exactly `{provider, flowId, phase}`: it never carries the URL, the code or any other output.
+
+- **`account.signIn.start {provider}`** spawns the CLI in its own process tree, through `retinue_process::prepare_command`, with piped stdin/stdout/stderr and no shell, using the executable and environment the runtime already resolved for that provider. It answers the shape at once; a second start while a flow runs for that provider answers the running flow. If no accepted HTTPS link arrives within 30 s the flow is `failed` with `reason: no_link`.
+- **`account.signIn.submit {flowId, code}`** (Antigravity only) trims the code (1 to 512 printable characters, no control characters), writes it once to the child's stdin with a newline, and answers `verifying`. The code is never stored and never appears in an error.
+- **`account.signIn.cancel {flowId}`** terminates the child's whole tree and answers `cancelled`.
+- **`account.signIn.status {flowId}`** answers the current shape, for a window that reconnected.
+- A CLI that exits 0 is **not** success on its own: the daemon runs the provider's ACP `initialize` + `session/new` probe and answers `succeeded` only when a session opens, otherwise `failed` with `reason: not_signed_in`. A non-zero exit is `failed` with `reason: exited`; the whole flow is killed at 300 s as `expired`. On success the runtime row's `authState` becomes `authenticated`, the catalog cache is cleared, and the existing `runtime.changed` event tells the window to read the row again.
+- All four methods are `tiers.json` class `never` with exact rows, and `account.signIn.changed` is `drop` for every device.
+
+
 
 A custom model is a name the owner typed for a model a provider's catalog does not list. Table `custom_models(id, provider, model_id, label, efforts_json, created_at)` in `crates/retinue-storage/src/phase5.rs`, unique on `(provider, model_id)`. It holds no secret, never enters a catalog cache, and a restored one is just a name.
 
@@ -842,7 +863,10 @@ A bot can start up to five helpers at once, each on a model of its own. A sub-bo
 
 ## Providers: main providers always on, the rest behind switches (11 November 2026)
 
-Claude Code, Codex and OpenCode are the **main** providers and are always on. Every other provider Retinue knows (Qwen Code, Cursor CLI, Grok CLI, Antigravity) is **optional** and off until the owner turns it on in Settings. The one table of providers is still `crates/retinue-runtime/src/providers.rs` (`discovery_ids`, `MAIN_PROVIDERS`, `is_main_provider`, `optional_providers`); the rule and the one-time upgrade live in `crates/retinue-daemon/src/provider_gate.rs`.
+Claude Code, Codex and OpenCode are the **main** providers and are always on. The two optional providers (Owner decision, 3 December 2026) are **Antigravity** (`agy`) and **Grok Build** (`grok`), off until the owner turns them on in Settings. Every other coding agent was removed: Pi, Qwen Code, Gemini CLI and the old Cursor CLI are no longer discovered, offered or run. The one table of providers is still `crates/retinue-runtime/src/providers.rs` (`discovery_ids`, `MAIN_PROVIDERS`, `is_main_provider`, `optional_providers`); the rule and the one-time upgrade live in `crates/retinue-daemon/src/provider_gate.rs`, and `crates/retinue-daemon/src/retired.rs` holds what remains of the removed ids.
+
+- **A removed provider's bot is never deleted or moved.** Its saved runtime row is retired by discovery, so it leaves the roster, and `agent.list`, `agent.get` and `app.snapshot` add `runtimeAvailable: false`, `runtimeReason` ("This agent is no longer supported. Choose Claude, Codex, OpenCode, Antigravity or Grok Build in the bot's settings.") and `removedProvider` to that bot's row. Creating a bot on one, switching a bot onto one or hiring onto one is `invalid_argument` with the same sentence. A backup import binds such a bot to its saved retired row where the machine has one, so it lands listed as unavailable rather than being refused; where the machine has no row at all it is skipped, exactly as any provider this machine does not have.
+- **The Pi keys Retinue held are gone.** No `pi.*` method, event, page, key entry or adapter crate remains. At startup `retired.rs` deletes only Retinue's own `Retinue/pi/<provider>` entries in the secret store, once (marker `migration.piKeysRemoved`), and never reads or touches Pi's own `auth.json`.
 
 - **The switch is the existing list.** `runtimes.disabled` holds provider ids and runtime ids, exactly as before; `settings.set` is still desktop-only (`never` remotely). There is no key per provider, so the Coding agents page and a Providers page cannot disagree.
 - **Main providers cannot be switched off.** `settings.set {key: "runtimes.disabled"}` refuses a value that names `claude`, `codex` or `opencode` with `invalid_argument` and the sentence "Claude Code is always on and cannot be turned off. Turn off one installed copy instead." (the provider's display name, so `Codex` and `OpenCode` too). A list stored by an older install or carried by a backup is filtered when it is read, so a main provider is never off. One installed copy is still switched off by its **runtime id**, which is what the Coding agents page sends for a single copy.
@@ -986,7 +1010,9 @@ The owner can bring conversations written by Claude Code, Codex or OpenCode on t
 
 **Where the window gets everything.** The scan and the roll-up are read-only; nothing is written before the owner confirms the "who" step. `import.distribute` suggests, `import.apply` writes, `import.continue` links. A paired phone at viewer reads an imported conversation like any other, and its summary's `imported` says where it came from; no device may scan, apply, assign, hire or continue, and no method may run on another machine.
 
-## Section C: Pi as a coding agent, and the keys Retinue holds for it (16 November 2026)
+## Section C: Pi as a coding agent, and the keys Retinue holds for it (16 November 2026) — retired 3 December 2026
+
+> **Retired 3 December 2026 (owner decision):** Pi is removed end to end. The adapter crate, `crates/retinue-daemon/src/pi.rs`, the `pi.*` methods, the `tiers.json` rows, the settings page and the preview fixtures are gone; a stored bot on Pi keeps its conversations and is listed as unavailable with the plain reason; `crates/retinue-daemon/src/retired.rs` deletes Retinue's own `Retinue/pi/<provider>` entries once at startup. The text below is kept for the record only.
 
 Owner amendment of 16 November 2026 (`AGENTS.md`) and the contract in `docs/plans/vault-channels-pi.md` section C. Pi is `@earendil-works/pi-coding-agent` (MIT, 1.5.2 on 16 November 2026), started as `pi --mode rpc`: JSONL commands on stdin, one `response` per command, and session events on stdout (`docs/rpc.md`, `docs/rpc-commands.md`, `docs/json.md` in that package). Code: `crates/retinue-adapter-pi/` (the adapter and `protocol.rs`), `crates/retinue-daemon/src/pi.rs` (the keys), `crates/retinue-runtime/src/providers.rs` (the provider row).
 
@@ -1020,6 +1046,8 @@ Five additions from the nod research (`docs/research/n8n-nod/08-agent-experience
 **Memory recall before a turn (idea 3).** On a turn that started from something the owner sent (`PromptOrigin::User`, `Queue`, `QuestionAnswer` or `Mcp`; never a teammate's brief or an unattended run), `memory::recall_for_prompt` word-searches the bot's visible notes (`memory_fts`, each message word OR-ed, ranked by `bm25`) and appends up to 3 notes in a `<retinue_memory_now>` block, 1,200 characters at most, headed as evidence rather than instructions. It is a per-turn prompt suffix like the catalog: it never changes the instruction hash, is never persisted, and is not re-sent while the same selection (the same ids) is unchanged.
 
 **A plan that outlives one turn (idea 4).** Every `AgentEvent::PlanUpdated` now writes the plan on the conversation as well as on the turn: `sessions.data.plan = {items, updatedAt, turnId}` (replaced whole; an empty list removes it). The session DTO (`session.get`, `app.snapshot`, and every `session_detail`) carries `plan` while it has one and **omits the key when it does not**. `session.plan` keeps its event shape. A turn whose conversation holds a plan from an *earlier* turn with an unfinished item carries it in a `<retinue_plan>` block (`[x]` done, `[~]` in progress, `[ ]` pending, 20 items and 800 characters at most), so the bot continues its own list instead of starting again.
+
+**The to-do tool every coding agent has (3 December 2026).** `update_todos {items: [{text, status}], sessionId?}` on the team bridge replaces the caller's list for the turn running now, with the same `turns.data.plan`, `sessions.data.plan` and `session.plan {sessionId, turnId, items, updatedAt}` a provider's own to-do tool produces, so the window's task list needs no change. `items` is the whole list: at most 30 steps, each `text` 1 to 200 characters and `status` one of `pending`, `in_progress`, `completed` (`inProgress` and `complete` are normalized; anything else is refused with a tool error naming the step); an empty list clears the list, and an unknown field anywhere is refused. It is offered to every bot, an unattended run included, and refused with no turn running in that conversation. A `sessionId` naming another conversation is refused, so one bot's token cannot rewrite another's list. The answer is one short line ("Saved 3 steps."). Its own tool row is `kind: "plan"` like the providers' rows (`is_plan_tool` matches the name under the MCP prefix), so it is not a second, noisy row beside the list. The same turn is given one paragraph (under 80 words) naming the agent's own tool: `TodoWrite` on Claude Code, `update_plan` on Codex, `todowrite` on OpenCode, and "your own plan tool if it has one, otherwise Retinue's `update_todos`" on Antigravity, Grok and any provider without one. `agents.todoInstruction` (a boolean, absent means on) turns the paragraph off for every bot; a bot whose own instructions already ask for a list is not told twice.
 
 **The docs tools (idea 6).** `search_docs {query}` and `read_doc {path, offset?}` read the app's own documentation library (`docs/library/content`, 27 pages embedded in the daemon with `include_str!`), offline and with no network. A search returns at most 5 pages, each with one matching line and its number; a read returns at most 200 lines from `offset`. Both are offered to every bot, automation runs included, and both say the pages describe shipped behaviour, not the state of the machine. `docs_search::tests::the_embedded_pages_match_the_library` fails when a page is added to the library without a line in the embedded list.
 
@@ -1067,7 +1095,8 @@ After a turn completes, the composer may show one greyed suggestion of the next 
 
 - **Claude** runs `claude -p --output-format json --permission-mode default --no-session-persistence` with the cheap model the runtime reports (a Haiku alias, when its catalog names one). This is the same one-shot call the adapter's catalog probe already makes, and it keeps no session.
 - **Codex** runs `codex exec --ephemeral --sandbox read-only --skip-git-repo-check -C <temp> --output-last-message <temp> -`, with `--ephemeral` so no session files are kept. The temp answer file is deleted at once.
-- **OpenCode, the other ACP providers and Pi** answer nothing: OpenCode's `run` has no stdin form and a prompt in `argv` would break the stdin rule, and the others have no clean one-shot side session. The feature simply produces no suggestion for those conversations.
+- **OpenCode** runs `opencode run --format json --archived --standalone` with the prompt on stdin.
+- **Antigravity** runs `agy --print` over its stream-json input. **Grok Build** has a one-shot (`--prompt-file`, which keeps the prompt off the command line) but stays off in `SUGGESTION_PROVIDERS` until it is proven on the owner's machine, so it produces no suggestion yet. Cursor, Pi, Qwen and Gemini were removed with their providers on 3 December 2026.
 
 The answer is normalised to one line (quotes and a leading label trimmed, `NONE` treated as no suggestion) and cut to 200 characters. Usage is recorded only when the CLI reports token numbers, against the turn it followed and with `source: "suggestion"`; it is never estimated.
 
@@ -1117,7 +1146,7 @@ of the publisher's digest and nothing more. No URL is ever returned.
   is a boolean, off by default; `settings.set` accepts both keys and refuses
   `agents.<provider>.consent`, which the installer writes itself with
   `{ version, digest, sourceHost, at }`.
-- **Link providers.** Cursor, Grok, Antigravity and Qwen have no settled digest
+- **Link providers.** Grok Build and Antigravity have no settled digest
   story in this version: the plan answers `mode: "link"`, `supported: false` and
   the publisher's `page`, and `runtime.install` refuses with that sentence.
 - **Consent.** `runtime.install` requires `confirm: true` and the `version` and
@@ -1144,6 +1173,31 @@ of the publisher's digest and nothing more. No URL is ever returned.
 bytesTotal }` on every phase change and at most every 500 ms while downloading.
 Phases: `downloading`, `checking`, `installing`, `done`, `failed`, `cancelled`.
 No path, no URL, no file content.
+
+**Updates (3 December 2026).** A line above the section lists every installed CLI
+that has a newer release, and one button installs them all.
+
+| Method | Params | Answer |
+|---|---|---|
+| `runtime.updates.list` | `{}` | `{ checkedAt, updates }` from the last check, read from memory: no request leaves the host, and before a check the list is empty with `checkedAt` null. |
+| `runtime.updates.check` | `{}` | Runs the check now (every installed provider, three at a time, 30 seconds each) and answers the same shape. |
+| `runtime.updates.installAll` | `{ confirm: true }` | `{ started: [provider], skipped: [{ provider, reason }] }`, or `{ joined: true }` while one is already running. |
+
+A row is `{ provider, displayName, installedVersion, latestVersion, mode,
+canUpdate, blocked, consentHost? }`; only an installed provider with a newer
+version appears. `blocked` is `null`, `running_turn`, `needs_consent`,
+`no_source` or `unsupported`. `canUpdate` says Retinue has a way to install it at
+all; `blocked` says why it cannot be installed now. `consentHost` is the host a
+consent card would name and is present only for `needs_consent` (a stored consent
+for a different host, or none yet). A provider whose publisher cannot be read is
+left out of the list, never reported as up to date. `installAll` runs the listed
+installs one after another through `runtime.install` itself, with the version and
+digest the check read, so the progress events, the receipt and the consent record
+are unchanged; it skips any provider with a running turn and any without consent
+for its host, and re-checks when the run ends. The check also runs five minutes
+after start and every six hours whether or not keep-up-to-date is on. In
+`tiers.json` the list is `read` at `viewer`, the check and installAll are `never`,
+and `runtime.updates.changed { count }` is `drop`.
 
 **The rules.** HTTPS only from `downloads.claude.ai`, `registry.npmjs.org`,
 `api.github.com`, `github.com` and GitHub's two release-asset hosts; redirects only

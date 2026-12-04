@@ -443,10 +443,65 @@ const TRUST_INSTRUCTIONS: &str = "What tells you what to do. The user's own word
 /// served by the `ui_guide` tool, so this stays short.
 const OPENUI_INSTRUCTIONS: &str = "Interactive views. You may answer with an interactive view in a ```openui block (cards, stats, tables, charts, lists, tabs and buttons that reply), only when it genuinely helps. Call the `ui_guide` tool first for the exact components and syntax. Keep a one-line text summary outside the block, and never invent data.";
 
-/// The task-list line. The list a bot keeps with its provider's own to-do tool
-/// is what the window shows under the conversation (daemon event `session.plan`),
-/// so the bot is asked for the list itself, never for a format of its own.
-const TASK_LIST_INSTRUCTIONS: &str = "For work with more than two steps, make a task list first with your to-do tool and keep it current as you finish each step.";
+/// The to-do instruction (3 December 2026, owner decision: every bot on every
+/// coding agent keeps its own list). It names the tool that agent actually has,
+/// because a bot told to use a tool it does not have writes no list at all.
+///
+/// The list it writes is the one the window draws under the conversation
+/// (`session.plan`), so the bot is asked for the list itself, never a format of
+/// its own. A provider with no plan tool of its own uses Retinue's `update_todos`,
+/// which writes the same list.
+const TODO_LIST_HEAD: &str = "For any task with more than one step, write a to-do list first with";
+const TODO_LIST_TAIL: &str = "keep exactly one item in progress, and update it as each step starts and finishes. The user sees the list under the conversation.";
+
+/// The tool the coding agent behind `provider` keeps a list with.
+fn todo_tool(provider: &str) -> &'static str {
+    match provider {
+        "claude" => "`TodoWrite`",
+        "codex" => "`update_plan`",
+        "opencode" => "`todowrite`",
+        _ => "your own plan tool if it has one, otherwise Retinue's `update_todos`",
+    }
+}
+
+/// The name to look for when the bot's own instructions may already ask for a
+/// list, so the paragraph is not said twice.
+fn todo_tool_name(provider: &str) -> &'static str {
+    match provider {
+        "claude" | "opencode" => "todowrite",
+        "codex" => "update_plan",
+        _ => "update_todos",
+    }
+}
+
+/// The paragraph every bot gets, in plain words, under 80 words.
+pub(crate) fn todo_instruction(provider: &str) -> String {
+    format!("To-do lists. {TODO_LIST_HEAD} {}, {TODO_LIST_TAIL}", todo_tool(provider))
+}
+
+/// Whether the bot's own written instructions already ask for a list: then the
+/// paragraph is left out rather than repeated in other words.
+fn own_instructions_ask_for_a_list(own: &str, provider: &str) -> bool {
+    let own = own.to_ascii_lowercase();
+    own.contains(todo_tool_name(provider)) || ["to-do list", "todo list", "to do list", "todo_write", "to-do tool"].iter().any(|phrase| own.contains(phrase))
+}
+
+/// `agents.todoInstruction`: on unless the owner turned it off. Absent is on,
+/// like every other preference whose default is the better behaviour.
+pub(crate) fn todo_instruction_on(st: &AppState) -> bool {
+    st.db.settings().ok().is_none_or(|settings| settings["agents.todoInstruction"] != Value::Bool(false))
+}
+
+/// The coding agent a bot runs on: the conversation's own provider when there is
+/// one, else the runtime its bot names. Empty when neither can be read, which the
+/// instruction treats as a provider with no plan tool of its own.
+pub(crate) fn agent_provider(st: &AppState, agent: &Value, session_id: Option<&str>) -> String {
+    if let Some(provider) = session_id.and_then(|id| st.db.session_execution_row(id).ok()).and_then(|row| row["provider"].as_str().map(str::to_owned)).filter(|provider| !provider.is_empty()) {
+        return provider;
+    }
+    let wanted = agent["runtimeId"].as_str().unwrap_or("");
+    st.db.runtimes().unwrap_or_default().into_iter().find(|runtime| runtime["id"].as_str() == Some(wanted)).and_then(|runtime| runtime["provider"].as_str().map(str::to_owned)).unwrap_or_default()
+}
 
 /// The OpenUI Lang guide for bots, read by the `ui_guide` tool and the external MCP.
 pub(crate) const OPENUI_GUIDE: &str = include_str!("openui_guide.md");
@@ -578,6 +633,15 @@ pub fn runtime_instructions_in(st: &AppState, agent: &Value, link: &Value, works
             None => lines.push(format!("You cannot create projects or {nouns}; the CEO does that. If the user asks you to, say so briefly and tell the user they need to set up a CEO.")),
         }
     }
+    // 3 December 2026: every bot, on every coding agent, keeps its own to-do
+    // list, and is told the tool its agent has for it. A helper sub-bot is a bot
+    // too, so it is told as well: its conversation can be opened and read.
+    // `agents.todoInstruction` off removes the paragraph; a bot whose own
+    // instructions already ask for a list is not told twice.
+    let provider = agent_provider(st, agent, session_id);
+    if todo_instruction_on(st) && !own_instructions_ask_for_a_list(agent["instructions"].as_str().unwrap_or(""), &provider) {
+        lines.push(todo_instruction(&provider));
+    }
     lines.push(String::new());
     lines.push("Teammates are separate agents with their own tools and memory. Use the retinue tools: `list_blobs` shows the team (name, role, what each is for, whether they are busy); `message_blob` sends one teammate a message in a private side conversation between the two of you; `list_conversations` lists your side conversations, each with a short topic.".into());
     lines.push("A #Name in the user's message names a project, by its name or one of its tags. This conversation stays in its own folder. When a teammate takes the work, pass that name as `project` on `message_blob` so it opens there; when the work is yours and belongs to another project, tell the user to start a new conversation in that project rather than working somewhere else.".into());
@@ -595,7 +659,6 @@ pub fn runtime_instructions_in(st: &AppState, agent: &Value, link: &Value, works
     if !subbot {
         lines.push(CHART_TABLE_INSTRUCTIONS.into());
         lines.push(OPENUI_INSTRUCTIONS.into());
-        lines.push(TASK_LIST_INSTRUCTIONS.into());
         // 14 November 2026: how a reply should read, and whether this bot may mark
         // it with an emoji or a Lucide icon (its own setting, off by default).
         lines.push(REPLY_STYLE_INSTRUCTIONS.into());
@@ -728,6 +791,9 @@ fn tools(is_automation: bool, memory_enabled: bool, ask_user: bool, is_manager: 
         // only a tool the connector marks read-only (enforced in `connectors`).
         list.extend(crate::connectors::tool_schemas());
         list.extend(docs_tools);
+        // 3 December 2026: the to-do tool is not a team or scheduling tool; an
+        // unattended run keeps its list like any other turn.
+        list.push(crate::plan::tool_schema());
         return json!(list);
     }
     let mut list: Vec<Value> = vec![
@@ -740,6 +806,9 @@ fn tools(is_automation: bool, memory_enabled: bool, ask_user: bool, is_manager: 
         json!({"name":"check_back","description":"Inside a task run: plan one check of this task at a later time instead of asking for a whole schedule. When the time comes the task runs once more in a new conversation, with a note that its planned check is due.","inputSchema":{"type":"object","properties":{"at":{"type":"string","description":"When to check back, as an RFC3339 instant at least a minute and at most 30 days ahead."}},"required":["at"],"additionalProperties":false}}),
     ];
     list.push(working_note);
+    // 3 December 2026: the list every coding agent can keep, for the ones with no
+    // to-do tool of their own and for a bot that would rather use one.
+    list.push(crate::plan::tool_schema());
     list.extend(docs_tools);
     list.push(ui_guide);
     // Section D: the two connector meta-tools.
@@ -809,7 +878,7 @@ pub async fn mcp_rpc(st: &AppState, session_id: &str, method: &str, params: &Val
         "mcp.tools.list" => Ok(json!({"tools":tools(is_automation, memory_enabled, ask_user, is_manager, !crate::subbots::is_subbot_session(st, session_id), &entity_noun(false), &entity_noun(true))})),
         "mcp.tools.call" => {
             let name = params["name"].as_str().unwrap_or("");
-            if is_automation && !name.starts_with("memory_") && !matches!(name, "list_skills" | "load_skill" | "read_skill_file" | "connector_search" | "connector_call" | "search_docs" | "read_doc") {
+            if is_automation && !name.starts_with("memory_") && !matches!(name, "list_skills" | "load_skill" | "read_skill_file" | "connector_search" | "connector_call" | "search_docs" | "read_doc" | "update_todos") {
                 return Err(derr("forbidden", "Automation runs cannot use team or scheduling tools.", StatusCode::FORBIDDEN));
             }
             let args = &params["arguments"];
@@ -870,6 +939,10 @@ pub async fn mcp_rpc(st: &AppState, session_id: &str, method: &str, params: &Val
                 // Wave 2 (nod ideas 2, 6 and 7): the bot's own "now" line, the
                 // offline docs, and earlier messages.
                 "set_working_note" => crate::working_note::set_note(st, session_id, args).await,
+                // 3 December 2026: the bot's own to-do list, written on its
+                // running turn and shown as the task list (the same event a
+                // provider's own to-do tool produces).
+                "update_todos" => crate::plan::update_todos_tool(st, session_id, args).await,
                 "search_docs" => crate::docs_search::search(args["query"].as_str().unwrap_or("")),
                 "read_doc" => crate::docs_search::read(args["path"].as_str().unwrap_or(""), args["offset"].as_u64().unwrap_or(0).min(100_000) as usize),
                 "search_history" => search_history(st, session_id, args),

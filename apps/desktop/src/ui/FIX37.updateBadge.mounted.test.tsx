@@ -3,7 +3,7 @@ import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IDLE_UPDATE_PHASE, type UpdatePhaseState } from '../updatesContract'
-import { UpdateArrow, UpdateBadge } from './UpdateBadge'
+import { UpdateBadge } from './UpdateBadge'
 
 const h = vi.hoisted(() => ({
   updatesPhase: vi.fn(),
@@ -86,16 +86,19 @@ describe('update badge', () => {
     expect(badge(checking.host)).toBeNull()
   })
 
-  it('shows the download label and a progress ring, and is not clickable', async () => {
+  // Owner, 3 December 2026: a loading bar and the percentage, not only a percentage.
+  it('shows the download label, a loading bar and the percentage, and is not clickable', async () => {
     h.updatesPhase.mockResolvedValue(phase({ phase: 'downloading', version: '0.1.0-beta.32', downloadedBytes: 42, totalBytes: 100 }))
     const view = mount(<UpdateBadge />)
     views.push(view)
     await view.settle()
     const node = badge(view.host)!
     expect(node.tagName).toBe('SPAN')
-    expect(node.textContent).toBe('Downloading update · 42%')
+    expect(node.querySelector('.update-badge-label')?.textContent).toBe('Downloading update')
+    expect(node.querySelector('.update-badge-percent')?.textContent).toBe('42%')
+    expect(node.querySelector<HTMLElement>('.update-bar > i')?.style.width).toBe('42%')
+    expect(node.getAttribute('aria-label')).toBe('Downloading update · 42%')
     expect(node.getAttribute('title')).toBe('Retinue 0.1.0-beta.32')
-    expect(node.querySelector('svg[aria-hidden="true"]')).not.toBeNull()
     // Nothing to press while the download runs.
     expect(view.host.querySelector('button')).toBeNull()
   })
@@ -106,6 +109,7 @@ describe('update badge', () => {
     views.push(view)
     await view.settle()
     expect(badge(view.host)?.textContent).toBe('Downloading update')
+    expect(badge(view.host)?.querySelector('.update-bar.is-indeterminate')).not.toBeNull()
   })
 
   it('offers Restart to update when ready and calls the install command', async () => {
@@ -116,9 +120,20 @@ describe('update badge', () => {
     const button = view.host.querySelector<HTMLButtonElement>('[data-update-badge="ready"]')!
     expect(button.textContent).toBe('Restart to update')
     expect(button.getAttribute('title')).toBe('Retinue 0.1.0-beta.32')
+    // A restart icon, not an arrow (owner, 3 December 2026).
+    expect(button.querySelector('svg.lucide-rotate-cw')).not.toBeNull()
+    h.updatesInstall.mockImplementation(() => new Promise(() => undefined))
     await act(async () => { button.click() })
+    // The owner confirms in the update dialog first (owner, 3 December 2026, after Codex).
+    expect(h.updatesInstall).not.toHaveBeenCalled()
+    expect(document.querySelector('[data-update-dialog="confirm"]')).not.toBeNull()
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-update-dialog-confirm]')!.click() })
     await view.settle()
     expect(h.updatesInstall).toHaveBeenCalledTimes(1)
+    expect(document.querySelector('[data-update-dialog="updating"]')?.textContent).toContain('Updating Retinue')
+    // While it installs, the control says so and cannot be pressed twice.
+    expect(badge(view.host)?.getAttribute('data-update-badge')).toBe('installing')
+    expect(badge(view.host)?.textContent).toBe('Restarting…')
   })
 
   it('shows a quick retry on error and never the raw message', async () => {
@@ -178,7 +193,7 @@ describe('update badge', () => {
     expect(node.classList.contains('is-compact')).toBe(true)
     expect(node.textContent).toBe('42%')
     expect(node.getAttribute('aria-label')).toBe('Downloading update · 42%')
-    expect(node.querySelector('svg[aria-hidden="true"]')).not.toBeNull()
+    expect(node.querySelector('.update-bar')).not.toBeNull()
   })
 
   it('keeps the full label at a wide window', async () => {
@@ -188,18 +203,12 @@ describe('update badge', () => {
     await view.settle()
     expect(badge(view.host)?.textContent).toBe('Restart to update')
   })
-  // The sidebar's ready badge became the profile row's round arrow (owner, 9 November 2026).
-  it('shows a round update arrow in the profile row that installs on click', async () => {
-    h.updatesPhase.mockResolvedValue(phase({ phase: 'ready', version: '0.1.0-beta.99' }))
-    const sidebar = mount(<UpdateBadge sidebar />); views.push(sidebar)
-    await sidebar.settle()
-    expect(badge(sidebar.host)).toBeNull()
-    const view = mount(<UpdateArrow />); views.push(view)
+  it('shows Restarting while the shell installs', async () => {
+    h.updatesPhase.mockResolvedValue(phase({ phase: 'installing', version: '0.1.0-beta.99' }))
+    const view = mount(<UpdateBadge />); views.push(view)
     await view.settle()
-    const arrow = view.host.querySelector<HTMLButtonElement>('[data-update-arrow="ready"]')!
-    expect(arrow.title).toContain('0.1.0-beta.99')
-    await act(async () => arrow.click())
-    expect(h.updatesInstall).toHaveBeenCalledOnce()
+    expect(badge(view.host)?.getAttribute('data-update-badge')).toBe('installing')
+    expect(view.host.querySelector('button')).toBeNull()
   })
 
 })

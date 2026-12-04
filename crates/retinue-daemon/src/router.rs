@@ -30,9 +30,6 @@ pub(crate) async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Va
         "connector.oauth.start" | "connector.oauth.status" | "connector.oauth.cancel" => connectors_oauth::rpc(st, method, &p).await,
         "skills.list" | "skills.get" | "skills.forAgent" | "skills.scan" | "skills.import" | "skills.delete" | "skills.toggle" | "skills.learned.list" | "skills.learned.approve" | "skills.learned.edit" | "skills.learned.forget" => skills::rpc(st, method, &p).await,
         "backup.export" | "backup.preview" | "backup.import" => backup::rpc(st, method, &p).await,
-        // Section C: Pi's providers and the keys Retinue holds for it. Desktop
-        // only: a key never crosses to a device, and no method returns one.
-        "pi.providers" | "pi.key.set" | "pi.key.delete" | "pi.key.test" | "pi.signin.start" | "pi.signin.logout" => pi::rpc(st, method, &p).await,
         "diagnostics.preview" | "diagnostics.export" | "diagnostics.issueDraft" | "diagnostics.issuePost" => diagnostics::rpc(st, method, &p).await,
         "fanout.start" | "fanout.get" | "fanout.list" | "fanout.pick" | "fanout.delete" => fanout::rpc(st, method, &p).await,
         "stash.add" | "stash.list" | "stash.update" | "stash.image" | "stash.restore" | "stash.delete" => stash::rpc(st, method, &p).await,
@@ -102,13 +99,22 @@ pub(crate) async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Va
         // and an execution, and only the owner at this desktop, or a headless
         // host's own console, may start one.
         "runtime.install.plan" | "runtime.install" | "runtime.install.status" | "runtime.install.cancel" | "runtime.install.remove" => agent_install::rpc(st, method, &p).await,
+        // 3 December 2026: which CLIs have a newer release, and one button that
+        // installs every waiting update. The list is a plain read at `viewer`;
+        // the check reaches the publishers and the install changes this host, so
+        // both stay `never` (tiers.json).
+        "runtime.updates.list" | "runtime.updates.check" | "runtime.updates.installAll" => agent_install::rpc(st, method, &p).await,
         "runtime.models" => runtime_models(st, &p).await,
         "agent.list" => {
             let include=match p.get("includeArchived"){None=>false,Some(v)=>v.as_bool().ok_or_else(||derr("invalid_argument","includeArchived must be a boolean",StatusCode::BAD_REQUEST))?};
             let runtime=match p.get("runtimeId"){None=>None,Some(v)=>Some(v.as_str().ok_or_else(||derr("invalid_argument","runtimeId must be a string",StatusCode::BAD_REQUEST))?)};
-            st.db.agent_list(include,runtime).map(|agents|json!({"agents":secrets::with_refs_all(st,json!(agents))})).map_err(agent_error)
+            let mut agents=st.db.agent_list(include,runtime).map_err(agent_error)?;
+            // 3 December 2026: a stored bot on a removed coding agent keeps its
+            // row and is listed as unavailable, with the plain reason.
+            retired::annotate_agents(&st.db,&mut agents);
+            Ok(json!({"agents":secrets::with_refs_all(st,json!(agents))}))
         }
-        "agent.get" => { let id=p["agentId"].as_str().ok_or_else(||derr("invalid_argument","agentId is required",StatusCode::BAD_REQUEST))?; st.db.agent_get(id).map(|agent|json!({"agent":secrets::with_refs(st,agent)})).map_err(agent_error) }
+        "agent.get" => { let id=p["agentId"].as_str().ok_or_else(||derr("invalid_argument","agentId is required",StatusCode::BAD_REQUEST))?; let mut agent=st.db.agent_get(id).map_err(agent_error)?; retired::annotate_agents(&st.db,std::slice::from_mut(&mut agent)); Ok(json!({"agent":secrets::with_refs(st,agent)})) }
         // 28 November 2026: Professional mode asks for one bot per coding agent.
         // The window may call this in either mode; the daemon never learns which
         // one (`default_bots.rs`).
@@ -283,13 +289,19 @@ pub(crate) async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Va
         "agent.reorder" => { let rt=p["runtimeId"].as_str().ok_or_else(||derr("invalid_argument","runtimeId is required",StatusCode::BAD_REQUEST))?;let ids=p["agentIds"].as_array().filter(|a|a.iter().all(Value::is_string)).ok_or_else(||derr("invalid_argument","agentIds must be an array of strings",StatusCode::BAD_REQUEST))?.iter().map(|v|v.as_str().unwrap().to_owned()).collect::<Vec<_>>();let (agents,events)=st.db.agent_reorder(rt,&ids).map_err(agent_error)?;st.broadcast_persisted(events);Ok(json!({"agents":agents})) }
         // Wave 13: `lazy: true` (the desktop window) sends older idle
         // conversations as `partial` summaries; everything else stays full.
-        "app.snapshot" => st.db.snapshot_with((p["lazy"] == true).then_some(LAZY_SNAPSHOT_KEEP)).map_err(|e| {
-            derr(
-                "internal",
-                &e.to_string(),
-                StatusCode::INTERNAL_SERVER_ERROR,
-            )
-        }),
+        "app.snapshot" => {
+            let mut snapshot = st.db.snapshot_with((p["lazy"] == true).then_some(LAZY_SNAPSHOT_KEEP)).map_err(|e| {
+                derr(
+                    "internal",
+                    &e.to_string(),
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                )
+            })?;
+            // A stored bot on a removed coding agent is listed as unavailable
+            // (3 December 2026), never deleted or moved.
+            if let Some(agents) = snapshot["agents"].as_array_mut() { retired::annotate_agents(&st.db, agents); }
+            Ok(snapshot)
+        }
         "hook.event" => {
             let event = &p["event"];
             let name = event["hook_event_name"].as_str().unwrap_or("unknown");
@@ -776,6 +788,9 @@ pub(crate) async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Va
         }
         "proposal.decide" => crate::proposals::decide(st, &p).await,
         "proposal.decideAll" => crate::proposals::decide_all(st, &p).await,
+        // 3 December 2026: auto-merge per repository. The get is a read; turning it
+        // on needs its own confirmation and folder check, so it is `never` remote.
+        "proposal.autoMerge.get" | "proposal.autoMerge.set" => crate::proposals::auto_merge_rpc(st, method, &p).await,
         // Wave 12, part A: the rules "Always allow" saved, and their removal. Both
         // are host-only (`never` in remote/tiers.json): the list names the owner's
         // projects and commands.
@@ -858,6 +873,9 @@ pub(crate) async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Va
                 )
             })
             .map(|_| json!({"deleted":true})),
+        // 3 December 2026: the in-app sign-in for Antigravity and Grok Build.
+        // Every method is `never` remote; the flow's event is `drop`.
+        "account.signIn.start" | "account.signIn.submit" | "account.signIn.cancel" | "account.signIn.status" => signin::dispatch(st, method, &p).await,
         // Phase 5: named account folders.
         m if m.starts_with("account.") => accounts::dispatch(st, m, &p).await,
         // Phase 5: the owner's own model names.
@@ -894,6 +912,12 @@ pub(crate) async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Va
             // coding agent and effort, so it moves only through its own method.
             if k == "orchestrator.lanes" {
                 return Err(derr("invalid_argument", "use orchestrator.lanes.set", StatusCode::BAD_REQUEST));
+            }
+            // 3 December 2026: auto-merge entries name this machine's repositories
+            // by path, and turning one on needs its own confirmation and folder
+            // check, so they move only through `proposal.autoMerge.set`.
+            if k == crate::proposals::AUTO_MERGE_SETTING {
+                return Err(derr("invalid_argument", "use proposal.autoMerge.set", StatusCode::BAD_REQUEST));
             }
             // A one-time migration marker is written by the daemon, not by a
             // client; it records that a rule has already been applied once.

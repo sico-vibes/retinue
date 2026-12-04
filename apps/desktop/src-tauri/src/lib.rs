@@ -26,6 +26,7 @@ use tokio_tungstenite::tungstenite::Message;
 use uuid::Uuid;
 
 mod updates;
+mod updates_marker;
 mod harness_updates;
 mod clipboard;
 mod speech;
@@ -2098,6 +2099,9 @@ fn main_window_ready(window: WebviewWindow) -> Result<(), String> {
         return Ok(());
     }
     window.show().map_err(|error| error.to_string())?;
+    // The page has mounted, so a listener exists: the last update's verdict goes
+    // out here rather than from `setup`, where nothing would hear it.
+    updates::announce_startup(window.app_handle());
     window.set_focus().map_err(|error| error.to_string())
 }
 
@@ -3306,27 +3310,35 @@ fn set_companion_monitor(app: AppHandle, monitor_name: String) -> Result<(), Str
 }
 
 #[tauri::command]
-fn quit_retinue(app: AppHandle, state: State<'_, AppState>) {
-    let conn = connection(&state).ok();
-    let app = app.clone();
-    let daemon = Arc::clone(&state.daemon);
-    // Quitting is not a crash: the supervisor stops watching before the child goes.
-    mark_daemon_stopping(&state.daemon_supervisor);
+fn quit_retinue(app: AppHandle) {
     thread::spawn(move || {
-        if let Some(conn) = conn {
-            let client = reqwest::blocking::Client::builder()
-                .timeout(Duration::from_secs(4))
-                .build();
-            if let Ok(client) = client {
-                let _ = client.post(format!("http://{}/v1/rpc", conn.address))
-                    .header(AUTHORIZATION, format!("Bearer {}", conn.capability))
-                    .json(&json!({"v":1,"id":format!("quit_{}",Uuid::new_v4()),"method":"daemon.shutdown","params":{}}))
-                    .send();
-            }
-        }
-        stop_daemon(daemon);
+        stop_daemon_for_update(&app);
         app.exit(0);
     });
+}
+
+/// The body of [`quit_retinue`] without the exit: the updater's `on_before_exit`
+/// runs it before the installer starts, and the plugin owns the process exit.
+/// Synchronous on purpose; it runs on the plugin's blocking install thread.
+pub(crate) fn stop_daemon_for_update(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    // Quitting is not a crash: the supervisor stops watching before the child goes.
+    mark_daemon_stopping(&state.daemon_supervisor);
+    if let Ok(conn) = connection(&state) {
+        let client = reqwest::blocking::Client::builder()
+            .timeout(Duration::from_secs(4))
+            .build();
+        if let Ok(client) = client {
+            let _ = client
+                .post(format!("http://{}/v1/rpc", conn.address))
+                .header(AUTHORIZATION, format!("Bearer {}", conn.capability))
+                .json(&json!({"v":1,"id":format!("update_{}",Uuid::new_v4()),"method":"daemon.shutdown","params":{}}))
+                .send();
+        }
+    }
+    stop_daemon(Arc::clone(&state.daemon));
 }
 
 fn stop_daemon(daemon_process: Arc<Mutex<Option<DaemonProcess>>>) {
@@ -3971,9 +3983,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                     let _ = show_main_settings(app.clone(), None, None);
                 }
                 "quit" => {
-                    if let Some(state) = app.try_state::<AppState>() {
-                        quit_retinue(app.clone(), state);
-                    }
+                    quit_retinue(app.clone());
                 }
                 _ => {}
             }
@@ -4118,6 +4128,9 @@ pub fn run() {
             let _ = app.emit("retinue-companion-visible-changed", false);
             let dictation = make_dictation(app.handle())?;
             let _ = dictation.hide();
+            // The marker the last silent install left is settled before anything
+            // can ask, and cleared whether or not it can be believed.
+            updates::settle_startup(app.handle());
             updates::start_background_checker(app.handle());
             #[cfg(windows)]
             build_tray(app.handle())?;
@@ -4138,7 +4151,7 @@ pub fn run() {
                             if state.close_to_tray.load(Ordering::SeqCst) {
                                 let _ = main_for_event.hide();
                             } else {
-                                quit_retinue(app_for_event.clone(), state);
+                                quit_retinue(app_for_event.clone());
                             }
                         } else {
                             let _ = main_for_event.hide();
@@ -4240,6 +4253,7 @@ pub fn run() {
             distribution::startup_task_enabled,
             distribution::set_startup_task_enabled,
             updates::updates_install,
+            updates::updates_startup_outcome,
             power::set_keep_awake,
             power::keep_awake_state,
             backdrop::window_backdrop_apply,

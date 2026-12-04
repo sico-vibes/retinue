@@ -261,6 +261,34 @@
       "params": null
     },
     {
+      "method": "account.signIn.start",
+      "class": "never",
+      "minTier": null,
+      "why": "It starts the vendor's own login command on the host and hands its URL to a window; the credential is the CLI's, and no device may hold it (3 December 2026).",
+      "params": null
+    },
+    {
+      "method": "account.signIn.submit",
+      "class": "never",
+      "minTier": null,
+      "why": "It writes the owner's pasted code to the login child's stdin. The code never leaves the host (3 December 2026).",
+      "params": null
+    },
+    {
+      "method": "account.signIn.cancel",
+      "class": "never",
+      "minTier": null,
+      "why": "Ending a sign-in on the host is a desktop action; only the owner may stop it (3 December 2026).",
+      "params": null
+    },
+    {
+      "method": "account.signIn.status",
+      "class": "never",
+      "minTier": null,
+      "why": "The live sign-in URL and device code belong to the owner at the desktop; nothing about them crosses to a device (3 December 2026).",
+      "params": null
+    },
+    {
       "method": "provider.*",
       "class": "never",
       "minTier": null,
@@ -300,6 +328,27 @@
       "class": "never",
       "minTier": null,
       "why": "Deleting Retinue's own copy of a coding agent changes what this host can run, which is a desktop decision.",
+      "params": null
+    },
+    {
+      "method": "runtime.updates.list",
+      "class": "read",
+      "minTier": "viewer",
+      "why": "Which coding-agent CLIs have a newer release is a content-free read of this host's own install state (3 December 2026).",
+      "params": null
+    },
+    {
+      "method": "runtime.updates.check",
+      "class": "never",
+      "minTier": null,
+      "why": "A check sends the host to the publishers on the caller's word, so only the owner at the desktop, or the daemon's own schedule, may start one.",
+      "params": null
+    },
+    {
+      "method": "runtime.updates.installAll",
+      "class": "never",
+      "minTier": null,
+      "why": "Installing every waiting update downloads and runs builds on the host, which is a desktop decision.",
       "params": null
     },
     {
@@ -363,48 +412,6 @@
       "class": "never",
       "minTier": null,
       "why": "Deleting a secret is a desktop action.",
-      "params": null
-    },
-    {
-      "method": "pi.providers",
-      "class": "never",
-      "minTier": null,
-      "why": "Which model providers Pi has a key for, and how many models each offers, is a desktop answer: a key never crosses to a device, and the list exists to manage keys.",
-      "params": null
-    },
-    {
-      "method": "pi.key.set",
-      "class": "never",
-      "minTier": null,
-      "why": "Saving a model-provider key for Pi is a desktop action; the value is typed at the desktop, kept in Credential Manager and never travels.",
-      "params": null
-    },
-    {
-      "method": "pi.key.delete",
-      "class": "never",
-      "minTier": null,
-      "why": "Removing a key is a desktop action, for the same reason adding one is.",
-      "params": null
-    },
-    {
-      "method": "pi.key.test",
-      "class": "never",
-      "minTier": null,
-      "why": "A key test spends a provider request with the owner's key, so only the owner at the desktop can start one.",
-      "params": null
-    },
-    {
-      "method": "pi.signin.start",
-      "class": "never",
-      "minTier": null,
-      "why": "Signing Pi in to a provider opens a terminal window and a browser at the desktop, where only the owner can finish it.",
-      "params": null
-    },
-    {
-      "method": "pi.signin.logout",
-      "class": "never",
-      "minTier": null,
-      "why": "Signing Pi out of a provider is a desktop action, for the same reason signing in is.",
       "params": null
     },
     {
@@ -832,6 +839,20 @@
       "class": "approve",
       "minTier": "operator",
       "why": "Approves every waiting card of one proposal group one at a time, as proposal.decide does; only when the host allows approvals from remote.",
+      "params": null
+    },
+    {
+      "method": "proposal.autoMerge.get",
+      "class": "read",
+      "minTier": "viewer",
+      "why": "Reads whether this repository merges its finished task copies automatically. It names one folder on the host and carries no content.",
+      "params": null
+    },
+    {
+      "method": "proposal.autoMerge.set",
+      "class": "never",
+      "minTier": null,
+      "why": "Turning auto-merge on lets finished tasks merge into the owner's checkout without a card; it needs a confirmation and a folder check, so it stays at this desktop.",
       "params": null
     },
     {
@@ -2299,6 +2320,7 @@
     }
   ],
   "events": {
+    "account.signIn.changed": "drop",
     "connector.changed": "drop",
     "connector.oauth.changed": "drop",
     "message.delta": "allow",
@@ -2312,6 +2334,7 @@
     "permission.requested": "allow",
     "permission.resolved": "allow",
     "proposal.changed": "allow",
+    "proposal.autoMerge.changed": "drop",
     "agent.changed": "allow",
     "queue.changed": "allow",
     "usage.updated": "allow",
@@ -2351,6 +2374,7 @@
     "project.members.changed": "drop",
     "runtime.changed": "drop",
     "runtime.install.changed": "drop",
+    "runtime.updates.changed": "drop",
     "session.context.reset": "drop",
     "session.context.updated": "drop",
     "session.context_exhausted": "drop",

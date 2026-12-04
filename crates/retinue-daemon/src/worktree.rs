@@ -68,6 +68,24 @@ pub(crate) struct Summary {
     pub insertions: u64,
     pub deletions: u64,
     pub untracked: u64,
+    /// Lines added and removed per file, for the merge card's file list. Untracked
+    /// files are new; binary files have no line counts.
+    pub stats: Vec<FileStat>,
+}
+
+/// One file's change in a task copy: added and removed lines (`None` for binary).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct FileStat {
+    pub path: String,
+    pub added: Option<u64>,
+    pub removed: Option<u64>,
+    pub new: bool,
+}
+
+impl FileStat {
+    pub(crate) fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({"path": self.path, "added": self.added, "removed": self.removed, "new": self.new})
+    }
 }
 
 impl Summary {
@@ -192,14 +210,22 @@ pub(crate) fn inspect(worktree: &Path, base_commit: &str) -> Result<Summary, Str
     files.dedup();
     let mut insertions = 0u64;
     let mut deletions = 0u64;
+    let mut counts = std::collections::HashMap::new();
     for line in run(worktree, &["diff", "--numstat", base])?.lines() {
         let mut columns = line.split('\t');
-        if let (Some(added), Some(removed)) = (columns.next(), columns.next()) {
-            insertions += added.trim().parse().unwrap_or(0);
-            deletions += removed.trim().parse().unwrap_or(0);
+        if let (Some(added), Some(removed), Some(path)) = (columns.next(), columns.next(), columns.next()) {
+            let (added, removed) = (added.trim().parse::<u64>().ok(), removed.trim().parse::<u64>().ok());
+            insertions += added.unwrap_or(0);
+            deletions += removed.unwrap_or(0);
+            counts.insert(path.trim().to_owned(), (added, removed));
         }
     }
-    Ok(Summary { files, insertions, deletions, untracked: untracked.len() as u64 })
+    let stats = files.iter().map(|path| {
+        let new = untracked.contains(path);
+        let (added, removed) = counts.get(path).copied().unwrap_or((None, None));
+        FileStat { path: path.clone(), added, removed, new }
+    }).collect();
+    Ok(Summary { files, insertions, deletions, untracked: untracked.len() as u64, stats })
 }
 
 /// How many commits the copy's branch has made since `base_commit` (wave 14,
@@ -224,6 +250,16 @@ fn in_family(repo: &Path, worktree: &Path) -> bool {
     let family = repo.file_name().map(|name| format!("{}{FAMILY_SUFFIX}", name.to_string_lossy().to_lowercase()));
     let parent = worktree.parent().and_then(|parent| parent.file_name()).map(|name| name.to_string_lossy().to_lowercase());
     family.is_some() && parent == family
+}
+
+/// Whether this repository has a task-copy family folder beside it. Every copy
+/// of its work is made inside `<repo>-retinue`, so its presence is what says
+/// Retinue has run a task copy here at all; the folder outlives the copies.
+pub(crate) fn has_family(repo: &Path) -> bool {
+    match (repo.parent(), repo.file_name()) {
+        (Some(parent), Some(name)) => parent.join(format!("{}{FAMILY_SUFFIX}", name.to_string_lossy())).is_dir(),
+        _ => false,
+    }
 }
 
 /// Whether git lists this folder as one of the repository's worktrees.
@@ -407,6 +443,18 @@ mod tests {
     }
 
     #[test]
+    fn the_family_folder_is_what_says_a_task_has_run_here() {
+        let Some(repo) = repo() else { return };
+        assert!(!has_family(&repo), "a fresh repository has had no task copy");
+        let created = create(&repo, "Add login").unwrap();
+        assert!(has_family(&created.repo));
+        discard(&repo, &created.path, &created.branch);
+        assert!(has_family(&created.repo), "the family folder outlives its copies");
+        std::fs::remove_dir_all(&repo).ok();
+        if let Some(family) = created.path.parent() { std::fs::remove_dir_all(family).ok(); }
+    }
+
+    #[test]
     fn a_family_full_of_one_name_still_gets_a_copy() {
         // Owner report (21 November 2026): two messages that start the same way
         // both want `add-login`. The numbered names can all already be taken by
@@ -447,6 +495,12 @@ mod tests {
         let summary = inspect(&created.path, &created.base_commit).unwrap();
         assert_eq!(summary.files, vec!["feature.txt".to_owned()]);
         assert_eq!(summary.insertions, 2);
+        // The merge card's per-file row: committed, so not new, with git's own counts.
+        assert_eq!(summary.stats, vec![FileStat { path: "feature.txt".into(), added: Some(2), removed: Some(0), new: false }]);
+        std::fs::write(created.path.join("draft.md"), "x\n").unwrap();
+        let with_new = inspect(&created.path, &created.base_commit).unwrap();
+        assert!(with_new.stats.iter().any(|stat| stat.path == "draft.md" && stat.new && stat.added.is_none()));
+        std::fs::remove_file(created.path.join("draft.md")).unwrap();
 
         assert_eq!(merge(&repo, &created.path, &created.branch, &created.base).unwrap(), "fast-forward");
         assert_eq!(std::fs::read_to_string(repo.join("feature.txt")).unwrap(), "one\ntwo\n");

@@ -1446,8 +1446,11 @@ describe('blob roster and editor', () => {
     await act(async () => emit({ type: 'message.delta', sequence: 200, payload: { sessionId: side.id, messageId: 'reply', role: 'assistant', delta: 'Found the cause' } } as DaemonEvent))
     expect(view.host.querySelector('.side-target')?.textContent).toContain('Found the cause')
     // Owner, 15 November 2026: while a tool runs, the working line names the step, with that step's icon.
-    expect(view.host.querySelector('.working-indicator')?.textContent).toContain('Reading notes.md')
-    expect(view.host.querySelector('.working-indicator .working-step')?.getAttribute('data-kind')).toBe('read')
+    // Owner, 3 December 2026: one working line. The running turn's summary carries the step, and no
+    // second "is working" row appears below it.
+    expect(view.host.querySelector('.activity-summary .working-step')?.textContent).toContain('Reading notes.md')
+    expect(view.host.querySelector('.activity-summary .working-step')?.getAttribute('data-kind')).toBe('read')
+    expect(view.host.querySelector('.working-indicator')).toBeNull()
   })
 
   it('answers an inline question with the chosen option', async () => {

@@ -44,7 +44,7 @@ fn prompt(adapter: &Arc<AcpAdapter>, handle: &retinue_agent_core::SessionHandle,
 
 #[tokio::test]
 async fn a_table_provider_runs_a_turn() {
-    let (adapter, handle, mut events) = open("qwen", "success", "table-qwen-turn").await;
+    let (adapter, handle, mut events) = open("grok", "success", "table-grok-turn").await;
     let turn = prompt(&adapter, &handle, "Return fixture text");
     let mut saw_delta = false;
     let mut completed = false;
@@ -55,7 +55,7 @@ async fn a_table_provider_runs_a_turn() {
             _ => {}
         }
     }
-    turn.await.expect("the prompt call returns").expect("a Qwen turn completes");
+    turn.await.expect("the prompt call returns").expect("a Grok Build turn completes");
     assert!(saw_delta, "the provider's text reaches the daemon");
     assert!(completed, "and the turn completes");
     adapter.close_session(&handle).await.unwrap();
@@ -63,7 +63,7 @@ async fn a_table_provider_runs_a_turn() {
 
 #[tokio::test]
 async fn a_table_provider_asks_for_approval() {
-    let (adapter, handle, mut events) = open("qwen", "permission", "table-qwen-approval").await;
+    let (adapter, handle, mut events) = open("grok", "permission", "table-grok-approval").await;
     let turn = prompt(&adapter, &handle, "Ask permission");
     let request_id = loop {
         let event = tokio::time::timeout(EVENT_TIMEOUT, events.recv()).await.expect("an event arrives").expect("the channel stays open");

@@ -36,7 +36,7 @@ export function normalizeExternalClients(raw: unknown): ExternalClient[] {
   })
 }
 
-/** Plain names joined for a sentence: "Codex", "Codex and Cursor", "Codex, Cursor and Qwen Code". */
+/** Plain names joined for a sentence: "Codex", "Codex and Cursor", "Codex, Cursor and Grok Build". */
 export function joinNames(names: readonly string[]) {
   return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
 }

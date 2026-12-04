@@ -278,7 +278,7 @@ fn only_the_verified_providers_are_enabled_for_suggestions() {
     for provider in ["claude", "codex", "opencode", "antigravity"] {
         assert!(crate::follow_up::suggestion_enabled(provider), "{provider} has a verified one-shot");
     }
-    for provider in ["pi", "qwen", "grok", "gemini", "cursor", ""] {
+    for provider in ["grok", "pi", "qwen", "gemini", "cursor", ""] {
         assert!(!crate::follow_up::suggestion_enabled(provider), "{provider} is documented-only, blocked or has no one-shot");
     }
 }
@@ -286,7 +286,7 @@ fn only_the_verified_providers_are_enabled_for_suggestions() {
 #[tokio::test]
 async fn an_allowlisted_off_provider_is_skipped() {
     let (st, _events) = state();
-    for provider in ["pi", "qwen", "grok", "gemini", "cursor"] {
+    for provider in ["grok", "pi", "qwen", "gemini", "cursor"] {
         let summary = json!({"provider":provider,"agentId":""});
         let runtime = json!({"id":"rt-other","provider":provider,"executablePath":"opencode"});
         assert!(crate::follow_up::ask_for(&st, &summary, &runtime, "Ask".to_owned()).is_none(), "{provider} stays off, so it gets no suggestion");

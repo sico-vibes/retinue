@@ -1,0 +1,13 @@
+/* In-app sign-in for Antigravity and Grok Build (owner, 3 December 2026): flat, rounded
+   rectangles, status colour only for the finished tick. */
+.provider-sign-in { display: grid; gap: 8px; justify-items: start; min-width: 0; }
+.provider-sign-in-lead { margin: 0; color: var(--text-2); font-size: var(--fs-sm); line-height: 1.5; }
+.provider-sign-in-link { display: inline-flex; align-items: center; gap: 6px; }
+.provider-sign-in-code { display: inline-flex; align-items: center; gap: 8px; padding: 6px 6px 6px 10px; border: 1px solid var(--line-strong); border-radius: var(--corner); background: var(--surface-raised); }
+.provider-sign-in-code > span { color: var(--text-3); font-size: var(--fs-xs); }
+.provider-sign-in-code code { color: var(--text-1); font: 600 var(--fs-md) var(--font-mono); letter-spacing: .08em; }
+.provider-sign-in-form { width: min(420px, 100%); display: flex; gap: 6px; }
+.provider-sign-in-form .text-input { flex: 1; min-width: 0; font-family: var(--font-mono); }
+.provider-sign-in-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.provider-sign-in.is-done { display: inline-flex; align-items: center; gap: 6px; color: var(--text-1); font-size: var(--fs-sm); }
+.provider-sign-in.is-done svg { color: var(--status-success-text, var(--text-1)); }

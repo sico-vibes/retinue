@@ -67,8 +67,8 @@ async fn an_existing_bot_is_adopted_not_duplicated() {
 #[tokio::test]
 async fn each_default_wears_a_portrait_no_other_bot_wears() {
     let (st, _events) = state();
-    let cursor = json!({"id":"rt-cursor","provider":"cursor","status":"online"});
-    online(&st, vec![codex_online(), cursor]).await;
+    let grok = json!({"id":"rt-grok","provider":"grok","status":"online"});
+    online(&st, vec![codex_online(), grok]).await;
     // Bots on a coding agent that is not on the roster wear the first two
     // portraits, one of them archived: a portrait is never taken from a bot the
     // owner can bring back.
@@ -97,12 +97,12 @@ async fn each_default_wears_a_portrait_no_other_bot_wears() {
 async fn two_copies_of_one_coding_agent_share_one_default_and_an_off_one_is_skipped() {
     let (st, _events) = state();
     let second_copy = json!({"id":"rt-codex-2","provider":"codex","status":"online"});
-    let cursor = json!({"id":"rt-cursor","provider":"cursor","status":"online"});
-    online(&st, vec![codex_online(), second_copy, cursor]).await;
-    st.db.set_setting("runtimes.disabled", &json!(["cursor"])).unwrap();
+    let grok = json!({"id":"rt-grok","provider":"grok","status":"online"});
+    online(&st, vec![codex_online(), second_copy, grok]).await;
+    st.db.set_setting("runtimes.disabled", &json!(["grok"])).unwrap();
 
     let made = dispatch(&st, "agent.ensureDefaults", json!({})).await.unwrap()["agents"].as_array().unwrap().clone();
     assert_eq!(made.len(), 1, "one default per coding agent, not per installed copy");
     assert_eq!(made[0]["runtimeId"], "rt-codex");
-    assert!(st.db.agent_default_for("rt-cursor").unwrap().is_none(), "a switched-off coding agent gets none");
+    assert!(st.db.agent_default_for("rt-grok").unwrap().is_none(), "a switched-off coding agent gets none");
 }

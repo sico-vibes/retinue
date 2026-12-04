@@ -4,6 +4,7 @@
 // `.retinue.json` counts only once the owner has trusted that exact file, and never
 // turns on Full access.
 import { useEffect, useState } from 'react'
+import { AutoMergeSwitch } from './MergeProposal'
 import type { ApprovalMode, Project, Runtime } from '../types'
 import { parseModelCatalog } from '../executionContract'
 import { rpc } from '../tauri'
@@ -41,7 +42,7 @@ const MODE_OPTIONS = [
   { value: 'auto', label: 'Auto-approve' },
   { value: 'bypass', label: 'Full access' },
 ]
-const PROVIDER_NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', qwen: 'Qwen Code', cursor: 'Cursor CLI', grok: 'Grok CLI' }
+const PROVIDER_NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', antigravity: 'Antigravity', grok: 'Grok Build' }
 
 function ModelRow({ runtime, value, onChange }: { runtime: Runtime; value: string; onChange: (value: string) => void }) {
   const query = useCachedRpc('runtime.models', { runtimeId: runtime.id })
@@ -153,6 +154,7 @@ export function ProjectSettingsDialog({ project, runtimes, onClose, onSaved }: {
         {copy.problem && <small className="new-project-error" role="alert">{copy.problem}</small>}
       </label>
       <label className="new-project-check"><input type="checkbox" checked={submodules} onChange={(event) => setSubmodules(event.target.checked)} /><span>Set up git submodules in each new copy</span></label>
+      {project.path && <div className="project-auto-merge" data-project-auto-merge><AutoMergeSwitch repo={project.path} /><small className="project-settings-note">Merges a finished task without a card when git can do it cleanly. Nothing is pushed.</small></div>}
       {project.path && <SharedSettingsSection projectId={project.id} hasOwnSettings={!!saved.setupScript || !!saved.approvalMode} />}
       {problem && <p className="new-project-error" role="alert">{problem}</p>}
       <div className="blob-dialog-actions">

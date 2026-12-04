@@ -117,7 +117,7 @@ describe('updates normalisers', () => {
     expect(describeUpdateProgress({ phase: 'downloading', downloadedBytes: 512, totalBytes: null })).toEqual({
       label: 'Downloaded 512 B.', percent: null,
     })
-    expect(describeUpdateProgress({ phase: 'installing', downloadedBytes: 2048, totalBytes: 2048 }).label).toBe('Installing. Retinue will restart.')
+    expect(describeUpdateProgress({ phase: 'installing', downloadedBytes: 2048, totalBytes: 2048 }).label).toBe('Updating. Retinue will reopen.')
     expect(formatUpdateTimestamp(null)).toBeNull()
     expect(formatUpdateTimestamp('not-a-date')).toBeNull()
     expect(formatUpdateTimestamp('2026-10-01T15:04:00.000Z')).toContain('2026')

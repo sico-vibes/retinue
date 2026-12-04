@@ -3116,17 +3116,17 @@ async fn runtime_list_carries_the_codex_protocol_pin() {
 async fn an_unknown_provider_gets_honest_capabilities() {
     let (st, _) = crate::phase2a_tests::state();
     *st.runtimes.write().await = vec![
-        json!({"id":"rt-qwen","provider":"qwen","status":"online"}),
+        json!({"id":"rt-grok","provider":"grok","status":"online"}),
         json!({"id":"rt-mystery","provider":"mystery","status":"online"}),
     ];
-    for runtime_id in ["rt-qwen"] {
+    for runtime_id in ["rt-grok"] {
         let caps = dispatch(&st, "runtime.capabilities", json!({"runtimeId":runtime_id})).await.unwrap();
         assert_eq!(caps["settings"]["model"]["supported"], true, "{runtime_id}");
         assert_eq!(caps["settings"]["model"]["evidence"], "provider_echo", "{runtime_id}");
         assert_eq!(caps["settings"]["instructions"]["supported"], true, "{runtime_id}");
         assert_eq!(caps["settings"]["serviceTier"]["supported"], false, "{runtime_id} has no service tier");
         assert_eq!(caps["settings"]["steer"]["supported"], false, "{runtime_id} cannot steer mid-turn");
-        // Effort exists in ACP but was not verified for Qwen here, so it
+        // Effort exists in ACP but was not verified for Grok Build here, so it
         // stays behind its gate.
         assert_eq!(caps["settings"]["thinking"]["supported"], true, "{runtime_id}");
         assert_eq!(caps["settings"]["thinking"]["enabled"], false, "{runtime_id}");
@@ -4325,10 +4325,9 @@ fn acp_table_providers_accept_their_verified_settings(){
     // The others take a model and instructions; effort stays behind its gate
     // until a real CLI is seen to echo it (`an_unknown_provider_gets_honest_capabilities`).
     let without_effort=ExecOptions{thinking:None,..requested.clone()};
-    for provider in ["qwen","cursor","grok"]{
-        assert!(exec_option_rejection(&st,provider,&without_effort).unwrap().is_none(),"{provider}");
-        assert_eq!(exec_option_rejection(&st,provider,&requested).unwrap().unwrap().0,"thinking","{provider}");
-    }
+    // Grok Build is the one table provider left without an effort gate.
+    assert!(exec_option_rejection(&st,"grok",&without_effort).unwrap().is_none());
+    assert_eq!(exec_option_rejection(&st,"grok",&requested).unwrap().unwrap().0,"thinking");
     // Still the owner's off-switch, and still no service tier.
     st.db.set_setting("exec_gate.antigravity.model",&json!(false)).unwrap();
     assert_eq!(exec_option_rejection(&st,"antigravity",&requested).unwrap().unwrap().0,"model");
@@ -5393,7 +5392,7 @@ async fn send_now_steer_leaves_anything_but_plain_text_on_the_queue() {
     // A runtime whose adapter cannot steer takes the same fallback: a table ACP
     // provider advertises no steering (see `provider_can_steer`).
     let other = "queue-steer-unsupported";
-    st.db.create_session(other, "rt-test", "qwen", ".", "Queue").unwrap();
+    st.db.create_session(other, "rt-test", "grok", ".", "Queue").unwrap();
     mark_busy(&st, other, "turn-1").await;
     let item = dispatch(&st, "session.queue.add", json!({"sessionId":other,"text":"plain"})).await.unwrap()["item"].clone();
     let refused = dispatch(&st, "session.queue.send_now", json!({"sessionId":other,"id":item["id"],"steer":true})).await.unwrap();
@@ -5565,9 +5564,9 @@ async fn stale_steer_falls_back_to_the_queue_at_position_zero() {
 async fn steer_is_unsupported_for_acp_runtimes_and_side_conversations() {
     let (st, _) = state();
     // A table ACP provider advertises no steering extension.
-    st.db.create_session("steer-qwen", "rt-test", "qwen", ".", "Chat").unwrap();
-    let error = dispatch(&st, "session.steer", json!({"sessionId":"steer-qwen","text":"hi"})).await.unwrap_err();
-    assert_eq!(error.1.code, "unsupported", "qwen cannot steer");
+    st.db.create_session("steer-grok", "rt-test", "grok", ".", "Chat").unwrap();
+    let error = dispatch(&st, "session.steer", json!({"sessionId":"steer-grok","text":"hi"})).await.unwrap_err();
+    assert_eq!(error.1.code, "unsupported", "grok cannot steer");
     st.db.create_session("steer-side", "rt-test", "codex", ".", "Side").unwrap();
     st.db.set_session_link("steer-side", &json!({"kind":"side","peerAgentId":"p","originSessionId":"q"})).unwrap();
     assert_eq!(dispatch(&st, "session.steer", json!({"sessionId":"steer-side","text":"hi"})).await.unwrap_err().1.code, "read_only");
@@ -8428,8 +8427,8 @@ include!("troubleshoot_tests.rs");
 // Phase 5 (Sona S1): secrets in the credential store, and one-use secret requests.
 include!("secrets_tests.rs");
 
-// Section C (16 November 2026): Pi's provider list and the keys Retinue holds.
-include!("pi_tests.rs");
+// The coding agents Retinue no longer supports (owner decision, 3 December 2026).
+include!("retired_tests.rs");
 
 // The linked VPS computer (Harbor): linking, state, routines and the tools.
 include!("computer_tests.rs");
@@ -9026,7 +9025,7 @@ fn provider_error_detail_tests() {
     // An ACP provider's own signed-out wording is a sign-in failure too, and a
     // generic ACP failure is not (21 November 2026).
     assert!(sign_in_hint("antigravity", "ACP error -32000: Authentication required").unwrap().contains("agy acp --login"));
-    assert!(sign_in_hint("qwen", "not signed in").is_some());
+    assert!(sign_in_hint("grok", "not signed in").is_some());
     assert!(sign_in_hint("antigravity", "ACP process exited").is_none());
     assert!(sign_in_hint("antigravity", "-32000 provider failed").is_none());
     // A bearer value is hidden and the rest of the line stays.

@@ -64,7 +64,7 @@ fn runtime_checks(runtimes: &[Value]) -> Vec<Value> {
             .unwrap_or_else(|| match provider { "claude" => "Claude Code".into(), "codex" => "Codex".into(), "opencode" => "OpenCode".into(), _ => "Coding agent".into() });
         // An agent the owner turned off is not failing: one quiet row says so
         // and nothing else is checked (owner report, 15 November 2026: an off
-        // Cursor CLI and Grok CLI still reported a protocol failure).
+        // optional CLI still reported a protocol failure).
         if runtime_is_off(runtime) {
             checks.push(check(&format!("runtime.{id}.enabled"), "runtime", &format!("{name} is turned off"), "ok",
                 format!("{name} is turned off in Settings. Turn it back on to use it."), None));
@@ -434,28 +434,28 @@ mod tests {
 
     #[test]
     fn a_turned_off_coding_agent_is_not_a_failure() {
-        // Owner report, 15 November 2026: an off Cursor CLI and Grok CLI still
-        // reported a protocol failure. An off row is one quiet line and nothing
-        // else, whatever probe failure an older build left on it.
+        // Owner report, 15 November 2026: an off optional CLI still reported a
+        // protocol failure. An off row is one quiet line and nothing else,
+        // whatever probe failure an older build left on it.
         let row = json!({
-            "id": "rt_cursor", "provider": "cursor", "displayName": "Cursor CLI",
-            "protocolFamily": "acp", "executablePath": "C:/tools/cursor.exe",
+            "id": "rt_agy", "provider": "antigravity", "displayName": "Antigravity",
+            "protocolFamily": "acp", "executablePath": "C:/tools/agy.exe",
             "version": "1.2.3", "authState": "unknown", "status": "disabled",
             "enabled": false, "disabled": true,
             "probeStep": "Protocol check", "probeError": "The CLI does not advertise the required protocol."
         });
         let checks = runtime_checks(&[row]);
         assert_eq!(checks.len(), 1, "{checks:?}");
-        assert_eq!(checks[0]["id"], "runtime.rt_cursor.enabled");
+        assert_eq!(checks[0]["id"], "runtime.rt_agy.enabled");
         assert_eq!(checks[0]["status"], "ok");
-        assert_eq!(checks[0]["detail"], "Cursor CLI is turned off in Settings. Turn it back on to use it.");
+        assert_eq!(checks[0]["detail"], "Antigravity is turned off in Settings. Turn it back on to use it.");
         assert!(checks[0]["fix"].is_null());
         // A stale failure on a row stamped only by its status is skipped too.
-        let stale = json!({"id":"rt_grok","provider":"grok","displayName":"Grok CLI","executablePath":"C:/tools/grok.exe","status":"disabled","probeStep":"Protocol check","probeError":"The CLI does not advertise the required protocol."});
+        let stale = json!({"id":"rt_grok","provider":"grok","displayName":"Grok Build","executablePath":"C:/tools/grok.exe","status":"disabled","probeStep":"Protocol check","probeError":"The CLI does not advertise the required protocol."});
         assert!(runtime_checks(&[stale]).iter().all(|row| row["status"] == "ok"));
         // A row that is on keeps its real checks.
-        let on = json!({"id":"rt_cursor","provider":"cursor","displayName":"Cursor CLI","executablePath":"C:/tools/cursor.exe","version":"1.2.3","authState":"authenticated","status":"online","enabled":true});
-        assert!(runtime_checks(&[on]).iter().any(|row| row["id"] == "runtime.rt_cursor.protocol"));
+        let on = json!({"id":"rt_agy","provider":"antigravity","displayName":"Antigravity","executablePath":"C:/tools/agy.exe","version":"1.2.3","authState":"authenticated","status":"online","enabled":true});
+        assert!(runtime_checks(&[on]).iter().any(|row| row["id"] == "runtime.rt_agy.protocol"));
     }
 
     #[test]

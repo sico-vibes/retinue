@@ -819,7 +819,7 @@ async fn apply_permission(st: &AppState, agent_id: Option<&str>, payload: &Value
 /// decision may carry owner edits, so every field is re-checked before git runs.
 fn validate_merge(args: &Value) -> Result<Value, String> {
     let map = args.as_object().ok_or("the merge proposal must be an object.")?;
-    reject_unknown(map, &["action", "worktree", "repo", "branch", "baseBranch", "baseCommit", "conversation", "botName", "taskTitle", "files", "diffSummary"], "the merge proposal")?;
+    reject_unknown(map, &["action", "worktree", "repo", "branch", "baseBranch", "baseCommit", "conversation", "botName", "taskTitle", "files", "fileStats", "diffSummary"], "the merge proposal")?;
     if map.get("action").is_some_and(|action| action != "merge") { return Err("Unsupported merge action.".into()); }
     let worktree = required_str(map, "worktree", 1000)?;
     let repo = required_str(map, "repo", 1000)?;
@@ -834,7 +834,12 @@ fn validate_merge(args: &Value) -> Result<Value, String> {
         .map(|files| files.iter().filter_map(Value::as_str).take(50).map(str::to_owned).collect::<Vec<_>>())
         .unwrap_or_default();
     let diff_summary = optional_str(map, "diffSummary", 200)?;
-    Ok(json!({"action":"merge","worktree":worktree,"repo":repo,"branch":branch,"baseBranch":base,"baseCommit":base_commit,"conversation":conversation,"botName":bot_name,"taskTitle":task_title,"files":files,"diffSummary":diff_summary}))
+    // Display only: kept to the same 50 paths, each with plain counts and nothing else.
+    let file_stats = map.get("fileStats").and_then(Value::as_array).map(|stats| stats.iter().take(50).filter_map(|stat| {
+        let path = stat["path"].as_str().filter(|path| !path.is_empty() && path.len() <= 1000)?;
+        Some(json!({"path": path, "added": stat["added"].as_u64(), "removed": stat["removed"].as_u64(), "new": stat["new"].as_bool().unwrap_or(false)}))
+    }).collect::<Vec<_>>()).unwrap_or_default();
+    Ok(json!({"action":"merge","worktree":worktree,"repo":repo,"branch":branch,"baseBranch":base,"baseCommit":base_commit,"conversation":conversation,"botName":bot_name,"taskTitle":task_title,"files":files,"fileStats":file_stats,"diffSummary":diff_summary}))
 }
 
 /// Close a conversation's coding agent, if it is running. An agent keeps working in
@@ -879,6 +884,58 @@ async fn discard_task_copy(payload: &Value) -> bool {
     tokio::task::spawn_blocking(move || crate::worktree::discard(&repo, &worktree, &branch)).await.unwrap_or(false)
 }
 
+/// What the merge did, for either an approved card or the automatic merge.
+struct MergedTask {
+    how: String,
+    gone: bool,
+    repo: PathBuf,
+    worktree: PathBuf,
+}
+
+/// Why the merge did not run. A git refusal leaves the proposal pending; a failed
+/// task is the daemon's own problem, as an approved card has always reported it.
+enum MergeFailure {
+    Internal,
+    Git(String),
+}
+
+impl MergeFailure {
+    fn message(&self) -> &str {
+        match self {
+            Self::Internal => "The merge could not be run.",
+            Self::Git(error) => error,
+        }
+    }
+}
+
+/// Commit the task copy and merge its branch into the main checkout (fast-forward
+/// or a clean merge commit, never forced), then close the conversation's agent and
+/// remove the copy and branch. Never pushes. An error means nothing was merged: a
+/// dirty or mis-branched main checkout and a conflict are refused with the main
+/// checkout left as it was.
+async fn merge_task_copy(st: &AppState, payload: &Value) -> Result<MergedTask, MergeFailure> {
+    let repo = PathBuf::from(payload["repo"].as_str().unwrap_or(""));
+    let worktree = PathBuf::from(payload["worktree"].as_str().unwrap_or(""));
+    if !repo.is_absolute() || !worktree.is_absolute() { return Err(MergeFailure::Git("The merge needs full folder paths.".to_owned())); }
+    let branch = payload["branch"].as_str().unwrap_or("").to_owned();
+    let base = payload["baseBranch"].as_str().unwrap_or("").to_owned();
+    let conversation = payload["conversation"].as_str().filter(|id| !id.is_empty()).map(str::to_owned);
+    // A fixed, content-free commit message: the branch slug, never the task text.
+    let message = format!("Retinue task {}", branch.trim_start_matches("retinue/"));
+    let (merge_repo, merge_worktree, merge_branch, merge_base) = (repo.clone(), worktree.clone(), branch.clone(), base.clone());
+    let how = tokio::task::spawn_blocking(move || {
+        crate::worktree::commit_all(&merge_worktree, &message)?;
+        crate::worktree::merge(&merge_repo, &merge_worktree, &merge_branch, &merge_base)
+    })
+    .await
+    .map_err(|_| MergeFailure::Internal)?
+    .map_err(MergeFailure::Git)?;
+    if let Some(conversation) = &conversation { close_agent(st, conversation).await; }
+    let (cleanup_repo, cleanup_worktree, cleanup_branch) = (repo.clone(), worktree.clone(), branch.clone());
+    let gone = tokio::task::spawn_blocking(move || crate::worktree::remove_after_merge(&cleanup_repo, &cleanup_worktree, &cleanup_branch)).await.unwrap_or(false);
+    Ok(MergedTask { how, gone, repo, worktree })
+}
+
 /// Apply an approved merge: commit the task copy, merge its branch into the main
 /// checkout (fast-forward or a merge commit, never forced), then remove the copy
 /// and branch. A dirty or mis-branched main checkout, or a conflict, leaves the
@@ -900,30 +957,83 @@ async fn apply_merge(st: &AppState, session_id: &str, payload: &Value) -> Result
             return Err(derr("conflict", "That task is still working. Approve again when it finishes.", StatusCode::CONFLICT));
         }
     }
-    // A fixed, content-free commit message: the branch slug, never the task text.
-    let message = format!("Retinue task {}", branch.trim_start_matches("retinue/"));
-    let (merge_repo, merge_worktree, merge_branch, merge_base) = (repo.clone(), worktree.clone(), branch.clone(), base.clone());
-    let how = tokio::task::spawn_blocking(move || {
-        crate::worktree::commit_all(&merge_worktree, &message)?;
-        crate::worktree::merge(&merge_repo, &merge_worktree, &merge_branch, &merge_base)
-    })
-    .await
-    .map_err(|_| derr("internal", "The merge could not be run.", StatusCode::INTERNAL_SERVER_ERROR))?
-    .map_err(|error| derr("conflict", &error, StatusCode::CONFLICT))?;
-    if let Some(conversation) = &conversation { close_agent(st, conversation).await; }
-    let (cleanup_repo, cleanup_worktree, cleanup_branch) = (repo.clone(), worktree.clone(), branch.clone());
-    let gone = tokio::task::spawn_blocking(move || crate::worktree::remove_after_merge(&cleanup_repo, &cleanup_worktree, &cleanup_branch)).await.unwrap_or(false);
+    let merged = merge_task_copy(st, &payload).await.map_err(|error| match error {
+        MergeFailure::Internal => derr("internal", error.message(), StatusCode::INTERNAL_SERVER_ERROR),
+        MergeFailure::Git(message) => derr("conflict", &message, StatusCode::CONFLICT),
+    })?;
     let files = payload["files"].as_array().map(Vec::len).unwrap_or(0);
-    let mut summary = format!("merged {branch} into {base} ({how})");
-    if gone {
-        if let Some(conversation) = &conversation { finish_worktree(st, conversation, &repo).await; }
-        tidy_emptied_folder(worktree);
+    let mut summary = format!("merged {branch} into {base} ({})", merged.how);
+    if merged.gone {
+        if let Some(conversation) = &conversation { finish_worktree(st, conversation, &merged.repo).await; }
+        tidy_emptied_folder(merged.worktree);
     } else {
         // Keep the record so the leftover copy and branch stay tracked; never claim
         // a cleanup that did not happen.
         summary.push_str(" · the separate copy could not be removed");
     }
-    Ok((json!({"branch": branch, "repo": repo, "how": how, "files": files, "copyRemoved": gone}), summary))
+    Ok((json!({"branch": branch, "repo": merged.repo, "how": merged.how, "files": files, "copyRemoved": merged.gone}), summary))
+}
+
+/// The setting that holds the repositories where auto-merge is on, as
+/// `{"<normalized repo>": true}`. Paths belong to this machine, so the key is
+/// never exported in a backup.
+pub(crate) const AUTO_MERGE_SETTING: &str = "proposal.autoMerge";
+
+/// The stored auto-merge entries, keyed by `worktree::normalize`.
+fn auto_merge_entries(st: &AppState) -> serde_json::Map<String, Value> {
+    st.db.settings().ok()
+        .and_then(|settings| settings.get(AUTO_MERGE_SETTING).and_then(Value::as_object).cloned())
+        .unwrap_or_default()
+}
+
+/// Whether auto-merge is on for this repository. The merge payload and the RPC
+/// both carry the path as `worktree::native_string` made it, so the comparison is
+/// case- and separator-insensitive.
+fn auto_merge_on(st: &AppState, repo: &Path) -> bool {
+    auto_merge_entries(st).get(&crate::worktree::normalize(repo)).and_then(Value::as_bool) == Some(true)
+}
+
+/// Auto-merge may only be turned on for the root of a real git repository where
+/// Retinue has made a task copy: the same family folder a merge checks.
+fn check_auto_merge_repo(repo: &str) -> Result<(), DispatchError> {
+    let path = Path::new(repo);
+    let Some(root) = crate::worktree::repo_root(path) else {
+        return Err(invalid("Auto-merge needs a folder that is a git repository.".into()));
+    };
+    if crate::worktree::normalize(&root) != crate::worktree::normalize(path) {
+        return Err(invalid("Auto-merge needs the repository's own folder, not one inside it.".into()));
+    }
+    if !crate::worktree::has_family(&root) {
+        return Err(invalid("Auto-merge is available once a Retinue task has run in its own copy of this repository.".into()));
+    }
+    Ok(())
+}
+
+/// `proposal.autoMerge.get {repo}` and `.set {repo, enabled, confirm}`. Turning
+/// it on needs `confirm`, and the repository must be one Retinue has copied for a
+/// task. Off removes the entry.
+pub async fn auto_merge_rpc(st: &AppState, method: &str, p: &Value) -> Result<Value, DispatchError> {
+    let repo = p["repo"].as_str().map(str::trim).filter(|repo| !repo.is_empty() && repo.chars().count() <= 1000)
+        .ok_or_else(|| invalid("repo is required.".into()))?
+        .to_owned();
+    match method {
+        "proposal.autoMerge.get" => Ok(json!({"repo": repo, "enabled": auto_merge_on(st, Path::new(&repo))})),
+        "proposal.autoMerge.set" => {
+            let enabled = p["enabled"].as_bool().ok_or_else(|| invalid("enabled must be true or false.".into()))?;
+            if enabled && p["confirm"] != true {
+                return Err(invalid("Turn on auto-merge only after confirming it.".into()));
+            }
+            if enabled { check_auto_merge_repo(&repo)?; }
+            let mut entries = auto_merge_entries(st);
+            let key = crate::worktree::normalize(Path::new(&repo));
+            if enabled { entries.insert(key, json!(true)); } else { entries.remove(&key); }
+            let events = st.db.set_setting(AUTO_MERGE_SETTING, &Value::Object(entries)).map_err(agent_error)?;
+            st.broadcast_persisted(events);
+            st.emit("proposal.autoMerge.changed", json!({"repo": repo, "enabled": enabled})).await;
+            Ok(json!({"repo": repo, "enabled": enabled}))
+        }
+        _ => Err(invalid("Unsupported auto-merge method.".into())),
+    }
 }
 
 /// Run before every turn: a copy that lost its files while its conversation stayed
@@ -982,12 +1092,40 @@ pub(crate) async fn after_task_turn(st: &AppState, session_id: &str, outcome: &s
         .and_then(|agent| agent["name"].as_str().map(str::to_owned)).unwrap_or_else(|| "the bot".into());
     let task_title = row["title"].as_str().unwrap_or("the task").to_owned();
     let files: Vec<Value> = summary.files.iter().take(50).map(|file| json!(file)).collect();
+    let file_stats: Vec<Value> = summary.stats.iter().take(50).map(crate::worktree::FileStat::to_json).collect();
     let payload = json!({
         "action":"merge","worktree":worktree["path"],"repo":worktree["repo"],"branch":branch,"baseBranch":base,"baseCommit":worktree["baseCommit"],
-        "conversation":session_id,"botName":bot_name,"taskTitle":task_title,"files":files,"diffSummary":summary.line(),
+        "conversation":session_id,"botName":bot_name,"taskTitle":task_title,"files":files,"fileStats":file_stats,"diffSummary":summary.line(),
     });
+    // 3 December 2026: auto-merge for this repository. When the owner turned it
+    // on, the merge an approved card runs is tried at once, so a clean task
+    // finishes without a card. Nothing is pushed. On any failure the card below
+    // still offers the merge, with the detail saying why it could not.
+    let auto_merge_error = if auto_merge_on(st, &repo) {
+        match merge_task_copy(st, &payload).await {
+            Ok(merged) => {
+                let (gone, merged_repo, merged_worktree) = (merged.gone, merged.repo, merged.worktree);
+                if gone {
+                    finish_worktree(st, session_id, &merged_repo).await;
+                    tidy_emptied_folder(merged_worktree);
+                }
+                let mut text = format!("Merged automatically: {task_title} into {base} ({}).", summary.line());
+                // Never claim a cleanup that did not happen: the record stays so
+                // the leftover copy and branch are still tracked.
+                if !gone { text.push_str(" · the separate copy could not be removed"); }
+                crate::team::note(st, origin, &text, json!({"kind":"proposal","proposalKind":"merge","decision":"approved"})).await;
+                return;
+            }
+            Err(error) => Some(error.message().to_owned()),
+        }
+    } else {
+        None
+    };
     let title = format!("Merge \"{task_title}\" into {base}");
-    let detail = Some(format!("{} · branch {branch}", summary.line()));
+    let detail = Some(match auto_merge_error {
+        Some(error) => format!("Auto-merge could not merge it cleanly: {error} · {} · branch {branch}", summary.line()),
+        None => format!("{} · branch {branch}", summary.line()),
+    });
     let _ = create_proposal(st, origin, &manager, "merge", payload, title, detail).await;
 }
 

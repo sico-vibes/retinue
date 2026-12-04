@@ -42,7 +42,7 @@ const MAX_SKILL_TOTAL_BYTES: u64 = 50 * 1024 * 1024;
 
 /// The exact settings keys a backup may carry. `experimental.*` boolean flags
 /// are allowed in addition to this list (see `exportable_setting`).
-const SETTING_ALLOWLIST: [&str; 38] = [
+const SETTING_ALLOWLIST: [&str; 39] = [
     "appearance.style",
     "appearance.accent",
     "appearance.density",
@@ -88,6 +88,9 @@ const SETTING_ALLOWLIST: [&str; 38] = [
     // 28 November 2026: whether the window shows the model's thinking. It is a
     // reading preference and travels; the thinking itself stays in `messages`.
     "chat.showThinking",
+    // 3 December 2026: the standing to-do instruction every bot is given. An
+    // owner preference; the lists themselves are conversation data and never travel.
+    "agents.todoInstruction",
 ];
 
 /// Previews awaiting `backup.import`. At most `PREVIEW_LIMIT`, each ten
@@ -178,6 +181,9 @@ fn exportable_setting(key: &str, value: &Value) -> bool {
         || lower.starts_with("ownercomputer.")
         || lower.starts_with("speech.cloud.consent")
         || lower == "companion.positions"
+        // 3 December 2026: auto-merge names this machine's repositories by path, so
+        // the owner turns it on again on another machine.
+        || lower == "proposal.automerge"
         // A machine's folder path is the owner's own machine, so it is set again on another one.
         || lower == "projects.folder"
         // 17 November 2026: the switch that lets this machine's owner accept projects from their own
@@ -217,6 +223,25 @@ pub(crate) fn first_runtime_for(runtimes: &[Value], provider: &str) -> Option<St
         .find(|runtime| runtime["provider"].as_str() == Some(provider) && runtime["status"].as_str() != Some("error"))
         .and_then(|runtime| runtime["id"].as_str())
         .map(str::to_owned)
+}
+
+/// The runtime a restored bot binds to. A live row comes first. For a provider
+/// Retinue removed on 3 December 2026 the only row left is the retired one,
+/// hidden from `st.runtimes`, so the restore binds the bot to it and the bot is
+/// listed as unavailable with the plain reason instead of being skipped as if
+/// the provider were merely not installed. An unknown provider keeps the old
+/// behaviour: it is skipped.
+pub(crate) fn restore_runtime_for(runtimes: &[Value], saved: &[Value], provider: &str) -> Option<String> {
+    first_runtime_for(runtimes, provider).or_else(|| {
+        if !crate::retired::is_removed(provider) {
+            return None;
+        }
+        saved
+            .iter()
+            .find(|runtime| runtime["provider"].as_str() == Some(provider) && runtime["status"].as_str() != Some("error"))
+            .and_then(|runtime| runtime["id"].as_str())
+            .map(str::to_owned)
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -683,6 +708,7 @@ async fn import(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
     };
 
     let runtimes = st.runtimes.read().await.clone();
+    let saved_runtimes = st.db.runtimes().map_err(agent_error)?;
     let agents = st.db.agent_list(false, None).map_err(agent_error)?.into_iter().filter(|agent| agent["parentAgentId"].is_null()).collect::<Vec<_>>();
     let projects = st.db.project_list().map_err(agent_error)?;
     let empty = Vec::new();
@@ -706,7 +732,7 @@ async fn import(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
     for bot in bots {
         let export_id = bot["exportId"].as_str().unwrap_or("").to_owned();
         let provider = bot["provider"].as_str().unwrap_or("");
-        let Some(runtime_id) = first_runtime_for(&runtimes, provider) else {
+        let Some(runtime_id) = restore_runtime_for(&runtimes, &saved_runtimes, provider) else {
             skipped_bots += 1;
             skipped_bot_ids.insert(export_id);
             continue;
@@ -1020,6 +1046,7 @@ mod tests {
         assert!(!exportable_setting("remote.token", &json!("x")));
         assert!(!exportable_setting("speech.cloud.consentAt", &json!("2026")));
         assert!(!exportable_setting("companion.positions", &json!({})));
+        assert!(!exportable_setting("proposal.autoMerge", &json!({"c:/work/project": true})), "auto-merge names this machine's folders");
         assert!(!exportable_setting("experimental.notBoolean", &json!("yes")));
         assert!(!exportable_setting("model_catalog_cache", &json!([])));
     }
@@ -1056,6 +1083,29 @@ mod tests {
         let mut wrong_format = document;
         wrong_format["format"] = json!("something.else");
         assert_eq!(check_document(&wrong_format).unwrap_err().1.code, "invalid_argument");
+    }
+
+    #[test]
+    fn a_removed_providers_bot_restores_onto_its_retired_row_instead_of_vanishing() {
+        // 3 December 2026: Pi, Qwen Code, Gemini CLI and the old Cursor CLI are
+        // gone. Their saved runtime row is retired and is not in the live roster,
+        // so a restore has to read the table to bind the bot to it. The bot then
+        // lists as unavailable with the plain reason; it is never skipped as if
+        // the owner simply had not installed the CLI.
+        let live = vec![json!({"id":"rt_codex_1","provider":"codex","status":"online"})];
+        let saved = vec![
+            json!({"id":"rt_codex_1","provider":"codex","status":"online"}),
+            json!({"id":"rt_gemini_old","provider":"gemini","status":"online","retired":true}),
+            json!({"id":"rt_pi_broken","provider":"pi","status":"error","retired":true}),
+        ];
+        assert_eq!(restore_runtime_for(&live, &saved, "gemini").as_deref(), Some("rt_gemini_old"));
+        assert_eq!(restore_runtime_for(&live, &saved, "codex").as_deref(), Some("rt_codex_1"));
+        // A removed provider this machine has no row for, and a kept provider with
+        // no runtime, are skipped exactly as before.
+        assert_eq!(restore_runtime_for(&live, &saved, "qwen"), None);
+        assert_eq!(restore_runtime_for(&live, &saved, "antigravity"), None);
+        // An error row is not a usable copy, the same rule `first_runtime_for` keeps.
+        assert_eq!(restore_runtime_for(&live, &saved, "pi"), None);
     }
 
     #[test]

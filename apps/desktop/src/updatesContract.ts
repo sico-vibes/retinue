@@ -77,7 +77,12 @@ export function updaterOffMessage(state: Pick<UpdatesState, 'devBuild' | 'storeB
 }
 export const NO_STABLE_RELEASE_MESSAGE = 'No stable release yet.'
 export const UP_TO_DATE_MESSAGE = 'Retinue is up to date.'
-export const INSTALLING_RESTART_MESSAGE = 'Installing. Retinue will restart.'
+export const INSTALLING_RESTART_MESSAGE = 'Updating. Retinue will reopen.'
+/** The update dialog's promise (owner, 3 December 2026): the installer runs with no window. */
+export const UPDATE_DIALOG_REOPEN_LINE = 'Retinue closes for a few seconds and reopens on its own.'
+/** After a quiet update, at the next start (the shell's update marker). */
+export const updatedToMessage = (version: string) => `Updated to ${version}.`
+export const UPDATE_INCOMPLETE_MESSAGE = 'The update did not finish. Retinue is unchanged.'
 export const CHECKING_UPDATES_MESSAGE = 'Checking for updates.'
 
 export const STABLE_CHANNEL_EXPLANATION = 'Finished releases only.'
@@ -87,6 +92,7 @@ export const BADGE_DOWNLOADING_LABEL = 'Downloading update'
 export const BADGE_RESTART_LABEL = 'Restart to update'
 /** FIX39 P5 follow-up: the ready badge at narrow window widths, where the full sentence covered the conversation title. */
 export const BADGE_RESTART_SHORT_LABEL = 'Restart'
+export const BADGE_RESTARTING_LABEL = 'Restarting…'
 export const BADGE_FAILED_LABEL = UPDATE_FAILED_MESSAGE
 export const AUTO_DOWNLOAD_LABEL = 'Download updates automatically'
 export const AUTO_DOWNLOAD_HINT = 'Downloads new versions in the background. You still choose when to restart.'
@@ -276,4 +282,27 @@ export function countInstallAffectedSessions(
     } else anonymous += 1
   }
   return ids.size + anonymous
+}
+
+/**
+ * A release note as the update card shows it: without the file's own title line
+ * ("# Retinue 0.2.0-beta.20") and without the leading "What this is" and "Status"
+ * lines the notes carry for the repository, so the card starts with the changes.
+ */
+export function cleanReleaseNotes(notes: string | null | undefined): string {
+  if (!notes) return ''
+  const lines = notes.split(/\r?\n/)
+  let index = 0
+  const skipBlank = () => { while (index < lines.length && lines[index].trim() === '') index++ }
+  skipBlank()
+  if (/^#\s/.test(lines[index] ?? '')) { index++; skipBlank() }
+  while (index < lines.length && /^>\s*\*\*(What this is|Status)(:\*\*|\*\*:)/i.test(lines[index].trim())) { index++ }
+  skipBlank()
+  return lines.slice(index).join('\n').trim()
+}
+
+/** "12.3 MB of 40.1 MB", or "12.3 MB" while the total is unknown. */
+export function describeDownloadedBytes(downloadedBytes: number | null | undefined, totalBytes: number | null | undefined): string {
+  const done = formatByteCount(downloadedBytes ?? 0)
+  return totalBytes ? `${done} of ${formatByteCount(totalBytes)}` : done
 }

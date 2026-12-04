@@ -3,7 +3,7 @@ use retinue_process::{prepare_command, ProcessTree};
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 pub mod providers;
-pub use providers::{acp_launch_args, acp_provider, discovery_ids, install_hint, is_acp_provider, is_main_provider, optional_providers, sign_in_command, AcpProvider, ACP_PROVIDERS, MAIN_PROVIDERS, PI_DISPLAY_NAME, PI_INSTALL_HINT, PI_PROBE_TOKEN, PI_PROVIDER, PI_SIGN_IN_COMMAND};
+pub use providers::{acp_launch_args, acp_provider, discovery_ids, install_hint, is_acp_provider, is_main_provider, optional_providers, sign_in_command, AcpProvider, ACP_PROVIDERS, MAIN_PROVIDERS};
 // 21 November 2026: the version and protocol answers, remembered per binary.
 mod probe_cache;
 pub use probe_cache::{ProbeCache, ProbeEntry, SpawnCounter};
@@ -396,7 +396,7 @@ pub async fn discover_except_cached(disabled: &[String], cache: &mut ProbeCache,
 pub async fn discover_except_managed(disabled: &[String], sources: &ManagedSources, cache: &mut ProbeCache, force: bool) -> DiscoveryReport {
     let skip: Vec<bool> = discovery_ids().iter().map(|id| disabled.iter().any(|off| off == id)).collect();
     // Resolve away from the async executor; PATH may include slow network drives.
-    // A table provider's executable is its row's `command` (Cursor's CLI is `agent`, not `cursor`).
+    // A table provider's executable is its row's `command` (Grok Build's CLI is `grok`).
     let specs = tokio::task::spawn_blocking({
         let skip = skip.clone();
         let root = sources.root.clone();
@@ -405,9 +405,8 @@ pub async fn discover_except_managed(disabled: &[String], sources: &ManagedSourc
         }).collect::<Vec<_>>()
     }).await;
     let Ok(specs) = specs else { return DiscoveryReport { runtimes: Vec::new(), cached: 0, probed: 0, spawns: 0 } };
-    // The OpenCode stored-credential check and Pi's `auth.json` check are
-    // CLI-free and only ever read these variables; tests pass a synthetic set
-    // instead.
+    // The OpenCode stored-credential check is CLI-free and only ever reads these
+    // variables; tests pass a synthetic set instead.
     let environment = discovery_environment();
     let prefer = &sources.prefer;
     let mut prepared = Vec::with_capacity(specs.len());
@@ -473,8 +472,7 @@ fn safe_version(output: &str) -> Option<String> {
     Some(version.to_owned())
 }
 
-/// The version a CLI prints for `--version`, reduced to a numeric label. Shared
-/// with the daemon's Pi page, which asks the same question about the same binary.
+/// The version a CLI prints for `--version`, reduced to a numeric label.
 pub async fn version_of(executable: &Path, args: &[String]) -> Option<String> {
     let mut argv = args.iter().map(String::as_str).collect::<Vec<_>>();
     argv.push("--version");
@@ -505,7 +503,7 @@ async fn discover_one_with(
     let mut runtime = DiscoveredRuntime {
         id: format!("rt_{id}_{}", short_hash(&identity.unwrap_or(resolved.executable.as_path()).to_string_lossy())),
         host_id: "host_windows_local".into(), provider: id.into(), display_name: provider_display_name(id).into(),
-        protocol_family: match id { "codex" => ProtocolFamily::CodexAppServer, "pi" => ProtocolFamily::PiRpc, p if is_acp_provider(p) => ProtocolFamily::Acp, _ => ProtocolFamily::ClaudeStream },
+        protocol_family: match id { "codex" => ProtocolFamily::CodexAppServer, p if is_acp_provider(p) => ProtocolFamily::Acp, _ => ProtocolFamily::ClaudeStream },
         executable_path: resolved.executable.to_string_lossy().into_owned(), launch_args: resolved.args.clone(),
         version: None, auth_state: AuthState::Unknown, gateway_auth_states: BTreeMap::new(), account: None,
         status: "error".into(), capabilities: BTreeMap::new(), probe_error: None, probe_step: None, probe_cached_age_ms: None,
@@ -553,8 +551,6 @@ async fn discover_one_with(
         let supported = help.as_ref().is_ok_and(|help| match id {
             "opencode" => help.contains("ACP") || help.contains("acp"),
             "codex" => help.contains("app-server"),
-            // Pi proves itself by advertising the mode flag it is launched with.
-            "pi" => help.contains(PI_PROBE_TOKEN) && help.contains("rpc"),
             // A table provider proves itself by advertising the flag it is launched
             // with (`--acp`); that is the check the installed CLI can answer.
             p if is_acp_provider(p) => acp_provider(p).is_some_and(|row| help.to_lowercase().contains(row.probe_token)),
@@ -598,13 +594,10 @@ async fn discover_one_with(
         // A table provider runs the same ACP adapter as OpenCode, so it has the
         // same honest capabilities: sessions, turns, tools, approvals and the
         // models `session/new` reports. No resume, no usage.
-        // Pi (RPC mode) has sessions, resume by session id, cancel, steering and
-        // usage; it has no per-tool approval prompt (its own security page says
-        // it does not ask before every tool call), so `permissions` stays false.
         let supported = match key {
             "newSession" | "cancel" => true,
-            "resume" => matches!(id, "claude" | "codex" | "pi"),
-            "usage" => matches!(id, "claude" | "codex" | "pi"),
+            "resume" => matches!(id, "claude" | "codex"),
+            "usage" => matches!(id, "claude" | "codex"),
             "permissions" => id == "codex" || is_acp_provider(id),
             _ => false,
         };
@@ -612,30 +605,10 @@ async fn discover_one_with(
     }
     (Some(runtime), fresh)
 }
-/// Pi's own stored sign-ins: `auth.json` under `PI_CODING_AGENT_DIR` (default
-/// `~/.pi/agent`). Only which providers have an entry is read; no credential
-/// value is parsed, kept, returned or logged. Without the file the answer is
-/// unknown, never "signed out": Retinue's own Pi keys do not live here.
-fn pi_auth_status(environment: &[(String, String)]) -> SignIn {
-    let value = |key: &str| environment.iter().find(|(name, _)| name == key).map(|(_, value)| value.as_str());
-    let dir = value("PI_CODING_AGENT_DIR")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| value("USERPROFILE").or_else(|| value("HOME")).filter(|value| !value.is_empty()).map(|home| PathBuf::from(home).join(".pi").join("agent")));
-    let Some(dir) = dir else { return SignIn::new(AuthState::Unknown, BTreeMap::new(), None) };
-    let path = dir.join("auth.json");
-    let Ok(metadata) = std::fs::metadata(&path) else { return SignIn::new(AuthState::Unknown, BTreeMap::new(), None) };
-    if metadata.len() > MAX_CREDENTIAL_FILE_BYTES { return SignIn::new(AuthState::Unknown, BTreeMap::new(), None); }
-    let Ok(raw) = std::fs::read(&path) else { return SignIn::new(AuthState::Unknown, BTreeMap::new(), None) };
-    // `IgnoredAny` deserializes a whole value without materialising it.
-    let Ok(entries) = serde_json::from_slice::<BTreeMap<String, serde::de::IgnoredAny>>(&raw) else {
-        return SignIn::new(AuthState::Unknown, BTreeMap::new(), None);
-    };
-    if entries.is_empty() { SignIn::new(AuthState::Unauthenticated, BTreeMap::new(), None) } else { SignIn::new(AuthState::Authenticated, BTreeMap::new(), None) }
-}
+
 pub fn provider_display_name(provider: &str) -> &'static str {
     if let Some(row) = acp_provider(provider) { return row.display_name; }
-    match provider { "claude" => "Claude Code", "codex" => "Codex", "opencode" => "OpenCode", PI_PROVIDER => PI_DISPLAY_NAME, _ => "Coding agent" }
+    match provider { "claude" => "Claude Code", "codex" => "Codex", "opencode" => "OpenCode", _ => "Coding agent" }
 }
 /// What one provider's sign-in probe learned: its state, its gateway rows, a
 /// fixed failure text, and the raw output the account read reuses.
@@ -655,12 +628,6 @@ impl SignIn {
 async fn auth_status(provider: &str, exe: &Path, args: &[String], version: Option<&str>, environment: &[(String, String)], spawns: &SpawnCounter) -> SignIn {
     if provider == "opencode" {
         return opencode_auth_status(exe, args, version, environment, spawns).await;
-    }
-    // Pi keeps its own sign-ins in `auth.json`; reading which providers have an
-    // entry is a presence check that never builds a value, and it cannot see the
-    // keys Retinue holds for Pi (those live in the credential store, not here).
-    if provider == "pi" {
-        return pi_auth_status(environment);
     }
     // Every other ACP provider is asked over its own protocol: `initialize`,
     // then `session/new`. No credential file or keyring is opened; the CLI
@@ -701,7 +668,7 @@ async fn auth_status(provider: &str, exe: &Path, args: &[String], version: Optio
 
 /// The command line that starts a table provider's ACP server: the resolved
 /// command's own arguments (an npm shim's script, say) followed by the row's
-/// launch arguments (`acp` for `agy`, `--acp` for Qwen). 22 November 2026: the
+/// launch arguments (`acp` for `agy`, `agent stdio` for Grok Build). 22 November 2026: the
 /// sign-in check was given the resolved arguments alone, so it started the
 /// interactive `agy` instead of `agy acp`, waited out its budget on a terminal
 /// UI that never answers JSON-RPC, and every table provider read "unknown".
@@ -894,10 +861,10 @@ pub fn opencode_supports_verbose_models(version: Option<&str>) -> bool {
         .is_none_or(|major| major < 2)
 }
 /// The environment variables discovery's CLI-free checks honour: OpenCode's
-/// data-dir rules and Pi's config directory. In the same shape the daemon's
-/// quota reader uses. Nothing else is read.
+/// data-dir rules. In the same shape the daemon's quota reader uses. Nothing
+/// else is read.
 fn discovery_environment() -> Vec<(String, String)> {
-    ["USERPROFILE", "HOME", "XDG_DATA_HOME", "OPENCODE_DB", "PI_CODING_AGENT_DIR"]
+    ["USERPROFILE", "HOME", "XDG_DATA_HOME", "OPENCODE_DB"]
         .into_iter()
         .filter_map(|name| env::var_os(name).map(|value| (name.to_owned(), value.to_string_lossy().into_owned())))
         .collect()
@@ -1357,7 +1324,7 @@ mod tests {
         assert!(error.is_none(), "a sign-in answer the server gave is not a probe failure");
         // The other table providers take the same path.
         let (exe, args) = acp_probe_fixture("acp_fixture_signed_out");
-        for provider in ["qwen", "cursor", "grok"] {
+        for provider in ["grok"] {
             let SignIn { state, error, .. } = auth_status(provider, &exe, &args, None, &[], &SpawnCounter::detached()).await;
             assert!(matches!(state, AuthState::Unauthenticated), "{provider}");
             assert!(error.is_none(), "{provider}");
@@ -1753,7 +1720,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_table_provider_is_discovered() {
-        for (id, display, command) in [("qwen", "Qwen Code", "qwen")] {
+        for (id, display, command) in [("antigravity", "Antigravity", "agy")] {
             let row = discover_one(id, Some(acp_fixture()), &[]).await.expect("the fixture answers both probes");
             assert_eq!(row.provider, id);
             assert_eq!(row.display_name, display);
@@ -1775,14 +1742,14 @@ mod tests {
     #[tokio::test]
     async fn a_missing_provider_is_not_listed() {
         // Nothing on PATH: no row at all, exactly as for the three before it.
-        assert!(discover_one("qwen", None, &[]).await.is_none());
+        assert!(discover_one("grok", None, &[]).await.is_none());
         // A CLI that does not advertise ACP is kept as an error row, never as
         // an online one, and is retried rather than negatively cached.
         #[cfg(windows)]
         let useless = ResolvedCommand { executable: PathBuf::from("cmd.exe"), args: vec!["/d".into(), "/c".into(), "echo 4.5.6".into()] };
         #[cfg(not(windows))]
         let useless = ResolvedCommand { executable: PathBuf::from("/bin/sh"), args: vec!["-c".into(), "printf '4.5.6\\n'".into()] };
-        let row = discover_one("qwen", Some(useless), &[]).await.expect("a failed probe keeps its row");
+        let row = discover_one("grok", Some(useless), &[]).await.expect("a failed probe keeps its row");
         assert_eq!(row.status, "error");
         assert_eq!(row.probe_step.as_deref(), Some("Protocol check"));
     }

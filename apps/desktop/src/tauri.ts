@@ -405,6 +405,17 @@ export async function listenForUpdateState(handler: (state: UpdatePhaseState) =>
   })
 }
 
+/** What the shell's update marker found at this start, after a quiet update (`retinue-updated`, `retinue-update-incomplete`). */
+export async function listenForUpdateOutcome(handler: (outcome: { kind: 'updated' | 'incomplete'; from: string; to: string }) => void): Promise<UnlistenFn> {
+  if (!inDesktop) return () => undefined
+  const read = (kind: 'updated' | 'incomplete') => (event: { payload: unknown }) => {
+    const payload = (event.payload ?? {}) as { from?: unknown; to?: unknown }
+    if (typeof payload.from === 'string' && typeof payload.to === 'string') handler({ kind, from: payload.from, to: payload.to })
+  }
+  const stops = await Promise.all([listen('retinue-updated', read('updated')), listen('retinue-update-incomplete', read('incomplete'))])
+  return () => { for (const stop of stops) stop() }
+}
+
 export async function updatesPhase(): Promise<UpdatePhaseState | null> {
   if (!inDesktop) return null
   try { return parseUpdatePhaseState(await invoke('updates_phase')) } catch { return null }

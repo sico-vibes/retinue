@@ -4,10 +4,10 @@ import { startAtLoginLabel } from './platformCopy'
 // group heading on that page, which the sheet scrolls to and flashes. Keep the
 // `group` strings equal to the `SettingsGroup title` values in SettingsSheet.
 
-export type SettingsPageName = 'General' | 'Appearance' | 'Chat' | 'Speech' | 'Keyboard' | 'Companion' | 'Agents' | 'Accounts' | 'Providers' | 'Manager' | 'Approvals' | 'Memory' | 'Skills' | 'Remote' | 'Machines' | 'Connections' | 'Computer' | 'Secrets' | 'Connectors' | 'Vault' | 'Channels' | 'Pi' | 'Web' | 'Updates' | 'Backup' | 'Health' | 'About'
+export type SettingsPageName = 'General' | 'Appearance' | 'Chat' | 'Speech' | 'Keyboard' | 'Companion' | 'Agents' | 'Accounts' | 'Providers' | 'Manager' | 'Approvals' | 'Memory' | 'Skills' | 'Remote' | 'Machines' | 'Connections' | 'Computer' | 'Secrets' | 'Connectors' | 'Vault' | 'Channels' | 'Web' | 'Updates' | 'Backup' | 'Health' | 'About'
 
 /** The page list, for anything that has to validate an incoming page name. */
-export const SETTINGS_PAGE_NAMES: readonly SettingsPageName[] = ['General', 'Appearance', 'Chat', 'Speech', 'Keyboard', 'Companion', 'Agents', 'Accounts', 'Providers', 'Manager', 'Approvals', 'Memory', 'Skills', 'Remote', 'Machines', 'Connections', 'Computer', 'Secrets', 'Connectors', 'Vault', 'Channels', 'Pi', 'Web', 'Updates', 'Backup', 'Health', 'About']
+export const SETTINGS_PAGE_NAMES: readonly SettingsPageName[] = ['General', 'Appearance', 'Chat', 'Speech', 'Keyboard', 'Companion', 'Agents', 'Accounts', 'Providers', 'Manager', 'Approvals', 'Memory', 'Skills', 'Remote', 'Machines', 'Connections', 'Computer', 'Secrets', 'Connectors', 'Vault', 'Channels', 'Web', 'Updates', 'Backup', 'Health', 'About']
 
 /**
  * The page out of an open-settings event payload (C13): a known page name, or
@@ -85,7 +85,7 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { page: 'Accounts', group: 'Accounts', label: 'Add an account', keywords: 'sign in login several second work personal claude codex opencode' },
   { page: 'Accounts', group: 'Custom models', label: 'Custom models', keywords: 'model id effort catalog not listed' },
   { page: 'Providers', group: 'Main', label: 'Main coding agents', keywords: 'claude codex opencode always on provider' },
-  { page: 'Providers', group: 'Optional', label: 'Optional coding agents', keywords: 'provider toggle switch on off qwen cursor grok antigravity agy' },
+  { page: 'Providers', group: 'Optional', label: 'Optional coding agents', keywords: 'provider toggle switch on off grok grok build antigravity agy' },
   { page: 'General', group: 'Your profile', label: 'Profile picture', keywords: 'photo avatar picture upload image name me account' },
   { page: 'Manager', group: 'Profile', label: 'CEO', keywords: 'chief of staff model personality name look' },
   { page: 'Manager', group: 'Hand-offs', label: 'Pause new hand-offs', keywords: 'manager delegate assign teammate pause stop new work' },
@@ -118,7 +118,6 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { page: 'Channels', group: 'WhatsApp', label: 'WhatsApp', keywords: 'chat app phone message ceo qr business api' },
   { page: 'Web', group: 'Retinue Web', label: 'Retinue Web', keywords: 'web browser localhost tab open in browser sign in link' },
   { page: 'Web', group: 'Signed-in browsers', label: 'Signed-in browsers', keywords: 'web browser session sign out revoke' },
-  { page: 'Pi', group: 'Providers', label: 'Pi providers', keywords: 'pi api key models openai anthropic google openrouter llm provider' },
   { page: 'Updates', group: 'Updates', label: 'Updates and version', keywords: 'release check upgrade about' },
   { page: 'Backup', group: 'Export', label: 'Export a backup', keywords: 'save file employees memory skills automations settings' },
   { page: 'Backup', group: 'Restore', label: 'Restore a backup', keywords: 'import load file recover move computer' },

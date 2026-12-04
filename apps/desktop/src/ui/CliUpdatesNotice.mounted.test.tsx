@@ -1,0 +1,110 @@
+// @vitest-environment happy-dom
+// Coding-agent updates above the sidebar's bottom row (owner, 3 December 2026).
+import { act, type ReactNode } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { CLI_UPDATES_DISMISSED_KEY, CliUpdatesNotice, finishSentence, type CliUpdate } from './CliUpdatesNotice'
+
+type Event = { type: string; payload?: unknown }
+const h = vi.hoisted(() => ({ rpc: vi.fn(), listen: vi.fn(), push: (_event: { type: string; payload?: unknown }) => undefined as void }))
+
+vi.mock('../tauri', () => ({ rpc: h.rpc, listenForDaemonEvents: h.listen }))
+
+const claude: CliUpdate = { provider: 'claude', displayName: 'Claude Code', installedVersion: '2.1.40', latestVersion: '2.1.52', mode: 'adopt', canUpdate: true, blocked: null }
+const codex: CliUpdate = { provider: 'codex', displayName: 'Codex', installedVersion: '0.130.0', latestVersion: '0.133.1', mode: 'manage', canUpdate: true, blocked: null }
+
+function mount(node: ReactNode) {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root: Root = createRoot(host)
+  act(() => { root.render(node) })
+  return {
+    host,
+    async settle() { await act(async () => { for (let index = 0; index < 4; index++) await Promise.resolve() }) },
+    unmount() { act(() => root.unmount()); host.remove() },
+  }
+}
+
+const views: Array<{ unmount: () => void }> = []
+afterEach(() => { for (const view of views.splice(0)) view.unmount() })
+
+let list: CliUpdate[] = []
+beforeEach(() => {
+  const store = new Map<string, string>()
+  vi.stubGlobal('localStorage', { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => { store.set(key, value) }, removeItem: (key: string) => { store.delete(key) } })
+  list = [claude, codex]
+  h.rpc.mockReset()
+  h.listen.mockReset()
+  h.rpc.mockImplementation(async (method: string) => {
+    if (method === 'runtime.updates.list' || method === 'runtime.updates.check') return { checkedAt: '2026-12-03T10:00:00Z', updates: list }
+    if (method === 'runtime.updates.installAll') return { started: ['claude', 'codex'], skipped: [] }
+    throw new Error(`unexpected ${method}`)
+  })
+  h.listen.mockImplementation(async (handler: (event: Event) => void) => { h.push = handler; return () => undefined })
+})
+
+async function open() {
+  const view = mount(<CliUpdatesNotice onOpenAgents={() => undefined} />)
+  views.push(view)
+  await view.settle()
+  return view
+}
+
+describe('coding agent updates notice', () => {
+  it('shows nothing when no installed agent is behind', async () => {
+    list = []
+    const view = await open()
+    expect(view.host.querySelector('[data-cli-updates]')).toBeNull()
+  })
+
+  it('lists each agent with both versions and says them in the tooltip', async () => {
+    const view = await open()
+    const notice = view.host.querySelector('[data-cli-updates]')!
+    expect(notice.textContent).toContain('2 coding agent updates')
+    expect(view.host.querySelector('[data-cli-update="codex"]')?.textContent).toContain('0.130.0→0.133.1')
+    expect(notice.getAttribute('title')).toBe('Claude Code 2.1.40 → 2.1.52\nCodex 0.130.0 → 0.133.1')
+  })
+
+  it('updates all with one button, follows each install, then says how it went', async () => {
+    const view = await open()
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('[data-cli-updates-all]')!.click() })
+    await view.settle()
+    expect(h.rpc).toHaveBeenCalledWith('runtime.updates.installAll', { confirm: true })
+    expect(view.host.querySelector('[data-cli-updates-all]')?.textContent).toBe('Updating…')
+
+    await act(async () => { h.push({ type: 'runtime.install.changed', payload: { provider: 'claude', phase: 'downloading', bytesDone: 50, bytesTotal: 100 } }) })
+    expect(view.host.querySelector('[data-cli-update="claude"]')?.textContent).toContain('50%')
+    expect(view.host.querySelector('[data-cli-update="claude"] .update-bar')).not.toBeNull()
+
+    list = []
+    await act(async () => { h.push({ type: 'runtime.install.changed', payload: { provider: 'claude', phase: 'done' } }) })
+    await act(async () => { h.push({ type: 'runtime.install.changed', payload: { provider: 'codex', phase: 'failed' } }) })
+    await view.settle()
+    expect(h.rpc).toHaveBeenCalledWith('runtime.updates.check')
+    expect(view.host.querySelector('[data-cli-updates="finished"]')?.textContent).toContain('Updated Claude Code. Codex could not be updated.')
+  })
+
+  it('stays dismissed for the same versions and returns for a newer one', async () => {
+    const view = await open()
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('button[aria-label="Dismiss until a newer version"]')!.click() })
+    expect(view.host.querySelector('[data-cli-updates]')).toBeNull()
+    expect(localStorage.getItem(CLI_UPDATES_DISMISSED_KEY)).toBe('claude@2.1.52,codex@0.133.1')
+
+    list = [claude, { ...codex, latestVersion: '0.134.0' }]
+    await act(async () => { h.push({ type: 'runtime.updates.changed', payload: { count: 2 } }) })
+    await view.settle()
+    expect(view.host.querySelector('[data-cli-updates]')).not.toBeNull()
+  })
+
+  it('says why a row cannot update now and never counts it as ready', async () => {
+    list = [{ ...claude, canUpdate: false, blocked: 'running_turn' }, codex]
+    const view = await open()
+    expect(view.host.querySelector('[data-cli-update="claude"]')?.textContent).toContain('Waits for its current turn')
+    expect(view.host.querySelector('[data-cli-updates-all]')?.textContent).toBe('Update 1')
+  })
+
+  it('writes the closing sentence in plain words', () => {
+    expect(finishSentence({ done: ['Codex', 'Claude Code'], failed: [] })).toBe('Updated Codex and Claude Code.')
+    expect(finishSentence({ done: [], failed: ['Grok Build'] })).toBe('Grok Build could not be updated.')
+  })
+})

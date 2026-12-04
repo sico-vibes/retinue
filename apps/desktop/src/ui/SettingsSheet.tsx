@@ -45,7 +45,6 @@ import { SecretsPage } from './SecretsPage'
 import { VaultPage } from './VaultPage'
 import { ConnectorsPage } from './ConnectorsPage'
 import { ChannelsPage } from './ChannelsPage'
-import { PiPage } from './PiPage'
 import { WebPage } from './WebPage'
 import { ConnectionsPage } from './ConnectionsPage'
 import { ComputerPage } from './ComputerPage'
@@ -67,7 +66,7 @@ import { BlobCanvas } from '../blob/BlobCanvas'
 import { agentLook } from '../blob/look'
 import { ProfileSettings } from './ProfileSettings'
 
-export type SettingsPageId = 'General' | 'Appearance' | 'Chat' | 'Speech' | 'Keyboard' | 'Companion' | 'Agents' | 'Accounts' | 'Providers' | 'Manager' | 'Approvals' | 'Memory' | 'Skills' | 'Remote' | 'Machines' | 'Connections' | 'Computer' | 'Secrets' | 'Connectors' | 'Vault' | 'Channels' | 'Pi' | 'Web' | 'Updates' | 'Backup' | 'Health' | 'About'
+export type SettingsPageId = 'General' | 'Appearance' | 'Chat' | 'Speech' | 'Keyboard' | 'Companion' | 'Agents' | 'Accounts' | 'Providers' | 'Manager' | 'Approvals' | 'Memory' | 'Skills' | 'Remote' | 'Machines' | 'Connections' | 'Computer' | 'Secrets' | 'Connectors' | 'Vault' | 'Channels' | 'Web' | 'Updates' | 'Backup' | 'Health' | 'About'
 
 type SettingsTab = { label: string; icon: typeof SlidersHorizontal; pages: Array<{ id: SettingsPageId; label: string }> }
 
@@ -86,7 +85,7 @@ const NAV: Array<{ label: string; tabs: SettingsTab[] }> = [
   { label: 'Work', tabs: [
     { label: 'Chat', icon: MessageSquare, pages: [{ id: 'Chat', label: 'Messages' }] },
     { get label() { return managerTitle(currentWorkMode()) }, icon: BriefcaseBusiness, pages: [{ id: 'Manager', get label() { return managerTitle(currentWorkMode()) } }] },
-    { label: 'Coding agents', icon: Bot, pages: [{ id: 'Agents', label: 'Agents' }, { id: 'Accounts', label: 'Accounts' }, { id: 'Providers', label: 'Providers' }, { id: 'Pi', label: 'Pi' }] },
+    { label: 'Coding agents', icon: Bot, pages: [{ id: 'Agents', label: 'Agents' }, { id: 'Accounts', label: 'Accounts' }, { id: 'Providers', label: 'Providers' }] },
     { label: 'Memory', icon: Brain, pages: [{ id: 'Memory', label: 'Memory' }] },
     { label: 'Skills', icon: Wand2, pages: [{ id: 'Skills', label: 'Skills' }] },
   ] },
@@ -755,7 +754,6 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
           {!loading && page === 'Connectors' && <ConnectorsPage />}
           {!loading && page === 'Vault' && <VaultPage />}
           {!loading && page === 'Channels' && <ChannelsPage />}
-          {!loading && page === 'Pi' && <PiPage />}
           {!loading && page === 'Web' && <WebPage />}
           {!loading && page === 'Connections' && <ConnectionsPage connected={inDesktop && !!snapshot} />}
           {!loading && page === 'Computer' && <ComputerPage connected={inDesktop && !!snapshot} />}

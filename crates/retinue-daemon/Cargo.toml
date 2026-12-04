@@ -26,7 +26,6 @@ retinue-agent-core = { path = "../retinue-agent-core" }
 retinue-adapter-acp = { path = "../retinue-adapter-acp" }
 retinue-adapter-codex = { path = "../retinue-adapter-codex" }
 retinue-adapter-claude = { path = "../retinue-adapter-claude" }
-retinue-adapter-pi = { path = "../retinue-adapter-pi" }
 chrono.workspace = true
 futures-util.workspace = true
 hkdf.workspace = true

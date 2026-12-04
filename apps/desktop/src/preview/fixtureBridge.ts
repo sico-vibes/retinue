@@ -51,7 +51,7 @@ function seedPreviewWeb() {
   ]
 }
 const pendingDeletes = new Map<string, { deadline: number; timer: number; archived: boolean }>()
-const fixtureSettings: Record<string, unknown> = { 'notifications.enabled': true, 'claude.enableWorkflows': true, ...(new URLSearchParams(location.search).has('providers-off') ? { 'runtimes.disabled': ['cursor', 'grok'] } : {}) }
+const fixtureSettings: Record<string, unknown> = { 'notifications.enabled': true, 'claude.enableWorkflows': true, ...(new URLSearchParams(location.search).has('providers-off') ? { 'runtimes.disabled': ['antigravity', 'grok'] } : {}) }
 const daemonListeners = new Set<(event: DaemonEvent) => void>()
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
 const flags = () => new URLSearchParams(location.search)
@@ -93,8 +93,10 @@ const baseRuntimes: Runtime[] = [
   { id: 'runtime-codex', provider: 'codex', status: 'online', protocolFamily: 'codex_app_server', version: 'codex-cli 0.159.3', authState: 'signed_in' },
   { id: 'runtime-claude', provider: 'claude', status: 'online', protocolFamily: 'claude_stream', version: '2.1.286' },
   { id: 'runtime-opencode', provider: 'opencode', status: 'online', protocolFamily: 'acp', version: '1.18.34', authState: 'authenticated', gatewayAuthStates: { opencode: 'authenticated', 'opencode-go': 'authenticated' } },
-  // `?providers-off`: two optional coding agents switched off in Providers, and Antigravity on (22 November 2026).
-  ...(flags().has('providers-off') ? [{ id: 'runtime-antigravity', provider: 'antigravity', status: 'online', protocolFamily: 'acp', version: '1.5.14', authState: 'authenticated' }, { id: 'runtime-cursor', provider: 'cursor', status: 'online', protocolFamily: 'acp', version: '1.9.0' }, { id: 'runtime-grok', provider: 'grok', status: 'online', protocolFamily: 'acp', version: '0.4.0' }] as Runtime[] : []),
+  // `?signin-agents`: Antigravity and Grok Build installed but signed out, so the in-app sign-in panel shows (3 December 2026).
+  ...(flags().has('signin-agents') ? [{ id: 'runtime-antigravity', provider: 'antigravity', status: 'online', protocolFamily: 'acp', version: '1.5.22', authState: 'signed_out' }, { id: 'runtime-grok', provider: 'grok', status: 'online', protocolFamily: 'acp', version: '2.0.3', authState: 'signed_out' }] as Runtime[] : []),
+  // `?providers-off`: both optional coding agents switched off in Providers (3 December 2026).
+  ...(flags().has('providers-off') ? [{ id: 'runtime-antigravity', provider: 'antigravity', status: 'online', protocolFamily: 'acp', version: '1.5.14', authState: 'authenticated' }, { id: 'runtime-grok', provider: 'grok', status: 'online', protocolFamily: 'acp', version: '0.4.0' }] as Runtime[] : []),
 ]
 
 // All catalog/session values below are preview-only visual fixtures. They do
@@ -121,7 +123,6 @@ const fixtureExternalClients: FixtureExternalClient[] = [
   { id: 'codex', name: 'Codex', installed: true, state: 'not_connected', configPath: 'C:/Users/you/.codex/config.toml', addedByRetinue: false, error: null },
   { id: 'opencode', name: 'OpenCode', installed: true, state: 'not_connected', configPath: 'C:/Users/you/.config/opencode/opencode.json', addedByRetinue: false, error: null },
   { id: 'cursor', name: 'Cursor', installed: true, state: 'different', configPath: 'C:/Users/you/.cursor/mcp.json', addedByRetinue: false, error: null },
-  { id: 'qwen', name: 'Qwen Code', installed: false, state: 'not_connected', configPath: null, addedByRetinue: false, error: null },
 ]
 // The computer on the owner's server. `?preset=computer` is linked, awake and shared with employees;
 // `computer-asleep`, `computer-away` (the server does not answer) and `computer-linked` (linked, not shared yet).
@@ -472,6 +473,10 @@ const teamQuestion: PermissionRequest = { id: 'perm-question', sessionId: teamMa
 // FIX36 D2: a Manager proposal surfaces as a `kind: "proposal"` permission card.
 let fixtureProposalPending = true
 const teamProposal: PermissionRequest = { id: 'perm-proposal', sessionId: teamMainId, runtimeId: 'runtime-opencode', status: 'pending', kind: 'proposal', title: 'Create the employee "Scout"', detail: 'Research · opencode', choices: ['approve', 'reject'], proposal: { id: 'perm-proposal', kind: 'bot', payload: { name: 'Scout', role: 'Research', provider: 'opencode' } } }
+// 3 December 2026: auto-merge per repository, off until the toggle is used.
+// `?automerge=on` starts it on for the repository the merge card names.
+const autoMergeKey = (repo: string) => repo.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+let fixtureAutoMerge: Record<string, boolean> = flags().get('automerge') === 'on' ? { [autoMergeKey('C:/work/korus')]: true } : {}
 
 let sequence = 1
 let agentSerial = 6
@@ -612,7 +617,7 @@ const fixtureLanes: { global: Array<Record<string, unknown>>; project: Array<Rec
     { id: 'frontend', label: 'Frontend', runtimeId: 'runtime-claude', provider: 'claude', model: 'claude-opus-5-5', thinking: 'high' },
     { id: 'backend', label: 'Backend', agentId: 'agent-codex' },
     { id: 'research', label: 'Research', runtimeId: 'runtime-opencode', provider: 'opencode', model: 'deepseek-v4.1-flash' },
-    ...(flags().has('lane-unusable') ? [{ id: 'testing', label: 'Testing', runtimeId: 'runtime-gemini', provider: 'gemini', model: 'gemini-3-pro' }] : []),
+    ...(flags().has('lane-unusable') ? [{ id: 'testing', label: 'Testing', runtimeId: 'runtime-grok', provider: 'grok', model: 'grok-4.7' }] : []),
   ],
   project: [],
   chat: [],
@@ -620,8 +625,8 @@ const fixtureLanes: { global: Array<Record<string, unknown>>; project: Array<Rec
 const laneRows = (value: unknown): Array<Record<string, unknown>> => value && typeof value === 'object' && Array.isArray((value as { lanes?: unknown }).lanes) ? (value as { lanes: Array<Record<string, unknown>> }).lanes : []
 function laneView(lane: Record<string, unknown>) {
   const agent = typeof lane.agentId === 'string' ? agents.find((entry) => entry.id === lane.agentId) : undefined
-  const unusable = lane.provider === 'gemini' ? 'Gemini CLI is not set up on this computer' : null
-  const provider = ({ claude: 'Claude', codex: 'Codex', opencode: 'OpenCode' } as Record<string, string>)[String(lane.provider)] ?? String(lane.provider ?? '')
+  const unusable = lane.provider === 'grok' ? 'Grok Build is not set up on this computer' : null
+  const provider = ({ claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', antigravity: 'Antigravity', grok: 'Grok Build' } as Record<string, string>)[String(lane.provider)] ?? String(lane.provider ?? '')
   return { agentId: null, runtimeId: null, provider: null, model: null, thinking: null, ...lane, usable: !unusable, unusableReason: unusable, described: unusable ? null : agent ? agent.name : `${provider} · ${String(lane.model)}${lane.thinking ? ` · ${String(lane.thinking)}` : ''}` }
 }
 function delegationWire(row: DelegationRecord) {
@@ -661,15 +666,17 @@ function fixtureImportedRow() {
 
 // The coding-agent installer in the preview. Synthetic versions, hosts and digests only.
 let fixtureInstallJob: { jobId: string; provider: string; mode: string; startedAt: number; version: string | null; bytesTotal: number; cancelled: boolean } | null = null
-const fixtureManagedCopies = new Set<string>(['pi'])
+const fixtureManagedCopies = new Set<string>(['codex'])
 function fixtureInstallPlan(provider: string) {
-  const names: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi', cursor: 'Cursor CLI', grok: 'Grok CLI', antigravity: 'Antigravity', qwen: 'Qwen Code' }
-  const pages: Record<string, string> = { cursor: 'https://cursor.com/cli', grok: 'https://x.ai/cli', antigravity: 'https://antigravity.google/docs/getting-started', qwen: 'https://github.com/QwenLM/qwen-code' }
-  const damaged = fixturePreset() === 'agent-install-damaged' && provider === 'pi'
+  const names: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', grok: 'Grok Build', antigravity: 'Antigravity' }
+  const pages: Record<string, string> = { grok: 'https://x.ai/cli', antigravity: 'https://antigravity.google/docs/getting-started' }
+  const damaged = fixturePreset() === 'agent-install-damaged' && provider === 'codex'
   const managed = fixtureManagedCopies.has(provider)
-  const base = { provider, displayName: names[provider] ?? provider, target: `C:\\Users\\you\\AppData\\Local\\Retinue\\agents\\${provider}`, freeBytes: 182_000_000_000, runsTurn: false, page: pages[provider] ?? 'https://example.com', installed: { version: managed && !damaged ? '1.5.2' : null, digestPrefix: managed && !damaged ? '4be1c0de9a71' : null, damaged }, previousVersion: null, autoUpdate: fixtureSettings[`agents.${provider}.autoUpdate`] === true }
+  const base = { provider, displayName: names[provider] ?? provider, target: `C:\\Users\\you\\AppData\\Local\\Retinue\\agents\\${provider}`, freeBytes: 182_000_000_000, runsTurn: provider === 'codex' && flags().has('install-busy'), page: pages[provider] ?? 'https://example.com', installed: { version: managed && !damaged ? '1.5.2' : null, digestPrefix: managed && !damaged ? '4be1c0de9a71' : null, damaged }, previousVersion: null, autoUpdate: fixtureSettings[`agents.${provider}.autoUpdate`] === true }
   if (pages[provider]) return { ...base, mode: 'link', version: null, sourceHost: null, bytes: null, digestPrefix: null, digestAlgorithm: null, supported: false, reason: 'Retinue does not download this coding agent yet. Open its install page instead.', owner: null }
-  if (provider === 'claude' || provider === 'codex' || provider === 'opencode') return { ...base, mode: 'adopt', version: provider === 'claude' ? '2.1.330' : provider === 'codex' ? '0.160.0' : '2.2.9', sourceHost: 'registry.npmjs.org', bytes: null, digestPrefix: null, digestAlgorithm: null, supported: true, reason: null, owner: 'npm', runsTurn: provider === 'codex' && flags().has('install-busy') }
+  // 3 December 2026: Codex is the preview's managed copy, so the download card
+  // and its demos still exist now that Pi is gone.
+  if (!managed && (provider === 'claude' || provider === 'codex' || provider === 'opencode')) return { ...base, mode: 'adopt', version: provider === 'claude' ? '2.1.330' : provider === 'codex' ? '0.160.0' : '2.2.9', sourceHost: 'registry.npmjs.org', bytes: null, digestPrefix: null, digestAlgorithm: null, supported: true, reason: null, owner: 'npm' }
   return { ...base, mode: 'manage', version: '1.6.0', sourceHost: 'github.com', bytes: 62_400_000, digestPrefix: '9f2c41ab07de', digestAlgorithm: 'sha256', supported: true, reason: null, owner: 'none' }
 }
 function fixtureInstallJobValue(job: NonNullable<typeof fixtureInstallJob>) {
@@ -688,6 +695,48 @@ function fixtureInstallJobValue(job: NonNullable<typeof fixtureInstallJob>) {
 
 function fixtureImportedIds() {
   return ['preview-import-9afaf311-90be-4722-92c3-42957a067383']
+}
+
+// The update list above the section (3 December 2026). Synthetic versions only:
+// Claude Code 2.1.40 → 2.1.52 and Codex 0.130.0 → 0.133.1, both ready to install.
+// The one button installs them in turn, emitting the daemon's own events and
+// emptying the list as each one lands.
+type FixtureAgentUpdate = { provider: string; displayName: string; installedVersion: string; latestVersion: string; mode: string; canUpdate: boolean; blocked: string | null; consentHost?: string }
+let fixtureAgentUpdates: FixtureAgentUpdate[] = [
+  { provider: 'claude', displayName: 'Claude Code', installedVersion: '2.1.40', latestVersion: '2.1.52', mode: 'adopt', canUpdate: true, blocked: null },
+  { provider: 'codex', displayName: 'Codex', installedVersion: '0.130.0', latestVersion: '0.133.1', mode: 'manage', canUpdate: true, blocked: null },
+]
+let fixtureUpdatesCheckedAt: string | null = '2026-12-03T09:00:00.000Z'
+let fixtureInstallAllRunning = false
+function fixtureAgentUpdateList() {
+  return { checkedAt: fixtureUpdatesCheckedAt, updates: fixtureAgentUpdates.map((row) => ({ ...row })) }
+}
+function fixtureInstallAllWalk(rows: FixtureAgentUpdate[]) {
+  fixtureInstallAllRunning = true
+  const step = (index: number) => {
+    if (index >= rows.length) {
+      fixtureInstallAllRunning = false
+      fixtureUpdatesCheckedAt = new Date().toISOString()
+      notifyFixtureDaemon('runtime.updates.changed', { count: fixtureAgentUpdates.length })
+      return
+    }
+    const row = rows[index]
+    const total = row.mode === 'manage' ? 62_400_000 : 0
+    const emit = (phase: string, bytesDone: number) => notifyFixtureDaemon('runtime.install.changed', { provider: row.provider, phase, version: row.latestVersion, bytesDone, bytesTotal: total })
+    fixtureInstallJob = { jobId: `preview-update-${row.provider}`, provider: row.provider, mode: row.mode, startedAt: Date.now(), version: row.latestVersion, bytesTotal: total, cancelled: false }
+    emit('downloading', Math.round(total * 0.4))
+    window.setTimeout(() => emit('checking', total), 900)
+    window.setTimeout(() => emit('installing', total), 1300)
+    window.setTimeout(() => {
+      emit('done', total)
+      if (row.mode === 'manage') fixtureManagedCopies.add(row.provider)
+      if (fixtureInstallJob?.provider === row.provider) fixtureInstallJob = null
+      fixtureAgentUpdates = fixtureAgentUpdates.filter((item) => item.provider !== row.provider)
+      notifyFixtureDaemon('runtime.updates.changed', { count: fixtureAgentUpdates.length })
+      step(index + 1)
+    }, 1600)
+  }
+  step(0)
 }
 let fixtureCustomModels: Array<{ id: string; provider: string; modelId: string; label: string; efforts: string[] }> = []
 let fixtureSecrets: Array<{ name: string; updatedAt: string | null; usedBy: string[] }> = [{ name: 'GITHUB_TOKEN', updatedAt: null, usedBy: ['Codex'] }]
@@ -1073,12 +1122,35 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
   if (method === 'account.rename') { fixtureAccounts = fixtureAccounts.map((item) => item.id === params.id ? { ...item, name: String(params.name) } : item); return { ok: true } as T }
   if (method === 'account.delete') { fixtureAccounts = fixtureAccounts.filter((item) => item.id !== params.id); return { ok: true } as T }
   if (method === 'account.check') { fixtureAccounts = fixtureAccounts.map((item) => item.id === params.id ? { ...item, signedIn: true, label: 'work@example.com', plan: 'pro' } : item); return { ok: true } as T }
+  // In-app sign-in for Antigravity and Grok Build (3 December 2026). `?signin=no-link` fails the start,
+  // `?signin=expired` lets it expire; otherwise Antigravity waits for a pasted code and Grok Build for
+  // its device code to be approved (three seconds here).
+  if (method === 'account.signIn.start') {
+    const provider = String(params.provider)
+    if (provider !== 'antigravity' && provider !== 'grok') throw rpcError('invalid_argument', 'Only Antigravity and Grok Build sign in here.')
+    const mode = flags().get('signin')
+    const flow = { flowId: `preview-signin-${provider}`, provider, needsCode: provider === 'antigravity', expiresAt: new Date(Date.now() + 300_000).toISOString(), startedAt: Date.now(),
+      phase: mode === 'no-link' ? 'failed' : mode === 'expired' ? 'expired' : 'waiting', reason: mode === 'no-link' ? 'no_link' : null,
+      url: mode ? null : provider === 'antigravity' ? 'https://accounts.google.com/o/oauth2/v2/auth?client_id=preview&state=preview' : 'https://accounts.x.ai/device?preview=1',
+      userCode: provider === 'grok' && !mode ? 'WDJB-MJHT' : null }
+    previewSignIns.set(flow.flowId, flow)
+    return { ...flow } as T
+  }
+  if (method === 'account.signIn.submit') { const flow = previewSignIns.get(String(params.flowId)); if (!flow) throw rpcError('not_found', 'That sign-in has ended.'); Object.assign(flow, { phase: 'verifying', verifyingAt: Date.now() }); return { ...flow } as T }
+  if (method === 'account.signIn.cancel') { const flow = previewSignIns.get(String(params.flowId)); if (flow) flow.phase = 'cancelled'; return { phase: 'cancelled' } as T }
+  if (method === 'account.signIn.status') {
+    const flow = previewSignIns.get(String(params.flowId))
+    if (!flow) throw rpcError('not_found', 'That sign-in has ended.')
+    if (flow.phase === 'verifying' && Date.now() - Number(flow.verifyingAt) > 1200) flow.phase = 'succeeded'
+    if (flow.phase === 'waiting' && flow.provider === 'grok' && Date.now() - Number(flow.startedAt) > 3000) flow.phase = 'succeeded'
+    return { ...flow } as T
+  }
   if (method === 'account.signIn') return { command: `$env:CLAUDE_CONFIG_DIR='C:\\Users\\you\\AppData\\Local\\Retinue\\accounts\\${params.id}'; claude auth login` } as T
   if (method === 'model.custom.list') return { models: fixtureCustomModels.filter((item) => item.provider === params.provider) } as T
   if (method === 'model.custom.save') { const model = { id: `preview-model-${fixtureCustomModels.length + 1}`, provider: String(params.provider), modelId: String(params.modelId), label: String(params.label), efforts: params.efforts as string[] }; fixtureCustomModels = [...fixtureCustomModels, model]; return { model } as T }
   if (method === 'model.custom.delete') { fixtureCustomModels = fixtureCustomModels.filter((item) => item.id !== params.id); return { ok: true } as T }
-  // Preview-only vault, chat apps and Pi (docs/plans/vault-channels-pi.md). Values are never kept here either.
-  if (method.startsWith('vault.') || method.startsWith('channel.') || method.startsWith('pi.')) return previewVaultChannelsPi(method, params) as T
+  // Preview-only vault and chat apps (docs/plans/vault-channels-pi.md). Values are never kept here either.
+  if (method.startsWith('vault.') || method.startsWith('channel.')) return previewVaultChannels(method, params) as T
   if (method.startsWith('connector.')) return previewConnectorsRpc(method, params) as T
   if (method === 'secret.list') return { secrets: fixtureSecrets } as T
   if (method === 'secret.set') { fixtureSecrets = [...fixtureSecrets.filter((item) => item.name !== params.name), { name: String(params.name), updatedAt: new Date().toISOString(), usedBy: [] }]; return { ok: true } as T }
@@ -1811,7 +1883,7 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     }
     if (method === 'external.rotate') return changed()
     // 22 November 2026: Connect coding agents. Claude Code is already connected under `?preset=mcp`; Cursor
-    // carries a hand-made entry; Qwen Code isn't installed.
+    // carries a hand-made entry; Grok Build's own client is not installed.
     const client = (id: string) => {
       const row = fixtureExternalClients.find((item) => item.id === id)
       if (!row) throw rpcError('invalid_argument', 'Unknown coding agent.')
@@ -1867,17 +1939,14 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     return { sessionId: session.id, snoozed: params.snoozed === true } as T
   }
   if (method === 'provider.list') {
-    const off = Array.isArray(fixtureSettings['runtimes.disabled']) ? fixtureSettings['runtimes.disabled'] as unknown[] : ['qwen', 'cursor', 'grok', 'antigravity']
+    const off = Array.isArray(fixtureSettings['runtimes.disabled']) ? fixtureSettings['runtimes.disabled'] as unknown[] : ['antigravity', 'grok']
     const row = (provider: string, displayName: string, main: boolean, found: boolean, version: string | null, installHint: string | null) => ({ provider, displayName, main, optional: !main, enabled: main || !off.includes(provider), found, runtimeIds: found ? [`runtime-${provider}`] : [], version, installHint })
     return { providers: [
       row('claude', 'Claude Code', true, true, '2.1.322', null),
       row('codex', 'Codex', true, true, '0.159.3', null),
       row('opencode', 'OpenCode', true, true, '2.2.7', null),
-      row('qwen', 'Qwen Code', false, false, null, 'Install it from its own site, then scan again.'),
-      row('cursor', 'Cursor', false, true, '1.9.0', null),
       row('grok', 'Grok Build', false, false, null, 'Install it from its own site, then scan again.'),
       row('antigravity', 'Antigravity', false, false, null, 'Install Google Antigravity, then scan again.'),
-      row('pi', 'Pi', false, true, '1.5.2', null),
     ] } as T
   }
   if (method.startsWith('computer.')) {
@@ -2008,6 +2077,21 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     if (!fixtureManagedCopies.has(String(params.provider))) throw rpcError('not_found', 'Retinue did not install this coding agent.')
     fixtureManagedCopies.delete(String(params.provider))
     return { removed: true, provider: params.provider, kept: [] } as T
+  }
+  // 3 December 2026: the update list above the section, and the one button that
+  // installs it. `?preset=agent-install` shares the installer's job timeline.
+  if (method === 'runtime.updates.list') return fixtureAgentUpdateList() as T
+  if (method === 'runtime.updates.check') {
+    fixtureUpdatesCheckedAt = new Date().toISOString()
+    notifyFixtureDaemon('runtime.updates.changed', { count: fixtureAgentUpdates.length })
+    return fixtureAgentUpdateList() as T
+  }
+  if (method === 'runtime.updates.installAll') {
+    if (params.confirm !== true) throw rpcError('invalid_argument', 'Confirm the updates first: runtime.updates.installAll needs confirm: true.')
+    if (fixtureInstallAllRunning) return { joined: true } as T
+    const ready = fixtureAgentUpdates.filter((row) => row.canUpdate && !row.blocked)
+    if (ready.length) fixtureInstallAllWalk(ready)
+    return { started: ready.map((row) => row.provider), skipped: [] } as T
   }
   if (method === 'session.git.scopes') {
     return { sessionId: params.sessionId, scopes: [
@@ -2549,6 +2633,20 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     for (const card of cards) resolveFixturePermission(card, 'approve')
     return { groupId: group, count: cards.length, skipped: 0, failed: 0, refusal: null } as T
   }
+  // 3 December 2026: auto-merge per repository, as the daemon answers it.
+  if (method === 'proposal.autoMerge.get') {
+    const repo = String(params.repo ?? '')
+    return { repo, enabled: fixtureAutoMerge[autoMergeKey(repo)] === true } as T
+  }
+  if (method === 'proposal.autoMerge.set') {
+    const repo = String(params.repo ?? '')
+    const enabled = params.enabled === true
+    if (enabled && params.confirm !== true) throw rpcError('invalid_argument', 'Turn on auto-merge only after confirming it.')
+    if (enabled) fixtureAutoMerge[autoMergeKey(repo)] = true
+    else delete fixtureAutoMerge[autoMergeKey(repo)]
+    notifyFixtureDaemon('proposal.autoMerge.changed', { repo, enabled })
+    return { repo, enabled } as T
+  }
   if (method === 'usage.analytics') return answerUsageAnalytics(params, flags().get('analytics')) as T
   recordUnknownRpc(method)
   return {} as T
@@ -2926,6 +3024,7 @@ function scheduleLiveDemo() {
   }, 1300)
 }
 
+const previewSignIns = new Map<string, Record<string, unknown>>()
 const updateAvailableHandlers = new Set<(info: UpdateInfo) => void>()
 const updateProgressHandlers = new Set<(progress: UpdateProgress) => void>()
 
@@ -2933,8 +3032,28 @@ function fixtureUpdateChannel(): UpdateChannel {
   return flags().get('channel') === 'stable' ? 'stable' : 'beta'
 }
 
+// A release note shaped like the real ones (title, "What this is" and "Status" lines, Markdown body),
+// so the update card's cleaning and formatting can be seen in the preview.
+const PREVIEW_UPDATE_NOTES = [
+  "# Retinue 0.2.0",
+  "",
+  "> **What this is:** the release note for 0.2.0. The app shows it after an update.",
+  "> **Status:** unreleased; written 2 December 2026.",
+  "",
+  "## A reply's paragraphs stay apart",
+  "",
+  "Beta.19 fixed the daemon: a turn's assistant text is now stored as separate rows when a tool call or your steered message comes between two blocks.",
+  "",
+  "A row's own id now decides: an id the window has not seen starts a new message, and only a streamed block with **no id at all** keeps the old behaviour.",
+  "",
+  "- Existing conversations display correctly too.",
+  "- Nothing needs re-running.",
+  "",
+  "Everything in `0.1.0` is included.",
+].join('\n')
+
 function fixtureUpdateInfo(channel: UpdateChannel): UpdateInfo {
-  return { version: '0.2.0', notes: 'Preview notes for this release.', pubDate: '2026-10-01T12:00:00.000Z', channel }
+  return { version: '0.2.0', notes: PREVIEW_UPDATE_NOTES, pubDate: '2026-10-01T12:00:00.000Z', channel }
 }
 
 function fixtureUpdatesState(): UpdatesState {
@@ -3023,17 +3142,25 @@ export async function listenForUpdateProgress(handler: (progress: UpdateProgress
 }
 
 const updateStateHandlers = new Set<(state: UpdatePhaseState) => void>()
-const UPDATE_PHASE_FLAGS = ['downloading', 'ready', 'error'] as const
+const UPDATE_PHASE_FLAGS = ['downloading', 'ready', 'installing', 'error'] as const
 
-// Preview flag `?update=downloading|ready|error` seeds the background-updater
+// Preview flag `?update=downloading|ready|installing|error` seeds the background-updater
 // phase (version 0.1.0-beta.99, 42% while downloading) so the update badge can
 // be inspected in the browser; with no flag the phase is idle.
 function fixtureUpdatePhase(): UpdatePhaseState {
   const flag = flags().get('update')
   if (flag === 'downloading') return { phase: 'downloading', version: '0.1.0-beta.99', downloadedBytes: 42, totalBytes: 100, message: null }
   if (flag === 'ready') return { phase: 'ready', version: '0.1.0-beta.99', downloadedBytes: null, totalBytes: null, message: null }
+  if (flag === 'installing') return { phase: 'installing', version: '0.1.0-beta.99', downloadedBytes: 100, totalBytes: 100, message: null }
   if (flag === 'error') return { phase: 'error', version: '0.1.0-beta.99', downloadedBytes: null, totalBytes: null, message: null }
   return IDLE_UPDATE_PHASE
+}
+
+// Preview flag `?update-outcome=updated|incomplete`: what the shell's update marker says at start.
+export async function listenForUpdateOutcome(handler: (outcome: { kind: 'updated' | 'incomplete'; from: string; to: string }) => void): Promise<Unlisten> {
+  const flag = flags().get('update-outcome')
+  if (flag === 'updated' || flag === 'incomplete') window.setTimeout(() => handler({ kind: flag, from: '0.1.0-beta.98', to: '0.1.0-beta.99' }), 0)
+  return () => undefined
 }
 
 export async function updatesPhase(): Promise<UpdatePhaseState> {
@@ -3167,7 +3294,7 @@ export async function listenForTerminalExit(handler: (exit: TerminalExit) => voi
 export async function listenForTerminalGap(handler: (gap: TerminalGap) => void): Promise<Unlisten> { return listenForDaemonEvents((event) => { if (event.type === 'terminal.gap') handler(event.payload as TerminalGap) }) }
 export async function listenForTerminalChanged(handler: (change: TerminalChanged) => void): Promise<Unlisten> { return listenForDaemonEvents((event) => { if (event.type === 'terminal.changed') handler(event.payload as TerminalChanged) }) }
 
-// ---- Preview-only vault, chat apps and Pi (16 November 2026). Shapes follow docs/plans/vault-channels-pi.md.
+// ---- Preview-only vault and chat apps (16 November 2026). Shapes follow docs/plans/vault-channels-pi.md.
 type PreviewVaultItem = { id: string; kind: 'login' | 'card' | 'apiKey' | 'note'; title: string; origin: string | null; username: string | null; holder: string | null; brand: string | null; last4: string | null; expiry: string | null; service: string | null; hasTotp: boolean; createdAt: string; updatedAt: string; lastUsedAt: string | null; useCount: number }
 const previewVaultBase = { origin: null, username: null, holder: null, brand: null, last4: null, expiry: null, service: null, hasTotp: false, createdAt: minutesAgo(3000), updatedAt: minutesAgo(3000), lastUsedAt: null, useCount: 0 }
 let previewVault: PreviewVaultItem[] = flags().get('vault') === 'empty' ? [] : [
@@ -3188,23 +3315,6 @@ let previewChannels: Array<Record<string, unknown>> = [
   previewChannelOff('whatsapp-web'),
   previewChannelOff('whatsapp-cloud'),
 ]
-const previewPiKeys = new Set<string>(['anthropic'])
-/** id, name, key variable, model count (null = not counted yet), Pi's sign-in words (null = key only). Mirrors pi.rs. */
-const PREVIEW_PI_PROVIDERS: [string, string, string, number | null, string | null][] = [
-  ['anthropic', 'Anthropic', 'ANTHROPIC_API_KEY', 9, 'Claude Pro or Max'],
-  ['openai', 'OpenAI', 'OPENAI_API_KEY', 14, 'ChatGPT'],
-  ['openrouter', 'OpenRouter', 'OPENROUTER_API_KEY', null, 'OpenRouter'],
-  ['github-copilot', 'GitHub Copilot', 'COPILOT_GITHUB_TOKEN', 11, 'GitHub Copilot'],
-  ['xai', 'xAI', 'XAI_API_KEY', 6, 'SuperGrok or X Premium'],
-  ['meta', 'Meta', 'META_API_KEY', null, 'Meta'],
-  ['kimi-coding', 'Kimi For Coding', 'KIMI_API_KEY', 3, 'Kimi Code'],
-  ['deepseek', 'DeepSeek', 'DEEPSEEK_API_KEY', 4, null],
-  ['google', 'Google Gemini', 'GEMINI_API_KEY', 7, null],
-  ['groq', 'Groq', 'GROQ_API_KEY', null, null],
-  ['mistral', 'Mistral', 'MISTRAL_API_KEY', 8, null],
-  ['opencode-go', 'OpenCode Go', 'OPENCODE_API_KEY', 5, null],
-]
-const previewPiSignedIn = new Set<string>(flags().get('pi') === 'signedin' ? ['anthropic'] : [])
 function previewQr() {
   let rects = ''
   for (let y = 0; y < 21; y += 1) for (let x = 0; x < 21; x += 1) {
@@ -3215,7 +3325,7 @@ function previewQr() {
   }
   return `data:image/svg+xml;base64,${btoa(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 21 21" shape-rendering="crispEdges">${rects}</svg>`)}`
 }
-function previewVaultChannelsPi(method: string, params: Record<string, unknown>): unknown {
+function previewVaultChannels(method: string, params: Record<string, unknown>): unknown {
   const now = new Date().toISOString()
   const log = (action: string, item: { id: string; title: string } | null) => { previewVaultActivity = [{ id: `a${Date.now()}`, at: now, itemId: item?.id ?? '', itemTitle: item?.title ?? '', action, where: 'desktop', origin: null, bot: null, sessionId: null }, ...previewVaultActivity] }
   const secrets = (params.secrets ?? {}) as Record<string, string>
@@ -3266,13 +3376,6 @@ function previewVaultChannelsPi(method: string, params: Record<string, unknown>)
     case 'web.signinLink': return { url: `http://127.0.0.1:${previewWeb.port}/#token=preview-only-link-not-real-0000000000000`, port: previewWeb.port, expiresInSecs: 300 }
     case 'web.sessions.list': seedPreviewWeb(); return { sessions: previewWebSessions }
     case 'web.sessions.revoke': previewWebSessions = previewWebSessions.filter((row) => row.id !== params.sessionId); return { revoked: true }
-    case 'pi.providers': return flags().get('pi') === 'missing' ? { installed: false, version: null, providers: [] } : { installed: true, version: '1.5.2', providers: PREVIEW_PI_PROVIDERS.map(([id, name, keyEnv, models, signIn]) => ({ id, name, keyEnv, hasKey: previewPiKeys.has(id), models, docsUrl: 'https://pi.dev/models', signIn, signedIn: previewPiSignedIn.has(id) })) }
-    case 'pi.key.set': previewPiKeys.add(String(params.provider)); return { ok: true }
-    case 'pi.key.delete': previewPiKeys.delete(String(params.provider)); return { ok: true }
-    case 'pi.key.test': return { ok: true, detail: 'The key works. 9 models available.' }
-    // `?pi=nowindow` shows the reply where no terminal window can be opened; otherwise Pi "finishes" signing in after 4 s.
-    case 'pi.signin.start': { const id = String(params.provider); if (flags().get('pi') === 'nowindow') return { ok: false, command: `pi auth login ${id}`, detail: 'Retinue cannot open a terminal window here. Run the command in a terminal on this machine.' }; window.setTimeout(() => previewPiSignedIn.add(id), 4000); return { ok: true, command: `pi auth login ${id}` } }
-    case 'pi.signin.logout': previewPiSignedIn.delete(String(params.provider)); return { ok: true }
     default: throw new Error(`${method} is not in the preview`)
   }
 }

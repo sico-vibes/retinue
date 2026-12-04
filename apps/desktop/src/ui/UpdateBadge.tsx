@@ -1,17 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowDown, RotateCw } from 'lucide-react'
-import { version as currentVersion } from '../../package.json'
+import { Check, RotateCw } from 'lucide-react'
 import {
-  BADGE_FAILED_LABEL, BADGE_RESTART_LABEL, BADGE_RESTART_SHORT_LABEL, IDLE_UPDATE_PHASE,
-  describeUpdatePhase, type UpdatePhaseState,
+  BADGE_DOWNLOADING_LABEL, BADGE_FAILED_LABEL, BADGE_RESTART_LABEL, BADGE_RESTART_SHORT_LABEL, BADGE_RESTARTING_LABEL, IDLE_UPDATE_PHASE,
+  UPDATE_INCOMPLETE_MESSAGE, describeUpdatePhase, updatedToMessage, type UpdatePhaseState,
 } from '../updatesContract'
+import { UpdateDialog } from './UpdateDialog'
 
 type BadgeBridge = {
   updatesPhase?: () => Promise<UpdatePhaseState | null>
   listenForUpdateState?: (handler: (state: UpdatePhaseState) => void) => Promise<() => void>
   updatesInstall?: () => Promise<void>
   updatesCheck?: () => Promise<unknown>
+  listenForUpdateOutcome?: (handler: (outcome: UpdateOutcome) => void) => Promise<() => void>
 }
+
+/** What the shell's update marker said at this start (`retinue-updated` / `retinue-update-incomplete`). */
+export type UpdateOutcome = { kind: 'updated' | 'incomplete'; from: string; to: string }
+
+/** How long "Updated to …" stays in the top bar after a quiet update. */
+export const UPDATED_NOTICE_MS = 12_000
 
 /** The bridge is loaded lazily so partial test mocks and the preview cannot crash the badge. */
 async function bridge(): Promise<BadgeBridge> {
@@ -70,25 +77,49 @@ function useCompactUpdateBadge(): boolean {
   return compact
 }
 
-export function UpdateBadge({ sidebar = false }: { sidebar?: boolean }) {
+/**
+ * The top-bar update control (owner, 3 December 2026, after Antigravity): while an
+ * update downloads, a quiet box with a real loading bar and its percentage; when it
+ * is ready, "Restart to update" with a restart icon; while it installs, "Restarting…".
+ * It replaced the sidebar badge and the profile row's round arrow.
+ */
+export function UpdateBadge({ affected = 0, onOpenUpdates }: { affected?: number; onOpenUpdates?: () => void } = {}) {
   const state = useUpdatePhase()
-  const narrow = useCompactUpdateBadge()
-  const compact = !sidebar && narrow
+  const compact = useCompactUpdateBadge()
   const [busy, setBusy] = useState(false)
+  const [asking, setAsking] = useState(false)
+  const [outcome, setOutcome] = useState<UpdateOutcome | null>(null)
   const busyRef = useRef(false)
 
-  const restart = useCallback(async () => {
-    if (busyRef.current) return
+  // A quiet update reopens Retinue with no installer window; say once that it worked, or that it did not.
+  useEffect(() => {
+    let live = true
+    let stop: (() => void) | undefined
+    void bridge().then(async (api) => {
+      try { const unlisten = await api.listenForUpdateOutcome?.((next) => { if (live) setOutcome(next) }); if (live) stop = unlisten; else unlisten?.() } catch { /* no marker events in tests or the preview */ }
+    })
+    return () => { live = false; stop?.() }
+  }, [])
+  useEffect(() => {
+    if (outcome?.kind !== 'updated') return
+    const timer = window.setTimeout(() => setOutcome(null), UPDATED_NOTICE_MS)
+    return () => window.clearTimeout(timer)
+  }, [outcome])
+
+  // The dialog owns the click from here: on Windows the install never returns, the process exits.
+  const install = useCallback(async () => {
     busyRef.current = true
     setBusy(true)
     try {
       const api = await bridge()
       await api.updatesInstall?.()
-    } catch { /* the phase event reports a failed install */ } finally {
+    } catch (reason) {
       busyRef.current = false
       setBusy(false)
+      throw reason
     }
   }, [])
+  const restart = useCallback(async () => { if (!busyRef.current) setAsking(true) }, [])
 
   const retry = useCallback(() => {
     void (async () => {
@@ -101,57 +132,49 @@ export function UpdateBadge({ sidebar = false }: { sidebar?: boolean }) {
 
   const { label, percent } = describeUpdatePhase(state)
   const tooltip = state.version ? `Retinue ${state.version}` : 'Retinue update'
+  const dialog = asking && <UpdateDialog version={state.version} affected={affected} start={install} onClose={() => setAsking(false)} />
+
+  if (outcome && state.phase !== 'ready' && state.phase !== 'downloading' && !asking) {
+    return outcome.kind === 'updated'
+      ? <span className="update-badge is-updated" data-update-badge="updated" role="status"><Check size={13} aria-hidden="true" /><span className="update-badge-label">{updatedToMessage(outcome.to)}</span></span>
+      : <button type="button" className="update-badge-button quiet" data-update-badge="incomplete" title={UPDATE_INCOMPLETE_MESSAGE} onClick={() => { setOutcome(null); onOpenUpdates?.() }}>{compact ? 'Update did not finish' : UPDATE_INCOMPLETE_MESSAGE}</button>
+  }
 
   if (state.phase === 'downloading') {
-    if (sidebar) return null
-    // FIX39 P5 follow-up: at a narrow window the badge keeps only the ring and a
-    // short label, so it can never reach the conversation title.
-    const short = percent == null ? 'Updating…' : `${percent}%`
-    return <span className={`update-badge is-downloading${sidebar ? ' sidebar-update' : ''}${compact ? ' is-compact' : ''}`} data-update-badge="downloading" role="status" aria-label={label} title={tooltip}>
-      <ProgressRing percent={percent} />
-      <span className="update-badge-label">{compact ? short : label}</span>
+    return <span className={`update-badge is-downloading${compact ? ' is-compact' : ''}`} data-update-badge="downloading" role="status" aria-label={label} title={tooltip}>
+      {!compact && <span className="update-badge-label">{BADGE_DOWNLOADING_LABEL}</span>}
+      <UpdateBar percent={percent} />
+      {percent != null && <span className="update-badge-percent">{percent}%</span>}
     </span>
   }
 
+  if (state.phase === 'installing' || (state.phase === 'ready' && busy)) {
+    return <><span className={`update-badge is-installing${compact ? ' is-compact' : ''}`} data-update-badge="installing" role="status" aria-label={BADGE_RESTARTING_LABEL} title={tooltip}>
+      <RotateCw size={13} className="update-badge-spin" aria-hidden="true" />
+      <span className="update-badge-label">{BADGE_RESTARTING_LABEL}</span>
+    </span>{dialog}</>
+  }
+
   if (state.phase === 'ready') {
-    if (sidebar) return null
-    return <button type="button" className={`update-badge-button primary-button small${sidebar ? ' sidebar-update' : ''}${compact ? ' is-compact' : ''}`} data-update-badge="ready" title={sidebar ? 'Restart Retinue to install the downloaded update' : compact ? `${BADGE_RESTART_LABEL} — ${tooltip}` : tooltip} aria-label={BADGE_RESTART_LABEL} disabled={busy} onClick={() => void restart()}>{(compact || sidebar) && <RotateCw size={13} aria-hidden="true" />}<span>{sidebar && state.version ? `Update to ${state.version}` : compact ? BADGE_RESTART_SHORT_LABEL : BADGE_RESTART_LABEL}</span>{sidebar && <small>v{currentVersion}</small>}</button>
+    return <>
+      <button type="button" className={`update-badge-button primary-button small${compact ? ' is-compact' : ''}`} data-update-badge="ready" title={compact ? `${BADGE_RESTART_LABEL} — ${tooltip}` : tooltip} aria-label={BADGE_RESTART_LABEL} aria-haspopup="dialog" onClick={() => void restart()}>
+        <RotateCw size={13} aria-hidden="true" /><span>{compact ? BADGE_RESTART_SHORT_LABEL : BADGE_RESTART_LABEL}</span>
+      </button>
+      {dialog}
+    </>
   }
 
   if (state.phase === 'error') {
-    return <button type="button" className={`update-badge-button quiet${sidebar ? ' sidebar-update' : ''}`} data-update-badge="error" title={tooltip} onClick={retry}>{BADGE_FAILED_LABEL}</button>
+    return <button type="button" className="update-badge-button quiet" data-update-badge="error" title={`${tooltip}. Try again.`} onClick={retry}>{BADGE_FAILED_LABEL}</button>
   }
 
   return null
 }
 
-/**
- * The profile row's update arrow (owner, 9 November 2026): a round down-arrow at
- * the row's right while an update is downloading or ready. Ready, it restarts
- * Retinue to install; downloading, it shows the progress ring.
- */
-export function UpdateArrow() {
-  const state = useUpdatePhase()
-  const [busy, setBusy] = useState(false)
-  if (isCompanionWindow()) return null
-  const { label, percent } = describeUpdatePhase(state)
-  if (state.phase === 'downloading') return <span className="update-arrow is-downloading" data-update-arrow="downloading" role="status" aria-label={label} title={label}><ProgressRing percent={percent} /></span>
-  if (state.phase !== 'ready') return null
-  const title = state.version ? `Update to ${state.version}. Restart Retinue to install it.` : 'Restart Retinue to install the update.'
-  return <button type="button" className="update-arrow" data-update-arrow="ready" aria-label={BADGE_RESTART_LABEL} title={title} disabled={busy} onClick={() => { setBusy(true); void bridge().then((api) => api.updatesInstall?.()).catch(() => undefined).finally(() => setBusy(false)) }}><ArrowDown size={14} strokeWidth={2.4} aria-hidden="true" /></button>
-}
-
-export function ProgressRing({ percent }: { percent: number | null }) {
-  const radius = 6
-  const circumference = 2 * Math.PI * radius
-  const shown = percent == null ? 0 : Math.min(100, Math.max(0, percent))
-  return <svg className={`update-ring${percent == null ? ' is-indeterminate' : ''}`} viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
-    <circle className="update-ring-track" cx="8" cy="8" r={radius} />
-    <circle
-      className="update-ring-value"
-      cx="8" cy="8" r={radius}
-      strokeDasharray={circumference}
-      strokeDashoffset={circumference * (1 - shown / 100)}
-    />
-  </svg>
+/** A thin loading bar: filled to `percent`, or sliding while the size is unknown. */
+export function UpdateBar({ percent, className = '' }: { percent: number | null; className?: string }) {
+  const shown = percent == null ? null : Math.min(100, Math.max(0, percent))
+  return <span className={`update-bar${shown == null ? ' is-indeterminate' : ''}${className ? ` ${className}` : ''}`} aria-hidden="true">
+    <i style={shown == null ? undefined : { width: `${shown}%` }} />
+  </span>
 }

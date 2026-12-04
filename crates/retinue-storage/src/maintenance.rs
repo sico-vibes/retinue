@@ -426,7 +426,7 @@ mod tests {
             ("claude", json!({"type":"tool_use","name":"Edit","input":{"file_path":"src/a.ts","old_string":"x".repeat(huge),"new_string":"y"}})),
             ("codex", json!({"type":"commandExecution","command":"npm test","aggregatedOutput":"z".repeat(huge),"exitCode":0})),
             ("opencode", json!({"sessionUpdate":"tool_call","toolCallId":"c1","title":"Edit","rawInput":{"filePath":"src/a.ts"},"content":[{"type":"content","content":{"type":"text","text":"w".repeat(huge)}}]})),
-            ("pi", json!({"name":"write","path":"src/a.ts","content":"v".repeat(huge)})),
+            ("grok", json!({"name":"write","path":"src/a.ts","content":"v".repeat(huge)})),
         ];
         for (provider, raw) in cases {
             let id = format!("call-{provider}");

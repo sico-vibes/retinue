@@ -89,26 +89,6 @@ pub(crate) fn apply_defaults(db: &Storage) -> Result<(), retinue_storage::Storag
     Ok(())
 }
 
-/// A provider added after [`apply_defaults`] ran starts off the same way, with a
-/// marker of its own so the switch is written once and never over a bot or a
-/// conversation the owner already has on it. Pi is the first (16 November 2026).
-pub(crate) fn apply_new_provider_defaults(db: &Storage) -> Result<(), retinue_storage::StorageError> {
-    const MARKER: &str = "migration.providerTogglesApplied.pi";
-    let settings = db.settings()?;
-    if settings.get(MARKER).is_some() {
-        return Ok(());
-    }
-    if !used_providers(db).iter().any(|used| used == "pi") {
-        let mut disabled = raw_disabled(db);
-        if !disabled.iter().any(|id| id == "pi") {
-            disabled.push("pi".to_owned());
-            let _ = db.set_setting("runtimes.disabled", &json!(disabled));
-        }
-    }
-    db.set_setting(MARKER, &json!(true))?;
-    Ok(())
-}
-
 /// The providers an employee or a conversation already runs on. A bot names a
 /// runtime; the runtime row names its provider. A conversation records its
 /// provider itself.
@@ -131,6 +111,10 @@ fn used_providers(db: &Storage) -> Vec<String> {
 /// The refusal when a runtime that is switched off is chosen for a new bot, a
 /// hire or a conversation. The sentence names the page the switch lives on.
 pub(crate) async fn refuse_off_runtime(st: &AppState, runtime_id: &str) -> Result<(), DispatchError> {
+    // A removed provider is refused first, and with `invalid_argument`: the row
+    // is retired, so the switch below would never find it and a create would
+    // otherwise fail later as "runtime not found" (3 December 2026).
+    crate::retired::refuse_removed_runtime(st, runtime_id)?;
     let disabled = disabled_ids(&st.db);
     let runtimes = st.runtimes.read().await;
     let Some(runtime) = runtimes.iter().find(|runtime| runtime["id"].as_str() == Some(runtime_id)) else {

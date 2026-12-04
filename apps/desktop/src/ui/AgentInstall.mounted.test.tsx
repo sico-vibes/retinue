@@ -12,11 +12,11 @@ import { AgentInstallDialog, jobLine, megabytes, planSentences, type InstallJob,
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const MANAGE: InstallPlan = {
-  provider: 'pi', displayName: 'Pi', mode: 'manage', version: '1.6.0', sourceHost: 'github.com', bytes: 62_400_000, digestPrefix: '9f2c41ab07de', digestAlgorithm: 'sha256',
-  target: 'C:\\Users\\you\\AppData\\Local\\Retinue\\agents\\pi', freeBytes: 182_000_000_000, runsTurn: false, supported: true, reason: null, page: 'https://example.com/pi',
+  provider: 'codex', displayName: 'Codex', mode: 'manage', version: '1.6.0', sourceHost: 'github.com', bytes: 62_400_000, digestPrefix: '9f2c41ab07de', digestAlgorithm: 'sha256',
+  target: 'C:\\Users\\you\\AppData\\Local\\Retinue\\agents\\codex', freeBytes: 182_000_000_000, runsTurn: false, supported: true, reason: null, page: 'https://example.com/codex',
   owner: 'none', installed: { version: null, digestPrefix: null, damaged: false }, previousVersion: null, autoUpdate: false,
 }
-const job = (phase: InstallJob['phase'], extra: Partial<InstallJob> = {}): InstallJob => ({ jobId: 'job-1', provider: 'pi', mode: 'manage', phase, version: '1.6.0', bytesDone: 0, bytesTotal: 62_400_000, line: null, error: null, ...extra })
+const job = (phase: InstallJob['phase'], extra: Partial<InstallJob> = {}): InstallJob => ({ jobId: 'job-1', provider: 'codex', mode: 'manage', phase, version: '1.6.0', bytesDone: 0, bytesTotal: 62_400_000, line: null, error: null, ...extra })
 
 let root: Root
 let host: HTMLDivElement
@@ -43,31 +43,31 @@ describe('coding-agent install', () => {
     const onChanged = vi.fn()
     h.rpc.mockImplementation(async (method: string) => {
       if (method === 'runtime.install.plan') return { plan: MANAGE }
-      if (method === 'runtime.install') return { jobId: 'job-1', provider: 'pi', mode: 'manage', version: '1.6.0' }
+      if (method === 'runtime.install') return { jobId: 'job-1', provider: 'codex', mode: 'manage', version: '1.6.0' }
       if (method === 'runtime.install.status') return { job: job('done', { bytesDone: 62_400_000 }) }
       throw new Error(method)
     })
-    await act(async () => { root.render(<AgentInstallDialog provider="pi" found={false} onClose={vi.fn()} onChanged={onChanged} />) })
+    await act(async () => { root.render(<AgentInstallDialog provider="codex" found={false} onClose={vi.fn()} onChanged={onChanged} />) })
     await settle()
     expect(host.textContent).toContain('github.com')
     expect(host.textContent).toContain('sha256 9f2c41ab07de…')
     expect(host.textContent).toContain('Your PATH and any copy you installed yourself are not changed.')
     await act(async () => { button('Install 1.6.0')!.click() })
     await settle()
-    expect(h.rpc).toHaveBeenCalledWith('runtime.install', { provider: 'pi', confirm: true, version: '1.6.0', digestPrefix: '9f2c41ab07de' })
+    expect(h.rpc).toHaveBeenCalledWith('runtime.install', { provider: 'codex', confirm: true, version: '1.6.0', digestPrefix: '9f2c41ab07de' })
     expect(host.querySelector('.agent-install-job')?.textContent).toContain('Done · 1.6.0')
     expect(onChanged).toHaveBeenCalled()
     expect(button('Close')).toBeTruthy()
   })
 
   it('offers only the install page for a coding agent Retinue does not download', async () => {
-    h.rpc.mockResolvedValue({ plan: { ...MANAGE, provider: 'qwen', displayName: 'Qwen Code', mode: 'link', supported: false, version: null, reason: 'Retinue does not download this coding agent yet. Open its install page instead.', page: 'https://github.com/QwenLM/qwen-code' } })
-    await act(async () => { root.render(<AgentInstallDialog provider="qwen" found={false} onClose={vi.fn()} onChanged={vi.fn()} />) })
+    h.rpc.mockResolvedValue({ plan: { ...MANAGE, provider: 'grok', displayName: 'Grok Build', mode: 'link', supported: false, version: null, reason: 'Retinue does not download this coding agent yet. Open its install page instead.', page: 'https://x.ai/cli' } })
+    await act(async () => { root.render(<AgentInstallDialog provider="grok" found={false} onClose={vi.fn()} onChanged={vi.fn()} />) })
     await settle()
     expect(host.textContent).toContain('Retinue does not download this coding agent yet.')
     expect(host.querySelector('.agent-install .primary-button')).toBeNull()
     await act(async () => { button('Open the install page')!.click() })
-    expect(h.open).toHaveBeenCalledWith('https://github.com/QwenLM/qwen-code')
+    expect(h.open).toHaveBeenCalledWith('https://x.ai/cli')
   })
 
   it('will not update the owner\'s own copy while a bot is using it', async () => {
@@ -80,27 +80,27 @@ describe('coding-agent install', () => {
 
   it('saves the keep-up-to-date switch for that coding agent only', async () => {
     h.rpc.mockImplementation(async (method: string) => method === 'runtime.install.plan' ? { plan: MANAGE } : { saved: true })
-    await act(async () => { root.render(<AgentInstallDialog provider="pi" found onClose={vi.fn()} onChanged={vi.fn()} />) })
+    await act(async () => { root.render(<AgentInstallDialog provider="codex" found onClose={vi.fn()} onChanged={vi.fn()} />) })
     await settle()
-    const toggle = host.querySelector<HTMLButtonElement>('[aria-label="Keep Pi up to date"]')!
+    const toggle = host.querySelector<HTMLButtonElement>('[aria-label="Keep Codex up to date"]')!
     expect(toggle.getAttribute('aria-checked')).toBe('false')
     expect(host.textContent).toContain('A different source still asks you first.')
     await act(async () => { toggle.click() })
     await settle()
-    expect(h.rpc).toHaveBeenCalledWith('settings.set', { key: 'agents.pi.autoUpdate', value: true })
-    expect(host.querySelector('[aria-label="Keep Pi up to date"]')?.getAttribute('aria-checked')).toBe('true')
+    expect(h.rpc).toHaveBeenCalledWith('settings.set', { key: 'agents.codex.autoUpdate', value: true })
+    expect(host.querySelector('[aria-label="Keep Codex up to date"]')?.getAttribute('aria-checked')).toBe('true')
   })
 
   it('asks before removing Retinue\'s copy, and removes only on confirm', async () => {
-    h.rpc.mockImplementation(async (method: string) => method === 'runtime.install.plan' ? { plan: { ...MANAGE, installed: { version: '1.5.2', digestPrefix: '4be1c0de9a71', damaged: false } } } : { removed: true, provider: 'pi', kept: [] })
+    h.rpc.mockImplementation(async (method: string) => method === 'runtime.install.plan' ? { plan: { ...MANAGE, installed: { version: '1.5.2', digestPrefix: '4be1c0de9a71', damaged: false } } } : { removed: true, provider: 'codex', kept: [] })
     const onChanged = vi.fn()
-    await act(async () => { root.render(<AgentInstallDialog provider="pi" found onClose={vi.fn()} onChanged={onChanged} />) })
+    await act(async () => { root.render(<AgentInstallDialog provider="codex" found onClose={vi.fn()} onChanged={onChanged} />) })
     await settle()
     await act(async () => { button('Remove Retinue\'s copy')!.click() })
     expect(h.rpc).not.toHaveBeenCalledWith('runtime.install.remove', expect.anything())
     await act(async () => { button('Remove')!.click() })
     await settle()
-    expect(h.rpc).toHaveBeenCalledWith('runtime.install.remove', { provider: 'pi', confirm: true })
+    expect(h.rpc).toHaveBeenCalledWith('runtime.install.remove', { provider: 'codex', confirm: true })
     expect(onChanged).toHaveBeenCalled()
   })
 })

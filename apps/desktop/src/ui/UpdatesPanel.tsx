@@ -1,16 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { RotateCw } from 'lucide-react'
 import { RowCopy } from './SettingsParts'
 import {
   AUTO_DOWNLOAD_HINT, AUTO_DOWNLOAD_LABEL,
   BETA_CHANNEL_EXPLANATION, CHECKING_UPDATES_MESSAGE, updaterOff, updaterOffMessage, IDLE_UPDATE_PHASE, NO_STABLE_RELEASE_MESSAGE,
   STABLE_CHANNEL_EXPLANATION, UP_TO_DATE_MESSAGE, UPDATE_FAILED_MESSAGE,
-  countInstallAffectedSessions, describeUpdatePhase, describeUpdateProgress, displayUpdateFailure, formatUpdateTimestamp, installImpactCopy,
+  BADGE_RESTART_LABEL, BADGE_RESTARTING_LABEL, cleanReleaseNotes, countInstallAffectedSessions, describeDownloadedBytes, describeUpdatePhase, describeUpdateProgress, displayUpdateFailure, formatUpdateTimestamp, INSTALLING_RESTART_MESSAGE,
   parseUpdateChannel, updateErrorMessage,
   type UpdateChannel, type UpdateInfo, type UpdatePhaseState, type UpdateProgress, type UpdatesState,
 } from '../updatesContract'
 import { listenForUpdateProgress, listenForUpdateState, updatesCheck, updatesGetState, updatesInstall, updatesPhase, updatesSetPreferences } from '../tauri'
-import { useDialogAccessibility } from './dialogFocus'
+import { UpdateDialog } from './UpdateDialog'
 import { Select } from './Select'
+import { SafeMarkdown } from './SafeMarkdown'
+import { openSafeLink } from './openSafeLink'
+import { updatePercent } from '../updatesContract'
 
 type CheckKind = 'idle' | 'checking' | 'up_to_date' | 'available' | 'no_stable_release' | 'error'
 
@@ -42,7 +46,7 @@ export function UpdatesPanel({ sessions = [], permissions = [] }: {
     }
     if (next.available) {
       setCheckKind('available')
-      setStatusText(availableSummary(next.available))
+      setStatusText('')
     }
   }, [])
 
@@ -104,14 +108,22 @@ export function UpdatesPanel({ sessions = [], permissions = [] }: {
   }, [])
 
   useEffect(() => {
-    if (installing || phase.phase === 'idle' || phase.phase === 'checking' || phase.phase === 'installing') return
+    if (installing || phase.phase !== 'error') return
     setStatusText(describeUpdatePhase(phase).label)
   }, [phase, installing])
 
   const devBuild = updaterOff(state)
+  // The background download (the top-bar badge's phase) and an install started
+  // here both drive the card, so it never offers a second download of the same
+  // version while one is running, and offers a restart once it is downloaded.
+  const backgroundDownloading = !installing && phase.phase === 'downloading'
+  const downloaded = !installing && phase.phase === 'ready'
+  const cardVersion = offer?.version ?? (phase.phase === 'downloading' || phase.phase === 'ready' || phase.phase === 'installing' ? phase.version : null)
+  const cardNotes = cleanReleaseNotes(offer?.notes)
+  const barProgress = shownProgressOf(progress, installing) ?? (backgroundDownloading ? { percent: updatePercent(phase.downloadedBytes ?? 0, phase.totalBytes), downloadedBytes: phase.downloadedBytes ?? 0, totalBytes: phase.totalBytes, phase: 'downloading' as const } : null)
   const controlsDisabled = devBuild || installing || saving || !loaded
   const channel = state?.channel ?? 'beta'
-  const shownProgress = progress && installing ? describeUpdateProgress(progress) : null
+  const shownProgress = barProgress
   const lastChecked = formatUpdateTimestamp(state?.lastCheckedAt ?? null) ?? 'Not checked yet'
   const version = state?.currentVersion?.trim() || 'Unknown'
   const checkLabel = checkKind === 'checking' ? 'Checking…' : checkKind === 'error' || loadFailed ? 'Retry' : 'Check now'
@@ -139,7 +151,7 @@ export function UpdatesPanel({ sessions = [], permissions = [] }: {
       if (result.status === 'available' && result.update) {
         setOffer(result.update)
         setCheckKind('available')
-        setStatusText(availableSummary(result.update))
+        setStatusText('')
         return
       }
       setCheckKind('error')
@@ -168,16 +180,15 @@ export function UpdatesPanel({ sessions = [], permissions = [] }: {
     }
   }
 
+  // Every install asks once in the update dialog, which then shows it running (owner, 3 December 2026).
   const beginInstall = () => {
     if (devBuild || installingRef.current || !offer) return
-    if (countInstallAffectedSessions(sessions, permissions) > 0) { setConfirming(true); return }
-    void runInstall()
+    setConfirming(true)
   }
 
   const runInstall = async () => {
     if (installingRef.current) return
     installingRef.current = true
-    setConfirming(false)
     setInstalling(true)
     setProgress({ phase: 'downloading', downloadedBytes: 0, totalBytes: null })
     try {
@@ -189,6 +200,7 @@ export function UpdatesPanel({ sessions = [], permissions = [] }: {
       setProgress(null)
       setCheckKind('error')
       setStatusText(displayUpdateFailure(reason))
+      throw reason
     }
   }
 
@@ -202,18 +214,34 @@ export function UpdatesPanel({ sessions = [], permissions = [] }: {
           <small>{state && lastChecked !== 'Not checked yet' ? <>Last checked <span data-update-last-checked>{lastChecked}</span></> : <span data-update-last-checked>Not checked yet</span>}</small>
         </span>
         <span className="settings-row-control">
-          {offer && !devBuild && <button type="button" className="primary-button small" aria-label="Install and restart" disabled={installing} onClick={beginInstall}>Install and restart</button>}
           <button type="button" className="secondary-button small" data-update-check disabled={controlsDisabled || checkKind === 'checking'} onClick={() => { if (!state) void load(); else void runCheck() }}>{checkLabel}</button>
         </span>
       </div>
-      {(statusText || (checkKind === 'available' && offer && !devBuild) || shownProgress) && <div className="update-results">
+      {statusText && <div className="update-results">
         <p className="update-status" role="status" aria-live="polite" aria-busy={checkKind === 'checking' || installing} data-update-status>{statusText}</p>
-        {checkKind === 'available' && offer && !devBuild && <UpdateOffer info={offer} />}
-        {shownProgress && <div className={`update-progress${shownProgress.percent == null && !reducedMotion ? ' is-indeterminate' : ''}${reducedMotion ? ' is-reduced-motion' : ''}`} role="progressbar" aria-label={progress?.phase === 'installing' ? 'Installing update' : 'Downloading update'} aria-valuemin={0} {...(shownProgress.percent == null ? {} : { 'aria-valuemax': 100, 'aria-valuenow': shownProgress.percent })}>
-          <span style={shownProgress.percent == null ? undefined : { width: `${shownProgress.percent}%` }} />
-        </div>}
       </div>}
-      {!(statusText || (checkKind === 'available' && offer && !devBuild) || shownProgress) && <p className="sr-only" role="status" aria-live="polite" data-update-status />}
+      {!statusText && <p className="sr-only" role="status" aria-live="polite" data-update-status />}
+      {cardVersion && !devBuild && <article className="update-card" data-update-offer>
+        <header className="update-card-head">
+          <span className="update-card-title">
+            <strong>Update {cardVersion} is available</strong>
+            <small>{cardStateLine({ installing: installing || phase.phase === 'installing', downloading: backgroundDownloading || (installing && progress?.phase === 'downloading'), downloaded, published: formatUpdateTimestamp(offer?.pubDate ?? null) })}</small>
+          </span>
+          {installing || phase.phase === 'installing'
+            ? <button type="button" className="primary-button small update-card-action" disabled><RotateCw size={13} className="update-badge-spin" aria-hidden="true" />{BADGE_RESTARTING_LABEL}</button>
+            : downloaded
+              ? <button type="button" className="primary-button small update-card-action" data-update-restart onClick={beginInstall}><RotateCw size={13} aria-hidden="true" />{BADGE_RESTART_LABEL}</button>
+              : backgroundDownloading ? null
+                : offer && <button type="button" className="primary-button small update-card-action" aria-label="Install and restart" onClick={beginInstall}>Install and restart</button>}
+        </header>
+        {shownProgress && <div className="update-card-progress">
+          <div className={`update-progress${shownProgress.percent == null && !reducedMotion ? ' is-indeterminate' : ''}${reducedMotion ? ' is-reduced-motion' : ''}`} role="progressbar" aria-label={shownProgress.phase === 'installing' ? 'Installing update' : 'Downloading update'} aria-valuemin={0} {...(shownProgress.percent == null ? {} : { 'aria-valuemax': 100, 'aria-valuenow': shownProgress.percent })}>
+            <span style={shownProgress.percent == null ? undefined : { width: `${shownProgress.percent}%` }} />
+          </div>
+          <span className="update-card-bytes"><span>{describeDownloadedBytes(shownProgress.downloadedBytes, shownProgress.totalBytes)}</span>{shownProgress.percent != null && <span>{shownProgress.percent}%</span>}</span>
+        </div>}
+        {cardNotes && <div className="update-card-notes"><SafeMarkdown text={cardNotes} onOpenLink={(url) => void openSafeLink(url)} /></div>}
+      </article>}
       <div className="settings-row">
         <RowCopy label="Channel" hint={channel === 'stable' ? STABLE_CHANNEL_EXPLANATION : BETA_CHANNEL_EXPLANATION} hintId="update-channel-hint" />
         <span className="settings-row-control">
@@ -225,36 +253,20 @@ export function UpdatesPanel({ sessions = [], permissions = [] }: {
         <span className="settings-row-control"><button type="button" className={`toggle ${state?.autoCheck !== false ? 'on' : ''}`} role="switch" aria-label={AUTO_DOWNLOAD_LABEL} aria-checked={state?.autoCheck !== false} disabled={controlsDisabled || !state} onClick={() => void persist({ autoCheck: state?.autoCheck === false })}><i /></button></span>
       </div>
     </div>
-    {confirming && <InstallConfirmDialog count={countInstallAffectedSessions(sessions, permissions)} onCancel={() => setConfirming(false)} onConfirm={() => void runInstall()} />}
+    {confirming && <UpdateDialog version={offer?.version ?? phase.version ?? null} affected={countInstallAffectedSessions(sessions, permissions)} start={runInstall} onClose={() => setConfirming(false)} />}
   </section>
 }
 
-function UpdateOffer({ info }: { info: UpdateInfo }) {
-  const published = formatUpdateTimestamp(info.pubDate)
-  return <div className="update-offer" data-update-offer>
-    <p><strong>Update {info.version} is available</strong>{published ? <span> · {published}</span> : null}</p>
-    {info.notes ? <p className="update-notes">{info.notes}</p> : null}
-  </div>
+function shownProgressOf(progress: UpdateProgress | null, installing: boolean) {
+  if (!progress || !installing) return null
+  return { ...progress, percent: describeUpdateProgress(progress).percent }
 }
 
-function InstallConfirmDialog({ count, onConfirm, onCancel }: { count: number; onConfirm: () => void; onCancel: () => void }) {
-  const { ref, close } = useDialogAccessibility(onCancel)
-  const sent = useRef(false)
-  return <div className="sheet-backdrop update-confirm-backdrop">
-    <section ref={ref} className="blob-dialog" role="dialog" aria-modal="true" aria-labelledby="update-install-title" tabIndex={-1} data-update-confirm>
-      <h2 id="update-install-title">Install and restart?</h2>
-      <p data-update-impact>{installImpactCopy(count)}</p>
-      <div className="blob-dialog-actions">
-        <button type="button" className="secondary-button" data-dialog-initial-focus onClick={close}>Cancel</button>
-        <button type="button" className="primary-button" onClick={() => { if (sent.current) return; sent.current = true; onConfirm() }}>Install and restart</button>
-      </div>
-    </section>
-  </div>
-}
-
-function availableSummary(info: UpdateInfo) {
-  const published = formatUpdateTimestamp(info.pubDate)
-  return published ? `Update ${info.version} is available. Published ${published}.` : `Update ${info.version} is available.`
+function cardStateLine({ installing, downloading, downloaded, published }: { installing: boolean; downloading: boolean; downloaded: boolean; published: string | null }) {
+  if (installing) return INSTALLING_RESTART_MESSAGE
+  if (downloading) return 'Downloading in the background.'
+  if (downloaded) return 'Downloaded. Restart Retinue to finish.'
+  return published ? `Published ${published}` : 'Ready to download'
 }
 
 function usePrefersReducedMotion() {

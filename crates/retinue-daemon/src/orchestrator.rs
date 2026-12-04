@@ -134,7 +134,8 @@ fn provider_name(provider: &str) -> String {
         "codex" => "Codex".to_owned(),
         "claude" => "Claude".to_owned(),
         "opencode" => "OpenCode".to_owned(),
-        "pi" => "Pi".to_owned(),
+        "antigravity" => "Antigravity".to_owned(),
+        "grok" => "Grok Build".to_owned(),
         "" => "A coding agent".to_owned(),
         other => {
             let mut characters = other.chars();

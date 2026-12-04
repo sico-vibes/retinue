@@ -32,6 +32,10 @@
 //! has no install tool; no `machine.*` pass-through exists. A headless host
 //! reaches them from its own terminal through `console.agent.install`
 //! (`retinued agents install <provider>`), which needs the console token file.
+//! `runtime.updates.list` (3 December 2026) is the one read a paired device may
+//! make at `viewer`: it names providers and versions and nothing else. The check
+//! that fills it reaches the publishers, and installing every waiting update
+//! changes this host, so those two stay `never`.
 //!
 //! **Nothing here logs a URL, a path outside `<data>`, or a file's contents.**
 //! The activity line is provider, version, host, phase and outcome, and the
@@ -50,6 +54,18 @@ use std::time::{Duration, Instant};
 
 /// The one event an install announces.
 pub(crate) const EVENT: &str = "runtime.install.changed";
+/// The one event a version check announces (3 December 2026): how many updates
+/// the list holds now, and nothing else.
+pub(crate) const UPDATES_EVENT: &str = "runtime.updates.changed";
+/// How many providers one check reads at once. A check reads every installed
+/// provider's release data, so three at a time keeps the burst small on a
+/// publisher's API while still finishing in a few seconds.
+const CHECK_CONCURRENCY: usize = 3;
+/// One provider's whole check: its release data and the version it has now.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long an install-all waits for one install before moving on. The install
+/// itself has a 30-minute limit; this is only the wait's own guard.
+const INSTALL_ALL_WAIT: Duration = Duration::from_secs(32 * 60);
 /// The whole operation's budget. T3 Code's reason, which applies here: native
 /// updaters download hundreds of megabytes without printing progress, and killing
 /// one midway leaves a truncated file the next run would trust.
@@ -128,22 +144,21 @@ pub(crate) struct Row {
 /// both (measured 28 November 2026 against the release APIs and the npm
 /// registry).
 ///
-/// The publisher's names for one platform: Codex's asset, Pi's asset, OpenCode's
-/// npm platform package. Both answers are tested on every platform.
-pub(crate) const fn platform_assets(windows: bool) -> (&'static str, &'static str, &'static str) {
+/// The publisher's names for one platform: Codex's asset and OpenCode's npm
+/// platform package. Both answers are tested on every platform.
+pub(crate) const fn platform_assets(windows: bool) -> (&'static str, &'static str) {
     if windows {
-        ("codex-x86_64-pc-windows-msvc.exe", "pi-windows-x64.zip", "opencode-windows-x64")
+        ("codex-x86_64-pc-windows-msvc.exe", "opencode-windows-x64")
     } else {
-        ("codex-x86_64-unknown-linux-musl.tar.gz", "pi-linux-x64.tar.gz", "opencode-linux-x64")
+        ("codex-x86_64-unknown-linux-musl.tar.gz", "opencode-linux-x64")
     }
 }
 // Test builds use the Windows names on every platform: the stub host in
-// `provider_install_tests.rs` serves those files (zips and a bare .exe), and the
-// tests exercise the download, check and publish pipeline, not the name.
-const ASSETS: (&str, &str, &str) = platform_assets(cfg!(any(windows, test)));
+// `provider_install_tests.rs` serves those files (a tarball and a bare .exe), and
+// the tests exercise the download, check and publish pipeline, not the name.
+const ASSETS: (&str, &str) = platform_assets(cfg!(any(windows, test)));
 const CODEX_ASSET: &str = ASSETS.0;
-const PI_ASSET: &str = ASSETS.1;
-const OPENCODE_PLATFORM: &str = ASSETS.2;
+const OPENCODE_PLATFORM: &str = ASSETS.1;
 
 pub(crate) const ROWS: &[Row] = &[
     Row {
@@ -176,20 +191,8 @@ pub(crate) const ROWS: &[Row] = &[
         source: Some(Source::NpmPlatform { launcher: "opencode-ai", platform: OPENCODE_PLATFORM }),
         entries: &["opencode.exe", "opencode"],
     },
-    Row {
-        provider: "pi",
-        display_name: "Pi",
-        command: "pi",
-        page: "https://pi.dev",
-        npm: Some("@earendil-works/pi-coding-agent"),
-        winget: None,
-        source: Some(Source::GitHubAsset { repo: "earendil-works/pi", asset: PI_ASSET, sums: "SHA256SUMS", tag_prefix: "v" }),
-        entries: &["pi.exe", "pi", "pi-linux-x64"],
-    },
-    Row { provider: "cursor", display_name: "Cursor CLI", command: "agent", page: "https://cursor.com/cli", npm: None, winget: None, source: None, entries: &[] },
-    Row { provider: "grok", display_name: "Grok CLI", command: "grok", page: "https://x.ai/cli", npm: Some("@xai-official/grok"), winget: None, source: None, entries: &[] },
+    Row { provider: "grok", display_name: "Grok Build", command: "grok", page: "https://x.ai/cli", npm: Some("@xai-official/grok"), winget: None, source: None, entries: &[] },
     Row { provider: "antigravity", display_name: "Antigravity", command: "agy", page: "https://antigravity.google/docs/getting-started", npm: None, winget: None, source: None, entries: &[] },
-    Row { provider: "qwen", display_name: "Qwen Code", command: "qwen", page: "https://github.com/QwenLM/qwen-code", npm: Some("@qwen-code/qwen-code"), winget: None, source: None, entries: &[] },
 ];
 
 fn row_for(provider: &str) -> Option<&'static Row> {
@@ -238,6 +241,13 @@ pub(crate) const MODE_ADOPT: &str = "adopt";
 pub(crate) const MODE_MANAGE: &str = "manage";
 /// Not stored: a provider whose digest story is not settled answers a link.
 pub(crate) const MODE_LINK: &str = "link";
+
+/// Why a listed update cannot be installed right now. An install-all names the
+/// same value for a provider it skips.
+pub(crate) const BLOCKED_RUNNING_TURN: &str = "running_turn";
+pub(crate) const BLOCKED_CONSENT: &str = "needs_consent";
+pub(crate) const BLOCKED_NO_SOURCE: &str = "no_source";
+pub(crate) const BLOCKED_UNSUPPORTED: &str = "unsupported";
 
 /// `agents.<provider>.mode` and `agents.<provider>.autoUpdate` are the two keys a
 /// client may write; the consent record is written by the installer alone.
@@ -325,11 +335,58 @@ impl Job {
 
 /// Every job, and which provider each one holds. One install per provider at a
 /// time; a second request answers the first one's job id rather than starting.
+///
+/// Since 3 December 2026 it also holds the cached answer of the last version
+/// check and the one install-all in flight. Memory only: a check is cheap to
+/// repeat and nothing about it survives a restart.
 #[derive(Default)]
 pub(crate) struct Installs {
     jobs: StdMutex<HashMap<String, Job>>,
     active: StdMutex<HashMap<String, String>>,
+    updates: StdMutex<CachedUpdates>,
+    installing_all: AtomicBool,
 }
+
+/// The last version check's answer, exactly as `runtime.updates.list` gives it.
+#[derive(Default)]
+struct CachedUpdates {
+    checked_at: Option<String>,
+    rows: Vec<UpdateRow>,
+}
+
+/// One waiting update. Internal fields the public list does not carry (`host`,
+/// `digest_prefix`) are what an install-all needs to call the install path with
+/// the same pair a consent card would have sent.
+#[derive(Clone)]
+struct UpdateRow {
+    provider: String,
+    display_name: &'static str,
+    installed: String,
+    latest: String,
+    mode: &'static str,
+    can_update: bool,
+    blocked: Option<&'static str>,
+    host: Option<String>,
+    digest_prefix: Option<String>,
+}
+
+impl UpdateRow {
+    fn value(&self) -> Value {
+        // The host a consent card would name, and only when one is what is missing.
+        let consent_host = if self.blocked == Some(BLOCKED_CONSENT) { self.host.clone() } else { None };
+        json!({
+            "provider": self.provider,
+            "displayName": self.display_name,
+            "installedVersion": self.installed,
+            "latestVersion": self.latest,
+            "mode": self.mode,
+            "canUpdate": self.can_update,
+            "blocked": self.blocked,
+            "consentHost": consent_host,
+        })
+    }
+}
+
 
 impl Installs {
     fn start(&self, provider: &str, mode: &'static str, version: Option<String>, total: u64) -> Result<String, String> {
@@ -372,6 +429,66 @@ impl Installs {
     fn cancel_signal(&self, id: &str) -> Option<Arc<AtomicBool>> {
         self.jobs.lock().unwrap().get(id).map(|job| job.cancel.clone())
     }
+
+    /// The cached list, as `runtime.updates.list` answers it. Before a check the
+    /// list is empty and `checkedAt` is null: an unchecked list never claims a
+    /// provider is up to date.
+    fn updates_value(&self) -> Value {
+        let cache = self.updates.lock().unwrap();
+        json!({
+            "checkedAt": cache.checked_at,
+            "updates": cache.rows.iter().map(UpdateRow::value).collect::<Vec<_>>(),
+        })
+    }
+
+    fn update_rows(&self) -> Vec<UpdateRow> {
+        self.updates.lock().unwrap().rows.clone()
+    }
+
+    /// Replaces the cache and answers the same shape a list reads.
+    fn store_updates(&self, checked_at: String, rows: Vec<UpdateRow>) -> Value {
+        let mut cache = self.updates.lock().unwrap();
+        cache.checked_at = Some(checked_at);
+        cache.rows = rows;
+        json!({
+            "checkedAt": cache.checked_at,
+            "updates": cache.rows.iter().map(UpdateRow::value).collect::<Vec<_>>(),
+        })
+    }
+
+    /// Takes the one install-all slot, or answers false when one is already
+    /// running (a second click joins it rather than starting a second queue).
+    fn begin_install_all(&self) -> bool {
+        !self.installing_all.swap(true, Ordering::SeqCst)
+    }
+
+    fn end_install_all(&self) {
+        self.installing_all.store(false, Ordering::SeqCst);
+    }
+
+    /// Waits for one job to reach an end, at most `cap`, so installs can run one
+    /// after another. A job this boot does not know is already over.
+    async fn wait(&self, id: &str, cap: Duration) {
+        let deadline = tokio::time::Instant::now() + cap;
+        while tokio::time::Instant::now() < deadline {
+            if self.with(id, Job::finished).unwrap_or(true) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    /// Waits until no install holds this provider, at most `cap`.
+    async fn wait_for_provider(&self, provider: &str, cap: Duration) {
+        let deadline = tokio::time::Instant::now() + cap;
+        while tokio::time::Instant::now() < deadline {
+            let busy = self.active.lock().unwrap().contains_key(provider);
+            if !busy {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -384,6 +501,11 @@ pub(crate) async fn rpc(st: &AppState, method: &str, p: &Value) -> Result<Value,
         "runtime.install.status" => status(st, p),
         "runtime.install.cancel" => cancel(st, p),
         "runtime.install.remove" => remove(st, p).await,
+        // 3 December 2026: which CLIs have a newer release, and one button that
+        // installs every waiting update through the path above.
+        "runtime.updates.list" => Ok(st.agent_install.updates_value()),
+        "runtime.updates.check" => Ok(check_all(st).await),
+        "runtime.updates.installAll" => install_all(st, p).await,
         _ => Err(derr("unsupported", "method is not supported", StatusCode::NOT_FOUND)),
     }
 }
@@ -1054,6 +1176,170 @@ async fn remove(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
 }
 
 // ---------------------------------------------------------------------------
+// The version check (3 December 2026)
+//
+// The owner's request: a line above the section says which CLIs have a newer
+// release, and one button updates them all. This is the read behind that line.
+// It only ever *reports*; `runtime.install` still does every install, with the
+// same consent, receipt and events.
+
+/// `runtime.updates.check`: reads every installed provider's release data now.
+/// A provider that cannot be asked is left out of the answer, never reported as
+/// up to date, and a provider with nothing installed is never listed.
+pub(crate) async fn check_all(st: &AppState) -> Value {
+    let mut set = tokio::task::JoinSet::new();
+    let limit = Arc::new(tokio::sync::Semaphore::new(CHECK_CONCURRENCY));
+    for row in ROWS.iter() {
+        let state = st.clone();
+        let limit = limit.clone();
+        let provider = row.provider;
+        set.spawn(async move {
+            let Ok(_permit) = limit.acquire_owned().await else { return None };
+            tokio::time::timeout(CHECK_TIMEOUT, check_one(&state, provider)).await.ok().flatten()
+        });
+    }
+    let mut rows = Vec::new();
+    while let Some(joined) = set.join_next().await {
+        if let Ok(Some(row)) = joined {
+            rows.push(row);
+        }
+    }
+    // A stable order, so the line above the section does not reshuffle itself.
+    rows.sort_by_key(|row| row.provider.clone());
+    let checked_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let value = st.agent_install.store_updates(checked_at, rows.clone());
+    st.emit(UPDATES_EVENT, json!({"count": rows.len()})).await;
+    value
+}
+
+/// One provider, or `None` when it is not installed, is already current, or
+/// cannot be asked. A failure is never "up to date".
+async fn check_one(st: &AppState, provider: &str) -> Option<UpdateRow> {
+    let row = row_for(provider)?;
+    if row.source.is_none() {
+        // No settled download: the CLI's own installer may still have a newer
+        // release, and npm can say so. Retinue cannot install it, so the row
+        // says `no_source` and the window offers the provider's page.
+        let installed = installed_version_of(provider).await?;
+        let latest = latest_version(row).await.ok()?;
+        if !is_newer(&latest, Some(&installed)) {
+            return None;
+        }
+        return Some(UpdateRow {
+            provider: row.provider.to_owned(),
+            display_name: row.display_name,
+            installed,
+            latest,
+            mode: MODE_ADOPT,
+            can_update: false,
+            blocked: Some(BLOCKED_NO_SOURCE),
+            host: row.npm.map(|_| "registry.npmjs.org".to_owned()),
+            digest_prefix: None,
+        });
+    }
+    let plan = build_plan(st, provider).await.ok()?;
+    let latest = plan.version.clone()?;
+    let installed = if plan.mode == MODE_MANAGE { plan.installed_version.clone() } else { installed_version_of(provider).await }?;
+    if !is_newer(&latest, Some(&installed)) {
+        return None;
+    }
+    let host = plan.source_host.map(str::to_owned);
+    let blocked = if !plan.supported {
+        Some(BLOCKED_UNSUPPORTED)
+    } else if plan.runs_turn {
+        // An install waits for an idle provider (design 8.6); the same rule the
+        // one-button update follows below.
+        Some(BLOCKED_RUNNING_TURN)
+    } else if host.is_none() || host.as_deref() != consented_host(st, provider).as_deref() {
+        // Nothing has been confirmed for this source host yet, so this one still
+        // needs its own card. A host the owner already updated from passes.
+        Some(BLOCKED_CONSENT)
+    } else {
+        None
+    };
+    Some(UpdateRow {
+        provider: row.provider.to_owned(),
+        display_name: row.display_name,
+        installed,
+        latest,
+        mode: plan.mode,
+        can_update: plan.supported,
+        blocked,
+        host,
+        digest_prefix: plan.pin.as_ref().map(Pin::prefix),
+    })
+}
+
+/// The source host the owner has already consented to for this provider, from
+/// the record `runtime.install` writes. Never the auto-update switch: that
+/// decides who sees a card, not whether one was seen.
+fn consented_host(st: &AppState, provider: &str) -> Option<String> {
+    st.db.settings().ok()?.get(consent_key(provider))?["sourceHost"].as_str().map(str::to_owned)
+}
+
+/// `runtime.updates.installAll`: every listed update that can be installed, one
+/// after another through the existing install path. A provider with a running
+/// turn, or with no consent for the host it would download from, is skipped and
+/// named; the window shows that provider's own consent card. A second call while
+/// one runs answers `{joined: true}`.
+async fn install_all(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
+    if p["confirm"] != true {
+        return Err(derr("invalid_argument", "Confirm the updates first: runtime.updates.installAll needs confirm: true.", StatusCode::BAD_REQUEST));
+    }
+    if !st.agent_install.begin_install_all() {
+        return Ok(json!({"joined": true}));
+    }
+    let mut started = Vec::new();
+    let mut skipped = Vec::new();
+    let mut queue = Vec::new();
+    for row in st.agent_install.update_rows().into_iter().filter(|row| row.can_update) {
+        let reason = if provider_has_running_turn(st, &row.provider).await {
+            Some(BLOCKED_RUNNING_TURN)
+        } else if row.host.is_none() || row.host.as_deref() != consented_host(st, &row.provider).as_deref() {
+            Some(BLOCKED_CONSENT)
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            skipped.push(json!({"provider": row.provider, "reason": reason}));
+            continue;
+        }
+        started.push(row.provider.clone());
+        queue.push(row);
+    }
+    if queue.is_empty() {
+        st.agent_install.end_install_all();
+        return Ok(json!({"started": started, "skipped": skipped}));
+    }
+    let state = st.clone();
+    // The reply names the whole run; the installs themselves continue after it,
+    // because a download can take minutes. Each one is the same `runtime.install`
+    // call a consent card makes, with the version and digest this check read.
+    tokio::spawn(async move {
+        for row in queue {
+            let mut params = json!({"provider": row.provider, "confirm": true, "version": row.latest});
+            if let Some(digest) = row.digest_prefix.clone() {
+                params["digestPrefix"] = json!(digest);
+            }
+            match install(&state, &params).await {
+                Ok(reply) => {
+                    if let Some(job) = reply["jobId"].as_str() {
+                        state.agent_install.wait(job, INSTALL_ALL_WAIT).await;
+                    }
+                }
+                // The publisher moved the release between the check and the click,
+                // or a provider stopped being installable. It stays listed; the
+                // re-check at the end of the run shows the truth.
+                Err(_) => diagnostics::record_failure("agent_install", "install_all_refused"),
+            }
+        }
+        let _ = check_all(&state).await;
+        state.agent_install.end_install_all();
+    });
+    Ok(json!({"started": started, "skipped": skipped}))
+}
+
+// ---------------------------------------------------------------------------
 // Running the job
 
 async fn run_job(st: AppState, id: String, plan: Plan) {
@@ -1702,15 +1988,20 @@ async fn installed_version_of(provider: &str) -> Option<String> {
 
 pub(crate) fn startup(st: &AppState) {
     sweep_at_startup(st);
-    // Keep-up-to-date (22 November 2026): a provider whose `autoUpdate` switch is
-    // on is checked a few minutes after start and then every six hours. Only a
-    // runtime is needed; a unit test's bare state never calls `startup`.
+    // 3 December 2026: the version check runs on this schedule whether or not
+    // keep-up-to-date is on, because the window shows what it found. The check
+    // only reads; keep-up-to-date then installs what its own switch allows, and
+    // the list is read once more when it did, so the line above the section
+    // never says "update available" about a copy that was just replaced.
     if tokio::runtime::Handle::try_current().is_ok() {
         let state = st.clone();
         tokio::spawn(async move {
             tokio::time::sleep(AUTO_FIRST_CHECK).await;
             loop {
-                let _ = auto_update_once(&state).await;
+                let _ = check_all(&state).await;
+                for provider in auto_update_once(&state).await {
+                    state.agent_install.wait_for_provider(&provider, INSTALL_ALL_WAIT).await;
+                }
                 tokio::time::sleep(AUTO_CHECK_EVERY).await;
             }
         });

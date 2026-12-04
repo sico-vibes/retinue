@@ -194,12 +194,45 @@ describe('merge card (P10)', () => {
     expect(host!.textContent).toContain('Merge a task')
     expect(host!.textContent).toContain('retinue/add-login')
     expect(host!.textContent).toContain('main')
-    expect(host!.textContent).toContain('2 files changed, +10 −3')
-    expect(host!.textContent).toContain('src/login.ts')
+    expect(host!.querySelector('[data-merge-totals]')?.textContent).toContain('2 files+10−3')
+    expect(host!.textContent).toContain('login.ts')
     expect(host!.textContent).not.toContain('Edit')
     await act(async () => { button('Merge').click() })
     await flush()
     expect(h.rpc).toHaveBeenCalledWith('proposal.decide', { id: 'prop-1', decision: 'approve' })
+  })
+
+  it('keeps a long merge short: five files, per-file counts, the rest behind Show more', async () => {
+    const paths = Array.from({ length: 8 }, (_, index) => `src/part${index}.ts`)
+    await mount(proposal('merge', { action: 'merge', repo: 'C:/Code/Repo', worktree: 'C:/Code/Repo-retinue/x', branch: 'retinue/x', baseBranch: 'main', files: paths,
+      fileStats: paths.map((path, index) => ({ path, added: index + 1, removed: index === 0 ? 2 : 0, new: index === 7 })), diffSummary: '80 files changed, +13648 −336' }))
+    expect(host!.querySelectorAll('[data-merge-file]')).toHaveLength(5)
+    expect(host!.querySelector('[data-merge-totals]')?.textContent).toContain('80 files+13,648−336')
+    expect(host!.querySelector('[data-merge-file]')?.textContent).toContain('+1−2')
+    await act(async () => { button('Show 3 more').click() })
+    expect(host!.querySelectorAll('[data-merge-file]')).toHaveLength(8)
+    expect(host!.textContent).toContain('72 more files are not listed.')
+  })
+
+  it('puts branch and base in the header and asks before turning on auto-merge', async () => {
+    h.rpc.mockImplementation(async (method: string, args?: { enabled?: boolean }) => method === 'proposal.autoMerge.get' ? { repo: 'C:\\Code\\Repo', enabled: false } : method === 'proposal.autoMerge.set' ? { repo: 'C:\\Code\\Repo', enabled: args?.enabled === true } : undefined)
+    await mount(merge())
+    await flush()
+    expect(host!.querySelector('.proposal-head [data-merge-branches]')?.textContent).toBe('retinue/add-loginmain')
+    const toggle = host!.querySelector<HTMLButtonElement>('[data-auto-merge]')!
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    await act(async () => { toggle.click() })
+    const dialog = document.querySelector('[data-auto-merge-confirm]')!
+    expect(dialog.textContent).toContain('Nothing is pushed.')
+    const turnOn = [...dialog.querySelectorAll('button')].find((item) => item.textContent === 'Turn on auto-merge') as HTMLButtonElement
+    expect(turnOn.disabled).toBe(true)
+    expect(h.rpc).not.toHaveBeenCalledWith('proposal.autoMerge.set', expect.anything())
+    await act(async () => { document.querySelector<HTMLInputElement>('[data-auto-merge-agree]')!.click() })
+    await act(async () => { turnOn.click() })
+    await flush()
+    expect(h.rpc).toHaveBeenCalledWith('proposal.autoMerge.set', { repo: 'C:\\Code\\Repo', enabled: true, confirm: true })
+    expect(host!.querySelector('[data-auto-merge]')?.getAttribute('aria-checked')).toBe('true')
+    expect(document.querySelector('[data-auto-merge-confirm]')).toBeNull()
   })
 
   it('keeps the branch on reject and discards it on request', async () => {

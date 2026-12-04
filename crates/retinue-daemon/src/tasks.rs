@@ -228,7 +228,7 @@ fn via_provider_name(provider: &str) -> String {
         "codex" => "Codex".to_owned(),
         "opencode" => "OpenCode".to_owned(),
         "antigravity" => "Antigravity".to_owned(),
-        "cursor" => "Cursor".to_owned(),
+        "grok" => "Grok Build".to_owned(),
         other => { let mut chars = other.chars(); chars.next().map(|first| first.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default() }
     }
 }

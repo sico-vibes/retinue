@@ -10,7 +10,7 @@ What works on this host: conversations, bots, projects, worktrees, git, the Remo
 
 - A 64-bit Linux with systemd (Ubuntu 22.04 or later, Debian 12, Fedora 40, or similar).
 - `git`, a C toolchain (`build-essential` / `gcc`) and Rust **only to build**; the host needs neither to run the daemon.
-- The coding-agent CLIs you use, installed **for the same user the service runs as**, each signed in there: `claude`, `codex`, `opencode`. Check with `sh -lc 'command -v claude codex opencode'`.
+- The coding-agent CLIs you use, installed **for the same user the service runs as**, each signed in there: `claude`, `codex`, `opencode`, and optionally `agy` (Antigravity) or `grok` (Grok Build). Check with `sh -lc 'command -v claude codex opencode agy grok'`.
 - Tailscale, if other devices will reach this host: `tailscale up` once, and `tailscaled` enabled.
 
 ## 2. Build and install

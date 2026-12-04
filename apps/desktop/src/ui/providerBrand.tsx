@@ -12,11 +12,8 @@ const brands = {
   'opencode-go': { name: 'OpenCode', mark: 'O', file: 'opencode' },
   'opencode-zen': { name: 'OpenCode', mark: 'O', file: 'opencode' },
   anthropic: { name: 'Claude Code', mark: 'C', file: 'claude' },
-  cursor: { name: 'Cursor CLI', mark: 'C', file: 'cursor' },
-  grok: { name: 'Grok CLI', mark: 'G', file: 'grok' },
-  qwen: { name: 'Qwen Code', mark: 'Q', file: 'qwen' },
+  grok: { name: 'Grok Build', mark: 'G', file: 'grok' },
   antigravity: { name: 'Antigravity', mark: 'A', file: 'antigravity' },
-  pi: { name: 'Pi', mark: 'P', file: 'pi' },
 } as const
 
 export function providerBrand(provider: string) {

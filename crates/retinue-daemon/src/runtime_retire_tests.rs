@@ -208,46 +208,46 @@ fn a_moved_bot_keeps_its_model_and_effort_only_where_the_new_runtime_offers_them
 
 #[test]
 fn discovery_skips_exactly_the_providers_the_owner_turned_off() {
-    // Owner report, 21 November 2026: Cursor CLI and Grok CLI were off and still
+    // Owner report, 21 November 2026: the optional CLIs were off and still
     // checked, and still warned. The list handed to discovery is the only switch.
     let (st, _events) = state();
-    st.db.set_setting("runtimes.disabled", &json!(["cursor", "grok"])).unwrap();
-    assert_eq!(providers_to_skip(&st.db), vec!["cursor".to_owned(), "grok".to_owned()]);
+    st.db.set_setting("runtimes.disabled", &json!(["antigravity", "grok"])).unwrap();
+    assert_eq!(providers_to_skip(&st.db), vec!["antigravity".to_owned(), "grok".to_owned()]);
     // A main provider can never be off, whatever an old list or backup says.
-    st.db.set_setting("runtimes.disabled", &json!(["claude", "cursor"])).unwrap();
+    st.db.set_setting("runtimes.disabled", &json!(["claude", "grok"])).unwrap();
     assert!(!providers_to_skip(&st.db).iter().any(|id| id == "claude"), "{:?}", providers_to_skip(&st.db));
     // A runtime id is not a provider id: one off copy does not stop the provider's
     // scan (the row is then stamped off, not probed on its own).
-    st.db.set_setting("runtimes.disabled", &json!(["rt_cursor_old"])).unwrap();
+    st.db.set_setting("runtimes.disabled", &json!(["rt_grok_old"])).unwrap();
     assert!(providers_to_skip(&st.db).is_empty());
 }
 
 #[tokio::test]
 async fn turning_a_provider_off_clears_its_probe_result_and_turning_it_on_publishes_the_new_scan() {
     let (st, mut events) = state();
-    st.db.set_setting("runtimes.disabled", &json!(["cursor"])).unwrap();
+    st.db.set_setting("runtimes.disabled", &json!(["grok"])).unwrap();
     let executable = std::env::current_exe().unwrap().to_string_lossy().into_owned();
     // An older build left a protocol failure on the off row.
     st.db.upsert_runtime(&json!({
-        "id": "rt_cursor_saved", "provider": "cursor", "protocolFamily": "acp",
-        "executablePath": executable, "launchArgs": ["--acp"], "status": "error",
+        "id": "rt_grok_saved", "provider": "grok", "protocolFamily": "acp",
+        "executablePath": executable, "launchArgs": ["agent", "stdio"], "status": "error",
         "probeStep": "Protocol check", "probeError": "The CLI does not advertise the required protocol."
     })).unwrap();
-    // Off: discovery is not asked, so it sends no cursor row; the saved row is
+    // Off: discovery is not asked, so it sends no grok row; the saved row is
     // kept, quiet, and stamped off for the switch.
     let off = publish_runtime_discovery(&st, vec![retire_fixture("rt_codex_new", "codex", "C:/tools/codex.exe")]).await.unwrap();
-    let kept = off.iter().find(|row| row["id"] == "rt_cursor_saved").expect("kept for the switch");
+    let kept = off.iter().find(|row| row["id"] == "rt_grok_saved").expect("kept for the switch");
     assert_eq!(kept["status"], "disabled");
     assert_eq!(kept["enabled"], false);
     assert!(kept.get("probeError").is_none(), "{kept}");
     // Back on: the scan's own answer is published, failure and all, with no restart.
     st.db.set_setting("runtimes.disabled", &json!([])).unwrap();
-    let mut failed = retire_fixture("rt_cursor_saved", "cursor", "C:/tools/cursor.exe");
+    let mut failed = retire_fixture("rt_grok_saved", "grok", "C:/tools/grok.exe");
     failed.status = "error".into();
     failed.probe_step = Some("Protocol check".into());
     failed.probe_error = Some("The CLI does not advertise the required protocol.".into());
     let on = publish_runtime_discovery(&st, vec![retire_fixture("rt_codex_new", "codex", "C:/tools/codex.exe"), failed]).await.unwrap();
-    let row = on.iter().find(|row| row["id"] == "rt_cursor_saved").expect("published again");
+    let row = on.iter().find(|row| row["id"] == "rt_grok_saved").expect("published again");
     assert_eq!(row["enabled"], true);
     assert_eq!(row["status"], "error");
     assert_eq!(row["probeError"], "The CLI does not advertise the required protocol.");

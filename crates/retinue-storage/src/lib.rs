@@ -349,11 +349,6 @@ pub struct QueueStartupRow {
     pub session_state: Option<String>,
 }
 
-/// Pi's execution gates (16 November 2026). The schema-3 seed ran once, so an
-/// existing database has no `exec_gate.pi.*` row, and every Pi turn with a model
-/// or instructions would be refused as "unavailable". These four rows are
-/// inserted on every open with `OR IGNORE`, so an owner's choice is never
-/// rewritten.
 /// A tool step the provider never finished, closed when its turn ends (22
 /// November 2026). Turns that ended in an error left 81 steps "running" in 29
 /// of the owner's conversations, and the window showed those idle employees as
@@ -366,29 +361,18 @@ fn close_open_tool_calls(c: &Connection, turn_id: Option<&str>) -> Result<usize,
     Ok(c.execute(sql, params![turn_id, now])?)
 }
 
-fn ensure_pi_gates(c: &Connection) -> Result<(), StorageError> {
-    for key in ["exec_gate.pi.model", "exec_gate.pi.thinking", "exec_gate.pi.instructions", "exec_gate.pi.steer"] {
-        c.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?1,'true')", [key])?;
-    }
-    ensure_acp_table_gates(c)?;
-    close_open_tool_calls(c, None)?;
-    Ok(())
-}
-
-/// The ACP table providers (`retinue_runtime::ACP_PROVIDERS`: Qwen Code, Cursor,
-/// Grok and Antigravity) got no gate rows when they were added, so every employee
-/// on one with a model, an effort or instructions was refused before the CLI
-/// started ("The requested setting is unavailable for this runtime until its
-/// execution check passes"; the owner's Antigravity employee, 22 November 2026).
+/// The ACP table providers (`retinue_runtime::ACP_PROVIDERS`: Antigravity and
+/// Grok Build) got no gate rows when they were added, so every employee on one
+/// with a model, an effort or instructions was refused before the CLI started
+/// ("The requested setting is unavailable for this runtime until its execution
+/// check passes"; the owner's Antigravity employee, 22 November 2026).
 /// They run the same ACP adapter as OpenCode, which applies the model and the
 /// instructions. Effort is opened only where a real CLI was seen to echo a
 /// changed value: Antigravity's `thought_level` (`agy` 1.5.14, high to low, 22
-/// November 2026). Qwen, Cursor and Grok keep effort behind its gate until the
-/// same check runs for them. No steer row: these providers cannot steer.
+/// November 2026). Grok Build keeps effort behind its gate until the same check
+/// runs for it. No steer row: these providers cannot steer.
 /// `OR IGNORE`, so an owner's choice stands.
-pub(crate) const ACP_TABLE_GATES: [&str; 9] = [
-    "exec_gate.qwen.model", "exec_gate.qwen.instructions",
-    "exec_gate.cursor.model", "exec_gate.cursor.instructions",
+pub(crate) const ACP_TABLE_GATES: [&str; 5] = [
     "exec_gate.grok.model", "exec_gate.grok.instructions",
     "exec_gate.antigravity.model", "exec_gate.antigravity.thinking", "exec_gate.antigravity.instructions",
 ];
@@ -2372,10 +2356,14 @@ fn validate_setting_value(k:&str,v:&Value)->Result<(),StorageError>{
     if k=="profile.about" && v.as_str().is_none_or(|text| text.trim().chars().count() > 1500){return Err(StorageError::InvalidAgent)}
     if k=="conversations.autoTitle" && !v.is_boolean(){return Err(StorageError::InvalidAgent)}
     if k=="chat.followUpSuggestions" && !v.is_boolean(){return Err(StorageError::InvalidAgent)}
+    // 3 December 2026: the standing to-do instruction every bot is given.
+    if k=="agents.todoInstruction" && !v.is_boolean(){return Err(StorageError::InvalidAgent)}
     // 28 November 2026 (orchestration, B3/B7): whether the window shows the model's
     // thinking. Off unless the owner turns it on; the value never leaves this machine.
     if k=="chat.showThinking" && !v.is_boolean(){return Err(StorageError::InvalidAgent)}
     if k=="orchestrator.lanes" { validate_lanes(v)?; }
+    // 3 December 2026: auto-merge entries name this machine's repositories by path.
+    if k=="proposal.autoMerge" && !valid_auto_merge(v){return Err(StorageError::InvalidAgent)}
     if k=="usage.readCliSignIns" && !v.is_boolean(){return Err(StorageError::InvalidAgent)}
     if k=="composer.sendShortcut" && !valid_send_shortcut(v){return Err(StorageError::InvalidAgent)}
     if k=="shortcuts.bindings" && !valid_shortcut_bindings(v){return Err(StorageError::InvalidAgent)}
@@ -2386,6 +2374,12 @@ fn validate_setting_value(k:&str,v:&Value)->Result<(),StorageError>{
 /// `composer.sendShortcut`: the three accepted choices for what sends a prompt.
 fn valid_send_shortcut(v:&Value)->bool{
     v.as_str().is_some_and(|choice|["enter","ctrl+enter","shift+enter"].contains(&choice))
+}
+
+/// `proposal.autoMerge`: at most 200 repositories, each a normalized path key of
+/// up to 1,200 characters mapped to `true`. Off is the absence of the key.
+fn valid_auto_merge(v:&Value)->bool{
+    v.as_object().is_some_and(|object| object.len()<=200 && object.iter().all(|(repo,enabled)| !repo.is_empty() && repo.len()<=1_200 && enabled.as_bool()==Some(true)))
 }
 
 /// `shortcuts.bindings`: at most 40 action ids (1 to 60 of `[a-zA-Z0-9.-]`), each
@@ -2806,7 +2800,7 @@ impl Storage {
         { let c = storage.conn.lock().map_err(|_| StorageError::Poisoned)?; phase1b::ensure_phase1b_schema(&c)?; phase2::ensure_phase2_schema(&c)?; phase4::ensure_phase4_schema(&c)?; phase5::ensure_phase5_schema(&c)?; phase6::ensure_phase6_schema(&c)?; phase8::ensure_phase8_schema(&c)?; phase9::ensure_phase9_schema(&c)?; phase10::ensure_phase10_schema(&c)?; default_agents::ensure_schema(&c)?; ensure_tasks_schema(&c)?; connectors::ensure_connectors_schema(&c)?; ensure_delegation_schema(&c)?; ensure_permission_rules_schema(&c)?; ensure_team_queue_schema(&c)?; ensure_client_message_id_indexes(&c)?; integrity::ensure_schema(&c)?; }
         { let c = storage.conn.lock().map_err(|_| StorageError::Poisoned)?; phase9::ensure_phase9_data(&c)?; }
         { let c = storage.conn.lock().map_err(|_| StorageError::Poisoned)?; channels::ensure_channel_schema(&c)?; }
-        { let c = storage.conn.lock().map_err(|_| StorageError::Poisoned)?; secret_refs::ensure_secret_refs_schema(&c)?; computer_link::ensure_computer_link_schema(&c)?; vault::ensure_vault_schema(&c)?; ensure_pi_gates(&c)?; wave2::ensure_wave2_schema(&c)?; web_sessions::ensure_web_sessions_schema(&c)?; }
+        { let c = storage.conn.lock().map_err(|_| StorageError::Poisoned)?; secret_refs::ensure_secret_refs_schema(&c)?; computer_link::ensure_computer_link_schema(&c)?; vault::ensure_vault_schema(&c)?; ensure_acp_table_gates(&c)?; close_open_tool_calls(&c, None)?; wave2::ensure_wave2_schema(&c)?; web_sessions::ensure_web_sessions_schema(&c)?; }
         Ok(storage)
     }
     fn migrate_versions(mut conn: Connection, path: Option<&Path>) -> Result<Self, StorageError> {
@@ -9461,6 +9455,18 @@ pub fn tool_detail(kind: &str, raw: &Value) -> Value {
             "description": description,
         }));
     }
+    // A provider that already knows its child agent (Antigravity's own
+    // sub-agents, 3 December 2026) names it here, in the row's own raw event.
+    if let Some(subagent) = raw["subagent"].as_object() {
+        let field = |key: &str| subagent.get(key).and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty());
+        if let Some(kind) = field("type") {
+            detail.insert("subagent".into(), json!({
+                "type": clip_text(kind, 120),
+                "model": field("model").map(|model| clip_text(model, 120)),
+                "description": field("description").map(|description| clip_text(description, 200)),
+            }));
+        }
+    }
     if !detail.is_empty() { detail.insert("kind".into(), json!(kind)); }
     Value::Object(detail)
 }
@@ -12720,6 +12726,18 @@ mod phase8_subagent_tests {
         let named = tool_detail("Agent", &json!({"input":{"description":"Search","subagent_type":"explore","model":"claude-haiku-5-5"}}));
         assert_eq!(named["subagent"], json!({"type":"explore","model":"claude-haiku-5-5","description":"Search"}));
         assert!(tool_detail("Bash", &json!({"input":{"command":"ls"}})).get("subagent").is_none(), "an ordinary tool starts no sub-agent");
+    }
+
+    #[test]
+    fn an_antigravity_subagent_row_says_which_worker_it_started() {
+        // Antigravity's own sub-agents (3 December 2026): the adapter names the
+        // worker in the row's raw event, because the provider's launch input has
+        // no `subagent_type`. The window groups steps on `detail.subagent`.
+        let row = tool_detail("other", &json!({"name": "invoke_subagent", "subagent": {"type": "researcher", "model": null, "description": "Audit the tests"}}));
+        assert_eq!(row["subagent"], json!({"type": "researcher", "model": null, "description": "Audit the tests"}));
+        // A quiet management row carries none, so it never becomes a group.
+        let quiet = tool_detail("other", &json!({"name": "manage_subagents", "input": {"Action": "list"}}));
+        assert!(quiet.get("subagent").is_none());
     }
 
     #[test]

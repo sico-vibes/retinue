@@ -5,13 +5,13 @@ use retinue_process::{prepare_command, ProcessTree, StdinWriter};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
-    path::Path,
+    path::{Path, PathBuf},
     process::Stdio,
     sync::{
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         Arc, Mutex as StdMutex, Weak,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
@@ -19,6 +19,7 @@ use tokio::{
     sync::{oneshot, Mutex},
 };
 
+mod antigravity_children;
 mod catalog;
 mod exec;
 mod sha256;
@@ -69,6 +70,18 @@ struct Conn {
     applied: Mutex<exec::Echoes>,
     usage: Mutex<exec::UsageSnap>,
     usage_seq: AtomicU64,
+    /// Antigravity's own sub-agent launches in this conversation, newest last. It
+    /// outlives a turn: a child started in an earlier turn may be the one working.
+    antigravity: Mutex<antigravity_children::Launches>,
+    /// Child transcript steps already turned into events, so a poll adds only
+    /// what is new.
+    antigravity_emitted: StdMutex<std::collections::BTreeSet<String>>,
+    /// The profile folder the sub-agent records are read from; absent when the
+    /// provider is not Antigravity or the folder could not be found.
+    antigravity_profile: Option<PathBuf>,
+    /// Set by `cancel`, so a turn held open for a child ends promptly instead of
+    /// waiting for the 30-minute cap.
+    stop_requested: AtomicBool,
 }
 
 struct SharedProcess {
@@ -207,6 +220,11 @@ pub struct AcpAdapter {
     /// Zero keeps the 20s catalog bound. Tests set a shorter bound.
     catalog_timeout_ms: AtomicU64,
     idle_shutdown_ms: AtomicU64,
+    /// Test only: a fixture profile folder for Antigravity's sub-agent records
+    /// (the real one is found from the environment), and a shorter hold.
+    antigravity_profile: Option<PathBuf>,
+    antigravity_hold_ms: AtomicU64,
+    antigravity_poll_ms: AtomicU64,
 }
 
 impl AcpAdapter {
@@ -246,6 +264,95 @@ impl AcpAdapter {
             .catalog_timeout_ms
             .store(timeout.as_millis().max(1) as u64, Ordering::Relaxed);
         adapter
+    }
+
+    /// Test only: reads Antigravity's sub-agent records from `profile` instead of
+    /// the machine's own profile, with a hold short enough for a test.
+    #[doc(hidden)]
+    pub fn with_antigravity_records(profile: PathBuf, hold: Duration, poll: Duration) -> Self {
+        let adapter = Self { antigravity_profile: Some(profile), ..Self::default() };
+        adapter.antigravity_hold_ms.store(hold.as_millis().max(1) as u64, Ordering::Relaxed);
+        adapter.antigravity_poll_ms.store(poll.as_millis().max(1) as u64, Ordering::Relaxed);
+        adapter
+    }
+
+    fn antigravity_profile(&self) -> Option<PathBuf> {
+        self.antigravity_profile.clone().or_else(antigravity_children::profile_root)
+    }
+
+    fn antigravity_hold(&self) -> Duration {
+        let millis = self.antigravity_hold_ms.load(Ordering::Relaxed);
+        if millis == 0 { antigravity_children::HOLD_LIMIT } else { Duration::from_millis(millis) }
+    }
+
+    fn antigravity_poll(&self) -> Duration {
+        let millis = self.antigravity_poll_ms.load(Ordering::Relaxed);
+        if millis == 0 { antigravity_children::POLL_INTERVAL } else { Duration::from_millis(millis) }
+    }
+
+    /// Holds a finished Antigravity prompt open while its own sub-agents work,
+    /// emitting each child's steps under the launch row. Returns true when a Stop
+    /// asked for the turn to end, so the caller sends `TurnCancelled` instead of
+    /// `TurnCompleted`.
+    ///
+    /// This is the one place a turn is deliberately not finished by the
+    /// provider's answer. Every read is the read-only record read in
+    /// `antigravity_children`: bounded, inside the profile folder, and failing
+    /// closed, so a missing or unreadable record means "none running" and the
+    /// turn ends exactly as it did before.
+    async fn hold_for_antigravity_children(&self, c: &Arc<Conn>) -> bool {
+        let Some(profile) = c.antigravity_profile.clone() else { return false };
+        let launches = c.antigravity.lock().await.clone();
+        if launches.is_empty() { return false; }
+        let Some(session) = c.session_id.lock().await.clone() else { return false };
+        let deadline = Instant::now() + self.antigravity_hold();
+        let poll = self.antigravity_poll();
+        let mut quiet = 0u8;
+        let mut proven = false;
+        loop {
+            if c.stop_requested.load(Ordering::Acquire) { return true; }
+            // A child whose final steps were shown and which had reported is
+            // already settled; a later turn does not wait on it again.
+            let found = antigravity_children::children(&profile, &session, &launches)
+                .into_iter()
+                .filter(|child| !launches.settled(&child.child_id))
+                .collect::<Vec<_>>();
+            proven |= !found.is_empty();
+            let cap = antigravity_children::child_byte_cap(found.len());
+            let mut any_work = false;
+            {
+                let mut emitted = c.antigravity_emitted.lock().unwrap();
+                for child in &found {
+                    any_work |= child.at_work;
+                    // A settled child's last steps are still shown once.
+                    for event in antigravity_children::child_events(&profile, child, cap, !child.at_work, &mut emitted) {
+                        let _ = c.events.enqueue(event);
+                    }
+                }
+            }
+            if found.iter().any(|child| !child.at_work) {
+                let mut launches = c.antigravity.lock().await;
+                for child in found.iter().filter(|child| !child.at_work) {
+                    launches.mark_settled(&child.child_id);
+                }
+            }
+            // The wake's follow-up reply has no prompt open, so the only proof it
+            // ended is its own record: two quiet polls in a row.
+            let pending = any_work || antigravity_children::pending_reply(&profile, &session);
+            // A launch whose records prove no child is not held at all: the
+            // amendment's rule is that no proof means none running.
+            if !proven && !pending { return false; }
+            if pending { quiet = 0; } else { quiet += 1; }
+            if quiet >= 2 || Instant::now() >= deadline { return false; }
+            // Sleep in slices so Stop is noticed within a quarter second.
+            let mut slept = Duration::ZERO;
+            while slept < poll {
+                if c.stop_requested.load(Ordering::Acquire) { return true; }
+                let slice = Duration::from_millis(250).min(poll - slept);
+                tokio::time::sleep(slice).await;
+                slept += slice;
+            }
+        }
     }
 
     fn catalog_timeout(&self) -> Duration {
@@ -314,6 +421,10 @@ impl AcpAdapter {
             applied: Mutex::new(exec::Echoes::default()),
             usage: Mutex::new(exec::UsageSnap::default()),
             usage_seq: AtomicU64::new(0),
+            antigravity: Mutex::new(antigravity_children::Launches::default()),
+            antigravity_emitted: StdMutex::new(std::collections::BTreeSet::new()),
+            antigravity_profile: if runtime.provider == "antigravity" { self.antigravity_profile() } else { None },
+            stop_requested: AtomicBool::new(false),
         }))
     }
 
@@ -462,8 +573,13 @@ impl AcpAdapter {
                         // reported as its own event; the tool row is unchanged
                         // and nothing here depends on a turn being active.
                         emit_image_request(&session.events, &params["update"], &session.image_calls).await;
+                        // Antigravity's own sub-agents: remember what this turn
+                        // launched, so the end of the prompt can wait for them.
+                        if session.runtime.provider == "antigravity" {
+                            session.antigravity.lock().await.note(&params["update"]);
+                        }
                         let context_model = session.applied.lock().await.model.clone();
-                        emit_update(&session.events, &params, context_model).await;
+                        emit_update(&session.events, &params, context_model, &session.runtime.provider).await;
                         if prompt_accepted { let _ = session.events.enqueue(AgentEvent::PromptAccepted); }
                     }
                 }
@@ -598,6 +714,8 @@ impl AcpAdapter {
         prior_id: String,
         options: &ExecOptions,
     ) -> Result<Arc<Conn>, AdapterError> {
+        let launches = old.antigravity.lock().await.clone();
+        let emitted = old.antigravity_emitted.lock().unwrap().clone();
         let new = Arc::new(Conn {
             process,
             process_key,
@@ -627,6 +745,10 @@ impl AcpAdapter {
             applied: Mutex::new(exec::Echoes::default()),
             usage: Mutex::new(exec::UsageSnap::default()),
             usage_seq: AtomicU64::new(0),
+            antigravity: Mutex::new(launches),
+            antigravity_emitted: StdMutex::new(emitted),
+            antigravity_profile: old.antigravity_profile.clone(),
+            stop_requested: AtomicBool::new(false),
         });
         let setup = async {
             let can_load = Self::ensure_initialized(&new).await?;
@@ -1323,7 +1445,7 @@ async fn emit_image_request(tx: &SessionEventSink, u: &Value, calls: &tokio::syn
     });
 }
 
-async fn emit_update(tx: &SessionEventSink, p: &Value, context_model: Option<String>) {
+async fn emit_update(tx: &SessionEventSink, p: &Value, context_model: Option<String>, provider: &str) {
     let u = &p["update"];
     let kind = u["sessionUpdate"].as_str().unwrap_or("");
     let content = &u["content"];
@@ -1342,11 +1464,24 @@ async fn emit_update(tx: &SessionEventSink, p: &Value, context_model: Option<Str
                     let _ = tx.enqueue(AgentEvent::PlanUpdated { items: plan_items_from_todos(Some(todos)) });
                 }
             }
+            // Antigravity's sub-agent calls get a row the owner can read: the
+            // launch is titled from its role and prompt, and its children group
+            // under it. Its management calls become quiet rows instead of
+            // "Run manage_subagents".
+            let antigravity = (provider == "antigravity").then(|| antigravity_children::tool_row(u)).flatten();
+            let (kind, title, raw) = match antigravity {
+                Some((kind, title, raw)) if !plan_tool => (kind, title, raw),
+                _ => (
+                    if plan_tool { "plan".to_owned() } else { u["kind"].as_str().unwrap_or("other").to_owned() },
+                    if plan_tool { "Updated the task list".to_owned() } else { tool_activity(u["kind"].as_str().unwrap_or("other"), u, u["title"].as_str().unwrap_or("Tool call")).label },
+                    u.clone(),
+                ),
+            };
             Some(AgentEvent::ToolStarted {
                 tool_call_id: u["toolCallId"].as_str().unwrap_or("tool").into(),
-                kind: if plan_tool { "plan".into() } else { u["kind"].as_str().unwrap_or("other").into() },
-                title: if plan_tool { "Updated the task list".into() } else { tool_activity(u["kind"].as_str().unwrap_or("other"), u, u["title"].as_str().unwrap_or("Tool call")).label },
-                raw: u.clone(),
+                kind,
+                title,
+                raw,
                 parent_tool_call_id: None,
             })
         }
@@ -1648,6 +1783,8 @@ impl AgentAdapter for AcpAdapter {
             c.cancelled_turn.store(false, Ordering::Release);
             *c.active_turn_id.lock().await = Some(req.turn_id.clone());
         }
+        // A Stop left over from between turns must not end this one.
+        c.stop_requested.store(false, Ordering::Release);
         c.process.active_turns.lock().await.insert(provider_id.clone());
         c.prompt_ack_pending.store(true, Ordering::SeqCst);
         let result = match Self::request(
@@ -1711,9 +1848,18 @@ impl AgentAdapter for AcpAdapter {
             return Ok(());
         }
         let stop = result["stopReason"].as_str().map(str::to_owned);
+        // Antigravity's own sub-agents outlive `session/prompt` and the prompt
+        // returns while they still work. The turn stays open until they settle
+        // and the parent's follow-up reply ends, or until Stop, the daemon's own
+        // silence limit or the 30-minute cap. Their steps are emitted meanwhile.
+        let held = if stop.as_deref() == Some("end_turn") && c.runtime.provider == "antigravity" {
+            self.hold_for_antigravity_children(&c).await
+        } else {
+            false
+        };
         // Turn lifecycle events stay ahead of usage/evidence so existing
         // callers that take the next event still observe completion.
-        if stop.as_deref() == Some("cancelled") {
+        if held || stop.as_deref() == Some("cancelled") {
             let _ = c.events.send(AgentEvent::TurnCancelled).await;
         } else if stop.as_deref() == Some("end_turn") {
             let _ = c.events.send(AgentEvent::TurnCompleted).await;
@@ -1795,6 +1941,10 @@ impl AgentAdapter for AcpAdapter {
             .get(&handle.session_id)
             .cloned()
             .ok_or_else(|| AdapterError::Process("ACP session missing".into()))?;
+        // A turn held open for Antigravity's children reads this and ends within
+        // a quarter second, instead of the cancel timing out and killing the
+        // process under a working child.
+        c.stop_requested.store(true, Ordering::Release);
         let provider_id = c.session_id.lock().await.clone().unwrap_or_else(|| handle.provider_session_id.clone());
         let requests = std::mem::take(&mut *c.incoming.lock().await);
         for (key, id) in requests {
@@ -1967,7 +2117,7 @@ mod tests {
             ("read", json!({"path":"README.md"}), "Read README.md"),
             ("execute", json!({"command":"cargo test\necho complete"}), "Ran cargo test"),
         ] {
-            emit_update(&sink, &json!({"update":{"sessionUpdate":"tool_call","toolCallId":"tool","kind":kind,"title":kind,"rawInput":input}}), None).await;
+            emit_update(&sink, &json!({"update":{"sessionUpdate":"tool_call","toolCallId":"tool","kind":kind,"title":kind,"rawInput":input}}), None, "opencode").await;
             assert!(matches!(rx.recv().await, Some(AgentEvent::ToolStarted { title, .. }) if title == expected), "{kind}");
         }
     }
@@ -1984,7 +2134,7 @@ mod tests {
             {"content":"Fix the float totals","priority":"medium","status":"in_progress"},
             {"content":"Run the suite","priority":"low","status":"pending"}
         ]}});
-        emit_update(&sink, &plan, None).await;
+        emit_update(&sink, &plan, None, "opencode").await;
         match rx.recv().await {
             Some(AgentEvent::PlanUpdated { items }) => {
                 assert_eq!(items.len(), 3);
@@ -1994,16 +2144,23 @@ mod tests {
             _ => panic!("the plan update was expected"),
         }
         // An empty plan clears the list rather than being ignored.
-        emit_update(&sink, &json!({"update":{"sessionUpdate":"plan","entries":[]}}), None).await;
+        emit_update(&sink, &json!({"update":{"sessionUpdate":"plan","entries":[]}}), None, "opencode").await;
         assert!(matches!(rx.recv().await, Some(AgentEvent::PlanUpdated { items }) if items.is_empty()));
         // The tool call alone still gives the list, and its row is a plan row.
         let call = json!({"update":{"sessionUpdate":"tool_call","toolCallId":"todo-1","status":"in_progress","kind":"other","title":"todowrite","rawInput":{"todos":[
             {"content":"Write the fix","status":"in_progress"},
             {"content":"Run the suite","status":"pending"}
         ]}}});
-        emit_update(&sink, &call, None).await;
+        emit_update(&sink, &call, None, "opencode").await;
         assert!(matches!(rx.recv().await, Some(AgentEvent::PlanUpdated { items }) if items.len() == 2));
         assert!(matches!(rx.recv().await, Some(AgentEvent::ToolStarted { kind, title, .. }) if kind == "plan" && title == "Updated the task list"));
+        // 3 December 2026: Retinue's own `update_todos` reaches an ACP agent under
+        // the MCP server's name. Its row is the plan row too, and it emits no
+        // second list, because the daemon already wrote the plan for that call.
+        let ours = json!({"update":{"sessionUpdate":"tool_call","toolCallId":"todo-2","status":"in_progress","kind":"other","title":"retinue_update_todos","rawInput":{"items":[{"text":"Write the fix","status":"in_progress"}]}}});
+        emit_update(&sink, &ours, None, "opencode").await;
+        assert!(matches!(rx.recv().await, Some(AgentEvent::ToolStarted { kind, title, .. }) if kind == "plan" && title == "Updated the task list"));
+        assert!(rx.try_recv().is_err(), "Retinue's own tool adds no second list");
     }
 
     /// The image tool's finished update carries `rawOutput.metadata.path` (the
@@ -2298,11 +2455,11 @@ mod tests {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let (bounded, mut rx) = tokio::sync::mpsc::channel(1);
             let tx = SessionEventSink::new(bounded);
-            emit_update(&tx, &params, None).await;
+            emit_update(&tx, &params, None, "opencode").await;
             assert!(matches!(rx.recv().await, Some(AgentEvent::AssistantDelta { text }) if text == "hello"));
-            emit_update(&tx, &usage, Some("opencode-go/deepseek-v4.1-flash".into())).await;
+            emit_update(&tx, &usage, Some("opencode-go/deepseek-v4.1-flash".into()), "opencode").await;
             assert!(matches!(rx.recv().await, Some(AgentEvent::ContextUpdated { used: Some(1), size: Some(2), model: Some(ref model), estimated:false }) if model == "opencode-go/deepseek-v4.1-flash"));
-            emit_update(&tx, &json!({"sessionId":"s","update":{"sessionUpdate":"session_info_update","title":"ACP generated title"}}), None).await;
+            emit_update(&tx, &json!({"sessionId":"s","update":{"sessionUpdate":"session_info_update","title":"ACP generated title"}}), None, "opencode").await;
             assert!(matches!(rx.recv().await, Some(AgentEvent::SessionTitle { title }) if title == "ACP generated title"));
             assert!(rx.try_recv().is_err());
         });

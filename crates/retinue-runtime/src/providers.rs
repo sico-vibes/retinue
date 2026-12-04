@@ -5,10 +5,10 @@
 //! launch flags, and its behaviour must not change. A row is a provider that
 //! works through the same adapter with nothing provider-specific left to do.
 //!
-//! Qwen Code takes `--acp`. Its own `config.ts` today still accepts
-//! `--experimental-acp`, but prints "deprecated ... use --acp instead", so the
-//! table names the flag it tells you to use. Gemini CLI was removed on
-//! 3 November 2026 (owner decision); Retinue no longer looks for it.
+//! Antigravity and Grok Build are the two optional providers (owner decision,
+//! 3 December 2026). Gemini CLI was removed on 3 November 2026; Qwen Code and
+//! the old Cursor CLI (`agent acp`) on 3 December 2026; Retinue no longer looks
+//! for any of them.
 //!
 //! The three main providers (claude, codex, opencode) are always on; every
 //! provider in this table is optional and off until the owner turns it on
@@ -32,35 +32,6 @@ pub struct AcpProvider {
 }
 
 pub const ACP_PROVIDERS: &[AcpProvider] = &[
-    AcpProvider {
-        provider: "qwen",
-        display_name: "Qwen Code",
-        command: "qwen",
-        args: &["--acp"],
-        sign_in_command: "qwen",
-        install_hint: "Install Qwen Code with npm install -g @qwen-code/qwen-code",
-        probe_token: "acp",
-    },
-    // Cursor's CLI is called `agent`; its docs start the ACP server with `agent acp`.
-    AcpProvider {
-        provider: "cursor",
-        display_name: "Cursor CLI",
-        command: "agent",
-        args: &["acp"],
-        sign_in_command: "agent login",
-        install_hint: "Install the Cursor CLI from cursor.com/cli",
-        probe_token: "acp",
-    },
-    // xAI's Grok Build CLI runs as an ACP agent with `grok agent stdio`.
-    AcpProvider {
-        provider: "grok",
-        display_name: "Grok CLI",
-        command: "grok",
-        args: &["agent", "stdio"],
-        sign_in_command: "grok login",
-        install_hint: "Install the Grok CLI from x.ai/cli",
-        probe_token: "agent",
-    },
     // Google's Antigravity CLI documents `agy acp` as an Agent Client Protocol
     // server over stdin/stdout (antigravity.google/docs/ide/extensions/acp), and
     // `agy acp --login` as the in-terminal sign-in.
@@ -85,22 +56,19 @@ pub const ACP_PROVIDERS: &[AcpProvider] = &[
         install_hint: "Install the Antigravity CLI from antigravity.google/docs/getting-started",
         probe_token: "acp",
     },
+    // xAI's Grok Build is the renamed Cursor CLI: the CLI is `grok` and its docs
+    // run the ACP server with `grok agent stdio` (3 December 2026, owner decision;
+    // Cursor's `agent acp` id is retired).
+    AcpProvider {
+        provider: "grok",
+        display_name: "Grok Build",
+        command: "grok",
+        args: &["agent", "stdio"],
+        sign_in_command: "grok login",
+        install_hint: "Install the Grok Build CLI from x.ai/cli",
+        probe_token: "agent",
+    },
 ];
-
-/// Pi is not an ACP row: it speaks its own JSONL RPC on stdin and stdout
-/// (`pi --mode rpc`), so it has its own adapter (`retinue-adapter-pi`). It is
-/// still a coding agent Retinue discovers, offers and can switch off like every
-/// optional provider, so its label and install hint live here beside the rows.
-pub const PI_PROVIDER: &str = "pi";
-pub const PI_DISPLAY_NAME: &str = "Pi";
-/// The proof discovery looks for in `pi --help` (16 November 2026, package
-/// `@earendil-works/pi-coding-agent` 1.5.2, `docs/cli.md`): the CLI selects the
-/// long-lived protocol with `--mode rpc`.
-pub const PI_PROBE_TOKEN: &str = "--mode";
-pub const PI_INSTALL_HINT: &str = "Install Pi with npm install -g @earendil-works/pi-coding-agent (it needs Node 22.19 or newer), or with the installer at pi.dev.";
-/// What the owner runs to sign in to Pi's own providers. Retinue's Pi page
-/// stores keys instead; this is for the CLIs' other providers.
-pub const PI_SIGN_IN_COMMAND: &str = "pi auth login";
 
 /// The providers that are always on (owner decision, 11 November 2026): Claude
 /// Code, Codex and OpenCode. Every other provider is optional and off until the
@@ -140,27 +108,19 @@ pub fn acp_launch_args(provider: &str) -> &'static [&'static str] {
 }
 
 /// Every provider Retinue looks for on `PATH`, in display order.
-pub fn discovery_ids() -> [&'static str; 8] {
-    ["claude", "codex", "opencode", PI_PROVIDER, ACP_PROVIDERS[0].provider, ACP_PROVIDERS[1].provider, ACP_PROVIDERS[2].provider, ACP_PROVIDERS[3].provider]
+pub fn discovery_ids() -> [&'static str; 5] {
+    ["claude", "codex", "opencode", ACP_PROVIDERS[0].provider, ACP_PROVIDERS[1].provider]
 }
 
 /// The sentence Settings shows for a provider that is not installed, or that
-/// needs a sign-in command of its own. ACP rows carry their own; Pi is not a row.
+/// needs a sign-in command of its own.
 pub fn install_hint(provider: &str) -> Option<&'static str> {
-    match acp_provider(provider) {
-        Some(row) => Some(row.install_hint),
-        None if provider == PI_PROVIDER => Some(PI_INSTALL_HINT),
-        None => None,
-    }
+    acp_provider(provider).map(|row| row.install_hint)
 }
 
 /// The command the owner runs in a terminal to sign in to the provider's CLI.
 pub fn sign_in_command(provider: &str) -> Option<&'static str> {
-    match acp_provider(provider) {
-        Some(row) => Some(row.sign_in_command),
-        None if provider == PI_PROVIDER => Some(PI_SIGN_IN_COMMAND),
-        None => None,
-    }
+    acp_provider(provider).map(|row| row.sign_in_command)
 }
 
 #[cfg(test)]
@@ -169,8 +129,7 @@ mod tests {
 
     #[test]
     fn the_table_names_the_flags_the_clis_ask_you_to_use() {
-        assert_eq!(acp_launch_args("qwen"), &["--acp"]);
-        assert_eq!(acp_launch_args("cursor"), &["acp"]);
+        assert_eq!(acp_launch_args("antigravity"), &["acp"]);
         assert_eq!(acp_launch_args("grok"), &["agent", "stdio"]);
         // OpenCode keeps the subcommand it has always used.
         assert_eq!(acp_launch_args("opencode"), &["acp"]);
@@ -194,40 +153,50 @@ mod tests {
         assert!(!is_main_provider("antigravity"), "it is behind the owner's switch");
     }
 
+    // 3 December 2026: the Cursor CLI became Grok Build (`grok`, ACP mode
+    // `grok agent stdio`). Its old `agent acp` id is gone.
+    #[test]
+    fn grok_build_is_the_renamed_cursor_cli() {
+        let row = acp_provider("grok").expect("Grok Build is a table row");
+        assert_eq!(row.display_name, "Grok Build");
+        assert_eq!(row.command, "grok");
+        assert_eq!(row.args, &["agent", "stdio"]);
+        assert_eq!(row.install_hint, "Install the Grok Build CLI from x.ai/cli");
+        assert!(discovery_ids().contains(&"grok"));
+        assert!(acp_provider("cursor").is_none(), "the old Cursor id is retired");
+    }
+
     #[test]
     fn the_first_three_providers_are_the_only_ones_that_are_always_on() {
         assert_eq!(MAIN_PROVIDERS, ["claude", "codex", "opencode"]);
         for main in MAIN_PROVIDERS { assert!(is_main_provider(main), "{main}"); }
-        for optional in ["qwen", "cursor", "grok", "antigravity", "gemini", ""] {
+        for optional in ["antigravity", "grok", "cursor", "qwen", "pi", "gemini", ""] {
             assert!(!is_main_provider(optional), "{optional}");
         }
-        assert_eq!(optional_providers(), ["pi", "qwen", "cursor", "grok", "antigravity"]);
+        assert_eq!(optional_providers(), ["antigravity", "grok"]);
     }
 
     #[test]
     fn only_opencode_and_the_table_rows_speak_acp() {
         assert!(is_acp_provider("opencode"));
-        assert!(is_acp_provider("qwen") && is_acp_provider("cursor") && is_acp_provider("grok"));
-        for provider in ["claude", "codex", "", "gemini", "gemini-cli", "pi"] {
+        assert!(is_acp_provider("antigravity") && is_acp_provider("grok"));
+        for provider in ["claude", "codex", "", "gemini", "qwen", "pi", "cursor"] {
             assert!(!is_acp_provider(provider), "{provider}");
             assert!(acp_provider(provider).is_none(), "{provider}");
         }
-        assert_eq!(discovery_ids(), ["claude", "codex", "opencode", "pi", "qwen", "cursor", "grok", "antigravity"]);
+        assert_eq!(discovery_ids(), ["claude", "codex", "opencode", "antigravity", "grok"]);
     }
 
-    // Pi (16 November 2026): its own RPC protocol, so not an ACP row, but it is a
-    // provider Retinue lists and the owner can switch off.
+    // 3 December 2026: the owner kept five coding agents and removed the rest.
     #[test]
-    fn pi_is_a_provider_without_an_acp_row() {
-        assert!(discovery_ids().contains(&PI_PROVIDER));
-        assert!(!is_acp_provider(PI_PROVIDER));
-        assert!(!is_main_provider(PI_PROVIDER));
-        assert!(optional_providers().contains(&PI_PROVIDER));
-        assert_eq!(install_hint(PI_PROVIDER), Some(PI_INSTALL_HINT));
-        assert_eq!(sign_in_command(PI_PROVIDER), Some(PI_SIGN_IN_COMMAND));
-        // The ACP rows keep their own answers, and an unknown provider has none.
-        assert_eq!(install_hint("qwen"), Some(ACP_PROVIDERS[0].install_hint));
-        assert_eq!(install_hint("gemini"), None);
-        assert_eq!(sign_in_command("gemini"), None);
+    fn removed_providers_are_no_longer_discovered_or_described() {
+        for provider in ["pi", "qwen", "gemini", "cursor", "kimi", "goose", "amp", "copilot", "droid"] {
+            assert!(!discovery_ids().contains(&provider), "{provider}");
+            assert_eq!(install_hint(provider), None, "{provider}");
+            assert_eq!(sign_in_command(provider), None, "{provider}");
+        }
+        // A kept provider keeps its own answers.
+        assert_eq!(install_hint("antigravity"), Some(ACP_PROVIDERS[0].install_hint));
+        assert_eq!(sign_in_command("grok"), Some(ACP_PROVIDERS[1].sign_in_command));
     }
 }

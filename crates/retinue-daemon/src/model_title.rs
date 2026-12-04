@@ -15,12 +15,8 @@
 //!   Claude gets `claude -p` with no tools; Codex gets `codex exec --ephemeral`
 //!   in the temp folder with a read-only sandbox; OpenCode gets `opencode run`
 //!   with the prompt on stdin and an archived, standalone session; Antigravity
-//!   gets `agy --print` over its stream-json input; Qwen gets its stream-json
-//!   input; Pi gets `pi --print` with no session and no tools; Gemini, if its
-//!   runtime ever exists again, gets `gemini -p` on stdin; Grok gets its
-//!   `--prompt-file`. Cursor CLI has no clean non-interactive form that keeps
-//!   the prompt off the command line, so it keeps the rule title (never an
-//!   error).
+//!   gets `agy --print` over its stream-json input; Grok Build gets its
+//!   `--prompt-file`, which keeps the prompt off the command line.
 //! - The call runs after the reply, off the turn's own loop, with a hard time
 //!   limit. A failure, a timeout, a missing model or an answer that says NONE
 //!   keeps the rule title silently.

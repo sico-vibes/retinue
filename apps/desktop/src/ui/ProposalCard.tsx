@@ -9,7 +9,7 @@ import { agentColorHex } from './agentColor'
 import { announceMembersChanged } from './projectMembers'
 import { PRESETS } from '../team/presets'
 import { asPhoto } from '../blob/photos'
-import type { JsonRecord, PermissionRequest, Project, Runtime } from '../types'
+import type { Agent, JsonRecord, PermissionRequest, Project, Runtime } from '../types'
 import { parseModelCatalog } from '../executionContract'
 import { useCachedRpc } from './catalogCache'
 import { friendlyErrorText } from './errorCopy'
@@ -17,6 +17,8 @@ import { openProjectFolder, rpc, setActiveRuntime, setActiveSession } from '../t
 import { Select } from './Select'
 import { providerBrand } from './providerBrand'
 import { ProposedPlaybook } from './PlaybookDiff'
+import { AutoMergeSwitch, MergeBranches, MergeProposal } from './MergeProposal'
+import { agentLook } from '../blob/look'
 import './proposalCard.css'
 
 type Decision = 'approve' | 'reject'
@@ -74,8 +76,10 @@ export function proposalEdits(original: JsonRecord, edited: JsonRecord): JsonRec
   return Object.keys(changes).length ? changes : undefined
 }
 
-export function ProposalCard({ request, managerName = 'The CEO', projects, runtimes = [], siblings = [], onDecided, onError }: {
+export function ProposalCard({ request, managerName = 'The CEO', projects, runtimes = [], agents = [], siblings = [], onDecided, onError }: {
   request: PermissionRequest
+  /** The owner's employees, for the merge card's portrait of who did the task. */
+  agents?: readonly Agent[]
   /** Other waiting proposals in the same group: hire candidates for Hire all, or the tasks of one batch for Approve all. */
   siblings?: readonly PermissionRequest[]
   managerName?: string
@@ -101,13 +105,13 @@ export function ProposalCard({ request, managerName = 'The CEO', projects, runti
   const issue = kind === 'task' && draft.action === 'issue'
   // FIX39 P10: a merge card has no fields to edit; it offers merge, keep or discard.
   const merging = kind === 'merge'
+  const mergeAgent = merging ? agents.find((agent) => agent.name.trim().toLowerCase() === text(draft.botName).trim().toLowerCase()) : undefined
   const hiring = kind === 'hire'
   // A task assignment can be one of several from the same CEO turn or named batch.
   const assigning = kind === 'task' && !opening && !issue
   const groupId = text(draft.groupId)
   const hireGroup = hiring ? siblings.filter((item) => item.proposal?.kind === 'hire') : []
   const taskGroup = assigning ? siblings.filter((item) => item.proposal?.kind === 'task') : []
-  const mergeFiles = Array.isArray(draft.files) ? draft.files.map(text).filter(Boolean) : []
   const { title, Icon } = updating
     ? { title: kind === 'bot' ? 'Update an employee' : 'Update a project', Icon: Pencil }
     : opening ? { title: 'Open a conversation', Icon: ListChecks }
@@ -192,6 +196,7 @@ export function ProposalCard({ request, managerName = 'The CEO', projects, runti
     <header className="proposal-head">
       <span className="proposal-icon" aria-hidden="true"><Icon size={15} /></span>
       <div><small>{managerName} proposes</small><strong>{title}</strong></div>
+      {merging && <MergeBranches draft={draft} />}
       {kind !== 'playbook' && !opening && !merging && !hiring && <button type="button" className="ghost-button small" aria-pressed={editing} onClick={() => setEditing((value) => !value)}><Pencil size={12} aria-hidden="true" />{editing ? 'Done editing' : 'Edit'}</button>}
     </header>
     <div className="proposal-body">
@@ -301,24 +306,14 @@ export function ProposalCard({ request, managerName = 'The CEO', projects, runti
         <p className="proposal-hint">Changes this employee's permission for all its conversations, from their next turn. Full access can never be set this way.</p>
       </>}
       {merging && <>
-        <div className="proposal-row">
-          <div className="proposal-field"><span>Task</span><p className="proposal-value">{text(draft.taskTitle) || text(draft.botName) || 'A task'}</p></div>
-          {text(draft.botName) && <div className="proposal-field"><span>Employee</span><p className="proposal-value">{text(draft.botName)}</p></div>}
-        </div>
-        <div className="proposal-row">
-          <div className="proposal-field"><span>Branch</span><p className="proposal-value mono">{text(draft.branch)}</p></div>
-          <div className="proposal-field"><span>Merge into</span><p className="proposal-value mono">{text(draft.baseBranch)}</p></div>
-        </div>
-        <div className="proposal-field"><span>Changes</span><p className="proposal-value">{text(draft.diffSummary) || 'No summary'}</p></div>
-        {mergeFiles.length > 0 && <div className="proposal-field"><span>Files</span>
-          <ul className="proposal-value mono">{mergeFiles.map((file) => <li key={file}>{file}</li>)}</ul>
-        </div>}
-        <p className="proposal-hint">The task ran in its own copy of the project so it could not clash with other work. Merging brings its changes back and removes the copy.</p>
+        <MergeProposal draft={draft} avatar={mergeAgent ? <BlobCanvas decorative color={agentColorHex(mergeAgent.color)} size={18} look={agentLook(mergeAgent)} label={mergeAgent.name} /> : undefined} />
+        <p className="proposal-hint">Ran in its own copy of the project. Merging brings the changes back and removes the copy.</p>
       </>}
     </div>
     <footer className="proposal-actions">
       {decisionError && <p className="proposal-error" role="alert">{decisionError}</p>}
       {needsFolder && <small className="proposal-hint">Choose where the new folder goes, then approve.</small>}
+      {merging && <AutoMergeSwitch repo={text(draft.repo)} />}
       {merging && <button type="button" className="ghost-button small" disabled={busy} onClick={() => void decide('reject', true)}>Discard</button>}
       <button type="button" className="ghost-button small" disabled={busy} onClick={() => void decide('reject')}>{merging ? 'Keep branch' : hiring ? 'Skip' : 'Reject'}</button>
       {hiring && hireGroup.length > 0 && <button type="button" className="secondary-button small" disabled={busy} onClick={() => void hireAll()}>Hire all {hireGroup.length + 1}</button>}

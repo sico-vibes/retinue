@@ -1,0 +1,24 @@
+/* Coding-agent updates above the sidebar's bottom row (owner, 3 December 2026). A flat card like
+   the other sidebar surfaces: no pill, no colour unless a row failed. */
+.cli-updates { margin: 4px 10px 6px; padding: 10px 10px 8px; display: grid; gap: 8px; border: 1px solid var(--line-strong); border-radius: var(--corner); background: var(--surface-raised); color: var(--text-1); font-size: var(--fs-xs); }
+.cli-updates-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.cli-updates-head > svg { flex: 0 0 auto; color: var(--text-2); }
+.cli-updates-head strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.cli-updates-close { width: 22px; height: 22px; flex: 0 0 auto; display: grid; place-items: center; padding: 0; color: var(--text-3); border: 0; border-radius: var(--corner); background: transparent; cursor: pointer; }
+.cli-updates-close:hover { color: var(--text-1); background: var(--surface-hover); }
+.cli-updates-close:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.cli-updates-list { margin: 0; padding: 0; display: grid; gap: 4px; list-style: none; }
+.cli-updates-list li { min-height: 20px; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 8px; }
+.cli-updates-name { min-width: 0; overflow: hidden; color: var(--text-2); text-overflow: ellipsis; white-space: nowrap; }
+.cli-updates-versions, .cli-updates-run { display: inline-flex; align-items: center; gap: 5px; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cli-updates-versions span:last-child { color: var(--text-1); }
+.cli-updates-run .update-bar { width: 48px; }
+.cli-updates-run small { min-width: 3ch; text-align: right; }
+.cli-updates-run.is-done { color: var(--text-1); }
+.cli-updates-run.is-failed { color: var(--status-danger-text); }
+.cli-updates-note { grid-column: 1 / -1; color: var(--text-3); font-size: var(--fs-2xs); }
+.cli-updates-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.cli-updates-finish-line { margin: 0; color: var(--text-2); line-height: 1.45; }
+.cli-updates.is-finished { padding: 8px 8px 8px 10px; display: flex; align-items: center; gap: 8px; }
+.cli-updates-finish { flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); line-height: 1.45; }
+.cli-updates-finish svg { flex: 0 0 auto; color: var(--text-1); }

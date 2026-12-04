@@ -13,10 +13,9 @@
 //! title (`model_title.rs`) so the two paths cannot drift. Claude runs
 //! `claude -p` with no tools; Codex `exec --ephemeral` in the temp folder with a
 //! read-only sandbox; OpenCode `run --format json --archived --standalone` with
-//! the prompt on stdin; Antigravity `-p=` over its stream-json input. Pi, Qwen,
-//! Grok and Gemini have commands too, but stay off in [`SUGGESTION_PROVIDERS`]
-//! until their one-shot is proven on the owner's machine; Cursor has no clean
-//! non-interactive form.
+//! the prompt on stdin; Antigravity `-p=` over its stream-json input. Grok Build
+//! has a command too, but stays off in [`SUGGESTION_PROVIDERS`] until its
+//! one-shot is proven on the owner's machine.
 //!
 //! Nothing here logs the owner's message, the reply or the suggestion.
 
@@ -282,16 +281,13 @@ pub(crate) struct Ask {
 
 /// Providers whose one-shot has been run against the real CLI on this machine.
 /// The rest have a command in [`one_shot`] but stay off until the owner proves
-/// them; Cursor has no clean non-interactive form at all.
+/// them.
 const SUGGESTION_PROVIDERS: &[(&str, bool)] = &[
     ("claude", true),
     ("codex", true),
     ("opencode", true),
     ("antigravity", true),
-    ("pi", false),
-    ("qwen", false),
     ("grok", false),
-    ("gemini", false),
 ];
 
 /// Whether this provider's one-shot is proven for suggestions.
@@ -372,42 +368,6 @@ pub(crate) fn one_shot(st: &AppState, provider: &str, runtime: &Value, agent_id:
             args.push("--model".to_owned()); args.push(model.clone());
             (args, Some(model), None, None, framed(provider, &prompt))
         }
-        // Qwen Code: `-p` is the headless switch, and structured input is its
-        // documented stdin form. `--no-session-persistence` keeps no history,
-        // and its reasoning ladder starts at low.
-        "qwen" => {
-            let model = cheap_model(st, runtime, provider)?;
-            let mut args = spec.args.clone();
-            args.extend([
-                "-p".to_owned(), "--input-format".to_owned(), "stream-json".to_owned(),
-                "--output-format".to_owned(), "stream-json".to_owned(),
-                "--no-session-persistence".to_owned(),
-                "--reasoning-effort".to_owned(), "low".to_owned(),
-            ]);
-            args.push("--model".to_owned()); args.push(model.clone());
-            (args, Some(model), None, None, framed(provider, &prompt))
-        }
-        // Pi: print mode with an in-memory session and no tools at all.
-        "pi" => {
-            let model = cheap_model(st, runtime, provider)?;
-            let mut args = spec.args.clone();
-            args.extend([
-                "--print".to_owned(), "--no-session".to_owned(), "--no-tools".to_owned(),
-                "--no-extensions".to_owned(), "--thinking".to_owned(), "off".to_owned(),
-            ]);
-            args.push("--model".to_owned()); args.push(model.clone());
-            (args, Some(model), None, None, prompt)
-        }
-        // Gemini CLI's headless mode: `-p` enters it, and stdin is appended to
-        // the (empty) prompt. Its runtime is disabled today; the row is here so
-        // an old conversation still gets a suggestion if it is ever turned back on.
-        "gemini" => {
-            let model = cheap_model(st, runtime, provider)?;
-            let mut args = spec.args.clone();
-            args.extend(["-p".to_owned(), String::new(), "-o".to_owned(), "json".to_owned(), "--skip-trust".to_owned()]);
-            args.push("--model".to_owned()); args.push(model.clone());
-            (args, Some(model), None, None, prompt)
-        }
         // Grok documents `--prompt-file` as its stdin-free one-shot form, so the
         // prompt goes to a file only this call reads and the answer comes back
         // as one JSON object in `text`.
@@ -424,9 +384,6 @@ pub(crate) fn one_shot(st: &AppState, provider: &str, runtime: &Value, agent_id:
             args.push("--model".to_owned()); args.push(model.clone());
             (args, Some(model), Some(input), None, prompt)
         }
-        // Cursor's print mode takes the prompt as a command-line argument only
-        // (its stdin support is undocumented and contradictory), so it keeps
-        // the rule title and gets no suggestion.
         _ => return None,
     };
     Some(Ask {
@@ -440,7 +397,6 @@ pub(crate) fn one_shot(st: &AppState, provider: &str, runtime: &Value, agent_id:
 fn framed(provider: &str, prompt: &str) -> String {
     match provider {
         "antigravity" => format!("{}\n", serde_json::json!({"event":"user","message":{"role":"user","content":prompt}})),
-        "qwen" => format!("{}\n", serde_json::json!({"type":"user","message":{"content":prompt}})),
         _ => prompt.to_owned(),
     }
 }
@@ -458,9 +414,7 @@ fn cheap_model(st: &AppState, runtime: &Value, provider: &str) -> Option<String>
         "claude" => &["haiku"],
         "codex" => &["mini", "luna", "spark", "flash"],
         "opencode" => &["free", "flash", "mini", "haiku", "lite", "nano"],
-        "antigravity" | "gemini" => &["flash-lite", "flash", "lite", "mini", "nano"],
-        "qwen" => &["flash", "lite", "mini", "nano"],
-        "pi" => &["haiku", "flash-lite", "flash", "mini", "lite", "nano"],
+        "antigravity" => &["flash-lite", "flash", "lite", "mini", "nano"],
         "grok" => &["fast", "mini", "flash", "lite", "nano"],
         _ => return None,
     };
@@ -602,29 +556,14 @@ fn interpret(ask: &Ask, output: &std::process::Output) -> Option<(String, Option
             }
             text?
         }
-        // Qwen Code's stream-json ends with a Gemini-shaped `result` event.
-        "qwen" => {
-            let mut text = None;
-            for event in ndjson(&raw) {
-                if event["type"] != "result" { continue; }
-                if event["is_error"] == true || event["subtype"] == "error" { return None; }
-                text = event["result"].as_str().map(str::to_owned);
-            }
-            text?
-        }
-        // Grok's `--output-format json` is one object with the answer in `text`.
+        // Grok Build's `--output-format json` is one object with the answer in
+        // `text`.
         "grok" => {
             let body = serde_json::from_str::<Value>(raw.trim()).ok()?;
             if body["type"] == "error" { return None; }
             body["text"].as_str()?.to_owned()
         }
-        // Gemini CLI's headless JSON object carries the answer in `response`.
-        "gemini" => {
-            let body = serde_json::from_str::<Value>(raw.trim()).ok()?;
-            if body["error"].is_object() || body["error"].is_string() { return None; }
-            body["response"].as_str().or_else(|| body["result"].as_str())?.to_owned()
-        }
-        // Claude's JSON envelope, and the plain text of Pi's `--print`.
+        // Claude's JSON envelope, and any other plain text.
         _ => {
             let body = serde_json::from_str::<Value>(raw.trim()).ok();
             if body.as_ref().is_some_and(|body| body["is_error"] == true) { return None; }

@@ -47,19 +47,10 @@ pub(crate) fn adapter_for(a: &Adapters, provider: &str) -> Option<Arc<dyn AgentA
     match provider {
         "codex" => Some(a.codex.clone()),
         "claude" => Some(a.claude.clone()),
-        // Pi speaks its own JSONL RPC, so it has its own adapter. It is built
-        // once and shared: it keeps one child per conversation, nothing per
-        // daemon, and `Adapters` stays as it is for every other provider.
-        "pi" => Some(pi_adapter()),
         // OpenCode and every table provider run the same ACP adapter.
         p if retinue_runtime::is_acp_provider(p) => Some(a.acp.clone()),
         _ => None,
     }
-}
-/// The one Pi adapter this daemon uses.
-pub(crate) fn pi_adapter() -> Arc<dyn AgentAdapter> {
-    static PI: std::sync::OnceLock<Arc<retinue_adapter_pi::PiAdapter>> = std::sync::OnceLock::new();
-    PI.get_or_init(|| Arc::new(retinue_adapter_pi::PiAdapter::new())).clone()
 }
 /// Claude dynamic workflows (and therefore Ultracode) are on for new sessions
 /// unless the owner explicitly turns them off. An unset or non-boolean setting
@@ -124,12 +115,6 @@ pub(crate) fn exec_options_for_session(st:&AppState,session:&Value)->Result<Exec
     if let Some(session_id) = session["id"].as_str() {
         let folder = session["projectPath"].as_str().filter(|path| !path.is_empty()).map(PathBuf::from);
         team::attach(st, session_id, session["agentId"].as_str(), &session["link"], folder.as_deref(), session["projectId"].as_str(), &mut options);
-    }
-    // Section C (16 November 2026): a Pi conversation's child gets the owner's
-    // provider keys from the credential store, and only that child. A Claude
-    // Code, Codex or OpenCode turn never carries one.
-    if session["provider"].as_str() == Some("pi") {
-        pi::add_keys_to_environment(&mut options.env)?;
     }
     Ok(options)
 }
@@ -585,7 +570,7 @@ pub(crate) fn gate_default(provider: &str, setting: &str) -> bool {
 /// Every other ACP provider omits that advertisement and is refused by the
 /// adapter itself.
 pub(crate) fn provider_can_steer(provider: &str) -> bool {
-    matches!(provider, "codex" | "claude" | "opencode" | "pi")
+    matches!(provider, "codex" | "claude" | "opencode")
 }
 pub(crate) const EXEC_UNAVAILABLE: &str = "The requested setting is unavailable for this runtime until its execution check passes.";
 pub(crate) fn safe_requested_options(options: &ExecOptions) -> Value {
@@ -598,9 +583,6 @@ pub(crate) fn exec_option_rejection(st: &AppState, provider: &str, options: &Exe
         // OpenCode and every table provider: the same ACP adapter, so the same
         // row. `session/new` reports the models; there is no service tier.
         p if retinue_runtime::is_acp_provider(p) => &[("model",true),("thinking",true),("serviceTier",false),("instructions",true)],
-        // Pi (16 November 2026): a model and an effort over the live session, an
-        // appended system prompt at start, and no service tier.
-        "pi" => &[("model",true),("thinking",true),("serviceTier",false),("instructions",true)],
         _ => &[],
     };
     let settings = st.db.settings().map_err(|e| derr("internal", &e.to_string(), StatusCode::INTERNAL_SERVER_ERROR))?;
@@ -675,10 +657,6 @@ pub(crate) async fn runtime_capabilities(st:&AppState,p:&Value)->Result<Value,Di
         // A table provider is the same ACP adapter as OpenCode, so it earns the
         // same row by that code, not by a guess about the CLI.
         p if retinue_runtime::is_acp_provider(p)=>[("model",true,"session","provider_echo"),("thinking",true,"session","provider_echo"),("serviceTier",false,"session","none"),("instructions",true,"session","successful_turn"),("customEnv",true,"process","request_shape"),("steer",provider_can_steer(p),"turn","none")],
-        // Pi (16 November 2026): `set_model` and `set_thinking_level` answer with
-        // the provider's own echo on the live session; the instructions are the
-        // start-time system prompt, so their evidence is a successful turn.
-        "pi"=>[("model",true,"session","provider_echo"),("thinking",true,"session","provider_echo"),("serviceTier",false,"session","none"),("instructions",true,"spawn","successful_turn"),("customEnv",true,"process","request_shape"),("steer",provider_can_steer("pi"),"turn","none")],
         _=>[("model",false,"turn","none"),("thinking",false,"turn","none"),("serviceTier",false,"turn","none"),("instructions",false,"turn","none"),("customEnv",false,"process","none"),("steer",provider_can_steer(""),"turn","none")],
     };
     let settings=st.db.settings().map_err(|e|derr("internal",&e.to_string(),StatusCode::INTERNAL_SERVER_ERROR))?;

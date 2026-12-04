@@ -260,6 +260,8 @@ export async function updatesInstall(): Promise<void> { throw notAvailable() }
 // Retinue Web never runs the desktop updater: no phase to report, no events to hear.
 export async function updatesPhase(): Promise<UpdatePhaseState | null> { return null }
 export async function listenForUpdateState(handler: (state: UpdatePhaseState) => void): Promise<UnlistenFn> { void handler; return () => undefined }
+// The update marker is the desktop shell's; a browser never restarts into an update.
+export async function listenForUpdateOutcome(handler: (outcome: { kind: 'updated' | 'incomplete'; from: string; to: string }) => void): Promise<UnlistenFn> { void handler; return () => undefined }
 export async function listenForUpdateAvailable(handler: (info: UpdateInfo) => void): Promise<UnlistenFn> {
   void handler
   return () => undefined

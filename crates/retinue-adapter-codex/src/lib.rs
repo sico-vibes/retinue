@@ -1046,6 +1046,16 @@ fn map_notification(method: &str, p: &Value) -> Option<AgentEvent> {
                     .map(|text| AgentEvent::AssistantDelta { text: text.into() }),
                 // Reasoning items carry no user-facing content here; they are not activity.
                 "userMessage" | "plan" | "reasoning" => None,
+                // 3 December 2026: Retinue's own `update_todos` arrives as an MCP
+                // tool call. Its row is the plan row, like a provider's own to-do
+                // tool, so the task list is not shown twice.
+                "mcpToolCall" if is_plan_tool(i["tool"].as_str().unwrap_or("")) => Some(AgentEvent::ToolStarted {
+                    tool_call_id: i["id"].as_str().unwrap_or("item").into(),
+                    kind: "plan".into(),
+                    title: "Updated the task list".into(),
+                    raw: i.clone(),
+                    parent_tool_call_id: None,
+                }),
                 // The image is still being made: the row shows it as pending, and
                 // a started item never carries the bytes into its raw record.
                 "imageGeneration" => Some(AgentEvent::ToolStarted {
@@ -1950,6 +1960,9 @@ mod tests {
         assert_eq!(title(json!({"type":"dynamicToolCall","id":"d","namespace":"search","tool":"find_page"})), "search · find_page");
         assert_eq!(title(json!({"type":"webSearch","id":"w","query":"tauri drag"})), "Searched tauri drag");
         assert_eq!(title(json!({"type":"somethingNew","id":"x"})), "Something new");
+        // 3 December 2026: Retinue's own to-do tool is the plan row, not a second row.
+        let plan = map_notification("item/started", &json!({"item":{"type":"mcpToolCall","id":"todo","server":"retinue","tool":"update_todos"}}));
+        assert!(matches!(plan, Some(AgentEvent::ToolStarted { ref kind, ref title, .. }) if kind == "plan" && title == "Updated the task list"), "{plan:?}");
     }
 
     /// The turn's plan notification is the whole list each time, and its three

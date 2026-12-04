@@ -20,6 +20,8 @@ const h = vi.hoisted(() => ({
   updatesInstall: vi.fn(),
   listenForUpdateAvailable: vi.fn(),
   listenForUpdateProgress: vi.fn(),
+  updatesPhase: vi.fn(),
+  listenForUpdateState: vi.fn(),
   rpc: vi.fn(),
   permissionsPolicyGet: vi.fn(),
 }))
@@ -40,6 +42,8 @@ vi.mock('../tauri', () => ({
   updatesInstall: h.updatesInstall,
   listenForUpdateAvailable: h.listenForUpdateAvailable,
   listenForUpdateProgress: h.listenForUpdateProgress,
+  updatesPhase: h.updatesPhase,
+  listenForUpdateState: h.listenForUpdateState,
 }))
 vi.mock('@tauri-apps/api/event', () => ({ emit: vi.fn(), listen: vi.fn(async () => () => undefined) }))
 
@@ -85,6 +89,8 @@ beforeEach(() => {
   h.updatesInstall.mockResolvedValue(undefined)
   h.listenForUpdateAvailable.mockResolvedValue(() => undefined)
   h.listenForUpdateProgress.mockResolvedValue(() => undefined)
+  h.updatesPhase.mockResolvedValue(null)
+  h.listenForUpdateState.mockResolvedValue(() => undefined)
   h.rpc.mockResolvedValue({ settings: { showCompanion: true, closeToTray: true } })
   h.permissionsPolicyGet.mockResolvedValue({ defaultMode: 'ask', perAgent: [] })
 })
@@ -267,10 +273,10 @@ describe('updates settings', () => {
     expect(h.updatesInstall).toHaveBeenCalledTimes(1)
   })
 
-  it('installs directly when nothing is running and reports progress for known and unknown totals', async () => {
+  it('asks once in the update dialog even when nothing is running, then reports progress for known and unknown totals', async () => {
     let onProgress: (progress: UpdateProgress) => void = () => undefined
     let failInstall: (reason: unknown) => void = () => undefined
-    h.listenForUpdateProgress.mockImplementation(async (handler: (progress: UpdateProgress) => void) => { onProgress = handler; return () => undefined })
+    h.listenForUpdateProgress.mockImplementation(async (handler: (progress: UpdateProgress) => void) => { const previous = onProgress; onProgress = (next) => { previous(next); handler(next) }; return () => undefined })
     h.updatesInstall.mockImplementation(() => new Promise((_resolve, reject) => { failInstall = reject }))
     h.updatesGetState.mockResolvedValue(state({ available: offer }))
     const view = mount(<UpdatesPanel sessions={[{ id: 'idle', state: 'completed' }]} />)
@@ -278,8 +284,11 @@ describe('updates settings', () => {
     await view.settle()
     const install = buttonNamed(view.host, 'Install and restart') as HTMLButtonElement
     await act(async () => { install.click() })
+    expect(view.host.querySelector('[data-update-dialog="confirm"]')?.textContent).toContain('reopens on its own')
+    expect(view.host.querySelector('[data-update-impact]')).toBeNull()
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-update-dialog-confirm]')!.click() })
     await view.settle()
-    expect(view.host.querySelector('[data-update-confirm]')).toBeNull()
+    expect(view.host.querySelector('[data-update-dialog="updating"]')).not.toBeNull()
     expect(h.updatesInstall).toHaveBeenCalledTimes(1)
     expect(install.disabled).toBe(true)
 
@@ -295,14 +304,53 @@ describe('updates settings', () => {
     expect(view.host.querySelector('[data-update-status]')?.textContent).toBe('Downloaded 512 B.')
 
     await act(async () => { onProgress({ phase: 'installing', downloadedBytes: 512, totalBytes: null }) })
-    expect(view.host.querySelector('[data-update-status]')?.textContent).toBe('Installing. Retinue will restart.')
+    expect(view.host.querySelector('[data-update-status]')?.textContent).toBe('Updating. Retinue will reopen.')
 
     await act(async () => { failInstall({ code: 'manifest', message: 'parse SECRET_MANIFEST' }) })
     await view.settle()
     expect(view.host.querySelector('[role="progressbar"]')).toBeNull()
     expect(view.host.querySelector('[data-update-status]')?.textContent).toBe(UPDATE_ERROR_MESSAGES.manifest)
+    expect(view.host.querySelector('[data-update-dialog="failed"]')?.textContent).toContain('Retinue is unchanged.')
     expect(view.host.textContent).not.toContain('SECRET_MANIFEST')
     expect(buttonNamed(view.host, 'Install and restart')?.hasAttribute('disabled')).toBe(false)
+  })
+
+  // Owner, 3 December 2026: a proper card for the notes, with Markdown formatting.
+  it('renders the release note as Markdown without its repository header lines', async () => {
+    const notes = ['# Retinue 0.2.0','','> **What this is:** the release note for 0.2.0.','> **Status:** unreleased.','','## A reply stays apart','','Beta.19 fixed **the daemon**.','','- One','- Two'].join('\n')
+    h.updatesGetState.mockResolvedValue(state({ available: { ...offer, notes } }))
+    const view = await openUpdates()
+    const card = view.host.querySelector('[data-update-offer]')!
+    expect(card.textContent).not.toContain('# Retinue')
+    expect(card.textContent).not.toContain('What this is')
+    expect(card.textContent).not.toContain('Status:')
+    expect(card.querySelector('.update-card-notes strong')?.textContent).toBe('the daemon')
+    expect(card.querySelectorAll('.update-card-notes li')).toHaveLength(2)
+    // The card says it once; the status line does not repeat it.
+    expect(view.host.querySelector('[data-update-status]')?.textContent ?? '').not.toContain('is available')
+  })
+
+  it('shows the background download as a bar with sizes and never offers a second download', async () => {
+    h.updatesGetState.mockResolvedValue(state({ available: offer }))
+    h.updatesPhase.mockResolvedValue({ phase: 'downloading', version: '0.2.0', downloadedBytes: 1024 * 1024, totalBytes: 4 * 1024 * 1024, message: null })
+    const view = await openUpdates()
+    const bar = view.host.querySelector('[data-update-offer] [role="progressbar"]')
+    expect(bar?.getAttribute('aria-valuenow')).toBe('25')
+    expect(view.host.querySelector('.update-card-bytes')?.textContent).toContain('25%')
+    expect(buttonNamed(view.host, 'Install and restart')).toBeUndefined()
+  })
+
+  it('offers Restart to update once the background download is ready', async () => {
+    h.updatesGetState.mockResolvedValue(state({ available: offer }))
+    h.updatesPhase.mockResolvedValue({ phase: 'ready', version: '0.2.0', downloadedBytes: null, totalBytes: null, message: null })
+    const view = await openUpdates()
+    expect(buttonNamed(view.host, 'Install and restart')).toBeUndefined()
+    const restart = view.host.querySelector<HTMLButtonElement>('[data-update-restart]')!
+    expect(restart.textContent).toBe('Restart to update')
+    await act(async () => { restart.click() })
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-update-dialog-confirm]')!.click() })
+    await view.settle()
+    expect(h.updatesInstall).toHaveBeenCalledTimes(1)
   })
 
   it('keeps an indeterminate download static when motion is reduced', async () => {
@@ -311,13 +359,14 @@ describe('updates settings', () => {
       addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn(() => true),
     }) as unknown as MediaQueryList)
     let onProgress: (progress: UpdateProgress) => void = () => undefined
-    h.listenForUpdateProgress.mockImplementation(async (handler: (progress: UpdateProgress) => void) => { onProgress = handler; return () => undefined })
+    h.listenForUpdateProgress.mockImplementation(async (handler: (progress: UpdateProgress) => void) => { const previous = onProgress; onProgress = (next) => { previous(next); handler(next) }; return () => undefined })
     h.updatesInstall.mockImplementation(() => new Promise(() => undefined))
     h.updatesGetState.mockResolvedValue(state({ available: offer }))
     const view = mount(<UpdatesPanel />)
     views.push(view)
     await view.settle()
     await act(async () => { buttonNamed(view.host, 'Install and restart')!.click() })
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-update-dialog-confirm]')!.click() })
     await view.settle()
     await act(async () => { onProgress({ phase: 'downloading', downloadedBytes: 10, totalBytes: null }) })
     const bar = view.host.querySelector('[role="progressbar"]')

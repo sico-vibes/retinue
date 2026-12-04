@@ -19,7 +19,7 @@
 // are a hard line break, and `docs/library/` is generated from `docs/`.
 
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 
 /** Code and configuration only; see the header for why Markdown is absent. */
 const CODE_FILE = /\.(?:ts|tsx|js|mjs|cjs|css|rs|toml|json|ya?ml|ps1|sh|cmd)$/i
@@ -91,7 +91,10 @@ export function checkFormat({ root = process.cwd(), files, full = true } = {}) {
 
 function trackedFiles(root) {
   const paths = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean)
-  return paths.filter((path) => CODE_FILE.test(path)).map((path) => ({ path, bytes: readFileSync(`${root}/${path}`) }))
+  // A lane deletes files without committing (the Director lands the deletion),
+  // so `git ls-files` still names them; a path that is not in the working tree
+  // has no bytes to check.
+  return paths.filter((path) => CODE_FILE.test(path) && existsSync(`${root}/${path}`)).map((path) => ({ path, bytes: readFileSync(`${root}/${path}`) }))
 }
 
 /** What will be committed, not what happens to be in the working tree. */

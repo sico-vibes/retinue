@@ -714,15 +714,67 @@ async fn w3_a_helper_subbot_gets_no_renderer_contract_and_knows_its_reader() {
     let agent = st.db.agent_get(&worker).unwrap();
     let path = std::path::Path::new(".");
     let helper = runtime_instructions(&st, &agent, &json!({"kind":"side","peerName":"Manager","subbot":true}), path);
-    for absent in ["retinue-chart", "openui", "==text==", "make a task list first", "Formatting replies"] {
+    for absent in ["retinue-chart", "openui", "==text==", "Formatting replies"] {
         assert!(!helper.contains(absent), "a helper sub-bot is not given {absent}: {helper}");
     }
+    // 3 December 2026: a helper is a bot too, so it is asked to keep a list, and
+    // told the tool its own coding agent has for it.
+    assert!(helper.contains("write a to-do list first with `update_plan`"), "a helper keeps its own list: {helper}");
     assert!(helper.contains("Your reply goes back to Manager, not to a screen"), "the helper knows who reads it: {helper}");
     // A side conversation that is not a helper keeps the contract the window draws.
     let side = runtime_instructions(&st, &agent, &json!({"kind":"side","peerName":"Manager"}), path);
     for present in ["retinue-chart", "openui", "==text==", "Formatting replies"] {
         assert!(side.contains(present), "an ordinary side conversation keeps {present}: {side}");
     }
+}
+
+/// 3 December 2026 (owner decision): every bot is asked to keep a to-do list, on
+/// all five coding agents, and each is told the tool that agent actually has. The
+/// setting `agents.todoInstruction` turns the paragraph off, and a bot whose own
+/// instructions already ask for a list is not told twice.
+#[tokio::test]
+async fn every_coding_agent_is_told_which_todo_tool_to_use_and_the_setting_turns_it_off() {
+    let (st, _, worker) = fixture().await;
+    let path = std::path::Path::new(".");
+    let link = json!({"kind":"main"});
+    let agent = st.db.agent_get(&worker).unwrap();
+    let cases = [("claude", "`TodoWrite`"), ("codex", "`update_plan`"), ("opencode", "`todowrite`"), ("antigravity", "`update_todos`"), ("grok", "`update_todos`")];
+    let mut texts = Vec::new();
+    for (provider, tool) in cases {
+        let runtime = format!("rt-todo-{provider}");
+        st.db.upsert_runtime(&json!({"id": runtime, "provider": provider, "status": "offline"})).unwrap();
+        let sid = format!("todo-{provider}");
+        st.db.create_session_for_agent(&sid, &runtime, provider, ".", &sid, Some(&worker)).unwrap();
+        st.db.update_session_state(&sid, "idle").unwrap();
+        let text = runtime_instructions_in(&st, &agent, &link, path, None, Some(&sid));
+        assert!(text.contains("To-do lists. For any task with more than one step, write a to-do list first with"), "{provider} is asked for a list: {text}");
+        assert!(text.contains(tool), "{provider} is told its own tool: {text}");
+        assert!(text.contains("keep exactly one item in progress"), "{provider}: {text}");
+        // The paragraph is short: it is part of every turn's instructions.
+        let paragraph = text.lines().find(|line| line.starts_with("To-do lists.")).unwrap();
+        assert!(paragraph.split_whitespace().count() < 80, "{provider} paragraph is {} words", paragraph.split_whitespace().count());
+        texts.push(text);
+    }
+    // The reading is the conversation's own provider, not the bot's runtime: a
+    // bot moved onto another coding agent is told that agent's tool.
+    assert_ne!(texts[0], texts[1], "two coding agents are told different tools");
+    // Off by the setting, for every conversation.
+    st.db.set_setting("agents.todoInstruction", &json!(false)).unwrap();
+    for provider in ["claude", "codex", "opencode", "antigravity", "grok"] {
+        let text = runtime_instructions_in(&st, &agent, &link, path, None, Some(&format!("todo-{provider}")));
+        assert!(!text.contains("To-do lists."), "{provider} without the switch: {text}");
+    }
+    // It is a boolean, and it goes through `settings.set` like any preference.
+    assert_eq!(dispatch(&st, "settings.set", json!({"key":"agents.todoInstruction","value":"no"})).await.unwrap_err().1.code, "invalid_argument");
+    assert!(st.db.set_setting("agents.todoInstruction", &json!("no")).is_err(), "the storage layer refuses it too");
+    dispatch(&st, "settings.set", json!({"key":"agents.todoInstruction","value":true})).await.unwrap();
+    assert_eq!(st.db.settings().unwrap()["agents.todoInstruction"], true);
+    // A bot that already asks for a list in its own instructions is not told twice.
+    st.db.agent_update(&worker, &json!({"instructions":"Start with a to-do list before you touch anything."})).unwrap();
+    let own = st.db.agent_get(&worker).unwrap();
+    let text = runtime_instructions_in(&st, &own, &link, path, None, Some("todo-codex"));
+    assert!(!text.contains("To-do lists."), "the paragraph is not repeated in other words: {text}");
+    assert!(text.contains("Start with a to-do list"), "the bot's own words stay: {text}");
 }
 
 /// Report 09, idea 9, adapted to what our prefix can be: the text is built once

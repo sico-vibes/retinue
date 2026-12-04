@@ -374,8 +374,8 @@ pub(crate) fn sign_in_needed(auth_state: &Value) -> bool {
 }
 
 /// How to sign in from this host's terminal. The discovery's own `signInCommand`
-/// covers the ACP providers and Pi; Claude Code, Codex and OpenCode are not table
-/// rows there, so their commands are named here, in the same words as
+/// covers the ACP providers (Antigravity and Grok Build); Claude Code, Codex and
+/// OpenCode are not table rows there, so their commands are named here, in the same words as
 /// `apps/desktop/src/ui/providerGuides.ts` and `sign_in_hint` (`main.rs`). Without
 /// them a terminal would report "not signed in" and no next step.
 fn sign_in_for(provider: &str, reported: &Value) -> Value {
@@ -862,7 +862,7 @@ async fn agents_command(rest: &[String]) -> i32 {
         "install" => match rest.get(1).map(String::as_str).filter(|provider| !provider.is_empty()) {
             Some(provider) => agents_install(provider, rest.iter().any(|arg| arg == "--yes")).await,
             None => {
-                eprintln!("Usage: retinued agents install <claude|codex|opencode|pi> [--yes]");
+                eprintln!("Usage: retinued agents install <claude|codex|opencode|antigravity|grok> [--yes]");
                 2
             }
         },

@@ -461,3 +461,122 @@ async fn p10_an_emptied_copy_with_files_in_it_is_left_alone_and_reported() {
     std::fs::remove_dir_all(&repo).ok();
     std::fs::remove_dir_all(family_of(&worktree.repo)).ok();
 }
+
+// ---------------------------------------------------------------------------
+// 3 December 2026: auto-merge per repository.
+
+/// Turn auto-merge on for a test repository, as the owner's confirmed switch does.
+async fn turn_on_auto_merge(st: &AppState, repo: &Path) {
+    let repo = crate::worktree::native_string(&crate::worktree::repo_root(repo).unwrap());
+    let answer = crate::dispatch(st, "proposal.autoMerge.set", json!({"repo":repo,"enabled":true,"confirm":true})).await.unwrap();
+    assert_eq!(answer["enabled"], true, "{answer}");
+}
+
+#[tokio::test]
+async fn p10_auto_merge_get_and_set_round_trip() {
+    let Some(repo) = make_repo() else { return };
+    let (st, _, worker) = fixture().await;
+    let worktree = side_with_change(&st, &repo, &worker, "p10-side");
+    let repo_arg = crate::worktree::native_string(&worktree.repo);
+    let off = crate::dispatch(&st, "proposal.autoMerge.get", json!({"repo":repo_arg})).await.unwrap();
+    assert_eq!(off, json!({"repo":repo_arg,"enabled":false}), "off until the owner turns it on");
+    let on = crate::dispatch(&st, "proposal.autoMerge.set", json!({"repo":repo_arg,"enabled":true,"confirm":true})).await.unwrap();
+    assert_eq!(on, json!({"repo":repo_arg,"enabled":true}));
+    assert_eq!(crate::dispatch(&st, "proposal.autoMerge.get", json!({"repo":repo_arg})).await.unwrap()["enabled"], true);
+    let key = crate::worktree::normalize(&worktree.repo);
+    let stored = st.db.settings().unwrap();
+    assert_eq!(stored[crate::proposals::AUTO_MERGE_SETTING].as_object().and_then(|entries| entries.get(&key)), Some(&json!(true)), "{stored}");
+    let off_again = crate::dispatch(&st, "proposal.autoMerge.set", json!({"repo":repo_arg,"enabled":false})).await.unwrap();
+    assert_eq!(off_again, json!({"repo":repo_arg,"enabled":false}));
+    let stored = st.db.settings().unwrap();
+    assert!(stored[crate::proposals::AUTO_MERGE_SETTING].as_object().is_none_or(|entries| entries.get(&key).is_none()), "off removes the entry: {stored}");
+    std::fs::remove_dir_all(&repo).ok();
+    std::fs::remove_dir_all(family_of(&worktree.repo)).ok();
+}
+
+#[tokio::test]
+async fn p10_auto_merge_set_needs_confirm_and_a_task_copy_repo() {
+    let Some(repo) = make_repo() else { return };
+    let (st, _, worker) = fixture().await;
+    let worktree = side_with_change(&st, &repo, &worker, "p10-side");
+    let repo_arg = crate::worktree::native_string(&worktree.repo);
+    let refused = crate::dispatch(&st, "proposal.autoMerge.set", json!({"repo":repo_arg,"enabled":true})).await.unwrap_err();
+    assert_eq!(refused.1.code, "invalid_argument");
+    assert!(refused.1.message.to_lowercase().contains("confirm"), "{}", refused.1.message);
+    assert_eq!(crate::dispatch(&st, "proposal.autoMerge.get", json!({"repo":repo_arg})).await.unwrap()["enabled"], false, "a refused set changes nothing");
+    // A repository Retinue has never copied a task of has no family folder.
+    let Some(fresh) = make_repo() else { return };
+    let fresh_arg = crate::worktree::native_string(&crate::worktree::repo_root(&fresh).unwrap());
+    let refused = crate::dispatch(&st, "proposal.autoMerge.set", json!({"repo":fresh_arg,"enabled":true,"confirm":true})).await.unwrap_err();
+    assert_eq!(refused.1.code, "invalid_argument");
+    assert!(refused.1.message.contains("task"), "{}", refused.1.message);
+    // A folder inside the repository is not its root.
+    let inside = worktree.repo.join("inside");
+    std::fs::create_dir_all(&inside).unwrap();
+    let refused = crate::dispatch(&st, "proposal.autoMerge.set", json!({"repo":inside.to_string_lossy(),"enabled":true,"confirm":true})).await.unwrap_err();
+    assert_eq!(refused.1.code, "invalid_argument");
+    std::fs::remove_dir_all(&repo).ok();
+    std::fs::remove_dir_all(&fresh).ok();
+    std::fs::remove_dir_all(family_of(&worktree.repo)).ok();
+}
+
+#[tokio::test]
+async fn p10_auto_merge_merges_a_clean_task_and_posts_one_note() {
+    let Some(repo) = make_repo() else { return };
+    let (st, _, worker) = fixture().await;
+    let worktree = side_with_change(&st, &repo, &worker, "p10-side");
+    turn_on_auto_merge(&st, &repo).await;
+    crate::proposals::after_task_turn(&st, "p10-side", "turn.completed").await;
+    assert_eq!(std::fs::read_to_string(repo.join("feature.txt")).unwrap(), "one\ntwo\n", "the work is merged");
+    assert!(!worktree.path.exists(), "the copy is removed as an approved merge removes it");
+    assert!(st.db.proposals_pending().unwrap().iter().all(|proposal| proposal["kind"] != "merge"), "no card is recorded");
+    assert!(st.db.session_detail("p10-side").unwrap()["link"].get("worktree").is_none(), "the record is cleared");
+    let boss = st.db.session_detail("p10-boss").unwrap();
+    let notes: Vec<String> = boss["messages"].as_array().cloned().unwrap_or_default().iter()
+        .filter_map(|message| message["content"].as_str())
+        .filter(|content| content.starts_with("Merged automatically: "))
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(notes.len(), 1, "one note: {boss}");
+    assert!(notes[0].starts_with(&format!("Merged automatically: Add login into {} (1 file changed", worktree.base)), "{}", notes[0]);
+    assert!(notes[0].ends_with(")."), "{}", notes[0]);
+    std::fs::remove_dir_all(&repo).ok();
+    std::fs::remove_dir_all(family_of(&worktree.repo)).ok();
+}
+
+#[tokio::test]
+async fn p10_auto_merge_posts_the_card_on_a_conflict() {
+    let Some(repo) = make_repo() else { return };
+    let (st, _, worker) = fixture().await;
+    let worktree = side_with_change(&st, &repo, &worker, "p10-side");
+    // Both sides change the same line of the same file.
+    std::fs::write(worktree.path.join("readme.txt"), "task side\n").unwrap();
+    crate::worktree::commit_all(&worktree.path, "Retinue task add-login").unwrap();
+    std::fs::write(repo.join("readme.txt"), "main side\n").unwrap();
+    assert!(git(&repo, &["add", "."]));
+    assert!(git(&repo, &["-c", "user.name=Test", "-c", "user.email=test@retinue.local", "commit", "-q", "-m", "main edit"]));
+    turn_on_auto_merge(&st, &repo).await;
+    crate::proposals::after_task_turn(&st, "p10-side", "turn.completed").await;
+    let proposal = st.db.proposals_pending().unwrap().into_iter().find(|proposal| proposal["kind"] == "merge").expect("the card is still offered");
+    let detail = proposal["detail"].as_str().unwrap_or("").to_lowercase();
+    assert!(detail.contains("auto-merge could not merge it cleanly"), "{}", proposal["detail"]);
+    assert!(!repo.join("feature.txt").exists(), "nothing merged");
+    assert_eq!(std::fs::read_to_string(repo.join("readme.txt")).unwrap(), "main side\n", "the main edit is untouched");
+    assert!(worktree.path.exists(), "the copy survives a conflict");
+    std::fs::remove_dir_all(&repo).ok();
+    std::fs::remove_dir_all(family_of(&worktree.repo)).ok();
+}
+
+#[tokio::test]
+async fn p10_auto_merge_is_off_by_default() {
+    let Some(repo) = make_repo() else { return };
+    let (st, _, worker) = fixture().await;
+    let worktree = side_with_change(&st, &repo, &worker, "p10-side");
+    let read = crate::dispatch(&st, "proposal.autoMerge.get", json!({"repo":crate::worktree::native_string(&worktree.repo)})).await.unwrap();
+    assert_eq!(read["enabled"], false);
+    crate::proposals::after_task_turn(&st, "p10-side", "turn.completed").await;
+    assert!(st.db.proposals_pending().unwrap().iter().any(|proposal| proposal["kind"] == "merge"), "the card is offered as before");
+    assert!(!repo.join("feature.txt").exists(), "nothing merged without the owner turning it on");
+    std::fs::remove_dir_all(&repo).ok();
+    std::fs::remove_dir_all(family_of(&worktree.repo)).ok();
+}
