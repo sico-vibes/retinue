@@ -469,6 +469,25 @@ async fn a_card_whose_provider_session_is_gone_expires_instead_of_erroring() {
     let _ = std::fs::remove_dir_all(&c.dir);
 }
 
+// 4 December 2026: "Running now" listed six of Wu's steps for ten hours, and
+// Stop answered "active session not found". With no live turn, Stop now closes
+// the conversation's leftover steps and says how many.
+#[tokio::test]
+async fn stop_closes_leftover_steps_when_nothing_is_running() {
+    let c = fixture("chat", false).await;
+    let st = &c.st;
+    st.db.create_session_for_agent("ext-stale", "ext-rt", "antigravity", ".", "Stale", Some(&c.agent)).unwrap();
+    st.db.update_session_state("ext-stale", "closed").unwrap();
+    st.db.upsert_tool_in_turn("ext-stale", None, "late-step", "edit", "Editing web.rs", "running", &json!({}), None).unwrap();
+    let stopped = crate::router::dispatch(st, "session.cancel", json!({"sessionId": "ext-stale"})).await.unwrap();
+    assert_eq!(stopped["closedStaleSteps"], 1, "{stopped}");
+    assert!(st.db.close_session_open_tool_calls("ext-stale").unwrap().is_empty(), "the step is closed");
+    // A second Stop finds nothing and answers as before.
+    let again = crate::router::dispatch(st, "session.cancel", json!({"sessionId": "ext-stale"})).await.unwrap_err();
+    assert_eq!(again.1.code, "not_found");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
 #[tokio::test]
 async fn external_wait_for_turn_returns_early_on_approval() {
     let c = fixture("chat", false).await;

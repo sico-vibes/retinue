@@ -795,7 +795,20 @@ pub(crate) async fn cancel_session_turn_matched(st: &AppState, id: &str, expecte
                     if let Ok(summary) = st.db.session_event_summary(id) { st.emit("session.changed", summary).await; }
                     (CancelTarget::Starting, live)
                 } else {
-                    return Err(derr("not_found", "active session not found", StatusCode::NOT_FOUND));
+                    // No provider session and no live turn, so nothing is running
+                    // here; a step still marked running is a leftover (Antigravity
+                    // reports steps after its early end_turn). Stop closes them
+                    // instead of answering "active session not found" forever
+                    // (owner, 4 December 2026).
+                    let closed = st.db.close_session_open_tool_calls(id).unwrap_or_default();
+                    if closed.is_empty() {
+                        return Err(derr("not_found", "active session not found", StatusCode::NOT_FOUND));
+                    }
+                    for tool in &closed {
+                        st.emit("tool.changed", json!({"sessionId": id, "id": tool, "state": "cancelled"})).await;
+                    }
+                    if let Ok(summary) = st.db.session_event_summary(id) { st.emit("session.changed", summary).await; }
+                    return Ok(json!({"cancellationRequested": false, "closedStaleSteps": closed.len()}));
                 }
             }
         }

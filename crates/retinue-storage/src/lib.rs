@@ -358,8 +358,19 @@ pub struct QueueStartupRow {
 fn close_open_tool_calls(c: &Connection, turn_id: Option<&str>) -> Result<usize, StorageError> {
     let now = Utc::now().to_rfc3339();
     let sql = "UPDATE tool_calls SET state=(SELECT CASE t.state WHEN 'completed' THEN 'completed' WHEN 'cancelled' THEN 'cancelled' ELSE 'failed' END FROM turns t WHERE t.id=tool_calls.turn_id), data=json_set(CASE WHEN json_valid(data) THEN data ELSE '{}' END,'$.state',(SELECT CASE t.state WHEN 'completed' THEN 'completed' WHEN 'cancelled' THEN 'cancelled' ELSE 'failed' END FROM turns t WHERE t.id=tool_calls.turn_id),'$.completedAt',COALESCE(json_extract(CASE WHEN json_valid(data) THEN data ELSE '{}' END,'$.completedAt'),?2)) WHERE state IN ('running','pending','started') AND turn_id IS NOT NULL AND (?1 IS NULL OR turn_id=?1) AND EXISTS(SELECT 1 FROM turns t WHERE t.id=tool_calls.turn_id AND t.state IN ('completed','error','cancelled','failed'))";
-    Ok(c.execute(sql, params![turn_id, now])?)
+    let closed = c.execute(sql, params![turn_id, now])?;
+    if turn_id.is_some() {
+        return Ok(closed);
+    }
+    // At open nothing can be running yet, so a step with no turn, or whose turn
+    // no longer exists, is a leftover: Antigravity reports tool updates after its
+    // early end_turn, and those rows kept "Running now" lit for hours (owner, 4
+    // December 2026). They are closed as cancelled.
+    let orphans = c.execute(ORPHAN_TOOL_CLOSE_SQL, params![now])?;
+    Ok(closed + orphans)
 }
+
+const ORPHAN_TOOL_CLOSE_SQL: &str = "UPDATE tool_calls SET state='cancelled', data=json_set(CASE WHEN json_valid(data) THEN data ELSE '{}' END,'$.state','cancelled','$.completedAt',COALESCE(json_extract(CASE WHEN json_valid(data) THEN data ELSE '{}' END,'$.completedAt'),?1)) WHERE state IN ('running','pending','started') AND (turn_id IS NULL OR NOT EXISTS(SELECT 1 FROM turns t WHERE t.id=tool_calls.turn_id))";
 
 /// The ACP table providers (`retinue_runtime::ACP_PROVIDERS`: Antigravity and
 /// Grok Build) got no gate rows when they were added, so every employee on one
@@ -7487,6 +7498,27 @@ impl Storage {
     /// A card whose provider request is gone (the turn was stopped, or the agent
     /// dropped the request) can never be answered: it expires instead of going
     /// back to pending, so the window clears it. Returns whether a row changed.
+    /// Closes, as cancelled, every step of one conversation still marked
+    /// running. Only for a conversation with no live turn (Stop on a stale
+    /// "Running now" row): nothing there can still be running. Returns the
+    /// closed rows' ids so each window can be told.
+    pub fn close_session_open_tool_calls(&self, session_id: &str) -> Result<Vec<String>, StorageError> {
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        let ids = {
+            let mut stmt = c.prepare("SELECT id FROM tool_calls WHERE session_id=?1 AND state IN ('running','pending','started')")?;
+            let rows = stmt.query_map(params![session_id], |row| row.get::<_, String>(0))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        if ids.is_empty() {
+            return Ok(ids);
+        }
+        let now = Utc::now().to_rfc3339();
+        c.execute(
+            "UPDATE tool_calls SET state='cancelled', data=json_set(CASE WHEN json_valid(data) THEN data ELSE '{}' END,'$.state','cancelled','$.completedAt',COALESCE(json_extract(CASE WHEN json_valid(data) THEN data ELSE '{}' END,'$.completedAt'),?2)) WHERE session_id=?1 AND state IN ('running','pending','started')",
+            params![session_id, now],
+        )?;
+        Ok(ids)
+    }
     pub fn expire_permission(&self, id: &str) -> Result<bool, StorageError> {
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         let changed = c.execute(
@@ -13566,5 +13598,41 @@ mod task_ledger_tests {
             ("assistant".to_owned(), "After the steer.".to_owned(), after["sequence"].as_i64().unwrap()),
         ], "the owner's steer sits between the two assistant blocks, and the stored sequences replay that order");
         assert!(before["sequence"].as_i64() < steer["sequence"].as_i64() && steer["sequence"].as_i64() < after["sequence"].as_i64());
+    }
+}
+
+#[cfg(test)]
+mod stale_tool_row_tests {
+    use super::*;
+
+    fn tool_state(db: &Storage, id: &str) -> String {
+        let c = db.conn.lock().unwrap();
+        c.query_row("SELECT state FROM tool_calls WHERE id=?1", [id], |row| row.get(0)).unwrap()
+    }
+
+    /// 4 December 2026: Antigravity reported steps after its early end_turn, so
+    /// rows with no turn stayed "running" and Stop could not clear them.
+    #[test]
+    fn steps_with_no_turn_close_at_open_and_on_stop() {
+        let dir = std::env::temp_dir().join(format!("retinue-stale-tools-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("db.sqlite");
+        {
+            let db = Storage::open(&path).unwrap();
+            db.create_session("s1", "rt", "antigravity", ".", "One").unwrap();
+            db.create_session("s2", "rt", "antigravity", ".", "Two").unwrap();
+            db.upsert_tool_in_turn("s1", None, "late-1", "edit", "Editing web.rs", "running", &json!({}), None).unwrap();
+            db.upsert_tool_in_turn("s2", None, "late-2", "execute", "Ran a command", "running", &json!({}), None).unwrap();
+            // Stop on a conversation with no live turn closes its own rows only.
+            assert_eq!(db.close_session_open_tool_calls("s2").unwrap(), vec!["late-2".to_string()]);
+            assert_eq!(tool_state(&db, "late-2"), "cancelled");
+            assert_eq!(tool_state(&db, "late-1"), "running");
+            assert!(db.close_session_open_tool_calls("s2").unwrap().is_empty(), "nothing left to close");
+        }
+        // The next start closes the turn-less row that was left.
+        let db = Storage::open(&path).unwrap();
+        assert_eq!(tool_state(&db, "late-1"), "cancelled");
+        drop(db);
+        let _ = fs::remove_dir_all(dir);
     }
 }
