@@ -100,7 +100,7 @@ const METHODS: [SignInMethod; 7] = [
     SignInMethod { provider: "claude", method: "browser", command: "claude", sign_in_args: &["auth", "login"], needs_code: false, accepts_code: true, device_code: false, opens_browser: true, hosts: "claude", verify: Verify::Account },
     SignInMethod { provider: "codex", method: "browser", command: "codex", sign_in_args: &["login"], needs_code: false, accepts_code: false, device_code: false, opens_browser: true, hosts: "openai", verify: Verify::Account },
     SignInMethod { provider: "opencode", method: "chatgpt", command: "opencode", sign_in_args: &["auth", "login", "openai", "--method", "chatgpt-browser"], needs_code: false, accepts_code: false, device_code: false, opens_browser: true, hosts: "openai", verify: Verify::OpenCode("openai") },
-    SignInMethod { provider: "opencode", method: "copilot", command: "opencode", sign_in_args: &["auth", "login", "github-copilot", "--method", "device"], needs_code: false, accepts_code: false, device_code: true, opens_browser: false, hosts: "github", verify: Verify::OpenCode("github-copilot") },
+    SignInMethod { provider: "opencode", method: "copilot", command: "opencode", sign_in_args: &["auth", "login", "github-copilot", "--method", "device", "--answer", "deploymentType=github.com"], needs_code: false, accepts_code: false, device_code: true, opens_browser: false, hosts: "github", verify: Verify::OpenCode("github-copilot") },
     SignInMethod { provider: "antigravity", method: "code", command: "agy", sign_in_args: &["acp", "--login"], needs_code: true, accepts_code: true, device_code: false, opens_browser: false, hosts: "antigravity", verify: Verify::Acp },
     SignInMethod { provider: "grok", method: "browser", command: "grok", sign_in_args: &["login", "--oauth"], needs_code: false, accepts_code: false, device_code: false, opens_browser: true, hosts: "grok", verify: Verify::Acp },
     SignInMethod { provider: "grok", method: "code", command: "grok", sign_in_args: &["login", "--device-auth"], needs_code: false, accepts_code: false, device_code: true, opens_browser: false, hosts: "grok", verify: Verify::Acp },
@@ -719,6 +719,7 @@ pub(crate) struct StartRequest {
     pub(crate) account_id: Option<String>,
 }
 
+#[cfg(test)]
 impl StartRequest {
     pub(crate) fn provider(provider: &str) -> Self {
         Self { provider: provider.to_owned(), ..Self::default() }

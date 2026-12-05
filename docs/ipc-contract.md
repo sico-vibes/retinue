@@ -807,7 +807,7 @@ The owner decided on 3 December 2026 that Settings may start the vendor's own lo
 | `claude` | `browser` | `claude auth login` | finishes in the browser the CLI opens; may paste a code the page shows (`acceptsCode`) | `claude auth status` (`loggedIn`) |
 | `codex` | `browser` | `codex login` | finishes in the browser the CLI opens (the CLI's own loopback catches it) | Codex's account read |
 | `opencode` | `chatgpt` | `opencode auth login openai --method chatgpt-browser` | finishes in the browser | `opencode auth list --format json` has `openai` with a connection |
-| `opencode` | `copilot` | `opencode auth login github-copilot --method device` | enters the device code on github.com | `opencode auth list` has `github-copilot` |
+| `opencode` | `copilot` | `opencode auth login github-copilot --method device --answer deploymentType=github.com` (OpenCode asks GitHub.com or Enterprise first and refuses the form without a terminal; the answer is not a secret) | enters the device code on github.com | `opencode auth list` has `github-copilot` |
 | `antigravity` | `code` | `agy acp --login` | pastes the code Google's page shows (`needsCode`) | the ACP probe |
 | `grok` | `browser` | `grok login --oauth` | finishes in the browser the CLI opens | the ACP probe |
 | `grok` | `code` | `grok login --device-auth` | enters the device code ("Use a code instead") | the ACP probe |

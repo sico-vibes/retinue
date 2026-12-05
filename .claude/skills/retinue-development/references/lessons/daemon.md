@@ -686,5 +686,5 @@ The computer's screen (`computer.view`, `computer.rs`) is the first route on the
   - `claude auth status` prints JSON `loggedIn` and exits 1 when signed out.
   - `codex login` starts its own loopback on `localhost:1455` and prints an `auth.openai.com` link.
   - `grok login --oauth` prints an `auth.x.ai` link with a 127.0.0.1 redirect.
-  - `opencode auth login <target> --method <id>` runs without prompts. Anthropic and OpenCode Go are API key only and refuse without a terminal, so they keep `runtime_terminal`: a key passed as `--answer` would sit on a command line.
+  - `opencode auth login <target> --method <id>` runs without prompts. Copilot's device method first asks GitHub.com or Enterprise and exits with "Authentication form input requires an interactive terminal" unless given `--answer deploymentType=github.com` (found live, 4 Dec). Anthropic and OpenCode Go are API key only and refuse without a terminal, so they keep `runtime_terminal`: a key passed as `--answer` would sit on a command line.
 - **Test fixture:** the sign-in script sends `auth status`/`auth list` to its probe branch (`Probe::ClaudeSignedIn` prints `{"loggedIn": true}`). The window decides not to open the link itself when `opensBrowser` is set, so the page never opens twice.
