@@ -77,7 +77,7 @@ vi.mock('../blob/BlobCanvas', async () => {
   }
 })
 
-import { App } from './App'
+import { App, jumpLatestShown } from './App'
 import type { Agent, DaemonEvent, Runtime, Session, Snapshot } from '../types'
 
 const stamp = '2026-10-01T00:00:00.000Z'
@@ -200,7 +200,7 @@ describe('transcript scroll on send', () => {
       list.dispatchEvent(new Event('scroll'))
       await settleMicrotasks()
     })
-    expect(view.host.querySelector('.jump-latest')).not.toBeNull()
+    expect(view.host.querySelector('.jump-latest.is-shown')).not.toBeNull()
 
     // Type and send a new prompt.
     const textarea = view.host.querySelector<HTMLTextAreaElement>('.composer-box textarea')!
@@ -218,7 +218,7 @@ describe('transcript scroll on send', () => {
 
     expect(metrics.scrollTo).toHaveBeenCalledWith({ top: 1600, behavior: 'smooth' })
     expect(metrics.getScrollTop()).toBe(1600)
-    expect(view.host.querySelector('.jump-latest')).toBeNull()
+    expect(view.host.querySelector('.jump-latest.is-shown')).toBeNull()
 
     // Streamed assistant output follows while stuck to the bottom.
     metrics.setScrollHeight(1900)
@@ -263,7 +263,7 @@ describe('transcript scroll on send', () => {
       list.dispatchEvent(new Event('scroll'))
       await settleMicrotasks()
     })
-    expect(view.host.querySelector('.jump-latest')).not.toBeNull()
+    expect(view.host.querySelector('.jump-latest.is-shown')).not.toBeNull()
 
     // A queued or steered owner prompt arrives in sessionMessages.
     await act(async () => {
@@ -277,5 +277,72 @@ describe('transcript scroll on send', () => {
 
     expect(metrics.scrollTo).toHaveBeenCalledWith({ top: 1500, behavior: 'auto' })
     expect(metrics.getScrollTop()).toBe(1500)
+  })
+
+  it('opens another conversation at its latest message even when the last one was scrolled up (issue #13)', async () => {
+    const second: Session = { ...existingSession, id: 'session-2', title: 'Second chat', messages: [{ id: 'n1', role: 'user', content: 'Other question', createdAt: stamp }, { id: 'n2', role: 'assistant', content: 'Other reply', createdAt: stamp }] }
+    h.fetchSnapshot.mockResolvedValue({ sequence: 20, runtimes: [claudeRuntime], agents: [claude], sessions: [existingSession, second], permissions: [], usage: [], usageSummary: { inputTokens: 0, outputTokens: 0 }, budgets: [], projects: [] })
+    h.rpc.mockImplementation(async (method: string, params?: { sessionId?: string; id?: string }) => {
+      if (method === 'events.replay') return { replayAvailable: true, events: [] }
+      if (method === 'settings.get') return { settings: {} }
+      if (method === 'skills.forAgent') return { skills: [] }
+      if (method === 'agent.get') return { agent: claude }
+      if (method === 'session.get') return { session: (params?.sessionId ?? params?.id) === 'session-2' ? second : existingSession }
+      return {}
+    })
+    // Every transcript list, whichever element React keeps, measures 1600 tall with a 400 view.
+    const tops = new WeakMap<Element, number>()
+    const list = (node: Element) => node.classList.contains('message-list')
+    const proto = HTMLElement.prototype
+    const saved = { h: Object.getOwnPropertyDescriptor(proto, 'scrollHeight'), c: Object.getOwnPropertyDescriptor(proto, 'clientHeight'), t: Object.getOwnPropertyDescriptor(proto, 'scrollTop') }
+    Object.defineProperty(proto, 'scrollHeight', { configurable: true, get(this: Element) { return list(this) ? 1600 : 0 } })
+    Object.defineProperty(proto, 'clientHeight', { configurable: true, get(this: Element) { return list(this) ? 400 : 0 } })
+    Object.defineProperty(proto, 'scrollTop', { configurable: true, get(this: Element) { return tops.get(this) ?? 0 }, set(this: Element, value: number) { tops.set(this, value) } })
+    try {
+      const view = mountApp()
+      await view.settle()
+      const first = view.host.querySelector<HTMLElement>('.message-list')!
+      first.scrollTop = 100
+      await act(async () => { first.dispatchEvent(new Event('scroll')); await settleMicrotasks() })
+      expect(view.host.querySelector('.jump-latest.is-shown')).not.toBeNull()
+      const row = view.host.querySelector<HTMLButtonElement>('.convo-open[title="Second chat"]')!
+      await act(async () => { row.click(); await settleMicrotasks() })
+      await view.settle()
+      const now = view.host.querySelector<HTMLElement>('.message-list')!
+      expect(now.scrollTop).toBe(1600)
+      expect(view.host.querySelector('.jump-latest.is-shown')).toBeNull()
+    } finally {
+      for (const [key, descriptor] of [['scrollHeight', saved.h], ['clientHeight', saved.c], ['scrollTop', saved.t]] as const) {
+        if (descriptor) Object.defineProperty(proto, key, descriptor); else delete (proto as unknown as Record<string, unknown>)[key]
+      }
+    }
+  })
+
+  it('jumps straight to the latest message in one click, and stays put near the threshold (issue #14)', async () => {
+    const view = mountApp()
+    await view.settle()
+    const list = view.host.querySelector<HTMLElement>('.message-list')!
+    const metrics = stubScrollMetrics(list, { scrollHeight: 1600, clientHeight: 400, scrollTop: 100 })
+    await act(async () => { list.dispatchEvent(new Event('scroll')); await settleMicrotasks() })
+    const button = view.host.querySelector<HTMLButtonElement>('.jump-latest')!
+    expect(button.classList.contains('is-shown')).toBe(true)
+    // Scrolling to just inside the show line keeps it shown (no blinking) and it is the same element.
+    metrics.setScrollTop(1600 - 400 - 200)
+    await act(async () => { list.dispatchEvent(new Event('scroll')); await settleMicrotasks() })
+    expect(view.host.querySelector('.jump-latest')).toBe(button)
+    expect(button.classList.contains('is-shown')).toBe(true)
+    await act(async () => { button.click(); await settleMicrotasks() })
+    expect(metrics.getScrollTop()).toBe(1600)
+    expect(metrics.scrollTo).not.toHaveBeenCalled()
+    expect(view.host.querySelector('.jump-latest')).toBe(button)
+    expect(button.classList.contains('is-shown')).toBe(false)
+    expect(button.tabIndex).toBe(-1)
+  })
+
+  it('shows past 360px, hides under 72px, and holds in between', () => {
+    expect(jumpLatestShown(false, 400)).toBe(true)
+    expect(jumpLatestShown(true, 200)).toBe(true)
+    expect(jumpLatestShown(false, 200)).toBe(false)
+    expect(jumpLatestShown(true, 50)).toBe(false)
   })
 })

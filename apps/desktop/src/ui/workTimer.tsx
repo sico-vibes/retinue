@@ -10,8 +10,39 @@ export function WorkTimer({ since }: { since: string }) {
   return <time className="pro-row-time pro-row-timer" dateTime={since} aria-label="Working for">{Number.isFinite(start) ? formatElapsed(Math.max(0, now - start)) : '—'}</time>
 }
 
+/** Messages a Bot relayed into the conversation; they are not the owner's prompt (same filter as App's ownerUserCount). */
+const RELAY_KINDS = new Set(['blob_reply', 'blob_update', 'blob_message', 'delegation', 'auto_retry'])
+
+const stamp = (value: unknown): number | null => {
+  if (typeof value !== 'string') return null
+  const time = Date.parse(value)
+  return Number.isFinite(time) ? time : null
+}
+
+/**
+ * When the Bot started on the owner's latest prompt (issue #12): the newer of the owner's newest
+ * prompt (a steer or a queued message restarts it) and the newest turn's start, each chosen by time,
+ * never by position. A sidebar row carries only the summary (no turns, no messages); it keeps the
+ * summary's own stamps, since that is all it has. A session with detail never falls back to them.
+ */
 export const workingSince = (session: Session): string | null => {
-  const turn = session.turns?.at(-1) as { createdAt?: unknown; startedAt?: unknown } | undefined
-  const value = turn?.startedAt ?? turn?.createdAt ?? session.lastMessageAt ?? session.updatedAt
-  return typeof value === 'string' ? value : null
+  type Row = Record<string, unknown>
+  const turns = (Array.isArray(session.turns) ? session.turns : []) as Row[]
+  const messages = (Array.isArray(session.messages) ? session.messages : turns.flatMap((turn) => Array.isArray(turn.messages) ? turn.messages as Row[] : [])) as Row[]
+  let best: { time: number; value: string } | null = null
+  const consider = (value: unknown) => {
+    const time = stamp(value)
+    if (time !== null && (!best || time > best.time)) best = { time, value: value as string }
+  }
+  for (const turn of turns) consider(turn.startedAt ?? turn.createdAt)
+  for (const message of messages) {
+    if (String(message.role ?? message.kind ?? '').toLowerCase() !== 'user') continue
+    const kind = String((message.meta as Row | undefined)?.kind ?? '')
+    if (RELAY_KINDS.has(kind)) continue
+    consider(message.createdAt)
+  }
+  if (best) return (best as { value: string }).value
+  if (turns.length || messages.length) return null
+  const fallback = session.lastMessageAt ?? session.updatedAt
+  return typeof fallback === 'string' ? fallback : null
 }

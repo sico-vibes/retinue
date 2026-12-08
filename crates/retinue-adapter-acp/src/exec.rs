@@ -110,6 +110,9 @@ pub(crate) fn config_content(options: &ExecOptions) -> String {
     // OpenCode asks questions through ACP elicitation, which Retinue does not
     // advertise, so the call would always fail; bots use `ask_user` instead.
     body.insert("permission".into(), json!({"question": "deny"}));
+    // OpenCode 2.x ships `todowrite` behind `experimental.todo`, off by default;
+    // bots are told to keep their task list with it, and 1.x drops the key.
+    body.insert("experimental".into(), json!({"todo": true}));
     if let Some(model) = model {
         body.insert("model".into(), json!(model));
     }
@@ -556,6 +559,7 @@ mod tests {
         assert!(value.get("model").is_none());
         assert!(value.get("agent").is_none());
         assert_eq!(value["permission"]["question"], "deny");
+        assert_eq!(value["experimental"]["todo"], true);
 
         let mut options = ExecOptions { model: Some("opencode/ling".into()), instructions: Some("  ".into()), ..ExecOptions::default() };
         let model_only: Value = serde_json::from_str(&config_content(&options)).unwrap();

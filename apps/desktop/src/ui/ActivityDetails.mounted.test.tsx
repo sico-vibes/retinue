@@ -56,6 +56,19 @@ describe('readable activity from stored turns', () => {
     } finally { act(() => root.unmount()); host.remove() }
   })
 
+  it('puts no icon between the loader and the live step (issue #11)', () => {
+    const group = groupConversationActivity([step('Bash', { command: 'npm test' })])[0] as ActivityGroup
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      act(() => root.render(<ActivitySummaryLine group={group} live={{ label: 'Ada is working', step: { kind: 'command', label: 'Running npm test' } }} />))
+      expect(host.querySelector('.working-step.is-doing')).not.toBeNull()
+      expect(host.querySelector('.working-step-icon')).toBeNull()
+      expect(host.textContent).toContain('Running npm test')
+    } finally { act(() => root.unmount()); host.remove() }
+  })
+
   it('keeps the full command behind expand and groups steps in stable order', () => {
     const command = 'cargo test --workspace --exclude retinue-desktop --no-fail-fast\nWrite-Output "complete"'
     const items = [step('Read', { path: 'src/main.ts' }), step('Bash', { command }), step('Glob', { pattern: '*.ts' })]

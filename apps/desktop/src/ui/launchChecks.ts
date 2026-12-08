@@ -114,16 +114,27 @@ export async function runLaunchChecks(steps: LaunchStep[], onChange: (checks: La
   return checks
 }
 
-export function launchWarningsFor(checks: readonly LaunchCheck[], runtimes: readonly { id: string; provider: string; authState?: string; gatewayAuthStates?: Record<string, string> }[] = []) {
-  const details = checks
+type LaunchRuntime = { id: string; provider: string; authState?: string; gatewayAuthStates?: Record<string, string> }
+
+/**
+ * The startup checks that still need attention. The checks run once, at launch; a later scan
+ * that reads an agent as signed in clears its sign-in and model warnings (owner, 6 December
+ * 2026: "Scan again" fixed every agent, yet the yellow notice stayed).
+ */
+export function openLaunchProblems(checks: readonly LaunchCheck[], runtimes: readonly LaunchRuntime[] = []): LaunchCheck[] {
+  return checks
     .filter((check) => check.state === 'warning' || check.state === 'failed')
     .filter((check) => {
-      if (!check.id.startsWith('auth:')) return true
-      const runtimeId = check.id.slice(5)
-      const runtime = runtimes.find((item) => item.id === runtimeId)
-      if (runtime?.provider.toLowerCase() === 'opencode' && runtimeAuthSummary(runtime).state === 'authenticated') return false
-      return !checks.some((item) => item.id === `models:${runtimeId}` && item.state === 'ok')
+      const match = /^(auth|models):(.+)$/.exec(check.id)
+      if (!match) return true
+      const runtime = runtimes.find((item) => item.id === match[2])
+      if (runtime && runtimeAuthSummary(runtime).state === 'authenticated') return false
+      return match[1] !== 'auth' || !checks.some((item) => item.id === `models:${match[2]}` && item.state === 'ok')
     })
+}
+
+export function launchWarningsFor(checks: readonly LaunchCheck[], runtimes: readonly LaunchRuntime[] = []) {
+  const details = openLaunchProblems(checks, runtimes)
     .map((check) => check.detail.replace(/^Warning:\s*/, ''))
   const providers = new Map<string, string[]>()
   const other: string[] = []

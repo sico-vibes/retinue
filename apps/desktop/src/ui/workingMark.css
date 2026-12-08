@@ -1,15 +1,13 @@
 /* The working line (owner, 15 November 2026): thinking shows the lattice; a running
    step shows its icon with a small motion of its own and shimmering words. */
 .working-step { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
-/* Owner, 3 December 2026: one working line, like Claude's. The dots keep moving while a step
-   runs, and the step's icon sits in its own small tile right before the words ("Running npm test"):
-   the loader's parts become this row's items so the icon can sit between the dots and the text. */
+/* Owner, 3 December 2026: one working line, like Claude's: dots, the step's words, the timer.
+   Issue #11 (6 December 2026): no icon between the dots and the words. The loader's parts are
+   this row's items, so the words can give up space (ellipsis) while the timer stays whole. */
 .working-step.is-doing .working-mark { display: contents; }
 .working-step.is-doing .lattice-loader__grid { order: 0; }
-.working-step.is-doing .working-step-icon { order: 1; }
 .working-step.is-doing .lattice-loader__label { order: 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .working-step.is-doing .lattice-loader__timer { order: 3; }
-.working-step-icon { position: relative; flex: 0 0 auto; width: 20px; height: 20px; display: inline-grid; place-items: center; color: var(--text-1); border-radius: var(--corner); background: color-mix(in srgb, var(--text-1) 12%, transparent); }
 /* The step's words shimmer: a lighter band runs across the text. */
 .working-step.is-doing .lattice-loader__text[data-active] { color: transparent; background: linear-gradient(90deg, var(--text-3) 0%, var(--text-3) 35%, var(--text-1) 50%, var(--text-3) 65%, var(--text-3) 100%) 0 0 / 250% 100%; -webkit-background-clip: text; background-clip: text; animation: working-step-shimmer 2s linear infinite; }
 @keyframes working-step-shimmer { from { background-position: 100% 0; } to { background-position: -150% 0; } }

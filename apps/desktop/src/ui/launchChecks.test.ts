@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest'
-import { LAUNCH_TIMEOUTS, launchWarningsFor, runLaunchChecks, runtimeAuthSummary } from './launchChecks'
+import { LAUNCH_TIMEOUTS, launchWarningsFor, openLaunchProblems, runLaunchChecks, runtimeAuthSummary, type LaunchCheck } from './launchChecks'
 
 describe('runLaunchChecks', () => {
   it('keeps native RPC string rejections useful instead of replacing them with a generic failure', async () => {
@@ -87,5 +87,25 @@ describe('runLaunchChecks', () => {
       'Usage timed out.',
       'Startup checks reached their overall time limit.',
     ])
+  })
+})
+
+describe('startup warnings after a later scan', () => {
+  // Owner, 6 December 2026: Codex and Grok Build were signed out at launch, "Scan again" found them
+  // signed in, and the yellow notice must go with it.
+  const checks: LaunchCheck[] = [
+    { id: 'auth:rt-codex', label: 'Checking Codex sign-in', state: 'warning', detail: 'Warning: Codex: sign-in required' },
+    { id: 'auth:rt-grok', label: 'Checking Grok Build sign-in', state: 'warning', detail: 'Warning: Grok Build: sign-in required' },
+    { id: 'models:rt-grok', label: 'Loading Grok Build models', state: 'failed', detail: 'provider_unavailable: runtime model catalog is unavailable' },
+    { id: 'storage', label: 'Opening storage', state: 'warning', detail: 'Disk is nearly full' },
+  ] as LaunchCheck[]
+  it('drops a sign-in or model warning once that agent reads as signed in', () => {
+    const now = [{ id: 'rt-codex', provider: 'codex', authState: 'signed_in' }, { id: 'rt-grok', provider: 'grok', authState: 'authenticated' }]
+    expect(openLaunchProblems(checks, now).map((check) => check.id)).toEqual(['storage'])
+    expect(launchWarningsFor(checks, now)).toEqual(['Disk is nearly full'])
+  })
+  it('keeps them while the agent is still signed out or unknown', () => {
+    const now = [{ id: 'rt-codex', provider: 'codex', authState: 'signed_out' }, { id: 'rt-grok', provider: 'grok' }]
+    expect(openLaunchProblems(checks, now).map((check) => check.id)).toEqual(['auth:rt-codex', 'auth:rt-grok', 'models:rt-grok', 'storage'])
   })
 })

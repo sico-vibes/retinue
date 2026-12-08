@@ -554,9 +554,16 @@
 .activity-summary-toggle:hover, .activity-summary.open .activity-summary-toggle { color: var(--text-1); background: var(--surface-hover); }
 .activity-summary-toggle .typing { transform: scale(.8); }
 /* Each clause with its icon, dots between them; the hover surface gets real room (owner, 3 December 2026). */
-.activity-summary-toggle { height: auto; min-height: 28px; padding: 4px 10px 4px 8px; gap: 8px; }
-.activity-summary-clauses { min-width: 0; display: inline-flex; align-items: center; flex-wrap: wrap; column-gap: 0; row-gap: 2px; }
-.activity-summary-clause { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+/* Issue #11: one line, never two. The live step's words give up space first (ellipsis), then
+   the counts; the timer and the chevron stay whole. The full text is the clauses' title. */
+.activity-summary-toggle { height: 28px; max-width: 100%; min-width: 0; padding: 0 10px 0 8px; gap: 8px; overflow: hidden; }
+.activity-summary-toggle > svg { flex: 0 0 auto; }
+.activity-summary-toggle .working-step { flex: 0 1000 auto; overflow: hidden; }
+.activity-summary-toggle .working-mark { min-width: 0; }
+.activity-summary-toggle .lattice-loader__label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.activity-summary-toggle .lattice-loader__timer { flex: 0 0 auto; }
+.activity-summary-clauses { flex: 0 1 auto; min-width: 0; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.activity-summary-clause { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; vertical-align: middle; }
 .activity-summary-sep { margin: 0 2px; color: var(--text-3); white-space: pre; }
 .activity-summary-clause > svg { flex: 0 0 auto; opacity: .8; }
 .activity-summary-clause.is-failed { color: var(--status-danger-text); }
@@ -680,13 +687,15 @@
 /* The update arrow at the profile row's right (owner, 9 November 2026). */
 
 /* Back to the latest message (owner, 14 November 2026): sits centred just above the composer. */
-.jump-latest { position: absolute; z-index: 1; left: 50%; top: -38px; width: 32px; height: 32px; display: grid; place-items: center; padding: 0; color: var(--text-1); border: 1px solid var(--border-strong, var(--border)); border-radius: var(--corner); background: var(--surface-raised, var(--surface-2)); box-shadow: var(--shadow-sm, 0 2px 8px rgb(0 0 0 / .18)); transform: translateX(-50%); cursor: pointer; animation: jump-latest-in 160ms ease-out; }
+/* Issue #14: a plain button. Centred with margins (no transform), always mounted, and shown or
+   hidden by opacity alone, so it never slides or moves under the pointer. */
+.jump-latest { position: absolute; z-index: 1; left: 0; right: 0; margin-inline: auto; top: -38px; width: 32px; height: 32px; display: grid; place-items: center; padding: 0; color: var(--text-1); border: 1px solid var(--border-strong, var(--border)); border-radius: var(--corner); background: var(--surface-raised, var(--surface-2)); box-shadow: var(--shadow-sm, 0 2px 8px rgb(0 0 0 / .18)); cursor: pointer; opacity: 0; pointer-events: none; transition: opacity 120ms ease-out; }
+.jump-latest.is-shown { opacity: 1; pointer-events: auto; }
 .jump-latest:hover { background: var(--surface-selected-strong); }
 .jump-latest:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 /* Owner, 3 December 2026: the button never sits on top of an open menu, popover or dialog. */
 :has(> .composer-box [aria-expanded="true"]) > .jump-latest, body:has([role="dialog"], [role="menu"], [role="listbox"], .sheet-backdrop) .jump-latest { display: none; }
-@keyframes jump-latest-in { from { opacity: 0; transform: translate(-50%, 6px); } }
-@media (prefers-reduced-motion: reduce) { .jump-latest { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .jump-latest { transition: none; } }
 
 /* Coloured replies (owner, 14 November 2026, after OpenCode's terminal): headings,
    inline code, bold and ==highlights== each get their own ink so the important parts
