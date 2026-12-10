@@ -4,6 +4,16 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-10 · UI · Theme kits: specificity, designme's forced radius, and auditing every page
+
+- **A kit rule lost to a look's own rule.** Stone light's `.team-row.selected` beat `:root[data-kit="uilibrary"] .bot-row.selected`. Fix: write kit selectors at least as specific as the look's (`:is(.bot-row.selected, .bot-row.team-row.selected, …)`). Check a kit rule in Stone and Haze, light and dark, before calling it done.
+- **designme's CSS squares every corner** (`border-radius: 0 !important` unless `data-style` is soft or studio) and draws a hairline frame. A vendored designme part inside Retinue needs `border-radius: var(--dm-r-card) !important` and its own tone variables (`--dm-bnx-m/-c/-f/-bg`) set in `flairBanner.css`.
+- **Page banners** (`FlairBanner`, only while an installed theme is on) have no close button: they are part of the page (owner, 10 December 2026). The drawing comes from `flairArt.tsx` (`drawScene` of boxes, floors, lines and dotted routes, scaled to fill 240 by 160; the designme CSS animates `dm-ln`, `dm-gd`, `dm-pl`, `dm-z`). Settings banners live in `pageBanners.tsx` and carry the page intro, which `flairBanner.css` hides under them.
+- **Field labels with icons**: use `FieldLabel` (icon picked from the label's words). Tooltip text from `HelpTip` renders in a portal on `document.body`, so a test reads `document.body.textContent`, not the view's.
+- **The preview's `web.*` cases** sat in the vault and channel handler that only `vault.*`/`channel.*` reached, so `web.status` answered `{}`. When a fixture case seems ignored, check which prefix routes to its function (`fixtureBridge.ts` around line 1200).
+- **Auditing every page**: a Playwright script at 1920 by 1080 that clicks each settings nav entry, scrolls `.settings-content` (not the nav) and flags text whose rects overflow or wrap (count text-node rects, not `line-height: normal`) catches clipping and wrapping a look at screenshots misses. Ellipsis on one-line previews and `.sr-only` text are expected findings.
+- **Never run `cargo fmt --all`** in this repository to tidy a diff: the tree is not rustfmt-clean and it rewrote 221 files.
+
 ## 2026-12-04 · UI · A floating card must take the width of the row it sits on
 
 - **Symptom:** the coding-agent updates card (and its "Updated claude and codex." note) was wider than the sidebar's bottom row and ran past the sidebar's edge into the conversations column.
