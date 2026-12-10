@@ -8,21 +8,21 @@
  * Source: https://uilibrary.dev (free components, MIT; see LICENSE.md beside this file). No Pro block is used.
  */
 :root[data-kit="uilibrary"] {
-  --ul-bg: #f6f6f7;
+  --ul-bg: #ffffff;
   --ul-surface: #ffffff;
-  --ul-surface-2: #ededef;
-  --ul-surface-3: #e0e0e4;
+  --ul-surface-2: #f3f3f3;
+  --ul-surface-3: #e8e8e8;
   --ul-raised: #ffffff;
-  --ul-fg: #111113;
-  --ul-fg-2: #55555c;
-  --ul-fg-3: #85858d;
-  --ul-line: rgb(17 17 19 / .1);
-  --ul-line-strong: rgb(17 17 19 / .2);
-  --ul-accent: #111113;
+  --ul-fg: #0a0a0a;
+  --ul-fg-2: #5b5b5f;
+  --ul-fg-3: #8e8e93;
+  --ul-line: rgb(10 10 10 / .08);
+  --ul-line-strong: rgb(10 10 10 / .16);
+  --ul-accent: #0a0a0a;
   --ul-accent-fg: #ffffff;
-  --ul-accent-soft: rgb(17 17 19 / .06);
-  --ul-danger: #b3261e;
-  --ul-danger-soft: rgb(179 38 30 / .1);
+  --ul-accent-soft: rgb(10 10 10 / .05);
+  --ul-danger: #c0362c;
+  --ul-danger-soft: #fbe9e7;
   --ul-success: #1d7a46;
   --ul-success-soft: rgb(29 122 70 / .1);
   --ul-warning: #9a6a00;
@@ -33,6 +33,7 @@
   --ul-edge-focus: 0 0 0 1px var(--ul-fg-3), 0 1px 2px rgb(17 17 19 / .06);
   --ul-shadow-2: 0 12px 32px -6px rgb(19 20 23 / .14), 0 2px 6px rgb(19 20 23 / .06), 0 0 0 .5px rgb(19 20 23 / .08);
   --ul-shadow-3: 0 28px 64px -12px rgb(19 20 23 / .22), 0 6px 16px rgb(19 20 23 / .07), 0 0 0 .5px rgb(19 20 23 / .08);
+  --ul-tile: calc(var(--corner) * 1.6);
   --ul-h-sm: 28px;
   --ul-h-md: 32px;
   --ul-h-lg: 40px;
@@ -45,19 +46,19 @@
   --ul-dur-spring: 380ms;
 }
 :root[data-kit="uilibrary"][data-theme="dark"] {
-  --ul-bg: #111112;
-  --ul-surface: #141416;
-  --ul-surface-2: #222225;
-  --ul-surface-3: #2c2c30;
-  --ul-raised: #333337;
-  --ul-fg: #ededee;
-  --ul-fg-2: #a3a3a6;
-  --ul-fg-3: #7a7a7e;
-  --ul-line: rgb(255 255 255 / .1);
-  --ul-line-strong: rgb(255 255 255 / .18);
-  --ul-accent: #ededee;
-  --ul-accent-fg: #111113;
-  --ul-accent-soft: rgb(255 255 255 / .07);
+  --ul-bg: #0a0a0a;
+  --ul-surface: #0a0a0a;
+  --ul-surface-2: #171717;
+  --ul-surface-3: #232323;
+  --ul-raised: #2a2a2a;
+  --ul-fg: #fafafa;
+  --ul-fg-2: #a1a1a6;
+  --ul-fg-3: #71717a;
+  --ul-line: rgb(255 255 255 / .08);
+  --ul-line-strong: rgb(255 255 255 / .16);
+  --ul-accent: #fafafa;
+  --ul-accent-fg: #0a0a0a;
+  --ul-accent-soft: rgb(255 255 255 / .06);
   --ul-danger: #ff8d85;
   --ul-danger-soft: rgb(255 141 133 / .14);
   --ul-success: #5cc98d;
@@ -104,8 +105,8 @@
 @media (hover: hover) and (pointer: fine) { :root[data-kit="uilibrary"] .toggle:not(.on):hover { background: var(--ul-fg-2); } }
 
 /* Segmented control (segmented-control.module.css): a filled track with a raised thumb under the chosen option. */
-:root[data-kit="uilibrary"] .density-control { padding: 3px; gap: 0; border: 0; border-radius: var(--corner); background: var(--ul-surface-2); box-shadow: 0 0 0 1px var(--ul-line); }
-:root[data-kit="uilibrary"] .density-control > button { height: 26px; padding: 0 13px; border: 0; border-radius: calc(var(--corner) * .7); background: transparent; color: var(--ul-fg-2); font-weight: 450; transition: color var(--ul-dur-base) var(--ul-ease-out), background-color var(--ul-dur-base) var(--ul-ease-out), box-shadow var(--ul-dur-base) var(--ul-ease-out), transform var(--ul-dur-spring) var(--ul-spring-snappy); }
+:root[data-kit="uilibrary"] .density-control { padding: 3px; gap: 0; border: 0; border-radius: 999px; background: var(--ul-surface-2); box-shadow: none; }
+:root[data-kit="uilibrary"] .density-control > button { height: 26px; padding: 0 13px; border: 0; border-radius: 999px; background: transparent; color: var(--ul-fg-2); font-weight: 450; transition: color var(--ul-dur-base) var(--ul-ease-out), background-color var(--ul-dur-base) var(--ul-ease-out), box-shadow var(--ul-dur-base) var(--ul-ease-out), transform var(--ul-dur-spring) var(--ul-spring-snappy); }
 :root[data-kit="uilibrary"] .density-control > button.active { background: var(--ul-raised); color: var(--ul-fg); font-weight: 600; box-shadow: var(--ul-shadow-1), 0 0 0 .5px var(--ul-line); }
 :root[data-kit="uilibrary"] .density-control > button:active { transform: scale(.97); }
 @media (hover: hover) and (pointer: fine) { :root[data-kit="uilibrary"] .density-control > button:not(.active):hover { color: var(--ul-fg); } }
@@ -131,20 +132,62 @@
 :root[data-kit="uilibrary"] .settings-nav button:is([aria-current="page"], .active, [aria-selected="true"]) { background: var(--ul-surface-2); color: var(--ul-fg); font-weight: 500; }
 
 /* Card (card.module.css): grouping by fill and a half-pixel edge, not a hard 1px line. */
-:root[data-kit="uilibrary"] :is(.proposal-card, .plan-card) { border: 0; background: var(--ul-surface); box-shadow: var(--ul-edge); }
-:root[data-kit="uilibrary"] .settings-card { border: 0; background: var(--ul-surface); box-shadow: var(--ul-edge); }
+:root[data-kit="uilibrary"] :is(.proposal-card, .plan-card) { border: 0; border-radius: var(--ul-tile); background: var(--ul-surface-2); box-shadow: none; overflow: hidden; }
+:root[data-kit="uilibrary"] .proposal-head { border-bottom-color: var(--ul-line); }
+:root[data-kit="uilibrary"] .settings-card { border: 0; border-radius: var(--ul-tile); background: var(--ul-surface-2); box-shadow: none; }
 :root[data-kit="uilibrary"] .settings-card > .settings-row + .settings-row { border-top-color: var(--ul-line); }
 
 /* Tooltip (tooltip.module.css): ink on the accent, small and quick. */
 :root[data-kit="uilibrary"] :is(.tooltip-portal, [role="tooltip"]) { border: 0; background: var(--ul-accent); color: var(--ul-accent-fg); box-shadow: var(--ul-shadow-2); }
 
 /* Retinue's own parts, drawn to the same footprint. */
-:root[data-kit="uilibrary"] .message-bubble-wrap .message-bubble { background: var(--ul-surface-2); box-shadow: none; }
-:root[data-kit="uilibrary"] .composer, :root[data-kit="uilibrary"] .composer-box { box-shadow: var(--ul-edge), var(--ul-shadow-1); }
 :root[data-kit="uilibrary"] ::selection { background: color-mix(in oklab, var(--ul-fg) 18%, transparent); }
+
+/* The main window, drawn to UI Library's own site: a white (or ink) ground, grey fill tiles, pills for
+   choices, an ink pill for the one main action, and a short ink bar beside the row that is open. */
+:root[data-kit="uilibrary"] :is(.sidebar, .conversations-panel) { border-color: var(--ul-line); }
+:root[data-kit="uilibrary"] .sidebar-search { border: 0; border-radius: 999px; background: var(--ul-surface-2); box-shadow: none; }
+:root[data-kit="uilibrary"] .sidebar-view-switch { padding: 3px; gap: 0; border: 0; border-radius: 999px; background: var(--ul-surface-2); }
+:root[data-kit="uilibrary"] .sidebar-view-switch > button { border: 0; border-radius: 999px; color: var(--ul-fg-2); transition: background-color var(--ul-dur-base) var(--ul-ease-out), color var(--ul-dur-base) var(--ul-ease-out); }
+:root[data-kit="uilibrary"] .sidebar-view-switch > button[aria-pressed="true"] { background: var(--ul-accent); color: var(--ul-accent-fg); box-shadow: none; }
+:root[data-kit="uilibrary"] :is(.bot-row, .convo-row) { transition: background-color var(--ul-dur-fast) var(--ul-ease-out); }
+:root[data-kit="uilibrary"] :is(.bot-row.selected, .bot-row.team-row.selected, .convo-row.active) { background: var(--ul-surface-2); box-shadow: none; }
+:root[data-kit="uilibrary"] .bot-row { position: relative; }
+:root[data-kit="uilibrary"] :is(.bot-row.selected:not(.drop-after), .convo-row.active)::after { content: ""; position: absolute; left: -5px; top: 50%; width: 2px; height: 18px; border-radius: 999px; background: var(--ul-fg); transform: translateY(-50%); }
+@media (hover: hover) and (pointer: fine) { :root[data-kit="uilibrary"] :is(.bot-row:not(.selected), .convo-row:not(.active)):hover { background: var(--ul-accent-soft); } }
+:root[data-kit="uilibrary"] .convo-new-split { gap: 2px; }
+:root[data-kit="uilibrary"] :is(.convo-new, .convo-new-pick) { border: 0; background: var(--ul-accent); color: var(--ul-accent-fg); font-weight: 500; transition: transform var(--ul-dur-spring) var(--ul-spring-snappy), background-color var(--ul-dur-fast) var(--ul-ease-out); }
+:root[data-kit="uilibrary"] .convo-new { border-radius: 999px calc(var(--corner) * .6) calc(var(--corner) * .6) 999px; }
+:root[data-kit="uilibrary"] .convo-new-pick { border-radius: calc(var(--corner) * .6) 999px 999px calc(var(--corner) * .6); color: color-mix(in oklab, var(--ul-accent-fg) 70%, var(--ul-accent)); }
+:root[data-kit="uilibrary"] .convo-new:only-child { border-radius: 999px; }
+:root[data-kit="uilibrary"] :is(.convo-new, .convo-new-pick):hover:not(:disabled) { border: 0; background: color-mix(in oklab, var(--ul-accent) 86%, var(--ul-bg)); color: var(--ul-accent-fg); }
+:root[data-kit="uilibrary"] :is(.convo-new, .convo-new-pick):active:not(:disabled) { transform: scale(.97); }
+:root[data-kit="uilibrary"] .convo-filter { border: 0; border-radius: 999px; background: var(--ul-surface-2); }
+
+/* Conversation: grey tiles for what a bot says, an ink tile for what the owner says, a composer on a soft lift. */
+:root[data-kit="uilibrary"] .message-bubble { border-radius: var(--ul-tile); background: var(--ul-surface-2); box-shadow: none; }
+:root[data-kit="uilibrary"] .message-action-shell.user .message-bubble { background: var(--ul-accent); color: var(--ul-accent-fg); }
+:root[data-kit="uilibrary"] .composer-box { border: 0; border-radius: var(--ul-tile); background: var(--ul-surface); box-shadow: var(--ul-edge), 0 8px 24px -12px rgb(10 10 10 / .18); }
+:root[data-kit="uilibrary"][data-theme="dark"] .composer-box { background: var(--ul-surface-2); box-shadow: 0 0 0 .5px var(--ul-line-strong), 0 12px 32px -12px rgb(0 0 0 / .6); }
+:root[data-kit="uilibrary"] .composer-pill { border: 0; border-radius: 999px; transition: background-color var(--ul-dur-fast) var(--ul-ease-out); }
+@media (hover: hover) and (pointer: fine) { :root[data-kit="uilibrary"] .composer-pill:hover { background: var(--ul-surface-3); } }
+:root[data-kit="uilibrary"] .composer-icon-button { border-radius: 999px; }
+:root[data-kit="uilibrary"] :is(.proposal-actions, .cli-updates) :is(.primary-button, .secondary-button, .ghost-button, .danger-button) { border-radius: 999px; }
+:root[data-kit="uilibrary"] .cli-updates { border: 0; border-radius: var(--ul-tile); background: var(--ul-surface); box-shadow: var(--ul-shadow-3); }
+:root[data-kit="uilibrary"] :is(.chat-header strong, .blob-page-heading, h1, h2) { letter-spacing: -.015em; }
 
 @media (prefers-reduced-motion: reduce) {
   :root[data-kit="uilibrary"] :is(.primary-button, .secondary-button, .ghost-button, .danger-button, .icon-button, .toggle, .toggle > *, .density-control > button) { transition-duration: 0ms; }
   :root[data-kit="uilibrary"] .menu-surface { animation: none; }
   :root[data-kit="uilibrary"] :is(.primary-button, .secondary-button, .ghost-button, .danger-button, .icon-button):active { transform: none; }
 }
+
+/* Usage: the activity block is one grey tile; the chosen figure and the chosen range sit raised in it, on pills. */
+:root[data-kit="uilibrary"] .analytics-activity { border: 0; border-radius: var(--ul-tile); background: var(--ul-surface-2); }
+:root[data-kit="uilibrary"] .analytics-card { border-radius: calc(var(--ul-tile) * .8); transition: background-color var(--ul-dur-fast) var(--ul-ease-out); }
+:root[data-kit="uilibrary"] .analytics-card[aria-pressed="true"] { background: var(--ul-raised); box-shadow: var(--ul-shadow-1), 0 0 0 .5px var(--ul-line); }
+:root[data-kit="uilibrary"] .analytics-switch { padding: 3px; border-radius: 999px; background: var(--ul-surface-3); }
+:root[data-kit="uilibrary"] .analytics-switch > button { border-radius: 999px; }
+:root[data-kit="uilibrary"] .analytics-switch > button[aria-pressed="true"] { background: var(--ul-raised); color: var(--ul-fg); box-shadow: var(--ul-shadow-1); }
+:root[data-kit="uilibrary"] .blob-page-header .analytics-switch { background: var(--ul-surface-2); }
+:root[data-kit="uilibrary"] .analytics-cards { padding: 6px 6px 0; gap: 6px; }
