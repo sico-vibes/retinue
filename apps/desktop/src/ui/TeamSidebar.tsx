@@ -1,6 +1,8 @@
 // Bot-first sidebar (Phase 1A, owner decision 29 October 2026): one list of
 // bots, the CEO pinned on top. Bots work in every project; a bot's
 // conversations are grouped by project in its conversations panel.
+import type { ConversationNavigation } from './sidebarOrder'
+import type { Ref } from 'react'
 import { ProfessionalSidebar, type ProDevices } from './ProfessionalSidebar'
 import { localRemoteSidebar, previewSidebarPlace, useWorkMode } from './workMode'
 import { useQueueWaiting, type QueueWaiting } from './queueOverview'
@@ -187,7 +189,7 @@ export type TeamSidebarActions = {
   onOpenRuntimeSettings: () => void
 }
 
-export function TeamSidebar({ agents, projects, sessions, runtimes, runtimeLogos = false, sidebarModel = false, botLock = false, connected, now, pinnedIds, unreadSessionIds, approvalSessionIds, selectedAgentId, onOpenSearch, actions, banner, machines, proDevices, onOpenSubbot, selectedSessionId, onOpenConversation, onStartInProject, canCreate = true, onOpenTeam, teamOpen = false, onHire, onAskCeo, remoteCount = 0 }: {
+export function TeamSidebar({ agents, projects, sessions, runtimes, runtimeLogos = false, sidebarModel = false, botLock = false, connected, now, pinnedIds, unreadSessionIds, approvalSessionIds, selectedAgentId, onOpenSearch, actions, banner, machines, proDevices, navigationRef, onOpenSubbot, selectedSessionId, onOpenConversation, onStartInProject, canCreate = true, onOpenTeam, teamOpen = false, onHire, onAskCeo, remoteCount = 0 }: {
   /** Local | Remote sidebar: how many linked devices the Remote side lists. */
   remoteCount?: number
   /** Opens the Team page: the hiring list (or who works where). */
@@ -226,6 +228,7 @@ export function TeamSidebar({ agents, projects, sessions, runtimes, runtimeLogos
   pinnedIds: string[]
   unreadSessionIds: ReadonlySet<string>
   approvalSessionIds: ReadonlySet<string>
+  navigationRef?: Ref<() => ConversationNavigation[]>
   selectedAgentId: string | null
   onOpenSearch: () => void
   actions: TeamSidebarActions
@@ -455,7 +458,7 @@ export function TeamSidebar({ agents, projects, sessions, runtimes, runtimeLogos
       <span>Search</span><kbd aria-hidden="true">Ctrl K</kbd>
     </button>
     {banner}
-    <nav className="sidebar-scroll" aria-label={Nouns} data-tour="roster">{pro && onOpenConversation && onStartInProject ? <ProfessionalSidebar agents={agents} projects={projects} sessions={sessions} runtimes={runtimes} selectedSessionId={selectedSessionId ?? null} approvalSessionIds={approvalSessionIds} canCreate={connected && canCreate} onOpenConversation={onOpenConversation} onStartInProject={onStartInProject} onCreateProject={actions.onCreateProject} devices={proDevices} /> : <>
+    <nav className="sidebar-scroll" aria-label={Nouns} data-tour="roster">{pro && onOpenConversation && onStartInProject ? <ProfessionalSidebar navigationRef={navigationRef} agents={agents} projects={projects} sessions={sessions} runtimes={runtimes} selectedSessionId={selectedSessionId ?? null} approvalSessionIds={approvalSessionIds} canCreate={connected && canCreate} onOpenConversation={onOpenConversation} onStartInProject={onStartInProject} onCreateProject={actions.onCreateProject} devices={proDevices} /> : <>
       <div role="tree" aria-label={Nouns}>
       {manager && <section className="team-group manager-group" aria-label="CEO">
         <div className="team-group-rows">{withSubbots(manager)}</div>

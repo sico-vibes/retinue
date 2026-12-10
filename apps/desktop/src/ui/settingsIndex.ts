@@ -68,6 +68,7 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { page: 'Speech', group: 'Microphone', label: 'Dictation', keywords: 'microphone voice talk' },
   { page: 'Speech', group: 'Microphone', label: 'Transcription engine', keywords: 'cloud on device local' },
   { page: 'Speech', group: 'Speech model', label: 'Speech model', keywords: 'download size language' },
+  { page: 'Keyboard', group: 'Composer', label: 'Send and open the next waiting chat', keywords: 'send and next approval question waiting ctrl enter cmd' },
   { page: 'Keyboard', group: 'Keyboard shortcuts', label: 'Shortcut list', keywords: 'keyboard shortcuts ctrl slash sheet' },
   { page: 'Keyboard', group: 'Keyboard shortcuts', label: 'Keyboard shortcuts', keywords: 'keybinding keys hotkey rebind quick switcher terminal' },
   { page: 'Companion', group: 'Window', label: 'Show companion', keywords: 'floating avatar desktop' },

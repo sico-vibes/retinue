@@ -7,8 +7,8 @@ import { PROVIDER_GUIDES } from './providerGuides'
 import { helpTipBubble, viewText } from './testSelect'
 
 vi.mock('../blob/BlobCanvas', () => ({ BlobCanvas: () => <div aria-label="Retinue onboarding companion" /> }))
-const mocks = vi.hoisted(() => ({ rpc: vi.fn() }))
-vi.mock('../tauri', () => ({ rpc: mocks.rpc }))
+const mocks = vi.hoisted(() => ({ rpc: vi.fn(), listen: vi.fn(async () => () => undefined) }))
+vi.mock('../tauri', () => ({ rpc: mocks.rpc, listenForDaemonEvents: mocks.listen }))
 import { FirstRunOnboarding } from './FirstRunOnboarding'
 import { setThemeStyle } from '../blob/retinue'
 
@@ -18,8 +18,10 @@ let host: HTMLDivElement | null = null
 function mount(props: Partial<React.ComponentProps<typeof FirstRunOnboarding>> = {}) {
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
   const complete = vi.fn()
-  act(() => root!.render(<FirstRunOnboarding runtimes={[]} scanning={false} error={null} onScan={vi.fn()} onCreate={vi.fn(async () => null)} onFinish={complete} onSaveName={vi.fn()} {...props} />))
-  return { complete, host }
+  const defaults = { runtimes: [], scanning: false, error: null, onScan: vi.fn(), onCreate: vi.fn(async () => null), onFinish: complete, onSaveName: vi.fn() }
+  const render = (next: typeof props = {}) => root!.render(<FirstRunOnboarding {...defaults} {...props} {...next} />)
+  act(() => render())
+  return { complete, host, render }
 }
 function button(name: string) { return [...(host?.querySelectorAll('button') ?? [])].find((item) => item.textContent?.includes(name))! }
 function input(value: string, label: string) {
@@ -77,8 +79,48 @@ describe('FirstRunOnboarding', () => {
     host = null
 
     const missing = mount({ initialStep: 1, runtimes: [] })
-    expect(missing.host.querySelectorAll('.onboarding-runtime')).toHaveLength(3)
+    expect(missing.host.querySelectorAll('.onboarding-runtime')).toHaveLength(5)
+    expect([...missing.host.querySelectorAll('.onboarding-install')].map((item) => item.getAttribute('aria-label'))).toEqual(['Install Claude Code', 'Install Codex', 'Install OpenCode', 'Install Antigravity', 'Install Grok Build'])
     expect(missing.host.querySelector('[data-provider="claude"]')?.textContent).toContain('Not found on this Windows device')
+  })
+
+  it('asks before installing the displayed publisher release, then rescans', async () => {
+    const onScan = vi.fn()
+    mocks.rpc.mockImplementation(async (method: string) => {
+      if (method === 'runtime.install.plan') return { plan: {
+        provider: 'codex', displayName: 'Codex', mode: 'manage', version: '1.2',
+        sourceHost: 'github.com', bytes: 1_000_000, digestPrefix: '9f2c41ab07de',
+        digestAlgorithm: 'sha256', target: 'Retinue/agents/codex', supported: true,
+        installed: { version: null, damaged: false }, autoUpdate: false,
+      } }
+      if (method === 'runtime.install') return { jobId: 'new-codex', version: '1.2' }
+      if (method === 'runtime.install.status') return { job: { phase: 'done', version: '1.2' } }
+      throw new Error(method)
+    })
+    const { host: mounted } = mount({ initialStep: 1, onScan })
+    await act(async () => mounted.querySelector<HTMLButtonElement>('[aria-label="Install Codex"]')!.click())
+    expect(mocks.rpc.mock.calls).toEqual([['runtime.install.plan', { provider: 'codex' }]])
+    expect(mounted.querySelector('.agent-install')?.textContent).toContain('github.com')
+    await act(async () => button('Install 1.2').click())
+    expect(mocks.rpc).toHaveBeenCalledWith('runtime.install', { provider: 'codex', confirm: true, version: '1.2', digestPrefix: '9f2c41ab07de' })
+    expect(onScan).toHaveBeenCalledOnce()
+  })
+
+  it('refreshes the model selection when a scan disables the selected coding agent', async () => {
+    const claude: Runtime = { ...runtime, id: 'runtime-claude', provider: 'claude' }
+    mocks.rpc.mockImplementation(async (_method, { runtimeId }) => ({
+      runtimeId, provider: runtimeId === claude.id ? claude.provider : runtime.provider, validated: true, fallback: false,
+      models: [{ id: runtimeId === claude.id ? 'claude-sonnet-5-5' : 'gpt-6-luna', displayName: 'Default model', supportedThinking: [], serviceTiers: [], isDefault: true }],
+    }))
+    const onCreate = vi.fn(async () => null)
+    const { render } = mount({ initialStep: 2, runtimes: [runtime, claude], onCreate })
+    await act(async () => undefined)
+    expect(mocks.rpc).toHaveBeenCalledWith('runtime.models', { runtimeId: runtime.id })
+
+    await act(async () => render({ runtimes: [{ ...runtime, disabled: true }, claude] }))
+    expect(mocks.rpc).toHaveBeenLastCalledWith('runtime.models', { runtimeId: claude.id })
+    await act(async () => button('Create CEO').click())
+    expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({ runtimeId: claude.id, model: 'claude-sonnet-5-5' }))
   })
 
   it('shows each OpenCode gateway state from the normalized runtime record', () => {

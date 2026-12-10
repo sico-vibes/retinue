@@ -1405,7 +1405,7 @@ describe('blob roster and editor', () => {
     expect(indicator?.textContent).toContain('Waiting for a free working slot for Codex')
   })
 
-  it.each(['steer', 'queue'] as const)('uses the %s preference and Ctrl+Enter sends the other way', async (mode) => {
+  it.each(['steer', 'queue'] as const)('uses the %s preference and Ctrl+Shift+Enter sends the other way', async (mode) => {
     const working = session({ id: 'session-codex', runtimeId: 'runtime-codex', agentId: 'agent-codex', state: 'working', messages: [{ role: 'user', content: 'Work' }] })
     configure(snapshot({ sessions: [working, ...sessions.filter(s => s.id !== working.id)] }))
     h.getActiveSession.mockResolvedValue(working.id)
@@ -1424,7 +1424,7 @@ describe('blob roster and editor', () => {
     await view.settle()
     expect(h.rpc).toHaveBeenCalledWith(mode === 'steer' ? 'session.steer' : 'session.queue.add', mode === 'steer' ? { sessionId: working.id, text: 'First follow-up' } : { clientMessageId: expect.stringMatching(/^m-/), sessionId: working.id, text: 'First follow-up' })
     await typeInto(textarea, 'Other way')
-    await act(async () => { textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true })) })
+    await press(textarea, 'Enter', { ctrlKey: true, shiftKey: true })
     await view.settle()
     expect(h.rpc).toHaveBeenCalledWith(mode === 'steer' ? 'session.queue.add' : 'session.steer', mode === 'steer' ? { clientMessageId: expect.stringMatching(/^m-/), sessionId: working.id, text: 'Other way' } : { sessionId: working.id, text: 'Other way' })
     // The preference lives in Settings (owner, 1 November 2026): the composer has no second control for it.
@@ -1508,6 +1508,52 @@ describe('blob roster and editor', () => {
     await view.settle()
     expect(h.rpc).toHaveBeenCalledWith('session.model.update', { sessionId: 'session-claude', planMode: false })
     expect(h.rpc).toHaveBeenCalledWith('session.prompt', { sessionId: 'session-claude', text: 'Approved. Go ahead and implement the plan.' })
+  })
+
+  it.each([
+    ['enter', { ctrlKey: true }],
+    ['ctrl+enter', { metaKey: true, shiftKey: true }],
+  ] as const)('sends and wraps to the first waiting row with %s configured', async (shortcut, keys) => {
+    const origin = session({ id: `send-next-origin-${shortcut}`, runtimeId: 'runtime-claude', agentId: 'agent-claude', title: 'Send from here', state: 'idle', messages: [{ id: 'origin-message', role: 'user', content: 'Start here.' }] })
+    const waiting = ['first', 'second'].map((id, index) => session({
+      id, runtimeId: origin.runtimeId, agentId: origin.agentId, title: id + ' waiting chat',
+      state: 'waiting_permission', updatedAt: new Date(Date.now() - index * 60_000).toISOString(),
+      messages: [{ id: id + '-message', role: 'user', content: 'Check this.' }],
+    }))
+    configure(snapshot({ sessions: [waiting[1], origin, waiting[0]] }))
+    h.getActiveSession.mockResolvedValue(origin.id)
+    withRpc((method) => method === 'settings.get' ? { settings: { 'composer.sendShortcut': shortcut } } : undefined)
+    const view = startApp()
+    await view.settle()
+    await click(view.host.querySelector('.convo-open[title="Send from here"]'))
+    await view.settle()
+    expect(view.host.querySelector('.convo-row.active')?.textContent).toContain('Send from here')
+    h.setActiveSession.mockClear()
+    const textarea = view.host.querySelector<HTMLTextAreaElement>('.composer-box textarea')!
+    expect(textarea.value).toBe('')
+    await press(textarea, 'Enter', keys)
+    expect(h.setActiveSession).not.toHaveBeenCalled()
+    await typeInto(textarea, 'Run the tests.')
+    await press(textarea, 'Enter', { ...keys, isComposing: true })
+    expect(h.rpc).not.toHaveBeenCalledWith('session.prompt', expect.anything())
+    await press(textarea, 'Enter', keys)
+    await view.settle()
+    expect(h.rpc).toHaveBeenCalledWith('session.prompt', expect.objectContaining({ sessionId: origin.id, text: 'Run the tests.' }))
+    expect(h.setActiveSession).toHaveBeenLastCalledWith('first')
+    expect(view.host.querySelector('.convo-row.active')?.textContent).toContain('first waiting chat')
+  })
+
+  it('sends and stays when no conversation in the list needs attention', async () => {
+    configure()
+    const view = startApp()
+    await view.settle()
+    h.setActiveSession.mockClear()
+    const textarea = view.host.querySelector<HTMLTextAreaElement>('.composer-box textarea')!
+    await typeInto(textarea, 'Run the tests.')
+    await press(textarea, 'Enter', { ctrlKey: true })
+    await view.settle()
+    expect(h.rpc).toHaveBeenCalledWith('session.prompt', expect.objectContaining({ sessionId: 'session-claude', text: 'Run the tests.' }))
+    expect(h.setActiveSession).not.toHaveBeenCalled()
   })
 
   it('completes an @mention from the picker and opens the project step', async () => {

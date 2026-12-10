@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { platform as hostPlatform } from '../transport/platform'
 import { thisDevice } from './platformCopy'
-import { Check, Copy, Search } from 'lucide-react'
+import { Check, Copy, Download, Search } from 'lucide-react'
 import { BlobCanvas } from '../blob/BlobCanvas'
 import type { Agent, Runtime } from '../types'
 import { Select } from './Select'
 import { PROVIDER_GUIDES } from './providerGuides'
 import { ProviderLogo, providerBrand } from './providerBrand'
 import { runtimeAuthSummary } from './launchChecks'
-import { CheckAgainButton } from './ScanRecovery'
+import { runtimeUsable } from './rosterSelectors'
+import { AgentInstallDialog, INSTALL_PROVIDERS } from './AgentInstall'
 import { SignInHelp } from './SignInHelp'
 import { friendlyError, reasonText } from './errorCopy'
 import { previewBackupImport, rpc, selectBackupImportPath } from '../tauri'
@@ -27,6 +28,8 @@ import { agentColorHex, previewHex } from './agentColor'
 import { createDraft, type AgentDraft } from './agentForm'
 import { useEntityNoun } from './vocabulary'
 import type { ThemeStyle } from './appearance'
+
+const ONBOARDING_PROVIDERS = ['claude', 'codex', 'opencode', 'antigravity', 'grok'] as const satisfies readonly (typeof INSTALL_PROVIDERS)[number][]
 
 /** Phase 4: a second machine starts from a template of the first. Sign-ins and secrets never travel in it. */
 export function ImportTemplate({ onImported }: { onImported: () => void }) {
@@ -68,9 +71,11 @@ export function FirstRunOnboarding({ runtimes, scanning, error, onScan, onCreate
   const [step, setStep] = useState<number>(initialStep ?? -1)
   const [pickedLook, setPickedLook] = useState<ThemeStyle | null>(null)
   const [name, setName] = useState('')
+  const [installing, setInstalling] = useState<(typeof ONBOARDING_PROVIDERS)[number] | null>(null)
+  const availableRuntimes = runtimes.filter((runtime) => !runtime.disabled)
   // The first bot is a full draft, so its look, colour, role and description are chosen here, not later.
   // Onboarding sets up the CEO: the one bot that runs the team.
-  const [draft, setDraft] = useState<AgentDraft>(() => ({ ...createDraft(runtimes, null), name: 'CEO', color: 'violet', approvalMode: 'auto' }))
+  const [draft, setDraft] = useState<AgentDraft>(() => ({ ...createDraft(availableRuntimes, null), name: 'CEO', color: 'violet', approvalMode: 'auto' }))
   const [models, setModels] = useState<CatalogModel[]>([])
   const [modelLoading, setModelLoading] = useState(false)
   const [modelError, setModelError] = useState<string | null>(null)
@@ -90,10 +95,15 @@ export function FirstRunOnboarding({ runtimes, scanning, error, onScan, onCreate
     if (celebrationTimer.current !== null) window.clearTimeout(celebrationTimer.current)
     celebrationTimer.current = null
   }, [step])
-  useEffect(() => { if (!draft.runtimeId && runtimes[0]) setDraft((current) => ({ ...current, runtimeId: runtimes[0].id })) }, [draft.runtimeId, runtimes])
+  const selectedRuntime = availableRuntimes.find((runtime) => runtime.id === draft.runtimeId)
+  const runtimeId = selectedRuntime?.id ?? availableRuntimes.find(runtimeUsable)?.id ?? availableRuntimes[0]?.id ?? ''
+  useEffect(() => {
+    if (draft.runtimeId !== runtimeId) {
+      setDraft((current) => ({ ...current, runtimeId, model: null }))
+    }
+  }, [draft.runtimeId, runtimeId])
   const finish = () => { onFinish(); }
   const continueName = (skip = false) => { onSaveName(skip ? '' : name.trim().slice(0, 40)); setStep(1) }
-  const selectedRuntime = runtimes.find((runtime) => runtime.id === draft.runtimeId)
   useEffect(() => {
     if (step !== 2 || !selectedRuntime) { setModels([]); setModelLoading(false); setModelError(null); return }
     let cancelled = false
@@ -142,31 +152,29 @@ export function FirstRunOnboarding({ runtimes, scanning, error, onScan, onCreate
     <div className="onboarding-progress" role="group" aria-label={'Step ' + (step + 2) + ' of 4'}>{[-1, 0, 1, 2].map((index) => <span key={index} className={index === step ? 'active' : index < step ? 'done' : ''} />)}</div>
     {step === -1 && <section className="onboarding-step look-step"><h1 id="onboarding-title" tabIndex={-1} ref={headingRef}>Choose your look</h1><p>Pick how Retinue looks and feels. You can switch any time in Settings.</p><LookPicker value={pickedLook} onChange={chooseLook} label="App look" /><LookPreview look={pickedLook} /><div className="onboarding-actions"><button className="primary-button" disabled={!pickedLook} onClick={() => setStep(0)}>Continue</button></div></section>}
     {step === 0 && <section className="onboarding-step"><h1 id="onboarding-title" tabIndex={-1} ref={headingRef}>What should we call you?</h1><p>This name stays on this device.</p><label className="onboarding-field">Your name<input ref={nameRef} className="text-input" value={name} maxLength={40} onChange={(event) => setName(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && name.trim()) continueName() }} /></label><div className="onboarding-actions"><button className="ghost-button" onClick={() => setStep(-1)}>Back</button><button className="ghost-button" onClick={() => continueName(true)}>Skip</button><button className="primary-button" disabled={!name.trim()} onClick={() => continueName()}>Continue</button></div></section>}
-    {step === 1 && <section className="onboarding-step"><h1 id="onboarding-title" tabIndex={-1} ref={headingRef}>Coding agents</h1><p>Retinue checks which coding agents are installed on this device.</p><div className="onboarding-runtimes" aria-live="polite" aria-busy={scanning || undefined}>{scanning && runtimes.length === 0 && <Skeleton variant="row" lines={3} />}{(['claude', 'codex', 'opencode'] as const).map((provider) => {
-      const guide = PROVIDER_GUIDES[provider]
-      const providerName = providerBrand(provider).name
+    {step === 1 && <section className="onboarding-step"><h1 id="onboarding-title" tabIndex={-1} ref={headingRef}>Coding agents</h1><p>Retinue checks which coding agents are installed on this device.</p><div className="onboarding-runtimes" aria-live="polite" aria-busy={scanning || undefined}>{scanning && runtimes.length === 0 ? <Skeleton variant="row" lines={5} /> : ONBOARDING_PROVIDERS.map((provider) => {
+      const guide = provider === 'antigravity' ? null : PROVIDER_GUIDES[provider]
+      const providerName = provider === 'grok' ? 'Grok Build' : providerBrand(provider).name
       const matches = runtimes.filter((runtime) => runtime.provider.toLowerCase() === provider)
       const found = matches.length > 0
-      const notSignedIn = matches.some((runtime) => runtimeAuthSummary(runtime).state === 'unauthenticated')
+      const disabled = found && matches.every((runtime) => runtime.disabled)
+      const notSignedIn = !disabled && matches.some((runtime) => runtimeAuthSummary(runtime).state === 'unauthenticated')
       const status = found ? matches.map((runtime) => [runtime.version ?? 'Version unavailable', runtimeAuthSummary(runtime).label].join(' · ')).join(', ') : `Not found on ${thisDevice(hostPlatform().os)}`
       return <article key={provider} className={`onboarding-runtime ${found ? 'found' : 'missing'}`} data-provider={provider}>
         <div className="onboarding-runtime-row">
           <ProviderLogo provider={provider} size={22} />
           <div className="onboarding-runtime-copy">
             <strong>{providerName}</strong>
-            <small>{status}{found && (guide.versionCheckCommand
+            <small>{status}{found && guide && (guide.versionCheckCommand
               ? <HelpTip align="start" text={<>To check the version yourself, run <code>{guide.versionCheckCommand}</code>. <a className="onboarding-doc-link" href={guide.versionDocsUrl ?? guide.docsUrl}>Version docs</a></>} />
               : <HelpTip align="start" text={<span className="onboarding-version-note" role="note">Version check command not confirmed; see <a className="onboarding-doc-link" href={guide.docsUrl}>the official docs</a>.</span>} />)}</small>
           </div>
-          {found && <span className={`onboarding-runtime-state ${notSignedIn ? 'warn' : 'ok'}`}>{notSignedIn ? 'Sign-in needed' : <><Check size={12} aria-hidden="true" />Ready</>}</span>}
-          <CheckAgainButton compact name={providerName} found={found} scanning={scanning} onScan={onScan} />
+          {found ? <span className={`onboarding-runtime-state ${notSignedIn ? 'warn' : 'ok'}`}>{disabled ? 'Off in Settings' : notSignedIn ? 'Sign-in needed' : <><Check size={12} aria-hidden="true" />Ready</>}</span> : <button type="button" className="secondary-button small onboarding-install" aria-label={`Install ${providerName}`} disabled={scanning} onClick={() => setInstalling(provider)}><Download size={14} aria-hidden="true" />Install…</button>}
         </div>
-        {!found && <SignInHelp provider={provider} mode="install" onChecked={onScan} />}
         {notSignedIn && <SignInHelp provider={provider} runtimeId={matches[0]?.id} onChecked={onScan} />}
-        {!found && <div className="onboarding-guide-block"><small>{guide.installSummary}</small>{guide.installCommands.map((item) => <div className="onboarding-command" key={item.label}><span>{item.label}</span><code>{item.command}</code>{copyButton(item.command, 'Copy ' + providerName + ' install command for ' + item.label)}<a className="onboarding-doc-link" href={item.docsUrl ?? guide.installDocsUrl}>Docs</a></div>)}</div>}
-        {notSignedIn && <div className="onboarding-guide-block"><small>{guide.signInSummary}</small><div className="onboarding-command"><span>Sign in</span><code>{guide.signInCommand}</code>{copyButton(guide.signInCommand, 'Copy ' + providerName + ' sign-in command')}<a className="onboarding-doc-link" href={guide.signInDocsUrl}>Docs</a></div></div>}
+        {notSignedIn && guide && <div className="onboarding-guide-block"><small>{guide.signInSummary}</small><div className="onboarding-command"><span>Sign in</span><code>{guide.signInCommand}</code>{copyButton(guide.signInCommand, 'Copy ' + providerName + ' sign-in command')}<a className="onboarding-doc-link" href={guide.signInDocsUrl}>Docs</a></div></div>}
       </article>
-    })}</div>{copyNotice && <p role="status" className="onboarding-notice">{copyNotice}</p>}{friendlyScanError && <p role="alert">{friendlyScanError.title}{friendlyScanError.detail ? ' ' + friendlyScanError.detail : ''}</p>}<div className="onboarding-actions split"><button className="ghost-button" onClick={() => setStep(0)}>Back</button><button className="secondary-button" onClick={onScan} disabled={scanning}><Search size={14} />{scanning ? 'Scanning…' : 'Scan again'}</button>{runtimes.length ? <button className="primary-button" onClick={() => setStep(2)}>Continue</button> : <button className="primary-button" onClick={finish}>Continue without an agent</button>}</div></section>}
+    })}</div>{copyNotice && <p role="status" className="onboarding-notice">{copyNotice}</p>}{friendlyScanError && <p role="alert">{friendlyScanError.title}{friendlyScanError.detail ? ' ' + friendlyScanError.detail : ''}</p>}<div className="onboarding-actions split"><button className="ghost-button" onClick={() => setStep(0)}>Back</button><button className="secondary-button" onClick={onScan} disabled={scanning}><Search size={14} />{scanning ? 'Scanning…' : 'Scan again'}</button>{availableRuntimes.length ? <button className="primary-button" onClick={() => setStep(2)}>Continue</button> : <button className="primary-button" onClick={finish}>Continue without an agent</button>}</div></section>}
     {step === 2 && <section className="onboarding-step onboarding-bot-step"><h1 id="onboarding-title" tabIndex={-1} ref={headingRef}>Meet your CEO</h1><p>It plans the work with you and asks before it creates anything. You can change all of this later.</p>
       <div className="onboarding-bot-layout">
         <div className="onboarding-bot-look">
@@ -174,7 +182,7 @@ export function FirstRunOnboarding({ runtimes, scanning, error, onScan, onCreate
         </div>
         <div className="onboarding-bot-fields">
           <label className="onboarding-field">Name<input className="text-input" value={draft.name} maxLength={40} onChange={(event) => setDraft({ ...draft, name: event.target.value })} onKeyDown={(event) => { if (event.key === 'Enter' && ready) { event.preventDefault(); void create() } }} /></label>
-          <label className="onboarding-field">Coding agent<Select ariaLabel="Coding agent" variant="field" value={draft.runtimeId} onChange={(value) => setDraft({ ...draft, runtimeId: value, model: null })} options={runtimes.map((runtime) => ({ value: runtime.id, label: providerBrand(runtime.provider).name, provider: runtime.provider }))} /></label>
+          <label className="onboarding-field">Coding agent<Select ariaLabel="Coding agent" variant="field" value={draft.runtimeId} onChange={(value) => setDraft({ ...draft, runtimeId: value, model: null })} options={availableRuntimes.map((runtime) => ({ value: runtime.id, label: providerBrand(runtime.provider).name, provider: runtime.provider }))} /></label>
           <label className="onboarding-field">Model{modelLoading
             ? <div className="onboarding-model-loading" role="status" aria-busy="true" aria-label="Loading models"><Skeleton variant="row" lines={1} /><span className="sr-only">Loading verified models…</span></div>
             : <Select ariaLabel="Model" variant="field" searchable={8} searchPlaceholder="Search models" placeholder="Choose a model" value={draft.model ?? ''} disabled={!!modelError || models.length === 0} onChange={(value) => setDraft({ ...draft, model: value || null })} options={models.map((model, index) => ({ value: model.id, label: model.displayName, ...(model.group && model.group !== models[index - 1]?.group ? { group: model.group } : {}) }))} />}</label>
@@ -186,5 +194,5 @@ export function FirstRunOnboarding({ runtimes, scanning, error, onScan, onCreate
       <ImportTemplate onImported={finish} />
       <div className="onboarding-actions split"><button className="ghost-button" disabled={creating} onClick={() => setStep(1)}>Back</button><button className="primary-button" onClick={() => void create()} disabled={creating || !ready}>{creating ? 'Setting up…' : celebrated ? 'Ready' : 'Create CEO'}</button></div>
     </section>}
-  </section></main>
+  </section>{installing && <AgentInstallDialog provider={installing} found={false} onClose={() => setInstalling(null)} onChanged={onScan} />}</main>
 }
