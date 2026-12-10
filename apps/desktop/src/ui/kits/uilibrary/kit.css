@@ -191,3 +191,48 @@
 :root[data-kit="uilibrary"] .analytics-switch > button[aria-pressed="true"] { background: var(--ul-raised); color: var(--ul-fg); box-shadow: var(--ul-shadow-1); }
 :root[data-kit="uilibrary"] .blob-page-header .analytics-switch { background: var(--ul-surface-2); }
 :root[data-kit="uilibrary"] .analytics-cards { padding: 6px 6px 0; gap: 6px; }
+
+/* Settings, page by page (owner's polish pass, 10 December 2026): one rhythm, one tile, one field. */
+:root[data-kit="uilibrary"] { --ul-toggle-off: #d9d9de; }
+:root[data-kit="uilibrary"][data-theme="dark"] { --ul-toggle-off: #3a3a40; }
+:root[data-kit="uilibrary"] .toggle:not(.on) { background: var(--ul-toggle-off); }
+@media (hover: hover) and (pointer: fine) { :root[data-kit="uilibrary"] .toggle:not(.on):not(:disabled):hover { background: color-mix(in oklab, var(--ul-toggle-off) 80%, var(--ul-fg)); } }
+:root[data-kit="uilibrary"] .toggle:not(.on) > :is(i, b, span) { background: #ffffff; }
+/* A disabled main action reads as resting, not as a muddy ink. */
+:root[data-kit="uilibrary"] .primary-button:disabled { background: var(--ul-surface-3); color: var(--ul-fg-3); opacity: 1; }
+/* The page scrolls under a soft edge instead of a hard cut below the title. */
+:root[data-kit="uilibrary"] .settings-content { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 14px); mask-image: linear-gradient(to bottom, transparent 0, #000 14px); }
+/* One gap between groups on every page. */
+:root[data-kit="uilibrary"] .appearance-page { gap: 0; }
+:root[data-kit="uilibrary"] .settings-content .settings-group { margin-top: 28px; }
+:root[data-kit="uilibrary"] .settings-group-head { margin-bottom: 8px; }
+/* Keys are raised caps, not outlines. */
+:root[data-kit="uilibrary"] .settings-kbd { border: 0; border-radius: calc(var(--corner) * .6); background: var(--ul-raised); color: var(--ul-fg); box-shadow: var(--ul-edge); }
+/* Lists that were outlined cards become tiles; search fields become pills. */
+:root[data-kit="uilibrary"] .skill-row { border: 0; border-radius: var(--ul-tile); background: var(--ul-surface-2); }
+:root[data-kit="uilibrary"] .memory-about { border-radius: var(--ul-tile); background: var(--ul-surface-2); padding: 14px 16px 16px; }
+:root[data-kit="uilibrary"] .memory-search { height: var(--ul-h-md); border: 0; border-radius: 999px; padding: 0 16px; background: var(--ul-surface-2); }
+:root[data-kit="uilibrary"] .memory-search:focus-visible { box-shadow: var(--ul-edge-focus); }
+:root[data-kit="uilibrary"] .speech-model-row + .speech-model-row { border-top: 1px solid var(--ul-line); }
+:root[data-kit="uilibrary"] .speech-model-use { border: 0; border-radius: 999px; background: transparent; }
+:root[data-kit="uilibrary"] .speech-model-tag { border-radius: 999px; background: var(--ul-raised); box-shadow: var(--ul-edge); }
+
+/* Tasks and Schedules: columns are grey tiles, the things in them are raised white cards, chips are pills. */
+:root[data-kit="uilibrary"] :is(.delegate-backlog, .delegate-bots, .schedules-empty) { border: 0; border-radius: var(--ul-tile); background: var(--ul-surface-2); }
+:root[data-kit="uilibrary"] :is(.delegate-draft, .delegate-lane, .delegate-scheduled-card, .schedule-card, .schedules-template) { border: 0; border-radius: calc(var(--ul-tile) * .75); background: var(--ul-raised); box-shadow: var(--ul-shadow-1), 0 0 0 .5px var(--ul-line); }
+:root[data-kit="uilibrary"] .delegate-chip { border: 0; border-radius: 999px; background: var(--ul-surface-2); }
+:root[data-kit="uilibrary"] :is(.schedule-idea, .schedule-overview-open) { border: 0; border-radius: 999px; background: var(--ul-surface-2); }
+:root[data-kit="uilibrary"] :is(.schedule-mode, .schedule-check) { border: 0; border-radius: calc(var(--ul-tile) * .75); background: var(--ul-surface-2); }
+:root[data-kit="uilibrary"] .delegate-empty { border: 0; border-radius: calc(var(--ul-tile) * .75); background: var(--ul-raised); }
+@media (hover: hover) and (pointer: fine) { :root[data-kit="uilibrary"] :is(.delegate-draft, .schedules-template, .delegate-scheduled-card):hover { box-shadow: var(--ul-shadow-2); } }
+
+/* Dialog forms: every field is one filled shape; a select reads as a field, not loose text. */
+:root[data-kit="uilibrary"] .new-project-field :is(input, textarea), :root[data-kit="uilibrary"] .project-setup-script { border: 0; border-radius: calc(var(--ul-tile) * .7); background: var(--ul-surface-2); }
+:root[data-kit="uilibrary"] .new-project-field input { height: var(--ul-h-md); border-radius: 999px; padding: 0 14px; }
+:root[data-kit="uilibrary"] .new-project-field .select-trigger { width: 100%; height: var(--ul-h-md); padding: 0 12px 0 14px; justify-content: space-between; border-radius: 999px; background: var(--ul-surface-2); }
+:root[data-kit="uilibrary"] .new-project-field > span { color: var(--ul-fg-2); font-weight: 500; }
+:root[data-kit="uilibrary"] input[type="checkbox"]:checked { background: var(--ul-accent); border-color: var(--ul-accent); }
+:root[data-kit="uilibrary"] .message-search-scope button { border: 0; border-radius: 999px; background: transparent; color: var(--ul-fg-2); }
+:root[data-kit="uilibrary"] .message-search-scope { margin: 10px 16px 0; padding: 3px; gap: 2px; border-radius: 999px; background: var(--ul-surface-2); width: max-content; }
+:root[data-kit="uilibrary"] .message-search-scope button.active { background: var(--ul-raised); color: var(--ul-fg); box-shadow: var(--ul-edge); }
+:root[data-kit="uilibrary"] .theme-pack-card { border: 0; border-radius: calc(var(--ul-tile) * .75); background: var(--ul-raised); box-shadow: var(--ul-shadow-1), 0 0 0 .5px var(--ul-line); }

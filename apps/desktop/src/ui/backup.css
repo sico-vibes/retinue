@@ -19,3 +19,5 @@
 .backup-conflict .mono { font-family: var(--font-mono); }
 .backup-conflict .select-root, .backup-conflict > :last-child { flex: 0 0 200px; }
 .backup-parts { display: grid; margin-bottom: 4px; }
+/* The switch rows sit inside the section's own padding, so they drop theirs: every row lines up with the other pages. */
+.backup-parts .settings-row { padding-inline: 0; }
