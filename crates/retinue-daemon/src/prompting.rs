@@ -580,7 +580,7 @@ pub(crate) async fn session_prompt_impl(st: &AppState, p: Value, origin: PromptO
                 StatusCode::INTERNAL_SERVER_ERROR,
             )
         })?;
-        turns.insert(sid.clone(), turn.clone());
+        admit_turn(st, &mut turns, &sid, &turn);
         drop(turns);
         // 21 November 2026: a new turn ends any follow-up suggestion the
         // composer was showing, and cancels one still being written.

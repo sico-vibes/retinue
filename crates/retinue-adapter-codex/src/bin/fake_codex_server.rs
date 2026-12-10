@@ -176,6 +176,12 @@ fn main() {
             "turn/start" => {
                 turn += 1;
                 let tid = format!("turn-{turn}");
+                if mode == "noise" {
+                    // T4 (10 December 2026) test seam: a CLI that reports its
+                    // failure as plain text instead of its protocol.
+                    println!("this is not json: the provider printed a failure");
+                    let _ = io::stdout().flush();
+                }
                 let thread_id = params["threadId"].as_str().unwrap_or("thread-1");
                 active_turns.insert(thread_id.to_owned(), tid.clone());
                 let input_text = params["input"][0]["text"].as_str().unwrap_or("");

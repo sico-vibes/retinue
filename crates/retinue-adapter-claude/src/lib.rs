@@ -25,6 +25,9 @@ use tokio::{
 use uuid::Uuid;
 
 const STDERR_TAIL_LIMIT: usize = 8 * 1024;
+/// How much of a line that is not JSON is kept for the timeout diagnostic
+/// (10 December 2026, reliability T4).
+const UNPARSED_LINE_LIMIT: usize = 240;
 
 async fn capture_stderr_tail(
     mut stderr: tokio::process::ChildStderr,
@@ -283,6 +286,10 @@ struct Conn {
     active_turn_id: Mutex<Option<String>>,
     context_window: Mutex<ClaudeContextWindow>,
     stderr_tail: Arc<Mutex<String>>,
+    // 10 December 2026 (reliability T4): how many stdout lines were not JSON,
+    // and the last of them, bounded. Only `diagnostic()` reads these.
+    unparsed_lines: std::sync::atomic::AtomicU32,
+    unparsed_tail: Mutex<String>,
     api_retry_count: std::sync::atomic::AtomicU32,
     api_retry_http_status_seen: AtomicBool,
     api_retry_connection_failure: AtomicBool,
@@ -867,6 +874,8 @@ impl ClaudeAdapter {
             active_turn_id: Mutex::new(None),
             context_window: Mutex::new(ClaudeContextWindow::default()),
             stderr_tail: stderr_tail.clone(),
+            unparsed_lines: std::sync::atomic::AtomicU32::new(0),
+            unparsed_tail: Mutex::new(String::new()),
             api_retry_count: std::sync::atomic::AtomicU32::new(0),
             api_retry_http_status_seen: AtomicBool::new(false),
             api_retry_connection_failure: AtomicBool::new(false),
@@ -966,6 +975,13 @@ impl ClaudeAdapter {
                         let _ = reader.events.send(AgentEvent::ContextChanged { reason: ContextChangeReason::Compaction, context_lost: false }).await;
                         schedule_context_usage(reader.clone()).await;
                     } else if v["type"].as_str() == Some("result") { schedule_context_usage(reader.clone()).await; }
+                } else {
+                    // T4 (10 December 2026): a line that is not JSON is kept,
+                    // bounded, as the only evidence a CLI printed its failure
+                    // as text. `diagnostic()` hands it to the timeout detail.
+                    reader.unparsed_lines.fetch_add(1, Ordering::Relaxed);
+                    let mut tail = reader.unparsed_tail.lock().await;
+                    *tail = line.chars().take(UNPARSED_LINE_LIMIT).collect();
                 }
             }
             let _ = stderr_capture.await;
@@ -1214,7 +1230,16 @@ impl AgentAdapter for ClaudeAdapter {
         if c.launch_options.env != q.exec_options.env { changed_fields.push("customEnv"); }
         if instruction_changed { changed_fields.push("instruction hash"); }
         let options_changed = !changed_fields.is_empty();
-        if options_changed {
+        // T3 (10 December 2026): a Claude process that died between turns (a
+        // crash, an OOM kill, a dead pipe) is replaced before the prompt, in the
+        // shape Codex and the ACP adapters already use inside `prompt`. Writing
+        // into the dead pipe failed every later turn and kept the dead handle
+        // installed until the app restarted.
+        let process_exited = c.closed.load(Ordering::SeqCst) || {
+            let mut child = c.child.lock().await;
+            matches!(child.try_wait(), Ok(Some(_)))
+        };
+        if options_changed || process_exited {
             let runtime = c.runtime.clone(); let cwd = c.cwd.clone(); let events = c.event_sender.clone();
             let provider_id = if has_delivered_prompt {
                 Some(c.provider_id.lock().await.clone().ok_or_else(|| AdapterError::Unsupported("Claude resume identity is unavailable for changed execution options".into()))?)
@@ -1226,9 +1251,24 @@ impl AgentAdapter for ClaudeAdapter {
             let _ = c.process_tree.terminate();
             let _ = c.child.lock().await.kill().await;
             let snapshot_changed = has_delivered_prompt && instruction_changed;
-            c = self.start(&runtime, &cwd, provider_id.as_deref(), events, &h.session_id, &q.exec_options, snapshot_changed, desired_hash.clone()).await.map_err(|error| {
-                let action = if has_delivered_prompt { "resume" } else { "start a fresh session" };
-                AdapterError::Unsupported(format!("Claude could not {action} after changing {}: {error}", changed_fields.join(", ")))
+            let started = self.start(&runtime, &cwd, provider_id.as_deref(), events.clone(), &h.session_id, &q.exec_options, snapshot_changed, desired_hash.clone()).await;
+            // A process that died keeps its provider session; when the provider no
+            // longer has it, the prompt continues on a fresh session exactly as
+            // Codex's `resume_after_crash` does. A changed option keeps its old
+            // refusal, so that outcome stays what the window was told to expect.
+            let restarted = match started {
+                Err(AdapterError::ResumeRejected | AdapterError::ResumeFailed(_)) if process_exited && !options_changed => {
+                    self.start(&runtime, &cwd, None, events, &h.session_id, &q.exec_options, true, desired_hash.clone()).await
+                }
+                other => other,
+            };
+            c = restarted.map_err(|error| {
+                if process_exited && !options_changed {
+                    AdapterError::Process(format!("Claude process had stopped and could not be restarted: {error}"))
+                } else {
+                    let action = if has_delivered_prompt { "resume" } else { "start a fresh session" };
+                    AdapterError::Unsupported(format!("Claude could not {action} after changing {}: {error}", changed_fields.join(", ")))
+                }
             })?;
             self.sessions.lock().await.insert(h.session_id.clone(), c.clone());
         }
@@ -1312,9 +1352,13 @@ impl AgentAdapter for ClaudeAdapter {
             }
         };
         let stderr_tail = conn.stderr_tail.lock().await.clone();
+        let unparsed_lines = conn.unparsed_lines.load(Ordering::Relaxed);
+        let unparsed_tail = conn.unparsed_tail.lock().await.clone();
         Some(AgentDiagnostic {
             process_running,
             stderr_tail: (!stderr_tail.trim().is_empty()).then_some(stderr_tail),
+            unparsed_lines,
+            unparsed_tail: (!unparsed_tail.trim().is_empty()).then_some(unparsed_tail),
             api_retry_count: match conn.api_retry_count.load(Ordering::Relaxed) {
                 0 => None,
                 retries => Some(retries),

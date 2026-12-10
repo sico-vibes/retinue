@@ -7260,9 +7260,10 @@ impl Storage {
                 },
                 failure_class.filter(|class| matches!(*class, "provider_error" | "permission_denied" | "cancelled" | "timeout" | "budget_stop" | "config_unsupported" | "other")),
                 // `failure_class_v2` has no CHECK constraint, so the classes
-                // added after the original column (`context`, and the
-                // `unauthenticated` class for an expired CLI sign-in) live here.
-                failure_class.filter(|class| matches!(*class, "context" | "unauthenticated"))
+                // added after the original column (`context`, the
+                // `unauthenticated` class for an expired CLI sign-in, and
+                // `process_error` for a provider process that died) live here.
+                failure_class.filter(|class| matches!(*class, "context" | "unauthenticated" | "process_error"))
             ],
         )?;
         if matches!(state, "completed" | "error" | "cancelled") {
@@ -8093,7 +8094,7 @@ impl Storage {
             v["partial"] = json!(true);
             return Ok(v);
         }
-        let mut turns=query_jsons(c,"SELECT json_object('id',t.id,'state',t.state,'createdAt',t.created_at,'completedAt',t.completed_at,'recoveryHandled',json(CASE WHEN json_extract(t.data,'$.recoveryHandled')=1 THEN 'true' ELSE 'false' END),'failureClass',COALESCE(t.failure_class_v2,t.failure_class),'failureMessage',CASE COALESCE(t.failure_class_v2,t.failure_class) WHEN 'context' THEN 'Context window is full. Start a new conversation.' WHEN 'timeout' THEN 'The provider stopped making progress before the turn completed.' WHEN 'permission_denied' THEN 'A required permission was denied.' WHEN 'cancelled' THEN 'The turn was cancelled.' WHEN 'budget_stop' THEN 'The turn stopped because an applicable budget was reached.' WHEN 'config_unsupported' THEN 'Requested execution settings were unsupported.' WHEN 'provider_error' THEN 'The provider reported a turn error.' WHEN 'other' THEN 'The turn could not be completed.' ELSE NULL END,'delivery',json_extract(t.data,'$.delivery'),'plan',json(json_extract(t.data,'$.plan'))) FROM turns t WHERE t.session_id=?1 ORDER BY t.created_at",id)?;
+        let mut turns=query_jsons(c,"SELECT json_object('id',t.id,'state',t.state,'createdAt',t.created_at,'completedAt',t.completed_at,'recoveryHandled',json(CASE WHEN json_extract(t.data,'$.recoveryHandled')=1 THEN 'true' ELSE 'false' END),'failureClass',COALESCE(t.failure_class_v2,t.failure_class),'failureMessage',CASE COALESCE(t.failure_class_v2,t.failure_class) WHEN 'context' THEN 'Context window is full. Start a new conversation.' WHEN 'timeout' THEN 'The provider stopped making progress before the turn completed.' WHEN 'permission_denied' THEN 'A required permission was denied.' WHEN 'cancelled' THEN 'The turn was cancelled.' WHEN 'budget_stop' THEN 'The turn stopped because an applicable budget was reached.' WHEN 'config_unsupported' THEN 'Requested execution settings were unsupported.' WHEN 'provider_error' THEN 'The provider reported a turn error.' WHEN 'other' THEN 'The turn could not be completed.' WHEN 'process_error' THEN 'The coding agent stopped unexpectedly.' ELSE NULL END,'delivery',json_extract(t.data,'$.delivery'),'plan',json(json_extract(t.data,'$.plan'))) FROM turns t WHERE t.session_id=?1 ORDER BY t.created_at",id)?;
         // A failed turn's detail, one turn at a time with the turn id as a bound
         // value. Written as a correlated subquery inside the statement above,
         // SQLite cannot seek the partial `idx_app_events_turn_error` index for it

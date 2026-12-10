@@ -242,6 +242,11 @@ struct AppState {
     adapters: Arc<Adapters>,
     sessions: Arc<Mutex<HashMap<String, ActiveSession>>>,
     active_turns: Arc<Mutex<HashMap<String, String>>>,
+    /// P-03 (10 December 2026): one wake for an idle event forwarder when a turn
+    /// is admitted to `active_turns`, so it can sleep on its channel instead of
+    /// polling the session's SQLite state every 100 ms. `notify_waiters` wakes
+    /// every forwarder that is currently asleep; each re-reads its own session.
+    turn_admitted: Arc<tokio::sync::Notify>,
     denied_turns: Arc<Mutex<HashSet<String>>>,
     accepted_turns: Arc<Mutex<HashSet<String>>>,
     session_gates: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
@@ -855,6 +860,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         adapters,
         sessions: Arc::new(Mutex::new(HashMap::new())),
         active_turns: Arc::new(Mutex::new(HashMap::new())),
+        turn_admitted: Arc::new(tokio::sync::Notify::new()),
         denied_turns: Arc::new(Mutex::new(HashSet::new())),
         accepted_turns: Arc::new(Mutex::new(HashSet::new())),
         session_gates: Arc::new(Mutex::new(HashMap::new())),

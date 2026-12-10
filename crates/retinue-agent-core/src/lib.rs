@@ -1459,6 +1459,13 @@ pub struct AgentDiagnostic {
     pub api_retry_count: Option<u32>,
     pub api_retry_http_status_seen: bool,
     pub api_retry_connection_failure: bool,
+    /// 10 December 2026 (reliability T4): how many stdout lines the reader could
+    /// not parse as the provider's protocol, and the last of them (bounded by
+    /// the adapter). A CLI that prints its failure as text produced no event at
+    /// all, so this is the only evidence the timeout detail can carry. The field
+    /// is transient: the daemon sanitizes it before persistence.
+    pub unparsed_lines: u32,
+    pub unparsed_tail: Option<String>,
 }
 
 /// How a provider applies a changed model to a conversation that already has

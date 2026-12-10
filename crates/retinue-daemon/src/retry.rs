@@ -583,15 +583,22 @@ pub fn note_failure(st: &AppState, session_id: &str, turn: &str, class: &str, me
         return;
     }
     let lower = message.to_ascii_lowercase();
-    let crashed = class == "process_error" || message.starts_with("provider process unavailable:") || ["process exited", "app-server exited", "stream disconnected", "stream closed unexpectedly", "transport closed"].iter().any(|needle| lower.contains(needle));
+    let crashed = class == "process_error"
+        || message.starts_with("provider process unavailable:")
+        || ["process exited", "app-server exited", "stream disconnected", "stream closed unexpectedly", "transport closed"].iter().any(|needle| lower.contains(needle));
     if crashed {
         let _ = st.db.watchdog_interrupted(session_id);
         let _ = st.db.merge_turn_data(turn,&json!({"watchdogCrashed":true,"watchdogInterrupted":true}));
     }
     if st.db.turn_data(turn).ok().is_some_and(|data| data["hint"].is_object()) { return; }
     let value = serde_json::from_str::<Value>(message).unwrap_or_else(|_| json!({"message":message}));
+    // T7 (10 December 2026): a silence timeout is not an overload signal. It was
+    // mapped onto the overloaded retry, so one stuck turn was continued three
+    // times at 5/10/20 s ("Please continue.") before the owner saw the failure —
+    // about 17 minutes for a turn that had already hung. A structured provider
+    // signal and a process failure keep their retries.
     let hint = retinue_agent_core::recovery::provider_recovery(&value).or_else(|| {
-        (matches!(class,"process_error" | "timeout") || message.starts_with("provider process unavailable:")).then_some(retinue_agent_core::RecoveryHintKind::Overloaded)
+        (class == "process_error" || message.starts_with("provider process unavailable:")).then_some(retinue_agent_core::RecoveryHintKind::Overloaded)
     });
     if let Some(hint) = hint {
         let seconds = retinue_agent_core::recovery::provider_retry_after(&value, Utc::now().timestamp());

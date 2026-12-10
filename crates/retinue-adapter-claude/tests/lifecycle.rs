@@ -820,3 +820,75 @@ async fn steering_refuses_a_missing_session_and_empty_text() {
     adapter.close_session(&handle).await.unwrap();
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// T3 (10 December 2026): a Claude process that died while idle is replaced by
+/// the next prompt, in the same shape Codex and the ACP adapters already use.
+#[tokio::test]
+async fn a_process_that_died_between_turns_is_restarted_for_the_next_prompt() {
+    let (root, private, audit_path) = paths();
+    let system_root = setup_test_acl(&root);
+    let adapter = ClaudeAdapter::with_test_acl_executable(private, system_root);
+    let rt = runtime(&audit_path, &["--fake-exit-after-turn"]);
+    let (tx, mut rx) = mpsc::channel(32);
+    let handle = adapter
+        .new_session(&rt, NewSessionRequest { session_id: "s-dead-idle".into(), project_path: root.clone(), exec_options: ExecOptions::default() }, tx)
+        .await
+        .unwrap();
+    wait_session_start(&mut rx).await;
+    adapter
+        .prompt(&handle, PromptRequest { attachments: Vec::new(), turn_id: "turn-1".into(), text: "first".into(), exec_options: ExecOptions::default() })
+        .await
+        .unwrap();
+    let seen = events_through_turn(&mut rx).await;
+    assert!(matches!(seen.last(), Some(AgentEvent::TurnCompleted)), "the first turn completes");
+    // The fake exits after its result: the process is gone while the conversation is idle.
+    let mut gone = false;
+    for _ in 0..100 {
+        if adapter.diagnostic(&handle.session_id).await.is_some_and(|diagnostic| diagnostic.process_running == Some(false)) { gone = true; break; }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(gone, "the process exited while idle");
+    // The next prompt restarts it (resuming the provider session) and completes,
+    // instead of failing every later turn against a dead pipe.
+    adapter
+        .prompt(&handle, PromptRequest { attachments: Vec::new(), turn_id: "turn-2".into(), text: "second".into(), exec_options: ExecOptions::default() })
+        .await
+        .unwrap();
+    let seen = events_through_turn(&mut rx).await;
+    assert!(matches!(seen.last(), Some(AgentEvent::TurnCompleted)), "the prompt runs on a fresh process");
+    assert_eq!(adapter.diagnostic(&handle.session_id).await.unwrap().process_running, Some(true));
+    adapter.close_session(&handle).await.unwrap();
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// T3 fallback: when the provider no longer has the session a dead process was
+/// resuming, the prompt continues on a fresh provider session instead of failing.
+#[tokio::test]
+async fn a_dead_process_whose_session_expired_continues_on_a_fresh_one() {
+    let (root, private, audit_path) = paths();
+    let system_root = setup_test_acl(&root);
+    let adapter = ClaudeAdapter::with_test_acl_executable(private, system_root);
+    let rt = runtime(&audit_path, &["--fake-exit-after-turn", "--fake-resume-reject"]);
+    let (tx, mut rx) = mpsc::channel(32);
+    let handle = adapter
+        .new_session(&rt, NewSessionRequest { session_id: "s-dead-expired".into(), project_path: root.clone(), exec_options: ExecOptions::default() }, tx)
+        .await
+        .unwrap();
+    wait_session_start(&mut rx).await;
+    adapter
+        .prompt(&handle, PromptRequest { attachments: Vec::new(), turn_id: "turn-1".into(), text: "first".into(), exec_options: ExecOptions::default() })
+        .await
+        .unwrap();
+    assert!(matches!(events_through_turn(&mut rx).await.last(), Some(AgentEvent::TurnCompleted)));
+    for _ in 0..100 {
+        if adapter.diagnostic(&handle.session_id).await.is_some_and(|diagnostic| diagnostic.process_running == Some(false)) { break; }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    adapter
+        .prompt(&handle, PromptRequest { attachments: Vec::new(), turn_id: "turn-2".into(), text: "second".into(), exec_options: ExecOptions::default() })
+        .await
+        .unwrap();
+    assert!(matches!(events_through_turn(&mut rx).await.last(), Some(AgentEvent::TurnCompleted)), "the prompt runs on a fresh provider session");
+    adapter.close_session(&handle).await.unwrap();
+    let _ = std::fs::remove_dir_all(root);
+}

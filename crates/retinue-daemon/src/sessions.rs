@@ -677,6 +677,48 @@ pub(crate) async fn finish_turn_cancelled(st: &AppState, sid: &str, turn: &str) 
 /// How many warmed-but-untouched conversations are kept active at once.
 pub(crate) const WARM_MAX: usize = 2;
 
+/// T2 (10 December 2026): how long a requested stop may stay unconfirmed before
+/// the turn is finalised as cancelled. `cancel_session_turn_matched` already
+/// bounds the adapter's own cancel at six seconds; this is the backstop for a
+/// cancel that returned Ok but whose terminal event never arrived (a Claude
+/// process that was already gone, a Codex turn id the app-server has forgotten).
+pub(crate) const CANCEL_CONFIRM_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Settle a stop that never produced a terminal event: the turn is recorded
+/// cancelled, the session settles on `cancelled` (never stuck in `cancelling`),
+/// the reservation is released and the provider handle is retired, so the next
+/// message starts a fresh turn. Does nothing when the turn already ended,
+/// another turn is live, or the session left `cancelling` (a confirmed stop, or
+/// a restored one after the provider answered the cancel).
+pub(crate) async fn finish_unconfirmed_cancel(st: &AppState, id: &str, expected_turn: &str) {
+    let gate = gate_for_session(st, id).await;
+    let _guard = gate.lock().await;
+    if session_is_deleted(st, id).await || !session_gate_is_current(st, id, &gate).await { return; }
+    if st.db.session_state(id).ok().flatten().as_deref() != Some("cancelling") { return; }
+    if st.active_turns.lock().await.get(id).map(String::as_str) != Some(expected_turn) { return; }
+    crate::diagnostics::record_failure("unconfirmed_cancel", "no_terminal_event");
+    let _ = st.db.update_turn_outcome(expected_turn, "cancelled", Some("cancelled"));
+    finish_turn_delivery(st, expected_turn, false).await;
+    let _ = st.db.update_session_state(id, "cancelled");
+    let active = st.sessions.lock().await.remove(id);
+    st.active_turns.lock().await.remove(id);
+    if let Ok(summary) = st.db.session_event_summary(id) { st.emit("session.changed", summary).await; }
+    st.emit("turn.cancelled", json!({"sessionId":id,"turnId":expected_turn,"state":"cancelled"})).await;
+    drop(_guard);
+    if let Some(active) = active {
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(2), active.adapter.close_session(&active.handle)).await;
+    }
+    team::after_turn(st, id, Some(expected_turn.to_owned()), "turn.cancelled", None);
+}
+
+fn arm_cancel_watchdog(st: &AppState, id: &str, turn: &str) {
+    let (st, id, turn) = (st.clone(), id.to_owned(), turn.to_owned());
+    tokio::spawn(async move {
+        tokio::time::sleep(CANCEL_CONFIRM_LIMIT).await;
+        finish_unconfirmed_cancel(&st, &id, &turn).await;
+    });
+}
+
 /// Ask one conversation's provider to stop its turn. Shared by `session.cancel`
 /// and by `delegation.cancel`, so stopping an assignment stops exactly the turn
 /// the `session.cancel` RPC would have stopped. A turn still starting has no
@@ -687,10 +729,23 @@ pub(crate) const WARM_MAX: usize = 2;
 /// exactly the order it always has (the pending retry is dropped first).
 pub(crate) async fn cancel_session_turn(st: &AppState, id: &str) -> Result<Value, DispatchError> {
     // Stopping never schedules a retry, and it cancels one already waiting.
-    if !id.is_empty() {
-        retry::cancel_pending(st, id, retry::DeclineReason::Cancelled, false).await;
+    let retry_cancelled = if !id.is_empty() {
+        retry::cancel_pending(st, id, retry::DeclineReason::Cancelled, false).await
+    } else {
+        false
+    };
+    match cancel_session_turn_matched(st, id, None, true).await {
+        Ok(mut value) => {
+            if retry_cancelled { value["retryCancelled"] = json!(true); }
+            Ok(value)
+        }
+        // T2: there was no live turn to stop, but a pending automatic retry was
+        // dropped. That is a real stop and must not read as "nothing happened".
+        Err(error) if retry_cancelled && error.1.code == "not_found" => {
+            Ok(json!({"cancellationRequested":true,"retryCancelled":true}))
+        }
+        Err(error) => Err(error),
     }
-    cancel_session_turn_matched(st, id, None, true).await
 }
 
 /// Stop a conversation's turn only while it is still `expected_turn_id`.
@@ -743,6 +798,7 @@ pub(crate) async fn cancel_session_turn_matched(st: &AppState, id: &str, expecte
             st.db.update_session_state(id, "cancelling").map_err(|e| derr("internal", &e.to_string(), StatusCode::INTERNAL_SERVER_ERROR))?;
             if let Ok(summary) = st.db.session_event_summary(id) { st.emit("session.changed", summary).await; }
             if let Some(active) = active {
+                arm_cancel_watchdog(st, id, expected_turn);
                 Some(tokio::time::timeout(std::time::Duration::from_secs(6), active.adapter.cancel(&active.handle)).await)
             } else {
                 st.starting_cancels.lock().await.insert(expected_turn.to_owned());
@@ -786,6 +842,7 @@ pub(crate) async fn cancel_session_turn_matched(st: &AppState, id: &str, expecte
             Some(active) => {
                 st.db.update_session_state(id, "cancelling").map_err(|e| derr("internal", &e.to_string(), StatusCode::INTERNAL_SERVER_ERROR))?;
                 if let Ok(summary) = st.db.session_event_summary(id) { st.emit("session.changed", summary).await; }
+                if let Some(turn) = live.as_deref() { arm_cancel_watchdog(st, id, turn); }
                 (CancelTarget::Active(Box::new(active)), live)
             }
             None => {
@@ -835,13 +892,24 @@ pub(crate) async fn cancel_session_turn_matched(st: &AppState, id: &str, expecte
         }
         CancelTarget::Active(active) => active,
     };
-    let cancelled = active.adapter.cancel(&active.handle).await;
+    // T2 (10 December 2026): this path awaited the adapter with no bound, unlike
+    // the checked stop above. A provider that never returns left the conversation
+    // in `cancelling` with no timer. The bound is the same six seconds; the
+    // cancelling watchdog settles a stop that returns Ok but never confirms.
+    let cancelled = tokio::time::timeout(std::time::Duration::from_secs(6), active.adapter.cancel(&active.handle)).await;
     if expected.is_some() && !id.is_empty() {
         retry::cancel_pending(st, id, retry::DeclineReason::Cancelled, false).await;
     }
-    if let Err(e) = cancelled {
-        let _ = restore_cancel_state(st, id, &gate).await;
-        return Err(derr("unsupported",&e.to_string(),StatusCode::BAD_REQUEST));
+    match cancelled {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => {
+            let _ = restore_cancel_state(st, id, &gate).await;
+            return Err(derr("unsupported",&e.to_string(),StatusCode::BAD_REQUEST));
+        }
+        Err(_) => {
+            let _ = restore_cancel_state(st, id, &gate).await;
+            return Err(derr("timeout", "The agent did not confirm the stop. The turn may still be running.", StatusCode::REQUEST_TIMEOUT));
+        }
     }
     // Wave 12, part C: the provider confirmed the stop, so everything this turn
     // started is cancelled too. The cascade runs off the gate, after the interrupt.

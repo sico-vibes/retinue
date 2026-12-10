@@ -21,6 +21,17 @@ pub(crate) async fn session_is_deleted(st: &AppState, id: &str) -> bool {
     st.deleted_sessions.lock().await.contains(id)
 }
 
+/// Records a running turn for its conversation and wakes that conversation's
+/// event forwarder (P-03, 10 December 2026). `turns` is the caller's held map
+/// guard, so the admission stays inside the gate that checked the concurrency
+/// limit. A forwarder with no turn running sleeps on this notification; one
+/// that has not registered yet re-reads the map before it sleeps, so the wake
+/// cannot be lost either way.
+pub(crate) fn admit_turn(st: &AppState, turns: &mut HashMap<String, String>, sid: &str, turn: &str) {
+    turns.insert(sid.to_owned(), turn.to_owned());
+    st.turn_admitted.notify_waiters();
+}
+
 pub(crate) async fn restore_cancel_state(st: &AppState, id: &str, gate: &Arc<Mutex<()>>) {
     let _guard = gate.lock().await;
     if session_is_deleted(st, id).await || st.db.session_state(id).ok().flatten().as_deref() != Some("cancelling") { return; }
@@ -240,7 +251,16 @@ pub(crate) async fn forward_events_with_timeouts(
     // A tool call ends the text block before it: the next text starts a new
     // assistant row, so the two blocks never share a paragraph.
     let mut new_block = false;
+    // T1 (10 December 2026): only the channel ending, and only for a turn this
+    // forwarder was already watching before the iteration that saw the end, may
+    // be finalised below. A turn first seen in the closing iteration was
+    // admitted to a connection whose stream had already gone (a replaced
+    // forwarder, a session reopened on a fresh process); its prompt delivery
+    // owns that failure, and an older forwarder must not fail it.
+    let mut channel_ended = false;
+    let mut watched_into_iteration = false;
     loop {
+        let watching_before = watched_turn.is_some();
         // A window that closed while nothing else arrived is written and sent
         // here, before the loop decides what to wait for next.
         if delta_buffer.as_ref().is_some_and(|buffer| buffer.is_due(Instant::now())) {
@@ -362,12 +382,31 @@ pub(crate) async fn forward_events_with_timeouts(
             // No turn is running, so nothing else will carry the text: write it
             // before waiting for the next event.
             flush_delta_buffer(&st, &sid, &mut delta_buffer).await;
-            match tokio::time::timeout(std::time::Duration::from_millis(100), rx.recv()).await {
-                Ok(event) => event,
-                Err(_) => continue,
+            // P-03 (10 December 2026): sleep until there is work, instead of
+            // waking every 100 ms to re-read `active_turns` and the session's
+            // SQLite state. Work is either an event from the provider's channel
+            // or a turn admitted to this conversation. The notification is
+            // armed before the map is read again, so a turn admitted between
+            // the read above and this wait still wakes the loop.
+            let admitted = st.turn_admitted.notified();
+            tokio::pin!(admitted);
+            admitted.as_mut().enable();
+            if st.active_turns.lock().await.contains_key(&sid) { continue; }
+            // Biased, notify first: an admission that lands in the same tick as
+            // the channel's end must be re-read through the loop's own map read
+            // rather than consumed as an event-end, so the timeout machinery
+            // sees the new turn.
+            tokio::select! {
+                biased;
+                _ = &mut admitted => continue,
+                event = rx.recv() => event,
             }
         };
-        let Some(ev) = received else { break; };
+        let Some(ev) = received else {
+            channel_ended = true;
+            watched_into_iteration = watching_before;
+            break;
+        };
         let mut event_guard = Some(gate.lock().await);
         if !session_gate_is_current(&st, &sid, &gate).await
             || session_is_deleted(&st, &sid).await
@@ -968,6 +1007,30 @@ pub(crate) async fn forward_events_with_timeouts(
     // a note out. Nothing is emitted for a turn that wrote no note.
     // Any text still buffered is written first: a clean end loses nothing.
     flush_delta_buffer(&st, &sid, &mut delta_buffer).await;
+    // T1 (10 December 2026): the provider's channel ended while a turn was still
+    // being watched. The adapter's exit report was lost — the ACP sink swallows
+    // every later event once one is refused, a reader task can panic, and a new
+    // adapter can forget the contract — so the turn never received a terminal
+    // event. Left alone, the session stays "working" and refuses every later
+    // message until the app restarts. It is finalised here exactly as an `Error`
+    // event would be, and the dead handle is retired so the next send starts a
+    // fresh process.
+    let watched = watched_turn.take();
+    if channel_ended && watched_into_iteration {
+        if let Some(turn_id) = watched {
+            let still_live = st.active_turns.lock().await.get(&sid).cloned().as_deref() == Some(turn_id.as_str());
+            if still_live {
+                let active = st.sessions.lock().await.remove(&sid);
+                if let Some(active) = active {
+                    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), active.adapter.close_session(&active.handle)).await;
+                }
+                let message = "The agent stopped sending updates, so Retinue closed this turn.";
+                retry::note_failure(&st, &sid, &turn_id, "provider_error", message);
+                finish_turn_failed(&st, &sid, &turn_id, "provider_error", message, Some(message.to_owned()), "error").await;
+                after_provider_failure(&st, &sid, &turn_id, Some(message.to_owned()));
+            }
+        }
+    }
     crate::working_note::announce_clear(&st, &sid).await;
 }
 
