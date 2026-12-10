@@ -19,6 +19,7 @@ import { providerBrand } from './providerBrand'
 import { ProposedPlaybook } from './PlaybookDiff'
 import { AutoMergeSwitch, MergeBranches, MergeProposal } from './MergeProposal'
 import { agentLook } from '../blob/look'
+import { FieldLabel } from './FieldLabel'
 import './proposalCard.css'
 
 type Decision = 'approve' | 'reject'
@@ -178,7 +179,7 @@ export function ProposalCard({ request, managerName = 'The CEO', projects, runti
   }
   // Nothing to say, nothing shown: an empty field appears only while editing.
   const field = (key: string, label: string, options: { multiline?: boolean; max?: number } = {}) => !editing && !text(draft[key]) ? null : <label className="proposal-field">
-    <span>{label}</span>
+    <FieldLabel>{label}</FieldLabel>
     {editing
       ? options.multiline
         ? <textarea rows={4} maxLength={options.max} value={text(draft[key])} onChange={(event) => set(key, (key === 'model' || key === 'thinking') && !event.target.value ? null : event.target.value)} />
@@ -213,7 +214,7 @@ export function ProposalCard({ request, managerName = 'The CEO', projects, runti
       {kind === 'project' && !updating && <>
         {field('name', 'Name', { max: 80 })}
         {field('description', 'What it is for', { multiline: true, max: 500 })}
-        <div className="proposal-field"><span>Folder</span>
+        <div className="proposal-field"><FieldLabel>Folder</FieldLabel>
           <p className="proposal-value mono">{text(folder.path) || (folder.mode === 'new' ? 'A new folder — choose where it goes' : '—')}</p>
           {folder.mode === 'new' && <button type="button" className="secondary-button small" onClick={() => void chooseParent()}><FolderPlus size={12} aria-hidden="true" />{text(folder.path) ? 'Choose another place' : 'Choose where'}</button>}
         </div>
@@ -224,18 +225,18 @@ export function ProposalCard({ request, managerName = 'The CEO', projects, runti
         {field('description', 'What it does', { max: 255 })}
         {field('instructions', 'Instructions', { multiline: true, max: 4000 })}
         <div className="proposal-row">
-          <label className="proposal-field"><span>Coding agent</span>
+          <label className="proposal-field"><FieldLabel>Coding agent</FieldLabel>
             {editing
               ? <Select ariaLabel="Coding agent" variant="field" value={text(draft.provider)} onChange={(value) => set('provider', value)} options={['claude', 'codex', 'opencode'].map((value) => ({ value, label: providerBrand(value).name, provider: value }))} />
               : <p className="proposal-value">{providerBrand(text(draft.provider)).name}{text(draft.model) ? ` · ${text(draft.model)}` : ''}</p>}
           </label>
-          <label className="proposal-field"><span>Project</span>
+          <label className="proposal-field"><FieldLabel>Project</FieldLabel>
             {editing
               ? <Select ariaLabel="Project" variant="field" value={projectForDraft(projects, text(draft.project))?.id || text(draft.project)} onChange={(value) => set('project', value)} options={[{ value: '', label: 'No project' }, ...projects.map((project) => ({ value: project.id, label: project.name }))]} />
               : <p className="proposal-value">{projectForDraft(projects, text(draft.project))?.name || text(draft.project) || 'No project'}</p>}
           </label>
         </div>
-        {editing && <label className="proposal-field"><span>Model</span>
+        {editing && <label className="proposal-field"><FieldLabel>Model</FieldLabel>
           {catalog?.models.length ? <Select ariaLabel="Model" variant="field" value={text(draft.model)} onChange={(value) => set('model', value || null)} options={[
             { value: '', label: 'Agent default' },
             ...(text(draft.model) && !catalog.models.some((model) => model.id === draft.model) ? [{ value: text(draft.model), label: `${text(draft.model)} · unavailable`, disabled: true }] : []),
@@ -245,26 +246,26 @@ export function ProposalCard({ request, managerName = 'The CEO', projects, runti
         </label>}
       </>}
       {(kind === 'bot' || kind === 'project') && !updating && <>
-        {Array.isArray(draft.tags) && <div className="proposal-field"><span>Tags</span><p className="proposal-value">{draft.tags.join(', ') || 'No tags'}</p></div>}
+        {Array.isArray(draft.tags) && <div className="proposal-field"><FieldLabel>Tags</FieldLabel><p className="proposal-value">{draft.tags.join(', ') || 'No tags'}</p></div>}
         {kind === 'bot' && <>
           {text(draft.thinking) && field('thinking', 'Effort')}
-          {text(draft.approvalMode) && <div className="proposal-field"><span>Permission</span><p className="proposal-value">{permissionLabel(draft.approvalMode)}</p></div>}
+          {text(draft.approvalMode) && <div className="proposal-field"><FieldLabel>Permission</FieldLabel><p className="proposal-value">{permissionLabel(draft.approvalMode)}</p></div>}
           {draft.look != null && lookPreview(draft.look)}
         </>}
       </>}
       {issue && <>
-        <div className="proposal-field"><span>Title</span><p className="proposal-value">{text(draft.title)}</p></div>
-        <div className="proposal-field"><span>Issue text</span><pre className="proposal-value proposal-issue-body">{text(draft.body)}</pre></div>
+        <div className="proposal-field"><FieldLabel>Title</FieldLabel><p className="proposal-value">{text(draft.title)}</p></div>
+        <div className="proposal-field"><FieldLabel>Issue text</FieldLabel><pre className="proposal-value proposal-issue-body">{text(draft.body)}</pre></div>
         <p className="proposal-note">Posted to sico-vibes/retinue with your GitHub CLI sign-in, exactly as shown. Nothing is sent unless you approve.</p>
       </>}
       {kind === 'task' && !opening && !issue && <>
         <div className="proposal-row">
-          <div className="proposal-field"><span>For</span><p className="proposal-value">{text(draft.botName) || text(draft.bot)}</p></div>
-          {text(draft.project) && <div className="proposal-field"><span>Project</span><p className="proposal-value">{text(draft.projectName) || taskProject?.name || text(draft.project)}</p></div>}
+          <div className="proposal-field"><FieldLabel>For</FieldLabel><p className="proposal-value">{text(draft.botName) || text(draft.bot)}</p></div>
+          {text(draft.project) && <div className="proposal-field"><FieldLabel>Project</FieldLabel><p className="proposal-value">{text(draft.projectName) || taskProject?.name || text(draft.project)}</p></div>}
         </div>
         {/* FIX39 risk 7: a delegated task runs in the project's folder, which
             widens where its Auto mode may write. Show that folder on the card. */}
-        {text(draft.project) && <div className="proposal-field"><span>Folder it runs in</span><p className="proposal-value mono">{taskProject ? taskProject.path || '—' : 'Project not found'}</p></div>}
+        {text(draft.project) && <div className="proposal-field"><FieldLabel>Folder it runs in</FieldLabel><p className="proposal-value mono">{taskProject ? taskProject.path || '—' : 'Project not found'}</p></div>}
         {text(draft.conversation) && field('conversation', 'Continue conversation')}
         {text(draft.topic) && field('topic', 'Topic', { max: 60 })}
         {field('brief', 'The task', { multiline: true, max: 180000 })}
@@ -272,21 +273,21 @@ export function ProposalCard({ request, managerName = 'The CEO', projects, runti
         {field('reportBack', 'Report back', { multiline: true, max: 4000 })}
       </>}
       {updating && <>
-        <div className="proposal-field"><span>{kind === 'bot' ? 'Employee' : 'Project'}</span><p className="proposal-value">{text(draft.targetName) || text(draft.blob) || text(draft.project)}</p></div>
+        <div className="proposal-field"><FieldLabel>{kind === 'bot' ? 'Employee' : 'Project'}</FieldLabel><p className="proposal-value">{text(draft.targetName) || text(draft.blob) || text(draft.project)}</p></div>
         {Object.entries(draft).filter(([key]) => !['action', 'blob', 'project', 'targetName'].includes(key)).map(([key, value]) => {
           const label = ({ name: 'Name', description: 'What it is for', role: 'Role', instructions: 'Instructions', model: 'Model', thinking: 'Effort', approvalMode: 'Permission', tags: 'Tags', look: 'Look' } as Record<string, string>)[key] ?? key
           if (key === 'look') return <div key={key}>{lookPreview(value)}</div>
-          if (key === 'tags') return <label className="proposal-field" key={key}><span>{label}</span>{editing
+          if (key === 'tags') return <label className="proposal-field" key={key}><FieldLabel>{label}</FieldLabel>{editing
             ? <input aria-label="Tags" value={Array.isArray(value) ? value.join(', ') : ''} onChange={(event) => set('tags', event.target.value.split(',').map((tag) => tag.trim()).filter(Boolean))} />
             : <p className="proposal-value">{Array.isArray(value) ? value.join(', ') || 'No tags' : 'No tags'}</p>}</label>
-          if (key === 'approvalMode') return <label className="proposal-field" key={key}><span>{label}</span>{editing
+          if (key === 'approvalMode') return <label className="proposal-field" key={key}><FieldLabel>{label}</FieldLabel>{editing
             ? <Select ariaLabel="Permission" variant="field" value={text(value)} onChange={(mode) => set(key, mode)} options={[{ value: 'ask', label: 'Ask first' }, { value: 'auto', label: 'Auto' }]} />
             : <p className="proposal-value">{permissionLabel(value)}</p>}</label>
           return <div key={key}>{field(key, label, { multiline: key === 'instructions' || key === 'description', max: key === 'instructions' ? 4000 : undefined })}</div>
         })}
       </>}
       {opening && <>
-        <div className="proposal-field"><span>Conversation</span><p className="proposal-value">{text(draft.title)} · {text(draft.conversation)}</p></div>
+        <div className="proposal-field"><FieldLabel>Conversation</FieldLabel><p className="proposal-value">{text(draft.title)} · {text(draft.conversation)}</p></div>
       </>}
       {kind === 'playbook' && <>
         {text(draft.reason) && <p className="proposal-reason">{text(draft.reason)}</p>}
@@ -294,14 +295,14 @@ export function ProposalCard({ request, managerName = 'The CEO', projects, runti
       </>}
       {kind === 'profile' && <>
         <div className="proposal-row">
-          <div className="proposal-field"><span>About</span><p className="proposal-value">{[text(draft.category), text(draft.key)].filter(Boolean).join(' · ')}</p></div>
+          <div className="proposal-field"><FieldLabel>About</FieldLabel><p className="proposal-value">{[text(draft.category), text(draft.key)].filter(Boolean).join(' · ')}</p></div>
         </div>
         {field('value', 'New value', { multiline: true, max: 1000 })}
       </>}
       {kind === 'permission' && <>
         <div className="proposal-row">
-          <div className="proposal-field"><span>Conversation</span><p className="proposal-value mono">{text(draft.conversation)}</p></div>
-          <div className="proposal-field"><span>Permission</span><p className="proposal-value">{text(draft.mode) === 'auto' ? 'Auto' : 'Ask first'}</p></div>
+          <div className="proposal-field"><FieldLabel>Conversation</FieldLabel><p className="proposal-value mono">{text(draft.conversation)}</p></div>
+          <div className="proposal-field"><FieldLabel>Permission</FieldLabel><p className="proposal-value">{text(draft.mode) === 'auto' ? 'Auto' : 'Ask first'}</p></div>
         </div>
         <p className="proposal-hint">Changes this employee's permission for all its conversations, from their next turn. Full access can never be set this way.</p>
       </>}

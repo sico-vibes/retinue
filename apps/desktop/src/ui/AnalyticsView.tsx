@@ -176,7 +176,7 @@ function Frame({ embedded, onBack, actions, children }: { embedded: boolean; onB
       <strong className="blob-page-heading">Usage</strong>
       {actions}
     </header>
-    <div className="analytics-scroll"><div className="analytics-column"><FlairBanner id="usage-overview" tone="blue" art="steps" eyebrow="Usage" title="Every turn, counted where it ran" description="Tokens, time and limits for each coding agent, as the agents report them." />{children}</div></div>
+    <div className="analytics-scroll"><div className="analytics-column"><FlairBanner id="usage-overview" tone="blue" drawing="bars" eyebrow="Usage" title="Every turn, counted where it ran" description="Tokens, time and limits for each coding agent, as the agents report them." />{children}</div></div>
   </div>
 }
 

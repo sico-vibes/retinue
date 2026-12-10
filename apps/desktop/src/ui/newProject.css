@@ -1,5 +1,5 @@
 /* Phase 1B: the new project dialog and the report a problem dialog. */
-.blob-dialog.new-project { width: min(480px, calc(100% - 32px)); }
+.blob-dialog.new-project { width: min(660px, calc(100% - 32px)); }
 .new-project-field { display: grid; gap: 4px; }
 .new-project-field > span { color: var(--text-3); font-size: var(--fs-xs); }
 .new-project-field input { width: 100%; height: 34px; padding: 0 10px; color: var(--text-1); border: 1px solid var(--line); border-radius: var(--corner); background: var(--surface-subtle); font: inherit; font-size: var(--fs-sm); }
@@ -8,8 +8,8 @@
 .new-project-check { display: flex; align-items: flex-start; gap: 8px; color: var(--text-1); font-size: var(--fs-sm); line-height: 1.35; cursor: pointer; }
 .new-project-check input { flex: none; margin: 2px 0 0; }
 .new-project-check small { display: block; margin-top: 1px; color: var(--text-3); font-size: var(--fs-xs); }
-.new-project-visibility { margin-left: 22px; display: flex; gap: 14px; font-size: var(--fs-sm); }
-.new-project-visibility label { display: inline-flex; align-items: center; gap: 6px; color: var(--text-1); cursor: pointer; }
+.new-project-visibility { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; font-size: var(--fs-sm); }
+.new-project-visibility label { min-height: 40px; padding: 0 12px; display: flex; align-items: center; gap: 8px; color: var(--text-1); white-space: nowrap; border: 1px solid var(--line); border-radius: var(--corner); background: var(--surface-subtle); cursor: pointer; }
 .new-project-visibility input { margin: 0; }
 .blob-dialog p.new-project-error, .new-project-error { margin: 0; color: var(--status-danger-text); font-size: var(--fs-xs); line-height: 1.4; }
 .scaffold-plan { padding: 8px 10px; border-radius: var(--corner); background: var(--surface-subtle); color: var(--text-2); font-size: var(--fs-xs); line-height: 1.45; }
@@ -102,3 +102,15 @@
 .keybinding-keys.recording { color: var(--text-1); border: 0; background: var(--surface-selected); }
 .keybinding-actions { opacity: 0; }
 .keybinding-list li:hover .keybinding-actions, .keybinding-list li:focus-within .keybinding-actions { opacity: 1; }
+/* Owner, 10 December 2026: the choices are a grid, two to a line, each a tile on one line (its "?" or sign-in at the end). */
+.new-project-checks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.new-project-checks .new-project-check { min-width: 0; min-height: 40px; padding: 0 12px; align-items: center; white-space: nowrap; border: 1px solid var(--line); border-radius: var(--corner); background: var(--surface-subtle); }
+.new-project-checks .new-project-check input { margin: 0; }
+.new-project-checks .new-project-check > span:not(.new-project-login):not(.help-tip) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.new-project-checks .new-project-check > :is(.new-project-login, .help-tip) { margin-left: auto; }
+.new-project-checks .new-project-check:has(input:disabled) { cursor: default; color: var(--text-3); }
+.new-project-login { flex: none; max-width: 120px; padding: 1px 8px; overflow: hidden; text-overflow: ellipsis; color: var(--text-2); border-radius: 999px; background: var(--surface-selected); font-size: var(--fs-2xs); }
+.new-project-visibility input[type="radio"] { appearance: none; -webkit-appearance: none; width: 16px; height: 16px; flex: none; border: 1px solid var(--line-strong); border-radius: 999px; background: transparent; }
+.new-project-visibility input[type="radio"]:checked { border: 5px solid var(--user-accent, var(--text-1)); }
+.new-project-visibility input[type="radio"]:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.new-project-visibility label:has(input:checked), .new-project-checks .new-project-check:has(input:checked) { border-color: var(--line-strong); }

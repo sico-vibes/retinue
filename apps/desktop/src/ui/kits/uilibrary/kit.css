@@ -236,3 +236,13 @@
 :root[data-kit="uilibrary"] .message-search-scope { margin: 10px 16px 0; padding: 3px; gap: 2px; border-radius: 999px; background: var(--ul-surface-2); width: max-content; }
 :root[data-kit="uilibrary"] .message-search-scope button.active { background: var(--ul-raised); color: var(--ul-fg); box-shadow: var(--ul-edge); }
 :root[data-kit="uilibrary"] .theme-pack-card { border: 0; border-radius: calc(var(--ul-tile) * .75); background: var(--ul-raised); box-shadow: var(--ul-shadow-1), 0 0 0 .5px var(--ul-line); }
+
+/* Checkboxes and choice tiles (owner, 10 December 2026): a soft filled square that turns ink, on filled tiles. */
+:root[data-kit="uilibrary"] input[type="checkbox"] { width: 18px; height: 18px; border: 0; border-radius: calc(var(--corner) * .45); background: var(--ul-raised); box-shadow: var(--ul-edge); }
+:root[data-kit="uilibrary"] input[type="checkbox"]:is(:checked, :indeterminate) { box-shadow: none; }
+:root[data-kit="uilibrary"] :is(.new-project-checks .new-project-check, .new-project-visibility label) { border: 0; border-radius: calc(var(--ul-tile) * .7); background: var(--ul-surface-2); }
+:root[data-kit="uilibrary"] :is(.new-project-checks .new-project-check, .new-project-visibility label):has(input:checked) { background: var(--ul-surface-3); }
+:root[data-kit="uilibrary"] .new-project-visibility input[type="radio"] { border: 0; background: var(--ul-raised); box-shadow: var(--ul-edge); }
+:root[data-kit="uilibrary"] .new-project-visibility input[type="radio"]:checked { background: var(--ul-raised); box-shadow: inset 0 0 0 5px var(--ul-accent); }
+:root[data-kit="uilibrary"] .new-project-login { background: var(--ul-raised); box-shadow: var(--ul-edge); color: var(--ul-fg-2); }
+:root[data-kit="uilibrary"] .proposal-field > .field-label { color: var(--ul-fg-2); }

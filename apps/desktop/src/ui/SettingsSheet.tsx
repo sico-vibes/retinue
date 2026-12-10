@@ -65,6 +65,7 @@ import { FOLLOW_UP_SETTING } from './sessionSuggestions'
 import { BlobCanvas } from '../blob/BlobCanvas'
 import { agentLook } from '../blob/look'
 import { ProfileSettings } from './ProfileSettings'
+import { SettingsPageBanner } from './pageBanners'
 
 export type SettingsPageId = 'General' | 'Appearance' | 'Chat' | 'Speech' | 'Keyboard' | 'Companion' | 'Agents' | 'Accounts' | 'Providers' | 'Manager' | 'Approvals' | 'Memory' | 'Skills' | 'Remote' | 'Machines' | 'Connections' | 'Computer' | 'Secrets' | 'Connectors' | 'Vault' | 'Channels' | 'Web' | 'Updates' | 'Backup' | 'Health' | 'About'
 
@@ -629,6 +630,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
           {formError && <div className="settings-banner error" role="alert"><ShieldAlert size={15} /><span>{formError}</span></div>}
           {notice && <div className="settings-banner" role="status"><Check size={14} /><span>{notice}</span></div>}
           {loading && <SettingsSkeleton />}
+          {!loading && <SettingsPageBanner page={page} />}
 
           {!loading && page === 'General' && <>
             <ProfileSettings />

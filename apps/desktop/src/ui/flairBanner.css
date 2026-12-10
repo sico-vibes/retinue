@@ -12,3 +12,8 @@
 /* designme draws square corners with !important unless its own "soft" style is set; in Retinue the banner follows the modular corner. */
 :root .flair-banner .dm-bnx { border-radius: var(--dm-r-card) !important; }
 :root[data-kit="uilibrary"] .flair-banner .dm-bnx { box-shadow: none; }
+/* On a main screen the banner heads the column, with the column's own gap under it. */
+:is(.tasks-column, .schedules-column) > .flair-banner { margin: 0 0 12px; }
+.settings-content > .flair-banner { margin: 6px 0 4px; }
+/* The banner carries the page's introduction (pageBanners.tsx), so the intro line right under it is not said twice. */
+.settings-content > .flair-banner + .settings-intro, .settings-content > .flair-banner + * > .settings-intro:first-child { display: none; }

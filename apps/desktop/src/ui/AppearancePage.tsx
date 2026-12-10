@@ -89,7 +89,7 @@ export function AppearancePage() {
     </div>
   }
   return <div className="appearance-page">
-    <FlairBanner id="appearance-modular" tone="violet" art="layers" eyebrow="Experiment" title="Make Retinue yours, piece by piece" description="Corners, motion, fonts and icons now mix freely, and themes install as files. A theme market is on its way." />
+    <FlairBanner id="appearance-modular" tone="violet" drawing="swatches" eyebrow="Experiment" title="Make Retinue yours, piece by piece" description="Corners, motion, fonts and icons now mix freely, and themes install as files. A theme market is on its way." />
     {<SettingsGroup title="Mode"><SettingsRow label="Interface" hint="Employees shows your team. Professional is a plain list of chats with provider logos and tabs. Nothing is moved or turned off; switch back any time."><SegmentedControl label="Interface mode" value={workMode} options={[{ value: 'employees', label: 'Employees' }, { value: 'professional', label: 'Professional' }]} onChange={(id) => setWorkMode(id)} /></SettingsRow></SettingsGroup>}
     <SettingsGroup title="Look"><div className="settings-row stacked"><LookPicker value={style} onChange={(id) => void pickLook(id)} variant="cards" /></div></SettingsGroup>
     <ThemePackSettings />

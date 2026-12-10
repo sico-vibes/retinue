@@ -27,7 +27,7 @@
 /* Reading a proposal: label and value on one line, like a sheet. Editing goes back to stacked fields. */
 .proposal-card:not(.editing) .proposal-body { gap: 6px; }
 .proposal-card:not(.editing) .proposal-row { grid-template-columns: 1fr; gap: 6px; }
-.proposal-card:not(.editing) .proposal-field { grid-template-columns: 110px minmax(0, 1fr); align-items: baseline; gap: 10px; }
+.proposal-card:not(.editing) .proposal-field { grid-template-columns: 132px minmax(0, 1fr); align-items: baseline; gap: 12px; }
 .proposal-card:not(.editing) .proposal-field > span { font-size: var(--fs-xs); }
 .proposal-card:not(.editing) .proposal-row:empty { display: none; }
 .proposal-icon { width: 26px; height: 26px; color: var(--text-2); background: transparent; }
@@ -91,3 +91,8 @@
 .auto-merge-agree { display: flex; align-items: flex-start; gap: 8px; color: var(--text-1); font-size: var(--fs-sm); }
 .auto-merge-agree input { margin-top: 3px; }
 .project-auto-merge { display: grid; gap: 4px; }
+/* A field label with its icon (FieldLabel): the icon is a step quieter than the words, and both stay on one line. */
+.field-label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
+.field-label > svg { flex: none; color: inherit; opacity: .85; }
+.proposal-field > .field-label { color: var(--text-2); }
+.proposal-card:not(.editing) .proposal-field > .field-label { align-self: start; padding-top: 2px; }
