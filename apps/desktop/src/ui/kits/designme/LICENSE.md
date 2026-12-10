@@ -4,6 +4,8 @@
 
 `decision-prompt/` and `lib/popover.tsx` were copied the same way on 10 December 2026 (`decision-prompt.json`, `core.json`). Retinue's changes to `DecisionPrompt.tsx`: an option may carry a `description` line, a question may take an answer in the person's own words (`allowOther`, an answer may be a string), and the head may hold a close button (`onDismiss`) and the card a name (`label`). Their styles are Retinue's own, in `ui/questionStepper.css`.
 
+`step-loader/` was copied the same way on 10 December 2026 (`step-loader.json`), unchanged; Retinue widens its track and list to the chat's width in `ui/turnPlan.css`.
+
 ```
 MIT License
 

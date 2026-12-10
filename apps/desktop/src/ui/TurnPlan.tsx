@@ -3,7 +3,13 @@
 // React Bits' Status Mark (MIT + Commons Clause, © David Haz), redrawn in CSS
 // so Retinue needs no animation library: a dashed ring waits, an arc turns while
 // the step runs, a tick draws itself and the text is struck through when done.
+import { lazy, Suspense } from 'react'
+import { useThemePacks } from './themePacks'
 import './turnPlan.css'
+
+// Under an installed theme, a live plan done in order is drawn with designme.dev's Step loader (MIT,
+// ui/kits/designme/step-loader): one row naming the step now running, a track, and the full list on a click.
+const StepLoader = lazy(() => import('./kits/designme/step-loader/StepLoader').then((module) => ({ default: module.StepLoader })))
 
 export type PlanStatus = 'pending' | 'in_progress' | 'completed'
 export type PlanItem = { text: string; status: PlanStatus }
@@ -34,9 +40,28 @@ export function StatusMark({ status }: { status: PlanStatus | 'failed' }) {
 
 const SPOKEN: Record<PlanStatus, string> = { pending: 'to do', in_progress: 'in progress', completed: 'done' }
 
+/**
+ * Where a plan stands as the Step loader draws it: the index of the first open step, or the length once all are done.
+ * Null when the loader would misstate it: a step done after an open one (it would draw as not done), or a turn that
+ * stopped with steps still open (it would show one running).
+ */
+export function planCursor(plan: TurnPlanData, stopped: boolean): number | null {
+  const first = plan.items.findIndex((item) => item.status !== 'completed')
+  if (first < 0) return plan.items.length
+  if (stopped) return null
+  return plan.items.slice(first + 1).some((item) => item.status === 'completed') ? null : first
+}
+
 /** The list itself. `stopped` marks a turn that ended with steps still open: they stay as they were, not spinning. */
 export function TurnPlan({ plan, stopped = false, earlier = false }: { plan: TurnPlanData; stopped?: boolean; earlier?: boolean }) {
+  const { active: themed } = useThemePacks()
   const done = plan.items.filter((item) => item.status === 'completed').length
+  const cursor = themed && !earlier ? planCursor(plan, stopped) : null
+  if (cursor !== null) return <section className="turn-plan turn-plan-stepper" aria-label={`Task list, ${done} of ${plan.items.length} done`}>
+    <Suspense fallback={null}>
+      <StepLoader steps={plan.items.map((item) => ({ label: item.text }))} current={cursor} loader="ring" doneLabel={plan.items.length === 1 ? 'The step is done' : `All ${plan.items.length} steps done`} />
+    </Suspense>
+  </section>
   return <section className={`turn-plan${earlier ? ' earlier' : ''}`} aria-label={`Task list${earlier ? ' from an earlier turn' : ''}, ${done} of ${plan.items.length} done`}>
     {earlier && <p className="turn-plan-earlier">From an earlier turn</p>}
     <ol>

@@ -1,5 +1,9 @@
 /* A bot's task list (owner, 14 November 2026). */
-.turn-plan { margin: 6px 0 10px; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--corner)); background: var(--surface-raised); max-width: 640px; }
+.turn-plan { margin: 6px 0 10px; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--corner); background: var(--surface-raised); max-width: 640px; }
+/* Under an installed theme a live plan in order is designme's Step loader: its own row and track, left-aligned in the chat. */
+.turn-plan.turn-plan-stepper { padding: 8px 10px; }
+.turn-plan-stepper .dm-stl { align-items: stretch !important; }
+.turn-plan-stepper :is(.dm-stl-track, .dm-stl-fold) { width: auto; }
 .turn-plan ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
 .turn-plan li { display: flex; align-items: flex-start; gap: 9px; color: var(--text-1); font-size: var(--fs-sm); line-height: 1.45; }
 .turn-plan li[data-status="pending"] { color: var(--text-2); }
