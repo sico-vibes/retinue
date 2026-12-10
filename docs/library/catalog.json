@@ -1,7 +1,7 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "785bff5a",
+  "revision": "f2308072",
   "documentCount": 503,
   "assets": [
     {
@@ -4530,7 +4530,7 @@
       "title": "Invariants",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "e1c5d41acabbabbdfb2600e47444c4af844fb8b4820b743a100c0bb57f00b0ab",
+      "sha256": "b31ec4437c5e1a66b826061fade46a9d29264c89dc10923a5d919f32203b3e82",
       "headings": [
         {
           "id": "safety-and-privacy",
@@ -7167,7 +7167,7 @@
       "title": "Retinue collaboration instructions",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "b90a905591ce9d040ff43e75fa1a771aaf85241e696b8e24f3e68774fc3dcd2f",
+      "sha256": "49171cf9943cfe37efc57e7e41e7700f223a240f9a9a8c640b4a748827bc77a5",
       "headings": []
     },
     {
@@ -7176,7 +7176,7 @@
       "title": "Retinue daemon IPC contract (v1)",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "1bc5aa1bfb9345ba9092734dc72384e212dac0201f03d1864c060e3bd9c1973d",
+      "sha256": "52d66a3ab7591296abbae61bb76f596a7b25930b0a0bd25a32c7d2a02f2cc8d5",
       "headings": [
         {
           "id": "update-commands",
@@ -7399,8 +7399,8 @@
           "level": 3
         },
         {
-          "id": "in-app-sign-in-for-antigravity-and-grok-build-3-december-2026",
-          "text": "In-app sign-in for Antigravity and Grok Build (3 December 2026)",
+          "id": "in-app-sign-in-for-every-coding-agent-3-and-4-december-2026",
+          "text": "In-app sign-in for every coding agent (3 and 4 December 2026)",
           "level": 3
         },
         {
@@ -27701,7 +27701,7 @@
       "title": "Remote mode: threat model",
       "section": "Remote specifications",
       "status": "Remote specification",
-      "sha256": "ad4109d8e9554fd26edcc1c86548f151d3c08aea00b4b6bb42e9209cfb5abb94",
+      "sha256": "be2eb2cf0fc78dd398d351f4c6385140314217f6a551854672255335ab1a293c",
       "headings": [
         {
           "id": "1-the-core-fact",
