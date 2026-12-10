@@ -814,7 +814,7 @@ const GradientASCII = ({
 
     const frame = (now: number) => {
       raf = 0;
-      if (disposed || !visible || document.hidden) return;
+      if (disposed || !visible || document.hidden || gl.isContextLost()) return;
       if (!ready) {
         if (!gl.isContextLost() && !linked()) {
           raf = requestAnimationFrame(frame);
@@ -906,8 +906,18 @@ const GradientASCII = ({
     window.addEventListener('pointermove', onPointerMove, { passive: true });
     window.addEventListener('pointerdown', onPointerDown, { passive: true });
     document.addEventListener('visibilitychange', onVisibility);
+    // A lost context (the GPU process reset, or too many contexts) would leave Chromium's broken-canvas
+    // square on the launch screen: step the canvas aside and stop drawing, as MetallicPaint does.
+    const onLost = (event: Event) => {
+      event.preventDefault();
+      cancelAnimationFrame(raf);
+      wakeRef.current = null;
+      canvas.style.visibility = 'hidden';
+    };
+    canvas.addEventListener('webglcontextlost', onLost);
+    if (gl.isContextLost()) onLost(new Event('webglcontextlost'));
     resize();
-    wakeRef.current = wake;
+    if (!gl.isContextLost()) wakeRef.current = wake;
 
     const dispose = () => {
       if (disposed) return;
@@ -919,6 +929,7 @@ const GradientASCII = ({
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('visibilitychange', onVisibility);
+      canvas.removeEventListener('webglcontextlost', onLost);
       [fieldTarget, haloA, haloB].forEach(target => {
         target.textures.forEach(texture => gl.deleteTexture(texture));
         gl.deleteFramebuffer(target.framebuffer);
