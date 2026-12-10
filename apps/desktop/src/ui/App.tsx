@@ -43,6 +43,9 @@ import { flushSync } from 'react-dom'
 import { LOAD_EARLIER_WITHIN, TRANSCRIPT_PAGE, onTranscriptShowAll, transcriptElement, transcriptWindowStart } from './transcriptWindow'
 import { ActivitySummaryLine, ImageMakingCards, isMakingImage } from './ActivityDetails'
 import { eventSessionId, noteSessionActivity } from './sessionActivity'
+import { QUIET_AFTER_MS, quietFor, quietLine, useQuietSince } from './turnQuiet'
+import { stopTurn } from './turnStop'
+import { applyReplay, readReplay } from './replay'
 import { busyDelivery, busySendMode, BUSY_SEND_SETTING, newClientMessageId, sendWithDelivery, steerRuntimeId, useSteerAvailable, type BusySendMode } from './busySend'
 import { fetchCached, invalidateCatalog, useCachedRpc } from './catalogCache'
 import { ConversationsPanel, type ProjectActions } from './ConversationsPanel'
@@ -441,7 +444,9 @@ export function App() {
   const [settingsInitialPage, setSettingsInitialPage] = useState<SettingsPageId>('General')
   const [settingsFocus, setSettingsFocus] = useState<null | 'updates'>(null)
   const [settingsGroup, setSettingsGroup] = useState<string | null>(null)
-  const now = useClock(10_000)
+  /** The preview shortens the quiet window so the state can be seen without waiting minutes. */
+  const quietPreview = useMemo(() => new URLSearchParams(location.search).has('demo-quiet-turn'), [])
+  const now = useClock(quietPreview ? 1_000 : 10_000)
   const executionGate = useRef<ExecutionSendGate>({ model: false, thinking: false, serviceTier: false })
   const [diffViewer, setDiffViewer] = useState<{ path: string; content: string } | null>(null)
   /** The repository the owner is about to ask a pull request for; set by the Changes card's Create PR. */
@@ -536,6 +541,8 @@ export function App() {
   const appearanceHydrated = useRef(false)
   const refreshingRef = useRef(false)
   const refreshAgain = useRef(false)
+  /** The shell's own word on the event socket. Null until it says anything: a window that reloads misses the first "true". */
+  const socketLive = useRef<boolean | null>(null)
   /** The pending reload a `replay.gap` burst shares (0 when none is scheduled). */
   const gapRefresh = useRef(0)
   const snapshotRef = useRef<Snapshot | null>(null)
@@ -1094,6 +1101,19 @@ export function App() {
     }).catch(() => undefined).finally(() => pendingSessionHydrations.current.delete(session.id))
   }, [])
 
+  /**
+   * "Connected" is the socket's word, never an RPC's (reliability audit, item 14).
+   * A successful snapshot only proves the daemon answers HTTP; the event stream
+   * may still be down. While the shell says the socket is dead the window keeps
+   * the disconnected state and its retry poll, and only the shell's own "true"
+   * clears it. A window that reloads misses that "true", so "nothing heard yet"
+   * still counts as connected.
+   */
+  const settleConnection = useCallback((reachable: boolean) => {
+    if (!reachable || new URLSearchParams(location.search).has('disconnected')) { setConnection('disconnected'); return }
+    setConnection(socketLive.current === false ? 'disconnected' : 'connected')
+  }, [])
+
   const refresh = useCallback(async () => {
     if (!inDesktop) return
     if (refreshingRef.current) { refreshAgain.current = true; return }
@@ -1104,23 +1124,36 @@ export function App() {
       await ensureDaemon()
       const deletedSessionIds = snapshotRef.current?.deletedSessionIds ?? []
       let next = preserveDeletedSessions(await fetchSnapshot(), deletedSessionIds)
-      const replay = await rpc<{ events?: DaemonEvent[]; replayAvailable?: boolean }>('events.replay', { afterSequence: next.sequence ?? 0 })
-      if (replay.replayAvailable === false) next = preserveDeletedSessions(await fetchSnapshot(), deletedSessionIds)
+      // The replay is read a page at a time and applied in chunks between paints,
+      // so a long absence cannot freeze the window. A trimmed cursor asks for a
+      // fresh snapshot instead of a replay.
+      const plan = await readReplay((afterSequence) => rpc<{ events?: DaemonEvent[]; replayAvailable?: boolean }>('events.replay', { afterSequence }), next.sequence ?? 0)
+      if (plan.freshSnapshot) next = preserveDeletedSessions(await fetchSnapshot(), deletedSessionIds)
       await startDaemonEventStream()
-      const queued = [...(replay.replayAvailable === false ? [] : replay.events ?? []), ...queuedEvents.current]
+      const queued = [...plan.events, ...queuedEvents.current]
         .filter((event) => (event.sequence ?? 0) > (next.sequence ?? 0))
         .sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0))
       queuedEvents.current = []
+      if (queued.length) await applyReplay(next, queued, (state) => setSnapshot((current) => carryQueues(state, current)))
+      else setSnapshot((current) => carryQueues(next, current))
       hydrating.current = false
-      setSnapshot((current) => carryQueues(queued.reduce((state, event) => applyEvent(state, event), next), current))
       queued.forEach(hydrateSessionChange)
       queued.forEach(refreshAppliedModelFromEvent)
       hydrateAgentChanges(queued)
-      setConnection(new URLSearchParams(location.search).has('disconnected') ? 'disconnected' : 'connected')
+      // Anything that arrived while the replay was being applied is applied now.
+      const late = queuedEvents.current
+      queuedEvents.current = []
+      if (late.length) {
+        setSnapshot((current) => late.reduce((state, event) => state ? applyEvent(state, event) : state, current))
+        late.forEach(hydrateSessionChange)
+        late.forEach(refreshAppliedModelFromEvent)
+        hydrateAgentChanges(late)
+      }
+      settleConnection(true)
       setError(null)
     } catch (reason) {
       hydrating.current = false
-      setConnection('disconnected')
+      settleConnection(false)
       setError(messageOf(reason))
     } }, () => {
       refreshingRef.current = false
@@ -1130,7 +1163,7 @@ export function App() {
         window.setTimeout(() => void refresh(), 0)
       }
     })
-  }, [hydrateAgentChanges, hydrateSessionChange, refreshAppliedModelFromEvent])
+  }, [hydrateAgentChanges, hydrateSessionChange, refreshAppliedModelFromEvent, settleConnection])
 
   useEffect(() => {
     if (!inDesktop || companion || !launchVisible) return
@@ -1394,9 +1427,22 @@ export function App() {
       }
     }).then((stop) => { if (cancelled) stop(); else unlistenEvents = stop })
     void listenForDaemonConnection((connected) => {
-      if (connected && hydrating.current) return
-      setConnection(connected ? 'connected' : 'disconnected')
-      if (connected) setError(null)
+      const was = socketLive.current
+      socketLive.current = connected
+      // The socket is the authority on "connected" (reliability audit, item 14):
+      // an RPC success never clears a dropped stream, and only this clears it.
+      if (connected && !hydrating.current) {
+        setConnection('connected')
+        setError(null)
+        // A daemon that came back may have missed events while the socket was down.
+        if (was === false) {
+          hydrating.current = true
+          if (refreshingRef.current) refreshAgain.current = true
+          else void refresh()
+        }
+        return
+      }
+      if (!connected) setConnection('disconnected')
     }).then((stop) => { if (cancelled) stop(); else unlistenConnection = stop })
     return () => { cancelled = true; unlistenEvents?.(); unlistenConnection?.() }
   }, [hydrateAgentChanges, refreshAppliedModelFromEvent, applyWindowSetting])
@@ -1432,11 +1478,17 @@ export function App() {
   useEffect(() => {
     if (connection === 'connected') { setReconnectAttempts((current) => current === 0 ? current : 0); return }
     if (!inDesktop) return
-    const timer = window.setInterval(() => {
+    // The shell reconnects the socket itself; this poll is the fallback for a
+    // window whose socket never reports back. While the shell says the socket is
+    // dead there is no point asking the daemon every 3 s, so it backs off to 10 s.
+    let cancelled = false
+    let timer = window.setTimeout(function tick() {
+      if (cancelled) return
       setReconnectAttempts((current) => current + 1)
       if (!refreshing) void refresh()
+      timer = window.setTimeout(tick, socketLive.current === false ? 10_000 : 3_000)
     }, 3000)
-    return () => window.clearInterval(timer)
+    return () => { cancelled = true; window.clearTimeout(timer) }
   }, [connection, refresh, refreshing])
 
   useEffect(() => {
@@ -1479,8 +1531,8 @@ export function App() {
         await ensureDaemon()
         const deletedSessionIds = snapshotRef.current?.deletedSessionIds ?? []
         let initial = preserveDeletedSessions(await fetchSnapshot(), deletedSessionIds)
-        const replay = await rpc<{ events?: DaemonEvent[]; replayAvailable?: boolean }>('events.replay', { afterSequence: initial.sequence ?? 0 })
-        if (replay.replayAvailable === false) initial = preserveDeletedSessions(await fetchSnapshot(), deletedSessionIds)
+        const plan = await readReplay((afterSequence) => rpc<{ events?: DaemonEvent[]; replayAvailable?: boolean }>('events.replay', { afterSequence }), initial.sequence ?? 0)
+        if (plan.freshSnapshot) initial = preserveDeletedSessions(await fetchSnapshot(), deletedSessionIds)
         if (!mounted) return
         const storedActive = await getActiveSession()
         const storedRuntime = await getActiveRuntime()
@@ -1488,21 +1540,29 @@ export function App() {
         setSelectedRuntimeId(storedRuntime)
         // The open conversation's queue can load before this lands (a remount does it); keep it.
         setSnapshot((current) => carryQueues(initial, current))
-        setConnection(new URLSearchParams(location.search).has('disconnected') ? 'disconnected' : 'connected')
+        settleConnection(true)
         await startDaemonEventStream()
-        const missedWhileSubscribing = [...(replay.replayAvailable === false ? [] : replay.events ?? []), ...queuedEvents.current]
+        const missedWhileSubscribing = [...plan.events, ...queuedEvents.current]
           .filter((event) => (event.sequence ?? 0) > (initial.sequence ?? 0))
           .sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0))
         queuedEvents.current = []
+        if (missedWhileSubscribing.length) await applyReplay(initial, missedWhileSubscribing, (state) => setSnapshot((current) => carryQueues(state, current)))
         hydrating.current = false
-        setSnapshot((current) => missedWhileSubscribing.reduce((state, event) => applyEvent(state ?? initial, event), current ?? initial))
         missedWhileSubscribing.forEach(hydrateSessionChange)
         missedWhileSubscribing.forEach(refreshAppliedModelFromEvent)
         hydrateAgentChanges(missedWhileSubscribing)
+        const late = queuedEvents.current
+        queuedEvents.current = []
+        if (late.length) {
+          setSnapshot((current) => late.reduce((state, event) => state ? applyEvent(state, event) : state, current))
+          late.forEach(hydrateSessionChange)
+          late.forEach(refreshAppliedModelFromEvent)
+          hydrateAgentChanges(late)
+        }
       } catch (reason) {
         hydrating.current = false
         if (mounted) {
-          setConnection('disconnected')
+          settleConnection(false)
           setError(messageOf(reason))
         }
       } }, () => {
@@ -2583,11 +2643,23 @@ ${fileReferenceText(sentFile)}` : typed
     }
   }
   const sendPromptRef = useRef<(dueAt?: string, opposite?: boolean) => Promise<unknown>>(async () => undefined)
+  /**
+   * The one way to stop a turn (reliability audit, item 5). The busy state the
+   * buttons rely on is kept here, and a refusal is reported once, in the
+   * window's error line. Every Stop button (composer, companion, rail,
+   * running-now panel) goes through here.
+   */
+  const runStop = useCallback(async (sessionId: string) => stopTurn(sessionId, {
+    rpc: async (method, params) => { setBusy(true); try { return await rpc(method, params) } finally { setBusy(false) } },
+    refresh,
+    refreshTray: refreshTrayMenu,
+    report: (message) => setError(`Stop failed. ${message}`),
+  }), [refresh])
   /** Change direction: stop the running turn, wait until it has really ended, then send the box as a new message. Never a silent fallback to the queue. */
   const interruptAndSend = async () => {
     const target = selectedSession
     if (!target || isDraftSession(target)) return
-    try { await doRpc('session.cancel', { sessionId: target.id }) } catch { return }
+    if (!(await runStop(target.id))) return
     const stateOf = () => snapshotRef.current?.sessions?.find((item) => item.id === target.id)?.state ?? ''
     const live = () => ['working', 'starting', 'waiting_permission', 'cancelling'].includes(stateOf())
     for (let waited = 0; waited < 12000 && live(); waited += 250) await new Promise((resolve) => window.setTimeout(resolve, 250))
@@ -2597,7 +2669,7 @@ ${fileReferenceText(sentFile)}` : typed
   }
   const cancelTurn = async (session: Session | null = selectedSession) => {
     if (!session) return
-    try { await doRpc('session.cancel', { sessionId: session.id }); void refreshTrayMenu().catch(() => undefined); await refresh() } catch { /* inline */ }
+    await runStop(session.id)
   }
 
   /** Queued prompts for the open conversation; the daemon pushes `queue.changed`, this loads the first view and heals gaps. */
@@ -2652,7 +2724,7 @@ ${fileReferenceText(sentFile)}` : typed
   const stopAndSendQueued = async (id: string) => {
     const target = selectedSession
     if (!target || isDraftSession(target)) return
-    try { await doRpc('session.cancel', { sessionId: target.id }) } catch { return }
+    if (!(await runStop(target.id))) return
     const stateOf = () => snapshotRef.current?.sessions?.find((item) => item.id === target.id)?.state ?? ''
     const live = () => ['working', 'starting', 'waiting_permission', 'cancelling'].includes(stateOf())
     for (let waited = 0; waited < 12000 && live(); waited += 250) await new Promise((resolve) => window.setTimeout(resolve, 250))
@@ -3057,6 +3129,13 @@ ${fileReferenceText(sentFile)}` : typed
     'conversation.togglePanel': () => setConvosVisible(!convosOpen),
   }
   const turnLive = ['working', 'waiting_permission'].includes(selectedSession?.state ?? '')
+  /** The preview shortens the quiet window so the state can be seen without waiting minutes. */
+  const quietThreshold = quietPreview ? 3_000 : QUIET_AFTER_MS
+  const quietSince = useQuietSince(selectedSession?.id, selectedSession?.state)
+  // An open tool step means the agent is working however long it is quiet: the
+  // daemon widens its own silence window the same way (`RUNNING_TOOL_FACTOR`).
+  const toolRunning = (selectedSession?.tools ?? []).some((tool) => ['running', 'pending', 'started'].includes(String(tool.state ?? '').toLowerCase()))
+  const quiet = turnLive && !toolRunning ? quietFor(selectedSession?.id, selectedSession?.state, quietSince, now, quietThreshold) : null
   const composerDelivery = busyDelivery(busyMode, false, selectedSession?.state, steerAvailable, !!(attachments.length || slashCommand || leadingCommand(composer, { skills: slashSkills, isManager: activeSelectedAgent?.systemRole === 'manager' }) || conversationRefs.length || replyTarget))
   const promptQueue = selectedSession ? snapshot?.queues?.[selectedSession.id] : undefined
   const [queueNowMs, setQueueNowMs] = useState(() => Date.now())
@@ -3305,7 +3384,7 @@ ${fileReferenceText(sentFile)}` : typed
         const waitingForLimit = !live ? limitWaitingUntil(sendTarget) : null
         const method = waitingForLimit ? 'session.queue.add' : live ? delivery.mode === 'steer' ? 'session.steer' : 'session.queue.add' : 'session.prompt'
         return sendWithDelivery(method, { sessionId, text, ...(waitingForLimit ? { whenLimitResets: true } : {}), ...(noteList.length ? { annotations: noteList } : {}), ...(command ? { command: { kind: command.kind, name: command.name } } : {}), ...(method !== 'session.steer' ? { clientMessageId: newClientMessageId() } : {}) }).then(({ queued, fallback }) => { setDeliveryNotice(fallback ? 'Queued because this turn could not accept steering.' : live ? delivery.reason : null); if (queued) void loadQueue(sessionId); void refreshTrayMenu().catch(() => undefined) })
-      }} queuedCount={companionSession ? snapshot?.queues?.[companionSession.id]?.items.length ?? 0 : 0} onLoadQueue={(sessionId) => void loadQueue(sessionId)} onCancelTurn={(sessionId) => doRpc('session.cancel', { sessionId }).then(() => { void refreshTrayMenu().catch(() => undefined); return refresh() })} onSelectAgent={selectAgent} onSelectConversation={(chosen) => { setSideSessionId(null); setSelectedAgentId(String(chosen.agentId ?? '')); setSelectedSessionId(chosen.id); void setActiveSession(chosen.id) }} slashSkills={slashSkills} />
+      }} queuedCount={companionSession ? snapshot?.queues?.[companionSession.id]?.items.length ?? 0 : 0} onLoadQueue={(sessionId) => void loadQueue(sessionId)} onCancelTurn={(sessionId) => runStop(sessionId)} onSelectAgent={selectAgent} onSelectConversation={(chosen) => { setSideSessionId(null); setSelectedAgentId(String(chosen.agentId ?? '')); setSelectedSessionId(chosen.id); void setActiveSession(chosen.id) }} slashSkills={slashSkills} />
     </>
   }
   if (launchVisible && !companion) return <><AppWallpaper /><LaunchBackdrop /><LaunchIntro checks={launchChecks} runtimes={runtimes} agent={activeSelectedAgent} serviceDown={launchServiceDown} onRetry={retryLaunch} onContinueOffline={() => { setConnection('disconnected'); finishLaunch() }} onComplete={finishLaunch} /></>
@@ -3531,7 +3610,7 @@ ${fileReferenceText(sentFile)}` : typed
             <button type="button" className={`jump-latest${farFromBottom ? ' is-shown' : ''}`} aria-hidden={!farFromBottom} tabIndex={farFromBottom ? 0 : -1} aria-label="Back to the latest message" title="Back to the latest message" onClick={() => { const node = messageListRef.current; if (!node) return; stickToBottom.current = true; node.scrollTop = node.scrollHeight; setFarFromBottom(false) }}><ArrowDown size={15} aria-hidden="true" /></button>
             {usageTip && <UsageTip tip={usageTip} onDismiss={() => dismissUsageTip(usageTip)} onViewUsage={() => showUsage()} />}
             <div data-tour="composer" className={`composer-box ${composerDropActive ? 'drop-active' : ''}`} onDragOver={(event) => { if (!imagesSupported || !Array.from(event.dataTransfer.items).some((item) => item.kind === 'file')) return; event.preventDefault(); setComposerDropActive(true) }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setComposerDropActive(false) }} onDrop={(event) => { setComposerDropActive(false); if (!imagesSupported) return; const files = Array.from(event.dataTransfer.files); if (!files.length) return; event.preventDefault(); addAttachments(files) }}>
-              <ComposerStatus onInterrupt={turnLive && composer.trim() && !busy ? () => void interruptAndSend() : undefined} items={promptQueue?.items ?? []} paused={promptQueue?.paused ?? false} sessionBusy={sessionBusy} notice={resumeNote ?? deliveryNotice} queueError={queueAction?.error} resuming={queueAction?.resuming} nowMs={queueNowMs} disabled={connection !== 'connected' || queueAction?.pending} limit={limitLine} editing={queueEdit && queueEdit.key === composerKey ? { id: queueEdit.id, onCancel: cancelQueueEdit } : null} botName={agentName} waiting={waitingLine} steer={steerAvailable && selectedSession?.state === 'working'} waitNote={queueWaitNote} onResume={resumeQueue} onSendNow={sendQueuedNow} onSteer={(id) => void steerQueued(id)} onStopAndSend={turnLive ? (id) => void stopAndSendQueued(id) : undefined} onEdit={editQueued} onDelete={(id) => { if (queueEdit?.id === id) cancelQueueEdit(); deleteQueued(id) }} onReorder={reorderQueued} onCancelRetry={cancelAutoRetry} />
+              <ComposerStatus onInterrupt={turnLive && composer.trim() && !busy ? () => void interruptAndSend() : undefined} quiet={quiet ? quietLine(quiet) : null} items={promptQueue?.items ?? []} paused={promptQueue?.paused ?? false} sessionBusy={sessionBusy} notice={resumeNote ?? deliveryNotice} queueError={queueAction?.error} resuming={queueAction?.resuming} nowMs={queueNowMs} disabled={connection !== 'connected' || queueAction?.pending} limit={limitLine} editing={queueEdit && queueEdit.key === composerKey ? { id: queueEdit.id, onCancel: cancelQueueEdit } : null} botName={agentName} waiting={waitingLine} steer={steerAvailable && selectedSession?.state === 'working'} waitNote={queueWaitNote} onResume={resumeQueue} onSendNow={sendQueuedNow} onSteer={(id) => void steerQueued(id)} onStopAndSend={turnLive ? (id) => void stopAndSendQueued(id) : undefined} onEdit={editQueued} onDelete={(id) => { if (queueEdit?.id === id) cancelQueueEdit(); deleteQueued(id) }} onReorder={reorderQueued} onCancelRetry={cancelAutoRetry} />
               {replyTarget && <ReplyContextStrip target={replyTarget} onCancel={() => { replyTargetRef.current = null; setReplyTarget(null) }} />}
               <AnnotationTray annotations={annotations} onRemove={(index) => setAnnotations((current) => current.filter((_, position) => position !== index))} />
               <AttachmentTray attachments={attachments} onRemove={removeAttachment} />
@@ -3609,7 +3688,7 @@ ${fileReferenceText(sentFile)}` : typed
           <h2>{agentName}</h2>
           {(() => { const line = selectedSession?.title?.trim() || (selectedRuntime ? [labelize(selectedRuntime.provider), selectedRuntime.version].filter(Boolean).join(' · ') : 'No coding agent selected'); return line.toLowerCase() === agentName.trim().toLowerCase() ? null : <p>{line}</p> })()}
         </section>}
-        <SessionRail agents={agents} isManager={activeSelectedAgent?.systemRole === 'manager'} onOpenSessionById={(sessionId) => { const target = sessions.find((item) => item.id === sessionId); if (!target) return; if (isSideSession(target)) openSideConversation(sessionId); else { setSideSessionId(null); selectSession(target) } }} onOpenSchedules={() => setSchedulesOpen(true)} active={detailsVisible} botName={activeSelectedAgent?.name ?? 'The employee'} canCreatePr={connection === 'connected' && !!selectedSession && !isDraftSession(selectedSession) && !selectedSession.archived && runtimeUsable(selectedRuntime)} onCreatePr={(repository) => selectedSession && setPullRequestFor({ sessionId: selectedSession.id, repository })} onReview={inDesktop && selectedSession && !isDraftSession(selectedSession) ? (path) => setChangesFor({ sessionId: selectedSession.id, path }) : undefined} workingBots={<WorkingBotsPanel sessions={sessions} agents={agents} selectedId={sideSessionId} selectedSessionId={selectedSession?.id ?? null} onOpen={openSideConversation} onOpenSession={(sessionId) => { const target = sessions.find((item) => item.id === sessionId); if (!target) return; if (isSideSession(target)) { setSideSessionId(sessionId) } else { setSideSessionId(null); selectSession(target) } }} onStop={(sessionId) => void doRpc('session.cancel', { sessionId }).then(() => { void refreshTrayMenu().catch(() => undefined); return refresh() })} onWatchTool={handleWatchTool} />} session={selectedSession} usage={snapshot?.usage ?? []} appliedModel={appliedModelState?.sessionId === selectedSession?.id ? appliedModelState?.model ?? null : null} onOpenFile={(path) => void openInEditor(path, selectedSession?.projectPath).catch((reason) => setError(messageOf(reason)))} onRevealFile={(path) => void revealInExplorer(path, selectedSession?.projectPath).catch((reason) => setError(messageOf(reason)))} onCopyPath={async (path) => { try { await navigator.clipboard.writeText(await resolveProjectFile(path, selectedSession?.projectPath)) } catch (reason) { setError(messageOf(reason)) } }} onDiff={(path, content) => setDiffViewer({ path, content })} onOpenFolder={(path) => void revealInExplorer(path, path).catch((reason) => setError(messageOf(reason)))} onOpenRemote={() => { setSettingsInitialPage('Remote'); setSettingsFocus(null); setSettingsSheet(true) }} runtimeFacts={selectedRuntime ? [`${labelize(selectedRuntime.provider)} ${selectedRuntime.version ?? ''}`.trim(), `Sign-in: ${labelize(selectedRuntime.authState, 'unknown')}`, selectedRuntime.executablePath ? `Executable: ${selectedRuntime.executablePath}` : null].filter(Boolean).join(' · ') : undefined} />
+        <SessionRail agents={agents} isManager={activeSelectedAgent?.systemRole === 'manager'} onOpenSessionById={(sessionId) => { const target = sessions.find((item) => item.id === sessionId); if (!target) return; if (isSideSession(target)) openSideConversation(sessionId); else { setSideSessionId(null); selectSession(target) } }} onOpenSchedules={() => setSchedulesOpen(true)} active={detailsVisible} botName={activeSelectedAgent?.name ?? 'The employee'} canCreatePr={connection === 'connected' && !!selectedSession && !isDraftSession(selectedSession) && !selectedSession.archived && runtimeUsable(selectedRuntime)} onCreatePr={(repository) => selectedSession && setPullRequestFor({ sessionId: selectedSession.id, repository })} onReview={inDesktop && selectedSession && !isDraftSession(selectedSession) ? (path) => setChangesFor({ sessionId: selectedSession.id, path }) : undefined} workingBots={<WorkingBotsPanel sessions={sessions} agents={agents} selectedId={sideSessionId} selectedSessionId={selectedSession?.id ?? null} onOpen={openSideConversation} onOpenSession={(sessionId) => { const target = sessions.find((item) => item.id === sessionId); if (!target) return; if (isSideSession(target)) { setSideSessionId(sessionId) } else { setSideSessionId(null); selectSession(target) } }} onStop={(sessionId) => void runStop(sessionId)} onWatchTool={handleWatchTool} />} session={selectedSession} usage={snapshot?.usage ?? []} appliedModel={appliedModelState?.sessionId === selectedSession?.id ? appliedModelState?.model ?? null : null} onOpenFile={(path) => void openInEditor(path, selectedSession?.projectPath).catch((reason) => setError(messageOf(reason)))} onRevealFile={(path) => void revealInExplorer(path, selectedSession?.projectPath).catch((reason) => setError(messageOf(reason)))} onCopyPath={async (path) => { try { await navigator.clipboard.writeText(await resolveProjectFile(path, selectedSession?.projectPath)) } catch (reason) { setError(messageOf(reason)) } }} onDiff={(path, content) => setDiffViewer({ path, content })} onOpenFolder={(path) => void revealInExplorer(path, path).catch((reason) => setError(messageOf(reason)))} onOpenRemote={() => { setSettingsInitialPage('Remote'); setSettingsFocus(null); setSettingsSheet(true) }} runtimeFacts={selectedRuntime ? [`${labelize(selectedRuntime.provider)} ${selectedRuntime.version ?? ''}`.trim(), `Sign-in: ${labelize(selectedRuntime.authState, 'unknown')}`, selectedRuntime.executablePath ? `Executable: ${selectedRuntime.executablePath}` : null].filter(Boolean).join(' · ') : undefined} />
       </aside>
 
       {!companion && <ContextualHints enabled={connection === 'connected' && !launchVisible && !onboardingVisible && !settingsSheet && !quickSwitcherOpen && !whatsNewOpen} />}

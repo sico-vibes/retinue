@@ -69,6 +69,7 @@ const workflowRoutes: Record<keyof typeof workflowRpcErrors, { area: string; lab
   'project.sharedSettings.untrust': { area: 'Projects', label: 'Stop using shared settings file', url: conversation + '&open=project-settings&demo-shared=trusted', steps: [click('Stop using it')] },
   'project.sharedSettings.write': { area: 'Projects', label: 'Write shared settings file', url: conversation + '&open=project-settings&demo-shared=missing', steps: [click('Write my saved settings to the file')] },
   'project.scaffold': { area: 'Projects', label: 'Create project', url: newProject, steps: [{ type: ['input[placeholder="my-project"]', 'invoice-tests'] }, { click: 'button[aria-describedby="new-project-where"]' }, click('Create project')] },
+  'session.cancel': { area: 'Conversation', label: 'Stop a running turn', url: conversation + '&demo-live=stoppable', steps: [tap('button[aria-label="Cancel turn"]')] },
 }
 
 export const demoEntries: readonly DemoEntry[] = [
@@ -239,6 +240,7 @@ export const demoEntries: readonly DemoEntry[] = [
   fail(demo('push-subscribe-error', 'Remote', 'Phone notifications could not be turned on', phone + '&demo-push=off', [click('This device'), click('Turn on')]), 'push.subscribe'),
   fail(demo('push-unsubscribe-error', 'Remote', 'Phone notifications could not be turned off', phone + '&demo-push=on', [click('This device'), click('Turn off')]), 'push.unsubscribe'),
   live('stoppable', 'Conversation', 'Stop a running turn'),
+  demo('turn-quiet', 'Conversation', 'A turn with no word for minutes: the composer says so and Stop stays beside it', conversation + '&demo-live=stoppable&demo-quiet-turn'),
   live('streaming', 'Conversation', 'Stream a reply and finish'),
   live('approval', 'Approvals', 'Receive and answer a live approval'),
   live('restarting', 'Connection and service', 'Service restarting'),

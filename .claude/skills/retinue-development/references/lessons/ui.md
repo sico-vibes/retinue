@@ -4,6 +4,18 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-10 · UI · "Connected" is the socket's word, and a long replay must yield
+
+- **What:** three window-side reliability rules, from the audit in `docs/research/reliability-2026-12/`:
+  - `ui/App.tsx` keeps `socketLive` (set only by `listenForDaemonConnection`) and `settleConnection(ok)`. `refresh()`/`connect()` call it; a successful RPC never sets `connected` while the shell says the socket is dead. `null` (nothing heard yet, e.g. after Ctrl+R) still counts as connected, because the shell emits `true` only on a new connection.
+  - `ui/replay.ts` reads `events.replay` a page at a time (`readReplay`, 1,000/page, 50-page cap → fresh snapshot) and applies it in 200-event chunks with a paint between (`applyReplay`). Events that arrive mid-apply are drained after `hydrating.current = false`.
+  - `ui/turnQuiet.ts` + `ui/turnStop.ts`: a live turn with no event for `QUIET_AFTER_MS` (3 min) shows a line in `ComposerStatus`; it is suppressed while a tool step is open (the daemon widens its own window the same way, `RUNNING_TOOL_FACTOR`); every Stop button goes through `stopTurn`.
+- **Why:** an HTTP success does not prove the event stream is alive (a half-open socket after sleep/resume stays open and silent); one 1,000-event state update is one long task; and a stalled turn looked exactly like a busy one.
+- **Do not regress:** `applyReplay` must keep awaiting a frame between chunks (a test asserts the publish and yield counts); `quietFor` must keep the tool-running guard, or every long test run is reported as a stalled turn.
+- **Tests:** `ui/replay.test.ts`, `ui/turnQuiet.test.ts`, `ui/turnStop.test.ts`, `ui/App.lifecycle.mounted.test.tsx` (socket drop survives a successful RPC; 1,001 events read `20 → 1020`), `ui/PromptQueue.mounted.test.tsx` (the quiet line), `remote/remoteTransport.test.ts` (the real gap frame, `sequence: 0`).
+- **Demo:** `turn-quiet` (`&demo-live=stoppable&demo-quiet-turn`, which shortens the window to 3 s) and `workflow-session.cancel-timeout` (a refused Stop shows the daemon's sentence).
+- **Gotcha:** never run `npx vitest` twice at once in this workspace, and never edit `App.tsx` while a full run is in progress: the transform picks up a half-written file and mounted tests fail with "missing composer" or 5 s timeouts that do not reproduce alone.
+
 ## 2026-12-04 · UI · A floating card must take the width of the row it sits on
 
 - **Symptom:** the coding-agent updates card (and its "Updated claude and codex." note) was wider than the sidebar's bottom row and ran past the sidebar's edge into the conversations column.
