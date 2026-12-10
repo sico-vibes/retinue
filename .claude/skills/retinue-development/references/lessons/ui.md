@@ -4,6 +4,15 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-10 · UI · A designme component is drawn only where Retinue's data fits it; a body portal can't sit under a sheet
+
+- **What:** designme.dev's Decision prompt (`QuestionStepper.tsx`) and Step loader (`TurnPlan.tsx`) render only while an installed theme is on (`useThemePacks().active`), lazy-loaded, vendored in `ui/kits/designme/` with each copy and change noted in its `LICENSE.md`.
+- **Rule:** hand a designme component only data it can draw truthfully, behind a pure gate with tests, and keep Retinue's own card for the rest. `stepperCanAsk` (every question single-select) and `planCursor` (a plan done in order, not a stopped turn with steps open) are the examples; the loader would draw a step done out of order as not done.
+- **Retinue's own needs go in the vendored copy or beside it, never invented:** typed answers, option descriptions and a close button were added to `DecisionPrompt.tsx`; styles for them live in `ui/questionStepper.css`, so the vendored CSS stays as it came. Vendored CSS with pixel radii goes into `scripts/corner-baseline.json` (`node scripts/check-corners.mjs --update`, then check the diff is only the new file).
+- **A reply handler that swallows its error must say so:** `answerQuestion` in `App.tsx` returns `false` on failure so the stepper can start again instead of sitting on "Sending".
+- **Portals:** the app root is its own stacking context, so anything portaled to `<body>` (the coding-agent updates notice) floats over every sheet whatever its z-index. Hide it with `body:has(.sheet-backdrop) .x { visibility: hidden }`, not a lower z-index. Check with `document.elementFromPoint`, not the computed z-index.
+- **Grep for `var(--[a-z-]*))`** when a corner looks square: `turnPlan.css` still had the stray parenthesis the 3 December entry describes.
+
 ## 2026-12-10 · UI · Icon packs swap lucide through an alias; charts need a scale; screenshots must wait for draw-in
 
 - **Icon packs go through `lucide-react` itself.** Vite, the preview, Retinue Web and Vitest (root `vitest.config.ts` and the desktop config) all alias `lucide-react` to `ui/icons/lucideShim.tsx` (`ui/icons/viteAlias.ts`), which re-exports Lucide and wraps each used glyph in `packIcon`; the original is `lucide-react-original`. A new Lucide import means rerunning `ui/icons/generate.mjs`; a glyph a pack lacks falls back to Lucide. Check default-pack parity against direct Lucide in the same fixture with animations paused, then check an unmapped glyph with another pack on. Pack ids are allowlisted in storage (`appearance.iconPack`, `appearance.iconPackNav`, the latter may be empty to inherit) and in the backup allowlist.
