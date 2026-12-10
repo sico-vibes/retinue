@@ -1,0 +1,40 @@
+/* Status and reasoning use the installed pack's ink and surface inside designme's Studio scope. */
+:root[data-pack] :is(.composer-live-status, .reasoning-live-indicator).dm-retinue[data-style="studio"] {
+  --dm-fg: var(--text-1);
+  --dm-fg2: var(--text-2);
+  --dm-muted: var(--text-2);
+  --dm-faint: var(--text-2);
+  --dm-surface: var(--surface-selected);
+  --dm-warn-mark: var(--warning, var(--text-2));
+}
+
+:root[data-pack] .composer-live-status { min-width: 0; }
+:root[data-pack] .composer-status-line:has(.composer-live-status) { flex-wrap: wrap; row-gap: 4px; }
+:root[data-pack] .composer-live-status[data-style="studio"] .dm-spl-pill {
+  height: 26px;
+  border-radius: var(--dm-r-field);
+  box-shadow: none;
+}
+:root[data-pack] .composer-live-status[data-style="studio"] .dm-spl-in { padding-inline: 8px; gap: 6px; font-size: var(--fs-xs); }
+:root[data-pack] .app-shell:has(.composer-live-status .dm-spl) .working-indicator:not(.starting, .waiting) { display: none; }
+
+:root[data-pack] .activity-thinking:has(.reasoning-live-indicator) { margin-top: 4px; color: var(--text-2); }
+:root[data-pack] .reasoning-live-indicator { flex: none; }
+:root[data-pack] .reasoning-live-indicator[data-style="studio"] .dm-ths {
+  display: inline-flex;
+  width: auto;
+  min-height: 24px;
+  margin: 0;
+  padding: 2px 7px;
+  border-radius: var(--dm-r-field);
+  background: var(--dm-surface);
+}
+:root[data-pack] .reasoning-live-indicator .dm-ths-row,
+:root[data-pack] .reasoning-live-indicator .dm-ths-w { gap: 6px; }
+:root[data-pack] .reasoning-live-indicator .dm-ths-w { display: inline-flex; align-items: baseline; }
+:root[data-pack] .reasoning-live-indicator :is(.dm-ths-tx, .dm-ths-t) { font-size: var(--fs-xs); }
+
+/* Designme handles the OS preference itself. Retinue also has a reduced setting. */
+:root[data-motion="reduced"] :is(.composer-live-status, .reasoning-live-indicator) * { animation: none !important; transition: none !important; }
+:root[data-motion="reduced"] :is(.composer-live-status, .reasoning-live-indicator) .dm-shim { background: none; color: var(--dm-fg); }
+:root[data-motion="reduced"] .reasoning-live-indicator .dm-ths-dg .dm-p { opacity: 1; }

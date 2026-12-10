@@ -6,10 +6,13 @@
 
 `step-loader/` was copied the same way on 10 December 2026 (`step-loader.json`), unchanged; Retinue widens its track and list to the chat's width in `ui/turnPlan.css`.
 
+`status-pill/` and `thinking-states/` were copied from `https://designme.dev/r/shadcn/status-pill.json` and `https://designme.dev/r/shadcn/thinking-states.json` on 10 December 2026. The CSS is unchanged. In Status pill, only the label is a live region and the track requires explicit progress in bar mode. Thinking states adds an inline mode for the existing reasoning line.
+
 ```
 MIT License
 
 Copyright (c) designme.dev
+Copyright (c) 2026 DesignMe
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

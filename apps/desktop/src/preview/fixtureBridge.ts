@@ -447,7 +447,11 @@ const fixtureScene = sceneFor(flags().get('scene'))
 let sceneQueueSeeded = false
 if (fixtureScene) {
   setPreviewSelection(fixtureScene.agent ?? 'agent-codex')
-  sessions.push({ id: SCENE_SESSION_ID, runtimeId: 'runtime-codex', agentId: 'agent-codex', title: fixtureScene.title ?? 'Preview', projectPath: 'C:/work/korus', state: fixtureScene.state ?? 'idle', model: 'gpt-6.1-sol', updatedAt: new Date().toISOString(), messages: fixtureScene.messages ?? [], tools: fixtureScene.tools ?? [], files: fixtureScene.files ?? [], ...fixtureScene.session } as Session)
+  const timed = flags().has('demo-live-status') && (fixtureScene.state === 'working' || fixtureScene.state === 'waiting_permission')
+  const messages = (fixtureScene.messages ?? []).map((message) => timed && message.role === 'thinking'
+    ? { ...message, status: 'streaming', createdAt: minutesAgo(.2) }
+    : message)
+  sessions.push({ id: SCENE_SESSION_ID, runtimeId: 'runtime-codex', agentId: 'agent-codex', title: fixtureScene.title ?? 'Preview', projectPath: 'C:/work/korus', state: fixtureScene.state ?? 'idle', model: 'gpt-6.1-sol', updatedAt: new Date().toISOString(), messages, tools: fixtureScene.tools ?? [], files: fixtureScene.files ?? [], ...(timed ? { turns: [{ id: 'scene-turn', state: 'working', createdAt: minutesAgo(2) }] } : {}), ...fixtureScene.session } as Session)
   for (const extra of fixtureScene.extraSessions ?? []) sessions.push(extra as unknown as Session)
 }
 // 22 November 2026: an employee whose coding agent Retinue retired (Gemini CLI). The daemon keeps its saved runtime

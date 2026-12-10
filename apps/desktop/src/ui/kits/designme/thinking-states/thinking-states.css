@@ -1,0 +1,107 @@
+/* Generated from designme.dev by scripts/sync.mjs. Edit the site, then sync. */
+/* ---------- Thinking states ---------- */
+/* six ways to show that the agent is thinking, to pick from: each is a small mark (on a tile in Blueprint only) beside one status line that
+   steps through what the agent is doing, and a screen reader hears each step once (the polite status), never each frame.
+   Orbit, Morph, Scan and Stream are dot grids like Matrix, each at its own density (owner, 5 Nov). Orbit: a light round the edge.
+   Morph: a rectangle, a circle, a triangle. Scan: a column sweeping lines of dots. Stream: three lines of dots
+   filling one by one, then fading, the line typed out behind a caret. Matrix: a grid
+   of dots lighting up at random. Stack: pages shuffling to the front. In every state the line has the loader's highlight
+   sweep (.shim, owner, 19 Nov). Marks are the accent (ink in Studio) and everything else is grey;
+   with reduced motion every mark holds still in a legible pose and only the line changes */
+.dm-ths{width:100%;max-width:264px;margin-inline:auto;min-height:84px;display:flex;flex-direction:column;justify-content:center;gap:var(--dm-s-3);position:relative}
+.dm-ths-row{display:flex;align-items:center;gap:10px;min-width:0}
+/* the animated mark has no tile or fill behind it in Soft and Studio (owner, 22 Nov: "remove the background container"): it sits
+   in a 20px box on the line's centre line, the words 10px after it. Blueprint keeps its hairline tile */
+/* its motion (the core's motion pieces, owner, 26 Nov): picking another state crossfades its mark in for the last one (.mx-ic,
+   iconSwap()) */
+.dm-ths-mk{position:relative;width:20px;height:20px;flex:none;display:grid;place-items:center;color:var(--dm-accent-mark,var(--dm-accent))}
+/* (the words and their seconds share one baseline; the mark stays centred on their line) */
+.dm-ths-w{flex:0 1 auto;min-width:0;display:flex;align-items:baseline;gap:10px}
+.dm-ths-l{flex:0 1 auto;min-width:0;font-size:14px;line-height:20px;color:var(--dm-fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dm-ths-car{display:inline-block;width:2px;height:15px;margin-left:2px;vertical-align:-3px;border-radius:1px;background:var(--dm-accent-mark,var(--dm-accent));animation:dm-thsblink 1s steps(1,end) infinite}
+@keyframes dm-thsblink{50%{opacity:0}}
+.dm-ths-t{flex:none;font-size:13px;color:var(--dm-muted)}
+.dm-ths-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+/* Orbit, Morph, Scan and Stream are drawn on a grid of dots like Matrix, each at its own density (owner, 5 Nov):
+   Orbit 5 by 5, Scan 6 by 6, Morph 7 by 7 and Stream 4 by 3. The grid (.ths-dg) is written by thsGrid(); each dot's part
+   in the pattern is a class, and its place in the run an inline animation-delay */
+.dm-ths-dg{display:grid;grid-template-columns:repeat(var(--dm-n),var(--dm-ds));gap:var(--dm-dg);--dm-ds:2px;--dm-dg:1px}
+.dm-ths-dg i{display:block;width:var(--dm-ds);height:var(--dm-ds);border-radius:50%;background:currentColor;opacity:.14}
+/* Orbit: a light runs round the ring with a fading tail, the dot in the middle breathing */
+.dm-ths-dg[data-k="orbit"]{--dm-n:5;--dm-ds:3px;--dm-dg:1px}
+.dm-ths-dg .dm-r{animation:dm-thsor 1.6s linear infinite}
+.dm-ths-dg .dm-c{opacity:.85;animation:dm-thscore 1.6s var(--dm-ease-io) infinite}
+@keyframes dm-thsor{0%{opacity:1}30%{opacity:.45}60%,100%{opacity:.14}}
+@keyframes dm-thscore{50%{transform:scale(.7)}}
+/* Scan: three lines of text in dots, a column of light sweeping across them */
+.dm-ths-dg[data-k="scan"]{--dm-n:6;--dm-ds:2px;--dm-dg:1px}
+.dm-ths-dg .dm-l{animation:dm-thsscl 1.6s linear infinite}
+.dm-ths-dg .dm-b{opacity:.06;animation:dm-thsscb 1.6s linear infinite}
+@keyframes dm-thsscl{0%{opacity:1}35%,100%{opacity:.3}}
+@keyframes dm-thsscb{0%{opacity:.38}25%,100%{opacity:.06}}
+/* Morph: the dots draw a rectangle, then a circle, then a triangle, and back; between shapes every dot flickers like
+   Matrix's, each a little out of step (its own small delay), before it settles into the next shape (owner, 5 Nov) */
+.dm-ths-dg[data-k="morph"]{--dm-n:7;--dm-ds:2px;--dm-dg:1px}
+.dm-ths-dg[data-k="morph"] i{animation-duration:3.2s;animation-timing-function:var(--dm-ease-io);animation-iteration-count:infinite}
+.dm-ths-dg .dm-m0{animation-name:dm-thsm0}.dm-ths-dg .dm-m1{animation-name:dm-thsm1}.dm-ths-dg .dm-m2{animation-name:dm-thsm2}.dm-ths-dg .dm-m3{animation-name:dm-thsm3}.dm-ths-dg .dm-m4{animation-name:dm-thsm4}.dm-ths-dg .dm-m5{animation-name:dm-thsm5}.dm-ths-dg .dm-m6{animation-name:dm-thsm6}.dm-ths-dg .dm-m7{animation-name:dm-thsm7}
+@keyframes dm-thsm0{0%{opacity:.12}20%{opacity:.12}22.6%{opacity:.5}25.2%{opacity:.12}27.8%{opacity:.4}30.4%{opacity:.12}33%{opacity:.12}53%{opacity:.12}55.6%{opacity:.5}58.2%{opacity:.12}60.8%{opacity:.4}63.4%{opacity:.12}66%{opacity:.12}86%{opacity:.12}88.8%{opacity:.5}91.6%{opacity:.12}94.4%{opacity:.4}97.2%{opacity:.12}100%{opacity:.12}}
+@keyframes dm-thsm1{0%{opacity:1}20%{opacity:1}22.6%{opacity:.85}25.2%{opacity:.2}27.8%{opacity:.95}30.4%{opacity:.3}33%{opacity:.12}53%{opacity:.12}55.6%{opacity:.5}58.2%{opacity:.12}60.8%{opacity:.4}63.4%{opacity:.12}66%{opacity:.12}86%{opacity:.12}88.8%{opacity:.85}91.6%{opacity:.2}94.4%{opacity:.95}97.2%{opacity:.3}100%{opacity:1}}
+@keyframes dm-thsm2{0%{opacity:.12}20%{opacity:.12}22.6%{opacity:.85}25.2%{opacity:.2}27.8%{opacity:.95}30.4%{opacity:.3}33%{opacity:1}53%{opacity:1}55.6%{opacity:.85}58.2%{opacity:.2}60.8%{opacity:.95}63.4%{opacity:.3}66%{opacity:.12}86%{opacity:.12}88.8%{opacity:.5}91.6%{opacity:.12}94.4%{opacity:.4}97.2%{opacity:.12}100%{opacity:.12}}
+@keyframes dm-thsm3{0%{opacity:1}20%{opacity:1}22.6%{opacity:.85}25.2%{opacity:.2}27.8%{opacity:.95}30.4%{opacity:.3}33%{opacity:1}53%{opacity:1}55.6%{opacity:.85}58.2%{opacity:.2}60.8%{opacity:.95}63.4%{opacity:.3}66%{opacity:.12}86%{opacity:.12}88.8%{opacity:.85}91.6%{opacity:.2}94.4%{opacity:.95}97.2%{opacity:.3}100%{opacity:1}}
+@keyframes dm-thsm4{0%{opacity:.12}20%{opacity:.12}22.6%{opacity:.5}25.2%{opacity:.12}27.8%{opacity:.4}30.4%{opacity:.12}33%{opacity:.12}53%{opacity:.12}55.6%{opacity:.85}58.2%{opacity:.2}60.8%{opacity:.95}63.4%{opacity:.3}66%{opacity:1}86%{opacity:1}88.8%{opacity:.85}91.6%{opacity:.2}94.4%{opacity:.95}97.2%{opacity:.3}100%{opacity:.12}}
+@keyframes dm-thsm5{0%{opacity:1}20%{opacity:1}22.6%{opacity:.85}25.2%{opacity:.2}27.8%{opacity:.95}30.4%{opacity:.3}33%{opacity:.12}53%{opacity:.12}55.6%{opacity:.85}58.2%{opacity:.2}60.8%{opacity:.95}63.4%{opacity:.3}66%{opacity:1}86%{opacity:1}88.8%{opacity:.85}91.6%{opacity:.2}94.4%{opacity:.95}97.2%{opacity:.3}100%{opacity:1}}
+@keyframes dm-thsm6{0%{opacity:.12}20%{opacity:.12}22.6%{opacity:.85}25.2%{opacity:.2}27.8%{opacity:.95}30.4%{opacity:.3}33%{opacity:1}53%{opacity:1}55.6%{opacity:.85}58.2%{opacity:.2}60.8%{opacity:.95}63.4%{opacity:.3}66%{opacity:1}86%{opacity:1}88.8%{opacity:.85}91.6%{opacity:.2}94.4%{opacity:.95}97.2%{opacity:.3}100%{opacity:.12}}
+@keyframes dm-thsm7{0%{opacity:1}20%{opacity:1}22.6%{opacity:.85}25.2%{opacity:.2}27.8%{opacity:.95}30.4%{opacity:.3}33%{opacity:1}53%{opacity:1}55.6%{opacity:.85}58.2%{opacity:.2}60.8%{opacity:.95}63.4%{opacity:.3}66%{opacity:1}86%{opacity:1}88.8%{opacity:.85}91.6%{opacity:.2}94.4%{opacity:.95}97.2%{opacity:.3}100%{opacity:1}}
+/* Stream: three lines of four dots, the same size as Matrix (18 by 18: 3px dots, 2px apart across) (owner, 5 Nov); they light
+   up one by one, line by line, hold, then all fade out together. Each dot's moment is its own keyframe (thss0 to thss11) */
+.dm-ths-dg[data-k="stream"]{--dm-n:4;--dm-ds:3px;--dm-dg:2px;row-gap:4px;height:18px;align-content:start;padding-top:1px;box-sizing:border-box}
+.dm-ths-dg[data-k="stream"] i{animation-duration:2.2s;animation-timing-function:linear;animation-iteration-count:infinite}
+.dm-ths-dg .dm-s0{animation-name:dm-thss0}.dm-ths-dg .dm-s1{animation-name:dm-thss1}.dm-ths-dg .dm-s2{animation-name:dm-thss2}.dm-ths-dg .dm-s3{animation-name:dm-thss3}.dm-ths-dg .dm-s4{animation-name:dm-thss4}.dm-ths-dg .dm-s5{animation-name:dm-thss5}.dm-ths-dg .dm-s6{animation-name:dm-thss6}.dm-ths-dg .dm-s7{animation-name:dm-thss7}.dm-ths-dg .dm-s8{animation-name:dm-thss8}.dm-ths-dg .dm-s9{animation-name:dm-thss9}.dm-ths-dg .dm-s10{animation-name:dm-thss10}.dm-ths-dg .dm-s11{animation-name:dm-thss11}
+@keyframes dm-thss0{0%,4.0%{opacity:.14}7.5%,82%{opacity:1}94%,100%{opacity:.14}}
+@keyframes dm-thss1{0%,9.5%{opacity:.14}13.0%,82%{opacity:1}94%,100%{opacity:.14}}
+@keyframes dm-thss2{0%,15.0%{opacity:.14}18.5%,82%{opacity:1}94%,100%{opacity:.14}}
+@keyframes dm-thss3{0%,20.5%{opacity:.14}24.0%,82%{opacity:1}94%,100%{opacity:.14}}
+@keyframes dm-thss4{0%,26.0%{opacity:.14}29.5%,82%{opacity:1}94%,100%{opacity:.14}}
+@keyframes dm-thss5{0%,31.5%{opacity:.14}35.0%,82%{opacity:1}94%,100%{opacity:.14}}
+@keyframes dm-thss6{0%,37.0%{opacity:.14}40.5%,82%{opacity:1}94%,100%{opacity:.14}}
+@keyframes dm-thss7{0%,42.5%{opacity:.14}46.0%,82%{opacity:1}94%,100%{opacity:.14}}
+@keyframes dm-thss8{0%,48.0%{opacity:.14}51.5%,82%{opacity:1}94%,100%{opacity:.14}}
+@keyframes dm-thss9{0%,53.5%{opacity:.14}57.0%,82%{opacity:1}94%,100%{opacity:.14}}
+@keyframes dm-thss10{0%,59.0%{opacity:.14}62.5%,82%{opacity:1}94%,100%{opacity:.14}}
+@keyframes dm-thss11{0%,64.5%{opacity:.14}68.0%,82%{opacity:1}94%,100%{opacity:.14}}
+/* Matrix: each dot keeps its own beat, so the grid twinkles instead of sweeping */
+.dm-ths-mtx{display:grid;grid-template-columns:repeat(4,3px);gap:2px}
+.dm-ths-mtx i{display:block;width:3px;height:3px;border-radius:50%;background:currentColor;opacity:.2;animation:dm-thstw 2s var(--dm-ease-io) infinite}
+.dm-ths-mtx i:nth-child(3n){animation-duration:2.6s}.dm-ths-mtx i:nth-child(3n+1){animation-duration:1.7s}
+.dm-ths-mtx i:nth-child(1){animation-delay:-.1s}.dm-ths-mtx i:nth-child(2){animation-delay:-.9s}.dm-ths-mtx i:nth-child(3){animation-delay:-1.9s}.dm-ths-mtx i:nth-child(4){animation-delay:-.4s}
+.dm-ths-mtx i:nth-child(5){animation-delay:-1.2s}.dm-ths-mtx i:nth-child(6){animation-delay:-.2s}.dm-ths-mtx i:nth-child(7){animation-delay:-1.6s}.dm-ths-mtx i:nth-child(8){animation-delay:-.7s}
+.dm-ths-mtx i:nth-child(9){animation-delay:-.5s}.dm-ths-mtx i:nth-child(10){animation-delay:-1.4s}.dm-ths-mtx i:nth-child(11){animation-delay:-.05s}.dm-ths-mtx i:nth-child(12){animation-delay:-1s}
+.dm-ths-mtx i:nth-child(13){animation-delay:-2.1s}.dm-ths-mtx i:nth-child(14){animation-delay:-.8s}.dm-ths-mtx i:nth-child(15){animation-delay:-1.3s}.dm-ths-mtx i:nth-child(16){animation-delay:-.3s}
+@keyframes dm-thstw{0%,100%{opacity:.2}45%,60%{opacity:1}}
+/* Stack: three pages; the front one leaves and the others move up, each a third of the loop behind the next */
+.dm-ths-stk{position:relative;width:20px;height:20px}
+.dm-ths-stk i{position:absolute;left:3px;top:3px;width:11px;height:13px;border-radius:calc(2.5px * var(--dm-rk-s,var(--dm-rk)));background:var(--dm-surface);box-shadow:inset 0 0 0 1.25px currentColor;color:color-mix(in srgb,var(--dm-fg) 34%,transparent);animation:dm-thsstk 2.4s var(--dm-ease-io) infinite}
+.dm-ths-stk i:nth-child(1){translate:6px -3px;opacity:.6;z-index:1}
+.dm-ths-stk i:nth-child(2){translate:3px 0;opacity:.85;z-index:2;animation-delay:-.8s}
+.dm-ths-stk i:nth-child(3){translate:0 3px;z-index:3;color:var(--dm-accent-mark,var(--dm-accent));animation-delay:-1.6s}
+@keyframes dm-thsstk{0%{translate:6px -3px;opacity:.6;z-index:1;color:color-mix(in srgb,var(--dm-fg) 34%,transparent)}25%{translate:3px 0;opacity:.85;z-index:2;color:color-mix(in srgb,var(--dm-fg) 34%,transparent)}50%,66%{translate:0 3px;opacity:1;z-index:3;color:var(--dm-accent-mark,var(--dm-accent))}80%{translate:-5px 6px;opacity:0;z-index:3;color:var(--dm-accent-mark,var(--dm-accent))}81%{translate:6px -3px;opacity:0;z-index:1;color:color-mix(in srgb,var(--dm-fg) 34%,transparent)}100%{translate:6px -3px;opacity:.6;z-index:1;color:color-mix(in srgb,var(--dm-fg) 34%,transparent)}}
+/* six choices fit under the demo on a phone */
+@container (max-width:380px){.dm-ths-dm>.dm-demo .dm-seg2 button{padding:0 7px;font-size:12px}}
+/* reduced motion: every mark holds a pose that still reads (the orbit's light and tail, a circle, a lit column, the first
+   words, a lit diamond, a stack), the caret stays lit and the sweep goes */
+@media (prefers-reduced-motion:reduce){.dm-ths-mk *,.dm-ths-car{animation:none!important}.dm-ths-dg .dm-p{opacity:1}.dm-ths-mtx i:is(:nth-child(2),:nth-child(5),:nth-child(7),:nth-child(10),:nth-child(12),:nth-child(15)){opacity:1}}
+/* Blueprint: a square tile with a hairline, square dots, marks that tick in steps and a block caret */
+:root:not([data-style="soft"],[data-style="studio"]) .dm-ths-mk:not(:where([data-style="soft"],[data-style="soft"] *,[data-style="studio"],[data-style="studio"] *)){width:28px;height:28px;border-radius:calc(9px * var(--dm-rk-m,var(--dm-rk)));background:var(--dm-surface);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--dm-rail) 50%,transparent)}
+:root:not([data-style="soft"],[data-style="studio"]) .dm-ths-dg i:not(:where([data-style="soft"],[data-style="soft"] *,[data-style="studio"],[data-style="studio"] *)){border-radius:0}
+:root:not([data-style="soft"],[data-style="studio"]) .dm-ths-car:not(:where([data-style="soft"],[data-style="soft"] *,[data-style="studio"],[data-style="studio"] *)){width:7px;vertical-align:-3px}
+:root:not([data-style="soft"],[data-style="studio"]) .dm-ths-mtx i:not(:where([data-style="soft"],[data-style="soft"] *,[data-style="studio"],[data-style="studio"] *)){animation-timing-function:steps(1,end)}
+:root:not([data-style="soft"],[data-style="studio"]) .dm-ths-stk i:not(:where([data-style="soft"],[data-style="soft"] *,[data-style="studio"],[data-style="studio"] *)){animation-timing-function:steps(3)}
+/* Studio (lead, 18 Nov; owner, 21 Nov): it stays bare, the line it is in a chat. The animated mark has no tile, fill or padding
+   behind it ("I don't think we need bg padding behind the animated dots"): it sits in a 20px box on the line's centre line,
+   with the words 10px after it. Studio is monochrome here (owner, 22 Nov): the mark, the caret and the front page of the stack
+   are ink, not the accent (ink is white in dark mode, as the accent is there), the one thing that moves; the seconds count in
+   even figures */
+:root[data-style="studio"] .dm-ths-mk,:root [data-style="studio"] .dm-ths-mk,:root [data-style="studio"].dm-ths-mk{color:var(--dm-fg)}
+:root[data-style="studio"] .dm-ths-car,:root [data-style="studio"] .dm-ths-car,:root [data-style="studio"].dm-ths-car{background:var(--dm-fg)}
+:root[data-style="studio"] .dm-ths-stk,:root [data-style="studio"] .dm-ths-stk,:root [data-style="studio"].dm-ths-stk{--dm-accent-mark:var(--dm-fg)}
+:root[data-style="studio"] .dm-ths-t,:root [data-style="studio"] .dm-ths-t,:root [data-style="studio"].dm-ths-t{font-variant-numeric:tabular-nums}
