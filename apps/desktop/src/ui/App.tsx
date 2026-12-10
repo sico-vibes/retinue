@@ -2126,7 +2126,8 @@ export function App() {
     try {
       await doRpc('permission.reply', { permissionId: permission.id, choice: answers ? 'answer' : 'dismiss', ...(answers ? { answers } : {}) })
       await refresh()
-    } catch (reason) { await refresh(); setError(messageOf(reason)) }
+      return true
+    } catch (reason) { await refresh(); setError(messageOf(reason)); return false }
   }
   const pickProject = (project: Project) => {
     if (!hashRef) return

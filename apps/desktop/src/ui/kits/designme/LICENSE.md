@@ -2,6 +2,8 @@
 
 `banner/`, `lib/` (cx, hooks, icons, motion) and `designme.css` are designme.dev's React components, copied from its shadcn registry (`https://designme.dev/r/shadcn/banner.json` and `core.json`) on 10 December 2026, under the MIT licence below. One change: `lib/cx.ts` no longer imports `hits.ts`, designme's touch tap-area fitter, which would reach every control in Retinue.
 
+`decision-prompt/` and `lib/popover.tsx` were copied the same way on 10 December 2026 (`decision-prompt.json`, `core.json`). Retinue's changes to `DecisionPrompt.tsx`: an option may carry a `description` line, a question may take an answer in the person's own words (`allowOther`, an answer may be a string), and the head may hold a close button (`onDismiss`) and the card a name (`label`). Their styles are Retinue's own, in `ui/questionStepper.css`.
+
 ```
 MIT License
 

@@ -305,6 +305,8 @@ export const demoEntries: readonly DemoEntry[] = [
   { id: 'theme-library-applied-dark', area: 'Appearance', label: 'Library theme applied, dark', url: settings('Appearance', '&theme=dark&theme-pack=library') },
   { id: 'theme-library-home', area: 'Appearance', label: 'Library theme on the main window', url: '/?no-intro&clean&theme-pack=library' },
   { id: 'theme-library-usage', area: 'Appearance', label: 'Usage page banner under the Library theme', url: '/?no-intro&clean&theme-pack=library&open=usage' },
+  { id: 'theme-library-question', area: 'Appearance', label: 'A question under the Library theme: designme’s decision prompt, one at a time', url: '/?no-intro&clean&theme-pack=library&scene=question-single' },
+  { id: 'theme-library-questions', area: 'Appearance', label: 'Several questions under the Library theme, with Skip and the summary', url: '/?no-intro&clean&theme-pack=library&scene=question-several' },
   { id: 'motion-fast', area: 'Appearance', label: 'Motion set to Fast', url: settings('Appearance', '&motion=fast') },
   { id: 'motion-reduced', area: 'Appearance', label: 'Motion set to Reduced', url: settings('Appearance', '&motion=reduced') },
   ...ICON_PACKS.map(({ id, label }) => demo(`icons-${id}`, 'Appearance', `Icon pack: ${label}`, `${iconDemo}&icons=${id}`)),
