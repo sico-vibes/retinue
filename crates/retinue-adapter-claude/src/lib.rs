@@ -25,6 +25,10 @@ use tokio::{
 use uuid::Uuid;
 
 const STDERR_TAIL_LIMIT: usize = 8 * 1024;
+/// How long an idle Claude Code process has to answer the free context request
+/// used as its liveness probe (10 December 2026, reliability item 4). The probe
+/// sends no prompt and costs no provider tokens.
+const LIVENESS_PROBE_LIMIT: StdDuration = StdDuration::from_secs(5);
 /// How much of a line that is not JSON is kept for the timeout diagnostic
 /// (10 December 2026, reliability T4).
 const UNPARSED_LINE_LIMIT: usize = 240;
@@ -905,7 +909,12 @@ impl ClaudeAdapter {
                         let _ = reader.events.send(AgentEvent::PromptAccepted).await;
                     }
                     if v["type"].as_str() == Some("control_response") {
-                        if let Some(request_id) = v["response"]["request_id"].as_str().filter(|id| id.starts_with("retinue-context-")) {
+                        if let Some(request_id) = v["response"]["request_id"].as_str().filter(|id| {
+                            // The heartbeat probe (reliability item 4) rides the
+                            // same free `get_context_usage` round trip as the
+                            // context report; only its id differs.
+                            id.starts_with("retinue-context-") || id.starts_with("retinue-heartbeat-")
+                        }) {
                             if let Some(tx) = reader.context_requests.lock().await.remove(request_id) { let _ = tx.send(v.clone()); }
                             continue;
                         }
@@ -1366,6 +1375,31 @@ impl AgentAdapter for ClaudeAdapter {
             api_retry_http_status_seen: conn.api_retry_http_status_seen.load(Ordering::Relaxed),
             api_retry_connection_failure: conn.api_retry_connection_failure.load(Ordering::Relaxed),
         })
+    }
+    async fn liveness(&self, session_id: &str) -> Liveness {
+        let Some(conn) = self.sessions.lock().await.get(session_id).cloned() else { return Liveness::Unknown };
+        if conn.closed.load(Ordering::Acquire) { return Liveness::Dead; }
+        if matches!(conn.child.lock().await.try_wait(), Ok(Some(_))) { return Liveness::Dead; }
+        let request_id = format!("retinue-heartbeat-{}", Uuid::new_v4());
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        conn.context_requests.lock().await.insert(request_id.clone(), tx);
+        // `get_context_usage` is answered from the CLI's own session state; it
+        // never reaches the model, so a probe costs no provider tokens.
+        if write_control(&conn, json!({"type":"control_request","request_id":request_id,"request":{"subtype":"get_context_usage"}})).await.is_err() {
+            conn.context_requests.lock().await.remove(&request_id);
+            return Liveness::Dead;
+        }
+        match tokio::time::timeout(LIVENESS_PROBE_LIMIT, rx).await {
+            Ok(Ok(_)) => Liveness::Alive,
+            Ok(Err(_)) => {
+                conn.context_requests.lock().await.remove(&request_id);
+                Liveness::Dead
+            }
+            Err(_) => {
+                conn.context_requests.lock().await.remove(&request_id);
+                Liveness::Unresponsive
+            }
+        }
     }
     async fn process_id(&self, session_id: &str) -> Option<u32> {
         // Lane 7 (preview): the child this conversation's Claude Code runs in.

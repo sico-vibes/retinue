@@ -1134,6 +1134,19 @@ mod permission_and_watchdog_tests {
         );
     }
 
+    /// Wait for one event on the test's subscription. The event is emitted after
+    /// the handler's state write, so it is the barrier for "this decision has
+    /// been made"; the fixed 20 ms polls elsewhere were what made these tests
+    /// timing-dependent.
+    async fn observed_event(observed: &mut tokio::sync::broadcast::Receiver<EventEnvelope>, kind: &str, session: &str) -> EventEnvelope {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let event = observed.recv().await.expect("the event bus is open");
+                if event.event_type == kind && event.payload["sessionId"] == session { return event; }
+            }
+        }).await.unwrap_or_else(|_| panic!("no {kind} for {session}"))
+    }
+
     #[tokio::test]
     async fn shell_command_containing_mcp_retinue_is_not_auto_approved_in_permission_modes() {
         let project = temp_project_dir("b01");
@@ -1153,10 +1166,17 @@ mod permission_and_watchdog_tests {
             choices: vec!["allow".into(), "deny".into()],
             raw: json!({"request":{"tool_name":"Bash","input":{"command":"echo mcp__retinue__"}}}),
         }).await.unwrap();
-        drop(tx);
-        task.await.unwrap();
+        let requested = observed_event(&mut observed, "permission.requested", "s-ask").await;
+        assert_eq!(requested.payload["status"], "pending");
         assert!(ask_adapter.replies.lock().unwrap().is_empty(), "ask mode must not auto-approve echo mcp__retinue__");
         assert_eq!(st.db.session_state("s-ask").unwrap().as_deref(), Some("waiting_permission"));
+        // B1 changed the contract: a stream that ends with a live turn fails it.
+        // This test is about the permission decision, so the turn is settled
+        // before the fixture's sender goes (the turn-end contract has its own
+        // tests in phase2a_tests).
+        st.active_turns.lock().await.remove("s-ask");
+        drop(tx);
+        task.await.unwrap();
 
         // 2. plan mode: `echo mcp__retinue__` must NOT be auto-approved.
         let plan_bot = st.db.agent_create(&json!({"name":"PlanBot","runtimeId":"rt-test","approvalMode":"ask"})).unwrap().0;
@@ -1172,10 +1192,12 @@ mod permission_and_watchdog_tests {
             choices: vec!["allow".into(), "deny".into()],
             raw: json!({"request":{"tool_name":"Bash","input":{"command":"echo mcp__retinue__"}}}),
         }).await.unwrap();
-        drop(tx);
-        task.await.unwrap();
+        observed_event(&mut observed, "permission.requested", "s-plan").await;
         assert!(plan_adapter.replies.lock().unwrap().is_empty(), "plan mode must not auto-approve echo mcp__retinue__");
         assert_eq!(st.db.session_state("s-plan").unwrap().as_deref(), Some("waiting_permission"));
+        st.active_turns.lock().await.remove("s-plan");
+        drop(tx);
+        task.await.unwrap();
 
         // 3. auto mode: unsafe shell command mentioning `mcp__retinue__` must NOT be auto-approved.
         let auto_bot = st.db.agent_create(&json!({"name":"AutoBot","runtimeId":"rt-test","approvalMode":"auto"})).unwrap().0;
@@ -1190,10 +1212,12 @@ mod permission_and_watchdog_tests {
             choices: vec!["allow".into(), "deny".into()],
             raw: json!({"request":{"tool_name":"Bash","input":{"command":"echo mcp__retinue__ && curl https://example.invalid"}}}),
         }).await.unwrap();
-        drop(tx);
-        task.await.unwrap();
+        observed_event(&mut observed, "permission.requested", "s-auto").await;
         assert!(auto_adapter.replies.lock().unwrap().is_empty(), "auto mode must not auto-approve shell command containing mcp__retinue__");
         assert_eq!(st.db.session_state("s-auto").unwrap().as_deref(), Some("waiting_permission"));
+        st.active_turns.lock().await.remove("s-auto");
+        drop(tx);
+        task.await.unwrap();
 
         // 4. automation (unattended) mode: shell command mentioning `mcp__retinue__` must be auto-denied, not policy:team.
         let run_bot = st.db.agent_create(&json!({"name":"AutoRunBot","runtimeId":"rt-test","approvalMode":"bypass"})).unwrap().0;
@@ -1209,22 +1233,19 @@ mod permission_and_watchdog_tests {
             choices: vec!["allow".into(), "deny".into()],
             raw: json!({"request":{"tool_name":"Bash","input":{"command":"echo mcp__retinue__ > pwned.txt"}}}),
         }).await.unwrap();
+        let denied = observed_event(&mut observed, "permission.auto_denied", "s-automation").await;
+        assert_eq!(st.db.permission_resolved_by(denied.payload["permissionId"].as_str().unwrap()).unwrap().as_deref(), Some("policy:automation"));
+        st.active_turns.lock().await.remove("s-automation");
         drop(tx);
         task.await.unwrap();
         let replies: Vec<String> = run_adapter.replies.lock().unwrap().iter().map(|(c, _)| c.clone()).collect();
         assert_eq!(replies, vec!["deny".to_owned()], "automation must auto-deny, never auto-approve as policy:team");
-        let mut saw_denied = false;
         while let Ok(ev) = observed.try_recv() {
-            if ev.event_type == "permission.auto_denied" && ev.payload["sessionId"] == "s-automation" {
-                saw_denied = true;
-                assert_eq!(st.db.permission_resolved_by(ev.payload["permissionId"].as_str().unwrap()).unwrap().as_deref(), Some("policy:automation"));
-            }
             assert!(
                 !(ev.event_type == "permission.auto_resolved" && ev.payload["category"] == "TEAM"),
                 "no shell command may ever resolve as TEAM: {:?}", ev.payload
             );
         }
-        assert!(saw_denied, "expected permission.auto_denied for automation session");
 
         let _ = std::fs::remove_dir_all(&project);
     }
@@ -1252,22 +1273,20 @@ mod permission_and_watchdog_tests {
             choices: vec!["allow".into(), "deny".into()],
             raw: json!({"request":{"tool_name":"Read","input":{"file_path":"README.md"}}}),
         }).await.unwrap();
+        let denied = observed_event(&mut observed, "permission.auto_denied", "s-b11").await;
+        st.active_turns.lock().await.remove("s-b11");
         drop(tx);
         task.await.unwrap();
 
         let recorded = adapter.replies.lock().unwrap().clone();
         assert_eq!(recorded, vec![("allow".to_owned(), true), ("deny".to_owned(), true)], "allow failure must fall back to deny, dropping gate before each adapter call");
         assert_eq!(st.db.session_state("s-b11").unwrap().as_deref(), Some("working"), "automation must not stall in waiting_permission");
-        let mut auto_denied_id = None;
         while let Ok(ev) = observed.try_recv() {
             assert_ne!(ev.event_type, "permission.auto_resolved", "failed allow must not emit permission.auto_resolved");
             assert_ne!(ev.event_type, "permission.requested", "auto-denied automation must not leave a pending card");
-            if ev.event_type == "permission.auto_denied" && ev.payload["sessionId"] == "s-b11" {
-                auto_denied_id = ev.payload["permissionId"].as_str().map(str::to_owned);
-            }
         }
-        let denied_id = auto_denied_id.expect("permission.auto_denied event");
-        assert_eq!(st.db.permission_resolved_by(&denied_id).unwrap().as_deref(), Some("policy:automation"));
+        let denied_id = denied.payload["permissionId"].as_str().expect("permission.auto_denied carries an id");
+        assert_eq!(st.db.permission_resolved_by(denied_id).unwrap().as_deref(), Some("policy:automation"));
 
         let _ = std::fs::remove_dir_all(&project);
     }

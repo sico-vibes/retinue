@@ -1414,3 +1414,37 @@ async fn stdout_that_is_not_json_is_kept_for_the_timeout_diagnostic() {
     let _ = std::fs::remove_dir_all(rt.cwd.unwrap());
     let _ = std::fs::remove_dir_all(record.parent().unwrap());
 }
+
+#[tokio::test]
+async fn liveness_uses_the_free_thread_list_and_finds_a_wedged_or_dead_server() {
+    // Alive: `thread/list` reads the app-server's own store, with no turn.
+    let (rt, record) = setup(None);
+    let adapter = CodexAdapter::default();
+    let (tx, _rx) = tokio::sync::mpsc::channel(8);
+    let handle = adapter.new_session(&rt, NewSessionRequest { session_id: "liveness-alive".into(), project_path: rt.cwd.clone().unwrap(), exec_options: ExecOptions::default() }, tx).await.unwrap();
+    assert_eq!(adapter.liveness(&handle.session_id).await, Liveness::Alive);
+    adapter.close_session(&handle).await.unwrap();
+    let _ = std::fs::remove_dir_all(record.parent().unwrap());
+
+    // Wedged: the process stays alive and reads stdin, but never answers.
+    let (rt, record) = setup(Some("liveness-ignore"));
+    let (tx, _rx) = tokio::sync::mpsc::channel(8);
+    let handle = adapter.new_session(&rt, NewSessionRequest { session_id: "liveness-wedged".into(), project_path: rt.cwd.clone().unwrap(), exec_options: ExecOptions::default() }, tx).await.unwrap();
+    let wedged = tokio::time::timeout(Duration::from_secs(12), adapter.liveness(&handle.session_id)).await.unwrap();
+    assert_eq!(wedged, Liveness::Unresponsive);
+    adapter.close_session(&handle).await.unwrap();
+    let _ = std::fs::remove_dir_all(record.parent().unwrap());
+
+    // Dead: the server exits between turns; the probe finds the closed child.
+    let (rt, record) = setup(Some("exit-after-thread-start"));
+    let (tx, _rx) = tokio::sync::mpsc::channel(8);
+    let handle = adapter.new_session(&rt, NewSessionRequest { session_id: "liveness-dead".into(), project_path: rt.cwd.clone().unwrap(), exec_options: ExecOptions::default() }, tx).await.unwrap();
+    let dead = tokio::time::timeout(Duration::from_secs(6), async {
+        loop {
+            if adapter.liveness(&handle.session_id).await == Liveness::Dead { break; }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }).await;
+    assert!(dead.is_ok(), "the dead app-server is found without a turn");
+    let _ = std::fs::remove_dir_all(record.parent().unwrap());
+}

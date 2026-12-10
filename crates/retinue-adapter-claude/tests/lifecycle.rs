@@ -1,5 +1,5 @@
 use retinue_adapter_claude::ClaudeAdapter;
-use retinue_agent_core::{AgentAdapter, AgentCapabilities, AgentEvent, ContextChangeReason, ExecOptions, ModelCatalog, NewSessionRequest, PromptRequest, RuntimeSpec, SessionHandle, SteerOutcome, SteerRequest};
+use retinue_agent_core::{AgentAdapter, AgentCapabilities, AgentEvent, ContextChangeReason, ExecOptions, Liveness, ModelCatalog, NewSessionRequest, PromptRequest, RuntimeSpec, SessionHandle, SteerOutcome, SteerRequest};
 use serde_json::Value;
 use std::{path::PathBuf, time::Duration};
 use tokio::sync::mpsc;
@@ -224,6 +224,52 @@ async fn system_api_retry_updates_only_safe_diagnostic_summary() {
     adapter.close_session(&handle).await.unwrap();
     tokio::time::sleep(Duration::from_millis(100)).await;
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn liveness_is_free_and_finds_a_wedged_or_dead_idle_process() {
+    let (root, private, audit_path) = paths();
+    let system_root = setup_test_acl(&root);
+    let adapter = std::sync::Arc::new(ClaudeAdapter::with_test_acl_executable(private, system_root));
+    let open = |extra: &[&str], session: &'static str| {
+        let rt = runtime(&audit_path, extra);
+        let adapter = adapter.clone();
+        let root = root.clone();
+        async move {
+            let (tx, mut rx) = mpsc::channel(16);
+            let handle = adapter.new_session(&rt, NewSessionRequest { session_id: session.into(), project_path: root, exec_options: ExecOptions::default() }, tx).await.unwrap();
+            wait_session_start(&mut rx).await;
+            (handle, rx)
+        }
+    };
+
+    // Alive: the fake answers `get_context_usage` from its own state, and the
+    // probe sends no user message (so no model call, no tokens).
+    let (handle, _rx) = open(&[], "s-liveness-alive").await;
+    assert_eq!(adapter.liveness(&handle.session_id).await, Liveness::Alive);
+    adapter.close_session(&handle).await.unwrap();
+
+    // Wedged: the process is alive and reads stdin, but never answers.
+    let (handle, _rx) = open(&["--fake-heartbeat-silent"], "s-liveness-wedged").await;
+    let wedged = tokio::time::timeout(Duration::from_secs(15), adapter.liveness(&handle.session_id)).await.unwrap();
+    assert_eq!(wedged, Liveness::Unresponsive);
+    adapter.close_session(&handle).await.unwrap();
+
+    // Dead: the process exits after its turn; the probe finds the closed child.
+    let rt = runtime(&audit_path, &["--fake-exit-after-turn"]);
+    let (tx, mut rx) = mpsc::channel(16);
+    let handle = adapter.new_session(&rt, NewSessionRequest { session_id: "s-liveness-dead".into(), project_path: root.clone(), exec_options: ExecOptions::default() }, tx).await.unwrap();
+    wait_session_start(&mut rx).await;
+    adapter.prompt(&handle, PromptRequest { attachments: Vec::new(), turn_id: "turn-liveness-dead".into(), text: "hello".into(), exec_options: ExecOptions::default() }).await.unwrap();
+    events_through_turn(&mut rx).await;
+    let dead = tokio::time::timeout(Duration::from_secs(6), async {
+        loop {
+            if adapter.liveness(&handle.session_id).await == Liveness::Dead { break; }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }).await;
+    assert!(dead.is_ok(), "the dead child is found without a prompt");
+    let _ = std::fs::remove_dir_all(root);
 }
 
 #[tokio::test]

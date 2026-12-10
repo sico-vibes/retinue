@@ -20,13 +20,13 @@ const MAX_OUTPUT_BYTES: usize = 64 * 1024;
 /// The largest file a project may copy into a worktree. Anything bigger is refused, never truncated.
 const MAX_COPY_BYTES: u64 = 20 * 1024 * 1024;
 
-#[cfg(test)]
-pub(crate) static TEST_LIMIT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-fn limit() -> Duration {
-    #[cfg(test)]
-    { let ms = TEST_LIMIT_MS.load(std::sync::atomic::Ordering::SeqCst); if ms > 0 { return Duration::from_millis(ms); } }
-    LIMIT
+/// The setup steps' time limit. A test may shorten it on its own `AppState`
+/// (`project_setup_limit_ms`), never through a process-wide static: the old
+/// static leaked its 400 ms into a test running at the same time (10 December
+/// 2026, reliability item 15).
+fn limit(st: &AppState) -> Duration {
+    let ms = st.project_setup_limit_ms.load(std::sync::atomic::Ordering::SeqCst);
+    if ms > 0 { Duration::from_millis(ms) } else { LIMIT }
 }
 
 /// The project's setup steps for one conversation, each read from the stored project row.
@@ -234,6 +234,22 @@ async fn stop_requested(st: &AppState, sid: &str, turn: &str) -> bool {
     st.starting_cancels.lock().await.contains(turn) || st.db.session_state(sid).ok().flatten().as_deref() == Some("cancelling")
 }
 
+/// Resolves once the owner pressed Stop for this turn. `session.cancel` notifies
+/// `session_cancelled` when it records the stop, so the setup step no longer
+/// reads the backend every 100 ms for the whole run (reliability item 7). The
+/// notification is armed before the second read, so a stop that lands between
+/// the first read and the wait still wakes this loop.
+async fn wait_stopped(st: &AppState, sid: &str, turn: &str) {
+    loop {
+        if stop_requested(st, sid, turn).await { return; }
+        let notified = st.session_cancelled.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if stop_requested(st, sid, turn).await { return; }
+        notified.await;
+    }
+}
+
 /// One line of a command's output, redacted and capped: never a file's contents or a whole log.
 fn last_line(bytes: &[u8]) -> Option<String> {
     String::from_utf8_lossy(bytes).lines().map(str::trim).rev().find(|line| !line.is_empty())
@@ -268,7 +284,7 @@ async fn run(st: &AppState, sid: &str, turn: &str, script: &str, dir: &Path) -> 
         out
     }
     let (stdout, stderr) = (tokio::spawn(read_all(child.stdout.take())), tokio::spawn(read_all(child.stderr.take())));
-    let watch = async { loop { if stop_requested(st, sid, turn).await { return; } tokio::time::sleep(Duration::from_millis(100)).await; } };
+    let watch = wait_stopped(st, sid, turn);
     tokio::select! {
         status = child.wait() => match status {
             Ok(status) if status.success() => ("done", None),
@@ -281,7 +297,7 @@ async fn run(st: &AppState, sid: &str, turn: &str, script: &str, dir: &Path) -> 
             Err(_) => ("failed", Some("The script could not be run.".to_owned())),
         },
         () = watch => { let _ = tree.terminate(); let _ = child.kill().await; ("cancelled", None) }
-        () = tokio::time::sleep(limit()) => { let _ = tree.terminate(); let _ = child.kill().await; ("timeout", Some("It was stopped after 5 minutes.".to_owned())) }
+        () = tokio::time::sleep(limit(st)) => { let _ = tree.terminate(); let _ = child.kill().await; ("timeout", Some("It was stopped after 5 minutes.".to_owned())) }
     }
 }
 
@@ -309,7 +325,7 @@ async fn submodules_update(st: &AppState, sid: &str, turn: &str, dir: &Path) -> 
         out
     }
     let (stdout, stderr) = (tokio::spawn(read_all(child.stdout.take())), tokio::spawn(read_all(child.stderr.take())));
-    let watch = async { loop { if stop_requested(st, sid, turn).await { return; } tokio::time::sleep(Duration::from_millis(100)).await; } };
+    let watch = wait_stopped(st, sid, turn);
     tokio::select! {
         status = child.wait() => match status {
             Ok(status) if status.success() => ("done", None),
@@ -322,6 +338,6 @@ async fn submodules_update(st: &AppState, sid: &str, turn: &str, dir: &Path) -> 
             Err(_) => ("failed", Some("git could not be run.".to_owned())),
         },
         () = watch => { let _ = tree.terminate(); let _ = child.kill().await; ("cancelled", None) }
-        () = tokio::time::sleep(limit()) => { let _ = tree.terminate(); let _ = child.kill().await; ("timeout", Some("It was stopped after 5 minutes.".to_owned())) }
+        () = tokio::time::sleep(limit(st)) => { let _ = tree.terminate(); let _ = child.kill().await; ("timeout", Some("It was stopped after 5 minutes.".to_owned())) }
     }
 }

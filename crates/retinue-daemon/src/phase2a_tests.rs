@@ -185,6 +185,24 @@ impl AgentAdapter for LifecycleAdapter {
     async fn close_session(&self, _: &SessionHandle) -> Result<(), retinue_agent_core::AdapterError> { self.close_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst); Ok(()) }
 }
 
+/// A handle whose free probe answers whatever the test needs (10 December 2026,
+/// reliability item 4).
+struct ProbeAdapter {
+    answer: Liveness,
+    close_calls: std::sync::atomic::AtomicUsize,
+}
+#[async_trait::async_trait]
+impl AgentAdapter for ProbeAdapter {
+    async fn probe(&self, _: &RuntimeSpec) -> Result<retinue_agent_core::ProbeResult, retinue_agent_core::AdapterError> { Err(retinue_agent_core::AdapterError::Unsupported("test".into())) }
+    async fn new_session(&self, _: &RuntimeSpec, _: NewSessionRequest, _: tokio::sync::mpsc::Sender<AgentEvent>) -> Result<SessionHandle, retinue_agent_core::AdapterError> { Err(retinue_agent_core::AdapterError::Unsupported("test".into())) }
+    async fn resume_session(&self, _: &RuntimeSpec, _: ResumeSessionRequest, _: tokio::sync::mpsc::Sender<AgentEvent>) -> Result<SessionHandle, retinue_agent_core::AdapterError> { Err(retinue_agent_core::AdapterError::Unsupported("test".into())) }
+    async fn prompt(&self, _: &SessionHandle, _: PromptRequest) -> Result<(), retinue_agent_core::AdapterError> { Ok(()) }
+    async fn cancel(&self, _: &SessionHandle) -> Result<(), retinue_agent_core::AdapterError> { Ok(()) }
+    async fn reply_permission(&self, _: &str, _: &str) -> Result<(), retinue_agent_core::AdapterError> { Ok(()) }
+    async fn close_session(&self, _: &SessionHandle) -> Result<(), retinue_agent_core::AdapterError> { self.close_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst); Ok(()) }
+    async fn liveness(&self, _: &str) -> Liveness { self.answer }
+}
+
 struct PromptResumeAdapter {
     reject_resume: bool,
     fail_resume: bool,
@@ -1322,7 +1340,7 @@ pub(crate) fn state()->(AppState,broadcast::Receiver<EventEnvelope>){ state_with
 /// a second state on the same file.
 pub(crate) fn state_with(db:Storage)->(AppState,broadcast::Receiver<EventEnvelope>){
     let db=Arc::new(db);db.upsert_runtime(&json!({"id":"rt-test","provider":"codex","status":"offline"})).unwrap();let(events,rx)=broadcast::channel(64);
-    let st=AppState{token:Arc::new("test-only".into()),started:Instant::now(),db,events,runtimes:Arc::new(RwLock::new(vec![json!({"id":"rt-test","provider":"codex","status":"offline"})])),catalog:Arc::new(catalog::CatalogCache::default()),discovery:Arc::new(Mutex::new(None)),adapters:Arc::new(Adapters{acp:Arc::new(AcpAdapter::default()),codex:Arc::new(CodexAdapter::default()),claude:Arc::new(ClaudeAdapter::default())}),sessions:Arc::new(Mutex::new(HashMap::new())),active_turns:Arc::new(Mutex::new(HashMap::new())),turn_admitted:Arc::new(tokio::sync::Notify::new()),denied_turns:Arc::new(Mutex::new(HashSet::new())),accepted_turns:Arc::new(Mutex::new(HashSet::new())),session_gates:Arc::new(Mutex::new(HashMap::new())),deleted_sessions:Arc::new(Mutex::new(HashSet::new())),quota_poll_gate:Arc::new(Mutex::new(QuotaPollGate::default())),stopping:Arc::new(tokio::sync::Notify::new()),team:Arc::new(team::Team::default()),queue:Arc::new(queue::Queue::default()),automations:Arc::new(automations::Automations::default()),outside:Arc::new(outside::Outside::default()),external:Arc::new(external::External::default()),memory:Arc::new(memory::Memory::default()),knowledge:Arc::new(knowledge::Knowledge::default()),skills:Arc::new(skills::Skills::default()),backup_previews:Arc::new(backup::BackupPreviews::default()),remote:Arc::new(remote::RemoteState::new()),web:Arc::new(web::WebState::default()),machines:Arc::new(machines::Machines::default()),activation_locks:Arc::new(Mutex::new(HashMap::new())),starting_cancels:Arc::new(Mutex::new(HashSet::new())),warm_lru:Arc::new(Mutex::new(Vec::new())),preview:Arc::new(preview::Preview::default()),attention:Arc::new(attention::Attention::default()),computer:Arc::new(computer::Computer::default()),browser:Arc::new(browser::Browser::default()),owner_computer:Arc::new(owner_computer::OwnerComputer::default()),channels:Arc::new(channels::Channels::default()),console:Arc::new(console::Console::default()),follow_up:Arc::new(follow_up::FollowUp::default()),probe_cache:Arc::new(Mutex::new(retinue_runtime::ProbeCache::empty())),first_request:Arc::new(FirstRequest::default()),agent_install:Arc::new(agent_install::Installs::default()),terminal:Arc::new(terminal::Terminals::new())};(st,rx)
+    let st=AppState{token:Arc::new("test-only".into()),started:Instant::now(),db,events,runtimes:Arc::new(RwLock::new(vec![json!({"id":"rt-test","provider":"codex","status":"offline"})])),catalog:Arc::new(catalog::CatalogCache::default()),discovery:Arc::new(Mutex::new(None)),adapters:Arc::new(Adapters{acp:Arc::new(AcpAdapter::default()),codex:Arc::new(CodexAdapter::default()),claude:Arc::new(ClaudeAdapter::default())}),sessions:Arc::new(Mutex::new(HashMap::new())),active_turns:Arc::new(Mutex::new(HashMap::new())),turn_admitted:Arc::new(tokio::sync::Notify::new()),session_cancelled:Arc::new(tokio::sync::Notify::new()),project_setup_limit_ms:Arc::new(std::sync::atomic::AtomicU64::new(0)),delete_armed:Arc::new(tokio::sync::mpsc::unbounded_channel().0),denied_turns:Arc::new(Mutex::new(HashSet::new())),accepted_turns:Arc::new(Mutex::new(HashSet::new())),session_gates:Arc::new(Mutex::new(HashMap::new())),deleted_sessions:Arc::new(Mutex::new(HashSet::new())),quota_poll_gate:Arc::new(Mutex::new(QuotaPollGate::default())),stopping:Arc::new(tokio::sync::Notify::new()),team:Arc::new(team::Team::default()),queue:Arc::new(queue::Queue::default()),automations:Arc::new(automations::Automations::default()),outside:Arc::new(outside::Outside::default()),external:Arc::new(external::External::default()),memory:Arc::new(memory::Memory::default()),knowledge:Arc::new(knowledge::Knowledge::default()),skills:Arc::new(skills::Skills::default()),backup_previews:Arc::new(backup::BackupPreviews::default()),remote:Arc::new(remote::RemoteState::new()),web:Arc::new(web::WebState::default()),machines:Arc::new(machines::Machines::default()),activation_locks:Arc::new(Mutex::new(HashMap::new())),starting_cancels:Arc::new(Mutex::new(HashSet::new())),warm_lru:Arc::new(Mutex::new(Vec::new())),preview:Arc::new(preview::Preview::default()),attention:Arc::new(attention::Attention::default()),computer:Arc::new(computer::Computer::default()),browser:Arc::new(browser::Browser::default()),owner_computer:Arc::new(owner_computer::OwnerComputer::default()),channels:Arc::new(channels::Channels::default()),console:Arc::new(console::Console::default()),follow_up:Arc::new(follow_up::FollowUp::default()),probe_cache:Arc::new(Mutex::new(retinue_runtime::ProbeCache::empty())),first_request:Arc::new(FirstRequest::default()),agent_install:Arc::new(agent_install::Installs::default()),terminal:Arc::new(terminal::Terminals::new())};(st,rx)
 }
 #[tokio::test]
 async fn bot_purge_is_confirmed_atomic_and_removes_both_sides_only() {
@@ -1625,6 +1643,76 @@ async fn an_adapter_error_with_no_watched_turn_still_fails_a_live_session() {
     drop(tx);
     forwarder.await.unwrap();
 }
+#[tokio::test]
+async fn a_dead_or_wedged_idle_handle_is_retired_and_a_live_one_is_left() {
+    for (label, answer, retired) in [
+        ("dead", Liveness::Dead, true),
+        ("wedged", Liveness::Unresponsive, true),
+        ("alive", Liveness::Alive, false),
+        ("unknown", Liveness::Unknown, false),
+    ] {
+        let (mut st, _) = state();
+        let adapter = Arc::new(ProbeAdapter { answer, close_calls: Default::default() });
+        st.adapters = Arc::new(Adapters { acp: st.adapters.acp.clone(), codex: adapter.clone(), claude: st.adapters.claude.clone() });
+        let sid = format!("probe-{label}");
+        st.sessions.lock().await.insert(sid.clone(), ActiveSession {
+            handle: SessionHandle { session_id: sid.clone(), provider_session_id: "probe-context".into(), capabilities: retinue_agent_core::AgentCapabilities::default() },
+            runtime: RuntimeSpec { runtime_id: "rt-test".into(), provider: "codex".into(), executable: PathBuf::from("fake"), args: vec![], cwd: None },
+            adapter: adapter.clone(),
+            launch_approval_mode: ApprovalMode::Ask,
+        });
+        probe_idle_sessions(&st).await;
+        assert_eq!(!st.sessions.lock().await.contains_key(&sid), retired, "{label}: a {answer:?} handle");
+        assert_eq!(adapter.close_calls.load(std::sync::atomic::Ordering::SeqCst), if retired { 1 } else { 0 }, "{label}: close calls");
+    }
+}
+
+#[tokio::test]
+async fn a_probe_never_retires_a_conversation_with_a_live_turn() {
+    let (mut st, _) = state();
+    let adapter = Arc::new(ProbeAdapter { answer: Liveness::Unresponsive, close_calls: Default::default() });
+    st.adapters = Arc::new(Adapters { acp: st.adapters.acp.clone(), codex: adapter.clone(), claude: st.adapters.claude.clone() });
+    let sid = "probe-busy";
+    st.sessions.lock().await.insert(sid.into(), ActiveSession {
+        handle: SessionHandle { session_id: sid.into(), provider_session_id: "probe-busy".into(), capabilities: retinue_agent_core::AgentCapabilities::default() },
+        runtime: RuntimeSpec { runtime_id: "rt-test".into(), provider: "codex".into(), executable: PathBuf::from("fake"), args: vec![], cwd: None },
+        adapter: adapter.clone(),
+        launch_approval_mode: ApprovalMode::Ask,
+    });
+    st.active_turns.lock().await.insert(sid.into(), "probe-busy-turn".into());
+    probe_idle_sessions(&st).await;
+    assert!(st.sessions.lock().await.contains_key(sid), "a running turn keeps its process");
+    assert_eq!(adapter.close_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn an_idle_handle_past_the_limit_is_closed_and_the_next_prompt_resumes_it() {
+    let (mut st, _) = state();
+    let adapter = Arc::new(LifecycleAdapter { reject_resume: false, allow_resume: true, resume_calls: Default::default(), new_calls: Default::default(), close_calls: Default::default() });
+    st.adapters = Arc::new(Adapters { acp: st.adapters.acp.clone(), codex: adapter.clone(), claude: st.adapters.claude.clone() });
+    let sid = "idle-retire";
+    st.db.create_session(sid, "rt-test", "codex", ".", "Idle").unwrap();
+    st.db.set_session_provider_id(sid, "saved-context", true).unwrap();
+    st.db.merge_session_data(sid, &json!({"providerTurns":1})).unwrap();
+    st.db.update_session_state(sid, "idle").unwrap();
+    st.sessions.lock().await.insert(sid.into(), ActiveSession {
+        handle: SessionHandle { session_id: sid.into(), provider_session_id: "saved-context".into(), capabilities: retinue_agent_core::AgentCapabilities { resume: true, ..Default::default() } },
+        runtime: RuntimeSpec { runtime_id: "rt-test".into(), provider: "codex".into(), executable: PathBuf::from("fake"), args: vec![], cwd: None },
+        adapter: adapter.clone(),
+        launch_approval_mode: ApprovalMode::Ask,
+    });
+    // A future cutoff is certain to be past a row written this millisecond.
+    let cutoff = (Utc::now() + chrono::Duration::days(1)).to_rfc3339_opts(SecondsFormat::Millis, true);
+    retire_idle_sessions_before(&st, &cutoff).await;
+    assert!(!st.sessions.lock().await.contains_key(sid), "the idle process is retired");
+    assert_eq!(st.db.session_state(sid).unwrap().as_deref(), Some("closed"));
+    assert_eq!(adapter.close_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    // The conversation keeps its provider session, so the next send resumes it.
+    activate_session(&st, sid, Owner::Rpc).await.unwrap();
+    assert_eq!(adapter.resume_calls.load(std::sync::atomic::Ordering::SeqCst), 1, "the next prompt resumes the saved context");
+    assert!(st.sessions.lock().await.contains_key(sid));
+}
+
 #[tokio::test]
 async fn slow_adapter_preflight_does_not_block_another_sessions_event_stream() {
     let (mut st, mut events) = state();

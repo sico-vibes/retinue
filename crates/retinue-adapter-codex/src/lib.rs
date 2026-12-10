@@ -22,6 +22,10 @@ use tokio::{
 
 const RPC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 const CATALOG_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long an idle Codex app-server has to answer `thread/list`, the free
+/// liveness probe (10 December 2026, reliability item 4). It reads the server's
+/// own local thread store; no model turn is started and no tokens are spent.
+const LIVENESS_PROBE_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
 /// How much of a stdout line that is not JSON is kept for the timeout
 /// diagnostic (10 December 2026, reliability T4).
 const UNPARSED_LINE_LIMIT: usize = 240;
@@ -701,6 +705,11 @@ impl CodexAdapter {
         Ok(new)
     }
     async fn call(c: &Conn, m: &str, p: Value) -> Result<Value, AdapterError> {
+        Self::call_within(c, m, p, RPC_TIMEOUT).await
+    }
+    /// One request with its own bound. The liveness probe uses a shorter one so a
+    /// wedged app-server is found between turns rather than after 30 s.
+    async fn call_within(c: &Conn, m: &str, p: Value, bound: std::time::Duration) -> Result<Value, AdapterError> {
         let id = c.process.next.fetch_add(1, Ordering::Relaxed).to_string();
         let (tx, rx) = oneshot::channel();
         c.process.pending.lock().await.insert(id.clone(), tx);
@@ -711,7 +720,7 @@ impl CodexAdapter {
             c.process.pending.lock().await.remove(&id);
             return Err(AdapterError::Process(e.to_string()));
         }
-        match tokio::time::timeout(RPC_TIMEOUT, rx).await {
+        match tokio::time::timeout(bound, rx).await {
             Ok(Ok(v)) => v,
             Ok(Err(_)) => Err(AdapterError::Process("app-server closed".into())),
             Err(_) => {
@@ -1839,6 +1848,18 @@ impl AgentAdapter for CodexAdapter {
             unparsed_tail: (!unparsed_tail.trim().is_empty()).then_some(unparsed_tail),
             ..AgentDiagnostic::default()
         })
+    }
+    async fn liveness(&self, session_id: &str) -> Liveness {
+        let Some(c) = self.sessions.lock().await.get(session_id).cloned() else { return Liveness::Unknown };
+        if !c.process.alive.load(Ordering::Acquire) { return Liveness::Dead; }
+        if matches!(c.process.child.lock().await.try_wait(), Ok(Some(_))) { return Liveness::Dead; }
+        match Self::call_within(&c, "thread/list", json!({"limit": 1}), LIVENESS_PROBE_LIMIT).await {
+            Ok(_) => Liveness::Alive,
+            Err(AdapterError::Process(_)) => Liveness::Dead,
+            // A server too old to know `thread/list` is not wedged; claim nothing.
+            Err(AdapterError::Rejected(_) | AdapterError::Protocol(_) | AdapterError::Unsupported(_)) => Liveness::Unknown,
+            Err(_) => Liveness::Unresponsive,
+        }
     }
     async fn process_id(&self, session_id: &str) -> Option<u32> {
         // Lane 7 (preview): the app-server process serving this conversation. It

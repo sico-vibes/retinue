@@ -4440,6 +4440,20 @@ impl Storage {
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         Ok(c.query_row("SELECT state FROM sessions WHERE id=?1", [id], |r| r.get(0)).optional()?)
     }
+    /// 10 December 2026 (reliability item 7): conversations that have not changed
+    /// since `cutoff` (RFC 3339, the same millisecond form every session write
+    /// uses) and have no turn running. The daemon closes their provider handles
+    /// after the idle limit; the row keeps its words and provider session, so the
+    /// next prompt resumes it.
+    pub fn session_ids_idle_before(&self, cutoff: &str) -> Result<Vec<String>, StorageError> {
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        let mut q = c.prepare(
+            "SELECT id FROM sessions WHERE archived=0 AND state IN ('idle','closed','error','failed','completed','cancelled','limited') AND updated_at < ?1 ORDER BY updated_at",
+        )?;
+        let ids = q.query_map([cutoff], |r| r.get(0))?.collect::<Result<Vec<_>, _>>()?;
+        Ok(ids)
+    }
+
     /// The few session fields the recovery hooks decide with. Reading them must
     /// not load the conversation: a turn-end hook asks only what kind of session
     /// this is, which provider runs it and whether it is archived. The scalar

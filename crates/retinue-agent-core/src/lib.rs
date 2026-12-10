@@ -1450,6 +1450,24 @@ pub enum AgentEvent {
 
 pub type EventSender = mpsc::Sender<AgentEvent>;
 
+/// What a free liveness check found for an idle provider process (10 December
+/// 2026, reliability item 4). The check never sends a model prompt: `Alive` means
+/// the child answered a protocol request that costs no provider tokens within the
+/// adapter's own bound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Liveness {
+    /// The child answered a free protocol request.
+    Alive,
+    /// The child process is gone, or its output stream has closed.
+    Dead,
+    /// The child process exists but did not answer within the probe's bound.
+    Unresponsive,
+    /// This adapter has no free probe, or holds no handle for the conversation.
+    /// Nothing is claimed either way.
+    #[default]
+    Unknown,
+}
+
 /// Safe-to-surface process state collected for a stalled provider turn.
 /// stderr remains transient here; callers must filter it before persistence/UI.
 #[derive(Debug, Clone, Default)]
@@ -1510,6 +1528,10 @@ pub trait AgentAdapter: Send + Sync {
     /// Returns a transient process snapshot for timeout diagnostics. Provider
     /// stderr must be sanitized before it is emitted, logged, or persisted.
     async fn diagnostic(&self, _session_id: &str) -> Option<AgentDiagnostic> { None }
+    /// A free liveness check for an idle provider process (10 December 2026,
+    /// reliability item 4): no prompt, no model call. The default claims nothing,
+    /// which is the honest answer for an adapter with no such request.
+    async fn liveness(&self, _session_id: &str) -> Liveness { Liveness::Unknown }
     /// The operating-system process serving this conversation, when the adapter
     /// can name a live one. Observation only: the daemon reads it to attribute a
     /// local dev-server listener to the conversation that started it, and nothing

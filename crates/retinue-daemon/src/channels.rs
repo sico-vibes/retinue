@@ -69,6 +69,10 @@ pub(crate) const KINDS: [&str; 3] = ["telegram", "whatsapp-web", "whatsapp-cloud
 #[derive(Default)]
 pub(crate) struct Channels {
     runtime: StdMutex<Runtime>,
+    /// 10 December 2026 (reliability item 7): a channel was connected or stopped.
+    /// The polls waiting out a provider error sleep on this instead of checking
+    /// the generation every 250 ms.
+    wake: tokio::sync::Notify,
 }
 
 #[derive(Default)]
@@ -111,11 +115,15 @@ impl Channels {
     /// check, and nothing older is owed any more. The pairing window is the
     /// owner's and survives a restart of the poller; `stop` closes it.
     fn begin(&self, kind: &str) -> u64 {
-        let mut rt = self.lock();
-        let next = rt.generation.get(kind).copied().unwrap_or(0) + 1;
-        rt.generation.insert(kind.to_owned(), next);
-        rt.owed.entry(kind.to_owned()).or_default().clear();
-        rt.buttons.clear();
+        let next = {
+            let mut rt = self.lock();
+            let next = rt.generation.get(kind).copied().unwrap_or(0) + 1;
+            rt.generation.insert(kind.to_owned(), next);
+            rt.owed.entry(kind.to_owned()).or_default().clear();
+            rt.buttons.clear();
+            next
+        };
+        self.wake.notify_waiters();
         next
     }
 
@@ -815,12 +823,18 @@ async fn telegram_loop(st: AppState, generation: u64) {
             Err(error) => {
                 failures = failures.saturating_add(1);
                 let _ = set_detail(&st, "telegram", "error", &format!("{error} Retinue keeps trying.")).await;
-                // Wait, but notice a disconnect within half a second.
+                // Wait for the next try, but wake at once when the channel is
+                // stopped or reconnected (reliability item 7: no 250 ms poll).
                 let wait = Duration::from_secs(match failures { 1 => 2, 2 => 5, _ => 15 });
-                let started = Instant::now();
-                while started.elapsed() < wait {
-                    if !st.channels.alive("telegram", generation) { return }
-                    tokio::time::sleep(Duration::from_millis(250)).await;
+                let deadline = tokio::time::Instant::now() + wait;
+                if !st.channels.alive("telegram", generation) { return }
+                let notified = st.channels.wake.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                if !st.channels.alive("telegram", generation) { return }
+                tokio::select! {
+                    _ = &mut notified => return,
+                    _ = tokio::time::sleep_until(deadline) => {}
                 }
             }
         }

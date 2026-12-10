@@ -135,8 +135,13 @@ fn main() {
             }
             continue;
         }
+        if method == "thread/list" && mode == "liveness-ignore" {
+            // A wedged app-server: the process stays alive but never answers.
+            continue;
+        }
         let (result, notes) = match method {
             "initialize" => (json!({"serverInfo":{"name":"fake","version":"1"}}), vec![]),
+            "thread/list" => (json!({"data":[],"nextCursor":null}), vec![]),
             "thread/start" => {
                 thread += 1;
                 let thread_id = format!("thread-{thread}");
@@ -278,6 +283,10 @@ fn main() {
         };
         if !id.is_null() {
             out_line!(json!({"jsonrpc":"2.0","id":id,"result":result}));
+        }
+        if method == "thread/start" && mode == "exit-after-thread-start" {
+            // A process that dies between turns, for the liveness probe.
+            return;
         }
         if method == "turn/start"
             && ((mode == "interleave" && v["params"]["input"][0]["text"] == "slow")

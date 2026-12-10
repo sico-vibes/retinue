@@ -345,6 +345,10 @@ pub(crate) struct Installs {
     active: StdMutex<HashMap<String, String>>,
     updates: StdMutex<CachedUpdates>,
     installing_all: AtomicBool,
+    /// 10 December 2026 (reliability item 7): an install's state changed (a job
+    /// finished, or its provider slot was released). The two waits below sleep on
+    /// this instead of reading the maps every 100 ms.
+    wake: tokio::sync::Notify,
 }
 
 /// The last version check's answer, exactly as `runtime.updates.list` gives it.
@@ -424,10 +428,13 @@ impl Installs {
     }
 
     fn release(&self, provider: &str, id: &str) {
-        let mut active = self.active.lock().unwrap();
-        if active.get(provider).map(String::as_str) == Some(id) {
-            active.remove(provider);
+        {
+            let mut active = self.active.lock().unwrap();
+            if active.get(provider).map(String::as_str) == Some(id) {
+                active.remove(provider);
+            }
         }
+        self.wake.notify_waiters();
     }
 
     fn cancel_signal(&self, id: &str) -> Option<Arc<AtomicBool>> {
@@ -474,23 +481,40 @@ impl Installs {
     /// after another. A job this boot does not know is already over.
     async fn wait(&self, id: &str, cap: Duration) {
         let deadline = tokio::time::Instant::now() + cap;
-        while tokio::time::Instant::now() < deadline {
+        loop {
             if self.with(id, Job::finished).unwrap_or(true) {
                 return;
             }
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            let notified = self.wake.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.with(id, Job::finished).unwrap_or(true) {
+                return;
+            }
+            tokio::select! {
+                _ = &mut notified => {}
+                _ = tokio::time::sleep_until(deadline) => return,
+            }
         }
     }
 
     /// Waits until no install holds this provider, at most `cap`.
     async fn wait_for_provider(&self, provider: &str, cap: Duration) {
         let deadline = tokio::time::Instant::now() + cap;
-        while tokio::time::Instant::now() < deadline {
-            let busy = self.active.lock().unwrap().contains_key(provider);
-            if !busy {
+        loop {
+            if !self.active.lock().unwrap().contains_key(provider) {
                 return;
             }
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            let notified = self.wake.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if !self.active.lock().unwrap().contains_key(provider) {
+                return;
+            }
+            tokio::select! {
+                _ = &mut notified => {}
+                _ = tokio::time::sleep_until(deadline) => return,
+            }
         }
     }
 }

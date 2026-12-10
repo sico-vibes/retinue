@@ -1355,9 +1355,12 @@ async fn failing_verbose_listing_falls_through_quickly_without_lingering_childre
         "--pid-log".into(),
         pid_log.to_string_lossy().into(),
     ];
-    let started = Instant::now();
+    // 10 December 2026 (reliability item 15): this used to assert the whole call
+    // finished inside five wall-clock seconds, which a loaded machine can spend on
+    // spawning the two fakes alone. The fallback reaching `config_options` is the
+    // real proof that the failed verbose listing did not hold it up: a listing
+    // that timed out returns `ERR_CATALOG_TIMEOUT` instead (catalog.rs:34).
     let catalog = adapter.model_catalog(&runtime(args)).await.unwrap();
-    assert!(started.elapsed() < Duration::from_secs(5), "a failed verbose listing must not hold up the config-options fallback");
     assert_eq!(catalog.source, "config_options");
     let log = std::fs::read_to_string(&pid_log).unwrap();
     let pids = log

@@ -796,6 +796,8 @@ pub(crate) async fn cancel_session_turn_matched(st: &AppState, id: &str, expecte
             }
             let active = st.sessions.lock().await.get(id).cloned();
             st.db.update_session_state(id, "cancelling").map_err(|e| derr("internal", &e.to_string(), StatusCode::INTERNAL_SERVER_ERROR))?;
+            // A setup step waiting on this session wakes now instead of polling.
+            st.session_cancelled.notify_waiters();
             if let Ok(summary) = st.db.session_event_summary(id) { st.emit("session.changed", summary).await; }
             if let Some(active) = active {
                 arm_cancel_watchdog(st, id, expected_turn);
@@ -841,6 +843,7 @@ pub(crate) async fn cancel_session_turn_matched(st: &AppState, id: &str, expecte
         match st.sessions.lock().await.get(id).cloned() {
             Some(active) => {
                 st.db.update_session_state(id, "cancelling").map_err(|e| derr("internal", &e.to_string(), StatusCode::INTERNAL_SERVER_ERROR))?;
+                st.session_cancelled.notify_waiters();
                 if let Ok(summary) = st.db.session_event_summary(id) { st.emit("session.changed", summary).await; }
                 if let Some(turn) = live.as_deref() { arm_cancel_watchdog(st, id, turn); }
                 (CancelTarget::Active(Box::new(active)), live)
@@ -848,6 +851,7 @@ pub(crate) async fn cancel_session_turn_matched(st: &AppState, id: &str, expecte
             None => {
                 if let Some(turn_id) = live.clone() {
                     st.starting_cancels.lock().await.insert(turn_id);
+                    st.session_cancelled.notify_waiters();
                     st.db.update_session_state(id, "cancelling").map_err(|e| derr("internal", &e.to_string(), StatusCode::INTERNAL_SERVER_ERROR))?;
                     if let Ok(summary) = st.db.session_event_summary(id) { st.emit("session.changed", summary).await; }
                     (CancelTarget::Starting, live)
@@ -946,6 +950,113 @@ pub(crate) async fn close_session(st: &AppState, id: &str) -> Result<Value, Disp
         session.adapter.close_session(&session.handle).await.map_err(|e| derr("provider_error", &e.to_string(), StatusCode::BAD_GATEWAY))?;
     }
     Ok(json!({"closed":true}))
+}
+
+/// How long a provider handle may sit with no turn before it is retired
+/// (10 December 2026, reliability item 7). The audit names the shape, not a
+/// number: half an hour keeps a conversation warm while the owner works in it and
+/// stops a day of use leaving one CLI process and one event forwarder per
+/// conversation. The row keeps its provider session id, so the next prompt
+/// resumes it (`close_session` writes `closed`, which admission accepts).
+pub(crate) const SESSION_IDLE_LIMIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
+/// How often the idle sweep runs. This one is a clock, not a poll of a writer:
+/// nothing tells the daemon that an idle period has elapsed.
+pub(crate) const SESSION_IDLE_SWEEP: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Close the provider handle of every conversation that has had no turn for
+/// `limit`. The conversation itself stays: only the process and its forwarder go.
+pub(crate) async fn retire_idle_sessions(st: &AppState, limit: std::time::Duration) {
+    let Ok(limit) = chrono::Duration::from_std(limit) else { return };
+    let cutoff = (Utc::now() - limit).to_rfc3339_opts(SecondsFormat::Millis, true);
+    retire_idle_sessions_before(st, &cutoff).await;
+}
+
+/// The same, with the cutoff given: a test passes a future instant so its own
+/// row is certainly older, instead of racing the millisecond clock.
+pub(crate) async fn retire_idle_sessions_before(st: &AppState, cutoff: &str) {
+    let Ok(ids) = st.db.session_ids_idle_before(cutoff) else { return };
+    for id in ids {
+        // A conversation with no live handle is already what this leaves behind.
+        if !st.sessions.lock().await.contains_key(&id) { continue; }
+        if st.active_turns.lock().await.contains_key(&id) { continue; }
+        if team::session_busy(st, &id).await { continue; }
+        let _ = close_session(st, &id).await;
+    }
+}
+
+pub(crate) async fn idle_sweep_loop(st: AppState) {
+    let mut interval = tokio::time::interval(SESSION_IDLE_SWEEP);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    interval.tick().await;
+    loop {
+        tokio::select! {
+            _ = interval.tick() => retire_idle_sessions(&st, SESSION_IDLE_LIMIT).await,
+            _ = st.stopping.notified() => break,
+        }
+    }
+}
+
+/// How often an idle provider process is probed (10 December 2026, reliability
+/// item 4). The probe is one free protocol request per idle conversation.
+pub(crate) const LIVENESS_PROBE_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Retire a handle a probe found dead or wedged. The conversation keeps its
+/// state and provider session, so the next prompt reopens it with resume. The
+/// session gate and the live-turn check keep a turn that just started from
+/// losing its process.
+async fn retire_probed_session(st: &AppState, sid: &str, expected: &SessionHandle) {
+    let gate = gate_for_session(st, sid).await;
+    let removed = {
+        let _guard = gate.lock().await;
+        if st.active_turns.lock().await.contains_key(sid) || session_is_deleted(st, sid).await {
+            None
+        } else {
+            let mut sessions = st.sessions.lock().await;
+            let same = sessions.get(sid).is_some_and(|active| active.handle.session_id == expected.session_id);
+            if same { sessions.remove(sid) } else { None }
+        }
+    };
+    if let Some(active) = removed {
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(2), active.adapter.close_session(&active.handle)).await;
+    }
+}
+
+/// Probe every idle provider handle and retire the dead or unresponsive ones.
+/// Codex and Claude answer a free protocol request (`thread/list`,
+/// `get_context_usage`); an adapter with no such request answers `Unknown` and is
+/// left alone, which is the honest result for the ACP agents.
+pub(crate) async fn probe_idle_sessions(st: &AppState) {
+    let handles: Vec<(String, Arc<dyn AgentAdapter>, SessionHandle)> = {
+        let sessions = st.sessions.lock().await;
+        sessions.iter().map(|(id, active)| (id.clone(), active.adapter.clone(), active.handle.clone())).collect()
+    };
+    for (sid, adapter, handle) in handles {
+        if st.active_turns.lock().await.contains_key(&sid) { continue; }
+        match adapter.liveness(&handle.session_id).await {
+            Liveness::Dead => {
+                crate::diagnostics::record_failure("provider_liveness", "dead");
+                retire_probed_session(st, &sid, &handle).await;
+            }
+            Liveness::Unresponsive => {
+                crate::diagnostics::record_failure("provider_liveness", "unresponsive");
+                retire_probed_session(st, &sid, &handle).await;
+            }
+            Liveness::Alive | Liveness::Unknown => {}
+        }
+    }
+}
+
+pub(crate) async fn liveness_loop(st: AppState) {
+    let mut interval = tokio::time::interval(LIVENESS_PROBE_EVERY);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    interval.tick().await;
+    loop {
+        tokio::select! {
+            _ = interval.tick() => probe_idle_sessions(&st).await,
+            _ = st.stopping.notified() => break,
+        }
+    }
 }
 
 /// Start a conversation's coding agent ahead of a message, so the first send is

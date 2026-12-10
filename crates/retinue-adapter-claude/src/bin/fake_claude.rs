@@ -25,6 +25,9 @@ fn main() {
     // Test seam for a Claude process that dies while idle (reliability T3):
     // after a completed turn's result, the process exits.
     let exit_after_turn = args.iter().any(|arg| arg == "--fake-exit-after-turn");
+    // A process that stays alive but never answers the free liveness probe
+    // (reliability item 4): it still reads stdin, so the pipe is healthy.
+    let heartbeat_silent = args.iter().any(|arg| arg == "--fake-heartbeat-silent");
     let steer_audit = args.iter().find_map(|arg| arg.strip_prefix("--fake-steer-audit=")).map(PathBuf::from);
     let instruction = args.windows(2).find(|pair| pair[0] == "--append-system-prompt-file").map(|pair| PathBuf::from(&pair[1]));
     let instruction_exists = instruction.as_ref().is_some_and(|path| path.is_file());
@@ -92,6 +95,7 @@ fn main() {
         wire_replay::input(&input);
         if input["type"] == "control_request" && input["request"]["subtype"] == "get_context_usage" {
             // A live resumed session answers the P13 probe at once.
+            if heartbeat_silent { continue; }
             emit(json!({"type":"control_response","response":{"subtype":"success","request_id":input["request_id"],"response":{"context":{"used":0,"size":1000}}}}));
         } else if input["type"] == "control_request" && input["request"]["subtype"] == "list_models" {
             emit(json!({"type":"control_response","response":{"subtype":"success","request_id":input["request_id"],"response":{"models":[{"value":"claude-sonnet-test","displayName":"Test Sonnet","providerId":"anthropic","supportedEffortLevels":["low","high"],"defaultEffort":"low","supportsFastMode":true}],"resolvedModel":"claude-sonnet-test"}}}));
