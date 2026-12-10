@@ -8,6 +8,8 @@
 .schedule-overview-main strong { overflow: hidden; color: var(--text-1); font-size: var(--fs-sm); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .schedule-overview-main small, .schedule-overview-note { color: var(--text-3); font-size: var(--fs-xs); }
 .schedule-overview-note { margin: 0; line-height: 1.5; }
+/* On a full page (the CEO's), an empty, loading or failed list sits in the tile the rows would fill, not loose under the heading. */
+.schedule-overview:not(.compact) > .schedule-overview-note { padding: 14px 12px; border: 1px solid var(--line); border-radius: var(--corner); background: var(--surface-raised); color: var(--text-2); }
 .schedule-overview-facts { display: grid; min-width: 0; color: var(--text-3); font-size: var(--fs-xs); }
 .schedule-overview-state { color: var(--text-2); font-weight: 600; }
 .schedule-overview li[data-state="running"] .schedule-overview-state { color: var(--status-working-text, var(--status-working)); }

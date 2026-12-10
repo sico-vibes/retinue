@@ -1,8 +1,12 @@
 /* Coding-agent updates above the sidebar's bottom row (owner, 3 December 2026). A flat card like
    the other sidebar surfaces: no pill, no colour unless a row failed. */
-/* It floats above the sidebar's bottom row, over the list and any pane behind it (owner, 4 December 2026). */
-.cli-updates-layer { position: fixed; z-index: 70; width: 264px; max-width: calc(100vw - 20px); box-sizing: border-box; }
+/* It floats above the sidebar's bottom row, over the list and any pane behind it (owner, 4 December 2026), and under the
+   sidebar's own menus (50 and up). It is portaled to <body>, outside the app's own stacking context, so no z-index can put it
+   under a modal sheet: it covered the Settings navigation. While any sheet is open (Settings, a dialog, an update confirm) it
+   steps aside, and comes back when the sheet closes. */
+.cli-updates-layer { position: fixed; z-index: 35; width: 264px; max-width: calc(100vw - 20px); box-sizing: border-box; }
 .cli-updates-layer > * { box-sizing: border-box; width: 100%; }
+body:has(.sheet-backdrop) .cli-updates-layer { visibility: hidden; }
 .cli-updates { margin: 0; box-shadow: var(--shadow-pop); padding: 10px 10px 8px; display: grid; gap: 8px; border: 1px solid var(--line-strong); border-radius: var(--corner); background: var(--surface-raised); color: var(--text-1); font-size: var(--fs-xs); }
 .cli-updates-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .cli-updates-head > svg { flex: 0 0 auto; color: var(--text-2); }
