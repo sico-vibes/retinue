@@ -25,6 +25,8 @@ import { draftLook } from '../blob/look'
 import { agentColorHex, previewHex } from './agentColor'
 import { labelizeEffort } from './effortLabels'
 import { preferredConcreteModel } from './modelPreferences'
+import { HiddenModelsNotice } from './HiddenModelsNotice'
+import { modelVisibilityLabel, modelsForPicker, useModelVisibility } from './modelVisibility'
 import { useEntityNoun } from './vocabulary'
 import { useAutosizeTextarea } from './useAutosize'
 import { instructionCounts, instructionVersions, thousands, type InstructionVersion } from './instructionHistory'
@@ -85,6 +87,7 @@ export function BlobSettings({ draft, runtimes, projects = [], errors, execution
   // longer reaches the roster. It asks for a new agent instead of probing one that is gone.
   const runtimeGone = !!draft.runtimeId && runtimes.length > 0 && !runtime
   const provider = runtime?.provider ?? ''
+  const { hidden, ready: visibilityReady } = useModelVisibility()
   const described = (id: string, errorId?: string) => errorId ? `${id} ${errorId}` : id
   const show = (id: BotSection) => !sections || sections.includes(id)
   const [capabilities, setCapabilities] = useState<RuntimeCapabilities | null>(null)
@@ -142,11 +145,12 @@ export function BlobSettings({ draft, runtimes, projects = [], errors, execution
     return () => { cancelled = true }
   }, [draft.runtimeId, draft.model, agentId, savedRuntimeId, provider, runtimeGone])
 
+  const picker = useMemo(() => modelsForPicker(catalog?.models ?? [], provider, hidden, draft.model), [catalog, provider, hidden, draft.model])
   useEffect(() => {
-    if (agentId || custom || draft.model || !catalog?.validated) return
-    const initial = preferredConcreteModel(provider, catalog.models)
+    if (agentId || custom || draft.model || !catalog?.validated || !visibilityReady) return
+    const initial = preferredConcreteModel(provider, picker.shown)
     if (initial) onDraftChange({ ...draft, model: initial.id, thinking: null, serviceTier: null })
-  }, [agentId, catalog, custom, draft, draft.model, onDraftChange, provider])
+  }, [agentId, catalog, custom, draft, onDraftChange, picker.shown, provider, visibilityReady])
 
   useEffect(() => {
     if (!sessionId) {
@@ -299,22 +303,23 @@ export function BlobSettings({ draft, runtimes, projects = [], errors, execution
       {loading && !catalog
         ? <div className="settings-row model-skeleton" role="status" aria-busy="true"><span className="skeleton-block model-skeleton-label" /><span className="skeleton-block model-skeleton-control" /><span className="sr-only">Loading models…</span></div>
         : <CapabilityField label="Model" state={modelState} setting={capabilities?.settings.model ?? null}>
-        <Select ariaLabel="Model" variant="muted" searchable={8} searchPlaceholder="Search models" placeholder={catalog ? 'Choose a model' : 'Model unavailable'} value={custom ? '__custom__' : (draft.model ?? '')} disabled={!modelInteractive} onChange={(value) => {
+        <Select ariaLabel="Model" variant="muted" searchable={8} searchPlaceholder="Search models" placeholder={catalog ? 'Choose a model' : 'Model unavailable'} value={custom ? '__custom__' : (draft.model ?? '')} disabled={!modelInteractive || (picker.allHidden && !draft.model && !allowsCustomModelId(provider))} onChange={(value) => {
           if (value === '__custom__') applyModel(draft.model, true)
           else applyModel(value || null, false)
         }} options={[
-          ...organizeModels(provider, catalog?.models ?? []).map((model, index, models) => ({ value: model.id, label: presentedModelName(provider, model), group: model.group && model.group !== models[index - 1]?.group ? model.group : undefined })),
+          ...organizeModels(provider, picker.choices).map((model, index, models) => ({ value: model.id, label: modelVisibilityLabel(presentedModelName(provider, model), model, provider, hidden), group: model.group && model.group !== models[index - 1]?.group ? model.group : undefined })),
           ...(draft.model && !custom && !(catalog?.models ?? []).some((model) => model.id === draft.model)
             ? [{
                 value: draft.model,
-                label: catalog?.validated && !catalog.fallback
+                label: modelVisibilityLabel(catalog?.validated && !catalog.fallback
                   ? `${draft.model} · Not offered by ${providerLabel(provider)} right now`
-                  : draft.model,
+                  : draft.model, { id: draft.model }, provider, hidden),
               }]
             : []),
           ...(allowsCustomModelId(provider) ? [{ value: '__custom__', label: 'Custom model id' }] : []),
         ]} />
       </CapabilityField>}
+      {picker.allHidden && <HiddenModelsNotice runtimeId={draft.runtimeId} />}
       {catalog && (!catalog.validated || catalog.fallback) && <p className="blob-help model-catalog-note">Suggested models, not checked with {providerLabel(provider)}.</p>}
       {custom && allowsCustomModelId(provider) && <div className="blob-form blob-form-tight">
         <label className="blob-field"><span>Custom model id <small id="custom-model-note">Not validated</small></span>

@@ -4402,6 +4402,61 @@ async fn runtime_models_dispatch_applies_presentation_overlay_before_returning_r
 }
 
 #[tokio::test]
+async fn runtime_models_marks_hidden_models_and_keeps_them_usable() {
+    let (mut st, _) = state();
+    let model = |id: &str, is_default| retinue_agent_core::ModelInfo {
+        id: id.into(), display_name: id.into(), provider_id: None,
+        supported_thinking: Vec::new(), default_thinking: None, service_tiers: Vec::new(),
+        default_service_tier: None, variants: None, host_dependent: true,
+        is_default, group: None, availability: None, release_date: None, context_window: None,
+    };
+    let catalog = retinue_agent_core::ModelCatalog {
+        models: vec![model("gpt-6-luna", Some(true)), model("gpt-6-sol", Some(false))],
+        fetched_at: "2026-12-10T00:00:00Z".into(),
+        expires_at: "2026-12-10T00:01:00Z".into(),
+        fallback: false,
+        source: "fake_hidden_test_catalog".into(),
+        validated: true,
+    };
+    let runtime_id = "rt-hidden-models-test";
+    st.adapters = Arc::new(Adapters {
+        acp: Arc::new(CatalogAdapter(catalog)),
+        codex: Arc::new(CodexAdapter::default()),
+        claude: Arc::new(ClaudeAdapter::default()),
+    });
+    st.db.upsert_runtime(&json!({"id":runtime_id,"provider":"opencode","status":"online"})).unwrap();
+    *st.runtimes.write().await = vec![json!({"id":runtime_id,"provider":"opencode","status":"online","executablePath":"unused-test-runtime","launchArgs":[]})];
+    st.db.set_setting("exec_gate.opencode.model", &json!(true)).unwrap();
+
+    // The owner hides one catalog model and one custom model of their own.
+    dispatch(&st, "model.custom.save", json!({"provider":"opencode","modelId":"custom-hidden","label":"Mine"})).await.unwrap();
+    let hidden = json!({"opencode":["gpt-6-luna","custom-hidden"]});
+    dispatch(&st, "settings.set", json!({"key":"models.hidden","value":hidden.to_string()})).await.unwrap();
+
+    let response = dispatch(&st, "runtime.models", json!({"runtimeId":runtime_id,"refresh":true})).await.unwrap();
+    let models = response["models"].as_array().unwrap();
+    let row = |id: &str| models.iter().find(|row| row["id"] == id).unwrap();
+    assert_eq!(models.len(), 3, "the catalogue is never filtered");
+    assert_eq!(row("gpt-6-luna")["hidden"], true, "a catalog model named in the list is marked");
+    assert_eq!(row("gpt-6-luna")["isDefault"], true, "a hidden default is marked and nothing replaces it");
+    assert_eq!(row("custom-hidden")["hidden"], true, "a custom model named in the list is marked too");
+    assert_eq!(row("gpt-6-sol").get("hidden"), None, "an unlisted row carries no field");
+
+    // Hiding is presentation only: a bot whose model is hidden still saves and runs.
+    let agent = st.db.agent_create(&json!({"name":"Hidden model","runtimeId":runtime_id,"model":"gpt-6-luna"})).unwrap().0;
+    let agent_id = agent["id"].as_str().unwrap().to_owned();
+    let updated = dispatch(&st, "agent.update", json!({"agentId":agent_id,"model":"gpt-6-luna"})).await.unwrap();
+    assert_eq!(updated["agent"]["model"], "gpt-6-luna", "agent.update accepts a hidden model");
+    let sid = "hidden-model-turn";
+    st.db.create_session_for_agent(sid, runtime_id, "opencode", ".", "Hidden turn", Some(&agent_id)).unwrap();
+    st.db.update_session_state(sid, "idle").unwrap();
+    let accepted = dispatch(&st, "session.prompt", json!({"sessionId":sid,"text":"keep going"})).await.unwrap();
+    assert_eq!(accepted["accepted"], true, "session.prompt accepts a hidden model");
+    // The catalogue-only test adapter cannot start the turn; its own error ends it.
+    wait_for_replayed(&st, |event| event["type"] == "turn.error" && event["payload"]["sessionId"] == sid).await;
+}
+
+#[tokio::test]
 async fn session_model_lock_requires_confirmation_and_survives_agent_default_changes() {
     let (mut st, _) = state();
     let runtime_id = "rt-session-model-lock";
@@ -8878,6 +8933,23 @@ async fn backup_import_ignores_non_allowlisted_settings_and_reports_invalid_ones
     assert_eq!(settings["appearance.accent"], json!("#abcdef"));
     assert!(settings.get("hints.seen").is_none());
     assert!(settings.get("notifications.enabled").is_none());
+}
+
+#[tokio::test]
+async fn hidden_models_travel_in_a_backup() {
+    let (source, _) = state();
+    let hidden = json!({"claude":["claude-fable-5"],"codex":["gpt-5.5"]});
+    dispatch(&source, "settings.set", json!({"key":"models.hidden","value":hidden.to_string()})).await.unwrap();
+    let exported = dispatch(&source, "backup.export", json!({})).await.unwrap();
+    let document = exported["document"].clone();
+    assert_eq!(document["contents"]["settings"]["models.hidden"], json!(hidden.to_string()), "the list travels in a backup");
+    let exported_settings = document["contents"]["settings"].as_object().unwrap().len();
+
+    let (target, _) = state();
+    let preview = preview_of(&target, document).await;
+    let result = import_of(&target, &preview, json!({})).await.unwrap();
+    assert_eq!(result["imported"]["settings"], exported_settings, "every exported setting is restored");
+    assert_eq!(target.db.settings().unwrap()["models.hidden"], json!(hidden.to_string()));
 }
 
 #[tokio::test]

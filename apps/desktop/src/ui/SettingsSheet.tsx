@@ -36,6 +36,8 @@ import { discoveryResultText, EMPTY_DISCOVERY_STATUS, runtimeProbeDetail, scanTi
 import { ScanRecovery } from './ScanRecovery'
 import { ConfirmDialog } from './BlobPage'
 import { RowCopy, SettingsGroup, SettingsRow } from './SettingsParts'
+import { ModelVisibilityCount, ModelVisibilitySettings } from './ModelVisibilitySettings'
+import { HIDDEN_MODELS_SETTING } from './modelVisibility'
 import { OutsideWatchSetting } from './OutsideSessions'
 import { RemoteSettings } from './RemoteSettings'
 import { MachinesPage } from './MachinesPage'
@@ -128,12 +130,14 @@ export function providerDisplayName(provider: string | undefined) {
   return providerBrand(provider ?? '').name || labelize(provider, 'Coding agent')
 }
 
-export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, initialPage, initialGroup = null, onClose, onRefresh, onError, onOpenAgent, onOpenSession, onRunSetup = () => undefined, focusUpdates = false, usageBarEnabled = true, onUsageBarChange, onSendShortcutChange, onShortcutBindingsChange, claudeWorkflowsEnabled = false, onClaudeWorkflowsChange, usageTipsEnabled = false, onUsageTipsChange, activityDetails = false, onActivityDetailsChange, runtimeLogos = false, onRuntimeLogosChange, experiments = DEFAULT_EXPERIMENTS, onExperimentChange, speechEnabled = true, onSpeechEnabledChange, speechModel = '', onSpeechModelChange }: {
+export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, initialPage, initialGroup = null, initialModelRuntime = null, onSaveModelVisibility, onClose, onRefresh, onError, onOpenAgent, onOpenSession, onRunSetup = () => undefined, focusUpdates = false, usageBarEnabled = true, onUsageBarChange, onSendShortcutChange, onShortcutBindingsChange, claudeWorkflowsEnabled = false, onClaudeWorkflowsChange, usageTipsEnabled = false, onUsageTipsChange, activityDetails = false, onActivityDetailsChange, runtimeLogos = false, onRuntimeLogosChange, experiments = DEFAULT_EXPERIMENTS, onExperimentChange, speechEnabled = true, onSpeechEnabledChange, speechModel = '', onSpeechModelChange }: {
   snapshot: Snapshot | null
   scanStatus?: DiscoveryStatus
   initialPage: SettingsPageId
   /** A group on that page to scroll to and flash. */
   initialGroup?: string | null
+  initialModelRuntime?: string | null
+  onSaveModelVisibility?: (value: string) => Promise<void>
   onClose: () => void
   onRefresh: () => void | Promise<void>
   onError: (error: string | null) => void
@@ -231,7 +235,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
   const [contextFirst, setContextFirst] = useState(false)
   const [sendShortcut, setSendShortcut] = useState<SendShortcut>('enter')
   const [bindings, setBindings] = useState<ShortcutBindings>({})
-  const [openRuntimes, setOpenRuntimes] = useState<Record<string, boolean>>({})
+  const [openRuntimes, setOpenRuntimes] = useState<Record<string, boolean>>(() => initialModelRuntime ? { [initialModelRuntime]: true } : {})
   const [speechModels, setSpeechModels] = useState<SpeechModelRow[]>([])
   const [speechReady, setSpeechReady] = useState<Record<string, boolean>>({})
   const [speechProgress, setSpeechProgress] = useState<Record<string, number>>({})
@@ -600,6 +604,16 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
     }, 80)
   }
   useEffect(() => { if (initialGroup && !loading) flashGroup(initialGroup) }, [initialGroup, loading])
+  useEffect(() => {
+    if (!initialModelRuntime || loading || page !== 'Agents') return
+    const frame = requestAnimationFrame(() => {
+      const section = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>('[data-model-settings]') ?? [])
+        .find((item) => item.dataset.modelSettings === initialModelRuntime)
+      section?.scrollIntoView?.({ block: 'start' })
+      section?.querySelector('h4')?.focus({ preventScroll: true })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [initialModelRuntime, loading, page])
   const tab = tabOf(page)
   const pageSwitch = (label: string, checked: boolean, key: string, apply: (next: boolean) => void) => <button type="button" className={`toggle ${checked ? 'on' : ''}`} role="switch" aria-label={label} aria-checked={checked} disabled={saving} onClick={() => { const next = !checked; void saveSetting(key, next).then((failure) => { if (!failure) apply(next) }) }}><i /></button>
   const featureRow = (name: ExperimentName) => {
@@ -773,7 +787,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
                 return <div className={`runtime-entry ${open ? 'open' : ''}${off ? ' is-off' : ''}`} key={runtime.id}>
                   <button type="button" className="settings-row runtime-entry-head" aria-expanded={open} onClick={() => setOpenRuntimes((current) => ({ ...current, [runtime.id]: !open }))}>
                     <ProviderLogo provider={runtime.provider} />
-                    <span className="settings-row-copy"><strong>{providerDisplayName(runtime.provider)}</strong><small>{[runtime.version, runtimeAuthSummary(runtime).label].filter(Boolean).join(' · ') || 'Details unavailable'}</small>{probe && <small className="runtime-probe-error">{probe.step}: {probe.message}</small>}</span>
+                    <span className="settings-row-copy"><strong>{providerDisplayName(runtime.provider)}</strong><small>{[runtime.version, runtimeAuthSummary(runtime).label].filter(Boolean).join(' · ') || 'Details unavailable'}</small><ModelVisibilityCount runtime={runtime} />{probe && <small className="runtime-probe-error">{probe.step}: {probe.message}</small>}</span>
                     <span className="settings-value">{off ? 'Turned off' : owned.length === 1 ? `1 ${noun}` : `${owned.length} ${nouns}`}</span>
                     {open ? <ChevronDown size={15} className="row-chevron" aria-hidden="true" /> : <ChevronRight size={15} className="row-chevron" aria-hidden="true" />}
                   </button>
@@ -787,6 +801,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
                       <div><dt>Executable</dt><dd className="mono">{runtime.executablePath ?? 'Unknown'}</dd></div>
                     </dl>
                     {probe && <p className="runtime-recovery-guidance" role="note">{runtime.probeStep === 'Sign-in check' ? <>Check this provider&apos;s CLI sign-in, then choose <strong>Scan again</strong> above. The protocol check passed.</> : <>Update or repair this CLI, then choose <strong>Scan again</strong> above.</>}</p>}
+                    <ModelVisibilitySettings runtime={runtime} saving={saving} onSave={(value) => onSaveModelVisibility ? guarded(() => onSaveModelVisibility(value)) : saveSetting(HIDDEN_MODELS_SETTING, value)} />
                     {owned.length === 0 ? <p className="settings-empty">No {nouns} use this agent yet.</p> : owned.map((agent) => <BlobLink key={agent.id} agent={agent} mode={modeFor(agent)} onOpen={() => onOpenAgent(agent.id)} />)}
                   </div>}
                 </div>

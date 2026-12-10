@@ -2372,6 +2372,10 @@ fn validate_setting_value(k:&str,v:&Value)->Result<(),StorageError>{
     // 28 November 2026 (orchestration, B3/B7): whether the window shows the model's
     // thinking. Off unless the owner turns it on; the value never leaves this machine.
     if k=="chat.showThinking" && !v.is_boolean(){return Err(StorageError::InvalidAgent)}
+    // 10 December 2026: which models the owner switched off, per provider. A JSON
+    // string of `{ "<provider>": ["<modelId>", ...] }`; the catalogue is never
+    // filtered, so a hidden model still runs.
+    if k=="models.hidden" && !valid_hidden_models(v){return Err(StorageError::InvalidAgent)}
     if k=="orchestrator.lanes" { validate_lanes(v)?; }
     // 3 December 2026: auto-merge entries name this machine's repositories by path.
     if k=="proposal.autoMerge" && !valid_auto_merge(v){return Err(StorageError::InvalidAgent)}
@@ -2385,6 +2389,26 @@ fn validate_setting_value(k:&str,v:&Value)->Result<(),StorageError>{
 /// `composer.sendShortcut`: the three accepted choices for what sends a prompt.
 fn valid_send_shortcut(v:&Value)->bool{
     v.as_str().is_some_and(|choice|["enter","ctrl+enter","shift+enter"].contains(&choice))
+}
+
+/// `models.hidden`: a JSON string of `{ "<provider>": ["<modelId>", ...] }`.
+/// A provider id is 1 to 40 lowercase letters, digits or hyphens; a model id is
+/// 1 to 200 characters without control characters; 500 model ids are accepted
+/// across every provider. The daemon's `valid_hidden_models` holds the same rule.
+fn valid_hidden_models(v:&Value)->bool{
+    let Some(parsed)=v.as_str().and_then(|raw|serde_json::from_str::<Value>(raw).ok())else{return false};
+    let Some(providers)=parsed.as_object()else{return false};
+    let mut total=0usize;
+    for (provider,ids)in providers{
+        if provider.is_empty()||provider.len()>40||!provider.bytes().all(|byte|byte.is_ascii_lowercase()||byte.is_ascii_digit()||byte==b'-'){return false}
+        let Some(ids)=ids.as_array()else{return false};
+        for id in ids{
+            let Some(id)=id.as_str()else{return false};
+            if id.is_empty()||id.chars().count()>200||id.chars().any(char::is_control){return false}
+        }
+        total+=ids.len();
+    }
+    total<=500
 }
 
 /// `proposal.autoMerge`: at most 200 repositories, each a normalized path key of
@@ -2472,7 +2496,7 @@ fn write_setting(tx:&Transaction<'_>,k:&str,v:&Value)->Result<Vec<Value>,Storage
         let enabled=v.as_bool().ok_or(StorageError::InvalidAgent)?;
         let same=previous.as_deref().and_then(|old|serde_json::from_str::<Value>(old).ok()).as_ref()==Some(v);
         if !same { events.push(push_settings_event(tx,k,enabled)?); }
-    } else if k.starts_with("experimental.") || k.starts_with("companion.") || k.starts_with("speech.") || k.starts_with("automations.") || k.starts_with("task.") || k.starts_with("memory.") || k.starts_with("appearance.") || k.starts_with("hints.") || k.starts_with("onboarding.") || k.starts_with("conversations.") || k.starts_with("usage.") || k.starts_with("composer.") || k.starts_with("shortcuts.") || k.starts_with("chat.") {
+    } else if k.starts_with("experimental.") || k.starts_with("companion.") || k.starts_with("speech.") || k.starts_with("automations.") || k.starts_with("task.") || k.starts_with("memory.") || k.starts_with("appearance.") || k.starts_with("hints.") || k.starts_with("onboarding.") || k.starts_with("conversations.") || k.starts_with("usage.") || k.starts_with("composer.") || k.starts_with("shortcuts.") || k.starts_with("chat.") || k.starts_with("models.") {
         // Window-level preferences: the main window and the companion both follow them live.
         let same=previous.as_deref().and_then(|old|serde_json::from_str::<Value>(old).ok()).as_ref()==Some(v);
         if !same {
@@ -11697,6 +11721,33 @@ mod tests {
         assert!(db.set_setting("onboarding.tour", &json!({"version":1000,"done":false,"step":0})).is_err());
         assert!(db.set_setting("onboarding.tour", &json!({"version":0,"done":"yes","step":0})).is_err());
         assert!(db.set_setting("onboarding.tour", &json!({"version":0,"done":true,"step":21})).is_err());
+    }
+
+    #[test]
+    fn models_hidden_settings_validate_and_announce_their_changes() {
+        let db = Storage::open_in_memory().unwrap();
+        let hidden = json!({"codex":["gpt-5.5"],"claude":["claude-fable-5"]});
+        let value = json!(hidden.to_string());
+        let events = db.set_setting("models.hidden", &value).unwrap();
+        assert_eq!(events[0]["payload"], json!({"key":"models.hidden","value":value}));
+        assert_eq!(db.settings().unwrap()["models.hidden"], value);
+        // The value is a JSON *string*; an object, plain text or the wrong shape is refused.
+        assert!(db.set_setting("models.hidden", &hidden).is_err());
+        assert!(db.set_setting("models.hidden", &json!("not json")).is_err());
+        assert!(db.set_setting("models.hidden", &json!("[]")).is_err());
+        assert!(db.set_setting("models.hidden", &json!("{\"Codex\":[\"gpt-5.5\"]}")).is_err());
+        assert!(db.set_setting("models.hidden", &json!("{\"codex\":\"gpt-5.5\"}")).is_err());
+        assert!(db.set_setting("models.hidden", &json!("{\"codex\":[1]}")).is_err());
+        assert!(db.set_setting("models.hidden", &json!("{\"codex\":[\"\"]}")).is_err());
+        assert!(db.set_setting("models.hidden", &json!(json!({"codex":["x".repeat(201)]}).to_string())).is_err());
+        assert!(db.set_setting("models.hidden", &json!("{\"codex\":[\"a\\u0000b\"]}")).is_err());
+        // 500 model ids in all is the ceiling; 501 is refused.
+        let most = json!({"codex": (0..500).map(|index| format!("m{index}")).collect::<Vec<_>>()}).to_string();
+        assert!(db.set_setting("models.hidden", &json!(most)).is_ok());
+        let over = json!({"codex": (0..500).map(|index| format!("m{index}")).collect::<Vec<_>>(), "claude": ["extra"]}).to_string();
+        assert!(db.set_setting("models.hidden", &json!(over)).is_err());
+        // An empty object is the "show everything" value.
+        assert!(db.set_setting("models.hidden", &json!("{}")).is_ok());
     }
 
     #[test]

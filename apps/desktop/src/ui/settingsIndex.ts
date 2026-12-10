@@ -79,6 +79,7 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { page: 'Companion', group: 'Attention', label: 'Sounds and volume', keywords: 'audio cues mute quiet' },
   { page: 'Companion', group: 'Attention', label: 'Focus mode', keywords: 'quiet peek interrupt concentrate' },
   { page: 'Companion', group: 'Attention', label: 'Watch Claude Code outside Retinue', keywords: 'terminal hooks outside sessions editor cli' },
+  { page: 'Agents', group: 'Installed', label: 'Model visibility', keywords: 'hide models model list show enable disable filter' },
   { page: 'Agents', group: 'Installed', label: 'Coding agents', keywords: 'claude codex opencode runtime scan sign in' },
   { page: 'Agents', group: 'Claude Code', label: 'Dynamic workflows and Ultracode', keywords: 'effort claude workflow ultracode' },
   { page: 'Agents', group: 'Custom launchers', label: 'Custom launchers', keywords: 'profile command arguments' },

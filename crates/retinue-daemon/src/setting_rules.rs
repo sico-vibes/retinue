@@ -22,6 +22,12 @@ pub(crate) fn validate_setting(k: &str, value: &Value) -> Result<Value, Dispatch
     if k == "orchestrator.lanes" {
         return retinue_storage::validate_lanes(value).map_err(|_| derr("invalid_argument", "orchestrator.lanes must be {\"version\":1,\"lanes\":[...]}: at most 20 lanes, each an employee or a coding agent with a model", StatusCode::BAD_REQUEST));
     }
+    // 10 December 2026: the models the owner switched off, per provider. The
+    // value is a JSON string of `{ "<provider>": ["<modelId>", ...] }`; the
+    // catalogue is never filtered, `runtime.models` only marks the rows.
+    if k == "models.hidden" && !valid_hidden_models(value) {
+        return Err(derr("invalid_argument", "models.hidden must be a JSON string of {\"<provider>\": [\"<modelId>\", ...]}: provider ids are 1 to 40 lowercase letters, digits or hyphens, model ids are 1 to 200 characters, and at most 500 model ids in all", StatusCode::BAD_REQUEST));
+    }
     if k == "appearance.style" && !value.as_str().is_some_and(|v| ["haze", "stone"].contains(&v)) { return Err(derr("invalid_argument", "appearance.style must be haze or stone", StatusCode::BAD_REQUEST)); }
     if k == "appearance.wallpaper" && !value.as_str().is_some_and(|v| ["lake", "dusk", "bloom", "sand", "custom"].contains(&v)) { return Err(derr("invalid_argument", "appearance.wallpaper must be lake, dusk, bloom, sand or custom", StatusCode::BAD_REQUEST)); }
     if k == "appearance.glass" && !value.as_str().is_some_and(|v| ["solid", "balanced", "clear"].contains(&v)) { return Err(derr("invalid_argument", "appearance.glass must be solid, balanced or clear", StatusCode::BAD_REQUEST)); }
@@ -36,6 +42,11 @@ pub(crate) fn validate_setting(k: &str, value: &Value) -> Result<Value, Dispatch
             Ok(trimmed) => stored = json!(trimmed),
             Err(message) => return Err(derr("invalid_argument", &message, StatusCode::BAD_REQUEST)),
         }
+    }
+    // A hidden list is stored in canonical form, so two writes of the same set
+    // compare equal and do not announce a change.
+    if k == "models.hidden" {
+        if let Some(parsed) = value.as_str().and_then(|raw| serde_json::from_str::<Value>(raw).ok()) { stored = json!(parsed.to_string()); }
     }
     if k == "retry.maxWaitSecs" && value.as_u64().is_none_or(|secs| secs > 86_400) { return Err(derr("invalid_argument", "retry.maxWaitSecs requires an integer between 0 and 86400", StatusCode::BAD_REQUEST)); }
     // Phase 3: the folder the clone dialog last used. Machine-specific, so it never travels.
@@ -107,6 +118,38 @@ pub(crate) fn is_accent_hex(value: &str) -> bool {
     value.len() == 7 && value.starts_with('#') && value[1..].chars().all(|c| c.is_ascii_hexdigit())
 }
 
+/// `models.hidden`: a JSON string of `{ "<provider>": ["<modelId>", ...] }`.
+/// A provider id is 1 to 40 lowercase letters, digits or hyphens (the runtime's
+/// provider ids); a model id is 1 to 200 characters without control characters;
+/// 500 model ids are accepted across every provider. `{}` hides nothing. The
+/// storage crate holds the same rule in `validate_setting_value`.
+pub(crate) fn valid_hidden_models(value: &Value) -> bool {
+    let Some(parsed) = value.as_str().and_then(|raw| serde_json::from_str::<Value>(raw).ok()) else { return false; };
+    let Some(providers) = parsed.as_object() else { return false; };
+    let mut total = 0usize;
+    for (provider, ids) in providers {
+        if provider.is_empty() || provider.len() > 40 || !provider.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-') { return false; }
+        let Some(ids) = ids.as_array() else { return false; };
+        for id in ids {
+            let Some(id) = id.as_str() else { return false; };
+            if id.is_empty() || id.chars().count() > 200 || id.chars().any(char::is_control) { return false; }
+        }
+        total += ids.len();
+    }
+    total <= 500
+}
+
+/// The parsed `models.hidden` object, or `{}` when the setting is absent or
+/// unreadable. Unreadable can only come from a database written outside
+/// `settings.set`; hiding nothing is the safe default because the list only
+/// ever leaves more models visible.
+pub(crate) fn hidden_models(settings: &Value) -> Value {
+    settings["models.hidden"].as_str()
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}))
+}
+
 /// `composer.sendShortcut`: the three accepted choices for what sends a prompt.
 pub(crate) fn valid_send_shortcut(value: &Value) -> bool {
     value.as_str().is_some_and(|choice| ["enter", "ctrl+enter", "shift+enter"].contains(&choice))
@@ -135,4 +178,51 @@ pub(crate) fn valid_companion_positions(value: &Value) -> bool {
             && point.get("x").and_then(Value::as_f64).is_some()
             && point.get("y").and_then(Value::as_f64).is_some()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn models_hidden_accepts_the_contract_shape_and_refuses_the_rest() {
+        let good = json!({"claude":["claude-fable-5"],"codex":["gpt-5.5","gpt-6-sol"]});
+        let stored = validate_setting("models.hidden", &json!(good.to_string())).unwrap();
+        assert_eq!(stored, json!(good.to_string()), "stored as the canonical string");
+        // Whitespace and key order are normalised, so the same set compares equal.
+        let pretty = " { \"codex\" : [ \"gpt-5.5\", \"gpt-6-sol\" ] , \"claude\" : [ \"claude-fable-5\" ] } ";
+        assert_eq!(validate_setting("models.hidden", &json!(pretty)).unwrap(), json!(good.to_string()));
+        // Empty means every model is shown; an OpenCode gateway id is a provider id.
+        assert_eq!(validate_setting("models.hidden", &json!("{}")).unwrap(), json!("{}"));
+        assert!(validate_setting("models.hidden", &json!("{\"opencode-go\":[]}")).is_ok());
+        // 500 model ids in all is the ceiling; 501 is refused.
+        let at_limit = json!({"codex": (0..500).map(|index| format!("m{index}")).collect::<Vec<_>>()}).to_string();
+        assert!(validate_setting("models.hidden", &json!(at_limit)).is_ok());
+        let over = json!({"codex": (0..250).map(|index| format!("m{index}")).collect::<Vec<_>>(), "claude": (0..251).map(|index| format!("c{index}")).collect::<Vec<_>>()}).to_string();
+        assert_eq!(validate_setting("models.hidden", &json!(over)).unwrap_err().1.code, "invalid_argument");
+        // A 200-character model id is the ceiling.
+        let long_ok = json!({"codex": ["x".repeat(200)]}).to_string();
+        assert!(validate_setting("models.hidden", &json!(long_ok)).is_ok());
+        let long_provider = json!(format!("{{\"{}\":[\"gpt-5.5\"]}}", "a".repeat(41)));
+        for bad in [
+            json!({}),                                              // the value must be a JSON string
+            json!("not json"),
+            json!("[]"),
+            json!("{\"Codex\":[\"gpt-5.5\"]}"),                    // provider ids are lowercase
+            json!("{\"bad provider\":[\"gpt-5.5\"]}"),             // and contain no spaces
+            json!("{\"codex\":\"gpt-5.5\"}"),                      // each provider maps to an array
+            json!("{\"codex\":[1]}"),
+            json!("{\"codex\":[\"\"]}"),
+            json!("{\"codex\":[\"x\".repeat(201)]}"),
+            json!("{\"codex\":[\"a\\u0000b\"]}"),                  // no control characters
+            long_provider,                                         // provider id at most 40
+        ] {
+            let refused = validate_setting("models.hidden", &bad).unwrap_err();
+            assert_eq!(refused.1.code, "invalid_argument", "{bad}");
+        }
+        // An absent or unreadable stored value hides nothing.
+        assert_eq!(hidden_models(&json!({})), json!({}));
+        assert_eq!(hidden_models(&json!({"models.hidden": "{not json"})), json!({}));
+        assert_eq!(hidden_models(&json!({"models.hidden": good.to_string()})), good);
+    }
 }
