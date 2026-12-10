@@ -43,6 +43,14 @@ const connectors = settings('Connectors')
 const skills = settings('Skills', '&demo-learned')
 const launchers = settings('Agents', '&demo-profiles=saved')
 const diagnostics = '/?no-intro&clean&open=diagnostics'
+const keyboardSettings = settings('Keyboard')
+const newConversationBinding = '[data-shortcut="conversation.new"] .keybinding-keys'
+const quickSwitcherBinding = '[data-shortcut="app.quickSwitcher"] .keybinding-keys'
+const recordShortcut = tap(newConversationBinding)
+const saveShortcut: Step = { press: [newConversationBinding, { key: 'n', ctrlKey: true, altKey: true }] }
+const memorySettings = settings('Memory')
+const memoryNotes = settings('Memory', '&demo-memory=notes')
+const speechSettings = settings('Speech')
 const addLauncher: Step[] = [
   click('Add launcher'),
   { type: ['input[aria-label="Profile name"]', 'My Codex launcher'] },
@@ -74,6 +82,30 @@ const workflowRoutes: Record<keyof typeof workflowRpcErrors, { area: string; lab
 }
 
 export const demoEntries: readonly DemoEntry[] = [
+  demo('settings-keyboard-recording', 'Settings', 'Keyboard: record a shortcut', keyboardSettings, [recordShortcut]),
+  demo('settings-keyboard-conflict', 'Settings', 'Keyboard: a shortcut is already assigned', keyboardSettings, [recordShortcut, { press: [newConversationBinding, { key: 'k', ctrlKey: true }] }]),
+  demo('settings-keyboard-reserved', 'Settings', 'Keyboard: a reserved shortcut', keyboardSettings, [recordShortcut, { press: [newConversationBinding, { key: 'c', ctrlKey: true }] }]),
+  demo('settings-keyboard-custom', 'Settings', 'Keyboard: an edited shortcut with Reset', keyboardSettings, [recordShortcut, saveShortcut]),
+  demo('settings-keyboard-cleared', 'Settings', 'Keyboard: a cleared shortcut with Reset', keyboardSettings, [tap(quickSwitcherBinding), { press: [quickSwitcherBinding, { key: 'Backspace' }] }]),
+  fail(demo('settings-keyboard-save-error', 'Settings', 'Keyboard: a shortcut could not be saved', keyboardSettings, [recordShortcut, saveShortcut]), 'settings.set'),
+  demo('settings-memory-empty', 'Settings', 'Memory: no notes yet', memorySettings),
+  demo('settings-memory-disabled', 'Settings', 'Memory: note recall is off', memorySettings, [tap('.memory-switches .toggle')]),
+  demo('settings-memory-loading', 'Settings', 'Memory: reading notes', settings('Memory', '&demo-memory=loading')),
+  demo('settings-memory-notes', 'Settings', 'Memory: a shared note to review and a saved note', memoryNotes),
+  demo('settings-memory-no-match', 'Settings', 'Memory: no notes match a search', memoryNotes, [{ type: ['.memory-search', 'missing title'] }]),
+  demo('settings-memory-about-limit', 'Settings', 'Memory: the About you text exceeds its limit', memorySettings, [{ type: ['.memory-about textarea', 'x'.repeat(1501)] }]),
+  demo('settings-memory-add', 'Settings', 'Memory: add a note', memorySettings, [click('Add note')]),
+  demo('settings-memory-edit', 'Settings', 'Memory: edit a saved note', memoryNotes, [tap('.memory-row:not(.unreviewed) button[aria-label^="Edit "]')]),
+  demo('settings-memory-note-limit', 'Settings', 'Memory: a note exceeds its character limits', memorySettings, [click('Add note'), { type: ['.memory-dialog input[data-dialog-initial-focus]', 'x'.repeat(121)] }, { type: ['.memory-dialog textarea', 'x'.repeat(2001)] }]),
+  fail(demo('settings-memory-read-error', 'Settings', 'Memory: notes could not be read', memorySettings), 'memory.list'),
+  fail(demo('settings-memory-note-error', 'Settings', 'Memory: a note could not be saved', memorySettings, [click('Add note'), { type: ['.memory-dialog input[data-dialog-initial-focus]', 'Review the checklist'] }, { type: ['.memory-dialog textarea', 'Keep the checklist beside the project notes.'] }, tap('.memory-dialog .primary-button')]), 'memory.create'),
+  demo('settings-dictation-off', 'Settings', 'Dictation is off and models are still readable', speechSettings, [tap('.settings-content [role="switch"][aria-label="Dictation"]')]),
+  demo('settings-dictation-loading', 'Settings', 'Dictation: checking for speech models', settings('Speech', '&speech-catalog=loading')),
+  demo('settings-dictation-empty', 'Settings', 'Dictation: no speech models were found', settings('Speech', '&speech-catalog=empty')),
+  demo('settings-dictation-read-error', 'Settings', 'Dictation: speech models could not be loaded', settings('Speech', '&speech-catalog=error')),
+  demo('settings-dictation-downloading', 'Settings', 'Dictation: a speech model is downloading', settings('Speech', '&speech-catalog=downloading')),
+  demo('settings-dictation-installed', 'Settings', 'Dictation: choose between installed speech models', settings('Speech', '&speech-catalog=ready')),
+  demo('settings-dictation-consent', 'Settings', 'Dictation: confirm before choosing Cloud', speechSettings, [tap('.select-trigger[aria-label^="Transcription engine"]'), tap('.select-option[data-value="automatic"]')]),
   // Showcase (owner, 29 November 2026): one link with a lot of conversations in every status, settled chats and a CEO
   // conversation with assignments in every state. The Employees entry leaves the mode free, so the + menu or the command
   // palette (Switch to Professional mode) flips it in place.

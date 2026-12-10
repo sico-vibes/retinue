@@ -4,6 +4,12 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-10 · UI · Settings pages: one inset, units on the label's baseline, a state per demo
+
+- **What:** lane N7 (Fifi) raised Keyboard, Memory and Dictation from about 6/10 to 9/10 in Haze, Stone and Library, light and dark, at 1000 and 1440 px.
+- **Defects found:** group heads, rows and the dividers between rows used three different insets. Unassigned shortcuts and model sizes were drawn in faint text. A shortcut error showed below the list instead of on its row. Model sizes wrapped below their names. Turning Dictation off dimmed the whole catalogue. Loading showed the empty state. A theme's `.small` rule made Add note 8px shorter than the search field beside it.
+- **Rule:** scope Settings spacing with `data-settings-page` and send the same inset through each look's rules. Give a divider its own inset. Put a unit on the label's baseline. Give a search field and its button one shared minimum height. Give loading, empty and error separate demo entries.
+
 ## 2026-12-10 · UI · The Library kit on Board, Kanban, Timeline, the employee editor and the Inspector
 
 - **What:** lane N6 (Fifi) took these screens under `:root[data-kit="uilibrary"]` in `kits/uilibrary/kit.css` only, with no component changes.

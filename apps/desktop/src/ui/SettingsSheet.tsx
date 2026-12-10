@@ -234,7 +234,9 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
   const [sendShortcut, setSendShortcut] = useState<SendShortcut>('enter')
   const [bindings, setBindings] = useState<ShortcutBindings>({})
   const [openRuntimes, setOpenRuntimes] = useState<Record<string, boolean>>({})
-  const [speechModels, setSpeechModels] = useState<SpeechModelRow[]>([])
+  const [speechModels, setSpeechModels] = useState<SpeechModelRow[] | null>(null)
+  const [speechLoadError, setSpeechLoadError] = useState<string | null>(null)
+  const speechLoadRequest = useRef(0)
   const [speechReady, setSpeechReady] = useState<Record<string, boolean>>({})
   const [speechProgress, setSpeechProgress] = useState<Record<string, number>>({})
   const [speechBusy, setSpeechBusy] = useState<string | null>(null)
@@ -356,22 +358,39 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
   }, [])
 
   const loadSpeech = useCallback(async () => {
+    const request = ++speechLoadRequest.current
+    setSpeechModels(null)
+    setSpeechLoadError(null)
     if (previewMode) {
-      // The browser preview has no speech engine; show the catalog as the app would.
-      setSpeechModels(PREVIEW_SPEECH_MODELS)
-      setSpeechReady({ [PREVIEW_SPEECH_MODELS[0].id]: true })
+      const state = new URLSearchParams(location.search).get('speech-catalog')
+      if (state === 'loading') return
+      if (state === 'error') {
+        setSpeechLoadError('The local speech service did not respond.')
+        return
+      }
+      setSpeechModels(state === 'empty' ? [] : PREVIEW_SPEECH_MODELS)
+      setSpeechReady(Object.fromEntries(PREVIEW_SPEECH_MODELS.map((model, index) => [model.id, index === 0 || state === 'ready'])))
+      if (state === 'downloading') {
+        const modelId = PREVIEW_SPEECH_MODELS[1].id
+        setSpeechBusy(modelId)
+        setSpeechProgress({ [modelId]: .48 })
+      }
       return
     }
-    if (!inDesktop) return
+    if (!inDesktop) {
+      setSpeechModels([])
+      return
+    }
     try {
       const models = await invokeNative<SpeechModelRow[]>('speech_models')
-      setSpeechModels(models)
       const entries = await Promise.all(models.map(async (model) => {
         try { return [model.id, (await invokeNative<{ ready: boolean }>('speech_model_status', { modelId: model.id })).ready] as const }
         catch { return [model.id, false] as const }
       }))
+      if (request !== speechLoadRequest.current) return
       setSpeechReady(Object.fromEntries(entries))
-    } catch (reason) { setFormError(messageOf(reason)) }
+      setSpeechModels(models)
+    } catch (reason) { if (request === speechLoadRequest.current) setSpeechLoadError(messageOf(reason)) }
   }, [])
 
   useEffect(() => { if (page === 'Speech') void loadSpeech() }, [page, loadSpeech])
@@ -627,7 +646,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
           {group.tabs.filter((item) => platform.companion || item.label !== 'Companion').map((item) => <button type="button" className={tab === item ? 'selected' : ''} key={item.label} aria-current={tab === item ? 'page' : undefined} onClick={() => switchPage(item.pages[0]!.id)}><item.icon size={15} aria-hidden="true" />{item.label}</button>)}
         </div>)}
       </nav></IconRegion>
-        <div className="settings-content">
+        <div className="settings-content" data-settings-page={page}>
           {formError && <div className="settings-banner error" role="alert"><ShieldAlert size={15} /><span>{formError}</span></div>}
           {notice && <div className="settings-banner" role="status"><Check size={14} /><span>{notice}</span></div>}
           {loading && <SettingsSkeleton />}
@@ -748,7 +767,13 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
             </SettingsGroup>}
           </>}
 
-          {!loading && page === 'Keyboard' && <KeybindingEditor first={featureRow('shortcuts')} bindings={bindings} disabled={saving} onSave={async (next) => { const failure = await saveSetting('shortcuts.bindings', next); if (!failure) { setBindings(next); onShortcutBindingsChange?.(next) } return failure ? 'That shortcut could not be saved.' : null }} />}
+          {!loading && page === 'Keyboard' && <KeybindingEditor first={featureRow('shortcuts')} bindings={bindings} disabled={saving} onSave={async (next) => {
+            const failure = await saveSetting('shortcuts.bindings', next)
+            if (failure) { setFormError(null); return 'That shortcut could not be saved. Try again.' }
+            setBindings(next)
+            onShortcutBindingsChange?.(next)
+            return null
+          }} />}
           {!loading && page === 'Remote' && <RemoteSettings onOpenPower={() => switchPage('General')} />}
           {!loading && page === 'Machines' && <MachinesPage />}
           {!loading && page === 'Accounts' && <AccountsPage runtimes={snapshot?.runtimes ?? EMPTY_RUNTIMES} />}
@@ -876,8 +901,11 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
               </SettingsRow>
             </SettingsGroup>
             <SettingsGroup title="Speech model">
-              {speechModels.length === 0 && <p className="settings-empty">No speech models reported.</p>}
-              <div className={`speech-models ${speechEnabled ? '' : 'muted'}`} role="radiogroup" aria-label="Speech model for dictation">
+              {speechLoadError !== null || speechModels?.length === 0 ? <div className="speech-catalog-status">
+                <p role={speechLoadError !== null ? 'alert' : 'status'}>{speechLoadError !== null ? `Couldn't load speech models. ${speechLoadError}` : 'No speech models found.'}</p>
+                <button type="button" className="secondary-button small" onClick={() => void loadSpeech()}>Check again</button>
+              </div> : speechModels === null ? <p className="speech-catalog-status" role="status">Checking for speech models…</p> :
+              <div className="speech-models" role="radiogroup" aria-label="Speech model for dictation">
               {speechModels.map((model) => {
                 const ready = speechReady[model.id] === true
                 const busy = speechBusy === model.id
@@ -894,7 +922,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
                   </span>
                 </div>
               })}
-              </div>
+              </div>}
             </SettingsGroup>
           </>}
 

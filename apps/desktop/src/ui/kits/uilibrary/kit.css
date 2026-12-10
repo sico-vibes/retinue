@@ -206,14 +206,15 @@
 :root[data-kit="uilibrary"] .settings-content { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 14px); mask-image: linear-gradient(to bottom, transparent 0, #000 14px); }
 /* One gap between groups on every page. */
 :root[data-kit="uilibrary"] .appearance-page { gap: 0; }
-:root[data-kit="uilibrary"] .settings-content .settings-group { margin-top: 28px; }
+:root[data-kit="uilibrary"] .settings-content .settings-group { margin-top: var(--settings-group-margin, 28px); }
 :root[data-kit="uilibrary"] .settings-group-head { margin-bottom: 8px; }
 /* Keys are raised caps, not outlines. */
 :root[data-kit="uilibrary"] .settings-kbd { border: 0; border-radius: calc(var(--corner) * .6); background: var(--ul-raised); color: var(--ul-fg); box-shadow: var(--ul-edge); }
 /* Lists that were outlined cards become tiles; search fields become pills. */
 :root[data-kit="uilibrary"] .skill-row { border: 0; border-radius: var(--ul-tile); background: var(--ul-surface-2); }
-:root[data-kit="uilibrary"] .memory-about { border-radius: var(--ul-tile); background: var(--ul-surface-2); padding: 14px 16px 16px; }
-:root[data-kit="uilibrary"] .memory-search { height: var(--ul-h-md); border: 0; border-radius: 999px; padding: 0 16px; background: var(--ul-surface-2); }
+:root[data-kit="uilibrary"] :is(.memory-about, .memory-notes .empty-state) { border-radius: var(--ul-tile); background: var(--ul-surface-2); }
+:root[data-kit="uilibrary"] .memory-toolbar { --memory-toolbar-height: var(--ul-h-md); }
+:root[data-kit="uilibrary"] .memory-search { border: 0; border-radius: 999px; background: var(--ul-surface-2); }
 :root[data-kit="uilibrary"] .memory-search:focus-visible { box-shadow: var(--ul-edge-focus); }
 :root[data-kit="uilibrary"] .speech-model-row + .speech-model-row { border-top: 1px solid var(--ul-line); }
 :root[data-kit="uilibrary"] .speech-model-use { border: 0; border-radius: 999px; background: transparent; }

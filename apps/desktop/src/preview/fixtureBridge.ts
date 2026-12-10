@@ -117,7 +117,10 @@ const fixtureQueues: Record<string, { items: Array<Record<string, unknown>>; pau
 /** Preview-only automations and their runs. */
 const fixtureAutomations: Array<Record<string, unknown>> = []
 /** Preview-only memory notes. */
-const fixtureMemory: Array<Record<string, unknown>> = []
+const fixtureMemory: Array<Record<string, unknown>> = flags().get('demo-memory') === 'notes' ? [
+  { id: 'memory-review', title: 'Confirm the migration checklist before the next customer rollout', body: 'Review the rollback plan and assign someone to verify the deployment after the window closes.', kind: 'procedure', origin: 'agent', reviewed: false, pinned: false },
+  { id: 'memory-saved', title: 'Record decisions alongside the project', body: 'Keep the decision and its reason together in the project notes.', kind: 'preference', origin: 'user', reviewed: true, pinned: true },
+].map((note) => ({ ...note, scope: 'shared', scopeId: null, tags: [], importance: 50, version: 1, updatedAt: '2026-12-10T10:00:00Z', deletedAt: null })) : []
 const fixtureSkills: Array<Record<string, unknown>> = [
   { name: 'pdf', description: 'Read, fill and merge PDF files. Use when a task mentions a PDF form or document.', source: 'claude', sourcePath: null, contentSha256: 'a1', enabled: true, fileCount: 4, totalBytes: 18_400, importedAt: '2026-10-16T10:00:00Z', updatedAt: '2026-10-16T10:00:00Z', disabledFor: [], nativeFor: ['claude'] },
   { name: 'release-notes', description: 'Write release notes from the git log in the house style: short, plain, grouped by area.', source: 'codex', sourcePath: null, contentSha256: 'b2', enabled: true, fileCount: 1, totalBytes: 2_100, importedAt: '2026-10-16T10:00:00Z', updatedAt: '2026-10-16T10:00:00Z', disabledFor: [], nativeFor: [] },
@@ -1786,6 +1789,7 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     const find = () => fixtureMemory.find((item) => item.id === params.id)
     const secret = /(sk-[A-Za-z0-9]{8,}|ghp_|AKIA|-----BEGIN|bearer\s)/i
     if (method === 'memory.list') {
+      if (flags().get('demo-memory') === 'loading') return new Promise<T>(() => {})
       const needle = typeof params.query === 'string' ? params.query.toLowerCase() : ''
       const rows = live().filter((item) => !needle || `${item.title} ${item.body}`.toLowerCase().includes(needle))
       return { records: rows.map((item) => ({ ...item })) } as T
