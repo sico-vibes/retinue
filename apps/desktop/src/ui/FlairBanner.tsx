@@ -7,6 +7,7 @@ import { useThemePacks } from './themePacks'
 import type { BannerProps } from './kits/designme/banner/Banner'
 import { FLAIR_ART, type FlairArtName } from './flairArt'
 import './flairBanner.css'
+import './designmeScope.css'
 
 const Banner = lazy(() => import('./kits/designme/banner/Banner').then((module) => ({ default: module.Banner })))
 
@@ -14,7 +15,7 @@ export function FlairBanner({ id, drawing, ...props }: { id: string; drawing: Fl
   const { active } = useThemePacks()
   const art = useMemo(() => FLAIR_ART[drawing](), [drawing])
   if (!active) return null
-  return <div className="flair-banner" data-flair={id}>
+  return <div className="flair-banner dm-retinue" data-flair={id} data-style="studio">
     <Suspense fallback={null}><Banner {...props} art={art} dismissible={false} undo={false} /></Suspense>
   </div>
 }

@@ -6,6 +6,7 @@
 import { lazy, Suspense } from 'react'
 import { useThemePacks } from './themePacks'
 import './turnPlan.css'
+import './designmeScope.css'
 
 // Under an installed theme, a live plan done in order is drawn with designme.dev's Step loader (MIT,
 // ui/kits/designme/step-loader): one row naming the step now running, a track, and the full list on a click.
@@ -57,7 +58,7 @@ export function TurnPlan({ plan, stopped = false, earlier = false }: { plan: Tur
   const { active: themed } = useThemePacks()
   const done = plan.items.filter((item) => item.status === 'completed').length
   const cursor = themed && !earlier ? planCursor(plan, stopped) : null
-  if (cursor !== null) return <section className="turn-plan turn-plan-stepper" aria-label={`Task list, ${done} of ${plan.items.length} done`}>
+  if (cursor !== null) return <section className="turn-plan turn-plan-stepper dm-retinue" data-style="studio" aria-label={`Task list, ${done} of ${plan.items.length} done`}>
     <Suspense fallback={null}>
       <StepLoader steps={plan.items.map((item) => ({ label: item.text }))} current={cursor} loader="ring" doneLabel={plan.items.length === 1 ? 'The step is done' : `All ${plan.items.length} steps done`} />
     </Suspense>

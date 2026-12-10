@@ -7,6 +7,7 @@ import { lazy, Suspense, useState } from 'react'
 import type { UserQuestion } from '../types'
 import type { DecisionAnswer } from './kits/designme/decision-prompt/DecisionPrompt'
 import './questionStepper.css'
+import './designmeScope.css'
 
 const DecisionPrompt = lazy(() => import('./kits/designme/decision-prompt/DecisionPrompt').then((module) => ({ default: module.DecisionPrompt })))
 
@@ -47,7 +48,7 @@ export function QuestionStepper({ questions, title, agentName, onAnswer, onDismi
     // (App's handler reports a failure as false; a handler that returns nothing has sent it)
     if (sent === false) setAttempt((value) => value + 1)
   }
-  return <div className="question-stepper" data-question-stepper="">
+  return <div className="question-stepper dm-retinue" data-question-stepper="" data-style="studio">
     <Suspense fallback={null}>
       <DecisionPrompt
         key={attempt}

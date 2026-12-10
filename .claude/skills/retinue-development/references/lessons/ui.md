@@ -4,6 +4,13 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-10 · UI · designme reads `data-style` too: wrap every designme component in `dm-retinue` with data-style="studio"
+
+- **Symptom:** the owner saw the question stepper under the Library theme with square corners on the card, the answer field and Continue.
+- **Cause:** designme picks its own style from `data-style` on the page root (`soft`, `studio`, anything else = its square "sharp" style). Retinue's look sets the same attribute (`haze`, `stone`), so designme's rule `:root:not([data-style="soft"],[data-style="studio"]) :where([data-dm] …){border-radius:0}` squared every designme corner. The same rule set steps the spinners and changes colours. The banner had been patched alone with `!important`, which hid the real cause. In the preview, `getComputedStyle` gave 0px on `.dm-dpx` while `--dm-r-card` resolved to 16px. Listing the matching rules from `document.styleSheets` found it.
+- **Fix:** each wrapper (`QuestionStepper`, `TurnPlan`'s stepper, `FlairBanner`) carries `dm-retinue` and `data-style="studio"`, which designme's own rules honour for an element and its subtree. `designmeScope.css` maps designme's radius tokens to `--corner` (cards `--corner × 1.6`, or `--ul-tile` under Library) and sets `corner-shape: round`. No vendored file was changed.
+- **Avoid:** a new designme component goes inside a `dm-retinue` wrapper with `data-style="studio"` and imports `designmeScope.css`. When a vendored kit's tokens resolve but the property doesn't, list the matching rules before patching one element.
+
 ## 2026-12-10 · UI · Settings pages: one inset, units on the label's baseline, a state per demo
 
 - **What:** lane N7 (Fifi) raised Keyboard, Memory and Dictation from about 6/10 to 9/10 in Haze, Stone and Library, light and dark, at 1000 and 1440 px.
