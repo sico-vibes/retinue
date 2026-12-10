@@ -223,6 +223,11 @@
 :root[data-kit="uilibrary"] :is(.delegate-backlog, .delegate-bots, .schedules-empty) { border: 0; border-radius: var(--ul-tile); background: var(--ul-surface-2); }
 :root[data-kit="uilibrary"] :is(.delegate-draft, .delegate-lane, .delegate-scheduled-card, .schedule-card, .schedules-template) { border: 0; border-radius: calc(var(--ul-tile) * .75); background: var(--ul-raised); box-shadow: var(--ul-shadow-1), 0 0 0 .5px var(--ul-line); }
 :root[data-kit="uilibrary"] .delegate-chip { border: 0; border-radius: 999px; background: var(--ul-surface-2); }
+/* a chip is as wide as its title (owner, 10 December 2026: no truncation where there is room); chips wrap as a row */
+:root[data-kit="uilibrary"] .delegate-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+:root[data-kit="uilibrary"] .delegate-chips > li { max-width: 100%; }
+:root[data-kit="uilibrary"] .delegate-chip { width: auto; max-width: 100%; padding: 5px 12px; }
+:root[data-kit="uilibrary"] .delegate-chip-title { flex: 0 1 auto; }
 :root[data-kit="uilibrary"] :is(.schedule-idea, .schedule-overview-open) { border: 0; border-radius: 999px; background: var(--ul-surface-2); }
 :root[data-kit="uilibrary"] :is(.schedule-mode, .schedule-check) { border: 0; border-radius: calc(var(--ul-tile) * .75); background: var(--ul-surface-2); }
 :root[data-kit="uilibrary"] .delegate-empty { border: 0; border-radius: calc(var(--ul-tile) * .75); background: var(--ul-raised); }
