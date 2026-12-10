@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { CircleAlert, CircleCheck, Laptop, LoaderCircle, Pencil, RefreshCw, X, Monitor } from 'lucide-react'
 import { openProjectFolder, rpc } from '../tauri'
-import { ConfirmDialog } from './BlobPage'
+import { ConfirmDialog } from './ConfirmDialog'
 import { SettingsGroup, SettingsRow } from './SettingsParts'
 import { machineStateWord, machineUrlProblem, useMachines, type Machine, type MachineProbe, type PairJob } from './machines'
 import { useEntityNoun } from './vocabulary'

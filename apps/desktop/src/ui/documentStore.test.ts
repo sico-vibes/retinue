@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { setMediaScope } from './MediaPreview'
+import { setMediaScope } from './mediaScope'
 import { closeDocument, getOpenDocument, openDocument, registerDocumentPanel } from './documentStore'
 
 // Owner request, 16 November 2026: project files open in a panel beside the chat, not a dialog.

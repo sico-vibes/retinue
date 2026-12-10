@@ -4,19 +4,18 @@
 import { platform as hostPlatform } from '../transport/platform'
 import { secretStoreName } from './platformCopy'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
-import { Copy, CreditCard, Eye, EyeOff, FileText, Globe, KeyRound, Pencil, Plus, Search, ShieldCheck, Trash2, Vault, History } from 'lucide-react'
+import { Copy, Eye, EyeOff, Pencil, Plus, Search, ShieldCheck, Trash2, Vault, History } from 'lucide-react'
 import { listenForDaemonEvents, rpc } from '../tauri'
-import { ConfirmDialog } from './BlobPage'
+import { ConfirmDialog } from './ConfirmDialog'
 import { useDialogAccessibility, useDialogEntered } from './dialogFocus'
 import { SettingsGroup } from './SettingsParts'
-import { secondsLeft } from './SecretsPage'
+import { FIELD_LABEL, KIND_ICON, KIND_LABEL, type VaultKind } from './vaultKinds'
 import './accounts.css'
 import './vault.css'
 import { EmptyState } from './EmptyState'
 import { reasonText } from './errorCopy'
 
-export type VaultKind = 'login' | 'card' | 'apiKey' | 'note'
+export type { VaultKind, VaultUseRequest } from './vaultKinds'
 export type VaultItem = {
   id: string; kind: VaultKind; title: string
   origin: string | null; username: string | null; holder: string | null; brand: string | null; last4: string | null; expiry: string | null; service: string | null
@@ -24,11 +23,6 @@ export type VaultItem = {
   createdAt: string; updatedAt: string; lastUsedAt: string | null; useCount: number
 }
 export type VaultActivity = { id: string; at: string; itemId: string | null; itemTitle: string | null; action: 'fill' | 'reveal' | 'create' | 'update' | 'delete' | 'denied' | 'expired' | 'uncertain'; where: 'browser' | 'cloud' | 'owner' | 'desktop'; origin: string | null; bot: string | null; sessionId: string | null }
-export type VaultUseRequest = { requestId: string; sessionId: string; bot: string; itemId: string; itemTitle: string; kind: VaultKind; field: string; surface: 'browser' | 'cloud' | 'owner'; origin: string | null; expiresAt: string | null }
-
-
-export const KIND_LABEL: Record<VaultKind, string> = { login: 'Login', card: 'Card', apiKey: 'API key', note: 'Note' }
-const KIND_ICON = { login: Globe, card: CreditCard, apiKey: KeyRound, note: FileText }
 /** The secret fields of each kind, in the order the editor shows them. */
 const SECRET_FIELDS: Record<VaultKind, Array<{ id: string; label: string }>> = {
   login: [{ id: 'password', label: 'Password' }, { id: 'totp', label: 'Authenticator key' }],
@@ -36,8 +30,6 @@ const SECRET_FIELDS: Record<VaultKind, Array<{ id: string; label: string }>> = {
   apiKey: [{ id: 'value', label: 'Key' }],
   note: [{ id: 'text', label: 'Note' }],
 }
-const FIELD_LABEL: Record<string, string> = { password: 'password', totp: 'authenticator code', number: 'card number', cvc: 'security code', value: 'key', text: 'note', username: 'username' }
-const SURFACE_LABEL = { browser: 'its browser', cloud: 'the cloud computer', owner: 'your computer' }
 const WHERE_LABEL = { browser: 'in its browser', cloud: 'on the cloud computer', owner: 'on your computer', desktop: 'here' }
 
 /** One line under an item's title: what identifies it without showing anything secret. */
@@ -259,48 +251,4 @@ export function VaultPage() {
       onConfirm={() => { const target = removing; setRemoving(null); setProblem(null); void rpc('vault.delete', { id: target.id, confirm: true }).then(load).catch((reason) => setProblem(reasonText(reason, 'That item could not be deleted.'))) }}
       onCancel={() => setRemoving(null)} />}
   </>
-}
-
-function VaultUseDialog({ request, onDone }: { request: VaultUseRequest; onDone: () => void }) {
-  const entered = useDialogEntered()
-  const { ref } = useDialogAccessibility(() => undefined, () => false)
-  const [busy, setBusy] = useState(false)
-  const [problem, setProblem] = useState<string | null>(null)
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(timer) }, [])
-  const left = secondsLeft(request.expiresAt, now)
-  const answer = async (decision: 'allow' | 'deny') => {
-    setBusy(true); setProblem(null)
-    try { await rpc('vault.use.answer', { requestId: request.requestId, decision }); onDone() } catch (reason) { setProblem(reasonText(reason, 'That could not be done.')); setBusy(false) }
-  }
-  const Icon = KIND_ICON[request.kind]
-  return createPortal(<div className={`sheet-backdrop blob-dialog-backdrop vault-use-backdrop ${entered ? 'is-entered' : ''}`}>
-    <section ref={ref as unknown as React.RefObject<HTMLElement>} className="blob-dialog vault-use" role="alertdialog" aria-modal="true" aria-labelledby="vault-use-title" aria-describedby="vault-use-body" tabIndex={-1}>
-      <h2 id="vault-use-title">{request.bot} wants to use {request.itemTitle}</h2>
-      <div className="vault-use-item"><span className={`vault-row-icon kind-${request.kind}`} aria-hidden="true"><Icon size={15} /></span><span className="account-row-copy"><strong>{request.itemTitle}</strong><small>{KIND_LABEL[request.kind]}{request.origin ? ` · ${request.origin.replace(/^https?:\/\//, '')}` : ''}</small></span></div>
-      <p id="vault-use-body" className="secret-reason">Retinue will type the {FIELD_LABEL[request.field] ?? request.field} into {SURFACE_LABEL[request.surface]}{request.origin ? `, only on ${request.origin.replace(/^https?:\/\//, '')}` : ''}. {request.bot} won’t see it.</p>
-      {left !== null && <small className="project-settings-note" role="timer">{left > 0 ? `Answer within ${left} second${left === 1 ? '' : 's'}.` : 'This request has run out of time.'}</small>}
-      {problem && <p className="new-project-error" role="alert">{problem}</p>}
-      <div className="blob-dialog-actions">
-        <button type="button" className="secondary-button" disabled={busy} onClick={() => void answer('deny')}>Deny</button>
-        <button type="button" className="primary-button" disabled={busy || left === 0} onClick={() => void answer('allow')}>Allow once</button>
-      </div>
-    </section>
-  </div>, document.body)
-}
-
-/** Mounted in the main window. Shows the oldest waiting vault use; a phone or chat can never answer one. */
-export function VaultUseRequests({ active = true }: { active?: boolean }) {
-  const [requests, setRequests] = useState<VaultUseRequest[]>([])
-  const load = useCallback(() => { void rpc<{ requests?: VaultUseRequest[] }>('vault.use.list', {}).then((reply) => setRequests(reply?.requests ?? [])).catch(() => undefined) }, [])
-  useEffect(() => {
-    if (!active) return
-    load()
-    let live = true
-    let stop: (() => void) | null = null
-    void listenForDaemonEvents((event) => { if (event.type === 'vault.use.requested' || event.type === 'vault.use.updated') load() }).then((unlisten) => { if (live) stop = unlisten; else unlisten() }).catch(() => undefined)
-    return () => { live = false; stop?.() }
-  }, [active, load])
-  const first = requests[0]
-  return first ? <VaultUseDialog key={first.requestId} request={first} onDone={load} /> : null
 }

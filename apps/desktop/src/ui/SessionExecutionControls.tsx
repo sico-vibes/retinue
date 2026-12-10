@@ -3,7 +3,7 @@ import { Brain, Check, ChevronDown, Flame, Gauge, LoaderCircle, RotateCw, Search
 import type { Agent, ModelChangePlan, Session, SessionModelLock } from '../types'
 import { rpc } from '../tauri'
 import { modelCue, parseModelCatalog, type CatalogModel, type ModelCatalog, type ServiceTierOption } from '../executionContract'
-import { ConfirmDialog } from './BlobPage'
+import { ConfirmDialog } from './ConfirmDialog'
 import { fetchCached, useCachedRpc } from './catalogCache'
 import { LOCKED_CONTROL_TOOLTIP, moveMenuFocus, usePopoverDismiss } from './ComposerControls'
 import { ProviderLogo, providerBrand } from './providerBrand'

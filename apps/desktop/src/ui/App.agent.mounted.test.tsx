@@ -1,7 +1,11 @@
 // @vitest-environment happy-dom
 import { StrictMode, act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+
+// These screens load as their own chunks; resolve them before the first mount so
+// a settle() flush sees the real component rather than the Suspense fallback.
+beforeAll(async () => { await Promise.all([import('./Companion'), import('./BlobPage'), import('./FirstRunOnboarding')]) }, 60000)
 
 const h = vi.hoisted(() => ({
   approvalBadge: vi.fn(), rpc: vi.fn(), fetchSnapshot: vi.fn(), ensureDaemon: vi.fn(), startDaemonEventStream: vi.fn(),
