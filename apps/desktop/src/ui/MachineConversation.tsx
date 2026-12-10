@@ -26,6 +26,7 @@ import { sessionIsBusy } from './teamSelectors'
 import './machines.css'
 import { LoadingBlock } from './Skeleton'
 import { reasonText } from './errorCopy'
+import { everyWhileVisible } from './visiblePoll'
 
 const POLL_MS = 3000
 /** With a live link, a slow safety read in case an event was missed. */
@@ -257,8 +258,8 @@ export function MachineConversation({ machine, bot, initialSessionId, selfId, on
       setFailure(reasonText(reason, `${machine.name} can't be reached right now.`))
     })
     void load()
-    const timer = window.setInterval(() => void load(), machine.live ? LIVE_POLL_MS : 15000)
-    return () => { live = false; window.clearInterval(timer) }
+    const stop = everyWhileVisible(() => void load(), machine.live ? LIVE_POLL_MS : 15000)
+    return () => { live = false; stop() }
   }, [machine.id, bot.id, machine.name, machine.live, reread])
 
   useEffect(() => {
@@ -276,8 +277,8 @@ export function MachineConversation({ machine, bot, initialSessionId, selfId, on
       }).catch(() => { if (live) setApprovals([]) })
     }
     load()
-    const timer = window.setInterval(() => { if (!document.hidden) load() }, machine.live ? LIVE_POLL_MS : POLL_MS)
-    return () => { live = false; window.clearInterval(timer) }
+    const stop = everyWhileVisible(load, machine.live ? LIVE_POLL_MS : POLL_MS)
+    return () => { live = false; stop() }
   }, [machine.id, selected, machine.name, machine.live, reread])
 
   // Live: re-read when the other machine reports a change to this bot's conversations.
