@@ -401,6 +401,9 @@ export interface Session extends JsonRecord {
   usage?: JsonRecord[]
   /** Wave 13: a lazy snapshot sent only the last messages; `session.get` loads the rest. */
   partial?: boolean
+  /** December 2026: a bounded `session.get` page left older messages out; `messagesCursor` names the oldest it kept. */
+  messagesTruncated?: boolean
+  messagesCursor?: string | null
 }
 
 export interface PermissionRequest extends JsonRecord {

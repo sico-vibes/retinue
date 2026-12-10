@@ -7,6 +7,8 @@ import { useEffect, useRef, useState } from 'react'
 import { Brain, ChevronDown, ChevronRight, FileText, Globe, Image as ImageIcon, ShieldAlert, Terminal, Wrench, Bot, FilePen, SquareTerminal } from 'lucide-react'
 import type { JsonRecord } from '../types'
 import { activityCategory, activityClauses, activityInput, activitySummary, activityToolName, subagentOutput, type ActivityGroup, type ConversationItem } from './conversation'
+import { omittedToolDetail } from './sessionPaging'
+import { rpc } from '../tauri'
 import { TAIL_LINES, lastLine, maskSecrets, outputStreaming, tailOf, useActivityProvider } from './liveOutput'
 import './ActivityDetails.css'
 import { WorkingMark } from './WorkingMark'
@@ -45,7 +47,12 @@ export function loadedSkillName(input: unknown): string | null {
 
 export function detailOf(item: ConversationItem): JsonRecord {
   const detail = item.activity?.detail
-  return detail && typeof detail === 'object' && !Array.isArray(detail) ? detail as JsonRecord : {}
+  if (detail && typeof detail === 'object' && !Array.isArray(detail)) return detail as JsonRecord
+  // A bounded conversation read sends a settled tool row with a small preview
+  // (its sentence and sub-agent identity) instead of the body; `tool.detail`
+  // fetches the body when the row opens (December 2026).
+  const preview = item.activity?.detailPreview
+  return preview && typeof preview === 'object' && !Array.isArray(preview) ? preview as JsonRecord : {}
 }
 
 const text = (value: unknown) => typeof value === 'string' && value.trim() ? value.trim() : null
@@ -140,8 +147,8 @@ function OutputBlock({ value, running }: { value: string; running: boolean }) {
   </div>
 }
 
-function StepDetail({ item, onDiff }: { item: ConversationItem; onDiff?: (path: string, content: string) => void }) {
-  const detail = detailOf(item)
+function StepDetail({ item, detail: fetched, onDiff }: { item: ConversationItem; detail?: JsonRecord; onDiff?: (path: string, content: string) => void }) {
+  const detail = fetched ?? detailOf(item)
   const provider = useActivityProvider()
   const running = stateOf(item) === 'running'
   const blocks: Array<{ label: string; value: string; mono?: boolean }> = []
@@ -190,6 +197,22 @@ function StepDetail({ item, onDiff }: { item: ConversationItem; onDiff?: (path: 
 
 function Step({ item, onDiff }: { item: ConversationItem; onDiff?: (path: string, content: string) => void }) {
   const [open, setOpen] = useState(false)
+  const [fetched, setFetched] = useState<JsonRecord | null>(null)
+  const omitted = omittedToolDetail(item)
+  // A settled tool row from a bounded conversation read has a preview, not its
+  // body. Opening it once fetches the body; a failed fetch stays retryable.
+  useEffect(() => {
+    if (!open || !omitted || fetched) return
+    let current = true
+    void rpc<{ detail?: JsonRecord }>('tool.detail', omitted)
+      .then((result) => {
+        if (!current) return
+        const detail = result?.detail
+        setFetched(detail && typeof detail === 'object' && !Array.isArray(detail) ? detail : {})
+      })
+      .catch(() => undefined)
+    return () => { current = false }
+  }, [open, omitted?.sessionId, omitted?.toolCallId, fetched])
   const state = stateOf(item)
   const children = item.children ?? []
   const liveOutput = typeof detailOf(item).output === 'string' ? (detailOf(item).subagent ? subagentOutput(String(detailOf(item).output)) : String(detailOf(item).output)) : ''
@@ -204,7 +227,7 @@ function Step({ item, onDiff }: { item: ConversationItem; onDiff?: (path: string
       {state === 'failed' && <span className="activity-step-state failed">Failed</span>}
       {open ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
     </button>
-    {open && <StepDetail item={item} onDiff={onDiff} />}
+    {open && <StepDetail item={item} detail={fetched ?? undefined} onDiff={onDiff} />}
     {open && children.length > 0 && <ol className="activity-steps nested" aria-label="Steps this sub-agent took">{children.map((child) => <Step key={child.id} item={child} onDiff={onDiff} />)}</ol>}
   </li>
 }

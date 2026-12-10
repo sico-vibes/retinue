@@ -11,6 +11,7 @@ import type { MessageSearchResult } from '../ui/ExperimentalFeatures'
 import type { ApprovalRule } from '../ui/ApprovalRulesPage'
 import type { Environment } from '../ui/SessionRail'
 import type { Workspace, Checkpoints } from '../ui/SessionRailExtras'
+import { SESSION_PAGE_LIMIT } from '../ui/sessionPaging'
 // Development-only stand-in for src/tauri.ts, wired by vite.preview.config.ts
 // so the real App can be inspected in a browser without the daemon. Every
 // value below is a visual fixture, not product data.
@@ -1386,11 +1387,40 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
   if (method === 'session.get') {
     const session = sessions.find((item) => item.id === params.sessionId)
     if (!session) throw rpcError('not_found', 'That conversation is no longer available.')
-    if (!params.beforeMessageId) return { ...session } as T
-    const index = session.messages?.findIndex((message) => message.id === params.beforeMessageId) ?? -1
-    if (index < 0) throw rpcError('invalid_argument', 'The message is not in this conversation.')
-    const page: Session = { ...session, messages: session.messages?.slice(0, index), turns: [], tools: [], files: [], turnsTruncated: true, toolsTruncated: true, filesTruncated: true }
+    const request = params.page && typeof params.page === 'object' && !Array.isArray(params.page) ? params.page as { limit?: unknown } : null
+    const all = session.messages ?? []
+    let kept = all
+    if (typeof params.beforeMessageId === 'string' && params.beforeMessageId) {
+      const index = all.findIndex((message) => message.id === params.beforeMessageId)
+      if (index < 0) throw rpcError('invalid_argument', 'The message is not in this conversation.')
+      kept = all.slice(0, index)
+      if (!request) return { ...session, messages: kept, turns: [], tools: [], files: [], turnsTruncated: true, toolsTruncated: true, filesTruncated: true } as T
+    }
+    if (!request) return { ...session } as T
+    // The bounded read (December 2026): newest page, its own tools and files,
+    // settled tools as a preview, and a cursor for the page before it.
+    const limit = typeof request.limit === 'number' && Number.isFinite(request.limit) ? Math.max(1, Math.min(500, Math.trunc(request.limit))) : SESSION_PAGE_LIMIT
+    const messages = kept.slice(Math.max(0, kept.length - limit))
+    const more = kept.length > messages.length
+    const turnIds = new Set(messages.map((message) => message.turnId).filter((turnId): turnId is string => typeof turnId === 'string' && !!turnId))
+    const windowed = turnIds.size > 0
+    const settled = (tool: Record<string, unknown>) => {
+      if (tool.state === 'running' || !windowed) return { ...tool, sessionId: session.id }
+      const detail = tool.detail && typeof tool.detail === 'object' ? tool.detail as Record<string, unknown> : {}
+      const preview: Record<string, unknown> = {}
+      if (detail.label !== undefined) preview.label = detail.label
+      if (detail.subagent !== undefined) preview.subagent = detail.subagent
+      return { ...tool, sessionId: session.id, detail: undefined, detailOmitted: true, ...(Object.keys(preview).length ? { detailPreview: preview } : {}) }
+    }
+    const tools = (session.tools ?? []).filter((tool) => !windowed || !tool.turnId || tool.state === 'running' || turnIds.has(String(tool.turnId))).map(settled)
+    const page: Session = { ...session, messages, tools, files: session.files ?? [], ...(more ? { messagesTruncated: true, messagesCursor: messages[0]?.id ?? null } : {}), ...(windowed ? { turnsTruncated: true, toolsTruncated: true, filesTruncated: true } : {}) }
     return page as T
+  }
+  if (method === 'tool.detail') {
+    const session = sessions.find((item) => item.id === params.sessionId)
+    const tool = session?.tools?.find((item) => item.id === params.toolCallId)
+    if (!session || !tool) throw rpcError('not_found', 'That tool call is no longer in this conversation.')
+    return { sessionId: session.id, toolCallId: tool.id, detail: tool.detail ?? {} } as T
   }
   if (method === 'session.list') return { sessions: sessions.filter((session) => params.includeArchived === true || !session.archived).map((session) => ({ ...session })) } as T
   if (method === 'session.rename') {
