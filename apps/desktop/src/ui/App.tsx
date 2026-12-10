@@ -3387,7 +3387,6 @@ ${fileReferenceText(sentFile)}` : typed
           onToggleProjectCollapsed: (project) => void projectAction('project.update', { projectId: project.id, collapsed: !project.collapsed }),
           onOpenRuntimeSettings: () => { setSettingsInitialPage('Agents'); setSettingsFocus(null); setSettingsSheet(true) },
         }} />
-        {inDesktop && <CliUpdatesNotice onOpenAgents={() => { setSettingsInitialPage('Agents'); setSettingsFocus(null); setSettingsSheet(true) }} />}
         <RemoteChip onOpen={() => { setSettingsInitialPage('Remote'); setSettingsFocus(null); setSettingsSheet(true) }} />
         {usageBarEnabled && <SidebarUsage provider={professional ? viewedMachineBot?.provider ?? selectedRuntime?.provider ?? null : undefined} quotas={snapshot?.quotas ?? []} refreshing={quotaRefreshing} onRefresh={refreshQuota} onOpenDetails={showUsage} onTurnOn={openUsageSetting} />}
         <ProfileMenu
@@ -3431,8 +3430,11 @@ ${fileReferenceText(sentFile)}` : typed
                   : <>{runtimeLogos && <RuntimeMark provider={selectedRuntime?.provider} size={15} />}<button type="button" className="chat-title-button" aria-label={`Edit ${activeSelectedAgent.name}`} title={`${Noun} settings`} onClick={() => openEdit(activeSelectedAgent)}>{activeSelectedAgent.name}</button><RuntimeProblemMarker runtime={selectedRuntime} onOpenSettings={() => { setSettingsInitialPage('Agents'); setSettingsFocus(null); setSettingsSheet(true) }} />{selectedSession && <ConversationCrumb project={currentProjectName} title={selectedSession.title && selectedSession.title !== activeSelectedAgent.name ? selectedSession.title : 'New chat'} />}</>
                 : hasActiveBlobs ? <strong className="chat-title-text">{agentName}</strong> : null}
           </div>
-          {/* The update control sits at the top bar's right, as in Antigravity (owner, 3 December 2026). */}
-          {platform.updater && <div className="header-update"><UpdateBadge affected={countInstallAffectedSessions(snapshot?.sessions ?? [], snapshot?.permissions ?? [])} onOpenUpdates={() => { setSettingsInitialPage('Updates'); setSettingsFocus(null); setSettingsSheet(true) }} /></div>}
+          {/* App and coding-agent update controls sit side by side at the top bar's right (owner, 3 & 10 December 2026). */}
+          {(platform.updater || inDesktop) && <div className="header-update">
+            {inDesktop && <CliUpdatesNotice onOpenAgents={() => { setSettingsInitialPage('Agents'); setSettingsFocus(null); setSettingsSheet(true) }} />}
+            {platform.updater && <UpdateBadge affected={countInstallAffectedSessions(snapshot?.sessions ?? [], snapshot?.permissions ?? [])} onOpenUpdates={() => { setSettingsInitialPage('Updates'); setSettingsFocus(null); setSettingsSheet(true) }} />}
+          </div>}
           <div className="header-actions" hidden={!hasActiveBlobs && !selectedSession}>
 
             {sideSession && <ApprovalPill mode={headerMode} />}

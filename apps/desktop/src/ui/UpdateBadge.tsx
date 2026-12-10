@@ -62,7 +62,7 @@ export function useUpdatePhase(): UpdatePhaseState {
  */
 export const COMPACT_BADGE_QUERY = '(max-width: 1180px)'
 
-function useCompactUpdateBadge(): boolean {
+export function useCompactUpdateBadge(): boolean {
   const [compact, setCompact] = useState(() => {
     try { return window.matchMedia(COMPACT_BADGE_QUERY).matches } catch { return false }
   })
