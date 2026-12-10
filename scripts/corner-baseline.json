@@ -15,6 +15,7 @@
   "apps/desktop/src/ui/composer.css": 7,
   "apps/desktop/src/ui/connectors.css": 1,
   "apps/desktop/src/ui/importDialog.css": 1,
+  "apps/desktop/src/ui/kits/designme/designme.css": 13,
   "apps/desktop/src/ui/openui/openui.css": 1,
   "apps/desktop/src/ui/professional.css": 1,
   "apps/desktop/src/ui/projectsSidebar.css": 1,

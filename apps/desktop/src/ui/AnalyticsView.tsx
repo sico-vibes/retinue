@@ -1,3 +1,4 @@
+import { FlairBanner } from './FlairBanner'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import type { Agent, Session } from '../types'
 import type { AnalyticsBucket, AnalyticsErrorRow, AnalyticsMetric, AnalyticsRangeDays, UsageAnalytics } from '../analyticsTypes'
@@ -175,7 +176,7 @@ function Frame({ embedded, onBack, actions, children }: { embedded: boolean; onB
       <strong className="blob-page-heading">Usage</strong>
       {actions}
     </header>
-    <div className="analytics-scroll"><div className="analytics-column">{children}</div></div>
+    <div className="analytics-scroll"><div className="analytics-column"><FlairBanner id="usage-overview" tone="blue" art="steps" eyebrow="Usage" title="Every turn, counted where it ran" description="Tokens, time and limits for each coding agent, as the agents report them." />{children}</div></div>
   </div>
 }
 

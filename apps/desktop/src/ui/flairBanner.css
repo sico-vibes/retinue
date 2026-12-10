@@ -1,0 +1,9 @@
+/* designme's Banner inside Retinue: Retinue's fonts, the theme's accent and the modular corner. */
+.flair-banner {
+  margin: 4px 0 2px;
+  --dm-sans: var(--font-ui);
+  --dm-mono: var(--font-mono);
+  --dm-accent: var(--accent, var(--text-1));
+  --dm-r-card: var(--corner);
+}
+:root[data-kit="uilibrary"] .flair-banner { --dm-accent: var(--ul-accent); }

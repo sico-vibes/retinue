@@ -31,9 +31,9 @@ function readCache(): Corners {
 
 let current: Corners = readCache()
 
-/** Haze uses the chosen size; any other look keeps its theme's own corner. */
+/** Haze and any installed theme use the chosen size; Stone on its own keeps its theme's corner. */
 export function applyCorners(root: HTMLElement = document.documentElement) {
-  if (root.dataset.style === 'haze') root.style.setProperty('--corner', `${cornerPx(current)}px`)
+  if (root.dataset.style === 'haze' || root.dataset.pack) root.style.setProperty('--corner', `${cornerPx(current)}px`)
   else root.style.removeProperty('--corner')
 }
 
@@ -56,5 +56,5 @@ export function useCorners(): Corners {
 // The look can change at any time (Settings, the pre-paint script, a backup import): follow it.
 if (typeof document !== 'undefined') {
   applyCorners()
-  new MutationObserver(() => applyCorners()).observe(document.documentElement, { attributes: true, attributeFilter: ['data-style'] })
+  new MutationObserver(() => applyCorners()).observe(document.documentElement, { attributes: true, attributeFilter: ['data-style', 'data-pack'] })
 }

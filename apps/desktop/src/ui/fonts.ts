@@ -36,3 +36,18 @@ export async function applyFonts(uiId: string, monoId: string, style: ThemeStyle
   if (mono) root.style.setProperty('--font-mono', `"${mono.family}", "Cascadia Mono", Consolas, "Retinue Cascadia Mono", ui-monospace, monospace`)
   else root.style.removeProperty('--font-mono')
 }
+
+/**
+ * The heading font, paired with the interface font (owner, 10 December 2026; setting `appearance.headingFont`).
+ * Empty means headings use the interface font. Titles and page headings read `--font-heading` (headingFont.css).
+ */
+export async function applyHeadingFont(id: string) {
+  const font = FONT_CATALOGUE.find((item) => item.id === id)
+  await font?.load()
+  const root = document.documentElement
+  if (font) { root.style.setProperty('--font-heading', `"${font.family}", var(--font-ui)`); root.dataset.headingFont = font.id }
+  else { root.style.removeProperty('--font-heading'); delete root.dataset.headingFont }
+}
+
+// The first frame: the heading font chosen last time, before the daemon answers.
+if (typeof document !== 'undefined') { try { const id = localStorage.getItem('retinue.headingFont'); if (id) void applyHeadingFont(id) } catch { /* the daemon sends it */ } }

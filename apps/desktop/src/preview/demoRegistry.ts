@@ -297,6 +297,14 @@ export const demoEntries: readonly DemoEntry[] = [
   { id: 'app-update-downloading', area: 'Updates', label: 'App update downloading in the top bar', url: '/?no-intro&clean&update=downloading' },
   { id: 'app-update-ready', area: 'Updates', label: 'Restart to update in the top bar', url: '/?no-intro&clean&update=ready' },
   { id: 'app-update-installing', area: 'Updates', label: 'Restarting to install the update', url: '/?no-intro&clean&update=installing' },
+  // Installable themes and the modular look (owner, 10 December 2026).
+  { id: 'theme-library-available', area: 'Appearance', label: 'Themes: Library (experiment) ready to install', url: settings('Appearance') },
+  { id: 'theme-library-applied-light', area: 'Appearance', label: 'Library theme applied, light, with the animated banner', url: settings('Appearance', '&theme=light&theme-pack=library') },
+  { id: 'theme-library-applied-dark', area: 'Appearance', label: 'Library theme applied, dark', url: settings('Appearance', '&theme=dark&theme-pack=library') },
+  { id: 'theme-library-home', area: 'Appearance', label: 'Library theme on the main window', url: '/?no-intro&clean&theme-pack=library' },
+  { id: 'theme-library-usage', area: 'Appearance', label: 'Usage page banner under the Library theme', url: '/?no-intro&clean&theme-pack=library&open=usage' },
+  { id: 'motion-fast', area: 'Appearance', label: 'Motion set to Fast', url: settings('Appearance', '&motion=fast') },
+  { id: 'motion-reduced', area: 'Appearance', label: 'Motion set to Reduced', url: settings('Appearance', '&motion=reduced') },
   { id: 'app-update-card', area: 'Updates', label: 'Update card with formatted release notes', url: settings('Updates', '&updates=available&update=downloading') },
   // The in-app update dialog and what the next start says (3 December 2026).
   { id: 'app-update-dialog', area: 'Updates', label: 'Restart to update asks once in a dialog', url: '/?no-intro&clean&update=ready', steps: [{ click: '[data-update-badge="ready"]' }] },

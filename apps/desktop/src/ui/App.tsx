@@ -11,7 +11,7 @@ import { BlobCanvas, type BlobMood } from '../blob/BlobCanvas'
 import { setAccentColor, setThemeStyle, themeStyle } from '../blob/retinue'
 import { PixelClouds } from './PixelClouds'
 import { AppWallpaper } from './AppWallpaper'
-import { applyFonts } from './fonts'
+import { applyFonts, applyHeadingFont } from './fonts'
 import { disposeCompanionAudio, playCompanionCue } from '../blob/soundCues'
 import { buildConversationItems, groupConversationActivity, isSubagentItem, latestTurnStop, turnStopCopy, type ConversationItem, type GroupedConversationItem } from './conversation'
 import { deriveCompanionStatus } from './companionStatus'
@@ -172,6 +172,8 @@ import { entityNoun, useEntityNoun } from './vocabulary'
 import { setRuntimeProviders } from '../blob/haze/runtimeRegistry'
 import { ensureDaemon, selectBackupExportPath, writeBackupExport, fetchSnapshot, getActiveRuntime, getActiveSession, inDesktop, inspectLocalFile, listenForActiveRuntime, listenForActiveSession, listenForDaemonConnection, listenForDaemonEvents, listenForOpenSettings, openInEditor, openProjectFolder, previewMode, quitRetinue, readBlobImport, readClipboardImage, refreshTrayMenu, resolveProjectFile, revealInExplorer, rpc, selectBlobImportPath, selectLocalFile, selectMarkdownExportPath, setActiveRuntime, setActiveSession, setCompanionVisibility, showMainSettings, showMainWindow, stagePromptAttachment, startDaemonEventStream, writeMarkdownExport } from '../tauri'
 import { hydrateCorners } from './corners'
+import { hydrateActiveThemePack, hydrateThemePacks } from './themePacks'
+import { hydrateMotion } from './motionPrefs'
 import { Companion } from './Companion'
 import { formatBytes, messageOf } from './appText'
 
@@ -315,6 +317,10 @@ export function App() {
     else if (key === 'appearance.font' || key === 'appearance.monoFont') { try { localStorage.setItem(key === 'appearance.font' ? 'retinue.font' : 'retinue.monoFont', typeof value === 'string' ? value : '') } catch {}; void applyFonts(cachedFont('retinue.font'), cachedFont('retinue.monoFont'), themeStyle()) }
     else if (key === 'appearance.density') hydrateDensity(value)
     else if (key === 'appearance.corners') hydrateCorners(value)
+    else if (key === 'appearance.themes') hydrateThemePacks(value)
+    else if (key === 'appearance.themePack') hydrateActiveThemePack(value)
+    else if (key === 'appearance.motion') hydrateMotion(value)
+    else if (key === 'appearance.headingFont') { try { localStorage.setItem('retinue.headingFont', typeof value === 'string' ? value : '') } catch {}; void applyHeadingFont(typeof value === 'string' ? value : '') }
     else if (key === 'appearance.theme' || key === 'appearance.textSize') {
       try {
         const saved = JSON.parse(localStorage.getItem('retinue.appearance') || '{}') as { theme?: ThemeChoice; textSize?: TextSizeChoice }
@@ -624,7 +630,7 @@ export function App() {
     void rpc<Record<string, unknown>>('settings.get').then((result) => {
       const values = result.settings && typeof result.settings === 'object' ? result.settings as Record<string, unknown> : result
       if (!active) return
-      for (const key of ['appearance.style', 'appearance.accent', 'appearance.density', 'appearance.corners', 'appearance.font', 'appearance.monoFont', 'appearance.theme', 'appearance.textSize', 'hints.seen', 'onboarding.tour', 'claude.enableWorkflows', 'automations.paused', 'power.keepAwake', 'speech.engine', 'speech.cloud.consent', 'composer.sendShortcut', 'shortcuts.bindings', 'experimental.retinue', 'experimental.usageBar', 'experimental.usageTips', 'experimental.usageTipDismissals', 'experimental.activityDetails', 'experimental.runtimeLogos', ...EXPERIMENTS.map(({ name }) => `experimental.${name}`), 'companion.pinnedBlobs', 'speech.enabled', 'speech.model', FOLLOW_UP_SETTING, BUSY_SEND_SETTING, 'exec_gate.codex.steer']) applyWindowSetting(key, values[key])
+      for (const key of ['appearance.style', 'appearance.accent', 'appearance.density', 'appearance.corners', 'appearance.themes', 'appearance.themePack', 'appearance.motion', 'appearance.headingFont', 'appearance.font', 'appearance.monoFont', 'appearance.theme', 'appearance.textSize', 'hints.seen', 'onboarding.tour', 'claude.enableWorkflows', 'automations.paused', 'power.keepAwake', 'speech.engine', 'speech.cloud.consent', 'composer.sendShortcut', 'shortcuts.bindings', 'experimental.retinue', 'experimental.usageBar', 'experimental.usageTips', 'experimental.usageTipDismissals', 'experimental.activityDetails', 'experimental.runtimeLogos', ...EXPERIMENTS.map(({ name }) => `experimental.${name}`), 'companion.pinnedBlobs', 'speech.enabled', 'speech.model', FOLLOW_UP_SETTING, BUSY_SEND_SETTING, 'exec_gate.codex.steer']) applyWindowSetting(key, values[key])
       setWindowSettingsLoaded(true)
     }).catch(() => undefined)
     return () => { active = false }

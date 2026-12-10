@@ -32,6 +32,7 @@ import type { RemoteMethod, RemoteStatus, RemoteTailscaleState } from '../remote
 import { createRemoteSimulator } from './remoteFixture'
 import { SCENE_SESSION_ID, sceneFor } from './fixtureScenes'
 import type { RemoteSeed } from './remoteFixture'
+import { FEATURED_THEMES } from '../ui/themePacks'
 
 type Unlisten = () => void
 const noop: Unlisten = () => undefined
@@ -1042,6 +1043,16 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     if (flags().get('style')) fixtureSettings['appearance.style'] = flags().get('style')
     if (flags().get('style') && ['haze','stone'].includes(String(flags().get('style')))) localStorage.setItem('retinue.style', String(flags().get('style')))
     if (['system','dark','light'].includes(String(flags().get('theme')))) { fixtureSettings['appearance.theme'] = flags().get('theme'); try { const saved = JSON.parse(localStorage.getItem('retinue.appearance') ?? '{}'); localStorage.setItem('retinue.appearance', JSON.stringify({ ...saved, theme: flags().get('theme') })) } catch {} }
+    // ?theme-pack=library installs and applies the experimental Library theme; ?theme-pack=available only lists it;
+    // ?motion=fast|slow|reduced sets the animation speed (10 December 2026).
+    const themePackFlag = flags().get('theme-pack')
+    if (themePackFlag) {
+      const featured = FEATURED_THEMES.find((pack) => pack.id === themePackFlag)
+      fixtureSettings['appearance.themes'] = featured ? [featured] : []
+      fixtureSettings['appearance.themePack'] = featured ? featured.id : ''
+      if (featured) { fixtureSettings['appearance.style'] = featured.base; if (featured.defaults?.corners !== undefined) fixtureSettings['appearance.corners'] = featured.defaults.corners; if (featured.defaults?.font) fixtureSettings['appearance.font'] = featured.defaults.font; if (featured.defaults?.monoFont) fixtureSettings['appearance.monoFont'] = featured.defaults.monoFont }
+    }
+    if (['reduced', 'slow', 'default', 'fast'].includes(String(flags().get('motion')))) fixtureSettings['appearance.motion'] = flags().get('motion')
     if (flags().get('accent')) fixtureSettings['appearance.accent'] = flags().get('accent')
     if (flags().get('density')) fixtureSettings['appearance.density'] = flags().get('density')
     for (const key of ['wallpaper','glass','font','monoFont']) { const value = flags().get(key); if (value) fixtureSettings[`appearance.${key}`] = value }

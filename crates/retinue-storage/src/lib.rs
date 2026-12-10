@@ -2360,6 +2360,12 @@ fn validate_setting_value(k:&str,v:&Value)->Result<(),StorageError>{
     if k=="appearance.density" && !v.as_str().is_some_and(|s| ["compact","default","roomy"].contains(&s)){return Err(StorageError::InvalidAgent)}
     // Haze's corner size (29 November 2026): a preset, or a custom radius from 0 to 24 px.
     if k=="appearance.corners" && !(v.as_str().is_some_and(|s| ["round","soft","sharp","flat"].contains(&s)) || v.as_u64().is_some_and(|px| px<=24)){return Err(StorageError::InvalidAgent)}
+    // Installable themes and the modular look (owner, 10 December 2026). The window checks every token and the CSS
+    // of a theme again before it applies one; here the shape and the size are held.
+    if k=="appearance.themes" && !valid_theme_packs(v){return Err(StorageError::InvalidAgent)}
+    if k=="appearance.themePack" && !v.as_str().is_some_and(|s| s.is_empty() || valid_theme_id(s)){return Err(StorageError::InvalidAgent)}
+    if k=="appearance.motion" && !v.as_str().is_some_and(|s| ["reduced","slow","default","fast"].contains(&s)){return Err(StorageError::InvalidAgent)}
+    if k=="appearance.headingFont" && !v.as_str().is_some_and(|s| s.is_empty() || (s.len()<=40 && s.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c==b'-'))){return Err(StorageError::InvalidAgent)}
     if k=="hints.seen" && !valid_hints_seen(v){return Err(StorageError::InvalidAgent)}
     if k=="onboarding.tour" && !valid_tour_state(v){return Err(StorageError::InvalidAgent)}
     if k=="companion.focusMode" && !v.is_boolean(){return Err(StorageError::InvalidAgent)}
@@ -8825,6 +8831,54 @@ fn memory_identical(existing: &Value, scope: &str, scope_id: Option<&str>, kind:
         && existing["pinned"].as_bool() == Some(pinned)
         && existing["origin"].as_str() == Some(origin)
         && existing["reviewed"].as_bool() == Some(reviewed)
+}
+
+/// A theme id: `[a-z0-9][a-z0-9-]{0,39}`.
+fn valid_theme_id(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 40
+        && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
+        && bytes.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+}
+
+/// Installed themes (`appearance.themes`): at most 12 `retinue-theme` packages with distinct ids, 512 KB in all.
+fn valid_theme_packs(value: &Value) -> bool {
+    let Some(items) = value.as_array() else { return false; };
+    if items.len() > 12 || value.to_string().len() > 512 * 1024 { return false; }
+    let mut ids = std::collections::HashSet::new();
+    items.iter().all(|item| {
+        item["format"].as_str() == Some("retinue-theme")
+            && item["version"].as_u64() == Some(1)
+            && item["name"].as_str().is_some_and(|name| !name.trim().is_empty() && name.chars().count() <= 60)
+            && item["tokens"].is_object()
+            && (item["css"].is_null() || item["css"].as_str().is_some_and(|css| css.len() <= 64 * 1024))
+            && item["id"].as_str().is_some_and(|id| valid_theme_id(id) && ids.insert(id.to_string()))
+    })
+}
+
+#[cfg(test)]
+mod theme_pack_tests {
+    use super::{valid_theme_id, valid_theme_packs};
+    use serde_json::json;
+
+    #[test]
+    fn theme_packages_keep_their_shape_and_size() {
+        let pack = |id: &str| json!({ "format": "retinue-theme", "version": 1, "id": id, "name": "Night", "base": "stone", "tokens": {} });
+        assert!(valid_theme_packs(&json!([pack("night"), pack("day")])));
+        assert!(valid_theme_packs(&json!([])));
+        assert!(!valid_theme_packs(&json!([pack("night"), pack("night")])), "ids are distinct");
+        assert!(!valid_theme_packs(&json!([pack("Night")])), "ids are lowercase");
+        assert!(!valid_theme_packs(&json!([{ "format": "t3", "version": 1, "id": "a", "name": "A", "tokens": {} }])));
+        assert!(!valid_theme_packs(&json!((0..13).map(|n| pack(&format!("t{n}"))).collect::<Vec<_>>())), "at most 12");
+        let mut big = pack("big");
+        big["css"] = json!("x".repeat(64 * 1024 + 1));
+        assert!(!valid_theme_packs(&json!([big])), "css is capped");
+        let mut not_text = pack("odd");
+        not_text["css"] = json!(7);
+        assert!(!valid_theme_packs(&json!([not_text])), "css is text");
+        assert!(valid_theme_id("library") && !valid_theme_id("-x") && !valid_theme_id(""));
+    }
 }
 
 /// Hint ids: `[a-z0-9._-]{1,48}`, at most 64 kept, oldest dropped by the caller.
