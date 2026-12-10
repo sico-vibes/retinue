@@ -1198,7 +1198,7 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
   if (method === 'model.custom.save') { const model = { id: `preview-model-${fixtureCustomModels.length + 1}`, provider: String(params.provider), modelId: String(params.modelId), label: String(params.label), efforts: params.efforts as string[] }; fixtureCustomModels = [...fixtureCustomModels, model]; return { model } as T }
   if (method === 'model.custom.delete') { fixtureCustomModels = fixtureCustomModels.filter((item) => item.id !== params.id); return { ok: true } as T }
   // Preview-only vault and chat apps (docs/plans/vault-channels-pi.md). Values are never kept here either.
-  if (method.startsWith('vault.') || method.startsWith('channel.')) return previewVaultChannels(method, params) as T
+  if (method.startsWith('vault.') || method.startsWith('channel.') || method.startsWith('web.')) return previewVaultChannels(method, params) as T
   if (method.startsWith('connector.')) return previewConnectorsRpc(method, params) as T
   if (method === 'secret.list') return { secrets: fixtureSecrets } as T
   if (method === 'secret.set') { fixtureSecrets = [...fixtureSecrets.filter((item) => item.name !== params.name), { name: String(params.name), updatedAt: new Date().toISOString(), usedBy: [] }]; return { ok: true } as T }
