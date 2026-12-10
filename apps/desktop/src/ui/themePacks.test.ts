@@ -8,6 +8,13 @@ const { FEATURED_THEMES, checkThemeCss, parseThemePack, themePackCss } = await i
 const base = { format: 'retinue-theme', version: 1, id: 'night', name: 'Night', base: 'stone', tokens: { dark: { 'surface-app': '#000000' } } }
 
 describe('theme packages', () => {
+  it('accepts built-in icon pack defaults and an inherited navigation pack', () => {
+    expect(parseThemePack({ ...base, defaults: { iconPack: 'kubai-color', iconPackNav: 'tabler' } }).ok).toBe(true)
+    expect(parseThemePack({ ...base, defaults: { iconPackNav: '' } }).ok).toBe(true)
+    for (const defaults of [{ iconPack: '' }, { iconPack: 'custom' }, { iconPackNav: 1 }, { iconPackNav: 'custom' }]) {
+      expect(parseThemePack({ ...base, defaults }).ok).toBe(false)
+    }
+  })
   it('accepts the featured Library theme as it ships', () => {
     for (const pack of FEATURED_THEMES) expect(parseThemePack(pack)).toMatchObject({ ok: true })
   })

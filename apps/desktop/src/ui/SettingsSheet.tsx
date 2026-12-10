@@ -1,4 +1,5 @@
 import { SHOW_THINKING_SETTING } from './thinking'
+import { IconRegion } from './icons/IconRegion'
 import { currentWorkMode } from './workMode'
 import { startAtLoginLabel } from './platformCopy'
 import { AboutPage } from './AboutPage'
@@ -610,7 +611,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
 
   return <div className="sheet-backdrop settings-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) close() }}>
     <section ref={dialogRef} className="settings-sheet" role="dialog" aria-modal="true" aria-label="Settings" tabIndex={-1}>
-      <header className="settings-page-head">
+      <IconRegion value="nav"><header className="settings-page-head">
         <h2 id="settings-title">{tab.label}</h2>
         <button type="button" className="icon-button" data-dialog-initial-focus aria-label="Close settings" onClick={close}><X size={17} aria-hidden="true" /></button>
         {tab.pages.length > 1 && <div className="blob-tabs settings-subtabs" role="tablist" aria-label={tab.label}>{tab.pages.map((item) => <button type="button" role="tab" key={item.id} aria-selected={page === item.id} onClick={() => switchPage(item.id)}>{item.label}</button>)}</div>}
@@ -625,7 +626,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
           <span className="settings-nav-label">{group.label}</span>
           {group.tabs.filter((item) => platform.companion || item.label !== 'Companion').map((item) => <button type="button" className={tab === item ? 'selected' : ''} key={item.label} aria-current={tab === item ? 'page' : undefined} onClick={() => switchPage(item.pages[0]!.id)}><item.icon size={15} aria-hidden="true" />{item.label}</button>)}
         </div>)}
-      </nav>
+      </nav></IconRegion>
         <div className="settings-content">
           {formError && <div className="settings-banner error" role="alert"><ShieldAlert size={15} /><span>{formError}</span></div>}
           {notice && <div className="settings-banner" role="status"><Check size={14} /><span>{notice}</span></div>}

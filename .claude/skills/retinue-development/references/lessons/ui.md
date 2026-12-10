@@ -4,6 +4,15 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-10 · UI · Icon packs swap lucide through an alias; charts need a scale; screenshots must wait for draw-in
+
+- **Icon packs go through `lucide-react` itself.** Vite, the preview, Retinue Web and Vitest (root `vitest.config.ts` and the desktop config) all alias `lucide-react` to `ui/icons/lucideShim.tsx` (`ui/icons/viteAlias.ts`), which re-exports Lucide and wraps each used glyph in `packIcon`; the original is `lucide-react-original`. A new Lucide import means rerunning `ui/icons/generate.mjs`; a glyph a pack lacks falls back to Lucide. Check default-pack parity against direct Lucide in the same fixture with animations paused, then check an unmapped glyph with another pack on. Pack ids are allowlisted in storage (`appearance.iconPack`, `appearance.iconPackNav`, the latter may be empty to inherit) and in the backup allowlist.
+- **A bar chart needs a value scale, not one peak number** (owner, 10 December 2026). `chartScale` rounds the top to 1, 2, 2.5 or 5 times a power of ten; gridlines and bars share `chartY`. Labels sit in a gutter column so the dates line up under the bars only.
+- **Nothing may touch a divider.** A raised (selected) card inside a track needs padding on every side of the track, the bottom included.
+- **Chips are as wide as their text.** A fixed-width grid of chips truncates titles with room to spare; use a wrapping flex row.
+- **Audit screenshots must wait for the banner's draw-in** (about 4 s): a shot at 1.4 s shows half-drawn lines that look like a broken drawing.
+- **`npm install` in a worktree whose `node_modules` is a junction replaces the junction with a real folder.** The main checkout's folder is not touched; remove the worktree's folder normally when the worktree goes.
+
 ## 2026-12-10 · UI · Theme kits: specificity, designme's forced radius, and auditing every page
 
 - **A kit rule lost to a look's own rule.** Stone light's `.team-row.selected` beat `:root[data-kit="uilibrary"] .bot-row.selected`. Fix: write kit selectors at least as specific as the look's (`:is(.bot-row.selected, .bot-row.team-row.selected, …)`). Check a kit rule in Stone and Haze, light and dark, before calling it done.

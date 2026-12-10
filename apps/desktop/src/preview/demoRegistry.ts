@@ -1,5 +1,6 @@
 import { clipboardReadFailures, dictationReasons, pairingFailures, scaffoldFailures, workflowRpcErrors } from './demoWorkflowErrors'
 import { GROUPS, type Step } from './inspector/scenarios'
+import { ICON_PACKS } from '../ui/icons/iconPackIds'
 
 export type DemoEntry = {
   id: string
@@ -11,6 +12,7 @@ export type DemoEntry = {
 }
 
 const conversation = '/?no-intro&clean&idle&session=session-codex&agent=agent-codex'
+const iconDemo = `${conversation}&accent=%235d56cc`
 const live = (id: string, area: string, label: string): DemoEntry => ({ id, area, label, url: `${conversation}&demo-live=${id}` })
 
 // Explicit so a new code or alias is caught by the coverage test.
@@ -305,6 +307,13 @@ export const demoEntries: readonly DemoEntry[] = [
   { id: 'theme-library-usage', area: 'Appearance', label: 'Usage page banner under the Library theme', url: '/?no-intro&clean&theme-pack=library&open=usage' },
   { id: 'motion-fast', area: 'Appearance', label: 'Motion set to Fast', url: settings('Appearance', '&motion=fast') },
   { id: 'motion-reduced', area: 'Appearance', label: 'Motion set to Reduced', url: settings('Appearance', '&motion=reduced') },
+  ...ICON_PACKS.map(({ id, label }) => demo(`icons-${id}`, 'Appearance', `Icon pack: ${label}`, `${iconDemo}&icons=${id}`)),
+  demo('icons-mixed', 'Appearance', 'Mixed icons: Tabler navigation and Kubai colour', `${iconDemo}&icons=kubai-color&icons-nav=tabler`),
+  demo('icons-picker', 'Appearance', 'Icon pack picker with mixed navigation', settings('Appearance', '&accent=%235d56cc&icons=kubai-color&icons-nav=tabler'),
+    [{ type: ['.settings-search input', 'Icon packs'] }, click('Icon packs')]),
+  demo('icons-reduced-motion', 'Appearance', 'Kubai icons with motion reduced', `${iconDemo}&icons=kubai-color&motion=reduced`),
+  fail(demo('icons-save-error', 'Appearance', 'Icon pack could not be saved', settings('Appearance', '&icons=lucide'),
+    [tap('.icon-pack-choice[data-pack-choice="tabler"]')]), 'settings.set'),
   { id: 'app-update-card', area: 'Updates', label: 'Update card with formatted release notes', url: settings('Updates', '&updates=available&update=downloading') },
   // The in-app update dialog and what the next start says (3 December 2026).
   { id: 'app-update-dialog', area: 'Updates', label: 'Restart to update asks once in a dialog', url: '/?no-intro&clean&update=ready', steps: [{ click: '[data-update-badge="ready"]' }] },

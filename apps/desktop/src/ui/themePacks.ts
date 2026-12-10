@@ -8,6 +8,7 @@ import { useSyncExternalStore } from 'react'
 import { rpc } from '../tauri'
 import { FONT_CATALOGUE } from './fonts'
 import { CORNER_MAX } from './corners'
+import { isIconPack, type IconPack } from './icons/iconPackIds'
 import libraryPack from './themePacks/library.retinue-theme.json'
 import './kits/uilibrary/kit.css'
 
@@ -39,7 +40,7 @@ export interface ThemePack {
   kit?: ThemeKit
   tokens: { both?: ThemeTokens; dark?: ThemeTokens; light?: ThemeTokens }
   css?: string
-  defaults?: { corners?: number; font?: string; headingFont?: string; monoFont?: string; motion?: MotionChoice }
+  defaults?: { corners?: number; font?: string; headingFont?: string; monoFont?: string; motion?: MotionChoice; iconPack?: IconPack; iconPackNav?: IconPack | '' }
 }
 
 export const THEME_CSS_MAX = 64 * 1024
@@ -99,6 +100,8 @@ export function parseThemePack(input: unknown): { ok: true; pack: ThemePack } | 
     if (value.corners !== undefined && !(Number.isInteger(value.corners) && (value.corners as number) >= 0 && (value.corners as number) <= CORNER_MAX)) return { ok: false, error: `Corners must be 0 to ${CORNER_MAX} px.` }
     for (const key of ['font', 'headingFont', 'monoFont'] as const) if (value[key] !== undefined && !fontIds().has(String(value[key]))) return { ok: false, error: `The font "${String(value[key])}" is not one Retinue has.` }
     if (value.motion !== undefined && !(MOTION_CHOICES as readonly unknown[]).includes(value.motion)) return { ok: false, error: 'The motion default must be reduced, slow, default or fast.' }
+    if (value.iconPack !== undefined && !isIconPack(value.iconPack)) return { ok: false, error: 'The theme asks for an icon pack this Retinue does not have.' }
+    if (value.iconPackNav !== undefined && value.iconPackNav !== '' && !isIconPack(value.iconPackNav)) return { ok: false, error: 'The theme asks for a navigation icon pack this Retinue does not have.' }
   }
   return { ok: true, pack: raw as ThemePack }
 }

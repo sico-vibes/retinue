@@ -2365,6 +2365,9 @@ fn validate_setting_value(k:&str,v:&Value)->Result<(),StorageError>{
     if k=="appearance.themes" && !valid_theme_packs(v){return Err(StorageError::InvalidAgent)}
     if k=="appearance.themePack" && !v.as_str().is_some_and(|s| s.is_empty() || valid_theme_id(s)){return Err(StorageError::InvalidAgent)}
     if k=="appearance.motion" && !v.as_str().is_some_and(|s| ["reduced","slow","default","fast"].contains(&s)){return Err(StorageError::InvalidAgent)}
+    if matches!(k,"appearance.iconPack"|"appearance.iconPackNav") && !v.as_str().is_some_and(|s| {
+        ["lucide","kubai-color","kubai-line","phosphor","tabler"].contains(&s) || (k=="appearance.iconPackNav" && s.is_empty())
+    }) { return Err(StorageError::InvalidAgent) }
     if k=="appearance.headingFont" && !v.as_str().is_some_and(|s| s.is_empty() || (s.len()<=40 && s.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c==b'-'))){return Err(StorageError::InvalidAgent)}
     if k=="hints.seen" && !valid_hints_seen(v){return Err(StorageError::InvalidAgent)}
     if k=="onboarding.tour" && !valid_tour_state(v){return Err(StorageError::InvalidAgent)}
@@ -8859,8 +8862,22 @@ fn valid_theme_packs(value: &Value) -> bool {
 
 #[cfg(test)]
 mod theme_pack_tests {
-    use super::{valid_theme_id, valid_theme_packs};
+    use super::{valid_theme_id, valid_theme_packs, validate_setting_value};
     use serde_json::json;
+
+    #[test]
+    fn appearance_icon_packs_use_known_ids_and_allow_navigation_to_inherit() {
+        for key in ["appearance.iconPack", "appearance.iconPackNav"] {
+            for id in ["lucide", "kubai-color", "kubai-line", "phosphor", "tabler"] {
+                assert!(validate_setting_value(key, &json!(id)).is_ok(), "{key}: {id}");
+            }
+            for invalid in [json!("custom"), json!(12), json!(null)] {
+                assert!(validate_setting_value(key, &invalid).is_err(), "{key}: {invalid}");
+            }
+        }
+        assert!(validate_setting_value("appearance.iconPackNav", &json!("")).is_ok());
+        assert!(validate_setting_value("appearance.iconPack", &json!("")).is_err());
+    }
 
     #[test]
     fn theme_packages_keep_their_shape_and_size() {

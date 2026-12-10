@@ -1,4 +1,5 @@
 import type { SharedSettings } from '../ui/ProjectSettingsDialog'
+import { ICON_PACK_KEY, ICON_PACK_NAV_KEY, isIconPack } from '../ui/icons/iconPackIds'
 import { previewBackdrop } from './frameState'
 import { clipboardReadFailures, pairingFailures, scaffoldFailures, workflowError } from './demoWorkflowErrors'
 import type { Connector, ConnectorSignIn } from '../ui/ConnectorsPage'
@@ -53,6 +54,11 @@ function seedPreviewWeb() {
 }
 const pendingDeletes = new Map<string, { deadline: number; timer: number; archived: boolean }>()
 const fixtureSettings: Record<string, unknown> = { 'notifications.enabled': true, 'claude.enableWorkflows': true, ...(new URLSearchParams(location.search).has('providers-off') ? { 'runtimes.disabled': ['antigravity', 'grok'] } : {}) }
+const initialIconFlags = new URLSearchParams(location.search)
+const contentIcons = initialIconFlags.get('icons')
+const navigationIcons = initialIconFlags.get('icons-nav')
+if (isIconPack(contentIcons)) fixtureSettings[ICON_PACK_KEY] = contentIcons
+if (isIconPack(navigationIcons)) fixtureSettings[ICON_PACK_NAV_KEY] = navigationIcons
 const daemonListeners = new Set<(event: DaemonEvent) => void>()
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
 const flags = () => new URLSearchParams(location.search)

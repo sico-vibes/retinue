@@ -253,3 +253,8 @@
 :root[data-kit="uilibrary"] .new-project-visibility input[type="radio"]:checked { background: var(--ul-raised); box-shadow: inset 0 0 0 5px var(--ul-accent); }
 :root[data-kit="uilibrary"] .new-project-login { background: var(--ul-raised); box-shadow: var(--ul-edge); color: var(--ul-fg-2); }
 :root[data-kit="uilibrary"] .proposal-field > .field-label { color: var(--ul-fg-2); }
+/* Icon pack tiles (owner, 10 December 2026): soft tiles like the rest of the kit; the chosen one is raised, not outlined in black */
+:root[data-kit="uilibrary"] .icon-pack-choice { border: 0; border-radius: var(--ul-tile); background: var(--ul-surface-3); box-shadow: none; transition: background-color var(--ul-dur-fast) var(--ul-ease-out); }
+:root[data-kit="uilibrary"] .icon-pack-choice:hover { background: color-mix(in srgb, var(--ul-surface-3) 70%, var(--ul-fg) 6%); }
+:root[data-kit="uilibrary"] .icon-pack-choice:has(input:checked) { background: var(--ul-raised); box-shadow: var(--ul-shadow-1), 0 0 0 1px var(--ul-edge); }
+:root[data-kit="uilibrary"] .icon-pack-picker legend { color: var(--ul-fg-2); font-weight: 500; }

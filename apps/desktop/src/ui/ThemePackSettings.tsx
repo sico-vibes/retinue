@@ -11,6 +11,8 @@ import { setCorners } from './corners'
 import { setMotion, useMotion } from './motionPrefs'
 import { applyFonts, applyHeadingFont } from './fonts'
 import type { MotionChoice } from './themePacks'
+import { ICON_PACK_KEY, ICON_PACK_NAV_KEY } from './icons/iconPackIds'
+import { hydrateIconPack } from './icons/iconPackState'
 
 function writeCache(key: string, value: string) { try { localStorage.setItem(key, value) } catch { /* the daemon keeps it */ } }
 function cached(key: string) { try { return localStorage.getItem(key) ?? '' } catch { return '' } }
@@ -22,6 +24,11 @@ export async function applyThemeWithDefaults(pack: ThemePack) {
   const defaults = pack.defaults ?? {}
   if (defaults.corners !== undefined) setCorners(defaults.corners)
   if (defaults.motion) setMotion(defaults.motion)
+  for (const [key, value] of [[ICON_PACK_KEY, defaults.iconPack], [ICON_PACK_NAV_KEY, defaults.iconPackNav]] as const) {
+    if (value === undefined) continue
+    await rpc('settings.set', { key, value })
+    hydrateIconPack(key, value)
+  }
   if (defaults.font !== undefined || defaults.monoFont !== undefined) {
     const ui = defaults.font ?? cached('retinue.font'); const mono = defaults.monoFont ?? cached('retinue.monoFont')
     await rpc('settings.set', { key: 'appearance.font', value: ui }); await rpc('settings.set', { key: 'appearance.monoFont', value: mono })
