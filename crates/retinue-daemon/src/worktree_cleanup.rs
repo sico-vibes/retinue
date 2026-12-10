@@ -34,8 +34,12 @@ struct Found {
     path: PathBuf,
     branch: String,
     reason: &'static str,
-    dirty: u64,
-    ahead: u64,
+    /// Uncommitted files in the copy. `None` is "git could not be read", which is
+    /// never the same as zero: zero is what lets a forced removal go ahead.
+    dirty: Option<u64>,
+    /// Commits the branch has that its base does not. `None` is "git could not be
+    /// read"; with `deleteBranch`, zero is what lets the branch be deleted.
+    ahead: Option<u64>,
     last_activity: Option<String>,
 }
 
@@ -47,8 +51,11 @@ impl Found {
             "path": self.path.to_string_lossy(),
             "branch": self.branch,
             "reason": self.reason,
+            // `null`, not 0, when git could not be read: the window must not print
+            // "no work" for a copy whose state is unknown.
             "dirtyFiles": self.dirty,
             "commitsAhead": self.ahead,
+            "workUnknown": self.dirty.is_none() || self.ahead.is_none(),
             "lastActivityAt": self.last_activity,
         })
     }
@@ -80,6 +87,26 @@ fn git(dir: &Path, args: &[&str]) -> Option<String> {
         .ok()?;
     if !output.status.success() { return None; }
     Some(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+/// Uncommitted files in a copy. `None` is "git could not be read": a missing git
+/// after an update, a stale `index.lock` from a dead agent, or an ACL change all
+/// land here, and none of them means the copy is clean.
+fn read_dirty(path: &Path) -> Option<u64> {
+    git(path, &["status", "--porcelain"]).map(|text| text.lines().filter(|line| !line.trim().is_empty()).count() as u64)
+}
+
+/// Commits the copy's branch has that its base does not. `None` is "git could
+/// not be read", never zero. `rev-list` also fails for a branch that is gone, and
+/// a branch that is gone has nothing left to lose, so a readable repository that
+/// answers every other question is asked one more: does the ref exist?
+fn read_ahead(root: &Path, branch: &str) -> Option<u64> {
+    if let Some(count) = git(root, &["rev-list", "--count", &format!("HEAD..refs/heads/{branch}")]) {
+        return count.trim().parse().ok();
+    }
+    git(root, &["rev-parse", "--git-dir"])?;
+    if git(root, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).is_none() { return Some(0); }
+    None
 }
 
 /// A case- and separator-insensitive folder key, stable as an id across restarts.
@@ -223,8 +250,8 @@ fn scan_repo(repo: &Path, live: &HashSet<String>, archived: &HashSet<String>, mo
         } else {
             "conversation_deleted"
         };
-        let dirty = if reason == "folder_missing" { 0 } else { git(&path, &["status", "--porcelain"]).map(|text| text.lines().filter(|line| !line.trim().is_empty()).count() as u64).unwrap_or(0) };
-        let ahead = git(&root, &["rev-list", "--count", &format!("HEAD..refs/heads/{branch}")]).and_then(|count| count.trim().parse().ok()).unwrap_or(0);
+        let dirty = if reason == "folder_missing" { Some(0) } else { read_dirty(&path) };
+        let ahead = read_ahead(&root, &branch);
         found.push(Found { id: id_of(&path), repo: root.clone(), path: path.clone(), branch, reason, dirty, ahead, last_activity: last_activity(&path) });
     }
     found
@@ -248,13 +275,19 @@ fn parse_worktrees(listed: &str) -> Vec<(PathBuf, Option<String>, bool)> {
 /// What would be lost if this copy went without `force`.
 fn lost(entry: &Found, delete_branch: bool) -> String {
     let mut parts = Vec::new();
-    if entry.dirty > 0 {
-        parts.push(format!("{} uncommitted {}", entry.dirty, if entry.dirty == 1 { "file" } else { "files" }));
+    if let Some(dirty) = entry.dirty.filter(|count| *count > 0) {
+        parts.push(format!("{dirty} uncommitted {}", if dirty == 1 { "file" } else { "files" }));
     }
-    if delete_branch && entry.ahead > 0 {
-        parts.push(format!("{} {}", entry.ahead, if entry.ahead == 1 { "commit" } else { "commits" }));
+    let ahead = if delete_branch { entry.ahead.filter(|count| *count > 0) } else { None };
+    if let Some(ahead) = ahead {
+        parts.push(format!("{ahead} {}", if ahead == 1 { "commit" } else { "commits" }));
     }
     format!("{} would be lost.", parts.join(" and "))
+}
+
+/// Why a copy whose git state could not be read is kept, in the owner's words.
+fn unknown_work() -> String {
+    "Retinue could not read this copy with git, so it cannot tell whether anything in it would be lost. Nothing was removed. Check that git is working on this computer and that no agent left a lock in the copy, then try again.".to_owned()
 }
 
 /// Run one git command off the runtime, with a time limit. `false` when it failed or took too long.
@@ -285,9 +318,31 @@ async fn remove(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
     // project's own folder, or anything this daemon did not list — is refused with nothing changed.
     let entry = scan(st).await.into_iter().find(|entry| entry.id == id)
         .ok_or_else(|| derr("not_found", "That worktree is no longer on the list.", StatusCode::NOT_FOUND))?;
-    let losing_work = entry.dirty > 0 || (delete_branch && entry.ahead > 0);
+    // A count git could not produce is unknown, and unknown keeps the copy: a
+    // failed `git status` must never read as "nothing here to lose" (reliability
+    // audit, item 13). `force` does not override this, because the owner was never
+    // told there was anything to lose.
+    if entry.dirty.is_none() || (delete_branch && entry.ahead.is_none()) {
+        return Err(derr("conflict", &unknown_work(), StatusCode::CONFLICT));
+    }
+    let losing_work = entry.dirty.unwrap_or(0) > 0 || (delete_branch && entry.ahead.unwrap_or(0) > 0);
     if losing_work && !force {
         return Err(derr("conflict", &lost(&entry, delete_branch), StatusCode::CONFLICT));
+    }
+    // The list was read a moment ago, and a queued prompt or the owner's editor
+    // can write into the copy between that read and a forced removal, which is
+    // exactly the case that has no confirmation. Read again and count any work
+    // that appeared as loss the owner has not agreed to; a failed read is unknown.
+    if force && entry.reason != "folder_missing" {
+        let dirty = read_dirty(&entry.path);
+        let ahead = if delete_branch { read_ahead(&entry.repo, &entry.branch) } else { Some(0) };
+        if dirty.is_none() || ahead.is_none() {
+            return Err(derr("conflict", &unknown_work(), StatusCode::CONFLICT));
+        }
+        if dirty.unwrap_or(0) > entry.dirty.unwrap_or(0) || ahead.unwrap_or(0) > entry.ahead.unwrap_or(0) {
+            let now = Found { dirty, ahead, ..entry.clone() };
+            return Err(derr("conflict", &lost(&now, delete_branch), StatusCode::CONFLICT));
+        }
     }
 
     let removed = if entry.reason == "folder_missing" {
@@ -647,6 +702,59 @@ mod tests {
         let reply = dispatch(&st, "worktree.removeAbandoned", json!({"id":id,"confirm":true})).await.unwrap();
         assert_eq!(reply["removed"].as_bool(), Some(true), "{reply}");
         assert!(items(&st).await.is_empty(), "the stale record is gone from the list");
+        cleanup(&repo, &family);
+    }
+
+    /// Reliability audit, item 13: a git command that fails means "unknown", never
+    /// "no work". The copy is kept, even from a forced removal, and the answer says
+    /// why. The failure is real: the copy's link to the repository's metadata is
+    /// broken, the way a half-moved or half-deleted copy is, so `git status` inside
+    /// it fails while `git worktree list` still records it.
+    #[tokio::test]
+    async fn a_failed_git_read_is_unknown_and_keeps_the_copy() {
+        let Some((repo, family)) = repo("unknown") else { return };
+        let copy = worktree(&repo, &family, "unknown");
+        let (st, _) = state();
+        let project = project(&st, &repo);
+        conversation(&st, &project, "unknown-session", &copy, &copy, &repo);
+        dispatch(&st, "session.delete", json!({"sessionId":"unknown-session"})).await.unwrap();
+        let link = std::fs::read_to_string(copy.join(".git")).unwrap();
+        std::fs::write(copy.join(".git"), "gitdir: not-there\n").unwrap();
+        let listed = items(&st).await;
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!(listed[0]["dirtyFiles"], Value::Null, "a failed read is never 0 files");
+        assert_eq!(listed[0]["workUnknown"], true);
+        let id = listed[0]["id"].as_str().unwrap().to_owned();
+        // The forced path is the one that deletes without asking (a merge uses it),
+        // so it is the one that must not act on a count nobody could read.
+        let refused = dispatch(&st, "worktree.removeAbandoned", json!({"id":id,"deleteBranch":true,"force":true,"confirm":true})).await.unwrap_err();
+        assert_eq!(refused.1.code, "conflict");
+        assert!(refused.1.message.contains("could not read"), "{}", refused.1.message);
+        assert!(copy.is_dir(), "the copy stays");
+        // With the link back, git answers again and the same call goes through.
+        std::fs::write(copy.join(".git"), link).unwrap();
+        let reply = dispatch(&st, "worktree.removeAbandoned", json!({"id":id,"deleteBranch":true,"force":true,"confirm":true})).await.unwrap();
+        assert_eq!(reply["removed"].as_bool(), Some(true), "{reply}");
+        cleanup(&repo, &family);
+    }
+
+    /// The other side of the same rule: a branch that is gone is not unknown. It
+    /// holds no commits, so it is 0 and the copy can still be removed.
+    #[tokio::test]
+    async fn a_copy_whose_branch_is_gone_has_no_commits_to_lose() {
+        let Some((repo, family)) = repo("branch-gone") else { return };
+        let copy = worktree(&repo, &family, "gonebranch");
+        let (st, _) = state();
+        let project = project(&st, &repo);
+        conversation(&st, &project, "gone-branch-session", &copy, &copy, &repo);
+        dispatch(&st, "session.delete", json!({"sessionId":"gone-branch-session"})).await.unwrap();
+        assert!(git_ok(&repo, &["update-ref", "-d", "refs/heads/retinue/gonebranch"]));
+        let listed = items(&st).await;
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!(listed[0]["commitsAhead"], 0, "a branch that is not there holds no commits");
+        let id = listed[0]["id"].as_str().unwrap().to_owned();
+        let reply = dispatch(&st, "worktree.removeAbandoned", json!({"id":id,"deleteBranch":true,"force":true,"confirm":true})).await.unwrap();
+        assert_eq!(reply["removed"].as_bool(), Some(true), "{reply}");
         cleanup(&repo, &family);
     }
 }

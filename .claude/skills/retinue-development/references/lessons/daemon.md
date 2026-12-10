@@ -1,5 +1,20 @@
 # Lessons: Daemon, storage and providers
 
+## 2026-12-10 · Storage · A backup read in several moments, and the copy that must be pinned
+
+- **Symptom:** `backup.export` could report a bot from one read and its notes and schedules from the next; a bot deleted or renamed between them produced a document that passed its checksum and silently lost those entries on import. A failed section read was `unwrap_or_default()`, so the document also reported success with an empty section.
+- **Fix:** `Storage::consistent_snapshot()` (`retinue-storage/src/lib.rs`) copies the whole database with SQLite's backup API into `<data>/backups/snapshot-<uuid>.db`, opens the copy read-only as its own `Storage` (`open_read_only_copy`, no migration or repair), and `DatabaseSnapshot` removes it on `Drop`. `backup.rs` `export()` reads every section through `snapshot.db()`, and each read uses `?` instead of a default. `None` for an in-memory database, which is read directly.
+- **The trap:** an unpinned source copy **never finishes** on a busy database. `Backup::run_to_completion` retries while each `sqlite3_backup_step` sees the source changed by another connection and restarts the copy; the first test run spun for 20 minutes. Start a read transaction on the source connection first (`BEGIN` plus one real read) and `COMMIT` after; the snapshot is then fixed and writers are never blocked.
+- **Windows:** a `Drop` that deletes the copy must drop the `Storage` inside it first — Windows will not delete a file whose handle is open, and the failure is silent (`fs::remove_file` returns `Err` nobody reads). The field is `Option<Storage>` and `Drop` does `drop(self.db.take())` before the removals.
+- **Avoid:** any multi-section read that must agree (export, diagnostics, a report) reads one snapshot, never the live database several times. A crashed run leaves at most one `snapshot-*.db`, which `prune_stale_snapshots` clears after an hour.
+
+## 2026-12-10 · Daemon · In worktree cleanup, a failed git read is not "no work"
+
+- **Symptom:** `worktree.removeAbandoned` computed `dirty` and `ahead` with `unwrap_or(0)`, so a failed `git status` or `git rev-list` (missing git after an update, a stale `index.lock`, an ACL change) read as a clean copy: no "… would be lost" confirmation, and on the forced path (`force: true`, which a merge uses) the copy was deleted and the branch removed with `-D`.
+- **Fix (`crates/retinue-daemon/src/worktree_cleanup.rs`):** `Found.dirty`/`ahead` are `Option<u64>`; `read_dirty`/`read_ahead` keep `None` for a failed read; the item carries `workUnknown` and `null` counts; `remove` refuses with a plain sentence when either count it needs is unknown, `force` included, and re-reads dirty/unpushed immediately before a forced removal so work written after the scan is not lost silently. `reason == "folder_missing"` still means `dirty: Some(0)`.
+- **Detail:** `git rev-list --count HEAD..refs/heads/<branch>` also fails for a branch that is gone, which holds no commits. `read_ahead` asks `rev-parse --git-dir` (is git readable at all?) and then `rev-parse --verify --quiet refs/heads/<branch>`: readable repository with no ref is `Some(0)`; anything else is `None`.
+- **Test without a mock:** break the copy's link to the repository's metadata (`write .git` → `gitdir: not-there`); `git worktree list` still records the copy, `git status` inside it fails for real, and the entry must be unknown and kept. Restore the file to prove the same call then goes through.
+
 ## 2026-12-04 · Daemon · A card whose provider request is gone expires instead of erroring
 
 - **Symptom:** after a turn was stopped, its approval card stayed; every click raised "unsupported capability: ACP permission request not found" and the card went back to pending forever.
@@ -219,12 +234,14 @@ Newest first. One entry per lesson: date, area, symptom, root cause with evidenc
 - **Symptom:** `save_skill` had to refuse a turn started by a teammate's brief, and `owner_started` was a field on `TurnDriver`, which exists only inside the turn's own task.
 - **Cause:** the prompt origin (`PromptOrigin`) is matched where the turn is reserved and then dropped; nothing shared records it. The session's link covers automations and tasks but not a teammate's message.
 - **Fix:** `skills::note_turn_origin(session_id, turn_id, owner_started)` writes one in-memory entry where the turn is registered, and `owner_started_now` reads it back plus `st.active_turns`, so a stale entry from an earlier turn can never authorise the current one. `owner_started_origin(origin)` in `main.rs` is the one expression both callers use. Reuse this shape for any future tool that must refuse unattended or teammate-started work.
+
 ## 2026-11-17 · Daemon · A bounded read needs a cursor on both sides, and the redactor is where a phone's window belongs
 
 - `read_conversation` (Retinue MCP) and `session.get` (a phone) now return a page rather than a whole conversation (wave 3, idea 8). The bot tool's reply changed from an array to an object (`messages`, `count`, `totalCount`, `truncated`, `firstId`, `lastId`, `bytes`, `capBytes`) — check every caller.
 - The phone's window lives in `remote/policy.rs` `window_session`, not in `session.get`'s dispatch arm: dispatch has no idea whether the caller is a device, and the desktop still needs the whole conversation. Paging (`beforeMessageId`) *is* in dispatch, because it narrows what is read before redaction.
 - The cuts are per list (messages, turns, tools, files) and the message text is capped separately; each adds its own `…Truncated` marker and the message window adds `messagesCursor`. The limits are `limits` in `apps/desktop/src/remote/tiers.json`, read by both languages, and a golden case can carry its own small `limits` so one fixture can show a cut.
 - A paged read returns empty `turns`/`tools`/`files` with their markers already true; the windowing must never take a marker away, only ever add one.
+
 ## 2026-11-17 · Daemon · A headless host needs its own door in, and a token file is not the capability
 
 - **What was missing:** `remote.pair.begin` / `remote.pair.confirm` and `remote.enable` are window RPCs, and the daemon's capability reaches only the shell that launched it (`retinued.ready` on stdout). A systemd-started daemon therefore could not be turned on or paired at all (`docs/research/multi-device/04-linux-headless.md`, section 5).
@@ -233,6 +250,7 @@ Newest first. One entry per lesson: date, area, symptom, root cause with evidenc
 - **Test it through `main_rpc`, not through the route fn:** `console_tests.rs` posts with no token, a wrong token, the *daemon capability* (refused) and the console token, then drives a real pending request to approval and reads the device row and the activity ledger.
 - **A new console verb also needs a line in `daemon_main` (2026-11-20):** `console::run_cli` is only reached from the match at `main.rs` (`pair | remote | status`); a `settings`, `agents` or `bot` arm added to `run_cli` but not to that match compiles and is never called — `retinued settings get` falls through to the daemon-start path instead. The unit tests call `main_rpc` directly and cannot see this; `tests/console_cli.rs` pins it by running the binary for every verb (it must exit 3 with "No headless daemon is running here." and never start a daemon).
 - **Off Windows secrets:** the Credential Manager backend was Windows-only and every call errored; the file store (`secrets.rs`, `store::files`) keeps its tests compiled on Windows so they run wherever the lane runs — a Linux-only module cannot be run on the owner's PC.
+
 ## 2026-11-17 · Remote · A class that depends on the device kind belongs to the gateway, not to the table
 
 - **What needed saying:** "a linked machine at `operator` may manage another machine's devices" (17 November amendment) has to be a `tiers.json` rule, but the policy cannot express it: `policy::authorize(&RemoteCall)` sees a tier, a method and params, never the device kind.
@@ -241,11 +259,13 @@ Newest first. One entry per lesson: date, area, symptom, root cause with evidenc
 - **The actor param:** the gateway stamps `actor {deviceId, name}` into a `manage` call's params (`ACTOR_KEY`, `remote/mod.rs` `actor_of`), so the far handler writes the activity line naming the machine (`<machine> removed <device> from another machine.`). The gateway replaces any value a caller sent under that key, like `push.*`'s `deviceId`; the near side never sends it.
 - **Parity:** a new `remote.*` method needs its `main.rs` dispatch arm in the same change as its row, or `remoteTiers.parity.test.ts` calls the row stale. `audit_kind` returns `None` for `manage` on purpose: the handler that knows the target writes the better line, so a manage call leaves exactly one line, not two.
 - **Tests:** `remote/tests.rs::a_phone_at_operator_cannot_reach_the_manage_subset`, `the_manage_subset_still_needs_operator`, `a_machine_manages_another_machines_devices_and_is_named_in_its_list`, `a_machine_reads_and_answers_a_waiting_request_but_never_its_own`; `machines_tests.rs::device_management_passes_through_to_the_far_gateway`, `managing_another_machine_needs_operator_on_the_link`, `a_linked_machine_manages_the_real_gateway_of_another_daemon`.
+
 ## 2026-11-17 · Remote · A new `tiers.json` class is seven edits, and the tests tell you which ones
 
 - **Context:** the "projects on another machine" lane added class `workspace` (operator, refused in quiet hours, writes one activity line) next to `read|chat|approve|handoff|never`.
 - **Every place that must change:** `crates/retinue-daemon/src/remote/policy.rs` (the `MethodClass` variant, the `"workspace" =>` parse arm, the quiet-hours `matches!`, and the class-to-min-tier assertion in `mod tests`); `apps/desktop/src/remote/remoteTiers.ts` (the `MethodClass` union, `METHOD_CLASSES`, and the quiet-hours test in `authorizeRemoteCall`); `apps/desktop/src/remote/remoteTiers.test.ts` (the class-consistency `else if`); `remoteContract.ts` (`RemoteActivityKind`) when `audit_kind` in `remote/web.rs` gains a kind for the class. Miss the last one and nothing fails — the daemon writes an activity `kind` the phone's type says cannot exist.
 - **Both players read the same rows:** `policy.rs` includes `apps/desktop/src/remote/tiers.json`; there is no copy in `remote/`. A new class with no row (or a row with no class) fails `remoteTiers.parity.test.ts` / `goldens_authorize`.
+
 ## 2026-11-17 · Remote policy · Adding a class means touching both languages, and `dispatch` cannot see the caller
 
 - **Two languages, five places.** A new `tiers.json` value fails loudly at import if only one side knows it: Rust `remote/policy.rs` (`MethodClass`/`EventPolicy` enums, the `load_policy` match, and the exhaustive `match rule.class` in the policy tests), and TypeScript `remote/remoteTiers.ts` (`MethodClass`, `METHOD_CLASSES`, `EventPolicy`, `loadEventPolicy`, `authorizeRemoteCall`, `redactResultForRemote`). The phone PWA throws on import if `loadEventPolicy` meets a value it does not know, so a half-done class takes the whole phone down. `policy-goldens.json` is where the two readings are pinned to each other: add cases for the new class and both suites check them.
@@ -675,7 +695,6 @@ The computer's screen (`computer.view`, `computer.rs`) is the first route on the
 - **Symptom:** "Running now" rows that stayed for hours; Stop answered `not_found: active session not found`.
 - **Root cause:** tool rows written after their turn ended (or with no turn) were never closed, and Stop only acted on a live session.
 - **Fix:** `close_open_tool_calls(None)` at startup also cancels running rows whose turn is missing (`ORPHAN_TOOL_CLOSE_SQL`); `cancel_session_turn_matched` with nothing running calls `close_session_open_tool_calls`, emits `tool.changed` for each and answers `closedStaleSteps`. Still `not_found` when there was nothing to close.
-
 
 ## 2026-12-04 · Daemon · Browser sign-in for every coding agent, with no terminal
 

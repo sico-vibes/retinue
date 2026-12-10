@@ -2689,6 +2689,84 @@ fn verified_backup_named(c: &Connection, db_path: &Path, expected_version: i64, 
     Ok(backup_path)
 }
 
+/// How many pre-import copies are kept. An owner who imports often does not need
+/// an unbounded pile of full database copies on disk, and three covers a wrong
+/// file, a wrong choose and the one before that.
+const PRE_IMPORT_COPIES_KEPT: usize = 3;
+
+/// One consistent copy of the whole database, taken with SQLite's backup API.
+///
+/// A backup that reads bots from one moment and the memory and schedules that
+/// name them from another can pass its own checksum and still be wrong, so every
+/// section of an export is read through this copy instead. The copy is a single
+/// file with every page as it was when the copy began, even with writers active,
+/// so the reads inside it cannot disagree with each other. It is a working file,
+/// not a backup: [`Drop`] removes it, and no read through [`Self::db`] can write.
+pub struct DatabaseSnapshot {
+    path: PathBuf,
+    /// `Some` for the length of the read, and taken by [`Drop`] before the file is
+    /// deleted: Windows will not delete a file another handle still holds open.
+    db: Option<Storage>,
+}
+
+impl DatabaseSnapshot {
+    /// The copy, opened read-only: no migration and no repair runs, so it can
+    /// never change, and nothing on it waits behind the live writer's lock.
+    pub fn db(&self) -> &Storage {
+        self.db.as_ref().expect("the copy is held for the length of the borrow")
+    }
+    /// Where the working copy is while the read runs. It is gone afterwards.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for DatabaseSnapshot {
+    fn drop(&mut self) {
+        drop(self.db.take());
+        for suffix in ["-wal", "-shm"] {
+            let mut side = self.path.clone().into_os_string();
+            side.push(suffix);
+            let _ = fs::remove_file(PathBuf::from(side));
+        }
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+/// Removes working copies a crash left behind. A copy lives for the length of one
+/// export, so anything an hour old is nobody's; a file still held open by a live
+/// read cannot be deleted on Windows anyway, which keeps that case harmless.
+fn prune_stale_snapshots(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        if !entry.file_name().to_string_lossy().starts_with("snapshot-") { continue; }
+        let stale = entry.metadata().and_then(|meta| meta.modified()).ok()
+            .and_then(|time| std::time::SystemTime::now().duration_since(time).ok())
+            .is_some_and(|age| age > std::time::Duration::from_secs(3600));
+        if stale { let _ = fs::remove_file(entry.path()); }
+    }
+}
+
+/// Keeps the three newest pre-import copies. Each name carries its UTC stamp, so
+/// the name order is the age order and no metadata read is needed.
+fn keep_newest_pre_import_copies(dir: Option<&Path>) {
+    let Some(dir) = dir else { return };
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    let mut copies: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with("retinue-pre-import-") && name.ends_with(".db"))
+        })
+        .collect();
+    copies.sort();
+    let excess = copies.len().saturating_sub(PRE_IMPORT_COPIES_KEPT);
+    for path in copies.into_iter().take(excess) {
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(path.with_extension("manifest.json"));
+    }
+}
+
 fn migrate_agents(c: &mut Connection, path: Option<&Path>, backup_done:bool) -> Result<(), StorageError> {
     let ledger: i64 = c.query_row("SELECT COALESCE(MAX(version),0) FROM schema_migrations", [], |r| r.get(0))?;
     let pragma: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
@@ -2776,6 +2854,76 @@ impl Storage {
     }
     pub fn open_in_memory() -> Result<Self, StorageError> {
         Self::migrate(Connection::open_in_memory()?, None)?.normalize_removed_theme()?.apply_setting_shims()
+    }
+    /// Takes one consistent copy of the whole database into the data folder's
+    /// `backups/` folder, so a read that must not mix two moments (a backup) can
+    /// run every query against it. `None` for an in-memory database, which has no
+    /// file to copy and only ever had one connection anyway.
+    ///
+    /// The source is a read-only connection of its own: SQLite's backup API holds
+    /// a read transaction, which in write-ahead mode never blocks a writer, and
+    /// the writer's own lock is never taken for the length of a whole copy.
+    pub fn consistent_snapshot(&self) -> Result<Option<DatabaseSnapshot>, StorageError> {
+        let Some(source) = self.path.clone() else { return Ok(None) };
+        let dir = source.parent().unwrap_or_else(|| Path::new(".")).join("backups");
+        fs::create_dir_all(&dir)?;
+        prune_stale_snapshots(&dir);
+        let path = dir.join(format!("snapshot-{}.db", Uuid::new_v4()));
+        if let Err(error) = Self::copy_database_to(&source, &path) {
+            let _ = fs::remove_file(&path);
+            return Err(error);
+        }
+        let db = match Self::open_read_only_copy(&path) {
+            Ok(db) => db,
+            Err(error) => {
+                let _ = fs::remove_file(&path);
+                return Err(error);
+            }
+        };
+        Ok(Some(DatabaseSnapshot { path, db: Some(db) }))
+    }
+    /// Copies the whole database to `path` with SQLite's backup API.
+    fn copy_database_to(source: &Path, path: &Path) -> Result<(), StorageError> {
+        let read = Connection::open_with_flags(source, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        read.busy_timeout(std::time::Duration::from_secs(5))?;
+        // Pin the source for the whole copy: one read transaction, started by a
+        // real read. Without it a commit landing between two pages makes SQLite
+        // restart the copy, and a database that is being written never finishes.
+        read.execute_batch("BEGIN")?;
+        let _: i64 = read.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0))?;
+        let mut copy = Connection::open(path)?;
+        let result = Backup::new(&read, &mut copy)?.run_to_completion(256, std::time::Duration::from_millis(0), None);
+        let _ = read.execute_batch("COMMIT");
+        result?;
+        // One file with no log beside it, so the copy has nothing to replay.
+        let _: String = copy.query_row("PRAGMA journal_mode=DELETE", [], |r| r.get(0))?;
+        Ok(())
+    }
+    /// A verified copy of the whole database, taken before an import rewrites bots
+    /// in place, so the owner can go back to the moment before it. It lives under
+    /// `<data>/backups/`, the three newest are kept, and the path is returned so
+    /// the window can say where it is. `None` for an in-memory database.
+    pub fn pre_import_backup(&self) -> Result<Option<PathBuf>, StorageError> {
+        let Some(db_path) = self.path.clone() else { return Ok(None) };
+        let backup = {
+            let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+            let version: i64 = c.query_row("SELECT COALESCE(MAX(version),0) FROM schema_migrations", [], |r| r.get(0))?;
+            verified_backup_named(&c, &db_path, version, "retinue-pre-import")?
+        };
+        keep_newest_pre_import_copies(backup.parent());
+        Ok(Some(backup))
+    }
+    /// A `Storage` over a copy: read-only, with no migration, repair or shim, so
+    /// every read sees exactly the copy and nothing can write to it.
+    fn open_read_only_copy(path: &Path) -> Result<Self, StorageError> {
+        let integrity: String = {
+            let check = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            check.query_row("PRAGMA integrity_check", [], |r| r.get(0))?
+        };
+        if integrity != "ok" { return Err(StorageError::InvalidAgent); }
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        Ok(Self { conn: Mutex::new(conn), snapshot_reader: None, read_conn: None, detail_conn: None, path: Some(path.to_path_buf()) })
     }
     /// Moves every renamed setting key once, in one transaction, and does nothing
     /// when there is nothing to move.
@@ -13598,6 +13746,83 @@ mod task_ledger_tests {
             ("assistant".to_owned(), "After the steer.".to_owned(), after["sequence"].as_i64().unwrap()),
         ], "the owner's steer sits between the two assistant blocks, and the stored sequences replay that order");
         assert!(before["sequence"].as_i64() < steer["sequence"].as_i64() && steer["sequence"].as_i64() < after["sequence"].as_i64());
+    }
+
+    /// Reliability audit, item 9: a backup must be one moment. While another
+    /// thread keeps writing, the copy still opens on its own connection, passes
+    /// SQLite's `PRAGMA integrity_check`, and reads as a whole database.
+    #[test]
+    fn a_snapshot_copy_taken_during_writes_opens_and_passes_integrity_check() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let dir = std::env::temp_dir().join(format!("retinue-snapshot-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let db = Storage::open(dir.join("retinue.db")).unwrap();
+        db.upsert_runtime(&json!({"id":"rt-snap","provider":"codex","status":"online"})).unwrap();
+        let seed = db.agent_create(&json!({"name":"Seed","runtimeId":"rt-snap"})).unwrap().0;
+        let written = AtomicU64::new(0);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                // A bounded writer, so a failing assertion can never leave a thread
+                // spinning and keep the test binary alive for ever.
+                for round in 1..=2_000 {
+                    // One row per write, the shape a turn's write has on a busy machine.
+                    if db.agent_create(&json!({"name": format!("Writer {round}"), "runtimeId": "rt-snap"})).is_ok() {
+                        written.fetch_add(1, Ordering::Relaxed);
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+            });
+            for _ in 0..8 {
+                let snapshot = match db.consistent_snapshot() {
+                    Ok(Some(snapshot)) => snapshot,
+                    Ok(None) => panic!("a file database has a copy"),
+                    Err(error) => panic!("the copy failed: {error}"),
+                };
+                {
+                    let check = rusqlite::Connection::open_with_flags(snapshot.path(), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+                    let integrity: String = check.query_row("PRAGMA integrity_check", [], |r| r.get(0)).unwrap();
+                    assert_eq!(integrity, "ok", "a copy taken during writes passes SQLite's own integrity check");
+                    let tables: i64 = check.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('agents','sessions','settings')", [], |r| r.get(0)).unwrap();
+                    assert_eq!(tables, 3, "the copy holds every table the read needs");
+                }
+                let agents = snapshot.db().agent_list(false, None).unwrap();
+                assert!(agents.iter().any(|agent| agent["id"] == seed["id"]), "the bot from before the writes is in the copy");
+                assert!(agents.iter().all(|agent| agent["name"].as_str().is_some_and(|name| !name.trim().is_empty())), "no half-written bot in the copy");
+                let copy = snapshot.path().to_path_buf();
+                drop(snapshot);
+                assert!(!copy.exists(), "a working copy is removed when the read ends");
+            }
+        });
+        assert!(written.load(Ordering::Relaxed) > 0, "the writer wrote while the copies were taken");
+        drop(db);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Reliability audit, item 10: an import's copy is a verified database file
+    /// under the data folder, and only the three newest are kept.
+    #[test]
+    fn pre_import_copies_are_verified_and_only_the_three_newest_are_kept() {
+        let dir = std::env::temp_dir().join(format!("retinue-pre-import-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let db = Storage::open(dir.join("retinue.db")).unwrap();
+        let copies = (0..5).map(|_| db.pre_import_backup().unwrap().expect("a file database keeps a copy")).collect::<Vec<_>>();
+        for copy in &copies {
+            assert_eq!(copy.parent().unwrap(), dir.join("backups"), "the copy lives under the data folder");
+        }
+        for copy in &copies[2..] {
+            assert!(copy.exists(), "{copy:?} is one of the three newest and stays");
+            let check = rusqlite::Connection::open_with_flags(copy, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            assert_eq!(check.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0)).unwrap(), "ok");
+            let manifest: Value = serde_json::from_slice(&fs::read(copy.with_extension("manifest.json")).unwrap()).unwrap();
+            assert_eq!(manifest["integrity"], "ok", "each copy carries the manifest that recorded the check");
+        }
+        for copy in &copies[..2] {
+            assert!(!copy.exists(), "{copy:?} is older than the three newest and goes");
+            assert!(!copy.with_extension("manifest.json").exists(), "its manifest goes with it");
+        }
+        assert!(Storage::open_in_memory().unwrap().pre_import_backup().unwrap().is_none(), "an in-memory database has no file to copy");
+        drop(db);
+        let _ = fs::remove_dir_all(&dir);
     }
 }
 
