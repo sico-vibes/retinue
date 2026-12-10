@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import type { AnalyticsSeriesPoint } from '../analyticsTypes'
 import { analyticsFixtures, daemonAnalyticsWire } from './analyticsFixtures'
 import {
+  chartScale,
+  chartY,
   analyticsErrorText,
   analyticsNotes,
   analyticsWindow,
@@ -333,5 +335,19 @@ describe('analytics formatting', () => {
     writeAnalyticsPrefs({ ...DEFAULT_ANALYTICS_PREFS, days: 90, bucket: 'week', metric: 'tokens', panel: 'errors', projectKey: 'c:\\work' })
     expect(readAnalyticsPrefs()).toEqual({ days: 90, bucket: 'week', metric: 'tokens', panel: 'errors', projectKey: 'c:\\work' })
     vi.unstubAllGlobals()
+  })
+})
+
+describe('chartScale', () => {
+  const bar = (value: number | null) => ({ bucketStart: String(value), label: '', value, exact: '', gap: value === null, name: '' })
+  it('rounds the top up to a tidy step and ticks evenly from zero', () => {
+    expect(chartScale([bar(120), bar(400), bar(null), bar(200)])).toEqual({ top: 400, ticks: [0, 100, 200, 300, 400] })
+    expect(chartScale([bar(1500)]).ticks).toEqual([0, 500, 1000, 1500])
+    expect(chartScale([bar(37)]).top).toBe(40)
+    expect(chartScale([bar(null), bar(0)])).toEqual({ top: 0, ticks: [0] })
+  })
+  it('puts a gridline where a bar of that value ends', () => {
+    expect(chartY(400, 400, 180)).toBe(8)
+    expect(chartY(0, 400, 180)).toBe(180)
   })
 })

@@ -17,3 +17,11 @@
 .settings-content > .flair-banner { margin: 6px 0 4px; }
 /* The banner carries the page's introduction (pageBanners.tsx), so the intro line right under it is not said twice. */
 .settings-content > .flair-banner + .settings-intro, .settings-content > .flair-banner + * > .settings-intro:first-child { display: none; }
+/* The drawing is the eye-catcher (owner, 10 December 2026: "the animation side of the banners should be a bit bigger and
+   emphasized"): a wider art area, the drawing at 1.45 times its size, a taller banner, and the words kept clear of it. */
+.flair-banner .dm-bnx { min-height: 216px; }
+.flair-banner .dm-bnx-art { width: min(50%, 440px); }
+.flair-banner .dm-bnx-svg { transform: scale(1.45); transform-origin: 50% 50%; }
+.flair-banner .dm-bnx-tx { padding-right: calc(min(50%, 440px) + 8px); }
+.flair-banner .dm-bnx-t { font-size: 16px; line-height: 22px; }
+@container bnx (max-width: 479px) { .flair-banner .dm-bnx-svg { transform: scale(.72); } .flair-banner .dm-bnx-tx { padding-right: var(--dm-s-6); } .flair-banner .dm-bnx-art { width: auto; } }

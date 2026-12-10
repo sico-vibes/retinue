@@ -190,7 +190,9 @@
 :root[data-kit="uilibrary"] .analytics-switch > button { border-radius: 999px; }
 :root[data-kit="uilibrary"] .analytics-switch > button[aria-pressed="true"] { background: var(--ul-raised); color: var(--ul-fg); box-shadow: var(--ul-shadow-1); }
 :root[data-kit="uilibrary"] .blob-page-header .analytics-switch { background: var(--ul-surface-2); }
-:root[data-kit="uilibrary"] .analytics-cards { padding: 6px 6px 0; gap: 6px; }
+:root[data-kit="uilibrary"] .analytics-cards { padding: 6px; gap: 6px; border-bottom-color: var(--ul-line); }
+/* the selected figure is a raised card inside the track, clear of the divider under it; no rules between cards */
+:root[data-kit="uilibrary"] .analytics-card { border-left: 0; border-top: 0; }
 
 /* Settings, page by page (owner's polish pass, 10 December 2026): one rhythm, one tile, one field. */
 :root[data-kit="uilibrary"] { --ul-toggle-off: #d9d9de; }
