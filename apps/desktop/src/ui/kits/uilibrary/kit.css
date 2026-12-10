@@ -220,18 +220,117 @@
 :root[data-kit="uilibrary"] .speech-model-tag { border-radius: 999px; background: var(--ul-raised); box-shadow: var(--ul-edge); }
 
 /* Tasks and Schedules: columns are grey tiles, the things in them are raised white cards, chips are pills. */
-:root[data-kit="uilibrary"] :is(.delegate-backlog, .delegate-bots, .schedules-empty) { border: 0; border-radius: var(--ul-tile); background: var(--ul-surface-2); }
+:root[data-kit="uilibrary"] :is(.tasks-page, .blob-page:has(#bot-section-manage), .context-pane) {
+  --text-3: var(--ul-fg-2);
+  --status-working-text: color-mix(in oklab, var(--ul-warning) 50%, var(--ul-fg));
+  --status-danger-text: color-mix(in oklab, var(--ul-danger) 50%, var(--ul-fg));
+  --danger-ink: var(--status-danger-text);
+}
+:root[data-kit="uilibrary"] :is(.tasks-page, .blob-page:has(#bot-section-manage)) > .blob-page-header { border-bottom-color: var(--ul-line); }
+:root[data-kit="uilibrary"] .tasks-page .segmented { padding: 3px; gap: 0; border: 0; border-radius: 999px; background: var(--ul-surface-2); }
+:root[data-kit="uilibrary"] .tasks-page .segmented > button { height: 26px; border-radius: 999px; color: var(--ul-fg-2); }
+:root[data-kit="uilibrary"] .tasks-page .segmented > button:hover { color: var(--ul-fg); }
+:root[data-kit="uilibrary"] .tasks-page .segmented > button[aria-checked="true"] { color: var(--ul-fg); background: var(--ul-raised); box-shadow: var(--ul-shadow-1), 0 0 0 .5px var(--ul-line); }
+:root[data-kit="uilibrary"] .tasks-page .tasks-new { border-radius: 999px; }
+:root[data-kit="uilibrary"] :is(.delegate-backlog, .delegate-bots, .schedules-empty, .tasks-coming-soon, .task-timeline .empty-state) { border: 0; border-radius: var(--ul-tile); background: var(--ul-surface-2); }
+:root[data-kit="uilibrary"] .tasks-coming-soon { min-height: 176px; gap: 6px; }
+:root[data-kit="uilibrary"] :is(.delegate-backlog, .delegate-bots) { padding: 6px; gap: 6px; }
+:root[data-kit="uilibrary"] .delegate-head { min-height: 0; padding: 8px 12px 6px; align-items: baseline; gap: 6px; }
+:root[data-kit="uilibrary"] .delegate-head h2 { color: var(--ul-fg); font-weight: 600; }
+:root[data-kit="uilibrary"] .delegate-hint { text-align: end; }
+:root[data-kit="uilibrary"] :is(.delegate-list, .delegate-lanes, .delegate-scheduled) { gap: 6px; }
 :root[data-kit="uilibrary"] :is(.delegate-draft, .delegate-lane, .delegate-scheduled-card, .schedule-card, .schedules-template) { border: 0; border-radius: calc(var(--ul-tile) * .75); background: var(--ul-raised); box-shadow: var(--ul-shadow-1), 0 0 0 .5px var(--ul-line); }
+:root[data-kit="uilibrary"] :is(.delegate-draft, .delegate-lane, .delegate-scheduled-card) { padding: 10px 12px; gap: 6px; }
+:root[data-kit="uilibrary"] .delegate-lane.over { background: var(--ul-surface-3); box-shadow: inset 0 0 0 1px var(--ul-fg-2); }
+:root[data-kit="uilibrary"] .delegate-draft.dragging { border: 1px dashed var(--ul-fg-2); background: transparent; box-shadow: none; padding: 9px 11px; }
+:root[data-kit="uilibrary"] .delegate-draft.busy { opacity: 1; }
+:root[data-kit="uilibrary"] .delegate-draft.delegate-drag-card { box-shadow: var(--ul-shadow-2); }
+:root[data-kit="uilibrary"] :is(.delegate-scheduled, .delegate-finished) { margin-top: 6px; border-top-color: var(--ul-line); }
+:root[data-kit="uilibrary"] .delegate-finished-toggle { padding: 6px 12px; }
+:root[data-kit="uilibrary"] .delegate-done { padding-inline: 12px; }
+:root[data-kit="uilibrary"] :is(.delegate-count, .delegate-availability) { padding: 2px 8px; border-radius: 999px; background: var(--ul-raised); }
+:root[data-kit="uilibrary"] .delegate-availability { background: var(--ul-surface-2); }
+:root[data-kit="uilibrary"] .delegate-availability.tone-working { color: var(--ul-fg); }
+:root[data-kit="uilibrary"] .delegate-availability.tone-attention { color: var(--status-working-text); }
+:root[data-kit="uilibrary"] .delegate-assign .select-trigger { height: var(--ul-h-sm); border-radius: 999px; background: var(--ul-surface-2); }
 :root[data-kit="uilibrary"] .delegate-chip { border: 0; border-radius: 999px; background: var(--ul-surface-2); }
 /* a chip is as wide as its title (owner, 10 December 2026: no truncation where there is room); chips wrap as a row */
-:root[data-kit="uilibrary"] .delegate-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+:root[data-kit="uilibrary"] .delegate-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 :root[data-kit="uilibrary"] .delegate-chips > li { max-width: 100%; }
 :root[data-kit="uilibrary"] .delegate-chip { width: auto; max-width: 100%; padding: 5px 12px; }
 :root[data-kit="uilibrary"] .delegate-chip-title { flex: 0 1 auto; }
+:root[data-kit="uilibrary"] :is(.delegate-chip, .delegate-assign .select-trigger):hover:not(:disabled) { background: var(--ul-surface-3); }
 :root[data-kit="uilibrary"] :is(.schedule-idea, .schedule-overview-open) { border: 0; border-radius: 999px; background: var(--ul-surface-2); }
 :root[data-kit="uilibrary"] :is(.schedule-mode, .schedule-check) { border: 0; border-radius: calc(var(--ul-tile) * .75); background: var(--ul-surface-2); }
 :root[data-kit="uilibrary"] .delegate-empty { border: 0; border-radius: calc(var(--ul-tile) * .75); background: var(--ul-raised); }
-@media (hover: hover) and (pointer: fine) { :root[data-kit="uilibrary"] :is(.delegate-draft, .schedules-template, .delegate-scheduled-card):hover { box-shadow: var(--ul-shadow-2); } }
+@media (hover: hover) and (pointer: fine) { :root[data-kit="uilibrary"] :is(.delegate-draft:not(.dragging), .schedules-template, .delegate-scheduled-card):hover { box-shadow: var(--ul-shadow-2); } }
+
+/* Timeline: the ruler and lanes share a tile; the bars keep their recorded widths. */
+:root[data-kit="uilibrary"] .timeline-grid { gap: 6px; border: 0; border-radius: var(--ul-tile); background: var(--ul-surface-2); }
+:root[data-kit="uilibrary"] .timeline-lane { border-top-color: var(--ul-line); }
+:root[data-kit="uilibrary"] .timeline-gridline { border-color: var(--ul-line); opacity: 1; }
+:root[data-kit="uilibrary"] .timeline-tick:first-child { transform: none; }
+:root[data-kit="uilibrary"] .timeline-bar { padding: 0; border: 0; border-radius: 999px; color: var(--ul-fg); background: var(--ul-raised); box-shadow: var(--ul-shadow-1); }
+:root[data-kit="uilibrary"] .timeline-bar span { min-width: 0; margin-inline: 8px; }
+:root[data-kit="uilibrary"] .timeline-bar:is(.tone-done, .tone-cancelled) { color: var(--ul-fg-2); }
+:root[data-kit="uilibrary"] .timeline-bar.tone-running { background: color-mix(in oklab, var(--ul-raised) 82%, var(--ul-fg)); }
+:root[data-kit="uilibrary"] .timeline-bar.tone-attention { color: var(--status-working-text); }
+:root[data-kit="uilibrary"] .timeline-bar.tone-failed { color: var(--status-danger-text); background: var(--ul-danger-soft); }
+:root[data-kit="uilibrary"] .timeline-bar.queued { border: 1px dashed var(--ul-fg-2); color: var(--ul-fg-2); background: transparent; box-shadow: none; }
+:root[data-kit="uilibrary"] .timeline-bar:hover { box-shadow: var(--ul-shadow-1), 0 0 0 1px var(--ul-line-strong); }
+
+/* Employee editor: use the Settings cards, with raised controls inside the fills. */
+:root[data-kit="uilibrary"] .blob-page:has(#bot-section-manage) .blob-hero { margin-top: 6px; padding: 12px 16px; border-radius: var(--ul-tile); background: var(--ul-surface-2); }
+:root[data-kit="uilibrary"] .blob-page:has(#bot-section-manage) .blob-hero .blob-canvas-frame { margin-bottom: 0; }
+:root[data-kit="uilibrary"] .blob-page:has(#bot-section-manage) .blob-hero-facts { overflow-wrap: anywhere; }
+:root[data-kit="uilibrary"] .blob-page:has(#bot-section-manage) .blob-group { margin-top: 20px; }
+:root[data-kit="uilibrary"] .blob-page:has(#bot-section-manage) .blob-settings-body:disabled { opacity: 1; }
+:root[data-kit="uilibrary"] .blob-page:has(#bot-section-manage) .blob-form { gap: 6px; }
+:root[data-kit="uilibrary"] .blob-page:has(#bot-section-manage) :is(.blob-field input, .blob-field textarea, .settings-row .select-trigger) { border: 0; border-radius: var(--corner); background: var(--ul-raised); box-shadow: var(--ul-edge); }
+:root[data-kit="uilibrary"] .blob-page:has(#bot-section-manage) .blob-field input { height: var(--ul-h-md); }
+:root[data-kit="uilibrary"] .blob-page:has(#bot-section-manage) :is(.blob-field input, .blob-field textarea, .settings-row .select-trigger):hover:not(:disabled) { box-shadow: var(--ul-edge-strong); }
+:root[data-kit="uilibrary"] .blob-page:has(#bot-section-manage) :is(.blob-field input, .blob-field textarea):focus { box-shadow: var(--ul-edge-focus); }
+:root[data-kit="uilibrary"] .blob-page:has(#bot-section-manage) .blob-field :is(input, textarea)[aria-invalid="true"] { box-shadow: 0 0 0 1px var(--ul-danger); }
+:root[data-kit="uilibrary"] .blob-page:has(#bot-section-manage) .look-editor { padding: 6px; gap: 6px; }
+:root[data-kit="uilibrary"] .blob-page:has(#bot-section-manage) .look-stage { border: 0; border-radius: calc(var(--ul-tile) * .75); background: var(--ul-raised); box-shadow: var(--ul-shadow-1); }
+:root[data-kit="uilibrary"] .blob-page:has(#bot-section-manage) .look-panel { padding: 10px; }
+:root[data-kit="uilibrary"] .blob-page:has(#bot-section-manage) .profile-photo-grid { gap: 6px; }
+:root[data-kit="uilibrary"] .blob-page:has(#bot-section-manage) :is(.approval-choice, .instructions-choice) { border: 0; border-radius: calc(var(--ul-tile) * .75); background: var(--ul-surface-3); }
+:root[data-kit="uilibrary"] .blob-page:has(#bot-section-manage) .approval-choice:hover { background: var(--ul-accent-soft); }
+:root[data-kit="uilibrary"] .blob-page:has(#bot-section-manage) .approval-choice.on { background: var(--ul-raised); box-shadow: var(--ul-shadow-1), 0 0 0 1px var(--ul-line-strong); }
+:root[data-kit="uilibrary"] .blob-page:has(#bot-section-manage) .approval-choice.on .approval-choice-name { font-weight: 600; }
+:root[data-kit="uilibrary"] .blob-page:has(#bot-section-manage) .approval-choice.warning :is(.approval-choice-name, .approval-choice-sentence, .approval-choice-icon) { color: var(--status-working-text); }
+:root[data-kit="uilibrary"] .blob-page:has(#bot-section-manage) .preset-chip { border: 0; border-radius: 999px; background: var(--ul-raised); box-shadow: var(--ul-edge); }
+:root[data-kit="uilibrary"] .blob-page:has(#bot-section-manage) .preset-chip:hover { box-shadow: var(--ul-edge-strong); }
+:root[data-kit="uilibrary"] .blob-page:has(#bot-section-manage) .bot-savebar { border-top-color: var(--ul-line); background: var(--ul-surface); }
+
+/* Inspector: one inset for the header and cards, with a hairline only inside open groups. */
+:root[data-kit="uilibrary"] .app-shell.inspector-open .context-pane { border-left-color: var(--ul-line); background: var(--ul-surface); }
+:root[data-kit="uilibrary"] .context-pane .context-head.compact { padding: 16px 24px 12px; }
+:root[data-kit="uilibrary"] .session-rail { gap: 6px; }
+:root[data-kit="uilibrary"] .session-rail :is(.rail-card, .working-bots, .running-now, .rail-empty) { margin: 0; border: 0; border-radius: var(--ul-tile); background: var(--ul-surface-2); }
+:root[data-kit="uilibrary"] .rail-empty { padding: 12px; }
+:root[data-kit="uilibrary"] .rail-card-toggle { color: var(--ul-fg); }
+:root[data-kit="uilibrary"] .rail-card-toggle svg { opacity: 1; }
+:root[data-kit="uilibrary"] .rail-card-body { margin-inline: 12px; padding: 8px 0 12px; gap: 6px; border-top: 1px solid var(--ul-line); }
+:root[data-kit="uilibrary"] .session-rail :is(.working-bots, .running-now) { padding: 6px; }
+:root[data-kit="uilibrary"] .session-rail :is(.working-bots-heading, .working-bots-finished-toggle, .running-now-heading) { padding-inline: 6px; color: var(--ul-fg); }
+:root[data-kit="uilibrary"] .session-rail :is(.working-bots, .running-now) ul { display: grid; gap: 6px; }
+:root[data-kit="uilibrary"] :is(.working-bot-row, .running-now-row, .rail-computer, .rail-confirm) { border: 0; border-radius: calc(var(--ul-tile) * .75); background: var(--ul-raised); box-shadow: var(--ul-shadow-1); }
+:root[data-kit="uilibrary"] :is(.working-bot-row, .running-now-row, .rail-computer):is(:hover, .active) { background: var(--ul-surface-3); }
+:root[data-kit="uilibrary"] :is(.running-now-watch, .running-now-stop, .rail-changes-actions .rail-pr, .rail-tag) { border: 0; border-radius: 999px; background: var(--ul-raised); box-shadow: var(--ul-shadow-1); }
+:root[data-kit="uilibrary"] .rail-tag { padding: 1px 6px; }
+:root[data-kit="uilibrary"] :is(.running-now-watch, .running-now-stop, .rail-changes-actions .rail-pr):hover:not(:disabled) { background: var(--ul-surface-3); }
+:root[data-kit="uilibrary"] .rail-changes-actions .rail-pr:disabled { opacity: 1; }
+:root[data-kit="uilibrary"] :is(.rail-add, .rail-diffstat em, .rail-computer-copy .rail-computer-state[data-state="awake"]) { color: color-mix(in oklab, var(--ul-success) 50%, var(--ul-fg)); }
+:root[data-kit="uilibrary"] .rail-file-actions { background: var(--ul-surface-3); }
+:root[data-kit="uilibrary"] .rail-file:is(:hover, :focus-within) { background: var(--ul-surface-3); }
+:root[data-kit="uilibrary"] .rail-meter { border-radius: 999px; background: var(--ul-surface-3); }
+
+/* One visible keyboard ring for controls whose fill or shadow changes state. */
+:root[data-kit="uilibrary"] :is(.tasks-page .segmented > button, .delegate-chip, .delegate-assign .select-trigger, .timeline-bar, .blob-page:has(#bot-section-manage) :is(.settings-row .select-trigger, .approval-choice, .preset-chip, [aria-invalid="true"]), .session-rail :is(button, a)):focus-visible {
+  outline: 2px solid var(--ul-fg); outline-offset: 2px; box-shadow: none;
+}
 
 /* Dialog forms: every field is one filled shape; a select reads as a field, not loose text. */
 :root[data-kit="uilibrary"] .new-project-field :is(input, textarea), :root[data-kit="uilibrary"] .project-setup-script { border: 0; border-radius: calc(var(--ul-tile) * .7); background: var(--ul-surface-2); }

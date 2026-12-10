@@ -4,6 +4,13 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-10 · UI · The Library kit on Board, Kanban, Timeline, the employee editor and the Inspector
+
+- **What:** lane N6 (Fifi) took these screens under `:root[data-kit="uilibrary"]` in `kits/uilibrary/kit.css` only, with no component changes.
+- **Pattern:** a group is `--ul-surface-2`. A card inside it is `--ul-raised` with `--ul-shadow-1`. Inner gaps are 6px. Readable secondary text is at least `--ul-fg-2` (lowest measured ratio 5.58:1). Timeline queue bars are dashed and running bars a soft fill, with the fill toned down in dark mode.
+- **How Haze and Stone were proven unchanged:** screenshots before and after with the fixture clock fixed and the static badge fallback on, because animated bot art makes two captures differ on their own. 20 pairs, zero changed pixels.
+- **Avoid:** comparing screenshots taken on different animation frames and reading the difference as a regression.
+
 ## 2026-12-10 · UI · A designme component is drawn only where Retinue's data fits it; a body portal can't sit under a sheet
 
 - **What:** designme.dev's Decision prompt (`QuestionStepper.tsx`) and Step loader (`TurnPlan.tsx`) render only while an installed theme is on (`useThemePacks().active`), lazy-loaded, vendored in `ui/kits/designme/` with each copy and change noted in its `LICENSE.md`.
