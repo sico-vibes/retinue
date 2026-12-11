@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { getMediaScope } from './MediaPreview'
+import { getMediaScope } from './mediaScope'
 
 /** A project file shown in the document panel beside the chat, tied to the conversation it was opened from. */
 export type OpenDocument = { path: string; title: string; sessionId: string }

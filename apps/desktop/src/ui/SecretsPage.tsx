@@ -6,13 +6,15 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { KeyRound, Trash2 } from 'lucide-react'
 import { listenForDaemonEvents, rpc } from '../tauri'
-import { ConfirmDialog } from './BlobPage'
+import { ConfirmDialog } from './ConfirmDialog'
 import { useDialogAccessibility, useDialogEntered } from './dialogFocus'
 import { SettingsGroup } from './SettingsParts'
 import { useEntityNoun } from './vocabulary'
 import './accounts.css'
 import { EmptyState } from './EmptyState'
 import { reasonText } from './errorCopy'
+import { secondsLeft } from './expiry'
+export { secondsLeft } from './expiry'
 
 
 export type SecretRow = { name: string; updatedAt: string | null; usedBy: string[] }
@@ -64,10 +66,6 @@ export function SecretsPage() {
 }
 
 /** Seconds left to answer, or null when the daemon gave no limit. */
-export function secondsLeft(expiresAt: string | null, now: number): number | null {
-  const at = expiresAt ? Date.parse(expiresAt) : NaN
-  return Number.isFinite(at) ? Math.max(0, Math.ceil((at - now) / 1000)) : null
-}
 
 function SecretRequestDialog({ request, onDone }: { request: SecretRequest; onDone: () => void }) {
   const entered = useDialogEntered()

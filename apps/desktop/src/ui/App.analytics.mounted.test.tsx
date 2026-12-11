@@ -6,6 +6,10 @@ import type { Agent, DaemonEvent, Runtime, Session, Snapshot } from '../types'
 import { analyticsFixtures } from './analyticsFixtures'
 import { buildAnalyticsRequest, resolvedTimeZone } from './analyticsFormat'
 
+// The bot editor loads as its own chunk; resolve it before the first mount so a
+// settle() flush sees the real page rather than the Suspense fallback.
+beforeAll(async () => { await import('./BlobPage') }, 60000)
+
 const h = vi.hoisted(() => ({
   rpc: vi.fn(), fetchSnapshot: vi.fn(), ensureDaemon: vi.fn(), startDaemonEventStream: vi.fn(),
   getActiveSession: vi.fn(), getActiveRuntime: vi.fn(), setActiveSession: vi.fn(), setActiveRuntime: vi.fn(),

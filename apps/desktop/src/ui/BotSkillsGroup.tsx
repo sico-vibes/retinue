@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { rpc } from '../tauri'
 import { SettingsRow } from './SettingsParts'
 import { Skeleton } from './Skeleton'
-import { isSkillRow, type SkillRow } from './SkillsPage'
+import { isSkillRow, type SkillRow } from './skillsModel'
 import { useEntityNoun } from './vocabulary'
 import './skills.css'
 
