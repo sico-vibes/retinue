@@ -4,7 +4,7 @@ Known pitfalls with their causes and fixes, one file per area (split on 29 Novem
 
 | File | Covers | Entries |
 |---|---|---|
-| [lessons/ui.md](lessons/ui.md) | UI, styles and the preview: Components, CSS, looks, the composer, the companion, the browser preview and what the window shows. | 68 |
+| [lessons/ui.md](lessons/ui.md) | UI, styles and the preview: Components, CSS, looks, the composer, the companion, the browser preview and what the window shows. | 69 |
 | [lessons/daemon.md](lessons/daemon.md) | Daemon, storage and providers: The Rust daemon, its RPCs and events, storage, adapters and coding agents, Remote and machines, media, speech and performance. | 72 |
 | [lessons/native.md](lessons/native.md) | Native shell and platforms: The Tauri shell, native builds and previews, Windows and Linux specifics. | 16 |
 | [lessons/gates.md](lessons/gates.md) | Gates, tests, builds and releases: Checks and test harnesses, toolchains, CI, the docs build, releases and the site. | 55 |

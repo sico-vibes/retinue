@@ -4,6 +4,14 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-10 · UI · The Appearance font picker reads installed fonts only when opened
+
+- **What:** `ui/FontPicker.tsx` is the one list behind Interface, Heading and Code fonts: a searchable listbox (`Search fonts…`), a check on the stored choice, `default` on the empty value, every normal name drawn in its own face, and installed families from `ui/systemFonts.ts` after `ui/fontList.ts` dedupes by family (bundled ids win). Symbol faces (Wingdings, Webdings, Marlett, Symbol(s), Segoe MDL2/Fluent, Noto/Apple Symbols, Material Icons, Font Awesome) show the name in `--font-ui` with an `ABC` sample in the face.
+- **Permission:** `window.queryLocalFonts()` runs only on the first picker open, never on the Appearance mount; a missing API, a refusal or an empty answer falls back to the bundled list (`demo-fonts=installed|denied` in the preview). One module promise per window, so a second font row does not ask again. The real WebView2 prompt is not yet verified live.
+- **Storage stays one string:** a bundled id or an installed family name, so nothing migrates. `retinue_storage::valid_font_setting` is the one rule for `appearance.font`, `monoFont` and `headingFont` in the daemon and storage (backups and remote `settings.set` agree); it admits only characters a font family uses, and `fonts.ts` `cssFontFamily` quotes the name and strips quotes, backslashes and controls, so a restored value can't break out of the style sheet.
+- **Keyboard and rows:** combobox input with `aria-activedescendant`; arrows, Enter, Escape, type-to-search; closing returns focus to the trigger. Installed rows render 80 at a time with an `IntersectionObserver` sentinel and a "Show more fonts" fallback. Haze's generic `[role="listbox"]` shadow is removed by `[data-font-picker]`.
+- **Demo:** `fonts-open`, `fonts-no-results`, `fonts-symbol`, `fonts-unavailable`; fixtures in `preview/fixtureFonts.ts`.
+
 ## 2026-12-10 · UI · designme reads `data-style` too: wrap every designme component in `dm-retinue` with data-style="studio"
 
 - **Symptom:** the owner saw the question stepper under the Library theme with square corners on the card, the answer field and Continue.

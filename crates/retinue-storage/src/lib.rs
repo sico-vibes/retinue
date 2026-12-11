@@ -2334,6 +2334,19 @@ pub fn validate_lanes(v: &Value) -> Result<Value, StorageError> {
     Ok(json!({"version": 1, "lanes": lanes}))
 }
 
+/// A font setting is empty (the look's default), a bundled font id, or an installed
+/// family name stored as the font-family string itself (owner, 10 December 2026).
+/// The last form is held to characters a Windows font family uses, so a restored
+/// backup can never carry a quote or a declaration break into the style sheet.
+pub fn valid_font_setting(value:&str)->bool{
+    if value.is_empty(){return true}
+    if value.len()<=40 && value.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b==b'-'){return true}
+    value.chars().count()<=80
+        && value.trim()==value
+        && value.chars().next().is_some_and(|first| first.is_alphanumeric())
+        && value.chars().all(|c| c.is_alphanumeric() || matches!(c,' ' | '-' | '.' | '&' | '\'' | '(' | ')' | '+' | ',' | ':'))
+}
+
 /// The value validation a setting must pass before it is written. Shared by
 /// `settings.set` and the backup importer, so a restored value is held to
 /// exactly the same rules as one the user typed.
@@ -2355,7 +2368,7 @@ fn validate_setting_value(k:&str,v:&Value)->Result<(),StorageError>{
     if k=="appearance.style" && !v.as_str().is_some_and(|s| ["haze","stone"].contains(&s)){return Err(StorageError::InvalidAgent)}
     if k=="appearance.wallpaper" && !v.as_str().is_some_and(|s| ["lake","dusk","bloom","sand","custom"].contains(&s)){return Err(StorageError::InvalidAgent)}
     if k=="appearance.glass" && !v.as_str().is_some_and(|s| ["solid","balanced","clear"].contains(&s)){return Err(StorageError::InvalidAgent)}
-    if matches!(k,"appearance.font" | "appearance.monoFont") && !v.as_str().is_some_and(|s| s.is_empty() || (s.len()<=40 && s.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c==b'-'))){return Err(StorageError::InvalidAgent)}
+    if matches!(k,"appearance.font" | "appearance.monoFont") && !v.as_str().is_some_and(valid_font_setting){return Err(StorageError::InvalidAgent)}
     if k=="appearance.accent" && !v.as_str().is_some_and(|s| s.is_empty() || (s.len()==7 && s.starts_with('#') && s[1..].chars().all(|c| c.is_ascii_hexdigit()))){return Err(StorageError::InvalidAgent)}
     if k=="appearance.density" && !v.as_str().is_some_and(|s| ["compact","default","roomy"].contains(&s)){return Err(StorageError::InvalidAgent)}
     // Haze's corner size (29 November 2026): a preset, or a custom radius from 0 to 24 px.
@@ -2368,7 +2381,7 @@ fn validate_setting_value(k:&str,v:&Value)->Result<(),StorageError>{
     if matches!(k,"appearance.iconPack"|"appearance.iconPackNav") && !v.as_str().is_some_and(|s| {
         ["lucide","kubai-color","kubai-line","phosphor","tabler"].contains(&s) || (k=="appearance.iconPackNav" && s.is_empty())
     }) { return Err(StorageError::InvalidAgent) }
-    if k=="appearance.headingFont" && !v.as_str().is_some_and(|s| s.is_empty() || (s.len()<=40 && s.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c==b'-'))){return Err(StorageError::InvalidAgent)}
+    if k=="appearance.headingFont" && !v.as_str().is_some_and(valid_font_setting){return Err(StorageError::InvalidAgent)}
     if k=="hints.seen" && !valid_hints_seen(v){return Err(StorageError::InvalidAgent)}
     if k=="onboarding.tour" && !valid_tour_state(v){return Err(StorageError::InvalidAgent)}
     if k=="companion.focusMode" && !v.is_boolean(){return Err(StorageError::InvalidAgent)}
@@ -10060,8 +10073,8 @@ mod tests {
         assert!(validate_setting_value("appearance.style", &json!("frost")).is_err());
         for wallpaper in ["lake", "dusk", "bloom", "sand", "custom"] { assert!(validate_setting_value("appearance.wallpaper", &json!(wallpaper)).is_ok()); }
         for glass in ["solid", "balanced", "clear"] { assert!(validate_setting_value("appearance.glass", &json!(glass)).is_ok()); }
-        for key in ["appearance.font", "appearance.monoFont"] { for font in ["", "space-grotesk", "jersey-10"] { assert!(validate_setting_value(key, &json!(font)).is_ok()); } }
-        for (key, value) in [("appearance.style", json!("unknown")), ("appearance.wallpaper", json!("nope")), ("appearance.glass", json!("opaque")), ("appearance.font", json!("Font Name")), ("appearance.monoFont", json!("_bad")), ("appearance.font", json!("x".repeat(41)))] { assert!(validate_setting_value(key, &value).is_err(), "{key}: {value}"); }
+        for key in ["appearance.font", "appearance.monoFont", "appearance.headingFont"] { for font in ["", "space-grotesk", "jersey-10", "Segoe UI", "Noto Sans JP", "Cascadia Mono"] { assert!(validate_setting_value(key, &json!(font)).is_ok(), "{key}: {font}"); } }
+        for (key, value) in [("appearance.style", json!("unknown")), ("appearance.wallpaper", json!("nope")), ("appearance.glass", json!("opaque")), ("appearance.font", json!("Font!Name")), ("appearance.monoFont", json!("_bad")), ("appearance.font", json!("Bad\"Font")), ("appearance.font", json!("x".repeat(81)))] { assert!(validate_setting_value(key, &value).is_err(), "{key}: {value}"); }
     }
     /// Phase 1, Lane B: the storage validator holds the new keys to the same rule
     /// the daemon does, because a backup restore goes through it.

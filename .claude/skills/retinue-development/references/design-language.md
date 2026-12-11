@@ -310,4 +310,4 @@ Professional mode, 25 November 2026 additions: a chat on another machine renders
 - **Rounded cards keep highlights inside their corners:** the first and last child of `.settings-card` inherit its radius.
 - **Your profile** (Settings > General): your name and your own picture. The picture is cropped and scaled to 256 px and kept only in this window's storage (`ui/profilePhoto.ts`), never sent to the daemon, a backup or another device; the profile button shows it.
 - **Service logos:** connectors and chat channels show the service's real mark (`ui/ServiceLogo.tsx`, `assets/connectors/`, from Simple Icons, CC0; see `SOURCE.md`) with the status as a dot on the corner.
-
+- **Fonts (owner, 10 December 2026).** The Appearance font picker is a searchable list: every normal row draws its name in that face; the default row reads `default` and says what empty resolves to; the current choice carries a check. A symbol face whose name is unreadable in its own face draws the name in the UI font with a small sample in the face. Installed families sit under `Installed fonts`; Retinue's bundled fonts keep their ids. Text is at least `--text-2`; rows use `var(--corner)`.

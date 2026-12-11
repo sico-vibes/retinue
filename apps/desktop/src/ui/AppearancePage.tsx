@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { setWorkMode, useWorkMode } from './workMode'
-import { ChevronDown } from 'lucide-react'
 import { rpc } from '../tauri'
 import { setThemeStyle, useThemeStyle } from '../blob/retinue'
 import { applyFonts, FONT_CATALOGUE, FONT_DEFAULTS } from './fonts'
+import { FontPicker } from './FontPicker'
 import { THEME_LOOKS } from './appearance'
 import { AccentPicker } from './AccentPicker'
 import { ChatBackgroundSettings, HazeTuningSettings } from './ChatBackground'
@@ -34,7 +34,6 @@ export function AppearancePage() {
   const [themeChoice, setThemeChoice] = useState<ThemeChoice>(() => { const data = savedAppearance(); return ['system','dark','light'].includes(String(data.theme)) ? data.theme as ThemeChoice : 'system' })
   const [textSize, setTextSize] = useState<TextSizeChoice>(() => { const size = document.documentElement.dataset.textSize; return ['small','default','large','larger'].includes(size ?? '') ? size as TextSizeChoice : 'default' })
   const density = useDensity()
-  const [query, setQuery] = useState('')
   const [fontOpen, setFontOpen] = useState<'ui' | 'mono' | 'heading' | null>(null)
   const textSection = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -52,43 +51,12 @@ export function AppearancePage() {
   const pickLook = async (id: typeof THEME_LOOKS[number]['id']) => { await save('appearance.style', id); setThemeStyle(id); void applyFonts(uiFont, monoFont, id) }
   const pickFont = async (mono: boolean, id: string) => { await save(mono ? 'appearance.monoFont' : 'appearance.font', id); writeCache(mono ? 'retinue.monoFont' : 'retinue.font', id); if (mono) setMonoFont(id); else setUiFont(id); void applyFonts(mono ? uiFont : id, mono ? id : monoFont, style) }
   const pickHeading = async (id: string) => { await save('appearance.headingFont', id); writeCache('retinue.headingFont', id); setHeadingFont(id); void applyHeadingFont(id) }
-  const headingRow = () => {
-    const selected = FONT_CATALOGUE.find((font) => font.id === headingFont)?.label ?? 'Same as interface'
-    return <>
-      <SettingsRow label="Heading font" hint="Titles and page headings. Pair it with the interface font."><button type="button" className="font-toggle" aria-expanded={fontOpen === 'heading'} aria-label={`Heading font: ${selected}`} onClick={() => { setQuery(''); setFontOpen(fontOpen === 'heading' ? null : 'heading') }}>{selected}<ChevronDown size={14} aria-hidden="true" /></button></SettingsRow>
-      {fontOpen === 'heading' && <div className="settings-row stacked font-panel"><div className="font-choice"><input className="text-input font-search" aria-label="Search heading fonts" placeholder="Search fonts" value={query} onChange={(event) => setQuery(event.target.value)} /><div className="font-options"><button type="button" className={!headingFont ? 'selected' : ''} aria-pressed={!headingFont} onClick={() => void pickHeading('')}>Same as interface</button>{(['Sans','Friendly / display','Mono','Pixel'] as const).map((group) => <section key={group}><h4>{group}</h4>{FONT_CATALOGUE.filter((font) => font.category === group && font.label.toLowerCase().includes(query.toLowerCase())).map((font) => <button type="button" key={font.id} className={headingFont === font.id ? 'selected' : ''} style={{ fontFamily: `"${font.family}", var(--font-ui), sans-serif` }} onFocus={() => void font.load()} onMouseEnter={() => void font.load()} onClick={() => void pickHeading(font.id)} aria-pressed={headingFont === font.id}>{font.label}</button>)}</section>)}</div></div></div>}
-    </>
-  }
   const fontDefaultLabel = (mono: boolean) => {
     const selectedDefault = FONT_DEFAULTS[style][mono ? 'mono' : 'ui']
     if (selectedDefault) return FONT_CATALOGUE.find((font) => font.id === selectedDefault)?.label ?? selectedDefault
-    return mono ? 'Cascadia Mono' : 'System'
+    return mono ? 'Cascadia Mono' : 'System font'
   }
-  const fontRow = (mono: boolean) => {
-    const id = mono ? 'mono' : 'ui'
-    const label = mono ? 'Code font' : 'Interface font'
-    const selected = FONT_CATALOGUE.find((font) => font.id === (mono ? monoFont : uiFont))?.label ?? fontDefaultLabel(mono)
-    return <>
-      <SettingsRow label={label}><button type="button" className="font-toggle" aria-expanded={fontOpen === id} aria-label={`${label}: ${selected}`} onClick={() => { setQuery(''); setFontOpen(fontOpen === id ? null : id) }}>{selected}<ChevronDown size={14} aria-hidden="true" /></button></SettingsRow>
-      {fontOpen === id && <div className="settings-row stacked font-panel">{fontPicker(mono)}</div>}
-    </>
-  }
-  const fontPicker = (mono: boolean) => {
-    const selectedId = mono ? monoFont : uiFont
-    const selectedLabel = FONT_CATALOGUE.find((font) => font.id === selectedId)?.label ?? `Default (${fontDefaultLabel(mono)})`
-    const categories = mono ? ['Mono', 'Pixel'] as const : ['Sans','Friendly / display','Mono','Pixel'] as const
-    return <div className="font-choice">
-      <p className="font-selected" aria-live="polite">Selected: <strong>{selectedLabel}</strong></p>
-      <input className="text-input font-search" aria-label={mono ? 'Search code fonts' : 'Search interface fonts'} placeholder="Search fonts" value={query} onChange={(event) => setQuery(event.target.value)} />
-      <div className="font-options">
-        <button type="button" className={!selectedId ? 'selected' : ''} aria-pressed={!selectedId} onClick={() => void pickFont(mono, '')}>Default ({fontDefaultLabel(mono)})</button>
-        {categories.map((group) => <section key={group}><h4>{group}</h4>{FONT_CATALOGUE.filter((font) => font.category === group && font.label.toLowerCase().includes(query.toLowerCase())).map((font) => {
-          const fallback = font.category === 'Mono' ? 'var(--font-mono), monospace' : 'var(--font-ui), sans-serif'
-          return <button type="button" key={font.id} className={selectedId === font.id ? 'selected' : ''} style={{ fontFamily: `"${font.family}", ${fallback}` }} onFocus={() => void font.load()} onMouseEnter={() => void font.load()} onClick={() => void pickFont(mono, font.id)} aria-pressed={selectedId === font.id}>{font.label}</button>
-        })}</section>)}
-      </div>
-    </div>
-  }
+  const picker = (kind: 'ui' | 'heading' | 'mono') => <FontPicker kind={kind} label={kind === 'ui' ? 'Interface font' : kind === 'heading' ? 'Heading font' : 'Code font'} hint={kind === 'ui' ? 'Menus, messages and every label.' : kind === 'heading' ? 'Titles and page headings. Pair it with the interface font.' : 'Code, commands and file paths.'} value={kind === 'ui' ? uiFont : kind === 'heading' ? headingFont : monoFont} open={fontOpen === kind} onOpenChange={(open) => setFontOpen(open ? kind : null)} onPick={(id) => void (kind === 'heading' ? pickHeading(id) : pickFont(kind === 'mono', id))} defaultDetail={kind === 'heading' ? 'Same as interface' : fontDefaultLabel(kind === 'mono')} />
   return <div className="appearance-page">
     <FlairBanner id="appearance-modular" tone="violet" drawing="swatches" eyebrow="Experiment" title="Make Retinue yours, piece by piece" description="Corners, motion, fonts and icons now mix freely, and themes install as files. A theme market is on its way." />
     {<SettingsGroup title="Mode"><SettingsRow label="Interface" hint="Employees shows your team. Professional is a plain list of chats with provider logos and tabs. Nothing is moved or turned off; switch back any time."><SegmentedControl label="Interface mode" value={workMode} options={[{ value: 'employees', label: 'Employees' }, { value: 'professional', label: 'Professional' }]} onChange={(id) => setWorkMode(id)} /></SettingsRow></SettingsGroup>}
@@ -99,7 +67,7 @@ export function AppearancePage() {
     {(style === 'haze' || themePack) && <CornerSettings />}
     {style === 'haze' && <HazeTuningSettings />}
     {style === 'haze' && <ChatBackgroundSettings />}
-    <div ref={textSection} className="appearance-text-section"><SettingsGroup title="Text and spacing">{fontRow(false)}{headingRow()}{fontRow(true)}<SettingsRow label="Text size"><SegmentedControl label="Text size" value={textSize} options={([{ value:'small',label:'Small' },{ value:'default',label:'Default' },{ value:'large',label:'Large' },{ value:'larger',label:'Larger' }] as const)} onChange={async (id) => { await save('appearance.textSize',id); setTextSize(id); try { localStorage.setItem('retinue.appearance', JSON.stringify({ ...savedAppearance(), textSize:id })) } catch { /* The daemon remains the persisted source. */ } applyAppearance(document.documentElement, themeChoice, id) }} /></SettingsRow><SettingsRow label="Density"><SegmentedControl label="Density" value={density} options={([{value:'compact',label:'Compact'},{value:'default',label:'Default'},{value:'roomy',label:'Roomy'}] as const)} onChange={async (id) => { await save('appearance.density',id); updateDensity(id) }} /></SettingsRow></SettingsGroup></div>
+    <div ref={textSection} className="appearance-text-section"><SettingsGroup title="Text and spacing">{picker('ui')}{picker('heading')}{picker('mono')}<SettingsRow label="Text size"><SegmentedControl label="Text size" value={textSize} options={([{ value:'small',label:'Small' },{ value:'default',label:'Default' },{ value:'large',label:'Large' },{ value:'larger',label:'Larger' }] as const)} onChange={async (id) => { await save('appearance.textSize',id); setTextSize(id); try { localStorage.setItem('retinue.appearance', JSON.stringify({ ...savedAppearance(), textSize:id })) } catch { /* The daemon remains the persisted source. */ } applyAppearance(document.documentElement, themeChoice, id) }} /></SettingsRow><SettingsRow label="Density"><SegmentedControl label="Density" value={density} options={([{value:'compact',label:'Compact'},{value:'default',label:'Default'},{value:'roomy',label:'Roomy'}] as const)} onChange={async (id) => { await save('appearance.density',id); updateDensity(id) }} /></SettingsRow></SettingsGroup></div>
     <MotionSettings />
   </div>
 }

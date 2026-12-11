@@ -26,14 +26,26 @@ export const FONT_DEFAULTS: Record<ThemeStyle, { ui: string; mono: string }> = {
   // Haze uses the system font, as Zephium does (owner, 23 November 2026); Inter stays in the list to pick.
   haze: { ui: '', mono: '' }, stone: { ui: '', mono: '' },
 }
+/** A bundled id, or an installed family name stored as the font-family string itself. */
+export type ResolvedFont = { family: string; load?: () => Promise<unknown> }
+export function resolveFont(value: string): ResolvedFont | null {
+  if (!value) return null
+  const bundled = FONT_CATALOGUE.find((font) => font.id === value)
+  // Existing installations store bundled ids; a system font is stored as its family (10 December 2026).
+  return bundled ? { family: bundled.family, load: bundled.load } : { family: value }
+}
+/** Quotes a family for a CSS font-family value and drops anything that could break out of it. */
+export function cssFontFamily(family: string): string {
+  return `"${family.replace(/["\\\u0000-\u001f\u007f]/g, '').trim()}"`
+}
 export async function applyFonts(uiId: string, monoId: string, style: ThemeStyle = 'haze') {
-  const ui = FONT_CATALOGUE.find((font) => font.id === (uiId || FONT_DEFAULTS[style].ui))
-  const mono = FONT_CATALOGUE.find((font) => font.id === (monoId || FONT_DEFAULTS[style].mono))
-  await Promise.all([ui?.load(), mono?.load()])
+  const ui = resolveFont(uiId || FONT_DEFAULTS[style].ui)
+  const mono = resolveFont(monoId || FONT_DEFAULTS[style].mono)
+  await Promise.all([ui?.load?.(), mono?.load?.()])
   const root = document.documentElement
-  if (ui) root.style.setProperty('--font-ui', `"${ui.family}", "Segoe UI Variable Text", "Segoe UI", Selawik, Inter, system-ui, sans-serif`)
+  if (ui) root.style.setProperty('--font-ui', `${cssFontFamily(ui.family)}, "Segoe UI Variable Text", "Segoe UI", Selawik, Inter, system-ui, sans-serif`)
   else root.style.removeProperty('--font-ui')
-  if (mono) root.style.setProperty('--font-mono', `"${mono.family}", "Cascadia Mono", Consolas, "Retinue Cascadia Mono", ui-monospace, monospace`)
+  if (mono) root.style.setProperty('--font-mono', `${cssFontFamily(mono.family)}, "Cascadia Mono", Consolas, "Retinue Cascadia Mono", ui-monospace, monospace`)
   else root.style.removeProperty('--font-mono')
 }
 
@@ -42,10 +54,10 @@ export async function applyFonts(uiId: string, monoId: string, style: ThemeStyle
  * Empty means headings use the interface font. Titles and page headings read `--font-heading` (headingFont.css).
  */
 export async function applyHeadingFont(id: string) {
-  const font = FONT_CATALOGUE.find((item) => item.id === id)
-  await font?.load()
+  const font = resolveFont(id)
+  await font?.load?.()
   const root = document.documentElement
-  if (font) { root.style.setProperty('--font-heading', `"${font.family}", var(--font-ui)`); root.dataset.headingFont = font.id }
+  if (font) { root.style.setProperty('--font-heading', `${cssFontFamily(font.family)}, var(--font-ui)`); root.dataset.headingFont = id }
   else { root.style.removeProperty('--font-heading'); delete root.dataset.headingFont }
 }
 
