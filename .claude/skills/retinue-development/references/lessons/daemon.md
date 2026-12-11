@@ -1,5 +1,13 @@
 # Lessons: Daemon, storage and providers
 
+## 2026-12-11 · Daemon · Usage bars follow the account, and a reset spend is a two-step owner card
+
+- **Symptom:** a bot on a named account showed the default account's bars, and any usage refresh could overwrite another account's reading.
+- **Cause:** `quota_snapshots` was keyed by `provider` alone, every Claude/OpenCode read took its paths from the process environment, and the Codex quota app-server was spawned without the account's `CODEX_HOME`.
+- **Fix:** `quota_poll::account_scopes` lays the named account's folder over the process environment (and drops a process `OPENCODE_API_KEY` for a named OpenCode account); `ProviderQuota` carries `accountId`; `ensure_quota_account_schema` (called from `Storage::finish`, so every open path gets it) rebuilds the table to `PRIMARY KEY(provider, account_id)` once, keeping the old row as the default. `usage.readCliSignIns` now gates all five providers, Codex included.
+- **Reset credits:** `quota.consumeResetCredit` is desktop-only and two calls: the first returns a `quota.resetApproval` card and changes nothing, the second (`approvalId` + `decision`) spends it. Full access is never consulted; the event is `drop`, the method `never`.
+- **Avoid:** a CLI's usage command is not its ACP command — strip the provider's `acp_launch_args` from the runtime's `launchArgs`, then append `usage --json` (an npm shim stays before it). Give the spawn `CREATE_NO_WINDOW` or `spawn_window_tests` fails. Tests: `quota::tests::*`, `quota_sources::tests::*`, `quota_poll::tests::*`, `quota_reset::tests::*`, `retinue-storage`'s `quota_snapshots_are_kept_per_account_and_an_old_table_is_rebuilt`, `retinue-adapter-codex/tests/app_server.rs`.
+
 ## 2026-12-04 · Daemon · A card whose provider request is gone expires instead of erroring
 
 - **Symptom:** after a turn was stopped, its approval card stayed; every click raised "unsupported capability: ACP permission request not found" and the card went back to pending forever.

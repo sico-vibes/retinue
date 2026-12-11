@@ -1490,9 +1490,16 @@ pub trait AgentAdapter: Send + Sync {
         self.model_catalog(runtime).await
     }
     /// Returns a provider's structured account quota response when the native
-    /// protocol exposes one. Callers must normalize it before persistence/UI.
-    async fn read_account_quota(&self, _runtime: &RuntimeSpec) -> Result<Value, AdapterError> {
+    /// protocol exposes one. `environment` is the account's folder overlay, so
+    /// a named account's own sign-in is the one read. Callers must normalize
+    /// the response before persistence/UI.
+    async fn read_account_quota(&self, _runtime: &RuntimeSpec, _environment: &[(String, String)]) -> Result<Value, AdapterError> {
         Err(AdapterError::Unsupported("account quota is unavailable".into()))
+    }
+    /// Spends one banked reset credit on the owner's account. The daemon calls
+    /// this only after its owner card is approved; the adapter never decides.
+    async fn consume_reset_credit(&self, _runtime: &RuntimeSpec, _environment: &[(String, String)], _idempotency_key: &str, _credit_id: Option<&str>) -> Result<String, AdapterError> {
+        Err(AdapterError::Unsupported("reset credits are unavailable".into()))
     }
     /// Supplies per-turn instruction hash context. Defaults preserve source
     /// compatibility for providers whose instruction lifecycle is adapter-local.

@@ -265,8 +265,16 @@ fn main() {
                             "secondary": {"usedPercent": 12, "resetsAt": 1790300000, "windowDurationMins": 10080}
                         }
                     },
-                    "rateLimits": {"primary":{"usedPercent":42},"secondary":{"usedPercent":12}}
+                    "rateLimits": {"primary":{"usedPercent":42},"secondary":{"usedPercent":12}},
+                    "rateLimitResetCredits": {
+                        "availableCount": 1,
+                        "credits": [{"status": "available", "expiresAt": 1790000000}]
+                    }
                 }), vec![])
+            }
+            "account/rateLimitResetCredit/consume" => {
+                // The idempotency key is the daemon's; the fake records it in the log.
+                (json!({"outcome": "reset"}), vec![])
             }
             _ => (json!({}), vec![]),
         };

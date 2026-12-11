@@ -238,7 +238,7 @@ pub async fn after_failed_turn(st: &AppState, session_id: &str, turn_id: Option<
             (seconds > 0 && seconds <= MAX_MAX_WAIT_SECS * 365).then(|| Utc::now() + Duration::seconds(seconds))
         } else {
             let provider = st.db.session_brief(session_id).ok().and_then(|row| row["provider"].as_str().map(str::to_owned));
-            match provider { Some(provider) => latest_blocked_reset(st, &provider).await, None => None }
+            match provider { Some(provider) => latest_blocked_reset(st, &provider, session_id).await, None => None }
         };
         let reset = reset.map(|at| at.to_rfc3339_opts(SecondsFormat::Millis, true));
         let _ = st.db.watchdog_limit(session_id, reset.as_deref());
@@ -278,7 +278,7 @@ pub async fn after_failed_turn(st: &AppState, session_id: &str, turn_id: Option<
 
     let quota_reset = if hint == Some(HintKind::RateLimited) {
         match provider.as_deref() {
-            Some(provider) => latest_blocked_reset(st, provider).await,
+            Some(provider) => latest_blocked_reset(st, provider, session_id).await,
             None => None,
         }
     } else {
@@ -534,19 +534,31 @@ pub async fn reconcile_restart(st: &AppState) {
 }
 
 /// The latest reset time among a provider's blocked quota windows. A stale
-/// snapshot is refreshed once; absence never launches a probe.
-async fn latest_blocked_reset(st: &AppState, provider: &str) -> Option<DateTime<Utc>> {
+/// snapshot is refreshed once; absence never launches a probe. The reading is
+/// the conversation's own account's, because usage follows the account.
+async fn latest_blocked_reset(st: &AppState, provider: &str, session_id: &str) -> Option<DateTime<Utc>> {
     let now = Utc::now();
+    let account = st
+        .db
+        .session_brief(session_id)
+        .ok()
+        .and_then(|row| row["agentId"].as_str().map(str::to_owned))
+        .and_then(|id| st.db.agent_get(&id).ok())
+        .and_then(|agent| agent["accountId"].as_str().map(str::to_owned))
+        .unwrap_or_default();
+    let matches = |entry: &Value| {
+        entry["provider"] == provider && entry["accountId"].as_str().unwrap_or("") == account
+    };
     let mut entry = st
         .db
         .quota_snapshots()
         .ok()
         .unwrap_or_default()
         .into_iter()
-        .find(|entry| entry["provider"] == provider);
+        .find(matches);
     if entry.as_ref().and_then(|v| v["fetchedAt"].as_str()).and_then(|s| DateTime::parse_from_rfc3339(s).ok()).is_some_and(|at| (now-at.with_timezone(&Utc)).num_seconds()>600) {
         crate::refresh_provider_quota(st, provider, std::time::Duration::from_secs(5)).await;
-        entry = st.db.quota_snapshots().unwrap_or_default().into_iter().find(|v| v["provider"] == provider);
+        entry = st.db.quota_snapshots().unwrap_or_default().into_iter().find(matches);
     }
     blocked_reset(entry, now)
 }

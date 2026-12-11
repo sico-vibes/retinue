@@ -1633,6 +1633,13 @@
       "params": null
     },
     {
+      "method": "quota.consumeResetCredit",
+      "class": "never",
+      "minTier": null,
+      "why": "Spending a reset credit is a write on the owner's provider account. Only the desktop window may ask for the owner's card and answer it (AGENTS.md, 11 December 2026).",
+      "params": null
+    },
+    {
       "method": "remote.status",
       "class": "manage",
       "minTier": "operator",
@@ -2339,6 +2346,8 @@
     "queue.changed": "allow",
     "usage.updated": "allow",
     "quota.updated": "allow",
+    "quota.resetApproval": "drop",
+    "quota.resetApprovalResolved": "drop",
     "daemon.health": "allow",
     "events.replay.complete": "allow",
     "replay.gap": "allow",

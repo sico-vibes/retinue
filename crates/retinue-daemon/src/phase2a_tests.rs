@@ -1077,16 +1077,28 @@ async fn experimental_revert_rpc_scopes_saved_changes_and_records_success() {
 /// A quota snapshot as a fetch returns it, so a test can prove which path ran
 /// without a network request or a real credential file.
 fn fetched_quota(provider: &str, runtime_id: &str, fetched_at: &str) -> quota::ProviderQuota {
+    let window = quota::QuotaWindow {
+        id: "primary".into(),
+        kind: "session".into(),
+        label: "Session".into(),
+        used_percent: 12,
+        remaining_percent: 88,
+        resets_at: None,
+        window_duration_mins: Some(300),
+    };
     quota::ProviderQuota {
         provider: provider.into(),
         runtime_id: runtime_id.into(),
+        account_id: String::new(),
         fetched_at: fetched_at.into(),
         ordinary_usage_allowed: None,
+        windows: vec![window.clone()],
         limits: vec![quota::QuotaLimit {
             label: "5-hour".into(),
-            primary: Some(quota::QuotaWindow { used_percent: 12, remaining_percent: 88, resets_at: None, window_duration_mins: Some(300) }),
+            primary: Some(window),
             secondary: None,
         }],
+        reset_credits: None,
     }
 }
 
@@ -1109,7 +1121,7 @@ async fn sign_in_read_is_off_by_default_and_reads_nothing() {
     assert!(st.db.settings().unwrap().get("usage.readCliSignIns").is_none(), "a fresh install has not allowed the sign-in read");
     let reads = Arc::new(AtomicUsize::new(0));
     let seen = reads.clone();
-    poll_local_quota(&st, "claude", "rt-claude", move |runtime_id: String, fetched_at: String| {
+    poll_local_quota(&st, "claude", "", "rt-claude", move |runtime_id: String, fetched_at: String| {
         seen.fetch_add(1, Ordering::SeqCst);
         async move { Ok::<_, quota_sources::SourceFailure>(fetched_quota("claude", &runtime_id, &fetched_at)) }
     }, std::time::Duration::from_millis(50)).await;
@@ -1126,7 +1138,7 @@ async fn sign_in_read_is_off_by_default_and_reads_nothing() {
     // gate that never polls would pass the check above.
     dispatch(&st, "settings.set", json!({"key":"usage.readCliSignIns","value":true})).await.unwrap();
     let seen = reads.clone();
-    poll_local_quota(&st, "claude", "rt-claude", move |runtime_id: String, fetched_at: String| {
+    poll_local_quota(&st, "claude", "", "rt-claude", move |runtime_id: String, fetched_at: String| {
         seen.fetch_add(1, Ordering::SeqCst);
         async move { Ok::<_, quota_sources::SourceFailure>(fetched_quota("claude", &runtime_id, &fetched_at)) }
     }, std::time::Duration::from_millis(50)).await;
@@ -1138,8 +1150,8 @@ async fn sign_in_read_is_off_by_default_and_reads_nothing() {
 async fn turning_the_read_on_polls_and_off_clears() {
     let (st, mut events) = state();
     let snapshot = serde_json::to_value(fetched_quota("claude", "rt-claude", "2026-10-30T00:00:00Z")).unwrap();
-    st.db.save_quota_snapshot("claude", "rt-claude", &snapshot, "2026-10-30T00:00:00Z").unwrap();
-    st.db.save_quota_snapshot("opencode", "rt-open", &snapshot, "2026-10-30T00:00:00Z").unwrap();
+    st.db.save_quota_snapshot("claude", "", "rt-claude", &snapshot, "2026-10-30T00:00:00Z").unwrap();
+    st.db.save_quota_snapshot("opencode", "", "rt-open", &snapshot, "2026-10-30T00:00:00Z").unwrap();
     local_runtimes(&st).await;
 
     // Off: the cached bars are cleared at once, without a restart.
@@ -1163,7 +1175,7 @@ async fn turning_the_read_on_polls_and_off_clears() {
     dispatch(&st, "settings.set", json!({"key":"usage.readCliSignIns","value":true})).await.unwrap();
     let read = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let seen = read.clone();
-    poll_local_quota(&st, "claude", "rt-claude", move |runtime_id: String, fetched_at: String| {
+    poll_local_quota(&st, "claude", "", "rt-claude", move |runtime_id: String, fetched_at: String| {
         seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         async move { Ok::<_, quota_sources::SourceFailure>(fetched_quota("claude", &runtime_id, &fetched_at)) }
     }, std::time::Duration::from_millis(50)).await;
@@ -1176,7 +1188,7 @@ async fn refresh_provider_quota_respects_the_switch() {
     let (st, _) = state();
     local_runtimes(&st).await;
     let snapshot = serde_json::to_value(fetched_quota("claude", "rt-claude", "2026-10-30T00:00:00Z")).unwrap();
-    st.db.save_quota_snapshot("claude", "rt-claude", &snapshot, "2026-10-30T00:00:00Z").unwrap();
+    st.db.save_quota_snapshot("claude", "", "rt-claude", &snapshot, "2026-10-30T00:00:00Z").unwrap();
     // The retry policy's bounded refresh reaches the same gate.
     refresh_provider_quota(&st, "claude", std::time::Duration::from_millis(200)).await;
     refresh_provider_quota(&st, "opencode", std::time::Duration::from_millis(200)).await;

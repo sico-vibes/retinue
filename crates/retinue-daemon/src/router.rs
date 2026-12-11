@@ -426,6 +426,9 @@ pub(crate) async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Va
             tokio::spawn(async move { poll_provider_quotas(&state).await; });
             Ok(json!({"accepted":true}))
         }
+        // 11 December 2026: spending a reset credit is a write on the owner's
+        // account. The RPC returns a card; only the owner's answer spends.
+        "quota.consumeResetCredit" => crate::quota_reset::dispatch(st, &p).await,
         "message.reaction.toggle" => {
             let session_id = p["sessionId"].as_str().filter(|value| !value.is_empty()).ok_or_else(|| derr("invalid_argument", "sessionId is required", StatusCode::BAD_REQUEST))?;
             let message_id = p["messageId"].as_str().filter(|value| !value.is_empty() && value.len() <= 128).ok_or_else(|| derr("invalid_argument", "messageId is invalid", StatusCode::BAD_REQUEST))?;

@@ -1417,7 +1417,14 @@ async fn catalog_pages(r: &RuntimeSpec) -> Result<Vec<Value>, AdapterError> {
     result
 }
 
-async fn account_rate_limits(r: &RuntimeSpec) -> Result<Value, AdapterError> {
+/// One bounded request to Codex's app server. `environment` carries a named
+/// account's `CODEX_HOME`, so the app server reads that account and no other.
+async fn account_rpc(
+    r: &RuntimeSpec,
+    environment: &[(String, String)],
+    method: &str,
+    params: Value,
+) -> Result<Value, AdapterError> {
     let mut cmd = Command::new(&r.executable);
     prepare_command(&mut cmd);
     cmd.args(&r.args)
@@ -1426,6 +1433,9 @@ async fn account_rate_limits(r: &RuntimeSpec) -> Result<Value, AdapterError> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true);
+    for (name, value) in environment {
+        cmd.env(name, value);
+    }
     if let Some(cwd) = &r.cwd { cmd.current_dir(cwd); }
     let mut child = cmd.spawn().map_err(|_| AdapterError::Process("Codex quota app-server could not start".into()))?;
     let process_tree = ProcessTree::attach(&mut child).map_err(|error| AdapterError::Process(error.to_string()))?;
@@ -1439,7 +1449,9 @@ async fn account_rate_limits(r: &RuntimeSpec) -> Result<Value, AdapterError> {
         let mut initialized = serde_json::to_vec(&json!({"jsonrpc":"2.0","method":"initialized","params":{}})).unwrap();
         initialized.push(b'\n');
         stdin.write(&initialized).await.map_err(|error| AdapterError::Process(error.to_string()))?;
-        write_rpc(&stdin, 2, "account/rateLimits/read", json!({"excludeResetCreditDetails":true})).await?;
+        // No `excludeResetCreditDetails`: the reset credits are the read's own
+        // result and are never asked for separately.
+        write_rpc(&stdin, 2, method, params).await?;
         read_reply(&mut lines, 2, std::time::Duration::from_secs(10)).await
     };
     let result = tokio::time::timeout(std::time::Duration::from_secs(10), result)
@@ -1449,6 +1461,27 @@ async fn account_rate_limits(r: &RuntimeSpec) -> Result<Value, AdapterError> {
     let _ = process_tree.terminate();
     let _ = child.kill().await;
     result
+}
+
+async fn account_rate_limits(r: &RuntimeSpec, environment: &[(String, String)]) -> Result<Value, AdapterError> {
+    account_rpc(r, environment, "account/rateLimits/read", json!({})).await
+}
+
+async fn consume_account_reset_credit(
+    r: &RuntimeSpec,
+    environment: &[(String, String)],
+    idempotency_key: &str,
+    credit_id: Option<&str>,
+) -> Result<String, AdapterError> {
+    let mut params = json!({"idempotencyKey": idempotency_key});
+    if let Some(credit_id) = credit_id.filter(|id| !id.is_empty()) {
+        params["creditId"] = json!(credit_id);
+    }
+    let reply = account_rpc(r, environment, "account/rateLimitResetCredit/consume", params).await?;
+    reply["outcome"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| AdapterError::Protocol("Codex reset credit returned no outcome".into()))
 }
 
 #[async_trait]
@@ -1477,8 +1510,11 @@ impl AgentAdapter for CodexAdapter {
             validated: true,
         })
     }
-    async fn read_account_quota(&self, r: &RuntimeSpec) -> Result<Value, AdapterError> {
-        account_rate_limits(r).await
+    async fn read_account_quota(&self, r: &RuntimeSpec, environment: &[(String, String)]) -> Result<Value, AdapterError> {
+        account_rate_limits(r, environment).await
+    }
+    async fn consume_reset_credit(&self, r: &RuntimeSpec, environment: &[(String, String)], idempotency_key: &str, credit_id: Option<&str>) -> Result<String, AdapterError> {
+        consume_account_reset_credit(r, environment, idempotency_key, credit_id).await
     }
     async fn preflight_exec_options(&self, options: &ExecOptions) -> Result<(), AdapterError> {
         if options.service_tier.as_deref() == Some("fast") {
