@@ -25,10 +25,13 @@
   width: auto;
   min-height: 24px;
   margin: 0;
-  padding: 2px 7px;
+  padding: 2px 9px;
   border-radius: var(--dm-r-field);
   background: var(--dm-surface);
 }
+/* The activity row above already carries the turn's working mark, so the chip draws no second dot grid (owner,
+   11 December 2026: two identical spinners stacked); its shimmering word and seconds say it is thinking. */
+:root[data-pack] .reasoning-live-indicator .dm-ths-dg { display: none; }
 :root[data-pack] .reasoning-live-indicator .dm-ths-row,
 :root[data-pack] .reasoning-live-indicator .dm-ths-w { gap: 6px; }
 :root[data-pack] .reasoning-live-indicator .dm-ths-w { display: inline-flex; align-items: baseline; }
