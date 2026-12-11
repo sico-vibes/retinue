@@ -4,6 +4,69 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-11 · UI · A literal backspace inside a regex made every command read as a generic tool
+
+- **Symptom:** `doingNowKind` returned `tool` for a running `commandExecution` tool, so neither `WorkingMark` nor the new thinking loader ever saw `command`; the `read|view` regex beside it never matched either.
+- **Cause:** `ui/doingNow.ts` held two U+0008 characters where `\b` was intended (`/(…)/` with a literal backspace just inside each slash), so the pattern required a backspace in the text. Evidence: reading the line's char codes (`[int]$_ -eq 8`) and a failing `doingNowKind` test with a real tool record.
+- **Fix:** replaced the two characters with `\b`, and `doingNowLabel` now prefixes a shell call's own `detail.command` ("Running npm test"), which its docstring already promised. A test pins `composerPillFor` activity `command` from a `commandExecution` record.
+- **Avoid:** when a regex never matches, print the source line's char codes; a control character can hide in plain sight. A scan of `apps/desktop/src` for `[char]8` should return nothing.
+
+## 2026-12-10 · UI · The Appearance font picker reads installed fonts only when opened
+
+- **What:** `ui/FontPicker.tsx` is the one list behind Interface, Heading and Code fonts: a searchable listbox (`Search fonts…`), a check on the stored choice, `default` on the empty value, every normal name drawn in its own face, and installed families from `ui/systemFonts.ts` after `ui/fontList.ts` dedupes by family (bundled ids win). Symbol faces (Wingdings, Webdings, Marlett, Symbol(s), Segoe MDL2/Fluent, Noto/Apple Symbols, Material Icons, Font Awesome) show the name in `--font-ui` with an `ABC` sample in the face.
+- **Permission:** `window.queryLocalFonts()` runs only on the first picker open, never on the Appearance mount; a missing API, a refusal or an empty answer falls back to the bundled list (`demo-fonts=installed|denied` in the preview). One module promise per window, so a second font row does not ask again. The real WebView2 prompt is not yet verified live.
+- **Storage stays one string:** a bundled id or an installed family name, so nothing migrates. `retinue_storage::valid_font_setting` is the one rule for `appearance.font`, `monoFont` and `headingFont` in the daemon and storage (backups and remote `settings.set` agree); it admits only characters a font family uses, and `fonts.ts` `cssFontFamily` quotes the name and strips quotes, backslashes and controls, so a restored value can't break out of the style sheet.
+- **Keyboard and rows:** combobox input with `aria-activedescendant`; arrows, Enter, Escape, type-to-search; closing returns focus to the trigger. Installed rows render 80 at a time with an `IntersectionObserver` sentinel and a "Show more fonts" fallback. Haze's generic `[role="listbox"]` shadow is removed by `[data-font-picker]`.
+- **Demo:** `fonts-open`, `fonts-no-results`, `fonts-symbol`, `fonts-unavailable`; fixtures in `preview/fixtureFonts.ts`.
+
+## 2026-12-10 · UI · designme reads `data-style` too: wrap every designme component in `dm-retinue` with data-style="studio"
+
+- **Symptom:** the owner saw the question stepper under the Library theme with square corners on the card, the answer field and Continue.
+- **Cause:** designme picks its own style from `data-style` on the page root (`soft`, `studio`, anything else = its square "sharp" style). Retinue's look sets the same attribute (`haze`, `stone`), so designme's rule `:root:not([data-style="soft"],[data-style="studio"]) :where([data-dm] …){border-radius:0}` squared every designme corner. The same rule set steps the spinners and changes colours. The banner had been patched alone with `!important`, which hid the real cause. In the preview, `getComputedStyle` gave 0px on `.dm-dpx` while `--dm-r-card` resolved to 16px. Listing the matching rules from `document.styleSheets` found it.
+- **Fix:** each wrapper (`QuestionStepper`, `TurnPlan`'s stepper, `FlairBanner`) carries `dm-retinue` and `data-style="studio"`, which designme's own rules honour for an element and its subtree. `designmeScope.css` maps designme's radius tokens to `--corner` (cards `--corner × 1.6`, or `--ul-tile` under Library) and sets `corner-shape: round`. No vendored file was changed.
+- **Avoid:** a new designme component goes inside a `dm-retinue` wrapper with `data-style="studio"` and imports `designmeScope.css`. When a vendored kit's tokens resolve but the property doesn't, list the matching rules before patching one element.
+
+## 2026-12-10 · UI · Settings pages: one inset, units on the label's baseline, a state per demo
+
+- **What:** lane N7 (Fifi) raised Keyboard, Memory and Dictation from about 6/10 to 9/10 in Haze, Stone and Library, light and dark, at 1000 and 1440 px.
+- **Defects found:** group heads, rows and the dividers between rows used three different insets. Unassigned shortcuts and model sizes were drawn in faint text. A shortcut error showed below the list instead of on its row. Model sizes wrapped below their names. Turning Dictation off dimmed the whole catalogue. Loading showed the empty state. A theme's `.small` rule made Add note 8px shorter than the search field beside it.
+- **Rule:** scope Settings spacing with `data-settings-page` and send the same inset through each look's rules. Give a divider its own inset. Put a unit on the label's baseline. Give a search field and its button one shared minimum height. Give loading, empty and error separate demo entries.
+
+## 2026-12-10 · UI · The Library kit on Board, Kanban, Timeline, the employee editor and the Inspector
+
+- **What:** lane N6 (Fifi) took these screens under `:root[data-kit="uilibrary"]` in `kits/uilibrary/kit.css` only, with no component changes.
+- **Pattern:** a group is `--ul-surface-2`. A card inside it is `--ul-raised` with `--ul-shadow-1`. Inner gaps are 6px. Readable secondary text is at least `--ul-fg-2` (lowest measured ratio 5.58:1). Timeline queue bars are dashed and running bars a soft fill, with the fill toned down in dark mode.
+- **How Haze and Stone were proven unchanged:** screenshots before and after with the fixture clock fixed and the static badge fallback on, because animated bot art makes two captures differ on their own. 20 pairs, zero changed pixels.
+- **Avoid:** comparing screenshots taken on different animation frames and reading the difference as a regression.
+
+## 2026-12-10 · UI · A designme component is drawn only where Retinue's data fits it; a body portal can't sit under a sheet
+
+- **What:** designme.dev's Decision prompt (`QuestionStepper.tsx`) and Step loader (`TurnPlan.tsx`) render only while an installed theme is on (`useThemePacks().active`), lazy-loaded, vendored in `ui/kits/designme/` with each copy and change noted in its `LICENSE.md`.
+- **Rule:** hand a designme component only data it can draw truthfully, behind a pure gate with tests, and keep Retinue's own card for the rest. `stepperCanAsk` (every question single-select) and `planCursor` (a plan done in order, not a stopped turn with steps open) are the examples; the loader would draw a step done out of order as not done.
+- **Retinue's own needs go in the vendored copy or beside it, never invented:** typed answers, option descriptions and a close button were added to `DecisionPrompt.tsx`; styles for them live in `ui/questionStepper.css`, so the vendored CSS stays as it came. Vendored CSS with pixel radii goes into `scripts/corner-baseline.json` (`node scripts/check-corners.mjs --update`, then check the diff is only the new file).
+- **A reply handler that swallows its error must say so:** `answerQuestion` in `App.tsx` returns `false` on failure so the stepper can start again instead of sitting on "Sending".
+- **Portals:** the app root is its own stacking context, so anything portaled to `<body>` (the coding-agent updates notice) floats over every sheet whatever its z-index. Hide it with `body:has(.sheet-backdrop) .x { visibility: hidden }`, not a lower z-index. Check with `document.elementFromPoint`, not the computed z-index.
+- **Grep for `var(--[a-z-]*))`** when a corner looks square: `turnPlan.css` still had the stray parenthesis the 3 December entry describes.
+
+## 2026-12-10 · UI · Icon packs swap lucide through an alias; charts need a scale; screenshots must wait for draw-in
+
+- **Icon packs go through `lucide-react` itself.** Vite, the preview, Retinue Web and Vitest (root `vitest.config.ts` and the desktop config) all alias `lucide-react` to `ui/icons/lucideShim.tsx` (`ui/icons/viteAlias.ts`), which re-exports Lucide and wraps each used glyph in `packIcon`; the original is `lucide-react-original`. A new Lucide import means rerunning `ui/icons/generate.mjs`; a glyph a pack lacks falls back to Lucide. Check default-pack parity against direct Lucide in the same fixture with animations paused, then check an unmapped glyph with another pack on. Pack ids are allowlisted in storage (`appearance.iconPack`, `appearance.iconPackNav`, the latter may be empty to inherit) and in the backup allowlist.
+- **A bar chart needs a value scale, not one peak number** (owner, 10 December 2026). `chartScale` rounds the top to 1, 2, 2.5 or 5 times a power of ten; gridlines and bars share `chartY`. Labels sit in a gutter column so the dates line up under the bars only.
+- **Nothing may touch a divider.** A raised (selected) card inside a track needs padding on every side of the track, the bottom included.
+- **Chips are as wide as their text.** A fixed-width grid of chips truncates titles with room to spare; use a wrapping flex row.
+- **Audit screenshots must wait for the banner's draw-in** (about 4 s): a shot at 1.4 s shows half-drawn lines that look like a broken drawing.
+- **`npm install` in a worktree whose `node_modules` is a junction replaces the junction with a real folder.** The main checkout's folder is not touched; remove the worktree's folder normally when the worktree goes.
+
+## 2026-12-10 · UI · Theme kits: specificity, designme's forced radius, and auditing every page
+
+- **A kit rule lost to a look's own rule.** Stone light's `.team-row.selected` beat `:root[data-kit="uilibrary"] .bot-row.selected`. Fix: write kit selectors at least as specific as the look's (`:is(.bot-row.selected, .bot-row.team-row.selected, …)`). Check a kit rule in Stone and Haze, light and dark, before calling it done.
+- **designme's CSS squares every corner** (`border-radius: 0 !important` unless `data-style` is soft or studio) and draws a hairline frame. A vendored designme part inside Retinue needs `border-radius: var(--dm-r-card) !important` and its own tone variables (`--dm-bnx-m/-c/-f/-bg`) set in `flairBanner.css`.
+- **Page banners** (`FlairBanner`, only while an installed theme is on) have no close button: they are part of the page (owner, 10 December 2026). The drawing comes from `flairArt.tsx` (`drawScene` of boxes, floors, lines and dotted routes, scaled to fill 240 by 160; the designme CSS animates `dm-ln`, `dm-gd`, `dm-pl`, `dm-z`). Settings banners live in `pageBanners.tsx` and carry the page intro, which `flairBanner.css` hides under them.
+- **Field labels with icons**: use `FieldLabel` (icon picked from the label's words). Tooltip text from `HelpTip` renders in a portal on `document.body`, so a test reads `document.body.textContent`, not the view's.
+- **The preview's `web.*` cases** sat in the vault and channel handler that only `vault.*`/`channel.*` reached, so `web.status` answered `{}`. When a fixture case seems ignored, check which prefix routes to its function (`fixtureBridge.ts` around line 1200).
+- **Auditing every page**: a Playwright script at 1920 by 1080 that clicks each settings nav entry, scrolls `.settings-content` (not the nav) and flags text whose rects overflow or wrap (count text-node rects, not `line-height: normal`) catches clipping and wrapping a look at screenshots misses. Ellipsis on one-line previews and `.sr-only` text are expected findings.
+- **Never run `cargo fmt --all`** in this repository to tidy a diff: the tree is not rustfmt-clean and it rewrote 221 files.
+
 ## 2026-12-04 · UI · A floating card must take the width of the row it sits on
 
 - **Symptom:** the coding-agent updates card (and its "Updated claude and codex." note) was wider than the sidebar's bottom row and ran past the sidebar's edge into the conversations column.

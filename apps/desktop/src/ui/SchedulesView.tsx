@@ -21,6 +21,7 @@ import {
 import './schedules.css'
 import { useEntityNoun } from './vocabulary'
 import { LoadingBlock } from './Skeleton'
+import { FlairBanner } from './FlairBanner'
 
 export interface AutomationInput {
   agentId: string
@@ -146,6 +147,7 @@ export function SchedulesView(props: SchedulesViewProps) {
       <button type="button" className="primary-button small schedules-new" disabled={!connected || agents.filter((a) => !a.archived).length === 0} onClick={() => { setStartFrom(null); setEditing('new') }}><Plus size={14} aria-hidden="true" />New schedule</button>
     </header>
     <div className="schedules-scroll"><div className="schedules-column">
+      <FlairBanner id="schedules" drawing="calendar" tone="amber" eyebrow="Schedules" title="Work that starts on its own" description="A morning brief, an inbox check, the tests overnight: an employee runs it on time and reports back." />
       <section className="schedules-global" aria-label="Automation controls">
         <div>
           <strong>Pause all schedules <HelpTip align="start" text="Schedules run only while Retinue is running and your computer is awake. Missed runs become one run when you're back." /></strong>

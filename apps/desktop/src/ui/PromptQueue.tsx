@@ -1,11 +1,20 @@
 // The composer's prompt queue: the rows of waiting messages inside the composer
 // card, the card's one status line, and the "Send later" popover. State lives in
 // the daemon; this file only renders it.
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUp, Clock, GripVertical, ListTree, Pencil, Square, X, CircleAlert } from 'lucide-react'
-import type { QueuedPrompt } from '../types'
+import type { QueuedPrompt, Session } from '../types'
 import { moveMenuFocus, usePopoverDismiss } from './ComposerControls'
 import { SEND_LATER_MAX_MS, SEND_LATER_MIN_MS, describeDue, queueRowText, sendLaterPresets, toLocalInputValue } from './queueFormat'
+import { useThemePacks } from './themePacks'
+import { composerPillFor, thinkingLoaderFor, useIndicatorClock } from './turnIndicators'
+import { useThinkingLoaders } from './thinkingPrefs'
+import './designmeScope.css'
+import './turnIndicators.css'
+
+const StatusPill = lazy(() => import('./kits/designme/status-pill/StatusPill').then((module) => ({ default: module.StatusPill })))
+const ThinkingLoader = lazy(() => import('./kits/amicro/thinking-loaders/ThinkingLoaders').then((module) => ({ default: module.ThinkingLoader })))
+const ACTIVITY_LABELS = { working: 'Working', thinking: 'Thinking', waiting: 'Waiting for you' } as const
 
 const VISIBLE_ROWS = 3
 
@@ -169,9 +178,10 @@ function Waiting({ waiting, disabled }: { waiting: WaitingLine; disabled?: boole
   </span>
 }
 
-export function ComposerStatus({ items, paused, sessionBusy, notice, queueError, resuming, limit, editing, nowMs, disabled, onResume, onCancelRetry, onInterrupt, waiting, ...queue }: Omit<QueueBannerProps, 'editingId'> & {
+export function ComposerStatus({ items, paused, sessionBusy, notice, queueError, resuming, limit, editing, nowMs, disabled, onResume, onCancelRetry, onInterrupt, waiting, activitySession, ...queue }: Omit<QueueBannerProps, 'editingId'> & {
   /** Children (subagents or teammates) still working while this conversation is idle. */
   waiting?: WaitingLine | null
+  activitySession?: Session | null
   /** Stop the running turn, wait for it to end, then send what is in the box as a fresh message. Absent when there is nothing to send. */
   onInterrupt?: () => void
   paused: boolean
@@ -184,15 +194,26 @@ export function ComposerStatus({ items, paused, sessionBusy, notice, queueError,
   editing?: { id: string; onCancel: () => void } | null
   onResume: () => void
 }) {
+  const { active } = useThemePacks()
+  const loaderMode = useThinkingLoaders()
+  const trackActivity = !!active && (activitySession?.state === 'working' || activitySession?.state === 'waiting_permission')
+  const activityNow = useIndicatorClock(trackActivity)
+  const activity = trackActivity ? composerPillFor(activitySession, activityNow) : null
+  const loader = activity ? thinkingLoaderFor(loaderMode, activity.activity, activity.turnId) : null
   const failed = items.filter((item) => item.status === 'failed').length
   const retrying = items.some((item) => item.kind === 'retry')
   const interrupt = sessionBusy && onInterrupt && !editing
   const showWaiting = !!waiting && waiting.count > 0 && !sessionBusy
-  const line = !!(limit || editing || interrupt || paused || resuming || retrying || notice || queueError || showWaiting)
+  const line = !!(activity || limit || editing || interrupt || paused || resuming || retrying || notice || queueError || showWaiting)
   if (!items.length && !line) return null
   const armed = !!limit && limit.resumes && !limit.snoozed
   return <div className="composer-status" role="group" aria-label="Delivery status">
     {line && <div className="composer-status-line">
+      {activity && <Suspense fallback={null}>
+        <div className="composer-live-status dm-retinue" data-style="studio" data-activity={activity.activity}>
+          <StatusPill state={activity.state} label={ACTIVITY_LABELS[activity.state]} meta={`${activity.seconds}s into turn`} mark={loader ? <ThinkingLoader id={loader} /> : undefined} markKey={loader ?? ''} />
+        </div>
+      </Suspense>}
       {limit && <span className="composer-status-limit" role="status"><b>Usage limit</b> · {limit.at ? `${armed ? 'resumes' : 'resets'} ${limit.at}` : 'reset time unknown'}{limit.snoozed ? ' · snoozed' : ''}</span>}
       {editing && <span className="composer-status-editing" role="status">Editing a queued message<button type="button" className="queue-link" onClick={editing.onCancel}>Cancel</button></span>}
       {showWaiting && <Waiting waiting={waiting!} disabled={disabled} />}

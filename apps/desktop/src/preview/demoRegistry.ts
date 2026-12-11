@@ -1,5 +1,7 @@
 import { clipboardReadFailures, dictationReasons, pairingFailures, scaffoldFailures, workflowRpcErrors } from './demoWorkflowErrors'
 import { GROUPS, type Step } from './inspector/scenarios'
+import { ICON_PACKS } from '../ui/icons/iconPackIds'
+import { THINKING_LOADER_IDS, THINKING_LOADER_LABELS } from '../ui/kits/amicro/thinking-loaders/ids'
 
 export type DemoEntry = {
   id: string
@@ -11,6 +13,7 @@ export type DemoEntry = {
 }
 
 const conversation = '/?no-intro&clean&idle&session=session-codex&agent=agent-codex'
+const iconDemo = `${conversation}&accent=%235d56cc`
 const live = (id: string, area: string, label: string): DemoEntry => ({ id, area, label, url: `${conversation}&demo-live=${id}` })
 
 // Explicit so a new code or alias is caught by the coverage test.
@@ -41,6 +44,14 @@ const connectors = settings('Connectors')
 const skills = settings('Skills', '&demo-learned')
 const launchers = settings('Agents', '&demo-profiles=saved')
 const diagnostics = '/?no-intro&clean&open=diagnostics'
+const keyboardSettings = settings('Keyboard')
+const newConversationBinding = '[data-shortcut="conversation.new"] .keybinding-keys'
+const quickSwitcherBinding = '[data-shortcut="app.quickSwitcher"] .keybinding-keys'
+const recordShortcut = tap(newConversationBinding)
+const saveShortcut: Step = { press: [newConversationBinding, { key: 'n', ctrlKey: true, altKey: true }] }
+const memorySettings = settings('Memory')
+const memoryNotes = settings('Memory', '&demo-memory=notes')
+const speechSettings = settings('Speech')
 const addLauncher: Step[] = [
   click('Add launcher'),
   { type: ['input[aria-label="Profile name"]', 'My Codex launcher'] },
@@ -72,6 +83,30 @@ const workflowRoutes: Record<keyof typeof workflowRpcErrors, { area: string; lab
 }
 
 export const demoEntries: readonly DemoEntry[] = [
+  demo('settings-keyboard-recording', 'Settings', 'Keyboard: record a shortcut', keyboardSettings, [recordShortcut]),
+  demo('settings-keyboard-conflict', 'Settings', 'Keyboard: a shortcut is already assigned', keyboardSettings, [recordShortcut, { press: [newConversationBinding, { key: 'k', ctrlKey: true }] }]),
+  demo('settings-keyboard-reserved', 'Settings', 'Keyboard: a reserved shortcut', keyboardSettings, [recordShortcut, { press: [newConversationBinding, { key: 'c', ctrlKey: true }] }]),
+  demo('settings-keyboard-custom', 'Settings', 'Keyboard: an edited shortcut with Reset', keyboardSettings, [recordShortcut, saveShortcut]),
+  demo('settings-keyboard-cleared', 'Settings', 'Keyboard: a cleared shortcut with Reset', keyboardSettings, [tap(quickSwitcherBinding), { press: [quickSwitcherBinding, { key: 'Backspace' }] }]),
+  fail(demo('settings-keyboard-save-error', 'Settings', 'Keyboard: a shortcut could not be saved', keyboardSettings, [recordShortcut, saveShortcut]), 'settings.set'),
+  demo('settings-memory-empty', 'Settings', 'Memory: no notes yet', memorySettings),
+  demo('settings-memory-disabled', 'Settings', 'Memory: note recall is off', memorySettings, [tap('.memory-switches .toggle')]),
+  demo('settings-memory-loading', 'Settings', 'Memory: reading notes', settings('Memory', '&demo-memory=loading')),
+  demo('settings-memory-notes', 'Settings', 'Memory: a shared note to review and a saved note', memoryNotes),
+  demo('settings-memory-no-match', 'Settings', 'Memory: no notes match a search', memoryNotes, [{ type: ['.memory-search', 'missing title'] }]),
+  demo('settings-memory-about-limit', 'Settings', 'Memory: the About you text exceeds its limit', memorySettings, [{ type: ['.memory-about textarea', 'x'.repeat(1501)] }]),
+  demo('settings-memory-add', 'Settings', 'Memory: add a note', memorySettings, [click('Add note')]),
+  demo('settings-memory-edit', 'Settings', 'Memory: edit a saved note', memoryNotes, [tap('.memory-row:not(.unreviewed) button[aria-label^="Edit "]')]),
+  demo('settings-memory-note-limit', 'Settings', 'Memory: a note exceeds its character limits', memorySettings, [click('Add note'), { type: ['.memory-dialog input[data-dialog-initial-focus]', 'x'.repeat(121)] }, { type: ['.memory-dialog textarea', 'x'.repeat(2001)] }]),
+  fail(demo('settings-memory-read-error', 'Settings', 'Memory: notes could not be read', memorySettings), 'memory.list'),
+  fail(demo('settings-memory-note-error', 'Settings', 'Memory: a note could not be saved', memorySettings, [click('Add note'), { type: ['.memory-dialog input[data-dialog-initial-focus]', 'Review the checklist'] }, { type: ['.memory-dialog textarea', 'Keep the checklist beside the project notes.'] }, tap('.memory-dialog .primary-button')]), 'memory.create'),
+  demo('settings-dictation-off', 'Settings', 'Dictation is off and models are still readable', speechSettings, [tap('.settings-content [role="switch"][aria-label="Dictation"]')]),
+  demo('settings-dictation-loading', 'Settings', 'Dictation: checking for speech models', settings('Speech', '&speech-catalog=loading')),
+  demo('settings-dictation-empty', 'Settings', 'Dictation: no speech models were found', settings('Speech', '&speech-catalog=empty')),
+  demo('settings-dictation-read-error', 'Settings', 'Dictation: speech models could not be loaded', settings('Speech', '&speech-catalog=error')),
+  demo('settings-dictation-downloading', 'Settings', 'Dictation: a speech model is downloading', settings('Speech', '&speech-catalog=downloading')),
+  demo('settings-dictation-installed', 'Settings', 'Dictation: choose between installed speech models', settings('Speech', '&speech-catalog=ready')),
+  demo('settings-dictation-consent', 'Settings', 'Dictation: confirm before choosing Cloud', speechSettings, [tap('.select-trigger[aria-label^="Transcription engine"]'), tap('.select-option[data-value="automatic"]')]),
   // Showcase (owner, 29 November 2026): one link with a lot of conversations in every status, settled chats and a CEO
   // conversation with assignments in every state. The Employees entry leaves the mode free, so the + menu or the command
   // palette (Switch to Professional mode) flips it in place.
@@ -106,6 +141,12 @@ export const demoEntries: readonly DemoEntry[] = [
   demo('thinking-line-live', 'Conversation', 'The thinking line while a reply is being written (Settings › Messages)', '/?no-intro&clean&scene=thinking-line&thinking'),
   demo('thinking-line-settled', 'Conversation', 'The thinking line folded into the summary once the turn ends', '/?no-intro&clean&scene=thinking-line-done&thinking', [click('thought once')]),
   demo('thinking-line-off', 'Conversation', 'Thinking off (the default): no thinking line', '/?no-intro&clean&scene=thinking-line'),
+  demo('library-composer-working', 'Conversation', 'Library: working status with recorded turn time', '/?no-intro&clean&scene=working&demo-live-status&theme-pack=library'),
+  demo('library-composer-thinking', 'Conversation', 'Library: thinking status without showing reasoning text', '/?no-intro&clean&scene=thinking-line&demo-live-status&theme-pack=library'),
+  demo('library-composer-waiting', 'Conversation', 'Library: waiting for you with recorded turn time', '/?no-intro&clean&scene=question-single&demo-live-status&theme-pack=library'),
+  demo('library-reasoning-live', 'Conversation', 'Library: the live reasoning indicator and its elapsed time', '/?no-intro&clean&scene=thinking-line&thinking&activity&demo-live-status&theme-pack=library'),
+  demo('library-reasoning-reduced', 'Conversation', 'Library: the live reasoning indicator with reduced motion', '/?no-intro&clean&scene=thinking-line&thinking&activity&demo-live-status&motion=reduced&theme-pack=library'),
+  demo('library-composer-time-missing', 'Conversation', 'Library: the normal working line when turn time is unavailable', '/?no-intro&clean&scene=working&theme-pack=library'),
   demo('professional-plus-menu', 'Main shell', 'Professional mode: the + menu starts chats, projects and tasks, with no hiring words', '/?no-intro&clean&idle&session=session-codex&agent=agent-codex&mode=professional&favicon', [tap('[data-testid="create-blob"]')]),
   demo('employees-plus-menu', 'Main shell', 'Employees mode: the + menu, with a switch to Professional mode', '/?no-intro&clean&idle&session=session-codex&agent=agent-codex', [tap('[data-testid="create-blob"]')]),
   demo('professional-device-menu', 'Main shell', 'Professional mode: new chat, folder or clone on one device', '/?no-intro&clean&idle&session=session-codex&agent=agent-codex&machines=2&favicon&mode=professional&pro-menu=device'),
@@ -297,6 +338,33 @@ export const demoEntries: readonly DemoEntry[] = [
   { id: 'app-update-downloading', area: 'Updates', label: 'App update downloading in the top bar', url: '/?no-intro&clean&update=downloading' },
   { id: 'app-update-ready', area: 'Updates', label: 'Restart to update in the top bar', url: '/?no-intro&clean&update=ready' },
   { id: 'app-update-installing', area: 'Updates', label: 'Restarting to install the update', url: '/?no-intro&clean&update=installing' },
+  // Installable themes and the modular look (owner, 10 December 2026).
+  { id: 'theme-library-available', area: 'Appearance', label: 'Themes: Library (experiment) ready to install', url: settings('Appearance') },
+  { id: 'theme-library-applied-light', area: 'Appearance', label: 'Library theme applied, light, with the animated banner', url: settings('Appearance', '&theme=light&theme-pack=library') },
+  { id: 'theme-library-applied-dark', area: 'Appearance', label: 'Library theme applied, dark', url: settings('Appearance', '&theme=dark&theme-pack=library') },
+  { id: 'theme-library-home', area: 'Appearance', label: 'Library theme on the main window', url: '/?no-intro&clean&theme-pack=library' },
+  { id: 'theme-library-usage', area: 'Appearance', label: 'Usage page banner under the Library theme', url: '/?no-intro&clean&theme-pack=library&open=usage' },
+  { id: 'theme-library-question', area: 'Appearance', label: 'A question under the Library theme: designme’s decision prompt, one at a time', url: '/?no-intro&clean&theme-pack=library&scene=question-single' },
+  { id: 'theme-library-plan', area: 'Appearance', label: 'A live task list under the Library theme: designme’s step loader (open it for every step)', url: '/?no-intro&clean&theme-pack=library&session=session-codex&agent=agent-codex' },
+  { id: 'theme-library-questions', area: 'Appearance', label: 'Several questions under the Library theme, with Skip and the summary', url: '/?no-intro&clean&theme-pack=library&scene=question-several' },
+  { id: 'motion-fast', area: 'Appearance', label: 'Motion set to Fast', url: settings('Appearance', '&motion=fast') },
+  { id: 'motion-reduced', area: 'Appearance', label: 'Motion set to Reduced', url: settings('Appearance', '&motion=reduced') },
+  demo('fonts-open', 'Appearance', 'Font picker: Retinue fonts and installed fonts', settings('Appearance', '&demo-fonts=installed'), [tap('[aria-label^="Interface font"]')]),
+  demo('fonts-no-results', 'Appearance', 'Font picker: no fonts match a search', settings('Appearance', '&demo-fonts=installed'), [tap('[aria-label^="Interface font"]'), { type: ['.font-search', 'missing font'] }]),
+  demo('fonts-symbol', 'Appearance', 'Font picker: a symbol font shows its name in the UI font and a sample', settings('Appearance', '&demo-fonts=installed'), [tap('[aria-label^="Interface font"]'), { type: ['.font-search', 'wingdings'] }]),
+  demo('fonts-unavailable', 'Appearance', 'Font picker: installed fonts are not available', settings('Appearance', '&demo-fonts=denied'), [tap('[aria-label^="Interface font"]')]),
+  // Thinking loaders under the Library theme (owner, 11 December 2026): each pick, then both modes.
+  ...THINKING_LOADER_IDS.map((id): DemoEntry => demo(`thinking-loader-${id}`, 'Appearance', `Thinking loader: ${THINKING_LOADER_LABELS[id]}`, `${conversation}&theme-pack=library&demo-live-status&scene=working&loader=${id}`)),
+  demo('thinking-mode-follow', 'Appearance', 'Thinking loader follows the agent (a running command shows the bar cascade)', `${conversation}&theme-pack=library&demo-live-status&scene=working&thinking-mode=follow`),
+  demo('thinking-mode-random', 'Appearance', 'Thinking loader picked per prompt, stable for the turn', `${conversation}&theme-pack=library&demo-live-status&scene=working&thinking-mode=random`),
+  demo('thinking-mode-off', 'Appearance', 'Thinking loader off: the plain status mark', `${conversation}&theme-pack=library&demo-live-status&scene=working&thinking-mode=off`),
+  ...ICON_PACKS.map(({ id, label }) => demo(`icons-${id}`, 'Appearance', `Icon pack: ${label}`, `${iconDemo}&icons=${id}`)),
+  demo('icons-mixed', 'Appearance', 'Mixed icons: Tabler navigation and Kubai colour', `${iconDemo}&icons=kubai-color&icons-nav=tabler`),
+  demo('icons-picker', 'Appearance', 'Icon pack picker with mixed navigation', settings('Appearance', '&accent=%235d56cc&icons=kubai-color&icons-nav=tabler'),
+    [{ type: ['.settings-search input', 'Icon packs'] }, click('Icon packs')]),
+  demo('icons-reduced-motion', 'Appearance', 'Kubai icons with motion reduced', `${iconDemo}&icons=kubai-color&motion=reduced`),
+  fail(demo('icons-save-error', 'Appearance', 'Icon pack could not be saved', settings('Appearance', '&icons=lucide'),
+    [tap('.icon-pack-choice[data-pack-choice="tabler"]')]), 'settings.set'),
   { id: 'app-update-card', area: 'Updates', label: 'Update card with formatted release notes', url: settings('Updates', '&updates=available&update=downloading') },
   // The in-app update dialog and what the next start says (3 December 2026).
   { id: 'app-update-dialog', area: 'Updates', label: 'Restart to update asks once in a dialog', url: '/?no-intro&clean&update=ready', steps: [{ click: '[data-update-badge="ready"]' }] },

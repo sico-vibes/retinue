@@ -1,0 +1,14 @@
+/* Every designme component Retinue draws sits in a wrapper marked `dm-retinue` with data-style="studio" (10 December 2026).
+   designme reads `data-style` on the page root to choose its own style, and Retinue uses that attribute for its look (haze,
+   stone). Any value but soft or studio is designme's square "sharp" style, so under Haze or Stone every designme corner
+   was 0 and its spinners stepped. The wrapper puts designme in its studio style, and its corners then follow Retinue's
+   modular corner (Settings > Appearance > Corners) and the installed theme's tile, never a fixed designme size. */
+:root .dm-retinue[data-style="studio"] {
+  --dm-rk: 1; --dm-rk-s: 1; --dm-rk-m: 1; --dm-rk-l: 1;
+  --dm-r-card: calc(var(--corner) * 1.6); --dm-r-lg: calc(var(--corner) * 1.6); --dm-r-box: calc(var(--corner) * 1.6); --dm-r-box-sq: calc(var(--corner) * 1.6);
+  --dm-r-in: var(--corner); --dm-r-field: var(--corner); --dm-r-field-sq: var(--corner);
+  --dm-r-sm: calc(var(--corner) * .8); --dm-r-xs: calc(var(--corner) * .5);
+}
+:root[data-kit="uilibrary"] .dm-retinue[data-style="studio"] { --dm-r-card: var(--ul-tile); --dm-r-lg: var(--ul-tile); --dm-r-box: var(--ul-tile); --dm-r-box-sq: var(--ul-tile); }
+/* Retinue draws ordinary round corners; designme's squircles would differ from every other card in the window. */
+.dm-retinue [data-dm], .dm-retinue [data-dm] *, .dm-retinue [data-dm] *::before, .dm-retinue [data-dm] *::after { corner-shape: round; }

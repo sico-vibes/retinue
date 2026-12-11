@@ -6332,13 +6332,14 @@ async fn appearance_settings_validate_persist_and_broadcast() {
     assert!(events.try_recv().is_err(), "an unchanged value does not re-broadcast");
 
     for style in ["haze", "stone"] { dispatch(&st, "settings.set", json!({"key":"appearance.style","value":style})).await.unwrap(); }
-    for (key, value) in [("appearance.wallpaper", "lake"), ("appearance.wallpaper", "dusk"), ("appearance.wallpaper", "bloom"), ("appearance.wallpaper", "sand"), ("appearance.wallpaper", "custom"), ("appearance.glass", "solid"), ("appearance.glass", "balanced"), ("appearance.glass", "clear"), ("appearance.font", ""), ("appearance.font", "space-grotesk"), ("appearance.monoFont", "jetbrains-mono")] {
+    for (key, value) in [("appearance.wallpaper", "lake"), ("appearance.wallpaper", "dusk"), ("appearance.wallpaper", "bloom"), ("appearance.wallpaper", "sand"), ("appearance.wallpaper", "custom"), ("appearance.glass", "solid"), ("appearance.glass", "balanced"), ("appearance.glass", "clear"), ("appearance.font", ""), ("appearance.font", "space-grotesk"), ("appearance.font", "Segoe UI"), ("appearance.monoFont", "jetbrains-mono"), ("appearance.monoFont", "Cascadia Mono"), ("appearance.headingFont", "Space Grotesk")] {
         dispatch(&st, "settings.set", json!({"key":key,"value":value})).await.unwrap();
     }
     for retired in ["legacy", "pop", "dot", "frost"] { assert_eq!(dispatch(&st, "settings.set", json!({"key":"appearance.style","value":retired})).await.unwrap_err().1.code, "invalid_argument"); }
-    for (key, value) in [("appearance.wallpaper", "unknown"), ("appearance.glass", "opaque"), ("appearance.font", "A Font"), ("appearance.monoFont", "font_name")] {
+    for (key, value) in [("appearance.wallpaper", "unknown"), ("appearance.glass", "opaque"), ("appearance.font", "Bad\"Font"), ("appearance.monoFont", "font_name"), ("appearance.headingFont", "Bad;Font")] {
         assert_eq!(dispatch(&st, "settings.set", json!({"key":key,"value":value})).await.unwrap_err().1.code, "invalid_argument");
     }
+    assert_eq!(dispatch(&st, "settings.set", json!({"key":"appearance.font","value":"x".repeat(81)})).await.unwrap_err().1.code, "invalid_argument");
 }
 
 #[tokio::test]

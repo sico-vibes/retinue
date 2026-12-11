@@ -1,3 +1,4 @@
+import { FlairBanner } from './FlairBanner'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import type { Agent, Session } from '../types'
 import type { AnalyticsBucket, AnalyticsErrorRow, AnalyticsMetric, AnalyticsRangeDays, UsageAnalytics } from '../analyticsTypes'
@@ -11,6 +12,8 @@ import {
   buildAnalyticsRequest,
   chartBars,
   chartRects,
+  chartScale,
+  chartY,
   chartSummary,
   type ChartBarModel,
   failureClassLabel,
@@ -175,7 +178,7 @@ function Frame({ embedded, onBack, actions, children }: { embedded: boolean; onB
       <strong className="blob-page-heading">Usage</strong>
       {actions}
     </header>
-    <div className="analytics-scroll"><div className="analytics-column">{children}</div></div>
+    <div className="analytics-scroll"><div className="analytics-column"><FlairBanner id="usage-overview" tone="blue" drawing="bars" eyebrow="Usage" title="Every turn, counted where it ran" description="Tokens, time and limits for each coding agent, as the agents report them." />{children}</div></div>
   </div>
 }
 
@@ -203,10 +206,12 @@ function AnalyticsTabs({ panel, onPanel, children }: { panel: AnalyticsViewPrefs
 }
 
 /** The bars, with dates along the bottom, and the value of whichever bar the pointer is over. */
-function UsageChart({ bars, summary }: { bars: readonly ChartBarModel[]; summary: string }) {
-  const rects = chartRects(bars, CHART_WIDTH, CHART_HEIGHT)
+function UsageChart({ bars, summary, metric }: { bars: readonly ChartBarModel[]; summary: string; metric: AnalyticsMetric }) {
+  // A value axis with gridlines (owner, 10 December 2026), so each bar can be read against a scale.
+  const scale = chartScale(bars)
+  const rects = chartRects(bars, CHART_WIDTH, CHART_HEIGHT, scale.top || undefined)
   const [hover, setHover] = useState<number | null>(null)
-  const peak = bars.reduce<ChartBarModel | null>((best, bar) => bar.value !== null && (!best || bar.value > (best.value ?? 0)) ? bar : best, null)
+  const tickLabel = (value: number) => metric === 'time' ? (value === 0 ? '0' : formatRunTime(value)) : COMPACT.format(value)
   const shown = hover === null ? null : rects[hover]
   const every = Math.max(1, Math.ceil(bars.length / 8))
   const pointAt = (event: MouseEvent<HTMLDivElement>) => {
@@ -214,10 +219,10 @@ function UsageChart({ bars, summary }: { bars: readonly ChartBarModel[]; summary
     if (box.width) setHover(Math.max(0, Math.min(rects.length - 1, Math.floor((event.clientX - box.left) / box.width * rects.length))))
   }
   return <div className="analytics-plot">
-    {peak && (peak.value ?? 0) > 0 && <span className="analytics-peak">{peak.exact}</span>}
+    <div className="analytics-scale" aria-hidden="true">{scale.ticks.map((tick) => <span key={tick} style={{ top: `${chartY(tick, scale.top, CHART_HEIGHT) / CHART_HEIGHT * 100}%` }}>{tickLabel(tick)}</span>)}</div>
     <div className="analytics-plot-area" onMouseMove={pointAt} onMouseLeave={() => setHover(null)}>
       <svg className="analytics-chart" viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`} role="group" aria-label={summary}>
-        <line className="analytics-rule" x1="0" y1="0.5" x2={CHART_WIDTH} y2="0.5" />
+        {scale.ticks.map((tick) => { const y = Math.round(chartY(tick, scale.top, CHART_HEIGHT)) + 0.5; return <line key={tick} className={tick === 0 ? 'analytics-baseline' : 'analytics-rule'} x1="0" y1={y} x2={CHART_WIDTH} y2={y} vectorEffect="non-scaling-stroke" /> })}
         {rects.map((rect, index) => <rect key={rect.bucketStart} x={rect.x} y={rect.y} width={rect.width} height={rect.height} rx="3" className={`${rect.gap ? 'analytics-gap' : rect.value === 0 ? 'analytics-zero' : 'analytics-bar'}${hover === index ? ' is-hover' : ''}`} tabIndex={0} focusable="true" role="img" aria-label={rect.name} data-value={rect.value === null ? 'null' : String(rect.value)} data-gap={rect.gap ? 'true' : 'false'} data-bucket-start={rect.bucketStart} onFocus={() => setHover(index)} onBlur={() => setHover(null)} />)}
       </svg>
       {shown && <div className="analytics-tip" role="status" style={{ left: `${(shown.x + shown.width / 2) / CHART_WIDTH * 100}%` }}><span>{shown.label}</span><b>{shown.gap ? 'No data' : shown.exact}</b></div>}
@@ -228,6 +233,7 @@ function UsageChart({ bars, summary }: { bars: readonly ChartBarModel[]; summary
 
 const CHART_WIDTH = 960
 const CHART_HEIGHT = 180
+const COMPACT = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
 
 function AnalyticsBody({ data, agents, quotas, metric, bucket, panel, onMetric, onBucket, onPanel, onTurnOnUsage }: {
   data: UsageAnalytics
@@ -276,7 +282,7 @@ function AnalyticsBody({ data, agents, quotas, metric, bucket, panel, onMetric, 
         </div>
         <p role="img" className="sr-only">{summary}</p>
         {metricEmpty && <p className="blob-muted" role="status" data-analytics-empty="metric">No {metricNoun} data in this range.</p>}
-        {bars.length === 0 ? <p className="blob-muted" role="status" data-analytics-empty="chart">No buckets in this range.</p> : !metricEmpty && <UsageChart bars={bars} summary={summary} />}
+        {bars.length === 0 ? <p className="blob-muted" role="status" data-analytics-empty="chart">No buckets in this range.</p> : !metricEmpty && <UsageChart bars={bars} summary={summary} metric={metric} />}
       </div>
     </section>
     <AnalyticsTabs panel={panel} onPanel={onPanel}>

@@ -3,14 +3,20 @@
 // (command and output, tool input and result, search query, file and diff).
 // Shown only when Settings → Chat → "Agent activity" is on.
 import { lastSentence } from './thinking'
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Brain, ChevronDown, ChevronRight, FileText, Globe, Image as ImageIcon, ShieldAlert, Terminal, Wrench, Bot, FilePen, SquareTerminal } from 'lucide-react'
-import type { JsonRecord } from '../types'
+import type { JsonRecord, Session } from '../types'
 import { activityCategory, activityClauses, activityInput, activitySummary, activityToolName, subagentOutput, type ActivityGroup, type ConversationItem } from './conversation'
 import { TAIL_LINES, lastLine, maskSecrets, outputStreaming, tailOf, useActivityProvider } from './liveOutput'
 import './ActivityDetails.css'
 import { WorkingMark } from './WorkingMark'
 import type { DoingKind } from './doingNow'
+import { useThemePacks } from './themePacks'
+import { reasoningIndicatorFor, useIndicatorClock } from './turnIndicators'
+import './designmeScope.css'
+import './turnIndicators.css'
+
+const ThinkingStates = lazy(() => import('./kits/designme/thinking-states/ThinkingStates').then((module) => ({ default: module.ThinkingStates })))
 
 const TEAM_TOOLS: Record<string, string> = {
   list_blobs: 'Checked the team',
@@ -211,8 +217,20 @@ function Step({ item, onDiff }: { item: ConversationItem; onDiff?: (path: string
 
 const CLAUSE_ICON: Record<string, typeof Wrench | undefined> = { subagents: Bot, commands: SquareTerminal, tools: Wrench, searches: Globe, files: FilePen }
 
+function ReasoningIndicator({ session, turnId }: { session: Session; turnId: string | null | undefined }) {
+  const { active } = useThemePacks()
+  const trackReasoning = !!active && session.state === 'working'
+  const now = useIndicatorClock(trackReasoning)
+  const seconds = trackReasoning ? reasoningIndicatorFor(session, turnId, now) : null
+  const fallback = <Brain size={12} aria-hidden="true" />
+  if (seconds === null) return fallback
+  return <Suspense fallback={fallback}><span className="reasoning-live-indicator dm-retinue" data-style="studio">
+    <ThinkingStates inline current={0} seconds={seconds} mark={null} />
+  </span></Suspense>
+}
+
 /** "Ran 3 commands · used 2 tools", collapsed, under the reply it belongs to. */
-export function ActivitySummaryLine({ group, onDiff, thought, live }: { group: ActivityGroup; onDiff?: (path: string, content: string) => void; /** The newest thought of this turn, when the owner shows thinking. */ thought?: { text: string; count: number } | null; /** The turn is running and this is its newest group: the line is also the working line (owner, 3 December 2026), so the conversation shows one row, not two. */ live?: { label: string; step: { kind: DoingKind; label: string } | null } | null }) {
+export function ActivitySummaryLine({ group, onDiff, thought, live, reasoningSession }: { group: ActivityGroup; onDiff?: (path: string, content: string) => void; /** The newest thought of this turn, when the owner shows thinking. */ thought?: { text: string; count: number } | null; /** The turn is running and this is its newest group: the line is also the working line (owner, 3 December 2026), so the conversation shows one row, not two. */ live?: { label: string; step: { kind: DoingKind; label: string } | null } | null; reasoningSession?: Session | null }) {
   const [open, setOpen] = useState(false)
   const thinking = thought ? lastSentence(thought.text) : null
   const thoughtCount = thought && !group.runningTitle ? ` · thought ${thought.count === 1 ? 'once' : `${thought.count} times`}` : ''
@@ -232,8 +250,8 @@ export function ActivitySummaryLine({ group, onDiff, thought, live }: { group: A
       </span>
       {open ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
     </button>
-    {/* One quiet line while the turn runs; it folds into the summary when the turn ends. No shimmer: that belongs to WorkingMark. */}
-    {thinking && group.runningTitle && <p className="activity-thinking" title={thought!.text.slice(0, 300)}><Brain size={12} aria-hidden="true" /><span>{thinking}</span></p>}
+    {/* The thought line folds into the summary when the turn ends. */}
+    {thinking && group.runningTitle && <p className="activity-thinking" title={thought!.text.slice(0, 300)}>{reasoningSession ? <ReasoningIndicator session={reasoningSession} turnId={group.turnId} /> : <Brain size={12} aria-hidden="true" />}<span>{thinking}</span></p>}
     {open && thought && !group.runningTitle && <p className="activity-thinking settled" title={thought.text.slice(0, 300)}><Brain size={12} aria-hidden="true" /><span>{lastSentence(thought.text)}</span></p>}
     {open && <GroupedSteps items={group.items} onDiff={onDiff} />}
   </section>

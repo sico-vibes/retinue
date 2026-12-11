@@ -1,0 +1,15 @@
+/* The question card under an installed theme: designme.dev's Decision prompt (ui/kits/designme/decision-prompt) with what
+   Retinue's questions need beside it: a close button by the progress dots, an option the agent explains, and a field for an
+   answer in the owner's own words. */
+.question-stepper { margin: 4px 0 8px; }
+.question-stepper .dm-dpx-hr { display: flex; align-items: center; gap: var(--dm-s-2); }
+.question-stepper .dm-dpx-x { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; color: var(--dm-muted); transition: background-color var(--dm-t-fast), color var(--dm-t-fast); }
+@media (hover: hover) and (pointer: fine) { .question-stepper .dm-dpx-x:hover { background: var(--dm-row); color: var(--dm-fg); } }
+.question-stepper .dm-dpx-x:focus-visible { outline: 2px solid var(--dm-focus); outline-offset: 1px; }
+.question-stepper .dm-dpx-o:has(.dm-dpx-ot) { align-items: flex-start; padding-block: 9px; }
+.question-stepper .dm-dpx-o:has(.dm-dpx-ot) .dm-kbd { margin-top: 1px; }
+.question-stepper .dm-dpx-ot { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.question-stepper .dm-dpx-od { font-size: 12px; line-height: 17px; color: var(--dm-muted); }
+.question-stepper .dm-dpx-other { width: 100%; height: 36px; margin-top: 6px; padding: 0 10px; border: 0; border-radius: var(--dm-r-in); font: inherit; font-size: 13.5px; color: var(--dm-fg); background: var(--dm-surface); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dm-pick-line) 50%, transparent); transition: box-shadow .25s; }
+.question-stepper .dm-dpx-other::placeholder { color: var(--dm-muted); }
+.question-stepper .dm-dpx-other:focus { outline: 0; box-shadow: inset 0 0 0 1px var(--dm-pick-on), 0 0 0 3px color-mix(in srgb, var(--dm-focus) 25%, transparent); }

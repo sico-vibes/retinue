@@ -11,6 +11,7 @@ import { CloneProject, DiscoverProjects } from './ProjectSources'
 import './newProject.css'
 import './diffBody.css'
 import { reasonText } from './errorCopy'
+import { HelpTip } from './SettingsParts'
 
 export type ScaffoldStatus = { git: boolean; gh: { available: boolean; login: string | null; loginChecked?: boolean } }
 export type ScaffoldStep = { id: string; status: 'done' | 'failed' | 'skipped'; detail: string | null }
@@ -113,8 +114,13 @@ export function NewProjectDialog({ onCancel, onDone }: { onCancel: () => void; o
           <div className="new-project-field"><span id="new-project-where">Create it in</span>
             <button type="button" className="secondary-button new-project-browse" aria-describedby="new-project-where" onClick={() => void browse()}><FolderOpen size={14} aria-hidden="true" /><span>{parent || 'Choose a folder…'}</span></button>
           </div>
-          <label className="new-project-check"><input type="checkbox" checked={git} disabled={status?.git === false} onChange={(event) => setGit(event.target.checked)} /><span>Start a git repository{status?.git === false && <small>Git isn't installed on this computer.</small>}</span></label>
-          <label className="new-project-check"><input type="checkbox" checked={wantsGithub} disabled={!git || !githubReady} onChange={(event) => setGithub(event.target.checked)} /><span>Also create it on GitHub<small>{status === null ? 'Checking the GitHub CLI…' : !status.gh.available ? 'Install and sign in to the GitHub CLI (gh) to use this.' : !loginChecked ? 'Checking your GitHub sign-in…' : signedInAs ? `Signed in as ${signedInAs}` : 'Sign in to the GitHub CLI first: run gh auth login in a terminal.'}</small></span></label>
+          {/* Owner, 10 December 2026: the choices sit side by side, one line each; what GitHub needs is in the "?" */}
+          <div className="new-project-checks">
+            <label className="new-project-check"><input type="checkbox" checked={git} disabled={status?.git === false} onChange={(event) => setGit(event.target.checked)} /><span>Start a git repository</span>{status?.git === false && <HelpTip text="Git isn't installed on this computer." />}</label>
+            <label className="new-project-check"><input type="checkbox" checked={wantsGithub} disabled={!git || !githubReady} onChange={(event) => setGithub(event.target.checked)} /><span>Also create it on GitHub</span>
+              {signedInAs ? <span className="new-project-login" title={`Signed in as ${signedInAs}`}><span aria-hidden="true">@{signedInAs}</span><span className="sr-only">Signed in as {signedInAs}</span></span>
+                : <HelpTip align="end" text={status === null ? 'Checking the GitHub CLI…' : !status.gh.available ? 'Install and sign in to the GitHub CLI (gh) to use this.' : !loginChecked ? 'Checking your GitHub sign-in…' : 'Sign in to the GitHub CLI first: run gh auth login in a terminal.'} />}</label>
+          </div>
           {wantsGithub && <div className="new-project-visibility" role="radiogroup" aria-label="Who can see the GitHub repository">
             {(['private', 'public'] as const).map((choice) => <label key={choice}><input type="radio" name="new-project-visibility" checked={visibility === choice} onChange={() => setVisibility(choice)} /><span>{choice === 'private' ? 'Private' : 'Public'}</span></label>)}
           </div>}

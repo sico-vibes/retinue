@@ -1,0 +1,29 @@
+/* designme's Banner inside Retinue: Retinue's fonts, the theme's accent and the modular corner. */
+.flair-banner {
+  margin: 4px 0 2px;
+  --dm-sans: var(--font-ui);
+  --dm-mono: var(--font-mono);
+  --dm-accent: var(--accent, var(--text-1));
+  --dm-r-card: var(--corner);
+}
+:root[data-kit="uilibrary"] .flair-banner { --dm-accent: var(--ul-accent); --dm-r-card: var(--ul-tile); }
+/* Under Library every tone is drawn in ink on a grey tile, the way UI Library draws its own tiles. */
+:root[data-kit="uilibrary"] .flair-banner .dm-bnx { --dm-bnx-m: var(--ul-fg-2); --dm-bnx-c: var(--ul-fg); --dm-bnx-f: var(--ul-fg); --dm-bnx-bg: var(--ul-surface-2); border-color: transparent; }
+/* designme draws square corners with !important unless its own "soft" style is set; in Retinue the banner follows the modular corner. */
+:root .flair-banner .dm-bnx { border-radius: var(--dm-r-card) !important; }
+:root[data-kit="uilibrary"] .flair-banner .dm-bnx { box-shadow: none; }
+/* On a main screen the banner heads the column, with the column's own gap under it. */
+:is(.tasks-column, .schedules-column) > .flair-banner { margin: 0 0 12px; }
+.settings-content > .flair-banner { margin: 6px 0 14px; }
+/* The banner carries the page's introduction (pageBanners.tsx), so the intro line right under it is not said twice. */
+.settings-content > .flair-banner + .settings-intro, .settings-content > .flair-banner + * > .settings-intro:first-child { display: none; }
+/* The drawing is the eye-catcher (owner, 10 December 2026: "the animation side of the banners should be a bit bigger and
+   emphasized"): a wider art area, the drawing at 1.45 times its size, a taller banner, and the words kept clear of it. */
+.flair-banner .dm-bnx { min-height: 216px; }
+.flair-banner .dm-bnx-art { width: min(50%, 440px); }
+.flair-banner .dm-bnx-svg { transform: scale(1.45); transform-origin: 50% 50%; }
+.flair-banner .dm-bnx-tx { padding-right: calc(min(50%, 440px) + 8px); }
+.flair-banner .dm-bnx-t { font-size: 16px; line-height: 22px; }
+@container bnx (max-width: 479px) { .flair-banner .dm-bnx-svg { transform: scale(.72); } .flair-banner .dm-bnx-tx { padding-right: var(--dm-s-6); } .flair-banner .dm-bnx-art { width: auto; } }
+/* Remote access puts its preview note between the banner and its intro; the banner still replaces the intro. */
+.settings-content > .flair-banner ~ * .remote-hero, .settings-content > .flair-banner ~ .remote-hero { display: none; }

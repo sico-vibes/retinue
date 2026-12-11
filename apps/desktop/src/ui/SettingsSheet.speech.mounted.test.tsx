@@ -113,6 +113,21 @@ describe('Speech settings: the Whistle model', () => {
   }
   const row = (label: string) => [...host.querySelectorAll<HTMLElement>('.speech-model-row')].find((item) => item.textContent?.includes(label))!
 
+  it('shows a loading state while checking again and allows a failed check to be retried', async () => {
+    await openSpeech()
+    expect(host.textContent).toContain('No speech models found')
+    const checkAgain = () => [...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Check again')!
+    let rejectCheck!: (reason: Error) => void
+    mocks.invoke.mockImplementationOnce(() => new Promise((_, reject) => { rejectCheck = reject }))
+    await act(async () => checkAgain().click())
+    expect(host.textContent).toContain('Checking for speech models')
+    expect(host.textContent).not.toContain('No speech models found')
+    await act(async () => rejectCheck(new Error('Service unavailable')))
+    expect(host.querySelector('.speech-catalog-status [role="alert"]')?.textContent).toContain('Service unavailable')
+    await act(async () => checkAgain().click())
+    expect(host.textContent).toContain('No speech models found')
+  })
+
   it('lists Whistle with its small size next to Parakeet, which stays the recommended default', async () => {
     await openCatalogue({ 'parakeet-tdt-0.6b-v3-int8': true })
     expect([...host.querySelectorAll('.speech-model-row .settings-row-title strong')].map((node) => node.textContent?.replace('Recommended', ''))).toEqual(['Parakeet TDT v3', 'Whistle'])

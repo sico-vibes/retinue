@@ -2334,6 +2334,19 @@ pub fn validate_lanes(v: &Value) -> Result<Value, StorageError> {
     Ok(json!({"version": 1, "lanes": lanes}))
 }
 
+/// A font setting is empty (the look's default), a bundled font id, or an installed
+/// family name stored as the font-family string itself (owner, 10 December 2026).
+/// The last form is held to characters a Windows font family uses, so a restored
+/// backup can never carry a quote or a declaration break into the style sheet.
+pub fn valid_font_setting(value:&str)->bool{
+    if value.is_empty(){return true}
+    if value.len()<=40 && value.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b==b'-'){return true}
+    value.chars().count()<=80
+        && value.trim()==value
+        && value.chars().next().is_some_and(|first| first.is_alphanumeric())
+        && value.chars().all(|c| c.is_alphanumeric() || matches!(c,' ' | '-' | '.' | '&' | '\'' | '(' | ')' | '+' | ',' | ':'))
+}
+
 /// The value validation a setting must pass before it is written. Shared by
 /// `settings.set` and the backup importer, so a restored value is held to
 /// exactly the same rules as one the user typed.
@@ -2355,11 +2368,20 @@ fn validate_setting_value(k:&str,v:&Value)->Result<(),StorageError>{
     if k=="appearance.style" && !v.as_str().is_some_and(|s| ["haze","stone"].contains(&s)){return Err(StorageError::InvalidAgent)}
     if k=="appearance.wallpaper" && !v.as_str().is_some_and(|s| ["lake","dusk","bloom","sand","custom"].contains(&s)){return Err(StorageError::InvalidAgent)}
     if k=="appearance.glass" && !v.as_str().is_some_and(|s| ["solid","balanced","clear"].contains(&s)){return Err(StorageError::InvalidAgent)}
-    if matches!(k,"appearance.font" | "appearance.monoFont") && !v.as_str().is_some_and(|s| s.is_empty() || (s.len()<=40 && s.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c==b'-'))){return Err(StorageError::InvalidAgent)}
+    if matches!(k,"appearance.font" | "appearance.monoFont") && !v.as_str().is_some_and(valid_font_setting){return Err(StorageError::InvalidAgent)}
     if k=="appearance.accent" && !v.as_str().is_some_and(|s| s.is_empty() || (s.len()==7 && s.starts_with('#') && s[1..].chars().all(|c| c.is_ascii_hexdigit()))){return Err(StorageError::InvalidAgent)}
     if k=="appearance.density" && !v.as_str().is_some_and(|s| ["compact","default","roomy"].contains(&s)){return Err(StorageError::InvalidAgent)}
     // Haze's corner size (29 November 2026): a preset, or a custom radius from 0 to 24 px.
     if k=="appearance.corners" && !(v.as_str().is_some_and(|s| ["round","soft","sharp","flat"].contains(&s)) || v.as_u64().is_some_and(|px| px<=24)){return Err(StorageError::InvalidAgent)}
+    // Installable themes and the modular look (owner, 10 December 2026). The window checks every token and the CSS
+    // of a theme again before it applies one; here the shape and the size are held.
+    if k=="appearance.themes" && !valid_theme_packs(v){return Err(StorageError::InvalidAgent)}
+    if k=="appearance.themePack" && !v.as_str().is_some_and(|s| s.is_empty() || valid_theme_id(s)){return Err(StorageError::InvalidAgent)}
+    if k=="appearance.motion" && !v.as_str().is_some_and(|s| ["reduced","slow","default","fast"].contains(&s)){return Err(StorageError::InvalidAgent)}
+    if matches!(k,"appearance.iconPack"|"appearance.iconPackNav") && !v.as_str().is_some_and(|s| {
+        ["lucide","kubai-color","kubai-line","phosphor","tabler"].contains(&s) || (k=="appearance.iconPackNav" && s.is_empty())
+    }) { return Err(StorageError::InvalidAgent) }
+    if k=="appearance.headingFont" && !v.as_str().is_some_and(valid_font_setting){return Err(StorageError::InvalidAgent)}
     if k=="hints.seen" && !valid_hints_seen(v){return Err(StorageError::InvalidAgent)}
     if k=="onboarding.tour" && !valid_tour_state(v){return Err(StorageError::InvalidAgent)}
     if k=="companion.focusMode" && !v.is_boolean(){return Err(StorageError::InvalidAgent)}
@@ -8827,6 +8849,68 @@ fn memory_identical(existing: &Value, scope: &str, scope_id: Option<&str>, kind:
         && existing["reviewed"].as_bool() == Some(reviewed)
 }
 
+/// A theme id: `[a-z0-9][a-z0-9-]{0,39}`.
+fn valid_theme_id(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 40
+        && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
+        && bytes.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+}
+
+/// Installed themes (`appearance.themes`): at most 12 `retinue-theme` packages with distinct ids, 512 KB in all.
+fn valid_theme_packs(value: &Value) -> bool {
+    let Some(items) = value.as_array() else { return false; };
+    if items.len() > 12 || value.to_string().len() > 512 * 1024 { return false; }
+    let mut ids = std::collections::HashSet::new();
+    items.iter().all(|item| {
+        item["format"].as_str() == Some("retinue-theme")
+            && item["version"].as_u64() == Some(1)
+            && item["name"].as_str().is_some_and(|name| !name.trim().is_empty() && name.chars().count() <= 60)
+            && item["tokens"].is_object()
+            && (item["css"].is_null() || item["css"].as_str().is_some_and(|css| css.len() <= 64 * 1024))
+            && item["id"].as_str().is_some_and(|id| valid_theme_id(id) && ids.insert(id.to_string()))
+    })
+}
+
+#[cfg(test)]
+mod theme_pack_tests {
+    use super::{valid_theme_id, valid_theme_packs, validate_setting_value};
+    use serde_json::json;
+
+    #[test]
+    fn appearance_icon_packs_use_known_ids_and_allow_navigation_to_inherit() {
+        for key in ["appearance.iconPack", "appearance.iconPackNav"] {
+            for id in ["lucide", "kubai-color", "kubai-line", "phosphor", "tabler"] {
+                assert!(validate_setting_value(key, &json!(id)).is_ok(), "{key}: {id}");
+            }
+            for invalid in [json!("custom"), json!(12), json!(null)] {
+                assert!(validate_setting_value(key, &invalid).is_err(), "{key}: {invalid}");
+            }
+        }
+        assert!(validate_setting_value("appearance.iconPackNav", &json!("")).is_ok());
+        assert!(validate_setting_value("appearance.iconPack", &json!("")).is_err());
+    }
+
+    #[test]
+    fn theme_packages_keep_their_shape_and_size() {
+        let pack = |id: &str| json!({ "format": "retinue-theme", "version": 1, "id": id, "name": "Night", "base": "stone", "tokens": {} });
+        assert!(valid_theme_packs(&json!([pack("night"), pack("day")])));
+        assert!(valid_theme_packs(&json!([])));
+        assert!(!valid_theme_packs(&json!([pack("night"), pack("night")])), "ids are distinct");
+        assert!(!valid_theme_packs(&json!([pack("Night")])), "ids are lowercase");
+        assert!(!valid_theme_packs(&json!([{ "format": "t3", "version": 1, "id": "a", "name": "A", "tokens": {} }])));
+        assert!(!valid_theme_packs(&json!((0..13).map(|n| pack(&format!("t{n}"))).collect::<Vec<_>>())), "at most 12");
+        let mut big = pack("big");
+        big["css"] = json!("x".repeat(64 * 1024 + 1));
+        assert!(!valid_theme_packs(&json!([big])), "css is capped");
+        let mut not_text = pack("odd");
+        not_text["css"] = json!(7);
+        assert!(!valid_theme_packs(&json!([not_text])), "css is text");
+        assert!(valid_theme_id("library") && !valid_theme_id("-x") && !valid_theme_id(""));
+    }
+}
+
 /// Hint ids: `[a-z0-9._-]{1,48}`, at most 64 kept, oldest dropped by the caller.
 fn valid_hints_seen(value: &Value) -> bool {
     let Some(items) = value.as_array() else { return false; };
@@ -9989,8 +10073,8 @@ mod tests {
         assert!(validate_setting_value("appearance.style", &json!("frost")).is_err());
         for wallpaper in ["lake", "dusk", "bloom", "sand", "custom"] { assert!(validate_setting_value("appearance.wallpaper", &json!(wallpaper)).is_ok()); }
         for glass in ["solid", "balanced", "clear"] { assert!(validate_setting_value("appearance.glass", &json!(glass)).is_ok()); }
-        for key in ["appearance.font", "appearance.monoFont"] { for font in ["", "space-grotesk", "jersey-10"] { assert!(validate_setting_value(key, &json!(font)).is_ok()); } }
-        for (key, value) in [("appearance.style", json!("unknown")), ("appearance.wallpaper", json!("nope")), ("appearance.glass", json!("opaque")), ("appearance.font", json!("Font Name")), ("appearance.monoFont", json!("_bad")), ("appearance.font", json!("x".repeat(41)))] { assert!(validate_setting_value(key, &value).is_err(), "{key}: {value}"); }
+        for key in ["appearance.font", "appearance.monoFont", "appearance.headingFont"] { for font in ["", "space-grotesk", "jersey-10", "Segoe UI", "Noto Sans JP", "Cascadia Mono"] { assert!(validate_setting_value(key, &json!(font)).is_ok(), "{key}: {font}"); } }
+        for (key, value) in [("appearance.style", json!("unknown")), ("appearance.wallpaper", json!("nope")), ("appearance.glass", json!("opaque")), ("appearance.font", json!("Font!Name")), ("appearance.monoFont", json!("_bad")), ("appearance.font", json!("Bad\"Font")), ("appearance.font", json!("x".repeat(81)))] { assert!(validate_setting_value(key, &value).is_err(), "{key}: {value}"); }
     }
     /// Phase 1, Lane B: the storage validator holds the new keys to the same rule
     /// the daemon does, because a backup restore goes through it.

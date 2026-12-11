@@ -112,3 +112,11 @@
   .analytics-leader-row { grid-template-columns: minmax(0, 1fr) auto; padding: 8px 0; }
   .analytics-leader-track { grid-row: 2; grid-column: 1 / -1; }
 }
+/* The value axis (owner, 10 December 2026): labels in a gutter on the left, each on the line it names; a dashed gridline
+   per tick and a solid baseline at 0; the dates sit under the bars only. */
+.analytics-plot { grid-template-columns: auto minmax(0, 1fr); column-gap: 10px; row-gap: 8px; }
+.analytics-plot > .analytics-axis { grid-column: 2; }
+.analytics-scale { position: relative; min-width: 3.4em; text-align: right; grid-row: 1; color: var(--text-3); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
+.analytics-scale span { position: absolute; right: 0; transform: translateY(-50%); line-height: 1; white-space: nowrap; }
+.analytics-chart .analytics-baseline { stroke: var(--line-strong); }
+.analytics-chart .analytics-rule { stroke: var(--line); stroke-dasharray: 3 4; }

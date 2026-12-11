@@ -69,13 +69,13 @@ describe('General settings mounted controls', () => {
     expect(host.textContent).not.toContain('Look options')
     // Each font list opens from its row.
     await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label^="Interface font"]')!.click() })
-    const font = [...host.querySelectorAll<HTMLButtonElement>('.font-options button')].find((button) => button.textContent === 'Geist')
+    const font = [...host.querySelectorAll<HTMLButtonElement>('.font-row')].find((button) => button.querySelector('.font-row-name')?.textContent === 'Geist')
     await act(async () => { font?.click(); await Promise.resolve() })
     expect(mocks.rpc).toHaveBeenCalledWith('settings.set', { key: 'appearance.font', value: 'geist' })
     expect(localCache.get('retinue.font')).toBe('geist')
     await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label^="Code font"]')!.click() })
     const codeSearch = host.querySelector<HTMLInputElement>('[aria-label="Search code fonts"]')!
-    const codeChoices = codeSearch.parentElement!.querySelector('.font-options')!.textContent ?? ''
+    const codeChoices = codeSearch.closest('.font-choice')!.querySelector('.font-list')!.textContent ?? ''
     expect(codeChoices).toContain('JetBrains Mono')
     expect(codeChoices).not.toContain('IBM Plex Sans')
   })

@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import ts from 'typescript'
 import { demoEntries } from './demoRegistry'
 import { undemoedRpcs } from './demoCoverageAllowlist'
+import { ICON_PACKS } from '../ui/icons/iconPackIds'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const read = (path: string) => readFileSync(join(root, path), 'utf8')
@@ -25,6 +26,21 @@ function productionSources(dir: string): string[] {
 }
 
 describe('preview demo coverage', () => {
+  it('registers every icon pack, mixed navigation, reduced motion and the save error', () => {
+    const paramsFor = (id: string) => {
+      const entry = demoEntries.find((candidate) => candidate.id === id)
+      expect(entry, id).toBeDefined()
+      return new URL(entry!.url, 'http://preview.test').searchParams
+    }
+    for (const { id } of ICON_PACKS) expect(paramsFor(`icons-${id}`).get('icons')).toBe(id)
+    const mixed = paramsFor('icons-mixed')
+    expect(mixed.get('icons')).toBe('kubai-color')
+    expect(mixed.get('icons-nav')).toBe('tabler')
+    expect(paramsFor('icons-picker').get('open')).toBe('settings:Appearance')
+    expect(paramsFor('icons-picker').get('icons-nav')).toBe('tabler')
+    expect(paramsFor('icons-reduced-motion').get('motion')).toBe('reduced')
+    expect(paramsFor('icons-save-error').get('demo-rpc-error')).toBe('settings.set')
+  })
   it('registers every code recognized by production error copy', () => {
     const codes = new Set<string>()
     walk(source('ui/errorCopy.ts'), (node) => {

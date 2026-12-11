@@ -1,4 +1,5 @@
 import type { SharedSettings } from '../ui/ProjectSettingsDialog'
+import { ICON_PACK_KEY, ICON_PACK_NAV_KEY, isIconPack } from '../ui/icons/iconPackIds'
 import { previewBackdrop } from './frameState'
 import { clipboardReadFailures, pairingFailures, scaffoldFailures, workflowError } from './demoWorkflowErrors'
 import type { Connector, ConnectorSignIn } from '../ui/ConnectorsPage'
@@ -32,6 +33,9 @@ import type { RemoteMethod, RemoteStatus, RemoteTailscaleState } from '../remote
 import { createRemoteSimulator } from './remoteFixture'
 import { SCENE_SESSION_ID, sceneFor } from './fixtureScenes'
 import type { RemoteSeed } from './remoteFixture'
+import { FEATURED_THEMES } from '../ui/themePacks'
+import { setThinkingLoaderOverride } from '../ui/turnIndicators'
+import { isThinkingLoaderId } from '../ui/kits/amicro/thinking-loaders/ids'
 
 type Unlisten = () => void
 const noop: Unlisten = () => undefined
@@ -52,6 +56,11 @@ function seedPreviewWeb() {
 }
 const pendingDeletes = new Map<string, { deadline: number; timer: number; archived: boolean }>()
 const fixtureSettings: Record<string, unknown> = { 'notifications.enabled': true, 'claude.enableWorkflows': true, ...(new URLSearchParams(location.search).has('providers-off') ? { 'runtimes.disabled': ['antigravity', 'grok'] } : {}) }
+const initialIconFlags = new URLSearchParams(location.search)
+const contentIcons = initialIconFlags.get('icons')
+const navigationIcons = initialIconFlags.get('icons-nav')
+if (isIconPack(contentIcons)) fixtureSettings[ICON_PACK_KEY] = contentIcons
+if (isIconPack(navigationIcons)) fixtureSettings[ICON_PACK_NAV_KEY] = navigationIcons
 const daemonListeners = new Set<(event: DaemonEvent) => void>()
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
 const flags = () => new URLSearchParams(location.search)
@@ -110,7 +119,10 @@ const fixtureQueues: Record<string, { items: Array<Record<string, unknown>>; pau
 /** Preview-only automations and their runs. */
 const fixtureAutomations: Array<Record<string, unknown>> = []
 /** Preview-only memory notes. */
-const fixtureMemory: Array<Record<string, unknown>> = []
+const fixtureMemory: Array<Record<string, unknown>> = flags().get('demo-memory') === 'notes' ? [
+  { id: 'memory-review', title: 'Confirm the migration checklist before the next customer rollout', body: 'Review the rollback plan and assign someone to verify the deployment after the window closes.', kind: 'procedure', origin: 'agent', reviewed: false, pinned: false },
+  { id: 'memory-saved', title: 'Record decisions alongside the project', body: 'Keep the decision and its reason together in the project notes.', kind: 'preference', origin: 'user', reviewed: true, pinned: true },
+].map((note) => ({ ...note, scope: 'shared', scopeId: null, tags: [], importance: 50, version: 1, updatedAt: '2026-12-10T10:00:00Z', deletedAt: null })) : []
 const fixtureSkills: Array<Record<string, unknown>> = [
   { name: 'pdf', description: 'Read, fill and merge PDF files. Use when a task mentions a PDF form or document.', source: 'claude', sourcePath: null, contentSha256: 'a1', enabled: true, fileCount: 4, totalBytes: 18_400, importedAt: '2026-10-16T10:00:00Z', updatedAt: '2026-10-16T10:00:00Z', disabledFor: [], nativeFor: ['claude'] },
   { name: 'release-notes', description: 'Write release notes from the git log in the house style: short, plain, grouped by area.', source: 'codex', sourcePath: null, contentSha256: 'b2', enabled: true, fileCount: 1, totalBytes: 2_100, importedAt: '2026-10-16T10:00:00Z', updatedAt: '2026-10-16T10:00:00Z', disabledFor: [], nativeFor: [] },
@@ -433,11 +445,17 @@ if (!flags().has('placeholders')) {
   sessions = sessions.map((session) => swap(session) as Session)
 }
 // `?scene=<id>`: the inspector's conversations, one per state the App can show.
+const forcedLoader = flags().get('loader')
+if (isThinkingLoaderId(forcedLoader)) setThinkingLoaderOverride(forcedLoader)
 const fixtureScene = sceneFor(flags().get('scene'))
 let sceneQueueSeeded = false
 if (fixtureScene) {
   setPreviewSelection(fixtureScene.agent ?? 'agent-codex')
-  sessions.push({ id: SCENE_SESSION_ID, runtimeId: 'runtime-codex', agentId: 'agent-codex', title: fixtureScene.title ?? 'Preview', projectPath: 'C:/work/korus', state: fixtureScene.state ?? 'idle', model: 'gpt-6.1-sol', updatedAt: new Date().toISOString(), messages: fixtureScene.messages ?? [], tools: fixtureScene.tools ?? [], files: fixtureScene.files ?? [], ...fixtureScene.session } as Session)
+  const timed = flags().has('demo-live-status') && (fixtureScene.state === 'working' || fixtureScene.state === 'waiting_permission')
+  const messages = (fixtureScene.messages ?? []).map((message) => timed && message.role === 'thinking'
+    ? { ...message, status: 'streaming', createdAt: minutesAgo(.2) }
+    : message)
+  sessions.push({ id: SCENE_SESSION_ID, runtimeId: 'runtime-codex', agentId: 'agent-codex', title: fixtureScene.title ?? 'Preview', projectPath: 'C:/work/korus', state: fixtureScene.state ?? 'idle', model: 'gpt-6.1-sol', updatedAt: new Date().toISOString(), messages, tools: fixtureScene.tools ?? [], files: fixtureScene.files ?? [], ...(timed ? { turns: [{ id: 'scene-turn', state: 'working', createdAt: minutesAgo(2) }] } : {}), ...fixtureScene.session } as Session)
   for (const extra of fixtureScene.extraSessions ?? []) sessions.push(extra as unknown as Session)
 }
 // 22 November 2026: an employee whose coding agent Retinue retired (Gemini CLI). The daemon keeps its saved runtime
@@ -1042,6 +1060,17 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     if (flags().get('style')) fixtureSettings['appearance.style'] = flags().get('style')
     if (flags().get('style') && ['haze','stone'].includes(String(flags().get('style')))) localStorage.setItem('retinue.style', String(flags().get('style')))
     if (['system','dark','light'].includes(String(flags().get('theme')))) { fixtureSettings['appearance.theme'] = flags().get('theme'); try { const saved = JSON.parse(localStorage.getItem('retinue.appearance') ?? '{}'); localStorage.setItem('retinue.appearance', JSON.stringify({ ...saved, theme: flags().get('theme') })) } catch {} }
+    // ?theme-pack=library installs and applies the experimental Library theme; ?theme-pack=available only lists it;
+    // ?motion=fast|slow|reduced sets the animation speed (10 December 2026).
+    const themePackFlag = flags().get('theme-pack')
+    if (themePackFlag) {
+      const featured = FEATURED_THEMES.find((pack) => pack.id === themePackFlag)
+      fixtureSettings['appearance.themes'] = featured ? [featured] : []
+      fixtureSettings['appearance.themePack'] = featured ? featured.id : ''
+      if (featured) { fixtureSettings['appearance.style'] = featured.base; if (featured.defaults?.corners !== undefined) fixtureSettings['appearance.corners'] = featured.defaults.corners; if (featured.defaults?.font) fixtureSettings['appearance.font'] = featured.defaults.font; if (featured.defaults?.monoFont) fixtureSettings['appearance.monoFont'] = featured.defaults.monoFont }
+    }
+    if (['reduced', 'slow', 'default', 'fast'].includes(String(flags().get('motion')))) fixtureSettings['appearance.motion'] = flags().get('motion')
+    if (['follow', 'random', 'off'].includes(String(flags().get('thinking-mode')))) fixtureSettings['appearance.thinkingLoaders'] = flags().get('thinking-mode')
     if (flags().get('accent')) fixtureSettings['appearance.accent'] = flags().get('accent')
     if (flags().get('density')) fixtureSettings['appearance.density'] = flags().get('density')
     for (const key of ['wallpaper','glass','font','monoFont']) { const value = flags().get(key); if (value) fixtureSettings[`appearance.${key}`] = value }
@@ -1187,7 +1216,7 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
   if (method === 'model.custom.save') { const model = { id: `preview-model-${fixtureCustomModels.length + 1}`, provider: String(params.provider), modelId: String(params.modelId), label: String(params.label), efforts: params.efforts as string[] }; fixtureCustomModels = [...fixtureCustomModels, model]; return { model } as T }
   if (method === 'model.custom.delete') { fixtureCustomModels = fixtureCustomModels.filter((item) => item.id !== params.id); return { ok: true } as T }
   // Preview-only vault and chat apps (docs/plans/vault-channels-pi.md). Values are never kept here either.
-  if (method.startsWith('vault.') || method.startsWith('channel.')) return previewVaultChannels(method, params) as T
+  if (method.startsWith('vault.') || method.startsWith('channel.') || method.startsWith('web.')) return previewVaultChannels(method, params) as T
   if (method.startsWith('connector.')) return previewConnectorsRpc(method, params) as T
   if (method === 'secret.list') return { secrets: fixtureSecrets } as T
   if (method === 'secret.set') { fixtureSecrets = [...fixtureSecrets.filter((item) => item.name !== params.name), { name: String(params.name), updatedAt: new Date().toISOString(), usedBy: [] }]; return { ok: true } as T }
@@ -1769,6 +1798,7 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     const find = () => fixtureMemory.find((item) => item.id === params.id)
     const secret = /(sk-[A-Za-z0-9]{8,}|ghp_|AKIA|-----BEGIN|bearer\s)/i
     if (method === 'memory.list') {
+      if (flags().get('demo-memory') === 'loading') return new Promise<T>(() => {})
       const needle = typeof params.query === 'string' ? params.query.toLowerCase() : ''
       const rows = live().filter((item) => !needle || `${item.title} ${item.body}`.toLowerCase().includes(needle))
       return { records: rows.map((item) => ({ ...item })) } as T
