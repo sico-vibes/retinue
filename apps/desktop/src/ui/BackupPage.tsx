@@ -14,7 +14,7 @@ import { reasonText } from './errorCopy'
 export type BackupPreview = Awaited<ReturnType<typeof previewBackupImport>>
 type BotChoice = 'rename' | 'replace' | 'skip'
 type SkillChoice = 'replace' | 'skip'
-export interface BackupImportResult { imported?: Partial<BackupStats>; skipped?: Partial<BackupStats>; renamed?: Array<{ from: string; to: string }> }
+export interface BackupImportResult { imported?: Partial<BackupStats>; skipped?: Partial<BackupStats>; renamed?: Array<{ from: string; to: string }>; /** The verified copy of the database taken just before the restore (10 December 2026), null for an in-memory one. */ preImportCopy?: string | null }
 
 const OPTIONAL: Array<{ key: keyof BackupInclude; label: string }> = [
   { key: 'memory', label: 'Memory notes' },
@@ -122,6 +122,7 @@ export function BackupPage({ connected }: { connected: boolean }) {
         `Restored ${statsSentence(result.imported, botWord)}.`,
         renamed.length ? `Renamed ${renamed.map((item) => `${item.from} to ${item.to}`).join(', ')}.` : '',
         skipped !== 'nothing' ? `Skipped ${skipped}.` : '',
+        typeof result.preImportCopy === 'string' && result.preImportCopy ? `Your data from before the restore is kept at ${result.preImportCopy}.` : '',
       ].filter(Boolean).join(' '))
       setPreview(null)
     } catch (reason) {

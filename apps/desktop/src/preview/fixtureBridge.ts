@@ -816,6 +816,8 @@ let fixtureAbandoned = [
   { id: 'wt-1', repo: 'C:/work/site', path: 'C:/work/site-retinue/fix-the-header', branch: 'retinue/fix-the-header', reason: 'conversation_deleted', dirtyFiles: 0, commitsAhead: 0, lastActivityAt: '2026-10-20T10:00:00Z' },
   { id: 'wt-2', repo: 'C:/work/site', path: 'C:/work/site-retinue/try-a-new-rail', branch: 'retinue/try-a-new-rail', reason: 'conversation_deleted', dirtyFiles: 2, commitsAhead: 3, lastActivityAt: '2026-10-22T10:00:00Z' },
   { id: 'wt-3', repo: 'C:/work/korus', path: 'C:/work/korus-retinue/invoice-tests', branch: 'retinue/invoice-tests', reason: 'conversation_archived', dirtyFiles: 0, commitsAhead: 1, lastActivityAt: '2026-10-25T10:00:00Z' },
+  // A copy whose git state could not be read: the daemon keeps it and the window says why (10 December 2026).
+  { id: 'wt-4', repo: 'C:/work/korus', path: 'C:/work/korus-retinue/broken-link', branch: 'retinue/broken-link', reason: 'conversation_deleted', dirtyFiles: null, commitsAhead: null, workUnknown: true, lastActivityAt: '2026-10-26T10:00:00Z' },
 ]
 let fixtureClone: { id: string; url: string; target: string; state: string; detail: string | null; project: null } | null = null
 
@@ -1793,7 +1795,7 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
       return { skill: { ...skill } } as T
     }
   }
-  if (method === 'backup.import') return { imported: { bots: 3, memory: 14, skills: 1, automations: 1, settings: 9 }, skipped: { bots: 0, memory: 0, skills: 1, automations: 0, settings: 0 }, renamed: [{ from: String(agents[0]?.name ?? 'Mochi'), to: `${String(agents[0]?.name ?? 'Mochi')} (2)` }] } as T
+  if (method === 'backup.import') return { imported: { bots: 3, memory: 14, skills: 1, automations: 1, settings: 9 }, skipped: { bots: 0, memory: 0, skills: 1, automations: 0, settings: 0 }, renamed: [{ from: String(agents[0]?.name ?? 'Mochi'), to: `${String(agents[0]?.name ?? 'Mochi')} (2)` }], preImportCopy: 'C:\Users\you\AppData\Roaming\Retinue\backups\retinue-pre-import-20261210-171500.db' } as T
   if (typeof method === 'string' && method.startsWith('memory.')) {
     const live = () => fixtureMemory.filter((item) => !item.deletedAt)
     const find = () => fixtureMemory.find((item) => item.id === params.id)
