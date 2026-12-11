@@ -704,7 +704,9 @@ async fn remove_deletes_only_the_managed_copy() {
 #[test]
 fn the_owner_of_an_install_is_read_from_its_path() {
     let root = if cfg!(windows) { "C:/Users/someone" } else { "/home/someone" };
-    let npm = PathBuf::from(format!("{root}/AppData/Roaming/npm/claude.cmd"));
+    // npm's own shape on each platform: shims beside the prefix on Windows, in
+    // `<prefix>/bin` elsewhere (a Windows path on Linux has no prefix to find).
+    let npm = PathBuf::from(if cfg!(windows) { format!("{root}/AppData/Roaming/npm/claude.cmd") } else { format!("{root}/.npm-global/bin/claude") });
     let winget = PathBuf::from(format!("{root}/AppData/Local/Microsoft/WinGet/Links/codex.exe"));
     let own = PathBuf::from(format!("{root}/.local/bin/claude"));
     let system = PathBuf::from(if cfg!(windows) { "C:/Program Files/nodejs/claude.cmd" } else { "/usr/local/lib/node_modules/claude" });
@@ -731,7 +733,7 @@ fn the_owner_of_an_install_is_read_from_its_path() {
     if retinue_runtime::resolve_command("npm").is_some() {
         assert_eq!(npm_command.refusal, None);
         let tail: Vec<&str> = npm_command.args.iter().map(String::as_str).rev().take(6).collect::<Vec<_>>().into_iter().rev().collect();
-        let prefix = npm.parent().unwrap().to_string_lossy().into_owned();
+        let prefix = if cfg!(windows) { npm.parent() } else { npm.parent().and_then(std::path::Path::parent) }.unwrap().to_string_lossy().into_owned();
         assert_eq!(tail, vec!["install", "-g", "--prefix", prefix.as_str(), "--allow-scripts=@anthropic-ai/claude-code", "@anthropic-ai/claude-code@latest"]);
     } else {
         assert!(npm_command.refusal.is_some_and(|sentence| sentence.contains("npm")));
@@ -765,7 +767,10 @@ fn an_npm_shim_is_classified_where_path_found_it_not_where_node_lives() {
     assert_eq!(agent_install::classify(&shim), "npm");
     assert_eq!(agent_install::classify(&node), "system", "what a shim launches says nothing about who installed the CLI");
     let row = agent_install::ROWS.iter().find(|row| row.provider == "codex").unwrap();
-    let command = agent_install::adopt_command(row, &shim);
+    // The update plan is built from the platform's own shim shape: npm's shims
+    // live in `<prefix>/bin` outside Windows.
+    let found = if cfg!(windows) { shim.clone() } else { PathBuf::from("/home/someone/.npm-global/bin/codex") };
+    let command = agent_install::adopt_command(row, &found);
     if retinue_runtime::resolve_command("npm").is_some() {
         assert_eq!(command.refusal, None, "an npm install of Codex is updated with npm");
         assert!(command.args.iter().any(|arg| arg == "@openai/codex@latest"), "{:?}", command.args);
