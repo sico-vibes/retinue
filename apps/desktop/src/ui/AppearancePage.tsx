@@ -14,7 +14,7 @@ import { applyAppearance, type ThemeChoice, type TextSizeChoice } from './appear
 import { SegmentedControl } from './SegmentedControl'
 import { setDensity as updateDensity, useDensity } from './uiPrefs'
 import { CORNER_MAX, CORNER_PRESETS, cornerPx, setCorners, useCorners, type CornerPreset } from './corners'
-import { MotionSettings, ThemePackSettings } from './ThemePackSettings'
+import { MotionSettings, ThemePackSettings, ThinkingLoaderSettings } from './ThemePackSettings'
 import { useThemePacks } from './themePacks'
 import { applyHeadingFont } from './fonts'
 import { FlairBanner } from './FlairBanner'
@@ -69,6 +69,7 @@ export function AppearancePage() {
     {style === 'haze' && <ChatBackgroundSettings />}
     <div ref={textSection} className="appearance-text-section"><SettingsGroup title="Text and spacing">{picker('ui')}{picker('heading')}{picker('mono')}<SettingsRow label="Text size"><SegmentedControl label="Text size" value={textSize} options={([{ value:'small',label:'Small' },{ value:'default',label:'Default' },{ value:'large',label:'Large' },{ value:'larger',label:'Larger' }] as const)} onChange={async (id) => { await save('appearance.textSize',id); setTextSize(id); try { localStorage.setItem('retinue.appearance', JSON.stringify({ ...savedAppearance(), textSize:id })) } catch { /* The daemon remains the persisted source. */ } applyAppearance(document.documentElement, themeChoice, id) }} /></SettingsRow><SettingsRow label="Density"><SegmentedControl label="Density" value={density} options={([{value:'compact',label:'Compact'},{value:'default',label:'Default'},{value:'roomy',label:'Roomy'}] as const)} onChange={async (id) => { await save('appearance.density',id); updateDensity(id) }} /></SettingsRow></SettingsGroup></div>
     <MotionSettings />
+    <ThinkingLoaderSettings />
   </div>
 }
 

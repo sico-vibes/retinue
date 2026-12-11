@@ -1,22 +1,28 @@
 import { describe, expect, it } from 'vitest'
-import { composerPillFor, reasoningIndicatorFor } from './turnIndicators'
+import { composerPillFor, reasoningIndicatorFor, thinkingLoaderFor, thinkingLoaderForTurn } from './turnIndicators'
+import { THINKING_LOADER_IDS } from './kits/amicro/thinking-loaders/ids'
 import type { Session } from '../types'
 
 const start = '2026-12-10T16:00:00Z'
 const now = Date.parse('2026-12-10T16:01:05Z')
 const turn = { id: 'current', state: 'working', createdAt: start }
 const thought = { role: 'reasoning', turnId: 'current', status: 'streaming', content: 'Checking the input.', createdAt: '2026-12-10T16:01:00Z' }
-const working: Pick<Session, 'state' | 'turns' | 'messages'> = { state: 'working', turns: [turn], messages: [] }
+const working: Pick<Session, 'state' | 'turns' | 'messages' | 'tools'> = { state: 'working', turns: [turn], messages: [] }
+const command = [{ id: 'tool-1', kind: 'commandExecution', title: 'npm test', state: 'running', detail: { command: 'npm test' } }]
 
 describe('composerPillFor', () => {
   it('shows elapsed turn time for working, thinking, and waiting for the owner', () => {
-    expect(composerPillFor(working, now)).toEqual({ state: 'working', seconds: 65 })
-    expect(composerPillFor({ ...working, messages: [thought] }, now)).toEqual({ state: 'thinking', seconds: 65 })
-    expect(composerPillFor({ ...working, state: 'waiting_permission', messages: [thought] }, now)).toEqual({ state: 'waiting', seconds: 65 })
+    expect(composerPillFor(working, now)).toMatchObject({ state: 'working', seconds: 65, activity: 'working', turnId: 'current' })
+    expect(composerPillFor({ ...working, messages: [thought] }, now)).toMatchObject({ state: 'thinking', seconds: 65, activity: 'thinking' })
+    expect(composerPillFor({ ...working, state: 'waiting_permission', messages: [thought] }, now)).toMatchObject({ state: 'waiting', seconds: 65, activity: 'waiting' })
+  })
+
+  it('names the kind of step a running tool is, from the daemon record', () => {
+    expect(composerPillFor({ ...working, tools: command as unknown as Session['tools'] }, now)?.activity).toBe('command')
   })
 
   it('allows an observed zero seconds and refuses an absent, invalid, or future clock', () => {
-    expect(composerPillFor(working, Date.parse(start))).toEqual({ state: 'working', seconds: 0 })
+    expect(composerPillFor(working, Date.parse(start))).toMatchObject({ state: 'working', seconds: 0 })
     for (const createdAt of [undefined, 'bad time', '2026-12-10T16:02:00Z']) {
       expect(composerPillFor({ ...working, turns: [{ ...turn, createdAt }] }, now)).toBeNull()
     }
@@ -57,5 +63,25 @@ describe('reasoningIndicatorFor', () => {
     for (const state of ['waiting_permission', 'idle', 'completed', 'cancelling']) {
       expect(reasoningIndicatorFor({ ...working, state, messages: [thought] }, turn.id, now)).toBeNull()
     }
+  })
+})
+
+describe('thinking loaders', () => {
+  it('gives a turn the same one of the ten marks every time', () => {
+    for (const id of ['current', 'scene-turn', 'turn-42', 'a'.repeat(200)]) {
+      expect(thinkingLoaderForTurn(id)).toBe(thinkingLoaderForTurn(id))
+      expect(THINKING_LOADER_IDS).toContain(thinkingLoaderForTurn(id))
+    }
+    const spread = new Set(Array.from({ length: 40 }, (_, index) => thinkingLoaderForTurn(`turn-${index}`)))
+    expect(spread.size).toBeGreaterThan(3)
+  })
+
+  it('follows the real state, seeds per turn, or draws nothing when off', () => {
+    expect(thinkingLoaderFor('follow', 'command', 'current')).toBe('bars')
+    expect(thinkingLoaderFor('follow', 'read', 'current')).toBe('lines')
+    expect(thinkingLoaderFor('follow', 'waiting', 'current')).toBe('breathe')
+    expect(thinkingLoaderFor('random', 'working', 'current')).toBe(thinkingLoaderForTurn('current'))
+    expect(thinkingLoaderFor('random', 'working', null)).toBeNull()
+    expect(thinkingLoaderFor('off', 'command', 'current')).toBeNull()
   })
 })

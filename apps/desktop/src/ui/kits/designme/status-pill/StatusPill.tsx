@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { cx } from '../lib/cx';
 import { useIsoLayoutEffect, useReducedMotion } from '../lib/hooks';
 import { Icon } from '../lib/icons';
@@ -24,6 +24,10 @@ export interface StatusPillProps {
   progress?: number;
   /** pill hugs its content, bar is taller and leaves room for the progress track */
   variant?: 'pill' | 'bar';
+  /** Retinue: a mark to draw instead of the built-in glyph (the thinking loaders). */
+  mark?: ReactNode;
+  /** Retinue: ids the mark so a change crossfades, like a state change. */
+  markKey?: string;
   className?: string;
 }
 
@@ -45,7 +49,7 @@ export function StatusPill(props: StatusPillProps) {
   const reduce = useReducedMotion();
   // a new state, label, file or action fades the old line out before the new one comes in;
   // changes to meta, progress or the action's handler show straight away
-  const keyOf = (p: StatusPillProps) => [p.state ?? 'idle', p.label, p.file?.name ?? '', p.action?.label ?? ''].join('\u0000');
+  const keyOf = (p: StatusPillProps) => [p.state ?? 'idle', p.label, p.file?.name ?? '', p.action?.label ?? '', p.markKey ?? ''].join('\u0000');
   const key = keyOf(props);
   const [prev, setPrev] = useState(props);
   const latest = useRef(props);
@@ -95,7 +99,7 @@ export function StatusPill(props: StatusPillProps) {
     <div ref={rootRef} data-dm="" className={cx('dm-spl', shape === 'bar' && 'dm-bar', morphing && 'dm-mo', className)}>
       <div className="dm-spl-pill" style={{ width: width ?? (shape === 'bar' ? 300 : 'max-content') }}>
         <div ref={box} className={cx('dm-spl-in', (fading || morphing) && 'dm-out')}>
-          <Glyph state={state} />
+          {view.mark ?? <Glyph state={state} />}
           <span role="status" className={LIVE.includes(state) ? 'dm-shim' : state === 'idle' ? 'dm-fg2' : undefined}>{view.label}</span>
           {view.file && <span className="dm-fchip" style={{ height: 24 }}>{view.file.type && <span className={cx('dm-ft', FT[view.file.type])}>{view.file.type.toUpperCase()}</span>}{view.file.name}</span>}
           {view.meta && <span className="dm-m">{view.meta}</span>}

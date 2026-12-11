@@ -1,7 +1,27 @@
 import { useEffect, useState } from 'react'
 import type { Session } from '../types'
+import { doingNowStep, type DoingKind } from './doingNow'
+import { THINKING_LOADER_IDS, type ThinkingLoaderId } from './kits/amicro/thinking-loaders/ids'
+import type { ThinkingLoaderMode } from './thinkingPrefs'
 
-type IndicatorSession = Pick<Session, 'state' | 'turns' | 'messages'>
+type IndicatorSession = Pick<Session, 'state' | 'turns' | 'messages' | 'tools'>
+
+/** What the turn is doing: the composer's three states plus the kind of step a running tool is. */
+export type TurnActivity = 'thinking' | 'waiting' | 'working' | 'starting' | DoingKind
+
+/** The loader each real state wears when the setting follows the agent. */
+export const THINKING_LOADER_BY_ACTIVITY: Record<TurnActivity, ThinkingLoaderId> = {
+  thinking: 'pulse',
+  waiting: 'breathe',
+  working: 'sweep',
+  starting: 'pulsate',
+  command: 'bars',
+  read: 'lines',
+  edit: 'bounce',
+  search: 'ring',
+  web: 'wave',
+  tool: 'grid',
+}
 
 function activeTurn(session: IndicatorSession | null | undefined) {
   if (session?.state !== 'working' && session?.state !== 'waiting_permission') return null
@@ -27,13 +47,16 @@ function elapsedSeconds(recordedAt: unknown, now: number): number | null {
 }
 
 /** The composer shows elapsed turn time, including while a request is waiting for the owner. */
-export function composerPillFor(session: IndicatorSession | null | undefined, now: number): { state: 'working' | 'thinking' | 'waiting'; seconds: number } | null {
+export function composerPillFor(session: IndicatorSession | null | undefined, now: number): { state: 'working' | 'thinking' | 'waiting'; seconds: number; activity: TurnActivity; turnId: string } | null {
   const turn = activeTurn(session)
   if (!session || !turn) return null
   const seconds = elapsedSeconds(turn.createdAt, now)
   if (seconds === null) return null
-  const state = session.state === 'waiting_permission' ? 'waiting' : streamingThought(session, turn.id) ? 'thinking' : 'working'
-  return { state, seconds }
+  const thinking = Boolean(streamingThought(session, turn.id))
+  const step = doingNowStep(session)
+  const state = session.state === 'waiting_permission' ? 'waiting' : thinking ? 'thinking' : 'working'
+  const activity: TurnActivity = state === 'waiting' ? 'waiting' : thinking ? 'thinking' : step?.kind ?? 'working'
+  return { state, seconds, activity, turnId: turn.id }
 }
 
 /** The reasoning header needs the current turn's live, timestamped thought and visible copy. */
@@ -42,6 +65,28 @@ export function reasoningIndicatorFor(session: IndicatorSession | null | undefin
   const thought = streamingThought(session, turnId)
   if (!(thought?.content ?? thought?.text)?.trim()) return null
   return elapsedSeconds(thought?.createdAt, now)
+}
+
+/**
+ * One of the ten loaders for a turn id, the same for that turn every time. A small FNV-1a hash,
+ * so a resumed or re-rendered prompt keeps its mark and two prompts usually differ.
+ */
+export function thinkingLoaderForTurn(turnId: string): ThinkingLoaderId {
+  let hash = 2166136261
+  for (let index = 0; index < turnId.length; index += 1) { hash ^= turnId.charCodeAt(index); hash = Math.imul(hash, 16777619) }
+  return THINKING_LOADER_IDS[(hash >>> 0) % THINKING_LOADER_IDS.length]!
+}
+
+let forcedLoader: ThinkingLoaderId | null = null
+/** Preview only: show one loader whatever the mode, so each pick can be inspected. */
+export function setThinkingLoaderOverride(id: ThinkingLoaderId | null) { forcedLoader = id }
+
+/** The mark for this mode and state, or null when the setting is off. */
+export function thinkingLoaderFor(mode: ThinkingLoaderMode, activity: TurnActivity, turnId: string | null | undefined): ThinkingLoaderId | null {
+  if (mode === 'off') return null
+  if (forcedLoader) return forcedLoader
+  if (mode === 'random') return turnId ? thinkingLoaderForTurn(turnId) : null
+  return THINKING_LOADER_BY_ACTIVITY[activity]
 }
 
 export function useIndicatorClock(enabled: boolean): number {

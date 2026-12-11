@@ -7,11 +7,13 @@ import type { QueuedPrompt, Session } from '../types'
 import { moveMenuFocus, usePopoverDismiss } from './ComposerControls'
 import { SEND_LATER_MAX_MS, SEND_LATER_MIN_MS, describeDue, queueRowText, sendLaterPresets, toLocalInputValue } from './queueFormat'
 import { useThemePacks } from './themePacks'
-import { composerPillFor, useIndicatorClock } from './turnIndicators'
+import { composerPillFor, thinkingLoaderFor, useIndicatorClock } from './turnIndicators'
+import { useThinkingLoaders } from './thinkingPrefs'
 import './designmeScope.css'
 import './turnIndicators.css'
 
 const StatusPill = lazy(() => import('./kits/designme/status-pill/StatusPill').then((module) => ({ default: module.StatusPill })))
+const ThinkingLoader = lazy(() => import('./kits/amicro/thinking-loaders/ThinkingLoaders').then((module) => ({ default: module.ThinkingLoader })))
 const ACTIVITY_LABELS = { working: 'Working', thinking: 'Thinking', waiting: 'Waiting for you' } as const
 
 const VISIBLE_ROWS = 3
@@ -193,9 +195,11 @@ export function ComposerStatus({ items, paused, sessionBusy, notice, queueError,
   onResume: () => void
 }) {
   const { active } = useThemePacks()
+  const loaderMode = useThinkingLoaders()
   const trackActivity = !!active && (activitySession?.state === 'working' || activitySession?.state === 'waiting_permission')
   const activityNow = useIndicatorClock(trackActivity)
   const activity = trackActivity ? composerPillFor(activitySession, activityNow) : null
+  const loader = activity ? thinkingLoaderFor(loaderMode, activity.activity, activity.turnId) : null
   const failed = items.filter((item) => item.status === 'failed').length
   const retrying = items.some((item) => item.kind === 'retry')
   const interrupt = sessionBusy && onInterrupt && !editing
@@ -206,8 +210,8 @@ export function ComposerStatus({ items, paused, sessionBusy, notice, queueError,
   return <div className="composer-status" role="group" aria-label="Delivery status">
     {line && <div className="composer-status-line">
       {activity && <Suspense fallback={null}>
-        <div className="composer-live-status dm-retinue" data-style="studio" data-activity={activity.state}>
-          <StatusPill key={activity.state} state={activity.state} label={ACTIVITY_LABELS[activity.state]} meta={`${activity.seconds}s into turn`} />
+        <div className="composer-live-status dm-retinue" data-style="studio" data-activity={activity.activity}>
+          <StatusPill state={activity.state} label={ACTIVITY_LABELS[activity.state]} meta={`${activity.seconds}s into turn`} mark={loader ? <ThinkingLoader id={loader} /> : undefined} markKey={loader ?? ''} />
         </div>
       </Suspense>}
       {limit && <span className="composer-status-limit" role="status"><b>Usage limit</b> · {limit.at ? `${armed ? 'resumes' : 'resets'} ${limit.at}` : 'reset time unknown'}{limit.snoozed ? ' · snoozed' : ''}</span>}

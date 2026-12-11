@@ -225,7 +225,7 @@ function ReasoningIndicator({ session, turnId }: { session: Session; turnId: str
   const fallback = <Brain size={12} aria-hidden="true" />
   if (seconds === null) return fallback
   return <Suspense fallback={fallback}><span className="reasoning-live-indicator dm-retinue" data-style="studio">
-    <ThinkingStates inline current={0} seconds={seconds} />
+    <ThinkingStates inline current={0} seconds={seconds} mark={null} />
   </span></Suspense>
 }
 

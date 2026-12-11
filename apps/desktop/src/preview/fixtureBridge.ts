@@ -34,6 +34,8 @@ import { createRemoteSimulator } from './remoteFixture'
 import { SCENE_SESSION_ID, sceneFor } from './fixtureScenes'
 import type { RemoteSeed } from './remoteFixture'
 import { FEATURED_THEMES } from '../ui/themePacks'
+import { setThinkingLoaderOverride } from '../ui/turnIndicators'
+import { isThinkingLoaderId } from '../ui/kits/amicro/thinking-loaders/ids'
 
 type Unlisten = () => void
 const noop: Unlisten = () => undefined
@@ -443,6 +445,8 @@ if (!flags().has('placeholders')) {
   sessions = sessions.map((session) => swap(session) as Session)
 }
 // `?scene=<id>`: the inspector's conversations, one per state the App can show.
+const forcedLoader = flags().get('loader')
+if (isThinkingLoaderId(forcedLoader)) setThinkingLoaderOverride(forcedLoader)
 const fixtureScene = sceneFor(flags().get('scene'))
 let sceneQueueSeeded = false
 if (fixtureScene) {
@@ -1066,6 +1070,7 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
       if (featured) { fixtureSettings['appearance.style'] = featured.base; if (featured.defaults?.corners !== undefined) fixtureSettings['appearance.corners'] = featured.defaults.corners; if (featured.defaults?.font) fixtureSettings['appearance.font'] = featured.defaults.font; if (featured.defaults?.monoFont) fixtureSettings['appearance.monoFont'] = featured.defaults.monoFont }
     }
     if (['reduced', 'slow', 'default', 'fast'].includes(String(flags().get('motion')))) fixtureSettings['appearance.motion'] = flags().get('motion')
+    if (['follow', 'random', 'off'].includes(String(flags().get('thinking-mode')))) fixtureSettings['appearance.thinkingLoaders'] = flags().get('thinking-mode')
     if (flags().get('accent')) fixtureSettings['appearance.accent'] = flags().get('accent')
     if (flags().get('density')) fixtureSettings['appearance.density'] = flags().get('density')
     for (const key of ['wallpaper','glass','font','monoFont']) { const value = flags().get(key); if (value) fixtureSettings[`appearance.${key}`] = value }

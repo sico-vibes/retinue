@@ -1,6 +1,7 @@
 import { clipboardReadFailures, dictationReasons, pairingFailures, scaffoldFailures, workflowRpcErrors } from './demoWorkflowErrors'
 import { GROUPS, type Step } from './inspector/scenarios'
 import { ICON_PACKS } from '../ui/icons/iconPackIds'
+import { THINKING_LOADER_IDS, THINKING_LOADER_LABELS } from '../ui/kits/amicro/thinking-loaders/ids'
 
 export type DemoEntry = {
   id: string
@@ -352,6 +353,11 @@ export const demoEntries: readonly DemoEntry[] = [
   demo('fonts-no-results', 'Appearance', 'Font picker: no fonts match a search', settings('Appearance', '&demo-fonts=installed'), [tap('[aria-label^="Interface font"]'), { type: ['.font-search', 'missing font'] }]),
   demo('fonts-symbol', 'Appearance', 'Font picker: a symbol font shows its name in the UI font and a sample', settings('Appearance', '&demo-fonts=installed'), [tap('[aria-label^="Interface font"]'), { type: ['.font-search', 'wingdings'] }]),
   demo('fonts-unavailable', 'Appearance', 'Font picker: installed fonts are not available', settings('Appearance', '&demo-fonts=denied'), [tap('[aria-label^="Interface font"]')]),
+  // Thinking loaders under the Library theme (owner, 11 December 2026): each pick, then both modes.
+  ...THINKING_LOADER_IDS.map((id): DemoEntry => demo(`thinking-loader-${id}`, 'Appearance', `Thinking loader: ${THINKING_LOADER_LABELS[id]}`, `${conversation}&theme-pack=library&demo-live-status&scene=working&loader=${id}`)),
+  demo('thinking-mode-follow', 'Appearance', 'Thinking loader follows the agent (a running command shows the bar cascade)', `${conversation}&theme-pack=library&demo-live-status&scene=working&thinking-mode=follow`),
+  demo('thinking-mode-random', 'Appearance', 'Thinking loader picked per prompt, stable for the turn', `${conversation}&theme-pack=library&demo-live-status&scene=working&thinking-mode=random`),
+  demo('thinking-mode-off', 'Appearance', 'Thinking loader off: the plain status mark', `${conversation}&theme-pack=library&demo-live-status&scene=working&thinking-mode=off`),
   ...ICON_PACKS.map(({ id, label }) => demo(`icons-${id}`, 'Appearance', `Icon pack: ${label}`, `${iconDemo}&icons=${id}`)),
   demo('icons-mixed', 'Appearance', 'Mixed icons: Tabler navigation and Kubai colour', `${iconDemo}&icons=kubai-color&icons-nav=tabler`),
   demo('icons-picker', 'Appearance', 'Icon pack picker with mixed navigation', settings('Appearance', '&accent=%235d56cc&icons=kubai-color&icons-nav=tabler'),

@@ -4,6 +4,13 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-11 · UI · A literal backspace inside a regex made every command read as a generic tool
+
+- **Symptom:** `doingNowKind` returned `tool` for a running `commandExecution` tool, so neither `WorkingMark` nor the new thinking loader ever saw `command`; the `read|view` regex beside it never matched either.
+- **Cause:** `ui/doingNow.ts` held two U+0008 characters where `\b` was intended (`/(…)/` with a literal backspace just inside each slash), so the pattern required a backspace in the text. Evidence: reading the line's char codes (`[int]$_ -eq 8`) and a failing `doingNowKind` test with a real tool record.
+- **Fix:** replaced the two characters with `\b`, and `doingNowLabel` now prefixes a shell call's own `detail.command` ("Running npm test"), which its docstring already promised. A test pins `composerPillFor` activity `command` from a `commandExecution` record.
+- **Avoid:** when a regex never matches, print the source line's char codes; a control character can hide in plain sight. A scan of `apps/desktop/src` for `[char]8` should return nothing.
+
 ## 2026-12-10 · UI · The Appearance font picker reads installed fonts only when opened
 
 - **What:** `ui/FontPicker.tsx` is the one list behind Interface, Heading and Code fonts: a searchable listbox (`Search fonts…`), a check on the stored choice, `default` on the empty value, every normal name drawn in its own face, and installed families from `ui/systemFonts.ts` after `ui/fontList.ts` dedupes by family (bundled ids win). Symbol faces (Wingdings, Webdings, Marlett, Symbol(s), Segoe MDL2/Fluent, Noto/Apple Symbols, Material Icons, Font Awesome) show the name in `--font-ui` with an `ABC` sample in the face.

@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { cx } from '../lib/cx';
 import { useReducedMotion, useSeconds } from '../lib/hooks';
 import { Swap, SwapIcon } from '../lib/motion';
@@ -22,6 +22,8 @@ export interface ThinkingStatesProps {
   seconds?: number | false;
   /** Use phrasing elements and no separate live region inside an existing reasoning line. */
   inline?: boolean;
+  /** Retinue: draw this instead of the built-in mark; `null` draws none (the activity row already has one). */
+  mark?: ReactNode;
   className?: string;
 }
 
@@ -69,7 +71,7 @@ const Mark = ({ variant }: { variant: ThinkingVariant }) => {
 };
 
 /** Six thinking indicators to pick from, each a small mark beside a status line that steps through what the agent is doing. */
-export function ThinkingStates({ variant = 'orbit', steps = ['Thinking'], current, interval = 2600, seconds, inline = false, className }: ThinkingStatesProps) {
+export function ThinkingStates({ variant = 'orbit', steps = ['Thinking'], current, interval = 2600, seconds, inline = false, mark, className }: ThinkingStatesProps) {
   const reduce = useReducedMotion();
   const [auto, setAuto] = useState(0);
   useEffect(() => {
@@ -95,7 +97,7 @@ export function ThinkingStates({ variant = 'orbit', steps = ['Thinking'], curren
   return (
     <Container data-dm="" data-v={variant} className={cx('dm-ths dm-mx-ic', className)}>
       <Container className="dm-ths-row">
-        <span className="dm-ths-mk" aria-hidden="true"><SwapIcon id={variant}><Mark variant={variant} /></SwapIcon></span>
+        {mark === null ? null : <span className="dm-ths-mk" aria-hidden="true">{mark ?? <SwapIcon id={variant}><Mark variant={variant} /></SwapIcon>}</span>}
         <span className="dm-ths-w">
           <span className="dm-ths-l" aria-hidden="true">
             {stream ? <span className="dm-ths-tx dm-shim">{text.slice(0, typed)}</span> : <Swap className="dm-ths-tx dm-shim">{text}</Swap>}

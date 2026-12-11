@@ -9,6 +9,7 @@ import { SegmentedControl } from './SegmentedControl'
 import { FEATURED_THEMES, installThemePack, removeThemePack, setActiveThemePack, useThemePacks, type ThemePack } from './themePacks'
 import { setCorners } from './corners'
 import { setMotion, useMotion } from './motionPrefs'
+import { setThinkingLoaders, useThinkingLoaders, type ThinkingLoaderMode } from './thinkingPrefs'
 import { applyFonts, applyHeadingFont } from './fonts'
 import type { MotionChoice } from './themePacks'
 import { ICON_PACK_KEY, ICON_PACK_NAV_KEY } from './icons/iconPackIds'
@@ -95,6 +96,19 @@ export function MotionSettings() {
   return <SettingsGroup title="Motion">
     <SettingsRow label="Animations" hint={motion === 'reduced' ? 'Movement stops; spinners still turn slowly.' : "Your system's reduce-motion setting still applies."}>
       <SegmentedControl label="Animations" value={motion} options={MOTION_OPTIONS} onChange={(value) => setMotion(value)} />
+    </SettingsRow>
+  </SettingsGroup>
+}
+
+const THINKING_OPTIONS: readonly { value: ThinkingLoaderMode; label: string }[] = [
+  { value: 'follow', label: 'Follows the agent' }, { value: 'random', label: 'Random each prompt' }, { value: 'off', label: 'Off' },
+]
+/** The ten thinking loaders, only drawn under an installed theme (owner, 11 December 2026). */
+export function ThinkingLoaderSettings() {
+  const mode = useThinkingLoaders()
+  return <SettingsGroup title="Thinking indicator">
+    <SettingsRow label="Loader" hint="Under an installed theme, the mark beside a working turn. Follows the agent changes with what it is doing; Random each prompt keeps one mark for the whole turn.">
+      <SegmentedControl label="Thinking indicator" value={mode} options={THINKING_OPTIONS} onChange={(value) => setThinkingLoaders(value)} />
     </SettingsRow>
   </SettingsGroup>
 }
