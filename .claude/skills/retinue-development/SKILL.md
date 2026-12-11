@@ -28,11 +28,12 @@ Retinue is a Windows desktop app (Tauri 2) that runs *bots*: named, styled perso
 ## How to do a task
 
 1. **Orient.** Read `AGENTS.md`, this file, and the matching reference: UI or design → `design-language.md`; where code lives → `codebase-map.md`; a common change (look, bot art, setting, RPC, page) → `recipes.md`; checking work → `verification.md`; lanes, worktrees, releases → `pipeline.md`; past pitfalls → `lessons.md`, the index of `lessons/` (one file per area; search the folder first, it saves hours).
-2. **Find the real code.** Use `references/codebase-map.md`, then search. Cite `path:line` in notes and reports.
-3. **Change the smallest correct thing**, matching the surrounding code style (dense one-line JSX and long lines are normal here; sparse comments; British-neutral sentence-case copy).
-4. **Test it**: add or update tests next to the code (`*.test.ts`, `*.mounted.test.tsx`, Rust `#[cfg(test)]`), then run the gates.
-5. **Look at it.** UI changes: check the browser preview in every look the change touches (Retinue/Frost and Stone, dark and light), and the production build when the change involves styles, assets or loading.
-6. **Record it**: update this skill (below), and the docs the change makes stale.
+2. **Look at how others already do it, before designing anything** (owner, 11 December 2026: "first look around before trying to do something from scratch"). For a feature, fix, optimization or piece of UI, read how popular open-source agent environments solve it: T3 Code (`pingdotgg/t3code`), OpenBot, Synara, Monocode v2, Orca, Cappy, OpenCode Desktop and the like, starting from the catalogue in `docs/research/prior-art/` when it covers the area. Read their source, not their marketing, and cite file and line. For UI, check the free MIT component libraries first (designme, uilibrary's free tier, React Bits, Dice UI, Kokonut UI, coss ui, Base UI, Tailark, Motion Primitives, Skiper UI, Craftwork) and check each licence before vendoring anything. Then adapt it to Retinue's rules: an `AGENTS.md` amendment still wins over what another project does (Retinue never copies a token, never presents another client's identity, never brings a Pro component into this repository). Say in your report what you borrowed and from where; if nothing out there fits, say what you looked at.
+3. **Find the real code.** Use `references/codebase-map.md`, then search. Cite `path:line` in notes and reports.
+4. **Change the smallest correct thing**, matching the surrounding code style (dense one-line JSX and long lines are normal here; sparse comments; British-neutral sentence-case copy).
+5. **Test it**: add or update tests next to the code (`*.test.ts`, `*.mounted.test.tsx`, Rust `#[cfg(test)]`), then run the gates.
+6. **Look at it.** UI changes: check the browser preview in every look the change touches (Retinue/Frost and Stone, dark and light), and the production build when the change involves styles, assets or loading.
+7. **Record it**: update this skill (below), and the docs the change makes stale.
 
 ## When you are stuck, search the past first
 
