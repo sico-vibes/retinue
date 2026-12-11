@@ -8,14 +8,26 @@ use super::*;
 /// An optional `beforeMessageId` turns it into the page before that message
 /// (wave 3, `docs/plans/nod-adoption-plan.md`, idea 8): the messages before the
 /// cursor, and no turns, tools or files, which belong to the newest page. The
-/// phone passes the `messagesCursor` a truncated read gives it. The desktop
-/// never sends the cursor, so its read is unchanged.
+/// phone passes the `messagesCursor` a truncated read gives it.
+///
+/// An optional `page` makes it a bounded read (T3 Code numbers 48472 and 48506,
+/// December 2026): the newest `limit` messages (default 120) instead of the
+/// whole conversation, the page's own turns, tools and files, settled tool rows
+/// without their `detail` (marked `detailOmitted`, fetched by `tool.detail`),
+/// and `messagesCursor` for the page before it. A conversation with a turn
+/// running is read whole, so that turn stays complete. A caller that sends no
+/// `page` gets exactly the shape it always did.
 pub(crate) fn session_get(st:&AppState,p:&Value)->Result<Value,DispatchError>{
     let id=p["sessionId"].as_str().unwrap_or("");
-    let mut row=st.db.session_detail(id).map_err(|e|derr("not_found",&e.to_string(),StatusCode::NOT_FOUND))?;
     let cursor=p["beforeMessageId"].as_str().filter(|cursor|!cursor.is_empty());
     if let Some(cursor)=cursor{
         if cursor.chars().count()>128{return Err(derr("invalid_argument","beforeMessageId is not a message id",StatusCode::BAD_REQUEST))}
+    }
+    if let Some(page)=p.get("page").filter(|page|!page.is_null()){
+        return session_get_page(st,id,cursor,page);
+    }
+    let mut row=st.db.session_detail(id).map_err(|e|derr("not_found",&e.to_string(),StatusCode::NOT_FOUND))?;
+    if let Some(cursor)=cursor{
         let messages=row["messages"].as_array_mut().ok_or_else(||derr("not_found","session not found",StatusCode::NOT_FOUND))?;
         let at=messages.iter().position(|message|message["id"].as_str()==Some(cursor)).ok_or_else(||derr("invalid_argument","beforeMessageId is not in this conversation",StatusCode::BAD_REQUEST))?;
         messages.truncate(at);
@@ -29,6 +41,49 @@ pub(crate) fn session_get(st:&AppState,p:&Value)->Result<Value,DispatchError>{
     }
     shared_settings::effective_session_modes(st, std::slice::from_mut(&mut row));
     Ok(row)
+}
+
+/// The newest page of a conversation, or the page before `before`. The default
+/// and the ceiling are the window's own: it mounts `TRANSCRIPT_PAGE` rows and
+/// asks for a little more than one window.
+const SESSION_PAGE_DEFAULT: u64 = 120;
+const SESSION_PAGE_MAX: u64 = 500;
+
+fn session_get_page(st:&AppState,id:&str,before:Option<&str>,page:&Value)->Result<Value,DispatchError>{
+    if !page.is_object(){return Err(derr("invalid_argument","page must be an object",StatusCode::BAD_REQUEST))}
+    let limit=match page.get("limit"){
+        None|Some(Value::Null)=>SESSION_PAGE_DEFAULT,
+        Some(value)=>value.as_u64().filter(|limit|(1..=SESSION_PAGE_MAX).contains(limit))
+            .ok_or_else(||derr("invalid_argument",&format!("page.limit must be between 1 and {SESSION_PAGE_MAX}"),StatusCode::BAD_REQUEST))?,
+    };
+    // The row first, so a turn that is running keeps its whole conversation (its
+    // live tool rows carry the detail the window draws while it works).
+    let row=st.db.session_execution_row(id).map_err(|_|derr("not_found","session not found",StatusCode::NOT_FOUND))?;
+    let running=matches!(row["state"].as_str(),Some("starting"|"working"|"waiting_permission"|"cancelling"));
+    let mut session=if running{
+        st.db.session_detail(id)
+    }else{
+        st.db.session_detail_page(id,before,limit as usize,false)
+    }.map_err(|error|match error{
+        retinue_storage::StorageError::MessageCursorNotFound=>derr("invalid_argument","beforeMessageId is not in this conversation",StatusCode::BAD_REQUEST),
+        other=>derr("not_found",&other.to_string(),StatusCode::NOT_FOUND),
+    })?;
+    shared_settings::effective_session_modes(st, std::slice::from_mut(&mut session));
+    Ok(session)
+}
+
+/// `tool.detail`: the stored `detail` of one tool call, for a row a bounded
+/// `session.get` sent without it. It names a conversation and a tool call; the
+/// reply is that tool's own detail, never the whole row.
+pub(crate) fn tool_detail(st:&AppState,p:&Value)->Result<Value,DispatchError>{
+    let session_id=p["sessionId"].as_str().filter(|id|!id.is_empty()).ok_or_else(||derr("invalid_argument","sessionId is required",StatusCode::BAD_REQUEST))?;
+    let tool_id=p["toolCallId"].as_str().filter(|id|!id.is_empty()).ok_or_else(||derr("invalid_argument","toolCallId is required",StatusCode::BAD_REQUEST))?;
+    if tool_id.chars().count()>200{return Err(derr("invalid_argument","toolCallId is not a tool call id",StatusCode::BAD_REQUEST))}
+    let detail=st.db.tool_detail(session_id,tool_id).map_err(|error|match error{
+        retinue_storage::StorageError::ToolNotFound=>derr("not_found","tool call not found",StatusCode::NOT_FOUND),
+        other=>derr("internal",&other.to_string(),StatusCode::INTERNAL_SERVER_ERROR),
+    })?;
+    Ok(json!({"sessionId":session_id,"toolCallId":tool_id,"detail":detail}))
 }
 
 /// `session.environment`: where a conversation works. The project folder, its

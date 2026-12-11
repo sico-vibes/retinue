@@ -59,6 +59,10 @@ pub enum StorageError {
     AgentConflict,
     #[error("session is active")]
     SessionActive,
+    #[error("message cursor not found")]
+    MessageCursorNotFound,
+    #[error("tool call not found")]
+    ToolNotFound,
     #[error("filesystem: {0}")]
     Io(#[from] std::io::Error),
     #[error("the database file cannot be served: {0}")]
@@ -8093,34 +8097,132 @@ impl Storage {
             v["partial"] = json!(true);
             return Ok(v);
         }
-        let mut turns=query_jsons(c,"SELECT json_object('id',t.id,'state',t.state,'createdAt',t.created_at,'completedAt',t.completed_at,'recoveryHandled',json(CASE WHEN json_extract(t.data,'$.recoveryHandled')=1 THEN 'true' ELSE 'false' END),'failureClass',COALESCE(t.failure_class_v2,t.failure_class),'failureMessage',CASE COALESCE(t.failure_class_v2,t.failure_class) WHEN 'context' THEN 'Context window is full. Start a new conversation.' WHEN 'timeout' THEN 'The provider stopped making progress before the turn completed.' WHEN 'permission_denied' THEN 'A required permission was denied.' WHEN 'cancelled' THEN 'The turn was cancelled.' WHEN 'budget_stop' THEN 'The turn stopped because an applicable budget was reached.' WHEN 'config_unsupported' THEN 'Requested execution settings were unsupported.' WHEN 'provider_error' THEN 'The provider reported a turn error.' WHEN 'other' THEN 'The turn could not be completed.' ELSE NULL END,'delivery',json_extract(t.data,'$.delivery'),'plan',json(json_extract(t.data,'$.plan'))) FROM turns t WHERE t.session_id=?1 ORDER BY t.created_at",id)?;
-        // A failed turn's detail, one turn at a time with the turn id as a bound
-        // value. Written as a correlated subquery inside the statement above,
-        // SQLite cannot seek the partial `idx_app_events_turn_error` index for it
-        // and scans the whole event log once per turn: measured at 74 ms a turn,
-        // 12.3 s for the log's 167 turns, and that was the real reason opening a
-        // conversation cost 250 to 400 ms while every statement measured under
-        // 10 ms (2026-11-01). The same lookup with the id bound uses the index
-        // (SEARCH … USING INDEX) and costs about 0.01 ms.
-        {
-            let mut detail = c.prepare("SELECT json_extract(payload,'$.detail') FROM app_events WHERE event_type='turn.error' AND json_valid(payload) AND json_extract(payload,'$.turnId')=?1 ORDER BY sequence DESC LIMIT 1")?;
-            for turn in turns.iter_mut() {
-                let turn_id = turn["id"].as_str().unwrap_or("").to_owned();
-                let raw: Option<String> = detail.query_row([&turn_id], |row| row.get::<_, Option<String>>(0)).optional()?.flatten();
-                turn["detail"] = match raw {
-                    // `json_object` used to embed this column, so valid JSON text
-                    // came back as a value and anything else as a string.
-                    Some(text) => serde_json::from_str(&text).unwrap_or(Value::String(text)),
-                    None => Value::Null,
-                };
-            }
-        }
+        let turns = turns_with_errors(c, id)?;
         let msgs=query_jsons(c,SESSION_MESSAGES_SQL,id)?;
         v["turns"] = json!(turns);
         v["messages"] = json!(msgs);
-        v["tools"] = json!(query_jsons(c,"SELECT json_object('id',id,'sessionId',session_id,'turnId',turn_id,'kind',json_extract(data,'$.kind'),'title',json_extract(data,'$.title'),'state',state,'startedAt',json_extract(data,'$.startedAt'),'completedAt',json_extract(data,'$.completedAt'),'parentToolCallId',json_extract(data,'$.parentToolCallId'),'detail',json(COALESCE(json_extract(data,'$.detail'),'{}'))) FROM tool_calls WHERE session_id=?1 ORDER BY rowid",id)?);
-        v["files"] = json!(query_jsons(c,"SELECT json_object('id',id,'turnId',turn_id,'path',path,'createdAt',json_extract(data,'$.createdAt'),'detail',json(COALESCE(json_extract(data,'$.detail'),'{}'))) FROM file_changes WHERE session_id=?1 ORDER BY rowid",id)?);
+        v["tools"] = json!(query_jsons(c, &format!("{TOOL_ROWS_SQL} ORDER BY rowid"), id)?);
+        v["files"] = json!(query_jsons(c, &format!("{FILE_ROWS_SQL} ORDER BY rowid"), id)?);
         Ok(v)
+    }
+
+    /// One bounded page of a conversation, for a window that mounts a page, not
+    /// a whole transcript (T3 Code numbers 48472 and 48506, December 2026).
+    ///
+    /// The newest `limit` messages, or the newest `limit` before `before`, with
+    /// `messagesTruncated` and `messagesCursor` telling the caller whether there
+    /// is more and where to resume. The turns, tool rows and file rows of the
+    /// page's own turns come with it; older ones are left out and marked. A
+    /// settled tool row keeps its title, kind, state and times but not its
+    /// `detail` (marked `detailOmitted`), unless `tool_detail` is set: that is
+    /// what `tool.detail` is for.
+    pub fn session_detail_page(&self, id: &str, before: Option<&str>, limit: usize, tool_detail: bool) -> Result<Value, StorageError> {
+        self.read_in(&self.detail_conn, |c| self.session_page_parts(c, id, before, limit, tool_detail))
+    }
+
+    fn session_page_parts(&self, c: &Connection, id: &str, before: Option<&str>, limit: usize, tool_detail: bool) -> Result<Value, StorageError> {
+        let mut v = session_row_locked(c, id)?;
+        let limit = limit.max(1);
+        let wanted = limit.saturating_add(1);
+        let rows = match before {
+            Some(cursor) => {
+                let sequence: Option<i64> = c.query_row("SELECT sequence FROM messages WHERE session_id=?1 AND id=?2", rusqlite::params![id, cursor], |row| row.get(0)).optional()?;
+                let sequence = sequence.ok_or(StorageError::MessageCursorNotFound)?;
+                let sql = SESSION_MESSAGES_SQL.replace("ORDER BY sequence", "AND sequence < ?2 ORDER BY sequence DESC LIMIT ?3");
+                let mut statement = c.prepare(&sql)?;
+                let found = statement.query_map(rusqlite::params![id, sequence, wanted as i64], |row| row.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()?;
+                found
+            }
+            None => {
+                let sql = SESSION_MESSAGES_SQL.replace("ORDER BY sequence", "ORDER BY sequence DESC LIMIT ?2");
+                let mut statement = c.prepare(&sql)?;
+                let found = statement.query_map(rusqlite::params![id, wanted as i64], |row| row.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()?;
+                found
+            }
+        };
+        let mut messages = rows.into_iter().map(|text| Ok(serde_json::from_str::<Value>(&text)?)).collect::<Result<Vec<_>, StorageError>>()?;
+        let more = messages.len() > limit;
+        if more { messages.truncate(limit); }
+        messages.reverse();
+        if more {
+            v["messagesTruncated"] = json!(true);
+            v["messagesCursor"] = messages.first().and_then(|message| message.get("id")).cloned().unwrap_or(Value::Null);
+        }
+        v["messages"] = json!(messages);
+        // The page's own turns. A record with no turn id on either side (an
+        // imported conversation) cannot be windowed, so it keeps everything.
+        let kept_turns = messages.iter().filter_map(|message| message.get("turnId").and_then(Value::as_str)).filter(|turn| !turn.is_empty()).map(str::to_owned).collect::<std::collections::BTreeSet<_>>();
+        let windowed = !kept_turns.is_empty();
+        let mut turns = turns_with_errors(c, id)?;
+        if windowed {
+            if let Some(first) = turns.iter().position(|turn| turn["id"].as_str().is_some_and(|turn_id| kept_turns.contains(turn_id))) {
+                if first > 0 {
+                    turns.drain(..first);
+                    v["turnsTruncated"] = json!(true);
+                }
+            }
+        }
+        v["turns"] = json!(turns);
+        let (tools_sql, files_sql) = if windowed {
+            v["toolsTruncated"] = json!(true);
+            v["filesTruncated"] = json!(true);
+            (format!("{TOOL_ROWS_SQL} AND turn_id IN (SELECT value FROM json_each(?2)) ORDER BY rowid"), format!("{FILE_ROWS_SQL} AND turn_id IN (SELECT value FROM json_each(?2)) ORDER BY rowid"))
+        } else {
+            (format!("{TOOL_ROWS_SQL} ORDER BY rowid"), format!("{FILE_ROWS_SQL} ORDER BY rowid"))
+        };
+        let keep = serde_json::to_string(&kept_turns)?;
+        let mut tools = if windowed {
+            let mut statement = c.prepare(&tools_sql)?;
+            let found = statement.query_map(rusqlite::params![id, &keep], |row| row.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+            found
+        } else {
+            let mut statement = c.prepare(&tools_sql)?;
+            let found = statement.query_map([id], |row| row.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+            found
+        };
+        let mut tool_values = tools.drain(..).map(|text| Ok(serde_json::from_str::<Value>(&text)?)).collect::<Result<Vec<_>, StorageError>>()?;
+        if !tool_detail {
+            for tool in tool_values.iter_mut() {
+                let running = matches!(tool["state"].as_str(), Some("running" | "started" | "working" | "in_progress"));
+                if running { continue; }
+                if let Some(object) = tool.as_object_mut() {
+                    if let Some(detail) = object.remove("detail") {
+                        // A short preview keeps what the collapsed row reads (its
+                        // sentence, tool, category, sub-agent group and short input
+                        // fields); the body waits for an expand.
+                        let preview = tool_detail_preview(&detail);
+                        if !preview.is_empty() { object.insert("detailPreview".to_owned(), Value::Object(preview)); }
+                        object.insert("detailOmitted".to_owned(), json!(true));
+                    }
+                }
+            }
+        }
+        v["tools"] = json!(tool_values);
+        let mut files = if windowed {
+            let mut statement = c.prepare(&files_sql)?;
+            let found = statement.query_map(rusqlite::params![id, &keep], |row| row.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+            found
+        } else {
+            let mut statement = c.prepare(&files_sql)?;
+            let found = statement.query_map([id], |row| row.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+            found
+        };
+        v["files"] = json!(files.drain(..).map(|text| Ok(serde_json::from_str::<Value>(&text)?)).collect::<Result<Vec<_>, StorageError>>()?);
+        Ok(v)
+    }
+
+    /// One tool call's stored `detail`, for a row a bounded page sent without it.
+    pub fn tool_detail(&self, session_id: &str, tool_call_id: &str) -> Result<Value, StorageError> {
+        self.read_in(&self.read_conn, |c| {
+            let raw: Option<String> = c.query_row(
+                "SELECT json(COALESCE(json_extract(data,'$.detail'),'{}')) FROM tool_calls WHERE session_id=?1 AND id=?2",
+                rusqlite::params![session_id, tool_call_id],
+                |row| row.get(0),
+            ).optional()?;
+            Ok(serde_json::from_str(&raw.ok_or(StorageError::ToolNotFound)?)?)
+        })
     }
     #[cfg(test)]
     fn budget_list_locked(&self, c: &Connection) -> Result<Value, StorageError> {
@@ -8877,6 +8979,76 @@ fn valid_usage_tip_dismissals(value: &Value) -> bool {
 
 /// One conversation's messages, oldest first, as the session DTO carries them.
 const SESSION_MESSAGES_SQL: &str = "SELECT json_object('id',id,'turnId',turn_id,'sequence',sequence,'role',role,'content',content,'createdAt',created_at,'attachments',json_extract(data,'$.attachments'),'meta',json_extract(data,'$.meta'),'references',json_extract(data,'$.references'),'reactions',json(COALESCE((SELECT json_group_array(emoji) FROM (SELECT emoji FROM message_reactions mr WHERE mr.session_id=messages.session_id AND mr.message_id=messages.id ORDER BY CASE emoji WHEN '👍' THEN 0 WHEN '👎' THEN 1 WHEN '❤️' THEN 2 WHEN '😂' THEN 3 WHEN '🎉' THEN 4 ELSE 5 END)), '[]'))) FROM messages WHERE session_id=?1 ORDER BY sequence";
+/// One conversation's turns, oldest first, with the failure a turn's own event recorded.
+const SESSION_TURNS_SQL: &str = "SELECT json_object('id',t.id,'state',t.state,'createdAt',t.created_at,'completedAt',t.completed_at,'recoveryHandled',json(CASE WHEN json_extract(t.data,'$.recoveryHandled')=1 THEN 'true' ELSE 'false' END),'failureClass',COALESCE(t.failure_class_v2,t.failure_class),'failureMessage',CASE COALESCE(t.failure_class_v2,t.failure_class) WHEN 'context' THEN 'Context window is full. Start a new conversation.' WHEN 'timeout' THEN 'The provider stopped making progress before the turn completed.' WHEN 'permission_denied' THEN 'A required permission was denied.' WHEN 'cancelled' THEN 'The turn was cancelled.' WHEN 'budget_stop' THEN 'The turn stopped because an applicable budget was reached.' WHEN 'config_unsupported' THEN 'Requested execution settings were unsupported.' WHEN 'provider_error' THEN 'The provider reported a turn error.' WHEN 'other' THEN 'The turn could not be completed.' ELSE NULL END,'delivery',json_extract(t.data,'$.delivery'),'plan',json(json_extract(t.data,'$.plan'))) FROM turns t WHERE t.session_id=?1 ORDER BY t.created_at";
+/// One conversation's tool rows, oldest first; a bounded page appends its own turn filter.
+const TOOL_ROWS_SQL: &str = "SELECT json_object('id',id,'sessionId',session_id,'turnId',turn_id,'kind',json_extract(data,'$.kind'),'title',json_extract(data,'$.title'),'state',state,'startedAt',json_extract(data,'$.startedAt'),'completedAt',json_extract(data,'$.completedAt'),'parentToolCallId',json_extract(data,'$.parentToolCallId'),'detail',json(COALESCE(json_extract(data,'$.detail'),'{}'))) FROM tool_calls WHERE session_id=?1";
+/// One conversation's file changes, oldest first.
+const FILE_ROWS_SQL: &str = "SELECT json_object('id',id,'turnId',turn_id,'path',path,'createdAt',json_extract(data,'$.createdAt'),'detail',json(COALESCE(json_extract(data,'$.detail'),'{}'))) FROM file_changes WHERE session_id=?1";
+
+/// The longest text a tool row's preview keeps from its stored detail.
+const TOOL_PREVIEW_TEXT: usize = 400;
+
+/// What a collapsed tool row reads from its detail, without the body: the
+/// window's sentence, tool name, category and sub-agent group come from `label`,
+/// `tool`, `kind`, `subagent` and short input fields (a command, a path, a
+/// query). Long text is cut, and only short scalar input fields are kept, so an
+/// edit's content or a command's output never rides along.
+fn tool_detail_preview(detail: &Value) -> serde_json::Map<String, Value> {
+    let short = |value: &Value| -> Option<Value> {
+        match value {
+            Value::String(text) => Some(Value::String(text.chars().take(TOOL_PREVIEW_TEXT).collect())),
+            Value::Number(_) | Value::Bool(_) => Some(value.clone()),
+            _ => None,
+        }
+    };
+    let mut preview = serde_json::Map::new();
+    let Some(detail) = detail.as_object() else { return preview };
+    for key in ["label", "tool", "kind", "command", "path", "query", "url", "pattern"] {
+        if let Some(value) = detail.get(key).and_then(short) { preview.insert(key.to_owned(), value); }
+    }
+    if let Some(subagent) = detail.get("subagent").filter(|value| value.to_string().len() <= 2 * TOOL_PREVIEW_TEXT) {
+        preview.insert("subagent".to_owned(), subagent.clone());
+    }
+    for key in ["input", "arguments"] {
+        let parsed = match detail.get(key) {
+            Some(Value::String(text)) => serde_json::from_str::<Value>(text).ok(),
+            Some(value) => Some(value.clone()),
+            None => None,
+        };
+        if let Some(Value::Object(fields)) = parsed {
+            let kept = fields.iter().filter_map(|(name, value)| short(value).map(|value| (name.clone(), value))).collect::<serde_json::Map<_, _>>();
+            if !kept.is_empty() { preview.insert(key.to_owned(), Value::Object(kept)); }
+        }
+    }
+    preview
+}
+
+/// A conversation's turns with each failed turn's recorded detail.
+///
+/// A failed turn's detail is looked up one turn at a time with the turn id as a
+/// bound value. Written as a correlated subquery inside the statement, SQLite
+/// cannot seek the partial `idx_app_events_turn_error` index for it and scans
+/// the whole event log once per turn: measured at 74 ms a turn, 12.3 s for the
+/// log's 167 turns, and that was the real reason opening a conversation cost
+/// 250 to 400 ms while every statement measured under 10 ms (2026-11-01). The
+/// same lookup with the id bound uses the index (SEARCH … USING INDEX) and
+/// costs about 0.01 ms.
+fn turns_with_errors(c: &Connection, id: &str) -> Result<Vec<Value>, StorageError> {
+    let mut turns = query_jsons(c, SESSION_TURNS_SQL, id)?;
+    let mut detail = c.prepare("SELECT json_extract(payload,'$.detail') FROM app_events WHERE event_type='turn.error' AND json_valid(payload) AND json_extract(payload,'$.turnId')=?1 ORDER BY sequence DESC LIMIT 1")?;
+    for turn in turns.iter_mut() {
+        let turn_id = turn["id"].as_str().unwrap_or("").to_owned();
+        let raw: Option<String> = detail.query_row([&turn_id], |row| row.get::<_, Option<String>>(0)).optional()?.flatten();
+        turn["detail"] = match raw {
+            // `json_object` used to embed this column, so valid JSON text
+            // came back as a value and anything else as a string.
+            Some(text) => serde_json::from_str(&text).unwrap_or(Value::String(text)),
+            None => Value::Null,
+        };
+    }
+    Ok(turns)
+}
 
 /// How far a message search reaches (wave 2, nod idea 7). Every field is
 /// optional; the default is every non-archived conversation.
@@ -13634,5 +13806,116 @@ mod stale_tool_row_tests {
         assert_eq!(tool_state(&db, "late-1"), "cancelled");
         drop(db);
         let _ = fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+mod session_page_tests {
+    use super::*;
+
+    /// Six turns of four messages, a completed tool with a detail and a file
+    /// change on each, and one running tool on the newest turn.
+    fn seeded(db: &Storage) {
+        db.create_session("page-store", "rt", "codex", ".", "Long one").unwrap();
+        for turn in 0..6 {
+            let turn_id = format!("turn-{turn}");
+            db.create_turn(&turn_id, "page-store").unwrap();
+            for at in 0..4 {
+                db.append_message("page-store", &turn_id, if at % 2 == 0 { "user" } else { "agent" }, &format!("turn {turn} message {at}")).unwrap();
+            }
+            let raw = if turn == 4 {
+                json!({"tool": "Agent", "input": {"subagent_type": "general-purpose", "description": "Count the fixtures"}, "output": "12 fixtures."})
+            } else {
+                json!({"command": format!("cargo test {turn}"), "output": format!("test result: ok ({turn})")})
+            };
+            db.upsert_tool_in_turn("page-store", Some(&turn_id), &format!("tool-{turn}"), "commandExecution", &format!("Ran cargo test {turn}"), "completed", &raw, None).unwrap();
+            db.insert_file_in_turn("page-store", Some(&turn_id), &format!("src/file-{turn}.rs"), &json!({"kind": "update", "diff": format!("@@ -1 +1 @@\n-old {turn}\n+new {turn}")})).unwrap();
+        }
+        db.upsert_tool_in_turn("page-store", Some("turn-5"), "tool-live", "commandExecution", "Ran cargo test live", "running", &json!({"command": "cargo test live", "output": "still running"}), None).unwrap();
+    }
+
+    #[test]
+    fn a_page_keeps_the_newest_messages_its_turns_and_settled_tools_without_detail() {
+        let db = Storage::open_in_memory().unwrap();
+        seeded(&db);
+        let page = db.session_detail_page("page-store", None, 10, false).unwrap();
+        let messages = page["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 10);
+        assert_eq!(messages.last().unwrap()["content"], "turn 5 message 3");
+        assert_eq!(page["messagesTruncated"], json!(true));
+        assert_eq!(page["messagesCursor"], messages[0]["id"], "the cursor is the oldest kept message");
+        assert_eq!(page["turnsTruncated"], json!(true), "older turns were left out");
+        assert!(page["tools"].as_array().unwrap().iter().all(|tool| tool["turnId"] == "turn-5" || tool["turnId"] == "turn-3" || tool["turnId"] == "turn-4"), "only the page's turns: {page}");
+        assert_eq!(page["toolsTruncated"], json!(true));
+        assert_eq!(page["filesTruncated"], json!(true));
+        let completed = page["tools"].as_array().unwrap().iter().find(|tool| tool["id"] == "tool-4").expect("a settled tool on the page");
+        assert!(completed.get("detail").is_none(), "a settled tool's detail is left out: {completed}");
+        assert_eq!(completed["detailOmitted"], json!(true));
+        assert_eq!(completed["title"], "Ran cargo test 4", "the row keeps what it is");
+        let command = page["tools"].as_array().unwrap().iter().find(|tool| tool["id"] == "tool-3").expect("a settled command on the page");
+        assert_eq!(command["detailPreview"]["command"], "cargo test 3", "the collapsed row keeps its command: {command}");
+        assert!(command["detailPreview"].get("output").is_none(), "the output waits for tool.detail");
+        let previewed = page["tools"].as_array().unwrap().iter().find(|tool| tool["id"] == "tool-4").expect("a settled sub-agent row on the page");
+        assert!(previewed.get("detail").is_none());
+        assert_eq!(previewed["detailPreview"]["subagent"]["type"], "general-purpose", "the tiny preview keeps the row's group: {previewed}");
+        let running = page["tools"].as_array().unwrap().iter().find(|tool| tool["id"] == "tool-live").expect("the running tool");
+        assert_eq!(running["detail"]["output"], "still running", "a running turn stays complete");
+        // The full read still carries everything, unchanged.
+        let whole = db.session_detail("page-store").unwrap();
+        assert_eq!(whole["messages"].as_array().unwrap().len(), 24);
+        assert!(whole.get("messagesTruncated").is_none());
+        assert!(whole["tools"].as_array().unwrap().iter().all(|tool| tool.get("detail").is_some()));
+    }
+
+    #[test]
+    fn pages_walk_backwards_until_the_conversation_starts() {
+        let db = Storage::open_in_memory().unwrap();
+        seeded(&db);
+        let newest = db.session_detail_page("page-store", None, 10, false).unwrap();
+        let mut seen = newest["messages"].as_array().unwrap().len();
+        let mut cursor = newest["messagesCursor"].as_str().unwrap().to_owned();
+        let mut pages = 0;
+        loop {
+            let page = db.session_detail_page("page-store", Some(&cursor), 10, false).unwrap();
+            pages += 1;
+            let messages = page["messages"].as_array().unwrap();
+            assert!(messages.iter().all(|message| message["id"] != json!(cursor)), "the cursor itself is not repeated");
+            seen += messages.len();
+            match page["messagesCursor"].as_str() {
+                Some(next) if page["messagesTruncated"] == true => cursor = next.to_owned(),
+                _ => { assert!(page.get("messagesTruncated").is_none(), "the first page has no more: {page}"); break }
+            }
+            assert!(pages < 10, "the walk terminates");
+        }
+        assert_eq!(seen, 24);
+        assert_eq!(db.session_detail_page("page-store", Some("no-such-message"), 10, false).unwrap_err().to_string(), "message cursor not found");
+    }
+
+    #[test]
+    fn a_record_without_turn_ids_keeps_every_row() {
+        let db = Storage::open_in_memory().unwrap();
+        db.create_session("legacy-page", "rt", "codex", ".", "Imported").unwrap();
+        for at in 0..8 {
+            db.append_message("legacy-page", "", "user", &format!("message {at}")).unwrap();
+        }
+        db.upsert_tool("legacy-page", "legacy-tool", "read", "Read", "completed", &json!({"path": "README.md"})).unwrap();
+        let page = db.session_detail_page("legacy-page", None, 3, false).unwrap();
+        assert_eq!(page["messages"].as_array().unwrap().len(), 3);
+        assert_eq!(page["messagesTruncated"], json!(true));
+        assert_eq!(page["tools"].as_array().unwrap().len(), 1, "nothing can be windowed without turn ids");
+        assert!(page.get("toolsTruncated").is_none());
+        assert!(page["turns"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn tool_detail_returns_one_row_and_refuses_another_conversation() {
+        let db = Storage::open_in_memory().unwrap();
+        seeded(&db);
+        let detail = db.tool_detail("page-store", "tool-3").unwrap();
+        assert_eq!(detail["command"], "cargo test 3");
+        assert_eq!(detail["output"], "test result: ok (3)");
+        assert!(db.tool_detail("page-store", "no-such-tool").is_err());
+        db.create_session("other", "rt", "codex", ".", "Other").unwrap();
+        assert!(db.tool_detail("other", "tool-3").is_err(), "the tool call is read inside its own conversation");
     }
 }
