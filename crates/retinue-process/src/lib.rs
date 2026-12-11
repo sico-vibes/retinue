@@ -8,6 +8,8 @@ use tokio::{
 };
 use std::process::Command as StdCommand;
 
+pub mod ownership;
+
 #[cfg(windows)]
 const CREATE_SUSPENDED: u32 = 0x0000_0004;
 /// A console program started by a process with no console of its own gets a
@@ -76,12 +78,15 @@ pub fn hide_std_window(command: &mut StdCommand) {
 }
 
 /// Owns the provider process tree. Windows descendants are killed when the job
-/// handle closes; Unix descendants share the child process group.
+/// handle closes; Unix descendants share the child process group. The record
+/// names the child for the next start's sweep if this process dies abruptly.
 pub struct ProcessTree {
     #[cfg(unix)]
     process_group: i32,
     #[cfg(windows)]
     job: isize,
+    process_id: u32,
+    _record: Option<ownership::RecordGuard>,
 }
 
 /// Serializes child stdin through an independent writer task so adapter event
@@ -128,7 +133,7 @@ impl StdinWriter {
             .await
             .is_err()
         {
-            let _ = tree.terminate();
+            let _ = tree.kill_tree().await;
             let _ = child.kill().await;
             let _ = timeout(Duration::from_secs(2), child.wait()).await;
             return;
@@ -137,10 +142,17 @@ impl StdinWriter {
             .await
             .is_err()
         {
-            let _ = tree.terminate();
+            let _ = tree.kill_tree().await;
             let _ = child.kill().await;
             let _ = timeout(Duration::from_secs(2), child.wait()).await;
+            return;
         }
+        // The direct child can exit on its own while a grandchild keeps the
+        // pipe (and so this process) alive, which is how one `opencode acp`
+        // left its `opencode serve --stdio` behind. Close always ends the whole
+        // owned tree, even after a clean exit: T3 Code's `killTree` is the
+        // baseline for every provider close (11 December 2026).
+        let _ = tree.kill_tree().await;
     }
 }
 
@@ -177,7 +189,7 @@ impl ProcessTree {
         let _ = resume;
         #[cfg(unix)]
         {
-            Ok(Self { process_group: process_id as i32 })
+            Ok(Self { process_group: process_id as i32, process_id, _record: ownership::record_child(process_id) })
         }
         #[cfg(windows)]
         {
@@ -218,6 +230,9 @@ impl ProcessTree {
                     CloseHandle(job);
                     return Err(error);
                 }
+                // The record is on disk before the suspended child runs, so an
+                // abrupt death between spawn and record cannot leak it.
+                let record = ownership::record_child(process_id);
                 if resume {
                     if let Err(error) = resume_primary_thread(process_id) {
                         let _ = windows_sys::Win32::System::JobObjects::TerminateJobObject(job, 1);
@@ -225,14 +240,19 @@ impl ProcessTree {
                         return Err(error);
                     }
                 }
-                Ok(Self { job: job as isize })
+                Ok(Self { job: job as isize, process_id, _record: record })
             }
         }
         #[cfg(not(any(unix, windows)))]
         {
             let _ = (process_id, resume);
-            Ok(Self {})
+            Ok(Self { process_id, _record: ownership::record_child(process_id) })
         }
+    }
+
+    /// The direct child's pid, for a caller that reports it.
+    pub fn process_id(&self) -> u32 {
+        self.process_id
     }
 
     /// Force-terminates the entire owned tree.
@@ -255,6 +275,47 @@ impl ProcessTree {
         }
         #[cfg(not(any(unix, windows)))]
         { Ok(()) }
+    }
+
+    /// Ends the whole tree the way T3 Code's `killTree` does: on Windows a
+    /// `taskkill /pid <pid> /T /F` from System32, with the job object as the
+    /// extra guarantee (and the fallback when taskkill cannot help, as when the
+    /// direct child has already exited and only a detached grandchild remains).
+    /// On Unix the child's process group is killed. Every provider close and
+    /// the daemon's shutdown go through here (11 December 2026).
+    pub async fn kill_tree(&self) -> io::Result<()> {
+        #[cfg(windows)]
+        {
+            let mut command = Command::new(ownership::taskkill_path());
+            hide_window(&mut command);
+            command
+                .arg("/pid")
+                .arg(self.process_id.to_string())
+                .arg("/T")
+                .arg("/F")
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .kill_on_drop(true);
+            let _ = timeout(Duration::from_secs(5), command.status()).await;
+            // taskkill cannot walk a tree whose root is already gone; the job
+            // still holds every descendant started under it.
+            let _ = self.terminate();
+            Ok(())
+        }
+        #[cfg(unix)]
+        {
+            let result = self.terminate();
+            // An attached running process may not lead its own group; end the
+            // direct child too, as T3's killTree does on every platform.
+            unsafe extern "C" { fn kill(pid: i32, signal: i32) -> i32; }
+            unsafe { let _ = kill(self.process_id as i32, 9); }
+            result
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            self.terminate()
+        }
     }
 }
 

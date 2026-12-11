@@ -7360,6 +7360,25 @@ impl Storage {
         };
         let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
         let started_at = existing["startedAt"].as_str().map(str::to_owned).unwrap_or_else(|| now.clone());
+        // A step cannot still be running once its turn has ended. Antigravity
+        // reports tool updates after its early end_turn, and its sub-agent rows
+        // can name a turn that has already finished, so a sweep that only sees
+        // the rows open at the instant the turn ends misses them (11 December 2026).
+        let state: &str = if matches!(state, "completed" | "failed" | "error" | "cancelled") {
+            state
+        } else if let Some(turn_id) = turn {
+            let ended: Option<String> = c
+                .query_row("SELECT state FROM turns WHERE id=?1", [turn_id], |row| row.get(0))
+                .optional()?;
+            match ended.as_deref() {
+                Some("completed") => "completed",
+                Some("cancelled") => "cancelled",
+                Some("error" | "failed") => "failed",
+                _ => state,
+            }
+        } else {
+            state
+        };
         let mut detail = existing["detail"].as_object().cloned().unwrap_or_default();
         if let Value::Object(mut fresh) = tool_detail(kind, raw) {
             if let Some(delta) = raw["outputDelta"].as_str() {

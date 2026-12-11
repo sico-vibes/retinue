@@ -365,6 +365,18 @@ fn flows() -> &'static StdMutex<HashMap<String, Arc<Flow>>> {
     FLOWS.get_or_init(|| StdMutex::new(HashMap::new()))
 }
 
+/// Test only: start a serialized sign-in test with an empty flow table. A
+/// still-running flow from an earlier test would otherwise be joined by the
+/// next `start` (same provider and account), so a slow test under a loaded
+/// suite leaked its flow into the one after it (11 December 2026).
+#[cfg(test)]
+#[doc(hidden)]
+pub fn clear_for_test() {
+    if let Ok(mut table) = flows().lock() {
+        table.clear();
+    }
+}
+
 fn find(flow_id: &str) -> Result<Arc<Flow>, DispatchError> {
     flows()
         .lock()

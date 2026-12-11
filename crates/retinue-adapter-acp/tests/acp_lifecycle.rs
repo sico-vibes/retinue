@@ -75,6 +75,15 @@ fn runtime_with_log(mode: &str, log: Option<&Path>) -> RuntimeSpec {
     }
 }
 
+/// The fixture's argv[5] is a grandchild it starts with the inherited stdout,
+/// as `opencode serve` runs under `opencode acp`.
+fn runtime_with_grandchild(mode: &str, log: &Path, grandchild: &Path) -> RuntimeSpec {
+    let mut runtime = runtime_with_log(mode, Some(log));
+    runtime.args.push(String::new());
+    runtime.args.push(grandchild.to_string_lossy().into_owned());
+    runtime
+}
+
 async fn new_session(
     adapter: &AcpAdapter,
     mode: &str,
@@ -486,6 +495,30 @@ async fn idle_shutdown_waits_for_last_session_then_stops_shared_child() {
     assert!(!child.wait_signaled(IDLE_KEEPALIVE_WAIT).await, "one remaining attached session keeps the child alive past idle timeout");
     adapter.close_session(&b).await.unwrap();
     assert!(child.wait_signaled(PROCESS_EXIT_TIMEOUT).await, "last-session close eventually shuts down the child");
+    adapter.shutdown().await;
+    let _ = std::fs::remove_dir_all(temp);
+}
+
+#[tokio::test]
+async fn idle_shutdown_ends_the_provider_and_a_grandchild_it_started() {
+    let adapter = Arc::new(AcpAdapter::with_idle_shutdown(Duration::from_millis(40)));
+    let temp = test_temp_dir();
+    let pid_log = temp.join("acp-tree-pids.log");
+    let grandchild_file = temp.join("acp-grandchild.pid");
+    let runtime = runtime_with_grandchild("success", &pid_log, &grandchild_file);
+    let (handle, _) = new_session_with(&adapter, &runtime, "idle-tree", ExecOptions::default(), 8).await;
+    let child_pid: u32 = std::fs::read_to_string(&pid_log).unwrap().lines()
+        .find_map(|line| line.strip_prefix("start:").and_then(|pid| pid.parse().ok())).unwrap();
+    let child = ProcessSignal::open(child_pid).expect("shared fake child process handle");
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !grandchild_file.exists() && std::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let grandchild_pid: u32 = std::fs::read_to_string(&grandchild_file).unwrap().trim().parse().unwrap();
+    let grandchild = ProcessSignal::open(grandchild_pid).expect("grandchild process handle");
+    adapter.close_session(&handle).await.unwrap();
+    assert!(child.wait_signaled(PROCESS_EXIT_TIMEOUT).await, "the provider process ends");
+    assert!(grandchild.wait_signaled(PROCESS_EXIT_TIMEOUT).await, "the grandchild the provider started ends with the session, not only the direct child");
     adapter.shutdown().await;
     let _ = std::fs::remove_dir_all(temp);
 }

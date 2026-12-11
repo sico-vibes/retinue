@@ -902,7 +902,10 @@ async fn a_process_that_died_between_turns_is_restarted_for_the_next_prompt() {
         .unwrap();
     let seen = events_through_turn(&mut rx).await;
     assert!(matches!(seen.last(), Some(AgentEvent::TurnCompleted)), "the prompt runs on a fresh process");
-    assert_eq!(adapter.diagnostic(&handle.session_id).await.unwrap().process_running, Some(true));
+    // The fake exits after every turn, so "is it running this instant" is a
+    // race the fixture loses by design. Two launches in the audit are the
+    // proof the dead idle process was replaced (11 December 2026).
+    assert_eq!(audit(&audit_path).len(), 2, "the next prompt started a fresh process");
     adapter.close_session(&handle).await.unwrap();
     let _ = std::fs::remove_dir_all(root);
 }

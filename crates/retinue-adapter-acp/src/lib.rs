@@ -92,6 +92,11 @@ struct SharedProcess {
     stdin: Mutex<StdinWriter>,
     child: Mutex<Child>,
     process_tree: ProcessTree,
+    /// The provider this process runs. Antigravity's PyInstaller launcher must
+    /// have its tree stopped *before* ACP closes its pipes: once the launcher
+    /// exits, taskkill cannot reach the children still holding its DLLs
+    /// (T3 Code's `AntigravityInstallation.ts`, 11 December 2026).
+    provider: String,
     pending: Mutex<HashMap<String, oneshot::Sender<Result<Value, AdapterError>>>>,
     next: AtomicU64,
     routes: Mutex<HashMap<String, Weak<Conn>>>,
@@ -498,6 +503,7 @@ impl AcpAdapter {
             stdin: Mutex::new(StdinWriter::new(stdin)),
             child: Mutex::new(child),
             process_tree,
+            provider: runtime.provider.clone(),
             pending: Mutex::new(HashMap::new()),
             next: AtomicU64::new(1),
             routes: Mutex::new(HashMap::new()),
@@ -1569,6 +1575,13 @@ impl SharedProcess {
         if self.shutdown_started.swap(true, Ordering::AcqRel) { return; }
         self.intentional_shutdown.store(true, Ordering::Release);
         self.alive.store(false, Ordering::Release);
+        // Antigravity's launcher is PyInstaller: its own exit can leave
+        // children that hold its DLLs, and after that exit taskkill cannot walk
+        // the tree any more. Stop the tree first, while the launcher is still
+        // there to be the root, and only then close the pipes.
+        if self.provider == "antigravity" {
+            let _ = self.process_tree.kill_tree().await;
+        }
         self.stdin
             .lock()
             .await

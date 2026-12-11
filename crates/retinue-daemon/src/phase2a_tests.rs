@@ -1701,11 +1701,19 @@ async fn an_idle_handle_past_the_limit_is_closed_and_the_next_prompt_resumes_it(
         adapter: adapter.clone(),
         launch_approval_mode: ApprovalMode::Ask,
     });
+    // A stale step left by a late Antigravity update is closed with the handle,
+    // so retirement cannot leave it in "Running now" (11 December 2026).
+    st.db.upsert_tool_in_turn(sid, None, "stale-idle", "other", "Reading Files.tsx", "running", &json!({}), None).unwrap();
     // A future cutoff is certain to be past a row written this millisecond.
     let cutoff = (Utc::now() + chrono::Duration::days(1)).to_rfc3339_opts(SecondsFormat::Millis, true);
     retire_idle_sessions_before(&st, &cutoff).await;
     assert!(!st.sessions.lock().await.contains_key(sid), "the idle process is retired");
     assert_eq!(st.db.session_state(sid).unwrap().as_deref(), Some("closed"));
+    assert_eq!(
+        st.db.session_detail(sid).unwrap()["tools"].as_array().unwrap().iter().find(|tool| tool["id"] == "stale-idle").unwrap()["state"],
+        "cancelled",
+        "retirement closes a stale step"
+    );
     assert_eq!(adapter.close_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     // The conversation keeps its provider session, so the next send resumes it.
     activate_session(&st, sid, Owner::Rpc).await.unwrap();
@@ -6086,6 +6094,74 @@ async fn p8_provider_limits_are_durable_with_the_right_reset() {
         retry::after_failed_turn(&st,provider,Some(provider)).await;
         assert_eq!(st.db.session_detail(provider).unwrap()["messages"].as_array().unwrap().len(),1);
     }
+}
+
+/// 11 December 2026 (lane B4): the owner's conversations showed 161 steps still
+/// "Running now" 80 hours after Wolfie's turn ended on a usage limit. The rows
+/// were sub-agent steps carrying an older turn id or none at all, so a sweep by
+/// the failed turn's id missed them; and a late event arriving after the end was
+/// written as running with no turn to close it. Both shapes must close.
+#[tokio::test]
+async fn stale_subagent_rows_close_when_a_usage_limit_ends_the_turn() {
+    let (st, _events) = state();
+    let sid = "usage-stale";
+    st.db.create_session(sid, "rt-test", "antigravity", ".", "Wolfie").unwrap();
+    st.db.create_turn("older-turn", sid).unwrap();
+    st.db.update_turn_state("older-turn", "completed").unwrap();
+    st.db.upsert_tool_in_turn(sid, Some("older-turn"), "older-call", "other", "Read Files.tsx", "running", &json!({"subagent":{"type":"researcher"}}), None).unwrap();
+    st.db.upsert_tool_in_turn(sid, None, "late-call", "other", "Checked a background task", "running", &json!({"subagent":{"type":"researcher"}}), None).unwrap();
+    st.db.create_turn("usage-turn", sid).unwrap();
+    st.db.update_session_state(sid, "working").unwrap();
+    st.active_turns.lock().await.insert(sid.into(), "usage-turn".into());
+    retry::note_failure(&st, sid, "usage-turn", "provider_error", "{\"code\":429,\"data\":{\"retryAfter\":120}}");
+    finish_turn_failed(&st, sid, "usage-turn", "provider_error", "Provider failed.", None, "error").await;
+    retry::after_failed_turn(&st, sid, Some("usage-turn")).await;
+    let tool_state = |id: &str| {
+        st.db.session_detail(sid).unwrap()["tools"].as_array().unwrap().iter()
+            .find(|tool| tool["id"] == id).unwrap()["state"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(tool_state("older-call"), "completed", "a sub-agent row that names an already-completed turn is stored finished, never running");
+    assert_eq!(tool_state("late-call"), "cancelled", "a sub-agent row with no turn id is closed by the usage-limit end");
+
+    // A late sub-agent update that arrives after the usage-limit end has no live
+    // turn: it is stored closed instead of lighting "Running now" for days.
+    let handle = SessionHandle { session_id: sid.into(), provider_session_id: "usage-context".into(), capabilities: retinue_agent_core::AgentCapabilities::default() };
+    let runtime = RuntimeSpec { runtime_id: "rt-test".into(), provider: "antigravity".into(), executable: PathBuf::from("fake"), args: vec![], cwd: None };
+    st.sessions.lock().await.insert(sid.into(), ActiveSession { handle, runtime, adapter: Arc::new(PolicyAdapter::default()), launch_approval_mode: ApprovalMode::Ask });
+    let (tx, rx) = tokio::sync::mpsc::channel(4);
+    let task = tokio::spawn(forward_events(st.clone(), sid.into(), "antigravity".into(), "rt-test".into(), rx));
+    tx.send(AgentEvent::ToolStarted {
+        tool_call_id: "after-end".into(),
+        kind: "other".into(),
+        title: "Run update_steps".into(),
+        raw: json!({"subagent":{"type":"researcher"}}),
+        parent_tool_call_id: Some("older-call".into()),
+    }).await.unwrap();
+    assert!(wait_for(|| {
+        st.db.session_detail(sid).unwrap()["tools"].as_array().unwrap().iter()
+            .any(|tool| tool["id"] == "after-end" && tool["state"] == "cancelled")
+    }).await, "a late row with no live turn is stored closed");
+    drop(tx);
+    let _ = task.await;
+}
+
+/// Stop on a conversation with a warm provider handle but no live turn used to
+/// take the handle path: it asked the provider to cancel a turn that was not
+/// running, and the stale row stayed. With no live turn, Stop closes the rows
+/// and never waits on the provider (owner, 11 December 2026).
+#[tokio::test]
+async fn stop_closes_a_stale_step_even_with_a_warm_handle() {
+    let (st, _events) = state();
+    let sid = "stop-stale-warm";
+    st.db.create_session(sid, "rt-test", "antigravity", ".", "Warm").unwrap();
+    st.db.update_session_state(sid, "idle").unwrap();
+    st.db.upsert_tool_in_turn(sid, None, "step", "other", "Run update_steps", "running", &json!({"subagent":{"type":"researcher"}}), None).unwrap();
+    let handle = SessionHandle { session_id: sid.into(), provider_session_id: "warm-context".into(), capabilities: retinue_agent_core::AgentCapabilities::default() };
+    let runtime = RuntimeSpec { runtime_id: "rt-test".into(), provider: "antigravity".into(), executable: PathBuf::from("fake"), args: vec![], cwd: None };
+    st.sessions.lock().await.insert(sid.into(), ActiveSession { handle, runtime, adapter: Arc::new(PolicyAdapter::default()), launch_approval_mode: ApprovalMode::Ask });
+    let stopped = dispatch(&st, "session.cancel", json!({"sessionId": sid})).await.unwrap();
+    assert_eq!(stopped["closedStaleSteps"], 1, "{stopped}");
+    assert_eq!(st.db.session_detail(sid).unwrap()["tools"][0]["state"], "cancelled");
 }
 
 #[tokio::test]

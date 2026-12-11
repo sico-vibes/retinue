@@ -66,6 +66,11 @@ pub(crate) async fn finish_turn_failed(
         if let Some(active) = active { let _ = active.adapter.close_session(&active.handle).await; }
     }
     let _ = st.db.update_turn_outcome(turn_id, "error", Some(failure_class));
+    // A provider error or a usage limit ends every step this conversation is
+    // showing, not just the rows that carry this turn's id: a late sub-agent
+    // row with no turn id used to sit in "Running now" for days (owner,
+    // 11 December 2026).
+    close_stale_steps(st, sid).await;
     // Wave 2: remember the model's own trouble across restarts, so unattended
     // work stops paying for the same failure. An owner's turn never reads this.
     model_health::note_failure(st, sid, failure_class, detail.as_deref());
@@ -81,6 +86,25 @@ pub(crate) async fn finish_turn_failed(
     let state = st.db.session_state(sid).ok().flatten().unwrap_or_else(|| session_state.to_owned());
     if let Ok(summary) = st.db.session_event_summary(sid) { st.emit("session.changed", summary).await; }
     st.emit("turn.error", json!({"sessionId":sid,"turnId":turn_id,"message":public_message,"failureClass":failure_class,"detail":detail,"state":state,"recoveryHandled":recovering})).await;
+}
+
+/// Closes every step still marked running in one conversation, and tells the
+/// window each one's new state. Turn-end finalisers close the rows that carry
+/// the turn's id; this also catches rows with no turn id or a turn id that
+/// ended earlier, which is the shape Antigravity's late sub-agent updates left
+/// behind. Called on every turn end, on usage-limit failures, on retirement and
+/// on Stop, and the same sweep runs at open (`Storage::open`).
+pub(crate) async fn close_stale_steps(st: &AppState, sid: &str) -> usize {
+    let closed = st.db.close_session_open_tool_calls(sid).unwrap_or_default();
+    for id in &closed {
+        st.emit("tool.changed", json!({"sessionId": sid, "id": id, "state": "cancelled"})).await;
+    }
+    if !closed.is_empty() {
+        if let Ok(summary) = st.db.session_event_summary(sid) {
+            st.emit("session.changed", summary).await;
+        }
+    }
+    closed.len()
 }
 
 /// Intermediate recovery releases capacity and pauses the prompt queue, but
@@ -514,9 +538,14 @@ pub(crate) async fn forward_events_with_timeouts(
                 raw,
                 parent_tool_call_id,
             } => {
+                // No live turn means nothing is running: the event is a late
+                // report from a turn that already ended (Antigravity's sub-agent
+                // records arrive after its usage-limit end). Store it closed, so
+                // "Running now" cannot light up for hours (owner, 11 December 2026).
+                let state = if turn.is_none() { "cancelled" } else { "running" };
                 let mut tool = st
                     .db
-                    .upsert_tool_in_turn(&sid, turn.as_deref(), &tool_call_id, &kind, &title, "running", &raw, parent_tool_call_id.as_deref())
+                    .upsert_tool_in_turn(&sid, turn.as_deref(), &tool_call_id, &kind, &title, state, &raw, parent_tool_call_id.as_deref())
                     .unwrap_or(Value::Null);
                 // A sub-agent's text can arrive before its parent's row does;
                 // nothing is dropped, it is attached when the row appears.
@@ -525,17 +554,18 @@ pub(crate) async fn forward_events_with_timeouts(
                 }
                 (
                     "tool.changed",
-                    json!({"sessionId":sid,"turnId":turn,"id":tool_call_id,"kind":tool["kind"],"title":tool["title"],"state":"running","startedAt":tool["startedAt"],"completedAt":tool["completedAt"],"parentToolCallId":tool["parentToolCallId"],"detail":tool["detail"]}),
+                    json!({"sessionId":sid,"turnId":turn,"id":tool_call_id,"kind":tool["kind"],"title":tool["title"],"state":state,"startedAt":tool["startedAt"],"completedAt":tool["completedAt"],"parentToolCallId":tool["parentToolCallId"],"detail":tool["detail"]}),
                 )
             }
             AgentEvent::ToolUpdated { tool_call_id, raw } => {
+                let state = if turn.is_none() { "cancelled" } else { "running" };
                 let tool = st
                     .db
-                    .upsert_tool_in_turn(&sid, turn.as_deref(), &tool_call_id, "other", "Activity", "running", &raw, None)
+                    .upsert_tool_in_turn(&sid, turn.as_deref(), &tool_call_id, "other", "Activity", state, &raw, None)
                     .unwrap_or(Value::Null);
                 (
                     "tool.changed",
-                    json!({"sessionId":sid,"turnId":turn,"id":tool_call_id,"kind":tool["kind"],"title":tool["title"],"state":"running","startedAt":tool["startedAt"],"completedAt":tool["completedAt"],"parentToolCallId":tool["parentToolCallId"],"detail":tool["detail"]}),
+                    json!({"sessionId":sid,"turnId":turn,"id":tool_call_id,"kind":tool["kind"],"title":tool["title"],"state":state,"startedAt":tool["startedAt"],"completedAt":tool["completedAt"],"parentToolCallId":tool["parentToolCallId"],"detail":tool["detail"]}),
                 )
             }
             AgentEvent::ToolCompleted { tool_call_id, raw, parent_tool_call_id } => {
@@ -796,6 +826,8 @@ pub(crate) async fn forward_events_with_timeouts(
                     let _ = st.db.update_turn_state(t, "completed");
                     finish_turn_delivery(&st, t, true).await;
                 }
+                // A late tool row is not left running in a finished turn.
+                close_stale_steps(&st, &sid).await;
                 // A completed turn proves the CLI sign-in works again.
                 clear_runtime_sign_in_failed_after_success(&st, &runtime_id).await;
                 // Wave 2: and that the model works again, so unattended work on it
@@ -826,6 +858,7 @@ pub(crate) async fn forward_events_with_timeouts(
                     let _ = st.db.update_turn_outcome(t, "cancelled", Some("cancelled"));
                     finish_turn_delivery(&st, t, false).await;
                 }
+                close_stale_steps(&st, &sid).await;
                 let _ = st.db.update_session_state(&sid, "cancelled");
                 st.active_turns.lock().await.remove(&sid);
                 if let Ok(summary) = st.db.session_event_summary(&sid) {
@@ -842,6 +875,7 @@ pub(crate) async fn forward_events_with_timeouts(
                     let _ = st.db.update_turn_outcome(t, "error", Some("context"));
                     finish_turn_delivery(&st, t, true).await;
                 }
+                close_stale_steps(&st, &sid).await;
                 let _ = st.db.update_session_state(&sid, "error");
                 st.active_turns.lock().await.remove(&sid);
                 if let Ok(summary) = st.db.session_event_summary(&sid) {
