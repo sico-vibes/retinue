@@ -9,6 +9,7 @@ import { playCompanionCue, setCompanionSoundsEnabled, setCompanionSoundVolume, u
 import { playDictationCue } from './dictationSound'
 import { CompanionFsm, type CompanionMode } from '../blob/companionFsm'
 import { buildConversationItems, withoutStaleContextNotices } from './conversation'
+import { SESSION_PAGE_LIMIT } from './sessionPaging'
 import { compactMoodLabel, deriveCompanionStatus } from './companionStatus'
 import { ApprovalCard, type PermissionReplyOptions } from './ApprovalCard'
 import { SuggestionTextarea } from './SuggestionTextarea'
@@ -436,7 +437,7 @@ export function Companion({ suggestion, dismissSuggestion, sendShortcut = 'enter
     if (view !== 'chat') openView('chat')
     setSideId(sessionId)
     const known = sessions.find((item) => item.id === sessionId)
-    if (!known || !Array.isArray(known.messages)) void rpc<Session>('session.get', { sessionId }).then((full) => { if (full?.id) onSessionUpdated?.(full) }).catch(() => undefined)
+    if (!known || !Array.isArray(known.messages)) void rpc<Session>('session.get', { sessionId, page: { limit: SESSION_PAGE_LIMIT } }).then((full) => { if (full?.id) onSessionUpdated?.(full) }).catch(() => undefined)
   }
   // Ctrl+E reaches the companion while it is on screen. With the chat open its
   // dictation button handles it; otherwise open the chat and start there.

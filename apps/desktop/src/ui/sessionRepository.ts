@@ -7,6 +7,7 @@ import { rpc } from '../tauri'
 import type { Session } from '../types'
 import { parseUnifiedDiff } from './diffParser'
 import { isDraftSession } from './teamSelectors'
+import { everyWhileVisible } from './visiblePoll'
 
 export type RepositoryChange = 'added' | 'modified' | 'deleted' | 'renamed'
 export type RepositoryFile = {
@@ -161,8 +162,7 @@ export function useSessionRepository(session: Session | null, refreshKey: string
   // A bounded poll, only while the window is showing: edits made outside the conversation appear too.
   useEffect(() => {
     if (!sessionId || !active) return
-    const timer = window.setInterval(() => { if (document.visibilityState !== 'hidden') softRef.current() }, busy ? POLL_BUSY_MS : POLL_IDLE_MS)
-    return () => window.clearInterval(timer)
+    return everyWhileVisible(() => softRef.current(), busy ? POLL_BUSY_MS : POLL_IDLE_MS)
   }, [sessionId, busy, active])
 
   const refresh = useCallback(() => fetchRef.current(), [])

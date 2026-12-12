@@ -1,10 +1,11 @@
 {
-  "$comment": "Phase 5, section 9. Budgets are the measurements below plus a margin, not rounded down to look tight. `scripts/perf-gate.mjs` checks cold start and the two snapshot sizes on a seeded database (200 conversations, 2,000 messages); apps/desktop/src/ui/perf.mounted.test.tsx checks renderMs. Every check is the median of 3 runs, because CI machines vary. Raising a number here is a decision that needs a reason in the commit message.",
-  "$measured": "2026-10-31, Lane D worktree at 71c857f, Windows 10, debug build (cargo build, as CI builds it), seeded with 200 conversations and 2,000 messages: cold start median 567 ms (first run on a cold file cache 1,933 ms), app.snapshot 1,060,106 bytes, lazy 452,586 bytes (42.7% of full). renderMs: a 1,000-message conversation mounted in happy-dom on a quiet machine took 4,534, 8,038 and 14,552 ms (median 8,038 ms), and 19 to 30 s while Rust was compiling. It rises from run to run, which needs looking at. So this budget is a regression alarm for a slow test DOM, not a target for the real app, whose time in WebView2 hasn't been measured.",
+  "$comment": "Phase 5, section 9. Budgets are the measurements below plus a margin, not rounded down to look tight. `scripts/perf-gate.mjs` checks cold start, the two snapshot sizes and `session.get` bytes on a seeded database (200 conversations, 2,000 messages, plus one 1,000-message conversation with a tool and a file change on every turn); apps/desktop/src/ui/perf.mounted.test.tsx checks renderMs. Every check is the median of 3 runs, because CI machines vary. Raising a number here is a decision that needs a reason in the commit message.",
+  "$measured": "2026-12-10, Lane A1 worktree at f2308072, Windows 10, debug build (cargo build, as CI builds it), with the long conversation added to perf-seed: cold start median 1,313 ms on the first set of runs and 412 ms on the second (first run on a cold file cache 1,336 ms), app.snapshot 2,725,925 bytes (the long conversation's 500 tool rows and file changes are the growth; the old 1,060,106 was a seed without it), lazy 416,654 bytes (15.3% of full). `session.get` on the long conversation, what opening it sends to the window: before the bounded read, the whole conversation at 1,654,653 bytes in 288.9 ms; after it, the newest 120 messages at 138,106 bytes in 51.3 ms (91.7% fewer bytes, 82.2% less time). The budget is that 138,106 plus a margin. renderMs: a 1,000-message conversation mounted in happy-dom on a quiet machine took 4,534, 8,038 and 14,552 ms (median 8,038 ms), and 19 to 30 s while Rust was compiling; it is a regression alarm for a slow test DOM, not a target for the real app.",
   "runs": 3,
   "coldStartMs": 4000,
-  "snapshotBytes": 1500000,
+  "snapshotBytes": 3300000,
   "snapshotLazyBytes": 700000,
   "snapshotLazyRatio": 0.55,
+  "sessionGetBytes": 170000,
   "renderMs": 30000
 }
