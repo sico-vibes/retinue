@@ -2,7 +2,7 @@
 
 > **What this is:** The checklist for each Retinue release: gates, publishing, digests, clean-up and open release items.
 > **Status:** current
-> **Last updated:** 2026-12-04
+> **Last updated:** 2026-12-12
 
 **Two refusals added on 17 November 2026 (wave 3, `docs/plans/nod-adoption-plan.md`, release safety).**
 The **Release build** workflow now starts with a `require-ci` job: it refuses to build unless
@@ -14,6 +14,17 @@ updater applies, and refuses a version that is not newer than the one `channel-b
 offers (it asks `gh` for the published manifest; a dry run checks the shape only). What only CI can
 prove: that the `require-ci` job's `gh api` query matches this repository's workflow ids, and that a
 green nightly run keeps the split jobs honest.
+
+**Opt-in telemetry key (12 December 2026).** Both Release build jobs pass the repository variable
+`RETINUE_TELEMETRY_ANON_KEY` to the daemon build (`cargo build -p retinue-daemon`). It must hold the
+project's `sb_publishable_…` key; the live receiver at `dashboard.synthet.me` accepts that key. It is
+public by design, so a repository variable is enough; it is not a secret. When it is unset, the build
+still releases, but Settings › Telemetry says "This build cannot send" and refuses to turn the switch
+on. The endpoint and the rules are in `docs/remote/THREAT_MODEL.md` §30.
+
+**Temporary (release blocker, 12 December 2026).** Telemetry is an experimental development aid
+for debugging and troubleshooting, carries the Experimental badge, and is removed before the official
+(non-beta) release.
 
 Updated 14 November 2026. `v0.2.0-beta.4` is published and is the newest versioned GitHub release. Beta.32 introduced the new updater key; It is signed for the updater with a **new key** (the beta.6 key was not on this machine; owner decision 18 October), and the rolling `channel-beta` manifest now offers 0.2.0-beta.4. Installs older than beta.32 carry the old public key and must install beta.32 by hand; from beta.32 on, the app downloads updates itself. No clean-machine install has been recorded. Status values are `done`, `needs user`, or `blocked`.
 

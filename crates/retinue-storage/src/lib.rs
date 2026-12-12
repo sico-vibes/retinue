@@ -61,6 +61,10 @@ pub enum StorageError {
     AgentConflict,
     #[error("session is active")]
     SessionActive,
+    #[error("message cursor not found")]
+    MessageCursorNotFound,
+    #[error("tool call not found")]
+    ToolNotFound,
     #[error("filesystem: {0}")]
     Io(#[from] std::io::Error),
     #[error("the database file cannot be served: {0}")]
@@ -616,6 +620,19 @@ fn ensure_team_schema(c: &Connection) -> Result<(), StorageError> {
     Ok(())
 }
 
+/// 12 December 2026: telemetry is an experimental development aid, off by
+/// default. A database written by an earlier build may hold it on; an update
+/// turns it off exactly once, and a later choice by the owner is kept. The
+/// marker is a setting, like the other one-time migrations.
+fn ensure_telemetry_off_once(c: &Connection) -> Result<(), StorageError> {
+    const MARKER: &str = "migration.telemetryExperimentalOff";
+    let done: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM settings WHERE key=?1)", [MARKER], |r| r.get(0))?;
+    if done { return Ok(()); }
+    c.execute("UPDATE settings SET value='false' WHERE key='telemetry.enabled'", [])?;
+    c.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?1,'true')", [MARKER])?;
+    Ok(())
+}
+
 /// FIX36: the built-in Manager replaces the team leader. Every existing
 /// `leader` flag is cleared exactly once; the column itself stays for
 /// compatibility (`agent_set_team` still keeps one leader at a time) but nothing
@@ -894,6 +911,73 @@ fn ensure_read_indexes(c: &Connection) -> Result<(), StorageError> {
          CREATE INDEX IF NOT EXISTS idx_app_events_session_context ON app_events(json_extract(payload,'$.sessionId'), sequence) WHERE event_type IN ('session.context.updated','session.context.reset') AND json_valid(payload);
          CREATE INDEX IF NOT EXISTS idx_app_events_turn_error ON app_events(json_extract(payload,'$.turnId'), sequence) WHERE event_type='turn.error' AND json_valid(payload);",
     )?;
+    Ok(())
+}
+
+/// 11 December 2026: usage snapshots follow the account. A bar read from a
+/// named account's folder must not overwrite the default account's bar, so the
+/// key becomes `(provider, account_id)`. Additive and idempotent like the other
+/// `ensure_*` functions: an older table is rebuilt once, its rows kept as the
+/// default account's.
+fn ensure_quota_account_schema(c: &mut Connection) -> Result<(), StorageError> {
+    let table: bool = c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='quota_snapshots')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !table {
+        return Ok(());
+    }
+    let account_pk: i64 = c
+        .query_row(
+            "SELECT pk FROM pragma_table_info('quota_snapshots') WHERE name='account_id'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or(0);
+    if account_pk > 0 {
+        return Ok(());
+    }
+    let has_account: bool = c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('quota_snapshots') WHERE name='account_id')",
+        [],
+        |r| r.get(0),
+    )?;
+    let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    tx.execute_batch(
+        "DROP TABLE IF EXISTS quota_snapshots_v13;
+         CREATE TABLE quota_snapshots_v13(
+            provider TEXT NOT NULL,
+            account_id TEXT NOT NULL DEFAULT '',
+            runtime_id TEXT NOT NULL,
+            snapshot_json TEXT CHECK(snapshot_json IS NULL OR json_valid(snapshot_json)),
+            fetched_at TEXT,
+            last_attempt_at TEXT NOT NULL,
+            failure_count INTEGER NOT NULL DEFAULT 0 CHECK(failure_count>=0),
+            retry_after TEXT,
+            last_error TEXT,
+            PRIMARY KEY(provider, account_id)
+         );",
+    )?;
+    if has_account {
+        tx.execute(
+            "INSERT INTO quota_snapshots_v13(provider,account_id,runtime_id,snapshot_json,fetched_at,last_attempt_at,failure_count,retry_after,last_error)
+             SELECT provider,account_id,runtime_id,snapshot_json,fetched_at,last_attempt_at,failure_count,retry_after,last_error FROM quota_snapshots",
+            [],
+        )?;
+    } else {
+        tx.execute(
+            "INSERT INTO quota_snapshots_v13(provider,account_id,runtime_id,snapshot_json,fetched_at,last_attempt_at,failure_count,retry_after,last_error)
+             SELECT provider,'',runtime_id,snapshot_json,fetched_at,last_attempt_at,failure_count,retry_after,last_error FROM quota_snapshots",
+            [],
+        )?;
+    }
+    tx.execute_batch(
+        "DROP TABLE quota_snapshots;
+         ALTER TABLE quota_snapshots_v13 RENAME TO quota_snapshots;",
+    )?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -2336,6 +2420,19 @@ pub fn validate_lanes(v: &Value) -> Result<Value, StorageError> {
     Ok(json!({"version": 1, "lanes": lanes}))
 }
 
+/// A font setting is empty (the look's default), a bundled font id, or an installed
+/// family name stored as the font-family string itself (owner, 10 December 2026).
+/// The last form is held to characters a Windows font family uses, so a restored
+/// backup can never carry a quote or a declaration break into the style sheet.
+pub fn valid_font_setting(value:&str)->bool{
+    if value.is_empty(){return true}
+    if value.len()<=40 && value.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b==b'-'){return true}
+    value.chars().count()<=80
+        && value.trim()==value
+        && value.chars().next().is_some_and(|first| first.is_alphanumeric())
+        && value.chars().all(|c| c.is_alphanumeric() || matches!(c,' ' | '-' | '.' | '&' | '\'' | '(' | ')' | '+' | ',' | ':'))
+}
+
 /// The value validation a setting must pass before it is written. Shared by
 /// `settings.set` and the backup importer, so a restored value is held to
 /// exactly the same rules as one the user typed.
@@ -2357,11 +2454,20 @@ fn validate_setting_value(k:&str,v:&Value)->Result<(),StorageError>{
     if k=="appearance.style" && !v.as_str().is_some_and(|s| ["haze","stone"].contains(&s)){return Err(StorageError::InvalidAgent)}
     if k=="appearance.wallpaper" && !v.as_str().is_some_and(|s| ["lake","dusk","bloom","sand","custom"].contains(&s)){return Err(StorageError::InvalidAgent)}
     if k=="appearance.glass" && !v.as_str().is_some_and(|s| ["solid","balanced","clear"].contains(&s)){return Err(StorageError::InvalidAgent)}
-    if matches!(k,"appearance.font" | "appearance.monoFont") && !v.as_str().is_some_and(|s| s.is_empty() || (s.len()<=40 && s.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c==b'-'))){return Err(StorageError::InvalidAgent)}
+    if matches!(k,"appearance.font" | "appearance.monoFont") && !v.as_str().is_some_and(valid_font_setting){return Err(StorageError::InvalidAgent)}
     if k=="appearance.accent" && !v.as_str().is_some_and(|s| s.is_empty() || (s.len()==7 && s.starts_with('#') && s[1..].chars().all(|c| c.is_ascii_hexdigit()))){return Err(StorageError::InvalidAgent)}
     if k=="appearance.density" && !v.as_str().is_some_and(|s| ["compact","default","roomy"].contains(&s)){return Err(StorageError::InvalidAgent)}
     // Haze's corner size (29 November 2026): a preset, or a custom radius from 0 to 24 px.
     if k=="appearance.corners" && !(v.as_str().is_some_and(|s| ["round","soft","sharp","flat"].contains(&s)) || v.as_u64().is_some_and(|px| px<=24)){return Err(StorageError::InvalidAgent)}
+    // Installable themes and the modular look (owner, 10 December 2026). The window checks every token and the CSS
+    // of a theme again before it applies one; here the shape and the size are held.
+    if k=="appearance.themes" && !valid_theme_packs(v){return Err(StorageError::InvalidAgent)}
+    if k=="appearance.themePack" && !v.as_str().is_some_and(|s| s.is_empty() || valid_theme_id(s)){return Err(StorageError::InvalidAgent)}
+    if k=="appearance.motion" && !v.as_str().is_some_and(|s| ["reduced","slow","default","fast"].contains(&s)){return Err(StorageError::InvalidAgent)}
+    if matches!(k,"appearance.iconPack"|"appearance.iconPackNav") && !v.as_str().is_some_and(|s| {
+        ["lucide","kubai-color","kubai-line","phosphor","tabler"].contains(&s) || (k=="appearance.iconPackNav" && s.is_empty())
+    }) { return Err(StorageError::InvalidAgent) }
+    if k=="appearance.headingFont" && !v.as_str().is_some_and(valid_font_setting){return Err(StorageError::InvalidAgent)}
     if k=="hints.seen" && !valid_hints_seen(v){return Err(StorageError::InvalidAgent)}
     if k=="onboarding.tour" && !valid_tour_state(v){return Err(StorageError::InvalidAgent)}
     if k=="companion.focusMode" && !v.is_boolean(){return Err(StorageError::InvalidAgent)}
@@ -2375,6 +2481,10 @@ fn validate_setting_value(k:&str,v:&Value)->Result<(),StorageError>{
     // thinking. Off unless the owner turns it on; the value never leaves this machine.
     if k=="chat.showThinking" && !v.is_boolean(){return Err(StorageError::InvalidAgent)}
     if k=="telemetry.enabled" && !v.is_boolean(){return Err(StorageError::InvalidAgent)}
+    // 10 December 2026: which models the owner switched off, per provider. A JSON
+    // string of `{ "<provider>": ["<modelId>", ...] }`; the catalogue is never
+    // filtered, so a hidden model still runs.
+    if k=="models.hidden" && !valid_hidden_models(v){return Err(StorageError::InvalidAgent)}
     if k=="orchestrator.lanes" { validate_lanes(v)?; }
     // 3 December 2026: auto-merge entries name this machine's repositories by path.
     if k=="proposal.autoMerge" && !valid_auto_merge(v){return Err(StorageError::InvalidAgent)}
@@ -2388,6 +2498,26 @@ fn validate_setting_value(k:&str,v:&Value)->Result<(),StorageError>{
 /// `composer.sendShortcut`: the three accepted choices for what sends a prompt.
 fn valid_send_shortcut(v:&Value)->bool{
     v.as_str().is_some_and(|choice|["enter","ctrl+enter","shift+enter"].contains(&choice))
+}
+
+/// `models.hidden`: a JSON string of `{ "<provider>": ["<modelId>", ...] }`.
+/// A provider id is 1 to 40 lowercase letters, digits or hyphens; a model id is
+/// 1 to 200 characters without control characters; 500 model ids are accepted
+/// across every provider. The daemon's `valid_hidden_models` holds the same rule.
+fn valid_hidden_models(v:&Value)->bool{
+    let Some(parsed)=v.as_str().and_then(|raw|serde_json::from_str::<Value>(raw).ok())else{return false};
+    let Some(providers)=parsed.as_object()else{return false};
+    let mut total=0usize;
+    for (provider,ids)in providers{
+        if provider.is_empty()||provider.len()>40||!provider.bytes().all(|byte|byte.is_ascii_lowercase()||byte.is_ascii_digit()||byte==b'-'){return false}
+        let Some(ids)=ids.as_array()else{return false};
+        for id in ids{
+            let Some(id)=id.as_str()else{return false};
+            if id.is_empty()||id.chars().count()>200||id.chars().any(char::is_control){return false}
+        }
+        total+=ids.len();
+    }
+    total<=500
 }
 
 /// `proposal.autoMerge`: at most 200 repositories, each a normalized path key of
@@ -2475,7 +2605,7 @@ fn write_setting(tx:&Transaction<'_>,k:&str,v:&Value)->Result<Vec<Value>,Storage
         let enabled=v.as_bool().ok_or(StorageError::InvalidAgent)?;
         let same=previous.as_deref().and_then(|old|serde_json::from_str::<Value>(old).ok()).as_ref()==Some(v);
         if !same { events.push(push_settings_event(tx,k,enabled)?); }
-    } else if k.starts_with("experimental.") || k.starts_with("companion.") || k.starts_with("speech.") || k.starts_with("automations.") || k.starts_with("task.") || k.starts_with("memory.") || k.starts_with("appearance.") || k.starts_with("hints.") || k.starts_with("onboarding.") || k.starts_with("conversations.") || k.starts_with("usage.") || k.starts_with("composer.") || k.starts_with("shortcuts.") || k.starts_with("chat.") {
+    } else if k.starts_with("experimental.") || k.starts_with("companion.") || k.starts_with("speech.") || k.starts_with("automations.") || k.starts_with("task.") || k.starts_with("memory.") || k.starts_with("appearance.") || k.starts_with("hints.") || k.starts_with("onboarding.") || k.starts_with("conversations.") || k.starts_with("usage.") || k.starts_with("composer.") || k.starts_with("shortcuts.") || k.starts_with("chat.") || k.starts_with("models.") {
         // Window-level preferences: the main window and the companion both follow them live.
         let same=previous.as_deref().and_then(|old|serde_json::from_str::<Value>(old).ok()).as_ref()==Some(v);
         if !same {
@@ -2692,6 +2822,84 @@ fn verified_backup_named(c: &Connection, db_path: &Path, expected_version: i64, 
     Ok(backup_path)
 }
 
+/// How many pre-import copies are kept. An owner who imports often does not need
+/// an unbounded pile of full database copies on disk, and three covers a wrong
+/// file, a wrong choose and the one before that.
+const PRE_IMPORT_COPIES_KEPT: usize = 3;
+
+/// One consistent copy of the whole database, taken with SQLite's backup API.
+///
+/// A backup that reads bots from one moment and the memory and schedules that
+/// name them from another can pass its own checksum and still be wrong, so every
+/// section of an export is read through this copy instead. The copy is a single
+/// file with every page as it was when the copy began, even with writers active,
+/// so the reads inside it cannot disagree with each other. It is a working file,
+/// not a backup: [`Drop`] removes it, and no read through [`Self::db`] can write.
+pub struct DatabaseSnapshot {
+    path: PathBuf,
+    /// `Some` for the length of the read, and taken by [`Drop`] before the file is
+    /// deleted: Windows will not delete a file another handle still holds open.
+    db: Option<Storage>,
+}
+
+impl DatabaseSnapshot {
+    /// The copy, opened read-only: no migration and no repair runs, so it can
+    /// never change, and nothing on it waits behind the live writer's lock.
+    pub fn db(&self) -> &Storage {
+        self.db.as_ref().expect("the copy is held for the length of the borrow")
+    }
+    /// Where the working copy is while the read runs. It is gone afterwards.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for DatabaseSnapshot {
+    fn drop(&mut self) {
+        drop(self.db.take());
+        for suffix in ["-wal", "-shm"] {
+            let mut side = self.path.clone().into_os_string();
+            side.push(suffix);
+            let _ = fs::remove_file(PathBuf::from(side));
+        }
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+/// Removes working copies a crash left behind. A copy lives for the length of one
+/// export, so anything an hour old is nobody's; a file still held open by a live
+/// read cannot be deleted on Windows anyway, which keeps that case harmless.
+fn prune_stale_snapshots(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        if !entry.file_name().to_string_lossy().starts_with("snapshot-") { continue; }
+        let stale = entry.metadata().and_then(|meta| meta.modified()).ok()
+            .and_then(|time| std::time::SystemTime::now().duration_since(time).ok())
+            .is_some_and(|age| age > std::time::Duration::from_secs(3600));
+        if stale { let _ = fs::remove_file(entry.path()); }
+    }
+}
+
+/// Keeps the three newest pre-import copies. Each name carries its UTC stamp, so
+/// the name order is the age order and no metadata read is needed.
+fn keep_newest_pre_import_copies(dir: Option<&Path>) {
+    let Some(dir) = dir else { return };
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    let mut copies: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with("retinue-pre-import-") && name.ends_with(".db"))
+        })
+        .collect();
+    copies.sort();
+    let excess = copies.len().saturating_sub(PRE_IMPORT_COPIES_KEPT);
+    for path in copies.into_iter().take(excess) {
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(path.with_extension("manifest.json"));
+    }
+}
+
 fn migrate_agents(c: &mut Connection, path: Option<&Path>, backup_done:bool) -> Result<(), StorageError> {
     let ledger: i64 = c.query_row("SELECT COALESCE(MAX(version),0) FROM schema_migrations", [], |r| r.get(0))?;
     let pragma: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
@@ -2780,6 +2988,76 @@ impl Storage {
     pub fn open_in_memory() -> Result<Self, StorageError> {
         Self::migrate(Connection::open_in_memory()?, None)?.normalize_removed_theme()?.apply_setting_shims()
     }
+    /// Takes one consistent copy of the whole database into the data folder's
+    /// `backups/` folder, so a read that must not mix two moments (a backup) can
+    /// run every query against it. `None` for an in-memory database, which has no
+    /// file to copy and only ever had one connection anyway.
+    ///
+    /// The source is a read-only connection of its own: SQLite's backup API holds
+    /// a read transaction, which in write-ahead mode never blocks a writer, and
+    /// the writer's own lock is never taken for the length of a whole copy.
+    pub fn consistent_snapshot(&self) -> Result<Option<DatabaseSnapshot>, StorageError> {
+        let Some(source) = self.path.clone() else { return Ok(None) };
+        let dir = source.parent().unwrap_or_else(|| Path::new(".")).join("backups");
+        fs::create_dir_all(&dir)?;
+        prune_stale_snapshots(&dir);
+        let path = dir.join(format!("snapshot-{}.db", Uuid::new_v4()));
+        if let Err(error) = Self::copy_database_to(&source, &path) {
+            let _ = fs::remove_file(&path);
+            return Err(error);
+        }
+        let db = match Self::open_read_only_copy(&path) {
+            Ok(db) => db,
+            Err(error) => {
+                let _ = fs::remove_file(&path);
+                return Err(error);
+            }
+        };
+        Ok(Some(DatabaseSnapshot { path, db: Some(db) }))
+    }
+    /// Copies the whole database to `path` with SQLite's backup API.
+    fn copy_database_to(source: &Path, path: &Path) -> Result<(), StorageError> {
+        let read = Connection::open_with_flags(source, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        read.busy_timeout(std::time::Duration::from_secs(5))?;
+        // Pin the source for the whole copy: one read transaction, started by a
+        // real read. Without it a commit landing between two pages makes SQLite
+        // restart the copy, and a database that is being written never finishes.
+        read.execute_batch("BEGIN")?;
+        let _: i64 = read.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0))?;
+        let mut copy = Connection::open(path)?;
+        let result = Backup::new(&read, &mut copy)?.run_to_completion(256, std::time::Duration::from_millis(0), None);
+        let _ = read.execute_batch("COMMIT");
+        result?;
+        // One file with no log beside it, so the copy has nothing to replay.
+        let _: String = copy.query_row("PRAGMA journal_mode=DELETE", [], |r| r.get(0))?;
+        Ok(())
+    }
+    /// A verified copy of the whole database, taken before an import rewrites bots
+    /// in place, so the owner can go back to the moment before it. It lives under
+    /// `<data>/backups/`, the three newest are kept, and the path is returned so
+    /// the window can say where it is. `None` for an in-memory database.
+    pub fn pre_import_backup(&self) -> Result<Option<PathBuf>, StorageError> {
+        let Some(db_path) = self.path.clone() else { return Ok(None) };
+        let backup = {
+            let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+            let version: i64 = c.query_row("SELECT COALESCE(MAX(version),0) FROM schema_migrations", [], |r| r.get(0))?;
+            verified_backup_named(&c, &db_path, version, "retinue-pre-import")?
+        };
+        keep_newest_pre_import_copies(backup.parent());
+        Ok(Some(backup))
+    }
+    /// A `Storage` over a copy: read-only, with no migration, repair or shim, so
+    /// every read sees exactly the copy and nothing can write to it.
+    fn open_read_only_copy(path: &Path) -> Result<Self, StorageError> {
+        let integrity: String = {
+            let check = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            check.query_row("PRAGMA integrity_check", [], |r| r.get(0))?
+        };
+        if integrity != "ok" { return Err(StorageError::InvalidAgent); }
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        Ok(Self { conn: Mutex::new(conn), snapshot_reader: None, read_conn: None, detail_conn: None, path: Some(path.to_path_buf()) })
+    }
     /// Moves every renamed setting key once, in one transaction, and does nothing
     /// when there is nothing to move.
     fn apply_setting_shims(self) -> Result<Self, StorageError> {
@@ -2810,6 +3088,7 @@ impl Storage {
     /// database from an earlier version failed with `no such table: tasks` (FIX43).
     fn migrate(conn: Connection, path: Option<&Path>) -> Result<Self, StorageError> {
         let storage = Self::migrate_versions(conn, path)?;
+        { let c = storage.conn.lock().map_err(|_| StorageError::Poisoned)?; ensure_telemetry_off_once(&c)?; }
         { let mut c = storage.conn.lock().map_err(|_| StorageError::Poisoned)?; ensure_agent_accept_edits(&mut c, path)?; }
         { let c = storage.conn.lock().map_err(|_| StorageError::Poisoned)?; phase1b::ensure_phase1b_schema(&c)?; phase2::ensure_phase2_schema(&c)?; phase4::ensure_phase4_schema(&c)?; phase5::ensure_phase5_schema(&c)?; phase6::ensure_phase6_schema(&c)?; phase8::ensure_phase8_schema(&c)?; phase9::ensure_phase9_schema(&c)?; phase10::ensure_phase10_schema(&c)?; default_agents::ensure_schema(&c)?; ensure_tasks_schema(&c)?; connectors::ensure_connectors_schema(&c)?; ensure_delegation_schema(&c)?; ensure_permission_rules_schema(&c)?; ensure_team_queue_schema(&c)?; ensure_client_message_id_indexes(&c)?; integrity::ensure_schema(&c)?; }
         { let c = storage.conn.lock().map_err(|_| StorageError::Poisoned)?; phase9::ensure_phase9_data(&c)?; }
@@ -3046,7 +3325,8 @@ impl Storage {
     /// the file is settled: a reader opened before a migration would serve the
     /// old schema. A file database gets them; an in-memory one does not, because
     /// a second connection would see an empty database.
-    fn finish(conn: Connection, path: Option<&Path>) -> Result<Self, StorageError> {
+    fn finish(mut conn: Connection, path: Option<&Path>) -> Result<Self, StorageError> {
+        ensure_quota_account_schema(&mut conn)?;
         let (snapshot_reader, read_conn, detail_conn) = match path {
             Some(path) => (Some(Mutex::new(open_reader(path)?)), Some(Mutex::new(open_reader(path)?)), Some(Mutex::new(open_reader(path)?))),
             None => (None, None, None),
@@ -3100,50 +3380,52 @@ impl Storage {
     }
     pub fn quota_snapshots(&self) -> Result<Vec<Value>, StorageError> {
         let conn = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
-        let mut query = conn.prepare("SELECT provider,runtime_id,snapshot_json,fetched_at,last_attempt_at,failure_count,retry_after,last_error FROM quota_snapshots ORDER BY provider")?;
+        let mut query = conn.prepare("SELECT provider,account_id,runtime_id,snapshot_json,fetched_at,last_attempt_at,failure_count,retry_after,last_error FROM quota_snapshots ORDER BY provider,account_id")?;
         let rows = query.query_map([], |row| {
-            let snapshot: Option<String> = row.get(2)?;
-            let snapshot = snapshot.map(|value| serde_json::from_str::<Value>(&value)).transpose().map_err(|error| rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, Box::new(error)))?;
+            let snapshot: Option<String> = row.get(3)?;
+            let snapshot = snapshot.map(|value| serde_json::from_str::<Value>(&value)).transpose().map_err(|error| rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(error)))?;
             Ok(json!({
                 "provider": row.get::<_, String>(0)?,
-                "runtimeId": row.get::<_, String>(1)?,
+                "accountId": row.get::<_, String>(1)?,
+                "runtimeId": row.get::<_, String>(2)?,
                 "snapshot": snapshot,
-                "fetchedAt": row.get::<_, Option<String>>(3)?,
-                "lastAttemptAt": row.get::<_, String>(4)?,
-                "failureCount": row.get::<_, u32>(5)?,
-                "retryAfter": row.get::<_, Option<String>>(6)?,
-                "lastError": row.get::<_, Option<String>>(7)?,
+                "fetchedAt": row.get::<_, Option<String>>(4)?,
+                "lastAttemptAt": row.get::<_, String>(5)?,
+                "failureCount": row.get::<_, u32>(6)?,
+                "retryAfter": row.get::<_, Option<String>>(7)?,
+                "lastError": row.get::<_, Option<String>>(8)?,
             }))
         })?.collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
     }
-    pub fn save_quota_snapshot(&self, provider: &str, runtime_id: &str, snapshot: &Value, fetched_at: &str) -> Result<(), StorageError> {
+    pub fn save_quota_snapshot(&self, provider: &str, account_id: &str, runtime_id: &str, snapshot: &Value, fetched_at: &str) -> Result<(), StorageError> {
         if snapshot.is_null() || !snapshot.is_object() { return Err(StorageError::InvalidAnalytics); }
         let conn = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         conn.execute(
-            "INSERT INTO quota_snapshots(provider,runtime_id,snapshot_json,fetched_at,last_attempt_at,failure_count,retry_after,last_error) VALUES(?1,?2,?3,?4,?4,0,NULL,NULL) ON CONFLICT(provider) DO UPDATE SET runtime_id=excluded.runtime_id,snapshot_json=excluded.snapshot_json,fetched_at=excluded.fetched_at,last_attempt_at=excluded.last_attempt_at,failure_count=0,retry_after=NULL,last_error=NULL",
-            params![provider, runtime_id, snapshot.to_string(), fetched_at],
+            "INSERT INTO quota_snapshots(provider,account_id,runtime_id,snapshot_json,fetched_at,last_attempt_at,failure_count,retry_after,last_error) VALUES(?1,?2,?3,?4,?5,?5,0,NULL,NULL) ON CONFLICT(provider,account_id) DO UPDATE SET runtime_id=excluded.runtime_id,snapshot_json=excluded.snapshot_json,fetched_at=excluded.fetched_at,last_attempt_at=excluded.last_attempt_at,failure_count=0,retry_after=NULL,last_error=NULL",
+            params![provider, account_id, runtime_id, snapshot.to_string(), fetched_at],
         )?;
         Ok(())
     }
-    pub fn record_quota_failure(&self, provider: &str, runtime_id: &str, attempted_at: &str, failure_count: u32, retry_after: &str, error_code: &str) -> Result<(), StorageError> {
-        if !["timeout", "unavailable", "protocol", "other", "no_credentials", "unauthorized", "no_subscription"].contains(&error_code) { return Err(StorageError::InvalidAnalytics); }
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_quota_failure(&self, provider: &str, account_id: &str, runtime_id: &str, attempted_at: &str, failure_count: u32, retry_after: &str, error_code: &str) -> Result<(), StorageError> {
+        if !["timeout", "unavailable", "protocol", "other", "no_credentials", "signed_out", "unauthorized", "no_subscription"].contains(&error_code) { return Err(StorageError::InvalidAnalytics); }
         let conn = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         conn.execute(
-            "INSERT INTO quota_snapshots(provider,runtime_id,snapshot_json,fetched_at,last_attempt_at,failure_count,retry_after,last_error) VALUES(?1,?2,NULL,NULL,?3,?4,?5,?6) ON CONFLICT(provider) DO UPDATE SET last_attempt_at=excluded.last_attempt_at,failure_count=excluded.failure_count,retry_after=excluded.retry_after,last_error=excluded.last_error",
-            params![provider, runtime_id, attempted_at, failure_count, retry_after, error_code],
+            "INSERT INTO quota_snapshots(provider,account_id,runtime_id,snapshot_json,fetched_at,last_attempt_at,failure_count,retry_after,last_error) VALUES(?1,?2,?3,NULL,NULL,?4,?5,?6,?7) ON CONFLICT(provider,account_id) DO UPDATE SET last_attempt_at=excluded.last_attempt_at,failure_count=excluded.failure_count,retry_after=excluded.retry_after,last_error=excluded.last_error",
+            params![provider, account_id, runtime_id, attempted_at, failure_count, retry_after, error_code],
         )?;
         Ok(())
     }
     /// The owner has not allowed the sign-in read, so this provider keeps no
     /// snapshot: drop any cached bar and record why it is missing, so nothing
     /// stale shows and the reason is `read_off`.
-    pub fn clear_quota_snapshot(&self, provider: &str, runtime_id: &str, attempted_at: &str, error_code: &str) -> Result<(), StorageError> {
+    pub fn clear_quota_snapshot(&self, provider: &str, account_id: &str, runtime_id: &str, attempted_at: &str, error_code: &str) -> Result<(), StorageError> {
         if error_code != "read_off" { return Err(StorageError::InvalidAnalytics); }
         let conn = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         conn.execute(
-            "INSERT INTO quota_snapshots(provider,runtime_id,snapshot_json,fetched_at,last_attempt_at,failure_count,retry_after,last_error) VALUES(?1,?2,NULL,NULL,?3,0,NULL,?4) ON CONFLICT(provider) DO UPDATE SET runtime_id=excluded.runtime_id,snapshot_json=NULL,fetched_at=NULL,last_attempt_at=excluded.last_attempt_at,failure_count=0,retry_after=NULL,last_error=excluded.last_error",
-            params![provider, runtime_id, attempted_at, error_code],
+            "INSERT INTO quota_snapshots(provider,account_id,runtime_id,snapshot_json,fetched_at,last_attempt_at,failure_count,retry_after,last_error) VALUES(?1,?2,?3,NULL,NULL,?4,0,NULL,?5) ON CONFLICT(provider,account_id) DO UPDATE SET runtime_id=excluded.runtime_id,snapshot_json=NULL,fetched_at=NULL,last_attempt_at=excluded.last_attempt_at,failure_count=0,retry_after=NULL,last_error=excluded.last_error",
+            params![provider, account_id, runtime_id, attempted_at, error_code],
         )?;
         Ok(())
     }
@@ -4462,6 +4744,20 @@ impl Storage {
         if let Some(class) = class { failure["class"] = json!(class); }
         if let Some(step) = step.filter(|step| !step.is_empty()) { failure["step"] = json!(step); }
         Ok(Some(failure))
+    }
+
+    /// 10 December 2026 (reliability item 7): conversations that have not changed
+    /// since `cutoff` (RFC 3339, the same millisecond form every session write
+    /// uses) and have no turn running. The daemon closes their provider handles
+    /// after the idle limit; the row keeps its words and provider session, so the
+    /// next prompt resumes it.
+    pub fn session_ids_idle_before(&self, cutoff: &str) -> Result<Vec<String>, StorageError> {
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        let mut q = c.prepare(
+            "SELECT id FROM sessions WHERE archived=0 AND state IN ('idle','closed','error','failed','completed','cancelled','limited') AND updated_at < ?1 ORDER BY updated_at",
+        )?;
+        let ids = q.query_map([cutoff], |r| r.get(0))?.collect::<Result<Vec<_>, _>>()?;
+        Ok(ids)
     }
     /// The few session fields the recovery hooks decide with. Reading them must
     /// not load the conversation: a turn-end hook asks only what kind of session
@@ -7373,6 +7669,25 @@ impl Storage {
         };
         let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
         let started_at = existing["startedAt"].as_str().map(str::to_owned).unwrap_or_else(|| now.clone());
+        // A step cannot still be running once its turn has ended. Antigravity
+        // reports tool updates after its early end_turn, and its sub-agent rows
+        // can name a turn that has already finished, so a sweep that only sees
+        // the rows open at the instant the turn ends misses them (11 December 2026).
+        let state: &str = if matches!(state, "completed" | "failed" | "error" | "cancelled") {
+            state
+        } else if let Some(turn_id) = turn {
+            let ended: Option<String> = c
+                .query_row("SELECT state FROM turns WHERE id=?1", [turn_id], |row| row.get(0))
+                .optional()?;
+            match ended.as_deref() {
+                Some("completed") => "completed",
+                Some("cancelled") => "cancelled",
+                Some("error" | "failed") => "failed",
+                _ => state,
+            }
+        } else {
+            state
+        };
         let mut detail = existing["detail"].as_object().cloned().unwrap_or_default();
         if let Value::Object(mut fresh) = tool_detail(kind, raw) {
             if let Some(delta) = raw["outputDelta"].as_str() {
@@ -8121,38 +8436,132 @@ impl Storage {
             v["partial"] = json!(true);
             return Ok(v);
         }
-        let mut turns=query_jsons(c,"SELECT json_object('id',t.id,'state',t.state,'createdAt',t.created_at,'completedAt',t.completed_at,'recoveryHandled',json(CASE WHEN json_extract(t.data,'$.recoveryHandled')=1 THEN 'true' ELSE 'false' END),'failureClass',COALESCE(t.failure_class_v2,t.failure_class),'failureStep',json_extract(t.data,'$.failureStep'),'failureMessage',CASE COALESCE(t.failure_class_v2,t.failure_class) WHEN 'context' THEN 'Context window is full. Start a new conversation.' WHEN 'timeout' THEN 'The provider stopped making progress before the turn completed.' WHEN 'permission_denied' THEN 'A required permission was denied.' WHEN 'cancelled' THEN 'The turn was cancelled.' WHEN 'budget_stop' THEN 'The turn stopped because an applicable budget was reached.' WHEN 'config_unsupported' THEN 'Requested execution settings were unsupported.' WHEN 'provider_error' THEN 'The provider reported a turn error.' WHEN 'process_error' THEN 'The coding agent''s process stopped before the turn completed.' WHEN 'other' THEN 'The turn could not be completed.' ELSE NULL END,'delivery',json_extract(t.data,'$.delivery'),'plan',json(json_extract(t.data,'$.plan'))) FROM turns t WHERE t.session_id=?1 ORDER BY t.created_at",id)?;
-        // A failed turn's detail, one turn at a time with the turn id as a bound
-        // value. Written as a correlated subquery inside the statement above,
-        // SQLite cannot seek the partial `idx_app_events_turn_error` index for it
-        // and scans the whole event log once per turn: measured at 74 ms a turn,
-        // 12.3 s for the log's 167 turns, and that was the real reason opening a
-        // conversation cost 250 to 400 ms while every statement measured under
-        // 10 ms (2026-11-01). The same lookup with the id bound uses the index
-        // (SEARCH … USING INDEX) and costs about 0.01 ms.
-        {
-            // The failed turn's detail comes from its newest `turn.error`; the
-            // start-up step a timeout named is on the turn row itself (12
-            // December 2026), so a waiter sees it even before that event lands.
-            let mut detail = c.prepare("SELECT json_extract(payload,'$.detail') FROM app_events WHERE event_type='turn.error' AND json_valid(payload) AND json_extract(payload,'$.turnId')=?1 ORDER BY sequence DESC LIMIT 1")?;
-            for turn in turns.iter_mut() {
-                let turn_id = turn["id"].as_str().unwrap_or("").to_owned();
-                let raw: Option<String> = detail.query_row([&turn_id], |row| row.get::<_, Option<String>>(0)).optional()?.flatten();
-                turn["detail"] = match raw {
-                    // `json_object` used to embed this column, so valid JSON text
-                    // came back as a value and anything else as a string.
-                    Some(text) => serde_json::from_str(&text).unwrap_or(Value::String(text)),
-                    None => Value::Null,
-                };
-                if turn["failureStep"].as_str().is_some_and(|step| step.is_empty()) { turn["failureStep"] = Value::Null; }
-            }
-        }
+        let turns = turns_with_errors(c, id)?;
         let msgs=query_jsons(c,SESSION_MESSAGES_SQL,id)?;
         v["turns"] = json!(turns);
         v["messages"] = json!(msgs);
-        v["tools"] = json!(query_jsons(c,"SELECT json_object('id',id,'sessionId',session_id,'turnId',turn_id,'kind',json_extract(data,'$.kind'),'title',json_extract(data,'$.title'),'state',state,'startedAt',json_extract(data,'$.startedAt'),'completedAt',json_extract(data,'$.completedAt'),'parentToolCallId',json_extract(data,'$.parentToolCallId'),'detail',json(COALESCE(json_extract(data,'$.detail'),'{}'))) FROM tool_calls WHERE session_id=?1 ORDER BY rowid",id)?);
-        v["files"] = json!(query_jsons(c,"SELECT json_object('id',id,'turnId',turn_id,'path',path,'createdAt',json_extract(data,'$.createdAt'),'detail',json(COALESCE(json_extract(data,'$.detail'),'{}'))) FROM file_changes WHERE session_id=?1 ORDER BY rowid",id)?);
+        v["tools"] = json!(query_jsons(c, &format!("{TOOL_ROWS_SQL} ORDER BY rowid"), id)?);
+        v["files"] = json!(query_jsons(c, &format!("{FILE_ROWS_SQL} ORDER BY rowid"), id)?);
         Ok(v)
+    }
+
+    /// One bounded page of a conversation, for a window that mounts a page, not
+    /// a whole transcript (T3 Code numbers 48472 and 48506, December 2026).
+    ///
+    /// The newest `limit` messages, or the newest `limit` before `before`, with
+    /// `messagesTruncated` and `messagesCursor` telling the caller whether there
+    /// is more and where to resume. The turns, tool rows and file rows of the
+    /// page's own turns come with it; older ones are left out and marked. A
+    /// settled tool row keeps its title, kind, state and times but not its
+    /// `detail` (marked `detailOmitted`), unless `tool_detail` is set: that is
+    /// what `tool.detail` is for.
+    pub fn session_detail_page(&self, id: &str, before: Option<&str>, limit: usize, tool_detail: bool) -> Result<Value, StorageError> {
+        self.read_in(&self.detail_conn, |c| self.session_page_parts(c, id, before, limit, tool_detail))
+    }
+
+    fn session_page_parts(&self, c: &Connection, id: &str, before: Option<&str>, limit: usize, tool_detail: bool) -> Result<Value, StorageError> {
+        let mut v = session_row_locked(c, id)?;
+        let limit = limit.max(1);
+        let wanted = limit.saturating_add(1);
+        let rows = match before {
+            Some(cursor) => {
+                let sequence: Option<i64> = c.query_row("SELECT sequence FROM messages WHERE session_id=?1 AND id=?2", rusqlite::params![id, cursor], |row| row.get(0)).optional()?;
+                let sequence = sequence.ok_or(StorageError::MessageCursorNotFound)?;
+                let sql = SESSION_MESSAGES_SQL.replace("ORDER BY sequence", "AND sequence < ?2 ORDER BY sequence DESC LIMIT ?3");
+                let mut statement = c.prepare(&sql)?;
+                let found = statement.query_map(rusqlite::params![id, sequence, wanted as i64], |row| row.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()?;
+                found
+            }
+            None => {
+                let sql = SESSION_MESSAGES_SQL.replace("ORDER BY sequence", "ORDER BY sequence DESC LIMIT ?2");
+                let mut statement = c.prepare(&sql)?;
+                let found = statement.query_map(rusqlite::params![id, wanted as i64], |row| row.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()?;
+                found
+            }
+        };
+        let mut messages = rows.into_iter().map(|text| Ok(serde_json::from_str::<Value>(&text)?)).collect::<Result<Vec<_>, StorageError>>()?;
+        let more = messages.len() > limit;
+        if more { messages.truncate(limit); }
+        messages.reverse();
+        if more {
+            v["messagesTruncated"] = json!(true);
+            v["messagesCursor"] = messages.first().and_then(|message| message.get("id")).cloned().unwrap_or(Value::Null);
+        }
+        v["messages"] = json!(messages);
+        // The page's own turns. A record with no turn id on either side (an
+        // imported conversation) cannot be windowed, so it keeps everything.
+        let kept_turns = messages.iter().filter_map(|message| message.get("turnId").and_then(Value::as_str)).filter(|turn| !turn.is_empty()).map(str::to_owned).collect::<std::collections::BTreeSet<_>>();
+        let windowed = !kept_turns.is_empty();
+        let mut turns = turns_with_errors(c, id)?;
+        if windowed {
+            if let Some(first) = turns.iter().position(|turn| turn["id"].as_str().is_some_and(|turn_id| kept_turns.contains(turn_id))) {
+                if first > 0 {
+                    turns.drain(..first);
+                    v["turnsTruncated"] = json!(true);
+                }
+            }
+        }
+        v["turns"] = json!(turns);
+        let (tools_sql, files_sql) = if windowed {
+            v["toolsTruncated"] = json!(true);
+            v["filesTruncated"] = json!(true);
+            (format!("{TOOL_ROWS_SQL} AND turn_id IN (SELECT value FROM json_each(?2)) ORDER BY rowid"), format!("{FILE_ROWS_SQL} AND turn_id IN (SELECT value FROM json_each(?2)) ORDER BY rowid"))
+        } else {
+            (format!("{TOOL_ROWS_SQL} ORDER BY rowid"), format!("{FILE_ROWS_SQL} ORDER BY rowid"))
+        };
+        let keep = serde_json::to_string(&kept_turns)?;
+        let mut tools = if windowed {
+            let mut statement = c.prepare(&tools_sql)?;
+            let found = statement.query_map(rusqlite::params![id, &keep], |row| row.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+            found
+        } else {
+            let mut statement = c.prepare(&tools_sql)?;
+            let found = statement.query_map([id], |row| row.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+            found
+        };
+        let mut tool_values = tools.drain(..).map(|text| Ok(serde_json::from_str::<Value>(&text)?)).collect::<Result<Vec<_>, StorageError>>()?;
+        if !tool_detail {
+            for tool in tool_values.iter_mut() {
+                let running = matches!(tool["state"].as_str(), Some("running" | "started" | "working" | "in_progress"));
+                if running { continue; }
+                if let Some(object) = tool.as_object_mut() {
+                    if let Some(detail) = object.remove("detail") {
+                        // A short preview keeps what the collapsed row reads (its
+                        // sentence, tool, category, sub-agent group and short input
+                        // fields); the body waits for an expand.
+                        let preview = tool_detail_preview(&detail);
+                        if !preview.is_empty() { object.insert("detailPreview".to_owned(), Value::Object(preview)); }
+                        object.insert("detailOmitted".to_owned(), json!(true));
+                    }
+                }
+            }
+        }
+        v["tools"] = json!(tool_values);
+        let mut files = if windowed {
+            let mut statement = c.prepare(&files_sql)?;
+            let found = statement.query_map(rusqlite::params![id, &keep], |row| row.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+            found
+        } else {
+            let mut statement = c.prepare(&files_sql)?;
+            let found = statement.query_map([id], |row| row.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+            found
+        };
+        v["files"] = json!(files.drain(..).map(|text| Ok(serde_json::from_str::<Value>(&text)?)).collect::<Result<Vec<_>, StorageError>>()?);
+        Ok(v)
+    }
+
+    /// One tool call's stored `detail`, for a row a bounded page sent without it.
+    pub fn tool_detail(&self, session_id: &str, tool_call_id: &str) -> Result<Value, StorageError> {
+        self.read_in(&self.read_conn, |c| {
+            let raw: Option<String> = c.query_row(
+                "SELECT json(COALESCE(json_extract(data,'$.detail'),'{}')) FROM tool_calls WHERE session_id=?1 AND id=?2",
+                rusqlite::params![session_id, tool_call_id],
+                |row| row.get(0),
+            ).optional()?;
+            Ok(serde_json::from_str(&raw.ok_or(StorageError::ToolNotFound)?)?)
+        })
     }
     #[cfg(test)]
     fn budget_list_locked(&self, c: &Connection) -> Result<Value, StorageError> {
@@ -8859,6 +9268,68 @@ fn memory_identical(existing: &Value, scope: &str, scope_id: Option<&str>, kind:
         && existing["reviewed"].as_bool() == Some(reviewed)
 }
 
+/// A theme id: `[a-z0-9][a-z0-9-]{0,39}`.
+fn valid_theme_id(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 40
+        && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
+        && bytes.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+}
+
+/// Installed themes (`appearance.themes`): at most 12 `retinue-theme` packages with distinct ids, 512 KB in all.
+fn valid_theme_packs(value: &Value) -> bool {
+    let Some(items) = value.as_array() else { return false; };
+    if items.len() > 12 || value.to_string().len() > 512 * 1024 { return false; }
+    let mut ids = std::collections::HashSet::new();
+    items.iter().all(|item| {
+        item["format"].as_str() == Some("retinue-theme")
+            && item["version"].as_u64() == Some(1)
+            && item["name"].as_str().is_some_and(|name| !name.trim().is_empty() && name.chars().count() <= 60)
+            && item["tokens"].is_object()
+            && (item["css"].is_null() || item["css"].as_str().is_some_and(|css| css.len() <= 64 * 1024))
+            && item["id"].as_str().is_some_and(|id| valid_theme_id(id) && ids.insert(id.to_string()))
+    })
+}
+
+#[cfg(test)]
+mod theme_pack_tests {
+    use super::{valid_theme_id, valid_theme_packs, validate_setting_value};
+    use serde_json::json;
+
+    #[test]
+    fn appearance_icon_packs_use_known_ids_and_allow_navigation_to_inherit() {
+        for key in ["appearance.iconPack", "appearance.iconPackNav"] {
+            for id in ["lucide", "kubai-color", "kubai-line", "phosphor", "tabler"] {
+                assert!(validate_setting_value(key, &json!(id)).is_ok(), "{key}: {id}");
+            }
+            for invalid in [json!("custom"), json!(12), json!(null)] {
+                assert!(validate_setting_value(key, &invalid).is_err(), "{key}: {invalid}");
+            }
+        }
+        assert!(validate_setting_value("appearance.iconPackNav", &json!("")).is_ok());
+        assert!(validate_setting_value("appearance.iconPack", &json!("")).is_err());
+    }
+
+    #[test]
+    fn theme_packages_keep_their_shape_and_size() {
+        let pack = |id: &str| json!({ "format": "retinue-theme", "version": 1, "id": id, "name": "Night", "base": "stone", "tokens": {} });
+        assert!(valid_theme_packs(&json!([pack("night"), pack("day")])));
+        assert!(valid_theme_packs(&json!([])));
+        assert!(!valid_theme_packs(&json!([pack("night"), pack("night")])), "ids are distinct");
+        assert!(!valid_theme_packs(&json!([pack("Night")])), "ids are lowercase");
+        assert!(!valid_theme_packs(&json!([{ "format": "t3", "version": 1, "id": "a", "name": "A", "tokens": {} }])));
+        assert!(!valid_theme_packs(&json!((0..13).map(|n| pack(&format!("t{n}"))).collect::<Vec<_>>())), "at most 12");
+        let mut big = pack("big");
+        big["css"] = json!("x".repeat(64 * 1024 + 1));
+        assert!(!valid_theme_packs(&json!([big])), "css is capped");
+        let mut not_text = pack("odd");
+        not_text["css"] = json!(7);
+        assert!(!valid_theme_packs(&json!([not_text])), "css is text");
+        assert!(valid_theme_id("library") && !valid_theme_id("-x") && !valid_theme_id(""));
+    }
+}
+
 /// Hint ids: `[a-z0-9._-]{1,48}`, at most 64 kept, oldest dropped by the caller.
 fn valid_hints_seen(value: &Value) -> bool {
     let Some(items) = value.as_array() else { return false; };
@@ -8909,6 +9380,76 @@ fn valid_usage_tip_dismissals(value: &Value) -> bool {
 
 /// One conversation's messages, oldest first, as the session DTO carries them.
 const SESSION_MESSAGES_SQL: &str = "SELECT json_object('id',id,'turnId',turn_id,'sequence',sequence,'role',role,'content',content,'createdAt',created_at,'attachments',json_extract(data,'$.attachments'),'meta',json_extract(data,'$.meta'),'references',json_extract(data,'$.references'),'reactions',json(COALESCE((SELECT json_group_array(emoji) FROM (SELECT emoji FROM message_reactions mr WHERE mr.session_id=messages.session_id AND mr.message_id=messages.id ORDER BY CASE emoji WHEN '👍' THEN 0 WHEN '👎' THEN 1 WHEN '❤️' THEN 2 WHEN '😂' THEN 3 WHEN '🎉' THEN 4 ELSE 5 END)), '[]'))) FROM messages WHERE session_id=?1 ORDER BY sequence";
+/// One conversation's turns, oldest first, with the failure a turn's own event recorded.
+const SESSION_TURNS_SQL: &str = "SELECT json_object('id',t.id,'state',t.state,'createdAt',t.created_at,'completedAt',t.completed_at,'recoveryHandled',json(CASE WHEN json_extract(t.data,'$.recoveryHandled')=1 THEN 'true' ELSE 'false' END),'failureClass',COALESCE(t.failure_class_v2,t.failure_class),'failureStep',json_extract(t.data,'$.failureStep'),'failureMessage',CASE COALESCE(t.failure_class_v2,t.failure_class) WHEN 'context' THEN 'Context window is full. Start a new conversation.' WHEN 'timeout' THEN 'The provider stopped making progress before the turn completed.' WHEN 'permission_denied' THEN 'A required permission was denied.' WHEN 'cancelled' THEN 'The turn was cancelled.' WHEN 'budget_stop' THEN 'The turn stopped because an applicable budget was reached.' WHEN 'config_unsupported' THEN 'Requested execution settings were unsupported.' WHEN 'provider_error' THEN 'The provider reported a turn error.' WHEN 'process_error' THEN 'The coding agent stopped unexpectedly.' WHEN 'other' THEN 'The turn could not be completed.' ELSE NULL END,'delivery',json_extract(t.data,'$.delivery'),'plan',json(json_extract(t.data,'$.plan'))) FROM turns t WHERE t.session_id=?1 ORDER BY t.created_at";
+/// One conversation's tool rows, oldest first; a bounded page appends its own turn filter.
+const TOOL_ROWS_SQL: &str = "SELECT json_object('id',id,'sessionId',session_id,'turnId',turn_id,'kind',json_extract(data,'$.kind'),'title',json_extract(data,'$.title'),'state',state,'startedAt',json_extract(data,'$.startedAt'),'completedAt',json_extract(data,'$.completedAt'),'parentToolCallId',json_extract(data,'$.parentToolCallId'),'detail',json(COALESCE(json_extract(data,'$.detail'),'{}'))) FROM tool_calls WHERE session_id=?1";
+/// One conversation's file changes, oldest first.
+const FILE_ROWS_SQL: &str = "SELECT json_object('id',id,'turnId',turn_id,'path',path,'createdAt',json_extract(data,'$.createdAt'),'detail',json(COALESCE(json_extract(data,'$.detail'),'{}'))) FROM file_changes WHERE session_id=?1";
+
+/// The longest text a tool row's preview keeps from its stored detail.
+const TOOL_PREVIEW_TEXT: usize = 400;
+
+/// What a collapsed tool row reads from its detail, without the body: the
+/// window's sentence, tool name, category and sub-agent group come from `label`,
+/// `tool`, `kind`, `subagent` and short input fields (a command, a path, a
+/// query). Long text is cut, and only short scalar input fields are kept, so an
+/// edit's content or a command's output never rides along.
+fn tool_detail_preview(detail: &Value) -> serde_json::Map<String, Value> {
+    let short = |value: &Value| -> Option<Value> {
+        match value {
+            Value::String(text) => Some(Value::String(text.chars().take(TOOL_PREVIEW_TEXT).collect())),
+            Value::Number(_) | Value::Bool(_) => Some(value.clone()),
+            _ => None,
+        }
+    };
+    let mut preview = serde_json::Map::new();
+    let Some(detail) = detail.as_object() else { return preview };
+    for key in ["label", "tool", "kind", "command", "path", "query", "url", "pattern"] {
+        if let Some(value) = detail.get(key).and_then(short) { preview.insert(key.to_owned(), value); }
+    }
+    if let Some(subagent) = detail.get("subagent").filter(|value| value.to_string().len() <= 2 * TOOL_PREVIEW_TEXT) {
+        preview.insert("subagent".to_owned(), subagent.clone());
+    }
+    for key in ["input", "arguments"] {
+        let parsed = match detail.get(key) {
+            Some(Value::String(text)) => serde_json::from_str::<Value>(text).ok(),
+            Some(value) => Some(value.clone()),
+            None => None,
+        };
+        if let Some(Value::Object(fields)) = parsed {
+            let kept = fields.iter().filter_map(|(name, value)| short(value).map(|value| (name.clone(), value))).collect::<serde_json::Map<_, _>>();
+            if !kept.is_empty() { preview.insert(key.to_owned(), Value::Object(kept)); }
+        }
+    }
+    preview
+}
+
+/// A conversation's turns with each failed turn's recorded detail.
+///
+/// A failed turn's detail is looked up one turn at a time with the turn id as a
+/// bound value. Written as a correlated subquery inside the statement, SQLite
+/// cannot seek the partial `idx_app_events_turn_error` index for it and scans
+/// the whole event log once per turn: measured at 74 ms a turn, 12.3 s for the
+/// log's 167 turns, and that was the real reason opening a conversation cost
+/// 250 to 400 ms while every statement measured under 10 ms (2026-11-01). The
+/// same lookup with the id bound uses the index (SEARCH … USING INDEX) and
+/// costs about 0.01 ms.
+fn turns_with_errors(c: &Connection, id: &str) -> Result<Vec<Value>, StorageError> {
+    let mut turns = query_jsons(c, SESSION_TURNS_SQL, id)?;
+    let mut detail = c.prepare("SELECT json_extract(payload,'$.detail') FROM app_events WHERE event_type='turn.error' AND json_valid(payload) AND json_extract(payload,'$.turnId')=?1 ORDER BY sequence DESC LIMIT 1")?;
+    for turn in turns.iter_mut() {
+        let turn_id = turn["id"].as_str().unwrap_or("").to_owned();
+        let raw: Option<String> = detail.query_row([&turn_id], |row| row.get::<_, Option<String>>(0)).optional()?.flatten();
+        turn["detail"] = match raw {
+            // `json_object` used to embed this column, so valid JSON text
+            // came back as a value and anything else as a string.
+            Some(text) => serde_json::from_str(&text).unwrap_or(Value::String(text)),
+            None => Value::Null,
+        };
+    }
+    Ok(turns)
+}
 
 /// How far a message search reaches (wave 2, nod idea 7). Every field is
 /// optional; the default is every non-archived conversation.
@@ -9913,6 +10454,39 @@ mod pricing_override_removal_tests {
     }
 
     #[test]
+    fn a_migration_never_turns_telemetry_on() {
+        let db = Storage::open_in_memory().unwrap();
+        assert_ne!(db.settings().unwrap()["telemetry.enabled"], true, "a fresh install never starts with telemetry on");
+    }
+
+    #[test]
+    fn an_update_turns_telemetry_off_once_and_keeps_the_owners_later_choice() {
+        let root = std::env::temp_dir().join(format!("retinue-telemetry-off-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("db.sqlite");
+        {
+            let db = Storage::open(&path).unwrap();
+            db.set_setting("telemetry.enabled", &json!(true)).unwrap();
+            // An older build wrote the switch before this one-time update existed.
+            db.conn.lock().unwrap().execute("DELETE FROM settings WHERE key='migration.telemetryExperimentalOff'", []).unwrap();
+        }
+        {
+            // An update from a build that had the switch on turns it off.
+            let db = Storage::open(&path).unwrap();
+            let settings = db.settings().unwrap();
+            assert_eq!(settings["telemetry.enabled"], false, "an update turns telemetry off");
+            assert_eq!(settings["migration.telemetryExperimentalOff"], true, "the update is recorded once");
+            db.set_setting("telemetry.enabled", &json!(true)).unwrap();
+        }
+        {
+            // The one-time update never overrides the owner's later choice.
+            let db = Storage::open(&path).unwrap();
+            assert_eq!(db.settings().unwrap()["telemetry.enabled"], true, "a later opt-in is kept");
+        }
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn the_new_value_wins_when_both_exist() {
         let db = Storage::open_in_memory().unwrap();
         db.conn.lock().unwrap().execute_batch("INSERT INTO settings(key,value) VALUES('test.oldKey','\"old\"'),('test.newKey','\"new\"')").unwrap();
@@ -10021,8 +10595,8 @@ mod tests {
         assert!(validate_setting_value("appearance.style", &json!("frost")).is_err());
         for wallpaper in ["lake", "dusk", "bloom", "sand", "custom"] { assert!(validate_setting_value("appearance.wallpaper", &json!(wallpaper)).is_ok()); }
         for glass in ["solid", "balanced", "clear"] { assert!(validate_setting_value("appearance.glass", &json!(glass)).is_ok()); }
-        for key in ["appearance.font", "appearance.monoFont"] { for font in ["", "space-grotesk", "jersey-10"] { assert!(validate_setting_value(key, &json!(font)).is_ok()); } }
-        for (key, value) in [("appearance.style", json!("unknown")), ("appearance.wallpaper", json!("nope")), ("appearance.glass", json!("opaque")), ("appearance.font", json!("Font Name")), ("appearance.monoFont", json!("_bad")), ("appearance.font", json!("x".repeat(41)))] { assert!(validate_setting_value(key, &value).is_err(), "{key}: {value}"); }
+        for key in ["appearance.font", "appearance.monoFont", "appearance.headingFont"] { for font in ["", "space-grotesk", "jersey-10", "Segoe UI", "Noto Sans JP", "Cascadia Mono"] { assert!(validate_setting_value(key, &json!(font)).is_ok(), "{key}: {font}"); } }
+        for (key, value) in [("appearance.style", json!("unknown")), ("appearance.wallpaper", json!("nope")), ("appearance.glass", json!("opaque")), ("appearance.font", json!("Font!Name")), ("appearance.monoFont", json!("_bad")), ("appearance.font", json!("Bad\"Font")), ("appearance.font", json!("x".repeat(81)))] { assert!(validate_setting_value(key, &value).is_err(), "{key}: {value}"); }
     }
     /// Phase 1, Lane B: the storage validator holds the new keys to the same rule
     /// the daemon does, because a backup restore goes through it.
@@ -10110,13 +10684,68 @@ mod tests {
         {
             let db = Storage::open(&path).unwrap();
             let first = json!({"provider":"codex","status":"available","limits":[]});
-            db.save_quota_snapshot("codex", "rt-codex", &first, "2026-01-03T00:00:00Z").unwrap();
-            db.record_quota_failure("codex", "rt-codex", "2026-01-03T00:05:00Z", 1, "2026-01-03T00:05:10Z", "timeout").unwrap();
+            db.save_quota_snapshot("codex", "", "rt-codex", &first, "2026-01-03T00:00:00Z").unwrap();
+            db.record_quota_failure("codex", "", "rt-codex", "2026-01-03T00:05:00Z", 1, "2026-01-03T00:05:10Z", "timeout").unwrap();
             let cache = db.quota_snapshots().unwrap();
             assert_eq!(cache[0]["snapshot"], first);
             assert_eq!(cache[0]["fetchedAt"], "2026-01-03T00:00:00Z");
             assert_eq!(cache[0]["failureCount"], 1);
             assert_eq!(cache[0]["lastError"], "timeout");
+        }
+        let _ = fs::remove_dir_all(root);
+    }
+    #[test]
+    fn quota_snapshots_are_kept_per_account_and_an_old_table_is_rebuilt() {
+        let root = std::env::temp_dir().join(format!("retinue-quota-account-{}", Uuid::new_v4()));
+        let path = root.join("usage.db");
+        fs::create_dir_all(&root).unwrap();
+        {
+            let db = Storage::open(&path).unwrap();
+            let snapshot = json!({"provider":"claude","limits":[]});
+            db.save_quota_snapshot("claude", "", "rt-claude", &snapshot, "2026-12-11T00:00:00Z").unwrap();
+            db.save_quota_snapshot("claude", "acct-1", "rt-claude", &snapshot, "2026-12-11T00:01:00Z").unwrap();
+            db.record_quota_failure("grok", "", "rt-grok", "2026-12-11T00:02:00Z", 1, "2026-12-11T00:02:10Z", "signed_out").unwrap();
+        }
+        {
+            let db = Storage::open(&path).unwrap();
+            let rows = db.quota_snapshots().unwrap();
+            let claude: Vec<&Value> = rows.iter().filter(|row| row["provider"] == "claude").collect();
+            assert_eq!(claude.len(), 2, "the default and the named account keep separate bars");
+            assert_eq!(claude[0]["accountId"], "");
+            assert_eq!(claude[1]["accountId"], "acct-1");
+            assert_eq!(rows.iter().find(|row| row["provider"] == "grok").unwrap()["lastError"], "signed_out");
+        }
+        // The 11 December 2026 shape: an older single-key table is rebuilt once,
+        // its row kept as the default account's, not discarded.
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "DROP TABLE quota_snapshots;
+                 CREATE TABLE quota_snapshots(
+                    provider TEXT PRIMARY KEY NOT NULL,
+                    runtime_id TEXT NOT NULL,
+                    snapshot_json TEXT,
+                    fetched_at TEXT,
+                    last_attempt_at TEXT NOT NULL,
+                    failure_count INTEGER NOT NULL DEFAULT 0,
+                    retry_after TEXT,
+                    last_error TEXT
+                 );
+                 INSERT INTO quota_snapshots(provider,runtime_id,snapshot_json,fetched_at,last_attempt_at,failure_count,last_error)
+                 VALUES('codex','rt-codex','{\"provider\":\"codex\"}','2026-12-10T00:00:00Z','2026-12-10T00:00:00Z',0,NULL);",
+            ).unwrap();
+        }
+        {
+            let db = Storage::open(&path).unwrap();
+            let rows = db.quota_snapshots().unwrap();
+            let codex = rows.iter().find(|row| row["provider"] == "codex").unwrap();
+            assert_eq!(codex["accountId"], "", "the old row becomes the default account's");
+            assert_eq!(codex["snapshot"]["provider"], "codex");
+            let conn = Connection::open(&path).unwrap();
+            let account_pk: i64 = conn
+                .query_row("SELECT pk FROM pragma_table_info('quota_snapshots') WHERE name='account_id'", [], |row| row.get(0))
+                .unwrap();
+            assert!(account_pk > 0, "the rebuilt table keys on (provider, account_id)");
         }
         let _ = fs::remove_dir_all(root);
     }
@@ -11750,6 +12379,33 @@ mod tests {
         assert!(db.set_setting("onboarding.tour", &json!({"version":1000,"done":false,"step":0})).is_err());
         assert!(db.set_setting("onboarding.tour", &json!({"version":0,"done":"yes","step":0})).is_err());
         assert!(db.set_setting("onboarding.tour", &json!({"version":0,"done":true,"step":21})).is_err());
+    }
+
+    #[test]
+    fn models_hidden_settings_validate_and_announce_their_changes() {
+        let db = Storage::open_in_memory().unwrap();
+        let hidden = json!({"codex":["gpt-5.5"],"claude":["claude-fable-5"]});
+        let value = json!(hidden.to_string());
+        let events = db.set_setting("models.hidden", &value).unwrap();
+        assert_eq!(events[0]["payload"], json!({"key":"models.hidden","value":value}));
+        assert_eq!(db.settings().unwrap()["models.hidden"], value);
+        // The value is a JSON *string*; an object, plain text or the wrong shape is refused.
+        assert!(db.set_setting("models.hidden", &hidden).is_err());
+        assert!(db.set_setting("models.hidden", &json!("not json")).is_err());
+        assert!(db.set_setting("models.hidden", &json!("[]")).is_err());
+        assert!(db.set_setting("models.hidden", &json!("{\"Codex\":[\"gpt-5.5\"]}")).is_err());
+        assert!(db.set_setting("models.hidden", &json!("{\"codex\":\"gpt-5.5\"}")).is_err());
+        assert!(db.set_setting("models.hidden", &json!("{\"codex\":[1]}")).is_err());
+        assert!(db.set_setting("models.hidden", &json!("{\"codex\":[\"\"]}")).is_err());
+        assert!(db.set_setting("models.hidden", &json!(json!({"codex":["x".repeat(201)]}).to_string())).is_err());
+        assert!(db.set_setting("models.hidden", &json!("{\"codex\":[\"a\\u0000b\"]}")).is_err());
+        // 500 model ids in all is the ceiling; 501 is refused.
+        let most = json!({"codex": (0..500).map(|index| format!("m{index}")).collect::<Vec<_>>()}).to_string();
+        assert!(db.set_setting("models.hidden", &json!(most)).is_ok());
+        let over = json!({"codex": (0..500).map(|index| format!("m{index}")).collect::<Vec<_>>(), "claude": ["extra"]}).to_string();
+        assert!(db.set_setting("models.hidden", &json!(over)).is_err());
+        // An empty object is the "show everything" value.
+        assert!(db.set_setting("models.hidden", &json!("{}")).is_ok());
     }
 
     #[test]
@@ -13652,6 +14308,83 @@ mod task_ledger_tests {
         ], "the owner's steer sits between the two assistant blocks, and the stored sequences replay that order");
         assert!(before["sequence"].as_i64() < steer["sequence"].as_i64() && steer["sequence"].as_i64() < after["sequence"].as_i64());
     }
+
+    /// Reliability audit, item 9: a backup must be one moment. While another
+    /// thread keeps writing, the copy still opens on its own connection, passes
+    /// SQLite's `PRAGMA integrity_check`, and reads as a whole database.
+    #[test]
+    fn a_snapshot_copy_taken_during_writes_opens_and_passes_integrity_check() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let dir = std::env::temp_dir().join(format!("retinue-snapshot-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let db = Storage::open(dir.join("retinue.db")).unwrap();
+        db.upsert_runtime(&json!({"id":"rt-snap","provider":"codex","status":"online"})).unwrap();
+        let seed = db.agent_create(&json!({"name":"Seed","runtimeId":"rt-snap"})).unwrap().0;
+        let written = AtomicU64::new(0);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                // A bounded writer, so a failing assertion can never leave a thread
+                // spinning and keep the test binary alive for ever.
+                for round in 1..=2_000 {
+                    // One row per write, the shape a turn's write has on a busy machine.
+                    if db.agent_create(&json!({"name": format!("Writer {round}"), "runtimeId": "rt-snap"})).is_ok() {
+                        written.fetch_add(1, Ordering::Relaxed);
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+            });
+            for _ in 0..8 {
+                let snapshot = match db.consistent_snapshot() {
+                    Ok(Some(snapshot)) => snapshot,
+                    Ok(None) => panic!("a file database has a copy"),
+                    Err(error) => panic!("the copy failed: {error}"),
+                };
+                {
+                    let check = rusqlite::Connection::open_with_flags(snapshot.path(), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+                    let integrity: String = check.query_row("PRAGMA integrity_check", [], |r| r.get(0)).unwrap();
+                    assert_eq!(integrity, "ok", "a copy taken during writes passes SQLite's own integrity check");
+                    let tables: i64 = check.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('agents','sessions','settings')", [], |r| r.get(0)).unwrap();
+                    assert_eq!(tables, 3, "the copy holds every table the read needs");
+                }
+                let agents = snapshot.db().agent_list(false, None).unwrap();
+                assert!(agents.iter().any(|agent| agent["id"] == seed["id"]), "the bot from before the writes is in the copy");
+                assert!(agents.iter().all(|agent| agent["name"].as_str().is_some_and(|name| !name.trim().is_empty())), "no half-written bot in the copy");
+                let copy = snapshot.path().to_path_buf();
+                drop(snapshot);
+                assert!(!copy.exists(), "a working copy is removed when the read ends");
+            }
+        });
+        assert!(written.load(Ordering::Relaxed) > 0, "the writer wrote while the copies were taken");
+        drop(db);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Reliability audit, item 10: an import's copy is a verified database file
+    /// under the data folder, and only the three newest are kept.
+    #[test]
+    fn pre_import_copies_are_verified_and_only_the_three_newest_are_kept() {
+        let dir = std::env::temp_dir().join(format!("retinue-pre-import-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let db = Storage::open(dir.join("retinue.db")).unwrap();
+        let copies = (0..5).map(|_| db.pre_import_backup().unwrap().expect("a file database keeps a copy")).collect::<Vec<_>>();
+        for copy in &copies {
+            assert_eq!(copy.parent().unwrap(), dir.join("backups"), "the copy lives under the data folder");
+        }
+        for copy in &copies[2..] {
+            assert!(copy.exists(), "{copy:?} is one of the three newest and stays");
+            let check = rusqlite::Connection::open_with_flags(copy, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            assert_eq!(check.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0)).unwrap(), "ok");
+            let manifest: Value = serde_json::from_slice(&fs::read(copy.with_extension("manifest.json")).unwrap()).unwrap();
+            assert_eq!(manifest["integrity"], "ok", "each copy carries the manifest that recorded the check");
+        }
+        for copy in &copies[..2] {
+            assert!(!copy.exists(), "{copy:?} is older than the three newest and goes");
+            assert!(!copy.with_extension("manifest.json").exists(), "its manifest goes with it");
+        }
+        assert!(Storage::open_in_memory().unwrap().pre_import_backup().unwrap().is_none(), "an in-memory database has no file to copy");
+        drop(db);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
 
 #[cfg(test)]
@@ -13689,3 +14422,115 @@ mod stale_tool_row_tests {
         let _ = fs::remove_dir_all(dir);
     }
 }
+
+#[cfg(test)]
+mod session_page_tests {
+    use super::*;
+
+    /// Six turns of four messages, a completed tool with a detail and a file
+    /// change on each, and one running tool on the newest turn.
+    fn seeded(db: &Storage) {
+        db.create_session("page-store", "rt", "codex", ".", "Long one").unwrap();
+        for turn in 0..6 {
+            let turn_id = format!("turn-{turn}");
+            db.create_turn(&turn_id, "page-store").unwrap();
+            for at in 0..4 {
+                db.append_message("page-store", &turn_id, if at % 2 == 0 { "user" } else { "agent" }, &format!("turn {turn} message {at}")).unwrap();
+            }
+            let raw = if turn == 4 {
+                json!({"tool": "Agent", "input": {"subagent_type": "general-purpose", "description": "Count the fixtures"}, "output": "12 fixtures."})
+            } else {
+                json!({"command": format!("cargo test {turn}"), "output": format!("test result: ok ({turn})")})
+            };
+            db.upsert_tool_in_turn("page-store", Some(&turn_id), &format!("tool-{turn}"), "commandExecution", &format!("Ran cargo test {turn}"), "completed", &raw, None).unwrap();
+            db.insert_file_in_turn("page-store", Some(&turn_id), &format!("src/file-{turn}.rs"), &json!({"kind": "update", "diff": format!("@@ -1 +1 @@\n-old {turn}\n+new {turn}")})).unwrap();
+        }
+        db.upsert_tool_in_turn("page-store", Some("turn-5"), "tool-live", "commandExecution", "Ran cargo test live", "running", &json!({"command": "cargo test live", "output": "still running"}), None).unwrap();
+    }
+
+    #[test]
+    fn a_page_keeps_the_newest_messages_its_turns_and_settled_tools_without_detail() {
+        let db = Storage::open_in_memory().unwrap();
+        seeded(&db);
+        let page = db.session_detail_page("page-store", None, 10, false).unwrap();
+        let messages = page["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 10);
+        assert_eq!(messages.last().unwrap()["content"], "turn 5 message 3");
+        assert_eq!(page["messagesTruncated"], json!(true));
+        assert_eq!(page["messagesCursor"], messages[0]["id"], "the cursor is the oldest kept message");
+        assert_eq!(page["turnsTruncated"], json!(true), "older turns were left out");
+        assert!(page["tools"].as_array().unwrap().iter().all(|tool| tool["turnId"] == "turn-5" || tool["turnId"] == "turn-3" || tool["turnId"] == "turn-4"), "only the page's turns: {page}");
+        assert_eq!(page["toolsTruncated"], json!(true));
+        assert_eq!(page["filesTruncated"], json!(true));
+        let completed = page["tools"].as_array().unwrap().iter().find(|tool| tool["id"] == "tool-4").expect("a settled tool on the page");
+        assert!(completed.get("detail").is_none(), "a settled tool's detail is left out: {completed}");
+        assert_eq!(completed["detailOmitted"], json!(true));
+        assert_eq!(completed["title"], "Ran cargo test 4", "the row keeps what it is");
+        let command = page["tools"].as_array().unwrap().iter().find(|tool| tool["id"] == "tool-3").expect("a settled command on the page");
+        assert_eq!(command["detailPreview"]["command"], "cargo test 3", "the collapsed row keeps its command: {command}");
+        assert!(command["detailPreview"].get("output").is_none(), "the output waits for tool.detail");
+        let previewed = page["tools"].as_array().unwrap().iter().find(|tool| tool["id"] == "tool-4").expect("a settled sub-agent row on the page");
+        assert!(previewed.get("detail").is_none());
+        assert_eq!(previewed["detailPreview"]["subagent"]["type"], "general-purpose", "the tiny preview keeps the row's group: {previewed}");
+        let running = page["tools"].as_array().unwrap().iter().find(|tool| tool["id"] == "tool-live").expect("the running tool");
+        assert_eq!(running["detail"]["output"], "still running", "a running turn stays complete");
+        // The full read still carries everything, unchanged.
+        let whole = db.session_detail("page-store").unwrap();
+        assert_eq!(whole["messages"].as_array().unwrap().len(), 24);
+        assert!(whole.get("messagesTruncated").is_none());
+        assert!(whole["tools"].as_array().unwrap().iter().all(|tool| tool.get("detail").is_some()));
+    }
+
+    #[test]
+    fn pages_walk_backwards_until_the_conversation_starts() {
+        let db = Storage::open_in_memory().unwrap();
+        seeded(&db);
+        let newest = db.session_detail_page("page-store", None, 10, false).unwrap();
+        let mut seen = newest["messages"].as_array().unwrap().len();
+        let mut cursor = newest["messagesCursor"].as_str().unwrap().to_owned();
+        let mut pages = 0;
+        loop {
+            let page = db.session_detail_page("page-store", Some(&cursor), 10, false).unwrap();
+            pages += 1;
+            let messages = page["messages"].as_array().unwrap();
+            assert!(messages.iter().all(|message| message["id"] != json!(cursor)), "the cursor itself is not repeated");
+            seen += messages.len();
+            match page["messagesCursor"].as_str() {
+                Some(next) if page["messagesTruncated"] == true => cursor = next.to_owned(),
+                _ => { assert!(page.get("messagesTruncated").is_none(), "the first page has no more: {page}"); break }
+            }
+            assert!(pages < 10, "the walk terminates");
+        }
+        assert_eq!(seen, 24);
+        assert_eq!(db.session_detail_page("page-store", Some("no-such-message"), 10, false).unwrap_err().to_string(), "message cursor not found");
+    }
+
+    #[test]
+    fn a_record_without_turn_ids_keeps_every_row() {
+        let db = Storage::open_in_memory().unwrap();
+        db.create_session("legacy-page", "rt", "codex", ".", "Imported").unwrap();
+        for at in 0..8 {
+            db.append_message("legacy-page", "", "user", &format!("message {at}")).unwrap();
+        }
+        db.upsert_tool("legacy-page", "legacy-tool", "read", "Read", "completed", &json!({"path": "README.md"})).unwrap();
+        let page = db.session_detail_page("legacy-page", None, 3, false).unwrap();
+        assert_eq!(page["messages"].as_array().unwrap().len(), 3);
+        assert_eq!(page["messagesTruncated"], json!(true));
+        assert_eq!(page["tools"].as_array().unwrap().len(), 1, "nothing can be windowed without turn ids");
+        assert!(page.get("toolsTruncated").is_none());
+        assert!(page["turns"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn tool_detail_returns_one_row_and_refuses_another_conversation() {
+        let db = Storage::open_in_memory().unwrap();
+        seeded(&db);
+        let detail = db.tool_detail("page-store", "tool-3").unwrap();
+        assert_eq!(detail["command"], "cargo test 3");
+        assert_eq!(detail["output"], "test result: ok (3)");
+        assert!(db.tool_detail("page-store", "no-such-tool").is_err());
+        db.create_session("other", "rt", "codex", ".", "Other").unwrap();
+        assert!(db.tool_detail("other", "tool-3").is_err(), "the tool call is read inside its own conversation");
+    }
+}
+

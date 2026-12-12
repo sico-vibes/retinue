@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { AlertCircle, Check, Copy, Download, FolderOpen, ImageOff, LoaderCircle } from 'lucide-react'
 import { inDesktop, rpc, saveGeneratedImage } from '../tauri'
-import { Viewer, formatSize, useGeneratedMediaReply } from './MediaPreview'
+import { formatSize, useGeneratedMediaReply } from './mediaScope'
+import { LazyViewer as Viewer } from './LazyMedia'
 import './generatedImage.css'
 
 /** What the daemon stores on a generated image's message. It never holds a path: the daemon reads the file by mediaId. */

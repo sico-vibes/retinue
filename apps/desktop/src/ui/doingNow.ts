@@ -17,6 +17,9 @@ export function doingNowLabel(tool: ToolRecord): string {
   const kind = `${text(tool.kind)} ${text(detail.kind)} ${text(tool.title)}`.toLowerCase()
   const label = text(detail.label)
   if (label.startsWith('Ran ')) return clip(`Running ${label.slice(4)}`)
+  // A shell call carries its command; the line should name it, not the generic tool title (11 December 2026).
+  const command = text(detail.command)
+  if (command) return clip(`Running ${command}`)
   const path = text(detail.path)
   const files = typeof detail.fileCount === 'number' && detail.fileCount > 1 ? detail.fileCount : 0
   if (/\b(edit|write|patch|multiedit|create|apply)/.test(kind)) return files ? `Editing ${files} files` : path ? clip(`Editing ${baseName(path)}`) : 'Editing files'
@@ -50,8 +53,8 @@ export function doingNowKind(tool: ToolRecord): DoingKind {
   if (label.startsWith('Opening ')) return 'web'
   const detail = tool.detail && typeof tool.detail === 'object' ? tool.detail : {}
   const kind = `${text(tool.kind)} ${text(detail.kind)}`.toLowerCase()
-  if (/(bash|shell|command|exec|execute|terminal)/.test(kind)) return 'command'
-  if (/(read|view)/.test(kind)) return 'read'
+  if (/\b(bash|shell|command|exec|execute|terminal)\b/.test(kind)) return 'command'
+  if (/\b(read|view)\b/.test(kind)) return 'read'
   return 'tool'
 }
 

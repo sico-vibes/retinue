@@ -28,8 +28,10 @@ use tokio::sync::Notify;
 pub const SETTING: &str = "telemetry.enabled";
 /// The one endpoint. It is a Supabase edge function on the owner's own VPS.
 pub const ENDPOINT: &str = "https://dashboard.synthet.me/database/functions/v1/retinue-telemetry";
-/// The public anon key, supplied by the release build. The function does its own
-/// checks; this key is not a secret.
+/// The public anon key, supplied by the release build. It must be the
+/// project's `sb_publishable_…` key; the live receiver at
+/// `dashboard.synthet.me` accepts that key. The function does its own checks;
+/// this key is not a secret.
 const ANON_KEY: &str = match option_env!("RETINUE_TELEMETRY_ANON_KEY") {
     Some(key) => key,
     None => "",
@@ -380,6 +382,16 @@ fn clear_backoff(st: &AppState) {
     let _ = st.db.telemetry_set_meta(retinue_storage::telemetry::META_FAILURES, None);
     let _ = st.db.telemetry_set_meta(retinue_storage::telemetry::META_BACKOFF_UNTIL, None);
     let _ = st.db.telemetry_set_meta(retinue_storage::telemetry::META_LAST_ERROR, None);
+}
+
+/// A backup restore turns the experimental switch off and clears its local
+/// queue and backoff. `backup::import` calls this only when the document names
+/// the key, so a restored backup can never bring telemetry on.
+pub(crate) fn disable_for_restore(st: &AppState) {
+    let _ = st.db.set_setting(SETTING, &json!(false));
+    let _ = st.db.telemetry_clear();
+    clear_backoff(st);
+    let _ = st.db.telemetry_set_meta(retinue_storage::telemetry::META_LAST_ATTEMPT, None);
 }
 
 /// One send, at `now`. Tests call this with a local mock endpoint and a fixed

@@ -158,7 +158,7 @@ describe('MemoryPage', () => {
     expect(props.onAboutSave).toHaveBeenCalledWith('Staff engineer who prefers small diffs.')
     await type(area, 'x'.repeat(1501))
     expect((all('.memory-about button')[0] as HTMLButtonElement).disabled).toBe(true)
-    expect(q('.memory-about small.over')?.textContent).toBe('1501/1500')
+    expect(q('.memory-about small.over')?.textContent).toBe('1501 / 1500 characters')
     await click(q('[aria-label="Let employees use memory"]'))
     expect(props.onEnabledChange).toHaveBeenCalledWith(true)
   })

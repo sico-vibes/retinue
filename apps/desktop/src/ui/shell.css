@@ -175,7 +175,7 @@
 .update-badge-label { overflow: hidden; text-overflow: ellipsis; }
 /* Top-bar update control (owner, 3 December 2026): a real loading bar and its percentage, then
    "Restart to update" with a restart icon. */
-.header-update { margin-left: auto; display: flex; align-items: center; min-width: 0; }
+.header-update { margin-left: auto; flex: 0 1 auto; display: flex; align-items: center; gap: 6px; min-width: 0; }
 .header-update:empty { display: none; }
 .update-badge.is-compact { padding: 0 8px; }
 .update-badge-percent { min-width: 3ch; color: var(--text-2); font-variant-numeric: tabular-nums; text-align: right; }
@@ -481,6 +481,8 @@
 /* One card per coding agent: logo, name and status on one line, a quiet re-check on the right. */
 .onboarding-runtime { min-width: 0; padding: 12px 12px 12px 14px; display: grid; gap: 10px; border: 1px solid var(--line); border-radius: var(--corner); background: var(--surface-raised); }
 .onboarding-runtime-row { min-width: 0; display: flex; align-items: center; gap: 12px; }
+.onboarding-install { flex: 0 0 auto; white-space: nowrap; }
+.onboarding-install svg { color: var(--text-2); }
 .onboarding-runtime-copy { min-width: 0; flex: 1; display: grid; gap: 2px; }
 .onboarding-runtime-copy small { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
 .onboarding-runtime strong { font-size: var(--fs-sm); font-weight: 600; }

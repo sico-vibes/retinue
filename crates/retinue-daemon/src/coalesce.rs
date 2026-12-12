@@ -1,5 +1,6 @@
 //! Streamed assistant text, held for one window before it is written and sent
-//! (21 November 2026, performance item 1).
+//! (21 November 2026, performance item 1). Reasoning (`ThinkingDelta`) goes
+//! through the same window since 10 December 2026, one role per buffer.
 //!
 //! Every adapter reports its provider's chunks as `AgentEvent::AssistantDelta`;
 //! in steady state that is one chunk per token. Writing each one costs a row
@@ -33,9 +34,19 @@ pub const DELTA_FLUSH_INTERVAL: Duration = Duration::from_millis(40);
 /// `message.delta` never carries more than a readable chunk of a fast stream.
 pub const DELTA_FLUSH_BYTES: usize = 8 * 1024;
 
-/// One turn's unflushed assistant text.
+/// The two kinds of streamed text a buffer can hold. Reasoning was written and
+/// sent per chunk until 10 December 2026; it now shares the assistant text's
+/// window (T3 Code coalesces every streamed text kind, pingdotgg/t3code#48441).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeltaRole {
+    Assistant,
+    Thinking,
+}
+
+/// One turn's unflushed streamed text of one role.
 pub struct DeltaBuffer {
     turn: String,
+    role: DeltaRole,
     text: String,
     opened: Instant,
     /// The first text of a new block: the provider finished the previous one
@@ -51,13 +62,30 @@ impl DeltaBuffer {
 
     /// A buffer whose first flush starts a new assistant row.
     pub fn after_block(turn: &str, new_block: bool) -> Self {
-        Self { turn: turn.to_owned(), text: String::new(), opened: Instant::now(), new_block }
+        Self { turn: turn.to_owned(), role: DeltaRole::Assistant, text: String::new(), opened: Instant::now(), new_block }
+    }
+
+    /// A buffer of reasoning text. It never starts a new row: reasoning keeps
+    /// appending to the turn's thinking row, as it did per chunk.
+    pub fn thinking(turn: &str) -> Self {
+        Self { turn: turn.to_owned(), role: DeltaRole::Thinking, text: String::new(), opened: Instant::now(), new_block: false }
     }
 
     /// The turn the buffered text belongs to (empty when the session had no
     /// active turn, exactly as `message.delta` reported it before).
     pub fn turn(&self) -> &str {
         &self.turn
+    }
+
+    /// Which kind of text this buffer holds.
+    pub fn role(&self) -> DeltaRole {
+        self.role
+    }
+
+    /// Whether text of `role` for `turn` may join this buffer. Anything else
+    /// flushes it first, so stored order and replay order stay the same.
+    pub fn accepts(&self, turn: &str, role: DeltaRole) -> bool {
+        self.turn == turn && self.role == role
     }
 
     /// Whether this text starts a new block.
@@ -122,6 +150,22 @@ mod tests {
         assert!(buffer.is_due(opened + DELTA_FLUSH_INTERVAL));
         assert_eq!(buffer.time_to_due(opened + DELTA_FLUSH_INTERVAL), Duration::ZERO);
         assert_eq!(DeltaBuffer::new("turn").turn(), "turn");
+    }
+
+    #[test]
+    fn reasoning_shares_the_window_but_never_joins_assistant_text() {
+        let mut buffer = DeltaBuffer::thinking("turn");
+        let opened = Instant::now();
+        for _ in 0..500 {
+            buffer.push("hmm ");
+        }
+        assert_eq!(buffer.role(), DeltaRole::Thinking);
+        assert!(!buffer.new_block(), "reasoning keeps appending to the thinking row");
+        assert!(!buffer.is_due(opened), "500 reasoning chunks inside the interval are one flush");
+        assert!(buffer.accepts("turn", DeltaRole::Thinking));
+        assert!(!buffer.accepts("turn", DeltaRole::Assistant), "assistant text flushes reasoning first");
+        assert!(!buffer.accepts("other", DeltaRole::Thinking), "another turn flushes it first");
+        assert!(!DeltaBuffer::new("turn").accepts("turn", DeltaRole::Thinking));
     }
 
     #[test]

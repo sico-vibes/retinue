@@ -16,16 +16,25 @@ use std::sync::Arc;
 use tokio::sync::broadcast;
 
 /// A coding agent that takes a prompt and never finishes it, so a turn stays live.
+/// It holds the event channel like a real connection: a channel that closes with
+/// a turn live is a failed turn since 10 December 2026, and that is not the case
+/// these tests are about.
 #[derive(Default)]
-struct HoldAdapter;
+struct HoldAdapter {
+    events: StdMutex<Vec<tokio::sync::mpsc::Sender<AgentEvent>>>,
+}
 
 #[async_trait::async_trait]
 impl retinue_agent_core::AgentAdapter for HoldAdapter {
     async fn probe(&self, _: &RuntimeSpec) -> Result<retinue_agent_core::ProbeResult, retinue_agent_core::AdapterError> { Err(retinue_agent_core::AdapterError::Unsupported("test".into())) }
-    async fn new_session(&self, _: &RuntimeSpec, request: NewSessionRequest, _: tokio::sync::mpsc::Sender<AgentEvent>) -> Result<SessionHandle, retinue_agent_core::AdapterError> {
+    async fn new_session(&self, _: &RuntimeSpec, request: NewSessionRequest, events: tokio::sync::mpsc::Sender<AgentEvent>) -> Result<SessionHandle, retinue_agent_core::AdapterError> {
+        self.events.lock().unwrap().push(events);
         Ok(SessionHandle { session_id: request.session_id, provider_session_id: "hold".into(), capabilities: Default::default() })
     }
-    async fn resume_session(&self, _: &RuntimeSpec, _: ResumeSessionRequest, _: tokio::sync::mpsc::Sender<AgentEvent>) -> Result<SessionHandle, retinue_agent_core::AdapterError> { Err(retinue_agent_core::AdapterError::Unsupported("test".into())) }
+    async fn resume_session(&self, _: &RuntimeSpec, request: ResumeSessionRequest, events: tokio::sync::mpsc::Sender<AgentEvent>) -> Result<SessionHandle, retinue_agent_core::AdapterError> {
+        self.events.lock().unwrap().push(events);
+        Ok(SessionHandle { session_id: request.session_id, provider_session_id: "hold".into(), capabilities: Default::default() })
+    }
     async fn prompt(&self, _: &SessionHandle, _: PromptRequest) -> Result<(), retinue_agent_core::AdapterError> { Ok(()) }
     async fn steer(&self, _: &SessionHandle, _: SteerRequest) -> Result<SteerOutcome, retinue_agent_core::AdapterError> { Ok(SteerOutcome::Accepted) }
     async fn cancel(&self, _: &SessionHandle) -> Result<(), retinue_agent_core::AdapterError> { Ok(()) }
@@ -141,7 +150,7 @@ fn temp_dir(label: &str) -> PathBuf {
 /// agent (`hold` keeps turns live; otherwise every prompt is answered at once) and
 /// the MCP switched on at `tier`.
 async fn fixture(tier: &str, hold: bool) -> Ctx {
-    let adapter: Arc<dyn retinue_agent_core::AgentAdapter> = if hold { Arc::new(HoldAdapter) } else { Arc::new(TeamAdapter::default()) };
+    let adapter: Arc<dyn retinue_agent_core::AgentAdapter> = if hold { Arc::new(HoldAdapter::default()) } else { Arc::new(TeamAdapter::default()) };
     fixture_with(tier, adapter).await
 }
 
@@ -1339,10 +1348,10 @@ async fn a_process_failure_carries_its_class_and_sentence_to_the_mcp() {
     assert!(!error, "{waited}");
     assert_eq!(waited["failureClass"], "process_error", "{waited}");
     assert_eq!(waited["error"]["class"], "process_error", "{waited}");
-    assert!(waited["error"]["message"].as_str().unwrap().contains("process stopped"), "{waited}");
+    assert!(waited["error"]["message"].as_str().unwrap().contains("stopped unexpectedly"), "{waited}");
     let (_, conversation) = tool(st, "read_conversation", json!({"sessionId": session})).await;
     let row = conversation["messages"].as_array().unwrap().iter().find(|item| item["kind"] == "error").expect("the error row");
-    assert!(row["text"].as_str().unwrap().contains("process stopped"), "{row}");
+    assert!(row["text"].as_str().unwrap().contains("stopped unexpectedly"), "{row}");
     assert_eq!(row["failureClass"], "process_error", "{row}");
     let (_, metrics) = tool(st, "turn_metrics", json!({"sessionId": session})).await;
     assert_eq!(metrics[0]["failureClass"], "process_error", "{metrics}");

@@ -133,13 +133,32 @@ fn pid_is_live(pid: u32) -> bool {
 #[tokio::test]
 async fn account_rate_limits_read_uses_the_checked_app_server_method() {
     let (runtime, record) = setup(None);
-    let response = CodexAdapter::default().read_account_quota(&runtime).await.unwrap();
+    let response = CodexAdapter::default().read_account_quota(&runtime, &[]).await.unwrap();
     assert_eq!(response["ordinaryUsageAllowed"], true);
     assert_eq!(response["rateLimitsByLimitId"]["codex"]["primary"]["usedPercent"], 42);
+    assert_eq!(response["rateLimitResetCredits"]["availableCount"], 1);
     let calls = log(&record);
     let request = calls.iter().find(|call| call["method"] == "account/rateLimits/read").unwrap();
-    assert_eq!(request["params"]["excludeResetCreditDetails"], true);
+    assert!(request["params"].get("excludeResetCreditDetails").is_none(), "reset credit details are asked for");
     assert!(calls.iter().any(|call| call["method"] == "initialize"));
+    let _ = std::fs::remove_dir_all(runtime.cwd.unwrap());
+}
+
+#[tokio::test]
+async fn consume_reset_credit_sends_one_idempotent_app_server_call() {
+    let (runtime, record) = setup(None);
+    let outcome = CodexAdapter::default()
+        .consume_reset_credit(&runtime, &[], "attempt-1", Some("credit-1"))
+        .await
+        .unwrap();
+    assert_eq!(outcome, "reset");
+    let calls = log(&record);
+    let request = calls
+        .iter()
+        .find(|call| call["method"] == "account/rateLimitResetCredit/consume")
+        .unwrap();
+    assert_eq!(request["params"]["idempotencyKey"], "attempt-1");
+    assert_eq!(request["params"]["creditId"], "credit-1");
     let _ = std::fs::remove_dir_all(runtime.cwd.unwrap());
 }
 #[cfg(not(windows))]
@@ -1374,5 +1393,80 @@ async fn resume_sends_developer_instructions_only_when_the_stored_hash_differs()
     assert_eq!(resumes[0]["params"]["developerInstructionsPresent"], true);
     assert!(resumes[1]["params"].get("developerInstructions").is_none(), "an equal stored hash sends nothing");
     let _ = std::fs::remove_dir_all(runtime.cwd.unwrap());
+    let _ = std::fs::remove_dir_all(record.parent().unwrap());
+}
+
+#[tokio::test]
+async fn closing_with_a_live_turn_interrupts_it_on_the_app_server() {
+    // T6 (10 December 2026): the daemon closes and resumes a session after a
+    // silence timeout; the provider turn must stop, not keep running unseen.
+    let (rt, record) = setup(Some("stall"));
+    let adapter = CodexAdapter::default();
+    let (tx, _rx) = tokio::sync::mpsc::channel(32);
+    let handle = adapter.new_session(&rt, NewSessionRequest { session_id: "close-interrupt".into(), project_path: rt.cwd.clone().unwrap(), exec_options: ExecOptions::default() }, tx).await.unwrap();
+    adapter.prompt(&handle, PromptRequest { attachments: Vec::new(), turn_id: "retinue-turn".into(), text: "hold".into(), exec_options: ExecOptions::default() }).await.unwrap();
+    adapter.close_session(&handle).await.unwrap();
+    let rows = log(&record);
+    let interrupt = rows.iter().find(|row| row["method"] == "turn/interrupt").expect("closing a live turn interrupts it on the provider");
+    assert_eq!(interrupt["params"]["threadId"], "thread-1");
+    assert_eq!(interrupt["params"]["turnId"], "turn-1");
+    let _ = std::fs::remove_dir_all(rt.cwd.unwrap());
+    let _ = std::fs::remove_dir_all(record.parent().unwrap());
+}
+
+#[tokio::test]
+async fn stdout_that_is_not_json_is_kept_for_the_timeout_diagnostic() {
+    // T4 (10 December 2026): the line a CLI printed instead of its protocol is
+    // the only evidence a silent turn was really a printed failure.
+    let (rt, record) = setup(Some("noise"));
+    let adapter = CodexAdapter::default();
+    let (tx, _rx) = tokio::sync::mpsc::channel(32);
+    let handle = adapter.new_session(&rt, NewSessionRequest { session_id: "noise-diagnostic".into(), project_path: rt.cwd.clone().unwrap(), exec_options: ExecOptions::default() }, tx).await.unwrap();
+    adapter.prompt(&handle, PromptRequest { attachments: Vec::new(), turn_id: "retinue-turn".into(), text: "noise".into(), exec_options: ExecOptions::default() }).await.unwrap();
+    let mut diagnostic = None;
+    for _ in 0..100 {
+        let current = adapter.diagnostic(&handle.session_id).await.expect("a diagnostic for an open session");
+        if current.unparsed_lines > 0 { diagnostic = Some(current); break; }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let diagnostic = diagnostic.expect("the unparsed line is kept");
+    assert_eq!(diagnostic.unparsed_lines, 1);
+    assert!(diagnostic.unparsed_tail.unwrap().contains("not json"));
+    adapter.close_session(&handle).await.unwrap();
+    let _ = std::fs::remove_dir_all(rt.cwd.unwrap());
+    let _ = std::fs::remove_dir_all(record.parent().unwrap());
+}
+
+#[tokio::test]
+async fn liveness_uses_the_free_thread_list_and_finds_a_wedged_or_dead_server() {
+    // Alive: `thread/list` reads the app-server's own store, with no turn.
+    let (rt, record) = setup(None);
+    let adapter = CodexAdapter::default();
+    let (tx, _rx) = tokio::sync::mpsc::channel(8);
+    let handle = adapter.new_session(&rt, NewSessionRequest { session_id: "liveness-alive".into(), project_path: rt.cwd.clone().unwrap(), exec_options: ExecOptions::default() }, tx).await.unwrap();
+    assert_eq!(adapter.liveness(&handle.session_id).await, Liveness::Alive);
+    adapter.close_session(&handle).await.unwrap();
+    let _ = std::fs::remove_dir_all(record.parent().unwrap());
+
+    // Wedged: the process stays alive and reads stdin, but never answers.
+    let (rt, record) = setup(Some("liveness-ignore"));
+    let (tx, _rx) = tokio::sync::mpsc::channel(8);
+    let handle = adapter.new_session(&rt, NewSessionRequest { session_id: "liveness-wedged".into(), project_path: rt.cwd.clone().unwrap(), exec_options: ExecOptions::default() }, tx).await.unwrap();
+    let wedged = tokio::time::timeout(Duration::from_secs(12), adapter.liveness(&handle.session_id)).await.unwrap();
+    assert_eq!(wedged, Liveness::Unresponsive);
+    adapter.close_session(&handle).await.unwrap();
+    let _ = std::fs::remove_dir_all(record.parent().unwrap());
+
+    // Dead: the server exits between turns; the probe finds the closed child.
+    let (rt, record) = setup(Some("exit-after-thread-start"));
+    let (tx, _rx) = tokio::sync::mpsc::channel(8);
+    let handle = adapter.new_session(&rt, NewSessionRequest { session_id: "liveness-dead".into(), project_path: rt.cwd.clone().unwrap(), exec_options: ExecOptions::default() }, tx).await.unwrap();
+    let dead = tokio::time::timeout(Duration::from_secs(6), async {
+        loop {
+            if adapter.liveness(&handle.session_id).await == Liveness::Dead { break; }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }).await;
+    assert!(dead.is_ok(), "the dead app-server is found without a turn");
     let _ = std::fs::remove_dir_all(record.parent().unwrap());
 }

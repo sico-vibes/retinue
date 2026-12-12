@@ -505,7 +505,12 @@ export function createRemoteTransport(options: RemoteTransportOptions = {}): Rem
     }
     if (!data || typeof data !== 'object') return
     const message = data as Record<string, unknown>
-    if (message.replayAvailable === false) {
+    // A gap must be handled before the cursor check below: the gateway stamps it
+    // with sequence 0 (crates/retinue-daemon/src/remote/web.rs, `replay_gap`),
+    // which is older than any cursor, so the check would drop it and the device
+    // would reconnect with the same stale cursor for ever (reliability audit,
+    // item 6). The web client already checks the type first.
+    if (message.type === 'replay.gap' || message.replayAvailable === false) {
       options.onResync?.()
       return
     }
@@ -516,7 +521,6 @@ export function createRemoteTransport(options: RemoteTransportOptions = {}): Rem
       writeCursor()
     }
     if (typeof message.type === 'string') eventHandler?.(message as DaemonEvent)
-    if (message.type === 'replay.gap') options.onResync?.()
   }
 
   function onVisibilityChange(): void {

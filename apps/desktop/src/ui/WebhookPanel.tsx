@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { Check, Copy, Webhook } from 'lucide-react'
 import { rpc } from '../tauri'
-import { ConfirmDialog } from './BlobPage'
+import { ConfirmDialog } from './ConfirmDialog'
 import './accounts.css'
 import { reasonText } from './errorCopy'
 

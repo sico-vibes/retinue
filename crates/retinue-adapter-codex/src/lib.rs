@@ -10,7 +10,7 @@ use std::{
     path::Path,
     process::Stdio,
     sync::{
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
         Arc, Mutex as StdMutex, Weak,
     },
 };
@@ -37,6 +37,13 @@ fn rpc_limit(method: &str) -> std::time::Duration {
         RPC_TIMEOUT
     }
 }
+/// How long an idle Codex app-server has to answer `thread/list`, the free
+/// liveness probe (10 December 2026, reliability item 4). It reads the server's
+/// own local thread store; no model turn is started and no tokens are spent.
+const LIVENESS_PROBE_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+/// How much of a stdout line that is not JSON is kept for the timeout
+/// diagnostic (10 December 2026, reliability T4).
+const UNPARSED_LINE_LIMIT: usize = 240;
 const SHA256_EMPTY: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
 fn sha256_fingerprint(value: &str) -> String {
@@ -77,6 +84,10 @@ struct SharedProcess {
     alive: AtomicBool,
     shutdown_started: AtomicBool,
     intentional_shutdown: AtomicBool,
+    /// 10 December 2026 (reliability T4): stdout lines that were not JSON, and
+    /// the last of them, bounded. Only `diagnostic()` reads these.
+    unparsed_lines: AtomicU32,
+    unparsed_tail: Mutex<String>,
 }
 
 #[derive(Clone)]
@@ -365,12 +376,19 @@ impl CodexAdapter {
             alive: AtomicBool::new(true),
             shutdown_started: AtomicBool::new(false),
             intentional_shutdown: AtomicBool::new(false),
+            unparsed_lines: AtomicU32::new(0),
+            unparsed_tail: Mutex::new(String::new()),
         });
         let reader = process.clone();
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
                 let Ok(v) = serde_json::from_str::<Value>(&line) else {
+                    // T4 (10 December 2026): a CLI that prints its failure as
+                    // text produced no event at all; keep the line as evidence.
+                    reader.unparsed_lines.fetch_add(1, Ordering::Relaxed);
+                    let mut tail = reader.unparsed_tail.lock().await;
+                    *tail = line.chars().take(UNPARSED_LINE_LIMIT).collect();
                     continue;
                 };
                 let request_id = v.get("id").map(id_key);
@@ -702,6 +720,11 @@ impl CodexAdapter {
         Ok(new)
     }
     async fn call(c: &Conn, m: &str, p: Value) -> Result<Value, AdapterError> {
+        Self::call_within(c, m, p, rpc_limit(m)).await
+    }
+    /// One request with its own bound. The liveness probe uses a shorter one so a
+    /// wedged app-server is found between turns rather than after 30 s.
+    async fn call_within(c: &Conn, m: &str, p: Value, bound: std::time::Duration) -> Result<Value, AdapterError> {
         let id = c.process.next.fetch_add(1, Ordering::Relaxed).to_string();
         let (tx, rx) = oneshot::channel();
         c.process.pending.lock().await.insert(id.clone(), tx);
@@ -712,7 +735,7 @@ impl CodexAdapter {
             c.process.pending.lock().await.remove(&id);
             return Err(AdapterError::Process(e.to_string()));
         }
-        match tokio::time::timeout(rpc_limit(m), rx).await {
+        match tokio::time::timeout(bound, rx).await {
             Ok(Ok(v)) => v,
             Ok(Err(_)) => Err(AdapterError::Process("app-server closed".into())),
             Err(_) => {
@@ -1439,7 +1462,14 @@ async fn catalog_pages(r: &RuntimeSpec) -> Result<Vec<Value>, AdapterError> {
     result
 }
 
-async fn account_rate_limits(r: &RuntimeSpec) -> Result<Value, AdapterError> {
+/// One bounded request to Codex's app server. `environment` carries a named
+/// account's `CODEX_HOME`, so the app server reads that account and no other.
+async fn account_rpc(
+    r: &RuntimeSpec,
+    environment: &[(String, String)],
+    method: &str,
+    params: Value,
+) -> Result<Value, AdapterError> {
     let mut cmd = Command::new(&r.executable);
     prepare_command(&mut cmd);
     cmd.args(&r.args)
@@ -1448,6 +1478,9 @@ async fn account_rate_limits(r: &RuntimeSpec) -> Result<Value, AdapterError> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true);
+    for (name, value) in environment {
+        cmd.env(name, value);
+    }
     if let Some(cwd) = &r.cwd { cmd.current_dir(cwd); }
     let mut child = cmd.spawn().map_err(|_| AdapterError::Process("Codex quota app-server could not start".into()))?;
     let process_tree = ProcessTree::attach(&mut child).map_err(|error| AdapterError::Process(error.to_string()))?;
@@ -1461,7 +1494,9 @@ async fn account_rate_limits(r: &RuntimeSpec) -> Result<Value, AdapterError> {
         let mut initialized = serde_json::to_vec(&json!({"jsonrpc":"2.0","method":"initialized","params":{}})).unwrap();
         initialized.push(b'\n');
         stdin.write(&initialized).await.map_err(|error| AdapterError::Process(error.to_string()))?;
-        write_rpc(&stdin, 2, "account/rateLimits/read", json!({"excludeResetCreditDetails":true})).await?;
+        // No `excludeResetCreditDetails`: the reset credits are the read's own
+        // result and are never asked for separately.
+        write_rpc(&stdin, 2, method, params).await?;
         read_reply(&mut lines, 2, std::time::Duration::from_secs(10)).await
     };
     let result = tokio::time::timeout(std::time::Duration::from_secs(10), result)
@@ -1471,6 +1506,27 @@ async fn account_rate_limits(r: &RuntimeSpec) -> Result<Value, AdapterError> {
     let _ = process_tree.terminate();
     let _ = child.kill().await;
     result
+}
+
+async fn account_rate_limits(r: &RuntimeSpec, environment: &[(String, String)]) -> Result<Value, AdapterError> {
+    account_rpc(r, environment, "account/rateLimits/read", json!({})).await
+}
+
+async fn consume_account_reset_credit(
+    r: &RuntimeSpec,
+    environment: &[(String, String)],
+    idempotency_key: &str,
+    credit_id: Option<&str>,
+) -> Result<String, AdapterError> {
+    let mut params = json!({"idempotencyKey": idempotency_key});
+    if let Some(credit_id) = credit_id.filter(|id| !id.is_empty()) {
+        params["creditId"] = json!(credit_id);
+    }
+    let reply = account_rpc(r, environment, "account/rateLimitResetCredit/consume", params).await?;
+    reply["outcome"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| AdapterError::Protocol("Codex reset credit returned no outcome".into()))
 }
 
 #[async_trait]
@@ -1499,8 +1555,11 @@ impl AgentAdapter for CodexAdapter {
             validated: true,
         })
     }
-    async fn read_account_quota(&self, r: &RuntimeSpec) -> Result<Value, AdapterError> {
-        account_rate_limits(r).await
+    async fn read_account_quota(&self, r: &RuntimeSpec, environment: &[(String, String)]) -> Result<Value, AdapterError> {
+        account_rate_limits(r, environment).await
+    }
+    async fn consume_reset_credit(&self, r: &RuntimeSpec, environment: &[(String, String)], idempotency_key: &str, credit_id: Option<&str>) -> Result<String, AdapterError> {
+        consume_account_reset_credit(r, environment, idempotency_key, credit_id).await
     }
     async fn preflight_exec_options(&self, options: &ExecOptions) -> Result<(), AdapterError> {
         if options.service_tier.as_deref() == Some("fast") {
@@ -1835,6 +1894,31 @@ impl AgentAdapter for CodexAdapter {
             Err(error) => Err(error),
         }
     }
+    async fn diagnostic(&self, session_id: &str) -> Option<AgentDiagnostic> {
+        // T4 (10 December 2026): the last stdout line that was not JSON is the
+        // only evidence a Codex that went quiet was actually printing a failure.
+        let conn = self.sessions.lock().await.get(session_id).cloned()?;
+        let process = &conn.process;
+        let unparsed_tail = process.unparsed_tail.lock().await.clone();
+        Some(AgentDiagnostic {
+            process_running: Some(process.alive.load(Ordering::Acquire)),
+            unparsed_lines: process.unparsed_lines.load(Ordering::Relaxed),
+            unparsed_tail: (!unparsed_tail.trim().is_empty()).then_some(unparsed_tail),
+            ..AgentDiagnostic::default()
+        })
+    }
+    async fn liveness(&self, session_id: &str) -> Liveness {
+        let Some(c) = self.sessions.lock().await.get(session_id).cloned() else { return Liveness::Unknown };
+        if !c.process.alive.load(Ordering::Acquire) { return Liveness::Dead; }
+        if matches!(c.process.child.lock().await.try_wait(), Ok(Some(_))) { return Liveness::Dead; }
+        match Self::call_within(&c, "thread/list", json!({"limit": 1}), LIVENESS_PROBE_LIMIT).await {
+            Ok(_) => Liveness::Alive,
+            Err(AdapterError::Process(_)) => Liveness::Dead,
+            // A server too old to know `thread/list` is not wedged; claim nothing.
+            Err(AdapterError::Rejected(_) | AdapterError::Protocol(_) | AdapterError::Unsupported(_)) => Liveness::Unknown,
+            Err(_) => Liveness::Unresponsive,
+        }
+    }
     async fn process_id(&self, session_id: &str) -> Option<u32> {
         // Lane 7 (preview): the app-server process serving this conversation. It
         // can serve several conversations at once, so an ambiguous pid is
@@ -1948,7 +2032,21 @@ impl AgentAdapter for CodexAdapter {
     }
     async fn close_session(&self, h: &SessionHandle) -> Result<(), AdapterError> {
         if let Some(c) = self.sessions.lock().await.remove(&h.session_id) {
-            let thread_id = c.turn.lock().await.thread_id.clone();
+            let (thread_id, live_turn) = {
+                let turn = c.turn.lock().await;
+                (turn.thread_id.clone(), turn.id.clone().filter(|_| !turn.completed))
+            };
+            // T6 (10 December 2026): a turn the daemon is abandoning (a silence
+            // timeout closes and then resumes the session) has to stop on the
+            // provider too. Interrupting first means its notifications stop
+            // instead of being dropped while it keeps spending tokens, and the
+            // resumed thread is no longer busy when the retry prompt arrives.
+            if let (Some(thread), Some(turn)) = (thread_id.as_deref(), live_turn) {
+                let _ = tokio::time::timeout(
+                    std::time::Duration::from_secs(2),
+                    Self::call(&c, "turn/interrupt", json!({"threadId":thread,"turnId":turn})),
+                ).await;
+            }
             let became_idle = self.detach_route(&c, thread_id.as_deref(), false).await;
             if became_idle { self.schedule_idle_shutdown(&c).await; }
         }

@@ -2,7 +2,7 @@
 // (this computer, a remote PC, a VPS, a phone), grouped by project (or one flat list), working and waiting ones on top.
 // Other devices keep their own groups below; every settled conversation, from any device, sits in one shelf docked at the
 // bottom. See workMode.ts.
-import { useMemo, useState, type DragEvent, type ReactNode } from 'react'
+import { useImperativeHandle, useMemo, useState, type DragEvent, type ReactNode, type Ref } from 'react'
 import { CheckCheck, ChevronRight, FolderOpen, GitBranch, ListFilter, MoreHorizontal, Plus, Search, MessageSquare } from 'lucide-react'
 import type { Agent, Project, Runtime, Session } from '../types'
 import { RuntimeMark, providerBrand } from './providerBrand'
@@ -10,7 +10,7 @@ import { ProBadge, ProStatusIcon, proBadgeFor, type ProTone } from './ProBadge'
 import { ProjectIcon } from './ProjectIcon'
 import { Collapse } from './Collapse'
 import { TeamMenu, type MenuItem } from './TeamSidebar'
-import { attentionOrder, attentionRank } from './sidebarOrder'
+import { attentionOrder, attentionRank, type ConversationNavigation } from './sidebarOrder'
 import { isSettled, useSettledChoices } from './settledStore'
 import { activityAt, isEmptyConversation } from './teamSelectors'
 import { shortTime } from './rosterSelectors'
@@ -77,9 +77,10 @@ export type ProDevices = {
   onStartChat: (machine: Machine, bot: MachineBot) => void
 }
 
-export function ProfessionalSidebar({ agents, projects, sessions, runtimes, selectedSessionId, approvalSessionIds, canCreate, onOpenConversation, onStartInProject, onCreateProject, devices }: {
+export function ProfessionalSidebar({ agents, projects, sessions, runtimes, selectedSessionId, approvalSessionIds, navigationRef, canCreate, onOpenConversation, onStartInProject, onCreateProject, devices }: {
   agents: readonly Agent[]; projects: readonly Project[]; sessions: readonly Session[]; runtimes: readonly Runtime[]
   selectedSessionId: string | null; approvalSessionIds?: ReadonlySet<string>; canCreate: boolean
+  navigationRef?: Ref<() => ConversationNavigation[]>
   onOpenConversation: (agent: Agent, session: Session) => void
   onStartInProject: (agent: Agent, projectId: string | null) => void
   onCreateProject: () => void
@@ -125,22 +126,37 @@ export function ProfessionalSidebar({ agents, projects, sessions, runtimes, sele
   const asSession = (row: MachineSessionRow) => ({ id: row.id, state: row.state ?? 'idle', createdAt: row.updatedAt ?? '', updatedAt: row.updatedAt ?? '', lastMessageAt: row.updatedAt ?? undefined, messages: [] }) as unknown as Session
 
   const groups = useMemo(() => {
-    const live = rows.filter((session) => !isSettled(session, now, choices))
+    const live = rows.filter((session) => approvalSessionIds?.has(session.id) || !isSettled(session, now, choices))
     if (flat) return [{ key: 'all', project: null as Project | null, label: '', sessions: live }]
     const byProject = new Map<string, Session[]>()
     for (const session of live) { const key = projectKeyOf(session, projectById, projectByPath); byProject.set(key, [...(byProject.get(key) ?? []), session]) }
     return [...byProject.entries()].map(([key, list]) => ({ key, project: key === 'none' ? null : projectById.get(key) ?? null, label: key === 'none' ? 'No project' : projectById.get(key)?.name ?? 'Project', sessions: list }))
       .sort((a, b) => (a.key === 'none' ? 1 : 0) - (b.key === 'none' ? 1 : 0))
-  }, [rows, flat, projectById, projectByPath, choices, now])
+  }, [rows, flat, projectById, projectByPath, choices, now, approvalSessionIds])
 
   const settledItems: Item[] = [
-    ...rows.filter((session) => isSettled(session, now, choices)).map(localItem),
+    ...rows.filter((session) => !approvalSessionIds?.has(session.id) && isSettled(session, now, choices)).map(localItem),
     ...machines.flatMap((machine) => (deviceRows[machine.id] ?? []).filter((row) => isSettled(asSession(row), now, choices)).map((row) => deviceItem(machine, row))),
   ].sort((a, b) => Date.parse(b.stamp) - Date.parse(a.stamp))
   const shelfShown = settledOpen || settledItems.some((item) => item.selected)
   // Search the settled chats by title, project or device; every word must match somewhere.
   const words = settledQuery.trim().toLowerCase().split(/\s+/).filter(Boolean)
   const settledShown = words.length ? settledItems.filter((item) => { const hay = `${item.title} ${item.project ?? 'no project'} ${item.where.name ?? ''}`.toLowerCase(); return words.every((word) => hay.includes(word)) }) : settledItems
+  const liveOnDevice = (machine: Machine) => (deviceRows[machine.id] ?? []).filter((row) => !isSettled(asSession(row), now, choices))
+  useImperativeHandle(navigationRef, () => () => [
+    ...groups.flatMap(({ sessions: groupSessions }) => groupSessions.flatMap((session) => {
+      const agent = agentById.get(session.agentId ?? '')
+      return agent && !agent.archived && !session.link?.movedTo ? [{
+        id: session.id,
+        needsYou: attentionRank(session, approvalSessionIds?.has(session.id) ?? false) === 0,
+        open: () => onOpenConversation(agent, session),
+      }] : []
+    })),
+    ...prefs.ordered.flatMap((machine) => machine.state !== 'online' ? [] : liveOnDevice(machine)
+      .filter((row) => row.state === 'waiting_permission' && machine.bots.some((bot) => bot.id === row.agentId))
+      .map((row) => { const item = deviceItem(machine, row); return { id: item.key, needsYou: true, open: item.onOpen } })),
+    ...settledShown.map((item) => ({ id: item.key, needsYou: false, open: item.onOpen })),
+  ])
 
   // Where a chat or a project can start (T3 Code asks for the environment first): this computer, or any device that is online.
   const botName = (bot: MachineBot) => (bot.provider ? providerBrand(bot.provider).name : bot.name)
@@ -213,7 +229,7 @@ export function ProfessionalSidebar({ agents, projects, sessions, runtimes, sele
         <div className="pro-head pro-machines-label"><span>Other devices</span></div>
         {prefs.ordered.map((machine) => {
           const list = deviceRows[machine.id] ?? []
-          const live = list.filter((row) => !isSettled(asSession(row), now, choices))
+          const live = liveOnDevice(machine)
           const isFolded = devicesFolded.has(machine.id)
           const offline = machine.state !== 'online'
           const where: Where = { kind: whereKindOf(machine), name: machine.name, color: prefs.colorOf(machine.id) }

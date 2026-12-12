@@ -30,12 +30,13 @@ Two validators matter:
 | `appearance.accent` | empty or `#rrggbb` | empty | User accent; stored lower-case. |
 | `appearance.wallpaper` | `lake`, `dusk`, `bloom`, `sand`, `custom` | `lake` | Frost wallpaper. |
 | `appearance.glass` | `solid`, `balanced`, `clear` | `solid` | Frost translucency. |
-| `appearance.font` | empty or lower-case letters, digits, hyphen, ≤ 40 | empty | Interface font id. |
-| `appearance.monoFont` | same | empty | Code font id. |
+| `appearance.font` | empty, a bundled id (lower-case letters, digits, hyphen, ≤ 40) or an installed family name (letters, digits, spaces and - . & ' ( ) + , :, ≤ 80) | empty | Interface font: a bundled id or the installed family itself. |
+| `appearance.monoFont` | same | empty | Code font: a bundled id or the installed family itself. |
+| `appearance.headingFont` | same | empty | Heading font. Empty follows the interface font. |
 | `appearance.textSize` | `small`, `default`, `large`, `larger` | `default` | Text scale. |
 | `appearance.density` | `compact`, `default`, `roomy` | `default` | Row spacing. |
 
-Validation: style, wallpaper, glass, font, monoFont and accent are in the daemon; density, textSize and theme are stored by the general path. A custom wallpaper's image is a file, not a setting.
+Validation: style, wallpaper, glass, font, monoFont, headingFont and accent are in the daemon; density, textSize and theme are stored by the general path. A custom wallpaper's image is a file, not a setting.
 
 ### Companion
 

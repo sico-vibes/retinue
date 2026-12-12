@@ -1,13 +1,14 @@
 import { SHOW_THINKING_SETTING } from './thinking'
+import { IconRegion } from './icons/IconRegion'
 import { currentWorkMode } from './workMode'
 import { startAtLoginLabel } from './platformCopy'
 import { AboutPage } from './AboutPage'
 import { EXPERIMENTS, DEFAULT_EXPERIMENTS, type Experiments, type ExperimentName } from './experiments'
 import { KeybindingEditor } from './KeybindingEditor'
 import { Keys } from './Keys'
-import { normalizeBindings, normalizeSendShortcut, oppositeKeys, SEND_SHORTCUTS, type SendShortcut, type ShortcutBindings } from './shortcuts'
+import { normalizeBindings, normalizeSendShortcut, mainOppositeKeys, sendAndNextKeys, SEND_AND_NEXT_LABEL, SEND_SHORTCUTS, type SendShortcut, type ShortcutBindings } from './shortcuts'
 import type { ApprovalMode } from '../types'
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Info, Globe, Bot, Cable, Brain, Check, ChevronDown, ChevronRight, Download, MessageSquare, Plus, RefreshCw, ShieldAlert, ShieldCheck, SlidersHorizontal, X, Palette, Search, Smartphone, BriefcaseBusiness, Sparkles, LockKeyhole, Keyboard, Mic, Wand2, Monitor, MessagesSquare, Plug, MousePointer2, KeyRound, ArchiveRestore, HeartPulse, Activity } from 'lucide-react'
 import { emitNative, invokeNative, listenNative } from '../transport/nativeBridge'
 import { SettingsSkeleton } from './SettingsSkeleton'
@@ -24,7 +25,6 @@ import { ApprovalRulesPage } from './ApprovalRulesPage'
 import { HealthPage } from './HealthPage'
 import { ManagerPage } from './ManagerPage'
 import { managerOf } from './teamSelectors'
-import { SkillsPage } from './SkillsPage'
 import { BackupPage } from './BackupPage'
 import { normalizeEngineChoice, setDictationEnginePrefs, type DictationEngineChoice } from './dictation'
 import { UpdatesPanel } from './UpdatesPanel'
@@ -34,15 +34,16 @@ import { runtimeAuthSummary } from './launchChecks'
 import { needsSignIn, SignInHelp } from './SignInHelp'
 import { discoveryResultText, EMPTY_DISCOVERY_STATUS, runtimeProbeDetail, scanTime, type DiscoveryStatus } from './runtimeDiscovery'
 import { ScanRecovery } from './ScanRecovery'
-import { ConfirmDialog } from './BlobPage'
-import { RowCopy, SettingsGroup, SettingsRow } from './SettingsParts'
+import { ConfirmDialog } from './ConfirmDialog'
+import { ExperimentalTag, RowCopy, SettingsGroup, SettingsRow } from './SettingsParts'
+import { ModelVisibilityCount, ModelVisibilitySettings } from './ModelVisibilitySettings'
+import { HIDDEN_MODELS_SETTING } from './modelVisibility'
 import { OutsideWatchSetting } from './OutsideSessions'
 import { RemoteSettings } from './RemoteSettings'
 import { MachinesPage } from './MachinesPage'
 import { ProvidersPage } from './ProvidersPage'
 import { AccountsPage } from './AccountsPage'
 import { SecretsPage } from './SecretsPage'
-import { VaultPage } from './VaultPage'
 import { ConnectorsPage } from './ConnectorsPage'
 import { ChannelsPage } from './ChannelsPage'
 import { WebPage } from './WebPage'
@@ -66,10 +67,16 @@ import { FOLLOW_UP_SETTING } from './sessionSuggestions'
 import { BlobCanvas } from '../blob/BlobCanvas'
 import { agentLook } from '../blob/look'
 import { ProfileSettings } from './ProfileSettings'
+import { SettingsPageBanner } from './pageBanners'
+
+/** The two largest settings screens load when their tab opens; their group keeps its height while it does. */
+const VaultPage = lazy(() => import('./VaultPage').then((module) => ({ default: module.VaultPage })))
+const SkillsPage = lazy(() => import('./SkillsPage').then((module) => ({ default: module.SkillsPage })))
+const settingsPageFallback = <div className="settings-loading" style={{ minHeight: 160 }} aria-busy="true" />
 
 export type SettingsPageId = 'General' | 'Appearance' | 'Chat' | 'Speech' | 'Keyboard' | 'Companion' | 'Agents' | 'Accounts' | 'Providers' | 'Manager' | 'Approvals' | 'Memory' | 'Skills' | 'Remote' | 'Machines' | 'Connections' | 'Computer' | 'Secrets' | 'Connectors' | 'Vault' | 'Channels' | 'Web' | 'Updates' | 'Backup' | 'Health' | 'Telemetry' | 'About'
 
-type SettingsTab = { label: string; icon: typeof SlidersHorizontal; pages: Array<{ id: SettingsPageId; label: string }> }
+type SettingsTab = { label: string; icon: typeof SlidersHorizontal; experimental?: boolean; pages: Array<{ id: SettingsPageId; label: string }> }
 
 // Ten tabs in four groups (owner, 31 October 2026). A tab with several pages shows them as tabs under its title.
 // Every page has its own row, grouped by what the owner is doing there, as Zephium's settings are (owner, 23 November
@@ -103,7 +110,7 @@ const NAV: Array<{ label: string; tabs: SettingsTab[] }> = [
     { label: 'Approvals', icon: ShieldCheck, pages: [{ id: 'Approvals', label: 'Approvals' }] },
     { label: 'Vault', icon: LockKeyhole, pages: [{ id: 'Vault', label: 'Vault' }] },
     { label: 'Secrets', icon: KeyRound, pages: [{ id: 'Secrets', label: 'Secrets' }] },
-    { label: 'Telemetry', icon: Activity, pages: [{ id: 'Telemetry', label: 'Telemetry' }] },
+    { label: 'Telemetry', icon: Activity, experimental: true, pages: [{ id: 'Telemetry', label: 'Telemetry' }] },
   ] },
   { label: 'System', tabs: [
     { label: 'Updates', icon: RefreshCw, pages: [{ id: 'Updates', label: 'Updates' }] },
@@ -130,12 +137,14 @@ export function providerDisplayName(provider: string | undefined) {
   return providerBrand(provider ?? '').name || labelize(provider, 'Coding agent')
 }
 
-export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, initialPage, initialGroup = null, onClose, onRefresh, onError, onOpenAgent, onOpenSession, onRunSetup = () => undefined, focusUpdates = false, usageBarEnabled = true, onUsageBarChange, onSendShortcutChange, onShortcutBindingsChange, claudeWorkflowsEnabled = false, onClaudeWorkflowsChange, usageTipsEnabled = false, onUsageTipsChange, activityDetails = false, onActivityDetailsChange, runtimeLogos = false, onRuntimeLogosChange, experiments = DEFAULT_EXPERIMENTS, onExperimentChange, speechEnabled = true, onSpeechEnabledChange, speechModel = '', onSpeechModelChange }: {
+export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, initialPage, initialGroup = null, initialModelRuntime = null, onSaveModelVisibility, onClose, onRefresh, onError, onOpenAgent, onOpenSession, onRunSetup = () => undefined, focusUpdates = false, usageBarEnabled = true, onUsageBarChange, onSendShortcutChange, onShortcutBindingsChange, claudeWorkflowsEnabled = false, onClaudeWorkflowsChange, usageTipsEnabled = false, onUsageTipsChange, activityDetails = false, onActivityDetailsChange, runtimeLogos = false, onRuntimeLogosChange, experiments = DEFAULT_EXPERIMENTS, onExperimentChange, speechEnabled = true, onSpeechEnabledChange, speechModel = '', onSpeechModelChange }: {
   snapshot: Snapshot | null
   scanStatus?: DiscoveryStatus
   initialPage: SettingsPageId
   /** A group on that page to scroll to and flash. */
   initialGroup?: string | null
+  initialModelRuntime?: string | null
+  onSaveModelVisibility?: (value: string) => Promise<void>
   onClose: () => void
   onRefresh: () => void | Promise<void>
   onError: (error: string | null) => void
@@ -233,8 +242,10 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
   const [contextFirst, setContextFirst] = useState(false)
   const [sendShortcut, setSendShortcut] = useState<SendShortcut>('enter')
   const [bindings, setBindings] = useState<ShortcutBindings>({})
-  const [openRuntimes, setOpenRuntimes] = useState<Record<string, boolean>>({})
-  const [speechModels, setSpeechModels] = useState<SpeechModelRow[]>([])
+  const [openRuntimes, setOpenRuntimes] = useState<Record<string, boolean>>(() => initialModelRuntime ? { [initialModelRuntime]: true } : {})
+  const [speechModels, setSpeechModels] = useState<SpeechModelRow[] | null>(null)
+  const [speechLoadError, setSpeechLoadError] = useState<string | null>(null)
+  const speechLoadRequest = useRef(0)
   const [speechReady, setSpeechReady] = useState<Record<string, boolean>>({})
   const [speechProgress, setSpeechProgress] = useState<Record<string, number>>({})
   const [speechBusy, setSpeechBusy] = useState<string | null>(null)
@@ -356,22 +367,39 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
   }, [])
 
   const loadSpeech = useCallback(async () => {
+    const request = ++speechLoadRequest.current
+    setSpeechModels(null)
+    setSpeechLoadError(null)
     if (previewMode) {
-      // The browser preview has no speech engine; show the catalog as the app would.
-      setSpeechModels(PREVIEW_SPEECH_MODELS)
-      setSpeechReady({ [PREVIEW_SPEECH_MODELS[0].id]: true })
+      const state = new URLSearchParams(location.search).get('speech-catalog')
+      if (state === 'loading') return
+      if (state === 'error') {
+        setSpeechLoadError('The local speech service did not respond.')
+        return
+      }
+      setSpeechModels(state === 'empty' ? [] : PREVIEW_SPEECH_MODELS)
+      setSpeechReady(Object.fromEntries(PREVIEW_SPEECH_MODELS.map((model, index) => [model.id, index === 0 || state === 'ready'])))
+      if (state === 'downloading') {
+        const modelId = PREVIEW_SPEECH_MODELS[1].id
+        setSpeechBusy(modelId)
+        setSpeechProgress({ [modelId]: .48 })
+      }
       return
     }
-    if (!inDesktop) return
+    if (!inDesktop) {
+      setSpeechModels([])
+      return
+    }
     try {
       const models = await invokeNative<SpeechModelRow[]>('speech_models')
-      setSpeechModels(models)
       const entries = await Promise.all(models.map(async (model) => {
         try { return [model.id, (await invokeNative<{ ready: boolean }>('speech_model_status', { modelId: model.id })).ready] as const }
         catch { return [model.id, false] as const }
       }))
+      if (request !== speechLoadRequest.current) return
       setSpeechReady(Object.fromEntries(entries))
-    } catch (reason) { setFormError(messageOf(reason)) }
+      setSpeechModels(models)
+    } catch (reason) { if (request === speechLoadRequest.current) setSpeechLoadError(messageOf(reason)) }
   }, [])
 
   useEffect(() => { if (page === 'Speech') void loadSpeech() }, [page, loadSpeech])
@@ -610,6 +638,16 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
     }, 80)
   }
   useEffect(() => { if (initialGroup && !loading) flashGroup(initialGroup) }, [initialGroup, loading])
+  useEffect(() => {
+    if (!initialModelRuntime || loading || page !== 'Agents') return
+    const frame = requestAnimationFrame(() => {
+      const section = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>('[data-model-settings]') ?? [])
+        .find((item) => item.dataset.modelSettings === initialModelRuntime)
+      section?.scrollIntoView?.({ block: 'start' })
+      section?.querySelector('h4')?.focus({ preventScroll: true })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [initialModelRuntime, loading, page])
   const tab = tabOf(page)
   const pageSwitch = (label: string, checked: boolean, key: string, apply: (next: boolean) => void) => <button type="button" className={`toggle ${checked ? 'on' : ''}`} role="switch" aria-label={label} aria-checked={checked} disabled={saving} onClick={() => { const next = !checked; void saveSetting(key, next).then((failure) => { if (!failure) apply(next) }) }}><i /></button>
   const featureRow = (name: ExperimentName) => {
@@ -619,8 +657,8 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
 
   return <div className="sheet-backdrop settings-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) close() }}>
     <section ref={dialogRef} className="settings-sheet" role="dialog" aria-modal="true" aria-label="Settings" tabIndex={-1}>
-      <header className="settings-page-head">
-        <h2 id="settings-title">{tab.label}</h2>
+      <IconRegion value="nav"><header className="settings-page-head">
+        <h2 id="settings-title">{tab.label}{tab.experimental && <ExperimentalTag />}</h2>
         <button type="button" className="icon-button" data-dialog-initial-focus aria-label="Close settings" onClick={close}><X size={17} aria-hidden="true" /></button>
         {tab.pages.length > 1 && <div className="blob-tabs settings-subtabs" role="tablist" aria-label={tab.label}>{tab.pages.map((item) => <button type="button" role="tab" key={item.id} aria-selected={page === item.id} onClick={() => switchPage(item.id)}>{item.label}</button>)}</div>}
       </header>
@@ -632,13 +670,14 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
           {!searchResults.length && <p className="settings-search-empty">No settings match.</p>}
         </div> : NAV.map((group) => <div className="settings-nav-group" key={group.label}>
           <span className="settings-nav-label">{group.label}</span>
-          {group.tabs.filter((item) => platform.companion || item.label !== 'Companion').map((item) => <button type="button" className={tab === item ? 'selected' : ''} key={item.label} aria-current={tab === item ? 'page' : undefined} onClick={() => switchPage(item.pages[0]!.id)}><item.icon size={15} aria-hidden="true" />{item.label}</button>)}
+          {group.tabs.filter((item) => platform.companion || item.label !== 'Companion').map((item) => <button type="button" className={tab === item ? 'selected' : ''} key={item.label} aria-current={tab === item ? 'page' : undefined} onClick={() => switchPage(item.pages[0]!.id)}><item.icon size={15} aria-hidden="true" />{item.label}{item.experimental && <ExperimentalTag />}</button>)}
         </div>)}
-      </nav>
-        <div className="settings-content">
+      </nav></IconRegion>
+        <div className="settings-content" data-settings-page={page}>
           {formError && <div className="settings-banner error" role="alert"><ShieldAlert size={15} /><span>{formError}</span></div>}
           {notice && <div className="settings-banner" role="status"><Check size={14} /><span>{notice}</span></div>}
           {loading && <SettingsSkeleton />}
+          {!loading && <SettingsPageBanner page={page} />}
 
           {!loading && page === 'General' && <>
             <ProfileSettings />
@@ -688,7 +727,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
               <SettingsRow label="Context before your message" hint="Sends the conversation's context and the bot's notes before your message instead of after it, so your words come last. Off uses the order Retinue has always used. It's off by default for one release while the two orders are compared.">{pageSwitch('Context before your message', contextFirst, 'prompts.contextFirst', setContextFirst)}</SettingsRow>
             </SettingsGroup>
             <SettingsGroup title="Sending">
-              <SettingsRow label="Send a message with" hint={`The other Enter keys add a new line. ${oppositeKeys(sendShortcut)} sends the other way while an employee is working.`}>
+              <SettingsRow label="Send a message with" hint={`${mainOppositeKeys(sendShortcut)} switches between steering and queueing for one message while an employee is working.`}>
                 <Select ariaLabel="Send a message with" variant="muted" value={sendShortcut} disabled={saving} onChange={(value) => { const next = normalizeSendShortcut(value); void saveSetting('composer.sendShortcut', next).then((failure) => { if (!failure) { setSendShortcut(next); onSendShortcutChange?.(next) } }) }} options={SEND_SHORTCUTS.map((item) => ({ value: item.value, label: item.label }))} />
               </SettingsRow>
               <SettingsRow label="When you send while an employee is working" hint="Steer reaches the running turn where the coding agent allows it. Queue waits for it to end.">
@@ -755,14 +794,21 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
             </SettingsGroup>}
           </>}
 
-          {!loading && page === 'Keyboard' && <KeybindingEditor first={featureRow('shortcuts')} bindings={bindings} disabled={saving} onSave={async (next) => { const failure = await saveSetting('shortcuts.bindings', next); if (!failure) { setBindings(next); onShortcutBindingsChange?.(next) } return failure ? 'That shortcut could not be saved.' : null }} />}
+          {!loading && page === 'Keyboard' && <SettingsGroup title="Composer"><SettingsRow label={SEND_AND_NEXT_LABEL}><Keys keys={sendAndNextKeys(sendShortcut)} /></SettingsRow></SettingsGroup>}
+          {!loading && page === 'Keyboard' && <KeybindingEditor first={featureRow('shortcuts')} bindings={bindings} disabled={saving} onSave={async (next) => {
+            const failure = await saveSetting('shortcuts.bindings', next)
+            if (failure) { setFormError(null); return 'That shortcut could not be saved. Try again.' }
+            setBindings(next)
+            onShortcutBindingsChange?.(next)
+            return null
+          }} />}
           {!loading && page === 'Remote' && <RemoteSettings onOpenPower={() => switchPage('General')} />}
           {!loading && page === 'Machines' && <MachinesPage />}
           {!loading && page === 'Accounts' && <AccountsPage runtimes={snapshot?.runtimes ?? EMPTY_RUNTIMES} />}
           {!loading && page === 'Providers' && <ProvidersPage disabled={disabledRuntimes} saving={saving} onChange={async (next) => { setDisabledRuntimes(next); return saveSetting('runtimes.disabled', next) }} />}
           {!loading && page === 'Secrets' && <SecretsPage />}
           {!loading && page === 'Connectors' && <ConnectorsPage />}
-          {!loading && page === 'Vault' && <VaultPage />}
+          {!loading && page === 'Vault' && <Suspense fallback={settingsPageFallback}><VaultPage /></Suspense>}
           {!loading && page === 'Channels' && <ChannelsPage />}
           {!loading && page === 'Web' && <WebPage />}
           {!loading && page === 'Connections' && <ConnectionsPage connected={inDesktop && !!snapshot} />}
@@ -784,7 +830,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
                 return <div className={`runtime-entry ${open ? 'open' : ''}${off ? ' is-off' : ''}`} key={runtime.id}>
                   <button type="button" className="settings-row runtime-entry-head" aria-expanded={open} onClick={() => setOpenRuntimes((current) => ({ ...current, [runtime.id]: !open }))}>
                     <ProviderLogo provider={runtime.provider} />
-                    <span className="settings-row-copy"><strong>{providerDisplayName(runtime.provider)}</strong><small>{[runtime.version, runtimeAuthSummary(runtime).label].filter(Boolean).join(' · ') || 'Details unavailable'}</small>{probe && <small className="runtime-probe-error">{probe.step}: {probe.message}</small>}</span>
+                    <span className="settings-row-copy"><strong>{providerDisplayName(runtime.provider)}</strong><small>{[runtime.version, runtimeAuthSummary(runtime).label].filter(Boolean).join(' · ') || 'Details unavailable'}</small><ModelVisibilityCount runtime={runtime} />{probe && <small className="runtime-probe-error">{probe.step}: {probe.message}</small>}</span>
                     <span className="settings-value">{off ? 'Turned off' : owned.length === 1 ? `1 ${noun}` : `${owned.length} ${nouns}`}</span>
                     {open ? <ChevronDown size={15} className="row-chevron" aria-hidden="true" /> : <ChevronRight size={15} className="row-chevron" aria-hidden="true" />}
                   </button>
@@ -798,6 +844,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
                       <div><dt>Executable</dt><dd className="mono">{runtime.executablePath ?? 'Unknown'}</dd></div>
                     </dl>
                     {probe && <p className="runtime-recovery-guidance" role="note">{runtime.probeStep === 'Sign-in check' ? <>Check this provider&apos;s CLI sign-in, then choose <strong>Scan again</strong> above. The protocol check passed.</> : <>Update or repair this CLI, then choose <strong>Scan again</strong> above.</>}</p>}
+                    <ModelVisibilitySettings runtime={runtime} saving={saving} onSave={(value) => onSaveModelVisibility ? guarded(() => onSaveModelVisibility(value)) : saveSetting(HIDDEN_MODELS_SETTING, value)} />
                     {owned.length === 0 ? <p className="settings-empty">No {nouns} use this agent yet.</p> : owned.map((agent) => <BlobLink key={agent.id} agent={agent} mode={modeFor(agent)} onOpen={() => onOpenAgent(agent.id)} />)}
                   </div>}
                 </div>
@@ -884,8 +931,11 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
               </SettingsRow>
             </SettingsGroup>
             <SettingsGroup title="Speech model">
-              {speechModels.length === 0 && <p className="settings-empty">No speech models reported.</p>}
-              <div className={`speech-models ${speechEnabled ? '' : 'muted'}`} role="radiogroup" aria-label="Speech model for dictation">
+              {speechLoadError !== null || speechModels?.length === 0 ? <div className="speech-catalog-status">
+                <p role={speechLoadError !== null ? 'alert' : 'status'}>{speechLoadError !== null ? `Couldn't load speech models. ${speechLoadError}` : 'No speech models found.'}</p>
+                <button type="button" className="secondary-button small" onClick={() => void loadSpeech()}>Check again</button>
+              </div> : speechModels === null ? <p className="speech-catalog-status" role="status">Checking for speech models…</p> :
+              <div className="speech-models" role="radiogroup" aria-label="Speech model for dictation">
               {speechModels.map((model) => {
                 const ready = speechReady[model.id] === true
                 const busy = speechBusy === model.id
@@ -902,12 +952,12 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
                   </span>
                 </div>
               })}
-              </div>
+              </div>}
             </SettingsGroup>
           </>}
 
           {consentFor && <ConfirmDialog title="Use cloud dictation?" body="Each recording is sent to OpenAI's ChatGPT transcription service using your signed-in Codex account, which Retinue reads from Codex's own file on this computer. Recordings, text and the sign-in are not stored or logged by Retinue. If the cloud is unavailable, dictation uses the on-device model when it is installed. Choose On device in Settings to stop." confirmLabel="Allow cloud" cancelLabel="Keep on device" onCancel={() => setConsentFor(null)} onConfirm={async () => { const engine = consentFor; setConsentFor(null); await applySpeechEngine(engine, true) }} />}
-          {!loading && page === 'Skills' && <SkillsPage connected={inDesktop} />}
+          {!loading && page === 'Skills' && <Suspense fallback={settingsPageFallback}><SkillsPage connected={inDesktop} /></Suspense>}
 
           {!loading && page === 'Backup' && <BackupPage connected={inDesktop} />}
 

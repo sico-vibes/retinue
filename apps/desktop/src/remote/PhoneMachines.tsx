@@ -13,6 +13,7 @@ import { ApprovalCard } from '../ui/ApprovalCard'
 import { normalizeMachineSessions, normalizeMachines, type Machine, type MachineBot, type MachineSessionRow } from '../ui/machines'
 import type { RemoteTier } from './remoteContract'
 import { reasonText } from '../ui/errorCopy'
+import { everyWhileVisible } from '../ui/visiblePoll'
 
 const TIER_RANK: Record<string, number> = { viewer: 0, chat: 1, operator: 2 }
 
@@ -36,8 +37,7 @@ export function usePhoneMachines(online: boolean): { machines: Machine[]; reload
   useEffect(() => {
     if (!online) return
     // machine.changed doesn't reach a phone, so the picker re-reads every minute and on each live change.
-    const timer = window.setInterval(reload, 60_000)
-    return () => window.clearInterval(timer)
+    return everyWhileVisible(reload, 60_000)
   }, [online, reload])
   return { machines, reload }
 }
@@ -116,7 +116,7 @@ function PhoneMachineChat({ machine, bot, sessionId, hostName, level, reachable,
   }, [machine.id, sessionId, machine.name])
   useEffect(() => { load() }, [load, tick])
   // Without a live link from the host, a slow poll keeps the conversation moving.
-  useEffect(() => { if (machine.live) return; const timer = window.setInterval(load, 5000); return () => window.clearInterval(timer) }, [load, machine.live])
+  useEffect(() => { if (machine.live) return; return everyWhileVisible(load, 5000) }, [load, machine.live])
   const messages = (session?.messages ?? []).filter((message) => (message.role === 'user' || message.role === 'assistant') && String(message.content ?? '').trim())
   useEffect(() => { logRef.current?.scrollTo({ top: logRef.current.scrollHeight }) }, [messages.length])
   const busy = ['working', 'starting', 'waiting_permission'].includes(String(session?.state ?? ''))

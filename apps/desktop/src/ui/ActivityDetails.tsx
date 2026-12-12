@@ -3,14 +3,22 @@
 // (command and output, tool input and result, search query, file and diff).
 // Shown only when Settings → Chat → "Agent activity" is on.
 import { lastSentence } from './thinking'
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Brain, ChevronDown, ChevronRight, FileText, Globe, Image as ImageIcon, ShieldAlert, Terminal, Wrench, Bot, FilePen, SquareTerminal } from 'lucide-react'
-import type { JsonRecord } from '../types'
+import type { JsonRecord, Session } from '../types'
 import { activityCategory, activityClauses, activityInput, activitySummary, activityToolName, subagentOutput, type ActivityGroup, type ConversationItem } from './conversation'
+import { omittedToolDetail } from './sessionPaging'
+import { rpc } from '../tauri'
 import { TAIL_LINES, lastLine, maskSecrets, outputStreaming, tailOf, useActivityProvider } from './liveOutput'
 import './ActivityDetails.css'
 import { WorkingMark } from './WorkingMark'
 import type { DoingKind } from './doingNow'
+import { useThemePacks } from './themePacks'
+import { reasoningIndicatorFor, useIndicatorClock } from './turnIndicators'
+import './designmeScope.css'
+import './turnIndicators.css'
+
+const ThinkingStates = lazy(() => import('./kits/designme/thinking-states/ThinkingStates').then((module) => ({ default: module.ThinkingStates })))
 
 const TEAM_TOOLS: Record<string, string> = {
   list_blobs: 'Checked the team',
@@ -45,7 +53,12 @@ export function loadedSkillName(input: unknown): string | null {
 
 export function detailOf(item: ConversationItem): JsonRecord {
   const detail = item.activity?.detail
-  return detail && typeof detail === 'object' && !Array.isArray(detail) ? detail as JsonRecord : {}
+  if (detail && typeof detail === 'object' && !Array.isArray(detail)) return detail as JsonRecord
+  // A bounded conversation read sends a settled tool row with a small preview
+  // (its sentence and sub-agent identity) instead of the body; `tool.detail`
+  // fetches the body when the row opens (December 2026).
+  const preview = item.activity?.detailPreview
+  return preview && typeof preview === 'object' && !Array.isArray(preview) ? preview as JsonRecord : {}
 }
 
 const text = (value: unknown) => typeof value === 'string' && value.trim() ? value.trim() : null
@@ -140,8 +153,8 @@ function OutputBlock({ value, running }: { value: string; running: boolean }) {
   </div>
 }
 
-function StepDetail({ item, onDiff }: { item: ConversationItem; onDiff?: (path: string, content: string) => void }) {
-  const detail = detailOf(item)
+function StepDetail({ item, detail: fetched, onDiff }: { item: ConversationItem; detail?: JsonRecord; onDiff?: (path: string, content: string) => void }) {
+  const detail = fetched ?? detailOf(item)
   const provider = useActivityProvider()
   const running = stateOf(item) === 'running'
   const blocks: Array<{ label: string; value: string; mono?: boolean }> = []
@@ -190,6 +203,22 @@ function StepDetail({ item, onDiff }: { item: ConversationItem; onDiff?: (path: 
 
 function Step({ item, onDiff }: { item: ConversationItem; onDiff?: (path: string, content: string) => void }) {
   const [open, setOpen] = useState(false)
+  const [fetched, setFetched] = useState<JsonRecord | null>(null)
+  const omitted = omittedToolDetail(item)
+  // A settled tool row from a bounded conversation read has a preview, not its
+  // body. Opening it once fetches the body; a failed fetch stays retryable.
+  useEffect(() => {
+    if (!open || !omitted || fetched) return
+    let current = true
+    void rpc<{ detail?: JsonRecord }>('tool.detail', omitted)
+      .then((result) => {
+        if (!current) return
+        const detail = result?.detail
+        setFetched(detail && typeof detail === 'object' && !Array.isArray(detail) ? detail : {})
+      })
+      .catch(() => undefined)
+    return () => { current = false }
+  }, [open, omitted?.sessionId, omitted?.toolCallId, fetched])
   const state = stateOf(item)
   const children = item.children ?? []
   const liveOutput = typeof detailOf(item).output === 'string' ? (detailOf(item).subagent ? subagentOutput(String(detailOf(item).output)) : String(detailOf(item).output)) : ''
@@ -204,15 +233,27 @@ function Step({ item, onDiff }: { item: ConversationItem; onDiff?: (path: string
       {state === 'failed' && <span className="activity-step-state failed">Failed</span>}
       {open ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
     </button>
-    {open && <StepDetail item={item} onDiff={onDiff} />}
+    {open && <StepDetail item={item} detail={fetched ?? undefined} onDiff={onDiff} />}
     {open && children.length > 0 && <ol className="activity-steps nested" aria-label="Steps this sub-agent took">{children.map((child) => <Step key={child.id} item={child} onDiff={onDiff} />)}</ol>}
   </li>
 }
 
 const CLAUSE_ICON: Record<string, typeof Wrench | undefined> = { subagents: Bot, commands: SquareTerminal, tools: Wrench, searches: Globe, files: FilePen }
 
+function ReasoningIndicator({ session, turnId }: { session: Session; turnId: string | null | undefined }) {
+  const { active } = useThemePacks()
+  const trackReasoning = !!active && session.state === 'working'
+  const now = useIndicatorClock(trackReasoning)
+  const seconds = trackReasoning ? reasoningIndicatorFor(session, turnId, now) : null
+  const fallback = <Brain size={12} aria-hidden="true" />
+  if (seconds === null) return fallback
+  return <Suspense fallback={fallback}><span className="reasoning-live-indicator dm-retinue" data-style="studio">
+    <ThinkingStates inline current={0} seconds={seconds} mark={null} />
+  </span></Suspense>
+}
+
 /** "Ran 3 commands · used 2 tools", collapsed, under the reply it belongs to. */
-export function ActivitySummaryLine({ group, onDiff, thought, live }: { group: ActivityGroup; onDiff?: (path: string, content: string) => void; /** The newest thought of this turn, when the owner shows thinking. */ thought?: { text: string; count: number } | null; /** The turn is running and this is its newest group: the line is also the working line (owner, 3 December 2026), so the conversation shows one row, not two. */ live?: { label: string; step: { kind: DoingKind; label: string } | null } | null }) {
+export function ActivitySummaryLine({ group, onDiff, thought, live, reasoningSession }: { group: ActivityGroup; onDiff?: (path: string, content: string) => void; /** The newest thought of this turn, when the owner shows thinking. */ thought?: { text: string; count: number } | null; /** The turn is running and this is its newest group: the line is also the working line (owner, 3 December 2026), so the conversation shows one row, not two. */ live?: { label: string; step: { kind: DoingKind; label: string } | null } | null; reasoningSession?: Session | null }) {
   const [open, setOpen] = useState(false)
   const thinking = thought ? lastSentence(thought.text) : null
   const thoughtCount = thought && !group.runningTitle ? ` · thought ${thought.count === 1 ? 'once' : `${thought.count} times`}` : ''
@@ -232,8 +273,8 @@ export function ActivitySummaryLine({ group, onDiff, thought, live }: { group: A
       </span>
       {open ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
     </button>
-    {/* One quiet line while the turn runs; it folds into the summary when the turn ends. No shimmer: that belongs to WorkingMark. */}
-    {thinking && group.runningTitle && <p className="activity-thinking" title={thought!.text.slice(0, 300)}><Brain size={12} aria-hidden="true" /><span>{thinking}</span></p>}
+    {/* The thought line folds into the summary when the turn ends. */}
+    {thinking && group.runningTitle && <p className="activity-thinking" title={thought!.text.slice(0, 300)}>{reasoningSession ? <ReasoningIndicator session={reasoningSession} turnId={group.turnId} /> : <Brain size={12} aria-hidden="true" />}<span>{thinking}</span></p>}
     {open && thought && !group.runningTitle && <p className="activity-thinking settled" title={thought.text.slice(0, 300)}><Brain size={12} aria-hidden="true" /><span>{lastSentence(thought.text)}</span></p>}
     {open && <GroupedSteps items={group.items} onDiff={onDiff} />}
   </section>

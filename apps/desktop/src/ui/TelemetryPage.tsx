@@ -4,7 +4,7 @@
 // machine until the owner turns the switch on.
 import { useEffect, useState } from 'react'
 import { rpc } from '../tauri'
-import { ConfirmDialog } from './BlobPage'
+import { ConfirmDialog } from './ConfirmDialog'
 import { SettingsGroup, SettingsRow } from './SettingsParts'
 
 export type TelemetryStatus = {
@@ -107,7 +107,7 @@ export function TelemetryPage({ connected }: { connected: boolean }) {
   const on = !!status?.enabled
   const canSwitch = connected && !!status?.configured && !busy
   return <>
-    <p className="settings-intro">Share counts and codes, never content. Off until you turn it on; the queue is local and you can see and clear it here.</p>
+    <p className="settings-intro">Experimental. Telemetry exists only to help debug and troubleshoot Retinue during development. It is off unless you turn it on, it never sends message text, prompts, file paths or names, and it will be removed before the official release.</p>
     <SettingsGroup title="Usage data">
       <SettingsRow label="Send anonymous usage data" hint="Tool and method names, outcomes, error codes and timings. Never prompts, files, paths, project or bot names, or credentials.">
         <button type="button" className={`toggle ${on ? 'on' : ''}`} role="switch" aria-label="Send anonymous usage data" aria-checked={on} disabled={!canSwitch || !status} onClick={() => on ? void run('telemetry.setEnabled', { enabled: false }, 'Telemetry is off. The queue is empty.') : setConfirmOn(true)}><i /></button>

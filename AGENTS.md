@@ -11,6 +11,28 @@ Owner decision of 12 December 2026 (live session). The owner's words: "Sure and 
 - **A random install id** that the owner can reset at any time, linked to no account.
 - **Sent in batches over HTTPS to one endpoint the owner runs:** `https://dashboard.synthet.me/database/functions/v1/retinue-telemetry`, a Supabase edge function on the owner's VPS. Recorded in `docs/remote/THREAT_MODEL.md`. Nothing else leaves the machine.
 - **Visible and deletable:** Settings shows exactly what is waiting to be sent, and the owner can clear it.
+- **Temporary.** Telemetry is an experimental development aid for debugging and troubleshooting, carries the Experimental badge, and is removed before the official (non-beta) release.
+
+# Amendment (11 December 2026): usage limits for every coding agent, and reset credits
+
+Owner decisions of 11 December 2026 (live session, after Grey's report on how T3 Code reads usage). The owner's words: "approve all six usage decisions, one switch". It extends the 30 October usage-bar sign-in exception to these paths only.
+
+- **Grok Build usage.** The daemon runs `grok usage --json` and reads only its JSON. It never opens, reads or copies Grok's token files, and no key is asked for.
+- **Antigravity usage.** The daemon runs `agy usage --json` and reads only its JSON. It never opens, reads or copies Antigravity's token files.
+- **Claude reset credits, read.** With the sign-in the Claude usage bar already reads, the daemon asks Anthropic's own usage endpoint for the reset credits, and reads `.claude.json` for the organization id only.
+- **Spending a reset credit is a write on the owner's account.** For Claude and Codex it happens only from a card the owner approves in the window, never under Full access, from an automation, a remote device or a chat channel; `tiers.json` class `never`.
+- **Usage follows the account.** A bot on a named account reads that account's folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, OpenCode's XDG folders), so its bars are its own account's.
+- **One switch.** All of it stays behind `usage.readCliSignIns`, off by default. No credential is stored, logged, backed up or returned, and none leaves for any host but its provider's own.
+
+# Amendment (10 December 2026): installable themes and a modular look
+
+Owner decisions of 10 December 2026 (live session). The owner's words: "add the functionalities of installing themes and have that as the first theme that we are able to install … a theme market that will be coming up soon", "it's only experiment, so it's not official yet", and "control from the settings the corner width overall … animations … reduced … speed up … slow them down … the icon pack … colored icons … mixed … fonts combinations … font size … spacing". It amends the 27 October "only Haze and Stone remain" and the 29 November "one corner size" rules for this path only.
+
+- **Themes install, as data.** A theme is a `retinue-theme` JSON package: values for an allowlisted set of Retinue's own tokens (`--surface-*`, `--text-*`, `--line*`, `--status-*`, `--font-*`, `--corner`, `--shadow-pop`), light and dark, optional defaults (corners, fonts, motion, icons), an optional built-in kit id, and a restricted CSS string. Installed themes are kept in the setting `appearance.themes`; the applied one is `appearance.themePack`. Haze and Stone stay the official looks, and a theme layers on top of one.
+- **A theme never brings code.** A theme's CSS may not `@import`, may not load any `url()` but a `data:image/` one, and may not use `expression`, `javascript:` or `behavior`. It is size-capped and scoped to the theme. Component changes are kits compiled into Retinue (first: `uilibrary`), which a theme may only name. This keeps a future theme market from running anything on the owner's machine.
+- **The first theme is "Library (experiment)",** built from UI Library's free MIT components (uilibrary.dev; never its Pro blocks, whose licence forbids a public repository and a design system others build with) and, where something is missing, Retinue's own parts drawn to that library's footprint. It may use designme.dev's MIT components (first: the animated Banner, on Settings and Usage). It is marked experimental and is never the default.
+- **Appearance is modular.** Besides the existing corners, fonts, text size, density and accent: motion (Reduced, Slow, Default, Fast; Reduced also follows the system), a heading font paired with the UI font, and icon packs (a pack for the whole window, or a mix: one for the sidebar and navigation, another inside conversations and pages), including Kubai Icons (MIT) in colour and animated.
+- **Under an installed theme, the design language bends.** Its shadows, rings and radius scale apply while it is on; Haze and Stone keep every rule in `design-language.md`.
 
 # Amendment (4 December 2026): browser sign-in for every coding agent, without a terminal
 

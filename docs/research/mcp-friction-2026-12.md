@@ -115,11 +115,11 @@ This is the smaller answer than T3 Code's continuation scheduler: the owner or t
 
 The owner asked about telemetry. Every `ext.tools.call` and `mcp.tools.call` now writes one `mcp_usage` row: time, source (`external`/`team`), tool, `ok`/`error`, an error class, duration, conversation id. A test sends a secret message and a Windows path through the MCP, then asserts neither appears anywhere in the table. `external.usage` (desktop RPC, `never` remote) returns calls, failures, failure rate, per-tool durations and the slowest tools. Settings › Connections shows it; the diagnostics bundle carries `mcp-usage.json`.
 
-`tiers.json` gains `external.usage` (`never`) and `session.background` (`drop`); `docs/remote/THREAT_MODEL.md` §28 carries the row.
+`tiers.json` gains `external.usage` (`never`) and `session.background` (`drop`); `docs/remote/THREAT_MODEL.md` §29 carries the row.
 
 ## Opt-in telemetry (12 December 2026)
 
-The owner approved one egress in the live session: "Sure and the data should store in the supabase under my muzan VPS". The amendment is at the top of `AGENTS.md`; the rows are `docs/remote/THREAT_MODEL.md` §29.
+The owner approved one egress in the live session: "Sure and the data should store in the supabase under my muzan VPS". The amendment is at the top of `AGENTS.md`; the rows are `docs/remote/THREAT_MODEL.md` §30.
 
 - **Off until the owner turns it on** (`telemetry.enabled`, a boolean). It is `never` remote, a backup never carries it, and turning it on needs a confirmation card in Settings. `telemetry.setEnabled {enabled:false}` clears the queue.
 - **The same counts and codes, not content.** `record_rpc` is called by `dispatch`; `record_mcp` by the external and team MCP call sites; `record_screen` by Settings. A fixed allowlist holds the MCP tool catalog, every RPC method the daemon really dispatches (minus a few too-frequent reads), the Settings screen ids and the error classes; an unknown name is dropped, never stored. The table has no column for text.
@@ -129,6 +129,16 @@ The owner approved one egress in the live session: "Sure and the data should sto
 - **The key.** The public anon key is a build-time constant (`RETINUE_TELEMETRY_ANON_KEY`); without one the build says it cannot send and refuses to turn the switch on. Tests use a local mock endpoint only, never the real URL.
 - **Nothing else leaves the machine.** The diagnostics bundle keeps the local usage log; only the sender makes an HTTP request, with redirects disabled and no proxy, and it never logs a body.
 - **Prior art.** T3 Code keeps analytics in the server (`apps/server/src/telemetry/AnalyticsService.ts`): one random install id persisted in its state folder, a closed event contract (provider, catalog model, effort, permission mode, outcome, duration, release channel and token counts; never prompts, paths or conversation ids), a UUID per event, backoff on failure, and bounded retries before a batch is dropped. Its user page (`docs/user/telemetry.md`) says exactly what is collected and lists the opt-outs (`T3CODE_TELEMETRY_ENABLED=false`, `DO_NOT_TRACK=1`). Retinue borrows the single server-side sender, the random install id, the closed allowlist and the outcome/duration/provider shape. It differs deliberately: off by default with the owner's visible switch rather than an opt-out; the local queue is shown and clearable in Settings (T3's page describes events but does not show the waiting queue); a failed batch is kept rather than dropped after bounded retries, because the queue is capped at 2,000 rows and the owner can clear it. `DO_NOT_TRACK` is not added: the switch is already off and only the owner can turn it on, and a second, invisible control could contradict what Settings shows.
+
+### The owner's conditions (12 December 2026, later)
+
+The owner added five conditions to the same amendment, and all of them are in this lane:
+
+- **Temporary and marked experimental.** The Telemetry page and its Settings nav entry carry the existing `ExperimentalTag` (`SettingsParts.tsx`; the theme packs use it too), and the page opens with: "Experimental. Telemetry exists only to help debug and troubleshoot Retinue during development. It is off unless you turn it on, it never sends message text, prompts, file paths or names, and it will be removed before the official release." The same sentence is a `Temporary.` bullet in the AGENTS.md amendment and a blocker in `docs/operations/release-checklist.md`.
+- **No update can turn it on.** `ensure_telemetry_off_once` (`crates/retinue-storage/src/lib.rs`) runs at every open: once per database (`migration.telemetryExperimentalOff`) it writes `telemetry.enabled=false`, and the marker keeps a later owner choice. A tested update from a database that had it on leaves it off.
+- **No import or backup restore can turn it on.** `telemetry.*` is refused by `exportable_setting`, and `backup::import` calls `telemetry::disable_for_restore` when the document names the switch: it sets the switch off and clears the local queue and backoff. Tests: `an_update_turns_telemetry_off_once_and_keeps_the_owners_later_choice`, `an_import_never_turns_telemetry_on`, `a_backup_restore_turns_telemetry_off`, `a_migration_never_turns_telemetry_on`.
+- **The release key is the project's publishable key.** `RETINUE_TELEMETRY_ANON_KEY` must hold the `sb_publishable_…` key, which the live receiver at `dashboard.synthet.me` accepts.
+- **Screenshots.** `docs/evidence/telemetry-2026-12/` holds the page in Haze and Stone, light and dark, captured at 1440×900 and 2× from the preview. The fixture (`preset=telemetry`) shows the queue with the switch on; a real install starts with the switch off. Demo entries `telemetry-haze-dark`, `telemetry-haze-light`, `telemetry-stone-dark` and `telemetry-stone-light` open the same four states.
 
 ## What else is affected
 
@@ -140,7 +150,7 @@ The owner approved one egress in the live session: "Sure and the data should sto
 - A start-up step may now take up to two minutes before it fails (it was 20 s on ACP and 30 s on Codex). A caller whose own tool timeout is shorter still cuts it; that is the caller's choice.
 - `step` on `turn.error` and `error.step` in the MCP answers are additive. A window or client older than this change ignores them, and nothing is removed or renamed.
 - `send_message` now reads the newest failed turn from storage for `lastFailure`; it survives a daemon restart and costs one small query per send.
-- Opt-in telemetry is off by default and a build without `RETINUE_TELEMETRY_ANON_KEY` cannot turn it on. A backup restored on another machine never carries the switch or the install id.
+- Opt-in telemetry is off by default and a build without `RETINUE_TELEMETRY_ANON_KEY` (the project's `sb_publishable_…` key) cannot turn it on. An update, an import and a backup restore can never turn it on, and a restore that names the switch clears the local queue; the install id never travels.
 
 ## Gates run in this lane
 
@@ -154,9 +164,22 @@ The owner approved one egress in the live session: "Sure and the data should sto
 - `npm run typecheck --workspace @retinue/desktop`, `node scripts/check-format.mjs` and `node scripts/check-architecture.mjs`: passed. `npm run docs:build` and `npm run docs:check`: passed on the final sources. The build wrote 503 documents into `docs/DOCUMENTATION.html` (39.97 MiB; 32 unresolved links recorded) and the check verified 503 source hashes and snapshots, every catalogue document, links and images, no executable link, no reference project name, and a self-contained HTML. Three earlier reruns hit a transient Windows `UNKNOWN` `open` (errno -4094) on the HTML or a snapshot while a browser or the virus scanner held it; the final run after the handle cleared succeeded.
 - `cargo test -p retinue-daemon` (full): **1572 passed, 6 failed** in 942.7 s on a machine loaded by other lanes. All six failures are timing-sensitive and in code this change does not touch: four `machines_tests` (a take-over that never finished within its wait), `phase2a_tests::a_thousand_small_deltas_become_a_few_commits_and_the_row_is_their_concatenation` (9 coalesced commits instead of fewer inside the 40 ms window) and `signin_tests::the_code_goes_to_stdin_and_success_waits_for_the_probe` (the fake CLI login reached `failed`/`not_signed_in`). Each was rerun alone from the same test binary with `--test-threads=1`, and **all six passed** (64.7 s, 93.9 s, 38.5 s, 9.6 s, 0.39 s, 2.5 s). The target folder was not shared with another cargo process; the load came from other lanes' processes, and `references/lessons/gates.md` records this second contamination shape next to the two-suite one.
 
+### Gates after the merge and the owner's telemetry conditions (12 December 2026, later)
+
+- `cargo test -p retinue-storage --lib`: **235 passed, 0 failed** in 32.0 s, including `a_migration_never_turns_telemetry_on` and `an_update_turns_telemetry_off_once_and_keeps_the_owners_later_choice`.
+- `cargo test -p retinue-daemon telemetry`: **9 passed**, including `backup::tests::an_import_never_turns_telemetry_on` and `a_backup_restore_turns_telemetry_off`.
+- `cargo test -p retinue-daemon` (full): **1616 passed, 1 failed** in 562.9 s. The failure was `machines_tests::one_offline_machine_does_not_hold_up_another` (`Option::unwrap` on `None` at `machines_tests.rs:935`), a timing-sensitive take-over test under load and not code this change touches; rerun alone from the same binary with `--exact --test-threads=1`, it **passed in 5.18 s**.
+- `cargo clippy -p retinue-storage -p retinue-daemon --all-targets -- -D warnings`: **clean** (1m21s).
+- `npm run typecheck`, `npm run check:format` (1796 files), `npm run check:architecture`, `npm run check:corners`: passed.
+- `npm run build` (desktop, 53.8 s) and `npm run build:remote` (20.2 s): both passed; the only output was Vite's usual chunk-size warning.
+- `npx vitest run src/preview/demoCoverage.test.ts src/ui/SettingsSheet.appearance.mounted.test.tsx src/ui/ConnectionsPage.mounted.test.tsx src/ui/settingsIndex.test.ts src/ui/TelemetryPage.mounted.test.tsx`: **59 passed** across 5 files, including the new `TelemetryPage.mounted.test.tsx` (the statement and badge above an off switch).
+- `npm run test:scripts`: **64 passed**.
+- `npm run docs:build` and `npm run docs:check`: passed; **534 documents**, 41.14 MiB, 32 unresolved links, every hash, snapshot, link and image verified. The first build hit the known transient Windows `UNKNOWN` `open` (errno -4094) on `docs/library/sources/AGENTS.md` and passed on the next run.
+- The four screenshots in `docs/evidence/telemetry-2026-12/` were captured from the browser preview at 1440×900 and 2×; the fixture's switch is on to show the queue, and the real default is off.
+
 ## Open questions for the owner
 
 1. Should the local usage table have a retention limit? It is metadata only and small, so none was added.
 2. Should Settings show per-conversation usage, or only the summary? Only the summary ships here.
 3. Is a first-class "continue when done" toggle on `send_message` wanted, so a caller does not have to call the separate tool? The notice already names the tool.
-4. The telemetry endpoint is the owner's Supabase edge function. This lane does not deploy it and does not hold its public anon key: the release build reads `vars.RETINUE_TELEMETRY_ANON_KEY`, and without it Settings says the build cannot send. Two things are needed before a release can turn it on: the function deployed at the recorded URL with the schema in `docs/ipc-contract.md`, and that repository variable set to the project's anon key.
+4. The telemetry endpoint is the owner's Supabase edge function. This lane does not deploy it and does not hold its key: the release build reads `vars.RETINUE_TELEMETRY_ANON_KEY`, and without it Settings says the build cannot send. The live receiver at `dashboard.synthet.me` accepts the project's `sb_publishable_…` key (owner, 12 December 2026), so that is what the repository variable must hold. Two things are needed before a release can turn it on: the function deployed at the recorded URL with the schema in `docs/ipc-contract.md`, and that variable set to the project's publishable key.

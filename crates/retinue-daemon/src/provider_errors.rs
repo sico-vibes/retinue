@@ -19,13 +19,13 @@ pub(crate) fn adapter_failure_class(error: &retinue_agent_core::AdapterError, pe
         | retinue_agent_core::AdapterError::TurnErrorReported(_) => "provider_error",
         retinue_agent_core::AdapterError::ResumeRejected
         | retinue_agent_core::AdapterError::ResumeFailed(_) => "other",
-        // 11 December 2026: a process that stopped is its own class. It used to
-        // fold into `other`, whose only sentence was "The turn could not be
-        // completed.", so a Codex crash carried no reason anywhere the MCP
-        // could read.
-        retinue_agent_core::AdapterError::Process(_)
-        | retinue_agent_core::AdapterError::RequestGone(_) => "process_error",
-        retinue_agent_core::AdapterError::Other(_) => "other",
+        // T3 (10 December 2026): a process failure is evidence, not a message to
+        // pattern-match. `retry::note_failure` treats this class as a crash, so
+        // `finish_turn_failed` retires the dead handle instead of keeping it for
+        // every later turn to fail against. `RequestGone` is an expired card, not
+        // a dead process, so it stays `other`.
+        retinue_agent_core::AdapterError::Process(_) => "process_error",
+        retinue_agent_core::AdapterError::RequestGone(_) | retinue_agent_core::AdapterError::Other(_) => "other",
     }
 }
 
@@ -47,11 +47,11 @@ pub(crate) fn failure_public_message(failure_class: &str) -> &'static str {
         "provider_error" => "The provider reported a turn error.",
         "unauthenticated" => "The coding agent's sign-in expired.",
         "provider_unavailable" => "The coding agent could not start.",
+        "process_error" => "The coding agent stopped unexpectedly.",
         "permission_denied" => "A required permission was denied.",
-        // The two classes below had no arm, so both fell to the generic
-        // sentence even though the turn row already knew why (11 December 2026).
+        // The class had no arm, so it fell to the generic sentence even though
+        // the turn row already knew why (11 December 2026).
         "timeout" => "The provider stopped making progress before the turn completed.",
-        "process_error" => "The coding agent's process stopped before the turn completed.",
         "cancelled" => "The turn was cancelled.",
         "other" => "The turn could not be completed.",
         _ => "The turn could not be completed.",
@@ -188,8 +188,19 @@ pub(crate) fn opencode_rpc_errors_show_parsed_and_redacted_details() {
 }
 
 pub(crate) fn safe_timeout_diagnostic(provider: &str, diagnostic: Option<retinue_agent_core::AgentDiagnostic>) -> Option<String> {
-    if provider != "claude" { return None; }
     let diagnostic = diagnostic?;
+    // T4 (10 December 2026): every adapter keeps the last line its reader could
+    // not parse, so a CLI that prints its failure as plain text is reported
+    // instead of reading as silence. The line is adapter-bounded and sanitized
+    // here before it can reach a turn row, a log or a push.
+    let unparsed = diagnostic.unparsed_tail.as_deref().and_then(safe_provider_error_detail);
+    if provider != "claude" {
+        return unparsed.map(|text| {
+            let count = diagnostic.unparsed_lines.max(1);
+            if count == 1 { format!("one line outside the provider protocol: {text}") }
+            else { format!("{count} lines outside the provider protocol; last: {text}") }
+        });
+    }
     let process_state = match diagnostic.process_running {
         Some(true) => "process still running",
         Some(false) => "process exited",
@@ -206,8 +217,13 @@ pub(crate) fn safe_timeout_diagnostic(provider: &str, diagnostic: Option<retinue
     let stderr = diagnostic.stderr_tail.as_deref().and_then(summarize_claude_stderr);
     if let Some(detail) = stderr {
         details.push(detail.into());
-    } else if diagnostic.api_retry_count.is_none() {
+    } else if diagnostic.api_retry_count.is_none() && unparsed.is_none() {
         details.push("no stderr detail was captured".into());
+    }
+    if let Some(detail) = &unparsed {
+        let count = diagnostic.unparsed_lines.max(1);
+        if count == 1 { details.push(format!("one line outside the provider protocol: {detail}")); }
+        else { details.push(format!("{count} lines outside the provider protocol; last: {detail}")); }
     }
     Some(details.join("; "))
 }

@@ -353,6 +353,21 @@ fn keep_opencode_included_models(runtime: &Value, catalog: &mut Value) {
     }
 }
 
+/// `models.hidden` (10 December 2026): the owner may switch models off per
+/// provider in Settings. The catalogue keeps every row — Settings lists them
+/// all, and a bot already on one keeps working — and each row the provider's
+/// list names gains `"hidden": true`. Every other row carries no field at all,
+/// and a hidden default stays the marked default: this adds no substitute.
+pub(crate) fn mark_hidden(catalog: &mut Value, provider: &str, hidden: &Value) {
+    let Some(ids) = hidden.get(provider).and_then(Value::as_array) else { return };
+    let ids = ids.iter().filter_map(Value::as_str).collect::<std::collections::HashSet<_>>();
+    if ids.is_empty() { return; }
+    let Some(models) = catalog.get_mut("models").and_then(Value::as_array_mut) else { return };
+    for model in models {
+        if model["id"].as_str().is_some_and(|id| ids.contains(id)) { model["hidden"] = json!(true); }
+    }
+}
+
 async fn fetch_or_stale(st: &AppState, runtime: &Value, probe: &Probe, force: bool) -> Result<Served, DispatchError> {
     match fetch(st, runtime, probe, force).await {
         Err(error) if probe.provider == "opencode" => st.catalog.usable_value(&probe.key)
@@ -553,6 +568,39 @@ fn model_signature(value: &Value) -> Vec<(String, Vec<String>, Vec<String>)> {
             (model["id"].as_str().unwrap_or("").to_owned(), thinking, tiers)
         }).collect()
     }).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod hidden_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn named_models_are_marked_and_never_removed() {
+        let mut catalog = json!({"models":[{"id":"alpha"},{"id":"beta"},{"id":"gamma","isDefault":true}]});
+        mark_hidden(&mut catalog, "codex", &json!({"codex":["beta","gamma"],"claude":["alpha"]}));
+        let models = catalog["models"].as_array().unwrap();
+        assert_eq!(models.len(), 3, "the catalogue is never filtered");
+        assert_eq!(models[0].get("hidden"), None, "an unlisted row carries no field");
+        assert_eq!(models[1]["hidden"], true);
+        // A hidden default stays the default and is only marked; nothing replaces it.
+        assert_eq!(models[2]["hidden"], true);
+        assert_eq!(models[2]["isDefault"], true);
+        // Another provider's list never marks this provider's rows.
+        let mut other = json!({"models":[{"id":"alpha"}]});
+        mark_hidden(&mut other, "opencode", &json!({"codex":["alpha"]}));
+        assert_eq!(other["models"][0].get("hidden"), None);
+        // An absent provider, an empty list, a missing catalogue or a non-object change nothing.
+        let mut untouched = json!({"models":[{"id":"alpha"}]});
+        mark_hidden(&mut untouched, "codex", &json!({"codex":[]}));
+        mark_hidden(&mut untouched, "codex", &json!({}));
+        assert_eq!(untouched, json!({"models":[{"id":"alpha"}]}));
+        let mut empty = json!({});
+        mark_hidden(&mut empty, "codex", &json!({"codex":["alpha"]}));
+        assert_eq!(empty, json!({}));
+        mark_hidden(&mut untouched, "codex", &json!("not an object"));
+        assert_eq!(untouched, json!({"models":[{"id":"alpha"}]}));
+    }
 }
 
 #[cfg(test)]

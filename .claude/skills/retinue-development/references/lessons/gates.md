@@ -4,6 +4,20 @@ Checks and test harnesses, toolchains, CI, the docs build, releases and the site
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-12 · Gates · Another worktree's preview server can answer on your port
+
+- **Symptom:** a page edited minutes earlier was missing in the browser: `?open=settings:Telemetry` opened Settings on General, the Telemetry nav button was absent, and `getByText` on the new sentence timed out, although the file on disk had it and the render tests passed. `Get-NetTCPConnection -LocalPort 5174 -State Listen` listed **two node processes**.
+- **Cause:** Windows let a second Vite bind a port an older preview already held (a 10 December server serving `.claude/worktrees/t3-optimizations`), so requests went to the stale server. Its module preamble named that worktree. `--strictPort` did not stop it.
+- **Fix:** start the lane's preview on a free, unusual port, and prove which server answers by fetching one edited module: `Invoke-WebRequest http://localhost:<port>/src/ui/SettingsSheet.tsx` and read the `D:/.../apps/desktop/src/...` path in the `createHotContext` preamble. Vite printed `http://localhost:<port>` and bound IPv6 `::1` here, so `127.0.0.1` refused while `localhost` worked; drive the browser at `localhost`.
+- **Avoid:** before a preview screenshot or demo check, fetch one edited module and confirm its path is your worktree. A page that exists on disk but not in the browser is a stale server until proven otherwise.
+
+
+
+- **Symptom:** after merging `origin/main` into `fix/mcp-friction`, `remoteTiers.parity.test.ts` failed with "parsed only 0 arms and 0 methods from the dispatch; the extraction is stale" and typecheck failed `TelemetryPage.tsx` importing `ConfirmDialog` from `./BlobPage`.
+- **Cause:** the telemetry wrapper moved the match arms from `async fn dispatch` to `async fn dispatch_inner`, and main extracted `ConfirmDialog` into its own `ConfirmDialog.tsx`. The tests and the import still named the old places; no product code was wrong.
+- **Fix:** `dispatchBody` follows `async fn dispatch_inner(` when present, and `TelemetryPage` imports `./ConfirmDialog`.
+- **Avoid:** after a merge, run the source-parsing tests and typecheck before the runtime suites; a moved function or module fails there first and is cheap to repair.
+
 ## 2026-12-12 · Gates · A full daemon suite on a loaded machine fails timing-sensitive tests that pass alone
 
 - **Symptom:** a full `cargo test -p retinue-daemon` with `C:\b5-target` to itself reported **1572 passed, 6 failed** in 942.7 s while other lanes ran cargo, vitest and browser processes. The failures were four `machines_tests` (a take-over that never finished), `phase2a_tests::a_thousand_small_deltas_become_a_few_commits_and_the_row_is_their_concatenation` (9 commits inside a 40 ms window), and `signin_tests::the_code_goes_to_stdin_and_success_waits_for_the_probe` (the fake login reached `failed`/`not_signed_in`).

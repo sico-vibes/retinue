@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest'
-import { applyFonts, FONT_CATALOGUE, FONT_DEFAULTS } from './fonts'
+import { applyFonts, applyHeadingFont, cssFontFamily, FONT_CATALOGUE, FONT_DEFAULTS, resolveFont } from './fonts'
 import { THEME_STYLES } from './appearance'
 
 describe('bundled font catalogue', () => {
@@ -32,5 +32,22 @@ describe('bundled font catalogue', () => {
     await applyFonts('', '', 'stone')
     expect(document.documentElement.style.getPropertyValue('--font-ui')).toBe('')
     expect(document.documentElement.style.getPropertyValue('--font-mono')).toBe('')
+  })
+  it('resolves a bundled id or an installed family stored as its own name (10 December 2026)', async () => {
+    expect(resolveFont('geist')).toMatchObject({ family: 'Geist' })
+    expect(resolveFont('Segoe UI')).toEqual({ family: 'Segoe UI' })
+    expect(resolveFont('')).toBeNull()
+    await applyFonts('Segoe UI', 'Consolas', 'haze')
+    expect(document.documentElement.style.getPropertyValue('--font-ui')).toContain('"Segoe UI"')
+    expect(document.documentElement.style.getPropertyValue('--font-mono')).toContain('"Consolas"')
+    await applyHeadingFont('Segoe UI')
+    expect(document.documentElement.style.getPropertyValue('--font-heading')).toContain('"Segoe UI"')
+    expect(document.documentElement.dataset.headingFont).toBe('Segoe UI')
+    await applyHeadingFont('')
+    expect(document.documentElement.dataset.headingFont).toBeUndefined()
+  })
+  it('quotes a family and drops characters that could break the value', () => {
+    expect(cssFontFamily('Segoe UI')).toBe('"Segoe UI"')
+    expect(cssFontFamily('Bad"Font\\Name')).toBe('"BadFontName"')
   })
 })

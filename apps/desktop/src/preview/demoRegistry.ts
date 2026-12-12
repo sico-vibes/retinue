@@ -1,5 +1,7 @@
 import { clipboardReadFailures, dictationReasons, pairingFailures, scaffoldFailures, workflowRpcErrors } from './demoWorkflowErrors'
 import { GROUPS, type Step } from './inspector/scenarios'
+import { ICON_PACKS } from '../ui/icons/iconPackIds'
+import { THINKING_LOADER_IDS, THINKING_LOADER_LABELS } from '../ui/kits/amicro/thinking-loaders/ids'
 
 export type DemoEntry = {
   id: string
@@ -11,6 +13,7 @@ export type DemoEntry = {
 }
 
 const conversation = '/?no-intro&clean&idle&session=session-codex&agent=agent-codex'
+const iconDemo = `${conversation}&accent=%235d56cc`
 const live = (id: string, area: string, label: string): DemoEntry => ({ id, area, label, url: `${conversation}&demo-live=${id}` })
 
 // Explicit so a new code or alias is caught by the coverage test.
@@ -41,6 +44,14 @@ const connectors = settings('Connectors')
 const skills = settings('Skills', '&demo-learned')
 const launchers = settings('Agents', '&demo-profiles=saved')
 const diagnostics = '/?no-intro&clean&open=diagnostics'
+const keyboardSettings = settings('Keyboard')
+const newConversationBinding = '[data-shortcut="conversation.new"] .keybinding-keys'
+const quickSwitcherBinding = '[data-shortcut="app.quickSwitcher"] .keybinding-keys'
+const recordShortcut = tap(newConversationBinding)
+const saveShortcut: Step = { press: [newConversationBinding, { key: 'n', ctrlKey: true, altKey: true }] }
+const memorySettings = settings('Memory')
+const memoryNotes = settings('Memory', '&demo-memory=notes')
+const speechSettings = settings('Speech')
 const addLauncher: Step[] = [
   click('Add launcher'),
   { type: ['input[aria-label="Profile name"]', 'My Codex launcher'] },
@@ -69,9 +80,34 @@ const workflowRoutes: Record<keyof typeof workflowRpcErrors, { area: string; lab
   'project.sharedSettings.untrust': { area: 'Projects', label: 'Stop using shared settings file', url: conversation + '&open=project-settings&demo-shared=trusted', steps: [click('Stop using it')] },
   'project.sharedSettings.write': { area: 'Projects', label: 'Write shared settings file', url: conversation + '&open=project-settings&demo-shared=missing', steps: [click('Write my saved settings to the file')] },
   'project.scaffold': { area: 'Projects', label: 'Create project', url: newProject, steps: [{ type: ['input[placeholder="my-project"]', 'invoice-tests'] }, { click: 'button[aria-describedby="new-project-where"]' }, click('Create project')] },
+  'session.cancel': { area: 'Conversation', label: 'Stop a running turn', url: conversation + '&demo-live=stoppable', steps: [tap('button[aria-label="Cancel turn"]')] },
 }
 
 export const demoEntries: readonly DemoEntry[] = [
+  demo('settings-keyboard-recording', 'Settings', 'Keyboard: record a shortcut', keyboardSettings, [recordShortcut]),
+  demo('settings-keyboard-conflict', 'Settings', 'Keyboard: a shortcut is already assigned', keyboardSettings, [recordShortcut, { press: [newConversationBinding, { key: 'k', ctrlKey: true }] }]),
+  demo('settings-keyboard-reserved', 'Settings', 'Keyboard: a reserved shortcut', keyboardSettings, [recordShortcut, { press: [newConversationBinding, { key: 'c', ctrlKey: true }] }]),
+  demo('settings-keyboard-custom', 'Settings', 'Keyboard: an edited shortcut with Reset', keyboardSettings, [recordShortcut, saveShortcut]),
+  demo('settings-keyboard-cleared', 'Settings', 'Keyboard: a cleared shortcut with Reset', keyboardSettings, [tap(quickSwitcherBinding), { press: [quickSwitcherBinding, { key: 'Backspace' }] }]),
+  fail(demo('settings-keyboard-save-error', 'Settings', 'Keyboard: a shortcut could not be saved', keyboardSettings, [recordShortcut, saveShortcut]), 'settings.set'),
+  demo('settings-memory-empty', 'Settings', 'Memory: no notes yet', memorySettings),
+  demo('settings-memory-disabled', 'Settings', 'Memory: note recall is off', memorySettings, [tap('.memory-switches .toggle')]),
+  demo('settings-memory-loading', 'Settings', 'Memory: reading notes', settings('Memory', '&demo-memory=loading')),
+  demo('settings-memory-notes', 'Settings', 'Memory: a shared note to review and a saved note', memoryNotes),
+  demo('settings-memory-no-match', 'Settings', 'Memory: no notes match a search', memoryNotes, [{ type: ['.memory-search', 'missing title'] }]),
+  demo('settings-memory-about-limit', 'Settings', 'Memory: the About you text exceeds its limit', memorySettings, [{ type: ['.memory-about textarea', 'x'.repeat(1501)] }]),
+  demo('settings-memory-add', 'Settings', 'Memory: add a note', memorySettings, [click('Add note')]),
+  demo('settings-memory-edit', 'Settings', 'Memory: edit a saved note', memoryNotes, [tap('.memory-row:not(.unreviewed) button[aria-label^="Edit "]')]),
+  demo('settings-memory-note-limit', 'Settings', 'Memory: a note exceeds its character limits', memorySettings, [click('Add note'), { type: ['.memory-dialog input[data-dialog-initial-focus]', 'x'.repeat(121)] }, { type: ['.memory-dialog textarea', 'x'.repeat(2001)] }]),
+  fail(demo('settings-memory-read-error', 'Settings', 'Memory: notes could not be read', memorySettings), 'memory.list'),
+  fail(demo('settings-memory-note-error', 'Settings', 'Memory: a note could not be saved', memorySettings, [click('Add note'), { type: ['.memory-dialog input[data-dialog-initial-focus]', 'Review the checklist'] }, { type: ['.memory-dialog textarea', 'Keep the checklist beside the project notes.'] }, tap('.memory-dialog .primary-button')]), 'memory.create'),
+  demo('settings-dictation-off', 'Settings', 'Dictation is off and models are still readable', speechSettings, [tap('.settings-content [role="switch"][aria-label="Dictation"]')]),
+  demo('settings-dictation-loading', 'Settings', 'Dictation: checking for speech models', settings('Speech', '&speech-catalog=loading')),
+  demo('settings-dictation-empty', 'Settings', 'Dictation: no speech models were found', settings('Speech', '&speech-catalog=empty')),
+  demo('settings-dictation-read-error', 'Settings', 'Dictation: speech models could not be loaded', settings('Speech', '&speech-catalog=error')),
+  demo('settings-dictation-downloading', 'Settings', 'Dictation: a speech model is downloading', settings('Speech', '&speech-catalog=downloading')),
+  demo('settings-dictation-installed', 'Settings', 'Dictation: choose between installed speech models', settings('Speech', '&speech-catalog=ready')),
+  demo('settings-dictation-consent', 'Settings', 'Dictation: confirm before choosing Cloud', speechSettings, [tap('.select-trigger[aria-label^="Transcription engine"]'), tap('.select-option[data-value="automatic"]')]),
   // Showcase (owner, 29 November 2026): one link with a lot of conversations in every status, settled chats and a CEO
   // conversation with assignments in every state. The Employees entry leaves the mode free, so the + menu or the command
   // palette (Switch to Professional mode) flips it in place.
@@ -91,6 +127,8 @@ export const demoEntries: readonly DemoEntry[] = [
   demo('linux-wayland-companion', 'Linux', 'On Wayland the companion settings say it cannot float or keep its place', conversation + '&companion&mode=home&view=settings&demo-os=linux&wayland'),
   demo('linux-conversation', 'Linux', 'A conversation on Linux (file manager wording in the side panel)', `${conversation}&demo-os=linux`),
   demo('machine-remote-conversation','Linked machines', 'An employee on another machine opens in the conversation pane', '/?no-intro&clean&machines=2&demo-machine-view'),
+  demo('send-and-next', 'Conversation', 'Send a message, then open the next conversation that needs you', conversation + '&demo-send-next', [{ type: ['.composer-box textarea', 'Please run the focused tests.'] }]),
+  demo('send-and-next-configured', 'Conversation', 'Send and next when Ctrl+Enter is set to send', conversation + '&demo-send-next&send-shortcut=ctrl%2Benter', [{ type: ['.composer-box textarea', 'Please run the focused tests.'] }]),
   demo('conversations-settled', 'Conversation', 'Old conversations settle under a collapsed Settled shelf', '/?no-intro&clean&idle&session=session-codex&agent=agent-codex&settled'),
   demo('professional-remote-chat', 'Main shell', 'Professional mode: a chat on another machine opens in a tab, like a local one', '/?no-intro&clean&idle&session=session-codex&agent=agent-codex&machines=2&favicon&mode=professional&open-remote'),
   demo('professional-add-project-menu', 'Main shell', 'Professional mode: add a project here or on another device', '/?no-intro&clean&idle&session=session-codex&agent=agent-codex&machines=2&favicon&mode=professional&pro-menu=project'),
@@ -106,6 +144,12 @@ export const demoEntries: readonly DemoEntry[] = [
   demo('thinking-line-live', 'Conversation', 'The thinking line while a reply is being written (Settings › Messages)', '/?no-intro&clean&scene=thinking-line&thinking'),
   demo('thinking-line-settled', 'Conversation', 'The thinking line folded into the summary once the turn ends', '/?no-intro&clean&scene=thinking-line-done&thinking', [click('thought once')]),
   demo('thinking-line-off', 'Conversation', 'Thinking off (the default): no thinking line', '/?no-intro&clean&scene=thinking-line'),
+  demo('library-composer-working', 'Conversation', 'Library: working status with recorded turn time', '/?no-intro&clean&scene=working&demo-live-status&theme-pack=library'),
+  demo('library-composer-thinking', 'Conversation', 'Library: thinking status without showing reasoning text', '/?no-intro&clean&scene=thinking-line&demo-live-status&theme-pack=library'),
+  demo('library-composer-waiting', 'Conversation', 'Library: waiting for you with recorded turn time', '/?no-intro&clean&scene=question-single&demo-live-status&theme-pack=library'),
+  demo('library-reasoning-live', 'Conversation', 'Library: the live reasoning indicator and its elapsed time', '/?no-intro&clean&scene=thinking-line&thinking&activity&demo-live-status&theme-pack=library'),
+  demo('library-reasoning-reduced', 'Conversation', 'Library: the live reasoning indicator with reduced motion', '/?no-intro&clean&scene=thinking-line&thinking&activity&demo-live-status&motion=reduced&theme-pack=library'),
+  demo('library-composer-time-missing', 'Conversation', 'Library: the normal working line when turn time is unavailable', '/?no-intro&clean&scene=working&theme-pack=library'),
   demo('professional-plus-menu', 'Main shell', 'Professional mode: the + menu starts chats, projects and tasks, with no hiring words', '/?no-intro&clean&idle&session=session-codex&agent=agent-codex&mode=professional&favicon', [tap('[data-testid="create-blob"]')]),
   demo('employees-plus-menu', 'Main shell', 'Employees mode: the + menu, with a switch to Professional mode', '/?no-intro&clean&idle&session=session-codex&agent=agent-codex', [tap('[data-testid="create-blob"]')]),
   demo('professional-device-menu', 'Main shell', 'Professional mode: new chat, folder or clone on one device', '/?no-intro&clean&idle&session=session-codex&agent=agent-codex&machines=2&favicon&mode=professional&pro-menu=device'),
@@ -162,6 +206,7 @@ export const demoEntries: readonly DemoEntry[] = [
   demo('diagnostics-dialog-error', 'Health', 'Diagnostics save dialog could not open', diagnostics + '&demo-diagnostics=dialog-error', [click('Save as')]),
   demo('diagnostics-write-error', 'Health', 'Diagnostics file could not be saved', diagnostics + '&demo-diagnostics=write-error', [click('Save as')]),
   fail(demo('worktree-list-error', 'Health', 'Task copies could not be listed', health), 'worktree.abandoned'),
+  demo('worktree-unknown', 'Health', 'A leftover task copy whose changes could not be read: kept, with Remove off', health),
   demo('execution-recorded', 'Conversation', 'Recorded effective execution settings', conversation + '&open=bot-edit&demo-execution', [click('Technical details')]),
   demo('employee-runtime-gone', 'Conversation', 'Employee whose coding agent was retired', conversation + '&open=bot-edit&demo-runtime-gone'),
   demo('execution-empty', 'Conversation', 'No recorded execution settings', conversation + '&open=bot-edit', [click('Technical details')]),
@@ -178,6 +223,14 @@ export const demoEntries: readonly DemoEntry[] = [
   demo('provider-auth-clear', 'Accounts', 'Check sign-in again', settings('Agents', '&demo-auth'), [{ click: '.runtime-sign-in .sign-in-help-actions button' }, { click: '.runtime-sign-in .sign-in-help-actions button + button' }]),
   fail(demo('provider-auth-clear-error', 'Accounts', 'Sign-in recheck failed', settings('Agents', '&demo-auth'), [{ click: '.runtime-sign-in .sign-in-help-actions button' }, { click: '.runtime-sign-in .sign-in-help-actions button + button' }]), 'runtime.auth.clear', 'internal'),
   demo('launcher-empty', 'Accounts', 'No custom launchers', settings('Agents')),
+  demo('model-visibility', 'Coding agents', 'Show or hide built-in and custom models', settings('Agents', '&model-visibility=some'), [{ click: '.runtime-entry-head' }]),
+  demo('model-visibility-filter-empty', 'Coding agents', 'Model filter with no matching models', settings('Agents', '&model-visibility=some'), [tap('.runtime-entry-head'), { type: ['input[aria-label="Filter models"]', 'no such model'] }]),
+  demo('model-visibility-selected', 'Conversation', 'The selected model is hidden', conversation + '&model-visibility=some', [tap('.model-pill')]),
+  demo('model-visibility-all-hidden', 'Conversation', 'All models hidden, with a link to Settings', conversation + '&model-visibility=all', [tap('.model-pill')]),
+  demo('model-visibility-companion', 'Companion', 'All models hidden in the companion', conversation + '&companion&mode=home&view=chat&model-visibility=all', [tap('.model-pill')]),
+  demo('model-visibility-empty', 'Coding agents', 'No models reported', settings('Agents', '&model-visibility=empty'), [{ click: '.runtime-entry-head' }]),
+  demo('model-visibility-read-error', 'Coding agents', 'Model list could not be loaded', settings('Agents', '&model-visibility=read-error'), [{ click: '.runtime-entry-head' }]),
+  demo('model-visibility-save-error', 'Coding agents', 'Model visibility could not be saved', settings('Agents', '&model-visibility=save-error'), [{ click: '.runtime-entry-head' }, click('Show all')]),
   demo('launcher-saved', 'Accounts', 'Saved custom launcher (can remove)', launchers),
   demo('launcher-add', 'Accounts', 'Save a custom launcher', launchers, addLauncher),
   fail(demo('launcher-list-error', 'Accounts', 'Custom launchers could not load', launchers), 'runtime.profile.list', 'internal'),
@@ -201,6 +254,11 @@ export const demoEntries: readonly DemoEntry[] = [
   demo('telemetry-on', 'Privacy', 'Telemetry shows exactly what would be sent', settings('Telemetry', '&preset=telemetry')),
   demo('telemetry-confirm', 'Privacy', 'Turning telemetry on asks first', settings('Telemetry'), [{ click: '[aria-label="Send anonymous usage data"]' }]),
   demo('telemetry-clear', 'Privacy', 'Clear the telemetry queue', settings('Telemetry', '&preset=telemetry'), [click('Clear')]),
+  // The Telemetry page in both looks, light and dark (owner, 12 December 2026).
+  demo('telemetry-haze-dark', 'Privacy', 'Telemetry page in Haze, dark', settings('Telemetry', '&preset=telemetry&style=haze&theme=dark')),
+  demo('telemetry-haze-light', 'Privacy', 'Telemetry page in Haze, light', settings('Telemetry', '&preset=telemetry&style=haze&theme=light')),
+  demo('telemetry-stone-dark', 'Privacy', 'Telemetry page in Stone, dark', settings('Telemetry', '&preset=telemetry&style=stone&theme=dark')),
+  demo('telemetry-stone-light', 'Privacy', 'Telemetry page in Stone, light', settings('Telemetry', '&preset=telemetry&style=stone&theme=light')),
   demo('mcp-usage', 'Remote', 'MCP usage recorded on this computer', settings('Connections', '&preset=mcp')),
   demo('mcp-clients', 'Remote', 'Coding agents the Retinue MCP can connect to', settings('Connections', '&preset=mcp')),
   demo('mcp-clients-connect', 'Remote', 'Connect a coding agent to the Retinue MCP', settings('Connections', '&preset=mcp'), [{ click: 'button[aria-label="Connect Codex"]' }]),
@@ -234,6 +292,7 @@ export const demoEntries: readonly DemoEntry[] = [
   demo('template-write-error', 'Backup', 'Template could not be saved', settings('Backup', '&demo-backup=write'), [click('Export a template')]),
   demo('backup-file-dialog-error', 'Backup', 'Backup file dialog could not open', settings('Backup', '&demo-backup=open-dialog'), [click('Choose a backup')]),
   demo('backup-read-error', 'Backup', 'Backup could not be read', settings('Backup', '&demo-backup=read'), [click('Choose a backup')]),
+  demo('backup-restore-copy', 'Backup', 'A restore names the copy of your data kept from before it', settings('Backup'), [click('Choose a backup'), click('Restore')]),
   fail(demo('backup-restore-error', 'Backup', 'Backup could not be restored', settings('Backup'), [click('Choose a backup'), click('Restore')]), 'backup.import'),
   ...['unsupported', 'off-at-computer', 'blocked', 'off', 'on'].map((state) => demo(
     `push-${state}`, 'Remote', `Phone notifications: ${state.replaceAll('-', ' ')}`, `${phone}&demo-push=${state}`, [click('This device')],
@@ -244,6 +303,7 @@ export const demoEntries: readonly DemoEntry[] = [
   fail(demo('push-subscribe-error', 'Remote', 'Phone notifications could not be turned on', phone + '&demo-push=off', [click('This device'), click('Turn on')]), 'push.subscribe'),
   fail(demo('push-unsubscribe-error', 'Remote', 'Phone notifications could not be turned off', phone + '&demo-push=on', [click('This device'), click('Turn off')]), 'push.unsubscribe'),
   live('stoppable', 'Conversation', 'Stop a running turn'),
+  demo('turn-quiet', 'Conversation', 'A turn with no word for minutes: the composer says so and Stop stays beside it', conversation + '&demo-live=stoppable&demo-quiet-turn'),
   live('streaming', 'Conversation', 'Stream a reply and finish'),
   live('approval', 'Approvals', 'Receive and answer a live approval'),
   live('restarting', 'Connection and service', 'Service restarting'),
@@ -259,6 +319,8 @@ export const demoEntries: readonly DemoEntry[] = [
   live('paused', 'Conversation', 'Prompt queue paused'),
   { id: 'haze-frame-strain', area: 'Main shell', label: 'Settings while the window is struggling (solid glass)', url: '/?no-intro&clean&open=settings:General&frame-strain' },
   { id: 'first-run', area: 'First run and launch', label: 'First run in the app', url: '/?no-intro&demo-first-run' },
+  demo('first-run-agent-install', 'First run and launch', 'Install a missing coding agent during first run', '/?no-intro&clean&demo-first-run&demo-first-install', [tap('button[aria-label="Install Codex"]')]),
+  demo('first-run-agent-install-page', 'First run and launch', 'Open the official install page for a missing coding agent', '/?no-intro&clean&demo-first-run&demo-first-install', [tap('button[aria-label="Install Antigravity"]')]),
   { id: 'scan-error', area: 'First run and launch', label: 'Coding agent scan fails', url: '/?no-intro&demo-first-run&demo-scan-error', steps: [{ clickText: 'Scan again' }] },
   { id: 'search-results', area: 'Conversation', label: 'Message search results', url: '/?no-intro&clean&open=search', steps: [{ type: ['input[aria-label="Search message text"]', 'invoice'] }] },
   { id: 'health-checks', area: 'Health', label: 'Health check with a fix', url: '/?no-intro&clean&open=settings:Health' },
@@ -295,13 +357,46 @@ export const demoEntries: readonly DemoEntry[] = [
   { id: 'signin-account', area: 'Coding agents', label: 'Sign in a named Claude Code account in the app', url: settings('Accounts'), steps: [{ click: '.account-row .account-row-main .secondary-button' }, { click: '.account-sign-in.in-app button:has(svg.lucide-log-in)' }] },
   { id: 'signin-no-link', area: 'Coding agents', label: 'Sign-in gives no link', url: settings('Agents', '&signin-agents&signin=no-link'), steps: [{ click: 'button:has(svg.lucide-log-in)' }] },
   { id: 'signin-expired', area: 'Coding agents', label: 'Sign-in expired', url: settings('Agents', '&signin-agents&signin=expired'), steps: [{ click: 'button:has(svg.lucide-log-in)' }] },
-  // Coding-agent updates above the sidebar's bottom row and the top-bar app update (3 December 2026).
-  // 4 December 2026, after T3 Code: each row says its own reason, and the owner's own installer shows its latest line.
-  { id: 'agent-updates-reasons', area: 'Updates', label: 'Coding-agent updates: ready, needs your OK, cannot update here, own site', url: '/?no-intro&clean&agent-updates=mixed' },
-  { id: 'agent-updates-running', area: 'Updates', label: "Coding-agent update shows the installer's own progress line", url: '/?no-intro&clean&agent-updates=mixed', steps: [{ click: '[data-cli-updates-all]' }] },
+  // Coding-agent updates in the top-right header beside the app-update badge (10 December 2026).
+  { id: 'agent-updates-none', area: 'Updates', label: 'Coding-agent updates: none available', url: '/?no-intro&clean&agent-updates=none' },
+  { id: 'agent-updates-one', area: 'Updates', label: 'Coding-agent updates: one update ready', url: '/?no-intro&clean&agent-updates=one', steps: [{ click: '[data-cli-updates]' }] },
+  { id: 'agent-updates-several', area: 'Updates', label: 'Coding-agent updates: several updates ready', url: '/?no-intro&clean&agent-updates=several', steps: [{ click: '[data-cli-updates]' }] },
+  { id: 'agent-updates-updating', area: 'Updates', label: 'Coding-agent updates: updating in progress', url: '/?no-intro&clean&agent-updates=updating', steps: [{ click: '[data-cli-updates]' }, { click: '[data-cli-updates-all]' }] },
+  { id: 'agent-updates-failed', area: 'Updates', label: 'Coding-agent updates: an update failed', url: '/?no-intro&clean&agent-updates=failed', steps: [{ click: '[data-cli-updates]' }, { click: '[data-cli-updates-all]' }] },
+  { id: 'agent-updates-blocked', area: 'Updates', label: 'Coding-agent updates: all blocked with reasons', url: '/?no-intro&clean&agent-updates=blocked', steps: [{ click: '[data-cli-updates]' }] },
+  { id: 'agent-updates-reasons', area: 'Updates', label: 'Coding-agent updates: ready, needs your OK, cannot update here, own site', url: '/?no-intro&clean&agent-updates=mixed', steps: [{ click: '[data-cli-updates]' }] },
+  { id: 'agent-updates-running', area: 'Updates', label: "Coding-agent update shows the installer's own progress line", url: '/?no-intro&clean&agent-updates=mixed', steps: [{ click: '[data-cli-updates]' }, { click: '[data-cli-updates-all]' }] },
+  { id: 'agent-and-app-updates', area: 'Updates', label: 'App update and coding-agent updates side by side in the top bar', url: '/?no-intro&clean&update=ready&agent-updates=several' },
   { id: 'app-update-downloading', area: 'Updates', label: 'App update downloading in the top bar', url: '/?no-intro&clean&update=downloading' },
   { id: 'app-update-ready', area: 'Updates', label: 'Restart to update in the top bar', url: '/?no-intro&clean&update=ready' },
   { id: 'app-update-installing', area: 'Updates', label: 'Restarting to install the update', url: '/?no-intro&clean&update=installing' },
+  // Installable themes and the modular look (owner, 10 December 2026).
+  { id: 'theme-library-available', area: 'Appearance', label: 'Themes: Library (experiment) ready to install', url: settings('Appearance') },
+  { id: 'theme-library-applied-light', area: 'Appearance', label: 'Library theme applied, light, with the animated banner', url: settings('Appearance', '&theme=light&theme-pack=library') },
+  { id: 'theme-library-applied-dark', area: 'Appearance', label: 'Library theme applied, dark', url: settings('Appearance', '&theme=dark&theme-pack=library') },
+  { id: 'theme-library-home', area: 'Appearance', label: 'Library theme on the main window', url: '/?no-intro&clean&theme-pack=library' },
+  { id: 'theme-library-usage', area: 'Appearance', label: 'Usage page banner under the Library theme', url: '/?no-intro&clean&theme-pack=library&open=usage' },
+  { id: 'theme-library-question', area: 'Appearance', label: 'A question under the Library theme: designme’s decision prompt, one at a time', url: '/?no-intro&clean&theme-pack=library&scene=question-single' },
+  { id: 'theme-library-plan', area: 'Appearance', label: 'A live task list under the Library theme: designme’s step loader (open it for every step)', url: '/?no-intro&clean&theme-pack=library&session=session-codex&agent=agent-codex' },
+  { id: 'theme-library-questions', area: 'Appearance', label: 'Several questions under the Library theme, with Skip and the summary', url: '/?no-intro&clean&theme-pack=library&scene=question-several' },
+  { id: 'motion-fast', area: 'Appearance', label: 'Motion set to Fast', url: settings('Appearance', '&motion=fast') },
+  { id: 'motion-reduced', area: 'Appearance', label: 'Motion set to Reduced', url: settings('Appearance', '&motion=reduced') },
+  demo('fonts-open', 'Appearance', 'Font picker: Retinue fonts and installed fonts', settings('Appearance', '&demo-fonts=installed'), [tap('[aria-label^="Interface font"]')]),
+  demo('fonts-no-results', 'Appearance', 'Font picker: no fonts match a search', settings('Appearance', '&demo-fonts=installed'), [tap('[aria-label^="Interface font"]'), { type: ['.font-search', 'missing font'] }]),
+  demo('fonts-symbol', 'Appearance', 'Font picker: a symbol font shows its name in the UI font and a sample', settings('Appearance', '&demo-fonts=installed'), [tap('[aria-label^="Interface font"]'), { type: ['.font-search', 'wingdings'] }]),
+  demo('fonts-unavailable', 'Appearance', 'Font picker: installed fonts are not available', settings('Appearance', '&demo-fonts=denied'), [tap('[aria-label^="Interface font"]')]),
+  // Thinking loaders under the Library theme (owner, 11 December 2026): each pick, then both modes.
+  ...THINKING_LOADER_IDS.map((id): DemoEntry => demo(`thinking-loader-${id}`, 'Appearance', `Thinking loader: ${THINKING_LOADER_LABELS[id]}`, `${conversation}&theme-pack=library&demo-live-status&scene=working&loader=${id}`)),
+  demo('thinking-mode-follow', 'Appearance', 'Thinking loader follows the agent (a running command shows the bar cascade)', `${conversation}&theme-pack=library&demo-live-status&scene=working&thinking-mode=follow`),
+  demo('thinking-mode-random', 'Appearance', 'Thinking loader picked per prompt, stable for the turn', `${conversation}&theme-pack=library&demo-live-status&scene=working&thinking-mode=random`),
+  demo('thinking-mode-off', 'Appearance', 'Thinking loader off: the plain status mark', `${conversation}&theme-pack=library&demo-live-status&scene=working&thinking-mode=off`),
+  ...ICON_PACKS.map(({ id, label }) => demo(`icons-${id}`, 'Appearance', `Icon pack: ${label}`, `${iconDemo}&icons=${id}`)),
+  demo('icons-mixed', 'Appearance', 'Mixed icons: Tabler navigation and Kubai colour', `${iconDemo}&icons=kubai-color&icons-nav=tabler`),
+  demo('icons-picker', 'Appearance', 'Icon pack picker with mixed navigation', settings('Appearance', '&accent=%235d56cc&icons=kubai-color&icons-nav=tabler'),
+    [{ type: ['.settings-search input', 'Icon packs'] }, click('Icon packs')]),
+  demo('icons-reduced-motion', 'Appearance', 'Kubai icons with motion reduced', `${iconDemo}&icons=kubai-color&motion=reduced`),
+  fail(demo('icons-save-error', 'Appearance', 'Icon pack could not be saved', settings('Appearance', '&icons=lucide'),
+    [tap('.icon-pack-choice[data-pack-choice="tabler"]')]), 'settings.set'),
   { id: 'app-update-card', area: 'Updates', label: 'Update card with formatted release notes', url: settings('Updates', '&updates=available&update=downloading') },
   // The in-app update dialog and what the next start says (3 December 2026).
   { id: 'app-update-dialog', area: 'Updates', label: 'Restart to update asks once in a dialog', url: '/?no-intro&clean&update=ready', steps: [{ click: '[data-update-badge="ready"]' }] },

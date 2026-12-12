@@ -1,0 +1,12 @@
+/* Settings > Appearance > Motion: Reduced (owner, 10 December 2026). Movement stops; fades finish at once.
+   Loaders that only spin keep turning slowly, so a waiting state still reads as waiting. */
+:root[data-motion="reduced"] *, :root[data-motion="reduced"] *::before, :root[data-motion="reduced"] *::after {
+  animation-duration: .01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: .01ms !important;
+  scroll-behavior: auto !important;
+}
+:root[data-motion="reduced"] :is(.spinner, .working-ring, [aria-busy="true"] svg.lucide-loader-circle, svg.lucide-loader-circle.spin) {
+  animation-duration: 1.6s !important;
+  animation-iteration-count: infinite !important;
+}

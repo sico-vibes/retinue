@@ -1,0 +1,95 @@
+/* Ten thinking loaders, adapted from Amicro (MIT; see LICENSE.md). Each mark is drawn at 14px so it
+   fits the status pill's 14px slot and sits on the 24px chip's line. Ink is currentColor, so the
+   wrapper's text colour wins; every animation stops under reduced motion and holds a lit pose. */
+.dm-tl { width: 14px; height: 14px; flex: none; display: inline-grid; place-items: center; color: currentColor; vertical-align: middle; }
+.dm-tl i { display: block; background: currentColor; border-radius: 50%; animation-iteration-count: infinite; animation-timing-function: ease-in-out; }
+
+/* Pulse dots: three dots take turns brightening. */
+.dm-tl-pulse { grid-auto-flow: column; gap: 1.5px; }
+.dm-tl-pulse i { width: 3px; height: 3px; animation-name: dm-tl-pulse; animation-duration: 1.4s; }
+.dm-tl-pulse i:nth-child(2) { animation-delay: .2s; }
+.dm-tl-pulse i:nth-child(3) { animation-delay: .4s; }
+@keyframes dm-tl-pulse { 0%, 100% { opacity: .2; } 40%, 60% { opacity: 1; } }
+
+/* Wave dots: five dots rise and fall in a run. */
+.dm-tl-wave { grid-auto-flow: column; gap: 1px; }
+.dm-tl-wave i { width: 2px; height: 2px; animation-name: dm-tl-wave; animation-duration: 1s; }
+.dm-tl-wave i:nth-child(2) { animation-delay: .15s; }
+.dm-tl-wave i:nth-child(3) { animation-delay: .3s; }
+.dm-tl-wave i:nth-child(4) { animation-delay: .45s; }
+.dm-tl-wave i:nth-child(5) { animation-delay: .6s; }
+@keyframes dm-tl-wave { 0%, 100% { transform: translateY(2px); opacity: .5; } 50% { transform: translateY(-2px); opacity: 1; } }
+
+/* Bounce dots: three dots hop, the next starting as the last lands. The first marks the noun's beat. */
+.dm-tl-bounce { grid-auto-flow: column; gap: 1.5px; }
+.dm-tl-bounce i { width: 3px; height: 3px; animation-name: dm-tl-bounce; animation-duration: .6s; }
+.dm-tl-bounce i:nth-child(2) { animation-delay: .1s; }
+.dm-tl-bounce i:nth-child(3) { animation-delay: .2s; }
+@keyframes dm-tl-bounce { 0%, 100% { transform: translateY(0); opacity: .55; } 50% { transform: translateY(-3px); opacity: 1; } }
+
+/* Bar cascade: five thin bars grow and shrink in a run, as a tool's steps would. */
+.dm-tl-bars { grid-auto-flow: column; align-items: center; gap: 1px; }
+.dm-tl-bars i { width: 1.5px; height: 4px; animation-name: dm-tl-bar; animation-duration: 1s; }
+.dm-tl-bars i:nth-child(2) { animation-delay: .1s; }
+.dm-tl-bars i:nth-child(3) { animation-delay: .2s; }
+.dm-tl-bars i:nth-child(4) { animation-delay: .3s; }
+.dm-tl-bars i:nth-child(5) { animation-delay: .4s; }
+@keyframes dm-tl-bar { 0%, 100% { height: 3px; opacity: .5; } 50% { height: 8px; opacity: 1; } }
+
+/* Bouncing lines: three lines stretch from their left edge, one after another. Reading, not writing. */
+.dm-tl-lines { grid-template-rows: repeat(3, 1.5px); align-content: center; gap: 1.5px; }
+.dm-tl-lines i { width: 12px; height: 1.5px; transform-origin: left center; animation-name: dm-tl-line; animation-duration: 1s; }
+.dm-tl-lines i:nth-child(2) { animation-delay: .2s; }
+.dm-tl-lines i:nth-child(3) { animation-delay: .4s; }
+@keyframes dm-tl-line { 0%, 100% { transform: scaleX(.3); opacity: .45; } 50% { transform: scaleX(1); opacity: 1; } }
+
+/* Dots ring: eight dots round a circle light in turn. Searching needs no spinning arrow. */
+.dm-tl-ring { position: relative; }
+.dm-tl-ring i { position: absolute; width: 2px; height: 2px; left: 6px; top: 6px; animation-name: dm-tl-ring; animation-duration: 1.5s; }
+.dm-tl-ring i:nth-child(1) { transform: rotate(0deg) translateY(-5px); animation-delay: 0s; }
+.dm-tl-ring i:nth-child(2) { transform: rotate(45deg) translateY(-5px); animation-delay: .15s; }
+.dm-tl-ring i:nth-child(3) { transform: rotate(90deg) translateY(-5px); animation-delay: .3s; }
+.dm-tl-ring i:nth-child(4) { transform: rotate(135deg) translateY(-5px); animation-delay: .45s; }
+.dm-tl-ring i:nth-child(5) { transform: rotate(180deg) translateY(-5px); animation-delay: .6s; }
+.dm-tl-ring i:nth-child(6) { transform: rotate(225deg) translateY(-5px); animation-delay: .75s; }
+.dm-tl-ring i:nth-child(7) { transform: rotate(270deg) translateY(-5px); animation-delay: .9s; }
+.dm-tl-ring i:nth-child(8) { transform: rotate(315deg) translateY(-5px); animation-delay: 1.05s; }
+@keyframes dm-tl-ring { 0%, 100% { opacity: .2; } 40%, 60% { opacity: 1; } }
+
+/* Grid dots: a 3 by 3 grid breathes from a corner, for a tool that works through steps. */
+.dm-tl-grid { grid-template-columns: repeat(3, 2.5px); gap: 1px; }
+.dm-tl-grid i { width: 2.5px; height: 2.5px; animation-name: dm-tl-grid; animation-duration: 1.5s; }
+.dm-tl-grid i:nth-child(1) { animation-delay: 0s; }
+.dm-tl-grid i:nth-child(2) { animation-delay: .1s; }
+.dm-tl-grid i:nth-child(3) { animation-delay: .2s; }
+.dm-tl-grid i:nth-child(4) { animation-delay: .1s; }
+.dm-tl-grid i:nth-child(5) { animation-delay: .2s; }
+.dm-tl-grid i:nth-child(6) { animation-delay: .3s; }
+.dm-tl-grid i:nth-child(7) { animation-delay: .2s; }
+.dm-tl-grid i:nth-child(8) { animation-delay: .3s; }
+.dm-tl-grid i:nth-child(9) { animation-delay: .4s; }
+@keyframes dm-tl-grid { 0%, 100% { transform: scale(1); opacity: .35; } 50% { transform: scale(.55); opacity: 1; } }
+
+/* Ring sweep: one ring with a single lit arc. The calmest "still working" mark. */
+.dm-tl-sweep i { width: 12px; height: 12px; border: 1.5px solid currentColor; border-top-color: transparent; background: none; animation: dm-tl-spin 1s linear infinite; }
+@keyframes dm-tl-spin { to { transform: rotate(360deg); } }
+
+/* Breathe ring: a ring swells and settles. For waiting on the owner, where nothing is being computed. */
+.dm-tl-breathe i { width: 10px; height: 10px; border: 2px solid currentColor; background: none; animation: dm-tl-breathe 3s ease-in-out infinite; }
+@keyframes dm-tl-breathe { 0%, 100% { transform: scale(.82); opacity: .55; } 50% { transform: scale(1.1); opacity: 1; } }
+
+/* Pulsating dots: three dots swell together, a quiet "warming up". */
+.dm-tl-pulsate { grid-auto-flow: column; gap: 1.5px; }
+.dm-tl-pulsate i { width: 3px; height: 3px; animation-name: dm-tl-pulsate; animation-duration: 1.2s; }
+.dm-tl-pulsate i:nth-child(2) { animation-delay: .2s; }
+.dm-tl-pulsate i:nth-child(3) { animation-delay: .4s; }
+@keyframes dm-tl-pulsate { 0%, 100% { transform: scale(1); opacity: .5; } 50% { transform: scale(1.45); opacity: 1; } }
+
+/* Reduced motion: no movement; every dot stays lit and the rings keep a full outline. */
+@media (prefers-reduced-motion: reduce) {
+  .dm-tl i { animation: none !important; opacity: .85; }
+  .dm-tl-sweep i, .dm-tl-breathe i { border-top-color: currentColor; }
+}
+:root[data-motion="reduced"] .dm-tl i { animation: none !important; transition: none !important; opacity: .85; }
+:root[data-motion="reduced"] .dm-tl-sweep i,
+:root[data-motion="reduced"] .dm-tl-breathe i { border-top-color: currentColor; }

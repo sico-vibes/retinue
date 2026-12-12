@@ -1159,7 +1159,12 @@ pub async fn rpc(st: &AppState, method: &str, p: &Value) -> Result<Value, Dispat
         "machine.clone.status" => {
             let machine = id_param(p, "machineId")?;
             let job = id_param(p, "jobId")?;
-            call_checked(st, p, machine, "project.clone.status", json!({"id": job}), "operator", "Reading the clone's progress").await
+            // 10 December 2026 (reliability item 15): a read, and it goes
+            // straight through like `machine.conversation`. The cached link state
+            // can be a moment stale after a write's background refresh; refusing
+            // on that made a running clone's progress read as "cannot be
+            // reached". The far gateway still checks the operator tier.
+            read_through(st, machine, "project.clone.status", json!({"id": job})).await
         }
         _ => Err(derr("not_found", "unknown machine method", StatusCode::NOT_FOUND)),
     }
