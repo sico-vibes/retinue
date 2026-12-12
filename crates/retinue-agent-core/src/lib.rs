@@ -998,6 +998,12 @@ pub enum AdapterError {
     Protocol(String),
     #[error("operation timed out")]
     Timeout,
+    /// A non-prompt request did not answer in time. The text names the step
+    /// (`session/new`, `thread/start`, `initialize`), a protocol name and never
+    /// user content, so the daemon can say which start-up step stalled
+    /// (12 December 2026: a loaded machine timed out at 20 s on `session/new`).
+    #[error("the {0} step timed out")]
+    StepTimedOut(String),
     #[error("context window is full")]
     ContextExhausted,
     #[error("provider rejected the stored session id")]

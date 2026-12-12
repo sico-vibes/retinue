@@ -333,7 +333,10 @@ async fn exact_start_turn_resume_fields_and_replayed_usage_are_scoped() {
     assert_eq!(start["developerInstructionsSha256"], instruction_sha256("sentinel instruction").unwrap());
     assert_eq!(start["developerInstructionsPresent"], true);
     assert_eq!(start["developerInstructionsExact"], true);
-    assert!(start.get("config").is_none());
+    // 11 December 2026: every thread carries the plan-tool config, even with no
+    // app-owned MCP server.
+    assert_eq!(start["config"]["tools.update_plan.enabled"], true);
+    assert!(start["config"].get("mcp_servers").is_none());
     let turn = &rows[3]["params"];
     assert_eq!(turn["input"][0]["textSha256"], instruction_sha256("hello").unwrap());
     assert_eq!(turn["input"][0]["textPresent"], true);

@@ -1,9 +1,15 @@
 import { useId, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { CircleHelp } from 'lucide-react'
+import { CircleHelp, FlaskConical } from 'lucide-react'
 import { useTooltip } from './useTooltip'
 import { useLookStyle } from './lookStyle'
 import './tooltipPortal.css'
+
+/** The small "Experiment" badge (12 December 2026). One component, so every
+ * experimental surface — a theme pack, the Telemetry tab — looks the same. */
+export function ExperimentalTag() {
+  return <span className="theme-pack-tag"><FlaskConical size={11} aria-hidden="true" />Experiment</span>
+}
 
 /** A titled group of rows in a rounded card. Shared by Settings pages. */
 export function SettingsGroup({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {

@@ -149,6 +149,18 @@ const fixtureRuns: Record<string, Array<Record<string, unknown>>> = {}
 const fixtureFanouts: Array<{ id: string; title: string; text: string; projectId: string | null; projectName: string | null; createdAt: string; chosenSessionId: string | null; rows: Array<{ agentId: string; sessionId: string }> }> = []
 const fixtureStash: Array<{ id: string; text: string; attachments: Array<{ file: string; name: string }>; agentId: string | null; agentName: string | null; projectId: string | null; projectName: string | null; createdAt: string; updatedAt: string }> = []
 const fixtureExternal: { enabled: boolean; tier: string; lastCallAt: string | null; lastClient: string | null; allowFullAccess: boolean } = fixturePreset() === 'mcp' ? { enabled: true, tier: 'operator', lastCallAt: new Date(Date.now() - 4 * 60_000).toISOString(), lastClient: 'claude-code', allowFullAccess: false } : { enabled: false, tier: 'chat', lastCallAt: null, lastClient: null, allowFullAccess: false }
+// 12 December 2026: opt-in telemetry. `?preset=telemetry` starts it on with a
+// few waiting events; the default is off and empty.
+const fixtureTelemetry: { enabled: boolean; installId: string; events: Array<Record<string, unknown>> } = fixturePreset() === 'telemetry' ? {
+  enabled: true,
+  installId: '7b1c3d4e-5f60-4a7b-8c9d-0e1f2a3b4c5d',
+  events: [
+    { name: 'mcp.send_message', outcome: 'ok', durationMs: 214, provider: 'codex', errorClass: null, at: new Date(Date.now() - 4 * 60_000).toISOString() },
+    { name: 'mcp.wait_for_turn', outcome: 'error', durationMs: 600000, provider: 'codex', errorClass: 'timeout', at: new Date(Date.now() - 12 * 60_000).toISOString() },
+    { name: 'rpc.session.prompt', outcome: 'ok', durationMs: 32, provider: 'claude', errorClass: null, at: new Date(Date.now() - 15 * 60_000).toISOString() },
+    { name: 'screen.connections', outcome: 'ok', durationMs: 0, provider: null, errorClass: null, at: new Date(Date.now() - 18 * 60_000).toISOString() },
+  ],
+} : { enabled: false, installId: '7b1c3d4e-5f60-4a7b-8c9d-0e1f2a3b4c5d', events: [] }
 type FixtureExternalClient = { id: string; name: string; installed: boolean; state: 'connected' | 'not_connected' | 'different'; configPath: string | null; addedByRetinue: boolean; error: string | null }
 const fixtureExternalClients: FixtureExternalClient[] = [
   { id: 'claude-code', name: 'Claude Code', installed: true, state: fixturePreset() === 'mcp' ? 'connected' : 'not_connected', configPath: 'C:/Users/you/.claude.json', addedByRetinue: fixturePreset() === 'mcp', error: null },
@@ -2072,6 +2084,36 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     if (params.confirm !== true) throw rpcError('invalid_argument', 'Confirm posting the issue first.')
     return { url: 'https://github.com/sico-vibes/retinue/issues/1' } as T
   }
+  // 12 December 2026: opt-in, content-free telemetry. Off unless `?preset=telemetry`.
+  if (method.startsWith('telemetry.')) {
+    const telemetryStatus = () => ({
+      enabled: fixtureTelemetry.enabled,
+      configured: true,
+      endpoint: 'https://dashboard.synthet.me/database/functions/v1/retinue-telemetry',
+      installId: fixtureTelemetry.installId,
+      queued: fixtureTelemetry.events.length,
+      oldestAt: fixtureTelemetry.events[0]?.at ?? null,
+      lastAttemptAt: fixtureTelemetry.enabled ? new Date(Date.now() - 60 * 60_000).toISOString() : null,
+      backoffUntil: null,
+      lastError: null,
+      batch: { maxEvents: 200, maxBytes: 65536 },
+      queueLimit: 2000,
+    })
+    if (method === 'telemetry.status') return telemetryStatus() as T
+    if (method === 'telemetry.events') {
+      const events = fixtureTelemetry.events.slice(0, 200)
+      return { events, count: events.length, bytes: JSON.stringify(events).length, total: fixtureTelemetry.events.length, maxEvents: 200, maxBytes: 65536 } as T
+    }
+    if (method === 'telemetry.setEnabled') {
+      if (params.enabled === true && params.confirm !== true) throw rpcError('invalid_argument', 'Confirm turning telemetry on first.')
+      fixtureTelemetry.enabled = params.enabled === true
+      if (!fixtureTelemetry.enabled) fixtureTelemetry.events = []
+      return telemetryStatus() as T
+    }
+    if (method === 'telemetry.clear') { fixtureTelemetry.events = []; return { cleared: true } as T }
+    if (method === 'telemetry.resetInstallId') { fixtureTelemetry.installId = crypto.randomUUID(); return { installId: fixtureTelemetry.installId } as T }
+    if (method === 'telemetry.screen') return { recorded: fixtureTelemetry.enabled } as T
+  }
   // Wave 14: the Retinue MCP. `?preset=mcp` starts with it on and used a few minutes ago.
   if (method.startsWith('external.')) {
     const bridge = 'C:/Users/you/AppData/Local/com.retinue.desktop/retinue-mcp.exe'
@@ -2079,6 +2121,24 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     const status = () => ({ enabled: fixtureExternal.enabled, tier: fixtureExternal.tier, endpointPath: fixtureExternal.enabled ? endpoint : null, bridgePath: bridge, command: `claude mcp add retinue -- "${bridge}" mcp-server --endpoint "${endpoint}"`, lastCallAt: fixtureExternal.lastCallAt, lastClient: fixtureExternal.lastClient, allowFullAccess: fixtureExternal.enabled && fixtureExternal.allowFullAccess })
     const changed = () => { notifyFixtureDaemon('external.changed', status()); return status() as T }
     if (method === 'external.status') return status() as T
+    // 11 December 2026: the local, content-free MCP usage summary.
+    if (method === 'external.usage') return {
+      localOnly: true, days: 30, since: new Date(Date.now() - 30 * 24 * 60 * 60_000).toISOString(),
+      calls: 128, failures: 7, failureRate: 7 / 128, lastAt: new Date(Date.now() - 4 * 60_000).toISOString(),
+      tools: [
+        { tool: 'read_conversation', calls: 44, errors: 1, failureRate: 1 / 44, avgMs: 38, maxMs: 120 },
+        { tool: 'wait_for_turn', calls: 31, errors: 4, failureRate: 4 / 31, avgMs: 9000, maxMs: 600000 },
+        { tool: 'send_message', calls: 29, errors: 1, failureRate: 1 / 29, avgMs: 210, maxMs: 2400 },
+        { tool: 'steer', calls: 12, errors: 1, failureRate: 1 / 12, avgMs: 64, maxMs: 180 },
+        { tool: 'get_status', calls: 12, errors: 0, failureRate: 0, avgMs: 6, maxMs: 14 },
+      ],
+      slowest: [
+        { tool: 'wait_for_turn', calls: 31, errors: 4, failureRate: 4 / 31, avgMs: 9000, maxMs: 600000 },
+        { tool: 'send_message', calls: 29, errors: 1, failureRate: 1 / 29, avgMs: 210, maxMs: 2400 },
+        { tool: 'steer', calls: 12, errors: 1, failureRate: 1 / 12, avgMs: 64, maxMs: 180 },
+      ],
+      sources: { external: 96, team: 32 },
+    } as T
     if (method === 'external.enable') {
       if (params.confirm !== true) throw rpcError('invalid_argument', 'Confirm turning on the Retinue MCP first.')
       fixtureExternal.enabled = true

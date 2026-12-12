@@ -451,22 +451,33 @@ const OPENUI_INSTRUCTIONS: &str = "Interactive views. You may answer with an int
 /// (`session.plan`), so the bot is asked for the list itself, never a format of
 /// its own. A provider with no plan tool of its own uses Retinue's `update_todos`,
 /// which writes the same list.
-const TODO_LIST_HEAD: &str = "For any task with more than one step, write a to-do list first with";
+const TODO_LIST_HEAD: &str = "For any task with more than one step, you may keep a to-do list with";
 const TODO_LIST_TAIL: &str = "keep exactly one item in progress, and update it as each step starts and finishes. The user sees the list under the conversation.";
 
-/// The tool the coding agent behind `provider` keeps a list with.
-fn todo_tool(provider: &str) -> &'static str {
+/// The tool the coding agent behind `provider` keeps a list with, but only when
+/// the session's runtime really offers one (11 December 2026). A Codex
+/// conversation once refused its whole task because the paragraph named
+/// `update_plan`, and Codex's app-server had that tool switched off. A bot is
+/// never told about a tool it does not have: with none of its own it uses
+/// Retinue's `update_todos`, which every session carries.
+fn todo_tool(provider: &str, own_tool: bool) -> &'static str {
+    if !own_tool {
+        return "Retinue's `update_todos`";
+    }
     match provider {
         "claude" => "`TodoWrite`",
         "codex" => "`update_plan`",
         "opencode" => "`todowrite`",
-        _ => "your own plan tool if it has one, otherwise Retinue's `update_todos`",
+        _ => "Retinue's `update_todos`",
     }
 }
 
 /// The name to look for when the bot's own instructions may already ask for a
 /// list, so the paragraph is not said twice.
-fn todo_tool_name(provider: &str) -> &'static str {
+fn todo_tool_name(provider: &str, own_tool: bool) -> &'static str {
+    if !own_tool {
+        return "update_todos";
+    }
     match provider {
         "claude" | "opencode" => "todowrite",
         "codex" => "update_plan",
@@ -474,16 +485,33 @@ fn todo_tool_name(provider: &str) -> &'static str {
     }
 }
 
-/// The paragraph every bot gets, in plain words, under 80 words.
-pub(crate) fn todo_instruction(provider: &str) -> String {
-    format!("To-do lists. {TODO_LIST_HEAD} {}, {TODO_LIST_TAIL}", todo_tool(provider))
+/// The paragraph every bot gets, in plain words, under 80 words. It is an
+/// offer, never an order: a bot that skips the list still does its work.
+pub(crate) fn todo_instruction(provider: &str, own_tool: bool) -> String {
+    format!("To-do lists. {TODO_LIST_HEAD} {}, {TODO_LIST_TAIL}", todo_tool(provider, own_tool))
 }
 
 /// Whether the bot's own written instructions already ask for a list: then the
 /// paragraph is left out rather than repeated in other words.
-fn own_instructions_ask_for_a_list(own: &str, provider: &str) -> bool {
+fn own_instructions_ask_for_a_list(own: &str, provider: &str, own_tool: bool) -> bool {
     let own = own.to_ascii_lowercase();
-    own.contains(todo_tool_name(provider)) || ["to-do list", "todo list", "to do list", "todo_write", "to-do tool"].iter().any(|phrase| own.contains(phrase))
+    own.contains(todo_tool_name(provider, own_tool)) || ["to-do list", "todo list", "to do list", "todo_write", "to-do tool"].iter().any(|phrase| own.contains(phrase))
+}
+
+/// Whether the conversation's runtime says its sessions offer a plan tool of
+/// their own. The answer is the discovered runtime row's `planTool` capability
+/// (`retinue-runtime` fills it per provider), never a guess from the provider
+/// name: an old or unusual build that lacks the row is treated as having none,
+/// and the paragraph points at Retinue's `update_todos` instead.
+pub(crate) fn session_plan_tool(st: &AppState, agent: &Value, session_id: Option<&str>) -> bool {
+    let runtime_id = session_id
+        .and_then(|id| st.db.session_execution_row(id).ok())
+        .and_then(|row| row["runtimeId"].as_str().map(str::to_owned))
+        .or_else(|| agent["runtimeId"].as_str().map(str::to_owned));
+    runtime_id
+        .and_then(|wanted| st.db.runtimes().unwrap_or_default().into_iter().find(|runtime| runtime["id"].as_str() == Some(wanted.as_str())))
+        .and_then(|runtime| runtime["capabilities"]["planTool"].as_bool())
+        .unwrap_or(false)
 }
 
 /// `agents.todoInstruction`: on unless the owner turned it off. Absent is on,
@@ -639,8 +667,9 @@ pub fn runtime_instructions_in(st: &AppState, agent: &Value, link: &Value, works
     // `agents.todoInstruction` off removes the paragraph; a bot whose own
     // instructions already ask for a list is not told twice.
     let provider = agent_provider(st, agent, session_id);
-    if todo_instruction_on(st) && !own_instructions_ask_for_a_list(agent["instructions"].as_str().unwrap_or(""), &provider) {
-        lines.push(todo_instruction(&provider));
+    let own_tool = session_plan_tool(st, agent, session_id);
+    if todo_instruction_on(st) && !own_instructions_ask_for_a_list(agent["instructions"].as_str().unwrap_or(""), &provider, own_tool) {
+        lines.push(todo_instruction(&provider, own_tool));
     }
     lines.push(String::new());
     lines.push("Teammates are separate agents with their own tools and memory. Use the retinue tools: `list_blobs` shows the team (name, role, what each is for, whether they are busy); `message_blob` sends one teammate a message in a private side conversation between the two of you; `list_conversations` lists your side conversations, each with a short topic.".into());
@@ -768,6 +797,12 @@ pub fn attach(st: &AppState, session_id: &str, agent_id: Option<&str>, link: &Va
     }
 }
 
+/// The team bridge's tool names, for the telemetry allowlist. They are the
+/// daemon's own fixed list, never a caller's string.
+pub(crate) fn team_tool_names() -> Vec<String> {
+    tools(false, true, true, true, true, "bot", "bots").as_array().map(|tools| tools.iter().filter_map(|tool| tool["name"].as_str().map(str::to_owned)).collect()).unwrap_or_default()
+}
+
 /// The tool list for a session. Automation-run sessions get no team or
 /// scheduling tools (recursion guard): they must not message teammates, create
 /// conversations or schedule anything. Memory tools are only listed while
@@ -879,9 +914,12 @@ pub async fn mcp_rpc(st: &AppState, session_id: &str, method: &str, params: &Val
         "mcp.tools.call" => {
             let name = params["name"].as_str().unwrap_or("");
             if is_automation && !name.starts_with("memory_") && !matches!(name, "list_skills" | "load_skill" | "read_skill_file" | "connector_search" | "connector_call" | "search_docs" | "read_doc" | "update_todos") {
+                crate::external::log_team_usage(st, name, Some("Automation runs cannot use team or scheduling tools."), std::time::Duration::ZERO, session_id);
                 return Err(derr("forbidden", "Automation runs cannot use team or scheduling tools.", StatusCode::FORBIDDEN));
             }
             let args = &params["arguments"];
+            // 11 December 2026: one content-free usage row per bot tool call.
+            let usage_started = std::time::Instant::now();
             let result = match name {
                 "list_blobs" if is_manager => manager_blobs(st, session_id, args).await,
                 "list_blobs" => list_blobs(st, session_id).await,
@@ -960,6 +998,7 @@ pub async fn mcp_rpc(st: &AppState, session_id: &str, method: &str, params: &Val
                 "connector_call" => crate::connectors::call_tool(st, session_id, args).await,
                 _ => Err(format!("Unknown tool {name}.")),
             };
+            crate::external::log_team_usage(st, name, result.as_ref().err().map(String::as_str), usage_started.elapsed(), session_id);
             Ok(match result {
                 Ok(text) => json!({"content":[{"type":"text","text":text}]}),
                 Err(text) => json!({"content":[{"type":"text","text":text}],"isError":true}),

@@ -11,7 +11,7 @@ vi.mock('../tauri', () => ({
   listenForDaemonEvents: async () => () => undefined,
 }))
 
-const { ConnectionsPage, normalizeExternalStatus, usedAgo } = await import('./ConnectionsPage')
+const { ConnectionsPage, normalizeExternalStatus, normalizeExternalUsage, usedAgo } = await import('./ConnectionsPage')
 const { clientLabel, outsideSender } = await import('./messageOrigin')
 
 let root: Root | null = null
@@ -43,6 +43,26 @@ describe('Retinue MCP settings', () => {
     expect(usedAgo('2026-10-29T11:55:00Z', now)).toBe('5 min ago')
     expect(usedAgo('2026-10-29T09:00:00Z', now)).toBe('3 h ago')
     expect(usedAgo('not a date', now)).toBeNull()
+  })
+
+  it('shows the local usage summary and refuses an unshaped one', async () => {
+    expect(normalizeExternalUsage({ calls: 3 })).toBeNull()
+    expect(normalizeExternalUsage({ localOnly: false, calls: 3, tools: [] })).toBeNull()
+    const summary = {
+      localOnly: true, days: 30, calls: 5, failures: 1, failureRate: 0.2, lastAt: new Date().toISOString(),
+      tools: [{ tool: 'wait_for_turn', calls: 3, errors: 1, failureRate: 1 / 3, avgMs: 9000, maxMs: 600000 }],
+      slowest: [{ tool: 'wait_for_turn', calls: 3, errors: 1, failureRate: 1 / 3, avgMs: 9000, maxMs: 600000 }],
+    }
+    rpc.mockImplementation(async (method: string) => {
+      if (method === 'external.status') return { ...off, enabled: true, lastCallAt: new Date().toISOString() }
+      if (method === 'external.clients.list') return []
+      if (method === 'external.usage') return summary
+      throw new Error(`unexpected ${method}`)
+    })
+    const view = await mount(<ConnectionsPage connected />)
+    expect(view.textContent).toContain('5 calls in the last 30 days')
+    expect(view.textContent).toContain('wait_for_turn')
+    expect(view.textContent).toContain('This summary is never uploaded')
   })
 
   it('marks a message sent through the MCP, at the top level or in meta', () => {

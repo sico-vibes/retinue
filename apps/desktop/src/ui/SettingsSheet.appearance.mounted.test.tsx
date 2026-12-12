@@ -226,6 +226,10 @@ describe('General settings mounted controls', () => {
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
     expect([...host.querySelectorAll('.settings-nav-label')].map((label) => label.textContent)).toEqual(['App', 'Work', 'Connections', 'Privacy & security', 'System'])
     expect(host.querySelector('.settings-nav')?.textContent).not.toContain('Experimental')
+    // 12 December 2026: the Telemetry tab is the one experimental entry, and it
+    // carries the same badge component as the theme packs.
+    const telemetryTab = [...host.querySelectorAll<HTMLButtonElement>('.settings-nav button')].find((button) => button.textContent?.startsWith('Telemetry'))
+    expect(telemetryTab?.querySelector('.theme-pack-tag')?.textContent).toBe('Experiment')
     expect(host.querySelector('[aria-label="Model and effort under the name"]')).toBeNull()
     act(() => setThemeStyle('stone'))
     expect(host.querySelector<HTMLButtonElement>('[aria-label="Model and effort under the name"]')?.getAttribute('aria-checked')).toBe('false')

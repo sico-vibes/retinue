@@ -1,6 +1,6 @@
 # Privacy
 
-Retinue runs on your computer. It has no account, no analytics and no telemetry, and it sends nothing to its author.
+Retinue runs on your computer. It has no account, and it sends nothing to its author. Opt-in, content-free telemetry is off by default; when the owner of this copy turns it on, it sends counts and codes to an endpoint that owner runs (`dashboard.synthet.me`). No prompt, reply, file, path, project or bot name, account name or token is ever part of it.
 
 Your conversations, projects, settings and usage figures stay in a local database (`%LOCALAPPDATA%\Retinue`). The coding agents you use (Claude Code, Codex, OpenCode) run as their own programs with their own sign-ins. Each one talks to its own provider under that provider's terms, as it would without Retinue.
 
@@ -17,6 +17,7 @@ Retinue goes online only for the following, each to the service named.
 | Cloud dictation | OpenAI's transcription endpoint (`chatgpt.com`), with your Codex sign-in | Off by default. Only if you turn it on. Audio and transcripts are not stored or logged. |
 | Remote | Your own devices, over your Tailscale network or Retinue's own HTTPS listener | Off by default. Only devices you approve on the desktop can connect. |
 | Machine links | Another Retinue computer that you paired | Only after you pair it and approve the link. |
+| Opt-in telemetry (12 December 2026) | The owner's own Supabase edge function (`dashboard.synthet.me`) | Off by default. Only if you turn it on, and at most once an hour. Event names from a fixed allowlist, outcomes, durations, error codes and the coding agent involved; never prompts, replies, tool output, paths, project or bot names, account names, tokens or environment values. Settings shows exactly what is waiting to be sent and can clear it. |
 
 The installer may download Microsoft's WebView2 runtime if Windows doesn't already have it.
 

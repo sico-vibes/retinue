@@ -4,8 +4,8 @@ use crate::phase2a_tests::state;
 
 async fn fixture() -> (AppState, String, String) {
     let (st, _) = state();
-    st.db.upsert_runtime(&json!({"id":"p7-rt","provider":"codex","status":"offline"})).unwrap();
-    *st.runtimes.write().await = vec![json!({"id":"p7-rt","provider":"codex","status":"offline"})];
+    st.db.upsert_runtime(&json!({"id":"p7-rt","provider":"codex","status":"offline","capabilities":{"planTool":true}})).unwrap();
+    *st.runtimes.write().await = vec![json!({"id":"p7-rt","provider":"codex","status":"offline","capabilities":{"planTool":true}})];
     *st.team.data_dir.lock().unwrap() = Some(std::env::temp_dir().join(format!("p7-{}", uuid::Uuid::new_v4())));
     let boss = st.db.agent_create(&json!({"name":"Manager","runtimeId":"p7-rt","systemRole":"manager"})).unwrap().0;
     let worker = st.db.agent_create(&json!({"name":"Scout","runtimeId":"p7-rt","approvalMode":"ask"})).unwrap().0;
@@ -717,9 +717,9 @@ async fn w3_a_helper_subbot_gets_no_renderer_contract_and_knows_its_reader() {
     for absent in ["retinue-chart", "openui", "==text==", "Formatting replies"] {
         assert!(!helper.contains(absent), "a helper sub-bot is not given {absent}: {helper}");
     }
-    // 3 December 2026: a helper is a bot too, so it is asked to keep a list, and
+    // 3 December 2026: a helper is a bot too, so it is offered a list, and
     // told the tool its own coding agent has for it.
-    assert!(helper.contains("write a to-do list first with `update_plan`"), "a helper keeps its own list: {helper}");
+    assert!(helper.contains("you may keep a to-do list with `update_plan`"), "a helper keeps its own list: {helper}");
     assert!(helper.contains("Your reply goes back to Manager, not to a screen"), "the helper knows who reads it: {helper}");
     // A side conversation that is not a helper keeps the contract the window draws.
     let side = runtime_instructions(&st, &agent, &json!({"kind":"side","peerName":"Manager"}), path);
@@ -749,7 +749,7 @@ async fn every_coding_agent_is_told_which_todo_tool_to_use_and_the_setting_turns
         st.db.create_session_for_agent(&sid, &runtime, provider, ".", &sid, Some(&worker)).unwrap();
         st.db.update_session_state(&sid, "idle").unwrap();
         let text = runtime_instructions_in(&st, &agent, &link, path, None, Some(&sid));
-        assert!(text.contains("To-do lists. For any task with more than one step, write a to-do list first with"), "{provider} is asked for a list: {text}");
+        assert!(text.contains("To-do lists. For any task with more than one step, you may keep a to-do list with"), "{provider} is offered a list: {text}");
         assert!(text.contains(tool), "{provider} is told its own tool: {text}");
         assert!(text.contains("keep exactly one item in progress"), "{provider}: {text}");
         // The paragraph is short: it is part of every turn's instructions.
@@ -780,6 +780,36 @@ async fn every_coding_agent_is_told_which_todo_tool_to_use_and_the_setting_turns
     // (`ExecOptions.instructions`), not inside the Retinue block.
     let options = crate::exec_options_for_session(&st, &st.db.session_detail("todo-codex").unwrap()).unwrap();
     assert!(options.instructions.as_deref().is_some_and(|own| own.contains("Start with a to-do list")), "the bot's own words stay: {:?}", options.instructions);
+}
+
+/// 11 December 2026: a Codex conversation through the MCP refused whole tasks
+/// because the paragraph named `update_plan` while the session had no such tool.
+/// The paragraph now reads the runtime's own `planTool` capability: when the
+/// session offers no plan tool it names Retinue's `update_todos` instead.
+#[tokio::test]
+async fn a_codex_session_with_no_plan_tool_is_pointed_at_update_todos() {
+    let (st, _, worker) = fixture().await;
+    let path = std::path::Path::new(".");
+    let link = json!({"kind":"main"});
+    st.db.create_session_for_agent("todo-codex-no-tool", "p7-rt", "codex", ".", "No plan tool", Some(&worker)).unwrap();
+    st.db.update_session_state("todo-codex-no-tool", "idle").unwrap();
+    st.db.upsert_runtime(&json!({"id":"p7-rt","provider":"codex","status":"offline","capabilities":{"planTool":false}})).unwrap();
+    let agent = st.db.agent_get(&worker).unwrap();
+    let text = runtime_instructions_in(&st, &agent, &link, path, None, Some("todo-codex-no-tool"));
+    assert!(!text.contains("update_plan"), "a tool the session lacks is never named: {text}");
+    assert!(text.contains("Retinue's `update_todos`"), "the fallback is named: {text}");
+    assert!(text.contains("you may keep a to-do list"), "the list is optional: {text}");
+    let paragraph = text.lines().find(|line| line.starts_with("To-do lists.")).unwrap();
+    assert!(paragraph.split_whitespace().count() < 80, "{paragraph}");
+    // The same conversation on a runtime that offers its own tool gets its name.
+    st.db.upsert_runtime(&json!({"id":"p7-rt","provider":"codex","status":"offline","capabilities":{"planTool":true}})).unwrap();
+    let text = runtime_instructions_in(&st, &agent, &link, path, None, Some("todo-codex-no-tool"));
+    assert!(text.contains("`update_plan`"), "{text}");
+    let _ = std::fs::remove_dir_all(team_dir(&st));
+}
+
+fn team_dir(st: &AppState) -> std::path::PathBuf {
+    st.team.data_dir.lock().unwrap().clone().unwrap_or_default()
 }
 
 /// Report 09, idea 9, adapted to what our prefix can be: the text is built once

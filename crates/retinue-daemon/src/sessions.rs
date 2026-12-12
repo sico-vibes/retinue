@@ -564,7 +564,11 @@ pub(crate) async fn resume_inner(st: &AppState, sid: &str, allow_states: &[&str]
         }
         Err(other) => {
             if provider=="codex"&&matches!(&other,retinue_agent_core::AdapterError::Rejected(_)) {emit_codex_startup_rejections(st,&sid,row["agentId"].as_str(),&runtime,&startup_options).await;}
-            return Err(derr("provider_error",&provider_start_error(&provider, &other),StatusCode::BAD_GATEWAY));
+            // A start-up timeout is its own wire code, so the failure class the
+            // turn gets is `timeout` and the step travels in the message
+            // (12 December 2026).
+            let code = if matches!(&other, retinue_agent_core::AdapterError::Timeout | retinue_agent_core::AdapterError::StepTimedOut(_)) { "timeout" } else { "provider_error" };
+            return Err(derr(code,&provider_start_error(&provider, &other),StatusCode::BAD_GATEWAY));
         }
     };
     let current_gate = gate_for_session(st, &sid).await;
@@ -698,7 +702,15 @@ pub(crate) async fn activate_session(st: &AppState, sid: &str, owner: Owner) -> 
 /// else the activation path reports is `provider_unavailable`. Only concrete
 /// process/transport evidence arms a transient retry.
 pub(crate) fn activation_failure_class(error: &DispatchError) -> &'static str {
-    if error.1.message == failure_public_message("context") { "context" } else { "provider_unavailable" }
+    if error.1.message == failure_public_message("context") {
+        "context"
+    } else if error.1.code == "timeout" {
+        // A start-up step that never answered: the turn gets the timeout class,
+        // and its detail names the step (12 December 2026).
+        "timeout"
+    } else {
+        "provider_unavailable"
+    }
 }
 
 /// Finalise a turn whose provider activation failed: release the reservation,

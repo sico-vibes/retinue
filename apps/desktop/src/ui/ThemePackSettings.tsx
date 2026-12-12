@@ -1,10 +1,10 @@
 // Settings > Appearance > Themes (owner, 10 December 2026): install a theme from a file or from the featured list,
 // apply it, take it off, remove it. The theme market will list more here; today the featured list is one theme.
 import { useRef, useState } from 'react'
-import { Check, FlaskConical, Trash2, Upload } from 'lucide-react'
+import { Check, Trash2, Upload } from 'lucide-react'
 import { rpc } from '../tauri'
 import { setThemeStyle } from '../blob/retinue'
-import { SettingsGroup, SettingsRow } from './SettingsParts'
+import { ExperimentalTag, SettingsGroup, SettingsRow } from './SettingsParts'
 import { SegmentedControl } from './SegmentedControl'
 import { FEATURED_THEMES, installThemePack, removeThemePack, setActiveThemePack, useThemePacks, type ThemePack } from './themePacks'
 import { setCorners } from './corners'
@@ -49,7 +49,7 @@ function ThemeCard({ pack, installed, active, onError }: { pack: ThemePack; inst
   return <div className={`theme-pack-card${active ? ' is-active' : ''}`} data-theme-pack={pack.id}>
     <div className="theme-pack-swatch" aria-hidden="true"><span /><span /><span /></div>
     <div className="theme-pack-copy">
-      <strong>{pack.name}{pack.experimental && <span className="theme-pack-tag"><FlaskConical size={11} aria-hidden="true" />Experiment</span>}</strong>
+      <strong>{pack.name}{pack.experimental && <ExperimentalTag />}</strong>
       {pack.description && <small>{pack.description}</small>}
       {pack.author && <small className="theme-pack-author">{pack.author}</small>}
     </div>

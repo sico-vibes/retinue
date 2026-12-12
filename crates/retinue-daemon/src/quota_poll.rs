@@ -102,7 +102,7 @@ pub(crate) async fn poll_codex_quota(
         timeout,
         || async move {
             let raw = adapter.read_account_quota(&runtime, &environment).await.map_err(|error| match error {
-                retinue_agent_core::AdapterError::Timeout => PollFailure::Timeout,
+                retinue_agent_core::AdapterError::Timeout | retinue_agent_core::AdapterError::StepTimedOut(_) => PollFailure::Timeout,
                 retinue_agent_core::AdapterError::Process(message) if message.contains("timed out") => PollFailure::Timeout,
                 retinue_agent_core::AdapterError::Protocol(_) => PollFailure::Protocol,
                 _ => PollFailure::Unavailable,

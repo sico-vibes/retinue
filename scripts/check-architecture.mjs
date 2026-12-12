@@ -112,6 +112,11 @@ export const ALLOWLIST = [
   },
   {
     rule: 'daemon-network',
+    path: 'crates/retinue-daemon/src/telemetry.rs',
+    reason: 'the one opt-in telemetry batch, HTTPS to the owner-run Supabase endpoint only, off until the owner turns it on (12 December 2026)',
+  },
+  {
+    rule: 'daemon-network',
     path: 'crates/retinue-daemon/src/remote/',
     reason: 'the Remote gateway, its push sender and its native TLS listener',
   },

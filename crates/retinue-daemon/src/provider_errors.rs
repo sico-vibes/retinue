@@ -4,7 +4,7 @@
 use super::*;
 
 pub(crate) fn adapter_failure_class(error: &retinue_agent_core::AdapterError, permission_denied: bool) -> &'static str {
-    if matches!(error, retinue_agent_core::AdapterError::Timeout) {
+    if matches!(error, retinue_agent_core::AdapterError::Timeout | retinue_agent_core::AdapterError::StepTimedOut(_)) {
         return "timeout";
     }
     if permission_denied {
@@ -12,7 +12,7 @@ pub(crate) fn adapter_failure_class(error: &retinue_agent_core::AdapterError, pe
     }
     match error {
         retinue_agent_core::AdapterError::ContextExhausted => "context",
-        retinue_agent_core::AdapterError::Timeout => "timeout",
+        retinue_agent_core::AdapterError::Timeout | retinue_agent_core::AdapterError::StepTimedOut(_) => "timeout",
         retinue_agent_core::AdapterError::Rejected(_)
         | retinue_agent_core::AdapterError::Unsupported(_) => "config_unsupported",
         retinue_agent_core::AdapterError::Protocol(_)
@@ -22,10 +22,20 @@ pub(crate) fn adapter_failure_class(error: &retinue_agent_core::AdapterError, pe
         // T3 (10 December 2026): a process failure is evidence, not a message to
         // pattern-match. `retry::note_failure` treats this class as a crash, so
         // `finish_turn_failed` retires the dead handle instead of keeping it for
-        // every later turn to fail against.
+        // every later turn to fail against. `RequestGone` is an expired card, not
+        // a dead process, so it stays `other`.
         retinue_agent_core::AdapterError::Process(_) => "process_error",
         retinue_agent_core::AdapterError::RequestGone(_) | retinue_agent_core::AdapterError::Other(_) => "other",
     }
+}
+
+/// The start-up step a step timeout named, from the error text
+/// `the <step> step timed out` (12 December 2026). The step is a protocol
+/// method such as `session/new` or `thread/resume`, never user content.
+pub(crate) fn failure_step(detail: &str) -> Option<String> {
+    let step = detail.trim().strip_prefix("the ")?.strip_suffix(" step timed out")?;
+    (!step.is_empty() && step.len() <= 64 && step.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'_' | b'-')))
+        .then(|| step.to_owned())
 }
 
 /// The user-facing message for a terminal failure class. Shared by the
@@ -39,6 +49,11 @@ pub(crate) fn failure_public_message(failure_class: &str) -> &'static str {
         "provider_unavailable" => "The coding agent could not start.",
         "process_error" => "The coding agent stopped unexpectedly.",
         "permission_denied" => "A required permission was denied.",
+        // The class had no arm, so it fell to the generic sentence even though
+        // the turn row already knew why (11 December 2026).
+        "timeout" => "The provider stopped making progress before the turn completed.",
+        "cancelled" => "The turn was cancelled.",
+        "other" => "The turn could not be completed.",
         _ => "The turn could not be completed.",
     }
 }
@@ -150,6 +165,15 @@ pub(crate) fn redact_secret_words(text: &str) -> String {
         hide_next = label;
         if hide { "[hidden]" } else { word }
     }).collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+pub(crate) fn a_step_timeout_names_a_protocol_step_and_never_a_path() {
+    assert_eq!(failure_step("the session/new step timed out").as_deref(), Some("session/new"));
+    assert_eq!(failure_step("the thread/resume step timed out").as_deref(), Some("thread/resume"));
+    assert_eq!(failure_step("the session/set_config_option step timed out").as_deref(), Some("session/set_config_option"));
+    assert_eq!(failure_step("operation timed out"), None, "the old unnamed timeout carries no step");
+    assert_eq!(failure_step("the C:\\Users\\me\\private step timed out"), None, "a path is never a step");
 }
 
 #[test]

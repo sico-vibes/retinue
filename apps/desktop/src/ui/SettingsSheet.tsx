@@ -9,7 +9,7 @@ import { Keys } from './Keys'
 import { normalizeBindings, normalizeSendShortcut, mainOppositeKeys, sendAndNextKeys, SEND_AND_NEXT_LABEL, SEND_SHORTCUTS, type SendShortcut, type ShortcutBindings } from './shortcuts'
 import type { ApprovalMode } from '../types'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { Info, Globe, Bot, Cable, Brain, Check, ChevronDown, ChevronRight, Download, MessageSquare, Plus, RefreshCw, ShieldAlert, ShieldCheck, SlidersHorizontal, X, Palette, Search, Smartphone, BriefcaseBusiness, Sparkles, LockKeyhole, Keyboard, Mic, Wand2, Monitor, MessagesSquare, Plug, MousePointer2, KeyRound, ArchiveRestore, HeartPulse } from 'lucide-react'
+import { Info, Globe, Bot, Cable, Brain, Check, ChevronDown, ChevronRight, Download, MessageSquare, Plus, RefreshCw, ShieldAlert, ShieldCheck, SlidersHorizontal, X, Palette, Search, Smartphone, BriefcaseBusiness, Sparkles, LockKeyhole, Keyboard, Mic, Wand2, Monitor, MessagesSquare, Plug, MousePointer2, KeyRound, ArchiveRestore, HeartPulse, Activity } from 'lucide-react'
 import { emitNative, invokeNative, listenNative } from '../transport/nativeBridge'
 import { SettingsSkeleton } from './SettingsSkeleton'
 import { usePlatform } from '../transport/platform'
@@ -35,7 +35,7 @@ import { needsSignIn, SignInHelp } from './SignInHelp'
 import { discoveryResultText, EMPTY_DISCOVERY_STATUS, runtimeProbeDetail, scanTime, type DiscoveryStatus } from './runtimeDiscovery'
 import { ScanRecovery } from './ScanRecovery'
 import { ConfirmDialog } from './ConfirmDialog'
-import { RowCopy, SettingsGroup, SettingsRow } from './SettingsParts'
+import { ExperimentalTag, RowCopy, SettingsGroup, SettingsRow } from './SettingsParts'
 import { ModelVisibilityCount, ModelVisibilitySettings } from './ModelVisibilitySettings'
 import { HIDDEN_MODELS_SETTING } from './modelVisibility'
 import { OutsideWatchSetting } from './OutsideSessions'
@@ -48,6 +48,7 @@ import { ConnectorsPage } from './ConnectorsPage'
 import { ChannelsPage } from './ChannelsPage'
 import { WebPage } from './WebPage'
 import { ConnectionsPage } from './ConnectionsPage'
+import { TelemetryPage } from './TelemetryPage'
 import { ComputerPage } from './ComputerPage'
 import { DiagnosticsDialog } from './DiagnosticsDialog'
 import { HarnessUpdatesNotice } from './HarnessUpdatesNotice'
@@ -73,9 +74,9 @@ const VaultPage = lazy(() => import('./VaultPage').then((module) => ({ default: 
 const SkillsPage = lazy(() => import('./SkillsPage').then((module) => ({ default: module.SkillsPage })))
 const settingsPageFallback = <div className="settings-loading" style={{ minHeight: 160 }} aria-busy="true" />
 
-export type SettingsPageId = 'General' | 'Appearance' | 'Chat' | 'Speech' | 'Keyboard' | 'Companion' | 'Agents' | 'Accounts' | 'Providers' | 'Manager' | 'Approvals' | 'Memory' | 'Skills' | 'Remote' | 'Machines' | 'Connections' | 'Computer' | 'Secrets' | 'Connectors' | 'Vault' | 'Channels' | 'Web' | 'Updates' | 'Backup' | 'Health' | 'About'
+export type SettingsPageId = 'General' | 'Appearance' | 'Chat' | 'Speech' | 'Keyboard' | 'Companion' | 'Agents' | 'Accounts' | 'Providers' | 'Manager' | 'Approvals' | 'Memory' | 'Skills' | 'Remote' | 'Machines' | 'Connections' | 'Computer' | 'Secrets' | 'Connectors' | 'Vault' | 'Channels' | 'Web' | 'Updates' | 'Backup' | 'Health' | 'Telemetry' | 'About'
 
-type SettingsTab = { label: string; icon: typeof SlidersHorizontal; pages: Array<{ id: SettingsPageId; label: string }> }
+type SettingsTab = { label: string; icon: typeof SlidersHorizontal; experimental?: boolean; pages: Array<{ id: SettingsPageId; label: string }> }
 
 // Ten tabs in four groups (owner, 31 October 2026). A tab with several pages shows them as tabs under its title.
 // Every page has its own row, grouped by what the owner is doing there, as Zephium's settings are (owner, 23 November
@@ -109,6 +110,7 @@ const NAV: Array<{ label: string; tabs: SettingsTab[] }> = [
     { label: 'Approvals', icon: ShieldCheck, pages: [{ id: 'Approvals', label: 'Approvals' }] },
     { label: 'Vault', icon: LockKeyhole, pages: [{ id: 'Vault', label: 'Vault' }] },
     { label: 'Secrets', icon: KeyRound, pages: [{ id: 'Secrets', label: 'Secrets' }] },
+    { label: 'Telemetry', icon: Activity, experimental: true, pages: [{ id: 'Telemetry', label: 'Telemetry' }] },
   ] },
   { label: 'System', tabs: [
     { label: 'Updates', icon: RefreshCw, pages: [{ id: 'Updates', label: 'Updates' }] },
@@ -402,6 +404,14 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
 
   useEffect(() => { if (page === 'Speech') void loadSpeech() }, [page, loadSpeech])
 
+  // 12 December 2026: the page a window shows is a product event, when the
+  // owner turned telemetry on. The daemon ignores it while off.
+  useEffect(() => {
+    if (!inDesktop) return
+    const timer = window.setTimeout(() => { void rpc('telemetry.screen', { screen: page.toLowerCase() }).catch(() => undefined) }, 500)
+    return () => window.clearTimeout(timer)
+  }, [page])
+
   const downloadModel = async (modelId: string) => {
     setSpeechBusy(modelId)
     setSpeechProgress((current) => ({ ...current, [modelId]: 0 }))
@@ -648,7 +658,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
   return <div className="sheet-backdrop settings-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) close() }}>
     <section ref={dialogRef} className="settings-sheet" role="dialog" aria-modal="true" aria-label="Settings" tabIndex={-1}>
       <IconRegion value="nav"><header className="settings-page-head">
-        <h2 id="settings-title">{tab.label}</h2>
+        <h2 id="settings-title">{tab.label}{tab.experimental && <ExperimentalTag />}</h2>
         <button type="button" className="icon-button" data-dialog-initial-focus aria-label="Close settings" onClick={close}><X size={17} aria-hidden="true" /></button>
         {tab.pages.length > 1 && <div className="blob-tabs settings-subtabs" role="tablist" aria-label={tab.label}>{tab.pages.map((item) => <button type="button" role="tab" key={item.id} aria-selected={page === item.id} onClick={() => switchPage(item.id)}>{item.label}</button>)}</div>}
       </header>
@@ -660,7 +670,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
           {!searchResults.length && <p className="settings-search-empty">No settings match.</p>}
         </div> : NAV.map((group) => <div className="settings-nav-group" key={group.label}>
           <span className="settings-nav-label">{group.label}</span>
-          {group.tabs.filter((item) => platform.companion || item.label !== 'Companion').map((item) => <button type="button" className={tab === item ? 'selected' : ''} key={item.label} aria-current={tab === item ? 'page' : undefined} onClick={() => switchPage(item.pages[0]!.id)}><item.icon size={15} aria-hidden="true" />{item.label}</button>)}
+          {group.tabs.filter((item) => platform.companion || item.label !== 'Companion').map((item) => <button type="button" className={tab === item ? 'selected' : ''} key={item.label} aria-current={tab === item ? 'page' : undefined} onClick={() => switchPage(item.pages[0]!.id)}><item.icon size={15} aria-hidden="true" />{item.label}{item.experimental && <ExperimentalTag />}</button>)}
         </div>)}
       </nav></IconRegion>
         <div className="settings-content" data-settings-page={page}>
@@ -802,6 +812,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
           {!loading && page === 'Channels' && <ChannelsPage />}
           {!loading && page === 'Web' && <WebPage />}
           {!loading && page === 'Connections' && <ConnectionsPage connected={inDesktop && !!snapshot} />}
+          {!loading && page === 'Telemetry' && <TelemetryPage connected={inDesktop && !!snapshot} />}
           {!loading && page === 'Computer' && <ComputerPage connected={inDesktop && !!snapshot} />}
 
           {!loading && page === 'Agents' && <>

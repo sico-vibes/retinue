@@ -60,6 +60,76 @@ impl retinue_agent_core::AgentAdapter for FailAdapter {
     async fn close_session(&self, _: &SessionHandle) -> Result<(), retinue_agent_core::AdapterError> { Ok(()) }
 }
 
+/// A coding agent whose process stopped before the turn completed.
+#[derive(Default)]
+struct ProcessFailAdapter;
+
+#[async_trait::async_trait]
+impl retinue_agent_core::AgentAdapter for ProcessFailAdapter {
+    async fn probe(&self, _: &RuntimeSpec) -> Result<retinue_agent_core::ProbeResult, retinue_agent_core::AdapterError> { Err(retinue_agent_core::AdapterError::Unsupported("test".into())) }
+    async fn new_session(&self, _: &RuntimeSpec, request: NewSessionRequest, _: tokio::sync::mpsc::Sender<AgentEvent>) -> Result<SessionHandle, retinue_agent_core::AdapterError> {
+        Ok(SessionHandle { session_id: request.session_id, provider_session_id: "process".into(), capabilities: Default::default() })
+    }
+    async fn resume_session(&self, _: &RuntimeSpec, _: ResumeSessionRequest, _: tokio::sync::mpsc::Sender<AgentEvent>) -> Result<SessionHandle, retinue_agent_core::AdapterError> { Err(retinue_agent_core::AdapterError::Unsupported("test".into())) }
+    async fn prompt(&self, _: &SessionHandle, _: PromptRequest) -> Result<(), retinue_agent_core::AdapterError> { Err(retinue_agent_core::AdapterError::Process("codex app-server closed".into())) }
+    async fn steer(&self, _: &SessionHandle, _: SteerRequest) -> Result<SteerOutcome, retinue_agent_core::AdapterError> { Ok(SteerOutcome::Accepted) }
+    async fn cancel(&self, _: &SessionHandle) -> Result<(), retinue_agent_core::AdapterError> { Ok(()) }
+    async fn reply_permission(&self, _: &str, _: &str) -> Result<(), retinue_agent_core::AdapterError> { Ok(()) }
+    async fn close_session(&self, _: &SessionHandle) -> Result<(), retinue_agent_core::AdapterError> { Ok(()) }
+}
+
+/// A coding agent whose start-up step never answers: the loaded-machine
+/// failure of 12 December 2026, where OpenCode's `session/new` missed a 20 s
+/// limit while a hand-run OpenCode needed 23 s.
+#[derive(Default)]
+struct StepTimeoutAdapter;
+
+#[async_trait::async_trait]
+impl retinue_agent_core::AgentAdapter for StepTimeoutAdapter {
+    async fn probe(&self, _: &RuntimeSpec) -> Result<retinue_agent_core::ProbeResult, retinue_agent_core::AdapterError> { Err(retinue_agent_core::AdapterError::Unsupported("test".into())) }
+    async fn new_session(&self, _: &RuntimeSpec, _: NewSessionRequest, _: tokio::sync::mpsc::Sender<AgentEvent>) -> Result<SessionHandle, retinue_agent_core::AdapterError> {
+        Err(retinue_agent_core::AdapterError::StepTimedOut("session/new".into()))
+    }
+    async fn resume_session(&self, _: &RuntimeSpec, _: ResumeSessionRequest, _: tokio::sync::mpsc::Sender<AgentEvent>) -> Result<SessionHandle, retinue_agent_core::AdapterError> { Err(retinue_agent_core::AdapterError::Unsupported("test".into())) }
+    async fn prompt(&self, _: &SessionHandle, _: PromptRequest) -> Result<(), retinue_agent_core::AdapterError> { Ok(()) }
+    async fn steer(&self, _: &SessionHandle, _: SteerRequest) -> Result<SteerOutcome, retinue_agent_core::AdapterError> { Ok(SteerOutcome::Accepted) }
+    async fn cancel(&self, _: &SessionHandle) -> Result<(), retinue_agent_core::AdapterError> { Ok(()) }
+    async fn reply_permission(&self, _: &str, _: &str) -> Result<(), retinue_agent_core::AdapterError> { Ok(()) }
+    async fn close_session(&self, _: &SessionHandle) -> Result<(), retinue_agent_core::AdapterError> { Ok(()) }
+}
+
+/// A coding agent that starts a step, answers, and settles while the step is
+/// still running: the real shape of the Vitest report.
+#[derive(Default)]
+struct BackgroundAdapter {
+    sender: std::sync::Mutex<Option<tokio::sync::mpsc::Sender<AgentEvent>>>,
+}
+
+#[async_trait::async_trait]
+impl retinue_agent_core::AgentAdapter for BackgroundAdapter {
+    async fn probe(&self, _: &RuntimeSpec) -> Result<retinue_agent_core::ProbeResult, retinue_agent_core::AdapterError> { Err(retinue_agent_core::AdapterError::Unsupported("test".into())) }
+    async fn new_session(&self, _: &RuntimeSpec, request: NewSessionRequest, events: tokio::sync::mpsc::Sender<AgentEvent>) -> Result<SessionHandle, retinue_agent_core::AdapterError> {
+        *self.sender.lock().unwrap() = Some(events);
+        Ok(SessionHandle { session_id: request.session_id, provider_session_id: "background".into(), capabilities: Default::default() })
+    }
+    async fn resume_session(&self, _: &RuntimeSpec, request: ResumeSessionRequest, events: tokio::sync::mpsc::Sender<AgentEvent>) -> Result<SessionHandle, retinue_agent_core::AdapterError> {
+        *self.sender.lock().unwrap() = Some(events);
+        Ok(SessionHandle { session_id: request.session_id, provider_session_id: request.provider_session_id, capabilities: Default::default() })
+    }
+    async fn prompt(&self, _: &SessionHandle, request: PromptRequest) -> Result<(), retinue_agent_core::AdapterError> {
+        let sender = self.sender.lock().unwrap().clone().ok_or_else(|| retinue_agent_core::AdapterError::Process("no events".into()))?;
+        sender.send(AgentEvent::ToolStarted { tool_call_id: "bg-step".into(), kind: "commandExecution".into(), title: "Ran a command".into(), raw: json!({"command": "npm test -- --run"}), parent_tool_call_id: None }).await.map_err(|_| retinue_agent_core::AdapterError::Process("events closed".into()))?;
+        sender.send(AgentEvent::AssistantMessage { text: "Waiting on the Vitest run.".into() }).await.map_err(|_| retinue_agent_core::AdapterError::Process("events closed".into()))?;
+        sender.send(AgentEvent::TurnCompleted).await.map_err(|_| retinue_agent_core::AdapterError::Process("events closed".into()))?;
+        let _ = request;
+        Ok(())
+    }
+    async fn steer(&self, _: &SessionHandle, _: SteerRequest) -> Result<SteerOutcome, retinue_agent_core::AdapterError> { Ok(SteerOutcome::Accepted) }
+    async fn cancel(&self, _: &SessionHandle) -> Result<(), retinue_agent_core::AdapterError> { Ok(()) }
+    async fn reply_permission(&self, _: &str, _: &str) -> Result<(), retinue_agent_core::AdapterError> { Ok(()) }
+    async fn close_session(&self, _: &SessionHandle) -> Result<(), retinue_agent_core::AdapterError> { Ok(()) }
+}
+
 const SECRET_ENV: &str = "secret-env-value-123";
 
 struct Ctx {
@@ -1140,4 +1210,281 @@ async fn external_mcp_hides_and_refuses_owner_computer_and_connector_approvals_a
         assert_eq!(ctx.st.db.permission_status(id).unwrap().as_deref(), Some("pending"));
     }
     let _ = std::fs::remove_dir_all(&ctx.dir);
+}
+
+// ---------------------------------------------------------------------------
+// 11 December 2026: the MCP friction fixes.
+
+#[tokio::test]
+async fn wait_for_any_returns_the_first_finished_or_waiting_session() {
+    let c = fixture("viewer", false).await;
+    let st = &c.st;
+    st.db.create_session_for_agent("any-idle", "ext-rt", "codex", ".", "Idle", Some(&c.agent)).unwrap();
+    st.db.update_session_state("any-idle", "completed").unwrap();
+    st.db.create_session_for_agent("any-card", "ext-rt", "codex", ".", "Card", Some(&c.agent)).unwrap();
+    st.db.update_session_state("any-card", "waiting_permission").unwrap();
+    st.db.create_turn("any-card-turn", "any-card").unwrap();
+    st.active_turns.lock().await.insert("any-card".into(), "any-card-turn".into());
+    st.db.insert_permission("any-card-perm", "any-card", "provider-any", "Run tests", Some("cargo test"), &["allow_once".into(), "deny".into()], &json!({}), &json!({})).unwrap();
+    let started = Instant::now();
+    let (error, waited) = tool(st, "wait_for_any", json!({"sessionIds": ["any-idle", "any-card"], "timeoutSecs": 60})).await;
+    assert!(!error, "{waited}");
+    assert_eq!(waited["sessionId"], "any-idle", "{waited}");
+    assert_eq!(waited["done"], true, "{waited}");
+    assert!(started.elapsed() < Duration::from_secs(5), "it answers without waiting for the timeout");
+    assert_eq!(waited["sessions"].as_array().unwrap().len(), 2, "{waited}");
+    // The next call sees the card first in list order.
+    let (_, waited) = tool(st, "wait_for_any", json!({"sessionIds": ["any-card", "any-idle"], "timeoutSecs": 60})).await;
+    assert_eq!(waited["sessionId"], "any-card", "{waited}");
+    assert_eq!(waited["approvalPending"], true, "{waited}");
+    assert_eq!(waited["approvals"][0]["id"], "any-card-perm");
+    // All busy: it times out and still names every watched conversation.
+    st.db.create_session_for_agent("any-busy", "ext-rt", "codex", ".", "Busy", Some(&c.agent)).unwrap();
+    st.db.update_session_state("any-busy", "working").unwrap();
+    st.db.create_turn("any-busy-turn", "any-busy").unwrap();
+    st.active_turns.lock().await.insert("any-busy".into(), "any-busy-turn".into());
+    let (_, timed) = tool(st, "wait_for_any", json!({"sessionIds": ["any-busy"], "timeoutSecs": 1})).await;
+    assert_eq!(timed["done"], false, "{timed}");
+    assert_eq!(timed["timedOut"], true, "{timed}");
+    assert_eq!(timed["sessions"][0]["sessionId"], "any-busy");
+    // A bad list is refused, never guessed.
+    assert!(tool(st, "wait_for_any", json!({"sessionIds": "not-a-list"})).await.0);
+    assert!(tool(st, "wait_for_any", json!({"sessionIds": ["missing-one"]})).await.0);
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+#[tokio::test]
+async fn a_steer_in_the_activation_gap_is_queued_and_send_says_what_happened() {
+    let c = fixture("chat", false).await;
+    let st = &c.st;
+    st.db.create_session_for_agent("gap-steer", "ext-rt", "codex", ".", "Gap", Some(&c.agent)).unwrap();
+    st.db.update_session_state("gap-steer", "starting").unwrap();
+    st.db.create_turn("gap-turn", "gap-steer").unwrap();
+    st.active_turns.lock().await.insert("gap-steer".into(), "gap-turn".into());
+    // The turn is reserved but the provider is not installed yet: no `st.sessions` row.
+    let (error, steered) = tool(st, "steer", json!({"sessionId": "gap-steer", "text": "Use the other test filter"})).await;
+    assert!(!error, "a steer in the gap is queued, not refused: {steered}");
+    assert_eq!(steered["steered"], false, "{steered}");
+    assert_eq!(steered["queued"], true, "{steered}");
+    assert_eq!(steered["queuePosition"], 1, "{steered}");
+    assert_eq!(st.db.queue_list("gap-steer").unwrap().len(), 1);
+    st.active_turns.lock().await.remove("gap-steer");
+
+    // send_message says exactly what happened: started, with the limit in view.
+    let (_, sent) = tool(st, "send_message", json!({"botId": c.agent, "text": "First", "newConversation": true})).await;
+    assert_eq!(sent["outcome"], "started", "{sent}");
+    assert_eq!(sent["turnStarted"], true, "{sent}");
+    assert_eq!(sent["concurrency"]["limit"], 4, "{sent}");
+    // A busy conversation queues behind its own running turn and says where.
+    st.db.create_session_for_agent("gap-busy", "ext-rt", "codex", ".", "Busy", Some(&c.agent)).unwrap();
+    st.db.update_session_state("gap-busy", "working").unwrap();
+    st.db.create_turn("gap-busy-turn", "gap-busy").unwrap();
+    st.active_turns.lock().await.insert("gap-busy".into(), "gap-busy-turn".into());
+    let (error, queued) = tool(st, "send_message", json!({"sessionId": "gap-busy", "text": "Second"})).await;
+    assert!(!error, "{queued}");
+    assert_eq!(queued["outcome"], "queued", "{queued}");
+    assert_eq!(queued["queuePosition"], 1, "{queued}");
+    assert_eq!(queued["queuedBehind"], 0, "{queued}");
+    assert!(queued["concurrency"]["running"].as_u64().unwrap() >= 1, "{queued}");
+    st.active_turns.lock().await.remove("gap-busy");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+#[tokio::test]
+async fn the_global_turn_limit_is_visible_and_a_fifth_send_waits() {
+    let c = fixture("chat", false).await;
+    let st = &c.st;
+    st.db.set_setting("concurrency.botsAtOnce", &json!(1)).unwrap();
+    st.db.create_session_for_agent("limit-running", "ext-rt", "codex", ".", "Running", Some(&c.agent)).unwrap();
+    st.db.update_session_state("limit-running", "working").unwrap();
+    st.db.create_turn("limit-running-turn", "limit-running").unwrap();
+    st.active_turns.lock().await.insert("limit-running".into(), "limit-running-turn".into());
+    st.db.create_session_for_agent("limit-fifth", "ext-rt", "codex", ".", "Fifth", Some(&c.agent)).unwrap();
+    st.db.update_session_state("limit-fifth", "completed").unwrap();
+
+    let (_, status) = tool(st, "get_status", json!({})).await;
+    assert_eq!(status["concurrency"]["running"], 1, "{status}");
+    assert_eq!(status["concurrency"]["limit"], 1, "{status}");
+
+    let (error, sent) = tool(st, "send_message", json!({"sessionId": "limit-fifth", "text": "Fifth lane"})).await;
+    assert!(!error, "the fifth lane waits, it does not fail: {sent}");
+    assert_eq!(sent["outcome"], "queued", "{sent}");
+    assert_eq!(sent["concurrency"]["running"], 1, "{sent}");
+    assert_eq!(sent["concurrency"]["limit"], 1, "{sent}");
+    let (_, status) = tool(st, "get_status", json!({})).await;
+    let queued = status["concurrency"]["queued"].as_array().unwrap().iter().find(|row| row["sessionId"] == "limit-fifth").expect("the queued lane is named");
+    assert_eq!(queued["messages"], 1, "{status}");
+    st.active_turns.lock().await.remove("limit-running");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+#[tokio::test]
+async fn tool_rows_get_a_short_safe_title_from_their_detail() {
+    let c = fixture("viewer", false).await;
+    let st = &c.st;
+    st.db.create_session_for_agent("title-session", "ext-rt", "codex", ".", "Titles", Some(&c.agent)).unwrap();
+    st.db.create_turn("title-turn", "title-session").unwrap();
+    st.db.upsert_tool_in_turn("title-session", Some("title-turn"), "title-command", "commandExecution", "Ran a command", "completed", &json!({"command": "cargo test --package retinue-daemon --quiet"}), None).unwrap();
+    st.db.upsert_tool_in_turn("title-session", Some("title-turn"), "title-file", "edit", "Tool", "completed", &json!({"path": "C:\\Users\\me\\secret\\app.rs"}), None).unwrap();
+    st.db.upsert_tool_in_turn("title-session", Some("title-turn"), "title-search", "grep", "Activity", "completed", &json!({"pattern": "invoice_filter"}), None).unwrap();
+    let (error, conversation) = tool(st, "read_conversation", json!({"sessionId": "title-session"})).await;
+    assert!(!error, "{conversation}");
+    let texts = conversation["messages"].as_array().unwrap().iter().filter_map(|item| item["text"].as_str()).collect::<Vec<_>>().join("\n");
+    assert!(texts.contains("cargo test --package retinue-daemon --quiet"), "{texts}");
+    assert!(texts.contains("app.rs"), "the file is named: {texts}");
+    assert!(texts.contains("invoice_filter"), "the search pattern is named: {texts}");
+    assert!(!texts.contains("C:\\Users\\me"), "a host path is reduced, never sent whole: {texts}");
+    assert!(!texts.contains("Ran a command ("), "the generic title was replaced: {texts}");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+#[tokio::test]
+async fn a_process_failure_carries_its_class_and_sentence_to_the_mcp() {
+    let c = fixture_with("chat", Arc::new(ProcessFailAdapter)).await;
+    let st = &c.st;
+    let (_, sent) = tool(st, "send_message", json!({"botId": c.agent, "text": "Run the tests", "newConversation": true})).await;
+    let session = sent["sessionId"].as_str().unwrap().to_owned();
+    let (error, waited) = tool(st, "wait_for_turn", json!({"sessionId": session, "timeoutSecs": 10})).await;
+    assert!(!error, "{waited}");
+    assert_eq!(waited["failureClass"], "process_error", "{waited}");
+    assert_eq!(waited["error"]["class"], "process_error", "{waited}");
+    assert!(waited["error"]["message"].as_str().unwrap().contains("stopped unexpectedly"), "{waited}");
+    let (_, conversation) = tool(st, "read_conversation", json!({"sessionId": session})).await;
+    let row = conversation["messages"].as_array().unwrap().iter().find(|item| item["kind"] == "error").expect("the error row");
+    assert!(row["text"].as_str().unwrap().contains("stopped unexpectedly"), "{row}");
+    assert_eq!(row["failureClass"], "process_error", "{row}");
+    let (_, metrics) = tool(st, "turn_metrics", json!({"sessionId": session})).await;
+    assert_eq!(metrics[0]["failureClass"], "process_error", "{metrics}");
+    assert_eq!(crate::failure_public_message("timeout"), "The provider stopped making progress before the turn completed.");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+#[tokio::test]
+async fn a_start_up_timeout_names_its_step_in_the_send_and_the_wait() {
+    let c = fixture_with("chat", Arc::new(StepTimeoutAdapter)).await;
+    let st = &c.st;
+    let (_, sent) = tool(st, "send_message", json!({"botId": c.agent, "text": "Start", "newConversation": true})).await;
+    let session = sent["sessionId"].as_str().unwrap().to_owned();
+    let (error, waited) = tool(st, "wait_for_turn", json!({"sessionId": session, "timeoutSecs": 10})).await;
+    assert!(!error, "{waited}");
+    assert_eq!(waited["failureClass"], "timeout", "{waited}");
+    assert_eq!(waited["error"]["class"], "timeout", "{waited}");
+    assert_eq!(waited["error"]["step"], "session/new", "{waited}");
+    assert!(waited["error"]["detail"].as_str().unwrap().contains("session/new"), "{waited}");
+    // The send itself returns before activation runs, so the codes appear on
+    // the next send to that conversation.
+    let (error, retried) = tool(st, "send_message", json!({"sessionId": session, "text": "Retry"})).await;
+    assert!(!error, "{retried}");
+    assert_eq!(retried["lastFailure"]["step"], "session/new", "{retried}");
+    assert_eq!(retried["lastFailure"]["class"], "timeout", "{retried}");
+    let (_, metrics) = tool(st, "turn_metrics", json!({"sessionId": session})).await;
+    assert_eq!(metrics[0]["error"]["step"], "session/new", "{metrics}");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+#[tokio::test]
+async fn the_usage_log_holds_no_message_text_and_the_summary_is_local() {
+    let c = fixture("chat", false).await;
+    let st = &c.st;
+    let secret = "PRIVATE-PROMPT-TEXT-do-not-store";
+    let path = "C:\\Users\\me\\private\\notes.txt";
+    let (_, sent) = tool(st, "send_message", json!({"botId": c.agent, "text": format!("{secret} {path}"), "newConversation": true})).await;
+    let session = sent["sessionId"].as_str().unwrap().to_owned();
+    tool(st, "wait_for_turn", json!({"sessionId": session, "timeoutSecs": 10})).await;
+    tool(st, "read_conversation", json!({"sessionId": session})).await;
+    tool(st, "get_status", json!({})).await;
+    // A caller-supplied name that is not an identifier is never stored.
+    tool(st, &format!("{secret} {path}"), json!({})).await;
+    let rows = st.db.mcp_usage_recent(100).unwrap();
+    assert!(rows.iter().any(|row| row["tool"] == "unknown"), "an implausible tool name is recorded as unknown: {rows:?}");
+    assert!(rows.iter().any(|row| row["tool"] == "send_message" && row["outcome"] == "ok"), "{rows:?}");
+    let stored = serde_json::to_string(&rows).unwrap();
+    for forbidden in [secret, "PRIVATE-PROMPT-TEXT", "C:\\Users\\me", "notes.txt", "handled:"] {
+        assert!(!stored.contains(forbidden), "the usage log carries {forbidden}: {stored}");
+    }
+    // The local summary is a daemon read, never an upload.
+    let summary = crate::dispatch(st, "external.usage", json!({"days": 30})).await.unwrap();
+    assert_eq!(summary["localOnly"], true, "{summary}");
+    assert!(summary["calls"].as_i64().unwrap() >= 3, "{summary}");
+    assert!(summary["tools"].as_array().unwrap().iter().any(|row| row["tool"] == "send_message"), "{summary}");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+#[tokio::test]
+async fn a_turn_that_ends_with_running_steps_says_so_and_continue_when_done_waits() {
+    let c = fixture("chat", false).await;
+    let st = &c.st;
+    st.db.create_session_for_agent("background-session", "ext-rt", "codex", ".", "Background", Some(&c.agent)).unwrap();
+    st.db.update_session_state("background-session", "completed").unwrap();
+    st.db.create_turn("background-turn", "background-session").unwrap();
+    st.db.upsert_tool_in_turn("background-session", Some("background-turn"), "vitest", "commandExecution", "Ran a command", "running", &json!({"command": "npm test -- --run"}), None).unwrap();
+    crate::background_work::after_turn(st, "background-session", "background-turn").await;
+    let detail = st.db.session_detail("background-session").unwrap();
+    let notice = detail["messages"].as_array().unwrap().iter().find(|message| message["meta"]["kind"] == "background_work").expect("the background notice");
+    assert!(notice["content"].as_str().unwrap().contains("npm test"), "{notice}");
+    assert!(!notice["content"].as_str().unwrap().contains("C:\\Users"), "{notice}");
+    let (_, waited) = tool(st, "wait_for_turn", json!({"sessionId": "background-session", "timeoutSecs": 5})).await;
+    assert_eq!(waited["backgroundWork"][0]["id"], "vitest", "{waited}");
+    assert_eq!(waited["continueWhenDone"], true, "{waited}");
+    let (_, status) = tool(st, "get_status", json!({})).await;
+    assert_eq!(status["backgroundWork"][0]["sessionId"], "background-session", "{status}");
+    // Still running: the bounded wait says so and names the step.
+    let (_, pending) = tool(st, "continue_when_done", json!({"sessionId": "background-session", "timeoutSecs": 1})).await;
+    assert_eq!(pending["done"], false, "{pending}");
+    assert_eq!(pending["timedOut"], true, "{pending}");
+    assert_eq!(pending["running"][0]["id"], "vitest", "{pending}");
+    // The step completes; the next call sends one follow-up turn.
+    st.db.upsert_tool_in_turn("background-session", Some("background-turn"), "vitest", "commandExecution", "Ran a command", "completed", &json!({"command": "npm test -- --run", "exitCode": 0}), None).unwrap();
+    let (error, continued) = tool(st, "continue_when_done", json!({"sessionId": "background-session", "timeoutSecs": 10, "text": "The tests finished; report the result."})).await;
+    assert!(!error, "{continued}");
+    assert_eq!(continued["done"], true, "{continued}");
+    assert_eq!(continued["started"], true, "{continued}");
+    assert!(continued["turnId"].as_str().is_some(), "{continued}");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+#[tokio::test]
+async fn a_real_turn_that_settles_with_a_running_step_keeps_the_fact() {
+    let c = fixture_with("chat", Arc::new(BackgroundAdapter::default())).await;
+    let st = &c.st;
+    let (_, sent) = tool(st, "send_message", json!({"botId": c.agent, "text": "Run the suite", "newConversation": true})).await;
+    let session = sent["sessionId"].as_str().unwrap().to_owned();
+    let (error, waited) = tool(st, "wait_for_turn", json!({"sessionId": session, "timeoutSecs": 10})).await;
+    assert!(!error, "{waited}");
+    assert_eq!(waited["done"], true, "{waited}");
+    assert_eq!(waited["backgroundWork"][0]["id"], "bg-step", "{waited}");
+    assert_eq!(waited["continueWhenDone"], true, "{waited}");
+    // The notice is visible in the conversation and names the command's first words.
+    let (_, conversation) = tool(st, "read_conversation", json!({"sessionId": session})).await;
+    let notice = conversation["messages"].as_array().unwrap().iter().find(|item| item["kind"] == "background_work").expect("the background notice");
+    assert!(notice["text"].as_str().unwrap().contains("npm test"), "{notice}");
+    // The step row itself was closed by the turn's finalisation; the note still
+    // says it was running when the provider settled, and continuing now works.
+    let (_, continued) = tool(st, "continue_when_done", json!({"sessionId": session, "timeoutSecs": 10, "text": "The suite finished; report the result."})).await;
+    assert_eq!(continued["started"], true, "{continued}");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+#[tokio::test]
+async fn wait_for_any_wakes_on_the_turn_end_not_on_a_timer() {
+    let c = fixture("viewer", false).await;
+    let st = c.st.clone();
+    st.db.create_session_for_agent("wake-busy", "ext-rt", "codex", ".", "Wake", Some(&c.agent)).unwrap();
+    st.db.update_session_state("wake-busy", "working").unwrap();
+    st.db.create_turn("wake-turn", "wake-busy").unwrap();
+    st.active_turns.lock().await.insert("wake-busy".into(), "wake-turn".into());
+    let waiting = {
+        let st = st.clone();
+        tokio::spawn(async move { tool(&st, "wait_for_any", json!({"sessionIds": ["wake-busy"], "timeoutSecs": 3600})).await })
+    };
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    // End the turn the way the daemon does, and notify exactly as `emit` does.
+    st.active_turns.lock().await.remove("wake-busy");
+    st.db.update_session_state("wake-busy", "completed").unwrap();
+    st.emit("session.changed", json!({"id": "wake-busy"})).await;
+    let (error, waited) = tokio::time::timeout(Duration::from_secs(5), waiting).await.expect("the waiter wakes at once").unwrap();
+    assert!(!error, "{waited}");
+    assert_eq!(waited["done"], true, "{waited}");
+    assert_eq!(waited["sessionId"], "wake-busy", "{waited}");
+    let _ = std::fs::remove_dir_all(&c.dir);
 }

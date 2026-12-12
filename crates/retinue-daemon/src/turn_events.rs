@@ -65,6 +65,18 @@ pub(crate) async fn finish_turn_failed(
         let active = st.sessions.lock().await.remove(sid);
         if let Some(active) = active { let _ = active.adapter.close_session(&active.handle).await; }
     }
+    // Before `update_turn_outcome` closes the turn's open rows: the steps that
+    // were still running are the background work this failure left behind.
+    let background = crate::background_work::capture(st, sid, turn_id);
+    // 12 December 2026: a start-up step that timed out is named in the turn
+    // error, the daemon log and the MCP answer. `step` is a protocol method,
+    // never provider text or user content.
+    let step = detail.as_deref().and_then(crate::provider_errors::failure_step);
+    tracing::warn!(session_id = sid, turn_id, failure_class, step = ?step, "turn failed");
+    // Store the step on the turn row itself, not only in the event: a waiter
+    // woken by `session.changed` can then see it before `turn.error` is
+    // persisted, and it survives event pruning (12 December 2026).
+    if let Some(step) = &step { let _ = st.db.merge_turn_data(turn_id, &json!({"failureStep": step})); }
     let _ = st.db.update_turn_outcome(turn_id, "error", Some(failure_class));
     // A provider error or a usage limit ends every step this conversation is
     // showing, not just the rows that carry this turn's id: a late sub-agent
@@ -77,6 +89,8 @@ pub(crate) async fn finish_turn_failed(
     let _ = st.db.update_session_state(sid, session_state);
     st.active_turns.lock().await.remove(sid);
     finish_turn_delivery(st, turn_id, true).await;
+    // A failed turn can leave a step running too; it is still real work.
+    crate::background_work::publish(st, sid, turn_id, background).await;
     if failure_class == "timeout" {
         let _ = st.db.watchdog_interrupted(sid);
         retry::note_failure(st, sid, turn_id, failure_class, "");
@@ -85,7 +99,7 @@ pub(crate) async fn finish_turn_failed(
     let recovering = st.db.turn_data(turn_id).unwrap_or(Value::Null)["recoveryHandled"] == true;
     let state = st.db.session_state(sid).ok().flatten().unwrap_or_else(|| session_state.to_owned());
     if let Ok(summary) = st.db.session_event_summary(sid) { st.emit("session.changed", summary).await; }
-    st.emit("turn.error", json!({"sessionId":sid,"turnId":turn_id,"message":public_message,"failureClass":failure_class,"detail":detail,"state":state,"recoveryHandled":recovering})).await;
+    st.emit("turn.error", json!({"sessionId":sid,"turnId":turn_id,"message":public_message,"failureClass":failure_class,"step":step,"detail":detail,"state":state,"recoveryHandled":recovering})).await;
 }
 
 /// Closes every step still marked running in one conversation, and tells the
@@ -831,6 +845,8 @@ pub(crate) async fn forward_events_with_timeouts(
             AgentEvent::TurnCompleted => {
                 let _ = st.db.watchdog_reset(&sid);
                 if let Some(t) = turn.as_deref() { st.denied_turns.lock().await.remove(t); }
+                // Capture before the turn row closes its open tool rows.
+                let background = turn.as_deref().map(|t| crate::background_work::capture(&st, &sid, t)).unwrap_or_default();
                 if let Some(t) = turn.as_deref() {
                     let _ = st.db.update_turn_state(t, "completed");
                     finish_turn_delivery(&st, t, true).await;
@@ -844,6 +860,10 @@ pub(crate) async fn forward_events_with_timeouts(
                 model_health::note_success(&st, &sid);
                 let _ = st.db.update_session_state(&sid, "completed");
                 st.active_turns.lock().await.remove(&sid);
+                // 11 December 2026: a provider can settle while a background
+                // step still runs. Say so, and keep the step for
+                // `continue_when_done`, before the completion event wakes waiters.
+                if let Some(t) = turn.as_deref() { crate::background_work::publish(&st, &sid, t, background).await; }
                 if let Ok(summary) = st.db.session_event_summary(&sid) {
                     st.emit("session.changed", summary).await;
                 }

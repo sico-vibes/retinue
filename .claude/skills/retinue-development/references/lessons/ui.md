@@ -4,6 +4,13 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-12 · UI · `?preview-settings` wins over `open=settings:<Page>`
+
+- **Symptom:** `?preview-settings&open=settings:Telemetry` opened the sheet on General, so the deep link looked broken.
+- **Cause:** App's preview effect for `preview-settings` calls `setSettingsInitialPage('General')` after the `open` effect, so the hard-coded page wins.
+- **Fix:** use `?open=settings:Telemetry` alone for a deep link; add `preview-settings` only when any page will do.
+- **Avoid:** when choosing a demo URL, never combine the two flags.
+
 ## 2026-12-12 · UI · Two update controls became one pill, and the app update must not hide behind the agents
 
 - **What the owner asked for:** one top-right pill showing the app update and every coding agent, with a count and one popover; the separate app-update badge and agent-update button were two controls.

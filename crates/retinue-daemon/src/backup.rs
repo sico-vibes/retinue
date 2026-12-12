@@ -181,6 +181,9 @@ fn exportable_setting(key: &str, value: &Value) -> bool {
         // Consent to read the coding agents' sign-ins never travels: the owner
         // gives it again on the new machine.
         || lower.starts_with("usage.")
+        // Telemetry is an egress, so a restored backup must not turn it on.
+        // The install id is not a setting and never travels anyway.
+        || lower.starts_with("telemetry.")
         // Which coding agents are switched off belongs to this machine's installs.
         || lower.starts_with("runtimes.")
         // Phase C: the owner's own computer is this machine's, switched on here and
@@ -982,6 +985,13 @@ async fn import(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
         }
     };
 
+    // 12 December 2026: telemetry is an experimental development aid and never
+    // travels. A document that names the switch restores it off, and clears the
+    // local queue and backoff with it.
+    if contents["settings"].as_object().is_some_and(|settings| settings.contains_key("telemetry.enabled")) {
+        crate::telemetry::disable_for_restore(st);
+    }
+
     // Place the staged skills now the transaction has committed.
     let mut skills_imported = 0u64;
     for skill in &staged {
@@ -1095,6 +1105,9 @@ mod tests {
         assert!(!exportable_setting("proposal.autoMerge", &json!({"c:/work/project": true})), "auto-merge names this machine's folders");
         assert!(!exportable_setting("experimental.notBoolean", &json!("yes")));
         assert!(!exportable_setting("model_catalog_cache", &json!([])));
+        // 12 December 2026: telemetry is an egress, so a restored backup must
+        // never turn it on, and its install id is not a setting at all.
+        assert!(!exportable_setting("telemetry.enabled", &json!(true)));
     }
 
     #[test]
@@ -1242,6 +1255,37 @@ mod tests {
         assert!(!error.1.message.is_empty(), "the failure is reported, not swallowed: {}", error.1.message);
         drop(st);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 12 December 2026: telemetry is an experimental development aid, off by
+    /// default. A document that names it on must not turn it on.
+    #[tokio::test]
+    async fn an_import_never_turns_telemetry_on() {
+        let (st, _events) = crate::phase2a_tests::state();
+        let document = build_document(json!({
+            "bots": [], "memory": [], "skills": [], "automations": [], "customModels": [],
+            "settings": {"telemetry.enabled": true}
+        })).unwrap();
+        let preview = st.backup_previews.store(document);
+        let reply = crate::dispatch(&st, "backup.import", json!({"previewId": preview})).await.unwrap();
+        assert_ne!(st.db.settings().unwrap()["telemetry.enabled"], true, "an import cannot turn telemetry on: {reply}");
+    }
+
+    /// A restore from a backup that had the switch on leaves it off, and clears
+    /// the local queue with it.
+    #[tokio::test]
+    async fn a_backup_restore_turns_telemetry_off() {
+        let (st, _events) = crate::phase2a_tests::state();
+        st.db.set_setting("telemetry.enabled", &json!(true)).unwrap();
+        st.db.telemetry_enqueue("mcp.send_message", "ok", 1, None, None).unwrap();
+        let document = build_document(json!({
+            "bots": [], "memory": [], "skills": [], "automations": [], "customModels": [],
+            "settings": {"telemetry.enabled": true}
+        })).unwrap();
+        let preview = st.backup_previews.store(document);
+        let reply = crate::dispatch(&st, "backup.import", json!({"previewId": preview})).await.unwrap();
+        assert_eq!(st.db.settings().unwrap()["telemetry.enabled"], false, "a restore with it on leaves it off: {reply}");
+        assert_eq!(st.db.telemetry_count().unwrap(), 0, "the restored switch clears the queue");
     }
 
     /// Reliability audit, item 10: an import takes a verified copy of the database

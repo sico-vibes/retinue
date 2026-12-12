@@ -25,6 +25,11 @@ use tokio::{
 use uuid::Uuid;
 
 const STDERR_TAIL_LIMIT: usize = 8 * 1024;
+/// 12 December 2026: a cold Claude on a loaded machine may take far longer
+/// than 8 s to answer its resume probe. T3 Code gives Claude's boot five
+/// minutes; two minutes keeps the conversation's context instead of falling
+/// back to a fresh session on a busy host.
+const STARTUP_RESUME_TIMEOUT: StdDuration = StdDuration::from_secs(120);
 /// How long an idle Claude Code process has to answer the free context request
 /// used as its liveness probe (10 December 2026, reliability item 4). The probe
 /// sends no prompt and costs no provider tokens.
@@ -1023,7 +1028,7 @@ impl ClaudeAdapter {
                     "Claude resume probe could not be sent: {error}"
                 )));
             }
-            match tokio::time::timeout(StdDuration::from_secs(8), resume_ready_rx).await {
+            match tokio::time::timeout(STARTUP_RESUME_TIMEOUT, resume_ready_rx).await {
                 Ok(Ok(Ok(()))) => {}
                 Ok(Ok(Err(error))) => {
                     let _ = conn.process_tree.terminate();

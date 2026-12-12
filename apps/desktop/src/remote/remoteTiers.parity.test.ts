@@ -59,7 +59,12 @@ function bodyOf(source: string, signature: string): string {
 }
 
 function dispatchBody(source: string): string {
-  return bodyOf(source, 'async fn dispatch(')
+  // 12 December 2026: every RPC is measured for opt-in telemetry, so the
+  // wrapper `dispatch` calls `dispatch_inner`; the match arms moved there. The
+  // extractor follows the arms instead of going stale.
+  return source.includes('async fn dispatch_inner(')
+    ? bodyOf(source, 'async fn dispatch_inner(')
+    : bodyOf(source, 'async fn dispatch(')
 }
 
 function parseDispatch(source: string): ParsedDispatch {

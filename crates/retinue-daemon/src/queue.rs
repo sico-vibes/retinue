@@ -417,7 +417,7 @@ pub async fn send_now(st: &AppState, p: Value) -> Result<Value, DispatchError> {
                 // A timeout or a vanished process may already have delivered the
                 // text: follow the existing ambiguous-send rule and never requeue
                 // it silently.
-                if matches!(error, retinue_agent_core::AdapterError::Timeout | retinue_agent_core::AdapterError::Process(_)) {
+                if matches!(error, retinue_agent_core::AdapterError::Timeout | retinue_agent_core::AdapterError::StepTimedOut(_) | retinue_agent_core::AdapterError::Process(_)) {
                     let _ = st.db.queue_mark_failed_ambiguous(id, retinue_storage::QUEUE_AMBIGUOUS_ERROR);
                     st.queue.mark_paused(session_id);
                     emit_changed(st, session_id).await;

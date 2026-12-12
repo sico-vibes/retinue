@@ -4,10 +4,10 @@ import { startAtLoginLabel } from './platformCopy'
 // group heading on that page, which the sheet scrolls to and flashes. Keep the
 // `group` strings equal to the `SettingsGroup title` values in SettingsSheet.
 
-export type SettingsPageName = 'General' | 'Appearance' | 'Chat' | 'Speech' | 'Keyboard' | 'Companion' | 'Agents' | 'Accounts' | 'Providers' | 'Manager' | 'Approvals' | 'Memory' | 'Skills' | 'Remote' | 'Machines' | 'Connections' | 'Computer' | 'Secrets' | 'Connectors' | 'Vault' | 'Channels' | 'Web' | 'Updates' | 'Backup' | 'Health' | 'About'
+export type SettingsPageName = 'General' | 'Appearance' | 'Chat' | 'Speech' | 'Keyboard' | 'Companion' | 'Agents' | 'Accounts' | 'Providers' | 'Manager' | 'Approvals' | 'Memory' | 'Skills' | 'Remote' | 'Machines' | 'Connections' | 'Computer' | 'Secrets' | 'Connectors' | 'Vault' | 'Channels' | 'Web' | 'Updates' | 'Backup' | 'Health' | 'Telemetry' | 'About'
 
 /** The page list, for anything that has to validate an incoming page name. */
-export const SETTINGS_PAGE_NAMES: readonly SettingsPageName[] = ['General', 'Appearance', 'Chat', 'Speech', 'Keyboard', 'Companion', 'Agents', 'Accounts', 'Providers', 'Manager', 'Approvals', 'Memory', 'Skills', 'Remote', 'Machines', 'Connections', 'Computer', 'Secrets', 'Connectors', 'Vault', 'Channels', 'Web', 'Updates', 'Backup', 'Health', 'About']
+export const SETTINGS_PAGE_NAMES: readonly SettingsPageName[] = ['General', 'Appearance', 'Chat', 'Speech', 'Keyboard', 'Companion', 'Agents', 'Accounts', 'Providers', 'Manager', 'Approvals', 'Memory', 'Skills', 'Remote', 'Machines', 'Connections', 'Computer', 'Secrets', 'Connectors', 'Vault', 'Channels', 'Web', 'Updates', 'Backup', 'Health', 'Telemetry', 'About']
 
 /**
  * The page out of an open-settings event payload (C13): a known page name, or
@@ -36,6 +36,9 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { page: 'General', group: 'Work', label: 'Keep this computer awake', keywords: 'sleep power idle' },
   { page: 'General', group: 'Work', label: 'Resume after usage limits', keywords: 'quota reset continue limit' },
   { page: 'General', group: 'Work', label: 'Automatic retry', keywords: 'overloaded rate limit continue' },
+  { page: 'Telemetry', group: 'Usage data', label: 'Send anonymous usage data', keywords: 'telemetry privacy analytics opt in share counts' },
+  { page: 'Telemetry', group: 'Usage data', label: 'Install id', keywords: 'telemetry uuid reset identity' },
+  { page: 'Telemetry', group: 'Usage data', label: 'Exactly what would be sent', keywords: 'telemetry queue events clear see' },
   { page: 'General', group: 'Usage', label: 'Usage bar', keywords: 'quota plan limits bottom window' },
   { page: 'General', group: 'Usage', label: 'Usage tips', keywords: 'quota limit notice' },
   { page: 'General', group: 'Usage', label: 'Read sign-ins for usage', keywords: 'usage quota credentials claude opencode limits' },

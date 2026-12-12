@@ -18,6 +18,9 @@ pub(crate) fn validate_setting(k: &str, value: &Value) -> Result<Value, Dispatch
     if k == "conversations.autoTitle" && !value.is_boolean() { return Err(derr("invalid_argument", "conversations.autoTitle requires a JSON boolean", StatusCode::BAD_REQUEST)); }
     // 28 November 2026 (orchestration): whether the window shows the model's thinking.
     if k == "chat.showThinking" && !value.is_boolean() { return Err(derr("invalid_argument", "chat.showThinking requires a JSON boolean", StatusCode::BAD_REQUEST)); }
+    // 12 December 2026: the opt-in telemetry switch. Off unless the owner turns
+    // it on; never from a remote device, chat or Full access.
+    if k == "telemetry.enabled" && !value.is_boolean() { return Err(derr("invalid_argument", "telemetry.enabled requires a JSON boolean", StatusCode::BAD_REQUEST)); }
     // The lane list's shape lives in storage, so a backup restore and this path agree.
     if k == "orchestrator.lanes" {
         return retinue_storage::validate_lanes(value).map_err(|_| derr("invalid_argument", "orchestrator.lanes must be {\"version\":1,\"lanes\":[...]}: at most 20 lanes, each an employee or a coding agent with a model", StatusCode::BAD_REQUEST));

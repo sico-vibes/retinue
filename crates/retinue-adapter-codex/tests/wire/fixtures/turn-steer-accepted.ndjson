@@ -2,7 +2,7 @@
 {"dir":"in","msg":{"id":"<masked>","jsonrpc":"2.0","method":"initialize","params":{"capabilities":{"experimentalApi":true},"clientInfo":{"name":"Retinue","version":"0.1.0"}}},"t":0}
 {"dir":"out","msg":{"id":"1","jsonrpc":"2.0","result":{"serverInfo":{"name":"fake","version":"1"}}},"t":1}
 {"dir":"in","msg":{"jsonrpc":"2.0","method":"initialized","params":{}},"t":2}
-{"dir":"in","msg":{"id":"<masked>","jsonrpc":"2.0","method":"thread/start","params":{"approvalPolicy":"on-request","cwd":"<masked>","sandbox":"workspace-write"}},"t":2}
+{"dir":"in","msg":{"id":"<masked>","jsonrpc":"2.0","method":"thread/start","params":{"approvalPolicy":"on-request","cwd":"<masked>","sandbox":"workspace-write","config":{"tools.update_plan.enabled":true}}},"t":2}
 {"dir":"out","msg":{"id":"2","jsonrpc":"2.0","result":{"model":"model-default","reasoningEffort":"low","serviceTier":null,"thread":{"id":"thread-1"}}},"t":2}
 {"dir":"in","msg":{"id":"<masked>","jsonrpc":"2.0","method":"turn/start","params":{"input":[{"text":"hello","type":"text"}],"threadId":"<masked>"}},"t":3}
 {"dir":"out","msg":{"id":"3","jsonrpc":"2.0","result":{"turn":{"id":"turn-1"}}},"t":3}
