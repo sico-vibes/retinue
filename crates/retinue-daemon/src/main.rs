@@ -12,7 +12,7 @@ use retinue_adapter_acp::AcpAdapter;
 use retinue_adapter_claude::ClaudeAdapter;
 use retinue_adapter_codex::CodexAdapter;
 use retinue_agent_core::{
-    AgentAdapter, AgentEvent, ApprovalMode, ContextChangeReason, ExecOptions, ModelSwitch, NewSessionRequest, PLAN_ITEMS_LIMIT, PromptAttachment, PromptRequest, ResumeSessionRequest, RuntimeSpec,
+    AgentAdapter, AgentEvent, ApprovalMode, ContextChangeReason, ExecOptions, Liveness, ModelSwitch, NewSessionRequest, PLAN_ITEMS_LIMIT, PromptAttachment, PromptRequest, ResumeSessionRequest, RuntimeSpec,
     SessionHandle, SteerOutcome, SteerRequest,
 };
 use retinue_protocol::{
@@ -242,6 +242,24 @@ struct AppState {
     adapters: Arc<Adapters>,
     sessions: Arc<Mutex<HashMap<String, ActiveSession>>>,
     active_turns: Arc<Mutex<HashMap<String, String>>>,
+    /// P-03 (10 December 2026): one wake for an idle event forwarder when a turn
+    /// is admitted to `active_turns`, so it can sleep on its channel instead of
+    /// polling the session's SQLite state every 100 ms. `notify_waiters` wakes
+    /// every forwarder that is currently asleep; each re-reads its own session.
+    turn_admitted: Arc<tokio::sync::Notify>,
+    /// 10 December 2026 (reliability item 7): a stop was recorded for a session.
+    /// A setup step waits on this (and re-reads the state) instead of polling the
+    /// session row every 100 ms; every write of `cancelling` and every entry in
+    /// `starting_cancels` notifies it.
+    session_cancelled: Arc<tokio::sync::Notify>,
+    /// 10 December 2026 (reliability item 15): the setup steps' time limit, per
+    /// state rather than a process-wide static, so a test that shortens it cannot
+    /// leak into a test running at the same time. Zero means `project_setup::LIMIT`.
+    project_setup_limit_ms: Arc<std::sync::atomic::AtomicU64>,
+    /// 10 December 2026 (reliability item 7): a conversation deletion was
+    /// scheduled, so the delete timer re-reads the next deadline instead of a
+    /// 250 ms sweep. The receiver lives in `delete_loop`.
+    delete_armed: Arc<tokio::sync::mpsc::UnboundedSender<()>>,
     denied_turns: Arc<Mutex<HashSet<String>>>,
     accepted_turns: Arc<Mutex<HashSet<String>>>,
     session_gates: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
@@ -844,6 +862,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         codex: Arc::new(CodexAdapter::default()),
         claude: Arc::new(ClaudeAdapter::default()),
     });
+    let (delete_armed, delete_waits) = tokio::sync::mpsc::unbounded_channel();
     let st = AppState {
         token: Arc::new(token.clone()),
         started: Instant::now(),
@@ -855,6 +874,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         adapters,
         sessions: Arc::new(Mutex::new(HashMap::new())),
         active_turns: Arc::new(Mutex::new(HashMap::new())),
+        turn_admitted: Arc::new(tokio::sync::Notify::new()),
+        session_cancelled: Arc::new(tokio::sync::Notify::new()),
+        project_setup_limit_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        delete_armed: Arc::new(delete_armed),
         denied_turns: Arc::new(Mutex::new(HashSet::new())),
         accepted_turns: Arc::new(Mutex::new(HashSet::new())),
         session_gates: Arc::new(Mutex::new(HashMap::new())),
@@ -987,7 +1010,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // background, in the same order, so each guarantee the comments describe
     // still holds.
     let after_ready = st.clone();
-    tokio::spawn(async move { resume_after_ready(after_ready).await; });
+    tokio::spawn(async move { resume_after_ready(after_ready, delete_waits).await; });
     let shutdown = st.stopping.clone();
     tokio::select! {r=axum::serve(listener,app.into_make_service_with_connect_info::<SocketAddr>()).with_graceful_shutdown(async move{shutdown.notified().await}).into_future()=>r?,_=tokio::signal::ctrl_c()=>{},_= &mut parent_gone=>{}}
     // Remove Retinue's own UPnP mapping before the process exits, so no router
@@ -1029,12 +1052,38 @@ async fn settle_previous_process(st: &AppState) {
     retry::reconcile_restart(st).await;
 }
 
+/// Finish a scheduled conversation deletion when its 8-second Undo deadline
+/// passes. The loop sleeps until the earliest stored deadline (or a 60 s
+/// fallback) and is woken at once when `session.delete.schedule` stores a new
+/// one. `experiments::delete_due` reads the due rows itself, so a late wake only
+/// means a late delete, never a lost one.
+async fn delete_loop(st: AppState, mut armed: tokio::sync::mpsc::UnboundedReceiver<()>) {
+    loop {
+        let next = st.db.next_session_delete_deadline().unwrap_or(None);
+        let now = Utc::now().timestamp_millis();
+        let wait = next
+            .map(|deadline| std::time::Duration::from_millis(deadline.saturating_sub(now).clamp(0, 60_000) as u64))
+            .unwrap_or(std::time::Duration::from_secs(60));
+        let notified = armed.recv();
+        tokio::pin!(notified);
+        tokio::select! {
+            _ = tokio::time::sleep(wait) => {}
+            // A new schedule: recompute, because it may be sooner than the sleep.
+            _ = &mut notified => continue,
+            _ = st.stopping.notified() => break,
+        }
+        experiments::delete_due(&st).await;
+        // A delete that could not finish keeps its due row; do not spin on it.
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+}
+
 /// 20 November 2026: the start-up work the window's first requests do not need.
 /// It runs once the ready line is out, in the same order it ran in before, so
 /// every guarantee the comments describe still holds. Everything that reconciles
 /// state left by the previous process stays *before* the ready line instead (see
 /// `run`): it would read fresh work as a leftover of the restart.
-async fn resume_after_ready(st: AppState) {
+async fn resume_after_ready(st: AppState, delete_waits: tokio::sync::mpsc::UnboundedReceiver<()>) {
     // Wave 2: the folders this wave keeps its disposables in are swept of old
     // files. Age-based, so nothing this process just wrote is touched.
     scratch::prune(&st);
@@ -1061,6 +1110,11 @@ async fn resume_after_ready(st: AppState) {
     tokio::spawn(browser::sweep_loop(st.clone()));
     tokio::spawn(quota_poll_loop(st.clone(), st.events.subscribe()));
     tokio::spawn(queue::due_loop(st.clone()));
+    // 10 December 2026 (reliability items 4 and 7): an idle conversation's
+    // provider process is probed for free once a minute and retired after half an
+    // hour without a turn; the next prompt reopens it with resume.
+    tokio::spawn(sessions::liveness_loop(st.clone()));
+    tokio::spawn(sessions::idle_sweep_loop(st.clone()));
     tokio::spawn(automations::sweep_loop(st.clone()));
     // Phase 2: pending generated images are looked for every two seconds, so a
     // file that lands after its turn ended still reaches the transcript.
@@ -1070,11 +1124,11 @@ async fn resume_after_ready(st: AppState) {
     // seconds for as long as a client is watching that conversation.
     let preview_state = st.clone();
     tokio::spawn(async move { preview::sweep_loop(preview_state).await; });
-    let deletion_state = st.clone();
-    tokio::spawn(async move {
-        let mut interval = tokio::time::interval(std::time::Duration::from_millis(250));
-        loop { interval.tick().await; experiments::delete_due(&deletion_state).await; }
-    });
+    // 10 December 2026 (reliability item 7): the 8-second Undo delete waits on
+    // its own deadline (and a wake from `session.delete.schedule`) instead of a
+    // 250 ms sweep. A delete left by the previous process is due at boot, so the
+    // first iteration runs at once; shutdown finishes the rest.
+    tokio::spawn(delete_loop(st.clone(), delete_waits));
     let discovery_state = st.clone();
     tokio::spawn(async move {
         if refresh_runtime_discovery(&discovery_state, discover_enabled(&discovery_state)).await.is_err() {

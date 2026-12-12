@@ -4592,6 +4592,20 @@ impl Storage {
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         Ok(c.query_row("SELECT state FROM sessions WHERE id=?1", [id], |r| r.get(0)).optional()?)
     }
+    /// 10 December 2026 (reliability item 7): conversations that have not changed
+    /// since `cutoff` (RFC 3339, the same millisecond form every session write
+    /// uses) and have no turn running. The daemon closes their provider handles
+    /// after the idle limit; the row keeps its words and provider session, so the
+    /// next prompt resumes it.
+    pub fn session_ids_idle_before(&self, cutoff: &str) -> Result<Vec<String>, StorageError> {
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        let mut q = c.prepare(
+            "SELECT id FROM sessions WHERE archived=0 AND state IN ('idle','closed','error','failed','completed','cancelled','limited') AND updated_at < ?1 ORDER BY updated_at",
+        )?;
+        let ids = q.query_map([cutoff], |r| r.get(0))?.collect::<Result<Vec<_>, _>>()?;
+        Ok(ids)
+    }
+
     /// The few session fields the recovery hooks decide with. Reading them must
     /// not load the conversation: a turn-end hook asks only what kind of session
     /// this is, which provider runs it and whether it is archived. The scalar
@@ -7412,9 +7426,10 @@ impl Storage {
                 },
                 failure_class.filter(|class| matches!(*class, "provider_error" | "permission_denied" | "cancelled" | "timeout" | "budget_stop" | "config_unsupported" | "other")),
                 // `failure_class_v2` has no CHECK constraint, so the classes
-                // added after the original column (`context`, and the
-                // `unauthenticated` class for an expired CLI sign-in) live here.
-                failure_class.filter(|class| matches!(*class, "context" | "unauthenticated"))
+                // added after the original column (`context`, the
+                // `unauthenticated` class for an expired CLI sign-in, and
+                // `process_error` for a provider process that died) live here.
+                failure_class.filter(|class| matches!(*class, "context" | "unauthenticated" | "process_error"))
             ],
         )?;
         if matches!(state, "completed" | "error" | "cancelled") {
@@ -9128,7 +9143,7 @@ fn valid_usage_tip_dismissals(value: &Value) -> bool {
 /// One conversation's messages, oldest first, as the session DTO carries them.
 const SESSION_MESSAGES_SQL: &str = "SELECT json_object('id',id,'turnId',turn_id,'sequence',sequence,'role',role,'content',content,'createdAt',created_at,'attachments',json_extract(data,'$.attachments'),'meta',json_extract(data,'$.meta'),'references',json_extract(data,'$.references'),'reactions',json(COALESCE((SELECT json_group_array(emoji) FROM (SELECT emoji FROM message_reactions mr WHERE mr.session_id=messages.session_id AND mr.message_id=messages.id ORDER BY CASE emoji WHEN '👍' THEN 0 WHEN '👎' THEN 1 WHEN '❤️' THEN 2 WHEN '😂' THEN 3 WHEN '🎉' THEN 4 ELSE 5 END)), '[]'))) FROM messages WHERE session_id=?1 ORDER BY sequence";
 /// One conversation's turns, oldest first, with the failure a turn's own event recorded.
-const SESSION_TURNS_SQL: &str = "SELECT json_object('id',t.id,'state',t.state,'createdAt',t.created_at,'completedAt',t.completed_at,'recoveryHandled',json(CASE WHEN json_extract(t.data,'$.recoveryHandled')=1 THEN 'true' ELSE 'false' END),'failureClass',COALESCE(t.failure_class_v2,t.failure_class),'failureMessage',CASE COALESCE(t.failure_class_v2,t.failure_class) WHEN 'context' THEN 'Context window is full. Start a new conversation.' WHEN 'timeout' THEN 'The provider stopped making progress before the turn completed.' WHEN 'permission_denied' THEN 'A required permission was denied.' WHEN 'cancelled' THEN 'The turn was cancelled.' WHEN 'budget_stop' THEN 'The turn stopped because an applicable budget was reached.' WHEN 'config_unsupported' THEN 'Requested execution settings were unsupported.' WHEN 'provider_error' THEN 'The provider reported a turn error.' WHEN 'other' THEN 'The turn could not be completed.' ELSE NULL END,'delivery',json_extract(t.data,'$.delivery'),'plan',json(json_extract(t.data,'$.plan'))) FROM turns t WHERE t.session_id=?1 ORDER BY t.created_at";
+const SESSION_TURNS_SQL: &str = "SELECT json_object('id',t.id,'state',t.state,'createdAt',t.created_at,'completedAt',t.completed_at,'recoveryHandled',json(CASE WHEN json_extract(t.data,'$.recoveryHandled')=1 THEN 'true' ELSE 'false' END),'failureClass',COALESCE(t.failure_class_v2,t.failure_class),'failureMessage',CASE COALESCE(t.failure_class_v2,t.failure_class) WHEN 'context' THEN 'Context window is full. Start a new conversation.' WHEN 'timeout' THEN 'The provider stopped making progress before the turn completed.' WHEN 'permission_denied' THEN 'A required permission was denied.' WHEN 'cancelled' THEN 'The turn was cancelled.' WHEN 'budget_stop' THEN 'The turn stopped because an applicable budget was reached.' WHEN 'config_unsupported' THEN 'Requested execution settings were unsupported.' WHEN 'provider_error' THEN 'The provider reported a turn error.' WHEN 'process_error' THEN 'The coding agent stopped unexpectedly.' WHEN 'other' THEN 'The turn could not be completed.' ELSE NULL END,'delivery',json_extract(t.data,'$.delivery'),'plan',json(json_extract(t.data,'$.plan'))) FROM turns t WHERE t.session_id=?1 ORDER BY t.created_at";
 /// One conversation's tool rows, oldest first; a bounded page appends its own turn filter.
 const TOOL_ROWS_SQL: &str = "SELECT json_object('id',id,'sessionId',session_id,'turnId',turn_id,'kind',json_extract(data,'$.kind'),'title',json_extract(data,'$.title'),'state',state,'startedAt',json_extract(data,'$.startedAt'),'completedAt',json_extract(data,'$.completedAt'),'parentToolCallId',json_extract(data,'$.parentToolCallId'),'detail',json(COALESCE(json_extract(data,'$.detail'),'{}'))) FROM tool_calls WHERE session_id=?1";
 /// One conversation's file changes, oldest first.
@@ -14144,3 +14159,4 @@ mod session_page_tests {
         assert!(db.tool_detail("other", "tool-3").is_err(), "the tool call is read inside its own conversation");
     }
 }
+

@@ -100,6 +100,26 @@ fn update(id: &str, change: impl FnOnce(&mut Job)) -> bool {
 
 fn cancelled(id: &str) -> bool { job(id).is_some_and(|job| job.cancelled) }
 
+/// 10 December 2026 (reliability item 7): stops wake the clone's own wait
+/// instead of it reading the job list every 100 ms. Globals are the process's,
+/// exactly like `jobs()` above.
+fn cancel_wake() -> &'static tokio::sync::Notify {
+    static WAKE: OnceLock<tokio::sync::Notify> = OnceLock::new();
+    WAKE.get_or_init(tokio::sync::Notify::new)
+}
+
+/// Waits until this clone is cancelled, and returns at once when it already is.
+async fn wait_cancelled(id: &str) {
+    loop {
+        if cancelled(id) { return; }
+        let notified = cancel_wake().notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if cancelled(id) { return; }
+        notified.await;
+    }
+}
+
 fn invalid(message: &str) -> DispatchError {
     derr("invalid_argument", message, StatusCode::BAD_REQUEST)
 }
@@ -199,6 +219,7 @@ fn cancel(p: &Value) -> Result<Value, DispatchError> {
     let Some(found) = job(id) else { return Err(derr("not_found", "That clone is not running.", StatusCode::NOT_FOUND)) };
     if found.state != "running" { return Ok(json!({"job": found.to_json()})); }
     update(id, |job| job.cancelled = true);
+    cancel_wake().notify_waiters();
     if let Some(pid) = found.pid { kill_tree(Some(pid)); }
     Ok(json!({"job": job(id).map(|job| job.to_json()).unwrap_or_else(|| found.to_json())}))
 }
@@ -229,10 +250,23 @@ async fn run(st: AppState, job: Job, name: String) {
         let ms = CLONE_DELAY_MS.load(std::sync::atomic::Ordering::SeqCst);
         if ms > 0 {
             let until = Instant::now() + Duration::from_millis(ms);
-            while Instant::now() < until {
-                if cancelled(&job.id) { finish(&st, &job, "cancelled", None, Value::Null, true).await; return; }
-                tokio::time::sleep(Duration::from_millis(25)).await;
-            }
+            let wait = async {
+                loop {
+                    if cancelled(&job.id) { return; }
+                    let left = until.saturating_duration_since(Instant::now());
+                    if left.is_zero() { return; }
+                    let notified = cancel_wake().notified();
+                    tokio::pin!(notified);
+                    notified.as_mut().enable();
+                    if cancelled(&job.id) { return; }
+                    tokio::select! {
+                        _ = &mut notified => {}
+                        _ = tokio::time::sleep(left) => return,
+                    }
+                }
+            };
+            wait.await;
+            if cancelled(&job.id) { finish(&st, &job, "cancelled", None, Value::Null, true).await; return; }
         }
     }
     if cancelled(&job.id) { finish(&st, &job, "cancelled", None, Value::Null, true).await; return; }
@@ -281,12 +315,7 @@ async fn clone(job: &Job) -> CloneOutcome {
     }
     let (stdout, stderr) = (tokio::spawn(read_all(child.stdout.take())), tokio::spawn(read_all(child.stderr.take())));
     let id = job.id.clone();
-    let watch = async {
-        loop {
-            if cancelled(&id) { return; }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    };
+    let watch = wait_cancelled(&id);
     let outcome = tokio::select! {
         status = child.wait() => match status {
             Ok(status) if status.success() => CloneOutcome::Done,

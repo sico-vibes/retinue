@@ -87,6 +87,8 @@ pub const METHODS: &[MethodUse] = &[
     MethodUse { method: "turn/interrupt", direction: Direction::Send, at: "src/lib.rs:1808" },
     MethodUse { method: "model/list", direction: Direction::Send, at: "src/lib.rs:1366" },
     MethodUse { method: "account/rateLimits/read", direction: Direction::Send, at: "src/lib.rs:1416" },
+    // The free liveness probe (10 December 2026, reliability item 4).
+    MethodUse { method: "thread/list", direction: Direction::Send, at: "src/lib.rs:1852" },
     // The one notification Retinue sends, after `initialize`.
     MethodUse { method: "initialized", direction: Direction::SendNotification, at: "src/lib.rs:1350,1413" },
     // Requests the CLI sends: a question, an MCP tool the owner must allow, and

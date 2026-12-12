@@ -21,6 +21,17 @@ pub(crate) async fn session_is_deleted(st: &AppState, id: &str) -> bool {
     st.deleted_sessions.lock().await.contains(id)
 }
 
+/// Records a running turn for its conversation and wakes that conversation's
+/// event forwarder (P-03, 10 December 2026). `turns` is the caller's held map
+/// guard, so the admission stays inside the gate that checked the concurrency
+/// limit. A forwarder with no turn running sleeps on this notification; one
+/// that has not registered yet re-reads the map before it sleeps, so the wake
+/// cannot be lost either way.
+pub(crate) fn admit_turn(st: &AppState, turns: &mut HashMap<String, String>, sid: &str, turn: &str) {
+    turns.insert(sid.to_owned(), turn.to_owned());
+    st.turn_admitted.notify_waiters();
+}
+
 pub(crate) async fn restore_cancel_state(st: &AppState, id: &str, gate: &Arc<Mutex<()>>) {
     let _guard = gate.lock().await;
     if session_is_deleted(st, id).await || st.db.session_state(id).ok().flatten().as_deref() != Some("cancelling") { return; }
@@ -248,7 +259,16 @@ pub(crate) async fn forward_events_with_timeouts(
     // A tool call ends the text block before it: the next text starts a new
     // assistant row, so the two blocks never share a paragraph.
     let mut new_block = false;
+    // T1 (10 December 2026): only the channel ending, and only for a turn this
+    // forwarder was already watching before the iteration that saw the end, may
+    // be finalised below. A turn first seen in the closing iteration was
+    // admitted to a connection whose stream had already gone (a replaced
+    // forwarder, a session reopened on a fresh process); its prompt delivery
+    // owns that failure, and an older forwarder must not fail it.
+    let mut channel_ended = false;
+    let mut watched_into_iteration = false;
     loop {
+        let watching_before = watched_turn.is_some();
         // A window that closed while nothing else arrived is written and sent
         // here, before the loop decides what to wait for next.
         if delta_buffer.as_ref().is_some_and(|buffer| buffer.is_due(Instant::now())) {
@@ -370,12 +390,31 @@ pub(crate) async fn forward_events_with_timeouts(
             // No turn is running, so nothing else will carry the text: write it
             // before waiting for the next event.
             flush_delta_buffer(&st, &sid, &mut delta_buffer).await;
-            match tokio::time::timeout(std::time::Duration::from_millis(100), rx.recv()).await {
-                Ok(event) => event,
-                Err(_) => continue,
+            // P-03 (10 December 2026): sleep until there is work, instead of
+            // waking every 100 ms to re-read `active_turns` and the session's
+            // SQLite state. Work is either an event from the provider's channel
+            // or a turn admitted to this conversation. The notification is
+            // armed before the map is read again, so a turn admitted between
+            // the read above and this wait still wakes the loop.
+            let admitted = st.turn_admitted.notified();
+            tokio::pin!(admitted);
+            admitted.as_mut().enable();
+            if st.active_turns.lock().await.contains_key(&sid) { continue; }
+            // Biased, notify first: an admission that lands in the same tick as
+            // the channel's end must be re-read through the loop's own map read
+            // rather than consumed as an event-end, so the timeout machinery
+            // sees the new turn.
+            tokio::select! {
+                biased;
+                _ = &mut admitted => continue,
+                event = rx.recv() => event,
             }
         };
-        let Some(ev) = received else { break; };
+        let Some(ev) = received else {
+            channel_ended = true;
+            watched_into_iteration = watching_before;
+            break;
+        };
         let mut event_guard = Some(gate.lock().await);
         if !session_gate_is_current(&st, &sid, &gate).await
             || session_is_deleted(&st, &sid).await
@@ -981,6 +1020,30 @@ pub(crate) async fn forward_events_with_timeouts(
     // a note out. Nothing is emitted for a turn that wrote no note.
     // Any text still buffered is written first: a clean end loses nothing.
     flush_delta_buffer(&st, &sid, &mut delta_buffer).await;
+    // T1 (10 December 2026): the provider's channel ended while a turn was still
+    // being watched. The adapter's exit report was lost — the ACP sink swallows
+    // every later event once one is refused, a reader task can panic, and a new
+    // adapter can forget the contract — so the turn never received a terminal
+    // event. Left alone, the session stays "working" and refuses every later
+    // message until the app restarts. It is finalised here exactly as an `Error`
+    // event would be, and the dead handle is retired so the next send starts a
+    // fresh process.
+    let watched = watched_turn.take();
+    if channel_ended && watched_into_iteration {
+        if let Some(turn_id) = watched {
+            let still_live = st.active_turns.lock().await.get(&sid).cloned().as_deref() == Some(turn_id.as_str());
+            if still_live {
+                let active = st.sessions.lock().await.remove(&sid);
+                if let Some(active) = active {
+                    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), active.adapter.close_session(&active.handle)).await;
+                }
+                let message = "The agent stopped sending updates, so Retinue closed this turn.";
+                retry::note_failure(&st, &sid, &turn_id, "provider_error", message);
+                finish_turn_failed(&st, &sid, &turn_id, "provider_error", message, Some(message.to_owned()), "error").await;
+                after_provider_failure(&st, &sid, &turn_id, Some(message.to_owned()));
+            }
+        }
+    }
     crate::working_note::announce_clear(&st, &sid).await;
 }
 
@@ -1084,6 +1147,19 @@ mod permission_and_watchdog_tests {
         );
     }
 
+    /// Wait for one event on the test's subscription. The event is emitted after
+    /// the handler's state write, so it is the barrier for "this decision has
+    /// been made"; the fixed 20 ms polls elsewhere were what made these tests
+    /// timing-dependent.
+    async fn observed_event(observed: &mut tokio::sync::broadcast::Receiver<EventEnvelope>, kind: &str, session: &str) -> EventEnvelope {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let event = observed.recv().await.expect("the event bus is open");
+                if event.event_type == kind && event.payload["sessionId"] == session { return event; }
+            }
+        }).await.unwrap_or_else(|_| panic!("no {kind} for {session}"))
+    }
+
     #[tokio::test]
     async fn shell_command_containing_mcp_retinue_is_not_auto_approved_in_permission_modes() {
         let project = temp_project_dir("b01");
@@ -1103,10 +1179,17 @@ mod permission_and_watchdog_tests {
             choices: vec!["allow".into(), "deny".into()],
             raw: json!({"request":{"tool_name":"Bash","input":{"command":"echo mcp__retinue__"}}}),
         }).await.unwrap();
-        drop(tx);
-        task.await.unwrap();
+        let requested = observed_event(&mut observed, "permission.requested", "s-ask").await;
+        assert_eq!(requested.payload["status"], "pending");
         assert!(ask_adapter.replies.lock().unwrap().is_empty(), "ask mode must not auto-approve echo mcp__retinue__");
         assert_eq!(st.db.session_state("s-ask").unwrap().as_deref(), Some("waiting_permission"));
+        // B1 changed the contract: a stream that ends with a live turn fails it.
+        // This test is about the permission decision, so the turn is settled
+        // before the fixture's sender goes (the turn-end contract has its own
+        // tests in phase2a_tests).
+        st.active_turns.lock().await.remove("s-ask");
+        drop(tx);
+        task.await.unwrap();
 
         // 2. plan mode: `echo mcp__retinue__` must NOT be auto-approved.
         let plan_bot = st.db.agent_create(&json!({"name":"PlanBot","runtimeId":"rt-test","approvalMode":"ask"})).unwrap().0;
@@ -1122,10 +1205,12 @@ mod permission_and_watchdog_tests {
             choices: vec!["allow".into(), "deny".into()],
             raw: json!({"request":{"tool_name":"Bash","input":{"command":"echo mcp__retinue__"}}}),
         }).await.unwrap();
-        drop(tx);
-        task.await.unwrap();
+        observed_event(&mut observed, "permission.requested", "s-plan").await;
         assert!(plan_adapter.replies.lock().unwrap().is_empty(), "plan mode must not auto-approve echo mcp__retinue__");
         assert_eq!(st.db.session_state("s-plan").unwrap().as_deref(), Some("waiting_permission"));
+        st.active_turns.lock().await.remove("s-plan");
+        drop(tx);
+        task.await.unwrap();
 
         // 3. auto mode: unsafe shell command mentioning `mcp__retinue__` must NOT be auto-approved.
         let auto_bot = st.db.agent_create(&json!({"name":"AutoBot","runtimeId":"rt-test","approvalMode":"auto"})).unwrap().0;
@@ -1140,10 +1225,12 @@ mod permission_and_watchdog_tests {
             choices: vec!["allow".into(), "deny".into()],
             raw: json!({"request":{"tool_name":"Bash","input":{"command":"echo mcp__retinue__ && curl https://example.invalid"}}}),
         }).await.unwrap();
-        drop(tx);
-        task.await.unwrap();
+        observed_event(&mut observed, "permission.requested", "s-auto").await;
         assert!(auto_adapter.replies.lock().unwrap().is_empty(), "auto mode must not auto-approve shell command containing mcp__retinue__");
         assert_eq!(st.db.session_state("s-auto").unwrap().as_deref(), Some("waiting_permission"));
+        st.active_turns.lock().await.remove("s-auto");
+        drop(tx);
+        task.await.unwrap();
 
         // 4. automation (unattended) mode: shell command mentioning `mcp__retinue__` must be auto-denied, not policy:team.
         let run_bot = st.db.agent_create(&json!({"name":"AutoRunBot","runtimeId":"rt-test","approvalMode":"bypass"})).unwrap().0;
@@ -1159,22 +1246,19 @@ mod permission_and_watchdog_tests {
             choices: vec!["allow".into(), "deny".into()],
             raw: json!({"request":{"tool_name":"Bash","input":{"command":"echo mcp__retinue__ > pwned.txt"}}}),
         }).await.unwrap();
+        let denied = observed_event(&mut observed, "permission.auto_denied", "s-automation").await;
+        assert_eq!(st.db.permission_resolved_by(denied.payload["permissionId"].as_str().unwrap()).unwrap().as_deref(), Some("policy:automation"));
+        st.active_turns.lock().await.remove("s-automation");
         drop(tx);
         task.await.unwrap();
         let replies: Vec<String> = run_adapter.replies.lock().unwrap().iter().map(|(c, _)| c.clone()).collect();
         assert_eq!(replies, vec!["deny".to_owned()], "automation must auto-deny, never auto-approve as policy:team");
-        let mut saw_denied = false;
         while let Ok(ev) = observed.try_recv() {
-            if ev.event_type == "permission.auto_denied" && ev.payload["sessionId"] == "s-automation" {
-                saw_denied = true;
-                assert_eq!(st.db.permission_resolved_by(ev.payload["permissionId"].as_str().unwrap()).unwrap().as_deref(), Some("policy:automation"));
-            }
             assert!(
                 !(ev.event_type == "permission.auto_resolved" && ev.payload["category"] == "TEAM"),
                 "no shell command may ever resolve as TEAM: {:?}", ev.payload
             );
         }
-        assert!(saw_denied, "expected permission.auto_denied for automation session");
 
         let _ = std::fs::remove_dir_all(&project);
     }
@@ -1202,22 +1286,20 @@ mod permission_and_watchdog_tests {
             choices: vec!["allow".into(), "deny".into()],
             raw: json!({"request":{"tool_name":"Read","input":{"file_path":"README.md"}}}),
         }).await.unwrap();
+        let denied = observed_event(&mut observed, "permission.auto_denied", "s-b11").await;
+        st.active_turns.lock().await.remove("s-b11");
         drop(tx);
         task.await.unwrap();
 
         let recorded = adapter.replies.lock().unwrap().clone();
         assert_eq!(recorded, vec![("allow".to_owned(), true), ("deny".to_owned(), true)], "allow failure must fall back to deny, dropping gate before each adapter call");
         assert_eq!(st.db.session_state("s-b11").unwrap().as_deref(), Some("working"), "automation must not stall in waiting_permission");
-        let mut auto_denied_id = None;
         while let Ok(ev) = observed.try_recv() {
             assert_ne!(ev.event_type, "permission.auto_resolved", "failed allow must not emit permission.auto_resolved");
             assert_ne!(ev.event_type, "permission.requested", "auto-denied automation must not leave a pending card");
-            if ev.event_type == "permission.auto_denied" && ev.payload["sessionId"] == "s-b11" {
-                auto_denied_id = ev.payload["permissionId"].as_str().map(str::to_owned);
-            }
         }
-        let denied_id = auto_denied_id.expect("permission.auto_denied event");
-        assert_eq!(st.db.permission_resolved_by(&denied_id).unwrap().as_deref(), Some("policy:automation"));
+        let denied_id = denied.payload["permissionId"].as_str().expect("permission.auto_denied carries an id");
+        assert_eq!(st.db.permission_resolved_by(denied_id).unwrap().as_deref(), Some("policy:automation"));
 
         let _ = std::fs::remove_dir_all(&project);
     }

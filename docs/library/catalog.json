@@ -1,8 +1,8 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "f2308072",
-  "documentCount": 503,
+  "revision": "0cff40bb",
+  "documentCount": 512,
   "assets": [
     {
       "source": "scripts/docs-library.mjs",
@@ -2471,6 +2471,736 @@
         {
           "id": "evidence",
           "text": "Evidence",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/t3code-ui-2026-12/01-settings",
+      "source": "docs/research/t3code-ui-2026-12/01-settings.md",
+      "title": "1. Settings",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "b1e5f1a0afd4e4677471f1b99ad2398953a601c27ac7eca1f552b8d2116e48aa",
+      "headings": [
+        {
+          "id": "what-t3-does",
+          "text": "What T3 does",
+          "level": 2
+        },
+        {
+          "id": "structure-and-navigation",
+          "text": "Structure and navigation",
+          "level": 3
+        },
+        {
+          "id": "search-that-lands-on-a-row-not-a-page",
+          "text": "Search that lands on a row, not a page",
+          "level": 3
+        },
+        {
+          "id": "rows-scope-and-inheritance",
+          "text": "Rows, scope and inheritance",
+          "level": 3
+        },
+        {
+          "id": "sparse-settings",
+          "text": "Sparse settings",
+          "level": 3
+        },
+        {
+          "id": "the-tools-mcp-servers-table-t3code49729",
+          "text": "The Tools / MCP servers table (t3code#49729)",
+          "level": 3
+        },
+        {
+          "id": "keybinding-overrides",
+          "text": "Keybinding overrides",
+          "level": 3
+        },
+        {
+          "id": "what-retinue-does",
+          "text": "What Retinue does",
+          "level": 2
+        },
+        {
+          "id": "structure-and-navigation-1",
+          "text": "Structure and navigation",
+          "level": 3
+        },
+        {
+          "id": "search",
+          "text": "Search",
+          "level": 3
+        },
+        {
+          "id": "rows-and-sparse-settings",
+          "text": "Rows and sparse settings",
+          "level": 3
+        },
+        {
+          "id": "the-connectors-page-retinues-mcp-equivalents",
+          "text": "The Connectors page (Retinue's MCP equivalents)",
+          "level": 3
+        },
+        {
+          "id": "keybindings",
+          "text": "Keybindings",
+          "level": 3
+        },
+        {
+          "id": "concrete-changes-ranked",
+          "text": "Concrete changes, ranked",
+          "level": 2
+        },
+        {
+          "id": "1-make-every-settings-row-a-search-target-value-4-effort-m",
+          "text": "1. Make every settings row a search target (value 4, effort M)",
+          "level": 3
+        },
+        {
+          "id": "2-fold-advanced-and-sparse-rows-and-open-the-fold-on-search-value-3-effort-m",
+          "text": "2. Fold advanced and sparse rows, and open the fold on search (value 3, effort M)",
+          "level": 3
+        },
+        {
+          "id": "3-turn-connectors-into-a-compact-table-value-3-effort-m",
+          "text": "3. Turn Connectors into a compact table (value 3, effort M)",
+          "level": 3
+        },
+        {
+          "id": "4-make-each-keybinding-a-search-target-and-show-its-when-value-3-effort-s",
+          "text": "4. Make each keybinding a search target, and show its when (value 3, effort S)",
+          "level": 3
+        },
+        {
+          "id": "5-scope-and-inheritance-markers-where-they-apply-value-2-effort-m",
+          "text": "5. Scope and inheritance markers, where they apply (value 2, effort M)",
+          "level": 3
+        },
+        {
+          "id": "what-not-to-copy",
+          "text": "What not to copy",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/t3code-ui-2026-12/02-new-conversation",
+      "source": "docs/research/t3code-ui-2026-12/02-new-conversation.md",
+      "title": "2. New conversation",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "a167246fb15001e13e22e14d371564359d5e6fb51294e45910b6e5f43eb51069",
+      "headings": [
+        {
+          "id": "what-t3-does",
+          "text": "What T3 does",
+          "level": 2
+        },
+        {
+          "id": "a-draft-exists-before-a-thread-does",
+          "text": "A draft exists before a thread does",
+          "level": 3
+        },
+        {
+          "id": "the-hero-project-first-then-the-prompt",
+          "text": "The hero: project first, then the prompt",
+          "level": 3
+        },
+        {
+          "id": "model-and-effort-in-the-same-composer",
+          "text": "Model and effort in the same composer",
+          "level": 3
+        },
+        {
+          "id": "the-keyboard-flow",
+          "text": "The keyboard flow",
+          "level": 3
+        },
+        {
+          "id": "the-welcome-page-installs-and-signs-in-to-agents-49783",
+          "text": "The Welcome page installs and signs in to agents (#49783)",
+          "level": 3
+        },
+        {
+          "id": "what-retinue-does",
+          "text": "What Retinue does",
+          "level": 2
+        },
+        {
+          "id": "new-conversation-creates-a-session-immediately",
+          "text": "New conversation creates a session immediately",
+          "level": 3
+        },
+        {
+          "id": "the-empty-conversation",
+          "text": "The empty conversation",
+          "level": 3
+        },
+        {
+          "id": "model-and-effort",
+          "text": "Model and effort",
+          "level": 3
+        },
+        {
+          "id": "project-environment-and-the-send-key",
+          "text": "Project, environment and the send key",
+          "level": 3
+        },
+        {
+          "id": "welcome",
+          "text": "Welcome",
+          "level": 3
+        },
+        {
+          "id": "concrete-changes-ranked",
+          "text": "Concrete changes, ranked",
+          "level": 2
+        },
+        {
+          "id": "1-draft-first-new-conversation-value-5-effort-ml",
+          "text": "1. Draft-first new conversation (value 5, effort M–L)",
+          "level": 3
+        },
+        {
+          "id": "2-ctrlenter-sends-and-moves-to-the-next-thread-value-4-effort-sm",
+          "text": "2. Ctrl+Enter sends and moves to the next thread (value 4, effort S–M)",
+          "level": 3
+        },
+        {
+          "id": "3-put-project-and-environment-in-the-composer-header-value-4-effort-m",
+          "text": "3. Put project and environment in the composer header (value 4, effort M)",
+          "level": 3
+        },
+        {
+          "id": "4-a-welcome-checklist-for-agents-value-3-effort-sm",
+          "text": "4. A Welcome checklist for agents (value 3, effort S–M)",
+          "level": 3
+        },
+        {
+          "id": "5-keyboard-hints-and-a-truthful-send-button-value-3-effort-s",
+          "text": "5. Keyboard hints and a truthful send button (value 3, effort S)",
+          "level": 3
+        },
+        {
+          "id": "what-not-to-copy",
+          "text": "What not to copy",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/t3code-ui-2026-12/03-thinking-chain",
+      "source": "docs/research/t3code-ui-2026-12/03-thinking-chain.md",
+      "title": "3. The thinking chain",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "c3e6709062c6db1ff3c6b3efb895e658d49faefce32e11b9a3f61a584e3a92c7",
+      "headings": [
+        {
+          "id": "what-t3-does",
+          "text": "What T3 does",
+          "level": 2
+        },
+        {
+          "id": "while-it-streams-one-live-line-then-the-work-log",
+          "text": "While it streams: one live line, then the work log",
+          "level": 3
+        },
+        {
+          "id": "after-it-settles-fold-behind-worked-for-48522",
+          "text": "After it settles: fold behind \"Worked for…\" (#48522)",
+          "level": 3
+        },
+        {
+          "id": "previews-bounded-full-detail-fetched-on-demand-48506",
+          "text": "Previews bounded, full detail fetched on demand (#48506)",
+          "level": 3
+        },
+        {
+          "id": "subagents-49751",
+          "text": "Subagents (#49751)",
+          "level": 3
+        },
+        {
+          "id": "what-retinue-does",
+          "text": "What Retinue does",
+          "level": 2
+        },
+        {
+          "id": "thinking-is-one-quiet-line-off-by-default",
+          "text": "Thinking is one quiet line, off by default",
+          "level": 3
+        },
+        {
+          "id": "the-activity-line-is-the-working-line",
+          "text": "The activity line is the working line",
+          "level": 3
+        },
+        {
+          "id": "working-versus-thinking",
+          "text": "Working versus thinking",
+          "level": 3
+        },
+        {
+          "id": "what-is-missing-precisely",
+          "text": "What is missing, precisely",
+          "level": 3
+        },
+        {
+          "id": "concrete-changes-ranked",
+          "text": "Concrete changes, ranked",
+          "level": 2
+        },
+        {
+          "id": "1-fold-each-settled-turn-behind-worked-for-value-5-effort-m",
+          "text": "1. Fold each settled turn behind \"Worked for…\" (value 5, effort M)",
+          "level": 3
+        },
+        {
+          "id": "2-reasoning-preview-in-the-header-full-trace-on-expand-value-4-effort-sm",
+          "text": "2. Reasoning preview in the header, full trace on expand (value 4, effort S–M)",
+          "level": 3
+        },
+        {
+          "id": "3-a-subagent-panel-in-the-rail-value-4-effort-m",
+          "text": "3. A subagent panel in the rail (value 4, effort M)",
+          "level": 3
+        },
+        {
+          "id": "4-extend-the-bounded-output-idea-to-reasoning-value-3-effort-s",
+          "text": "4. Extend the bounded-output idea to reasoning (value 3, effort S)",
+          "level": 3
+        },
+        {
+          "id": "5-keep-retinues-motion-rules-and-say-so-in-the-code-value-2-effort-s",
+          "text": "5. Keep Retinue's motion rules, and say so in the code (value 2, effort S)",
+          "level": 3
+        },
+        {
+          "id": "what-not-to-copy",
+          "text": "What not to copy",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/t3code-ui-2026-12/04-model-visibility",
+      "source": "docs/research/t3code-ui-2026-12/04-model-visibility.md",
+      "title": "4. Model visibility per provider",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "536a6303f4dd6371197f298ab75dff01ebe1f150a695b0e783b27064a4c542c1",
+      "headings": [
+        {
+          "id": "the-short-answer",
+          "text": "The short answer",
+          "level": 2
+        },
+        {
+          "id": "what-t3-does",
+          "text": "What T3 does",
+          "level": 2
+        },
+        {
+          "id": "the-data",
+          "text": "The data",
+          "level": 3
+        },
+        {
+          "id": "the-filtering-precisely",
+          "text": "The filtering, precisely",
+          "level": 3
+        },
+        {
+          "id": "the-settings-ui",
+          "text": "The settings UI",
+          "level": 3
+        },
+        {
+          "id": "where-the-model-list-comes-from",
+          "text": "Where the model list comes from",
+          "level": 3
+        },
+        {
+          "id": "what-retinue-does",
+          "text": "What Retinue does",
+          "level": 2
+        },
+        {
+          "id": "one-catalog-per-runtime-no-visibility-filter",
+          "text": "One catalog per runtime, no visibility filter",
+          "level": 3
+        },
+        {
+          "id": "what-retinue-already-has-that-helps",
+          "text": "What Retinue already has that helps",
+          "level": 3
+        },
+        {
+          "id": "recommended-design-for-retinue",
+          "text": "Recommended design for Retinue",
+          "level": 2
+        },
+        {
+          "id": "the-shape",
+          "text": "The shape",
+          "level": 3
+        },
+        {
+          "id": "where-it-lives-in-settings",
+          "text": "Where it lives in Settings",
+          "level": 3
+        },
+        {
+          "id": "how-the-picker-behaves",
+          "text": "How the picker behaves",
+          "level": 3
+        },
+        {
+          "id": "how-the-phone-sees-it",
+          "text": "How the phone sees it",
+          "level": 3
+        },
+        {
+          "id": "effort-and-risk",
+          "text": "Effort and risk",
+          "level": 3
+        },
+        {
+          "id": "why-this-is-rank-1-in-the-overall-list",
+          "text": "Why this is rank 1 in the overall list",
+          "level": 3
+        },
+        {
+          "id": "what-not-to-copy",
+          "text": "What not to copy",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/t3code-ui-2026-12/05-provider-updates",
+      "source": "docs/research/t3code-ui-2026-12/05-provider-updates.md",
+      "title": "5. Provider and CLI updates",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "8ee611aa74fa2586ec5360a1394b59c87e4a11e0170417cd19d77b204555afde",
+      "headings": [
+        {
+          "id": "what-t3-does-in-one-paragraph",
+          "text": "What T3 does, in one paragraph",
+          "level": 2
+        },
+        {
+          "id": "what-retinue-does-today",
+          "text": "What Retinue does today",
+          "level": 2
+        },
+        {
+          "id": "two-different-places-for-something-is-newer",
+          "text": "Two different places for \"something is newer\"",
+          "level": 3
+        },
+        {
+          "id": "the-governance-conflict-to-resolve",
+          "text": "The governance conflict to resolve",
+          "level": 3
+        },
+        {
+          "id": "what-the-daemon-already-provides",
+          "text": "What the daemon already provides",
+          "level": 3
+        },
+        {
+          "id": "recommended-design-one-top-right-updates-control",
+          "text": "Recommended design: one top-right Updates control",
+          "level": 2
+        },
+        {
+          "id": "placement-and-shape",
+          "text": "Placement and shape",
+          "level": 3
+        },
+        {
+          "id": "states",
+          "text": "States",
+          "level": 3
+        },
+        {
+          "id": "the-popover",
+          "text": "The popover",
+          "level": 3
+        },
+        {
+          "id": "what-happens-to-the-sidebar-card",
+          "text": "What happens to the sidebar card",
+          "level": 3
+        },
+        {
+          "id": "why-the-top-right-is-the-right-place",
+          "text": "Why the top-right is the right place",
+          "level": 3
+        },
+        {
+          "id": "effort-and-risk",
+          "text": "Effort and risk",
+          "level": 3
+        },
+        {
+          "id": "ranked-changes",
+          "text": "Ranked changes",
+          "level": 2
+        },
+        {
+          "id": "what-not-to-copy",
+          "text": "What not to copy",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/t3code-ui-2026-12/06-multi-device",
+      "source": "docs/research/t3code-ui-2026-12/06-multi-device.md",
+      "title": "6. Multi-device UI, over Tailscale only",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "932ab0a1f882eff4b61c47a7992aa18f69a62c36256a0089f09b9061d7a0777e",
+      "headings": [
+        {
+          "id": "the-boundary-first",
+          "text": "The boundary first",
+          "level": 2
+        },
+        {
+          "id": "what-t3-does",
+          "text": "What T3 does",
+          "level": 2
+        },
+        {
+          "id": "run-on-choose-where-the-next-thread-runs-at-draft-time",
+          "text": "\"Run on\": choose where the next thread runs, at draft time",
+          "level": 3
+        },
+        {
+          "id": "pinning-49354",
+          "text": "Pinning (#49354)",
+          "level": 3
+        },
+        {
+          "id": "renaming-49799",
+          "text": "Renaming (#49799)",
+          "level": 3
+        },
+        {
+          "id": "offline-machines-49772",
+          "text": "Offline machines (#49772)",
+          "level": 3
+        },
+        {
+          "id": "linking-several-machines",
+          "text": "Linking several machines",
+          "level": 3
+        },
+        {
+          "id": "what-retinue-does",
+          "text": "What Retinue does",
+          "level": 2
+        },
+        {
+          "id": "machines-settings",
+          "text": "Machines settings",
+          "level": 3
+        },
+        {
+          "id": "professional-modes-device-list",
+          "text": "Professional mode's device list",
+          "level": 3
+        },
+        {
+          "id": "a-conversation-that-lives-elsewhere",
+          "text": "A conversation that lives elsewhere",
+          "level": 3
+        },
+        {
+          "id": "what-is-missing",
+          "text": "What is missing",
+          "level": 3
+        },
+        {
+          "id": "concrete-changes-ranked",
+          "text": "Concrete changes, ranked",
+          "level": 2
+        },
+        {
+          "id": "1-add-run-on-to-the-draft-value-4-effort-ml",
+          "text": "1. Add \"Run on\" to the draft (value 4, effort M–L)",
+          "level": 3
+        },
+        {
+          "id": "2-persist-machine-order-and-pins-on-the-daemon-value-4-effort-m",
+          "text": "2. Persist machine order and pins on the daemon (value 4, effort M)",
+          "level": 3
+        },
+        {
+          "id": "3-offline-machines-last-seen-greyed-read-only-value-3-effort-sm",
+          "text": "3. Offline machines: last seen, greyed, read-only (value 3, effort S–M)",
+          "level": 3
+        },
+        {
+          "id": "4-inline-rename-wherever-a-machine-is-named-value-3-effort-s",
+          "text": "4. Inline rename wherever a machine is named (value 3, effort S)",
+          "level": 3
+        },
+        {
+          "id": "5-pin-remote-conversations-inside-machine-groups-value-2-effort-s",
+          "text": "5. Pin remote conversations inside machine groups (value 2, effort S)",
+          "level": 3
+        },
+        {
+          "id": "6-do-not-add-a-custom-rename-environment-layer-value-1-effort-s",
+          "text": "6. Do not add a custom rename \"environment\" layer (value 1, effort S)",
+          "level": 3
+        },
+        {
+          "id": "tailscale-only-notes",
+          "text": "Tailscale-only notes",
+          "level": 2
+        },
+        {
+          "id": "what-not-to-copy",
+          "text": "What not to copy",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/t3code-ui-2026-12/07-mobile",
+      "source": "docs/research/t3code-ui-2026-12/07-mobile.md",
+      "title": "7. Mobile",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "0b686964b2d4fd368fd5a0a1ef6daf47db1f74d6ef23ccac4554d1a78bc26df5",
+      "headings": [
+        {
+          "id": "what-t3s-mobile-app-is",
+          "text": "What T3's mobile app is",
+          "level": 2
+        },
+        {
+          "id": "home-is-a-shelf-list-not-an-infinite-list",
+          "text": "Home is a shelf list, not an infinite list",
+          "level": 3
+        },
+        {
+          "id": "one-thumb-creation",
+          "text": "One-thumb creation",
+          "level": 3
+        },
+        {
+          "id": "native-layout-not-a-web-shell",
+          "text": "Native layout, not a web shell",
+          "level": 3
+        },
+        {
+          "id": "swipe-undo-and-a-calm-recovery",
+          "text": "Swipe, undo, and a calm recovery",
+          "level": 3
+        },
+        {
+          "id": "settings-as-a-pushed-stack",
+          "text": "Settings as a pushed stack",
+          "level": 3
+        },
+        {
+          "id": "status-that-lives-with-the-list",
+          "text": "Status that lives with the list",
+          "level": 3
+        },
+        {
+          "id": "what-world-class-means-for-codex-claude-and-the-rest",
+          "text": "What \"world-class\" means for Codex, Claude and the rest",
+          "level": 2
+        },
+        {
+          "id": "what-retinues-phone-pwa-does-today",
+          "text": "What Retinue's phone PWA does today",
+          "level": 2
+        },
+        {
+          "id": "structure",
+          "text": "Structure",
+          "level": 3
+        },
+        {
+          "id": "chat-rendering",
+          "text": "Chat rendering",
+          "level": 3
+        },
+        {
+          "id": "the-hard-limit",
+          "text": "The hard limit",
+          "level": 3
+        },
+        {
+          "id": "what-it-does-well",
+          "text": "What it does well",
+          "level": 3
+        },
+        {
+          "id": "concrete-changes-ranked",
+          "text": "Concrete changes, ranked",
+          "level": 2
+        },
+        {
+          "id": "1-a-home-with-shelves-and-a-new-chat-fab-value-5-effort-m",
+          "text": "1. A home with shelves and a new-chat FAB (value 5, effort M)",
+          "level": 3
+        },
+        {
+          "id": "2-let-the-phone-start-a-conversation-on-its-host-value-5-effort-ml-owner-decision",
+          "text": "2. Let the phone start a conversation on its host (value 5, effort M–L; owner decision)",
+          "level": 3
+        },
+        {
+          "id": "3-swipe-actions-with-undo-value-4-effort-sm",
+          "text": "3. Swipe actions with undo (value 4, effort S–M)",
+          "level": 3
+        },
+        {
+          "id": "4-pull-to-refresh-offline-banner-last-updated-value-4-effort-s",
+          "text": "4. Pull-to-refresh, offline banner, last updated (value 4, effort S)",
+          "level": 3
+        },
+        {
+          "id": "5-readable-messages-without-a-markdown-engine-value-3-effort-sm",
+          "text": "5. Readable messages without a Markdown engine (value 3, effort S–M)",
+          "level": 3
+        },
+        {
+          "id": "6-thumb-sized-controls-and-sheets-value-3-effort-sm",
+          "text": "6. Thumb-sized controls and sheets (value 3, effort S–M)",
+          "level": 3
+        },
+        {
+          "id": "7-push-notifications-and-a-badge-value-4-effort-m",
+          "text": "7. Push notifications and a badge (value 4, effort M)",
+          "level": 3
+        },
+        {
+          "id": "8-stay-a-pwa-and-say-so-value-2-effort-s",
+          "text": "8. Stay a PWA, and say so (value 2, effort S)",
+          "level": 3
+        },
+        {
+          "id": "what-not-to-copy",
+          "text": "What not to copy",
+          "level": 2
+        },
+        {
+          "id": "the-honest-limit",
+          "text": "The honest limit",
           "level": 2
         }
       ]
@@ -7176,7 +7906,7 @@
       "title": "Retinue daemon IPC contract (v1)",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "52d66a3ab7591296abbae61bb76f596a7b25930b0a0bd25a32c7d2a02f2cc8d5",
+      "sha256": "1e2b3a96f094cdabe30db9d8f1e595fdc29965d7ae955f2da36055411b5f9485",
       "headings": [
         {
           "id": "update-commands",
@@ -8691,6 +9421,31 @@
       ]
     },
     {
+      "id": "project/research/t3code-ui-2026-12/README",
+      "source": "docs/research/t3code-ui-2026-12/README.md",
+      "title": "T3 Code's UI, read at the source: what Retinue can borrow",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "c0e4ef78456ff13632c1565fc9bed050de32697ab76e93a7f64092cb9a81ebd1",
+      "headings": [
+        {
+          "id": "the-seven-sections",
+          "text": "The seven sections",
+          "level": 2
+        },
+        {
+          "id": "ranked-what-to-build-by-value-and-effort",
+          "text": "Ranked: what to build, by value and effort",
+          "level": 2
+        },
+        {
+          "id": "one-paragraph-answer-to-the-owner",
+          "text": "One-paragraph answer to the owner",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "reference/task-board",
       "source": "docs/library/content/reference/task-board.md",
       "title": "Task board",
@@ -9976,6 +10731,46 @@
         {
           "id": "4-the-concrete-close-the-gap-list-for-option-a",
           "text": "4. The concrete \"close the gap\" list (for option (a))",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/t3code-december-2026",
+      "source": "docs/research/t3code-december-2026.md",
+      "title": "What T3 Code shipped in November and December 2026, and what Retinue should take from it",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "41008114e53fb0bb9f9d8a4d0409881ed6e57ca52c8091e45966b73cd6ee1be4",
+      "headings": [
+        {
+          "id": "1-what-t3-shipped",
+          "text": "1. What T3 shipped",
+          "level": 2
+        },
+        {
+          "id": "the-headline-numbers",
+          "text": "The headline numbers",
+          "level": 3
+        },
+        {
+          "id": "v0115-techniques-grouped",
+          "text": "v0.1.15 techniques, grouped",
+          "level": 3
+        },
+        {
+          "id": "2-where-retinue-stands-on-each",
+          "text": "2. Where Retinue stands on each",
+          "level": 2
+        },
+        {
+          "id": "3-recommended-next-steps-ranked",
+          "text": "3. Recommended next steps, ranked",
+          "level": 2
+        },
+        {
+          "id": "4-sources",
+          "text": "4. Sources",
           "level": 2
         }
       ]

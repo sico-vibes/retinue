@@ -452,11 +452,12 @@ async fn setup_script_timeout_is_reported_and_does_not_stop_the_turn() {
     // A wait longer than the test's own limit, in each platform's own shell.
     let script = if cfg!(windows) { "ping -n 30 127.0.0.1 > nul" } else { "sleep 30" };
     let (st, adapter, project, agent, _main, worktree) = setup_state(script).await;
-    project_setup::TEST_LIMIT_MS.store(400, std::sync::atomic::Ordering::SeqCst);
+    // The limit lives on this state, so a test running at the same time keeps the
+    // real five minutes (10 December 2026, reliability item 15).
+    st.project_setup_limit_ms.store(400, std::sync::atomic::Ordering::SeqCst);
     let sid = open_with_worktree(&st, &agent, &project, &worktree).await;
     dispatch(&st, "session.prompt", json!({"sessionId":sid,"text":"Go"})).await.unwrap();
     wait_for_messages(&st, &sid, |messages| messages.iter().any(|message| message["role"] == "assistant")).await;
-    project_setup::TEST_LIMIT_MS.store(0, std::sync::atomic::Ordering::SeqCst);
     let notices = setup_notices(&st, &sid);
     assert_eq!(notices.last().unwrap()["meta"]["status"], "timeout");
     assert!(adapter.prompts.lock().unwrap()[0].starts_with("The project's setup script failed in this worktree:"));

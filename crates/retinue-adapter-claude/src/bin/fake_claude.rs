@@ -22,6 +22,12 @@ fn main() {
     // first user message so a later one can join it, and `--fake-steer-audit`
     // records every inbound user message so a test can check its wire shape.
     let hold_turn = args.iter().any(|arg| arg == "--fake-hold-turn");
+    // Test seam for a Claude process that dies while idle (reliability T3):
+    // after a completed turn's result, the process exits.
+    let exit_after_turn = args.iter().any(|arg| arg == "--fake-exit-after-turn");
+    // A process that stays alive but never answers the free liveness probe
+    // (reliability item 4): it still reads stdin, so the pipe is healthy.
+    let heartbeat_silent = args.iter().any(|arg| arg == "--fake-heartbeat-silent");
     let steer_audit = args.iter().find_map(|arg| arg.strip_prefix("--fake-steer-audit=")).map(PathBuf::from);
     let instruction = args.windows(2).find(|pair| pair[0] == "--append-system-prompt-file").map(|pair| PathBuf::from(&pair[1]));
     let instruction_exists = instruction.as_ref().is_some_and(|path| path.is_file());
@@ -89,6 +95,7 @@ fn main() {
         wire_replay::input(&input);
         if input["type"] == "control_request" && input["request"]["subtype"] == "get_context_usage" {
             // A live resumed session answers the P13 probe at once.
+            if heartbeat_silent { continue; }
             emit(json!({"type":"control_response","response":{"subtype":"success","request_id":input["request_id"],"response":{"context":{"used":0,"size":1000}}}}));
         } else if input["type"] == "control_request" && input["request"]["subtype"] == "list_models" {
             emit(json!({"type":"control_response","response":{"subtype":"success","request_id":input["request_id"],"response":{"models":[{"value":"claude-sonnet-test","displayName":"Test Sonnet","providerId":"anthropic","supportedEffortLevels":["low","high"],"defaultEffort":"low","supportsFastMode":true}],"resolvedModel":"claude-sonnet-test"}}}));
@@ -146,6 +153,10 @@ fn main() {
                 "result":if fail {"fake provider error"} else {"fake response"},
                 "usage":if fail {json!({"input_tokens":0,"output_tokens":0,"output_tokens_details":{"thinking_tokens":0}})} else {json!({"input_tokens":7,"output_tokens":4,"cache_read_input_tokens":2,"cache_creation_input_tokens":1,"output_tokens_details":{"thinking_tokens":3}})},
                 "modelUsage":if fail {json!({})} else {model_usage},"total_cost_usd":if fail {0.0} else {0.012}}));
+            if exit_after_turn {
+                let _ = io::stdout().flush();
+                std::process::exit(0);
+            }
         } else if input["type"] == "control_response"
             && args.iter().any(|arg| arg == "--fake-tool-permission")
         {

@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
     process::Stdio,
     sync::{
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
         Arc, Mutex as StdMutex, Weak,
     },
     time::{Duration, Instant},
@@ -23,6 +23,10 @@ mod antigravity_children;
 mod catalog;
 mod exec;
 mod sha256;
+
+/// How much of a stdout line that is not JSON is kept for the timeout
+/// diagnostic (10 December 2026, reliability T4).
+const UNPARSED_LINE_LIMIT: usize = 240;
 
 #[doc(hidden)]
 pub use sha256::sha256_hex;
@@ -104,6 +108,10 @@ struct SharedProcess {
     alive: AtomicBool,
     shutdown_started: AtomicBool,
     intentional_shutdown: AtomicBool,
+    /// 10 December 2026 (reliability T4): stdout lines that were not JSON, and
+    /// the last of them, bounded. Only `diagnostic()` reads these.
+    unparsed_lines: AtomicU32,
+    unparsed_tail: Mutex<String>,
 }
 
 #[derive(Clone)]
@@ -503,12 +511,19 @@ impl AcpAdapter {
             alive: AtomicBool::new(true),
             shutdown_started: AtomicBool::new(false),
             intentional_shutdown: AtomicBool::new(false),
+            unparsed_lines: AtomicU32::new(0),
+            unparsed_tail: Mutex::new(String::new()),
         });
         let reader = Arc::clone(&process);
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
                 let Ok(msg) = serde_json::from_str::<Value>(&line) else {
+                    // T4 (10 December 2026): a CLI that prints its failure as
+                    // text produced no event at all; keep the line as evidence.
+                    reader.unparsed_lines.fetch_add(1, Ordering::Relaxed);
+                    let mut tail = reader.unparsed_tail.lock().await;
+                    *tail = line.chars().take(UNPARSED_LINE_LIMIT).collect();
                     continue;
                 };
                 if let Some(id) = msg.get("id") {
@@ -1919,6 +1934,20 @@ impl AgentAdapter for AcpAdapter {
         )
         .await?;
         steer_outcome(result["outcome"].as_str())
+    }
+
+    async fn diagnostic(&self, session_id: &str) -> Option<AgentDiagnostic> {
+        // T4 (10 December 2026): the last stdout line that was not JSON is the
+        // only evidence an ACP CLI that went quiet was printing a failure.
+        let conn = self.sessions.lock().await.get(session_id).cloned()?;
+        let process = &conn.process;
+        let unparsed_tail = process.unparsed_tail.lock().await.clone();
+        Some(AgentDiagnostic {
+            process_running: Some(process.alive.load(Ordering::Acquire)),
+            unparsed_lines: process.unparsed_lines.load(Ordering::Relaxed),
+            unparsed_tail: (!unparsed_tail.trim().is_empty()).then_some(unparsed_tail),
+            ..AgentDiagnostic::default()
+        })
     }
 
     async fn process_id(&self, session_id: &str) -> Option<u32> {

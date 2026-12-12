@@ -185,6 +185,24 @@ impl AgentAdapter for LifecycleAdapter {
     async fn close_session(&self, _: &SessionHandle) -> Result<(), retinue_agent_core::AdapterError> { self.close_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst); Ok(()) }
 }
 
+/// A handle whose free probe answers whatever the test needs (10 December 2026,
+/// reliability item 4).
+struct ProbeAdapter {
+    answer: Liveness,
+    close_calls: std::sync::atomic::AtomicUsize,
+}
+#[async_trait::async_trait]
+impl AgentAdapter for ProbeAdapter {
+    async fn probe(&self, _: &RuntimeSpec) -> Result<retinue_agent_core::ProbeResult, retinue_agent_core::AdapterError> { Err(retinue_agent_core::AdapterError::Unsupported("test".into())) }
+    async fn new_session(&self, _: &RuntimeSpec, _: NewSessionRequest, _: tokio::sync::mpsc::Sender<AgentEvent>) -> Result<SessionHandle, retinue_agent_core::AdapterError> { Err(retinue_agent_core::AdapterError::Unsupported("test".into())) }
+    async fn resume_session(&self, _: &RuntimeSpec, _: ResumeSessionRequest, _: tokio::sync::mpsc::Sender<AgentEvent>) -> Result<SessionHandle, retinue_agent_core::AdapterError> { Err(retinue_agent_core::AdapterError::Unsupported("test".into())) }
+    async fn prompt(&self, _: &SessionHandle, _: PromptRequest) -> Result<(), retinue_agent_core::AdapterError> { Ok(()) }
+    async fn cancel(&self, _: &SessionHandle) -> Result<(), retinue_agent_core::AdapterError> { Ok(()) }
+    async fn reply_permission(&self, _: &str, _: &str) -> Result<(), retinue_agent_core::AdapterError> { Ok(()) }
+    async fn close_session(&self, _: &SessionHandle) -> Result<(), retinue_agent_core::AdapterError> { self.close_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst); Ok(()) }
+    async fn liveness(&self, _: &str) -> Liveness { self.answer }
+}
+
 struct PromptResumeAdapter {
     reject_resume: bool,
     fail_resume: bool,
@@ -192,7 +210,11 @@ struct PromptResumeAdapter {
     resume_calls: std::sync::atomic::AtomicUsize,
     new_calls: std::sync::atomic::AtomicUsize,
     prompts: StdMutex<Vec<String>>,
-    events: StdMutex<Option<tokio::sync::mpsc::Sender<AgentEvent>>>,
+    /// One entry per process, like a real adapter's connections: a replaced
+    /// connection must not close the channel of the forwarder still serving the
+    /// previous one (10 December 2026: a closed channel with a live turn is now
+    /// a failed turn, and this fixture replaces its process on purpose).
+    events: StdMutex<Vec<tokio::sync::mpsc::Sender<AgentEvent>>>,
 }
 #[async_trait::async_trait]
 impl AgentAdapter for PromptResumeAdapter {
@@ -200,7 +222,7 @@ impl AgentAdapter for PromptResumeAdapter {
     async fn new_session(&self, _: &RuntimeSpec, request: NewSessionRequest, events: tokio::sync::mpsc::Sender<AgentEvent>) -> Result<SessionHandle, retinue_agent_core::AdapterError> {
         self.new_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         if self.fail_new { return Err(retinue_agent_core::AdapterError::Process("fixture fresh start failure".into())); }
-        *self.events.lock().unwrap() = Some(events.clone());
+        self.events.lock().unwrap().push(events.clone());
         let _ = events.send(AgentEvent::SessionStarted { provider_session_id: "fresh-after-rejection".into() }).await;
         Ok(SessionHandle { session_id: request.session_id, provider_session_id: "fresh-after-rejection".into(), capabilities: retinue_agent_core::AgentCapabilities { resume: true, ..Default::default() } })
     }
@@ -208,13 +230,13 @@ impl AgentAdapter for PromptResumeAdapter {
         self.resume_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         if self.reject_resume { return Err(retinue_agent_core::AdapterError::ResumeRejected); }
         if self.fail_resume { return Err(retinue_agent_core::AdapterError::ResumeFailed("fixture resume did not initialize".into())); }
-        *self.events.lock().unwrap() = Some(events.clone());
+        self.events.lock().unwrap().push(events.clone());
         let _ = events.send(AgentEvent::SessionStarted { provider_session_id: request.provider_session_id.clone() }).await;
         Ok(SessionHandle { session_id: request.session_id, provider_session_id: request.provider_session_id, capabilities: retinue_agent_core::AgentCapabilities { resume: true, ..Default::default() } })
     }
     async fn prompt(&self, _: &SessionHandle, request: PromptRequest) -> Result<(), retinue_agent_core::AdapterError> {
         self.prompts.lock().unwrap().push(request.text);
-        let events = self.events.lock().unwrap().clone();
+        let events = self.events.lock().unwrap().last().cloned();
         if let Some(events) = events {
             let _ = events.send(AgentEvent::TurnCompleted).await;
         }
@@ -1318,7 +1340,7 @@ pub(crate) fn state()->(AppState,broadcast::Receiver<EventEnvelope>){ state_with
 /// a second state on the same file.
 pub(crate) fn state_with(db:Storage)->(AppState,broadcast::Receiver<EventEnvelope>){
     let db=Arc::new(db);db.upsert_runtime(&json!({"id":"rt-test","provider":"codex","status":"offline"})).unwrap();let(events,rx)=broadcast::channel(64);
-    let st=AppState{token:Arc::new("test-only".into()),started:Instant::now(),db,events,runtimes:Arc::new(RwLock::new(vec![json!({"id":"rt-test","provider":"codex","status":"offline"})])),catalog:Arc::new(catalog::CatalogCache::default()),discovery:Arc::new(Mutex::new(None)),adapters:Arc::new(Adapters{acp:Arc::new(AcpAdapter::default()),codex:Arc::new(CodexAdapter::default()),claude:Arc::new(ClaudeAdapter::default())}),sessions:Arc::new(Mutex::new(HashMap::new())),active_turns:Arc::new(Mutex::new(HashMap::new())),denied_turns:Arc::new(Mutex::new(HashSet::new())),accepted_turns:Arc::new(Mutex::new(HashSet::new())),session_gates:Arc::new(Mutex::new(HashMap::new())),deleted_sessions:Arc::new(Mutex::new(HashSet::new())),quota_poll_gate:Arc::new(Mutex::new(QuotaPollGate::default())),stopping:Arc::new(tokio::sync::Notify::new()),team:Arc::new(team::Team::default()),queue:Arc::new(queue::Queue::default()),automations:Arc::new(automations::Automations::default()),outside:Arc::new(outside::Outside::default()),external:Arc::new(external::External::default()),memory:Arc::new(memory::Memory::default()),knowledge:Arc::new(knowledge::Knowledge::default()),skills:Arc::new(skills::Skills::default()),backup_previews:Arc::new(backup::BackupPreviews::default()),remote:Arc::new(remote::RemoteState::new()),web:Arc::new(web::WebState::default()),machines:Arc::new(machines::Machines::default()),activation_locks:Arc::new(Mutex::new(HashMap::new())),starting_cancels:Arc::new(Mutex::new(HashSet::new())),warm_lru:Arc::new(Mutex::new(Vec::new())),preview:Arc::new(preview::Preview::default()),attention:Arc::new(attention::Attention::default()),computer:Arc::new(computer::Computer::default()),browser:Arc::new(browser::Browser::default()),owner_computer:Arc::new(owner_computer::OwnerComputer::default()),channels:Arc::new(channels::Channels::default()),console:Arc::new(console::Console::default()),follow_up:Arc::new(follow_up::FollowUp::default()),probe_cache:Arc::new(Mutex::new(retinue_runtime::ProbeCache::empty())),first_request:Arc::new(FirstRequest::default()),agent_install:Arc::new(agent_install::Installs::default()),terminal:Arc::new(terminal::Terminals::new())};(st,rx)
+    let st=AppState{token:Arc::new("test-only".into()),started:Instant::now(),db,events,runtimes:Arc::new(RwLock::new(vec![json!({"id":"rt-test","provider":"codex","status":"offline"})])),catalog:Arc::new(catalog::CatalogCache::default()),discovery:Arc::new(Mutex::new(None)),adapters:Arc::new(Adapters{acp:Arc::new(AcpAdapter::default()),codex:Arc::new(CodexAdapter::default()),claude:Arc::new(ClaudeAdapter::default())}),sessions:Arc::new(Mutex::new(HashMap::new())),active_turns:Arc::new(Mutex::new(HashMap::new())),turn_admitted:Arc::new(tokio::sync::Notify::new()),session_cancelled:Arc::new(tokio::sync::Notify::new()),project_setup_limit_ms:Arc::new(std::sync::atomic::AtomicU64::new(0)),delete_armed:Arc::new(tokio::sync::mpsc::unbounded_channel().0),denied_turns:Arc::new(Mutex::new(HashSet::new())),accepted_turns:Arc::new(Mutex::new(HashSet::new())),session_gates:Arc::new(Mutex::new(HashMap::new())),deleted_sessions:Arc::new(Mutex::new(HashSet::new())),quota_poll_gate:Arc::new(Mutex::new(QuotaPollGate::default())),stopping:Arc::new(tokio::sync::Notify::new()),team:Arc::new(team::Team::default()),queue:Arc::new(queue::Queue::default()),automations:Arc::new(automations::Automations::default()),outside:Arc::new(outside::Outside::default()),external:Arc::new(external::External::default()),memory:Arc::new(memory::Memory::default()),knowledge:Arc::new(knowledge::Knowledge::default()),skills:Arc::new(skills::Skills::default()),backup_previews:Arc::new(backup::BackupPreviews::default()),remote:Arc::new(remote::RemoteState::new()),web:Arc::new(web::WebState::default()),machines:Arc::new(machines::Machines::default()),activation_locks:Arc::new(Mutex::new(HashMap::new())),starting_cancels:Arc::new(Mutex::new(HashSet::new())),warm_lru:Arc::new(Mutex::new(Vec::new())),preview:Arc::new(preview::Preview::default()),attention:Arc::new(attention::Attention::default()),computer:Arc::new(computer::Computer::default()),browser:Arc::new(browser::Browser::default()),owner_computer:Arc::new(owner_computer::OwnerComputer::default()),channels:Arc::new(channels::Channels::default()),console:Arc::new(console::Console::default()),follow_up:Arc::new(follow_up::FollowUp::default()),probe_cache:Arc::new(Mutex::new(retinue_runtime::ProbeCache::empty())),first_request:Arc::new(FirstRequest::default()),agent_install:Arc::new(agent_install::Installs::default()),terminal:Arc::new(terminal::Terminals::new())};(st,rx)
 }
 #[tokio::test]
 async fn bot_purge_is_confirmed_atomic_and_removes_both_sides_only() {
@@ -1622,6 +1644,76 @@ async fn an_adapter_error_with_no_watched_turn_still_fails_a_live_session() {
     forwarder.await.unwrap();
 }
 #[tokio::test]
+async fn a_dead_or_wedged_idle_handle_is_retired_and_a_live_one_is_left() {
+    for (label, answer, retired) in [
+        ("dead", Liveness::Dead, true),
+        ("wedged", Liveness::Unresponsive, true),
+        ("alive", Liveness::Alive, false),
+        ("unknown", Liveness::Unknown, false),
+    ] {
+        let (mut st, _) = state();
+        let adapter = Arc::new(ProbeAdapter { answer, close_calls: Default::default() });
+        st.adapters = Arc::new(Adapters { acp: st.adapters.acp.clone(), codex: adapter.clone(), claude: st.adapters.claude.clone() });
+        let sid = format!("probe-{label}");
+        st.sessions.lock().await.insert(sid.clone(), ActiveSession {
+            handle: SessionHandle { session_id: sid.clone(), provider_session_id: "probe-context".into(), capabilities: retinue_agent_core::AgentCapabilities::default() },
+            runtime: RuntimeSpec { runtime_id: "rt-test".into(), provider: "codex".into(), executable: PathBuf::from("fake"), args: vec![], cwd: None },
+            adapter: adapter.clone(),
+            launch_approval_mode: ApprovalMode::Ask,
+        });
+        probe_idle_sessions(&st).await;
+        assert_eq!(!st.sessions.lock().await.contains_key(&sid), retired, "{label}: a {answer:?} handle");
+        assert_eq!(adapter.close_calls.load(std::sync::atomic::Ordering::SeqCst), if retired { 1 } else { 0 }, "{label}: close calls");
+    }
+}
+
+#[tokio::test]
+async fn a_probe_never_retires_a_conversation_with_a_live_turn() {
+    let (mut st, _) = state();
+    let adapter = Arc::new(ProbeAdapter { answer: Liveness::Unresponsive, close_calls: Default::default() });
+    st.adapters = Arc::new(Adapters { acp: st.adapters.acp.clone(), codex: adapter.clone(), claude: st.adapters.claude.clone() });
+    let sid = "probe-busy";
+    st.sessions.lock().await.insert(sid.into(), ActiveSession {
+        handle: SessionHandle { session_id: sid.into(), provider_session_id: "probe-busy".into(), capabilities: retinue_agent_core::AgentCapabilities::default() },
+        runtime: RuntimeSpec { runtime_id: "rt-test".into(), provider: "codex".into(), executable: PathBuf::from("fake"), args: vec![], cwd: None },
+        adapter: adapter.clone(),
+        launch_approval_mode: ApprovalMode::Ask,
+    });
+    st.active_turns.lock().await.insert(sid.into(), "probe-busy-turn".into());
+    probe_idle_sessions(&st).await;
+    assert!(st.sessions.lock().await.contains_key(sid), "a running turn keeps its process");
+    assert_eq!(adapter.close_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn an_idle_handle_past_the_limit_is_closed_and_the_next_prompt_resumes_it() {
+    let (mut st, _) = state();
+    let adapter = Arc::new(LifecycleAdapter { reject_resume: false, allow_resume: true, resume_calls: Default::default(), new_calls: Default::default(), close_calls: Default::default() });
+    st.adapters = Arc::new(Adapters { acp: st.adapters.acp.clone(), codex: adapter.clone(), claude: st.adapters.claude.clone() });
+    let sid = "idle-retire";
+    st.db.create_session(sid, "rt-test", "codex", ".", "Idle").unwrap();
+    st.db.set_session_provider_id(sid, "saved-context", true).unwrap();
+    st.db.merge_session_data(sid, &json!({"providerTurns":1})).unwrap();
+    st.db.update_session_state(sid, "idle").unwrap();
+    st.sessions.lock().await.insert(sid.into(), ActiveSession {
+        handle: SessionHandle { session_id: sid.into(), provider_session_id: "saved-context".into(), capabilities: retinue_agent_core::AgentCapabilities { resume: true, ..Default::default() } },
+        runtime: RuntimeSpec { runtime_id: "rt-test".into(), provider: "codex".into(), executable: PathBuf::from("fake"), args: vec![], cwd: None },
+        adapter: adapter.clone(),
+        launch_approval_mode: ApprovalMode::Ask,
+    });
+    // A future cutoff is certain to be past a row written this millisecond.
+    let cutoff = (Utc::now() + chrono::Duration::days(1)).to_rfc3339_opts(SecondsFormat::Millis, true);
+    retire_idle_sessions_before(&st, &cutoff).await;
+    assert!(!st.sessions.lock().await.contains_key(sid), "the idle process is retired");
+    assert_eq!(st.db.session_state(sid).unwrap().as_deref(), Some("closed"));
+    assert_eq!(adapter.close_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    // The conversation keeps its provider session, so the next send resumes it.
+    activate_session(&st, sid, Owner::Rpc).await.unwrap();
+    assert_eq!(adapter.resume_calls.load(std::sync::atomic::Ordering::SeqCst), 1, "the next prompt resumes the saved context");
+    assert!(st.sessions.lock().await.contains_key(sid));
+}
+
+#[tokio::test]
 async fn slow_adapter_preflight_does_not_block_another_sessions_event_stream() {
     let (mut st, mut events) = state();
     st.db.create_session("slow-session", "rt-test", "codex", ".", "Slow").unwrap();
@@ -1727,7 +1819,7 @@ async fn restart_send_is_accepted_then_resumes_and_prompts() {
         resume_calls: Default::default(),
         new_calls: Default::default(),
         prompts: StdMutex::new(Vec::new()),
-        events: StdMutex::new(None),
+        events: StdMutex::new(Vec::new()),
     });
     let (st, project, _events) = prepare(adapter.clone(), "restart-resume").await;
     let result = dispatch(&st, "session.prompt", json!({"sessionId":"restart-resume","text":"continue the saved task"})).await.unwrap();
@@ -1756,7 +1848,7 @@ async fn restart_send_is_accepted_then_resumes_and_prompts() {
         resume_calls: Default::default(),
         new_calls: Default::default(),
         prompts: StdMutex::new(Vec::new()),
-        events: StdMutex::new(None),
+        events: StdMutex::new(Vec::new()),
     });
     let (st, project, _events) = prepare(adapter.clone(), "expired-resume").await;
     let result = dispatch(&st, "session.prompt", json!({"sessionId":"expired-resume","text":"continue after expiry"})).await.unwrap();
@@ -1792,7 +1884,7 @@ async fn restart_send_is_accepted_then_resumes_and_prompts() {
         resume_calls: Default::default(),
         new_calls: Default::default(),
         prompts: StdMutex::new(Vec::new()),
-        events: StdMutex::new(None),
+        events: StdMutex::new(Vec::new()),
     });
     let (st, project, _events) = prepare(adapter.clone(), "no-provider-handle").await;
     st.db.clear_session_provider_id("no-provider-handle").unwrap();
@@ -1813,7 +1905,7 @@ async fn restart_send_is_accepted_then_resumes_and_prompts() {
         resume_calls: Default::default(),
         new_calls: Default::default(),
         prompts: StdMutex::new(Vec::new()),
-        events: StdMutex::new(None),
+        events: StdMutex::new(Vec::new()),
     });
     let (st, project, mut events) = prepare(adapter.clone(), "uninitialized-resume").await;
     st.db.merge_session_data("uninitialized-resume", &json!({"providerTurns":1})).unwrap();
@@ -1853,7 +1945,7 @@ async fn restart_send_is_accepted_then_resumes_and_prompts() {
         resume_calls: Default::default(),
         new_calls: Default::default(),
         prompts: StdMutex::new(Vec::new()),
-        events: StdMutex::new(None),
+        events: StdMutex::new(Vec::new()),
     });
     let (st, project, mut events) = prepare(adapter.clone(), "uninitialized-then-failed").await;
     let result = dispatch(&st, "session.prompt", json!({"sessionId":"uninitialized-then-failed","text":"still fails"})).await.unwrap();
@@ -1909,7 +2001,7 @@ async fn p13_prompt_arrives(adapter: &Arc<PromptResumeAdapter>, prefix: &str) {
 
 #[tokio::test]
 async fn p13_claude_permission_change_relaunches_and_resumes_the_same_session() {
-    let adapter = Arc::new(PromptResumeAdapter { reject_resume: false, fail_resume: false, fail_new: false, resume_calls: Default::default(), new_calls: Default::default(), prompts: StdMutex::new(Vec::new()), events: StdMutex::new(None) });
+    let adapter = Arc::new(PromptResumeAdapter { reject_resume: false, fail_resume: false, fail_new: false, resume_calls: Default::default(), new_calls: Default::default(), prompts: StdMutex::new(Vec::new()), events: StdMutex::new(Vec::new()) });
     let (st, project) = p13_setup(adapter.clone(), "p13-permission").await;
     let result = dispatch(&st, "session.prompt", json!({"sessionId":"p13-permission","text":"now use auto mode"})).await.unwrap();
     assert_eq!(result["accepted"], true);
@@ -1926,7 +2018,7 @@ async fn p13_claude_permission_change_relaunches_and_resumes_the_same_session() 
 
 #[tokio::test]
 async fn p13_claude_permission_change_falls_back_to_the_recap_when_resume_fails() {
-    let adapter = Arc::new(PromptResumeAdapter { reject_resume: false, fail_resume: true, fail_new: false, resume_calls: Default::default(), new_calls: Default::default(), prompts: StdMutex::new(Vec::new()), events: StdMutex::new(None) });
+    let adapter = Arc::new(PromptResumeAdapter { reject_resume: false, fail_resume: true, fail_new: false, resume_calls: Default::default(), new_calls: Default::default(), prompts: StdMutex::new(Vec::new()), events: StdMutex::new(Vec::new()) });
     let (st, project) = p13_setup(adapter.clone(), "p13-permission-fallback").await;
     let result = dispatch(&st, "session.prompt", json!({"sessionId":"p13-permission-fallback","text":"now use auto mode"})).await.unwrap();
     assert_eq!(result["accepted"], true);
@@ -2010,6 +2102,47 @@ impl AgentAdapter for SendAdapter {
 }
 fn install_send_adapter(st: &mut AppState, adapter: &Arc<SendAdapter>) {
     st.adapters = Arc::new(Adapters { acp: Arc::new(AcpAdapter::default()), codex: adapter.clone(), claude: Arc::new(ClaudeAdapter::default()) });
+}
+
+/// T3 (10 December 2026): a provider process that has died while idle. Its first
+/// prompt fails like a write into a dead pipe; a fresh process then answers.
+#[derive(Default)]
+struct DyingPromptAdapter {
+    resume_calls: std::sync::atomic::AtomicUsize,
+    close_calls: std::sync::atomic::AtomicUsize,
+    prompts: std::sync::atomic::AtomicUsize,
+    events: StdMutex<Option<tokio::sync::mpsc::Sender<AgentEvent>>>,
+}
+impl DyingPromptAdapter {
+    fn resume_calls(&self) -> usize { self.resume_calls.load(std::sync::atomic::Ordering::SeqCst) }
+}
+#[async_trait::async_trait]
+impl AgentAdapter for DyingPromptAdapter {
+    async fn probe(&self, _: &RuntimeSpec) -> Result<retinue_agent_core::ProbeResult, retinue_agent_core::AdapterError> { Err(retinue_agent_core::AdapterError::Unsupported("test".into())) }
+    async fn new_session(&self, _: &RuntimeSpec, request: NewSessionRequest, events: tokio::sync::mpsc::Sender<AgentEvent>) -> Result<SessionHandle, retinue_agent_core::AdapterError> {
+        *self.events.lock().unwrap() = Some(events);
+        Ok(SessionHandle { session_id: request.session_id, provider_session_id: "fresh-dying".into(), capabilities: retinue_agent_core::AgentCapabilities { resume: true, ..Default::default() } })
+    }
+    async fn resume_session(&self, _: &RuntimeSpec, request: ResumeSessionRequest, events: tokio::sync::mpsc::Sender<AgentEvent>) -> Result<SessionHandle, retinue_agent_core::AdapterError> {
+        self.resume_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        // Hold the sender like a real adapter's connection does: an event channel
+        // that closes with a live turn is exactly what the finaliser acts on.
+        *self.events.lock().unwrap() = Some(events);
+        Ok(SessionHandle { session_id: request.session_id, provider_session_id: request.provider_session_id, capabilities: retinue_agent_core::AgentCapabilities { resume: true, ..Default::default() } })
+    }
+    async fn prompt(&self, _: &SessionHandle, _: PromptRequest) -> Result<(), retinue_agent_core::AdapterError> {
+        if self.prompts.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+            return Err(retinue_agent_core::AdapterError::Process("the process had stopped".into()));
+        }
+        Ok(())
+    }
+    async fn cancel(&self, _: &SessionHandle) -> Result<(), retinue_agent_core::AdapterError> { Ok(()) }
+    async fn reply_permission(&self, _: &str, _: &str) -> Result<(), retinue_agent_core::AdapterError> { Ok(()) }
+    async fn close_session(&self, _: &SessionHandle) -> Result<(), retinue_agent_core::AdapterError> {
+        self.close_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.events.lock().unwrap().take();
+        Ok(())
+    }
 }
 /// Make `rt-test` a usable (online) runtime so `session.warm` accepts it.
 async fn online_rt_test(st: &mut AppState) {
@@ -2138,6 +2271,34 @@ async fn resume_failure_becomes_turn_error() {
     assert_eq!(relays.len(), 1, "exactly one relay note to the origin");
     assert!(relays[0]["content"].as_str().unwrap().contains("The turn failed"));
     assert!(!messages.iter().any(|message| message["content"].as_str().unwrap_or("").contains("could not start")), "no duplicate relay_failure note");
+}
+
+#[tokio::test]
+async fn a_process_failure_retires_the_handle_so_the_next_prompt_starts_fresh() {
+    // T3 (10 December 2026): the dead handle used to stay installed, so every
+    // later send failed against the dead pipe until the app restarted.
+    let (mut st, _) = state();
+    let adapter = Arc::new(DyingPromptAdapter::default());
+    st.adapters = Arc::new(Adapters { acp: Arc::new(AcpAdapter::default()), codex: adapter.clone(), claude: Arc::new(ClaudeAdapter::default()) });
+    online_rt_test(&mut st).await;
+    let sid = "dying-prompt";
+    idle_send_session(&st, sid).await;
+    let first = dispatch(&st, "session.prompt", json!({"sessionId":sid,"text":"first"})).await.unwrap();
+    let turn = first["turnId"].as_str().unwrap().to_owned();
+    let failed = wait_for_replayed(&st, |event| event["type"] == "turn.error" && event["payload"]["turnId"].as_str() == Some(turn.as_str())).await;
+    assert_eq!(failed["payload"]["failureClass"], "process_error");
+    assert_eq!(failed["payload"]["message"], "The coding agent stopped unexpectedly.");
+    assert_eq!(st.db.turn_failure_class(&turn).unwrap().as_deref(), Some("process_error"));
+    assert!(!st.sessions.lock().await.contains_key(sid), "the dead handle is retired");
+    assert_eq!(adapter.close_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(adapter.resume_calls(), 1);
+    assert!(!st.active_turns.lock().await.contains_key(sid), "the reservation is released");
+    // The next message starts a fresh process and runs.
+    let second = dispatch(&st, "session.prompt", json!({"sessionId":sid,"text":"second"})).await.unwrap();
+    assert_eq!(second["accepted"], true);
+    let started = wait_until(|| adapter.resume_calls() == 2 && st.db.session_state(sid).ok().flatten().as_deref() == Some("working")).await;
+    assert!(started, "a fresh process was started and the prompt is working: resume_calls={} state={:?} queue={:?} active={:?} prompts={}", adapter.resume_calls(), st.db.session_state(sid), st.db.queue_list(sid), st.active_turns.lock().await, adapter.prompts.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(st.sessions.lock().await.contains_key(sid));
 }
 
 #[tokio::test]
@@ -2678,6 +2839,42 @@ async fn a_turn_end_and_a_clean_channel_close_both_flush_everything() {
 }
 
 #[tokio::test]
+async fn a_stream_that_ends_with_a_live_turn_finalises_it_as_failed() {
+    // T1 (10 December 2026): the adapter's channel closed and no terminal event
+    // ever arrived. The turn must not stay "working" for ever.
+    let (st, mut events) = state();
+    let (sid, turn) = ("stream-lost-end", "stream-lost-end-turn");
+    st.db.create_session(sid, "rt-test", "codex", ".", "Stream").unwrap();
+    st.db.create_turn(turn, sid).unwrap();
+    st.db.update_session_state(sid, "idle").unwrap();
+    let adapter = Arc::new(LifecycleAdapter { reject_resume: false, allow_resume: true, resume_calls: Default::default(), new_calls: Default::default(), close_calls: Default::default() });
+    let handle = SessionHandle { session_id: sid.into(), provider_session_id: "stream-session".into(), capabilities: retinue_agent_core::AgentCapabilities::default() };
+    let runtime = RuntimeSpec { runtime_id: "rt-test".into(), provider: "codex".into(), executable: PathBuf::from("fake"), args: vec![], cwd: None };
+    st.sessions.lock().await.insert(sid.into(), ActiveSession { handle, runtime, adapter, launch_approval_mode: ApprovalMode::Ask });
+    let (tx, rx) = tokio::sync::mpsc::channel(8);
+    let task = tokio::spawn(forward_events(st.clone(), sid.into(), "codex".into(), "rt-test".into(), rx));
+    // The turn starts on a forwarder that is already running, as a real one does.
+    st.db.update_session_state(sid, "working").unwrap();
+    { let mut turns = st.active_turns.lock().await; admit_turn(&st, &mut turns, sid, turn); }
+    tx.send(AgentEvent::AssistantDelta { text: "half a ".into() }).await.unwrap();
+    // The stream ends with the turn still live: no terminal event ever comes.
+    drop(tx);
+    task.await.unwrap();
+    let seen = events_until(&mut events, "turn.error").await;
+    assert_eq!(deltas(&seen), ["half a "], "the buffered text is written first");
+    let error = seen.last().unwrap();
+    assert_eq!(error.payload["sessionId"], sid);
+    assert_eq!(error.payload["turnId"], turn);
+    assert_eq!(error.payload["failureClass"], "provider_error");
+    assert_eq!(error.payload["message"], "The agent stopped sending updates, so Retinue closed this turn.");
+    assert_eq!(error.payload["state"], "error");
+    assert_eq!(st.db.session_state(sid).unwrap().as_deref(), Some("error"), "the session settles out of working");
+    assert!(!st.active_turns.lock().await.contains_key(sid), "the reservation is released");
+    assert!(!st.sessions.lock().await.contains_key(sid), "the dead handle is retired, so the next send starts fresh");
+    assert_eq!(assistant_text(&st, sid), "half a ");
+}
+
+#[tokio::test]
 async fn a_cancel_flushes_the_partial_reply_before_its_terminal_event() {
     let (st, mut events) = state();
     let (sid, turn) = ("coalesce-cancel", "coalesce-cancel-turn");
@@ -2690,6 +2887,56 @@ async fn a_cancel_flushes_the_partial_reply_before_its_terminal_event() {
     assert_eq!(deltas(&seen), ["I was saying"], "{seen:?}");
     assert!(position(&seen, "message.delta").unwrap() < position(&seen, "turn.cancelled").unwrap());
     assert_eq!(assistant_text(&st, sid), "I was saying");
+}
+
+#[tokio::test]
+async fn a_stop_that_never_confirms_settles_the_turn_as_cancelled() {
+    // T2 (10 December 2026): the adapter's cancel answers Ok but its terminal
+    // event never arrives. The conversation must not stay "cancelling".
+    let (st, mut events) = state();
+    let (sid, turn) = ("cancel-unconfirmed", "cancel-unconfirmed-turn");
+    st.db.create_session(sid, "rt-test", "codex", ".", "Cancel").unwrap();
+    st.db.create_turn(turn, sid).unwrap();
+    st.db.update_session_state(sid, "working").unwrap();
+    st.active_turns.lock().await.insert(sid.into(), turn.into());
+    let adapter = Arc::new(LifecycleAdapter { reject_resume: false, allow_resume: true, resume_calls: Default::default(), new_calls: Default::default(), close_calls: Default::default() });
+    let handle = SessionHandle { session_id: sid.into(), provider_session_id: "native".into(), capabilities: retinue_agent_core::AgentCapabilities::default() };
+    let runtime = RuntimeSpec { runtime_id: "rt-test".into(), provider: "codex".into(), executable: PathBuf::from("fake"), args: vec![], cwd: None };
+    st.sessions.lock().await.insert(sid.into(), ActiveSession { handle, runtime, adapter: adapter.clone(), launch_approval_mode: ApprovalMode::Ask });
+    let stopped = dispatch(&st, "session.cancel", json!({"sessionId":sid})).await.unwrap();
+    assert_eq!(stopped["cancellationRequested"], true);
+    assert_eq!(st.db.session_state(sid).unwrap().as_deref(), Some("cancelling"));
+    let cancelled = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        loop { let event = events.recv().await.unwrap(); if event.event_type == "turn.cancelled" { break event; } }
+    }).await.expect("the cancelling watchdog settles the turn without a restart");
+    assert_eq!(cancelled.payload["sessionId"], sid);
+    assert_eq!(cancelled.payload["turnId"], turn);
+    assert_eq!(st.db.session_state(sid).unwrap().as_deref(), Some("cancelled"));
+    assert!(!st.active_turns.lock().await.contains_key(sid));
+    assert!(!st.sessions.lock().await.contains_key(sid), "the handle that never confirmed is retired");
+    let turns = st.db.session_detail(sid).unwrap()["turns"].clone();
+    assert_eq!(turns[0]["outcome"].as_str().or(turns[0]["state"].as_str()), Some("cancelled"), "{turns}");
+    assert_eq!(adapter.close_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn stopping_when_only_a_retry_waits_answers_for_that_retry() {
+    // T2 (10 December 2026): the retry is dropped first, and with no live turn
+    // the RPC used to answer not_found while the retry was already gone.
+    let (st, _) = state();
+    st.db.set_setting("experimental.autoRetry", &json!(true)).unwrap();
+    let sid = "cancel-retry-only";
+    st.db.create_session(sid, "rt-test", "codex", ".", "Retry only").unwrap();
+    st.db.update_session_state(sid, "idle").unwrap();
+    seed_failed_turn(&st, sid, "t-retry-only", None, None);
+    retry::after_failed_turn(&st, sid, Some("t-retry-only")).await;
+    assert_eq!(st.db.queue_list(sid).unwrap().len(), 1, "one pending retry");
+    let stopped = dispatch(&st, "session.cancel", json!({"sessionId":sid})).await.unwrap();
+    assert_eq!(stopped, json!({"cancellationRequested":true,"retryCancelled":true}));
+    assert!(st.db.queue_list(sid).unwrap().is_empty(), "the retry is gone");
+    assert_eq!(st.db.turn_data("t-retry-only").unwrap()["retryDecision"]["reason"], "cancelled");
+    // With nothing left to stop the same call is still not_found.
+    assert_eq!(dispatch(&st, "session.cancel", json!({"sessionId":sid})).await.unwrap_err().1.code, "not_found");
 }
 
 #[tokio::test]
@@ -2783,6 +3030,51 @@ async fn watchdogs_expire_both_progress_windows_close_sessions_and_release_turns
         assert_eq!(st.db.session_detail(sid).unwrap()["state"],"idle");
         assert!(st.sessions.lock().await.contains_key(sid));
     }
+}
+// P-03 (10 December 2026): with no turn running the forwarder sleeps on its
+// channel and the turn-admission wake instead of polling every 100 ms. A turn
+// admitted with the provider silent must still start the startup window, and a
+// wake meant for another conversation must not stop this one.
+#[tokio::test]
+async fn an_idle_forwarder_sleeps_until_its_turn_is_admitted_and_then_starts_the_window(){
+    let(st,mut events)=state();
+    let(sid,turn)=("idle-admit","idle-admit-turn");
+    st.db.create_session(sid,"rt-test","codex",".","Idle").unwrap();
+    st.db.create_turn(turn,sid).unwrap();
+    st.db.update_session_state(sid,"idle").unwrap();
+    let adapter=Arc::new(LifecycleAdapter{reject_resume:false,allow_resume:true,resume_calls:Default::default(),new_calls:Default::default(),close_calls:Default::default()});
+    let handle=SessionHandle{session_id:sid.into(),provider_session_id:"native".into(),capabilities:retinue_agent_core::AgentCapabilities::default()};
+    let runtime=RuntimeSpec{runtime_id:"rt-test".into(),provider:"codex".into(),executable:PathBuf::from("fake"),args:vec![],cwd:None};
+    st.sessions.lock().await.insert(sid.into(),ActiveSession{handle,runtime,adapter:adapter.clone(),launch_approval_mode:ApprovalMode::Ask});
+    let(tx,rx)=tokio::sync::mpsc::channel(8);
+    let task=tokio::spawn(forward_events_with_timeouts(st.clone(),sid.into(),"codex".into(),"rt-test".into(),rx,std::time::Duration::from_millis(40),std::time::Duration::from_millis(40)));
+    // Nothing is running, so nothing may be stopped, however long it stays idle.
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    assert_eq!(st.db.turn_failure_class(turn).unwrap(),None,"an idle conversation has no window to expire");
+    assert_eq!(adapter.close_calls.load(std::sync::atomic::Ordering::SeqCst),0);
+    // A channel event still arrives while the forwarder sleeps.
+    tx.send(AgentEvent::SessionIdle).await.unwrap();
+    let changed=tokio::time::timeout(std::time::Duration::from_secs(1),async{
+        loop{let event=events.recv().await.unwrap();if event.event_type=="session.changed"&&event.payload["id"]==sid{break event;}}
+    }).await.expect("an idle forwarder still handles channel events");
+    assert_eq!(changed.payload["state"],"idle");
+    // A wake for another conversation is not this conversation's work.
+    st.turn_admitted.notify_waiters();
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    assert_eq!(st.db.turn_failure_class(turn).unwrap(),None);
+    // Admit the turn exactly as `start_prompt` does and send no provider event:
+    // only the admission wake can start the window, so a missing wake hangs here.
+    st.db.update_session_state(sid,"working").unwrap();
+    { let mut turns=st.active_turns.lock().await; admit_turn(&st,&mut turns,sid,turn); }
+    let error=tokio::time::timeout(std::time::Duration::from_secs(2),async{
+        loop{let event=events.recv().await.unwrap();if event.event_type=="turn.error"&&event.payload["sessionId"]==sid{break event;}}
+    }).await.expect("the admitted turn's startup window runs with no provider event");
+    assert_eq!(error.payload["failureClass"],"timeout");
+    drop(tx);
+    task.await.unwrap();
+    assert_eq!(adapter.close_calls.load(std::sync::atomic::Ordering::SeqCst),1);
+    assert_eq!(adapter.resume_calls.load(std::sync::atomic::Ordering::SeqCst),1);
+    assert!(!st.active_turns.lock().await.contains_key(sid));
 }
 // Wave 13: a quiet command keeps its turn alive longer, and the stop says why.
 #[tokio::test]
@@ -3285,6 +3577,7 @@ async fn timeout_event_includes_only_sanitized_claude_process_diagnostics() {
         api_retry_count: Some(11),
         api_retry_http_status_seen: false,
         api_retry_connection_failure: true,
+        ..retinue_agent_core::AgentDiagnostic::default()
     });
     let handle = SessionHandle {
         session_id: "s-timeout-diagnostic".into(),
@@ -3326,6 +3619,51 @@ async fn timeout_event_includes_only_sanitized_claude_process_diagnostics() {
     assert!(detail.contains("no HTTP status observed"));
     assert!(detail.contains("connection failure reported"));
     assert!(!detail.contains("sk-ant-timeout-secret"));
+    drop(tx);
+    task.await.unwrap();
+}
+#[tokio::test]
+async fn a_timeout_detail_names_output_that_is_not_the_provider_protocol() {
+    // T4 (10 December 2026): a CLI that prints its failure as text used to read
+    // as "sent nothing for 5 minutes". The line must reach the timeout detail,
+    // and a credential in it must not.
+    let (st, mut events) = state();
+    let sid = "s-noise-timeout";
+    st.db.create_session(sid, "rt-model", "codex", ".", "Noise").unwrap();
+    st.db.create_turn("t-noise-timeout", sid).unwrap();
+    st.db.update_session_state(sid, "working").unwrap();
+    st.active_turns.lock().await.insert(sid.into(), "t-noise-timeout".into());
+    let adapter = Arc::new(PolicyAdapter::default());
+    *adapter.diagnostic.lock().unwrap() = Some(retinue_agent_core::AgentDiagnostic {
+        process_running: Some(true),
+        unparsed_lines: 2,
+        unparsed_tail: Some("panic: ENOSPC while writing state (token sk-ant-noise-secret)".into()),
+        ..retinue_agent_core::AgentDiagnostic::default()
+    });
+    let handle = SessionHandle { session_id: sid.into(), provider_session_id: "native".into(), capabilities: retinue_agent_core::AgentCapabilities::default() };
+    let runtime = RuntimeSpec { runtime_id: "rt-model".into(), provider: "codex".into(), executable: PathBuf::from("fake"), args: vec![], cwd: None };
+    st.sessions.lock().await.insert(sid.into(), ActiveSession { handle, runtime, adapter, launch_approval_mode: ApprovalMode::Ask });
+    let (tx, rx) = tokio::sync::mpsc::channel(2);
+    let task = tokio::spawn(forward_events_with_timeouts(
+        st.clone(),
+        sid.into(),
+        "codex".into(),
+        "rt-model".into(),
+        rx,
+        std::time::Duration::from_millis(5),
+        std::time::Duration::from_millis(20),
+    ));
+    let event = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            let event = events.recv().await.unwrap();
+            if event.event_type == "turn.error" { break event; }
+        }
+    }).await.unwrap();
+    assert_eq!(event.payload["failureClass"], "timeout");
+    let detail = event.payload["detail"].as_str().unwrap();
+    assert!(detail.contains("2 lines outside the provider protocol"), "{detail}");
+    assert!(detail.contains("ENOSPC while writing state"), "{detail}");
+    assert!(!detail.contains("sk-ant-noise-secret"), "the diagnostic is sanitized: {detail}");
     drop(tx);
     task.await.unwrap();
 }
@@ -5110,6 +5448,10 @@ struct QueueAdapter {
     prompts: StdMutex<Vec<(String,String)>>,
     steers: StdMutex<Vec<(String,String)>>,
     steer_outcome: StdMutex<Option<SteerOutcome>>,
+    /// The live event channels, held like a real adapter's connections: a
+    /// session whose channel closes with a turn live is a failed turn now, and
+    /// these fixtures exist to drive the queue, not to simulate a dead process.
+    events: StdMutex<Vec<tokio::sync::mpsc::Sender<AgentEvent>>>,
 }
 #[async_trait::async_trait]
 impl AgentAdapter for QueueAdapter {
@@ -5148,6 +5490,7 @@ async fn queue_session(st: &AppState, adapter: &Arc<QueueAdapter>, sid: &str) ->
     let handle = SessionHandle { session_id: sid.into(), provider_session_id: "queue-native".into(), capabilities: retinue_agent_core::AgentCapabilities::default() };
     st.sessions.lock().await.insert(sid.into(), ActiveSession { handle, runtime, adapter: adapter.clone(), launch_approval_mode: ApprovalMode::Ask });
     tokio::spawn(forward_events(st.clone(), sid.into(), "codex".into(), "rt-test".into(), rx));
+    adapter.events.lock().unwrap().push(tx.clone());
     tx
 }
 async fn mark_busy(st: &AppState, sid: &str, turn: &str) {
@@ -6215,6 +6558,30 @@ async fn retry_cancel_rpc_and_user_prompt_supersede_a_pending_retry() {
     dispatch(&st, "session.prompt", json!({"sessionId":sid2,"text":"new message"})).await.unwrap();
     assert!(st.db.queue_list(sid2).unwrap().is_empty(), "a user prompt supersedes the pending retry");
     assert_eq!(st.db.turn_data("t-1b").unwrap()["retryDecision"]["reason"], "superseded");
+}
+
+#[tokio::test]
+async fn a_timeout_is_not_retried_as_an_overload() {
+    // T7 (10 December 2026): a 300 s silence failure was retried three times at
+    // 5/10/20 s with "Please continue." because a timeout mapped onto the
+    // overloaded hint. It carries no hint now; a process failure still does.
+    let (st, _) = state();
+    let sid = "timeout-retry";
+    st.db.create_session(sid, "rt-test", "claude", ".", "Retry").unwrap();
+    st.db.create_turn("t-timeout-retry", sid).unwrap();
+    retry::note_failure(&st, sid, "t-timeout-retry", "timeout", "Claude Code sent nothing for 5 minutes, so Retinue stopped this turn.");
+    let timeout_turn = st.db.turn_data("t-timeout-retry").unwrap();
+    assert!(timeout_turn["hint"].is_null(), "a silence timeout carries no retry hint: {timeout_turn}");
+    assert_ne!(timeout_turn["watchdogCrashed"], true);
+    // The policy declines a hintless failure even with auto-retry on.
+    let input = retry::RetryInput { enabled: true, hint: None, retry_after_secs: None, acknowledged: true, attempt: 1, now: Utc::now(), quota_reset: None, max_wait_secs: 600 };
+    assert_eq!(retry::decide(&input, || 0.0), retry::Decision::Decline { reason: retry::DeclineReason::NoHint });
+    // A real process failure keeps its overloaded retry and its crash marker.
+    st.db.create_turn("t-crash-retry", sid).unwrap();
+    retry::note_failure(&st, sid, "t-crash-retry", "process_error", "provider process unavailable: fixture start failed");
+    let crash_turn = st.db.turn_data("t-crash-retry").unwrap();
+    assert_eq!(crash_turn["hint"]["kind"], "overloaded");
+    assert_eq!(crash_turn["watchdogCrashed"], true);
 }
 
 #[tokio::test]
@@ -9041,6 +9408,7 @@ fn provider_error_detail_tests() {
             api_retry_count: Some(11),
             api_retry_http_status_seen: false,
             api_retry_connection_failure: true,
+            ..retinue_agent_core::AgentDiagnostic::default()
         }),
     ).unwrap();
     assert!(timeout.contains("process still running"));
@@ -9058,6 +9426,7 @@ fn provider_error_detail_tests() {
             api_retry_count: None,
             api_retry_http_status_seen: false,
             api_retry_connection_failure: false,
+            ..retinue_agent_core::AgentDiagnostic::default()
         }),
     ).unwrap();
     assert!(opaque.contains("provider emitted stderr before the timeout"));

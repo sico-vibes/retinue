@@ -135,8 +135,13 @@ fn main() {
             }
             continue;
         }
+        if method == "thread/list" && mode == "liveness-ignore" {
+            // A wedged app-server: the process stays alive but never answers.
+            continue;
+        }
         let (result, notes) = match method {
             "initialize" => (json!({"serverInfo":{"name":"fake","version":"1"}}), vec![]),
+            "thread/list" => (json!({"data":[],"nextCursor":null}), vec![]),
             "thread/start" => {
                 thread += 1;
                 let thread_id = format!("thread-{thread}");
@@ -176,6 +181,12 @@ fn main() {
             "turn/start" => {
                 turn += 1;
                 let tid = format!("turn-{turn}");
+                if mode == "noise" {
+                    // T4 (10 December 2026) test seam: a CLI that reports its
+                    // failure as plain text instead of its protocol.
+                    println!("this is not json: the provider printed a failure");
+                    let _ = io::stdout().flush();
+                }
                 let thread_id = params["threadId"].as_str().unwrap_or("thread-1");
                 active_turns.insert(thread_id.to_owned(), tid.clone());
                 let input_text = params["input"][0]["text"].as_str().unwrap_or("");
@@ -272,6 +283,10 @@ fn main() {
         };
         if !id.is_null() {
             out_line!(json!({"jsonrpc":"2.0","id":id,"result":result}));
+        }
+        if method == "thread/start" && mode == "exit-after-thread-start" {
+            // A process that dies between turns, for the liveness probe.
+            return;
         }
         if method == "turn/start"
             && ((mode == "interleave" && v["params"]["input"][0]["text"] == "slow")

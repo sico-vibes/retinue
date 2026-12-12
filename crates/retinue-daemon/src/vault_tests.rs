@@ -7,6 +7,12 @@
 
 use std::time::Duration as VaultDuration;
 
+/// The owner-answer window for a fill the test answers itself. It is a safety
+/// net, not a timeout under test: the test waits for the card on the event bus
+/// and answers at once, so no scheduling delay can turn "answered" into
+/// "expired" (the old 1.5 s window did, under full-suite load).
+const ANSWER_WAIT: VaultDuration = VaultDuration::from_secs(60);
+
 /// A password no reply, event or ledger row may ever contain.
 const VAULT_SENTINEL: &str = "vault-SENTINEL-pw-9c1f";
 const VAULT_TOTP: &str = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
@@ -32,14 +38,32 @@ async fn vault_open_uses(st: &AppState) -> Vec<Value> {
     dispatch(st, "vault.use.list", json!({})).await.unwrap()["requests"].as_array().unwrap().clone()
 }
 
-async fn vault_wait_for_use(st: &AppState) -> Value {
-    for _ in 0..100 {
-        if let Some(row) = vault_open_uses(st).await.into_iter().next() {
-            return row;
+/// Waits for the card on the event bus, not on a 20 ms poll (10 December 2026,
+/// reliability item 15). The receiver is the one `state()` already subscribed,
+/// so a card published before this call is not missed; the open list is read
+/// again at each wake because the event itself carries the reduced row only.
+async fn vault_wait_for_use(st: &AppState, events: &mut tokio::sync::broadcast::Receiver<EventEnvelope>) -> (Value, bool) {
+    // Wait for the event the owner's window reacts to; the receiver was
+    // subscribed before the fill was spawned, so it cannot be missed. A lag is
+    // the one gap: the open card itself is then the proof.
+    loop {
+        match tokio::time::timeout(VaultDuration::from_secs(10), events.recv()).await {
+            Ok(Ok(event)) if event.event_type == "vault.use.requested" => {
+                assert!(!event.payload.to_string().contains(VAULT_SENTINEL), "the owner's event never carries the value");
+                if let Some(row) = vault_open_uses(st).await.into_iter().next() {
+                    return (row, true);
+                }
+            }
+            Ok(Ok(_)) => {}
+            Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => {
+                if let Some(row) = vault_open_uses(st).await.into_iter().next() {
+                    return (row, true);
+                }
+            }
+            Ok(Err(_)) => panic!("the event bus closed before the vault card"),
+            Err(_) => panic!("no vault use appeared"),
         }
-        tokio::time::sleep(VaultDuration::from_millis(20)).await;
     }
-    panic!("no vault use appeared");
 }
 
 /// A conversation the owner can answer in, with a running turn so a fill can be
@@ -151,9 +175,9 @@ async fn a_fill_waits_for_the_owner_and_types_the_value_into_the_page() {
 
     let calling = st.clone();
     let call = tokio::spawn(async move {
-        crate::vault::tool_fill_with(&calling, "vault-page", &json!({"itemId": id, "field": "password", "target": {"surface": "browser", "ref": "e2"}}), VaultDuration::from_millis(1_500)).await
+        crate::vault::tool_fill_with(&calling, "vault-page", &json!({"itemId": id, "field": "password", "target": {"surface": "browser", "ref": "e2"}}), ANSWER_WAIT).await
     });
-    let open = vault_wait_for_use(&st).await;
+    let (open, requested) = vault_wait_for_use(&st, &mut events).await;
     assert_eq!(open["sessionId"], session);
     assert_eq!(open["itemTitle"], "Work email");
     assert_eq!(open["kind"], "login");
@@ -161,13 +185,6 @@ async fn a_fill_waits_for_the_owner_and_types_the_value_into_the_page() {
     assert_eq!(open["surface"], "browser");
     assert_eq!(open["field"], "password");
     assert!(!open.to_string().contains(VAULT_SENTINEL));
-    let mut requested = false;
-    while let Ok(event) = events.try_recv() {
-        if event.event_type == "vault.use.requested" {
-            assert!(!event.payload.to_string().contains(VAULT_SENTINEL));
-            requested = true;
-        }
-    }
     assert!(requested, "the owner is told a use is waiting");
 
     dispatch(&st, "vault.use.answer", json!({"requestId": open["requestId"], "decision": "allow"})).await.unwrap();
@@ -206,7 +223,7 @@ async fn a_page_on_another_origin_is_refused_and_recorded_as_denied() {
         _ => json!({"ok": true, "filled": true}),
     };
     let (address, ran) = fake_browser_harbor("BROWSER_RUNNING", script).await;
-    let (st, _) = state();
+    let (st, mut events) = state();
     vault_asking(&st, "vault-wrong-origin").await;
     link_directly(&st, &format!("http://{address}"), HARBOR_TOKEN, true);
     let item = vault_login(&st, "https://mail.example.com").await;
@@ -214,9 +231,9 @@ async fn a_page_on_another_origin_is_refused_and_recorded_as_denied() {
 
     let calling = st.clone();
     let call = tokio::spawn(async move {
-        crate::vault::tool_fill_with(&calling, "vault-wrong-origin", &json!({"itemId": id, "field": "password", "target": {"surface": "browser", "ref": "e2"}}), VaultDuration::from_millis(1_500)).await
+        crate::vault::tool_fill_with(&calling, "vault-wrong-origin", &json!({"itemId": id, "field": "password", "target": {"surface": "browser", "ref": "e2"}}), ANSWER_WAIT).await
     });
-    let open = vault_wait_for_use(&st).await;
+    let (open, _) = vault_wait_for_use(&st, &mut events).await;
     dispatch(&st, "vault.use.answer", json!({"requestId": open["requestId"], "decision": "allow"})).await.unwrap();
     assert_eq!(call.await.unwrap().unwrap(), "denied");
     let fills = ran.lock().unwrap().iter().filter_map(|command| decode_action(command)).filter(|request| request["action"] == "fill").count();
@@ -233,7 +250,7 @@ async fn a_denial_and_an_unanswered_use_are_recorded_and_nothing_is_typed() {
         _ => json!({"ok": true, "filled": true}),
     };
     let (address, ran) = fake_browser_harbor("BROWSER_RUNNING", script).await;
-    let (st, _) = state();
+    let (st, mut events) = state();
     vault_asking(&st, "vault-denied").await;
     link_directly(&st, &format!("http://{address}"), HARBOR_TOKEN, true);
     let item = vault_login(&st, "https://mail.example.com").await;
@@ -242,8 +259,8 @@ async fn a_denial_and_an_unanswered_use_are_recorded_and_nothing_is_typed() {
 
     let calling = st.clone();
     let args_for_call = args.clone();
-    let call = tokio::spawn(async move { crate::vault::tool_fill_with(&calling, "vault-denied", &args_for_call, VaultDuration::from_millis(1_500)).await });
-    let open = vault_wait_for_use(&st).await;
+    let call = tokio::spawn(async move { crate::vault::tool_fill_with(&calling, "vault-denied", &args_for_call, ANSWER_WAIT).await });
+    let (open, _) = vault_wait_for_use(&st, &mut events).await;
     dispatch(&st, "vault.use.answer", json!({"requestId": open["requestId"], "decision": "deny"})).await.unwrap();
     assert_eq!(call.await.unwrap().unwrap(), "denied");
     assert_eq!(st.db.vault_activity(Some(&id), 10).unwrap()[0]["action"], "denied");
