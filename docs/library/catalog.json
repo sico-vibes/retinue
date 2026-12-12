@@ -1,8 +1,8 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "cb1a665f",
-  "documentCount": 512,
+  "revision": "cee6ea5c",
+  "documentCount": 520,
   "assets": [
     {
       "source": "scripts/docs-library.mjs",
@@ -3796,6 +3796,46 @@
       ]
     },
     {
+      "id": "project/research/usage-2026-12/antigravity",
+      "source": "docs/research/usage-2026-12/antigravity.md",
+      "title": "Antigravity usage limits in T3 Code",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "eeefc03108d4bde65564885b50c41a41211e35c56bc0d8bc8156a1e5a33ed4d5",
+      "headings": [
+        {
+          "id": "source-of-the-numbers",
+          "text": "Source of the numbers",
+          "level": 2
+        },
+        {
+          "id": "credential-and-where-it-is-read",
+          "text": "Credential and where it is read",
+          "level": 2
+        },
+        {
+          "id": "poll-cadence",
+          "text": "Poll cadence",
+          "level": 2
+        },
+        {
+          "id": "reset-credits",
+          "text": "Reset credits",
+          "level": 2
+        },
+        {
+          "id": "retinue-gap",
+          "text": "Retinue gap",
+          "level": 2
+        },
+        {
+          "id": "governance",
+          "text": "Governance",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "project/reference/approval-modes",
       "source": "docs/reference/approval-modes.md",
       "title": "Approval modes contract: ask, auto-approve and bypass",
@@ -4011,6 +4051,106 @@
         {
           "id": "proposed-skill-update-not-applied-because-this-run-was-research-only",
           "text": "Proposed skill update (not applied, because this run was research-only)",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/usage-2026-12/claude",
+      "source": "docs/research/usage-2026-12/claude.md",
+      "title": "Claude usage limits in T3 Code",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "c28b45901be88ae78ef6de525ce7dcb629a6af33b27985cd1a9a071736710d95",
+      "headings": [
+        {
+          "id": "source-of-the-numbers",
+          "text": "Source of the numbers",
+          "level": 2
+        },
+        {
+          "id": "window-mapping",
+          "text": "Window mapping",
+          "level": 2
+        },
+        {
+          "id": "credential-and-where-it-is-read",
+          "text": "Credential and where it is read",
+          "level": 2
+        },
+        {
+          "id": "poll-cadence",
+          "text": "Poll cadence",
+          "level": 2
+        },
+        {
+          "id": "reset-credits-cedar-ember",
+          "text": "Reset credits (\"Cedar Ember\")",
+          "level": 2
+        },
+        {
+          "id": "pace-and-hatch",
+          "text": "Pace and hatch",
+          "level": 2
+        },
+        {
+          "id": "retinue-gap",
+          "text": "Retinue gap",
+          "level": 2
+        },
+        {
+          "id": "governance",
+          "text": "Governance",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/usage-2026-12/codex",
+      "source": "docs/research/usage-2026-12/codex.md",
+      "title": "Codex usage limits in T3 Code",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "51c07755b9c0e2f2b004f1a19be45a8422fe47294131ee7738ac6175b4206225",
+      "headings": [
+        {
+          "id": "source-of-the-numbers",
+          "text": "Source of the numbers",
+          "level": 2
+        },
+        {
+          "id": "credential-and-where-it-is-read",
+          "text": "Credential and where it is read",
+          "level": 2
+        },
+        {
+          "id": "poll-cadence",
+          "text": "Poll cadence",
+          "level": 2
+        },
+        {
+          "id": "window-mapping",
+          "text": "Window mapping",
+          "level": 2
+        },
+        {
+          "id": "reset-credits",
+          "text": "Reset credits",
+          "level": 2
+        },
+        {
+          "id": "pace-and-hatch",
+          "text": "Pace and hatch",
+          "level": 2
+        },
+        {
+          "id": "retinue-gap",
+          "text": "Retinue gap",
+          "level": 2
+        },
+        {
+          "id": "governance",
+          "text": "Governance",
           "level": 2
         }
       ]
@@ -4450,6 +4590,96 @@
         {
           "id": "protected-paths",
           "text": "Protected paths",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/usage-2026-12/decisions-draft",
+      "source": "docs/research/usage-2026-12/decisions-draft.md",
+      "title": "Draft amendments for the owner to approve",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "1d4783c8be4969b8bb4d309a9622581fa1bddbf45fe6b5c175b0b13eabf9c1ec",
+      "headings": [
+        {
+          "id": "a-grok-build-usage",
+          "text": "A. Grok Build usage",
+          "level": 2
+        },
+        {
+          "id": "b-antigravity-usage",
+          "text": "B. Antigravity usage",
+          "level": 2
+        },
+        {
+          "id": "c-claude-reset-credits",
+          "text": "C. Claude reset credits",
+          "level": 2
+        },
+        {
+          "id": "d-codex-reset-credits",
+          "text": "D. Codex reset credits",
+          "level": 2
+        },
+        {
+          "id": "e-usage-for-a-named-account",
+          "text": "E. Usage for a named account",
+          "level": 2
+        },
+        {
+          "id": "f-the-switch-if-the-owner-wants-two",
+          "text": "F. The switch, if the owner wants two",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/usage-2026-12/grok-build",
+      "source": "docs/research/usage-2026-12/grok-build.md",
+      "title": "Grok Build usage limits in T3 Code",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "25d3c1c084772388b757a5deb03d64c6ab6f39019c30a123b7b15db181dbe440",
+      "headings": [
+        {
+          "id": "what-grok-build-is-in-t3",
+          "text": "What \"Grok Build\" is in T3",
+          "level": 2
+        },
+        {
+          "id": "source-of-the-numbers",
+          "text": "Source of the numbers",
+          "level": 2
+        },
+        {
+          "id": "credential-and-where-it-is-read",
+          "text": "Credential and where it is read",
+          "level": 2
+        },
+        {
+          "id": "poll-cadence",
+          "text": "Poll cadence",
+          "level": 2
+        },
+        {
+          "id": "reset-credits",
+          "text": "Reset credits",
+          "level": 2
+        },
+        {
+          "id": "retinue-gap",
+          "text": "Retinue gap",
+          "level": 2
+        },
+        {
+          "id": "governance",
+          "text": "Governance",
+          "level": 2
+        },
+        {
+          "id": "naming-question-for-the-owner",
+          "text": "Naming question for the owner",
           "level": 2
         }
       ]
@@ -5260,7 +5490,7 @@
       "title": "Invariants",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "bb670d9f7d4941a72b32e9409e2956c18012c79cbd17f566c2feb273bcdad291",
+      "sha256": "11d6061a0e99dd92af9c9c98de1fd9eaf5dde16927a6ed046fb727f8b32509d0",
       "headings": [
         {
           "id": "safety-and-privacy",
@@ -7217,6 +7447,51 @@
       "headings": []
     },
     {
+      "id": "project/research/usage-2026-12/opencode",
+      "source": "docs/research/usage-2026-12/opencode.md",
+      "title": "OpenCode Go usage limits in T3 Code",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "c8077bb1c6096cec030bfdee7305f99cb2f24938605f475962c9b6717e19fa5c",
+      "headings": [
+        {
+          "id": "source-of-the-numbers",
+          "text": "Source of the numbers",
+          "level": 2
+        },
+        {
+          "id": "credential-and-where-it-is-read",
+          "text": "Credential and where it is read",
+          "level": 2
+        },
+        {
+          "id": "poll-cadence",
+          "text": "Poll cadence",
+          "level": 2
+        },
+        {
+          "id": "reset-credits",
+          "text": "Reset credits",
+          "level": 2
+        },
+        {
+          "id": "pace-and-hatch",
+          "text": "Pace and hatch",
+          "level": 2
+        },
+        {
+          "id": "retinue-gap",
+          "text": "Retinue gap",
+          "level": 2
+        },
+        {
+          "id": "governance",
+          "text": "Governance",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "repository/crates/retinue-daemon/src/openui_guide",
       "source": "crates/retinue-daemon/src/openui_guide.md",
       "title": "openui_guide",
@@ -7797,6 +8072,106 @@
       ]
     },
     {
+      "id": "project/research/usage-2026-12/README",
+      "source": "docs/research/usage-2026-12/README.md",
+      "title": "Plan usage and reset credits: T3 Code, and where Retinue stands",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "6a1dfa1dc162b5e24a673349966fbdadf6ca6e9b7c0380135f222b8f336f47ef",
+      "headings": [
+        {
+          "id": "1-the-question",
+          "text": "1. The question",
+          "level": 2
+        },
+        {
+          "id": "2-short-answer",
+          "text": "2. Short answer",
+          "level": 2
+        },
+        {
+          "id": "3-how-t3-code-gets-the-numbers",
+          "text": "3. How T3 Code gets the numbers",
+          "level": 2
+        },
+        {
+          "id": "31-the-data-model",
+          "text": "3.1 The data model",
+          "level": 3
+        },
+        {
+          "id": "32-how-often-it-polls",
+          "text": "3.2 How often it polls",
+          "level": 3
+        },
+        {
+          "id": "33-the-four-visual-features",
+          "text": "3.3 The four visual features",
+          "level": 3
+        },
+        {
+          "id": "34-named-account-folders",
+          "text": "3.4 Named account folders",
+          "level": 3
+        },
+        {
+          "id": "4-per-provider-summary",
+          "text": "4. Per-provider summary",
+          "level": 2
+        },
+        {
+          "id": "5-reset-credits",
+          "text": "5. Reset credits",
+          "level": 2
+        },
+        {
+          "id": "6-what-retinue-does-today",
+          "text": "6. What Retinue does today",
+          "level": 2
+        },
+        {
+          "id": "7-feature-matrix",
+          "text": "7. Feature matrix",
+          "level": 2
+        },
+        {
+          "id": "8-governance-what-todays-rules-allow",
+          "text": "8. Governance: what today's rules allow",
+          "level": 2
+        },
+        {
+          "id": "9-decisions-the-owner-must-make",
+          "text": "9. Decisions the owner must make",
+          "level": 2
+        },
+        {
+          "id": "10-proposed-implementation-split",
+          "text": "10. Proposed implementation split",
+          "level": 2
+        },
+        {
+          "id": "backend-daemon-rust-opencodegogo-lane",
+          "text": "Backend, daemon (Rust) — OpenCode/Gogo lane",
+          "level": 3
+        },
+        {
+          "id": "window-ui-typescriptreact-director-lane",
+          "text": "Window, UI (TypeScript/React) — Director lane",
+          "level": 3
+        },
+        {
+          "id": "11-what-is-assumed-and-what-to-check-live",
+          "text": "11. What is assumed, and what to check live",
+          "level": 2
+        },
+        {
+          "id": "12-sources",
+          "text": "12. Sources",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "repository/PRIVACY",
       "source": "PRIVACY.md",
       "title": "Privacy",
@@ -7812,6 +8187,51 @@
         {
           "id": "third-party-components",
           "text": "Third-party components",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/usage-2026-12/reset-credits",
+      "source": "docs/research/usage-2026-12/reset-credits.md",
+      "title": "Reset credits in T3 Code",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "fa60b271b83df389408c3bbced4e6fa40cfae35c56d9e7783f41a72fb713f9c6",
+      "headings": [
+        {
+          "id": "what-a-reset-credit-is",
+          "text": "What a reset credit is",
+          "level": 2
+        },
+        {
+          "id": "claude-cedar-ember",
+          "text": "Claude (\"Cedar Ember\")",
+          "level": 3
+        },
+        {
+          "id": "codex",
+          "text": "Codex",
+          "level": 3
+        },
+        {
+          "id": "read-versus-write",
+          "text": "Read versus write",
+          "level": 2
+        },
+        {
+          "id": "safety-in-t3",
+          "text": "Safety in T3",
+          "level": 2
+        },
+        {
+          "id": "what-retinue-has",
+          "text": "What Retinue has",
+          "level": 2
+        },
+        {
+          "id": "governance",
+          "text": "Governance",
           "level": 2
         }
       ]
@@ -7897,7 +8317,7 @@
       "title": "Retinue collaboration instructions",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "49171cf9943cfe37efc57e7e41e7700f223a240f9a9a8c640b4a748827bc77a5",
+      "sha256": "2e9d0a0eec50b88190381d4a3b794c7959aeeb4e5ac0f8739894740632a38774",
       "headings": []
     },
     {
@@ -7906,7 +8326,7 @@
       "title": "Retinue daemon IPC contract (v1)",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "1e2b3a96f094cdabe30db9d8f1e595fdc29965d7ae955f2da36055411b5f9485",
+      "sha256": "d0eea803f628f9b0468fe743e31fd4880ae683d2a9d9794fb006d35611fd72d2",
       "headings": [
         {
           "id": "update-commands",
@@ -28496,7 +28916,7 @@
       "title": "Remote mode: threat model",
       "section": "Remote specifications",
       "status": "Remote specification",
-      "sha256": "be2eb2cf0fc78dd398d351f4c6385140314217f6a551854672255335ab1a293c",
+      "sha256": "29056bb351a00b763a28b2be6518e826a151571f078bda038547f2fa0555f9f8",
       "headings": [
         {
           "id": "1-the-core-fact",
@@ -28661,6 +29081,11 @@
         {
           "id": "27-in-app-coding-agent-sign-in-3-december-2026",
           "text": "27. In-app coding-agent sign-in (3 December 2026)",
+          "level": 2
+        },
+        {
+          "id": "28-usage-limits-for-the-five-coding-agents-and-reset-credits-11-december-2026",
+          "text": "28. Usage limits for the five coding agents, and reset credits (11 December 2026)",
           "level": 2
         }
       ]

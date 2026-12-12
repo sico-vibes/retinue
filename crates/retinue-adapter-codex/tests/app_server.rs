@@ -133,13 +133,32 @@ fn pid_is_live(pid: u32) -> bool {
 #[tokio::test]
 async fn account_rate_limits_read_uses_the_checked_app_server_method() {
     let (runtime, record) = setup(None);
-    let response = CodexAdapter::default().read_account_quota(&runtime).await.unwrap();
+    let response = CodexAdapter::default().read_account_quota(&runtime, &[]).await.unwrap();
     assert_eq!(response["ordinaryUsageAllowed"], true);
     assert_eq!(response["rateLimitsByLimitId"]["codex"]["primary"]["usedPercent"], 42);
+    assert_eq!(response["rateLimitResetCredits"]["availableCount"], 1);
     let calls = log(&record);
     let request = calls.iter().find(|call| call["method"] == "account/rateLimits/read").unwrap();
-    assert_eq!(request["params"]["excludeResetCreditDetails"], true);
+    assert!(request["params"].get("excludeResetCreditDetails").is_none(), "reset credit details are asked for");
     assert!(calls.iter().any(|call| call["method"] == "initialize"));
+    let _ = std::fs::remove_dir_all(runtime.cwd.unwrap());
+}
+
+#[tokio::test]
+async fn consume_reset_credit_sends_one_idempotent_app_server_call() {
+    let (runtime, record) = setup(None);
+    let outcome = CodexAdapter::default()
+        .consume_reset_credit(&runtime, &[], "attempt-1", Some("credit-1"))
+        .await
+        .unwrap();
+    assert_eq!(outcome, "reset");
+    let calls = log(&record);
+    let request = calls
+        .iter()
+        .find(|call| call["method"] == "account/rateLimitResetCredit/consume")
+        .unwrap();
+    assert_eq!(request["params"]["idempotencyKey"], "attempt-1");
+    assert_eq!(request["params"]["creditId"], "credit-1");
     let _ = std::fs::remove_dir_all(runtime.cwd.unwrap());
 }
 #[cfg(not(windows))]

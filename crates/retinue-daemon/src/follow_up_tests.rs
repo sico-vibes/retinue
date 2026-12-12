@@ -183,10 +183,10 @@ async fn every_skip_condition_is_named() {
 
     let snapshot = json!({"provider":"codex","runtimeId":"rt-test","fetchedAt":"2026-11-21T00:00:00Z","ordinaryUsageAllowed":true,
         "limits":[{"label":"5h","primary":{"usedPercent":95,"remainingPercent":5,"resetsAt":null,"windowDurationMins":300},"secondary":null}]});
-    st.db.save_quota_snapshot("codex", "rt-test", &snapshot, "2026-11-21T00:00:00Z").unwrap();
+    st.db.save_quota_snapshot("codex", "", "rt-test", &snapshot, "2026-11-21T00:00:00Z").unwrap();
     assert_eq!(reason(&meta), Some("near_limit"), "a quota at 95% is near its limit");
 
-    st.db.save_quota_snapshot("codex", "rt-test", &json!({"limits":[{"label":"5h","primary":{"usedPercent":10}}]}), "2026-11-21T00:00:00Z").unwrap();
+    st.db.save_quota_snapshot("codex", "", "rt-test", &json!({"limits":[{"label":"5h","primary":{"usedPercent":10}}]}), "2026-11-21T00:00:00Z").unwrap();
     assert_eq!(reason(&meta), None, "a quiet quota blocks nothing");
 
     st.db.insert_question("q1", "skip", "mcp:q1", "A question", &json!([{"id":"a","question":"Which one?","options":[{"label":"One"}]}]), None).unwrap();
