@@ -12,6 +12,9 @@ export const workflowRpcErrors = {
   'project.sharedSettings.untrust': { invalid_argument: 'projectId is required', not_found: 'agent or runtime not found', internal: 'agent storage operation failed' },
   'project.sharedSettings.write': { invalid_argument: 'The file could not be written.', not_found: 'agent or runtime not found', conflict: 'That file already exists. Replace it?', internal: 'agent storage operation failed' },
   'project.scaffold': { invalid_argument: 'Choose an existing folder to create the project in.', conflict: "That folder already exists and isn't empty." },
+  // The window's one Stop path (reliability audit, item 5): a refused stop must be
+  // visible, and the daemon's own sentence is the one to show.
+  'session.cancel': { timeout: 'The agent did not confirm the stop. The turn may still be running.' },
 } satisfies Record<string, Record<string, string>>
 
 export const pairingFailures = {

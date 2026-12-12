@@ -12,6 +12,7 @@ const h = vi.hoisted(() => ({
   listenForActiveRuntime: vi.fn(), listenForOpenSettings: vi.fn(), directListen: vi.fn(), emit: vi.fn(),
   getCurrentWindow: vi.fn(), playCompanionCue: vi.fn(), unlockCompanionAudioFromGesture: vi.fn(),
   setCompanionSoundsEnabled: vi.fn(), setCompanionSoundVolume: vi.fn(), disposeCompanionAudio: vi.fn(), daemonEventHandlers: [] as Array<(event: any) => void>,
+  connectionHandlers: [] as Array<(connected: boolean) => void>,
 }))
 
 vi.mock('../desktopIntegrations', () => ({ autostartEnabled: async () => false, setAutostartEnabled: async () => undefined, sendDesktopNotification: async () => undefined, flashMainWindow: async () => undefined }))
@@ -158,7 +159,7 @@ function configure(snapshotValue = snapshot(), options: { activeSession?: string
   })
   const stop = vi.fn()
   h.listenForDaemonEvents.mockImplementation(async (handler: (event: any) => void) => { h.daemonEventHandlers.push(handler); return () => { h.daemonEventHandlers = h.daemonEventHandlers.filter((item) => item !== handler); stop() } })
-  h.listenForDaemonConnection.mockResolvedValue(stop)
+  h.listenForDaemonConnection.mockImplementation(async (handler: (connected: boolean) => void) => { h.connectionHandlers.push(handler); return () => { h.connectionHandlers = h.connectionHandlers.filter((item) => item !== handler); stop() } })
   h.listenForActiveSession.mockResolvedValue(stop)
   h.listenForActiveRuntime.mockResolvedValue(stop)
   h.listenForOpenSettings.mockResolvedValue(stop)
@@ -176,6 +177,7 @@ beforeEach(() => {
     addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn(() => true),
   }) as unknown as MediaQueryList)
   h.daemonEventHandlers = []
+  h.connectionHandlers = []
   for (const mock of Object.values(h)) if (typeof mock === 'function' && 'mockReset' in mock) (mock as ReturnType<typeof vi.fn>).mockReset()
   h.playCompanionCue.mockReturnValue(true)
   h.unlockCompanionAudioFromGesture.mockResolvedValue(true)
@@ -319,6 +321,95 @@ describe('App mounted lifecycle', () => {
     expect(view.host.querySelector('.conversation-crumb')?.textContent).not.toContain('Alpha updated')
     expect(h.setActiveSession.mock.calls.some(([id]) => id === 'session-a')).toBe(false)
   })
+
+  it('takes "connected" from the event socket, and a successful request never clears a dropped stream', async () => {
+    configure(snapshot({ agents: [someBlob, otherBlob] as never }))
+    const view = startApp()
+    await view.settle()
+    expect(view.host.querySelector('.connection-banner')).toBeNull()
+
+    act(() => { for (const handler of [...h.connectionHandlers]) handler(false) })
+    await view.settle()
+    expect(view.host.querySelector('.connection-banner')?.textContent).toContain('Reconnecting')
+
+    // The fallback poll refreshes and the snapshot succeeds, but the socket is still down.
+    const before = h.fetchSnapshot.mock.calls.length
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_200) })
+    await view.settle()
+    expect(h.fetchSnapshot.mock.calls.length).toBeGreaterThan(before)
+    expect(view.host.querySelector('.connection-banner')?.textContent).toContain('Reconnecting')
+
+    // Only the socket's own word clears it.
+    act(() => { for (const handler of [...h.connectionHandlers]) handler(true) })
+    await view.settle()
+    expect(view.host.querySelector('.connection-banner')?.textContent ?? '').not.toContain('Reconnecting')
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_600) })
+    expect(view.host.querySelector('.connection-banner')).toBeNull()
+  })
+
+  it('says when the open turn has said nothing for minutes, and keeps Stop beside it', async () => {
+    configure(snapshot({ agents: [someBlob, otherBlob] as never, sessions: [{ ...sessionA, state: 'working' }, sessionB] }))
+    const view = startApp()
+    await view.settle()
+    expect(view.host.querySelector('.composer-status-quiet')).toBeNull()
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(190_000) })
+    await view.settle()
+    expect(view.host.querySelector('.composer-status-quiet')?.textContent).toBe('No word from the agent for 3 minutes. Stop ends it.')
+    // The quiet line is a status, not a modal: the turn's own Stop stays available.
+    expect(view.host.querySelector('button[aria-label="Cancel turn"]')).not.toBeNull()
+  })
+
+
+  it('shows a refused Stop in the window, once, instead of leaving the turn looking stopped', async () => {
+    configure(snapshot({ agents: [someBlob, otherBlob] as never, sessions: [{ ...sessionA, state: 'working' }, sessionB] }))
+    h.rpc.mockImplementation(async (method: string) => {
+      if (method === 'events.replay') return { replayAvailable: true, events: [] }
+      if (method === 'settings.get') return { settings: {} }
+      if (method === 'session.cancel') throw new Error('The agent did not confirm the stop. The turn may still be running.')
+      return {}
+    })
+    const view = startApp()
+    await view.settle()
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('button[aria-label="Cancel turn"]')?.click() })
+    await view.settle()
+    const error = view.host.querySelector('.inline-error')?.textContent ?? ''
+    expect(error).toContain('Stop failed. The agent did not confirm the stop. The turn may still be running.')
+    expect(error.match(/Stop failed\./g)).toHaveLength(1)
+  })
+
+  it('keeps quiet while a tool step is open, however long the step runs', async () => {
+    const running = { id: 'tool-1', title: 'Run invoice tests', kind: 'commandExecution', state: 'running', startedAt: '2026-10-01T11:57:00.000Z' }
+    configure(snapshot({ agents: [someBlob, otherBlob] as never, sessions: [{ ...sessionA, state: 'working', tools: [running] as never }, sessionB] }))
+    const view = startApp()
+    await view.settle()
+    await act(async () => { await vi.advanceTimersByTimeAsync(190_000) })
+    await view.settle()
+    expect(view.host.querySelector('.composer-status-quiet')).toBeNull()
+  })
+
+  it('reads a long replay page by page and applies it in chunks between paints', async () => {
+    configure(snapshot({ agents: [someBlob, otherBlob] as never }))
+    const events = Array.from({ length: 1001 }, (_, index) => ({
+      v: 1, sequence: 21 + index, type: 'session.changed', payload: { session: { ...sessionA, title: `Many ${21 + index}` } },
+    }))
+    const original = h.rpc.getMockImplementation()!
+    h.rpc.mockImplementation((method: string, params?: Record<string, unknown>) => {
+      if (method !== 'events.replay') return original(method, params)
+      const after = Number(params?.afterSequence ?? 0)
+      return Promise.resolve({ replayAvailable: true, events: events.filter((event) => event.sequence > after).slice(0, 1000) })
+    })
+    const view = startApp()
+    await view.settle()
+    await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+
+    // StrictMode runs the mount effect twice; each pass pages from the snapshot it fetched.
+    const pages = h.rpc.mock.calls.filter(([method]) => method === 'events.replay').map(([, params]) => (params as { afterSequence?: number }).afterSequence)
+    expect(pages.slice(0, 2)).toEqual([20, 1020])
+    // The last event of the last page is on screen, so every chunk was applied in order.
+    expect(view.host.querySelector('.context-pane')?.textContent).toContain('Many 1021')
+  })
+
 
   it('expires and unpins an approval even while its session remains waiting_permission', async () => {
     const expiresAt = new Date(Date.now() + 5000).toISOString()
