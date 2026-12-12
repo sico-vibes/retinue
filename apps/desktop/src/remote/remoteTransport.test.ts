@@ -403,6 +403,24 @@ describe('remoteTransport events', () => {
     expect(onResync).toHaveBeenCalledTimes(2)
   })
 
+  it('resyncs on the real gap frame, whose sequence of 0 is older than any cursor', () => {
+    const onResync = vi.fn()
+    const events: string[] = []
+    const { transport, sockets } = harness(() => okResult(null), { onResync })
+    transport.events((event) => events.push(event.type), () => undefined)
+    sockets[0].open()
+
+    // Any device with history has a cursor past zero.
+    sockets[0].message({ v: 1, sequence: 7, type: 'messages.completed' })
+    expect(events).toEqual(['messages.completed'])
+
+    // The gateway's own frame shape (crates/retinue-daemon/src/remote/web.rs, `replay_gap`).
+    sockets[0].message({ v: 1, eventId: 'gap', sequence: 0, type: 'replay.gap', payload: { replayAvailable: false } })
+    expect(onResync).toHaveBeenCalledTimes(1)
+    // The gap is not a transcript event and must not reach the app.
+    expect(events).toEqual(['messages.completed'])
+  })
+
   it('goes to signed_out on an unauthorized call and stops reconnecting', async () => {
     vi.useFakeTimers()
     const { transport, sockets } = harness(() => errResult('unauthorized', 401))

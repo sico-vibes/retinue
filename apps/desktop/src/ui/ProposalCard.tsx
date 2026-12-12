@@ -1,17 +1,18 @@
 // A Manager proposal in the conversation: what it wants to create or do, with
 // the fields you can change before you approve. Nothing happens until you
 // choose Approve; Reject tells the CEO no.
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { BlobCanvas } from '../blob/BlobCanvas'
 import type { BlobLook } from '../blob/look'
 import { BookOpen, Bot, Bug, FolderPlus, GitMerge, ListChecks, Pencil, ShieldCheck, UserCog, UserPlus } from 'lucide-react'
 import { agentColorHex } from './agentColor'
 import { announceMembersChanged } from './projectMembers'
-import { PRESETS } from '../team/presets'
 import { asPhoto } from '../blob/photos'
 import type { Agent, JsonRecord, PermissionRequest, Project, Runtime } from '../types'
 import { parseModelCatalog } from '../executionContract'
 import { useCachedRpc } from './catalogCache'
+import { HiddenModelsNotice } from './HiddenModelsNotice'
+import { modelsForPicker, modelVisibilityLabel, useModelVisibility } from './modelVisibility'
 import { friendlyErrorText } from './errorCopy'
 import { openProjectFolder, rpc, setActiveRuntime, setActiveSession } from '../tauri'
 import { Select } from './Select'
@@ -21,6 +22,8 @@ import { AutoMergeSwitch, MergeBranches, MergeProposal } from './MergeProposal'
 import { agentLook } from '../blob/look'
 import { FieldLabel } from './FieldLabel'
 import './proposalCard.css'
+
+const PresetHireAvatar = lazy(() => import('./PresetHireAvatar').then((module) => ({ default: module.PresetHireAvatar })))
 
 type Decision = 'approve' | 'reject'
 
@@ -98,6 +101,9 @@ export function ProposalCard({ request, managerName = 'The CEO', projects, runti
   const runtime = runtimes.find((item) => item.provider === draft.provider)
   const modelsQuery = useCachedRpc('runtime.models', editing && proposal?.kind === 'bot' && runtime ? { runtimeId: runtime.id } : null)
   const catalog = modelsQuery.value === undefined ? null : parseModelCatalog(modelsQuery.value)
+  const { hidden } = useModelVisibility()
+  const modelProvider = catalog?.provider || runtime?.provider || text(draft.provider)
+  const picker = modelsForPicker(catalog?.models ?? [], modelProvider, hidden, text(draft.model))
   if (!proposal) return null
   const kind = String(proposal.kind)
   const updating = draft.action === 'update' && (kind === 'bot' || kind === 'project')
@@ -202,7 +208,7 @@ export function ProposalCard({ request, managerName = 'The CEO', projects, runti
     </header>
     <div className="proposal-body">
       {hiring && <div className="proposal-hire">
-        <BlobCanvas color={agentColorHex(text(draft.color) || PRESETS.find((preset) => preset.id === text(draft.presetId))?.color || 'violet')} size={44} look={{ shape: 'circle', photo: asPhoto(text(draft.photo) || PRESETS.find((preset) => preset.id === text(draft.presetId))?.photo) }} label={text(draft.nickname) || 'Employee'} decorative />
+        <Suspense fallback={<BlobCanvas color={agentColorHex(text(draft.color) || 'violet')} size={44} look={{ shape: 'circle', photo: asPhoto(text(draft.photo)) }} label={text(draft.nickname) || 'Employee'} decorative />}><PresetHireAvatar presetId={text(draft.presetId)} color={text(draft.color)} photo={text(draft.photo)} label={text(draft.nickname) || 'Employee'} /></Suspense>
         <div className="proposal-hire-copy">
           <strong>{text(draft.nickname) || text(draft.botName) || 'An employee'}</strong>
           <span>{[text(draft.role), text(draft.projectName) ? `into ${text(draft.projectName)}` : ''].filter(Boolean).join(' · ')}</span>
@@ -236,14 +242,14 @@ export function ProposalCard({ request, managerName = 'The CEO', projects, runti
               : <p className="proposal-value">{projectForDraft(projects, text(draft.project))?.name || text(draft.project) || 'No project'}</p>}
           </label>
         </div>
-        {editing && <label className="proposal-field"><FieldLabel>Model</FieldLabel>
+        {editing && <><label className="proposal-field"><FieldLabel>Model</FieldLabel>
           {catalog?.models.length ? <Select ariaLabel="Model" variant="field" value={text(draft.model)} onChange={(value) => set('model', value || null)} options={[
             { value: '', label: 'Agent default' },
-            ...(text(draft.model) && !catalog.models.some((model) => model.id === draft.model) ? [{ value: text(draft.model), label: `${text(draft.model)} · unavailable`, disabled: true }] : []),
-            ...catalog.models.map((model) => ({ value: model.id, label: model.displayName || model.id }))
+            ...(text(draft.model) && !catalog.models.some((model) => model.id === draft.model) ? [{ value: text(draft.model), label: modelVisibilityLabel(`${text(draft.model)} · unavailable`, { id: text(draft.model) }, modelProvider, hidden), disabled: true }] : []),
+            ...picker.choices.map((model) => ({ value: model.id, label: modelVisibilityLabel(model.displayName || model.id, model, modelProvider, hidden) }))
           ]} searchable={8} /> : <input aria-label="Model" value={text(draft.model)} onChange={(event) => set('model', event.target.value || null)} />}
           {!catalog && <small className="proposal-hint">{modelsQuery.loading ? 'Loading available models…' : 'Available models could not be loaded. Enter a model ID or leave it empty.'}</small>}
-        </label>}
+        </label>{picker.allHidden && runtime && <HiddenModelsNotice runtimeId={runtime.id} />}</>}
       </>}
       {(kind === 'bot' || kind === 'project') && !updating && <>
         {Array.isArray(draft.tags) && <div className="proposal-field"><FieldLabel>Tags</FieldLabel><p className="proposal-value">{draft.tags.join(', ') || 'No tags'}</p></div>}

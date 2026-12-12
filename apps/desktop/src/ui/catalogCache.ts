@@ -108,10 +108,10 @@ export function fetchCached<T = unknown>(method: CachedMethod, params: Record<st
 }
 
 /** Forget answers for one runtime (or all), so the next read asks again. Values stay until replaced. */
-export function invalidateCatalog(runtimeId?: string) {
+export function invalidateCatalog(runtimeId?: string, method?: CachedMethod) {
   let changed = false
   for (const [key, entry] of entries) {
-    if (!runtimeId || key.includes(JSON.stringify(['runtimeId', runtimeId]))) { entries.set(key, { ...entry, at: 0 }); changed = true }
+    if ((!method || key.startsWith(`${method}:`)) && (!runtimeId || key.includes(JSON.stringify(['runtimeId', runtimeId])))) { entries.set(key, { ...entry, at: 0 }); changed = true }
   }
   if (changed) { persist(); notify() }
 }

@@ -1,9 +1,14 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { ActivitySteps, ActivitySummaryLine, activityTitle } from './ActivityDetails'
 import { activityCategory, groupConversationActivity, type ActivityGroup, type ConversationItem } from './conversation'
+
+// The step's expanded body comes from `tool.detail` when a bounded
+// conversation read sent the row with a preview only (December 2026).
+const { rpcMock } = vi.hoisted(() => ({ rpcMock: vi.fn() }))
+vi.mock('../tauri', () => ({ rpc: rpcMock }))
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
@@ -87,6 +92,31 @@ describe('readable activity from stored turns', () => {
       const commandStep = [...host.querySelectorAll<HTMLButtonElement>('.activity-step-head')].find((node) => node.textContent?.startsWith('Ran cargo test'))!
       act(() => commandStep.click())
       expect(host.querySelector('pre')?.textContent).toBe(command)
+    } finally { act(() => root.unmount()); host.remove() }
+  })
+
+  it('fetches a settled tool body once, when its row opens', async () => {
+    rpcMock.mockReset()
+    rpcMock.mockResolvedValue({ detail: { command: 'cargo test --lib', output: 'test result: ok' } })
+    const item: ConversationItem = {
+      kind: 'activity', id: 'tool:t1', activityKind: 'tool',
+      activity: { id: 't1', sessionId: 's1', kind: 'commandExecution', title: 'Ran cargo test --lib', state: 'completed', detailOmitted: true, detailPreview: { label: 'Ran cargo test --lib' } },
+    }
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      act(() => root.render(<ActivitySteps items={[item]} />))
+      const head = host.querySelector<HTMLButtonElement>('.activity-step-head')!
+      expect(head.textContent).toContain('Ran cargo test --lib')
+      await act(async () => { head.click() })
+      expect(rpcMock).toHaveBeenCalledOnce()
+      expect(rpcMock).toHaveBeenCalledWith('tool.detail', { sessionId: 's1', toolCallId: 't1' })
+      expect(host.textContent).toContain('test result: ok')
+      // Collapsing and opening again reuses the body it already fetched.
+      await act(async () => { head.click() })
+      await act(async () => { head.click() })
+      expect(rpcMock).toHaveBeenCalledOnce()
     } finally { act(() => root.unmount()); host.remove() }
   })
 })

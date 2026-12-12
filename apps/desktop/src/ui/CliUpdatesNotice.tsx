@@ -1,12 +1,15 @@
-// Coding-agent updates, above the sidebar's bottom row (owner, 3 December 2026, after T3 Code):
-// when an installed CLI has a newer version, a small notice lists each one ("Codex 0.130.0 →
-// 0.133.1") and updates them all with one button. The daemon owns the check and the installs
-// (`runtime.updates.*`, built on `runtime.install.*`); this only shows what it reports.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+// Coding-agent updates in the top-right header, beside the app-update badge (owner,
+// 10 December 2026): a compact button showing the count and provider logos opens a
+// top-right popover listing each agent ("Codex 0.130.0 → 0.133.1"), per-row Update,
+// Update all, live per-row progress, blocked reasons in the daemon's own words, and
+// Settings → Agents. The daemon owns the check and installs (`runtime.updates.*` and
+// `runtime.install.*`); this only shows what it reports.
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowUpCircle, Check, TriangleAlert, X } from 'lucide-react'
+import { Check, ChevronDown, TriangleAlert, X } from 'lucide-react'
 import { listenForDaemonEvents, rpc } from '../tauri'
-import { UpdateBar } from './UpdateBadge'
+import { useDialogAccessibility } from './dialogFocus'
+import { UpdateBar, useCompactUpdateBadge } from './UpdateBadge'
 import { ProviderLogo } from './providerBrand'
 import './cliUpdates.css'
 
@@ -18,16 +21,23 @@ export interface CliUpdate {
   mode: 'adopt' | 'manage' | string
   canUpdate: boolean
   blocked: null | 'running_turn' | 'needs_consent' | 'no_source' | 'unsupported' | string
-  /** Why an `unsupported` row cannot update here, in the daemon's own sentence. */
+  /** Why a blocked row cannot update here, in the daemon's own sentence. */
   reason?: string | null
 }
 
 interface CliUpdatesReply { checkedAt: string | null; updates: CliUpdate[] }
 interface InstallAllReply { started?: string[]; skipped?: { provider: string; reason: string }[]; joined?: boolean }
+interface InstallPlanReply { plan?: { version?: string | null; digestPrefix?: string | null; supported?: boolean; mode?: string; runsTurn?: boolean; reason?: string | null } }
 /** `line` is the installer's own latest output line, as the daemon samples it once a second. */
 type RowRun = { phase: 'queued' | 'downloading' | 'checking' | 'installing' | 'done' | 'failed' | 'skipped'; bytesDone?: number; bytesTotal?: number; reason?: string; line?: string | null }
 
 export const CLI_UPDATES_DISMISSED_KEY = 'retinue.cliUpdates.dismissed'
+
+const isActivePhase = (phase: RowRun['phase']) => phase === 'queued' || phase === 'downloading' || phase === 'checking' || phase === 'installing'
+
+function isCompanionWindow() {
+  try { return new URLSearchParams(window.location.search).has('companion') } catch { return false }
+}
 
 /** The notice stays away once dismissed, until a version it has not shown appears. */
 export function updatesKey(updates: readonly Pick<CliUpdate, 'provider' | 'latestVersion'>[]): string {
@@ -37,11 +47,12 @@ function readDismissed(): string | null { try { return localStorage.getItem(CLI_
 function writeDismissed(value: string) { try { localStorage.setItem(CLI_UPDATES_DISMISSED_KEY, value) } catch { /* preference only */ } }
 
 export function blockedReason(update: Pick<CliUpdate, 'blocked' | 'displayName'> & { reason?: string | null }): string | null {
-  if (update.blocked === 'running_turn') return 'Waits for its current turn'
-  if (update.blocked === 'needs_consent') return 'Needs your OK once: Review'
+  if (update.blocked === 'running_turn') return update.reason || 'Waits for its current turn'
+  if (update.blocked === 'needs_consent') return update.reason || 'Needs your OK once: Review'
   // The daemon's own sentence says why (a system-wide copy, a WinGet copy, an installer it cannot name).
   if (update.blocked === 'unsupported') return update.reason || 'Retinue cannot update this copy'
-  if (update.blocked === 'no_source') return 'Update it from its own site'
+  if (update.blocked === 'no_source') return update.reason || 'Update it from its own site'
+  if (update.blocked) return update.reason || null
   return null
 }
 
@@ -75,36 +86,130 @@ export function finishSentence(names: { done: string[]; failed: string[] }): str
   return `Updated ${list(names.done)}. ${list(names.failed)} could not be updated.`
 }
 
-/** Where the card floats: just above the sidebar's bottom row, over whatever is behind it
- *  (owner, 4 December 2026: "always on top … above the 3 buttons"). */
-function useDockAnchor(): { left: number; bottom: number; width: number } {
-  const [anchor, setAnchor] = useState({ left: 10, bottom: 64, width: 0 })
+function countLabel(count: number): string {
+  return count === 1 ? '1 agent update' : `${count} agent updates`
+}
+
+function usePopoverAnchor(triggerRef: RefObject<HTMLButtonElement | null>, open: boolean): { top: number; right: number } {
+  const [anchor, setAnchor] = useState({ top: 52, right: 12 })
   useLayoutEffect(() => {
-    const sidebar = document.querySelector<HTMLElement>('.sidebar')
+    if (!open) return
     const place = () => {
-      if (!sidebar) return
-      const box = sidebar.getBoundingClientRect()
-      // The bottom row is the profile button, the Remote chip and the usage meter, side by side: the
-      // card takes their combined left edge and width, so it lines up with the buttons below it.
-      const parts = Array.from(sidebar.querySelectorAll<HTMLElement>(':scope > .remote-chip, :scope > .sidebar-usage-root, :scope > .sidebar-foot'))
-        .map((node) => node.getBoundingClientRect()).filter((rect) => rect.width > 0 && rect.height > 0)
-      const top = parts.length ? Math.min(...parts.map((rect) => rect.top)) : box.bottom - 56
-      const left = parts.length ? Math.min(...parts.map((rect) => rect.left)) : box.left + 10
-      const width = parts.length ? Math.max(...parts.map((rect) => rect.right)) - left : box.width - 20
-      const next = { left: Math.round(left), bottom: Math.max(8, Math.round(window.innerHeight - top + 8)), width: Math.max(0, Math.round(width)) }
-      setAnchor((current) => current.left === next.left && current.bottom === next.bottom && current.width === next.width ? current : next)
+      const node = triggerRef.current
+      if (!node) return
+      const rect = node.getBoundingClientRect()
+      const hasLayout = rect.width > 0 || rect.height > 0
+      const top = hasLayout ? Math.max(8, Math.round(rect.bottom + 6)) : 52
+      const right = hasLayout ? Math.max(8, Math.round(window.innerWidth - rect.right)) : 12
+      setAnchor((current) => current.top === top && current.right === right ? current : { top, right })
     }
     place()
     window.addEventListener('resize', place)
-    const observer = typeof ResizeObserver === 'undefined' || !sidebar ? null : new ResizeObserver(place)
-    const watch = () => { if (!sidebar || !observer) return; observer.disconnect(); observer.observe(sidebar); sidebar.querySelectorAll(':scope > .remote-chip, :scope > .sidebar-usage-root, :scope > .sidebar-foot').forEach((node) => observer.observe(node)) }
-    watch()
-    // The usage meter and the Remote chip come and go: watch the row again when they do.
-    const children = typeof MutationObserver === 'undefined' || !sidebar ? null : new MutationObserver(() => { watch(); place() })
-    if (sidebar) children?.observe(sidebar, { childList: true })
-    return () => { window.removeEventListener('resize', place); observer?.disconnect(); children?.disconnect() }
-  }, [])
+    const observer = typeof ResizeObserver === 'undefined' || !triggerRef.current ? null : new ResizeObserver(place)
+    if (triggerRef.current) observer?.observe(triggerRef.current)
+    return () => { window.removeEventListener('resize', place); observer?.disconnect() }
+  }, [triggerRef, open])
   return anchor
+}
+
+function CliUpdatesPopover({
+  id,
+  triggerRef,
+  updates,
+  runs,
+  running,
+  finish,
+  onClose,
+  onDismiss,
+  onUpdateOne,
+  onUpdateAll,
+  onOpenAgents,
+}: {
+  id: string
+  triggerRef: RefObject<HTMLButtonElement | null>
+  updates: CliUpdate[]
+  runs: Record<string, RowRun>
+  running: boolean
+  finish: string | null
+  onClose: () => void
+  onDismiss: () => void
+  onUpdateOne: (update: CliUpdate) => void
+  onUpdateAll: () => void
+  onOpenAgents: () => void
+}) {
+  const { ref, close } = useDialogAccessibility(onClose)
+  const anchor = usePopoverAnchor(triggerRef, true)
+
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null
+      if (!target) return
+      if (ref.current?.contains(target) || triggerRef.current?.contains(target)) return
+      close()
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => document.removeEventListener('pointerdown', onPointerDown)
+  }, [ref, triggerRef, close])
+
+  const ready = updates.filter(installable)
+  const needsOk = updates.some((update) => update.blocked === 'needs_consent')
+  const openAgents = () => { onClose(); onOpenAgents() }
+
+  return createPortal(<div className="cli-updates-popover-layer" style={{ top: anchor.top, right: anchor.right }}>
+    <section ref={ref} id={id} className="cli-updates-popover" role="dialog" aria-label="Coding agent updates" data-cli-updates-popover tabIndex={-1}>
+      <header className="cli-updates-head">
+        <strong>{countLabel(updates.length)}</strong>
+        {running
+          ? <button type="button" className="cli-updates-close" aria-label="Close" title="Close" onClick={close}><X size={13} aria-hidden="true" /></button>
+          : <button type="button" className="cli-updates-close" aria-label="Dismiss until a newer version" title="Hide until a newer version comes out" onClick={onDismiss}><X size={13} aria-hidden="true" /></button>}
+      </header>
+      <ul className="cli-updates-list">
+        {updates.map((update) => {
+          const run = runs[update.provider]
+          const percent = run?.phase === 'downloading' && run.bytesTotal ? Math.min(100, Math.floor(((run.bytesDone ?? 0) / run.bytesTotal) * 100)) : null
+          const active = !!run && isActivePhase(run.phase)
+          const canRunOne = installable(update)
+          const reason = !run ? blockedReason(update) : null
+          return <li key={update.provider} data-cli-update={update.provider}>
+            <div className="cli-updates-row-main">
+              <ProviderLogo provider={update.provider} size={15} />
+              <div className="cli-updates-row-copy">
+                <span className="cli-updates-name">{update.displayName}</span>
+                <span className="cli-updates-versions"><span>{update.installedVersion ?? '?'}</span><span aria-hidden="true">→</span><span>{update.latestVersion}</span></span>
+              </div>
+              <div className="cli-updates-row-action">
+                {active && run
+                  ? <span className="cli-updates-run">{run.phase === 'queued' ? 'Waiting' : run.phase === 'downloading' ? <><UpdateBar percent={percent} />{percent != null && <small>{percent}%</small>}</> : run.phase === 'checking' ? 'Checking…' : 'Installing…'}</span>
+                  : run?.phase === 'done'
+                    ? <span className="cli-updates-run is-done"><Check size={12} aria-hidden="true" />{update.latestVersion}</span>
+                    : run?.phase === 'failed'
+                      ? <span className="cli-updates-row-failed"><span className="cli-updates-run is-failed"><TriangleAlert size={12} aria-hidden="true" />Failed</span>{canRunOne && <button type="button" className="ghost-button small cli-updates-row-btn" data-cli-update-one={update.provider} aria-label={`Retry updating ${update.displayName}`} disabled={running} onClick={() => onUpdateOne(update)}>Retry</button>}</span>
+                      : run?.phase === 'skipped'
+                        ? <span className="cli-updates-run" title={skippedSentence(run.reason ?? '')}>{skippedWords(run.reason)}</span>
+                        : canRunOne
+                          ? <button type="button" className="secondary-button small cli-updates-row-btn" data-cli-update-one={update.provider} aria-label={`Update ${update.displayName}`} disabled={running} onClick={() => onUpdateOne(update)}>Update</button>
+                          : update.blocked === 'needs_consent'
+                            ? <button type="button" className="ghost-button small cli-updates-row-btn" data-cli-updates-review-row={update.provider} onClick={openAgents}>Review</button>
+                            : null}
+              </div>
+            </div>
+            {reason && <small className="cli-updates-note" title={update.reason ?? undefined}>{reason}</small>}
+            {run && (run.phase === 'installing' || run.phase === 'failed') && run.line && <small className="cli-updates-note cli-updates-line" title={run.line}>{run.line}</small>}
+            {run && run.phase === 'failed' && !run.line && run.reason && <small className="cli-updates-note is-failed">{run.reason}</small>}
+          </li>
+        })}
+      </ul>
+      {finish && <p className="cli-updates-finish-line" role="status">{finish}</p>}
+      <footer className="cli-updates-footer">
+        <button type="button" className="cli-updates-settings-link" data-cli-updates-settings onClick={openAgents}>Settings → Agents</button>
+        <div className="cli-updates-actions">
+          {/* Nothing runs yet, but one asks for the owner's OK: Review is the main action then. */}
+          {needsOk && !running && <button type="button" className={ready.length === 0 ? 'primary-button small' : 'ghost-button small'} data-cli-updates-review data-dialog-initial-focus={ready.length === 0 ? '' : undefined} onClick={openAgents}>Review</button>}
+          {(ready.length > 0 || running || !needsOk) && <button type="button" className="primary-button small" data-cli-updates-all data-dialog-initial-focus={ready.length > 0 ? '' : undefined} disabled={running || ready.length === 0} onClick={onUpdateAll}>{running ? 'Updating…' : updateButtonLabel(updates)}</button>}
+        </div>
+      </footer>
+    </section>
+  </div>, document.body)
 }
 
 export function CliUpdatesNotice({ onOpenAgents }: { onOpenAgents: () => void }) {
@@ -113,11 +218,15 @@ export function CliUpdatesNotice({ onOpenAgents }: { onOpenAgents: () => void })
   const [runs, setRuns] = useState<Record<string, RowRun>>({})
   const [running, setRunning] = useState(false)
   const [finish, setFinish] = useState<string | null>(null)
+  const [finishFailed, setFinishFailed] = useState(false)
+  const [open, setOpen] = useState(false)
+  const compact = useCompactUpdateBadge()
+  const popoverId = useId()
+  const triggerRef = useRef<HTMLButtonElement>(null)
   const runningRef = useRef(false)
+  const batchRef = useRef<Set<string>>(new Set())
   // Names as the run began: a finished row leaves the list before the summary is written.
   const namesRef = useRef<Record<string, string>>({})
-  const anchor = useDockAnchor()
-  const float = (node: ReactNode) => createPortal(<div className="cli-updates-layer" style={{ left: anchor.left, bottom: anchor.bottom, width: anchor.width || undefined }}>{node}</div>, document.body)
 
   const load = useCallback(async () => {
     try {
@@ -127,41 +236,90 @@ export function CliUpdatesNotice({ onOpenAgents }: { onOpenAgents: () => void })
   }, [])
 
   useEffect(() => {
+    if (isCompanionWindow()) return
     let live = true
     let stop: (() => void) | undefined
     void load()
     void listenForDaemonEvents((event) => {
       if (event.type === 'runtime.updates.changed') { void load(); return }
       if (event.type !== 'runtime.install.changed' || !runningRef.current) return
-      const payload = (event.payload ?? {}) as { provider?: string; phase?: string; bytesDone?: number; bytesTotal?: number; line?: string | null }
+      const payload = (event.payload ?? {}) as { provider?: string; phase?: string; bytesDone?: number; bytesTotal?: number; line?: string | null; error?: string | null }
       const provider = payload.provider
       if (!provider || !payload.phase) return
-      setRuns((current) => current[provider] ? { ...current, [provider]: { phase: payload.phase as RowRun['phase'], bytesDone: payload.bytesDone, bytesTotal: payload.bytesTotal, line: typeof payload.line === 'string' ? payload.line : current[provider].line } } : current)
+      const phase: RowRun['phase'] = payload.phase === 'cancelled' ? 'failed' : payload.phase as RowRun['phase']
+      setRuns((current) => current[provider] ? {
+        ...current,
+        [provider]: {
+          phase,
+          bytesDone: payload.bytesDone,
+          bytesTotal: payload.bytesTotal,
+          line: typeof payload.line === 'string' ? payload.line : current[provider].line,
+          reason: typeof payload.error === 'string' ? payload.error : payload.phase === 'cancelled' ? 'The update was cancelled.' : current[provider].reason,
+        },
+      } : current)
     }).then((unlisten) => { if (live) stop = unlisten; else unlisten() }).catch(() => undefined)
     return () => { live = false; stop?.() }
   }, [load])
 
-  // The run is over when every started row has settled; say how it went once.
+  // The run is over when every started row in this batch has settled; say how it went once.
   useEffect(() => {
     if (!running) return
-    const rows = Object.entries(runs)
-    if (rows.length === 0 || rows.some(([, run]) => run.phase === 'queued' || run.phase === 'downloading' || run.phase === 'checking' || run.phase === 'installing')) return
+    const providers = [...batchRef.current]
+    const rows = providers.map((provider) => [provider, runs[provider]] as const).filter((entry): entry is readonly [string, RowRun] => !!entry[1])
+    if (rows.length === 0 || rows.some(([, run]) => isActivePhase(run.phase))) return
     const name = (provider: string) => namesRef.current[provider] ?? updates.find((update) => update.provider === provider)?.displayName ?? provider
     const done = rows.filter(([, run]) => run.phase === 'done').map(([provider]) => name(provider))
     const failed = rows.filter(([, run]) => run.phase === 'failed').map(([provider]) => name(provider))
     runningRef.current = false
+    batchRef.current = new Set()
     setRunning(false)
-    if (done.length || failed.length) setFinish(finishSentence({ done, failed }))
+    if (done.length || failed.length) {
+      setFinish(finishSentence({ done, failed }))
+      setFinishFailed(done.length === 0 && failed.length > 0)
+    }
     void rpc('runtime.updates.check').then(() => load()).catch(() => undefined)
   }, [runs, running, updates, load])
 
-  const updateAll = async () => {
-    if (runningRef.current) return
+  const updateOne = async (update: CliUpdate) => {
+    if (runningRef.current || !installable(update)) return
     runningRef.current = true
-    namesRef.current = Object.fromEntries(updates.map((update) => [update.provider, update.displayName]))
+    namesRef.current = { ...namesRef.current, [update.provider]: update.displayName }
+    batchRef.current = new Set([update.provider])
     setRunning(true)
     setFinish(null)
-    setRuns(Object.fromEntries(updates.filter(installable).map((update) => [update.provider, { phase: 'queued' } as RowRun])))
+    setFinishFailed(false)
+    setRuns((current) => ({ ...current, [update.provider]: { phase: 'queued' } }))
+    try {
+      const planned = await rpc<InstallPlanReply>('runtime.install.plan', { provider: update.provider })
+      const plan = planned?.plan
+      if (plan && plan.supported === false) {
+        setRuns((current) => ({ ...current, [update.provider]: { phase: 'failed', reason: plan.reason ?? 'Retinue cannot update this copy.' } }))
+        return
+      }
+      if (plan && plan.mode === 'adopt' && plan.runsTurn) {
+        setRuns((current) => ({ ...current, [update.provider]: { phase: 'skipped', reason: 'running_turn' } }))
+        return
+      }
+      const params: Record<string, unknown> = { provider: update.provider, confirm: true, version: plan?.version ?? update.latestVersion }
+      if (plan?.digestPrefix) params.digestPrefix = plan.digestPrefix
+      await rpc('runtime.install', params)
+    } catch (reason) {
+      const detail = reason instanceof Error && reason.message ? reason.message : 'The update could not be started. Try again.'
+      setRuns((current) => ({ ...current, [update.provider]: { phase: 'failed', reason: detail } }))
+    }
+  }
+
+  const updateAll = async () => {
+    if (runningRef.current) return
+    const ready = updates.filter(installable)
+    if (ready.length === 0) return
+    runningRef.current = true
+    namesRef.current = Object.fromEntries(updates.map((update) => [update.provider, update.displayName]))
+    batchRef.current = new Set(ready.map((update) => update.provider))
+    setRunning(true)
+    setFinish(null)
+    setFinishFailed(false)
+    setRuns(Object.fromEntries(ready.map((update) => [update.provider, { phase: 'queued' } as RowRun])))
     try {
       const reply = await rpc<InstallAllReply>('runtime.updates.installAll', { confirm: true })
       if (reply?.joined) return
@@ -170,59 +328,80 @@ export function CliUpdatesNotice({ onOpenAgents }: { onOpenAgents: () => void })
         for (const skip of reply?.skipped ?? []) next[skip.provider] = { phase: 'skipped', reason: skip.reason }
         // A row the daemon did not start and did not skip never ran.
         const started = new Set(reply?.started ?? [])
-        for (const provider of Object.keys(next)) if (next[provider].phase === 'queued' && !started.has(provider)) delete next[provider]
+        for (const provider of Object.keys(next)) if (next[provider].phase === 'queued' && !started.has(provider)) { delete next[provider]; batchRef.current.delete(provider) }
         return next
       })
     } catch {
       runningRef.current = false
+      batchRef.current = new Set()
       setRunning(false)
       setRuns({})
       setFinish('The updates could not be started. Try again.')
+      setFinishFailed(true)
     }
   }
+
+  if (isCompanionWindow()) return null
 
   const key = updatesKey(updates)
   const showList = updates.length > 0 && (running || key !== dismissed)
   if (!showList && !finish) return null
 
   if (!showList && finish) {
-    return float(<div className="cli-updates is-finished" role="status" data-cli-updates="finished">
-      <span className="cli-updates-finish"><Check size={13} aria-hidden="true" />{finish}</span>
-      <button type="button" className="cli-updates-close" aria-label="Dismiss" onClick={() => setFinish(null)}><X size={13} /></button>
-    </div>)
+    return <span className={`cli-updates-finished${finishFailed ? ' is-failed' : ''}${compact ? ' is-compact' : ''}`} role="status" data-cli-updates="finished" title={finish}>
+      {finishFailed ? <TriangleAlert size={13} aria-hidden="true" /> : <Check size={13} aria-hidden="true" />}
+      <span className="cli-updates-trigger-label">{finish}</span>
+      <button type="button" className="cli-updates-finish-close" aria-label="Dismiss" onClick={() => setFinish(null)}><X size={12} aria-hidden="true" /></button>
+    </span>
   }
 
   const ready = updates.filter(installable)
-  const needsOk = updates.some((update) => update.blocked === 'needs_consent')
+  const hasFailed = !running && updates.some((update) => runs[update.provider]?.phase === 'failed')
+  const allBlocked = !running && ready.length === 0
+  const status = running ? 'running' : hasFailed ? 'failed' : allBlocked ? 'blocked' : 'available'
+  const activeRun = running ? Object.values(runs).find((run) => run.phase === 'downloading' && run.bytesTotal) : undefined
+  const activePercent = activeRun?.bytesTotal ? Math.min(100, Math.floor(((activeRun.bytesDone ?? 0) / activeRun.bytesTotal) * 100)) : null
+  const logoProviders = updates.map((update) => update.provider).slice(0, compact ? 2 : 3)
   const title = updates.map((update) => `${update.displayName} ${update.installedVersion ?? '?'} → ${update.latestVersion}${blockedReason(update) ? ` (${blockedReason(update)!.toLowerCase()})` : ''}`).join('\n')
-  return float(<section className="cli-updates" aria-label="Coding agent updates" data-cli-updates={running ? 'running' : 'available'} title={title}>
-    <header className="cli-updates-head">
-      <ArrowUpCircle size={14} aria-hidden="true" />
-      <strong>{updates.length === 1 ? '1 coding agent update' : `${updates.length} coding agent updates`}</strong>
-      {!running && <button type="button" className="cli-updates-close" aria-label="Dismiss until a newer version" title="Hide until a newer version comes out" onClick={() => { writeDismissed(key); setDismissed(key) }}><X size={13} /></button>}
-    </header>
-    <ul className="cli-updates-list">
-      {updates.map((update) => {
-        const run = runs[update.provider]
-        const percent = run?.phase === 'downloading' && run.bytesTotal ? Math.min(100, Math.floor(((run.bytesDone ?? 0) / run.bytesTotal) * 100)) : null
-        return <li key={update.provider} data-cli-update={update.provider}>
-          <span className="cli-updates-name"><ProviderLogo provider={update.provider} size={14} /><span>{update.displayName}</span></span>
-          {run && run.phase !== 'skipped' && run.phase !== 'done' && run.phase !== 'failed'
-            ? <span className="cli-updates-run">{run.phase === 'queued' ? 'Waiting' : run.phase === 'downloading' ? <><UpdateBar percent={percent} />{percent != null && <small>{percent}%</small>}</> : run.phase === 'checking' ? 'Checking…' : 'Installing…'}</span>
-            : run?.phase === 'done' ? <span className="cli-updates-run is-done"><Check size={12} aria-hidden="true" />{update.latestVersion}</span>
-              : run?.phase === 'failed' ? <span className="cli-updates-run is-failed"><TriangleAlert size={12} aria-hidden="true" />Failed</span>
-                : run?.phase === 'skipped' ? <span className="cli-updates-run" title={skippedSentence(run.reason ?? '')}>{skippedWords(run.reason)}</span>
-                  : <span className="cli-updates-versions"><span>{update.installedVersion ?? '?'}</span><span aria-hidden="true">→</span><span>{update.latestVersion}</span></span>}
-          {!run && blockedReason(update) && <small className="cli-updates-note" title={update.reason ?? undefined}>{blockedReason(update)}</small>}
-          {run && (run.phase === 'installing' || run.phase === 'failed') && run.line && <small className="cli-updates-note cli-updates-line" title={run.line}>{run.line}</small>}
-        </li>
-      })}
-    </ul>
-    {finish && <p className="cli-updates-finish-line" role="status">{finish}</p>}
-    <div className="cli-updates-actions">
-      {/* Nothing runs yet, but one asks for the owner's OK: Review is the main action then. */}
-      {needsOk && !running && <button type="button" className={ready.length === 0 ? 'primary-button small' : 'ghost-button small'} data-cli-updates-review onClick={onOpenAgents}>Review</button>}
-      {(ready.length > 0 || running || !needsOk) && <button type="button" className="primary-button small" data-cli-updates-all disabled={running || ready.length === 0} onClick={() => void updateAll()}>{running ? 'Updating…' : updateButtonLabel(updates)}</button>}
-    </div>
-  </section>)
+  const fullLabel = running ? (activePercent != null ? `Updating agents · ${activePercent}%` : 'Updating agents') : hasFailed ? `${countLabel(updates.length)} · update failed` : countLabel(updates.length)
+
+  return <>
+    <button
+      ref={triggerRef}
+      type="button"
+      className={`cli-updates-trigger${compact ? ' is-compact' : ''}${open ? ' is-open' : ''}${running ? ' is-running' : ''}${hasFailed ? ' is-failed' : ''}`}
+      data-cli-updates={status}
+      aria-haspopup="dialog"
+      aria-expanded={open}
+      aria-controls={open ? popoverId : undefined}
+      aria-label={fullLabel}
+      title={title}
+      onClick={() => setOpen((current) => !current)}
+    >
+      <span className="cli-updates-logos" aria-hidden="true">
+        {logoProviders.map((provider) => <ProviderLogo key={provider} provider={provider} size={14} />)}
+      </span>
+      {running && activePercent != null
+        ? <><UpdateBar percent={activePercent} className="cli-updates-trigger-bar" /><span className="cli-updates-trigger-percent">{activePercent}%</span></>
+        : running
+          ? <span className="cli-updates-trigger-label">{compact ? 'Updating…' : 'Updating agents…'}</span>
+          : hasFailed
+            ? <><TriangleAlert size={13} className="cli-updates-trigger-alert" aria-hidden="true" /><span className="cli-updates-trigger-label">{compact ? String(updates.length) : updates.length === 1 ? 'Update failed' : countLabel(updates.length)}</span></>
+            : <span className="cli-updates-trigger-label">{compact ? String(updates.length) : countLabel(updates.length)}</span>}
+      <ChevronDown size={12} className="cli-updates-chevron" aria-hidden="true" />
+    </button>
+    {open && <CliUpdatesPopover
+      id={popoverId}
+      triggerRef={triggerRef}
+      updates={updates}
+      runs={runs}
+      running={running}
+      finish={finish}
+      onClose={() => setOpen(false)}
+      onDismiss={() => { writeDismissed(key); setDismissed(key); setOpen(false); setFinish(null) }}
+      onUpdateOne={(update) => void updateOne(update)}
+      onUpdateAll={() => void updateAll()}
+      onOpenAgents={onOpenAgents}
+    />}
+  </>
 }

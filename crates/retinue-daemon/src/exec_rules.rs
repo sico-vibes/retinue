@@ -479,6 +479,11 @@ pub(crate) async fn runtime_models(st: &AppState, p: &Value) -> Result<Value, Di
     // Wave 2: what each model costs, and whether it failed lately. An unknown
     // price stays null, which the window shows as unknown.
     model_cues::apply(st, runtime["provider"].as_str().unwrap_or(""), &mut catalog);
+    // 10 December 2026: models the owner switched off (Settings › Models) stay
+    // in the catalogue — Settings lists them, and a bot already on one keeps
+    // working — and each named row is marked for pickers to leave out.
+    let settings = st.db.settings().map_err(agent_error)?;
+    catalog::mark_hidden(&mut catalog, runtime["provider"].as_str().unwrap_or(""), &hidden_models(&settings));
     Ok(catalog)
 }
 pub(crate) async fn validate_agent_catalog(st: &AppState, runtime_id: &str, value: &Value) -> Result<(), DispatchError> {
