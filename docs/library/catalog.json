@@ -1,8 +1,8 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "ab83af6d",
-  "documentCount": 545,
+  "revision": "508524b3",
+  "documentCount": 547,
   "assets": [
     {
       "source": "scripts/docs-library.mjs",
@@ -5988,7 +5988,7 @@
       "title": "Invariants",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "11d6061a0e99dd92af9c9c98de1fd9eaf5dde16927a6ed046fb727f8b32509d0",
+      "sha256": "00167c18738ea933a16236ab9c1cbe53ed02493af0913a4d5757ca789392ba8a",
       "headings": [
         {
           "id": "safety-and-privacy",
@@ -6512,6 +6512,96 @@
         {
           "id": "proposed-skill-update-this-sandbox-is-read-only-for-code-so-the-director-applies-it",
           "text": "Proposed skill update (this sandbox is read-only for code, so the Director applies it)",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/mcp-friction-2026-12",
+      "source": "docs/research/mcp-friction-2026-12.md",
+      "title": "MCP friction: what made Retinue hard to drive, and what changed",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "93171ed441fa9749191d6303655e19a36f1bb1f6ea0aa57eb38e8d14bcf26eb5",
+      "headings": [
+        {
+          "id": "prior-art-first",
+          "text": "Prior art, first",
+          "level": 2
+        },
+        {
+          "id": "1-a-bot-was-told-to-use-a-tool-its-session-did-not-have",
+          "text": "1. A bot was told to use a tool its session did not have",
+          "level": 2
+        },
+        {
+          "id": "2-waitforturn-capped-at-600-s-and-watched-one-conversation",
+          "text": "2. wait_for_turn capped at 600 s and watched one conversation",
+          "level": 2
+        },
+        {
+          "id": "3-steer-right-after-sendmessage-failed",
+          "text": "3. steer right after send_message failed",
+          "level": 2
+        },
+        {
+          "id": "4-readconversation-hid-what-a-bot-was-doing",
+          "text": "4. read_conversation hid what a bot was doing",
+          "level": 2
+        },
+        {
+          "id": "5-a-bot-ended-its-turn-while-its-background-job-still-ran",
+          "text": "5. A bot ended its turn while its background job still ran",
+          "level": 2
+        },
+        {
+          "id": "6-a-failed-turn-said-nothing",
+          "text": "6. A failed turn said nothing",
+          "level": 2
+        },
+        {
+          "id": "7-the-four-turn-limit-was-invisible",
+          "text": "7. The four-turn limit was invisible",
+          "level": 2
+        },
+        {
+          "id": "8-every-new-conversation-timed-out-on-a-loaded-machine",
+          "text": "8. Every new conversation timed out on a loaded machine",
+          "level": 2
+        },
+        {
+          "id": "the-local-mcp-usage-log",
+          "text": "The local MCP usage log",
+          "level": 2
+        },
+        {
+          "id": "opt-in-telemetry-12-december-2026",
+          "text": "Opt-in telemetry (12 December 2026)",
+          "level": 2
+        },
+        {
+          "id": "the-owners-conditions-12-december-2026-later",
+          "text": "The owner's conditions (12 December 2026, later)",
+          "level": 3
+        },
+        {
+          "id": "what-else-is-affected",
+          "text": "What else is affected",
+          "level": 2
+        },
+        {
+          "id": "gates-run-in-this-lane",
+          "text": "Gates run in this lane",
+          "level": 2
+        },
+        {
+          "id": "gates-after-the-merge-and-the-owners-telemetry-conditions-12-december-2026-later",
+          "text": "Gates after the merge and the owner's telemetry conditions (12 December 2026, later)",
+          "level": 3
+        },
+        {
+          "id": "open-questions-for-the-owner",
+          "text": "Open questions for the owner",
           "level": 2
         }
       ]
@@ -8880,7 +8970,7 @@
       "title": "Privacy",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "ad1051f0a2f41d296565ead4a84884d04136b496cb655d809282ea29cd616ae2",
+      "sha256": "89865d11deaa961eca98524b6cf6f09fb7dffe17f54d4f7e198f1f4d15f08b08",
       "headings": [
         {
           "id": "when-retinue-itself-goes-online",
@@ -9135,7 +9225,7 @@
       "title": "Retinue collaboration instructions",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "cde24c9302503225e84c4a1f957a88de6dd5df0d7c8b6294e9e3b8ea2aed8f3c",
+      "sha256": "901146aa82c1b0961e1c09f6a247d14f9b78bb2501c1736d64774d73bf0001a8",
       "headings": []
     },
     {
@@ -9144,7 +9234,7 @@
       "title": "Retinue daemon IPC contract (v1)",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "d0eea803f628f9b0468fe743e31fd4880ae683d2a9d9794fb006d35611fd72d2",
+      "sha256": "1a58e6048d811b8e1bb151cbbb98431859b0b8dd4b565e95db4c6bb1a4f88ec4",
       "headings": [
         {
           "id": "update-commands",
@@ -11344,7 +11434,7 @@
       "title": "The prompt layers",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "f33716f820d73c97c7727e330d5979cf1b95e9b70582bcfcef4daefa1f1b9380",
+      "sha256": "56b72c4c2433362fc55df12fcac6719e7aefa50bd028d54534e1954df17e9ccb",
       "headings": [
         {
           "id": "the-layers",
@@ -13296,7 +13386,7 @@
       "title": "Release checklist",
       "section": "Operations",
       "status": "Operations",
-      "sha256": "1e97a272a8883a60027ccf1774952395b57256fd8da4f36464012f53b4c6fbd3",
+      "sha256": "6a51e1f8813f13f4186c2915bed7ca7ac9b3e2bfae2f7f5840fcb9989cb08e02",
       "headings": [
         {
           "id": "release-command",
@@ -30257,7 +30347,7 @@
       "title": "Remote mode: threat model",
       "section": "Remote specifications",
       "status": "Remote specification",
-      "sha256": "29056bb351a00b763a28b2be6518e826a151571f078bda038547f2fa0555f9f8",
+      "sha256": "22c8ed6abb96e178b92272a578d4b3223ab5ae13f55b2ecb47397dd646264d79",
       "headings": [
         {
           "id": "1-the-core-fact",
@@ -30427,6 +30517,16 @@
         {
           "id": "28-usage-limits-for-the-five-coding-agents-and-reset-credits-11-december-2026",
           "text": "28. Usage limits for the five coding agents, and reset credits (11 December 2026)",
+          "level": 2
+        },
+        {
+          "id": "29-the-local-mcp-usage-log-11-december-2026",
+          "text": "29. The local MCP usage log (11 December 2026)",
+          "level": 2
+        },
+        {
+          "id": "30-opt-in-telemetry-to-the-owners-supabase-12-december-2026",
+          "text": "30. Opt-in telemetry to the owner's Supabase (12 December 2026)",
           "level": 2
         }
       ]
@@ -31225,6 +31325,15 @@
           "level": 2
         }
       ]
+    },
+    {
+      "id": "project/evidence/telemetry-2026-12/README",
+      "source": "docs/evidence/telemetry-2026-12/README.md",
+      "title": "Telemetry page, both looks (12 December 2026)",
+      "section": "Evidence",
+      "status": "Evidence",
+      "sha256": "38afac8cb782e90641088ca5df6a2d643ea99989befb8dd240bee0f135835dbd",
+      "headings": []
     },
     {
       "id": "project/evidence/wire-fixtures",
