@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ConfirmDialog } from './BlobPage'
+import { ConfirmDialog } from './ConfirmDialog'
 
 const mounted: Array<{ root: Root; host: HTMLDivElement }> = []
 function mount(onConfirm: () => void | Promise<void>, onCancel = vi.fn(), onComplete: (() => void) | null = vi.fn(), copy?: { successTitle:string; successBody:string }) {

@@ -164,6 +164,7 @@ export const demoEntries: readonly DemoEntry[] = [
   demo('diagnostics-dialog-error', 'Health', 'Diagnostics save dialog could not open', diagnostics + '&demo-diagnostics=dialog-error', [click('Save as')]),
   demo('diagnostics-write-error', 'Health', 'Diagnostics file could not be saved', diagnostics + '&demo-diagnostics=write-error', [click('Save as')]),
   fail(demo('worktree-list-error', 'Health', 'Task copies could not be listed', health), 'worktree.abandoned'),
+  demo('worktree-unknown', 'Health', 'A leftover task copy whose changes could not be read: kept, with Remove off', health),
   demo('execution-recorded', 'Conversation', 'Recorded effective execution settings', conversation + '&open=bot-edit&demo-execution', [click('Technical details')]),
   demo('employee-runtime-gone', 'Conversation', 'Employee whose coding agent was retired', conversation + '&open=bot-edit&demo-runtime-gone'),
   demo('execution-empty', 'Conversation', 'No recorded execution settings', conversation + '&open=bot-edit', [click('Technical details')]),
@@ -231,6 +232,7 @@ export const demoEntries: readonly DemoEntry[] = [
   demo('template-write-error', 'Backup', 'Template could not be saved', settings('Backup', '&demo-backup=write'), [click('Export a template')]),
   demo('backup-file-dialog-error', 'Backup', 'Backup file dialog could not open', settings('Backup', '&demo-backup=open-dialog'), [click('Choose a backup')]),
   demo('backup-read-error', 'Backup', 'Backup could not be read', settings('Backup', '&demo-backup=read'), [click('Choose a backup')]),
+  demo('backup-restore-copy', 'Backup', 'A restore names the copy of your data kept from before it', settings('Backup'), [click('Choose a backup'), click('Restore')]),
   fail(demo('backup-restore-error', 'Backup', 'Backup could not be restored', settings('Backup'), [click('Choose a backup'), click('Restore')]), 'backup.import'),
   ...['unsupported', 'off-at-computer', 'blocked', 'off', 'on'].map((state) => demo(
     `push-${state}`, 'Remote', `Phone notifications: ${state.replaceAll('-', ' ')}`, `${phone}&demo-push=${state}`, [click('This device')],
@@ -294,10 +296,16 @@ export const demoEntries: readonly DemoEntry[] = [
   { id: 'signin-account', area: 'Coding agents', label: 'Sign in a named Claude Code account in the app', url: settings('Accounts'), steps: [{ click: '.account-row .account-row-main .secondary-button' }, { click: '.account-sign-in.in-app button:has(svg.lucide-log-in)' }] },
   { id: 'signin-no-link', area: 'Coding agents', label: 'Sign-in gives no link', url: settings('Agents', '&signin-agents&signin=no-link'), steps: [{ click: 'button:has(svg.lucide-log-in)' }] },
   { id: 'signin-expired', area: 'Coding agents', label: 'Sign-in expired', url: settings('Agents', '&signin-agents&signin=expired'), steps: [{ click: 'button:has(svg.lucide-log-in)' }] },
-  // Coding-agent updates above the sidebar's bottom row and the top-bar app update (3 December 2026).
-  // 4 December 2026, after T3 Code: each row says its own reason, and the owner's own installer shows its latest line.
-  { id: 'agent-updates-reasons', area: 'Updates', label: 'Coding-agent updates: ready, needs your OK, cannot update here, own site', url: '/?no-intro&clean&agent-updates=mixed' },
-  { id: 'agent-updates-running', area: 'Updates', label: "Coding-agent update shows the installer's own progress line", url: '/?no-intro&clean&agent-updates=mixed', steps: [{ click: '[data-cli-updates-all]' }] },
+  // Coding-agent updates in the top-right header beside the app-update badge (10 December 2026).
+  { id: 'agent-updates-none', area: 'Updates', label: 'Coding-agent updates: none available', url: '/?no-intro&clean&agent-updates=none' },
+  { id: 'agent-updates-one', area: 'Updates', label: 'Coding-agent updates: one update ready', url: '/?no-intro&clean&agent-updates=one', steps: [{ click: '[data-cli-updates]' }] },
+  { id: 'agent-updates-several', area: 'Updates', label: 'Coding-agent updates: several updates ready', url: '/?no-intro&clean&agent-updates=several', steps: [{ click: '[data-cli-updates]' }] },
+  { id: 'agent-updates-updating', area: 'Updates', label: 'Coding-agent updates: updating in progress', url: '/?no-intro&clean&agent-updates=updating', steps: [{ click: '[data-cli-updates]' }, { click: '[data-cli-updates-all]' }] },
+  { id: 'agent-updates-failed', area: 'Updates', label: 'Coding-agent updates: an update failed', url: '/?no-intro&clean&agent-updates=failed', steps: [{ click: '[data-cli-updates]' }, { click: '[data-cli-updates-all]' }] },
+  { id: 'agent-updates-blocked', area: 'Updates', label: 'Coding-agent updates: all blocked with reasons', url: '/?no-intro&clean&agent-updates=blocked', steps: [{ click: '[data-cli-updates]' }] },
+  { id: 'agent-updates-reasons', area: 'Updates', label: 'Coding-agent updates: ready, needs your OK, cannot update here, own site', url: '/?no-intro&clean&agent-updates=mixed', steps: [{ click: '[data-cli-updates]' }] },
+  { id: 'agent-updates-running', area: 'Updates', label: "Coding-agent update shows the installer's own progress line", url: '/?no-intro&clean&agent-updates=mixed', steps: [{ click: '[data-cli-updates]' }, { click: '[data-cli-updates-all]' }] },
+  { id: 'agent-and-app-updates', area: 'Updates', label: 'App update and coding-agent updates side by side in the top bar', url: '/?no-intro&clean&update=ready&agent-updates=several' },
   { id: 'app-update-downloading', area: 'Updates', label: 'App update downloading in the top bar', url: '/?no-intro&clean&update=downloading' },
   { id: 'app-update-ready', area: 'Updates', label: 'Restart to update in the top bar', url: '/?no-intro&clean&update=ready' },
   { id: 'app-update-installing', area: 'Updates', label: 'Restarting to install the update', url: '/?no-intro&clean&update=installing' },

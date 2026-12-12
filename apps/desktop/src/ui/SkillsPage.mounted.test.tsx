@@ -14,7 +14,8 @@ vi.mock('../tauri', () => ({
   writeBackupExport: vi.fn(),
 }))
 
-import { candidateKey, defaultPicks, filterSkills, formatBytes, SkillsPage, type SkillRow } from './SkillsPage'
+import { SkillsPage } from './SkillsPage'
+import { candidateKey, defaultPicks, filterSkills, formatBytes, type SkillRow } from './skillsModel'
 import { BotSkillsGroup, skillOnForBot } from './BotSkillsGroup'
 import { BackupPage, importResolutions, statsSentence } from './BackupPage'
 

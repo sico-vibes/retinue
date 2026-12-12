@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import { rpc } from '../tauri'
 import type { Session } from '../types'
 import { isDraftSession } from './teamSelectors'
+import { everyWhileVisible } from './visiblePoll'
 
 export interface LocalServer {
   port: number
@@ -42,8 +43,8 @@ export function useLocalServers(session: Session | null | undefined, active: boo
     let live = true
     const ask = () => { void rpc<unknown>('preview.servers', { sessionId: id }).then((reply) => { if (live) setServers(parseLocalServers(reply)) }).catch(() => { if (live) setServers([]) }) }
     ask()
-    const timer = window.setInterval(ask, ASK_EVERY_MS)
-    return () => { live = false; window.clearInterval(timer) }
+    const stop = everyWhileVisible(ask, ASK_EVERY_MS)
+    return () => { live = false; stop() }
   }, [id, active])
   return servers
 }

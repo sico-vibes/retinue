@@ -6,6 +6,10 @@ use super::phase2a_tests::state;
 #[derive(Default)]
 struct P6Adapter {
     prompts: StdMutex<Vec<(String, String)>>,
+    /// The live event channels, held like a real adapter's connections: a
+    /// session whose channel closes with a turn live is a failed turn now, and
+    /// these fixtures exist to drive turns, not to simulate a dead process.
+    events: StdMutex<Vec<tokio::sync::mpsc::Sender<AgentEvent>>>,
 }
 #[async_trait::async_trait]
 impl AgentAdapter for P6Adapter {
@@ -64,7 +68,7 @@ async fn live_session(st: &AppState, adapter: &Arc<P6Adapter>, sid: &str, agent_
     let handle = SessionHandle { session_id: sid.into(), provider_session_id: "p6-native".into(), capabilities: retinue_agent_core::AgentCapabilities::default() };
     st.sessions.lock().await.insert(sid.into(), ActiveSession { handle, runtime, adapter: adapter.clone(), launch_approval_mode: ApprovalMode::Ask });
     tokio::spawn(forward_events(st.clone(), sid.into(), "codex".into(), "rt-test".into(), rx));
-    drop(tx);
+    adapter.events.lock().unwrap().push(tx);
 }
 
 // -- Item 18: parallel conversations, global limit only -----------------
