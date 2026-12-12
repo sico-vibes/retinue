@@ -439,11 +439,12 @@ jobs:
       # backend, which is how on-device dictation captures a microphone on Linux
       # (PulseAudio and PipeWire go through ALSA); `libstdc++-dev` comes with
       # build-essential and is what the sherpa-onnx static libraries link against.
-      # sherpa-onnx-sys downloads its static libraries in its build script, and a
-      # failed download surfaces only as "could not find native static library
-      # sherpa-onnx-c-api" on a cold rust-cache (12 December 2026). Fetch the
-      # archive here, check GitHub's published SHA-256, and hand it to the build
-      # script through SHERPA_ONNX_ARCHIVE_DIR so the network step can fail loudly.
+      # sherpa-onnx-sys unpacks its static libraries into target/sherpa-onnx-prebuilt,
+      # which rust-cache does not keep: after a restore the build script is not
+      # re-run and links against a folder that is gone ("could not find native
+      # static library sherpa-onnx-c-api", 12 December 2026). Fetch and unpack the
+      # archive here, check GitHub's published SHA-256, and point the build script
+      # at it with SHERPA_ONNX_LIB_DIR.
       - name: Fetch the sherpa-onnx static libraries
         run: |
           dir="$RUNNER_TEMP/sherpa-onnx"
@@ -452,7 +453,9 @@ jobs:
           curl --fail --location --retry 5 --retry-all-errors --silent --show-error \
             -o "$dir/$name" "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/$name"
           echo "e1fdc5b67530e15741ef897fa5ffff297056f3bf0c6d829a27af9225a4c4b5a6  $dir/$name" | sha256sum --check
-          echo "SHERPA_ONNX_ARCHIVE_DIR=$dir" >> "$GITHUB_ENV"
+          tar -xjf "$dir/$name" -C "$dir"
+          test -d "$dir/${name%.tar.bz2}/lib"
+          echo "SHERPA_ONNX_LIB_DIR=$dir/${name%.tar.bz2}/lib" >> "$GITHUB_ENV"
 
       - name: Build the C parts
         run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config cmake libasound2-dev
@@ -512,11 +515,12 @@ jobs:
         with:
           workspaces: '.'
 
-      # sherpa-onnx-sys downloads its static libraries in its build script, and a
-      # failed download surfaces only as "could not find native static library
-      # sherpa-onnx-c-api" on a cold rust-cache (12 December 2026). Fetch the
-      # archive here, check GitHub's published SHA-256, and hand it to the build
-      # script through SHERPA_ONNX_ARCHIVE_DIR so the network step can fail loudly.
+      # sherpa-onnx-sys unpacks its static libraries into target/sherpa-onnx-prebuilt,
+      # which rust-cache does not keep: after a restore the build script is not
+      # re-run and links against a folder that is gone ("could not find native
+      # static library sherpa-onnx-c-api", 12 December 2026). Fetch and unpack the
+      # archive here, check GitHub's published SHA-256, and point the build script
+      # at it with SHERPA_ONNX_LIB_DIR.
       - name: Fetch the sherpa-onnx static libraries
         run: |
           dir="$RUNNER_TEMP/sherpa-onnx"
@@ -525,7 +529,9 @@ jobs:
           curl --fail --location --retry 5 --retry-all-errors --silent --show-error \
             -o "$dir/$name" "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/$name"
           echo "e1fdc5b67530e15741ef897fa5ffff297056f3bf0c6d829a27af9225a4c4b5a6  $dir/$name" | sha256sum --check
-          echo "SHERPA_ONNX_ARCHIVE_DIR=$dir" >> "$GITHUB_ENV"
+          tar -xjf "$dir/$name" -C "$dir"
+          test -d "$dir/${name%.tar.bz2}/lib"
+          echo "SHERPA_ONNX_LIB_DIR=$dir/${name%.tar.bz2}/lib" >> "$GITHUB_ENV"
 
       # WebKitGTK 4.1 is Tauri 2's Linux webview. The tray needs
       # libayatana-appindicator3 (tauri's `tray-icon` feature fails without it),
