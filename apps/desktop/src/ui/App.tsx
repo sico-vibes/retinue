@@ -16,7 +16,6 @@ import { disposeCompanionAudio, playCompanionCue } from '../blob/soundCues'
 import { buildConversationItems, groupConversationActivity, isSubagentItem, latestTurnStop, turnStopCopy, type ConversationItem, type GroupedConversationItem } from './conversation'
 import { deriveCompanionStatus } from './companionStatus'
 import type { AutomationInput } from './SchedulesView'
-import { TasksView } from './TasksView'
 import type { DaemonSchedule } from './automationSchedule'
 import { previewSchedule } from './schedulePreview'
 import { isPendingPermissionLive, nextPermissionDeadline, selectPendingPermission } from './permissionSelection'
@@ -26,7 +25,7 @@ import { SuggestionTextarea } from './SuggestionTextarea'
 import { FOLLOW_UP_SETTING, useSessionSuggestion } from './sessionSuggestions'
 import { applyEvent, formatUnknownSafe, isPermissionReplyAllowed, labelize, isAutomation, normalizeQueueState, type Agent, type AutomationRun, type ImportContinueResult, type QueuedPrompt, type ChatMessage, type ConnectionState, type DaemonEvent, type PermissionRequest, type Project, type Runtime, type Session, type Snapshot } from '../types'
 import { agentColorHex } from './agentColor'
-import { TeamPage, type TeamTab } from './TeamPage'
+import type { TeamTab } from './TeamPage'
 import { announceMembersChanged } from './projectMembers'
 import { proposalSiblings } from './proposalGroups'
 import { TeamSidebar } from './TeamSidebar'
@@ -40,7 +39,8 @@ import { ManagerSetupCard } from './ManagerSetupCard'
 import { DRAFT_SESSION_PREFIX, draftSessionFor, isDraftSession, managerOf } from './teamSelectors'
 import { PhotoOwnersContext, photoOwners } from './photoOwners'
 import { flushSync } from 'react-dom'
-import { LOAD_EARLIER_WITHIN, TRANSCRIPT_PAGE, onTranscriptShowAll, transcriptElement, transcriptWindowStart } from './transcriptWindow'
+import { LOAD_EARLIER_WITHIN, TRANSCRIPT_PAGE, onTranscriptShowAll, transcriptElement, transcriptOldestMessageId, transcriptWindowStart } from './transcriptWindow'
+import { SESSION_PAGE_LIMIT, mergeSessionMessages, mergeSessionPage, mergeSessionRows } from './sessionPaging'
 import { ActivitySummaryLine, ImageMakingCards, isMakingImage } from './ActivityDetails'
 import { eventSessionId, noteSessionActivity } from './sessionActivity'
 import { busyDelivery, busySendMode, BUSY_SEND_SETTING, newClientMessageId, sendWithDelivery, steerRuntimeId, useSteerAvailable, type BusySendMode } from './busySend'
@@ -48,11 +48,8 @@ import { fetchCached, invalidateCatalog, useCachedRpc } from './catalogCache'
 import { ConversationsPanel, type ProjectActions } from './ConversationsPanel'
 import { SessionRail } from './SessionRail'
 import { PullRequestDialog } from './PullRequestDialog'
-import { ChangesView } from './ChangesView'
 import { ProjectSearchDialog, useFileMatches, type FileMatch, type SearchTarget } from './ProjectSearch'
 import { useOpenChangesRequests } from './changesChannel'
-import { MovedBar, MachineConversation } from './MachineConversation'
-import { ManageMachine, NewProjectOnMachine } from './MachineRemote'
 import { ProjectSuggestions } from './ProjectSuggestions'
 import { MachineGroups, useOpenMachineBotRequests } from './MachineBots'
 import { useMachines, type Machine, type MachineBot } from './machines'
@@ -77,7 +74,7 @@ import { activeAgents, agentSessions, agentsForRuntime, duplicateAgentName, lega
 import { conversationMarkdown } from './conversationMarkdown'
 import { parseSharedBlob, type SharedBlob } from './blobShare'
 import { ApprovalPill } from './approvalUi'
-import { BlobPage, ConfirmDialog } from './BlobPage'
+import { ConfirmDialog } from './ConfirmDialog'
 import { DictationButton } from './DictationButton'
 import { configureDictation, DEFAULT_SPEECH_MODEL_ID, normalizeEngineChoice, setDictationEnginePrefs } from './dictation'
 import { ArchivedBots } from './ArchivedBots'
@@ -102,7 +99,6 @@ import { markWhatsNewSeen, readSeenVersion, releaseNotes, shouldShowWhatsNew, Wh
 import { DiagnosticsDialog } from './DiagnosticsDialog'
 import { ProjectSettingsDialog } from './ProjectSettingsDialog'
 import { composerEnterAction, keysFor, normalizeBindings, normalizeSendShortcut, oppositeKeys, useShortcutActions, type SendShortcut, type ShortcutBindings } from './shortcuts'
-import { CompareView, FanoutDialog } from './FanoutCompare'
 import { NewProjectDialog } from './NewProjectDialog'
 import { StaffProjectDialog } from './StaffProjectDialog'
 import { StashMenu, type RestoredDraft } from './PromptStash'
@@ -117,9 +113,9 @@ import { appendUsageTipDismissal, parseUsageTipDismissals, selectUsageTip, type 
 import { setApprovalBadge } from '../tauri'
 import { QuickSwitcher } from './QuickSwitcher'
 import { useQuickSwitcherShortcut } from './useQuickSwitcherShortcut'
-import { LaunchBackdrop, LaunchIntro, LaunchWarnings } from './LaunchIntro'
+import { LaunchBackdrop } from './LaunchBackdrop'
+import { LaunchWarnings } from './LaunchWarnings'
 import { discoveryResultText, useRuntimeDiscovery, runtimeIsOff } from './runtimeDiscovery'
-import { FirstRunOnboarding } from './FirstRunOnboarding'
 import { LAUNCH_OVERALL_TIMEOUT_REASON, LAUNCH_TIMEOUTS, launchWarningsFor, openLaunchProblems, runLaunchChecks, runtimeAuthSummary, throwIfLaunchAborted, type LaunchCheck } from './launchChecks'
 import { providerBrand } from './providerBrand'
 import { applyAppearance, applySurfaceAppearance, normalizeAccent, normalizeThemeStyle, type TextSizeChoice, type ThemeChoice } from './appearance'
@@ -153,10 +149,11 @@ import { ConversationOutline, outlineItemsFromMessages } from './ConversationOut
 import { SlashCommandChip, SlashMenu } from './SlashMenu'
 import { commandMessage, leadingCommand, requestExecutionPicker, slashItems, slashQuery, type SlashCommand, type SlashItem } from './slashCommands'
 import { SafeMarkdown, SafeMarkdownInline } from './SafeMarkdown'
-import { MediaPreview, isPreviewablePath, setMediaScope } from './MediaPreview'
+import { isPreviewablePath, setMediaScope } from './mediaScope'
+import { LazyMediaPreview as MediaPreview } from './LazyMedia'
 import { DocumentPane, useDocumentPanelSlot } from './DocumentPane'
 import { useOpenDocument } from './documentStore'
-import { VaultUseRequests } from './VaultPage'
+import { VaultUseRequests } from './VaultUseRequests'
 import { setActivityProvider } from './liveOutput'
 import { TerminalDock, type WatchToolRequest } from './TerminalDock'
 import type { LiveToolTarget } from './LiveToolView'
@@ -172,7 +169,6 @@ import { entityNoun, useEntityNoun } from './vocabulary'
 import { setRuntimeProviders } from '../blob/haze/runtimeRegistry'
 import { ensureDaemon, selectBackupExportPath, writeBackupExport, fetchSnapshot, getActiveRuntime, getActiveSession, inDesktop, inspectLocalFile, listenForActiveRuntime, listenForActiveSession, listenForDaemonConnection, listenForDaemonEvents, listenForOpenSettings, openInEditor, openProjectFolder, previewMode, quitRetinue, readBlobImport, readClipboardImage, refreshTrayMenu, resolveProjectFile, revealInExplorer, rpc, selectBlobImportPath, selectLocalFile, selectMarkdownExportPath, setActiveRuntime, setActiveSession, setCompanionVisibility, showMainSettings, showMainWindow, stagePromptAttachment, startDaemonEventStream, writeMarkdownExport } from '../tauri'
 import { hydrateCorners } from './corners'
-import { Companion } from './Companion'
 import { formatBytes, messageOf } from './appText'
 
 // Screens opened from a menu load on first use, keeping them out of the start-up bundle;
@@ -181,12 +177,37 @@ const loadSettingsSheet = () => import('./SettingsSheet')
 const loadSchedulesView = () => import('./SchedulesView')
 const loadAnalyticsView = () => import('./AnalyticsView')
 const loadImportDialog = () => import('./ImportDialog')
+const loadTeamPage = () => import('./TeamPage')
+const loadTasksView = () => import('./TasksView')
+const loadFanoutCompare = () => import('./FanoutCompare')
+const loadBlobPage = () => import('./BlobPage')
+const loadChangesView = () => import('./ChangesView')
+const loadMachineConversation = () => import('./MachineConversation')
+const loadMachineRemote = () => import('./MachineRemote')
+const loadFirstRunOnboarding = () => import('./FirstRunOnboarding')
+const loadLaunchIntro = () => import('./LaunchIntro')
+const loadCompanion = () => import('./Companion')
 const SettingsSheet = lazy(() => loadSettingsSheet().then((module) => ({ default: module.SettingsSheet })))
 const SchedulesView = lazy(() => loadSchedulesView().then((module) => ({ default: module.SchedulesView })))
 const AnalyticsView = lazy(() => loadAnalyticsView().then((module) => ({ default: module.AnalyticsView })))
 const ImportDialog = lazy(() => loadImportDialog().then((module) => ({ default: module.ImportDialog })))
+const TeamPage = lazy(() => loadTeamPage().then((module) => ({ default: module.TeamPage })))
+const TasksView = lazy(() => loadTasksView().then((module) => ({ default: module.TasksView })))
+const CompareView = lazy(() => loadFanoutCompare().then((module) => ({ default: module.CompareView })))
+const FanoutDialog = lazy(() => loadFanoutCompare().then((module) => ({ default: module.FanoutDialog })))
+const BlobPage = lazy(() => loadBlobPage().then((module) => ({ default: module.BlobPage })))
+const ChangesView = lazy(() => loadChangesView().then((module) => ({ default: module.ChangesView })))
+const MachineConversation = lazy(() => loadMachineConversation().then((module) => ({ default: module.MachineConversation })))
+const MovedBar = lazy(() => loadMachineConversation().then((module) => ({ default: module.MovedBar })))
+const ManageMachine = lazy(() => loadMachineRemote().then((module) => ({ default: module.ManageMachine })))
+const NewProjectOnMachine = lazy(() => loadMachineRemote().then((module) => ({ default: module.NewProjectOnMachine })))
+const FirstRunOnboarding = lazy(() => loadFirstRunOnboarding().then((module) => ({ default: module.FirstRunOnboarding })))
+const LaunchIntro = lazy(() => loadLaunchIntro().then((module) => ({ default: module.LaunchIntro })))
+const Companion = lazy(() => loadCompanion().then((module) => ({ default: module.Companion })))
+/** Holds the conversation pane while a page's chunk arrives, so the columns do not move. */
+const pageFallback = <div className="page-loading" style={{ flex: '1 1 auto' }} aria-busy="true" />
 function preloadMenuScreens() {
-  const load = () => { void Promise.all([loadSettingsSheet(), loadSchedulesView(), loadAnalyticsView(), loadImportDialog()]).catch(() => undefined) }
+  const load = () => { void Promise.all([loadSettingsSheet(), loadSchedulesView(), loadAnalyticsView(), loadImportDialog(), loadTeamPage(), loadTasksView(), loadFanoutCompare(), loadBlobPage()]).catch(() => undefined) }
   if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(load, { timeout: 4000 })
   else window.setTimeout(load, 1500)
 }
@@ -518,6 +539,10 @@ export function App() {
   const updatePins = (change: (current: SidebarPins) => SidebarPins) => setPins((current) => { const next = change(current); writePins(next); return next })
   const composerRef = useRef<HTMLTextAreaElement>(null)
   const messageListRef = useRef<HTMLElement>(null)
+  // The list mounts after the launch screen, so effects that pin or measure it also key on the mounted node:
+  // keyed only on the conversation, they ran once against no list and the first conversation opened at its top.
+  const [messageListNode, setMessageListNode] = useState<HTMLElement | null>(null)
+  const attachMessageList = useCallback((node: HTMLElement | null) => { messageListRef.current = node; setMessageListNode(node) }, [])
   /** The outline only appears once the conversation is long enough to scroll. */
   const [conversationScrollable, setConversationScrollable] = useState(false)
   const stickToBottom = useRef(true)
@@ -525,6 +550,10 @@ export function App() {
   const [transcriptPage, setTranscriptPage] = useState<{ id: string | null; shown: number }>({ id: null, shown: TRANSCRIPT_PAGE })
   const transcriptSessionId = useRef<string | null>(null)
   const transcriptAnchor = useRef<number | null>(null)
+  /** A page of earlier history arriving above the viewport keeps the rows being read where they were. */
+  const transcriptLoadAnchor = useRef<number | null>(null)
+  /** One older page per conversation at a time (December 2026, the bounded conversation read). */
+  const olderPageLoads = useRef(new Set<string>())
   /** Owner, 14 November 2026: scrolled well up, a button above the composer goes back down. */
   const [farFromBottom, setFarFromBottom] = useState(false)
   /** Importing conversations from other coding agents (14 November 2026). */
@@ -692,7 +721,7 @@ export function App() {
     const budget = opened.length > 0 ? HYDRATE_AT_ONCE : (pendingSessionHydrations.current.size === 0 ? 1 : 0)
     for (const session of queue.slice(0, Math.max(0, budget))) {
       pendingSessionHydrations.current.add(session.id)
-      void rpc<Session>('session.get', { sessionId: session.id }).then((fullSession) => {
+      void rpc<Session>('session.get', { sessionId: session.id, page: { limit: SESSION_PAGE_LIMIT } }).then((fullSession) => {
         setSnapshot((current) => current ? mergeHydratedSession(current, session.id, fullSession) : current)
       }).catch(() => {
         failedSessionHydrations.current.add(session.id)
@@ -741,6 +770,26 @@ export function App() {
   // Remember every conversation's blob, so a removed id can still be traced to its owner.
   for (const session of sessions) sessionOwnersRef.current.set(session.id, session.agentId ?? null)
   const sessionMessages = selectedSession?.messages ?? selectedSession?.turns?.flatMap((turn) => Array.isArray(turn.messages) ? turn.messages : []) ?? selectedSession?.events ?? []
+  /**
+   * The page before the oldest message the window holds, when the daemon said
+   * there is one (December 2026, after T3 Code numbers 48472 and 48506). One
+   * request per conversation at a time; `anchor` is the scroll offset to keep
+   * when the rows land above the viewport.
+   */
+  const loadOlderPage = useCallback(async (sessionId: string | null | undefined, anchor: number | null) => {
+    if (!sessionId || olderPageLoads.current.has(sessionId)) return null
+    const current = snapshotRef.current?.sessions?.find((item) => item.id === sessionId)
+    if (current?.messagesTruncated !== true) return null
+    const cursor = transcriptOldestMessageId(current.messages)
+    if (!cursor) return null
+    olderPageLoads.current.add(sessionId)
+    try {
+      const page = await rpc<Session>('session.get', { sessionId, beforeMessageId: cursor, page: { limit: SESSION_PAGE_LIMIT } })
+      transcriptLoadAnchor.current = anchor
+      setSnapshot((snapshot) => snapshot ? mergeSessionPage(snapshot, sessionId, page, 'older') : snapshot)
+      return page
+    } catch { return null } finally { olderPageLoads.current.delete(sessionId) }
+  }, [])
   // The scroll-outline probe. It lives here, after `sessionMessages`, because it
   // re-attaches only when a different conversation opens or another message
   // arrives: until 2026-11-01 it had no dependency list, so it rebuilt its
@@ -756,7 +805,7 @@ export function App() {
     observer.observe(list)
     for (const child of Array.from(list.children)) observer.observe(child)
     return () => observer.disconnect()
-  }, [selectedSession?.id, sessionMessages.length])
+  }, [selectedSession?.id, sessionMessages.length, messageListNode])
   const conversationItems = selectedSession ? buildConversationItems(selectedSession) : []
   useEffect(() => {
     if (!stopTarget || selectedSession?.id !== stopTarget.sessionId || selectedSession.partial) return
@@ -803,10 +852,14 @@ export function App() {
         element.focus({ preventScroll: true })
         stickToBottom.current = false
         setSearchTarget(null)
+        return
       }
+      // The row is older than the pages the window holds: fetch back to it. Each
+      // page changes `messages`, which re-runs this effect until the row is here.
+      void loadOlderPage(searchTarget.sessionId, null)
     })
     return () => cancelAnimationFrame(frame)
-  }, [searchTarget, selectedSession?.id, selectedSession?.messages])
+  }, [searchTarget, selectedSession?.id, selectedSession?.messages, loadOlderPage])
   const dismissReviewFile = (sessionId: string, id: string | string[]) => setReviewDismissals((current) => ({ ...current, [sessionId]: [...(current[sessionId] ?? []), ...(Array.isArray(id) ? id : [id])] }))
   useEffect(() => {
     if (seenLoaded.current || !snapshot || companion) return
@@ -936,8 +989,10 @@ export function App() {
   const transcriptStart = transcriptWindowStart(groupedConversationItems.length, transcriptShown, (index) => !!transcriptImageOf(groupedConversationItems[index]) && !!transcriptImageOf(groupedConversationItems[index - 1]))
   const loadEarlierRows = () => {
     const node = messageListRef.current
-    if (node) transcriptAnchor.current = node.scrollHeight - node.scrollTop
+    const anchor = node ? node.scrollHeight - node.scrollTop : null
+    if (node) transcriptAnchor.current = anchor
     setTranscriptPage({ id: selectedSession?.id ?? null, shown: transcriptShown + TRANSCRIPT_PAGE })
+    if (selectedSession?.messagesTruncated === true) void loadOlderPage(selectedSession.id, anchor)
   }
   const delegationQuestions = new Set((snapshot?.permissions ?? []).filter((permission) => permission.kind === 'question' && typeof permission.sessionId === 'string' && isPendingPermissionLive(permission, permissionClock)).map((permission) => permission.sessionId!))
   const delegationApprovals = new Set((snapshot?.permissions ?? []).filter((permission) => typeof permission.sessionId === 'string' && isPendingPermissionLive(permission, permissionClock)).map((permission) => permission.sessionId!))
@@ -1089,7 +1144,7 @@ export function App() {
     if (!openSessionIdsRef.current.has(session.id)) return
     if (pendingSessionHydrations.current.has(session.id)) return
     pendingSessionHydrations.current.add(session.id)
-    void rpc<Session>('session.get', { sessionId: session.id }).then((fullSession) => {
+    void rpc<Session>('session.get', { sessionId: session.id, page: { limit: SESSION_PAGE_LIMIT } }).then((fullSession) => {
       setSnapshot((snapshot) => snapshot ? mergeHydratedSession(snapshot, session.id, fullSession) : snapshot)
     }).catch(() => undefined).finally(() => pendingSessionHydrations.current.delete(session.id))
   }, [])
@@ -1326,7 +1381,7 @@ export function App() {
       return
     }
     if (stickToBottom.current) element.scrollTop = element.scrollHeight
-  }, [selectedSession?.id, selectedSession?.messages, sessionMessages, selectedSession?.tools, selectedSession?.files, selectedSession?.turns, pendingSends, sideSession])
+  }, [selectedSession?.id, selectedSession?.messages, sessionMessages, selectedSession?.tools, selectedSession?.files, selectedSession?.turns, pendingSends, sideSession, messageListNode])
   useEffect(() => { transcriptSessionId.current = selectedSession?.id ?? null }, [selectedSession?.id])
   // While the list is pinned to the bottom, content that grows after the first layout
   // (markdown, images, tool cards, a later page) keeps it there; the owner scrolling
@@ -1338,7 +1393,7 @@ export function App() {
     const observer = new ResizeObserver(pin)
     for (const child of Array.from(list.children)) observer.observe(child)
     return () => observer.disconnect()
-  }, [selectedSession?.id, sessionMessages.length])
+  }, [selectedSession?.id, sessionMessages.length, messageListNode])
   // A jump to a row outside the mounted page mounts the whole conversation first, synchronously (transcriptWindow.ts).
   useEffect(() => onTranscriptShowAll(() => flushSync(() => setTranscriptPage({ id: transcriptSessionId.current, shown: Number.POSITIVE_INFINITY }))), [])
   // Loading an earlier page keeps the rows the owner was reading where they were.
@@ -1347,6 +1402,12 @@ export function App() {
     if (node && transcriptAnchor.current !== null) node.scrollTop = node.scrollHeight - transcriptAnchor.current
     transcriptAnchor.current = null
   }, [transcriptShown])
+  // The same hold when that page's rows themselves arrive, after the click that asked for them.
+  useLayoutEffect(() => {
+    const node = messageListRef.current
+    if (node && transcriptLoadAnchor.current !== null) node.scrollTop = node.scrollHeight - transcriptLoadAnchor.current
+    transcriptLoadAnchor.current = null
+  }, [sessionMessages.length])
 
   useEffect(() => {
     if (!inDesktop) return
@@ -3288,7 +3349,7 @@ ${fileReferenceText(sentFile)}` : typed
   // The companion window draws only the companion. It returns here, after every hook, so App keeps one hook order (React Compiler, 21 November 2026).
   if (companion) {
     return <>
-      <Companion suggestion={suggestion} dismissSuggestion={dismissSuggestion} sendShortcut={sendShortcut} deliveryNotice={deliveryNotice} busyMode={busyMode} steerAvailable={companionSteerAvailable} onToggleReaction={(sessionId, messageId, emoji) => toggleMessageReaction(sessionId, messageId, emoji)} permissionQueue={companionQueue} onPickPermission={setCompanionPick} onSnoozePermission={snoozeCompanionPermission} agent={companionAgent} agents={agents} projects={snapshot?.projects ?? []} sessions={sessions} quotas={snapshot?.quotas ?? []} onSessionUpdated={(updated) => setSnapshot((current) => current ? mergeHydratedSession(current, updated.id, updated) : current)} onError={(reason) => setError(messageOf(reason))} pinned={companionPinned} activityDetails={activityDetails} speechEnabled={speechEnabled} speechModel={speechModel} usageTip={usageTip} onDismissUsageTip={dismissUsageTip} onPinnedChange={(ids) => { setCompanionPinned(ids); void rpc('settings.set', { key: 'companion.pinnedBlobs', value: ids }).catch(() => undefined) }} onAnswerQuestion={answerQuestion} onOpenSession={(sessionId) => void showMainWindow(sessionId)} runtime={companionRuntime} runtimes={runtimes} session={companionSession} usage={snapshot?.usageSummary} connected={connection === 'connected'} appError={error} reconnectAttempts={reconnectAttempts} reconnectFailed={reconnectFailed} onRetryConnection={retryConnection} activityLabel={companionStatus.label} permission={companionPermission} approvalMode={companionMode} onReply={answerPermission} onNewSession={(anchor) => newSession(companionAgent?.id, anchor)} onOpenMain={() => void showMainWindow(companionRealSessionId)} onOpenSettings={(page) => void showMainSettings(companionRealSessionId, page)} onSendPrompt={async (draftOrSessionId, text, command, opposite = false, hasContext = false, noteList = []) => {
+      <Suspense fallback={<main className="companion-root" aria-busy="true" />}><Companion suggestion={suggestion} dismissSuggestion={dismissSuggestion} sendShortcut={sendShortcut} deliveryNotice={deliveryNotice} busyMode={busyMode} steerAvailable={companionSteerAvailable} onToggleReaction={(sessionId, messageId, emoji) => toggleMessageReaction(sessionId, messageId, emoji)} permissionQueue={companionQueue} onPickPermission={setCompanionPick} onSnoozePermission={snoozeCompanionPermission} agent={companionAgent} agents={agents} projects={snapshot?.projects ?? []} sessions={sessions} quotas={snapshot?.quotas ?? []} onSessionUpdated={(updated) => setSnapshot((current) => current ? mergeHydratedSession(current, updated.id, updated) : current)} onError={(reason) => setError(messageOf(reason))} pinned={companionPinned} activityDetails={activityDetails} speechEnabled={speechEnabled} speechModel={speechModel} usageTip={usageTip} onDismissUsageTip={dismissUsageTip} onPinnedChange={(ids) => { setCompanionPinned(ids); void rpc('settings.set', { key: 'companion.pinnedBlobs', value: ids }).catch(() => undefined) }} onAnswerQuestion={answerQuestion} onOpenSession={(sessionId) => void showMainWindow(sessionId)} runtime={companionRuntime} runtimes={runtimes} session={companionSession} usage={snapshot?.usageSummary} connected={connection === 'connected'} appError={error} reconnectAttempts={reconnectAttempts} reconnectFailed={reconnectFailed} onRetryConnection={retryConnection} activityLabel={companionStatus.label} permission={companionPermission} approvalMode={companionMode} onReply={answerPermission} onNewSession={(anchor) => newSession(companionAgent?.id, anchor)} onOpenMain={() => void showMainWindow(companionRealSessionId)} onOpenSettings={(page) => void showMainSettings(companionRealSessionId, page)} onSendPrompt={async (draftOrSessionId, text, command, opposite = false, hasContext = false, noteList = []) => {
         // The first message of a draft is what creates the conversation; the daemon titles it from that message.
         let sessionId = draftOrSessionId
         if (isDraftSession({ id: draftOrSessionId } as Session)) {
@@ -3305,11 +3366,11 @@ ${fileReferenceText(sentFile)}` : typed
         const waitingForLimit = !live ? limitWaitingUntil(sendTarget) : null
         const method = waitingForLimit ? 'session.queue.add' : live ? delivery.mode === 'steer' ? 'session.steer' : 'session.queue.add' : 'session.prompt'
         return sendWithDelivery(method, { sessionId, text, ...(waitingForLimit ? { whenLimitResets: true } : {}), ...(noteList.length ? { annotations: noteList } : {}), ...(command ? { command: { kind: command.kind, name: command.name } } : {}), ...(method !== 'session.steer' ? { clientMessageId: newClientMessageId() } : {}) }).then(({ queued, fallback }) => { setDeliveryNotice(fallback ? 'Queued because this turn could not accept steering.' : live ? delivery.reason : null); if (queued) void loadQueue(sessionId); void refreshTrayMenu().catch(() => undefined) })
-      }} queuedCount={companionSession ? snapshot?.queues?.[companionSession.id]?.items.length ?? 0 : 0} onLoadQueue={(sessionId) => void loadQueue(sessionId)} onCancelTurn={(sessionId) => doRpc('session.cancel', { sessionId }).then(() => { void refreshTrayMenu().catch(() => undefined); return refresh() })} onSelectAgent={selectAgent} onSelectConversation={(chosen) => { setSideSessionId(null); setSelectedAgentId(String(chosen.agentId ?? '')); setSelectedSessionId(chosen.id); void setActiveSession(chosen.id) }} slashSkills={slashSkills} />
+      }} queuedCount={companionSession ? snapshot?.queues?.[companionSession.id]?.items.length ?? 0 : 0} onLoadQueue={(sessionId) => void loadQueue(sessionId)} onCancelTurn={(sessionId) => doRpc('session.cancel', { sessionId }).then(() => { void refreshTrayMenu().catch(() => undefined); return refresh() })} onSelectAgent={selectAgent} onSelectConversation={(chosen) => { setSideSessionId(null); setSelectedAgentId(String(chosen.agentId ?? '')); setSelectedSessionId(chosen.id); void setActiveSession(chosen.id) }} slashSkills={slashSkills} /></Suspense>
     </>
   }
-  if (launchVisible && !companion) return <><AppWallpaper /><LaunchBackdrop /><LaunchIntro checks={launchChecks} runtimes={runtimes} agent={activeSelectedAgent} serviceDown={launchServiceDown} onRetry={retryLaunch} onContinueOffline={() => { setConnection('disconnected'); finishLaunch() }} onComplete={finishLaunch} /></>
-  if (onboardingVisible && !companion) return <><AppWallpaper /><LaunchBackdrop dim /><FirstRunOnboarding initialStep={previewMode && new URLSearchParams(location.search).has('demo-scan-error') ? 1 : undefined} runtimes={runtimes} scanning={discoveryStatus.scanning} error={error} onScan={() => void refreshRuntimes()} onCreate={createOnboardedBlob} onFinish={finishOnboarding} onSaveName={saveProfileName} /></>
+  if (launchVisible && !companion) return <><AppWallpaper /><LaunchBackdrop /><Suspense fallback={<div className="launch-intro" style={{ position: 'fixed', inset: 0 }} aria-busy="true" />}><LaunchIntro checks={launchChecks} runtimes={runtimes} agent={activeSelectedAgent} serviceDown={launchServiceDown} onRetry={retryLaunch} onContinueOffline={() => { setConnection('disconnected'); finishLaunch() }} onComplete={finishLaunch} /></Suspense></>
+  if (onboardingVisible && !companion) return <><AppWallpaper /><LaunchBackdrop dim /><Suspense fallback={<div className="onboarding-screen" style={{ position: 'fixed', inset: 0 }} aria-busy="true" />}><FirstRunOnboarding initialStep={previewMode && new URLSearchParams(location.search).has('demo-scan-error') ? 1 : undefined} runtimes={runtimes} scanning={discoveryStatus.scanning} error={error} onScan={() => void refreshRuntimes()} onCreate={createOnboardedBlob} onFinish={finishOnboarding} onSaveName={saveProfileName} /></Suspense></>
   return (
     <>
     {!companion && <AppWallpaper />}
@@ -3414,7 +3475,7 @@ ${fileReferenceText(sentFile)}` : typed
         {professional && <ProfessionalTabs sessions={sessions} agents={agents} runtimes={runtimes} selectedSessionId={selectedSession?.id ?? null} openNonce={proOpenNonce} onNewProject={() => { void openNewProject() }} machines={machines} machineView={machineView} onOpenRemote={(machine, bot, sessionId) => setMachineView({ machineId: machine.id, botId: bot.id, sessionId })} onCloseRemote={() => setMachineView(null)} onOpen={(agent, session) => { leavePages(); selectAgent(agent); selectConversation(session) }} onNew={() => { const agent = activeSelectedAgent ?? agents.find((item) => !item.archived); if (agent) { leavePages(); newSession(agent.id, null, null) } }} />}
         {(launchWarnings.length > 0 || discoveryStatus.retrying) && !agentWarningDismissed && <LaunchWarnings warnings={launchWarnings} details={openLaunchProblems(launchChecks, runtimes).map((check) => check.detail.startsWith(`${check.label}:`) ? check.detail : `${check.label}: ${check.detail}`).join('\n')} retrying={discoveryStatus.retrying} onSettings={() => { setSettingsInitialPage('Agents'); setSettingsSheet(true) }} onDismiss={() => setAgentWarningDismissed(true)} />}
         {discoveryConfirmation && <aside className="launch-scan-confirmation" role="status">{discoveryConfirmation}</aside>}
-        {teamPage ? <TeamPage agents={agents} projects={projects} sessions={sessions} runtimes={runtimes} connected={connection === 'connected'} initialTab={teamPage.tab} initialProjectId={teamPage.projectId} onBack={() => setTeamPage(null)} onOpenAgent={(agent) => { setTeamPage(null); selectAgent(agent) }} onEditAgent={(agent) => { setTeamPage(null); openEdit(agent) }} onCreateOwn={(projectId) => { setTeamPage(null); openCreate(projectId) }} onError={setError} onChanged={() => void refresh()} /> : compareOpen ? <CompareView initialId={compareId} agents={agents} connected={connection === 'connected'} onBack={() => setCompareOpen(false)} onStartNew={() => setFanoutOpen(true)} onOpenSession={(sessionId) => { setCompareOpen(false); const session = sessions.find((item) => item.id === sessionId); if (session) { setSelectedAgentId(session.agentId || null); setSelectedSessionId(session.id) } }} /> : tasksOpen ? <TasksView agents={agents} projects={projects} runtimes={runtimes} connected={connection === 'connected'} onBack={() => setTasksOpen(false)} onOpenSession={(sessionId) => { setTasksOpen(false); const session = sessions.find((item) => item.id === sessionId); if (session) { setSelectedAgentId(session.agentId || null); setSelectedSessionId(session.id) } }} /> : schedulesOpen ? <Suspense fallback={null}><SchedulesView automations={snapshot?.automations ?? []} agents={agents} connected={connection === 'connected'} paused={schedulesPaused} nowMs={schedulesNowMs} agentId={schedulesAgentId} loadError={schedulesError} onBack={() => setSchedulesOpen(false)} onCreate={createAutomation} onUpdate={updateAutomation} onSetEnabled={setAutomationEnabled} onRunNow={runAutomationNow} onDelete={deleteAutomation} onLoadRuns={loadAutomationRuns} onPreview={previewAutomation} onSetPaused={setAutomationsPaused} onOpenSession={openAutomationSession} /></Suspense> : analyticsOpen ? <Suspense fallback={null}><AnalyticsView sessions={sessions} agents={agents} quotas={snapshot?.quotas ?? []} connected={connection === 'connected'} onRefreshQuota={refreshQuota} onTurnOnUsage={openUsageSetting} onBack={closeAnalytics} /></Suspense> : blobPage && draft ? <BlobPage mode={blobPage.mode} agent={editingAgent} onOpenMemory={() => { setSettingsInitialPage('Memory'); setSettingsFocus(null); setSettingsSheet(true) }} onOpenSkills={() => { setSettingsInitialPage('Skills'); setSettingsFocus(null); setSettingsSheet(true) }} changes={draft && baseline ? changedFields(draft, baseline) : []} onDuplicate={editingAgent ? () => void duplicateAgent(editingAgent) : undefined} onExport={editingAgent ? () => void exportBlob(editingAgent) : undefined} draft={draft} runtime={draftRuntime} session={blobPage.mode === 'edit' ? selectedSession : null} runtimes={runtimes} projects={projects} sessions={pageSessions} legacyCount={pageLegacy.length} connected={connection === 'connected'} saving={busy} dirty={draftDirty} ready={draftReady} canStartSession={connection === 'connected' && !busy && runtimeUsable(draftRuntime)} error={formError} remoteNotice={remoteNotice} errors={fieldErrors} execution={executionFromAgent(editingAgent)} autoApprovals={snapshot?.autoApprovals ?? []} bypassNotices={snapshot?.bypassNotices ?? []} onDraftChange={(next) => { setDraft(next); setFormError(null) }} onExecutionGate={(gate) => { executionGate.current = gate }} onBack={() => closeBlobPage(editingAgent?.id ?? activeSelectedAgent?.id ?? null)} onSave={() => void saveBlob()} onCancel={() => { const source = remoteNotice && editingAgent ? draftFromAgent(editingAgent) : baseline; if (!source) return; setDraft(source); setBaseline(source); setRemoteNotice(null); setFormError(null) }} onArchive={() => { if (editingAgent) setArchiveTarget(editingAgent) }} onNewSession={() => { if (editingAgent) newSession(editingAgent.id) }} onOpenSession={(session) => { setSelectedSessionId(session.id); closeBlobPage(editingAgent?.id ?? null) }} /> : <>
+        {teamPage ? <Suspense fallback={pageFallback}><TeamPage agents={agents} projects={projects} sessions={sessions} runtimes={runtimes} connected={connection === 'connected'} initialTab={teamPage.tab} initialProjectId={teamPage.projectId} onBack={() => setTeamPage(null)} onOpenAgent={(agent) => { setTeamPage(null); selectAgent(agent) }} onEditAgent={(agent) => { setTeamPage(null); openEdit(agent) }} onCreateOwn={(projectId) => { setTeamPage(null); openCreate(projectId) }} onError={setError} onChanged={() => void refresh()} /></Suspense> : compareOpen ? <Suspense fallback={pageFallback}><CompareView initialId={compareId} agents={agents} connected={connection === 'connected'} onBack={() => setCompareOpen(false)} onStartNew={() => setFanoutOpen(true)} onOpenSession={(sessionId) => { setCompareOpen(false); const session = sessions.find((item) => item.id === sessionId); if (session) { setSelectedAgentId(session.agentId || null); setSelectedSessionId(session.id) } }} /></Suspense> : tasksOpen ? <Suspense fallback={pageFallback}><TasksView agents={agents} projects={projects} runtimes={runtimes} connected={connection === 'connected'} onBack={() => setTasksOpen(false)} onOpenSession={(sessionId) => { setTasksOpen(false); const session = sessions.find((item) => item.id === sessionId); if (session) { setSelectedAgentId(session.agentId || null); setSelectedSessionId(session.id) } }} /></Suspense> : schedulesOpen ? <Suspense fallback={null}><SchedulesView automations={snapshot?.automations ?? []} agents={agents} connected={connection === 'connected'} paused={schedulesPaused} nowMs={schedulesNowMs} agentId={schedulesAgentId} loadError={schedulesError} onBack={() => setSchedulesOpen(false)} onCreate={createAutomation} onUpdate={updateAutomation} onSetEnabled={setAutomationEnabled} onRunNow={runAutomationNow} onDelete={deleteAutomation} onLoadRuns={loadAutomationRuns} onPreview={previewAutomation} onSetPaused={setAutomationsPaused} onOpenSession={openAutomationSession} /></Suspense> : analyticsOpen ? <Suspense fallback={null}><AnalyticsView sessions={sessions} agents={agents} quotas={snapshot?.quotas ?? []} connected={connection === 'connected'} onRefreshQuota={refreshQuota} onTurnOnUsage={openUsageSetting} onBack={closeAnalytics} /></Suspense> : blobPage && draft ? <Suspense fallback={pageFallback}><BlobPage mode={blobPage.mode} agent={editingAgent} onOpenMemory={() => { setSettingsInitialPage('Memory'); setSettingsFocus(null); setSettingsSheet(true) }} onOpenSkills={() => { setSettingsInitialPage('Skills'); setSettingsFocus(null); setSettingsSheet(true) }} changes={draft && baseline ? changedFields(draft, baseline) : []} onDuplicate={editingAgent ? () => void duplicateAgent(editingAgent) : undefined} onExport={editingAgent ? () => void exportBlob(editingAgent) : undefined} draft={draft} runtime={draftRuntime} session={blobPage.mode === 'edit' ? selectedSession : null} runtimes={runtimes} projects={projects} sessions={pageSessions} legacyCount={pageLegacy.length} connected={connection === 'connected'} saving={busy} dirty={draftDirty} ready={draftReady} canStartSession={connection === 'connected' && !busy && runtimeUsable(draftRuntime)} error={formError} remoteNotice={remoteNotice} errors={fieldErrors} execution={executionFromAgent(editingAgent)} autoApprovals={snapshot?.autoApprovals ?? []} bypassNotices={snapshot?.bypassNotices ?? []} onDraftChange={(next) => { setDraft(next); setFormError(null) }} onExecutionGate={(gate) => { executionGate.current = gate }} onBack={() => closeBlobPage(editingAgent?.id ?? activeSelectedAgent?.id ?? null)} onSave={() => void saveBlob()} onCancel={() => { const source = remoteNotice && editingAgent ? draftFromAgent(editingAgent) : baseline; if (!source) return; setDraft(source); setBaseline(source); setRemoteNotice(null); setFormError(null) }} onArchive={() => { if (editingAgent) setArchiveTarget(editingAgent) }} onNewSession={() => { if (editingAgent) newSession(editingAgent.id) }} onOpenSession={(session) => { setSelectedSessionId(session.id); closeBlobPage(editingAgent?.id ?? null) }} /></Suspense> : <>
         <ChatBackgroundLayer empty={conversationEmpty} />
         <header className="chat-header">
           <div className="chat-title">
@@ -3459,7 +3520,7 @@ ${fileReferenceText(sentFile)}` : typed
           {!sideSession && <ChangeBanner session={selectedSession} dismissed={reviewDismissals[selectedSession.id] ?? []} onDiff={(path, content) => setDiffViewer({ path, content })} onUndo={(edits, label) => setRevertTarget({ sessionId: selectedSession.id, edits, label })} onDismiss={(ids) => setReviewDismissals((current) => ({ ...current, [selectedSession.id]: [...(current[selectedSession.id] ?? []), ...ids] }))} onNewConversation={() => newSession()} />}
           <div className="conversation-frame">
             {conversationScrollable && <ConversationOutline key={selectedSession.id} sessionId={selectedSession.id} items={outlineItems} />}
-          <section ref={messageListRef} className="message-list" aria-label="Conversation" onScroll={(event) => { const node = event.currentTarget; const gap = node.scrollHeight - node.scrollTop - node.clientHeight; stickToBottom.current = gap < 72; setFarFromBottom((shown) => jumpLatestShown(shown, gap)); if (transcriptStart > 0 && !stickToBottom.current && node.scrollTop < LOAD_EARLIER_WITHIN) loadEarlierRows() }}>
+          <section ref={attachMessageList} className="message-list" aria-label="Conversation" onScroll={(event) => { const node = event.currentTarget; const gap = node.scrollHeight - node.scrollTop - node.clientHeight; stickToBottom.current = gap < 72; setFarFromBottom((shown) => jumpLatestShown(shown, gap)); if (transcriptStart > 0 && !stickToBottom.current && node.scrollTop < LOAD_EARLIER_WITHIN) loadEarlierRows() }}>
             <div className="conversation-layout">
               <div className="chat-column">
               {transcriptStart > 0 && <button type="button" className="link-btn transcript-load-earlier" onClick={loadEarlierRows}>Show earlier messages</button>}
@@ -3527,7 +3588,7 @@ ${fileReferenceText(sentFile)}` : typed
           </div>
           {!sideSession && <ReplyAnnotator container={messageListRef} full={annotations.length >= MAX_ANNOTATIONS} onAdd={addAnnotation} />}
           {!sideSession && selectedSession && !isDraftSession(selectedSession) && <SubbotFleet sessionId={selectedSession.id} parent={activeSelectedAgent ?? undefined} onOpen={openSideConversation} />}
-          {sideSession?.link?.subbot === true ? <SubbotComposer sessionId={sideSession.id} name={agents.find((agent) => agent.id === sideSession.agentId)?.name ?? 'this helper'} onClose={closeSideConversation} /> : sideSession ? <div className="side-close"><button type="button" className="secondary-button" onClick={closeSideConversation}>Close chat</button></div> : selectedSession?.imported?.readOnly ? <ImportedBar session={selectedSession} agents={agents} providerOf={(agent) => runtimes.find((runtime) => runtime.id === agent.runtimeId)?.provider ?? null} onContinued={(result, agent) => continueImported(result, agent)} /> : selectedSession?.link?.movedTo ? <MovedBar sessionId={selectedSession.id} movedTo={selectedSession.link.movedTo} machines={machines} onMoved={() => { void refresh(); void reloadMachines() }} /> : <div className="composer-wrap">
+          {sideSession?.link?.subbot === true ? <SubbotComposer sessionId={sideSession.id} name={agents.find((agent) => agent.id === sideSession.agentId)?.name ?? 'this helper'} onClose={closeSideConversation} /> : sideSession ? <div className="side-close"><button type="button" className="secondary-button" onClick={closeSideConversation}>Close chat</button></div> : selectedSession?.imported?.readOnly ? <ImportedBar session={selectedSession} agents={agents} providerOf={(agent) => runtimes.find((runtime) => runtime.id === agent.runtimeId)?.provider ?? null} onContinued={(result, agent) => continueImported(result, agent)} /> : selectedSession?.link?.movedTo ? <Suspense fallback={<div className="moved-bar" aria-busy="true" />}><MovedBar sessionId={selectedSession.id} movedTo={selectedSession.link.movedTo} machines={machines} onMoved={() => { void refresh(); void reloadMachines() }} /></Suspense> : <div className="composer-wrap">
             {ownerGrants.filter((grant) => grant.sessionId === selectedSession?.id).map((grant) => <OwnerComputerBar key={grant.sessionId} grant={grant} name={agents.find((agent) => agent.id === grant.agentId)?.name ?? agentName} />)}
             {/* Issue #14: always mounted and never moved; showing or hiding is opacity only, and a click jumps straight to the latest message. */}
             <button type="button" className={`jump-latest${farFromBottom ? ' is-shown' : ''}`} aria-hidden={!farFromBottom} tabIndex={farFromBottom ? 0 : -1} aria-label="Back to the latest message" title="Back to the latest message" onClick={() => { const node = messageListRef.current; if (!node) return; stickToBottom.current = true; node.scrollTop = node.scrollHeight; setFarFromBottom(false) }}><ArrowDown size={15} aria-hidden="true" /></button>
@@ -3685,10 +3746,10 @@ ${fileReferenceText(sentFile)}` : typed
       {projectSearchOpen && !companion && <ProjectSearchDialog target={fileSearchTarget} canPreview={!!selectedSession && !isDraftSession(selectedSession)} onClose={() => setProjectSearchOpen(false)} onMention={insertReference} />}
       <SecretRequests active={connection === 'connected'} />
       {!companion && <VaultUseRequests active={connection === 'connected'} />}
-      {actionMachine && machineAction?.kind === 'project' && !companion && <NewProjectOnMachine machine={actionMachine} initialMode={machineAction.mode} onClose={() => setMachineAction(null)} onStarted={(bot, sessionId) => { setMachineAction(null); setMachineView({ machineId: actionMachine.id, botId: bot.id, sessionId }) }} />}
-      {actionMachine && machineAction?.kind === 'manage' && !companion && <ManageMachine machine={actionMachine} onClose={() => setMachineAction(null)} />}
-      {viewedMachine && viewedMachineBot && !companion && <MachineConversation key={`${viewedMachine.id}-${viewedMachineBot.id}-${machineView?.sessionId ?? ''}`} initialSessionId={machineView?.sessionId ?? null} machine={viewedMachine} bot={viewedMachineBot} selfId={machineSelfId} onClose={() => setMachineView(null)} onMoved={(sessionId) => { setMachineView(null); setMovedHere(sessionId); void refresh(); void reloadMachines() }} />}
-      {changesFor && selectedSession?.id === changesFor.sessionId && !companion && <ChangesView sessionId={changesFor.sessionId} initialPath={changesFor.path} initialScope={changesFor.scope} initialTurnId={changesFor.turnId ?? null} botName={activeSelectedAgent?.name ?? 'The employee'} onClose={() => setChangesFor(null)} onSendComments={(text) => sendReviewComments(changesFor.sessionId, text)} onCreatePr={(repository) => { setChangesFor(null); setPullRequestFor({ sessionId: changesFor.sessionId, repository }) }} />}
+      {actionMachine && machineAction?.kind === 'project' && !companion && <Suspense fallback={null}><NewProjectOnMachine machine={actionMachine} initialMode={machineAction.mode} onClose={() => setMachineAction(null)} onStarted={(bot, sessionId) => { setMachineAction(null); setMachineView({ machineId: actionMachine.id, botId: bot.id, sessionId }) }} /></Suspense>}
+      {actionMachine && machineAction?.kind === 'manage' && !companion && <Suspense fallback={null}><ManageMachine machine={actionMachine} onClose={() => setMachineAction(null)} /></Suspense>}
+      {viewedMachine && viewedMachineBot && !companion && <Suspense fallback={null}><MachineConversation key={`${viewedMachine.id}-${viewedMachineBot.id}-${machineView?.sessionId ?? ''}`} initialSessionId={machineView?.sessionId ?? null} machine={viewedMachine} bot={viewedMachineBot} selfId={machineSelfId} onClose={() => setMachineView(null)} onMoved={(sessionId) => { setMachineView(null); setMovedHere(sessionId); void refresh(); void reloadMachines() }} /></Suspense>}
+      {changesFor && selectedSession?.id === changesFor.sessionId && !companion && <Suspense fallback={null}><ChangesView sessionId={changesFor.sessionId} initialPath={changesFor.path} initialScope={changesFor.scope} initialTurnId={changesFor.turnId ?? null} botName={activeSelectedAgent?.name ?? 'The employee'} onClose={() => setChangesFor(null)} onSendComments={(text) => sendReviewComments(changesFor.sessionId, text)} onCreatePr={(repository) => { setChangesFor(null); setPullRequestFor({ sessionId: changesFor.sessionId, repository }) }} /></Suspense>}
       {pullRequestFor && selectedSession?.id === pullRequestFor.sessionId && <PullRequestDialog sessionId={pullRequestFor.sessionId} onCreated={() => void refresh()} repository={pullRequestFor.repository} botName={activeSelectedAgent?.name ?? 'The employee'} busy={['working', 'starting', 'waiting_permission', 'cancelling'].includes(selectedSession.state ?? '')} onSend={() => requestPullRequest(pullRequestFor.sessionId, pullRequestFor.repository)} onClose={() => setPullRequestFor(null)} />}
       {archivedBotsOpen && <ArchivedBots onClose={() => setArchivedBotsOpen(false)} onRestore={restoreAgent} onDelete={setPurgeTarget} />}
       {purgeTarget && <ConfirmDialog title={`Permanently delete ${agents.find((agent) => agent.id === purgeTarget.id)?.name || purgeTarget.name || 'this employee'}?`} body="This permanently removes the employee, all its conversations, and every side-conversation it took part in, including those shown under other employees. Its scheduled automations and private memory are also removed. This cannot be undone. Project files and the coding agent's own history are kept. Stop any running work first." confirmLabel="Delete employee and conversations" cancelLabel="Keep employee" holdToConfirm successTitle="Employee deleted" successBody="The employee and its conversations were permanently removed from Retinue." onConfirm={async () => { await rpc('agent.purge', { agentId: purgeTarget.id, confirm: true }); await refresh() }} onComplete={() => setPurgeTarget(null)} onCancel={() => setPurgeTarget(null)} />}
@@ -3984,10 +4045,14 @@ function mergeHydratedSession(snapshot: Snapshot, id: string, fullSession: Sessi
   const merged = {
     ...fullSession,
     ...existing,
-    messages: fullSession.messages ?? existing.messages,
-    turns: fullSession.turns ?? existing.turns,
-    tools: fullSession.tools ?? existing.tools,
-    files: fullSession.files ?? existing.files,
+    messages: mergeSessionMessages(existing.messages, fullSession.messages, 'newest') ?? existing.messages,
+    turns: mergeSessionRows(existing.turns, fullSession.turns, 'newest', 'createdAt') ?? existing.turns,
+    tools: mergeSessionRows(existing.tools, fullSession.tools, 'newest', 'startedAt') ?? existing.tools,
+    files: mergeSessionRows(existing.files, fullSession.files, 'newest', 'createdAt') ?? existing.files,
+    // A bounded page says how much older history is left; a read of the whole
+    // transcript (or a live turn) clears it. A row without messages leaves it alone.
+    messagesTruncated: fullSession.messagesTruncated === true ? true : Array.isArray(fullSession.messages) ? undefined : existing.messagesTruncated,
+    messagesCursor: fullSession.messagesTruncated === true ? fullSession.messagesCursor : Array.isArray(fullSession.messages) ? undefined : existing.messagesCursor,
     modelLock: fullSession.modelLock === undefined ? existing.modelLock : fullSession.modelLock,
     contextUsed: fullSession.contextUsed === undefined ? existing.contextUsed : fullSession.contextUsed,
     contextSize: fullSession.contextSize === undefined ? existing.contextSize : fullSession.contextSize,

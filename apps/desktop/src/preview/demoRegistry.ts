@@ -162,6 +162,7 @@ export const demoEntries: readonly DemoEntry[] = [
   demo('diagnostics-dialog-error', 'Health', 'Diagnostics save dialog could not open', diagnostics + '&demo-diagnostics=dialog-error', [click('Save as')]),
   demo('diagnostics-write-error', 'Health', 'Diagnostics file could not be saved', diagnostics + '&demo-diagnostics=write-error', [click('Save as')]),
   fail(demo('worktree-list-error', 'Health', 'Task copies could not be listed', health), 'worktree.abandoned'),
+  demo('worktree-unknown', 'Health', 'A leftover task copy whose changes could not be read: kept, with Remove off', health),
   demo('execution-recorded', 'Conversation', 'Recorded effective execution settings', conversation + '&open=bot-edit&demo-execution', [click('Technical details')]),
   demo('employee-runtime-gone', 'Conversation', 'Employee whose coding agent was retired', conversation + '&open=bot-edit&demo-runtime-gone'),
   demo('execution-empty', 'Conversation', 'No recorded execution settings', conversation + '&open=bot-edit', [click('Technical details')]),
@@ -229,6 +230,7 @@ export const demoEntries: readonly DemoEntry[] = [
   demo('template-write-error', 'Backup', 'Template could not be saved', settings('Backup', '&demo-backup=write'), [click('Export a template')]),
   demo('backup-file-dialog-error', 'Backup', 'Backup file dialog could not open', settings('Backup', '&demo-backup=open-dialog'), [click('Choose a backup')]),
   demo('backup-read-error', 'Backup', 'Backup could not be read', settings('Backup', '&demo-backup=read'), [click('Choose a backup')]),
+  demo('backup-restore-copy', 'Backup', 'A restore names the copy of your data kept from before it', settings('Backup'), [click('Choose a backup'), click('Restore')]),
   fail(demo('backup-restore-error', 'Backup', 'Backup could not be restored', settings('Backup'), [click('Choose a backup'), click('Restore')]), 'backup.import'),
   ...['unsupported', 'off-at-computer', 'blocked', 'off', 'on'].map((state) => demo(
     `push-${state}`, 'Remote', `Phone notifications: ${state.replaceAll('-', ' ')}`, `${phone}&demo-push=${state}`, [click('This device')],

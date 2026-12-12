@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { CaseSensitive, Eye, FileText, LoaderCircle, Regex, Search, X } from 'lucide-react'
 import { inDesktop, rpc } from '../tauri'
 import { useDialogAccessibility } from './dialogFocus'
-import { MediaDialog } from './MediaPreview'
+import { LazyMediaDialog as MediaDialog } from './LazyMedia'
 import './projectSearch.css'
 
 export type SearchTarget = { sessionId: string } | { projectId: string } | null

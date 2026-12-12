@@ -315,8 +315,8 @@ fn export_memory(record: &Value, projects: &[Value]) -> Value {
     out
 }
 
-fn export_automations(st: &AppState) -> Result<Vec<Value>, DispatchError> {
-    let automations = st.db.automation_list(None).map_err(agent_error)?;
+fn export_automations(db: &retinue_storage::Storage) -> Result<Vec<Value>, DispatchError> {
+    let automations = db.automation_list(None).map_err(agent_error)?;
     Ok(automations
         .iter()
         .map(|automation| {
@@ -336,8 +336,8 @@ fn export_automations(st: &AppState) -> Result<Vec<Value>, DispatchError> {
         .collect())
 }
 
-fn export_settings(st: &AppState) -> Result<Value, DispatchError> {
-    let settings = st.db.settings().map_err(internal_agent_error)?;
+fn export_settings(db: &retinue_storage::Storage) -> Result<Value, DispatchError> {
+    let settings = db.settings().map_err(internal_agent_error)?;
     let mut out = Map::new();
     if let Some(object) = settings.as_object() {
         let mut keys = object.keys().collect::<Vec<_>>();
@@ -351,8 +351,8 @@ fn export_settings(st: &AppState) -> Result<Value, DispatchError> {
     Ok(Value::Object(out))
 }
 
-fn export_skills(st: &AppState) -> Result<Vec<Value>, DispatchError> {
-    let rows = st.db.skills_list().map_err(agent_error)?;
+fn export_skills(st: &AppState, db: &retinue_storage::Storage) -> Result<Vec<Value>, DispatchError> {
+    let rows = db.skills_list().map_err(agent_error)?;
     let mut total = 0u64;
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
@@ -405,14 +405,37 @@ async fn export(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
     let picked = |id: &Value| only.as_ref().is_none_or(|ids| id.as_str().is_some_and(|id| ids.iter().any(|wanted| wanted == id)));
     let wants = |name: &str| include.and_then(|include| include.get(name)).and_then(Value::as_bool).unwrap_or(true);
     let runtimes = st.runtimes.read().await.clone();
-    let agents = st.db.agent_list(false, None).map_err(agent_error)?.into_iter().filter(|agent| agent["parentAgentId"].is_null()).filter(|agent| picked(&agent["id"])).map(|agent| crate::secrets::with_refs(st, agent)).collect::<Vec<_>>();
+    // One moment (reliability audit, item 9). Every section is read through one
+    // copy of the database, taken with SQLite's backup API, so a bot that a turn
+    // deletes or renames during the export cannot leave its notes and schedules
+    // in a document that still passes its own checksum, and no section can be
+    // read half-written. An in-memory database has one connection and no file,
+    // so it is read directly; it cannot be written by another process either.
+    let snapshot = st.db.consistent_snapshot().map_err(agent_error)?;
+    let db = snapshot.as_ref().map(|snapshot| snapshot.db()).unwrap_or(&st.db);
+    let agents = db
+        .agent_list(false, None)
+        .map_err(agent_error)?
+        .into_iter()
+        .filter(|agent| agent["parentAgentId"].is_null())
+        .filter(|agent| picked(&agent["id"]))
+        .map(|mut agent| -> Result<Value, DispatchError> {
+            // The variable names a bot points at secrets with, never a name or a
+            // value. Read from the same copy as every other section, and a failed
+            // read fails the export rather than dropping the names silently.
+            if let Some(id) = agent["id"].as_str().map(str::to_owned) {
+                agent["envRefs"] = json!(db.env_refs_get(&id).map_err(agent_error)?);
+            }
+            Ok(agent)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     if let Some(ids) = &only {
         if agents.len() != ids.len() { return Err(derr("not_found", "One of those bots no longer exists.", StatusCode::NOT_FOUND)); }
     }
     let bots = agents.iter().map(|agent| export_bot(agent, &runtimes)).collect::<Vec<_>>();
-    let projects = st.db.project_list().map_err(agent_error)?;
+    let projects = db.project_list().map_err(agent_error)?;
     let memory = if wants("memory") {
-        st.db
+        db
             .memory_all_live()
             .map_err(agent_error)?
             .iter()
@@ -425,13 +448,13 @@ async fn export(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
     };
     let skills = if !wants("skills") { Vec::new() } else if let Some(ids) = &only {
         // A shared skill travels when it is on and at least one shared bot may use it.
-        let usable = st.db.skills_list().map_err(agent_error)?.into_iter()
+        let usable = db.skills_list().map_err(agent_error)?.into_iter()
             .filter(|row| row["enabled"] != false && ids.iter().any(|id| !row["disabledFor"].as_array().is_some_and(|off| off.iter().any(|agent| agent == id.as_str()))))
             .filter_map(|row| row["name"].as_str().map(str::to_owned)).collect::<HashSet<_>>();
-        export_skills(st)?.into_iter().filter(|skill| skill["name"].as_str().is_some_and(|name| usable.contains(name))).collect()
-    } else { export_skills(st)? };
-    let automations = if wants("automations") { export_automations(st)?.into_iter().filter(|automation| picked(&automation["agentId"])).collect() } else { Vec::new() };
-    let settings = if wants("settings") && only.is_none() { export_settings(st)? } else { json!({}) };
+        export_skills(st, db)?.into_iter().filter(|skill| skill["name"].as_str().is_some_and(|name| usable.contains(name))).collect()
+    } else { export_skills(st, db)? };
+    let automations = if wants("automations") { export_automations(db)?.into_iter().filter(|automation| picked(&automation["agentId"])).collect() } else { Vec::new() };
+    let settings = if wants("settings") && only.is_none() { export_settings(db)? } else { json!({}) };
     let stats = json!({
         "bots": bots.len(),
         "memory": memory.len(),
@@ -445,7 +468,9 @@ async fn export(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
         "skills": skills,
         "automations": automations,
         // Phase 5: custom model names hold no secret, so a backup carries them.
-        "customModels": st.db.custom_model_all().unwrap_or_default(),
+        // Reliability audit, item 9: a failed read fails the export. Writing an
+        // empty section and reporting success is how a restore loses names.
+        "customModels": db.custom_model_all().map_err(agent_error)?,
         "settings": settings,
     });
     let mut document = build_document(contents)?;
@@ -698,6 +723,14 @@ async fn import(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
     let preview_id = p["previewId"].as_str().filter(|id| !id.is_empty()).ok_or_else(|| derr("invalid_argument", "previewId is required", StatusCode::BAD_REQUEST))?;
     let document = st.backup_previews.take(preview_id).ok_or_else(|| derr("not_found", "That preview has expired. Choose the backup file again.", StatusCode::NOT_FOUND))?;
     let contents = check_document(&document)?;
+
+    // Reliability audit, item 10. "Replace" rewrites a bot in place, and the
+    // custom model names below are written before the big transaction, so the
+    // copy is taken here, before anything changes: the owner's way back from the
+    // wrong file or the wrong choice. Its path is answered to the window. A copy
+    // that cannot be written stops the import; restoring without a way back is
+    // worse than not restoring.
+    let pre_import = st.db.pre_import_backup().map_err(agent_error)?;
 
     let resolutions = p.get("resolutions").cloned().unwrap_or(Value::Null);
     let bot_resolutions = resolutions["bots"].as_object();
@@ -996,6 +1029,9 @@ async fn import(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
         "imported": imported,
         "skipped": skipped,
         "renamed": outcome["renamed"],
+        // Where the copy of the database from before this import is, so the window
+        // can say it. `null` for an in-memory database, which has none.
+        "preImportCopy": pre_import.map(|path| path.to_string_lossy().into_owned()),
     }))
 }
 
@@ -1120,6 +1156,127 @@ mod tests {
         previews.store(json!({"n": 4}));
         assert!(previews.take(&kept).is_none(), "the oldest preview is evicted once two are held");
     }
+
+    /// A daemon state over a real data folder: a snapshot copy and a pre-import
+    /// copy are files, and the in-memory fixture has nowhere to put them.
+    fn data_folder(label: &str) -> (PathBuf, AppState) {
+        let dir = std::env::temp_dir().join(format!("retinue-{label}-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (st, _events) = crate::phase2a_tests::state_with(retinue_storage::Storage::open(dir.join("retinue.db")).unwrap());
+        (dir, st)
+    }
+
+    /// Reliability audit, item 9: the export reads one copy of the database, not
+    /// the live one section by section. The copy is required (an export that
+    /// cannot take it fails) and it is gone when the export ends.
+    #[tokio::test]
+    async fn an_export_reads_one_copy_and_clears_it_afterwards() {
+        let (dir, st) = data_folder("backup-copy");
+        st.db.agent_create(&json!({"name": "Copy", "runtimeId": "rt-test"})).unwrap();
+        let exported = crate::dispatch(&st, "backup.export", json!({})).await.unwrap();
+        assert!(check_document(&exported["document"]).is_ok());
+        let backups = dir.join("backups");
+        let left = std::fs::read_dir(&backups).unwrap().flatten().filter(|entry| entry.file_name().to_string_lossy().starts_with("snapshot-")).count();
+        assert_eq!(left, 0, "the working copy is removed when the export ends");
+        // No copy, no export: reading the live database section by section is what
+        // let one section describe a moment the next had already passed.
+        drop(st);
+        std::fs::remove_dir_all(&backups).unwrap();
+        std::fs::write(&backups, b"").unwrap();
+        let (st, _events) = crate::phase2a_tests::state_with(retinue_storage::Storage::open(dir.join("retinue.db")).unwrap());
+        assert!(crate::dispatch(&st, "backup.export", json!({})).await.is_err(), "an export that cannot take its copy fails");
+        drop(st);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The same item, under load: bots are created and archived while the export
+    /// runs, and every document is still whole and passes its own checksum.
+    #[tokio::test]
+    async fn an_export_runs_while_bots_are_being_written() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let (dir, st) = data_folder("backup-writes");
+        let writer_db = st.db.clone();
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let flag = stop.clone();
+        let writer = std::thread::spawn(move || {
+            let mut round = 0;
+            while !flag.load(Ordering::Relaxed) {
+                round += 1;
+                if let Ok((agent, _)) = writer_db.agent_create(&json!({"name": format!("Churn {round}"), "runtimeId": "rt-test"})) {
+                    let _ = writer_db.agent_archive(agent["id"].as_str().unwrap_or(""));
+                }
+            }
+        });
+        for _ in 0..5 {
+            let exported = crate::dispatch(&st, "backup.export", json!({})).await.unwrap();
+            assert!(check_document(&exported["document"]).is_ok(), "the document is whole and its checksum matches");
+            let bots = exported["document"]["contents"]["bots"].as_array().map(Vec::len).unwrap_or(0);
+            assert_eq!(exported["stats"]["bots"].as_u64(), Some(bots as u64), "the statistics describe the document that was written");
+        }
+        stop.store(true, Ordering::Relaxed);
+        writer.join().unwrap();
+        drop(st);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Reliability audit, item 9: a read that fails fails the export. An empty
+    /// section that reports success is how a restore comes back without names.
+    #[tokio::test]
+    async fn an_export_that_cannot_read_a_section_fails_instead_of_writing_an_empty_one() {
+        let (dir, st) = data_folder("backup-partial");
+        {
+            let raw = rusqlite::Connection::open(dir.join("retinue.db")).unwrap();
+            raw.execute("DROP TABLE custom_models", []).unwrap();
+        }
+        let error = crate::dispatch(&st, "backup.export", json!({})).await.unwrap_err();
+        assert!(!error.1.message.is_empty(), "the failure is reported, not swallowed: {}", error.1.message);
+        drop(st);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Reliability audit, item 10: an import takes a verified copy of the database
+    /// it is about to rewrite, keeps it under the data folder, and says where.
+    #[tokio::test]
+    async fn an_import_keeps_a_verified_copy_of_the_database_it_replaces() {
+        let (dir, st) = data_folder("backup-import-copy");
+        let bot = st.db.agent_create(&json!({"name": "Mochi", "runtimeId": "rt-test", "instructions": "Before the import."})).unwrap().0;
+        let document = build_document(json!({
+            "bots": [{
+                "exportId": "saved-mochi", "provider": "codex", "name": "Mochi",
+                "description": "", "instructions": "From the backup.", "color": "mint",
+                "outfit": "auto", "look": null, "role": "", "model": null, "thinking": null,
+                "serviceTier": null, "approvalMode": "ask", "personality": null,
+                "notificationLevel": null, "computerWorkplace": false, "replyIcons": false,
+                "leader": false, "hidden": false, "maxConcurrency": 1,
+                "customEnvKeys": [], "envRefKeys": []
+            }],
+            "memory": [], "skills": [], "automations": [], "customModels": [], "settings": {}
+        })).unwrap();
+        let preview = st.backup_previews.store(document);
+        let reply = crate::dispatch(&st, "backup.import", json!({"previewId": preview, "resolutions": {"bots": {"saved-mochi": "replace"}}})).await.unwrap();
+        assert_eq!(reply["imported"]["bots"], 1, "the bot was replaced, not skipped: {reply}");
+        let copy = PathBuf::from(reply["preImportCopy"].as_str().expect("the answer says where the copy is"));
+        assert_eq!(copy.parent().unwrap(), dir.join("backups"), "the copy lives under the data folder");
+        assert!(copy.exists(), "{copy:?}");
+        // The copy is the moment before the import, and it is a real database.
+        let raw = rusqlite::Connection::open_with_flags(&copy, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let integrity: String = raw.query_row("PRAGMA integrity_check", [], |r| r.get(0)).unwrap();
+        assert_eq!(integrity, "ok", "the copy passes SQLite's own integrity check");
+        let before: String = raw.query_row("SELECT instructions FROM agents WHERE id=?1", [bot["id"].as_str().unwrap_or("")], |r| r.get(0)).unwrap();
+        assert_eq!(before, "Before the import.", "the copy holds the row as it was");
+        drop(raw);
+        let live = st.db.agent_list(false, None).unwrap().into_iter().find(|agent| agent["id"] == bot["id"]).unwrap();
+        assert_eq!(live["instructions"], "From the backup.", "and the live row now holds the restored text");
+        // A second import keeps the newest copies and never grows without bound.
+        for _ in 0..3 {
+            let preview = st.backup_previews.store(build_document(json!({"bots": [], "memory": [], "skills": [], "automations": [], "customModels": [], "settings": {}})).unwrap());
+            crate::dispatch(&st, "backup.import", json!({"previewId": preview})).await.unwrap();
+        }
+        let kept = std::fs::read_dir(dir.join("backups")).unwrap().flatten().filter(|entry| entry.file_name().to_string_lossy().starts_with("retinue-pre-import-") && entry.file_name().to_string_lossy().ends_with(".db")).count();
+        assert_eq!(kept, 3, "the three newest copies are kept, no more");
+        drop(st);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[cfg(test)]
@@ -1140,7 +1297,7 @@ mod webhook_backup_tests {
         st.db.automation_webhook_set(&id, true, true).unwrap();
         crate::secrets::store::write(&crate::webhooks::secret_name(&id), "test-only-secret").unwrap();
 
-        let exported = export_automations(&st).unwrap();
+        let exported = export_automations(&st.db).unwrap();
         let text = serde_json::to_string(&exported).unwrap();
         assert!(!text.contains("webhook"), "a backup carries no webhook fields: {text}");
         assert!(!text.contains("test-only-secret"));

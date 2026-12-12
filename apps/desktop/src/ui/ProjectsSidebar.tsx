@@ -25,6 +25,7 @@ import { attentionOrder, attentionRank } from './sidebarOrder'
 import { activityAt, agentIsBusy, isManager, isSideSession, projectOfSession, sessionIsBusy } from './teamSelectors'
 import { TeamMenu, type MenuItem } from './TeamSidebar'
 import { latestTurnStop, turnStopCopy } from './conversation'
+import { SESSION_PAGE_LIMIT } from './sessionPaging'
 import { useTooltip } from './useTooltip'
 import './projectsSidebar.css'
 import { EmptyState } from './EmptyState'
@@ -45,7 +46,7 @@ function ConversationRow({ session, selected, status, onOpen, onMenu }: {
   useEffect(() => {
     if (!tooltip.open || status.tone !== 'bad' || !session.partial || cached) return
     let current = true
-    void rpc<Session>('session.get', { sessionId: session.id }).then((detail) => { if (current) setLoaded({ detail, version: session.updatedAt }) }).catch(() => undefined)
+    void rpc<Session>('session.get', { sessionId: session.id, page: { limit: SESSION_PAGE_LIMIT } }).then((detail) => { if (current) setLoaded({ detail, version: session.updatedAt }) }).catch(() => undefined)
     return () => { current = false }
   }, [tooltip.open, status.tone, session.id, session.partial, session.updatedAt, cached])
   return <li role="none"><button type="button" role="treeitem" aria-current={selected ? 'true' : undefined} className={`ps-convo marquee-host${selected ? ' selected' : ''}`} ref={tooltip.anchor} {...tooltip.bind} aria-describedby={tooltip.open && reason ? tipId : undefined} onClick={onOpen} onContextMenu={onMenu}>

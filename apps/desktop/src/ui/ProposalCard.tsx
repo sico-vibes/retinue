@@ -1,13 +1,12 @@
 // A Manager proposal in the conversation: what it wants to create or do, with
 // the fields you can change before you approve. Nothing happens until you
 // choose Approve; Reject tells the CEO no.
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { BlobCanvas } from '../blob/BlobCanvas'
 import type { BlobLook } from '../blob/look'
 import { BookOpen, Bot, Bug, FolderPlus, GitMerge, ListChecks, Pencil, ShieldCheck, UserCog, UserPlus } from 'lucide-react'
 import { agentColorHex } from './agentColor'
 import { announceMembersChanged } from './projectMembers'
-import { PRESETS } from '../team/presets'
 import { asPhoto } from '../blob/photos'
 import type { Agent, JsonRecord, PermissionRequest, Project, Runtime } from '../types'
 import { parseModelCatalog } from '../executionContract'
@@ -20,6 +19,8 @@ import { ProposedPlaybook } from './PlaybookDiff'
 import { AutoMergeSwitch, MergeBranches, MergeProposal } from './MergeProposal'
 import { agentLook } from '../blob/look'
 import './proposalCard.css'
+
+const PresetHireAvatar = lazy(() => import('./PresetHireAvatar').then((module) => ({ default: module.PresetHireAvatar })))
 
 type Decision = 'approve' | 'reject'
 
@@ -201,7 +202,7 @@ export function ProposalCard({ request, managerName = 'The CEO', projects, runti
     </header>
     <div className="proposal-body">
       {hiring && <div className="proposal-hire">
-        <BlobCanvas color={agentColorHex(text(draft.color) || PRESETS.find((preset) => preset.id === text(draft.presetId))?.color || 'violet')} size={44} look={{ shape: 'circle', photo: asPhoto(text(draft.photo) || PRESETS.find((preset) => preset.id === text(draft.presetId))?.photo) }} label={text(draft.nickname) || 'Employee'} decorative />
+        <Suspense fallback={<BlobCanvas color={agentColorHex(text(draft.color) || 'violet')} size={44} look={{ shape: 'circle', photo: asPhoto(text(draft.photo)) }} label={text(draft.nickname) || 'Employee'} decorative />}><PresetHireAvatar presetId={text(draft.presetId)} color={text(draft.color)} photo={text(draft.photo)} label={text(draft.nickname) || 'Employee'} /></Suspense>
         <div className="proposal-hire-copy">
           <strong>{text(draft.nickname) || text(draft.botName) || 'An employee'}</strong>
           <span>{[text(draft.role), text(draft.projectName) ? `into ${text(draft.projectName)}` : ''].filter(Boolean).join(' · ')}</span>

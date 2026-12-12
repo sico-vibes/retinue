@@ -6,6 +6,7 @@ import { House, Monitor, Server, Smartphone } from 'lucide-react'
 import { rpc } from '../tauri'
 import { usePopoverDismiss } from './ComposerControls'
 import { PROJECT_ICON_COLOURS } from './ProjectIcon'
+import { everyWhileVisible } from './visiblePoll'
 import { normalizeMachineSessions, useMachineSessionChanges, type Machine, type MachineSessionRow } from './machines'
 
 export type WhereKind = 'local' | 'pc' | 'vps' | 'phone'
@@ -60,7 +61,7 @@ export function useDeviceRows(machines: readonly Machine[]): Record<string, Mach
   const refresh = useCallback(() => {
     for (const id of ids ? ids.split('|') : []) void rpc('machine.sessions', { machineId: id }).then(normalizeMachineSessions).then((list) => setRows((current) => ({ ...current, [id]: list.filter((row) => !row.archived) }))).catch(() => undefined)
   }, [ids])
-  useEffect(() => { refresh(); const timer = window.setInterval(refresh, 20_000); return () => window.clearInterval(timer) }, [refresh])
+  useEffect(() => { refresh(); return everyWhileVisible(refresh, 20_000) }, [refresh])
   useMachineSessionChanges(machines.length > 0, refresh)
   return rows
 }
