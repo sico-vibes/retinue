@@ -4,6 +4,20 @@ Checks and test harnesses, toolchains, CI, the docs build, releases and the site
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-12 · Gates · Linux CI lost the sherpa-onnx library when rust-cache restored `target/`
+
+- **Symptom:** the `linux` and `linuxDesktop` jobs failed to link `sherpa-onnx-sys` (static library not found) although the same commit had built before. Setting `SHERPA_ONNX_ARCHIVE_DIR` and pre-downloading the archive did not help.
+- **Cause:** the build script unpacks the prebuilt archive into `target/sherpa-onnx-prebuilt`, which `Swatinem/rust-cache` does not keep. A restored cache marks the build script fresh, so it does not run again and the unpacked folder is simply gone.
+- **Fix (in `.github/workflows/ci.yml`, PR #34):** a step before the C build downloads `sherpa-onnx-v1.13.8-linux-x64-static-lib.tar.bz2` with `curl --retry`, checks its SHA-256, unpacks it under `$RUNNER_TEMP` and exports `SHERPA_ONNX_LIB_DIR=<dir>/lib`, which the build script uses instead of its own folder.
+- **Avoid:** a build script that writes outside `OUT_DIR` breaks under any `target/` cache. Point it at a folder the job owns. When bumping sherpa-onnx, update the version and the hash together. `ci.yml` must stay CRLF only; `check-format` flags mixed endings.
+
+## 2026-12-12 · Gates · `preview-leak`: production code may not import `preview/`
+
+- **Symptom:** `check-architecture` failed PR #25 with `preview-leak`: `ui/systemFonts.ts` imported `../preview/fixtureFonts` behind `previewMode`.
+- **Cause:** a preview branch inside production code still pulls the fixture into the production bundle.
+- **Fix:** invert it. The preview side installs what production reads: `preview/fixtureBridge.ts` sets `window.queryLocalFonts` from `?demo-fonts=installed|denied`, and `systemFonts.ts` reads only the browser API.
+- **Avoid:** never `import` from `preview/` in `ui/`, `state/` or `remote/`. Give the demo a seam that production already has (a browser API, an RPC answered by the fixture bridge) and fill it from the bridge.
+
 ## 2026-12-12 · Gates · Another worktree's preview server can answer on your port
 
 - **Symptom:** a page edited minutes earlier was missing in the browser: `?open=settings:Telemetry` opened Settings on General, the Telemetry nav button was absent, and `getByText` on the new sentence timed out, although the file on disk had it and the render tests passed. `Get-NetTCPConnection -LocalPort 5174 -State Listen` listed **two node processes**.
