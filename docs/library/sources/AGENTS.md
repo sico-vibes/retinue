@@ -2,6 +2,17 @@
 
 **Every agent, whatever the model: before working in this repository, read `.claude/skills/retinue-development/SKILL.md` and the reference it points to for your task. Before you report a task done, update that skill with anything the task taught (a fix and its root cause, a changed design rule, a new pattern, a changed tool or gate), as its "Keep this skill current" section describes. If your sandbox is read-only, put the proposed update in your report.**
 
+# Amendment (11 December 2026): usage limits for every coding agent, and reset credits
+
+Owner decisions of 11 December 2026 (live session, after Grey's report on how T3 Code reads usage). The owner's words: "approve all six usage decisions, one switch". It extends the 30 October usage-bar sign-in exception to these paths only.
+
+- **Grok Build usage.** The daemon runs `grok usage --json` and reads only its JSON. It never opens, reads or copies Grok's token files, and no key is asked for.
+- **Antigravity usage.** The daemon runs `agy usage --json` and reads only its JSON. It never opens, reads or copies Antigravity's token files.
+- **Claude reset credits, read.** With the sign-in the Claude usage bar already reads, the daemon asks Anthropic's own usage endpoint for the reset credits, and reads `.claude.json` for the organization id only.
+- **Spending a reset credit is a write on the owner's account.** For Claude and Codex it happens only from a card the owner approves in the window, never under Full access, from an automation, a remote device or a chat channel; `tiers.json` class `never`.
+- **Usage follows the account.** A bot on a named account reads that account's folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, OpenCode's XDG folders), so its bars are its own account's.
+- **One switch.** All of it stays behind `usage.readCliSignIns`, off by default. No credential is stored, logged, backed up or returned, and none leaves for any host but its provider's own.
+
 # Amendment (4 December 2026): browser sign-in for every coding agent, without a terminal
 
 Owner decision of 4 December 2026 (live session). The owner's words: "Yes swtich them and the same for grok bot and antigravity as well". It amends the 3 December rule that Claude Code, Codex and OpenCode "keep the terminal-window sign-in", and extends the 3 December in-app sign-in to them on the same terms.
