@@ -3,7 +3,7 @@
 .agent-install h2 { display: flex; align-items: center; gap: 8px; margin: 0; }
 .agent-install-note { margin: 0; color: var(--text-2); font-size: var(--fs-sm); line-height: 1.5; }
 .agent-install-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--corner); font-size: var(--fs-xs); }
-.agent-install-facts dt { color: var(--text-3); }
+.agent-install-facts dt { color: var(--text-2); }
 .agent-install-facts dd { min-width: 0; margin: 0; color: var(--text-1); overflow-wrap: anywhere; }
 .agent-install-facts code { font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--fs-2xs); }
 .agent-install-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -23,4 +23,4 @@
 .agent-install-auto { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--corner); }
 .agent-install-auto > span { flex: 1; min-width: 0; display: grid; gap: 2px; font-size: var(--fs-sm); }
 .agent-install-auto strong { color: var(--text-1); font-weight: 500; }
-.agent-install-auto small { color: var(--text-3); font-size: var(--fs-2xs); line-height: 1.45; }
+.agent-install-auto small { color: var(--text-2); font-size: var(--fs-2xs); line-height: 1.45; }

@@ -426,6 +426,9 @@ pub(crate) async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Va
             tokio::spawn(async move { poll_provider_quotas(&state).await; });
             Ok(json!({"accepted":true}))
         }
+        // 11 December 2026: spending a reset credit is a write on the owner's
+        // account. The RPC returns a card; only the owner's answer spends.
+        "quota.consumeResetCredit" => crate::quota_reset::dispatch(st, &p).await,
         "message.reaction.toggle" => {
             let session_id = p["sessionId"].as_str().filter(|value| !value.is_empty()).ok_or_else(|| derr("invalid_argument", "sessionId is required", StatusCode::BAD_REQUEST))?;
             let message_id = p["messageId"].as_str().filter(|value| !value.is_empty() && value.len() <= 128).ok_or_else(|| derr("invalid_argument", "messageId is invalid", StatusCode::BAD_REQUEST))?;
@@ -533,6 +536,9 @@ pub(crate) async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Va
             if let Some(pending) = st.db.pending_session_delete(id).map_err(|e| derr("internal", &e.to_string(), StatusCode::INTERNAL_SERVER_ERROR))? { return Ok(pending); }
             let deadline = Utc::now().timestamp_millis() + 8000;
             st.db.set_setting(&format!("internal.delete.{id}"), &json!({"deadline":deadline,"archived":row["archived"]})).map_err(|e| derr("internal", &e.to_string(), StatusCode::INTERNAL_SERVER_ERROR))?;
+            // Wake the delete timer so it sleeps to this new deadline instead of
+            // a sweep that wakes four times a second (reliability item 7).
+            let _ = st.delete_armed.send(());
             let session = st.db.session_archive(id, true).map_err(|e| derr("internal", &e.to_string(), StatusCode::INTERNAL_SERVER_ERROR))?;
             st.emit("session.changed", session).await;
             Ok(json!({"deadline":deadline}))
@@ -633,6 +639,9 @@ pub(crate) async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Va
             Ok(json!({"deleted":true}))
         }
         "session.get" => session_get(st, &p),
+        // One tool row's own detail, for a bounded `session.get` page that sent
+        // the row without it (December 2026).
+        "tool.detail" => tool_detail(st, &p),
         "session.environment" => session_environment(st,&p).await,
         // FIX45: the actual working tree against HEAD, read-only. The folder
         // comes from the conversation, never from the caller.

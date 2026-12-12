@@ -439,6 +439,24 @@ jobs:
       # backend, which is how on-device dictation captures a microphone on Linux
       # (PulseAudio and PipeWire go through ALSA); `libstdc++-dev` comes with
       # build-essential and is what the sherpa-onnx static libraries link against.
+      # sherpa-onnx-sys unpacks its static libraries into target/sherpa-onnx-prebuilt,
+      # which rust-cache does not keep: after a restore the build script is not
+      # re-run and links against a folder that is gone ("could not find native
+      # static library sherpa-onnx-c-api", 12 December 2026). Fetch and unpack the
+      # archive here, check GitHub's published SHA-256, and point the build script
+      # at it with SHERPA_ONNX_LIB_DIR.
+      - name: Fetch the sherpa-onnx static libraries
+        run: |
+          dir="$RUNNER_TEMP/sherpa-onnx"
+          name=sherpa-onnx-v1.13.8-linux-x64-static-lib.tar.bz2
+          mkdir -p "$dir"
+          curl --fail --location --retry 5 --retry-all-errors --silent --show-error \
+            -o "$dir/$name" "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/$name"
+          echo "e1fdc5b67530e15741ef897fa5ffff297056f3bf0c6d829a27af9225a4c4b5a6  $dir/$name" | sha256sum --check
+          tar -xjf "$dir/$name" -C "$dir"
+          test -d "$dir/${name%.tar.bz2}/lib"
+          echo "SHERPA_ONNX_LIB_DIR=$dir/${name%.tar.bz2}/lib" >> "$GITHUB_ENV"
+
       - name: Build the C parts
         run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config cmake libasound2-dev
 
@@ -496,6 +514,24 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: '.'
+
+      # sherpa-onnx-sys unpacks its static libraries into target/sherpa-onnx-prebuilt,
+      # which rust-cache does not keep: after a restore the build script is not
+      # re-run and links against a folder that is gone ("could not find native
+      # static library sherpa-onnx-c-api", 12 December 2026). Fetch and unpack the
+      # archive here, check GitHub's published SHA-256, and point the build script
+      # at it with SHERPA_ONNX_LIB_DIR.
+      - name: Fetch the sherpa-onnx static libraries
+        run: |
+          dir="$RUNNER_TEMP/sherpa-onnx"
+          name=sherpa-onnx-v1.13.8-linux-x64-static-lib.tar.bz2
+          mkdir -p "$dir"
+          curl --fail --location --retry 5 --retry-all-errors --silent --show-error \
+            -o "$dir/$name" "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/$name"
+          echo "e1fdc5b67530e15741ef897fa5ffff297056f3bf0c6d829a27af9225a4c4b5a6  $dir/$name" | sha256sum --check
+          tar -xjf "$dir/$name" -C "$dir"
+          test -d "$dir/${name%.tar.bz2}/lib"
+          echo "SHERPA_ONNX_LIB_DIR=$dir/${name%.tar.bz2}/lib" >> "$GITHUB_ENV"
 
       # WebKitGTK 4.1 is Tauri 2's Linux webview. The tray needs
       # libayatana-appindicator3 (tauri's `tray-icon` feature fails without it),

@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Check, Copy, ExternalLink, MessageCircle, Send, Unplug } from 'lucide-react'
 import { listenForDaemonEvents, rpc } from '../tauri'
-import { ConfirmDialog } from './BlobPage'
+import { ConfirmDialog } from './ConfirmDialog'
 import { SettingsGroup, SettingsRow } from './SettingsParts'
 import { openSafeLink } from './openSafeLink'
 import { SegmentedControl } from './SegmentedControl'

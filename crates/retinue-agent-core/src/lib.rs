@@ -1450,6 +1450,24 @@ pub enum AgentEvent {
 
 pub type EventSender = mpsc::Sender<AgentEvent>;
 
+/// What a free liveness check found for an idle provider process (10 December
+/// 2026, reliability item 4). The check never sends a model prompt: `Alive` means
+/// the child answered a protocol request that costs no provider tokens within the
+/// adapter's own bound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Liveness {
+    /// The child answered a free protocol request.
+    Alive,
+    /// The child process is gone, or its output stream has closed.
+    Dead,
+    /// The child process exists but did not answer within the probe's bound.
+    Unresponsive,
+    /// This adapter has no free probe, or holds no handle for the conversation.
+    /// Nothing is claimed either way.
+    #[default]
+    Unknown,
+}
+
 /// Safe-to-surface process state collected for a stalled provider turn.
 /// stderr remains transient here; callers must filter it before persistence/UI.
 #[derive(Debug, Clone, Default)]
@@ -1459,6 +1477,13 @@ pub struct AgentDiagnostic {
     pub api_retry_count: Option<u32>,
     pub api_retry_http_status_seen: bool,
     pub api_retry_connection_failure: bool,
+    /// 10 December 2026 (reliability T4): how many stdout lines the reader could
+    /// not parse as the provider's protocol, and the last of them (bounded by
+    /// the adapter). A CLI that prints its failure as text produced no event at
+    /// all, so this is the only evidence the timeout detail can carry. The field
+    /// is transient: the daemon sanitizes it before persistence.
+    pub unparsed_lines: u32,
+    pub unparsed_tail: Option<String>,
 }
 
 /// How a provider applies a changed model to a conversation that already has
@@ -1490,9 +1515,16 @@ pub trait AgentAdapter: Send + Sync {
         self.model_catalog(runtime).await
     }
     /// Returns a provider's structured account quota response when the native
-    /// protocol exposes one. Callers must normalize it before persistence/UI.
-    async fn read_account_quota(&self, _runtime: &RuntimeSpec) -> Result<Value, AdapterError> {
+    /// protocol exposes one. `environment` is the account's folder overlay, so
+    /// a named account's own sign-in is the one read. Callers must normalize
+    /// the response before persistence/UI.
+    async fn read_account_quota(&self, _runtime: &RuntimeSpec, _environment: &[(String, String)]) -> Result<Value, AdapterError> {
         Err(AdapterError::Unsupported("account quota is unavailable".into()))
+    }
+    /// Spends one banked reset credit on the owner's account. The daemon calls
+    /// this only after its owner card is approved; the adapter never decides.
+    async fn consume_reset_credit(&self, _runtime: &RuntimeSpec, _environment: &[(String, String)], _idempotency_key: &str, _credit_id: Option<&str>) -> Result<String, AdapterError> {
+        Err(AdapterError::Unsupported("reset credits are unavailable".into()))
     }
     /// Supplies per-turn instruction hash context. Defaults preserve source
     /// compatibility for providers whose instruction lifecycle is adapter-local.
@@ -1503,6 +1535,10 @@ pub trait AgentAdapter: Send + Sync {
     /// Returns a transient process snapshot for timeout diagnostics. Provider
     /// stderr must be sanitized before it is emitted, logged, or persisted.
     async fn diagnostic(&self, _session_id: &str) -> Option<AgentDiagnostic> { None }
+    /// A free liveness check for an idle provider process (10 December 2026,
+    /// reliability item 4): no prompt, no model call. The default claims nothing,
+    /// which is the honest answer for an adapter with no such request.
+    async fn liveness(&self, _session_id: &str) -> Liveness { Liveness::Unknown }
     /// The operating-system process serving this conversation, when the adapter
     /// can name a live one. Observation only: the daemon reads it to attribute a
     /// local dev-server listener to the conversation that started it, and nothing
