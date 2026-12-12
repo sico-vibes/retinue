@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Paperclip } from 'lucide-react'
-import { MediaPreview, isPreviewablePath, useMediaScope } from './MediaPreview'
+import { isPreviewablePath, useMediaScope } from './mediaScope'
+import { LazyMediaPreview as MediaPreview } from './LazyMedia'
 import { projectRelative } from './fileReference'
 import './fileReference.css'
 
