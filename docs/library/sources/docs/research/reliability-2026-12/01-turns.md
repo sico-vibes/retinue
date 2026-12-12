@@ -2,7 +2,7 @@
 
 Area 1 of the reliability audit. Evidence key and scope are in [README.md](README.md).
 
-The path a turn takes: `prompting.rs` reserves a turn, activates (or resumes) a provider process, writes the prompt, and spawns `turn_events.rs::forward_events` to translate the adapter's event stream into database rows and daemon events. Every adapter (`claude`, `codex`, `acp` — which is OpenCode, Grok Build, Cursor, Qwen and Antigravity — and `pi`) owns a child process and a reader task that feeds that stream.
+The path a turn takes: `prompting.rs` reserves a turn, activates (or resumes) a provider process, writes the prompt, and spawns `turn_events.rs::forward_events` to translate the adapter's event stream into database rows and daemon events. Every adapter (`claude`, `codex`, `acp` — which is OpenCode, Grok Build, Cursor, Qwen and Antigravity in this tree; the 3 December amendment keeps Grok Build and Antigravity — and `pi`) owns a child process and a reader task that feeds that stream.
 
 ## What already works
 
@@ -59,6 +59,8 @@ Whether the dead handle is then evicted depends entirely on `retry::note_failure
 - **Claude** exits while idle (crash, OOM, antivirus, a killed pipe) and emits nothing, because the exit reporter only fires `if reader.active_turn` (`lib.rs:976`). The next prompt fails with a `Process` error, which `adapter_failure_class` maps to `"other"` (`provider_errors.rs:22-23`) — not "crashed" — so the session stays and every later send fails with "The turn could not be completed." [V]
 
 No UI path calls `session.close` (no `session.close` anywhere in `apps/desktop/src`), so the conversation is unusable until the app restarts. Likelihood **medium**. Fix **small**: check `closed`/`try_wait` in Claude's `prompt` (and Pi's) and return a class the daemon treats as a crash, or reuse the `resume_after_crash` shape the other two adapters already have.
+
+> Note, 10 December 2026: the 3 December amendment to `AGENTS.md` retires Pi, Qwen and Cursor (Cursor becomes Grok Build) and keeps five agents. This entry describes the tree this audit read, which still contains `retinue-adapter-pi`; the Pi half of the finding disappears with that adapter, and the Claude half — no `closed` check, `Process` classed as `"other"` — stands for as long as Claude Code is supported.
 
 ### T4 · Non-JSON stdout is dropped without a trace — medium impact, small fix
 
