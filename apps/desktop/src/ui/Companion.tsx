@@ -91,7 +91,12 @@ export function Companion({ suggestion, dismissSuggestion, sendShortcut = 'enter
   const contextModel = sessionModelLock && Object.prototype.hasOwnProperty.call(sessionModelLock, 'model')
     ? sessionModelLock.model ?? null
     : agent?.model ?? null
-  const contextQuota = runtime ? quotas.find((item) => item.provider === runtime.provider) ?? null : null
+  const contextQuota = (() => {
+    if (!runtime) return null
+    const own = quotas.filter((item) => item.provider === runtime.provider)
+    const accountId = (agent as { accountId?: string | null } | null)?.accountId ?? ''
+    return own.find((item) => (typeof item.accountId === 'string' ? item.accountId : '') === accountId) ?? (!accountId ? own[0] ?? null : null)
+  })()
   // The browser preview can open a view directly: /?companion&mode=home&view=chat.
   const previewParams = previewMode ? new URLSearchParams(location.search) : null
   const [view, setView] = useState<'chat' | 'activity' | 'settings'>(() => {

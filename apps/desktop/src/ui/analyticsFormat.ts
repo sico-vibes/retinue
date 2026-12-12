@@ -298,7 +298,7 @@ export interface AnalyticsViewPrefs {
   days: AnalyticsRangeDays
   bucket: AnalyticsBucket
   metric: AnalyticsMetric
-  panel: 'overview' | 'errors'
+  panel: 'overview' | 'errors' | 'limits'
   projectKey: string
 }
 
@@ -324,7 +324,7 @@ export function readAnalyticsPrefs(): AnalyticsViewPrefs {
       days,
       bucket: row.bucket === 'week' ? 'week' : 'day',
       metric,
-      panel: row.panel === 'errors' ? 'errors' : 'overview',
+      panel: row.panel === 'errors' ? 'errors' : row.panel === 'limits' ? 'limits' : 'overview',
       projectKey: typeof row.projectKey === 'string' ? row.projectKey : '',
     }
   } catch {

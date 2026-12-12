@@ -202,6 +202,8 @@ export interface Agent extends JsonRecord {
   serviceTier: string | null
   customArgs: string[]
   customEnv: Record<string, string>
+  /** A named coding-agent account's id, or null/absent for the CLI's own default. */
+  accountId?: string | null
   maxConcurrency: number
   defaultProject: string | null
   sortOrder: number

@@ -231,7 +231,7 @@ describe('sidebar usage analytics', () => {
     const codexBlock = popover!.querySelector('.usage-provider[data-provider="codex"]')
     expect(codexBlock?.textContent).toContain('Session')
     expect(codexBlock?.textContent).toContain('Weekly')
-    expect(codexBlock?.textContent).toContain('62%')
+    expect(codexBlock?.textContent).toContain('38% left')
     expect(popover?.querySelector('.usage-provider[data-provider="opencode"]')?.textContent).toContain('Last reading')
     expect(popover?.textContent).not.toContain('Generic provider')
     await click(buttonNamed(view.host, 'Refresh plan usage'))

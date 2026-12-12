@@ -4,6 +4,12 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-12 · UI · A demo of a remembered display choice must take its state from the URL
+
+- **What:** `ui/usageDisplay.ts` remembers "% left / % used" in `localStorage`, shared by every window and preview tab. A demo that clicked the toggle would leak into the next scenario on the same origin, so a "left" route could open showing "used".
+- **Fix:** `?usage-display=left|used` (`forcedDisplay`, development only through `import.meta.env.DEV`) seeds the store for that page load; an explicit click still wins and writes the remembered choice. The usage demo and inspector routes carry the flag, and `usageDisplay.test.ts` pins the parse.
+- **Avoid:** for any demo of a remembered toggle, add a URL override that is read at module load instead of clicking the control; `localStorage` is shared by the inspector's hidden frames.
+
 ## 2026-12-12 · UI · `?preview-settings` wins over `open=settings:<Page>`
 
 - **Symptom:** `?preview-settings&open=settings:Telemetry` opened the sheet on General, so the deep link looked broken.
@@ -37,6 +43,14 @@ Newest first. One entry per lesson: date, area, symptom, root cause with evidenc
 - **Cause:** `ui/doingNow.ts` held two U+0008 characters where `\b` was intended (`/(…)/` with a literal backspace just inside each slash), so the pattern required a backspace in the text. Evidence: reading the line's char codes (`[int]$_ -eq 8`) and a failing `doingNowKind` test with a real tool record.
 - **Fix:** replaced the two characters with `\b`, and `doingNowLabel` now prefixes a shell call's own `detail.command` ("Running npm test"), which its docstring already promised. A test pins `composerPillFor` activity `command` from a `commandExecution` record.
 - **Avoid:** when a regex never matches, print the source line's char codes; a control character can hide in plain sight. A scan of `apps/desktop/src` for `[char]8` should return nothing.
+
+## 2026-12-11 · UI · Usage bars went stale, and the panel and reset card were layered under other surfaces
+
+- **Symptom:** after `quota.refresh` or a reset-credit spend, the bars did not change; the sidebar usage panel opened behind the "coding agent updates" card; the reset dialog (portalled to `body`) opened behind the panel; the panel grew past the window.
+- **Cause:** App's `quota.updated` handler only stopped the spinner and never merged the event or re-read `quota.list`. The panel's `z-index` was 40 while `.cli-updates-layer`/`.cli-updates-popover-layer` is 70. The reset backdrop used the shared `.sheet-backdrop` z 40, below the panel's new 80. The panel had no height cap.
+- **Fix:** `App.tsx` merges the event's `quota` row by `provider + accountId`, or re-reads `quota.list` for a bare notification. `.usage-popover` is z 80 and capped (`max-height: min(72vh, 640px)`, rows scroll); `.usage-reset-backdrop` is z 90. `QuotaBar.tsx` fills the bar with the displayed measure (left/used) and draws the refill hatch at the right end; `usageDisplay.ts` remembers the choice.
+- **The 12 December pill:** `main` replaced the update card with one top-right `UpdatePill`, so the card/panel overlap it fixed no longer exists. The panel's z 80 is kept as a general guard, and the reset backdrop at 90 still matters: it portals over the panel. The sidebar meters also take `accountId` and the `account.list` rows, so a named account shows its own bar rather than the provider's first.
+- **Tests:** `QuotaBar.mounted.test.tsx`, `quotaModel.test.ts`, `App.analytics.mounted.test.tsx`, `demoCoverage.test.ts`.
 
 ## 2026-12-10 · UI · The Appearance font picker reads installed fonts only when opened
 

@@ -1,36 +1,75 @@
-/* Plan usage: the meter and limit row every usage surface shares, the bottom status bar and the Usage panel. */
+/* Plan usage: the meter and limit row every usage surface shares, the sidebar
+   panel and the Usage page's Limits view. One row is provider + account. */
 
-.quota-meter { position: relative; width: 100%; height: 4px; flex: 0 0 auto; display: inline-block; border-radius: 2px; background: color-mix(in srgb, var(--text-1) 11%, transparent); }
+.quota-meter { position: relative; width: 100%; height: 6px; flex: 0 0 auto; display: inline-block; overflow: hidden; border-radius: 999px; background: color-mix(in srgb, var(--text-1) 11%, transparent); }
 .quota-meter > b { height: 100%; display: block; border-radius: inherit; background: color-mix(in srgb, var(--text-1) 62%, transparent); transition: width 240ms ease; }
 .quota-meter.tone-warning > b { background: var(--status-working); }
 .quota-meter.tone-critical > b { background: var(--status-danger); }
+/* The hatched refill: the part of what is used that returns at this reset. T3's
+   width is min(100 - remaining, refillPercent). */
+.quota-refill { position: absolute; top: 0; bottom: 0; right: 0; background-color: transparent; background-image: repeating-linear-gradient(135deg, transparent 0 1px, color-mix(in srgb, var(--text-1) 55%, transparent) 1px 2px, transparent 2px 50%); background-size: 7px 7px; opacity: .38; pointer-events: none; transition: width 240ms ease; }
+.quota-meter.tone-warning .quota-refill { background-image: repeating-linear-gradient(135deg, transparent 0 1px, var(--status-working) 1px 2px, transparent 2px 50%); opacity: .5; }
+.quota-meter.tone-critical .quota-refill { background-image: repeating-linear-gradient(135deg, transparent 0 1px, var(--status-danger) 1px 2px, transparent 2px 50%); opacity: .5; }
 /* The pace mark: how much of this window's time has passed. */
-.quota-meter > u { position: absolute; top: -2px; bottom: -2px; width: 1px; background: var(--text-2); text-decoration: none; pointer-events: none; }
+.quota-meter > u { position: absolute; top: -2px; bottom: -2px; width: 1px; background: var(--text-1); text-decoration: none; pointer-events: none; }
 
-.limit-row { min-width: 0; display: grid; grid-template-columns: 84px minmax(36px, 1fr) 36px 56px; align-items: center; gap: 10px; font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
-.limit-name { min-width: 0; overflow: hidden; color: var(--text-2); text-overflow: ellipsis; white-space: nowrap; }
-.limit-value { color: var(--text-1); font-weight: 500; text-align: right; }
-.limit-value.tone-critical { color: var(--status-danger-text, var(--status-danger)); }
-.limit-reset { color: var(--text-3); text-align: right; white-space: nowrap; }
+.limit-row { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name value" "meter meter" "pace reset"; align-items: center; gap: 6px 10px; font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.limit-name { grid-area: name; min-width: 0; overflow: hidden; color: var(--text-2); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
+.limit-value { grid-area: value; display: inline-flex; align-items: baseline; gap: 3px; min-height: 28px; padding: 0 4px; color: var(--text-1); border: 0; border-radius: var(--corner); background: transparent; font: inherit; cursor: pointer; }
+.limit-value:hover { background: var(--surface-hover); }
+.limit-value > b { font-size: 20px; font-weight: 600; letter-spacing: -.02em; }
+.limit-value > small { color: var(--text-2); font-size: var(--fs-xs); }
+.limit-value.used > b { color: var(--text-1); }
+.limit-row > .quota-meter { grid-area: meter; }
+.limit-pace { grid-area: pace; min-width: 0; overflow: hidden; color: var(--text-2); text-overflow: ellipsis; white-space: nowrap; }
+.limit-reset { grid-area: reset; justify-self: end; display: inline-flex; align-items: center; gap: 4px; color: var(--text-2); white-space: nowrap; }
 
-.usage-provider { display: grid; gap: 8px; }
-.usage-provider > header { min-height: 20px; display: flex; align-items: center; gap: 8px; }
-.usage-provider > header strong { min-width: 0; flex: 1; overflow: hidden; color: var(--text-1); font-size: var(--fs-sm); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
-.usage-provider-status { flex: 0 0 auto; color: var(--text-3); font-size: var(--fs-xs); }
+.usage-provider { display: grid; gap: 10px; min-width: 0; }
+.usage-provider > header { min-height: 22px; display: flex; align-items: center; gap: 8px; }
+.usage-provider-title { min-width: 0; flex: 1; display: flex; align-items: baseline; gap: 8px; }
+.usage-provider-title > strong { min-width: 0; overflow: hidden; color: var(--text-1); font-size: var(--fs-sm); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.usage-account { flex: 0 1 auto; min-width: 0; overflow: hidden; padding: 1px 7px; color: var(--text-2); border: 1px solid var(--line); border-radius: var(--corner); font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
+.usage-provider-status { flex: 0 0 auto; color: var(--text-2); font-size: var(--fs-xs); }
 .usage-provider.empty > header strong { color: var(--text-2); }
 .usage-provider.empty .provider-logo { opacity: .6; }
+.usage-off { margin: 0; color: var(--text-2); font-size: var(--fs-xs); line-height: 1.45; }
 .usage-turn-on { height: 24px; flex: 0 0 auto; padding: 0 8px; color: var(--text-1); border: 1px solid var(--line-strong); border-radius: var(--corner); background: transparent; font: inherit; font-size: var(--fs-xs); cursor: pointer; }
 .usage-turn-on:hover { background: var(--surface-hover); }
 
+.usage-credits { min-width: 0; padding-top: 2px; display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.usage-credits-count { min-width: 0; display: inline-flex; align-items: center; gap: 6px; overflow: hidden; color: var(--text-2); font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
+.usage-credit-use { height: 26px; flex: 0 0 auto; padding: 0 10px; color: var(--text-1); border: 1px solid var(--line-strong); border-radius: var(--corner); background: transparent; font: inherit; font-size: var(--fs-xs); cursor: pointer; }
+.usage-credit-use:hover { background: var(--surface-hover); }
+.usage-credit-status { margin: 0; color: var(--text-2); font-size: var(--fs-xs); line-height: 1.45; }
 
-.usage-popover { position: absolute; z-index: 40; left: 8px; bottom: calc(100% + 6px); width: min(340px, calc(100vw - 24px)); padding: 14px 14px 8px; display: grid; gap: 16px; color: var(--text-2); border: 1px solid var(--line-strong); border-radius: var(--corner); background: var(--surface-overlay); box-shadow: var(--shadow-pop); font-size: var(--fs-xs); transform-origin: bottom left; animation: composer-menu-in 140ms cubic-bezier(.2,.8,.2,1) both; }
+.usage-popover { position: absolute; z-index: 80; left: 8px; bottom: calc(100% + 6px); width: min(380px, calc(100vw - 24px)); max-height: min(72vh, 640px); padding: 14px 14px 8px; display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 12px; overflow: hidden; color: var(--text-2); border: 1px solid var(--line-strong); border-radius: var(--corner); background: var(--surface-overlay); box-shadow: var(--shadow-pop); font-size: var(--fs-xs); transform-origin: bottom left; animation: composer-menu-in 140ms cubic-bezier(.2,.8,.2,1) both; }
 .usage-popover:focus-visible { box-shadow: var(--shadow-pop); }
-.usage-rows-empty { margin: 0; color: var(--text-3); line-height: 1.45; }
-.usage-popover-foot { margin-top: -6px; padding-top: 6px; display: flex; align-items: center; gap: 6px; color: var(--text-3); border-top: 1px solid var(--line); }
+.usage-popover-rows { min-height: 0; max-height: min(56vh, 500px); display: grid; gap: 14px; overflow-y: auto; overscroll-behavior: contain; padding-right: 2px; scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
+.usage-popover-rows::-webkit-scrollbar { width: 8px; }
+.usage-popover-rows::-webkit-scrollbar-thumb { border: 2px solid transparent; border-radius: 999px; background: var(--scroll-thumb) padding-box; }
+.usage-popover-rows > .usage-provider + .usage-provider { padding-top: 12px; border-top: 1px solid var(--line); }
+.usage-rows-empty { margin: 0; color: var(--text-2); line-height: 1.45; }
+.usage-popover-foot { margin-top: -2px; padding-top: 6px; display: flex; align-items: center; gap: 6px; color: var(--text-2); border-top: 1px solid var(--line); }
 .usage-popover-foot > span { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.usage-popover-refresh { width: 24px; height: 24px; margin-left: -4px; flex: 0 0 auto; display: grid; place-items: center; color: var(--text-3); border: 0; border-radius: var(--corner); background: transparent; cursor: pointer; }
+.usage-popover-refresh { width: 24px; height: 24px; margin-left: -4px; flex: 0 0 auto; display: grid; place-items: center; color: var(--text-2); border: 0; border-radius: var(--corner); background: transparent; cursor: pointer; }
 .usage-popover-refresh:hover:not(:disabled) { color: var(--text-1); background: var(--surface-hover); }
 .usage-popover-link { height: 26px; margin-right: -4px; padding: 0 6px; flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px; color: var(--text-1); border: 0; border-radius: var(--corner); background: transparent; font: inherit; font-size: var(--fs-xs); font-weight: 500; cursor: pointer; }
 .usage-popover-link:hover { background: var(--surface-hover); }
 
-@media (prefers-reduced-motion: reduce) { .usage-popover { animation: none; } .quota-meter > b { transition: none; } }
+/* The reset-credit card. The dialog itself is .blob-dialog; only its contents are new. */
+.usage-reset-dialog { width: min(460px, calc(100% - 32px)); }
+.usage-reset-backdrop { z-index: 90; }
+.usage-reset-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.usage-reset-head > .icon-button { margin: -6px -6px 0 0; }
+.usage-reset-lead { color: var(--text-2); }
+.usage-reset-warning { color: var(--text-1); font-weight: 500; }
+.usage-reset-options { display: grid; gap: 6px; }
+.usage-reset-option { width: 100%; padding: 9px 10px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; color: var(--text-1); border: 1px solid var(--line); border-radius: var(--corner); background: transparent; font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; }
+.usage-reset-option:hover { background: var(--surface-hover); }
+.usage-reset-option.chosen { border-color: var(--text-2); background: var(--surface-selected); }
+.usage-reset-option-label { min-width: 0; display: inline-flex; align-items: center; gap: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.usage-reset-option-label > svg { flex: 0 0 auto; color: var(--text-1); }
+.usage-reset-option-count { color: var(--text-2); font-size: var(--fs-xs); }
+.usage-reset-option small { grid-column: 1 / -1; color: var(--text-2); font-size: var(--fs-xs); line-height: 1.4; }
+
+@media (prefers-reduced-motion: reduce) { .usage-popover { animation: none; } .quota-meter > b, .quota-refill { transition: none; } }
