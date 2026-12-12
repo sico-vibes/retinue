@@ -58,7 +58,9 @@
   display: grid;
   place-items: center;
   color: var(--cs-ink);
-  border-radius: min(var(--corner), calc(var(--cs-check) * .32));
+  /* The badge follows the corner setting: square when corners are sharp, a circle once `--corner` reaches half the badge,
+     so it sits in the circular bite with an even gap all round. */
+  border-radius: min(var(--corner), 50%);
   background: var(--cs-tone);
 }
 
