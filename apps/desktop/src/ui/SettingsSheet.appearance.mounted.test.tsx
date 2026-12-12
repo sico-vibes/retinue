@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { chooseOption, helpTipText, selectOptions, selectTrigger, selectValue } from './testSelect'
 import { DEFAULT_EXPERIMENTS, EXPERIMENTS } from './experiments'
 import { SettingsSheet } from './SettingsSheet'
+import { resetCatalogCacheForTests } from './catalogCache'
+import { ModelVisibilityContext, parseHiddenModels } from './modelVisibility'
 import { setThemeStyle } from '../blob/retinue'
 
 const mocks = vi.hoisted(() => ({ rpc: vi.fn(), invoke: vi.fn(), setCompanionMonitor: vi.fn(), setCompanionVisibility: vi.fn(), setCloseToTray: vi.fn() }))
@@ -49,6 +51,59 @@ beforeEach(() => {
   mocks.setCloseToTray.mockReset()
 })
 afterEach(() => { if (root) act(() => root.unmount()); host?.remove(); vi.unstubAllGlobals() })
+
+describe('Model visibility in Coding agents', () => {
+  it('counts the full catalogue, filters long lists, and saves scoped switches and bulk actions', async () => {
+    resetCatalogCacheForTests()
+    const runtime = { id: 'models-codex', provider: 'codex', status: 'online' }
+    const models = [
+      { id: 'default', displayName: 'Standard', isDefault: true },
+      { id: 'team/custom', displayName: 'Team review' },
+      ...Array.from({ length: 7 }, (_, index) => ({ id: `model-${index}`, displayName: `Model ${index}` })),
+    ]
+    const initial = '{"claude":["kept"],"codex":["team/custom"]}'
+    mocks.invoke.mockResolvedValue(true)
+    mocks.rpc.mockImplementation(async (method: string) => {
+      if (method === 'settings.get') return { settings: { 'models.hidden': initial } }
+      if (method === 'runtime.models') return { runtimeId: runtime.id, provider: runtime.provider, models, validated: true }
+      return {}
+    })
+    function Harness() {
+      const [hidden, setHidden] = useState(() => parseHiddenModels(initial))
+      return <ModelVisibilityContext.Provider value={{ hidden, ready: true }}>
+        <SettingsSheet snapshot={{ runtimes: [runtime] }} initialPage="Agents" initialModelRuntime={runtime.id}
+          onClose={vi.fn()} onRefresh={vi.fn()} onError={vi.fn()} onOpenAgent={vi.fn()}
+          onSaveModelVisibility={async (value) => {
+            await mocks.rpc('settings.set', { key: 'models.hidden', value })
+            setHidden(parseHiddenModels(value))
+          }} />
+      </ModelVisibilityContext.Provider>
+    }
+    host = document.createElement('div'); document.body.append(host); root = createRoot(host)
+    await act(async () => root.render(<Harness />))
+    expect(host.querySelector('.runtime-entry-head')?.textContent).toContain('8/9 models shown')
+    const filter = host.querySelector<HTMLInputElement>('[aria-label="Filter models"]')!
+    const section = filter.closest('section')!
+    const modelSwitch = () => section.querySelector<HTMLButtonElement>('[aria-label="Show Team review"]')!
+    expect(modelSwitch().getAttribute('aria-checked')).toBe('false')
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(filter, 'team/custom')
+      filter.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(section.querySelectorAll('[role="switch"]')).toHaveLength(1)
+    await act(async () => modelSwitch().click())
+    expect(modelSwitch().getAttribute('aria-checked')).toBe('true')
+    expect(host.querySelector('.runtime-entry-head')?.textContent).toContain('9/9 models shown')
+    expect(mocks.rpc).toHaveBeenLastCalledWith('settings.set', { key: 'models.hidden', value: '{"claude":["kept"]}' })
+    const bulk = (name: string) => [...section.querySelectorAll('button')].find((item) => item.textContent === name)!
+    await act(async () => bulk('Hide all but default').click())
+    expect(host.querySelector('.runtime-entry-head')?.textContent).toContain('1/9 models shown')
+    expect(modelSwitch().getAttribute('aria-checked')).toBe('false')
+    await act(async () => bulk('Show all').click())
+    expect(host.querySelector('.runtime-entry-head')?.textContent).toContain('9/9 models shown')
+    expect(mocks.rpc).toHaveBeenLastCalledWith('settings.set', { key: 'models.hidden', value: '{"claude":["kept"]}' })
+  })
+})
 
 describe('General settings mounted controls', () => {
 

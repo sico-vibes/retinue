@@ -42,7 +42,7 @@ const MAX_SKILL_TOTAL_BYTES: u64 = 50 * 1024 * 1024;
 
 /// The exact settings keys a backup may carry. `experimental.*` boolean flags
 /// are allowed in addition to this list (see `exportable_setting`).
-const SETTING_ALLOWLIST: [&str; 39] = [
+const SETTING_ALLOWLIST: [&str; 40] = [
     "appearance.style",
     "appearance.accent",
     "appearance.density",
@@ -91,6 +91,9 @@ const SETTING_ALLOWLIST: [&str; 39] = [
     // 3 December 2026: the standing to-do instruction every bot is given. An
     // owner preference; the lists themselves are conversation data and never travel.
     "agents.todoInstruction",
+    // 10 December 2026: which models the owner switched off, per provider. A
+    // preference only: a hidden model still runs, so a restore changes no turn.
+    "models.hidden",
 ];
 
 /// Previews awaiting `backup.import`. At most `PREVIEW_LIMIT`, each ten
@@ -1077,6 +1080,7 @@ mod tests {
         assert!(exportable_setting("appearance.style", &json!("frost")));
         assert!(exportable_setting("companion.hotkey", &json!("Ctrl+Space")));
         assert!(exportable_setting("experimental.memory", &json!(true)));
+        assert!(exportable_setting("models.hidden", &json!("{\"codex\":[\"gpt-5.5\"]}")), "a model preference travels");
         assert!(!exportable_setting("exec_gate.codex.model", &json!(true)));
         assert!(!exportable_setting("internal.foo", &json!(1)));
         assert!(!exportable_setting("remote.token", &json!("x")));
