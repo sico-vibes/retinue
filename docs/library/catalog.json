@@ -1,8 +1,8 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "f837caa5",
-  "documentCount": 547,
+  "revision": "d1ed24dd",
+  "documentCount": 553,
   "assets": [
     {
       "source": "scripts/docs-library.mjs",
@@ -4909,6 +4909,56 @@
       ]
     },
     {
+      "id": "project/research/designme-2026-12/README",
+      "source": "docs/research/designme-2026-12/README.md",
+      "title": "designme.dev agent components on real Retinue data",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "6f1920228919f8299fd90b12fc9cbca314a93246ad49cf0bd8bb0232e86c44ce",
+      "headings": [
+        {
+          "id": "how-to-read-a-rating",
+          "text": "How to read a rating",
+          "level": 2
+        },
+        {
+          "id": "the-ranking",
+          "text": "The ranking",
+          "level": 2
+        },
+        {
+          "id": "build-order-the-five-to-start-with",
+          "text": "Build order (the five to start with)",
+          "level": 2
+        },
+        {
+          "id": "what-makes-the-feasible-third-feasible",
+          "text": "What makes the feasible third feasible",
+          "level": 2
+        },
+        {
+          "id": "where-it-breaks-the-honest-part",
+          "text": "Where it breaks (the honest part)",
+          "level": 2
+        },
+        {
+          "id": "integration-points",
+          "text": "Integration points",
+          "level": 2
+        },
+        {
+          "id": "unverified",
+          "text": "Unverified",
+          "level": 2
+        },
+        {
+          "id": "proposed-skill-text",
+          "text": "Proposed skill text",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "repository/apps/desktop/src/ui/kits/designme/LICENSE",
       "source": "apps/desktop/src/ui/kits/designme/LICENSE.md",
       "title": "designme.dev components",
@@ -5143,6 +5193,336 @@
         {
           "id": "naming-question-for-the-owner",
           "text": "Naming question for the owner",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/designme-2026-12/agent-status",
+      "source": "docs/research/designme-2026-12/agent-status.md",
+      "title": "Group: Agent status",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "794f1025291344d41ad8876b3c78dd5936d77919d7859fc8670efd041922bd8d",
+      "headings": [
+        {
+          "id": "the-one-row-set-behind-eight-of-these",
+          "text": "The one row set behind eight of these",
+          "level": 2
+        },
+        {
+          "id": "1-thinking-ready",
+          "text": "1. Thinking — READY",
+          "level": 2
+        },
+        {
+          "id": "2-reasoning-trail-ready",
+          "text": "2. Reasoning trail — READY",
+          "level": 2
+        },
+        {
+          "id": "3-parallel-agents-partial",
+          "text": "3. Parallel agents — PARTIAL",
+          "level": 2
+        },
+        {
+          "id": "4-delegation-tree-ready",
+          "text": "4. Delegation tree — READY",
+          "level": 2
+        },
+        {
+          "id": "5-approval-queue-partial",
+          "text": "5. Approval queue — PARTIAL",
+          "level": 2
+        },
+        {
+          "id": "6-trace-view-partial",
+          "text": "6. Trace view — PARTIAL",
+          "level": 2
+        },
+        {
+          "id": "7-web-search-partial",
+          "text": "7. Web search — PARTIAL",
+          "level": 2
+        },
+        {
+          "id": "8-agent-run-timeline-partial",
+          "text": "8. Agent run timeline — PARTIAL",
+          "level": 2
+        },
+        {
+          "id": "9-context-meter-partial",
+          "text": "9. Context meter — PARTIAL",
+          "level": 2
+        },
+        {
+          "id": "10-run-cost-mock-only-as-designed",
+          "text": "10. Run cost — MOCK-ONLY AS DESIGNED",
+          "level": 2
+        },
+        {
+          "id": "11-toast-stack-toast-partial",
+          "text": "11. Toast stack / Toast — PARTIAL",
+          "level": 2
+        },
+        {
+          "id": "12-status-pill-ready",
+          "text": "12. Status pill — READY",
+          "level": 2
+        },
+        {
+          "id": "13-step-loader-ready",
+          "text": "13. Step loader — READY",
+          "level": 2
+        },
+        {
+          "id": "14-thinking-states-ready-cosmetic",
+          "text": "14. Thinking states — READY (cosmetic)",
+          "level": 2
+        },
+        {
+          "id": "15-reference-where-the-current-state-words-live",
+          "text": "15. (Reference) where the current state words live",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/designme-2026-12/app-basics",
+      "source": "docs/research/designme-2026-12/app-basics.md",
+      "title": "Group: App basics",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "3cd9e24146a9d87dfe137c2b92c21bb32d8c5bbe24b0e17002c4465beefab0cc",
+      "headings": [
+        {
+          "id": "1-banner-ready-already-vendored",
+          "text": "1. Banner — READY, ALREADY VENDORED",
+          "level": 2
+        },
+        {
+          "id": "2-line-chart-ready-except-the-projection",
+          "text": "2. Line chart — READY except the projection",
+          "level": 2
+        },
+        {
+          "id": "3-health-score-mock-only",
+          "text": "3. Health score — MOCK-ONLY",
+          "level": 2
+        },
+        {
+          "id": "4-stat-cards-ready",
+          "text": "4. Stat cards — READY",
+          "level": 2
+        },
+        {
+          "id": "5-date-picker-ready-as-ui-and-it-unlocks-something",
+          "text": "5. Date picker — READY AS UI, and it unlocks something",
+          "level": 2
+        },
+        {
+          "id": "6-segmented-control-already-exists",
+          "text": "6. Segmented control — ALREADY EXISTS",
+          "level": 2
+        },
+        {
+          "id": "78-event-calendar-meeting-card-no-data",
+          "text": "7–8. Event calendar / Meeting card — NO DATA",
+          "level": 2
+        },
+        {
+          "id": "9-tooltip-already-exists",
+          "text": "9. Tooltip — ALREADY EXISTS",
+          "level": 2
+        },
+        {
+          "id": "10-search-input-partial",
+          "text": "10. Search input — PARTIAL",
+          "level": 2
+        },
+        {
+          "id": "11-form-ready-as-a-shell",
+          "text": "11. Form — READY AS A SHELL",
+          "level": 2
+        },
+        {
+          "id": "12-comments-partial",
+          "text": "12. Comments — PARTIAL",
+          "level": 2
+        },
+        {
+          "id": "13-notifications-partial",
+          "text": "13. Notifications — PARTIAL",
+          "level": 2
+        },
+        {
+          "id": "14-profile-menu-partial",
+          "text": "14. Profile menu — PARTIAL",
+          "level": 2
+        },
+        {
+          "id": "15-context-menu-ready-as-a-shell",
+          "text": "15. Context menu — READY AS A SHELL",
+          "level": 2
+        },
+        {
+          "id": "16-set-limit-do-not-build",
+          "text": "16. Set limit — DO NOT BUILD",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/designme-2026-12/conversation",
+      "source": "docs/research/designme-2026-12/conversation.md",
+      "title": "Group: Conversation",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "12c068fe0a02143b2a863b8383176e09a7958719f9e73155ec813f50d46b13ce",
+      "headings": [
+        {
+          "id": "1-live-answer-partial-wrong-shape",
+          "text": "1. Live answer — PARTIAL, wrong shape",
+          "level": 2
+        },
+        {
+          "id": "2-composer-ready-data-high-risk",
+          "text": "2. Composer — READY DATA, HIGH RISK",
+          "level": 2
+        },
+        {
+          "id": "3-answer-action-bar-partial",
+          "text": "3. Answer action bar — PARTIAL",
+          "level": 2
+        },
+        {
+          "id": "4-response-versions-partial",
+          "text": "4. Response versions — PARTIAL",
+          "level": 2
+        },
+        {
+          "id": "5-model-picker-partial-and-the-clearest-fabrication-trap-in-the-set",
+          "text": "5. Model picker — PARTIAL (and the clearest fabrication trap in the set)",
+          "level": 2
+        },
+        {
+          "id": "6-attachment-tray-ready",
+          "text": "6. Attachment tray — READY",
+          "level": 2
+        },
+        {
+          "id": "7-feedback-sheet-partial",
+          "text": "7. Feedback sheet — PARTIAL",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/designme-2026-12/review-and-approve",
+      "source": "docs/research/designme-2026-12/review-and-approve.md",
+      "title": "Group: Review and approve",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "917824f538955f2d1f0d683cf56327d1fbe4f22a49a9e5fde2483abfc83eae11",
+      "headings": [
+        {
+          "id": "the-approval-family-in-one-paragraph",
+          "text": "The approval family, in one paragraph",
+          "level": 2
+        },
+        {
+          "id": "1-plan-review-partial",
+          "text": "1. Plan review — PARTIAL",
+          "level": 2
+        },
+        {
+          "id": "2-permission-gate-ready",
+          "text": "2. Permission gate — READY",
+          "level": 2
+        },
+        {
+          "id": "3-decision-prompt-ready",
+          "text": "3. Decision prompt — READY",
+          "level": 2
+        },
+        {
+          "id": "4-action-cards-partial",
+          "text": "4. Action cards — PARTIAL",
+          "level": 2
+        },
+        {
+          "id": "5-inline-text-diff-partial",
+          "text": "5. Inline text diff — PARTIAL",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/designme-2026-12/tools-and-knowledge",
+      "source": "docs/research/designme-2026-12/tools-and-knowledge.md",
+      "title": "Group: Tools and knowledge",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "1ed7b7a76402ff4b49c4bf80823ab61d94cd10105853a2a70b645e50847c3fd2",
+      "headings": [
+        {
+          "id": "1-terminal-stream-ready",
+          "text": "1. Terminal stream — READY",
+          "level": 2
+        },
+        {
+          "id": "2-citation-hover-card-mock-only",
+          "text": "2. Citation hover card — MOCK-ONLY",
+          "level": 2
+        },
+        {
+          "id": "3-source-stack-partial",
+          "text": "3. Source stack — PARTIAL",
+          "level": 2
+        },
+        {
+          "id": "4-tool-rail-not-applicable",
+          "text": "4. Tool rail — NOT APPLICABLE",
+          "level": 2
+        },
+        {
+          "id": "5-zoom-bar-not-applicable",
+          "text": "5. Zoom bar — NOT APPLICABLE",
+          "level": 2
+        },
+        {
+          "id": "6-run-drawer-partial",
+          "text": "6. Run drawer — PARTIAL",
+          "level": 2
+        },
+        {
+          "id": "7-command-palette-ready",
+          "text": "7. Command palette — READY",
+          "level": 2
+        },
+        {
+          "id": "8-team-memory-ready",
+          "text": "8. Team memory — READY",
+          "level": 2
+        },
+        {
+          "id": "9-tools-and-connections-ready",
+          "text": "9. Tools and connections — READY",
+          "level": 2
+        },
+        {
+          "id": "10-knowledge-sources-mock-only",
+          "text": "10. Knowledge sources — MOCK-ONLY",
+          "level": 2
+        },
+        {
+          "id": "11-recurring-jobs-ready",
+          "text": "11. Recurring jobs — READY",
+          "level": 2
+        },
+        {
+          "id": "12-file-explorer-partial",
+          "text": "12. File explorer — PARTIAL",
           "level": 2
         }
       ]
