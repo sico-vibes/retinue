@@ -4,6 +4,14 @@ How work is split and run: lanes, pipelines, owner directions and this skill its
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-11 · Process · Cloning eight agent desktops for prior-art research: two traps
+
+- **Where the catalogue lives:** `docs/research/prior-art/` (README, one file per area, `ui-libraries.md`, `projects.md`). The owner's 11 December 2026 rule (PR #36) makes “look at how other open-source agent environments already do it” a step before building; that folder is the standing answer, so read the area file before improvising.
+- **Trap 1 — sparse checkout hangs on a huge repository.** `git clone --depth 1 --filter=blob:none --sparse <url>` then `git sparse-checkout set …` sat for ten minutes on Orca (4.7 GB) with no progress after “Updating files: 100% (18/18)”. Use `--no-checkout` and run `git checkout` after `sparse-checkout set`; the same clone then takes a couple of minutes.
+- **Trap 2 — Windows path length.** `git clone` of Superset failed with `fatal: cannot create directory at 'apps/desktop/src/renderer/components/…/badgeTextTone': Filename too long`. Set `git config --global core.longpaths true` first, or the clone is useless (Superset is left out of the catalogue for now).
+- **Clones stay outside the repository** (`%LOCALAPPDATA%\Retinue\scratch\<session>\prior-art\repos`); they are shallow, sparse and disposable, and no licence text from them is vendored. Always record the commit and licence in the catalogue so a later reader can re-clone the same tree.
+
+
 ## 2026-12-04 · Process · TEMP form decides which tests fail: path tests need the long form, clone tests the short one
 
 - With `TEMP` in the 8.3 form (`C:\USERS\SICOVI~1\...`), the repository/worktree path tests fail on `left != right`. With the long form (`C:\Users\Sico Vibes\...`), the six clone tests (`phase3_tests` clone_*, `project_share_tests` clone tests) fail with "That doesn't look like a repository address." because their source repository path contains a space. Neither is a code failure. Run the full suite with the long form and re-run `cargo test -p retinue-daemon -- clone` with the default short form; both must pass.
