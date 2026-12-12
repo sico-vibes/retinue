@@ -1010,7 +1010,7 @@ pub(crate) async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Va
             }
             let value = validate_setting(k, &p["value"])?;
             if k == "permissions.default_mode" && value == "bypass" && p["confirm"] != true { return Err(derr("invalid_argument", "Confirm making Full access the default first.", StatusCode::BAD_REQUEST)); }
-            let validation_key = k.starts_with("agents.")||k.starts_with("exec_gate.")||k=="permissions.default_mode"||k=="notifications.enabled"||k=="experimental.autoRetry"||k=="experimental.memory"||k=="memory.sharedAgentWrites"||k=="skills.enabled"||k=="profile.about"||k=="retry.maxWaitSecs"||k=="automations.paused"||k=="automations.maxConcurrent"||k=="task.concurrency.max"||k=="task.globalPaused"||k=="questions.expirySecs"||k=="appearance.style"||k=="appearance.accent"||k=="appearance.density"||k=="appearance.corners"||k=="appearance.wallpaper"||k=="appearance.glass"||k=="appearance.font"||k=="appearance.monoFont"||k=="hints.seen"||k=="onboarding.tour"||k=="companion.focusMode"||k=="companion.positions"||k=="concurrency.botsAtOnce"||k=="usage.readCliSignIns"||k=="projects.folder"||k==project_share::SETTING_ENABLED||k==project_share::SETTING_FOLDER||k=="composer.sendShortcut"||k=="shortcuts.bindings"||k=="experimental.ownerComputer"||k=="ownerComputer.denyList"||k=="prompts.contextFirst"||k=="chat.followUpSuggestions"||k=="chat.showThinking"||k=="orchestrator.lanes";
+            let validation_key = k.starts_with("agents.")||k.starts_with("exec_gate.")||k=="permissions.default_mode"||k=="notifications.enabled"||k=="experimental.autoRetry"||k=="experimental.memory"||k=="memory.sharedAgentWrites"||k=="skills.enabled"||k=="profile.about"||k=="retry.maxWaitSecs"||k=="automations.paused"||k=="automations.maxConcurrent"||k=="task.concurrency.max"||k=="task.globalPaused"||k=="questions.expirySecs"||k=="appearance.style"||k=="appearance.accent"||k=="appearance.density"||k=="appearance.corners"||k=="appearance.wallpaper"||k=="appearance.glass"||k=="appearance.font"||k=="appearance.monoFont"||k=="hints.seen"||k=="onboarding.tour"||k=="companion.focusMode"||k=="companion.positions"||k=="concurrency.botsAtOnce"||k=="usage.readCliSignIns"||k=="projects.folder"||k==project_share::SETTING_ENABLED||k==project_share::SETTING_FOLDER||k=="composer.sendShortcut"||k=="shortcuts.bindings"||k=="experimental.ownerComputer"||k=="ownerComputer.denyList"||k=="prompts.contextFirst"||k=="chat.followUpSuggestions"||k=="chat.showThinking"||k=="models.hidden"||k=="orchestrator.lanes";
             let events=st.db.set_setting(k, &value).map_err(|e| {
                 derr(
                     if validation_key{"invalid_argument"}else{"internal"},
@@ -1019,6 +1019,14 @@ pub(crate) async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Va
                 )
             })?;
             st.broadcast_persisted(events);
+            // 10 December 2026: hiding a model changes what `runtime.models`
+            // marks; the cached catalogue itself is untouched. The window keeps
+            // a catalogue reply for five minutes, so one catalogue-changed event
+            // per runtime makes every open picker re-read.
+            if k == "models.hidden" {
+                let ids = st.runtimes.read().await.iter().filter_map(|runtime| runtime["id"].as_str().map(str::to_owned)).collect::<Vec<_>>();
+                for id in ids { st.emit("runtime.models.changed", json!({"runtimeId": id})).await; }
+            }
             // The usage-bar switch takes effect at once: on polls soon after, off
             // clears what it produced (no restart).
             if k == "usage.readCliSignIns" {

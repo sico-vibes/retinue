@@ -2436,7 +2436,8 @@
     "appearance.density",
     "notifications.enabled",
     "permissions.default_mode",
-    "experimental.memory"
+    "experimental.memory",
+    "models.hidden"
   ],
   "sensitiveKeyPattern": "token|secret|password|credential|capability|api[-_]?key|private[-_]?key|authorization|bearer|cookie",
   "limits": {

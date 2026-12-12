@@ -301,6 +301,7 @@ describe('redactSnapshotForRemote', () => {
         'notifications.enabled': true,
         'permissions.default_mode': 'ask',
         'experimental.memory': false,
+        'models.hidden': '{"codex":["gpt-5.5"]}',
         'profile.about': 'a private note',
         apiSecret: 'nope',
       },

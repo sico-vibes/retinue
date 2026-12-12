@@ -46,6 +46,7 @@ import { ActivitySummaryLine, ImageMakingCards, isMakingImage } from './Activity
 import { eventSessionId, noteSessionActivity } from './sessionActivity'
 import { busyDelivery, busySendMode, BUSY_SEND_SETTING, newClientMessageId, sendWithDelivery, steerRuntimeId, useSteerAvailable, type BusySendMode } from './busySend'
 import { fetchCached, invalidateCatalog, useCachedRpc } from './catalogCache'
+import { HIDDEN_MODELS_SETTING, ModelVisibilityContext, parseHiddenModels, type HiddenModels } from './modelVisibility'
 import { ConversationsPanel, type ProjectActions } from './ConversationsPanel'
 import { SessionRail } from './SessionRail'
 import { PullRequestDialog } from './PullRequestDialog'
@@ -262,6 +263,24 @@ export function App() {
   const [speechEnabled, setSpeechEnabled] = useState(true)
   const [speechModel, setSpeechModel] = useState(DEFAULT_SPEECH_MODEL_ID)
   const [windowSettingsLoaded, setWindowSettingsLoaded] = useState(false)
+  const [hiddenModels, setHiddenModels] = useState<HiddenModels | null>(null)
+  const modelVisibilityRevision = useRef(0)
+  const lastModelVisibility = useRef<string | null>(null)
+  const applyHiddenModels = useCallback((value: unknown) => {
+    modelVisibilityRevision.current += 1
+    const next = parseHiddenModels(value)
+    const serialized = JSON.stringify(next)
+    if (lastModelVisibility.current === serialized) return
+    if (lastModelVisibility.current !== null) invalidateCatalog(undefined, 'runtime.models')
+    lastModelVisibility.current = serialized
+    setHiddenModels(next)
+  }, [])
+  const saveHiddenModels = async (value: string) => {
+    const revision = modelVisibilityRevision.current
+    await rpc('settings.set', { key: HIDDEN_MODELS_SETTING, value })
+    // Older daemons can save the value without publishing settings.changed.
+    if (modelVisibilityRevision.current === revision) applyHiddenModels(value)
+  }
   /** Off by default: each blob's runtime logo beside its name. */
   const [runtimeLogos, setRuntimeLogos] = useState(false)
   const [experiments, setExperiments] = useState(DEFAULT_EXPERIMENTS)
@@ -285,6 +304,7 @@ export function App() {
   // The thinking line (28 November 2026): off until the owner turns it on.
   const [showThinking, setShowThinking] = useState(false)
   const applyWindowSetting = useCallback((key: string, value: unknown) => {
+    if (key === HIDDEN_MODELS_SETTING) { applyHiddenModels(value); return }
     if (key === FOLLOW_UP_SETTING) { setFollowUpSuggestions(value !== false); return }
     if (key === SHOW_THINKING_SETTING) { setShowThinking(value === true); return }
     if (key === 'composer.sendShortcut') { setSendShortcut(normalizeSendShortcut(value)); return }
@@ -328,7 +348,7 @@ export function App() {
     }
     else if (key === 'hints.seen') hydrateHints(value)
     else if (key === 'onboarding.tour') hydrateTour(value)
-  }, [])
+  }, [applyHiddenModels])
   const [analyticsOpen, setAnalyticsOpen] = useState(false)
   // 8 November 2026: the Team page (employees and hiring) replaces the Bots tab.
   const [teamPage, setTeamPage] = useState<{ tab: TeamTab; projectId: string | null } | null>(null)
@@ -442,6 +462,7 @@ export function App() {
   const [settingsInitialPage, setSettingsInitialPage] = useState<SettingsPageId>('General')
   const [settingsFocus, setSettingsFocus] = useState<null | 'updates'>(null)
   const [settingsGroup, setSettingsGroup] = useState<string | null>(null)
+  const [settingsModelRuntime, setSettingsModelRuntime] = useState<string | null>(null)
   const now = useClock(10_000)
   const executionGate = useRef<ExecutionSendGate>({ model: false, thinking: false, serviceTier: false })
   const [diffViewer, setDiffViewer] = useState<{ path: string; content: string } | null>(null)
@@ -626,14 +647,16 @@ export function App() {
   useEffect(() => {
     if (connection !== 'connected') return
     let active = true
+    const visibilityRevision = modelVisibilityRevision.current
     void rpc<Record<string, unknown>>('settings.get').then((result) => {
       const values = result.settings && typeof result.settings === 'object' ? result.settings as Record<string, unknown> : result
       if (!active) return
       for (const key of ['appearance.style', 'appearance.accent', 'appearance.density', 'appearance.corners', 'appearance.font', 'appearance.monoFont', 'appearance.theme', 'appearance.textSize', 'hints.seen', 'onboarding.tour', 'claude.enableWorkflows', 'automations.paused', 'power.keepAwake', 'speech.engine', 'speech.cloud.consent', 'composer.sendShortcut', 'shortcuts.bindings', 'experimental.retinue', 'experimental.usageBar', 'experimental.usageTips', 'experimental.usageTipDismissals', 'experimental.activityDetails', 'experimental.runtimeLogos', ...EXPERIMENTS.map(({ name }) => `experimental.${name}`), 'companion.pinnedBlobs', 'speech.enabled', 'speech.model', FOLLOW_UP_SETTING, BUSY_SEND_SETTING, 'exec_gate.codex.steer']) applyWindowSetting(key, values[key])
+      if (modelVisibilityRevision.current === visibilityRevision) applyHiddenModels(values[HIDDEN_MODELS_SETTING])
       setWindowSettingsLoaded(true)
     }).catch(() => undefined)
     return () => { active = false }
-  }, [connection, applyWindowSetting])
+  }, [connection, applyHiddenModels, applyWindowSetting])
   // The main window owns dictation's shortcut and warm-up; the companion only follows.
   // Coming back to the window re-warms it, because the on-device model is let go
   // after ten idle minutes (warming an already warm engine does nothing).
@@ -3323,8 +3346,22 @@ ${fileReferenceText(sentFile)}` : typed
   // The launch and onboarding screens need Haze's backdrop too: Haze's --surface-app is transparent, so without it they sit on the bare (white) window.
   // LaunchBackdrop sits at the same place in both, so it stays mounted from the launch screen into onboarding.
   // The companion window draws only the companion. It returns here, after every hook, so App keeps one hook order (React Compiler, 21 November 2026).
+  const openModelSettings = useCallback((runtimeId: string) => {
+    if (companion) { void showMainSettings(companionRealSessionId, 'Agents'); return }
+    setSettingsInitialPage('Agents')
+    setSettingsGroup(null)
+    setSettingsFocus(null)
+    setSettingsModelRuntime(runtimeId)
+    setSettingsSheet(true)
+  }, [companion, companionRealSessionId])
+  const modelVisibility = useMemo(() => ({
+    hidden: hiddenModels,
+    ready: windowSettingsLoaded || hiddenModels !== null,
+    openSettings: openModelSettings,
+  }), [hiddenModels, windowSettingsLoaded, openModelSettings])
+  const settingsDialog = settingsSheet && <Suspense fallback={null}><SettingsSheet experiments={experiments} onExperimentChange={changeExperiment} scanStatus={discoveryStatus} snapshot={snapshot} usageBarEnabled={usageBarEnabled} onUsageBarChange={setUsageBarEnabled} onSendShortcutChange={setSendShortcut} onShortcutBindingsChange={setShortcutBindings} claudeWorkflowsEnabled={claudeWorkflowsEnabled} onClaudeWorkflowsChange={setClaudeWorkflowsEnabled} usageTipsEnabled={usageTipsEnabled} onUsageTipsChange={setUsageTipsEnabled} activityDetails={activityDetails} onActivityDetailsChange={setActivityDetails} runtimeLogos={runtimeLogos} onRuntimeLogosChange={setRuntimeLogos} speechEnabled={speechEnabled} onSpeechEnabledChange={setSpeechEnabled} speechModel={speechModel} onSpeechModelChange={setSpeechModel} initialPage={settingsInitialPage} initialGroup={settingsGroup} initialModelRuntime={settingsModelRuntime} onSaveModelVisibility={saveHiddenModels} focusUpdates={settingsFocus === 'updates'} onClose={() => { setSettingsModelRuntime(null); setSettingsSheet(false); setSettingsFocus(null); setSettingsGroup(null) }} onRefresh={refreshRuntimes} onError={setError} onRunSetup={() => { setSettingsSheet(false); setOnboardingVisible(true) }} onOpenAgent={(agentId) => { const target = agents.find((agent) => agent.id === agentId); setSettingsSheet(false); if (target) openEdit(target) }} onOpenSession={(sessionId) => { const target = sessions.find((item) => item.id === sessionId); setSettingsSheet(false); setSettingsFocus(null); if (!target) return; if (isSideSession(target)) openSideConversation(sessionId); else { setSideSessionId(null); selectSession(target) } }} /></Suspense>
   if (companion) {
-    return <>
+    return <ModelVisibilityContext.Provider value={modelVisibility}>
       <Companion suggestion={suggestion} dismissSuggestion={dismissSuggestion} sendShortcut={sendShortcut} deliveryNotice={deliveryNotice} busyMode={busyMode} steerAvailable={companionSteerAvailable} onToggleReaction={(sessionId, messageId, emoji) => toggleMessageReaction(sessionId, messageId, emoji)} permissionQueue={companionQueue} onPickPermission={setCompanionPick} onSnoozePermission={snoozeCompanionPermission} agent={companionAgent} agents={agents} projects={snapshot?.projects ?? []} sessions={sessions} quotas={snapshot?.quotas ?? []} onSessionUpdated={(updated) => setSnapshot((current) => current ? mergeHydratedSession(current, updated.id, updated) : current)} onError={(reason) => setError(messageOf(reason))} pinned={companionPinned} activityDetails={activityDetails} speechEnabled={speechEnabled} speechModel={speechModel} usageTip={usageTip} onDismissUsageTip={dismissUsageTip} onPinnedChange={(ids) => { setCompanionPinned(ids); void rpc('settings.set', { key: 'companion.pinnedBlobs', value: ids }).catch(() => undefined) }} onAnswerQuestion={answerQuestion} onOpenSession={(sessionId) => void showMainWindow(sessionId)} runtime={companionRuntime} runtimes={runtimes} session={companionSession} usage={snapshot?.usageSummary} connected={connection === 'connected'} appError={error} reconnectAttempts={reconnectAttempts} reconnectFailed={reconnectFailed} onRetryConnection={retryConnection} activityLabel={companionStatus.label} permission={companionPermission} approvalMode={companionMode} onReply={answerPermission} onNewSession={(anchor) => newSession(companionAgent?.id, anchor)} onOpenMain={() => void showMainWindow(companionRealSessionId)} onOpenSettings={(page) => void showMainSettings(companionRealSessionId, page)} onSendPrompt={async (draftOrSessionId, text, command, opposite = false, hasContext = false, noteList = []) => {
         // The first message of a draft is what creates the conversation; the daemon titles it from that message.
         let sessionId = draftOrSessionId
@@ -3343,12 +3380,12 @@ ${fileReferenceText(sentFile)}` : typed
         const method = waitingForLimit ? 'session.queue.add' : live ? delivery.mode === 'steer' ? 'session.steer' : 'session.queue.add' : 'session.prompt'
         return sendWithDelivery(method, { sessionId, text, ...(waitingForLimit ? { whenLimitResets: true } : {}), ...(noteList.length ? { annotations: noteList } : {}), ...(command ? { command: { kind: command.kind, name: command.name } } : {}), ...(method !== 'session.steer' ? { clientMessageId: newClientMessageId() } : {}) }).then(({ queued, fallback }) => { setDeliveryNotice(fallback ? 'Queued because this turn could not accept steering.' : live ? delivery.reason : null); if (queued) void loadQueue(sessionId); void refreshTrayMenu().catch(() => undefined) })
       }} queuedCount={companionSession ? snapshot?.queues?.[companionSession.id]?.items.length ?? 0 : 0} onLoadQueue={(sessionId) => void loadQueue(sessionId)} onCancelTurn={(sessionId) => doRpc('session.cancel', { sessionId }).then(() => { void refreshTrayMenu().catch(() => undefined); return refresh() })} onSelectAgent={selectAgent} onSelectConversation={(chosen) => { setSideSessionId(null); setSelectedAgentId(String(chosen.agentId ?? '')); setSelectedSessionId(chosen.id); void setActiveSession(chosen.id) }} slashSkills={slashSkills} />
-    </>
+    </ModelVisibilityContext.Provider>
   }
   if (launchVisible && !companion) return <><AppWallpaper /><LaunchBackdrop /><LaunchIntro checks={launchChecks} runtimes={runtimes} agent={activeSelectedAgent} serviceDown={launchServiceDown} onRetry={retryLaunch} onContinueOffline={() => { setConnection('disconnected'); finishLaunch() }} onComplete={finishLaunch} /></>
-  if (onboardingVisible && !companion) return <><AppWallpaper /><LaunchBackdrop dim /><FirstRunOnboarding initialStep={previewMode && new URLSearchParams(location.search).has('demo-scan-error') ? 1 : undefined} runtimes={runtimes} scanning={discoveryStatus.scanning} error={error} onScan={() => void refreshRuntimes()} onCreate={createOnboardedBlob} onFinish={finishOnboarding} onSaveName={saveProfileName} /></>
+  if (onboardingVisible && !companion) return <ModelVisibilityContext.Provider value={modelVisibility}><AppWallpaper /><LaunchBackdrop dim /><FirstRunOnboarding initialStep={previewMode && new URLSearchParams(location.search).has('demo-scan-error') ? 1 : undefined} runtimes={runtimes} scanning={discoveryStatus.scanning} error={error} onScan={() => void refreshRuntimes()} onCreate={createOnboardedBlob} onFinish={finishOnboarding} onSaveName={saveProfileName} />{settingsDialog}</ModelVisibilityContext.Provider>
   return (
-    <>
+    <ModelVisibilityContext.Provider value={modelVisibility}>
     {!companion && <AppWallpaper />}
     <RuntimesContext.Provider value={runtimes}><PhotoOwnersContext.Provider value={photoOwnerMap}><ProjectsContext.Provider value={projects}>
     <main className={`app-shell ${detailsVisible ? 'inspector-open' : ''} ${docVisible ? `doc-open${docExpanded ? ' doc-expanded' : ''}` : ''} ${(convosOpen && activeSelectedAgent && !schedulesOpen && !tasksOpen && !compareOpen) || (viewedMachine && viewedMachineBot) ? 'convos-open' : ''} ${viewedMachine && viewedMachineBot ? 'remote-open' : ''} ${reducedLaunchFade ? 'reduced-launch-fade' : ''}`} style={{ ...(accent ? { '--agent-accent': accent } : {}), ...(reducedLaunchFade ? { '--launch-fade-duration': '180ms' } : {}) } as React.CSSProperties}>
@@ -3621,7 +3658,7 @@ ${fileReferenceText(sentFile)}` : typed
                   <PermissionModeControl planOn={planOn} planDisabled={sessionBusy} onPlanChange={(enabled) => void setPlanMode(enabled)} session={selectedSession} agent={activeSelectedAgent} disabled={connection !== 'connected' || activeSelectedAgent?.locked === true} locked={activeSelectedAgent?.locked === true} onSessionUpdated={(updated) => setSnapshot((current) => current ? mergeHydratedSession(current, updated.id, updated) : current)} onAgentUpdated={(updated) => mergeAgent(updated)} onError={(reason) => setError(messageOf(reason))} />
                 </div>
                 <div className="composer-controls-end">
-                  {selectedSession && activeSelectedAgent && <SessionExecutionControls session={selectedSession} agent={activeSelectedAgent} locked={activeSelectedAgent.locked === true} onSessionUpdated={(updated) => setSnapshot((current) => current ? mergeHydratedSession(current, updated.id, updated) : current)} onAgentUpdated={(updated) => mergeAgent(updated)} onError={(reason) => setError(messageOf(reason))} />}
+                  {selectedSession && activeSelectedAgent && <SessionExecutionControls session={selectedSession} agent={activeSelectedAgent} provider={selectedRuntime?.provider} locked={activeSelectedAgent.locked === true} onSessionUpdated={(updated) => setSnapshot((current) => current ? mergeHydratedSession(current, updated.id, updated) : current)} onAgentUpdated={(updated) => mergeAgent(updated)} onError={(reason) => setError(messageOf(reason))} />}
                   <ContextWindowIndicator used={selectedSession.contextUsed} size={selectedSession.contextSize} contextModel={selectedSession.contextModel} contextEstimated={selectedSession.contextEstimated} model={contextModel} isNewConversation={(selectedSession.messages ?? []).length === 0} quota={sessionQuota} onOpenUsage={() => showUsage()} />
                   {platform.nativeSpeech && speechEnabled && <DictationButton owner="desktop" modelId={speechModel} onFinal={(text) => setComposer((current) => (current ? `${current} ${text}` : text))} disabled={connection !== 'connected' || busy || selectedSession.state === 'waiting_permission' || !runtimeReady} />}
                   {turnLive && <button className="send-button cancel" onClick={() => void cancelTurn()} disabled={busy} aria-label="Cancel turn" title="Stop"><Square size={12} fill="currentColor" /></button>}
@@ -3652,7 +3689,7 @@ ${fileReferenceText(sentFile)}` : typed
       {!companion && <ContextualHints enabled={connection === 'connected' && !launchVisible && !onboardingVisible && !settingsSheet && !quickSwitcherOpen && !whatsNewOpen} />}
       {!companion && <TourHost enabled={connection === 'connected' && !launchVisible && !onboardingVisible && !settingsSheet} justOnboarded={onboardingCompleteThisRun} agentColor={activeSelectedAgent?.color ?? '#b7a7f4'} />}
       {quickSwitcherOpen && <QuickSwitcher items={quickSwitcherItems} onChoose={chooseQuickSwitcherItem} onClose={() => setQuickSwitcherOpen(false)} />}
-      {settingsSheet && <Suspense fallback={null}><SettingsSheet experiments={experiments} onExperimentChange={changeExperiment} scanStatus={discoveryStatus} snapshot={snapshot} usageBarEnabled={usageBarEnabled} onUsageBarChange={setUsageBarEnabled} onSendShortcutChange={setSendShortcut} onShortcutBindingsChange={setShortcutBindings} claudeWorkflowsEnabled={claudeWorkflowsEnabled} onClaudeWorkflowsChange={setClaudeWorkflowsEnabled} usageTipsEnabled={usageTipsEnabled} onUsageTipsChange={setUsageTipsEnabled} activityDetails={activityDetails} onActivityDetailsChange={setActivityDetails} runtimeLogos={runtimeLogos} onRuntimeLogosChange={setRuntimeLogos} speechEnabled={speechEnabled} onSpeechEnabledChange={setSpeechEnabled} speechModel={speechModel} onSpeechModelChange={setSpeechModel} initialPage={settingsInitialPage} initialGroup={settingsGroup} focusUpdates={settingsFocus === 'updates'} onClose={() => { setSettingsSheet(false); setSettingsFocus(null); setSettingsGroup(null) }} onRefresh={refreshRuntimes} onError={setError} onRunSetup={() => { setSettingsSheet(false); setOnboardingVisible(true) }} onOpenAgent={(agentId) => { const target = agents.find((agent) => agent.id === agentId); setSettingsSheet(false); if (target) openEdit(target) }} onOpenSession={(sessionId) => { const target = sessions.find((item) => item.id === sessionId); setSettingsSheet(false); setSettingsFocus(null); if (!target) return; if (isSideSession(target)) openSideConversation(sessionId); else { setSideSessionId(null); selectSession(target) } }} /></Suspense>}
+      {settingsDialog}
       {messageMenu && selectedSession?.id === messageMenu.sessionId && <MessageContextMenu position={messageMenu} canRetry={messageMenu.latest && connection === 'connected' && runtimeReady && !busy && !sessionBusy} onClose={closeMessageMenu} onRetry={() => {
         retryPrompt(messageMenu.sessionId, messageMenu)
       }} onEdit={() => {
@@ -3735,7 +3772,7 @@ ${fileReferenceText(sentFile)}` : typed
       {pendingBlobImport && <ImportBlobDialog blob={pendingBlobImport} runtimes={runtimes} onCancel={() => { setPendingBlobImport(null); restoreCreateFocus() }} onCreate={(runtimeId) => createImportedBlob(pendingBlobImport, runtimeId)} />}
     </main>
     </ProjectsContext.Provider></PhotoOwnersContext.Provider></RuntimesContext.Provider>
-    </>
+    </ModelVisibilityContext.Provider>
   )
 }
 

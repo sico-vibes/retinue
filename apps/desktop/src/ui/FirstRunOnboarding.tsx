@@ -16,6 +16,8 @@ import { importResolutions, statsSentence, type BackupPreview } from './BackupPa
 import './machines.css'
 import { parseModelCatalog, type CatalogModel } from '../executionContract'
 import { preferredConcreteModel } from './modelPreferences'
+import { HiddenModelsNotice } from './HiddenModelsNotice'
+import { modelsForPicker, modelVisibilityLabel, useModelVisibility } from './modelVisibility'
 import { LookPicker } from './LookPicker'
 import { LookPreview } from './LookPreview'
 import { LookEditor } from './LookEditor'
@@ -71,7 +73,7 @@ export function FirstRunOnboarding({ runtimes, scanning, error, onScan, onCreate
   // The first bot is a full draft, so its look, colour, role and description are chosen here, not later.
   // Onboarding sets up the CEO: the one bot that runs the team.
   const [draft, setDraft] = useState<AgentDraft>(() => ({ ...createDraft(runtimes, null), name: 'CEO', color: 'violet', approvalMode: 'auto' }))
-  const [models, setModels] = useState<CatalogModel[]>([])
+  const [modelList, setModelList] = useState<{ runtimeId: string; models: CatalogModel[] } | null>(null)
   const [modelLoading, setModelLoading] = useState(false)
   const [modelError, setModelError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
@@ -94,11 +96,19 @@ export function FirstRunOnboarding({ runtimes, scanning, error, onScan, onCreate
   const finish = () => { onFinish(); }
   const continueName = (skip = false) => { onSaveName(skip ? '' : name.trim().slice(0, 40)); setStep(1) }
   const selectedRuntime = runtimes.find((runtime) => runtime.id === draft.runtimeId)
+  const { hidden, ready: visibilityReady } = useModelVisibility()
+  const provider = selectedRuntime?.provider ?? ''
+  const models = modelList?.runtimeId === selectedRuntime?.id ? modelList?.models ?? [] : []
+  const picker = modelsForPicker(models, provider, hidden, draft.model)
+  const preferred = visibilityReady ? preferredConcreteModel(provider, picker.shown)?.id : undefined
   useEffect(() => {
-    if (step !== 2 || !selectedRuntime) { setModels([]); setModelLoading(false); setModelError(null); return }
+    if (preferred) setDraft((current) => current.model ? current : { ...current, model: preferred })
+  }, [preferred])
+  useEffect(() => {
+    if (step !== 2 || !selectedRuntime) { setModelList(null); setModelLoading(false); setModelError(null); return }
     let cancelled = false
     setModelLoading(true)
-    setModels([])
+    setModelList(null)
     setDraft((current) => ({ ...current, model: null }))
     setModelError(null)
     rpc('runtime.models', { runtimeId: selectedRuntime.id }).then((raw) => {
@@ -108,9 +118,7 @@ export function FirstRunOnboarding({ runtimes, scanning, error, onScan, onCreate
         setModelError('A verified model list is unavailable. Scan again or choose another coding agent.')
         return
       }
-      setModels(catalog.models)
-      const preferred = preferredConcreteModel(selectedRuntime.provider, catalog.models)?.id ?? null
-      setDraft((current) => ({ ...current, model: preferred }))
+      setModelList({ runtimeId: selectedRuntime.id, models: catalog.models })
     }).catch(() => {
       if (!cancelled) setModelError('Could not verify available models. Scan again or choose another coding agent.')
     }).finally(() => { if (!cancelled) setModelLoading(false) })
@@ -177,7 +185,8 @@ export function FirstRunOnboarding({ runtimes, scanning, error, onScan, onCreate
           <label className="onboarding-field">Coding agent<Select ariaLabel="Coding agent" variant="field" value={draft.runtimeId} onChange={(value) => setDraft({ ...draft, runtimeId: value, model: null })} options={runtimes.map((runtime) => ({ value: runtime.id, label: providerBrand(runtime.provider).name, provider: runtime.provider }))} /></label>
           <label className="onboarding-field">Model{modelLoading
             ? <div className="onboarding-model-loading" role="status" aria-busy="true" aria-label="Loading models"><Skeleton variant="row" lines={1} /><span className="sr-only">Loading verified models…</span></div>
-            : <Select ariaLabel="Model" variant="field" searchable={8} searchPlaceholder="Search models" placeholder="Choose a model" value={draft.model ?? ''} disabled={!!modelError || models.length === 0} onChange={(value) => setDraft({ ...draft, model: value || null })} options={models.map((model, index) => ({ value: model.id, label: model.displayName, ...(model.group && model.group !== models[index - 1]?.group ? { group: model.group } : {}) }))} />}</label>
+            : <Select ariaLabel="Model" variant="field" searchable={8} searchPlaceholder="Search models" placeholder="Choose a model" value={draft.model ?? ''} disabled={!!modelError || picker.choices.length === 0} onChange={(value) => setDraft({ ...draft, model: value || null })} options={picker.choices.map((model, index) => ({ value: model.id, label: modelVisibilityLabel(model.displayName, model, provider, hidden), ...(model.group && model.group !== picker.choices[index - 1]?.group ? { group: model.group } : {}) }))} />}</label>
+          {picker.allHidden && selectedRuntime && <HiddenModelsNotice runtimeId={selectedRuntime.id} />}
           <p>Starts with Full access on this device. Team changes still need your approval; automations use safe actions only.</p>
           {modelError && <p role="alert" className="onboarding-error">{modelError}</p>}
         </div>

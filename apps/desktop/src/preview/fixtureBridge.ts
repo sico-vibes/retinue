@@ -32,6 +32,7 @@ import { REMOTE_METHODS } from '../remote/remoteContract'
 import type { RemoteMethod, RemoteStatus, RemoteTailscaleState } from '../remote/remoteContract'
 import { createRemoteSimulator } from './remoteFixture'
 import { SCENE_SESSION_ID, sceneFor } from './fixtureScenes'
+import { HIDDEN_MODELS_SETTING, hiddenModelIds, parseHiddenModels } from '../ui/modelVisibility'
 import type { RemoteSeed } from './remoteFixture'
 
 type Unlisten = () => void
@@ -52,6 +53,7 @@ function seedPreviewWeb() {
   ]
 }
 const pendingDeletes = new Map<string, { deadline: number; timer: number; archived: boolean }>()
+const modelVisibilityDemo = new URLSearchParams(location.search).get('model-visibility')
 const fixtureSettings: Record<string, unknown> = { 'notifications.enabled': true, 'claude.enableWorkflows': true, ...(new URLSearchParams(location.search).has('providers-off') ? { 'runtimes.disabled': ['antigravity', 'grok'] } : {}) }
 const daemonListeners = new Set<(event: DaemonEvent) => void>()
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
@@ -203,7 +205,7 @@ let agents: Agent[] = [
 
 let sessions: Session[] = [
   {
-    id: 'session-codex', runtimeId: 'runtime-codex', agentId: 'agent-codex', title: 'Invoice parser tests', projectPath: 'C:/work/korus', ...(fixturePreset() === 'moved' ? { link: { movedTo: { machineId: 'preview-laptop', name: 'Work laptop', at: new Date().toISOString() } } } : {}), ...(fixturePreset() === 'imported' ? { imported: { source: 'codex', conversationId: 'rollout-2026-11-13T11-00-00-0190aaaa-bbbb-cccc-dddd-eeeeffff0000', canResumeWith: null, readOnly: true } } : {}), state: flags().has('idle') ? 'idle' : 'working', model: 'gpt-6.1-sol', updatedAt: minutesAgo(fixturePreset() === 'generated-image' ? 0 : 2),
+    id: 'session-codex', runtimeId: 'runtime-codex', agentId: 'agent-codex', title: 'Invoice parser tests', projectPath: 'C:/work/korus', ...(fixturePreset() === 'moved' ? { link: { movedTo: { machineId: 'preview-laptop', name: 'Work laptop', at: new Date().toISOString() } } } : {}), ...(fixturePreset() === 'imported' ? { imported: { source: 'codex', conversationId: 'rollout-2026-11-13T11-00-00-0190aaaa-bbbb-cccc-dddd-eeeeffff0000', canResumeWith: null, readOnly: true } } : {}), state: flags().has('idle') ? 'idle' : 'working', model: 'gpt-6.1-sol', ...(modelVisibilityDemo ? { modelLock: { model: 'gpt-6.1-sol', thinking: 'high' } } : {}), updatedAt: minutesAgo(fixturePreset() === 'generated-image' ? 0 : 2),
     messages: [
       { id: 'm1', role: 'user', content: 'Can you make the invoice parser tests pass?', createdAt: minutesAgo(9), ...(fixturePreset() === 'mcp' ? { meta: { origin: { kind: 'mcp', client: 'claude-code' } } } : {}) },
       ...(flags().has('demo-image') ? [{ id: 'm-image', role: 'user', content: 'Here is the invoice screenshot.', createdAt: minutesAgo(8), attachments: [{ name: 'invoice.png' }] }] : []),
@@ -595,7 +597,12 @@ function fixtureCatalog(runtimeId: string) {
     { id: 'gpt-5.6-terra', displayName: 'GPT-5.6-Terra', supportedThinking: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], defaultThinking: 'low', serviceTiers: [], isDefault: false },
     { id: 'gpt-5.6-luna', displayName: 'GPT-5.6-Luna', supportedThinking: ['low', 'medium', 'high', 'xhigh', 'max'], defaultThinking: 'low', serviceTiers: [], isDefault: false },
   ]
-  return { runtimeId, provider: runtime?.provider ?? '', models, validated: true, source: 'fixture', fetchedAt: '2026-10-04T00:00:00Z' }
+  const provider = runtime?.provider ?? ''
+  const custom: FixtureModel[] = fixtureCustomModels.filter((item) => item.provider === provider).map((item) => ({
+    id: item.modelId, displayName: item.label, supportedThinking: item.efforts, serviceTiers: [],
+  }))
+  const hidden = hiddenModelIds(parseHiddenModels(fixtureSettings[HIDDEN_MODELS_SETTING]), provider)
+  return { runtimeId, provider, models: [...models, ...custom].map((model) => hidden.includes(model.id) ? { ...model, hidden: true } : model), validated: true, source: 'fixture', fetchedAt: '2026-10-04T00:00:00Z' }
 }
 
 export const inDesktop = true
@@ -760,7 +767,25 @@ function fixtureInstallAllWalk(rows: FixtureAgentUpdate[]) {
   }
   step(0)
 }
-let fixtureCustomModels: Array<{ id: string; provider: string; modelId: string; label: string; efforts: string[] }> = []
+let fixtureCustomModels: Array<{ id: string; provider: string; modelId: string; label: string; efforts: string[] }> = modelVisibilityDemo ? [
+  { id: 'preview-model-private', provider: 'codex', modelId: 'gpt-private', label: 'Internal review model', efforts: ['low', 'high'] },
+  { id: 'preview-model-partner', provider: 'codex', modelId: 'gpt-partner-repository-review', label: 'Partner repository review and migration assistant', efforts: ['medium'] },
+] : []
+if (modelVisibilityDemo) {
+  const codex = fixtureCatalog('runtime-codex').models.map((item) => item.id)
+  fixtureSettings[HIDDEN_MODELS_SETTING] = JSON.stringify({
+    codex: modelVisibilityDemo === 'all' ? codex : ['gpt-6.1-sol', 'gpt-6-astra', 'gpt-private'],
+  })
+  // A previous demo's cached Codex list can mask this fixture's rows or read failure.
+  try {
+    const key = 'retinue.catalogCache.v1'
+    const cached = JSON.parse(localStorage.getItem(key) ?? '{}') as Record<string, unknown>
+    const next = Object.fromEntries(Object.entries(cached).filter(([id]) =>
+      !(id.startsWith('runtime.models:') && id.includes('"runtime-codex"')),
+    ))
+    localStorage.setItem(key, JSON.stringify(next))
+  } catch { /* The preview still works without a cache. */ }
+}
 let fixtureSecrets: Array<{ name: string; updatedAt: string | null; usedBy: string[] }> = [{ name: 'GITHUB_TOKEN', updatedAt: null, usedBy: ['Codex'] }]
 let fixtureSecretAnswered = false
 let fixturePushOn = false
@@ -1062,8 +1087,10 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     return { settings: { ...fixtureSettings, ...(fixturePreset() === 'usage-tip-90' ? { 'experimental.usageTips': true } : {}) } } as T
   }
   if (method === 'settings.set') {
+    if (params.key === HIDDEN_MODELS_SETTING && modelVisibilityDemo === 'save-error') throw rpcError('internal', 'Model visibility could not be saved.')
     if (params.key === 'permissions.default_mode' && params.value === 'bypass' && params.confirm !== true) throw rpcError('invalid_argument', 'Confirm making Full access the default first.')
     fixtureSettings[String(params.key)] = params.value
+    if (params.key === HIDDEN_MODELS_SETTING) notifyFixtureDaemon('settings.changed', { key: params.key, value: params.value })
     return { saved: true } as T
   }
   if (method === 'session.repository') return withStaged(await fixtureRepository(String(params.sessionId ?? ''))) as T
@@ -2371,6 +2398,8 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
   if (method === 'media.reveal') return { ok: true } as T
   if (method === 'runtime.models') {
     const runtimeId = String(params.runtimeId ?? '')
+    if (runtimeId === 'runtime-codex' && modelVisibilityDemo === 'read-error') throw rpcError('internal', 'The model list could not be loaded.')
+    if (runtimeId === 'runtime-codex' && modelVisibilityDemo === 'empty') return { ...fixtureCatalog(runtimeId), models: [] } as T
     return fixtureCatalog(runtimeId) as T
   }
   if (method === 'agent.list') {
@@ -2870,7 +2899,13 @@ export async function harnessUpdate(provider: string) {
   return { provider, version: harnessPreviewVersions[provider] ?? '2.1.303' }
 }
 export async function showMainWindow() {}
-export async function showMainSettings(_sessionId?: string | null, _page?: string) {}
+export async function showMainSettings(_sessionId?: string | null, page?: string) {
+  if (page !== 'Agents') return
+  const url = new URL(location.href)
+  url.searchParams.delete('companion')
+  url.searchParams.set('open', 'settings:Agents')
+  location.assign(url)
+}
 export async function setActiveSession() {}
 export async function getActiveSession() { return composerPreviewSessionId }
 export async function setActiveRuntime() {}

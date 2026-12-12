@@ -9,6 +9,8 @@ import type { ApprovalMode, Project, Runtime } from '../types'
 import { parseModelCatalog } from '../executionContract'
 import { rpc } from '../tauri'
 import { useCachedRpc } from './catalogCache'
+import { HiddenModelsNotice } from './HiddenModelsNotice'
+import { modelsForPicker, modelVisibilityLabel, useModelVisibility } from './modelVisibility'
 import { useDialogAccessibility, useDialogEntered } from './dialogFocus'
 import { Select } from './Select'
 import './newProject.css'
@@ -47,11 +49,13 @@ const PROVIDER_NAMES: Record<string, string> = { claude: 'Claude Code', codex: '
 function ModelRow({ runtime, value, onChange }: { runtime: Runtime; value: string; onChange: (value: string) => void }) {
   const query = useCachedRpc('runtime.models', { runtimeId: runtime.id })
   const models = parseModelCatalog(query.value)?.models ?? []
-  const options = [{ value: '', label: 'Each employee’s own model' }, ...models.map((model) => ({ value: model.id, label: model.displayName || model.id }))]
+  const { hidden } = useModelVisibility()
+  const picker = modelsForPicker(models, runtime.provider, hidden, value)
+  const options = [{ value: '', label: 'Each employee’s own model' }, ...picker.choices.map((model) => ({ value: model.id, label: modelVisibilityLabel(model.displayName || model.id, model, runtime.provider, hidden) }))]
   // A saved model the catalog no longer lists stays visible, so it isn't lost by opening this.
-  if (value && !models.some((model) => model.id === value)) options.push({ value, label: value })
+  if (value && !models.some((model) => model.id === value)) options.push({ value, label: modelVisibilityLabel(value, { id: value }, runtime.provider, hidden) })
   const name = PROVIDER_NAMES[runtime.provider ?? ''] ?? runtime.provider ?? 'Coding agent'
-  return <label className="new-project-field"><span>{name}</span><Select ariaLabel={`Model for ${name} in this project`} variant="muted" value={value} searchable={8} onChange={onChange} options={options} /></label>
+  return <><label className="new-project-field"><span>{name}</span><Select ariaLabel={`Model for ${name} in this project`} variant="muted" value={value} searchable={8} onChange={onChange} options={options} /></label>{picker.allHidden && <HiddenModelsNotice runtimeId={runtime.id} />}</>
 }
 
 export type SharedSettings = { found: boolean; valid: boolean; problems: string[]; settings: { setupScript?: string | null; defaultBot?: string | null; approvalMode?: string | null } | null; hash: string | null; trusted: boolean; state: 'none' | 'untrusted' | 'trusted' | 'invalid' }

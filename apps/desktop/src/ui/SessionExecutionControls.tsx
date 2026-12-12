@@ -17,6 +17,9 @@ import { organizeModels, presentedModelName } from './modelPresentation'
 import { EXECUTION_PICKER_EVENT } from './slashCommands'
 import { isDraftSession } from './teamSelectors'
 import { Skeleton } from './Skeleton'
+import { HiddenModelsNotice } from './HiddenModelsNotice'
+import { isModelHidden, MODEL_SEARCH_THRESHOLD, modelsForPicker, modelVisibilityLabel, useModelVisibility } from './modelVisibility'
+export { MODEL_SEARCH_THRESHOLD } from './modelVisibility'
 export { labelizeEffort } from './effortLabels'
 
 type Lock = SessionModelLock
@@ -78,15 +81,17 @@ export function modelChangeBody(plan: ModelChangePlan | null, brand: string): st
   return `${what} Your saved messages, drafts, attachments and project stay as they are.`
 }
 
-export function SessionExecutionControls({ session, agent, locked = false, onSessionUpdated, onAgentUpdated, onError }: {
+export function SessionExecutionControls({ session, agent, provider, locked = false, onSessionUpdated, onAgentUpdated, onError }: {
   session: Session
   agent: Agent
+  provider?: string
   /** FIX39 item 13: a locked bot greys out every composer execution control. */
   locked?: boolean
   onSessionUpdated: (session: Session) => void
   onAgentUpdated?: (agent: Agent) => void
   onError: (reason: unknown) => void
 }) {
+  const { hidden } = useModelVisibility()
   const [pendingModel, setPendingModel] = useState<PendingModel | null>(null)
   const [effortDraft, setEffortDraft] = useState<EffortDraft | null>(null)
   const [savingSessionIds, setSavingSessionIds] = useState<Set<string>>(() => new Set())
@@ -222,9 +227,9 @@ export function SessionExecutionControls({ session, agent, locked = false, onSes
   }
   const providerStyle = resolveProviderStyle(catalog?.provider ?? '', selectedModel?.providerId, selectedModel?.id ?? model, selectedModel?.displayName)
   const pendingForSession = pendingModel?.sessionId === session.id ? pendingModel : null
-  const catalogProvider = catalog?.provider ?? ''
+  const catalogProvider = catalog?.provider || provider || ''
   const modelLabel = model ? presentedModelName(catalogProvider, selectedModel ?? { id: model, displayName: model }) : PICK_MODEL_LABEL
-  const modelAriaLabel = modelLabel
+  const pickerLabel = model ? modelVisibilityLabel(modelLabel, selectedModel ?? { id: model }, catalogProvider, hidden) : modelLabel
   const fastTier = fastTierFor(selectedModel)
   const fastOn = !!fastTier && serviceTier === fastTier.id
   const retryCatalog = () => {
@@ -272,9 +277,9 @@ export function SessionExecutionControls({ session, agent, locked = false, onSes
 
   return <div className="session-execution-controls" aria-label="Conversation model controls">
     {catalog && catalog.models.length > 0
-      ? <ModelMenu provider={catalog.provider} models={catalog.models} model={model ?? null} label={modelLabel} ariaLabel={modelAriaLabel} fastTier={fastTier} fastOn={fastOn} locked={locked} disabled={sessionBusy || locked} busyReason={sessionBusy && !locked ? MODEL_BUSY_REASON : null} botName={agent.name} effortLabel={model && thinking ? labelizeEffort(thinking, catalog.provider) : null} saving={saving} onSelect={(next) => void chooseModel(next)} onFast={(enabled) => void setFast(enabled)} />
+      ? <ModelMenu runtimeId={session.runtimeId} provider={catalogProvider} models={catalog.models} model={model ?? null} label={pickerLabel} fastTier={fastTier} fastOn={fastOn} locked={locked} disabled={sessionBusy || locked} busyReason={sessionBusy && !locked ? MODEL_BUSY_REASON : null} botName={agent.name} effortLabel={model && thinking ? labelizeEffort(thinking, catalog.provider) : null} saving={saving} onSelect={(next) => void chooseModel(next)} onFast={(enabled) => void setFast(enabled)} />
       : catalogUnavailable
-        ? <span className="model-pill-unavailable"><button type="button" className="composer-pill model-pill unavailable" aria-label={`Conversation model, ${modelLabel}; the model list is unavailable`} title="The runtime has not reported its models yet, so the model cannot be changed from here." disabled><span>{modelLabel}</span></button><button type="button" className="composer-icon-button model-retry" aria-label="Try loading the model list again" title="Try loading the model list again" onClick={retryCatalog}><RotateCw size={13} aria-hidden="true" /></button></span>
+        ? <span className="model-pill-unavailable"><button type="button" className="composer-pill model-pill unavailable" aria-label={`Conversation model, ${pickerLabel}; the model list is unavailable`} title="The runtime has not reported its models yet, so the model cannot be changed from here." disabled><span>{pickerLabel}</span></button><button type="button" className="composer-icon-button model-retry" aria-label="Try loading the model list again" title="Try loading the model list again" onClick={retryCatalog}><RotateCw size={13} aria-hidden="true" /></button></span>
         : <span className="model-pill-loading" role="status" aria-busy="true" aria-label="Loading models"><Skeleton variant="pill" /><span className="sr-only">Loading models…</span></span>}
     <EffortControl
       provider={catalog?.provider ?? ''}
@@ -527,12 +532,12 @@ export function shortModelName(name: string) {
   return name.replace(/^claude\s+(?=\S)/i, '')
 }
 
-function ModelMenu({ provider, models, model, label, ariaLabel, fastTier, fastOn, locked = false, disabled, busyReason = null, botName = '', effortLabel = null, saving, onSelect, onFast }: {
+function ModelMenu({ runtimeId, provider, models, model, label, fastTier, fastOn, locked = false, disabled, busyReason = null, botName = '', effortLabel = null, saving, onSelect, onFast }: {
+  runtimeId: string
   provider: string
   models: CatalogModel[]
   model: string | null
   label: string
-  ariaLabel: string
   fastTier: ServiceTierOption | null
   fastOn: boolean
   /** FIX39 item 13: the bot is locked, so the disabled pill explains why. */
@@ -556,7 +561,11 @@ function ModelMenu({ provider, models, model, label, ariaLabel, fastTier, fastOn
   const close = (restoreFocus: boolean) => { setOpen(false); setQuery(''); if (restoreFocus) requestAnimationFrame(() => triggerRef.current?.focus()) }
   usePopoverDismiss(open, rootRef, close)
   const brand = providerBrand(provider).name
-  const ordered = useMemo(() => organizeModels(provider, models), [provider, models])
+  const { hidden } = useModelVisibility()
+  const { choices, allHidden } = useMemo(() => modelsForPicker(models, provider, hidden, model), [models, provider, hidden, model])
+  const missingSelected = model && !models.some((item) => item.id === model) ? model : null
+  const hiddenMissing = missingSelected && isModelHidden({ id: missingSelected }, provider, hidden)
+  const ordered = useMemo(() => organizeModels(provider, choices), [provider, choices])
   // Long catalogs (OpenCode lists dozens) get a filter; short ones keep the plain list.
   const searchable = ordered.length > MODEL_SEARCH_THRESHOLD
   const visible = useMemo(() => filterModels(provider, ordered, query), [provider, ordered, query])
@@ -579,7 +588,7 @@ function ModelMenu({ provider, models, model, label, ariaLabel, fastTier, fastOn
   // A running turn keeps the pill focusable (aria-disabled, not disabled) so it can say why it waits.
   const waiting = !!busyReason
   const description = locked ? LOCKED_CONTROL_TOOLTIP : busyReason ?? `${label}${effortLabel ? ` · ${effortLabel} effort` : ''}. Choose which model this conversation uses; it applies from your next message.`
-  const trigger = <button ref={triggerRef} type="button" className={`composer-pill model-pill ${fastOn ? 'fast' : ''} ${waiting ? 'waiting' : ''}`} title={waiting ? undefined : description} aria-haspopup="menu" aria-expanded={open} aria-disabled={waiting ? true : undefined} aria-label={`Conversation model: ${ariaLabel}${effortLabel ? `, ${effortLabel} effort` : ''}${fastOn ? ', fast mode on' : ''}${waiting ? `. ${busyReason}` : ''}`} disabled={(disabled && !waiting) || (saving && !open)} onClick={() => { if (!waiting) setOpen((value) => !value) }}>
+  const trigger = <button ref={triggerRef} type="button" className={`composer-pill model-pill ${fastOn ? 'fast' : ''} ${waiting ? 'waiting' : ''}`} title={waiting ? undefined : description} aria-haspopup="menu" aria-expanded={open} aria-disabled={waiting ? true : undefined} aria-label={`Conversation model: ${label}${effortLabel ? `, ${effortLabel} effort` : ''}${fastOn ? ', fast mode on' : ''}${waiting ? `. ${busyReason}` : ''}`} disabled={(disabled && !waiting) || (saving && !open)} onClick={() => { if (!waiting) setOpen((value) => !value) }}>
     {saving ? <LoaderCircle size={13} className="spinning" aria-hidden="true" /> : fastOn ? <Zap size={13} aria-hidden="true" className="model-pill-fast" /> : null}
     <ProviderLogo provider={provider} size={16} />
     <i className="model-pill-divider" aria-hidden="true" />
@@ -598,12 +607,14 @@ function ModelMenu({ provider, models, model, label, ariaLabel, fastTier, fastOn
             }} /></label>
         : <div className="composer-menu-heading">{brand} models</div>}
       <div className="composer-menu-scroll">
-        {model && !models.some((item) => item.id === model) && <p className="composer-menu-note" role="status">Saved model {model} is not currently offered. Choose an available model to continue.</p>}
-        {visible.length === 0 && <p className="composer-menu-note" role="status">No models match “{query.trim()}”.</p>}
+        {allHidden && <HiddenModelsNotice runtimeId={runtimeId} menu />}
+        {hiddenMissing && <button type="button" role="menuitemradio" aria-checked="true" className="composer-menu-item" onClick={() => close(true)}>{label}<Check size={14} className="composer-menu-check" aria-hidden="true" /></button>}
+        {missingSelected && !hiddenMissing && <p className="composer-menu-note" role="status">Saved model {model} is not currently offered. Choose an available model to continue.</p>}
+        {!allHidden && visible.length === 0 && <p className="composer-menu-note" role="status">No models match “{query.trim()}”.</p>}
         {visible.map((item, index) => <div key={item.id} role="none">
           {item.group && item.group !== visible[index - 1]?.group && <div className="composer-menu-group" role="presentation">{item.group}</div>}
           <button type="button" role="menuitemradio" aria-checked={model === item.id} className="composer-menu-item" data-value={item.id} disabled={saving} onClick={() => choose(item.id)}>
-            <span className="composer-menu-text"><strong>{presentedModelName(provider, item)}</strong><ModelCueLine model={item} /></span>
+            <span className="composer-menu-text"><strong>{modelVisibilityLabel(presentedModelName(provider, item), item, provider, hidden)}</strong><ModelCueLine model={item} /></span>
             {model === item.id && <Check size={14} className="composer-menu-check" aria-hidden="true" />}
           </button>
         </div>)}
@@ -620,9 +631,6 @@ function ModelMenu({ provider, models, model, label, ariaLabel, fastTier, fastOn
     </div>}
   </div>
 }
-
-/** Model lists longer than this get a search field. */
-export const MODEL_SEARCH_THRESHOLD = 8
 
 /** Models whose name, id or group contains every word of the query, in catalog order. */
 export function filterModels(provider: string, models: readonly CatalogModel[], query: string): CatalogModel[] {
