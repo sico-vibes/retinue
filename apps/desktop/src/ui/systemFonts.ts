@@ -1,4 +1,3 @@
-import { previewMode } from '../tauri'
 import { parseLocalFonts, type LocalFontFace } from './fontList'
 
 export type SystemFontResult = { status: 'ready' | 'unavailable'; families: string[] }
@@ -16,15 +15,7 @@ declare global {
  * answer all fall back to Retinue's own list.
  */
 export async function querySystemFonts(): Promise<SystemFontResult> {
-  if (previewMode) {
-    const mode = new URLSearchParams(location.search).get('demo-fonts')
-    if (mode === 'denied') return { status: 'unavailable', families: [] }
-    if (mode === 'installed') {
-      const { PREVIEW_FONT_FAMILIES } = await import('../preview/fixtureFonts')
-      return { status: 'ready', families: parseLocalFonts(PREVIEW_FONT_FAMILIES.map((family) => ({ family }))) }
-    }
-    return { status: 'unavailable', families: [] }
-  }
+
   const target = typeof window === 'undefined' ? undefined : window
   const query = target?.queryLocalFonts
   if (!target || !query) return { status: 'unavailable', families: [] }

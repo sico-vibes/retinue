@@ -38,6 +38,20 @@ import type { RemoteSeed } from './remoteFixture'
 import { FEATURED_THEMES } from '../ui/themePacks'
 import { setThinkingLoaderOverride } from '../ui/turnIndicators'
 import { isThinkingLoaderId } from '../ui/kits/amicro/thinking-loaders/ids'
+import { PREVIEW_FONT_FAMILIES } from './fixtureFonts'
+
+// The font picker asks the browser's Local Font Access API (`ui/systemFonts.ts`). In the preview the
+// harness answers instead, so the production module carries no preview code: `demo-fonts=installed`
+// lists the fixture families, `denied` refuses as a browser would, and anything else has no API, so the
+// picker never triggers Chrome's real permission prompt.
+if (typeof window !== 'undefined') {
+  const fontMode = new URLSearchParams(window.location.search).get('demo-fonts')
+  window.queryLocalFonts = fontMode === 'installed'
+    ? async () => PREVIEW_FONT_FAMILIES.map((family) => ({ family }))
+    : fontMode === 'denied'
+      ? async () => { throw new DOMException('Permission denied', 'NotAllowedError') }
+      : undefined
+}
 
 type Unlisten = () => void
 const noop: Unlisten = () => undefined
