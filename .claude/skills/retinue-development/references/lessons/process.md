@@ -193,3 +193,11 @@ No network, no writes outside the workspace: npm installs fail, and Vite/Vitest 
 
 - **A lane that renames a whole tree must start from main's tip.** The rebrand lane started at the last pushed commit, ten commits behind main, so its diff could not be merged. What worked: rerun the lane's rule script (`scripts/rebrand.py`) on main, then apply only the lane's hand fixes. Get those by running the script on the lane's own base and diffing that against the lane's result.
 - **"Leave image file names alone" left the old name in code.** The icon, tray and brand paths, and throwaway temp file names in tests, kept old names. A follow-up renamed every old-named image with `git mv` and rewrote references, full paths first and bare names second. A bare-name swap can point a path at the wrong folder (`assets/retinue-tile-dark-128.png` instead of `assets/brand/…`), so build every crate that does `include_bytes!` an image after such a pass.
+
+## 2026-12-10 · Process · Reading T3 Code, and running lanes through the Retinue MCP
+
+- A full clone of `pingdotgg/t3code` fails on Windows on long paths under `.repos/alchemy-effect/...`. Use a shallow clone, then `git sparse-checkout init --cone`, `git sparse-checkout set apps packages docs native` and `git checkout HEAD`.
+- In T3 Code the UI is `apps/web/src` (shared by desktop and browser), the server is `apps/server`, providers are `packages/provider-*`, and the phone app is `apps/mobile` (React Native, not a PWA).
+- T3 Code anchors: settings search targets each row (`components/settings/settingsLayout.tsx`); model visibility is `providerModelPreferences[instanceId].hiddenModels`; a settled turn folds behind `Worked for <duration>` (`components/chat/MessagesTimeline.logic.ts`).
+- The phone PWA cannot start a conversation on its own host: `session.new` is `never` in `tiers.json`. Changing that is an owner tier decision.
+- The Retinue MCP cuts lane worktrees from local `main`, which can be stale, so every brief starts with `git fetch origin` and `git merge --ff-only origin/main`. At most four bot turns run at once, and `steer` does not reach Antigravity bots, so queue a `send_message` instead.

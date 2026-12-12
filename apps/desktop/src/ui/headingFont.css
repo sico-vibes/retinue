@@ -1,0 +1,4 @@
+/* A second font for titles (owner, 10 December 2026): Settings > Appearance > Text and spacing > Heading font. */
+:root[data-heading-font] :is(h1, h2, h3, .settings-page-head h2, .chat-title-text, .chat-title-button, .blob-dialog h2, .empty-state-title, .welcome-title) {
+  font-family: var(--font-heading, var(--font-ui));
+}

@@ -426,6 +426,9 @@ pub(crate) async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Va
             tokio::spawn(async move { poll_provider_quotas(&state).await; });
             Ok(json!({"accepted":true}))
         }
+        // 11 December 2026: spending a reset credit is a write on the owner's
+        // account. The RPC returns a card; only the owner's answer spends.
+        "quota.consumeResetCredit" => crate::quota_reset::dispatch(st, &p).await,
         "message.reaction.toggle" => {
             let session_id = p["sessionId"].as_str().filter(|value| !value.is_empty()).ok_or_else(|| derr("invalid_argument", "sessionId is required", StatusCode::BAD_REQUEST))?;
             let message_id = p["messageId"].as_str().filter(|value| !value.is_empty() && value.len() <= 128).ok_or_else(|| derr("invalid_argument", "messageId is invalid", StatusCode::BAD_REQUEST))?;
@@ -533,6 +536,9 @@ pub(crate) async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Va
             if let Some(pending) = st.db.pending_session_delete(id).map_err(|e| derr("internal", &e.to_string(), StatusCode::INTERNAL_SERVER_ERROR))? { return Ok(pending); }
             let deadline = Utc::now().timestamp_millis() + 8000;
             st.db.set_setting(&format!("internal.delete.{id}"), &json!({"deadline":deadline,"archived":row["archived"]})).map_err(|e| derr("internal", &e.to_string(), StatusCode::INTERNAL_SERVER_ERROR))?;
+            // Wake the delete timer so it sleeps to this new deadline instead of
+            // a sweep that wakes four times a second (reliability item 7).
+            let _ = st.delete_armed.send(());
             let session = st.db.session_archive(id, true).map_err(|e| derr("internal", &e.to_string(), StatusCode::INTERNAL_SERVER_ERROR))?;
             st.emit("session.changed", session).await;
             Ok(json!({"deadline":deadline}))
@@ -633,6 +639,9 @@ pub(crate) async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Va
             Ok(json!({"deleted":true}))
         }
         "session.get" => session_get(st, &p),
+        // One tool row's own detail, for a bounded `session.get` page that sent
+        // the row without it (December 2026).
+        "tool.detail" => tool_detail(st, &p),
         "session.environment" => session_environment(st,&p).await,
         // FIX45: the actual working tree against HEAD, read-only. The folder
         // comes from the conversation, never from the caller.
@@ -1004,7 +1013,7 @@ pub(crate) async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Va
             }
             let value = validate_setting(k, &p["value"])?;
             if k == "permissions.default_mode" && value == "bypass" && p["confirm"] != true { return Err(derr("invalid_argument", "Confirm making Full access the default first.", StatusCode::BAD_REQUEST)); }
-            let validation_key = k.starts_with("agents.")||k.starts_with("exec_gate.")||k=="permissions.default_mode"||k=="notifications.enabled"||k=="experimental.autoRetry"||k=="experimental.memory"||k=="memory.sharedAgentWrites"||k=="skills.enabled"||k=="profile.about"||k=="retry.maxWaitSecs"||k=="automations.paused"||k=="automations.maxConcurrent"||k=="task.concurrency.max"||k=="task.globalPaused"||k=="questions.expirySecs"||k=="appearance.style"||k=="appearance.accent"||k=="appearance.density"||k=="appearance.corners"||k=="appearance.wallpaper"||k=="appearance.glass"||k=="appearance.font"||k=="appearance.monoFont"||k=="hints.seen"||k=="onboarding.tour"||k=="companion.focusMode"||k=="companion.positions"||k=="concurrency.botsAtOnce"||k=="usage.readCliSignIns"||k=="projects.folder"||k==project_share::SETTING_ENABLED||k==project_share::SETTING_FOLDER||k=="composer.sendShortcut"||k=="shortcuts.bindings"||k=="experimental.ownerComputer"||k=="ownerComputer.denyList"||k=="prompts.contextFirst"||k=="chat.followUpSuggestions"||k=="chat.showThinking"||k=="orchestrator.lanes";
+            let validation_key = k.starts_with("agents.")||k.starts_with("exec_gate.")||k=="permissions.default_mode"||k=="notifications.enabled"||k=="experimental.autoRetry"||k=="experimental.memory"||k=="memory.sharedAgentWrites"||k=="skills.enabled"||k=="profile.about"||k=="retry.maxWaitSecs"||k=="automations.paused"||k=="automations.maxConcurrent"||k=="task.concurrency.max"||k=="task.globalPaused"||k=="questions.expirySecs"||k=="appearance.style"||k=="appearance.accent"||k=="appearance.density"||k=="appearance.corners"||k=="appearance.themes"||k=="appearance.themePack"||k=="appearance.motion"||k=="appearance.iconPack"||k=="appearance.iconPackNav"||k=="appearance.headingFont"||k=="appearance.wallpaper"||k=="appearance.glass"||k=="appearance.font"||k=="appearance.monoFont"||k=="hints.seen"||k=="onboarding.tour"||k=="companion.focusMode"||k=="companion.positions"||k=="concurrency.botsAtOnce"||k=="usage.readCliSignIns"||k=="projects.folder"||k==project_share::SETTING_ENABLED||k==project_share::SETTING_FOLDER||k=="composer.sendShortcut"||k=="shortcuts.bindings"||k=="experimental.ownerComputer"||k=="ownerComputer.denyList"||k=="prompts.contextFirst"||k=="chat.followUpSuggestions"||k=="chat.showThinking"||k=="models.hidden"||k=="orchestrator.lanes";
             let events=st.db.set_setting(k, &value).map_err(|e| {
                 derr(
                     if validation_key{"invalid_argument"}else{"internal"},
@@ -1013,6 +1022,14 @@ pub(crate) async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Va
                 )
             })?;
             st.broadcast_persisted(events);
+            // 10 December 2026: hiding a model changes what `runtime.models`
+            // marks; the cached catalogue itself is untouched. The window keeps
+            // a catalogue reply for five minutes, so one catalogue-changed event
+            // per runtime makes every open picker re-read.
+            if k == "models.hidden" {
+                let ids = st.runtimes.read().await.iter().filter_map(|runtime| runtime["id"].as_str().map(str::to_owned)).collect::<Vec<_>>();
+                for id in ids { st.emit("runtime.models.changed", json!({"runtimeId": id})).await; }
+            }
             // The usage-bar switch takes effect at once: on polls soon after, off
             // clears what it produced (no restart).
             if k == "usage.readCliSignIns" {

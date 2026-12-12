@@ -8,6 +8,10 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+// 10 December 2026 (reliability item 15): loaded once, at collection time, not by
+// a dynamic import inside a test. Vitest's per-test timeout covered the module
+// transform, so a loaded runner could time out a test that asserts nothing slow.
+import * as remote from './remoteTauri'
 
 const TAURI = fileURLToPath(new URL('../tauri.ts', import.meta.url))
 const REMOTE = fileURLToPath(new URL('./remoteTauri.ts', import.meta.url))
@@ -52,14 +56,12 @@ describe('remoteTauri export parity with tauri.ts', () => {
     expect(specifiers.filter((specifier) => specifier.toLowerCase().includes('tauri'))).toEqual([])
   })
 
-  it('reports itself as neither desktop nor preview', async () => {
-    const remote = await import('./remoteTauri')
+  it('reports itself as neither desktop nor preview', () => {
     expect(remote.inDesktop).toBe(false)
     expect(remote.previewMode).toBe(false)
   })
 
   it('answers the desktop-only calls with an error or an empty value', async () => {
-    const remote = await import('./remoteTauri')
     await expect(remote.startDictation('model')).rejects.toThrow('Not available on a remote device.')
     expect(await remote.openProjectFolder()).toBeNull()
     expect(await remote.companionMonitorOptions()).toEqual([])

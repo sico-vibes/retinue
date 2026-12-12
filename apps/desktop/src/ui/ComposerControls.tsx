@@ -6,7 +6,7 @@ import { ClipboardList, Check, ChevronDown, FilePenLine, FileText, Hand, ImageIc
 import type { Agent, ApprovalMode, Session } from '../types'
 import { parseApprovalMode } from '../approvalContract'
 import { rpc } from '../tauri'
-import { ConfirmDialog } from './BlobPage'
+import { ConfirmDialog } from './ConfirmDialog'
 import { useEntityNoun } from './vocabulary'
 
 /** Closes a popover on outside pointer, Escape or window blur and returns focus to its trigger. */

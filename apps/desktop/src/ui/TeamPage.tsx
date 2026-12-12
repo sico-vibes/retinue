@@ -17,6 +17,8 @@ import { roleIcon } from './roleIcon'
 import { Select } from './Select'
 import { labelizeEffort } from './effortLabels'
 import { preferredConcreteModel } from './modelPreferences'
+import { HiddenModelsNotice } from './HiddenModelsNotice'
+import { modelsForPicker, modelVisibilityLabel, useModelVisibility } from './modelVisibility'
 import { parseModelCatalog, type CatalogModel } from '../executionContract'
 import { agentColorHex } from './agentColor'
 import { ProjectIcon } from './ProjectIcon'
@@ -203,24 +205,31 @@ function HireDialog({ target, personalities, projects, runtimes, alreadyIn, init
   // What they run on: the coding agent, its model and effort, from the agent's verified model list.
   const [runtimeId, setRuntimeId] = useState(usable[0]?.id ?? '')
   const runtime = usable.find((item) => item.id === runtimeId) ?? null
-  const [models, setModels] = useState<CatalogModel[]>([])
+  const [modelList, setModelList] = useState<{ runtimeId: string; models: CatalogModel[] } | null>(null)
   const [modelsState, setModelsState] = useState<'idle' | 'loading' | 'error'>('idle')
   const [model, setModel] = useState<string>('')
   const [thinking, setThinking] = useState<string>('')
   useEffect(() => {
-    if (!preset || !runtime) { setModels([]); return }
+    if (!preset || !runtime) { setModelList(null); return }
     let live = true
-    setModelsState('loading'); setModels([]); setModel(''); setThinking('')
+    setModelsState('loading'); setModelList(null); setModel(''); setThinking('')
     rpc('runtime.models', { runtimeId: runtime.id }).then((raw) => {
       if (!live) return
       const catalog = parseModelCatalog(raw)
       if (!catalog || !catalog.models.length) { setModelsState('error'); return }
-      setModels(catalog.models)
-      setModel(preferredConcreteModel(runtime.provider ?? '', catalog.models)?.id ?? '')
+      setModelList({ runtimeId: runtime.id, models: catalog.models })
       setModelsState('idle')
     }, () => { if (live) setModelsState('error') })
     return () => { live = false }
   }, [preset, runtime?.id, runtime?.provider])
+  const { hidden, ready: visibilityReady } = useModelVisibility()
+  const provider = runtime?.provider ?? ''
+  const models = modelList?.runtimeId === runtimeId ? modelList.models : []
+  const picker = modelsForPicker(models, provider, hidden, model)
+  const preferred = visibilityReady ? preferredConcreteModel(provider, picker.shown)?.id : undefined
+  useEffect(() => {
+    if (preferred) setModel((current) => current || preferred)
+  }, [preferred])
   const selectedModel = models.find((item) => item.id === model) ?? null
   const efforts = selectedModel?.supportedThinking ?? []
 
@@ -304,9 +313,10 @@ function HireDialog({ target, personalities, projects, runtimes, alreadyIn, init
               <label><span>Agent</span><Select ariaLabel="Coding agent" variant="field" align="left" value={runtimeId} disabled={usable.length === 0} placeholder="No coding agent" onChange={setRuntimeId} options={usable.map((item) => ({ value: item.id, label: providerBrand(item.provider ?? '').name, provider: item.provider }))} /></label>
               <label><span>Model</span>{modelsState === 'loading'
                 ? <div className="hire-loading" role="status">Loading models…</div>
-                : <Select ariaLabel="Model" variant="field" align="left" searchable={8} searchPlaceholder="Search models" placeholder={modelsState === 'error' ? 'Default model' : 'Choose a model'} value={model} disabled={models.length === 0} onChange={(value) => { setModel(value); setThinking('') }} options={models.map((item, index) => ({ value: item.id, label: item.displayName, ...(item.group && item.group !== models[index - 1]?.group ? { group: item.group } : {}) }))} />}</label>
+                : <Select ariaLabel="Model" variant="field" align="left" searchable={8} searchPlaceholder="Search models" placeholder={modelsState === 'error' ? 'Default model' : 'Choose a model'} value={model} disabled={picker.choices.length === 0} onChange={(value) => { setModel(value); setThinking('') }} options={picker.choices.map((item, index) => ({ value: item.id, label: modelVisibilityLabel(item.displayName, item, provider, hidden), ...(item.group && item.group !== picker.choices[index - 1]?.group ? { group: item.group } : {}) }))} />}</label>
               <label><span>Effort</span><Select ariaLabel="Effort" variant="field" align="left" value={thinking} disabled={efforts.length === 0} onChange={setThinking} options={[{ value: '', label: selectedModel?.defaultThinking ? `Default (${labelizeEffort(selectedModel.defaultThinking, runtime?.provider ?? '')})` : 'Default' }, ...efforts.map((level) => ({ value: level, label: labelizeEffort(level, runtime?.provider ?? '') }))]} /></label>
             </div>
+            {picker.allHidden && runtime && <HiddenModelsNotice runtimeId={runtime.id} />}
             {modelsState === 'error' && <p className="hire-hint">The model list couldn't be checked, so {nickname.trim() || name} starts on the agent's default model.</p>}
           </section>
           {(defaults.length > 0 || optional.length > 0) && <section className="hire-section">

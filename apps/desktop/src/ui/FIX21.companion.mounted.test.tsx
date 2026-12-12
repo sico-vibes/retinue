@@ -4,7 +4,11 @@
 // @vitest-environment happy-dom
 import { StrictMode, act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+
+// The companion loads as its own chunk; resolve it before the first mount so a
+// settle() flush sees the real component rather than the Suspense fallback.
+beforeAll(async () => { await import('./Companion') }, 60000)
 
 const h = vi.hoisted(() => ({
   rpc: vi.fn(), fetchSnapshot: vi.fn(), ensureDaemon: vi.fn(), startDaemonEventStream: vi.fn(),

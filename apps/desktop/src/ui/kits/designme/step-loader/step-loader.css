@@ -1,0 +1,55 @@
+/* Generated from designme.dev by scripts/sync.mjs. Edit the site, then sync. */
+/* ---------- Step loader ---------- */
+/* a pill with the step in hand (its loader, its name shimmering while it runs, how far along), a track of one part a step
+   under it, and a fold that lists every step. The list's marks sit centred under the pill's loader and its words start
+   where the pill's do. The pill is a disclosure: pointing at it gives it a quiet fill, never a bigger shadow */
+.dm-stl .dm-dm-main{gap:10px}
+.dm-stl-row{display:flex;align-items:center;gap:10px;background:var(--dm-surface);border-radius:var(--dm-r-pill);box-shadow:var(--dm-shadow);height:40px;padding:0 14px 0 13px;font-size:13.5px;min-width:250px;transition:background-color var(--dm-t-fast) var(--dm-ease)}
+@media (hover:hover) and (pointer:fine){.dm-stl-row:hover{background:color-mix(in srgb,var(--dm-fg) 4%,var(--dm-surface))}}
+/* its motion (the core's motion pieces, owner, 26 Nov): a press on the pill shows at once (.mx-press); a mark that changes, the
+   loader, the tick or a row's dot, crossfades in place (.mx-ic, iconSwap()); the list's rows settle one after another as it
+   opens (.mx-rows) */
+.dm-stl-g{width:16px;display:grid;place-items:center;color:var(--dm-fg)}
+/* a finished step's tick is the vivid mark green */
+.dm-stl-ok{display:grid;color:var(--dm-ok-mark)}
+/* (the step and its count share one baseline, grouped in their own line, while the loader and the chevron stay centred on
+   the pill; the count keeps the right end) */
+.dm-stl-t{flex:1;min-width:0;display:flex;align-items:baseline;gap:10px;text-align:left}
+.dm-stl-n{margin-left:auto;color:var(--dm-muted);font-size:12.5px}
+.dm-stl-chev{color:var(--dm-muted);transition:transform .4s var(--dm-ease)}
+.dm-stl-row[aria-expanded="true"] .dm-stl-chev{transform:rotate(180deg)}
+.dm-stl-track{display:flex;gap:var(--dm-s-1);width:250px}
+.dm-stl-track i{flex:1;height:3px;border-radius:var(--dm-r-tiny,2px);background:var(--dm-line);position:relative;overflow:hidden}
+.dm-stl-track i::after{content:"";position:absolute;inset:0;background:var(--dm-accent-mark,var(--dm-accent));transform:scaleX(0);transform-origin:left;transition:transform .9s var(--dm-ease)}
+.dm-stl-track i.dm-on::after{transform:scaleX(1)}
+.dm-stl-track i.dm-run::after{transform:scaleX(.45);transition-duration:2.2s}
+.dm-stl-fold{width:250px}
+.dm-stl-fold>div{margin-inline:-16px;padding-inline:var(--dm-s-4)}
+/* (10px above and below: with a step's own 6px, the first and last steps' words are 16px from the card's edges) */
+.dm-stl-list{list-style:none;margin:6px 0 18px;padding:10px 6px;background:var(--dm-surface);border-radius:calc(14px * var(--dm-rk-l,var(--dm-rk)));box-shadow:var(--dm-shadow)}
+/* each step's mark centred under the pill's loader (21px in), its words where the pill's start (39px in) */
+.dm-stl-list li{display:flex;align-items:center;gap:10px;padding:6px var(--dm-s-2) 6px 7px;font-size:13px;color:var(--dm-muted)}
+.dm-stl-list li.dm-done{color:var(--dm-fg2)}.dm-stl-list li.dm-run{color:var(--dm-fg)}
+.dm-stl-list li .dm-g{width:16px;display:grid;place-items:center;flex:none}
+/* Studio (owner, 19 Nov): the pill is Status pill's Studio pill (36px, a hairline and a short shadow, 13px words) with its
+   content 16px in; the list is a round card whose steps sit 8px in from its edges with their words 16px in, so its marks and
+   words share the pill's columns (24px and 40px in). The track is the neutral rail with the accent filling it, the tick the
+   vivid green, and the motion Studio's calm one */
+/* the loader in the pill is the accent, which is white in Studio's dark mode (owner, 21 Nov: "accent color in light mode for
+   studio") */
+:root[data-style="studio"] .dm-stl-g,:root [data-style="studio"] .dm-stl-g,:root [data-style="studio"].dm-stl-g{color:var(--dm-accent-mark)}
+:root[data-style="studio"] .dm-stl-row,:root [data-style="studio"] .dm-stl-row,:root [data-style="studio"].dm-stl-row{height:36px;gap:8px;padding:0 16px;font-size:13px}
+:root[data-style="studio"] .dm-stl-t,:root [data-style="studio"] .dm-stl-t,:root [data-style="studio"].dm-stl-t{gap:8px}
+:root[data-style="studio"] .dm-stl-chev,:root [data-style="studio"] .dm-stl-chev,:root [data-style="studio"].dm-stl-chev{transition:transform var(--dm-t) var(--dm-ease)}
+:root[data-style="studio"] .dm-stl-track i,:root [data-style="studio"] .dm-stl-track i,:root [data-style="studio"].dm-stl-track i{background:var(--dm-rail)}
+:root[data-style="studio"] .dm-stl-list,:root [data-style="studio"] .dm-stl-list,:root [data-style="studio"].dm-stl-list{margin:8px 0 16px;padding:8px;border-radius:var(--dm-r-card)}
+:root[data-style="studio"] .dm-stl-list li,:root [data-style="studio"] .dm-stl-list li,:root [data-style="studio"].dm-stl-list li{gap:8px;padding:8px;line-height:20px}
+/* the row's hover is Studio's one hover laid over its fill (owner, 21 Nov), easing in and out over 220ms */
+:root[data-style="studio"] .dm-stl-row,:root [data-style="studio"] .dm-stl-row,:root [data-style="studio"].dm-stl-row{transition:box-shadow var(--dm-t-fast) var(--dm-ease)}
+@media (hover:hover) and (pointer:fine){:root[data-style="studio"] .dm-stl-row:hover,:root [data-style="studio"] .dm-stl-row:hover,:root [data-style="studio"].dm-stl-row:hover{background:var(--dm-surface);box-shadow:var(--dm-shadow),inset 0 0 0 99px var(--dm-row)}}
+/* (its press, the motion pieces' .mx-press: a step deeper than the hover, at once, in the hover's own layer) */
+:root[data-style="studio"] .dm-stl-row.dm-mx-press:active,:root [data-style="studio"] .dm-stl-row.dm-mx-press:active,:root [data-style="studio"].dm-stl-row.dm-mx-press:active{box-shadow:var(--dm-shadow),inset 0 0 0 99px var(--dm-row-press);transition-duration:var(--dm-t-press)}
+.dm-bars3{display:inline-flex;gap:2px;align-items:center;height:12px}
+.dm-bars3 i{width:2.5px;height:100%;border-radius:var(--dm-r-tiny,2px);background:currentColor;animation:dm-b3 .9s var(--dm-ease-io) infinite}
+.dm-bars3 i:nth-child(2){animation-delay:.15s}.dm-bars3 i:nth-child(3){animation-delay:.3s}
+@keyframes dm-b3{0%,100%{transform:scaleY(.35)}50%{transform:scaleY(1)}}

@@ -14,6 +14,7 @@ import { shortTime } from './rosterSelectors'
 import type { Machine, MachineBot, MachineTier } from './machines'
 import './machines.css'
 import { reasonText } from './errorCopy'
+import { everyWhileVisible } from './visiblePoll'
 
 
 type BrowseEntry = { name: string; kind: 'folder' | 'file' }
@@ -189,8 +190,8 @@ export function ManageMachine({ machine, onClose }: { machine: Machine; onClose:
     let live = true
     const read = () => void rpc<{ pending?: Pending }>('machine.pair.pending', base).then((reply) => { if (live) setPending(reply?.pending ?? null) }).catch(() => undefined)
     read()
-    const timer = window.setInterval(read, 2000)
-    return () => { live = false; window.clearInterval(timer) }
+    const stop = everyWhileVisible(read, 2000)
+    return () => { live = false; stop() }
   }, [machine.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const act = async (key: string, work: () => Promise<unknown>) => {

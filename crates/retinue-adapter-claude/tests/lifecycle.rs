@@ -1,5 +1,5 @@
 use retinue_adapter_claude::ClaudeAdapter;
-use retinue_agent_core::{AgentAdapter, AgentCapabilities, AgentEvent, ContextChangeReason, ExecOptions, ModelCatalog, NewSessionRequest, PromptRequest, RuntimeSpec, SessionHandle, SteerOutcome, SteerRequest};
+use retinue_agent_core::{AgentAdapter, AgentCapabilities, AgentEvent, ContextChangeReason, ExecOptions, Liveness, ModelCatalog, NewSessionRequest, PromptRequest, RuntimeSpec, SessionHandle, SteerOutcome, SteerRequest};
 use serde_json::Value;
 use std::{path::PathBuf, time::Duration};
 use tokio::sync::mpsc;
@@ -224,6 +224,52 @@ async fn system_api_retry_updates_only_safe_diagnostic_summary() {
     adapter.close_session(&handle).await.unwrap();
     tokio::time::sleep(Duration::from_millis(100)).await;
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn liveness_is_free_and_finds_a_wedged_or_dead_idle_process() {
+    let (root, private, audit_path) = paths();
+    let system_root = setup_test_acl(&root);
+    let adapter = std::sync::Arc::new(ClaudeAdapter::with_test_acl_executable(private, system_root));
+    let open = |extra: &[&str], session: &'static str| {
+        let rt = runtime(&audit_path, extra);
+        let adapter = adapter.clone();
+        let root = root.clone();
+        async move {
+            let (tx, mut rx) = mpsc::channel(16);
+            let handle = adapter.new_session(&rt, NewSessionRequest { session_id: session.into(), project_path: root, exec_options: ExecOptions::default() }, tx).await.unwrap();
+            wait_session_start(&mut rx).await;
+            (handle, rx)
+        }
+    };
+
+    // Alive: the fake answers `get_context_usage` from its own state, and the
+    // probe sends no user message (so no model call, no tokens).
+    let (handle, _rx) = open(&[], "s-liveness-alive").await;
+    assert_eq!(adapter.liveness(&handle.session_id).await, Liveness::Alive);
+    adapter.close_session(&handle).await.unwrap();
+
+    // Wedged: the process is alive and reads stdin, but never answers.
+    let (handle, _rx) = open(&["--fake-heartbeat-silent"], "s-liveness-wedged").await;
+    let wedged = tokio::time::timeout(Duration::from_secs(15), adapter.liveness(&handle.session_id)).await.unwrap();
+    assert_eq!(wedged, Liveness::Unresponsive);
+    adapter.close_session(&handle).await.unwrap();
+
+    // Dead: the process exits after its turn; the probe finds the closed child.
+    let rt = runtime(&audit_path, &["--fake-exit-after-turn"]);
+    let (tx, mut rx) = mpsc::channel(16);
+    let handle = adapter.new_session(&rt, NewSessionRequest { session_id: "s-liveness-dead".into(), project_path: root.clone(), exec_options: ExecOptions::default() }, tx).await.unwrap();
+    wait_session_start(&mut rx).await;
+    adapter.prompt(&handle, PromptRequest { attachments: Vec::new(), turn_id: "turn-liveness-dead".into(), text: "hello".into(), exec_options: ExecOptions::default() }).await.unwrap();
+    events_through_turn(&mut rx).await;
+    let dead = tokio::time::timeout(Duration::from_secs(6), async {
+        loop {
+            if adapter.liveness(&handle.session_id).await == Liveness::Dead { break; }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }).await;
+    assert!(dead.is_ok(), "the dead child is found without a prompt");
+    let _ = std::fs::remove_dir_all(root);
 }
 
 #[tokio::test]
@@ -817,6 +863,81 @@ async fn steering_refuses_a_missing_session_and_empty_text() {
         adapter.steer(&handle, SteerRequest { turn_id: "t".into(), text: "   ".into() }).await,
         Err(retinue_agent_core::AdapterError::Unsupported(_))
     ));
+    adapter.close_session(&handle).await.unwrap();
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// T3 (10 December 2026): a Claude process that died while idle is replaced by
+/// the next prompt, in the same shape Codex and the ACP adapters already use.
+#[tokio::test]
+async fn a_process_that_died_between_turns_is_restarted_for_the_next_prompt() {
+    let (root, private, audit_path) = paths();
+    let system_root = setup_test_acl(&root);
+    let adapter = ClaudeAdapter::with_test_acl_executable(private, system_root);
+    let rt = runtime(&audit_path, &["--fake-exit-after-turn"]);
+    let (tx, mut rx) = mpsc::channel(32);
+    let handle = adapter
+        .new_session(&rt, NewSessionRequest { session_id: "s-dead-idle".into(), project_path: root.clone(), exec_options: ExecOptions::default() }, tx)
+        .await
+        .unwrap();
+    wait_session_start(&mut rx).await;
+    adapter
+        .prompt(&handle, PromptRequest { attachments: Vec::new(), turn_id: "turn-1".into(), text: "first".into(), exec_options: ExecOptions::default() })
+        .await
+        .unwrap();
+    let seen = events_through_turn(&mut rx).await;
+    assert!(matches!(seen.last(), Some(AgentEvent::TurnCompleted)), "the first turn completes");
+    // The fake exits after its result: the process is gone while the conversation is idle.
+    let mut gone = false;
+    for _ in 0..100 {
+        if adapter.diagnostic(&handle.session_id).await.is_some_and(|diagnostic| diagnostic.process_running == Some(false)) { gone = true; break; }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(gone, "the process exited while idle");
+    // The next prompt restarts it (resuming the provider session) and completes,
+    // instead of failing every later turn against a dead pipe.
+    adapter
+        .prompt(&handle, PromptRequest { attachments: Vec::new(), turn_id: "turn-2".into(), text: "second".into(), exec_options: ExecOptions::default() })
+        .await
+        .unwrap();
+    let seen = events_through_turn(&mut rx).await;
+    assert!(matches!(seen.last(), Some(AgentEvent::TurnCompleted)), "the prompt runs on a fresh process");
+    // The fake exits after every turn, so "is it running this instant" is a
+    // race the fixture loses by design. Two launches in the audit are the
+    // proof the dead idle process was replaced (11 December 2026).
+    assert_eq!(audit(&audit_path).len(), 2, "the next prompt started a fresh process");
+    adapter.close_session(&handle).await.unwrap();
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// T3 fallback: when the provider no longer has the session a dead process was
+/// resuming, the prompt continues on a fresh provider session instead of failing.
+#[tokio::test]
+async fn a_dead_process_whose_session_expired_continues_on_a_fresh_one() {
+    let (root, private, audit_path) = paths();
+    let system_root = setup_test_acl(&root);
+    let adapter = ClaudeAdapter::with_test_acl_executable(private, system_root);
+    let rt = runtime(&audit_path, &["--fake-exit-after-turn", "--fake-resume-reject"]);
+    let (tx, mut rx) = mpsc::channel(32);
+    let handle = adapter
+        .new_session(&rt, NewSessionRequest { session_id: "s-dead-expired".into(), project_path: root.clone(), exec_options: ExecOptions::default() }, tx)
+        .await
+        .unwrap();
+    wait_session_start(&mut rx).await;
+    adapter
+        .prompt(&handle, PromptRequest { attachments: Vec::new(), turn_id: "turn-1".into(), text: "first".into(), exec_options: ExecOptions::default() })
+        .await
+        .unwrap();
+    assert!(matches!(events_through_turn(&mut rx).await.last(), Some(AgentEvent::TurnCompleted)));
+    for _ in 0..100 {
+        if adapter.diagnostic(&handle.session_id).await.is_some_and(|diagnostic| diagnostic.process_running == Some(false)) { break; }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    adapter
+        .prompt(&handle, PromptRequest { attachments: Vec::new(), turn_id: "turn-2".into(), text: "second".into(), exec_options: ExecOptions::default() })
+        .await
+        .unwrap();
+    assert!(matches!(events_through_turn(&mut rx).await.last(), Some(AgentEvent::TurnCompleted)), "the prompt runs on a fresh provider session");
     adapter.close_session(&handle).await.unwrap();
     let _ = std::fs::remove_dir_all(root);
 }
