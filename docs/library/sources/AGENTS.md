@@ -2,6 +2,15 @@
 
 **Every agent, whatever the model: before working in this repository, read `.claude/skills/retinue-development/SKILL.md` and the reference it points to for your task. Before you report a task done, update that skill with anything the task taught (a fix and its root cause, a changed design rule, a new pattern, a changed tool or gate), as its "Keep this skill current" section describes. If your sandbox is read-only, put the proposed update in your report.**
 
+# Amendment (4 December 2026): browser sign-in for every coding agent, without a terminal
+
+Owner decision of 4 December 2026 (live session). The owner's words: "Yes swtich them and the same for grok bot and antigravity as well". It amends the 3 December rule that Claude Code, Codex and OpenCode "keep the terminal-window sign-in", and extends the 3 December in-app sign-in to them on the same terms.
+
+- **The CLI's own login, started by Retinue with no window.** Settings starts the vendor's own login command as a child of the daemon: `claude auth login`, `codex login`, `grok login --oauth` (the browser login; `--device-auth` stays as "Use a code instead"), `agy acp --login` (as T3 Code does), and for OpenCode `opencode auth login openai --method chatgpt-browser` and `opencode auth login github-copilot --method device` (with `--answer deploymentType=github.com`, which is not a secret). The CLI opens the browser to the vendor's own page and catches the answer itself; the credential is written by the CLI in its own place.
+- **Retinue never holds the token.** It is not OpenBot's design (OpenBot runs the vendor's OAuth itself and keeps the plan token): Retinue reads the child's output for the sign-in link on the vendor's host and a device code only, writes a code the owner pastes to the child's stdin (Antigravity, and Claude when its page shows one), never stores or logs the link, the output or the code, and confirms success with the CLI's own status (`claude auth status`, Codex's account read, `opencode auth list`, the ACP probe).
+- **An account folder works the same way.** A named account starts the same command with its folder's environment (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, OpenCode's XDG folders).
+- **API keys stay out of the command line.** OpenCode providers that take only an API key (Anthropic, OpenCode Go, and the rest) keep the terminal, because a key passed as `--answer` would sit on a command line.
+
 # Amendment (3 December 2026, later): Antigravity's sub-agents, and auto-merge
 
 Owner decisions of 3 December 2026 (live session, after T3 Code's `AntigravityChildWork.ts` was read). The owner's words: "Yes record the amendment and start that antigravity fix", and "there should be an option to allow auto-merge … and a warning that comes up for the user to confirm that they agree on this and what it means".

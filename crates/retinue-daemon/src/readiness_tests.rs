@@ -65,7 +65,8 @@ async fn the_deferred_sweeps_run_after_the_ready_line() {
     drop(file);
     *st.team.data_dir.lock().unwrap() = Some(dir.clone());
 
-    resume_after_ready(st.clone()).await;
+    let (_delete_armed, delete_waits) = tokio::sync::mpsc::unbounded_channel();
+    resume_after_ready(st.clone(), delete_waits).await;
 
     assert!(!stale.exists(), "a saved output older than the week is pruned");
     assert!(!conversation.exists(), "the folder it empties goes with it");

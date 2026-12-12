@@ -9,6 +9,7 @@ import { isAutomation } from '../types'
 import { rpc } from '../tauri'
 import { RUN_STATUS_LABEL, describeNextRun, describeSchedule } from './automationSchedule'
 import { scheduledTasks } from './taskModel'
+import { everyWhileVisible } from './visiblePoll'
 import './scheduleOverview.css'
 
 type Row = { key: string; kind: 'Automation' | 'Task'; name: string; agent: string; when: string; next: string; state: 'running' | 'active' | 'paused' | 'off'; stateLabel: string; last: string | null; limit: string | null; sessionId: string | null }
@@ -64,14 +65,14 @@ export function ScheduleOverview({ agents, connected, onOpenSession, scope = nul
     })
     const timer = window.setInterval(() => setNow(Date.now()), 30_000)
     // Runs start and end on their own, so the list is read again now and then while it is on screen.
-    const reload = window.setInterval(() => {
+    const stopReload = everyWhileVisible(() => {
       void Promise.allSettled([rpc<{ automations?: unknown[] }>('automation.list', {}), rpc<{ tasks?: BoardTask[] }>('task.list', {})]).then(([a, t]) => {
         if (!live) return
         if (a.status === 'fulfilled') setAutomations((a.value?.automations ?? []).filter(isAutomation))
         if (t.status === 'fulfilled') setTasks(t.value?.tasks ?? [])
       })
     }, 60_000)
-    return () => { live = false; window.clearInterval(timer); window.clearInterval(reload) }
+    return () => { live = false; window.clearInterval(timer); stopReload() }
   }, [connected])
   const rows = useMemo(() => scheduleRows(automations ?? [], tasks, agents, now, scope), [automations, tasks, agents, now, scope?.agentId, scope?.projectId])
   return <section className={`schedule-overview${compact ? ' compact' : ''}`} {...(compact ? { 'aria-label': 'Schedules' } : { 'aria-labelledby': 'schedule-overview-title' })}>

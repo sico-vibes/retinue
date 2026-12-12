@@ -394,9 +394,10 @@ async fn a_purged_bot_takes_its_learned_skills_with_it() {
 // `session.get` gained an optional `beforeMessageId` (idea 8). The window a
 // paired device receives is applied where a phone's reply is redacted
 // (`remote::policy::window_session`, pinned by the shared goldens); the paging
-// itself is dispatch's, because it narrows what is read before redaction. The
-// desktop never sends the cursor, so its read is the whole conversation, and
-// that is what the first test proves.
+// itself is dispatch's, because it narrows what is read before redaction. A
+// caller that sends neither `beforeMessageId` nor `page` gets the whole
+// conversation, and that is what the first test proves. The December 2026
+// opt-in `page` read is tested below it (T3 Code numbers 48472 and 48506).
 
 #[tokio::test]
 async fn session_get_pages_backwards_from_a_cursor_and_leaves_the_desktop_read_whole() {
@@ -443,4 +444,96 @@ async fn session_get_pages_backwards_from_a_cursor_and_leaves_the_desktop_read_w
     // An unknown conversation is still `not_found`, cursor or not.
     let unknown = dispatch(&st, "session.get", json!({"sessionId": "no-such-conversation", "beforeMessageId": ids[1]})).await.unwrap_err();
     assert_eq!(unknown.1.code, "not_found", "{unknown:?}");
+}
+
+// December 2026 (T3 Code numbers 48472 and 48506): the desktop's opt-in
+// bounded read. The newest page only, with the page's own turns, tools and
+// files, settled tools without `detail`, and a cursor for the page before it.
+#[tokio::test]
+async fn session_get_page_bounds_the_newest_messages_and_omits_settled_tool_detail() {
+    let (st, _) = state();
+    st.db.create_session("page-bounded", "rt-test", "codex", ".", "Long one").unwrap();
+    // `create_session` writes `starting`; the bounded read treats a live
+    // conversation as whole, so an at-rest one is the case under test.
+    st.db.update_session_state("page-bounded", "idle").unwrap();
+    for turn in 0..5 {
+        let turn_id = format!("page-bounded-turn-{turn}");
+        st.db.create_turn(&turn_id, "page-bounded").unwrap();
+        for at in 0..4 {
+            st.db.append_message("page-bounded", &turn_id, "user", &format!("message {turn}.{at}")).unwrap();
+        }
+        st.db.upsert_tool_in_turn("page-bounded", Some(&turn_id), &format!("page-bounded-tool-{turn}"), "commandExecution", "Ran cargo test", "completed", &json!({"command":"cargo test","output":"ok"}), None).unwrap();
+    }
+
+    // A limit larger than the conversation is the whole thing, with no markers.
+    let whole = dispatch(&st, "session.get", json!({"sessionId": "page-bounded", "page": {}})).await.unwrap();
+    assert_eq!(whole["messages"].as_array().unwrap().len(), 20);
+    assert!(whole.get("messagesTruncated").is_none(), "{whole}");
+
+    let page = dispatch(&st, "session.get", json!({"sessionId": "page-bounded", "page": {"limit": 6}})).await.unwrap();
+    let messages = page["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 6);
+    assert_eq!(messages.last().unwrap()["content"], "message 4.3");
+    assert_eq!(page["messagesTruncated"], json!(true));
+    let cursor = page["messagesCursor"].as_str().expect("a cursor for earlier messages").to_owned();
+    assert_eq!(page["messages"][0]["id"], json!(cursor));
+    let tools = page["tools"].as_array().unwrap();
+    assert!(tools.iter().all(|tool| tool["turnId"] == "page-bounded-turn-3" || tool["turnId"] == "page-bounded-turn-4"), "only the page's turns: {page}");
+    assert!(tools.iter().all(|tool| tool.get("detail").is_none() && tool["detailOmitted"] == true), "settled tool detail is left for tool.detail: {page}");
+
+    // The page before the cursor, bounded too, and its own cursor.
+    let older = dispatch(&st, "session.get", json!({"sessionId": "page-bounded", "beforeMessageId": cursor, "page": {"limit": 6}})).await.unwrap();
+    assert_eq!(older["messages"].as_array().unwrap().len(), 6);
+    assert_eq!(older["messagesTruncated"], json!(true));
+    assert!(older["messages"].as_array().unwrap().iter().all(|message| message["id"] != json!(cursor)), "the cursor itself is not repeated");
+
+    // Without `page`, that same cursor keeps the phone's shape: every message
+    // before it and none of the working detail.
+    let phone = dispatch(&st, "session.get", json!({"sessionId": "page-bounded", "beforeMessageId": cursor})).await.unwrap();
+    assert_eq!(phone["messages"].as_array().unwrap().len(), 14);
+    assert!(phone["tools"].as_array().unwrap().is_empty());
+    assert_eq!(phone["toolsTruncated"], json!(true));
+
+    // A bad limit, a bad page shape, a cursor outside the conversation and an
+    // unknown conversation are each refused for their own reason.
+    for params in [json!({"sessionId": "page-bounded", "page": {"limit": 0}}), json!({"sessionId": "page-bounded", "page": {"limit": "6"}}), json!({"sessionId": "page-bounded", "page": true})] {
+        let refused = dispatch(&st, "session.get", params.clone()).await.unwrap_err();
+        assert_eq!(refused.1.code, "invalid_argument", "{params}: {refused:?}");
+    }
+    let missing = dispatch(&st, "session.get", json!({"sessionId": "page-bounded", "beforeMessageId": "not-a-message", "page": {}})).await.unwrap_err();
+    assert_eq!(missing.1.code, "invalid_argument", "{missing:?}");
+    let unknown = dispatch(&st, "session.get", json!({"sessionId": "no-such-conversation", "page": {}})).await.unwrap_err();
+    assert_eq!(unknown.1.code, "not_found", "{unknown:?}");
+}
+
+// A conversation with a turn running stays whole for that turn; once it is at
+// rest a bounded page omits settled detail, and `tool.detail` returns it.
+#[tokio::test]
+async fn a_running_conversation_reads_whole_and_tool_detail_returns_one_row() {
+    let (st, _) = state();
+    st.db.create_session("page-live", "rt-test", "codex", ".", "Live one").unwrap();
+    st.db.create_turn("page-live-turn", "page-live").unwrap();
+    st.db.upsert_tool_in_turn("page-live", Some("page-live-turn"), "page-live-tool", "commandExecution", "Ran cargo test", "running", &json!({"command":"cargo test","output":"still running"}), None).unwrap();
+    for at in 0..5 {
+        st.db.append_message("page-live", "page-live-turn", "agent", &format!("line {at}")).unwrap();
+    }
+    st.db.update_session_state("page-live", "working").unwrap();
+    let running = dispatch(&st, "session.get", json!({"sessionId": "page-live", "page": {"limit": 2}})).await.unwrap();
+    assert_eq!(running["messages"].as_array().unwrap().len(), 5, "a running turn is read whole: {running}");
+    assert_eq!(running["tools"][0]["detail"]["output"], "still running");
+
+    st.db.update_session_state("page-live", "idle").unwrap();
+    let page = dispatch(&st, "session.get", json!({"sessionId": "page-live", "page": {"limit": 2}})).await.unwrap();
+    assert_eq!(page["tools"][0]["detail"]["output"], "still running", "a running tool keeps its detail: {page}");
+    st.db.upsert_tool_in_turn("page-live", Some("page-live-turn"), "page-live-tool", "commandExecution", "Ran cargo test", "completed", &json!({"command":"cargo test","output":"done"}), None).unwrap();
+    let settled = dispatch(&st, "session.get", json!({"sessionId": "page-live", "page": {"limit": 2}})).await.unwrap();
+    assert!(settled["tools"][0].get("detail").is_none(), "{settled}");
+    assert_eq!(settled["tools"][0]["detailOmitted"], json!(true));
+
+    let detail = dispatch(&st, "tool.detail", json!({"sessionId": "page-live", "toolCallId": "page-live-tool"})).await.unwrap();
+    assert_eq!(detail["detail"]["output"], "done", "{detail}");
+    let missing = dispatch(&st, "tool.detail", json!({"sessionId": "page-live", "toolCallId": "no-such-tool"})).await.unwrap_err();
+    assert_eq!(missing.1.code, "not_found", "{missing:?}");
+    let unnamed = dispatch(&st, "tool.detail", json!({"sessionId": "page-live"})).await.unwrap_err();
+    assert_eq!(unnamed.1.code, "invalid_argument", "{unnamed:?}");
 }

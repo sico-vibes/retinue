@@ -8,14 +8,26 @@ use super::*;
 /// An optional `beforeMessageId` turns it into the page before that message
 /// (wave 3, `docs/plans/nod-adoption-plan.md`, idea 8): the messages before the
 /// cursor, and no turns, tools or files, which belong to the newest page. The
-/// phone passes the `messagesCursor` a truncated read gives it. The desktop
-/// never sends the cursor, so its read is unchanged.
+/// phone passes the `messagesCursor` a truncated read gives it.
+///
+/// An optional `page` makes it a bounded read (T3 Code numbers 48472 and 48506,
+/// December 2026): the newest `limit` messages (default 120) instead of the
+/// whole conversation, the page's own turns, tools and files, settled tool rows
+/// without their `detail` (marked `detailOmitted`, fetched by `tool.detail`),
+/// and `messagesCursor` for the page before it. A conversation with a turn
+/// running is read whole, so that turn stays complete. A caller that sends no
+/// `page` gets exactly the shape it always did.
 pub(crate) fn session_get(st:&AppState,p:&Value)->Result<Value,DispatchError>{
     let id=p["sessionId"].as_str().unwrap_or("");
-    let mut row=st.db.session_detail(id).map_err(|e|derr("not_found",&e.to_string(),StatusCode::NOT_FOUND))?;
     let cursor=p["beforeMessageId"].as_str().filter(|cursor|!cursor.is_empty());
     if let Some(cursor)=cursor{
         if cursor.chars().count()>128{return Err(derr("invalid_argument","beforeMessageId is not a message id",StatusCode::BAD_REQUEST))}
+    }
+    if let Some(page)=p.get("page").filter(|page|!page.is_null()){
+        return session_get_page(st,id,cursor,page);
+    }
+    let mut row=st.db.session_detail(id).map_err(|e|derr("not_found",&e.to_string(),StatusCode::NOT_FOUND))?;
+    if let Some(cursor)=cursor{
         let messages=row["messages"].as_array_mut().ok_or_else(||derr("not_found","session not found",StatusCode::NOT_FOUND))?;
         let at=messages.iter().position(|message|message["id"].as_str()==Some(cursor)).ok_or_else(||derr("invalid_argument","beforeMessageId is not in this conversation",StatusCode::BAD_REQUEST))?;
         messages.truncate(at);
@@ -29,6 +41,49 @@ pub(crate) fn session_get(st:&AppState,p:&Value)->Result<Value,DispatchError>{
     }
     shared_settings::effective_session_modes(st, std::slice::from_mut(&mut row));
     Ok(row)
+}
+
+/// The newest page of a conversation, or the page before `before`. The default
+/// and the ceiling are the window's own: it mounts `TRANSCRIPT_PAGE` rows and
+/// asks for a little more than one window.
+const SESSION_PAGE_DEFAULT: u64 = 120;
+const SESSION_PAGE_MAX: u64 = 500;
+
+fn session_get_page(st:&AppState,id:&str,before:Option<&str>,page:&Value)->Result<Value,DispatchError>{
+    if !page.is_object(){return Err(derr("invalid_argument","page must be an object",StatusCode::BAD_REQUEST))}
+    let limit=match page.get("limit"){
+        None|Some(Value::Null)=>SESSION_PAGE_DEFAULT,
+        Some(value)=>value.as_u64().filter(|limit|(1..=SESSION_PAGE_MAX).contains(limit))
+            .ok_or_else(||derr("invalid_argument",&format!("page.limit must be between 1 and {SESSION_PAGE_MAX}"),StatusCode::BAD_REQUEST))?,
+    };
+    // The row first, so a turn that is running keeps its whole conversation (its
+    // live tool rows carry the detail the window draws while it works).
+    let row=st.db.session_execution_row(id).map_err(|_|derr("not_found","session not found",StatusCode::NOT_FOUND))?;
+    let running=matches!(row["state"].as_str(),Some("starting"|"working"|"waiting_permission"|"cancelling"));
+    let mut session=if running{
+        st.db.session_detail(id)
+    }else{
+        st.db.session_detail_page(id,before,limit as usize,false)
+    }.map_err(|error|match error{
+        retinue_storage::StorageError::MessageCursorNotFound=>derr("invalid_argument","beforeMessageId is not in this conversation",StatusCode::BAD_REQUEST),
+        other=>derr("not_found",&other.to_string(),StatusCode::NOT_FOUND),
+    })?;
+    shared_settings::effective_session_modes(st, std::slice::from_mut(&mut session));
+    Ok(session)
+}
+
+/// `tool.detail`: the stored `detail` of one tool call, for a row a bounded
+/// `session.get` sent without it. It names a conversation and a tool call; the
+/// reply is that tool's own detail, never the whole row.
+pub(crate) fn tool_detail(st:&AppState,p:&Value)->Result<Value,DispatchError>{
+    let session_id=p["sessionId"].as_str().filter(|id|!id.is_empty()).ok_or_else(||derr("invalid_argument","sessionId is required",StatusCode::BAD_REQUEST))?;
+    let tool_id=p["toolCallId"].as_str().filter(|id|!id.is_empty()).ok_or_else(||derr("invalid_argument","toolCallId is required",StatusCode::BAD_REQUEST))?;
+    if tool_id.chars().count()>200{return Err(derr("invalid_argument","toolCallId is not a tool call id",StatusCode::BAD_REQUEST))}
+    let detail=st.db.tool_detail(session_id,tool_id).map_err(|error|match error{
+        retinue_storage::StorageError::ToolNotFound=>derr("not_found","tool call not found",StatusCode::NOT_FOUND),
+        other=>derr("internal",&other.to_string(),StatusCode::INTERNAL_SERVER_ERROR),
+    })?;
+    Ok(json!({"sessionId":session_id,"toolCallId":tool_id,"detail":detail}))
 }
 
 /// `session.environment`: where a conversation works. The project folder, its
@@ -668,6 +723,7 @@ pub(crate) async fn finish_turn_cancelled(st: &AppState, sid: &str, turn: &str) 
     let _ = st.db.update_turn_outcome(turn, "cancelled", Some("cancelled"));
     let _ = st.db.update_session_state(sid, "idle");
     st.active_turns.lock().await.remove(sid);
+    crate::turn_events::close_stale_steps(st, sid).await;
     if let Ok(summary) = st.db.session_event_summary(sid) { st.emit("session.changed", summary).await; }
     finish_turn_delivery(st, turn, false).await;
     st.emit("turn.cancelled", json!({"sessionId":sid,"turnId":turn,"state":"cancelled"})).await;
@@ -676,6 +732,48 @@ pub(crate) async fn finish_turn_cancelled(st: &AppState, sid: &str, turn: &str) 
 
 /// How many warmed-but-untouched conversations are kept active at once.
 pub(crate) const WARM_MAX: usize = 2;
+
+/// T2 (10 December 2026): how long a requested stop may stay unconfirmed before
+/// the turn is finalised as cancelled. `cancel_session_turn_matched` already
+/// bounds the adapter's own cancel at six seconds; this is the backstop for a
+/// cancel that returned Ok but whose terminal event never arrived (a Claude
+/// process that was already gone, a Codex turn id the app-server has forgotten).
+pub(crate) const CANCEL_CONFIRM_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Settle a stop that never produced a terminal event: the turn is recorded
+/// cancelled, the session settles on `cancelled` (never stuck in `cancelling`),
+/// the reservation is released and the provider handle is retired, so the next
+/// message starts a fresh turn. Does nothing when the turn already ended,
+/// another turn is live, or the session left `cancelling` (a confirmed stop, or
+/// a restored one after the provider answered the cancel).
+pub(crate) async fn finish_unconfirmed_cancel(st: &AppState, id: &str, expected_turn: &str) {
+    let gate = gate_for_session(st, id).await;
+    let _guard = gate.lock().await;
+    if session_is_deleted(st, id).await || !session_gate_is_current(st, id, &gate).await { return; }
+    if st.db.session_state(id).ok().flatten().as_deref() != Some("cancelling") { return; }
+    if st.active_turns.lock().await.get(id).map(String::as_str) != Some(expected_turn) { return; }
+    crate::diagnostics::record_failure("unconfirmed_cancel", "no_terminal_event");
+    let _ = st.db.update_turn_outcome(expected_turn, "cancelled", Some("cancelled"));
+    finish_turn_delivery(st, expected_turn, false).await;
+    let _ = st.db.update_session_state(id, "cancelled");
+    let active = st.sessions.lock().await.remove(id);
+    st.active_turns.lock().await.remove(id);
+    if let Ok(summary) = st.db.session_event_summary(id) { st.emit("session.changed", summary).await; }
+    st.emit("turn.cancelled", json!({"sessionId":id,"turnId":expected_turn,"state":"cancelled"})).await;
+    drop(_guard);
+    if let Some(active) = active {
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(2), active.adapter.close_session(&active.handle)).await;
+    }
+    team::after_turn(st, id, Some(expected_turn.to_owned()), "turn.cancelled", None);
+}
+
+fn arm_cancel_watchdog(st: &AppState, id: &str, turn: &str) {
+    let (st, id, turn) = (st.clone(), id.to_owned(), turn.to_owned());
+    tokio::spawn(async move {
+        tokio::time::sleep(CANCEL_CONFIRM_LIMIT).await;
+        finish_unconfirmed_cancel(&st, &id, &turn).await;
+    });
+}
 
 /// Ask one conversation's provider to stop its turn. Shared by `session.cancel`
 /// and by `delegation.cancel`, so stopping an assignment stops exactly the turn
@@ -687,10 +785,23 @@ pub(crate) const WARM_MAX: usize = 2;
 /// exactly the order it always has (the pending retry is dropped first).
 pub(crate) async fn cancel_session_turn(st: &AppState, id: &str) -> Result<Value, DispatchError> {
     // Stopping never schedules a retry, and it cancels one already waiting.
-    if !id.is_empty() {
-        retry::cancel_pending(st, id, retry::DeclineReason::Cancelled, false).await;
+    let retry_cancelled = if !id.is_empty() {
+        retry::cancel_pending(st, id, retry::DeclineReason::Cancelled, false).await
+    } else {
+        false
+    };
+    match cancel_session_turn_matched(st, id, None, true).await {
+        Ok(mut value) => {
+            if retry_cancelled { value["retryCancelled"] = json!(true); }
+            Ok(value)
+        }
+        // T2: there was no live turn to stop, but a pending automatic retry was
+        // dropped. That is a real stop and must not read as "nothing happened".
+        Err(error) if retry_cancelled && error.1.code == "not_found" => {
+            Ok(json!({"cancellationRequested":true,"retryCancelled":true}))
+        }
+        Err(error) => Err(error),
     }
-    cancel_session_turn_matched(st, id, None, true).await
 }
 
 /// Stop a conversation's turn only while it is still `expected_turn_id`.
@@ -741,8 +852,11 @@ pub(crate) async fn cancel_session_turn_matched(st: &AppState, id: &str, expecte
             }
             let active = st.sessions.lock().await.get(id).cloned();
             st.db.update_session_state(id, "cancelling").map_err(|e| derr("internal", &e.to_string(), StatusCode::INTERNAL_SERVER_ERROR))?;
+            // A setup step waiting on this session wakes now instead of polling.
+            st.session_cancelled.notify_waiters();
             if let Ok(summary) = st.db.session_event_summary(id) { st.emit("session.changed", summary).await; }
             if let Some(active) = active {
+                arm_cancel_watchdog(st, id, expected_turn);
                 Some(tokio::time::timeout(std::time::Duration::from_secs(6), active.adapter.cancel(&active.handle)).await)
             } else {
                 st.starting_cancels.lock().await.insert(expected_turn.to_owned());
@@ -782,34 +896,33 @@ pub(crate) async fn cancel_session_turn_matched(st: &AppState, id: &str, expecte
                 return Ok(json!({"cancellationRequested": false, "reason": "turn_changed"}));
             }
         }
+        if live.is_none() {
+            // Nothing is running here, so a step still marked running is a
+            // leftover: Antigravity reports steps after its early end_turn, and
+            // late sub-agent rows arrive after a usage-limit end. Stop closes
+            // them with no provider call to wait on, whether or not an idle
+            // handle is still warm (owner, 11 December 2026).
+            let closed = crate::turn_events::close_stale_steps(st, id).await;
+            if closed == 0 {
+                return Err(derr("not_found", "active session not found", StatusCode::NOT_FOUND));
+            }
+            return Ok(json!({"cancellationRequested": false, "closedStaleSteps": closed}));
+        }
         match st.sessions.lock().await.get(id).cloned() {
             Some(active) => {
                 st.db.update_session_state(id, "cancelling").map_err(|e| derr("internal", &e.to_string(), StatusCode::INTERNAL_SERVER_ERROR))?;
+                st.session_cancelled.notify_waiters();
                 if let Ok(summary) = st.db.session_event_summary(id) { st.emit("session.changed", summary).await; }
+                if let Some(turn) = live.as_deref() { arm_cancel_watchdog(st, id, turn); }
                 (CancelTarget::Active(Box::new(active)), live)
             }
             None => {
-                if let Some(turn_id) = live.clone() {
-                    st.starting_cancels.lock().await.insert(turn_id);
-                    st.db.update_session_state(id, "cancelling").map_err(|e| derr("internal", &e.to_string(), StatusCode::INTERNAL_SERVER_ERROR))?;
-                    if let Ok(summary) = st.db.session_event_summary(id) { st.emit("session.changed", summary).await; }
-                    (CancelTarget::Starting, live)
-                } else {
-                    // No provider session and no live turn, so nothing is running
-                    // here; a step still marked running is a leftover (Antigravity
-                    // reports steps after its early end_turn). Stop closes them
-                    // instead of answering "active session not found" forever
-                    // (owner, 4 December 2026).
-                    let closed = st.db.close_session_open_tool_calls(id).unwrap_or_default();
-                    if closed.is_empty() {
-                        return Err(derr("not_found", "active session not found", StatusCode::NOT_FOUND));
-                    }
-                    for tool in &closed {
-                        st.emit("tool.changed", json!({"sessionId": id, "id": tool, "state": "cancelled"})).await;
-                    }
-                    if let Ok(summary) = st.db.session_event_summary(id) { st.emit("session.changed", summary).await; }
-                    return Ok(json!({"cancellationRequested": false, "closedStaleSteps": closed.len()}));
-                }
+                let turn_id = live.clone().unwrap_or_default();
+                st.starting_cancels.lock().await.insert(turn_id);
+                st.session_cancelled.notify_waiters();
+                st.db.update_session_state(id, "cancelling").map_err(|e| derr("internal", &e.to_string(), StatusCode::INTERNAL_SERVER_ERROR))?;
+                if let Ok(summary) = st.db.session_event_summary(id) { st.emit("session.changed", summary).await; }
+                (CancelTarget::Starting, live)
             }
         }
     };
@@ -835,13 +948,24 @@ pub(crate) async fn cancel_session_turn_matched(st: &AppState, id: &str, expecte
         }
         CancelTarget::Active(active) => active,
     };
-    let cancelled = active.adapter.cancel(&active.handle).await;
+    // T2 (10 December 2026): this path awaited the adapter with no bound, unlike
+    // the checked stop above. A provider that never returns left the conversation
+    // in `cancelling` with no timer. The bound is the same six seconds; the
+    // cancelling watchdog settles a stop that returns Ok but never confirms.
+    let cancelled = tokio::time::timeout(std::time::Duration::from_secs(6), active.adapter.cancel(&active.handle)).await;
     if expected.is_some() && !id.is_empty() {
         retry::cancel_pending(st, id, retry::DeclineReason::Cancelled, false).await;
     }
-    if let Err(e) = cancelled {
-        let _ = restore_cancel_state(st, id, &gate).await;
-        return Err(derr("unsupported",&e.to_string(),StatusCode::BAD_REQUEST));
+    match cancelled {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => {
+            let _ = restore_cancel_state(st, id, &gate).await;
+            return Err(derr("unsupported",&e.to_string(),StatusCode::BAD_REQUEST));
+        }
+        Err(_) => {
+            let _ = restore_cancel_state(st, id, &gate).await;
+            return Err(derr("timeout", "The agent did not confirm the stop. The turn may still be running.", StatusCode::REQUEST_TIMEOUT));
+        }
     }
     // Wave 12, part C: the provider confirmed the stop, so everything this turn
     // started is cancelled too. The cascade runs off the gate, after the interrupt.
@@ -875,9 +999,125 @@ pub(crate) async fn close_session(st: &AppState, id: &str) -> Result<Value, Disp
     };
     if let Some(session) = active {
         if active_turn.is_some() { let _ = session.adapter.cancel(&session.handle).await; }
-        session.adapter.close_session(&session.handle).await.map_err(|e| derr("provider_error", &e.to_string(), StatusCode::BAD_GATEWAY))?;
+        let closed = session.adapter.close_session(&session.handle).await;
+        // Retirement, a manual close and the idle sweep all pass here. Late rows
+        // the provider wrote after its turn ended are closed with the handle, so
+        // a closed conversation cannot keep a step in "Running now"
+        // (11 December 2026). The rows are closed even when the provider close
+        // itself failed.
+        crate::turn_events::close_stale_steps(st, id).await;
+        closed.map_err(|e| derr("provider_error", &e.to_string(), StatusCode::BAD_GATEWAY))?;
+    } else {
+        crate::turn_events::close_stale_steps(st, id).await;
     }
     Ok(json!({"closed":true}))
+}
+
+/// How long a provider handle may sit with no turn before it is retired
+/// (10 December 2026, reliability item 7). The audit names the shape, not a
+/// number: half an hour keeps a conversation warm while the owner works in it and
+/// stops a day of use leaving one CLI process and one event forwarder per
+/// conversation. The row keeps its provider session id, so the next prompt
+/// resumes it (`close_session` writes `closed`, which admission accepts).
+pub(crate) const SESSION_IDLE_LIMIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
+/// How often the idle sweep runs. This one is a clock, not a poll of a writer:
+/// nothing tells the daemon that an idle period has elapsed.
+pub(crate) const SESSION_IDLE_SWEEP: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Close the provider handle of every conversation that has had no turn for
+/// `limit`. The conversation itself stays: only the process and its forwarder go.
+pub(crate) async fn retire_idle_sessions(st: &AppState, limit: std::time::Duration) {
+    let Ok(limit) = chrono::Duration::from_std(limit) else { return };
+    let cutoff = (Utc::now() - limit).to_rfc3339_opts(SecondsFormat::Millis, true);
+    retire_idle_sessions_before(st, &cutoff).await;
+}
+
+/// The same, with the cutoff given: a test passes a future instant so its own
+/// row is certainly older, instead of racing the millisecond clock.
+pub(crate) async fn retire_idle_sessions_before(st: &AppState, cutoff: &str) {
+    let Ok(ids) = st.db.session_ids_idle_before(cutoff) else { return };
+    for id in ids {
+        // A conversation with no live handle is already what this leaves behind.
+        if !st.sessions.lock().await.contains_key(&id) { continue; }
+        if st.active_turns.lock().await.contains_key(&id) { continue; }
+        if team::session_busy(st, &id).await { continue; }
+        let _ = close_session(st, &id).await;
+    }
+}
+
+pub(crate) async fn idle_sweep_loop(st: AppState) {
+    let mut interval = tokio::time::interval(SESSION_IDLE_SWEEP);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    interval.tick().await;
+    loop {
+        tokio::select! {
+            _ = interval.tick() => retire_idle_sessions(&st, SESSION_IDLE_LIMIT).await,
+            _ = st.stopping.notified() => break,
+        }
+    }
+}
+
+/// How often an idle provider process is probed (10 December 2026, reliability
+/// item 4). The probe is one free protocol request per idle conversation.
+pub(crate) const LIVENESS_PROBE_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Retire a handle a probe found dead or wedged. The conversation keeps its
+/// state and provider session, so the next prompt reopens it with resume. The
+/// session gate and the live-turn check keep a turn that just started from
+/// losing its process.
+async fn retire_probed_session(st: &AppState, sid: &str, expected: &SessionHandle) {
+    let gate = gate_for_session(st, sid).await;
+    let removed = {
+        let _guard = gate.lock().await;
+        if st.active_turns.lock().await.contains_key(sid) || session_is_deleted(st, sid).await {
+            None
+        } else {
+            let mut sessions = st.sessions.lock().await;
+            let same = sessions.get(sid).is_some_and(|active| active.handle.session_id == expected.session_id);
+            if same { sessions.remove(sid) } else { None }
+        }
+    };
+    if let Some(active) = removed {
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(2), active.adapter.close_session(&active.handle)).await;
+    }
+}
+
+/// Probe every idle provider handle and retire the dead or unresponsive ones.
+/// Codex and Claude answer a free protocol request (`thread/list`,
+/// `get_context_usage`); an adapter with no such request answers `Unknown` and is
+/// left alone, which is the honest result for the ACP agents.
+pub(crate) async fn probe_idle_sessions(st: &AppState) {
+    let handles: Vec<(String, Arc<dyn AgentAdapter>, SessionHandle)> = {
+        let sessions = st.sessions.lock().await;
+        sessions.iter().map(|(id, active)| (id.clone(), active.adapter.clone(), active.handle.clone())).collect()
+    };
+    for (sid, adapter, handle) in handles {
+        if st.active_turns.lock().await.contains_key(&sid) { continue; }
+        match adapter.liveness(&handle.session_id).await {
+            Liveness::Dead => {
+                crate::diagnostics::record_failure("provider_liveness", "dead");
+                retire_probed_session(st, &sid, &handle).await;
+            }
+            Liveness::Unresponsive => {
+                crate::diagnostics::record_failure("provider_liveness", "unresponsive");
+                retire_probed_session(st, &sid, &handle).await;
+            }
+            Liveness::Alive | Liveness::Unknown => {}
+        }
+    }
+}
+
+pub(crate) async fn liveness_loop(st: AppState) {
+    let mut interval = tokio::time::interval(LIVENESS_PROBE_EVERY);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    interval.tick().await;
+    loop {
+        tokio::select! {
+            _ = interval.tick() => probe_idle_sessions(&st).await,
+            _ = st.stopping.notified() => break,
+        }
+    }
 }
 
 /// Start a conversation's coding agent ahead of a message, so the first send is

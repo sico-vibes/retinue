@@ -44,6 +44,13 @@
       "params": null
     },
     {
+      "method": "tool.detail",
+      "class": "never",
+      "minTier": null,
+      "why": "Returns one tool row's raw stored detail (commands and output), which a phone or browser must not get unredacted. Remote devices read through session.get's windowed, redacted reply, and a linked machine reads whole conversations without paging.",
+      "params": null
+    },
+    {
       "method": "session.environment",
       "class": "read",
       "minTier": "viewer",

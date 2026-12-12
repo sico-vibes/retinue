@@ -6,7 +6,7 @@ import { SettingsGroup } from './SettingsParts'
 import { LoadingBlock } from './Skeleton'
 import { reasonText } from './errorCopy'
 
-export type AbandonedWorktree = { id: string; repo: string; path: string; branch: string; reason: 'conversation_deleted' | 'conversation_archived' | 'folder_missing'; dirtyFiles: number; commitsAhead: number; lastActivityAt: string | null }
+export type AbandonedWorktree = { id: string; repo: string; path: string; branch: string; reason: 'conversation_deleted' | 'conversation_archived' | 'folder_missing'; dirtyFiles: number | null; commitsAhead: number | null; workUnknown?: boolean; lastActivityAt: string | null }
 
 const REASONS: Record<AbandonedWorktree['reason'], string> = {
   conversation_deleted: 'Its conversation was deleted',
@@ -16,16 +16,22 @@ const REASONS: Record<AbandonedWorktree['reason'], string> = {
 const nameOf = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`
 
+/** The daemon could not read this copy's git state (10 December 2026): it refuses to remove it, even forced, until a read works. */
+export function workUnknown(item: Pick<AbandonedWorktree, 'dirtyFiles' | 'commitsAhead' | 'workUnknown'>): boolean {
+  return item.workUnknown === true || item.dirtyFiles === null || item.commitsAhead === null
+}
+
 /** What removing this copy would lose, in words, or null when nothing would be. */
 export function wouldLose(item: Pick<AbandonedWorktree, 'dirtyFiles' | 'commitsAhead'>, deleteBranch: boolean): string | null {
   const parts = [
-    item.dirtyFiles > 0 ? plural(item.dirtyFiles, 'uncommitted file') : null,
-    deleteBranch && item.commitsAhead > 0 ? plural(item.commitsAhead, 'commit') : null,
+    (item.dirtyFiles ?? 0) > 0 ? plural(item.dirtyFiles!, 'uncommitted file') : null,
+    deleteBranch && (item.commitsAhead ?? 0) > 0 ? plural(item.commitsAhead!, 'commit') : null,
   ].filter(Boolean)
   return parts.length ? parts.join(' and ') : null
 }
 
 function Row({ item, onRemoved }: { item: AbandonedWorktree; onRemoved: () => void }) {
+  const unknown = workUnknown(item)
   const [deleteBranch, setDeleteBranch] = useState(item.commitsAhead === 0)
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -39,7 +45,7 @@ function Row({ item, onRemoved }: { item: AbandonedWorktree; onRemoved: () => vo
       onRemoved()
     } catch (reason) { setProblem(reasonText(reason, 'That task copy could not be removed.')); setBusy(false); setConfirming(false) }
   }
-  const facts = [REASONS[item.reason], item.dirtyFiles > 0 ? `${plural(item.dirtyFiles, 'uncommitted file')}` : null, item.commitsAhead > 0 ? `${plural(item.commitsAhead, 'commit')} ahead` : null].filter(Boolean).join(' · ')
+  const facts = [REASONS[item.reason], unknown ? 'Retinue couldn’t read its changes, so it keeps it' : null, (item.dirtyFiles ?? 0) > 0 ? `${plural(item.dirtyFiles!, 'uncommitted file')}` : null, (item.commitsAhead ?? 0) > 0 ? `${plural(item.commitsAhead!, 'commit')} ahead` : null].filter(Boolean).join(' · ')
   return <li className="worktree-row">
     <div className="worktree-copy">
       <strong title={item.path}>{nameOf(item.repo)} / {nameOf(item.path)}</strong>
@@ -55,7 +61,7 @@ function Row({ item, onRemoved }: { item: AbandonedWorktree; onRemoved: () => vo
           <button type="button" className="ghost-button small" autoFocus disabled={busy} onClick={() => setConfirming(false)}>Keep</button>
           <button type="button" className="secondary-button small worktree-remove" disabled={busy} onClick={() => void remove()}>{busy ? 'Removing…' : 'Remove anyway'}</button>
         </span>
-        : <button type="button" className="secondary-button small" disabled={busy} onClick={() => { if (lose) setConfirming(true); else void remove() }}>{busy ? 'Removing…' : 'Remove'}</button>}
+        : <button type="button" className="secondary-button small" disabled={busy || unknown} title={unknown ? 'Its changes couldn’t be read, so removing it could lose work. Check again once the folder is readable.' : undefined} onClick={() => { if (lose) setConfirming(true); else void remove() }}>{busy ? 'Removing…' : 'Remove'}</button>}
     </div>
   </li>
 }

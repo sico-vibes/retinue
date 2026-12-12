@@ -68,6 +68,10 @@ The coding-agent update list (`runtime.updates.*`, `agent_install.rs`) is the wo
 4. The refresh emits one content-free event with a count; give it a `tiers.json` row (`drop` unless a similar event is allowed) or `remoteTiers.parity.test.ts` fails. A read-only list is fine at `read`/`viewer`; anything that reaches a publisher or changes the host is `never`.
 5. Do the work through the existing action RPC (`install`), never a copy of it, so receipts, consent and progress events stay in one place.
 
+## Add a repeating read in the window (2026-12-10)
+
+A poll that asks the daemon (or another machine) on a timer goes through `everyWhileVisible(read, ms)` in `ui/visiblePoll.ts`, returned as the `useEffect` cleanup: it skips ticks while the window is hidden (tray, minimised, background tab) and reads once when it shows again. Never a bare `setInterval` around an `rpc`. Two kinds stay bare on purpose: a progress poll for a job the owner just started (clone, pair, install), which ends by itself, and the reconnect loop in `App.tsx`. A clock-only timer (`setNow`) needs neither. Pattern from T3 Code's "stop idle polling" (pingdotgg/t3code#49750).
+
 ## Add a task RPC or a board change (22 October 2026)
 
 1. Storage first: the `task_*` function in `crates/retinue-storage/src/lib.rs` (one `Immediate` transaction, a version check, the state rule the methods above it follow; append a `task_run_events` row for any run change). `ensure_tasks_schema` uses `CREATE TABLE IF NOT EXISTS`, so a new column on an existing table needs its own guarded `ALTER`.

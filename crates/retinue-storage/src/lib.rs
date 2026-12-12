@@ -59,6 +59,10 @@ pub enum StorageError {
     AgentConflict,
     #[error("session is active")]
     SessionActive,
+    #[error("message cursor not found")]
+    MessageCursorNotFound,
+    #[error("tool call not found")]
+    ToolNotFound,
     #[error("filesystem: {0}")]
     Io(#[from] std::io::Error),
     #[error("the database file cannot be served: {0}")]
@@ -2756,6 +2760,84 @@ fn verified_backup_named(c: &Connection, db_path: &Path, expected_version: i64, 
     Ok(backup_path)
 }
 
+/// How many pre-import copies are kept. An owner who imports often does not need
+/// an unbounded pile of full database copies on disk, and three covers a wrong
+/// file, a wrong choose and the one before that.
+const PRE_IMPORT_COPIES_KEPT: usize = 3;
+
+/// One consistent copy of the whole database, taken with SQLite's backup API.
+///
+/// A backup that reads bots from one moment and the memory and schedules that
+/// name them from another can pass its own checksum and still be wrong, so every
+/// section of an export is read through this copy instead. The copy is a single
+/// file with every page as it was when the copy began, even with writers active,
+/// so the reads inside it cannot disagree with each other. It is a working file,
+/// not a backup: [`Drop`] removes it, and no read through [`Self::db`] can write.
+pub struct DatabaseSnapshot {
+    path: PathBuf,
+    /// `Some` for the length of the read, and taken by [`Drop`] before the file is
+    /// deleted: Windows will not delete a file another handle still holds open.
+    db: Option<Storage>,
+}
+
+impl DatabaseSnapshot {
+    /// The copy, opened read-only: no migration and no repair runs, so it can
+    /// never change, and nothing on it waits behind the live writer's lock.
+    pub fn db(&self) -> &Storage {
+        self.db.as_ref().expect("the copy is held for the length of the borrow")
+    }
+    /// Where the working copy is while the read runs. It is gone afterwards.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for DatabaseSnapshot {
+    fn drop(&mut self) {
+        drop(self.db.take());
+        for suffix in ["-wal", "-shm"] {
+            let mut side = self.path.clone().into_os_string();
+            side.push(suffix);
+            let _ = fs::remove_file(PathBuf::from(side));
+        }
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+/// Removes working copies a crash left behind. A copy lives for the length of one
+/// export, so anything an hour old is nobody's; a file still held open by a live
+/// read cannot be deleted on Windows anyway, which keeps that case harmless.
+fn prune_stale_snapshots(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        if !entry.file_name().to_string_lossy().starts_with("snapshot-") { continue; }
+        let stale = entry.metadata().and_then(|meta| meta.modified()).ok()
+            .and_then(|time| std::time::SystemTime::now().duration_since(time).ok())
+            .is_some_and(|age| age > std::time::Duration::from_secs(3600));
+        if stale { let _ = fs::remove_file(entry.path()); }
+    }
+}
+
+/// Keeps the three newest pre-import copies. Each name carries its UTC stamp, so
+/// the name order is the age order and no metadata read is needed.
+fn keep_newest_pre_import_copies(dir: Option<&Path>) {
+    let Some(dir) = dir else { return };
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    let mut copies: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with("retinue-pre-import-") && name.ends_with(".db"))
+        })
+        .collect();
+    copies.sort();
+    let excess = copies.len().saturating_sub(PRE_IMPORT_COPIES_KEPT);
+    for path in copies.into_iter().take(excess) {
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(path.with_extension("manifest.json"));
+    }
+}
+
 fn migrate_agents(c: &mut Connection, path: Option<&Path>, backup_done:bool) -> Result<(), StorageError> {
     let ledger: i64 = c.query_row("SELECT COALESCE(MAX(version),0) FROM schema_migrations", [], |r| r.get(0))?;
     let pragma: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
@@ -2843,6 +2925,76 @@ impl Storage {
     }
     pub fn open_in_memory() -> Result<Self, StorageError> {
         Self::migrate(Connection::open_in_memory()?, None)?.normalize_removed_theme()?.apply_setting_shims()
+    }
+    /// Takes one consistent copy of the whole database into the data folder's
+    /// `backups/` folder, so a read that must not mix two moments (a backup) can
+    /// run every query against it. `None` for an in-memory database, which has no
+    /// file to copy and only ever had one connection anyway.
+    ///
+    /// The source is a read-only connection of its own: SQLite's backup API holds
+    /// a read transaction, which in write-ahead mode never blocks a writer, and
+    /// the writer's own lock is never taken for the length of a whole copy.
+    pub fn consistent_snapshot(&self) -> Result<Option<DatabaseSnapshot>, StorageError> {
+        let Some(source) = self.path.clone() else { return Ok(None) };
+        let dir = source.parent().unwrap_or_else(|| Path::new(".")).join("backups");
+        fs::create_dir_all(&dir)?;
+        prune_stale_snapshots(&dir);
+        let path = dir.join(format!("snapshot-{}.db", Uuid::new_v4()));
+        if let Err(error) = Self::copy_database_to(&source, &path) {
+            let _ = fs::remove_file(&path);
+            return Err(error);
+        }
+        let db = match Self::open_read_only_copy(&path) {
+            Ok(db) => db,
+            Err(error) => {
+                let _ = fs::remove_file(&path);
+                return Err(error);
+            }
+        };
+        Ok(Some(DatabaseSnapshot { path, db: Some(db) }))
+    }
+    /// Copies the whole database to `path` with SQLite's backup API.
+    fn copy_database_to(source: &Path, path: &Path) -> Result<(), StorageError> {
+        let read = Connection::open_with_flags(source, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        read.busy_timeout(std::time::Duration::from_secs(5))?;
+        // Pin the source for the whole copy: one read transaction, started by a
+        // real read. Without it a commit landing between two pages makes SQLite
+        // restart the copy, and a database that is being written never finishes.
+        read.execute_batch("BEGIN")?;
+        let _: i64 = read.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0))?;
+        let mut copy = Connection::open(path)?;
+        let result = Backup::new(&read, &mut copy)?.run_to_completion(256, std::time::Duration::from_millis(0), None);
+        let _ = read.execute_batch("COMMIT");
+        result?;
+        // One file with no log beside it, so the copy has nothing to replay.
+        let _: String = copy.query_row("PRAGMA journal_mode=DELETE", [], |r| r.get(0))?;
+        Ok(())
+    }
+    /// A verified copy of the whole database, taken before an import rewrites bots
+    /// in place, so the owner can go back to the moment before it. It lives under
+    /// `<data>/backups/`, the three newest are kept, and the path is returned so
+    /// the window can say where it is. `None` for an in-memory database.
+    pub fn pre_import_backup(&self) -> Result<Option<PathBuf>, StorageError> {
+        let Some(db_path) = self.path.clone() else { return Ok(None) };
+        let backup = {
+            let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+            let version: i64 = c.query_row("SELECT COALESCE(MAX(version),0) FROM schema_migrations", [], |r| r.get(0))?;
+            verified_backup_named(&c, &db_path, version, "retinue-pre-import")?
+        };
+        keep_newest_pre_import_copies(backup.parent());
+        Ok(Some(backup))
+    }
+    /// A `Storage` over a copy: read-only, with no migration, repair or shim, so
+    /// every read sees exactly the copy and nothing can write to it.
+    fn open_read_only_copy(path: &Path) -> Result<Self, StorageError> {
+        let integrity: String = {
+            let check = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            check.query_row("PRAGMA integrity_check", [], |r| r.get(0))?
+        };
+        if integrity != "ok" { return Err(StorageError::InvalidAgent); }
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        Ok(Self { conn: Mutex::new(conn), snapshot_reader: None, read_conn: None, detail_conn: None, path: Some(path.to_path_buf()) })
     }
     /// Moves every renamed setting key once, in one transaction, and does nothing
     /// when there is nothing to move.
@@ -4510,6 +4662,20 @@ impl Storage {
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         Ok(c.query_row("SELECT state FROM sessions WHERE id=?1", [id], |r| r.get(0)).optional()?)
     }
+    /// 10 December 2026 (reliability item 7): conversations that have not changed
+    /// since `cutoff` (RFC 3339, the same millisecond form every session write
+    /// uses) and have no turn running. The daemon closes their provider handles
+    /// after the idle limit; the row keeps its words and provider session, so the
+    /// next prompt resumes it.
+    pub fn session_ids_idle_before(&self, cutoff: &str) -> Result<Vec<String>, StorageError> {
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        let mut q = c.prepare(
+            "SELECT id FROM sessions WHERE archived=0 AND state IN ('idle','closed','error','failed','completed','cancelled','limited') AND updated_at < ?1 ORDER BY updated_at",
+        )?;
+        let ids = q.query_map([cutoff], |r| r.get(0))?.collect::<Result<Vec<_>, _>>()?;
+        Ok(ids)
+    }
+
     /// The few session fields the recovery hooks decide with. Reading them must
     /// not load the conversation: a turn-end hook asks only what kind of session
     /// this is, which provider runs it and whether it is archived. The scalar
@@ -7330,9 +7496,10 @@ impl Storage {
                 },
                 failure_class.filter(|class| matches!(*class, "provider_error" | "permission_denied" | "cancelled" | "timeout" | "budget_stop" | "config_unsupported" | "other")),
                 // `failure_class_v2` has no CHECK constraint, so the classes
-                // added after the original column (`context`, and the
-                // `unauthenticated` class for an expired CLI sign-in) live here.
-                failure_class.filter(|class| matches!(*class, "context" | "unauthenticated"))
+                // added after the original column (`context`, the
+                // `unauthenticated` class for an expired CLI sign-in, and
+                // `process_error` for a provider process that died) live here.
+                failure_class.filter(|class| matches!(*class, "context" | "unauthenticated" | "process_error"))
             ],
         )?;
         if matches!(state, "completed" | "error" | "cancelled") {
@@ -7415,6 +7582,25 @@ impl Storage {
         };
         let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
         let started_at = existing["startedAt"].as_str().map(str::to_owned).unwrap_or_else(|| now.clone());
+        // A step cannot still be running once its turn has ended. Antigravity
+        // reports tool updates after its early end_turn, and its sub-agent rows
+        // can name a turn that has already finished, so a sweep that only sees
+        // the rows open at the instant the turn ends misses them (11 December 2026).
+        let state: &str = if matches!(state, "completed" | "failed" | "error" | "cancelled") {
+            state
+        } else if let Some(turn_id) = turn {
+            let ended: Option<String> = c
+                .query_row("SELECT state FROM turns WHERE id=?1", [turn_id], |row| row.get(0))
+                .optional()?;
+            match ended.as_deref() {
+                Some("completed") => "completed",
+                Some("cancelled") => "cancelled",
+                Some("error" | "failed") => "failed",
+                _ => state,
+            }
+        } else {
+            state
+        };
         let mut detail = existing["detail"].as_object().cloned().unwrap_or_default();
         if let Value::Object(mut fresh) = tool_detail(kind, raw) {
             if let Some(delta) = raw["outputDelta"].as_str() {
@@ -8163,34 +8349,132 @@ impl Storage {
             v["partial"] = json!(true);
             return Ok(v);
         }
-        let mut turns=query_jsons(c,"SELECT json_object('id',t.id,'state',t.state,'createdAt',t.created_at,'completedAt',t.completed_at,'recoveryHandled',json(CASE WHEN json_extract(t.data,'$.recoveryHandled')=1 THEN 'true' ELSE 'false' END),'failureClass',COALESCE(t.failure_class_v2,t.failure_class),'failureMessage',CASE COALESCE(t.failure_class_v2,t.failure_class) WHEN 'context' THEN 'Context window is full. Start a new conversation.' WHEN 'timeout' THEN 'The provider stopped making progress before the turn completed.' WHEN 'permission_denied' THEN 'A required permission was denied.' WHEN 'cancelled' THEN 'The turn was cancelled.' WHEN 'budget_stop' THEN 'The turn stopped because an applicable budget was reached.' WHEN 'config_unsupported' THEN 'Requested execution settings were unsupported.' WHEN 'provider_error' THEN 'The provider reported a turn error.' WHEN 'other' THEN 'The turn could not be completed.' ELSE NULL END,'delivery',json_extract(t.data,'$.delivery'),'plan',json(json_extract(t.data,'$.plan'))) FROM turns t WHERE t.session_id=?1 ORDER BY t.created_at",id)?;
-        // A failed turn's detail, one turn at a time with the turn id as a bound
-        // value. Written as a correlated subquery inside the statement above,
-        // SQLite cannot seek the partial `idx_app_events_turn_error` index for it
-        // and scans the whole event log once per turn: measured at 74 ms a turn,
-        // 12.3 s for the log's 167 turns, and that was the real reason opening a
-        // conversation cost 250 to 400 ms while every statement measured under
-        // 10 ms (2026-11-01). The same lookup with the id bound uses the index
-        // (SEARCH … USING INDEX) and costs about 0.01 ms.
-        {
-            let mut detail = c.prepare("SELECT json_extract(payload,'$.detail') FROM app_events WHERE event_type='turn.error' AND json_valid(payload) AND json_extract(payload,'$.turnId')=?1 ORDER BY sequence DESC LIMIT 1")?;
-            for turn in turns.iter_mut() {
-                let turn_id = turn["id"].as_str().unwrap_or("").to_owned();
-                let raw: Option<String> = detail.query_row([&turn_id], |row| row.get::<_, Option<String>>(0)).optional()?.flatten();
-                turn["detail"] = match raw {
-                    // `json_object` used to embed this column, so valid JSON text
-                    // came back as a value and anything else as a string.
-                    Some(text) => serde_json::from_str(&text).unwrap_or(Value::String(text)),
-                    None => Value::Null,
-                };
-            }
-        }
+        let turns = turns_with_errors(c, id)?;
         let msgs=query_jsons(c,SESSION_MESSAGES_SQL,id)?;
         v["turns"] = json!(turns);
         v["messages"] = json!(msgs);
-        v["tools"] = json!(query_jsons(c,"SELECT json_object('id',id,'sessionId',session_id,'turnId',turn_id,'kind',json_extract(data,'$.kind'),'title',json_extract(data,'$.title'),'state',state,'startedAt',json_extract(data,'$.startedAt'),'completedAt',json_extract(data,'$.completedAt'),'parentToolCallId',json_extract(data,'$.parentToolCallId'),'detail',json(COALESCE(json_extract(data,'$.detail'),'{}'))) FROM tool_calls WHERE session_id=?1 ORDER BY rowid",id)?);
-        v["files"] = json!(query_jsons(c,"SELECT json_object('id',id,'turnId',turn_id,'path',path,'createdAt',json_extract(data,'$.createdAt'),'detail',json(COALESCE(json_extract(data,'$.detail'),'{}'))) FROM file_changes WHERE session_id=?1 ORDER BY rowid",id)?);
+        v["tools"] = json!(query_jsons(c, &format!("{TOOL_ROWS_SQL} ORDER BY rowid"), id)?);
+        v["files"] = json!(query_jsons(c, &format!("{FILE_ROWS_SQL} ORDER BY rowid"), id)?);
         Ok(v)
+    }
+
+    /// One bounded page of a conversation, for a window that mounts a page, not
+    /// a whole transcript (T3 Code numbers 48472 and 48506, December 2026).
+    ///
+    /// The newest `limit` messages, or the newest `limit` before `before`, with
+    /// `messagesTruncated` and `messagesCursor` telling the caller whether there
+    /// is more and where to resume. The turns, tool rows and file rows of the
+    /// page's own turns come with it; older ones are left out and marked. A
+    /// settled tool row keeps its title, kind, state and times but not its
+    /// `detail` (marked `detailOmitted`), unless `tool_detail` is set: that is
+    /// what `tool.detail` is for.
+    pub fn session_detail_page(&self, id: &str, before: Option<&str>, limit: usize, tool_detail: bool) -> Result<Value, StorageError> {
+        self.read_in(&self.detail_conn, |c| self.session_page_parts(c, id, before, limit, tool_detail))
+    }
+
+    fn session_page_parts(&self, c: &Connection, id: &str, before: Option<&str>, limit: usize, tool_detail: bool) -> Result<Value, StorageError> {
+        let mut v = session_row_locked(c, id)?;
+        let limit = limit.max(1);
+        let wanted = limit.saturating_add(1);
+        let rows = match before {
+            Some(cursor) => {
+                let sequence: Option<i64> = c.query_row("SELECT sequence FROM messages WHERE session_id=?1 AND id=?2", rusqlite::params![id, cursor], |row| row.get(0)).optional()?;
+                let sequence = sequence.ok_or(StorageError::MessageCursorNotFound)?;
+                let sql = SESSION_MESSAGES_SQL.replace("ORDER BY sequence", "AND sequence < ?2 ORDER BY sequence DESC LIMIT ?3");
+                let mut statement = c.prepare(&sql)?;
+                let found = statement.query_map(rusqlite::params![id, sequence, wanted as i64], |row| row.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()?;
+                found
+            }
+            None => {
+                let sql = SESSION_MESSAGES_SQL.replace("ORDER BY sequence", "ORDER BY sequence DESC LIMIT ?2");
+                let mut statement = c.prepare(&sql)?;
+                let found = statement.query_map(rusqlite::params![id, wanted as i64], |row| row.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()?;
+                found
+            }
+        };
+        let mut messages = rows.into_iter().map(|text| Ok(serde_json::from_str::<Value>(&text)?)).collect::<Result<Vec<_>, StorageError>>()?;
+        let more = messages.len() > limit;
+        if more { messages.truncate(limit); }
+        messages.reverse();
+        if more {
+            v["messagesTruncated"] = json!(true);
+            v["messagesCursor"] = messages.first().and_then(|message| message.get("id")).cloned().unwrap_or(Value::Null);
+        }
+        v["messages"] = json!(messages);
+        // The page's own turns. A record with no turn id on either side (an
+        // imported conversation) cannot be windowed, so it keeps everything.
+        let kept_turns = messages.iter().filter_map(|message| message.get("turnId").and_then(Value::as_str)).filter(|turn| !turn.is_empty()).map(str::to_owned).collect::<std::collections::BTreeSet<_>>();
+        let windowed = !kept_turns.is_empty();
+        let mut turns = turns_with_errors(c, id)?;
+        if windowed {
+            if let Some(first) = turns.iter().position(|turn| turn["id"].as_str().is_some_and(|turn_id| kept_turns.contains(turn_id))) {
+                if first > 0 {
+                    turns.drain(..first);
+                    v["turnsTruncated"] = json!(true);
+                }
+            }
+        }
+        v["turns"] = json!(turns);
+        let (tools_sql, files_sql) = if windowed {
+            v["toolsTruncated"] = json!(true);
+            v["filesTruncated"] = json!(true);
+            (format!("{TOOL_ROWS_SQL} AND turn_id IN (SELECT value FROM json_each(?2)) ORDER BY rowid"), format!("{FILE_ROWS_SQL} AND turn_id IN (SELECT value FROM json_each(?2)) ORDER BY rowid"))
+        } else {
+            (format!("{TOOL_ROWS_SQL} ORDER BY rowid"), format!("{FILE_ROWS_SQL} ORDER BY rowid"))
+        };
+        let keep = serde_json::to_string(&kept_turns)?;
+        let mut tools = if windowed {
+            let mut statement = c.prepare(&tools_sql)?;
+            let found = statement.query_map(rusqlite::params![id, &keep], |row| row.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+            found
+        } else {
+            let mut statement = c.prepare(&tools_sql)?;
+            let found = statement.query_map([id], |row| row.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+            found
+        };
+        let mut tool_values = tools.drain(..).map(|text| Ok(serde_json::from_str::<Value>(&text)?)).collect::<Result<Vec<_>, StorageError>>()?;
+        if !tool_detail {
+            for tool in tool_values.iter_mut() {
+                let running = matches!(tool["state"].as_str(), Some("running" | "started" | "working" | "in_progress"));
+                if running { continue; }
+                if let Some(object) = tool.as_object_mut() {
+                    if let Some(detail) = object.remove("detail") {
+                        // A short preview keeps what the collapsed row reads (its
+                        // sentence, tool, category, sub-agent group and short input
+                        // fields); the body waits for an expand.
+                        let preview = tool_detail_preview(&detail);
+                        if !preview.is_empty() { object.insert("detailPreview".to_owned(), Value::Object(preview)); }
+                        object.insert("detailOmitted".to_owned(), json!(true));
+                    }
+                }
+            }
+        }
+        v["tools"] = json!(tool_values);
+        let mut files = if windowed {
+            let mut statement = c.prepare(&files_sql)?;
+            let found = statement.query_map(rusqlite::params![id, &keep], |row| row.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+            found
+        } else {
+            let mut statement = c.prepare(&files_sql)?;
+            let found = statement.query_map([id], |row| row.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+            found
+        };
+        v["files"] = json!(files.drain(..).map(|text| Ok(serde_json::from_str::<Value>(&text)?)).collect::<Result<Vec<_>, StorageError>>()?);
+        Ok(v)
+    }
+
+    /// One tool call's stored `detail`, for a row a bounded page sent without it.
+    pub fn tool_detail(&self, session_id: &str, tool_call_id: &str) -> Result<Value, StorageError> {
+        self.read_in(&self.read_conn, |c| {
+            let raw: Option<String> = c.query_row(
+                "SELECT json(COALESCE(json_extract(data,'$.detail'),'{}')) FROM tool_calls WHERE session_id=?1 AND id=?2",
+                rusqlite::params![session_id, tool_call_id],
+                |row| row.get(0),
+            ).optional()?;
+            Ok(serde_json::from_str(&raw.ok_or(StorageError::ToolNotFound)?)?)
+        })
     }
     #[cfg(test)]
     fn budget_list_locked(&self, c: &Connection) -> Result<Value, StorageError> {
@@ -8947,6 +9231,76 @@ fn valid_usage_tip_dismissals(value: &Value) -> bool {
 
 /// One conversation's messages, oldest first, as the session DTO carries them.
 const SESSION_MESSAGES_SQL: &str = "SELECT json_object('id',id,'turnId',turn_id,'sequence',sequence,'role',role,'content',content,'createdAt',created_at,'attachments',json_extract(data,'$.attachments'),'meta',json_extract(data,'$.meta'),'references',json_extract(data,'$.references'),'reactions',json(COALESCE((SELECT json_group_array(emoji) FROM (SELECT emoji FROM message_reactions mr WHERE mr.session_id=messages.session_id AND mr.message_id=messages.id ORDER BY CASE emoji WHEN '👍' THEN 0 WHEN '👎' THEN 1 WHEN '❤️' THEN 2 WHEN '😂' THEN 3 WHEN '🎉' THEN 4 ELSE 5 END)), '[]'))) FROM messages WHERE session_id=?1 ORDER BY sequence";
+/// One conversation's turns, oldest first, with the failure a turn's own event recorded.
+const SESSION_TURNS_SQL: &str = "SELECT json_object('id',t.id,'state',t.state,'createdAt',t.created_at,'completedAt',t.completed_at,'recoveryHandled',json(CASE WHEN json_extract(t.data,'$.recoveryHandled')=1 THEN 'true' ELSE 'false' END),'failureClass',COALESCE(t.failure_class_v2,t.failure_class),'failureMessage',CASE COALESCE(t.failure_class_v2,t.failure_class) WHEN 'context' THEN 'Context window is full. Start a new conversation.' WHEN 'timeout' THEN 'The provider stopped making progress before the turn completed.' WHEN 'permission_denied' THEN 'A required permission was denied.' WHEN 'cancelled' THEN 'The turn was cancelled.' WHEN 'budget_stop' THEN 'The turn stopped because an applicable budget was reached.' WHEN 'config_unsupported' THEN 'Requested execution settings were unsupported.' WHEN 'provider_error' THEN 'The provider reported a turn error.' WHEN 'process_error' THEN 'The coding agent stopped unexpectedly.' WHEN 'other' THEN 'The turn could not be completed.' ELSE NULL END,'delivery',json_extract(t.data,'$.delivery'),'plan',json(json_extract(t.data,'$.plan'))) FROM turns t WHERE t.session_id=?1 ORDER BY t.created_at";
+/// One conversation's tool rows, oldest first; a bounded page appends its own turn filter.
+const TOOL_ROWS_SQL: &str = "SELECT json_object('id',id,'sessionId',session_id,'turnId',turn_id,'kind',json_extract(data,'$.kind'),'title',json_extract(data,'$.title'),'state',state,'startedAt',json_extract(data,'$.startedAt'),'completedAt',json_extract(data,'$.completedAt'),'parentToolCallId',json_extract(data,'$.parentToolCallId'),'detail',json(COALESCE(json_extract(data,'$.detail'),'{}'))) FROM tool_calls WHERE session_id=?1";
+/// One conversation's file changes, oldest first.
+const FILE_ROWS_SQL: &str = "SELECT json_object('id',id,'turnId',turn_id,'path',path,'createdAt',json_extract(data,'$.createdAt'),'detail',json(COALESCE(json_extract(data,'$.detail'),'{}'))) FROM file_changes WHERE session_id=?1";
+
+/// The longest text a tool row's preview keeps from its stored detail.
+const TOOL_PREVIEW_TEXT: usize = 400;
+
+/// What a collapsed tool row reads from its detail, without the body: the
+/// window's sentence, tool name, category and sub-agent group come from `label`,
+/// `tool`, `kind`, `subagent` and short input fields (a command, a path, a
+/// query). Long text is cut, and only short scalar input fields are kept, so an
+/// edit's content or a command's output never rides along.
+fn tool_detail_preview(detail: &Value) -> serde_json::Map<String, Value> {
+    let short = |value: &Value| -> Option<Value> {
+        match value {
+            Value::String(text) => Some(Value::String(text.chars().take(TOOL_PREVIEW_TEXT).collect())),
+            Value::Number(_) | Value::Bool(_) => Some(value.clone()),
+            _ => None,
+        }
+    };
+    let mut preview = serde_json::Map::new();
+    let Some(detail) = detail.as_object() else { return preview };
+    for key in ["label", "tool", "kind", "command", "path", "query", "url", "pattern"] {
+        if let Some(value) = detail.get(key).and_then(short) { preview.insert(key.to_owned(), value); }
+    }
+    if let Some(subagent) = detail.get("subagent").filter(|value| value.to_string().len() <= 2 * TOOL_PREVIEW_TEXT) {
+        preview.insert("subagent".to_owned(), subagent.clone());
+    }
+    for key in ["input", "arguments"] {
+        let parsed = match detail.get(key) {
+            Some(Value::String(text)) => serde_json::from_str::<Value>(text).ok(),
+            Some(value) => Some(value.clone()),
+            None => None,
+        };
+        if let Some(Value::Object(fields)) = parsed {
+            let kept = fields.iter().filter_map(|(name, value)| short(value).map(|value| (name.clone(), value))).collect::<serde_json::Map<_, _>>();
+            if !kept.is_empty() { preview.insert(key.to_owned(), Value::Object(kept)); }
+        }
+    }
+    preview
+}
+
+/// A conversation's turns with each failed turn's recorded detail.
+///
+/// A failed turn's detail is looked up one turn at a time with the turn id as a
+/// bound value. Written as a correlated subquery inside the statement, SQLite
+/// cannot seek the partial `idx_app_events_turn_error` index for it and scans
+/// the whole event log once per turn: measured at 74 ms a turn, 12.3 s for the
+/// log's 167 turns, and that was the real reason opening a conversation cost
+/// 250 to 400 ms while every statement measured under 10 ms (2026-11-01). The
+/// same lookup with the id bound uses the index (SEARCH … USING INDEX) and
+/// costs about 0.01 ms.
+fn turns_with_errors(c: &Connection, id: &str) -> Result<Vec<Value>, StorageError> {
+    let mut turns = query_jsons(c, SESSION_TURNS_SQL, id)?;
+    let mut detail = c.prepare("SELECT json_extract(payload,'$.detail') FROM app_events WHERE event_type='turn.error' AND json_valid(payload) AND json_extract(payload,'$.turnId')=?1 ORDER BY sequence DESC LIMIT 1")?;
+    for turn in turns.iter_mut() {
+        let turn_id = turn["id"].as_str().unwrap_or("").to_owned();
+        let raw: Option<String> = detail.query_row([&turn_id], |row| row.get::<_, Option<String>>(0)).optional()?.flatten();
+        turn["detail"] = match raw {
+            // `json_object` used to embed this column, so valid JSON text
+            // came back as a value and anything else as a string.
+            Some(text) => serde_json::from_str(&text).unwrap_or(Value::String(text)),
+            None => Value::Null,
+        };
+    }
+    Ok(turns)
+}
 
 /// How far a message search reaches (wave 2, nod idea 7). Every field is
 /// optional; the default is every non-archived conversation.
@@ -13724,6 +14078,83 @@ mod task_ledger_tests {
         ], "the owner's steer sits between the two assistant blocks, and the stored sequences replay that order");
         assert!(before["sequence"].as_i64() < steer["sequence"].as_i64() && steer["sequence"].as_i64() < after["sequence"].as_i64());
     }
+
+    /// Reliability audit, item 9: a backup must be one moment. While another
+    /// thread keeps writing, the copy still opens on its own connection, passes
+    /// SQLite's `PRAGMA integrity_check`, and reads as a whole database.
+    #[test]
+    fn a_snapshot_copy_taken_during_writes_opens_and_passes_integrity_check() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let dir = std::env::temp_dir().join(format!("retinue-snapshot-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let db = Storage::open(dir.join("retinue.db")).unwrap();
+        db.upsert_runtime(&json!({"id":"rt-snap","provider":"codex","status":"online"})).unwrap();
+        let seed = db.agent_create(&json!({"name":"Seed","runtimeId":"rt-snap"})).unwrap().0;
+        let written = AtomicU64::new(0);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                // A bounded writer, so a failing assertion can never leave a thread
+                // spinning and keep the test binary alive for ever.
+                for round in 1..=2_000 {
+                    // One row per write, the shape a turn's write has on a busy machine.
+                    if db.agent_create(&json!({"name": format!("Writer {round}"), "runtimeId": "rt-snap"})).is_ok() {
+                        written.fetch_add(1, Ordering::Relaxed);
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+            });
+            for _ in 0..8 {
+                let snapshot = match db.consistent_snapshot() {
+                    Ok(Some(snapshot)) => snapshot,
+                    Ok(None) => panic!("a file database has a copy"),
+                    Err(error) => panic!("the copy failed: {error}"),
+                };
+                {
+                    let check = rusqlite::Connection::open_with_flags(snapshot.path(), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+                    let integrity: String = check.query_row("PRAGMA integrity_check", [], |r| r.get(0)).unwrap();
+                    assert_eq!(integrity, "ok", "a copy taken during writes passes SQLite's own integrity check");
+                    let tables: i64 = check.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('agents','sessions','settings')", [], |r| r.get(0)).unwrap();
+                    assert_eq!(tables, 3, "the copy holds every table the read needs");
+                }
+                let agents = snapshot.db().agent_list(false, None).unwrap();
+                assert!(agents.iter().any(|agent| agent["id"] == seed["id"]), "the bot from before the writes is in the copy");
+                assert!(agents.iter().all(|agent| agent["name"].as_str().is_some_and(|name| !name.trim().is_empty())), "no half-written bot in the copy");
+                let copy = snapshot.path().to_path_buf();
+                drop(snapshot);
+                assert!(!copy.exists(), "a working copy is removed when the read ends");
+            }
+        });
+        assert!(written.load(Ordering::Relaxed) > 0, "the writer wrote while the copies were taken");
+        drop(db);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Reliability audit, item 10: an import's copy is a verified database file
+    /// under the data folder, and only the three newest are kept.
+    #[test]
+    fn pre_import_copies_are_verified_and_only_the_three_newest_are_kept() {
+        let dir = std::env::temp_dir().join(format!("retinue-pre-import-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let db = Storage::open(dir.join("retinue.db")).unwrap();
+        let copies = (0..5).map(|_| db.pre_import_backup().unwrap().expect("a file database keeps a copy")).collect::<Vec<_>>();
+        for copy in &copies {
+            assert_eq!(copy.parent().unwrap(), dir.join("backups"), "the copy lives under the data folder");
+        }
+        for copy in &copies[2..] {
+            assert!(copy.exists(), "{copy:?} is one of the three newest and stays");
+            let check = rusqlite::Connection::open_with_flags(copy, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            assert_eq!(check.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0)).unwrap(), "ok");
+            let manifest: Value = serde_json::from_slice(&fs::read(copy.with_extension("manifest.json")).unwrap()).unwrap();
+            assert_eq!(manifest["integrity"], "ok", "each copy carries the manifest that recorded the check");
+        }
+        for copy in &copies[..2] {
+            assert!(!copy.exists(), "{copy:?} is older than the three newest and goes");
+            assert!(!copy.with_extension("manifest.json").exists(), "its manifest goes with it");
+        }
+        assert!(Storage::open_in_memory().unwrap().pre_import_backup().unwrap().is_none(), "an in-memory database has no file to copy");
+        drop(db);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
 
 #[cfg(test)]
@@ -13761,3 +14192,115 @@ mod stale_tool_row_tests {
         let _ = fs::remove_dir_all(dir);
     }
 }
+
+#[cfg(test)]
+mod session_page_tests {
+    use super::*;
+
+    /// Six turns of four messages, a completed tool with a detail and a file
+    /// change on each, and one running tool on the newest turn.
+    fn seeded(db: &Storage) {
+        db.create_session("page-store", "rt", "codex", ".", "Long one").unwrap();
+        for turn in 0..6 {
+            let turn_id = format!("turn-{turn}");
+            db.create_turn(&turn_id, "page-store").unwrap();
+            for at in 0..4 {
+                db.append_message("page-store", &turn_id, if at % 2 == 0 { "user" } else { "agent" }, &format!("turn {turn} message {at}")).unwrap();
+            }
+            let raw = if turn == 4 {
+                json!({"tool": "Agent", "input": {"subagent_type": "general-purpose", "description": "Count the fixtures"}, "output": "12 fixtures."})
+            } else {
+                json!({"command": format!("cargo test {turn}"), "output": format!("test result: ok ({turn})")})
+            };
+            db.upsert_tool_in_turn("page-store", Some(&turn_id), &format!("tool-{turn}"), "commandExecution", &format!("Ran cargo test {turn}"), "completed", &raw, None).unwrap();
+            db.insert_file_in_turn("page-store", Some(&turn_id), &format!("src/file-{turn}.rs"), &json!({"kind": "update", "diff": format!("@@ -1 +1 @@\n-old {turn}\n+new {turn}")})).unwrap();
+        }
+        db.upsert_tool_in_turn("page-store", Some("turn-5"), "tool-live", "commandExecution", "Ran cargo test live", "running", &json!({"command": "cargo test live", "output": "still running"}), None).unwrap();
+    }
+
+    #[test]
+    fn a_page_keeps_the_newest_messages_its_turns_and_settled_tools_without_detail() {
+        let db = Storage::open_in_memory().unwrap();
+        seeded(&db);
+        let page = db.session_detail_page("page-store", None, 10, false).unwrap();
+        let messages = page["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 10);
+        assert_eq!(messages.last().unwrap()["content"], "turn 5 message 3");
+        assert_eq!(page["messagesTruncated"], json!(true));
+        assert_eq!(page["messagesCursor"], messages[0]["id"], "the cursor is the oldest kept message");
+        assert_eq!(page["turnsTruncated"], json!(true), "older turns were left out");
+        assert!(page["tools"].as_array().unwrap().iter().all(|tool| tool["turnId"] == "turn-5" || tool["turnId"] == "turn-3" || tool["turnId"] == "turn-4"), "only the page's turns: {page}");
+        assert_eq!(page["toolsTruncated"], json!(true));
+        assert_eq!(page["filesTruncated"], json!(true));
+        let completed = page["tools"].as_array().unwrap().iter().find(|tool| tool["id"] == "tool-4").expect("a settled tool on the page");
+        assert!(completed.get("detail").is_none(), "a settled tool's detail is left out: {completed}");
+        assert_eq!(completed["detailOmitted"], json!(true));
+        assert_eq!(completed["title"], "Ran cargo test 4", "the row keeps what it is");
+        let command = page["tools"].as_array().unwrap().iter().find(|tool| tool["id"] == "tool-3").expect("a settled command on the page");
+        assert_eq!(command["detailPreview"]["command"], "cargo test 3", "the collapsed row keeps its command: {command}");
+        assert!(command["detailPreview"].get("output").is_none(), "the output waits for tool.detail");
+        let previewed = page["tools"].as_array().unwrap().iter().find(|tool| tool["id"] == "tool-4").expect("a settled sub-agent row on the page");
+        assert!(previewed.get("detail").is_none());
+        assert_eq!(previewed["detailPreview"]["subagent"]["type"], "general-purpose", "the tiny preview keeps the row's group: {previewed}");
+        let running = page["tools"].as_array().unwrap().iter().find(|tool| tool["id"] == "tool-live").expect("the running tool");
+        assert_eq!(running["detail"]["output"], "still running", "a running turn stays complete");
+        // The full read still carries everything, unchanged.
+        let whole = db.session_detail("page-store").unwrap();
+        assert_eq!(whole["messages"].as_array().unwrap().len(), 24);
+        assert!(whole.get("messagesTruncated").is_none());
+        assert!(whole["tools"].as_array().unwrap().iter().all(|tool| tool.get("detail").is_some()));
+    }
+
+    #[test]
+    fn pages_walk_backwards_until_the_conversation_starts() {
+        let db = Storage::open_in_memory().unwrap();
+        seeded(&db);
+        let newest = db.session_detail_page("page-store", None, 10, false).unwrap();
+        let mut seen = newest["messages"].as_array().unwrap().len();
+        let mut cursor = newest["messagesCursor"].as_str().unwrap().to_owned();
+        let mut pages = 0;
+        loop {
+            let page = db.session_detail_page("page-store", Some(&cursor), 10, false).unwrap();
+            pages += 1;
+            let messages = page["messages"].as_array().unwrap();
+            assert!(messages.iter().all(|message| message["id"] != json!(cursor)), "the cursor itself is not repeated");
+            seen += messages.len();
+            match page["messagesCursor"].as_str() {
+                Some(next) if page["messagesTruncated"] == true => cursor = next.to_owned(),
+                _ => { assert!(page.get("messagesTruncated").is_none(), "the first page has no more: {page}"); break }
+            }
+            assert!(pages < 10, "the walk terminates");
+        }
+        assert_eq!(seen, 24);
+        assert_eq!(db.session_detail_page("page-store", Some("no-such-message"), 10, false).unwrap_err().to_string(), "message cursor not found");
+    }
+
+    #[test]
+    fn a_record_without_turn_ids_keeps_every_row() {
+        let db = Storage::open_in_memory().unwrap();
+        db.create_session("legacy-page", "rt", "codex", ".", "Imported").unwrap();
+        for at in 0..8 {
+            db.append_message("legacy-page", "", "user", &format!("message {at}")).unwrap();
+        }
+        db.upsert_tool("legacy-page", "legacy-tool", "read", "Read", "completed", &json!({"path": "README.md"})).unwrap();
+        let page = db.session_detail_page("legacy-page", None, 3, false).unwrap();
+        assert_eq!(page["messages"].as_array().unwrap().len(), 3);
+        assert_eq!(page["messagesTruncated"], json!(true));
+        assert_eq!(page["tools"].as_array().unwrap().len(), 1, "nothing can be windowed without turn ids");
+        assert!(page.get("toolsTruncated").is_none());
+        assert!(page["turns"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn tool_detail_returns_one_row_and_refuses_another_conversation() {
+        let db = Storage::open_in_memory().unwrap();
+        seeded(&db);
+        let detail = db.tool_detail("page-store", "tool-3").unwrap();
+        assert_eq!(detail["command"], "cargo test 3");
+        assert_eq!(detail["output"], "test result: ok (3)");
+        assert!(db.tool_detail("page-store", "no-such-tool").is_err());
+        db.create_session("other", "rt", "codex", ".", "Other").unwrap();
+        assert!(db.tool_detail("other", "tool-3").is_err(), "the tool call is read inside its own conversation");
+    }
+}
+
