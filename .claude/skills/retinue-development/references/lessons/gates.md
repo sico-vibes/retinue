@@ -4,6 +4,14 @@ Checks and test harnesses, toolchains, CI, the docs build, releases and the site
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-11 · Gates · `tsc -b` in a lane worktree fails on every icon package its branch added, because the `node_modules` junction is the main checkout's
+
+- **Symptom:** `npm run typecheck` in a lane worktree failed with ~150 `TS2307: Cannot find module '@tabler/icons-react/icons/IconUsers'` and then the same for `@phosphor-icons/react/dist/csr/Users`, all inside generated files (`src/ui/icons/*.generated.ts`). Nothing in the diff touched icons.
+- **Cause:** verification.md's junction (`node_modules` → the main checkout's) points at the installed set of *main*, and the branch's `package.json` lists packages main has never installed (`@tabler/icons-react@3.56.0`, `@phosphor-icons/react@2.1.10`, `kubai-icons-react`). The generated icon files exist on the branch; the packages do not exist in the junction.
+- **Fix without touching the main checkout:** `npm pack <pkg>@<version>` in the scratch folder, extract, and copy into the **worktree's** `apps/desktop/node_modules/<pkg>` (TypeScript resolves from the importing file upward, so `apps/desktop/node_modules` wins over the root junction). Three packages, then `npm run typecheck` passes. Do not `npm install` in the worktree root: npm follows the junction and writes into the main checkout.
+- **Avoid:** before reading a typecheck failure in generated files as your own, compare the packages the branch's `package.json` lists with `Test-Path node_modules/<pkg>` at the root and `apps/desktop`.
+
+
 ## 2026-12-04 · Gates · A shell fixture written with CRLF passes on Windows and fails only on CI's Linux job
 
 - **Symptom:** five `signin_tests` failed on CI's `linux` job only (the flow went `failed`/`not_signed_in` at once); every Windows gate was green, so it showed up only after the push, blocking the release build's `require-ci`.

@@ -1,0 +1,14 @@
+.cs-preview { min-height: 100vh; padding: 18px 22px 32px; display: grid; align-content: start; gap: 18px; background: var(--surface-app); }
+.cs-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
+.cs-group { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); font-size: var(--fs-xs); }
+.cs-group[role="group"] { gap: 4px; }
+.cs-note { margin-left: auto; color: var(--text-3); font-size: var(--fs-xs); }
+.cs-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 18px; }
+.cs-slot { width: 280px; display: grid; }
+/* The same card at a sidebar row's text size (the badge is 1.5em, so the cut shrinks with it) and at a heading size. */
+.cs-slot-row { width: 232px; font-size: 12px; }
+.cs-slot-large { width: 340px; font-size: 20px; }
+/* `?fallback`: the rounded card a WebView without `border-shape` paints, drawn here so the demo can show both. The
+   badge returns to its base inset, which is what the base stylesheet gives that browser. */
+:root[data-cs-fallback] .cs-card { border-shape: none; border-radius: var(--corner); }
+:root[data-cs-fallback] .cs-card .cs-badge { top: var(--cs-gap); right: var(--cs-gap); }

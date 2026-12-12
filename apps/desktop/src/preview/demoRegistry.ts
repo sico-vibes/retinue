@@ -392,6 +392,17 @@ export const demoEntries: readonly DemoEntry[] = [
   { id: 'usage-analytics-empty', area: 'Usage and limits', label: 'Usage analytics with no data', url: '/?no-intro&clean&open=usage&analytics=empty' },
   { id: 'usage-analytics-error', area: 'Usage and limits', label: 'Usage analytics could not load', url: '/?no-intro&clean&open=usage&analytics=error' },
   { id: 'project-start-suggestions', area: 'Conversation', label: 'Suggestions for a new project conversation', url: '/?no-intro&clean&scene=empty-conversation' },
+  // The corner status card (lane G8 prototype, 11 December 2026). The card has no host screen yet: these entries open
+  // `corner-status.html`, which draws it in every state and look so the owner can judge the cut before it is adopted.
+  { id: 'corner-status-all', area: 'Corner status (prototype)', label: 'Corner card: every state, Haze dark', url: '/corner-status.html?state=all&style=haze&theme=dark' },
+  { id: 'corner-status-working', area: 'Corner status (prototype)', label: 'Corner card: working', url: '/corner-status.html?state=working&style=haze&theme=dark' },
+  { id: 'corner-status-waiting', area: 'Corner status (prototype)', label: 'Corner card: waiting for you', url: '/corner-status.html?state=waiting&style=haze&theme=dark' },
+  { id: 'corner-status-done', area: 'Corner status (prototype)', label: 'Corner card: done', url: '/corner-status.html?state=done&style=haze&theme=dark' },
+  { id: 'corner-status-error', area: 'Corner status (prototype)', label: 'Corner card: error', url: '/corner-status.html?state=error&style=haze&theme=dark' },
+  { id: 'corner-status-light', area: 'Corner status (prototype)', label: 'Corner card: Haze light', url: '/corner-status.html?state=all&style=haze&theme=light' },
+  { id: 'corner-status-stone', area: 'Corner status (prototype)', label: 'Corner card: Stone dark', url: '/corner-status.html?state=all&style=stone&theme=dark' },
+  { id: 'corner-status-corners', area: 'Corner status (prototype)', label: 'Corner card: flat and round corners', url: '/corner-status.html?state=all&style=haze&theme=dark&corners=2' },
+  { id: 'corner-status-fallback', area: 'Corner status (prototype)', label: 'Corner card: rounded fallback (no border-shape)', url: '/corner-status.html?state=all&style=haze&theme=dark&fallback' },
   ...errorCodes.map((errorCode): DemoEntry => ({ ...live(`error-${errorCode}`, 'Provider errors', errorCode), errorCode })),
   ...GROUPS.flatMap((group) => group.scenarios.map((scenario): DemoEntry => {
     const area = scenario.id === 'main-disconnected' ? 'Connection and service'

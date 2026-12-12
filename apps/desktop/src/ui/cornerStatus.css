@@ -1,0 +1,87 @@
+/* The corner status card (lane G8 prototype, 11 December 2026). One rounded card with a concave notch at its
+   top-right corner, holding the status badge. Haz's polygon: every length comes from the badge (`--cs-check`) and
+   the gap (`--cs-gap`), so the cut grows with the text. The three untouched corners keep `--corner`.
+
+   `border-shape` is understood by WebView2 158 and the preview's Chrome 158; everywhere else the `@supports` block
+   is skipped and the card is a plain `border-radius: var(--corner)` card with the badge sitting in its corner. */
+
+.cs-card {
+  --cs-check: 1.5em;
+  --cs-gap: .35em;
+  --cs-r: calc(var(--cs-check) / 2 + var(--cs-gap));
+  --cs-c: calc(var(--cs-r) * tan(15deg));
+  --cs-e: calc(var(--cs-r) + var(--cs-c));
+  --cs-tone: var(--text-3);
+  --cs-ink: #101010;
+  position: relative;
+  display: grid;
+  gap: .2em;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: .8em 1em .85em;
+  color: var(--text-1);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--corner);
+  background: var(--surface-raised);
+}
+
+@supports (border-shape: polygon(round 8px, 0 0, 100% 0, 100% 100%, 0 100%)) {
+  .cs-card {
+    /* `round var(--corner)` gives the three untouched corners exactly the app's radius, and each point of the notch is
+       clamped by its own short segment, so the bite keeps the polygon's curve. The five points lie on the circle of
+       radius `--cs-r` centred on the card's corner — the same point the badge is centred on — so the bite runs around
+       the badge at `--cs-gap` and meets both edges tangentially. */
+    border-radius: 0;
+    border-shape: polygon(round var(--corner),
+      0 0,
+      calc(100% - var(--cs-r)) 0,
+      calc(100% - var(--cs-r) * .924) calc(var(--cs-r) * .383),
+      calc(100% - var(--cs-r) * .707) calc(var(--cs-r) * .707),
+      calc(100% - var(--cs-r) * .383) calc(var(--cs-r) * .924),
+      100% var(--cs-r),
+      100% 100%,
+      0 100%);
+    /* Half of the badge stands outside the card, inside the bite. A host list must leave that much room around each
+       card (about half the badge), or a clipped parent cuts it off. */
+    .cs-badge { top: calc(var(--cs-check) / -2); right: calc(var(--cs-check) / -2); }
+  }
+}
+
+/* Base: an ordinary corner badge, inside the card. The `@supports` block above centres it on the corner, so a WebView
+   without `border-shape` keeps a clean rounded card instead of a badge hanging off nothing. */
+.cs-badge {
+  position: absolute;
+  top: var(--cs-gap);
+  right: var(--cs-gap);
+  width: var(--cs-check);
+  height: var(--cs-check);
+  display: grid;
+  place-items: center;
+  color: var(--cs-ink);
+  border-radius: min(var(--corner), calc(var(--cs-check) * .32));
+  background: var(--cs-tone);
+}
+
+.cs-head { display: flex; align-items: baseline; gap: .5em; min-width: 0; padding-right: calc(var(--cs-check) + var(--cs-gap)); }
+.cs-name { min-width: 0; overflow: hidden; color: var(--text-1); font-size: var(--fs-sm); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.cs-state { flex: none; color: var(--text-3); font-size: var(--fs-2xs); }
+.cs-detail { min-width: 0; overflow: hidden; padding-right: .5em; color: var(--text-2); font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
+
+.cs-working { --cs-tone: var(--status-working); }
+.cs-waiting { --cs-tone: var(--cs-needs, #4c8dff); }
+.cs-done { --cs-tone: var(--status-success); }
+.cs-error { --cs-tone: var(--status-danger); }
+
+/* Light theme: the badge ink is the raised surface, the tones are darker so white glyphs keep their contrast. */
+:root[data-theme="light"] .cs-card { --cs-ink: #fff; }
+:root[data-theme="light"] .cs-waiting { --cs-tone: #2f6fd0; }
+
+.cs-selected { border-color: var(--text-2); background: var(--surface-selected); }
+.cs-selected .cs-name { font-weight: 650; }
+
+/* Working turns; they are the only motion here, and it stops for reduced motion (the switch, the system, or a
+   device that asks). */
+.cs-working .cs-arc { transform-origin: 10px 10px; animation: cs-turn 1.5s linear infinite; }
+@keyframes cs-turn { to { transform: rotate(360deg); } }
+:root[data-motion="reduced"] .cs-arc { animation: none; }
+@media (prefers-reduced-motion: reduce) { .cs-arc { animation: none; } }

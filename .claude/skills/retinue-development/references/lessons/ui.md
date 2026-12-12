@@ -4,6 +4,16 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-11 · UI · `border-shape` cuts a corner only if the badge is drawn *over* it and every point is recomputed
+
+- **What:** the corner status card prototype (`ui/CornerStatusCard.tsx`, `ui/cornerStatus.css`, `corner-status.html`) after Haz's checkbox-card polygon. Four things had to be true before it looked right, and each cost one screenshot to find.
+- **`border-radius` is ignored on a `border-shape` polygon** (Chrome/WebView2 158): a polygon with `border-radius: var(--corner)` renders square. The radius has to be in the shape: `polygon(round var(--corner), …)`, which rounds *every* vertex, the reflex notch included, and clamps a vertex's radius to its short adjacent segments (the notch keeps its curve).
+- **Per-vertex radii do not exist yet**: `polygon(round 14px at 0 0, …)` fails `CSS.supports` (checked in Chrome 158) and the whole shape is dropped (renders square), so the notch cannot have a different radius from the card's corners.
+- **Haz's five-point notch hides under a circular badge.** With `--r: calc(check/2 + gap)` and `--c: calc(r·tan15°)`, the mouth is `2c ≈ 0.54r` — narrower than the badge, so the card's edge passes under it and the cut is invisible at card size. The fix that shipped: pull the badge **out** until its centre is on the card's corner and cut a quarter circle of radius `--r` from that same corner (five points at 0°, 22.5°, 45°, 67.5°, 90°), so half the badge stands outside the card and the bite is unmistakable. Insetting the badge (`top: var(--cs-gap)`) is the base style, so a WebView without `border-shape` shows an ordinary corner badge.
+- **A circle badge makes the cut invisible** because the two curves are concentric. A rounded-square tile (`border-radius: min(var(--corner), calc(var(--check) * .32))`) shows the gap on its straight sides and matches the "no circles for controls" rule.
+- **How to verify:** `corner-status.html?state=all&style=haze|stone&theme=dark|light&corners=2|24&fallback`, screenshotted with system Chrome 158 (`--headless=new --force-device-scale-factor=2`), which is the same engine as WebView2 158. `&fallback` sets `data-cs-fallback`, and the preview stylesheet drops `border-shape`, so the `@supports` fallback is visible without an old browser.
+
+
 ## 2026-12-11 · UI · A literal backspace inside a regex made every command read as a generic tool
 
 - **Symptom:** `doingNowKind` returned `tool` for a running `commandExecution` tool, so neither `WorkingMark` nor the new thinking loader ever saw `command`; the `read|view` regex beside it never matched either.
