@@ -4,6 +4,25 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-10 · UI · Effects on a late-mounting element must key on the element, not only on the data
+
+- **Symptom:** the first conversation shown after launch opened at its top (`scrollTop 0` of 366 in the preview at 1280x800), so a pending approval card at the bottom was out of sight; switching conversations pinned correctly.
+- **Cause:** the pin `useLayoutEffect` and the pinning `ResizeObserver` in `App.tsx` depended only on the session and its messages. On first load they ran while the launch screen was up and `.message-list` was not mounted (`messageListRef.current` null) and returned early; when the list mounted, none of their dependencies had changed, so they never ran again.
+- **Fix:** a callback ref (`attachMessageList`) keeps `messageListRef` and also stores the node in state (`messageListNode`), which the pin, the resize pin and the scroll-outline measure now list as a dependency.
+- **Avoid:** an effect that reads a ref to an element that can mount later than the data must depend on that element (a callback ref plus state), or it silently skips its one run.
+
+## 2026-12-10 · UI · A coach hint shows only while its anchor can be seen
+
+- **Symptom:** the "Employees can work together" hint hung clipped at the window's top edge once its anchor row had scrolled out of the conversation.
+- **Cause:** `usePresence` in `tour/ContextualHints.tsx` checked that the anchor existed, not that it was visible.
+- **Fix:** `anchorOnScreen` requires the anchor inside the window and, for a conversation row, inside `.message-list`'s visible area. Test: `ContextualHints.mounted.test.tsx`.
+
+## 2026-12-10 · UI · Every WebGL canvas handles a lost context
+
+- **Symptom:** a light square with a broken-image icon on the launch screen.
+- **Cause:** Chromium draws that placeholder for a WebGL canvas whose context was lost and not handled. `MetallicPaint` hid its canvas on `webglcontextlost`; `GradientASCII` (the launch background) did not.
+- **Fix:** `GradientASCII` now prevents the default, stops its loop and hides the canvas on `webglcontextlost`. Verify by calling `WEBGL_lose_context.loseContext()` on the canvas in `/launch-preview.html?fixture=in-progress`. Any new WebGL canvas needs the same handler.
+
 ## 2026-12-04 · UI · A floating card must take the width of the row it sits on
 
 - **Symptom:** the coding-agent updates card (and its "Updated claude and codex." note) was wider than the sidebar's bottom row and ran past the sidebar's edge into the conversations column.

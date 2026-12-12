@@ -519,6 +519,10 @@ export function App() {
   const updatePins = (change: (current: SidebarPins) => SidebarPins) => setPins((current) => { const next = change(current); writePins(next); return next })
   const composerRef = useRef<HTMLTextAreaElement>(null)
   const messageListRef = useRef<HTMLElement>(null)
+  // The list mounts after the launch screen, so effects that pin or measure it also key on the mounted node:
+  // keyed only on the conversation, they ran once against no list and the first conversation opened at its top.
+  const [messageListNode, setMessageListNode] = useState<HTMLElement | null>(null)
+  const attachMessageList = useCallback((node: HTMLElement | null) => { messageListRef.current = node; setMessageListNode(node) }, [])
   /** The outline only appears once the conversation is long enough to scroll. */
   const [conversationScrollable, setConversationScrollable] = useState(false)
   const stickToBottom = useRef(true)
@@ -781,7 +785,7 @@ export function App() {
     observer.observe(list)
     for (const child of Array.from(list.children)) observer.observe(child)
     return () => observer.disconnect()
-  }, [selectedSession?.id, sessionMessages.length])
+  }, [selectedSession?.id, sessionMessages.length, messageListNode])
   const conversationItems = selectedSession ? buildConversationItems(selectedSession) : []
   useEffect(() => {
     if (!stopTarget || selectedSession?.id !== stopTarget.sessionId || selectedSession.partial) return
@@ -1357,7 +1361,7 @@ export function App() {
       return
     }
     if (stickToBottom.current) element.scrollTop = element.scrollHeight
-  }, [selectedSession?.id, selectedSession?.messages, sessionMessages, selectedSession?.tools, selectedSession?.files, selectedSession?.turns, pendingSends, sideSession])
+  }, [selectedSession?.id, selectedSession?.messages, sessionMessages, selectedSession?.tools, selectedSession?.files, selectedSession?.turns, pendingSends, sideSession, messageListNode])
   useEffect(() => { transcriptSessionId.current = selectedSession?.id ?? null }, [selectedSession?.id])
   // While the list is pinned to the bottom, content that grows after the first layout
   // (markdown, images, tool cards, a later page) keeps it there; the owner scrolling
@@ -1369,7 +1373,7 @@ export function App() {
     const observer = new ResizeObserver(pin)
     for (const child of Array.from(list.children)) observer.observe(child)
     return () => observer.disconnect()
-  }, [selectedSession?.id, sessionMessages.length])
+  }, [selectedSession?.id, sessionMessages.length, messageListNode])
   // A jump to a row outside the mounted page mounts the whole conversation first, synchronously (transcriptWindow.ts).
   useEffect(() => onTranscriptShowAll(() => flushSync(() => setTranscriptPage({ id: transcriptSessionId.current, shown: Number.POSITIVE_INFINITY }))), [])
   // Loading an earlier page keeps the rows the owner was reading where they were.
@@ -3494,7 +3498,7 @@ ${fileReferenceText(sentFile)}` : typed
           {!sideSession && <ChangeBanner session={selectedSession} dismissed={reviewDismissals[selectedSession.id] ?? []} onDiff={(path, content) => setDiffViewer({ path, content })} onUndo={(edits, label) => setRevertTarget({ sessionId: selectedSession.id, edits, label })} onDismiss={(ids) => setReviewDismissals((current) => ({ ...current, [selectedSession.id]: [...(current[selectedSession.id] ?? []), ...ids] }))} onNewConversation={() => newSession()} />}
           <div className="conversation-frame">
             {conversationScrollable && <ConversationOutline key={selectedSession.id} sessionId={selectedSession.id} items={outlineItems} />}
-          <section ref={messageListRef} className="message-list" aria-label="Conversation" onScroll={(event) => { const node = event.currentTarget; const gap = node.scrollHeight - node.scrollTop - node.clientHeight; stickToBottom.current = gap < 72; setFarFromBottom((shown) => jumpLatestShown(shown, gap)); if (transcriptStart > 0 && !stickToBottom.current && node.scrollTop < LOAD_EARLIER_WITHIN) loadEarlierRows() }}>
+          <section ref={attachMessageList} className="message-list" aria-label="Conversation" onScroll={(event) => { const node = event.currentTarget; const gap = node.scrollHeight - node.scrollTop - node.clientHeight; stickToBottom.current = gap < 72; setFarFromBottom((shown) => jumpLatestShown(shown, gap)); if (transcriptStart > 0 && !stickToBottom.current && node.scrollTop < LOAD_EARLIER_WITHIN) loadEarlierRows() }}>
             <div className="conversation-layout">
               <div className="chat-column">
               {transcriptStart > 0 && <button type="button" className="link-btn transcript-load-earlier" onClick={loadEarlierRows}>Show earlier messages</button>}

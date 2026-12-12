@@ -15,13 +15,28 @@ const ANCHORS: Record<HintId, string> = {
   'team.first': '.team-chip',
 }
 
-/** Which anchors exist right now, polled twice a second (they come and go with React). */
+/**
+ * Whether an anchor can be seen: inside the window and, for a row in the conversation, inside the list's
+ * scrolled area. A hint whose anchor had scrolled away used to hang at the window's top edge, clipped.
+ */
+export function anchorOnScreen(element: Element | null, viewportHeight = window.innerHeight): boolean {
+  if (!element) return false
+  const box = element.getBoundingClientRect()
+  if (box.width === 0 && box.height === 0) return false
+  if (box.bottom <= 0 || box.top >= viewportHeight) return false
+  const list = element.closest('.message-list')
+  if (!list) return true
+  const area = list.getBoundingClientRect()
+  return box.bottom > area.top && box.top < area.bottom
+}
+
+/** Which anchors are on screen right now, polled twice a second (they come and go with React, and scroll away). */
 function usePresence(enabled: boolean): Record<HintId, boolean> {
   const [present, setPresent] = useState<Record<HintId, boolean>>({ 'approval.first': false, 'plan.first': false, 'context.high': false, 'team.first': false })
   useEffect(() => {
     if (!enabled) return
     const check = () => {
-      const next = Object.fromEntries(HINT_PRIORITY.map((id) => [id, Boolean(document.querySelector(anchorSelector(ANCHORS[id])))])) as Record<HintId, boolean>
+      const next = Object.fromEntries(HINT_PRIORITY.map((id) => [id, anchorOnScreen(document.querySelector(anchorSelector(ANCHORS[id])))])) as Record<HintId, boolean>
       setPresent((previous) => HINT_PRIORITY.every((id) => previous[id] === next[id]) ? previous : next)
     }
     check()
