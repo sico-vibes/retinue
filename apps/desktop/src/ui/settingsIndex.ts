@@ -41,6 +41,7 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { page: 'General', group: 'Usage', label: 'Read sign-ins for usage', keywords: 'usage quota credentials claude opencode limits' },
   { page: 'General', group: 'Editor', label: 'Editor executable', keywords: 'open files vscode notepad' },
   { page: 'Appearance', group: 'Look', label: 'Look', keywords: 'haze stone stone theme style robots characters logos font' },
+  { page: 'Appearance', group: 'Icons', label: 'Icon packs', keywords: 'icons kubai lucide phosphor tabler mixed navigation sidebar animated colour color' },
   { page: 'Appearance', group: 'Colour', label: 'Accent', keywords: 'color highlight primary brand' },
   { page: 'Appearance', group: 'Colour', label: 'Theme', keywords: 'dark light system mode' },
   { page: 'Appearance', group: 'Chat background', label: 'Chat background', keywords: 'image picture wallpaper dither ascii halftone scanlines haze effect' },

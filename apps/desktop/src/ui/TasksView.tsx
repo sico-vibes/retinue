@@ -10,6 +10,7 @@ import { DelegateBoard } from './DelegateBoard'
 import { useDialogAccessibility, useDialogEntered } from './dialogFocus'
 import { Select } from './Select'
 import { SafeMarkdown } from './SafeMarkdown'
+import { FlairBanner } from './FlairBanner'
 import { openSafeLink } from './openSafeLink'
 import { TaskForm } from './TaskForm'
 import { TaskImageStrip } from './TaskImageStrip'
@@ -97,6 +98,7 @@ export function TasksView({ agents, projects, runtimes, connected, onBack, onOpe
     </header>
     <div className="tasks-scroll">
       <div className="tasks-column">
+        <FlairBanner id="tasks-board" drawing="board" tone="green" eyebrow="Tasks" title="Hand work out, watch it land" description="Drag a task onto an employee. Each one runs in its own copy and comes back for your review." />
         {board.error && <p className="tasks-problem" role="alert">{board.error}</p>}
         <div className="tasks-notice" role="status" aria-live="polite">{notice && <span className={`tasks-notice-text ${notice.tone}`}>{notice.text}</span>}</div>
         {!board.loaded && !board.error ? <p className="tasks-loading">Loading tasks…</p> : view === 'kanban' ? <div className="tasks-coming-soon" role="status"><Columns3 size={30} strokeWidth={1.6} aria-hidden="true" /><strong>Kanban board</strong><span>Coming soon</span></div> : view === 'timeline' ? <TaskTimeline tasks={board.tasks} runsByTask={runsByTask} agents={agents} nowMs={nowMs} onOpen={(task) => setOpenId(task.id)} /> : <DelegateBoard tasks={board.tasks} agents={agents} projects={projects} nowMs={nowMs} connected={connected} busy={busy} runtimeName={runtimeName} runtimeProvider={(agent) => runtimes.find((item) => item.id === agent.runtimeId)?.provider} professional={professional} providers={providers} orchestratorId={orchestrator?.id ?? null} onAssignVia={(task, provider) => void assignVia(task, provider)} onAssign={(task, agent) => void assign(task, agent)} onOpen={(task) => setOpenId(task.id)} />}

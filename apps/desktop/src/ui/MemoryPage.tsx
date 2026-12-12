@@ -124,10 +124,10 @@ export function MemoryPage({ agents, projects, enabled, sharedWrites, about, con
     </section>
 
     <section className="memory-about" aria-label="About you">
-      <label className="blob-field"><span>About you<small className={aboutOver ? 'over' : ''}>{aboutDraft.length}/{ABOUT_LIMIT}</small></span>
+      <label className="blob-field"><span>About you<small className={aboutOver ? 'over' : ''}>{aboutDraft.length} / {ABOUT_LIMIT} characters</small></span>
         <textarea rows={4} value={aboutDraft} disabled={!connected} placeholder={`How you like to work, what you are building, anything every ${noun} should know.`} onChange={(event) => setAboutDraft(event.target.value)} />
       </label>
-      <p className="memory-hint">Shared with every {noun}. Changing it starts new conversations with the updated text; a running Codex conversation keeps what it had.</p>
+      <p className="memory-hint">Shared with every {noun}. New conversations use your updated text. Running Codex conversations keep the earlier version.</p>
       <div className="memory-about-actions">
         <button type="button" className="secondary-button small" disabled={!aboutDirty || aboutOver || aboutSaving || !connected} onClick={async () => {
           setAboutSaving(true)
@@ -144,16 +144,16 @@ export function MemoryPage({ agents, projects, enabled, sharedWrites, about, con
       </div>
       {problem && <p className="memory-problem" role="alert">{problem}</p>}
       {records === null && <LoadingBlock label="Loading…" lines={3} />}
-      {records !== null && records.length === 0 && !problem && <EmptyState icon={Brain}>No notes yet. {Nouns} save them as they work once memory is on, or you can add one.</EmptyState>}
+      {records !== null && records.length === 0 && !problem && <EmptyState icon={Brain} title="No notes yet">Select Add note to save something your {nouns} can recall later.</EmptyState>}
       {review.length > 0 && <>
-        <h3 className="memory-heading">Needs your review <b>{review.length}</b></h3>
+        <h3 className="memory-heading">Needs your review <b>{review.length} {review.length === 1 ? 'note' : 'notes'}</b></h3>
         <ul className="memory-list">{review.map(row)}</ul>
       </>}
       {rest.length > 0 && <>
         {review.length > 0 && <h3 className="memory-heading">Saved notes</h3>}
         <ul className="memory-list">{rest.map(row)}</ul>
       </>}
-      {records !== null && records.length > 0 && visible.length === 0 && <p className="memory-empty">No notes match that search.</p>}
+      {records !== null && records.length > 0 && visible.length === 0 && <p className="memory-empty" role="status">No notes match. Try a different search or clear the field.</p>}
     </section>
 
     {editing && <NoteEditor
@@ -219,8 +219,8 @@ function NoteEditor({ existing, agents, projects, onClose, onSave }: {
   return <div className={`sheet-backdrop blob-dialog-backdrop ${entered ? 'is-entered' : ''}`}>
     <section ref={ref} className="blob-dialog memory-dialog" role="dialog" aria-modal="true" aria-labelledby="memory-dialog-title" tabIndex={-1}>
       <h2 id="memory-dialog-title">{existing ? 'Edit note' : 'Add a note'}</h2>
-      <label className="blob-field"><span>Title<small className={title.length > TITLE_LIMIT ? 'over' : ''}>{title.length}/{TITLE_LIMIT}</small></span><input data-dialog-initial-focus value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Prefers tabs over spaces" /></label>
-      <label className="blob-field"><span>Note<small className={body.length > BODY_LIMIT ? 'over' : ''}>{body.length}/{BODY_LIMIT}</small></span><textarea rows={4} value={body} onChange={(event) => setBody(event.target.value)} placeholder={`Short and specific. ${Nouns} will rely on this.`} /></label>
+      <label className="blob-field"><span>Title<small className={title.length > TITLE_LIMIT ? 'over' : ''}>{title.length} / {TITLE_LIMIT} characters</small></span><input data-dialog-initial-focus value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Prefers tabs over spaces" /></label>
+      <label className="blob-field"><span>Note<small className={body.length > BODY_LIMIT ? 'over' : ''}>{body.length} / {BODY_LIMIT} characters</small></span><textarea rows={4} value={body} onChange={(event) => setBody(event.target.value)} placeholder={`Short and specific. ${Nouns} will rely on this.`} /></label>
       <div className="memory-fields">
         <div className="blob-field"><span>Kind</span><Select ariaLabel="Kind" variant="field" value={kind} onChange={(value) => setKind(value as MemoryRecord['kind'])} options={KINDS} /></div>
         <div className="blob-field"><span>Who can use it</span>

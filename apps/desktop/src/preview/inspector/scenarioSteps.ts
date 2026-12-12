@@ -40,6 +40,13 @@ export async function runSteps(doc: () => Document | null, steps: readonly Step[
       if (!element || !win) return `no paste target ${step.paste}`
       element.focus()
       element.dispatchEvent(new win.ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: new win.DataTransfer() }))
+    } else if ('press' in step) {
+      const [selector, key] = step.press
+      const element = await until(() => doc()?.querySelector<HTMLElement>(selector), 8000)
+      const win = element?.ownerDocument.defaultView
+      if (!element || !win) return `no keyboard target ${selector}`
+      element.focus()
+      element.dispatchEvent(new win.KeyboardEvent('keydown', { ...key, bubbles: true, cancelable: true }))
     } else if ('hover' in step) {
       const element = await until(() => doc()?.querySelector<HTMLElement>(step.hover), 8000)
       if (!element) return `no element ${step.hover}`

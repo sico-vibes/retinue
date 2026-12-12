@@ -1,0 +1,42 @@
+{
+  "format": "retinue-theme",
+  "version": 1,
+  "id": "library",
+  "name": "Library",
+  "author": "Retinue, after UI Library (uilibrary.dev, MIT)",
+  "description": "Ink on soft fills, half-pixel edges and spring motion, drawn from UI Library's free components.",
+  "experimental": true,
+  "base": "stone",
+  "kit": "uilibrary",
+  "tokens": {
+    "both": {
+      "surface-app": "var(--ul-bg)",
+      "surface-sidebar": "var(--ul-bg)",
+      "surface-panel": "var(--ul-surface)",
+      "surface-raised": "var(--ul-surface)",
+      "surface-overlay": "var(--ul-surface)",
+      "surface-input": "var(--ul-field)",
+      "surface-hover": "var(--ul-accent-soft)",
+      "surface-selected": "var(--ul-surface-2)",
+      "surface-selected-strong": "var(--ul-surface-3)",
+      "surface-subtle": "var(--ul-surface-2)",
+      "surface-disabled": "var(--ul-surface-2)",
+      "surface-primary-hover": "color-mix(in oklab, var(--ul-accent) 86%, var(--ul-bg))",
+      "surface-danger": "var(--ul-danger-soft)",
+      "surface-toggle-off": "var(--ul-fg-3)",
+      "surface-toggle-knob": "var(--ul-raised)",
+      "text-1": "var(--ul-fg)",
+      "text-2": "var(--ul-fg-2)",
+      "text-3": "var(--ul-fg-3)",
+      "text-inverse": "var(--ul-accent-fg)",
+      "line": "var(--ul-line)",
+      "line-soft": "var(--ul-line)",
+      "line-strong": "var(--ul-line-strong)",
+      "status-danger": "var(--ul-danger)",
+      "status-danger-text": "var(--ul-danger)",
+      "status-success": "var(--ul-success)",
+      "shadow-pop": "var(--ul-shadow-2)"
+    }
+  },
+  "defaults": { "corners": 10, "font": "geist", "monoFont": "geist-mono", "motion": "default" }
+}

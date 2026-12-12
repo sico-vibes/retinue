@@ -13,6 +13,8 @@ import { projectMatches, sideTitle } from './teamSelectors'
 import { useEntityNoun } from './vocabulary'
 import { FileMentionOptions, type FileMatch } from './ProjectSearch'
 import { ProjectIcon } from './ProjectIcon'
+import { useThemePacks } from './themePacks'
+import { QuestionStepper, stepperCanAsk } from './QuestionStepper'
 
 export function MiniBlob({ agent, name, size = 18 }: { agent: Agent | null | undefined; name: string; size?: number }) {
   const who = usePeerIdentity(agent, name)
@@ -268,7 +270,9 @@ export function QuestionCard({ request, onAnswer, onDismiss }: { request: Permis
   const [sending, setSending] = useState(false)
   const rootRef = useRef<HTMLElement>(null)
   useEffect(() => { rootRef.current?.querySelector<HTMLButtonElement>('.question-option')?.focus({ preventScroll: true }) }, [request.id])
+  const { active: themed } = useThemePacks()
   const single = questions.length === 1 && !questions[0].multiSelect
+  if (themed && stepperCanAsk(questions)) return <QuestionStepper questions={questions} title={request.title} onAnswer={onAnswer} onDismiss={onDismiss} />
   const submit = async (next: Record<string, string[]>) => {
     if (sending) return
     setSending(true)

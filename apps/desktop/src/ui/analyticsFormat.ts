@@ -218,11 +218,30 @@ export interface ChartRectModel extends ChartBarModel {
   height: number
 }
 
-export function chartRects(bars: readonly ChartBarModel[], width = 640, height = 160): ChartRectModel[] {
+/**
+ * A value axis for the bars (owner, 10 December 2026: a lone "400" beside the chart said nothing): a rounded top at or
+ * above the highest bar and evenly spaced ticks from 0 to it, on steps of 1, 2, 2.5 or 5 times a power of ten.
+ */
+export function chartScale(bars: readonly ChartBarModel[], count = 4): { top: number; ticks: number[] } {
+  const peak = bars.reduce((max, bar) => bar.value !== null && bar.value > max ? bar.value : max, 0)
+  if (peak <= 0) return { top: 0, ticks: [0] }
+  const rough = peak / count
+  const power = 10 ** Math.floor(Math.log10(rough))
+  const step = ([1, 2, 2.5, 5, 10].find((factor) => factor * power >= rough) ?? 10) * power
+  const top = Math.ceil(peak / step - 1e-9) * step
+  return { top, ticks: Array.from({ length: Math.round(top / step) + 1 }, (_, index) => index * step) }
+}
+
+/** Where a value sits on the chart, measured from the top, for the bars and the gridlines alike. */
+export function chartY(value: number, top: number, height: number): number {
+  return top > 0 ? height - value / top * (height - 8) : height
+}
+
+export function chartRects(bars: readonly ChartBarModel[], width = 640, height = 160, scaleTop?: number): ChartRectModel[] {
   if (!bars.length) return []
   const slot = width / bars.length
   const barWidth = Math.min(28, Math.max(2, slot * 0.62))
-  const peak = bars.reduce((max, bar) => bar.value !== null && bar.value > max ? bar.value : max, 0)
+  const peak = scaleTop ?? bars.reduce((max, bar) => bar.value !== null && bar.value > max ? bar.value : max, 0)
   const plot = height - 8
   return bars.map((bar, index) => {
     const x = index * slot + (slot - barWidth) / 2

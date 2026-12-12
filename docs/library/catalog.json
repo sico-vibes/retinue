@@ -1,8 +1,8 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "7476d6b6",
-  "documentCount": 526,
+  "revision": "318f2242",
+  "documentCount": 532,
   "assets": [
     {
       "source": "scripts/docs-library.mjs",
@@ -1291,7 +1291,7 @@
       "title": "Settings",
       "section": "Permissions & appearance",
       "status": "Reference",
-      "sha256": "4c0548e592974623ccc14aa52bfc9fe737282c872be49c579cb41cfbd0fd4d89",
+      "sha256": "11981b1eace6be5c0b76aa77713ab83514f1fcd8d657bd5613309d98e1ee1d99",
       "headings": [
         {
           "id": "purpose",
@@ -4116,6 +4116,15 @@
       ]
     },
     {
+      "id": "repository/apps/desktop/src/ui/kits/amicro/thinking-loaders/LICENSE",
+      "source": "apps/desktop/src/ui/kits/amicro/thinking-loaders/LICENSE.md",
+      "title": "Amicro loaders",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "cff4701c344629c960f0bb3c8a27f2b351b928c13de4de00fec72737b9130dde",
+      "headings": []
+    },
+    {
       "id": "project/research/usage-2026-12/antigravity",
       "source": "docs/research/usage-2026-12/antigravity.md",
       "title": "Antigravity usage limits in T3 Code",
@@ -4850,6 +4859,15 @@
       ]
     },
     {
+      "id": "repository/apps/desktop/src/ui/kits/designme/LICENSE",
+      "source": "apps/desktop/src/ui/kits/designme/LICENSE.md",
+      "title": "designme.dev components",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "72fed4984fc88cd3c6d4101a55874b738d8441495a1b9a3a45d3e5d9b3b960e0",
+      "headings": []
+    },
+    {
       "id": "project/STYLE",
       "source": "docs/STYLE.md",
       "title": "Documentation style guide",
@@ -5370,6 +5388,41 @@
         {
           "id": "7-sources",
           "text": "7. Sources",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "repository/apps/desktop/src/ui/icons/LICENSE",
+      "source": "apps/desktop/src/ui/icons/LICENSE.md",
+      "title": "Icon pack notices",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "078f09b5f0a678929f4686c9de602f7c232022d0a51179b05d51cf0e4bf99c4f",
+      "headings": [
+        {
+          "id": "lucide",
+          "text": "Lucide",
+          "level": 2
+        },
+        {
+          "id": "kubai-icons-and-kubai-react",
+          "text": "Kubai Icons and Kubai React",
+          "level": 2
+        },
+        {
+          "id": "phosphor-icons",
+          "text": "Phosphor Icons",
+          "level": 2
+        },
+        {
+          "id": "tabler-icons-and-tabler-react",
+          "text": "Tabler Icons and Tabler React",
+          "level": 2
+        },
+        {
+          "id": "feather",
+          "text": "Feather",
           "level": 2
         }
       ]
@@ -8637,7 +8690,7 @@
       "title": "Retinue collaboration instructions",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "2e9d0a0eec50b88190381d4a3b794c7959aeeb4e5ac0f8739894740632a38774",
+      "sha256": "cde24c9302503225e84c4a1f957a88de6dd5df0d7c8b6294e9e3b8ea2aed8f3c",
       "headings": []
     },
     {
@@ -10861,6 +10914,111 @@
       ]
     },
     {
+      "id": "project/research/thinking-loaders-2026-12/README",
+      "source": "docs/research/thinking-loaders-2026-12/README.md",
+      "title": "Thinking loaders: Claude's animation, Amicro's licence, and two prototypes",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "30922a50086ca84b5d98cacd0f8242814206077d898aefd8b00283b2a389d551",
+      "headings": [
+        {
+          "id": "1-what-the-owner-asked",
+          "text": "1. What the owner asked",
+          "level": 2
+        },
+        {
+          "id": "2-how-claude-animates-thinking",
+          "text": "2. How Claude animates thinking",
+          "level": 2
+        },
+        {
+          "id": "21-the-indicator-itself",
+          "text": "2.1 The indicator itself",
+          "level": 3
+        },
+        {
+          "id": "22-the-terminal-is-a-different-animation",
+          "text": "2.2 The terminal is a different animation",
+          "level": 3
+        },
+        {
+          "id": "23-what-we-take-and-what-we-do-not",
+          "text": "2.3 What we take, and what we do not",
+          "level": 3
+        },
+        {
+          "id": "3-amicros-licence",
+          "text": "3. Amicro's licence",
+          "level": 2
+        },
+        {
+          "id": "4-the-ten-picks",
+          "text": "4. The ten picks",
+          "level": 2
+        },
+        {
+          "id": "5-the-prototype",
+          "text": "5. The prototype",
+          "level": 2
+        },
+        {
+          "id": "51-where-it-draws",
+          "text": "5.1 Where it draws",
+          "level": 3
+        },
+        {
+          "id": "52-mode-a-follows-the-agent",
+          "text": "5.2 Mode A: follows the agent",
+          "level": 3
+        },
+        {
+          "id": "53-mode-b-random-each-prompt",
+          "text": "5.3 Mode B: random each prompt",
+          "level": 3
+        },
+        {
+          "id": "54-the-setting",
+          "text": "5.4 The setting",
+          "level": 3
+        },
+        {
+          "id": "55-reduced-motion-and-tokens",
+          "text": "5.5 Reduced motion and tokens",
+          "level": 3
+        },
+        {
+          "id": "56-a-fix-on-the-way",
+          "text": "5.6 A fix on the way",
+          "level": 3
+        },
+        {
+          "id": "6-screenshots",
+          "text": "6. Screenshots",
+          "level": 2
+        },
+        {
+          "id": "7-demo-entries",
+          "text": "7. Demo entries",
+          "level": 2
+        },
+        {
+          "id": "8-gates",
+          "text": "8. Gates",
+          "level": 2
+        },
+        {
+          "id": "9-skill-updates",
+          "text": "9. Skill updates",
+          "level": 2
+        },
+        {
+          "id": "10-open-questions",
+          "text": "10. Open questions",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "repository/crates/retinue-daemon/src/skills/retinue/tools",
       "source": "crates/retinue-daemon/src/skills/retinue/tools.md",
       "title": "Tools, by who may call them",
@@ -10894,6 +11052,15 @@
           "level": 2
         }
       ]
+    },
+    {
+      "id": "repository/apps/desktop/src/ui/kits/uilibrary/LICENSE",
+      "source": "apps/desktop/src/ui/kits/uilibrary/LICENSE.md",
+      "title": "UI Library (uilibrary.dev): free components",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "df3a23a7790569adcdf43c2d4acc5b7a510414cef88467e2e7c9bd5986fc8904",
+      "headings": []
     },
     {
       "id": "project/reports/wave2-agent",
@@ -12178,6 +12345,15 @@
           "level": 2
         }
       ]
+    },
+    {
+      "id": "project/operations/icon-packs",
+      "source": "docs/operations/icon-packs.md",
+      "title": "Bundled icon packs",
+      "section": "Operations",
+      "status": "Operations",
+      "sha256": "b7153ac0a8afbaad395fca6ddccb6613ca9a12171f7820d86b2ae1627ae4fa23",
+      "headings": []
     },
     {
       "id": "project/operations/code-signing",

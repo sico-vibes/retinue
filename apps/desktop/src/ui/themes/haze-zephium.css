@@ -263,13 +263,13 @@
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-nav button.selected svg { color: var(--text-1); }
 
 /* Groups and rows: a bold heading over an 18px card of 58px rows, divided from 16px in */
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-sheet .settings-group { margin-top: 34px; }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-sheet .settings-group-head { margin: 0 0 10px; padding: 0 16px; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-sheet .settings-group { margin-top: var(--settings-group-margin, 34px); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-sheet .settings-group-head { margin: 0 0 10px; padding: var(--settings-group-head-padding, 0 16px); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-sheet .settings-group-head h3 { color: var(--text-1); font-size: 14px; font-weight: 600; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-sheet .settings-card { border-radius: var(--corner); background: var(--z-surface); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-sheet .settings-row { min-height: 58px; padding: 12px 18px; gap: 24px; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-sheet .settings-row { min-height: 58px; padding: var(--settings-row-padding, 12px 18px); gap: 24px; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-sheet .settings-card > * + * { position: relative; border-top: 0; }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-sheet .settings-card > * + *::before { content: ""; position: absolute; top: 0; left: 16px; right: 0; height: 1px; background: var(--line); pointer-events: none; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-sheet .settings-card > * + *::before { content: ""; position: absolute; top: 0; inset-inline: var(--settings-divider-inset, 16px 0); height: 1px; background: var(--line); pointer-events: none; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-row-title > strong { font-size: 13px; font-weight: 600; color: var(--text-1); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-row-desc { display: block; margin-top: 2px; color: var(--text-2); font-size: 12px; line-height: 1.45; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-intro { margin: 6px 0 0; color: var(--text-2); font-size: 13px; }

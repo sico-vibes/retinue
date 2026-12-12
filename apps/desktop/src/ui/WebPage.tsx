@@ -38,7 +38,8 @@ export function WebPage() {
       const [next, list] = await Promise.all([rpc<WebStatus>('web.status'), rpc<{ sessions: WebSessionRow[] }>('web.sessions.list')])
       setStatus(next)
       setSessions(list.sessions ?? [])
-      setPort(String(next.configuredPort))
+      const shown = next.configuredPort ?? next.port
+      setPort(shown ? String(shown) : '')
     } catch (reason) {
       setProblem(messageOf(reason, 'Retinue Web could not be checked.'))
     }

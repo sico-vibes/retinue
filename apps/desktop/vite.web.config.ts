@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig, type Plugin } from 'vite'
 import { reactWithCompiler } from './vite.react'
+import { lucideAliases } from './src/ui/icons/viteAlias'
 
 const web = (file: string) => fileURLToPath(new URL(`./src/web/${file}`, import.meta.url))
 
@@ -58,6 +59,7 @@ export default defineConfig({
   build: { outDir: 'dist-web', emptyOutDir: true },
   resolve: {
     alias: [
+      ...lucideAliases,
       { find: /^\.\.\/tauri$/, replacement: web('webTauri.ts') },
       { find: /^\.\/tauri$/, replacement: web('webTauri.ts') },
       { find: /^\.\.\/desktopIntegrations$/, replacement: web('webDesktopIntegrations.ts') },

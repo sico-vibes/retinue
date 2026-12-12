@@ -26,6 +26,17 @@
 .settings-page-head { grid-area: head; min-width: 0; padding: 18px 16px 0 32px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; }
 .settings-page-head h2 { margin: 0; font-size: var(--fs-xl); font-weight: 600; }
 .settings-content { grid-area: content; min-width: 0; min-height: 0; padding: 4px 32px 32px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
+.settings-content:is([data-settings-page="Keyboard"], [data-settings-page="Memory"], [data-settings-page="Speech"]) {
+  --text-3: var(--text-2);
+  --settings-error-ink: color-mix(in oklab, var(--status-danger-text) 50%, var(--text-1));
+  --settings-group-margin: 20px;
+  --settings-group-head-padding: 0 16px;
+  --settings-row-padding: 10px;
+  --settings-divider-inset: 0;
+}
+.settings-content:is([data-settings-page="Keyboard"], [data-settings-page="Memory"], [data-settings-page="Speech"]) .settings-card { padding: 6px; }
+.settings-content[data-settings-page="Speech"] > .flair-banner + .settings-group { --settings-group-margin: 6px; }
+.settings-content:is([data-settings-page="Keyboard"], [data-settings-page="Memory"], [data-settings-page="Speech"]) .settings-banner.error { color: var(--settings-error-ink); }
 .settings-loading { min-height: 160px; display: grid; place-items: center; color: var(--text-2); font-size: var(--fs-sm); }
 .settings-intro { margin: 12px 4px 0; color: var(--text-3); font-size: var(--fs-xs); line-height: 1.5; }
 .settings-banner { margin: 10px 0 0; padding: 9px 12px; display: flex; align-items: center; gap: 8px; color: var(--text-2); border-radius: var(--corner); background: var(--surface-raised); font-size: var(--fs-sm); }
@@ -34,8 +45,8 @@
 
 :root[data-theme="light"] .settings-nav { background: var(--surface-sidebar); }
 
-.settings-group { margin-top: 20px; }
-.settings-group-head { min-height: 24px; margin: 0 0 6px; padding: 0 4px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.settings-group { margin-top: var(--settings-group-margin, 20px); }
+.settings-group-head { min-height: 24px; margin: 0 0 6px; padding: var(--settings-group-head-padding, 0 4px); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .settings-group-head h3 { margin: 0; color: var(--text-3); font-size: var(--fs-xs); font-weight: 500; }
 .model-picker-provider { display: inline-flex; align-items: center; gap: 7px; }
 .provider-group-label { display: flex; align-items: center; gap: 7px; }
@@ -62,7 +73,7 @@
 .price-row-menu .menu-item { width: 100%; text-align: left; }
 @media (max-width: 700px) { .price-table-head, .price-table-row { grid-template-columns: minmax(110px, 1.4fr) repeat(4, minmax(54px, 0.65fr)) 28px; gap: 4px; padding-inline: 9px; } .price-rate { font-size: var(--fs-2xs); } }
 .settings-card { overflow: visible; border-radius: var(--corner); background: var(--surface-raised); }
-.settings-row { width: 100%; min-height: 48px; padding: 8px 16px; display: flex; align-items: center; gap: 16px; color: var(--text-1); border: 0; background: transparent; text-align: left; }
+.settings-row { width: 100%; min-height: 48px; padding: var(--settings-row-padding, 8px 16px); display: flex; align-items: center; gap: 16px; color: var(--text-1); border: 0; background: transparent; text-align: left; }
 .settings-card > * + *, .settings-card > [data-settings-about] > * + * { border-top: 1px solid var(--line); }
 .settings-row-copy { min-width: 0; flex: 1; display: grid; gap: 3px; }
 .settings-row-copy strong { overflow: hidden; color: var(--text-1); font-size: var(--fs-sm); font-weight: 400; text-overflow: ellipsis; }
@@ -145,12 +156,23 @@
 /* Speech: shortcut keys, the model in use, download progress. */
 .settings-kbd { min-width: 22px; height: 22px; padding: 0 6px; display: inline-grid; place-items: center; color: var(--text-2); border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: var(--corner); background: var(--surface-subtle); font: 500 var(--fs-2xs) var(--font-sans, system-ui); }
 .settings-kbd + .settings-kbd { margin-left: 4px; }
-.speech-models { display: grid; transition: opacity 160ms ease; }
-.speech-models.muted { opacity: .55; }
-.speech-model-row strong { display: inline-flex; align-items: center; gap: 7px; }
+.speech-models { display: grid; }
+.speech-model-row { align-items: baseline; }
+.speech-model-row + .speech-model-row { border-top: 1px solid var(--line); }
+.speech-model-row .settings-row-copy { grid-template-columns: minmax(0, 1fr) max-content; align-items: baseline; column-gap: 8px; }
+.speech-model-row .settings-row-title { grid-column: 1; grid-row: 1; align-items: baseline; }
+.speech-model-row .settings-row-copy > small:not(.settings-row-desc) { grid-column: 2; grid-row: 1; color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.speech-model-row .settings-row-desc { grid-column: 1 / -1; }
+.speech-model-row strong { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; }
+.speech-model-row .settings-row-control { flex-basis: 104px; align-items: baseline; justify-content: flex-end; }
+.settings-content[data-settings-page="Speech"] :is(.speech-model-row .secondary-button, .settings-row-control .select-trigger):disabled { opacity: 1; color: var(--text-2); background: var(--surface-disabled); }
+.speech-catalog-status { margin: 0; padding: 10px; display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 10px; color: var(--text-2); font-size: var(--fs-sm); }
+.speech-catalog-status p { margin: 0; flex: 1; min-width: 180px; overflow-wrap: anywhere; }
+.speech-catalog-status [role="alert"] { color: var(--settings-error-ink); }
 .speech-model-tag { padding: 1px 6px; color: var(--text-2); border-radius: var(--corner); background: var(--surface-selected); font-size: var(--fs-2xs); font-weight: 500; }
 .speech-model-use { height: 26px; min-width: 64px; padding: 0 10px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; color: var(--text-2); border: 1px solid var(--line-strong); border-radius: var(--corner); background: transparent; font-size: var(--fs-xs); cursor: pointer; }
 .speech-model-use:hover:not(:disabled) { color: var(--text-1); background: var(--surface-hover); }
+.speech-model-use:disabled { opacity: 1; cursor: default; }
 .speech-model-use.on, .speech-model-use.on:disabled { color: var(--text-1); border-color: transparent; background: var(--surface-selected); opacity: 1; cursor: default; }
 .speech-model-use.on svg { color: var(--success-ink, #6fcf97); }
 .speech-model-progress { position: relative; width: 96px; height: 22px; overflow: hidden; display: grid; place-items: center; border-radius: var(--corner); background: var(--surface-subtle); }
