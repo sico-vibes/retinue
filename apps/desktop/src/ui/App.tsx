@@ -102,7 +102,8 @@ import { openSafeLink } from './openSafeLink'
 import { markWhatsNewSeen, readSeenVersion, releaseNotes, shouldShowWhatsNew, WhatsNewDialog } from './WhatsNew'
 import { DiagnosticsDialog } from './DiagnosticsDialog'
 import { ProjectSettingsDialog } from './ProjectSettingsDialog'
-import { composerEnterAction, keysFor, normalizeBindings, normalizeSendShortcut, oppositeKeys, useShortcutActions, type SendShortcut, type ShortcutBindings } from './shortcuts'
+import type { ConversationNavigation } from './sidebarOrder'
+import { mainComposerEnterAction, keysFor, normalizeBindings, normalizeSendShortcut, mainOppositeKeys, useShortcutActions, type SendShortcut, type ShortcutBindings } from './shortcuts'
 import { CompareView, FanoutDialog } from './FanoutCompare'
 import { NewProjectDialog } from './NewProjectDialog'
 import { StaffProjectDialog } from './StaffProjectDialog'
@@ -723,6 +724,8 @@ export function App() {
       ?? sessions.find((session) => session.id === activeSessionId && (!selectedRuntime || session.runtimeId === selectedRuntime.id))
       ?? sessions.filter((session) => session.runtimeId === selectedRuntime?.id && !isSideSession(session)).sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))[0]
       ?? null)
+  const conversationNavigation = useRef<() => ConversationNavigation[]>(null)
+  const sendAndNextPending = useRef(false)
   const selectedSessionIdRef = useRef<string | null>(selectedSession?.id ?? null)
   selectedSessionIdRef.current = selectedSession?.id ?? null
   // The unsent text belongs to the conversation (or to a bot's new-chat draft) it was typed in, and survives navigation, restarts and the companion (draftStore.ts).
@@ -925,10 +928,10 @@ export function App() {
     }
   }, [snapshot, sessions, agents, companion, notificationSettingLoaded, notificationsEnabled, mainAttention])
   const unreadSessionIds = new Set(sessions.filter((session) => isUnread(session, seenSessions) && !(mainAttention && session.id === selectedSession?.id)).map((session) => session.id))
-  const approvalSessionIds = new Set([
+  const approvalSessionIds = useMemo(() => new Set([
     ...sessions.filter((session) => unreadNeedsApproval(session, seenSessions)).map((session) => session.id),
     ...(snapshot?.permissions ?? []).filter((permission) => typeof permission.sessionId === 'string' && isPendingPermissionLive(permission, permissionClock)).map((permission) => permission.sessionId!),
-  ].filter((id) => !(mainAttention && id === selectedSession?.id)))
+  ].filter((id) => !(mainAttention && id === selectedSession?.id))), [sessions, seenSessions, snapshot?.permissions, permissionClock, mainAttention, selectedSession?.id])
   // Without the Agent activity setting only failed turns and sub-agents stay visible; the working indicator shows progress.
   // Only a running turn can have a running step: one that ended mid-step must not read "Working" for ever.
   const shownSession = sideSession ?? selectedSession
@@ -2442,6 +2445,7 @@ ${fileReferenceText(sentFile)}` : typed
         for (const item of ready) URL.revokeObjectURL(item.previewUrl)
         if (sent.fallback) setDeliveryNotice('Queued because this turn could not accept steering. It sends after the turn ends.')
         if (sent.queued) void loadQueue(sessionId)
+        return sessionId
       } catch (reason) {
         setError(messageOf(reason))
         // Back into the box it came from, unless something new was typed there. The chips and images belong to the open box only.
@@ -2456,7 +2460,23 @@ ${fileReferenceText(sentFile)}` : typed
       }
       return
     }
-    await deliver(pending)
+    if (await deliver(pending)) return sessionId
+  }
+
+  const sendAndNext = async () => {
+    if (sendAndNextPending.current || connection !== 'connected' || busy) return
+    const origin = selectedSession?.id
+    const rows = conversationNavigation.current?.() ?? []
+    const index = rows.findIndex(({ id }) => id === origin)
+    const afterOrigin = [...rows.slice(index + 1), ...rows.slice(0, Math.max(index, 0))]
+    sendAndNextPending.current = true
+    try {
+      const sent = await sendPrompt()
+      if (!sent || !composerRef.current || (selectedSessionIdRef.current !== origin && selectedSessionIdRef.current !== sent)) return
+      const current = new Map(conversationNavigation.current?.().filter((row) => row.needsYou).map((row) => [row.id, row]))
+      const next = afterOrigin.find(({ id }) => current.has(id))
+      if (next) current.get(next.id)?.open()
+    } finally { sendAndNextPending.current = false }
   }
 
   /** Sends one pending row again, keeping its failure reason when it fails again. */
@@ -2470,6 +2490,7 @@ ${fileReferenceText(sentFile)}` : typed
       if (sent.fallback) setDeliveryNotice('Queued because this turn could not accept steering. It sends after the turn ends.')
       if (sent.queued) void loadQueue(item.sessionId)
       setPendingSends((current) => current.filter((row) => row.id !== item.id))
+      return true
     } catch (reason) {
       // The daemon could not confirm delivery: the message may have reached the bot, so it is never sent again on its own.
       const unknown = daemonCodeOf(reason) === 'delivery_unknown'
@@ -2774,9 +2795,9 @@ ${fileReferenceText(sentFile)}` : typed
     }
   }
 
-  const refreshRuntimes = async () => {
+  const refreshRuntimes = useCallback(async () => {
     try { await scanRuntimes() } catch { /* Scan status carries the safe error. */ }
-  }
+  }, [scanRuntimes])
 
   const showUsage = () => { setTeamPage(null); setSchedulesOpen(false); setTasksOpen(false); setCompareOpen(false); setAnalyticsOpen(true) }
   const openTeam = (tab: TeamTab = 'team', projectId: string | null = null) => { setSchedulesOpen(false); setTasksOpen(false); setCompareOpen(false); setAnalyticsOpen(false); setBlobPage(null); setTeamPage({ tab, projectId }) }
@@ -3346,7 +3367,7 @@ ${fileReferenceText(sentFile)}` : typed
     </>
   }
   if (launchVisible && !companion) return <><AppWallpaper /><LaunchBackdrop /><LaunchIntro checks={launchChecks} runtimes={runtimes} agent={activeSelectedAgent} serviceDown={launchServiceDown} onRetry={retryLaunch} onContinueOffline={() => { setConnection('disconnected'); finishLaunch() }} onComplete={finishLaunch} /></>
-  if (onboardingVisible && !companion) return <><AppWallpaper /><LaunchBackdrop dim /><FirstRunOnboarding initialStep={previewMode && new URLSearchParams(location.search).has('demo-scan-error') ? 1 : undefined} runtimes={runtimes} scanning={discoveryStatus.scanning} error={error} onScan={() => void refreshRuntimes()} onCreate={createOnboardedBlob} onFinish={finishOnboarding} onSaveName={saveProfileName} /></>
+  if (onboardingVisible && !companion) return <><AppWallpaper /><LaunchBackdrop dim /><FirstRunOnboarding initialStep={previewMode && ['demo-scan-error', 'demo-first-install'].some((flag) => new URLSearchParams(location.search).has(flag)) ? 1 : undefined} runtimes={runtimes} scanning={discoveryStatus.scanning} error={error} onScan={refreshRuntimes} onCreate={createOnboardedBlob} onFinish={finishOnboarding} onSaveName={saveProfileName} /></>
   return (
     <>
     {!companion && <AppWallpaper />}
@@ -3398,7 +3419,7 @@ ${fileReferenceText(sentFile)}` : typed
           </div>
         </div>
         <div className="sr-only" aria-live="polite">{rosterAnnouncement}</div>
-        <TeamSidebar remoteCount={machines.length} canCreate={runtimeReady} onOpenTeam={(tab) => openTeam(tab)} teamOpen={!!teamPage} onHire={(projectId) => openTeam('hire', projectId)} onAskCeo={(projectId) => void askCeoToStaff(projectId)} onOpenConversation={(agent, session) => { leavePages(); selectAgent(agent); selectConversation(session) }} onStartInProject={(agent, projectId) => { leavePages(); newSession(agent.id, null, projectId) }} selectedSessionId={sideSessionId ?? selectedSession?.id ?? null} onOpenSubbot={openSideConversation} proDevices={professional && machines.length ? { machines, selected: machineView, onOpen: (machine, bot, sessionId) => setMachineView({ machineId: machine.id, botId: bot.id, sessionId }), onReload: () => void reloadMachines(), onNewProject: (machine, mode) => setMachineAction({ kind: 'project', machineId: machine.id, mode }), onStartChat: (machine, bot) => void startRemoteChat(machine, bot) } : undefined} machines={machines.length && !professional ? <MachineGroups bare={localRemoteSidebar()} machines={machines} selected={machineView} onOpen={(machine, bot) => setMachineView({ machineId: machine.id, botId: bot.id })} onNewProject={(machine) => setMachineAction({ kind: 'project', machineId: machine.id })} onManage={(machine) => setMachineAction({ kind: 'manage', machineId: machine.id })} /> : null} banner={!managerOf(agents) && connection === 'connected' ? <ManagerSetupCard runtimes={runtimes.filter((runtime) => runtimeUsable(runtime))} disabled={connection !== 'connected'} onCreate={createOnboardedBlob} openSignal={ceoSetupSignal} /> : null} agents={agents} projects={projects} sessions={sessions} runtimes={runtimes} runtimeLogos={runtimeLogos} sidebarModel={experiments.sidebarModel} botLock={experiments.botLock} connected={connection === 'connected'} now={now} pinnedIds={pins.favorites ?? []} unreadSessionIds={unreadSessionIds} approvalSessionIds={approvalSessionIds} selectedAgentId={activeSelectedAgent?.id ?? null} onOpenSearch={openQuickSwitcher} actions={{
+        <TeamSidebar navigationRef={professional ? conversationNavigation : undefined} remoteCount={machines.length} canCreate={runtimeReady} onOpenTeam={(tab) => openTeam(tab)} teamOpen={!!teamPage} onHire={(projectId) => openTeam('hire', projectId)} onAskCeo={(projectId) => void askCeoToStaff(projectId)} onOpenConversation={(agent, session) => { leavePages(); selectAgent(agent); selectConversation(session) }} onStartInProject={(agent, projectId) => { leavePages(); newSession(agent.id, null, projectId) }} selectedSessionId={sideSessionId ?? selectedSession?.id ?? null} onOpenSubbot={openSideConversation} proDevices={professional && machines.length ? { machines, selected: machineView, onOpen: (machine, bot, sessionId) => setMachineView({ machineId: machine.id, botId: bot.id, sessionId }), onReload: () => void reloadMachines(), onNewProject: (machine, mode) => setMachineAction({ kind: 'project', machineId: machine.id, mode }), onStartChat: (machine, bot) => void startRemoteChat(machine, bot) } : undefined} machines={machines.length && !professional ? <MachineGroups bare={localRemoteSidebar()} machines={machines} selected={machineView} onOpen={(machine, bot) => setMachineView({ machineId: machine.id, botId: bot.id })} onNewProject={(machine) => setMachineAction({ kind: 'project', machineId: machine.id })} onManage={(machine) => setMachineAction({ kind: 'manage', machineId: machine.id })} /> : null} banner={!managerOf(agents) && connection === 'connected' ? <ManagerSetupCard runtimes={runtimes.filter((runtime) => runtimeUsable(runtime))} disabled={connection !== 'connected'} onCreate={createOnboardedBlob} openSignal={ceoSetupSignal} /> : null} agents={agents} projects={projects} sessions={sessions} runtimes={runtimes} runtimeLogos={runtimeLogos} sidebarModel={experiments.sidebarModel} botLock={experiments.botLock} connected={connection === 'connected'} now={now} pinnedIds={pins.favorites ?? []} unreadSessionIds={unreadSessionIds} approvalSessionIds={approvalSessionIds} selectedAgentId={activeSelectedAgent?.id ?? null} onOpenSearch={openQuickSwitcher} actions={{
           onSelect: (agent) => { leavePages(); selectAgent(agent) },
           onCreate: (projectId) => openCreate(projectId),
           // Professional mode skips "Staff this project?" (owner, 28 November 2026): the project just opens.
@@ -3445,7 +3466,7 @@ ${fileReferenceText(sentFile)}` : typed
       </aside>
 
       {activeSelectedAgent && !professional
-        ? <ConversationsPanel onSnooze={inDesktop ? (session, snoozed) => { void doRpc('session.snooze', { sessionId: session.id, snoozed }).catch(() => undefined) } : undefined} agent={activeSelectedAgent} agents={agents} sessions={sessions} selectedSessionId={selectedSession?.id ?? null} sideSessionId={sideSessionId} canCreate={connection === 'connected' && runtimeReady} onSelect={selectConversation} onOpenSide={openSideConversation} projects={projects} onNew={(projectId) => newSession(undefined, null, projectId)} projectActions={conversationProjectActions} onRename={renameConversation} onArchive={(session) => void archiveConversation(session)} onDelete={(session) => setSessionDeleteTarget(session)} onClose={() => setConvosVisible(false)} />
+        ? <ConversationsPanel navigationRef={conversationNavigation} approvalSessionIds={approvalSessionIds} onSnooze={inDesktop ? (session, snoozed) => { void doRpc('session.snooze', { sessionId: session.id, snoozed }).catch(() => undefined) } : undefined} agent={activeSelectedAgent} agents={agents} sessions={sessions} selectedSessionId={selectedSession?.id ?? null} sideSessionId={sideSessionId} canCreate={connection === 'connected' && runtimeReady} onSelect={selectConversation} onOpenSide={openSideConversation} projects={projects} onNew={(projectId) => newSession(undefined, null, projectId)} projectActions={conversationProjectActions} onRename={renameConversation} onArchive={(session) => void archiveConversation(session)} onDelete={(session) => setSessionDeleteTarget(session)} onClose={() => setConvosVisible(false)} />
         : <aside className="conversations-panel" aria-hidden="true" />}
 
       <section className="conversation-pane">
@@ -3583,6 +3604,13 @@ ${fileReferenceText(sentFile)}` : typed
               {hashRef && !mention && <ProjectPicker projects={projects} query={hashRef.query} activeIndex={hashRef.index} onPick={pickProject} onHover={(index) => setHashRef((current) => current ? { ...current, index } : current)} />}
               {mention && <MentionPicker agents={agents.filter((agent) => agent.id !== activeSelectedAgent?.id && !agent.hidden)} query={mention.query} activeIndex={mention.index} onPick={pickMention} onHover={(index) => setMention((current) => current ? { ...current, index } : current)} files={fileCandidates} onPickFile={pickFileMention} />}
               <SuggestionTextarea ref={composerRef} value={composer} suggestion={suggestion} dismissSuggestion={dismissSuggestion} onAcceptSuggestion={setComposer} onFocus={() => { composerTypingRef.current = true; setDraftFocus(composerKey, true) }} onBlur={() => { composerTypingRef.current = false; setDraftFocus(composerKey, false) }} onChange={(event) => { let value = event.target.value; let caret = event.target.selectionStart ?? value.length; const autoHash = hashRef?.auto ? hashRef.start : null; const left = autoHash === null ? null : leaveProjectStep(value, caret, autoHash, projects); if (left) { value = left.text; caret = left.caret; requestAnimationFrame(() => composerRef.current?.setSelectionRange(left.caret, left.caret)) } setComposer(value); const slashFound = slashQuery(value, caret); setSlash(slashFound ? { ...slashFound, index: 0 } : null); const found = slashFound ? null : mentionQuery(value, caret); setMention(found ? { ...found, index: 0 } : null); const hash = (slashFound || found) ? null : hashQuery(value, caret); setHashRef(hash && projects.length && !/^\s/.test(hash.query) ? { ...hash, index: 0, auto: hash.start === autoHash } : null) }} onPaste={handleComposerPaste} onKeyDownCapture={(event) => { if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'v') pasteNativeComposerImage() }} onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return
+                const enter = mainComposerEnterAction(event.nativeEvent, sendShortcut)
+                if (enter === 'send-and-next') {
+                  event.preventDefault()
+                  if (!event.repeat) void sendAndNext()
+                  return
+                }
                 if (event.key === 'Backspace' && slashCommand && !composer) { event.preventDefault(); setSlashCommand(null); return }
                 if (slash && slashCandidates.length) {
                   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); setSlash({ ...slash, index: (slash.index + (event.key === 'ArrowDown' ? 1 : slashCandidates.length - 1)) % slashCandidates.length }); return }
@@ -3610,7 +3638,6 @@ ${fileReferenceText(sentFile)}` : typed
                     return
                   }
                 }
-                const enter = composerEnterAction(event.nativeEvent, sendShortcut)
                 if (enter) { event.preventDefault(); void sendPrompt(undefined, enter === 'opposite') }
               }} placeholder={!runtimeReady ? `${agentName}'s coding agent is not ready` : queueEdit && queueEdit.key === composerKey ? 'Edit the queued message, then send to save it' : limitUntil ? `A message you send now goes out at ${limitResetTime(limitUntil)}` : selectedSession.state === 'waiting_permission' ? `Answer the request above, or queue a message for ${agentName}` : sessionBusy ? composerDelivery.mode === 'steer' ? `Steer ${agentName} now` : `Queue a message for ${agentName}` : activeSelectedAgent?.systemRole === 'manager' && !(selectedSession.messages ?? []).some((message) => message.role === 'user') ? `Tell ${agentName} what needs doing. Type @ to name an employee` : `Message ${agentName}`} aria-label={`Message ${agentName}`} disabled={busy || !runtimeReady} rows={1} />
               <div className="composer-control-strip" data-tour="controls">
@@ -3625,7 +3652,7 @@ ${fileReferenceText(sentFile)}` : typed
                   <ContextWindowIndicator used={selectedSession.contextUsed} size={selectedSession.contextSize} contextModel={selectedSession.contextModel} contextEstimated={selectedSession.contextEstimated} model={contextModel} isNewConversation={(selectedSession.messages ?? []).length === 0} quota={sessionQuota} onOpenUsage={() => showUsage()} />
                   {platform.nativeSpeech && speechEnabled && <DictationButton owner="desktop" modelId={speechModel} onFinal={(text) => setComposer((current) => (current ? `${current} ${text}` : text))} disabled={connection !== 'connected' || busy || selectedSession.state === 'waiting_permission' || !runtimeReady} />}
                   {turnLive && <button className="send-button cancel" onClick={() => void cancelTurn()} disabled={busy} aria-label="Cancel turn" title="Stop"><Square size={12} fill="currentColor" /></button>}
-                  <button className="send-button" onClick={(event) => void sendPrompt(undefined, event.ctrlKey || event.metaKey)} disabled={connection !== 'connected' || busy || clipboardReadPending || (!composer.trim() && !annotations.length && !attachments.some((item) => item.status === 'ready')) || attachments.some((item) => item.status === 'staging') || !runtimeReady} aria-label={queueEdit && queueEdit.key === composerKey ? 'Save queued message' : limitUntil ? 'Send when the limit resets' : sessionBusy ? composerDelivery.mode === 'steer' ? 'Steer now' : 'Queue message' : 'Send message'} title={clipboardReadPending ? 'Preparing the pasted image' : connection !== 'connected' ? 'Waiting for the connection' : queueEdit && queueEdit.key === composerKey ? 'Save the queued message' : limitUntil ? `Goes out when the limit resets, at ${limitResetTime(limitUntil)}` : sessionBusy ? composerDelivery.mode === 'steer' ? `Steer this turn now. ${oppositeKeys(sendShortcut)} queues instead.` : `Add to the queue. ${oppositeKeys(sendShortcut)} sends the other way where supported.` : 'Send'}>{busy ? <LoaderCircle size={16} className="spinning" /> : limitUntil ? <Clock size={16} /> : sessionBusy && composerDelivery.mode === 'queue' ? <ListPlus size={17} /> : <ArrowUp size={17} />}</button>
+                  <button className="send-button" onClick={(event) => void sendPrompt(undefined, event.ctrlKey || event.metaKey)} disabled={connection !== 'connected' || busy || clipboardReadPending || (!composer.trim() && !annotations.length && !attachments.some((item) => item.status === 'ready')) || attachments.some((item) => item.status === 'staging') || !runtimeReady} aria-label={queueEdit && queueEdit.key === composerKey ? 'Save queued message' : limitUntil ? 'Send when the limit resets' : sessionBusy ? composerDelivery.mode === 'steer' ? 'Steer now' : 'Queue message' : 'Send message'} title={clipboardReadPending ? 'Preparing the pasted image' : connection !== 'connected' ? 'Waiting for the connection' : queueEdit && queueEdit.key === composerKey ? 'Save the queued message' : limitUntil ? `Goes out when the limit resets, at ${limitResetTime(limitUntil)}` : sessionBusy ? composerDelivery.mode === 'steer' ? `Steer this turn now. ${mainOppositeKeys(sendShortcut)} queues instead.` : `Add to the queue. ${mainOppositeKeys(sendShortcut)} sends the other way where supported.` : 'Send'}>{busy ? <LoaderCircle size={16} className="spinning" /> : limitUntil ? <Clock size={16} /> : sessionBusy && composerDelivery.mode === 'queue' ? <ListPlus size={17} /> : <ArrowUp size={17} />}</button>
                 </div>
               </div>
             </div>

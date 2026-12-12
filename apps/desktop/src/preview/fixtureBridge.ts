@@ -458,6 +458,11 @@ if (flags().has('demo-first-run') || flags().has('empty')) {
   agents = []
   sessions = []
 }
+if (flags().has('demo-send-next')) {
+  for (const [id, title, age] of [['send-next-question', 'Choose the export format', 1], ['send-next-waiting', 'Review the receipt copy', 3]] as const) {
+    sessions.push({ id, title, runtimeId: 'runtime-codex', agentId: 'agent-codex', projectPath: 'C:/work/korus', state: 'waiting_permission', updatedAt: minutesAgo(age), messages: [{ id: id + '-prompt', role: 'user', content: 'Let me know when this needs a decision.' }] } as Session)
+  }
+}
 // `?chatbg=dither`: a generated chat background, so the inspector can show each effect.
 if (flags().get('chatbg')) void import('../ui/chatBackgroundStore').then((module) => module.seedChatBackgroundForPreview(flags().get('chatbg') as never))
 else if (flags().has('clean')) void import('../ui/chatBackgroundStore').then((module) => module.updateChatBackgroundPrefs({ hasImage: false }))
@@ -475,6 +480,7 @@ if (flags().has('clean')) {
 }
 const teamQuestion: PermissionRequest = { id: 'perm-question', sessionId: teamMainId, runtimeId: 'runtime-codex', status: 'pending', kind: 'question', title: 'Codex has a question', choices: ['answer', 'dismiss'], questions: [{ id: 'q-direction', header: 'Direction', question: 'Which direction should the effort picker follow?', options: [{ label: 'PostHog fork', description: 'Closest behaviour, MIT licensed' }, { label: '21st.dev model select', description: 'One popover for effort, context and fast' }, { label: 'Build our own' }], multiSelect: false, allowOther: true }] }
 // FIX36 D2: a Manager proposal surfaces as a `kind: "proposal"` permission card.
+const sendNextQuestion: PermissionRequest = { ...teamQuestion, id: 'send-next-question-request', sessionId: 'send-next-question', title: 'Choose the export format', questions: [{ id: 'export', header: 'Export format', question: 'Which format should the export support first?', options: [{ label: 'CSV' }, { label: 'JSON' }], multiSelect: false }] }
 let fixtureProposalPending = true
 const teamProposal: PermissionRequest = { id: 'perm-proposal', sessionId: teamMainId, runtimeId: 'runtime-opencode', status: 'pending', kind: 'proposal', title: 'Create the employee "Scout"', detail: 'Research · opencode', choices: ['approve', 'reject'], proposal: { id: 'perm-proposal', kind: 'bot', payload: { name: 'Scout', role: 'Research', provider: 'opencode' } } }
 // 3 December 2026: auto-merge per repository, off until the toggle is used.
@@ -519,7 +525,7 @@ const clearedSignIns = new Set<string>()
 function currentSnapshot(): Snapshot {
   const search = flags()
   const empty = search.has('empty') || search.has('demo-first-run')
-  const runtimes = baseRuntimes.map((runtime) => {
+  const runtimes = fixtureDiscoveredRuntimes().map((runtime) => {
     // `?demo-auth`: OpenCode signed out, so its "Use an API key" terminal and "check again" show.
     if (search.has('demo-auth') && runtime.id === 'runtime-opencode' && !clearedSignIns.has(runtime.id)) return { ...runtime, status: 'auth_required', authState: 'signed_out' }
     if (fixturePreset() === 'opencode-runtime-error' && runtime.id === 'runtime-opencode') return { ...runtime, status: 'error', probeStep: 'Protocol check', probeError: 'The CLI does not advertise the required protocol.' }
@@ -530,7 +536,7 @@ function currentSnapshot(): Snapshot {
     runtimes,
     agents: (search.get('subbots') ? [...agents, { ...agents[0], id: 'sub-1', name: 'Pricing research', hidden: true, parentAgentId: 'agent-codex' } as Agent] : agents).map((agent) => ({ ...agent, customArgs: [...agent.customArgs], customEnv: { ...agent.customEnv } })),
     sessions: sessions.filter((session) => !session.archived).map((session) => ({ ...session })),
-    permissions: [...livePermissions.values(), ...((empty || demoLive) ? [] : fixturePreset() === 'message-links'
+    permissions: [...livePermissions.values(), ...(search.has('demo-send-next') ? [sendNextQuestion] : []), ...((empty || demoLive) ? [] : fixturePreset() === 'message-links'
       ? []
       : search.has('approval')
       ? [{ id: 'perm-1', sessionId: 'session-codex', runtimeId: 'runtime-codex', status: 'pending', title: 'Run shell command', command: 'npm test -- invoice', choices: ['allow_once', 'allow_session', 'deny'] }]
@@ -672,6 +678,10 @@ function fixtureImportedRow() {
 // The coding-agent installer in the preview. Synthetic versions, hosts and digests only.
 let fixtureInstallJob: { jobId: string; provider: string; mode: string; startedAt: number; version: string | null; bytesTotal: number; cancelled: boolean } | null = null
 const fixtureManagedCopies = new Set<string>(['codex'])
+// `?demo-first-install`: a machine with no coding agent yet, so first run offers an install for each.
+function fixtureDiscoveredRuntimes() {
+  return flags().has('demo-first-install') ? [] : baseRuntimes
+}
 function fixtureInstallPlan(provider: string) {
   const names: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', grok: 'Grok Build', antigravity: 'Antigravity' }
   const pages: Record<string, string> = { grok: 'https://x.ai/cli', antigravity: 'https://antigravity.google/docs/getting-started' }
@@ -679,6 +689,7 @@ function fixtureInstallPlan(provider: string) {
   const managed = fixtureManagedCopies.has(provider)
   const base = { provider, displayName: names[provider] ?? provider, target: `C:\\Users\\you\\AppData\\Local\\Retinue\\agents\\${provider}`, freeBytes: 182_000_000_000, runsTurn: provider === 'codex' && flags().has('install-busy'), page: pages[provider] ?? 'https://example.com', installed: { version: managed && !damaged ? '1.5.2' : null, digestPrefix: managed && !damaged ? '4be1c0de9a71' : null, damaged }, previousVersion: null, autoUpdate: fixtureSettings[`agents.${provider}.autoUpdate`] === true }
   if (pages[provider]) return { ...base, mode: 'link', version: null, sourceHost: null, bytes: null, digestPrefix: null, digestAlgorithm: null, supported: false, reason: 'Retinue does not download this coding agent yet. Open its install page instead.', owner: null }
+  if (flags().has('demo-first-install') && provider === 'codex') return { ...base, mode: 'manage', version: '0.160.0', sourceHost: 'github.com', bytes: 62_400_000, digestPrefix: '9f2c41ab07de', digestAlgorithm: 'sha256', supported: true, reason: null, owner: 'none' }
   // 3 December 2026: Codex is the preview's managed copy, so the download card
   // and its demos still exist now that Pi is gone.
   if (!managed && (provider === 'claude' || provider === 'codex' || provider === 'opencode')) return { ...base, mode: 'adopt', version: provider === 'claude' ? '2.1.330' : provider === 'codex' ? '0.160.0' : '2.2.9', sourceHost: 'registry.npmjs.org', bytes: null, digestPrefix: null, digestAlgorithm: null, supported: true, reason: null, owner: 'npm' }
@@ -1026,7 +1037,7 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     // ?discovery-timeout-once exercises timeout, background recovery and confirmation.
     if (flags().has('discovery-timeout-once') && discoveryAttempts === 1) await new Promise((resolve) => window.setTimeout(resolve, 31_000))
     else await new Promise((resolve) => window.setTimeout(resolve, 900))
-    const runtimes = baseRuntimes.map((runtime) => fixturePreset() === 'opencode-runtime-error' && runtime.id === 'runtime-opencode'
+    const runtimes = fixtureDiscoveredRuntimes().map((runtime) => fixturePreset() === 'opencode-runtime-error' && runtime.id === 'runtime-opencode'
       ? { ...runtime, probeStep: 'Protocol check', probeError: 'The CLI does not advertise the required protocol.', status: 'error' }
       : flags().has('discovery-probe-error') && runtime.provider === 'codex' ? { ...runtime, probeStep: 'Protocol check', probeError: 'Probe timed out.', status: 'error' } : { ...runtime })
     notifyFixtureDaemon('runtime.changed', { runtimes })
@@ -1037,6 +1048,7 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
   if (method === 'quota.refresh') { window.setTimeout(() => notifyFixtureDaemon('quota.updated', {}), 600); return { started: true } as T }
   if (method === 'settings.get') {
     // Preview flags: ?activity turns on Agent activity, ?no-usage-bar turns the usage bar (the sidebar usage line) off, ?chat=small|medium|large sizes the companion chat.
+    if (flags().get('send-shortcut') === 'ctrl+enter') fixtureSettings['composer.sendShortcut'] = 'ctrl+enter'
     if (flags().has('experiments')) for (const { name } of EXPERIMENTS) fixtureSettings[`experimental.${name}`] = true
     if (flags().has('activity')) fixtureSettings['experimental.activityDetails'] = true
     if (flags().has('thinking')) fixtureSettings['chat.showThinking'] = true
@@ -2128,7 +2140,7 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     const plan = fixtureInstallPlan(String(params.provider))
     if (params.confirm !== true) throw rpcError('invalid_argument', 'Confirm the install first: runtime.install needs confirm: true.')
     if (!plan.supported) throw rpcError('provider_unavailable', plan.reason ?? 'This coding agent cannot be installed here.')
-    if (params.version !== plan.version) throw rpcError('conflict', 'The plan changed since it was shown. Review it again.')
+    if (params.version !== plan.version || params.digestPrefix !== plan.digestPrefix) throw rpcError('conflict', 'The plan changed since it was shown. Review it again.')
     fixtureInstallJob = { jobId: `preview-install-${plan.provider}`, provider: plan.provider, mode: plan.mode, startedAt: Date.now(), version: plan.version, bytesTotal: plan.bytes ?? 0, cancelled: false }
     return { jobId: fixtureInstallJob.jobId, provider: plan.provider, mode: plan.mode, version: plan.version } as T
   }

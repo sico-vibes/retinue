@@ -5,7 +5,7 @@ import { AboutPage } from './AboutPage'
 import { EXPERIMENTS, DEFAULT_EXPERIMENTS, type Experiments, type ExperimentName } from './experiments'
 import { KeybindingEditor } from './KeybindingEditor'
 import { Keys } from './Keys'
-import { normalizeBindings, normalizeSendShortcut, oppositeKeys, SEND_SHORTCUTS, type SendShortcut, type ShortcutBindings } from './shortcuts'
+import { normalizeBindings, normalizeSendShortcut, mainOppositeKeys, sendAndNextKeys, SEND_AND_NEXT_LABEL, SEND_SHORTCUTS, type SendShortcut, type ShortcutBindings } from './shortcuts'
 import type { ApprovalMode } from '../types'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Info, Globe, Bot, Cable, Brain, Check, ChevronDown, ChevronRight, Download, MessageSquare, Plus, RefreshCw, ShieldAlert, ShieldCheck, SlidersHorizontal, X, Palette, Search, Smartphone, BriefcaseBusiness, Sparkles, LockKeyhole, Keyboard, Mic, Wand2, Monitor, MessagesSquare, Plug, MousePointer2, KeyRound, ArchiveRestore, HeartPulse } from 'lucide-react'
@@ -678,7 +678,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
               <SettingsRow label="Context before your message" hint="Sends the conversation's context and the bot's notes before your message instead of after it, so your words come last. Off uses the order Retinue has always used. It's off by default for one release while the two orders are compared.">{pageSwitch('Context before your message', contextFirst, 'prompts.contextFirst', setContextFirst)}</SettingsRow>
             </SettingsGroup>
             <SettingsGroup title="Sending">
-              <SettingsRow label="Send a message with" hint={`The other Enter keys add a new line. ${oppositeKeys(sendShortcut)} sends the other way while an employee is working.`}>
+              <SettingsRow label="Send a message with" hint={`${mainOppositeKeys(sendShortcut)} switches between steering and queueing for one message while an employee is working.`}>
                 <Select ariaLabel="Send a message with" variant="muted" value={sendShortcut} disabled={saving} onChange={(value) => { const next = normalizeSendShortcut(value); void saveSetting('composer.sendShortcut', next).then((failure) => { if (!failure) { setSendShortcut(next); onSendShortcutChange?.(next) } }) }} options={SEND_SHORTCUTS.map((item) => ({ value: item.value, label: item.label }))} />
               </SettingsRow>
               <SettingsRow label="When you send while an employee is working" hint="Steer reaches the running turn where the coding agent allows it. Queue waits for it to end.">
@@ -745,6 +745,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
             </SettingsGroup>}
           </>}
 
+          {!loading && page === 'Keyboard' && <SettingsGroup title="Composer"><SettingsRow label={SEND_AND_NEXT_LABEL}><Keys keys={sendAndNextKeys(sendShortcut)} /></SettingsRow></SettingsGroup>}
           {!loading && page === 'Keyboard' && <KeybindingEditor first={featureRow('shortcuts')} bindings={bindings} disabled={saving} onSave={async (next) => { const failure = await saveSetting('shortcuts.bindings', next); if (!failure) { setBindings(next); onShortcutBindingsChange?.(next) } return failure ? 'That shortcut could not be saved.' : null }} />}
           {!loading && page === 'Remote' && <RemoteSettings onOpenPower={() => switchPage('General')} />}
           {!loading && page === 'Machines' && <MachinesPage />}

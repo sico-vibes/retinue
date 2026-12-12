@@ -5,10 +5,10 @@
 import { useQueueWaiting, waitingLabel } from './queueOverview'
 import { Collapse } from './Collapse'
 import { Marquee } from './Marquee'
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type Ref } from 'react'
 import { MachineBadge } from './MachineBots'
 import { McpMark } from './McpMark'
-import { attentionOrder, attentionRank, hasSettled, settleOrder } from './sidebarOrder'
+import { attentionOrder, attentionRank, hasSettled, settleOrder, type ConversationNavigation } from './sidebarOrder'
 import { isSettled, setSettledChoice, useSettledChoices } from './settledStore'
 import { Archive, ArchiveRestore, ArrowLeftRight, CheckCheck, BellOff, BellRing, ChevronDown, ChevronRight, Copy, FolderOpen, FolderPlus, MoreHorizontal, Pencil, Plus, Search, SlidersHorizontal, Smile, Tag, Trash2, MessageSquare } from 'lucide-react'
 import type { Agent, Project, Session } from '../types'
@@ -78,13 +78,15 @@ export type ProjectActions = {
   onDeleteProject: (project: Project) => void
 }
 
-export function ConversationsPanel({ agent, agents, projects = [], sessions, selectedSessionId, sideSessionId, canCreate, onSelect, onOpenSide, onNew, projectActions, onRename, onArchive, onSnooze, onDelete }: {
+export function ConversationsPanel({ agent, agents, projects = [], sessions, selectedSessionId, sideSessionId, approvalSessionIds, navigationRef, canCreate, onSelect, onOpenSide, onNew, projectActions, onRename, onArchive, onSnooze, onDelete }: {
   agent: Agent
   agents: readonly Agent[]
   projects?: readonly Project[]
   sessions: readonly Session[]
   selectedSessionId: string | null
   sideSessionId: string | null
+  approvalSessionIds?: ReadonlySet<string>
+  navigationRef?: Ref<() => ConversationNavigation[]>
   canCreate: boolean
   onSelect: (session: Session) => void
   onOpenSide: (sessionId: string) => void
@@ -127,7 +129,12 @@ export function ConversationsPanel({ agent, agents, projects = [], sessions, sel
   }, [tree, activeId])
   const toggle = (id: string) => setExpanded((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next })
   // Phase 6: a finished conversation settles below the live ones in its project.
-  const groups = useMemo(() => conversationsByProject(shown, projects).map((group) => ({ ...group, nodes: settleOrder(attentionOrder(group.nodes, (node) => attentionRank(node.session)), (node) => hasSettled(node.session, now, false)) })), [shown, projects, now])
+  const needsAttention = useCallback((session: Session) => attentionRank(session, approvalSessionIds?.has(session.id) ?? false) === 0, [approvalSessionIds])
+  const groups = useMemo(() => conversationsByProject(shown, projects).map((group) => {
+    const nodes = settleOrder(attentionOrder(group.nodes, (node) => attentionRank(node.session, needsAttention(node.session))), (node) => hasSettled(node.session, now, needsAttention(node.session)))
+    const settled = new Set(nodes.filter((node) => node.kind === 'main' && !needsAttention(node.session) && isSettled(node.session, now, choices)))
+    return { ...group, nodes, settled: [...settled], live: nodes.filter((node) => !settled.has(node)) }
+  }), [shown, projects, now, choices, needsAttention])
   const fallback = defaultProjectFor(agent, projects)
   const [collapsedProjects, setCollapsedProjects] = useState<ReadonlySet<string>>(() => { try { return new Set<string>(JSON.parse(window.localStorage.getItem(COLLAPSED_KEY) ?? '[]')) } catch { return new Set<string>() } })
   const toggleProject = (key: string) => setCollapsedProjects((current) => { const next = new Set(current); if (next.has(key)) next.delete(key); else next.add(key); try { window.localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...next])) } catch { /* a remembered fold is a convenience only */ } return next })
@@ -171,7 +178,7 @@ export function ConversationsPanel({ agent, agents, projects = [], sessions, sel
     const open = expanded.has(session.id) || words.length > 0
     const busy = sessionIsBusy(session)
     const state = String(presentedSessionState(session) ?? '').toLowerCase()
-    const needsYou = state === 'waiting_permission'
+    const needsYou = needsAttention(session)
     const failed = state === 'error' || state === 'failed'
     const active = session.id === activeId
     const peer = node.kind === 'side' ? agents.find((item) => item.id === (node.role === 'sender' ? session.agentId : session.link?.peerAgentId)) : undefined
@@ -208,11 +215,22 @@ export function ConversationsPanel({ agent, agents, projects = [], sessions, sel
     </li>
   }
 
-  const shelfItems = docked ? groups.flatMap(({ project, nodes }) => nodes.filter((node) => node.kind === 'main' && isSettled(node.session, now, choices)).map((node) => ({ node, project, name: project?.name ?? 'No project' })))
+  const shelfItems = docked ? groups.flatMap(({ project, settled }) => settled.map((node) => ({ node, project, name: project?.name ?? 'No project' })))
     .sort((a, b) => Date.parse(String(b.node.session.lastMessageAt ?? b.node.session.updatedAt ?? '')) - Date.parse(String(a.node.session.lastMessageAt ?? a.node.session.updatedAt ?? ''))) : []
   const shelfWords = shelfQuery.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
   const shelfShown = shelfWords.length ? shelfItems.filter(({ node, name }) => { const hay = `${titleOf(node)} ${name}`.toLocaleLowerCase(); return shelfWords.every((word) => hay.includes(word)) }) : shelfItems
   const shelfVisible = shelfOpen || shelfItems.some(({ node }) => node.session.id === activeId || ancestorIds([node], activeId).length > 0)
+  useImperativeHandle(navigationRef, () => () => {
+    const visit = (node: ConversationNode): ConversationNavigation[] => [{
+      id: node.session.id,
+      needsYou: !node.session.link?.movedTo && needsAttention(node.session),
+      open: () => node.kind === 'side' ? onOpenSide(node.session.id) : onSelect(node.session),
+    }, ...node.children.flatMap(visit)]
+    return [
+      ...groups.flatMap(({ live, settled }) => (docked ? live : [...live, ...settled]).flatMap(visit)),
+      ...shelfShown.flatMap(({ node }) => visit(node)),
+    ]
+  })
 
   return <aside className="conversations-panel" aria-label={`${agent.name}'s conversations`}>
     {/* Owner, 28 October 2026: the title alone up top; hiding the panel lives beside the bot's name in the main
@@ -230,12 +248,10 @@ export function ConversationsPanel({ agent, agents, projects = [], sessions, sel
     <div className="convo-scroll">
       {tree.length > 0 && shown.length === 0 && <EmptyState icon={Search}>No conversation matches “{query.trim()}”.</EmptyState>}
       {tree.length === 0 && <EmptyState icon={MessageSquare}>No conversations with {agent.name} yet.</EmptyState>}
-      {groups.map(({ key, project, nodes }) => {
+      {groups.map(({ key, project, nodes, live, settled }) => {
         const name = project?.name ?? 'No project'
         const folded = collapsedProjects.has(key)
         // A week idle, or settled by hand, files a conversation under Settled; the open one and a search keep it in view.
-        const live = nodes.filter((node) => node.kind !== 'main' || !isSettled(node.session, now, choices))
-        const settled = nodes.filter((node) => node.kind === 'main' && isSettled(node.session, now, choices))
         const settledShown = settledOpen.has(key) || words.length > 0 || settled.some((node) => node.session.id === activeId || ancestorIds([node], activeId).length > 0)
         return <section key={key} className="convo-project" aria-label={name} data-project-id={project?.id ?? 'none'}>
           <h3 className="convo-group convo-project-head">

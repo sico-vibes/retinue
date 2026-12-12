@@ -61,7 +61,7 @@ export function matchesShortcut(event: KeyEventLike, keys: string | null | undef
 }
 
 /** Text editing and the browser's own keys, which a shortcut must not take over. */
-const RESERVED = new Set(['Ctrl+A', 'Ctrl+C', 'Ctrl+V', 'Ctrl+X', 'Ctrl+Y', 'Ctrl+Z', 'Ctrl+Shift+Z', 'Ctrl+F', 'Ctrl+P', 'Ctrl+R', 'Ctrl+W', 'Ctrl+Enter', 'Ctrl+Shift+Enter', 'Shift+Enter', 'Ctrl+E', 'Ctrl+Alt+B'])
+const RESERVED = new Set(['Ctrl+A', 'Ctrl+C', 'Ctrl+V', 'Ctrl+X', 'Ctrl+Y', 'Ctrl+Z', 'Ctrl+Shift+Z', 'Ctrl+F', 'Ctrl+P', 'Ctrl+R', 'Ctrl+W', 'Ctrl+Enter', 'Ctrl+Shift+Enter', 'Alt+Enter', 'Shift+Enter', 'Ctrl+E', 'Ctrl+Alt+B'])
 
 /** Why these keys can't be a shortcut, or null. */
 export function shortcutProblem(keys: string): string | null {
@@ -119,6 +119,25 @@ export function composerEnterAction(event: Pick<KeyboardEvent, 'key' | 'ctrlKey'
 /** The keys that send the other way, for tooltips and hints. */
 export function oppositeKeys(shortcut: SendShortcut): string {
   return shortcut === 'enter' ? 'Ctrl+Enter' : 'Ctrl+Shift+Enter'
+}
+
+export const SEND_AND_NEXT_LABEL = 'Send and open the next waiting chat'
+
+export function sendAndNextKeys(shortcut: SendShortcut): string {
+  return shortcut === 'ctrl+enter' ? 'Ctrl+Shift+Enter / Cmd+Shift+Enter' : 'Ctrl+Enter / Cmd+Enter'
+}
+
+export function mainOppositeKeys(shortcut: SendShortcut): string {
+  return shortcut === 'ctrl+enter' ? 'Alt+Enter' : 'Ctrl+Shift+Enter'
+}
+
+export function mainComposerEnterAction(event: Parameters<typeof composerEnterAction>[0] & Pick<KeyboardEvent, 'altKey'>, shortcut: SendShortcut) {
+  if (event.key !== 'Enter' || event.isComposing) return null
+  const primary = event.ctrlKey || event.metaKey
+  if (!event.altKey && primary && event.shiftKey === (shortcut === 'ctrl+enter')) return 'send-and-next'
+  if (shortcut === 'ctrl+enter' && event.altKey && !primary && !event.shiftKey) return 'opposite'
+  if (!event.altKey && primary && event.shiftKey) return 'opposite'
+  return event.altKey ? null : composerEnterAction(event, shortcut)
 }
 
 /** The send and new line rows of the shortcut sheet. */

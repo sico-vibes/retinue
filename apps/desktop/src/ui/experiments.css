@@ -58,8 +58,9 @@ button.message-reaction-badge:focus-visible { outline: none; box-shadow: var(--f
 .shortcut-sheet { padding: 20px; }
 .shortcut-sheet header { display: flex; align-items: center; justify-content: space-between; }
 .shortcut-sheet h2 { font-size: 18px; margin: 0; }
+.shortcut-sheet dl { overflow-y: auto; margin-bottom: 0; }
 .shortcut-sheet dl > div { display: flex; gap: 16px; padding: 9px 0; border-bottom: 1px solid var(--line); }
-.shortcut-sheet dt { flex: 0 0 150px; color: var(--text-1); }
+.shortcut-sheet dt { flex: 0 0 clamp(100px, 47%, 272px); color: var(--text-1); }
 .shortcut-sheet dd { margin: 0; color: var(--text-2); }
 .undo-toasts { position: fixed; bottom: 24px; right: 24px; z-index: 120; display: flex; flex-direction: column; gap: 8px; max-width: min(420px, calc(100vw - 48px)); }
 .undo-toast { display: flex; align-items: center; gap: 20px; justify-content: space-between; background: var(--surface-overlay); color: var(--text-1); border: 1px solid var(--line-strong); border-radius: var(--corner); padding: 10px 16px; }
