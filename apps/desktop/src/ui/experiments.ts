@@ -2,7 +2,7 @@ import { platform as hostPlatform } from '../transport/platform'
 import type { JsonRecord, Session, Snapshot } from '../types'
 import { entityNoun } from './vocabulary'
 import { themeStyle } from '../blob/retinue'
-import { keysFor, sendRows, SHORTCUT_ACTIONS, type SendShortcut, type ShortcutBindings } from './shortcuts'
+import { keysFor, sendRows, sendAndNextKeys, SEND_AND_NEXT_LABEL, SHORTCUT_ACTIONS, type SendShortcut, type ShortcutBindings } from './shortcuts'
 
 // Optional features. They used to live on an Experimental tab; each now sits on the Settings tab it belongs to
 // (owner, 31 October 2026). The stored keys stay `experimental.<name>` so nobody's choices change.
@@ -57,6 +57,7 @@ export function shortcutRows(speechEnabled: boolean, bindings: ShortcutBindings 
     ...(speechEnabled ? [['Ctrl+E', 'Start or stop dictation']] : []),
     ['Ctrl+Alt+B', 'Show or hide companion (when its shortcut is enabled)'],
     [send[0], `${send[1]}; Enter also chooses a highlighted mention or reference`],
+    [sendAndNextKeys(sendShortcut), SEND_AND_NEXT_LABEL],
     newLine,
     ['@', 'Mention a teammate in the composer'],
     ['#', 'Reference a side conversation in the composer'],
