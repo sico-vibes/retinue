@@ -89,6 +89,7 @@ describe('preview demo coverage', () => {
       'project.create': 'main.rs',
       'project.update': 'main.rs',
       'project.delete': 'main.rs',
+      'session.cancel': 'sessions.rs',
     } satisfies Record<keyof typeof workflowRpcErrors, string>
     const storageErrors = readFileSync(join(daemon, 'main.rs'), 'utf8').split('fn agent_error(')[1]?.split('fn derr(')[0] ?? ''
     for (const method of Object.keys(contracts) as Array<keyof typeof contracts>) {

@@ -169,9 +169,11 @@ function Waiting({ waiting, disabled }: { waiting: WaitingLine; disabled?: boole
   </span>
 }
 
-export function ComposerStatus({ items, paused, sessionBusy, notice, queueError, resuming, limit, editing, nowMs, disabled, onResume, onCancelRetry, onInterrupt, waiting, ...queue }: Omit<QueueBannerProps, 'editingId'> & {
+export function ComposerStatus({ items, paused, sessionBusy, notice, queueError, resuming, limit, editing, nowMs, disabled, onResume, onCancelRetry, onInterrupt, waiting, quiet, ...queue }: Omit<QueueBannerProps, 'editingId'> & {
   /** Children (subagents or teammates) still working while this conversation is idle. */
   waiting?: WaitingLine | null
+  /** A live turn that has said nothing for a while, as one sentence. Stop stays beside it. */
+  quiet?: string | null
   /** Stop the running turn, wait for it to end, then send what is in the box as a fresh message. Absent when there is nothing to send. */
   onInterrupt?: () => void
   paused: boolean
@@ -188,13 +190,14 @@ export function ComposerStatus({ items, paused, sessionBusy, notice, queueError,
   const retrying = items.some((item) => item.kind === 'retry')
   const interrupt = sessionBusy && onInterrupt && !editing
   const showWaiting = !!waiting && waiting.count > 0 && !sessionBusy
-  const line = !!(limit || editing || interrupt || paused || resuming || retrying || notice || queueError || showWaiting)
+  const line = !!(limit || editing || interrupt || paused || resuming || retrying || notice || queueError || showWaiting || quiet)
   if (!items.length && !line) return null
   const armed = !!limit && limit.resumes && !limit.snoozed
   return <div className="composer-status" role="group" aria-label="Delivery status">
     {line && <div className="composer-status-line">
       {limit && <span className="composer-status-limit" role="status"><b>Usage limit</b> · {limit.at ? `${armed ? 'resumes' : 'resets'} ${limit.at}` : 'reset time unknown'}{limit.snoozed ? ' · snoozed' : ''}</span>}
       {editing && <span className="composer-status-editing" role="status">Editing a queued message<button type="button" className="queue-link" onClick={editing.onCancel}>Cancel</button></span>}
+      {quiet && <span className="composer-status-quiet" role="status">{quiet}</span>}
       {showWaiting && <Waiting waiting={waiting!} disabled={disabled} />}
       {(paused || resuming) && <span className="composer-status-paused" role="status">{failed ? 'Paused: a message could not be sent' : 'Paused until you resume'}<button type="button" className="queue-link" disabled={disabled || resuming} onClick={onResume}>{resuming ? 'Resuming?' : 'Resume'}</button></span>}
       {retrying && <span className="composer-status-retry" role="status">Retrying automatically{onCancelRetry && <button type="button" className="queue-link" disabled={disabled} onClick={onCancelRetry}>Cancel</button>}</span>}
