@@ -40,7 +40,8 @@ import { ManagerSetupCard } from './ManagerSetupCard'
 import { DRAFT_SESSION_PREFIX, draftSessionFor, isDraftSession, managerOf } from './teamSelectors'
 import { PhotoOwnersContext, photoOwners } from './photoOwners'
 import { flushSync } from 'react-dom'
-import { LOAD_EARLIER_WITHIN, TRANSCRIPT_PAGE, onTranscriptShowAll, transcriptElement, transcriptWindowStart } from './transcriptWindow'
+import { LOAD_EARLIER_WITHIN, TRANSCRIPT_PAGE, onTranscriptShowAll, transcriptElement, transcriptOldestMessageId, transcriptWindowStart } from './transcriptWindow'
+import { SESSION_PAGE_LIMIT, mergeSessionMessages, mergeSessionPage, mergeSessionRows } from './sessionPaging'
 import { ActivitySummaryLine, ImageMakingCards, isMakingImage } from './ActivityDetails'
 import { eventSessionId, noteSessionActivity } from './sessionActivity'
 import { busyDelivery, busySendMode, BUSY_SEND_SETTING, newClientMessageId, sendWithDelivery, steerRuntimeId, useSteerAvailable, type BusySendMode } from './busySend'
@@ -525,6 +526,10 @@ export function App() {
   const [transcriptPage, setTranscriptPage] = useState<{ id: string | null; shown: number }>({ id: null, shown: TRANSCRIPT_PAGE })
   const transcriptSessionId = useRef<string | null>(null)
   const transcriptAnchor = useRef<number | null>(null)
+  /** A page of earlier history arriving above the viewport keeps the rows being read where they were. */
+  const transcriptLoadAnchor = useRef<number | null>(null)
+  /** One older page per conversation at a time (December 2026, the bounded conversation read). */
+  const olderPageLoads = useRef(new Set<string>())
   /** Owner, 14 November 2026: scrolled well up, a button above the composer goes back down. */
   const [farFromBottom, setFarFromBottom] = useState(false)
   /** Importing conversations from other coding agents (14 November 2026). */
@@ -692,7 +697,7 @@ export function App() {
     const budget = opened.length > 0 ? HYDRATE_AT_ONCE : (pendingSessionHydrations.current.size === 0 ? 1 : 0)
     for (const session of queue.slice(0, Math.max(0, budget))) {
       pendingSessionHydrations.current.add(session.id)
-      void rpc<Session>('session.get', { sessionId: session.id }).then((fullSession) => {
+      void rpc<Session>('session.get', { sessionId: session.id, page: { limit: SESSION_PAGE_LIMIT } }).then((fullSession) => {
         setSnapshot((current) => current ? mergeHydratedSession(current, session.id, fullSession) : current)
       }).catch(() => {
         failedSessionHydrations.current.add(session.id)
@@ -741,6 +746,26 @@ export function App() {
   // Remember every conversation's blob, so a removed id can still be traced to its owner.
   for (const session of sessions) sessionOwnersRef.current.set(session.id, session.agentId ?? null)
   const sessionMessages = selectedSession?.messages ?? selectedSession?.turns?.flatMap((turn) => Array.isArray(turn.messages) ? turn.messages : []) ?? selectedSession?.events ?? []
+  /**
+   * The page before the oldest message the window holds, when the daemon said
+   * there is one (December 2026, after T3 Code numbers 48472 and 48506). One
+   * request per conversation at a time; `anchor` is the scroll offset to keep
+   * when the rows land above the viewport.
+   */
+  const loadOlderPage = useCallback(async (sessionId: string | null | undefined, anchor: number | null) => {
+    if (!sessionId || olderPageLoads.current.has(sessionId)) return null
+    const current = snapshotRef.current?.sessions?.find((item) => item.id === sessionId)
+    if (current?.messagesTruncated !== true) return null
+    const cursor = transcriptOldestMessageId(current.messages)
+    if (!cursor) return null
+    olderPageLoads.current.add(sessionId)
+    try {
+      const page = await rpc<Session>('session.get', { sessionId, beforeMessageId: cursor, page: { limit: SESSION_PAGE_LIMIT } })
+      transcriptLoadAnchor.current = anchor
+      setSnapshot((snapshot) => snapshot ? mergeSessionPage(snapshot, sessionId, page, 'older') : snapshot)
+      return page
+    } catch { return null } finally { olderPageLoads.current.delete(sessionId) }
+  }, [])
   // The scroll-outline probe. It lives here, after `sessionMessages`, because it
   // re-attaches only when a different conversation opens or another message
   // arrives: until 2026-11-01 it had no dependency list, so it rebuilt its
@@ -803,10 +828,14 @@ export function App() {
         element.focus({ preventScroll: true })
         stickToBottom.current = false
         setSearchTarget(null)
+        return
       }
+      // The row is older than the pages the window holds: fetch back to it. Each
+      // page changes `messages`, which re-runs this effect until the row is here.
+      void loadOlderPage(searchTarget.sessionId, null)
     })
     return () => cancelAnimationFrame(frame)
-  }, [searchTarget, selectedSession?.id, selectedSession?.messages])
+  }, [searchTarget, selectedSession?.id, selectedSession?.messages, loadOlderPage])
   const dismissReviewFile = (sessionId: string, id: string | string[]) => setReviewDismissals((current) => ({ ...current, [sessionId]: [...(current[sessionId] ?? []), ...(Array.isArray(id) ? id : [id])] }))
   useEffect(() => {
     if (seenLoaded.current || !snapshot || companion) return
@@ -936,8 +965,10 @@ export function App() {
   const transcriptStart = transcriptWindowStart(groupedConversationItems.length, transcriptShown, (index) => !!transcriptImageOf(groupedConversationItems[index]) && !!transcriptImageOf(groupedConversationItems[index - 1]))
   const loadEarlierRows = () => {
     const node = messageListRef.current
-    if (node) transcriptAnchor.current = node.scrollHeight - node.scrollTop
+    const anchor = node ? node.scrollHeight - node.scrollTop : null
+    if (node) transcriptAnchor.current = anchor
     setTranscriptPage({ id: selectedSession?.id ?? null, shown: transcriptShown + TRANSCRIPT_PAGE })
+    if (selectedSession?.messagesTruncated === true) void loadOlderPage(selectedSession.id, anchor)
   }
   const delegationQuestions = new Set((snapshot?.permissions ?? []).filter((permission) => permission.kind === 'question' && typeof permission.sessionId === 'string' && isPendingPermissionLive(permission, permissionClock)).map((permission) => permission.sessionId!))
   const delegationApprovals = new Set((snapshot?.permissions ?? []).filter((permission) => typeof permission.sessionId === 'string' && isPendingPermissionLive(permission, permissionClock)).map((permission) => permission.sessionId!))
@@ -1089,7 +1120,7 @@ export function App() {
     if (!openSessionIdsRef.current.has(session.id)) return
     if (pendingSessionHydrations.current.has(session.id)) return
     pendingSessionHydrations.current.add(session.id)
-    void rpc<Session>('session.get', { sessionId: session.id }).then((fullSession) => {
+    void rpc<Session>('session.get', { sessionId: session.id, page: { limit: SESSION_PAGE_LIMIT } }).then((fullSession) => {
       setSnapshot((snapshot) => snapshot ? mergeHydratedSession(snapshot, session.id, fullSession) : snapshot)
     }).catch(() => undefined).finally(() => pendingSessionHydrations.current.delete(session.id))
   }, [])
@@ -1347,6 +1378,12 @@ export function App() {
     if (node && transcriptAnchor.current !== null) node.scrollTop = node.scrollHeight - transcriptAnchor.current
     transcriptAnchor.current = null
   }, [transcriptShown])
+  // The same hold when that page's rows themselves arrive, after the click that asked for them.
+  useLayoutEffect(() => {
+    const node = messageListRef.current
+    if (node && transcriptLoadAnchor.current !== null) node.scrollTop = node.scrollHeight - transcriptLoadAnchor.current
+    transcriptLoadAnchor.current = null
+  }, [sessionMessages.length])
 
   useEffect(() => {
     if (!inDesktop) return
@@ -3982,10 +4019,14 @@ function mergeHydratedSession(snapshot: Snapshot, id: string, fullSession: Sessi
   const merged = {
     ...fullSession,
     ...existing,
-    messages: fullSession.messages ?? existing.messages,
-    turns: fullSession.turns ?? existing.turns,
-    tools: fullSession.tools ?? existing.tools,
-    files: fullSession.files ?? existing.files,
+    messages: mergeSessionMessages(existing.messages, fullSession.messages, 'newest') ?? existing.messages,
+    turns: mergeSessionRows(existing.turns, fullSession.turns, 'newest', 'createdAt') ?? existing.turns,
+    tools: mergeSessionRows(existing.tools, fullSession.tools, 'newest', 'startedAt') ?? existing.tools,
+    files: mergeSessionRows(existing.files, fullSession.files, 'newest', 'createdAt') ?? existing.files,
+    // A bounded page says how much older history is left; a read of the whole
+    // transcript (or a live turn) clears it. A row without messages leaves it alone.
+    messagesTruncated: fullSession.messagesTruncated === true ? true : Array.isArray(fullSession.messages) ? undefined : existing.messagesTruncated,
+    messagesCursor: fullSession.messagesTruncated === true ? fullSession.messagesCursor : Array.isArray(fullSession.messages) ? undefined : existing.messagesCursor,
     modelLock: fullSession.modelLock === undefined ? existing.modelLock : fullSession.modelLock,
     contextUsed: fullSession.contextUsed === undefined ? existing.contextUsed : fullSession.contextUsed,
     contextSize: fullSession.contextSize === undefined ? existing.contextSize : fullSession.contextSize,

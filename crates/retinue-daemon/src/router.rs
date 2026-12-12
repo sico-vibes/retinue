@@ -636,6 +636,9 @@ pub(crate) async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Va
             Ok(json!({"deleted":true}))
         }
         "session.get" => session_get(st, &p),
+        // One tool row's own detail, for a bounded `session.get` page that sent
+        // the row without it (December 2026).
+        "tool.detail" => tool_detail(st, &p),
         "session.environment" => session_environment(st,&p).await,
         // FIX45: the actual working tree against HEAD, read-only. The folder
         // comes from the conversation, never from the caller.

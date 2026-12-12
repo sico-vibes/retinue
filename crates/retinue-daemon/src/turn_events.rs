@@ -182,14 +182,22 @@ pub(crate) async fn flush_delta_buffer(st: &AppState, sid: &str, buffer: &mut Op
     let text = pending.take();
     let turn = pending.turn().to_owned();
     let new_block = pending.new_block();
+    let role = pending.role();
     *buffer = None;
     if text.is_empty() { return; }
-    let m = st.db.append_message_delta_block(sid, &turn, &text, new_block).unwrap_or(Value::Null);
-    let turn_id = if turn.is_empty() { Value::Null } else { Value::String(turn) };
-    st.emit(
-        "message.delta",
-        json!({"sessionId":sid,"turnId":turn_id,"id":m["id"],"messageId":m["id"],"sequence":m["sequence"],"createdAt":m["createdAt"],"role":"assistant","delta":text}),
-    ).await;
+    let turn_id = if turn.is_empty() { Value::Null } else { Value::String(turn.clone()) };
+    let payload = match role {
+        coalesce::DeltaRole::Assistant => {
+            let m = st.db.append_message_delta_block(sid, &turn, &text, new_block).unwrap_or(Value::Null);
+            json!({"sessionId":sid,"turnId":turn_id,"id":m["id"],"messageId":m["id"],"sequence":m["sequence"],"createdAt":m["createdAt"],"role":"assistant","delta":text})
+        }
+        // The same payload a per-chunk reasoning delta had (10 December 2026).
+        coalesce::DeltaRole::Thinking => {
+            let m = st.db.append_typed_message_delta(sid, &turn, "thinking", &text).unwrap_or(Value::Null);
+            json!({"sessionId":sid,"turnId":turn_id,"id":m["id"],"messageId":m["id"],"sequence":m["sequence"],"role":"thinking","delta":text})
+        }
+    };
+    st.emit("message.delta", payload).await;
 }
 
 pub(crate) fn completed_tool_state(raw: &Value) -> &'static str {
@@ -441,9 +449,10 @@ pub(crate) async fn forward_events_with_timeouts(
         // event for this session flushes it before it is handled, and a delta
         // that belongs to a different turn closes the previous turn's buffer.
         match &ev {
-            AgentEvent::AssistantDelta { .. } => {
+            AgentEvent::AssistantDelta { .. } | AgentEvent::ThinkingDelta { .. } => {
+                let role = if matches!(&ev, AgentEvent::ThinkingDelta { .. }) { coalesce::DeltaRole::Thinking } else { coalesce::DeltaRole::Assistant };
                 let delta_turn = st.active_turns.lock().await.get(&sid).cloned();
-                if delta_buffer.as_ref().is_some_and(|buffer| Some(buffer.turn()) != delta_turn.as_deref()) {
+                if delta_buffer.as_ref().is_some_and(|buffer| !buffer.accepts(delta_turn.as_deref().unwrap_or(""), role)) {
                     flush_delta_buffer(&st, &sid, &mut delta_buffer).await;
                 }
             }
@@ -506,7 +515,7 @@ pub(crate) async fn forward_events_with_timeouts(
                 // written is.
                 let turn_id = turn.as_deref().unwrap_or("");
                 match &mut delta_buffer {
-                    Some(buffer) if buffer.turn() == turn_id => buffer.push(&text),
+                    Some(buffer) if buffer.accepts(turn_id, coalesce::DeltaRole::Assistant) => buffer.push(&text),
                     _ => {
                         delta_buffer = Some(if new_block { coalesce::DeltaBuffer::after_block(turn_id, true) } else { coalesce::DeltaBuffer::new(turn_id) });
                         new_block = false;
@@ -965,19 +974,23 @@ pub(crate) async fn forward_events_with_timeouts(
                 continue;
             }
             AgentEvent::ThinkingDelta { text } => {
-                let m = st
-                    .db
-                    .append_typed_message_delta(
-                        &sid,
-                        turn.as_deref().unwrap_or(""),
-                        "thinking",
-                        &text,
-                    )
-                    .unwrap_or(Value::Null);
-                (
-                    "message.delta",
-                    json!({"sessionId":sid,"turnId":turn,"id":m["id"],"messageId":m["id"],"sequence":m["sequence"],"role":"thinking","delta":text}),
-                )
+                // 10 December 2026: reasoning is held for the same window as
+                // assistant text. Any other event (assistant text included)
+                // flushed a reasoning buffer above, so a buffer here is this
+                // turn's reasoning or nothing.
+                let turn_id = turn.as_deref().unwrap_or("");
+                match &mut delta_buffer {
+                    Some(buffer) if buffer.accepts(turn_id, coalesce::DeltaRole::Thinking) => buffer.push(&text),
+                    _ => {
+                        let mut buffer = coalesce::DeltaBuffer::thinking(turn_id);
+                        buffer.push(&text);
+                        delta_buffer = Some(buffer);
+                    }
+                }
+                if delta_buffer.as_ref().is_some_and(|buffer| buffer.is_due(Instant::now())) {
+                    flush_delta_buffer(&st, &sid, &mut delta_buffer).await;
+                }
+                continue;
             }
             AgentEvent::QuestionRequested { provider_request_id, title, questions } => {
                 // Unattended rail: an automation run cannot wait on a question.
