@@ -175,7 +175,7 @@
 .update-badge-label { overflow: hidden; text-overflow: ellipsis; }
 /* Top-bar update control (owner, 3 December 2026): a real loading bar and its percentage, then
    "Restart to update" with a restart icon. */
-.header-update { margin-left: auto; display: flex; align-items: center; min-width: 0; }
+.header-update { margin-left: auto; flex: 0 1 auto; display: flex; align-items: center; gap: 6px; min-width: 0; }
 .header-update:empty { display: none; }
 .update-badge.is-compact { padding: 0 8px; }
 .update-badge-percent { min-width: 3ch; color: var(--text-2); font-variant-numeric: tabular-nums; text-align: right; }
