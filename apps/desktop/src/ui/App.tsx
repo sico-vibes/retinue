@@ -85,7 +85,6 @@ import { ConfirmDialog } from './ConfirmDialog'
 import { DictationButton } from './DictationButton'
 import { configureDictation, DEFAULT_SPEECH_MODEL_ID, normalizeEngineChoice, setDictationEnginePrefs } from './dictation'
 import { ArchivedBots } from './ArchivedBots'
-import { UpdateBadge } from './UpdateBadge'
 import type { SettingsPageId } from './SettingsSheet'
 import { ProfileMenu, readProfileName, saveProfileName, syncProfileName } from './ProfileMenu'
 import { emptyPins, readPins, toggleFavorite, writePins, type SidebarPins } from './sidebarPins'
@@ -135,7 +134,7 @@ import { getDraft, holdDraft, releaseDraft, restoreDraft, setDraft as saveDraft,
 import { ContextWindowIndicator } from './ContextWindowIndicator'
 import { planProgress, planSteps } from './planProgress'
 import { SidebarUsage } from './SidebarUsage'
-import { CliUpdatesNotice } from './CliUpdatesNotice'
+import { UpdatePill } from './CliUpdatesNotice'
 import { countInstallAffectedSessions } from '../updatesContract'
 import { RemoteChip } from './RemoteChip'
 import { TourHost } from './tour/TourHost'
@@ -3641,10 +3640,14 @@ ${fileReferenceText(sentFile)}` : typed
                   : <>{runtimeLogos && <RuntimeMark provider={selectedRuntime?.provider} size={15} />}<button type="button" className="chat-title-button" aria-label={`Edit ${activeSelectedAgent.name}`} title={`${Noun} settings`} onClick={() => openEdit(activeSelectedAgent)}>{activeSelectedAgent.name}</button><RuntimeProblemMarker runtime={selectedRuntime} onOpenSettings={() => { setSettingsInitialPage('Agents'); setSettingsFocus(null); setSettingsSheet(true) }} />{selectedSession && <ConversationCrumb project={currentProjectName} title={selectedSession.title && selectedSession.title !== activeSelectedAgent.name ? selectedSession.title : 'New chat'} />}</>
                 : hasActiveBlobs ? <strong className="chat-title-text">{agentName}</strong> : null}
           </div>
-          {/* App and coding-agent update controls sit side by side at the top bar's right (owner, 3 & 10 December 2026). */}
+          {/* One update pill at the top bar's right (owner, 12 December 2026): the app and every coding agent in one popover. */}
           {(platform.updater || inDesktop) && <div className="header-update">
-            {inDesktop && <CliUpdatesNotice onOpenAgents={() => { setSettingsInitialPage('Agents'); setSettingsFocus(null); setSettingsSheet(true) }} />}
-            {platform.updater && <UpdateBadge affected={countInstallAffectedSessions(snapshot?.sessions ?? [], snapshot?.permissions ?? [])} onOpenUpdates={() => { setSettingsInitialPage('Updates'); setSettingsFocus(null); setSettingsSheet(true) }} />}
+            <UpdatePill
+              appEnabled={platform.updater}
+              affected={countInstallAffectedSessions(snapshot?.sessions ?? [], snapshot?.permissions ?? [])}
+              onOpenAgents={() => { setSettingsInitialPage('Agents'); setSettingsFocus(null); setSettingsSheet(true) }}
+              onOpenUpdates={() => { setSettingsInitialPage('Updates'); setSettingsFocus(null); setSettingsSheet(true) }}
+            />
           </div>}
           <div className="header-actions" hidden={!hasActiveBlobs && !selectedSession}>
 

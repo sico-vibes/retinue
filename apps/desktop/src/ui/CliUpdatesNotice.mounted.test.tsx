@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// Coding-agent updates in the top-right header, beside the app-update badge (owner, 10 December 2026).
+// Coding-agent updates in the one top-right update pill (owner, 10 and 12 December 2026).
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -93,7 +93,8 @@ describe('coding agent updates header control and popover', () => {
     expect(trigger.tagName).toBe('BUTTON')
     expect(trigger.getAttribute('aria-haspopup')).toBe('dialog')
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
-    expect(trigger.textContent).toContain('2 agent updates')
+    expect(trigger.textContent).toContain('Update')
+    expect(trigger.textContent).toContain('2')
     expect(trigger.querySelectorAll('.provider-logo').length).toBe(2)
     expect(trigger.getAttribute('title')).toBe('Claude Code 2.1.40 → 2.1.52\nCodex 0.130.0 → 0.133.1')
 
@@ -110,7 +111,8 @@ describe('coding agent updates header control and popover', () => {
     view.unmount()
     list = [codex]
     await renderNotice()
-    expect(document.querySelector('[data-cli-updates]')?.textContent).toContain('1 agent update')
+    expect(document.querySelector('[data-cli-updates]')?.textContent).toContain('Update')
+    expect(document.querySelector('[data-cli-updates]')?.textContent).toContain('1')
   })
 
   it('shrinks cleanly at narrow widths while preserving the full accessible label', async () => {

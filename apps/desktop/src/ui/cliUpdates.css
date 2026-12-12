@@ -1,6 +1,7 @@
-/* Coding-agent updates in the top-right header, sibling of the app-update badge (owner,
-   10 December 2026). Flat surfaces, var(--corner) corners, status colour only on a
-   failed word/icon or a finished check. */
+/* One update pill in the top-right header (owner, 12 December 2026): the app's
+   tile, the coding agents' logos, a count, and one popover for both. Flat
+   surfaces, var(--corner) corners, status colour only on a failed word/icon or
+   a finished check. */
 
 .cli-updates-trigger {
   height: 26px;
@@ -18,6 +19,36 @@
   white-space: nowrap;
   cursor: pointer;
 }
+.update-pill { padding-left: 6px; }
+.update-pill-count { min-width: 16px; height: 16px; padding: 0 4px; display: inline-grid; place-items: center; border-radius: var(--corner); background: var(--surface-selected, var(--surface-hover)); color: var(--text-1); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
+.update-pill-marks { gap: 2px; }
+.update-pill-app-mark { width: 15px; height: 15px; display: inline-grid; place-items: center; }
+/* Do not set `display` on these images: `.theme-on-dark`/`.theme-on-light` own it,
+   and a component `display: block` outranks `.theme-on-light { display: none }`,
+   leaving both tiles stacked in the one cell (seen 12 December 2026). */
+.update-pill-app-mark img { width: 15px; height: 15px; }
+.update-pill-check { color: var(--status-ok, var(--status-success)); }
+.update-pill .cli-updates-trigger-label { text-overflow: clip; }
+/* A small, slow tilt of the first mark while something is available. Off with reduced motion. */
+.update-pill[data-update-pill="available"] .update-pill-marks > :first-child { animation: update-pill-tilt 6s ease-in-out infinite; transform-origin: 50% 60%; }
+@keyframes update-pill-tilt { 0%, 82%, 100% { transform: rotate(0); } 87% { transform: rotate(-7deg); } 92% { transform: rotate(5deg); } }
+.update-app { display: grid; gap: 7px; padding: 0 0 9px; border-bottom: 1px solid var(--line-soft, var(--line)); }
+.update-app-main { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 8px; }
+.update-app-mark { width: 22px; height: 22px; display: grid; place-items: center; }
+/* Same rule as the pill's tile: the theme classes decide which image is shown. */
+.update-app-mark img { width: 22px; height: 22px; }
+.update-app-copy { min-width: 0; display: grid; gap: 1px; }
+.update-app-copy strong { color: var(--text-1); font-weight: 500; }
+.update-app-version { color: var(--text-2); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
+.update-app-action { height: 26px; }
+.update-app-state { display: inline-flex; align-items: center; gap: 5px; color: var(--text-2); }
+.update-app-progress { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; color: var(--text-2); }
+.update-app-progress .update-app-bar { width: 100%; }
+.update-app-note { color: var(--text-2); font-size: var(--fs-2xs); }
+.update-app-note.is-failed { color: var(--status-danger-text); }
+.update-app-outcome { margin: 0; display: flex; align-items: center; gap: 6px; color: var(--text-2); }
+.update-app-outcome.is-failed { color: var(--status-danger-text); }
+.update-confirm-backdrop { z-index: 90; }
 .cli-updates-trigger:hover { background: var(--surface-hover); }
 .cli-updates-trigger.is-open { background: var(--surface-selected, var(--surface-hover)); }
 .cli-updates-trigger:focus-visible { outline: none; box-shadow: var(--focus-ring); }
@@ -32,7 +63,7 @@
 .cli-updates-chevron { flex: 0 0 auto; color: var(--text-3); transition: transform 140ms ease; }
 .cli-updates-trigger.is-open .cli-updates-chevron { transform: rotate(180deg); color: var(--text-1); }
 
-/* Finished summary chip beside UpdateBadge after all rows leave the list. */
+/* Finished summary chip after all agent rows leave the list. */
 .cli-updates-finished {
   height: 26px;
   max-width: 280px;
@@ -114,6 +145,7 @@
 .cli-updates-finish-line { margin: 0; color: var(--text-2); line-height: 1.45; }
 
 .cli-updates-footer { padding-top: 8px; border-top: 1px solid var(--line-soft, var(--line)); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cli-updates-links { min-width: 0; display: flex; align-items: center; gap: 2px; }
 .cli-updates-settings-link { padding: 4px 6px; margin-left: -6px; border: 0; border-radius: var(--corner); background: transparent; color: var(--text-2); font-size: var(--fs-xs); white-space: nowrap; cursor: pointer; }
 .cli-updates-settings-link:hover { color: var(--text-1); background: var(--surface-hover); }
 .cli-updates-settings-link:focus-visible { outline: none; box-shadow: var(--focus-ring); }
@@ -172,5 +204,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .cli-updates-chevron { transition: none; }
+  .update-pill[data-update-pill="available"] .update-pill-marks > :first-child { animation: none; }
   :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .cli-updates-popover { animation: none; }
 }

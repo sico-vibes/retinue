@@ -4,6 +4,16 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-12 · UI · Two update controls became one pill, and the app update must not hide behind the agents
+
+- **What the owner asked for:** one top-right pill showing the app update and every coding agent, with a count and one popover; the separate app-update badge and agent-update button were two controls.
+- **Shape:** `UpdatePill` (`ui/CliUpdatesNotice.tsx`) merges them. `useUpdatePhase`, `UpdateBar` and `useCompactUpdateBadge` moved to `ui/updatePhase.tsx`; the old `UpdateBadge` component was deleted rather than left unused. The app phase (shell) and the daemon's `runtime.updates.*` rows are independent sources: the count is `agents + (app visible ? 1 : 0)`, and the status is `running > failed > blocked > updated/incomplete > available`.
+- **Two traps:** (1) A dismissed agent list (`showList` false) must not hide an app update; the finished chip's early return excludes `appVisible`/`appOutcome`, and the dismiss X only appears when agent rows exist. (2) `allBlocked` must ignore blocked agents when the app itself is ready, or the pill stops animating and reads blocked while "Restart to update" is available.
+- **The app tile pair:** the digital/light tile images must not set `display` in their component CSS. `.theme-on-dark`/`.theme-on-light` own it; a component `display: block` outranks `.theme-on-light { display: none }` and leaves both tiles stacked in the one grid cell (seen 12 December 2026). The regression test reads `cliUpdates.css`.
+- **Demo fixture:** `?agent-updates` defaults to several, so every app-only route adds `agent-updates=none`; `?update=ready` now also sets `available` in `fixtureUpdatesState`, or `updatesInstall` throws `no_update` after the dialog's confirm.
+- **Motion:** CSS only (`update-pill-tilt` on the first mark, once every 6 s), and the `prefers-reduced-motion` rule sets `animation: none`; verified in the preview by reading `getComputedStyle(mark).animationName` (`update-pill-tilt` vs `none`).
+- **Tests:** `FIX37.updateBadge.mounted.test.tsx` now mounts `UpdatePill` for the app states (the file name keeps the FIX37 guarantees traceable); `CliUpdatesNotice.mounted.test.tsx` covers agents; both assert the count, heading, app+agent mix, dismiss rule and dialog.
+
 ## 2026-12-11 · UI · A literal backspace inside a regex made every command read as a generic tool
 
 - **Symptom:** `doingNowKind` returned `tool` for a running `commandExecution` tool, so neither `WorkingMark` nor the new thinking loader ever saw `command`; the `read|view` regex beside it never matched either.
@@ -104,12 +114,6 @@ Newest first. One entry per lesson: date, area, symptom, root cause with evidenc
 - **Symptom:** a light square with a broken-image icon on the launch screen.
 - **Cause:** Chromium draws that placeholder for a WebGL canvas whose context was lost and not handled. `MetallicPaint` hid its canvas on `webglcontextlost`; `GradientASCII` (the launch background) did not.
 - **Fix:** `GradientASCII` now prevents the default, stops its loop and hides the canvas on `webglcontextlost`. Verify by calling `WEBGL_lose_context.loseContext()` on the canvas in `/launch-preview.html?fixture=in-progress`. Any new WebGL canvas needs the same handler.
-
-## 2026-12-04 · UI · A floating card must take the width of the row it sits on
-
-- **Symptom:** the coding-agent updates card (and its "Updated claude and codex." note) was wider than the sidebar's bottom row and ran past the sidebar's edge into the conversations column.
-- **Cause:** the portal layer had a fixed `width: 264px` and `left = sidebar.left + 10`, while the bottom row is three separate sidebar children (`.sidebar-foot`, `.remote-chip`, `.sidebar-usage-root`) whose span depends on the look and sidebar width.
-- **Fix:** `useDockAnchor` in `CliUpdatesNotice.tsx` measures the union of those three elements for left, width and top, and re-measures when they resize or appear (`ResizeObserver` on each, `MutationObserver` on the sidebar's children). Anything floated over a row should measure that row, never a fixed width.
 
 ## 2026-12-04 · UI · A steer overwrote the brief it followed
 
