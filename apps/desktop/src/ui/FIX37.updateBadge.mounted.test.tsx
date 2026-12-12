@@ -1,15 +1,24 @@
 // @vitest-environment happy-dom
+// The app update's states now live in the one top-right update pill (owner,
+// 12 December 2026), so the FIX37 badge guarantees are proved here against
+// `UpdatePill`: nothing while idle, a real bar while downloading, one confirm
+// before install, "Restarting" while the shell installs, a quiet retry, and the
+// startup outcome. Agent updates keep their own suite in CliUpdatesNotice.
+import { readFileSync } from 'node:fs'
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IDLE_UPDATE_PHASE, type UpdatePhaseState } from '../updatesContract'
-import { UpdateBadge } from './UpdateBadge'
+import { UpdatePill, CLI_UPDATES_DISMISSED_KEY, updatesKey, type CliUpdate } from './CliUpdatesNotice'
 
 const h = vi.hoisted(() => ({
   updatesPhase: vi.fn(),
   listenForUpdateState: vi.fn(),
   updatesInstall: vi.fn(),
   updatesCheck: vi.fn(),
+  listenForUpdateOutcome: vi.fn(),
+  rpc: vi.fn(),
+  listenForDaemonEvents: vi.fn(),
 }))
 
 vi.mock('../tauri', () => ({
@@ -19,18 +28,19 @@ vi.mock('../tauri', () => ({
   listenForUpdateState: h.listenForUpdateState,
   updatesInstall: h.updatesInstall,
   updatesCheck: h.updatesCheck,
+  listenForUpdateOutcome: h.listenForUpdateOutcome,
+  rpc: h.rpc,
+  listenForDaemonEvents: h.listenForDaemonEvents,
 }))
 
 function phase(partial: Partial<UpdatePhaseState> = {}): UpdatePhaseState {
   return { ...IDLE_UPDATE_PHASE, ...partial }
 }
 
-/** A media query list that never matches, standing in for a wide window. */
 function wideWindow() {
   return (query: string) => ({ matches: false, media: query, onchange: null, addEventListener: () => undefined, removeEventListener: () => undefined, addListener: () => undefined, removeListener: () => undefined, dispatchEvent: () => false })
 }
 
-/** Only `(max-width: …)` matches, as a narrow window. */
 function narrowWindow() {
   return (query: string) => ({ matches: /max-width/.test(query), media: query, onchange: null, addEventListener: () => undefined, removeEventListener: () => undefined, addListener: () => undefined, removeListener: () => undefined, dispatchEvent: () => false })
 }
@@ -42,12 +52,8 @@ function mount(node: ReactNode) {
   act(() => { root.render(node) })
   return {
     host,
-    async settle() {
-      await act(async () => {
-        await Promise.resolve()
-        await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)))
-      })
-    },
+    async settle() { await act(async () => { for (let index = 0; index < 8; index++) await Promise.resolve() }) },
+    async frame() { await act(async () => { await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))) }) },
     unmount() { act(() => root.unmount()); host.remove() },
   }
 }
@@ -55,75 +61,99 @@ function mount(node: ReactNode) {
 const views: Array<{ unmount: () => void }> = []
 afterEach(() => { for (const view of views.splice(0)) view.unmount(); vi.restoreAllMocks() })
 
+let updates: CliUpdate[] = []
 beforeEach(() => {
   for (const mock of Object.values(h)) mock.mockReset()
+  localStorage.clear()
+  updates = []
   h.updatesPhase.mockResolvedValue(IDLE_UPDATE_PHASE)
   h.listenForUpdateState.mockResolvedValue(() => undefined)
   h.updatesInstall.mockResolvedValue(undefined)
   h.updatesCheck.mockResolvedValue({ status: 'available', checkedAt: '2026-10-18T10:00:00.000Z' })
-  // FIX39 P5 follow-up: the badge goes compact below 1180 px, and happy-dom's
-  // default window is 1024 px. These tests describe the wide layout; the
-  // compact case stubs its own window.
+  h.listenForUpdateOutcome.mockResolvedValue(() => undefined)
+  h.rpc.mockImplementation(async (method: string) => {
+    if (method === 'runtime.updates.list' || method === 'runtime.updates.check') return { checkedAt: '2026-12-03T10:00:00Z', updates }
+    throw new Error(`unexpected ${method}`)
+  })
+  h.listenForDaemonEvents.mockResolvedValue(() => undefined)
   vi.stubGlobal('matchMedia', wideWindow())
   history.replaceState({}, '', '/')
 })
 
-function badge(host: ParentNode) {
-  return host.querySelector('[data-update-badge]')
+const claude: CliUpdate = { provider: 'claude', displayName: 'Claude Code', installedVersion: '2.1.40', latestVersion: '2.1.52', mode: 'adopt', canUpdate: true, blocked: null }
+
+async function renderPill(props: { appEnabled?: boolean; affected?: number } = {}) {
+  const view = mount(<UpdatePill onOpenAgents={() => undefined} onOpenUpdates={() => undefined} {...props} />)
+  views.push(view)
+  await view.settle()
+  return view
 }
 
-describe('update badge', () => {
+const trigger = () => document.querySelector<HTMLButtonElement>('[data-update-pill]')
+const popover = () => document.querySelector<HTMLElement>('[data-cli-updates-popover]')
+
+async function openPopover(view: Awaited<ReturnType<typeof renderPill>>) {
+  const node = trigger()
+  expect(node).not.toBeNull()
+  node!.focus()
+  await act(async () => { node!.click() })
+  await view.frame()
+  return popover()!
+}
+
+describe('the one update pill: the app update', () => {
   it('renders nothing while idle or checking', async () => {
-    const view = mount(<UpdateBadge />)
-    views.push(view)
-    await view.settle()
-    expect(badge(view.host)).toBeNull()
+    await renderPill()
+    expect(trigger()).toBeNull()
 
     h.updatesPhase.mockResolvedValue(phase({ phase: 'checking' }))
-    const checking = mount(<UpdateBadge />)
-    views.push(checking)
-    await checking.settle()
-    expect(badge(checking.host)).toBeNull()
+    await renderPill()
+    expect(trigger()).toBeNull()
   })
 
-  // Owner, 3 December 2026: a loading bar and the percentage, not only a percentage.
-  it('shows the download label, a loading bar and the percentage, and is not clickable', async () => {
+  it('shows the download label, a loading bar and the percentage, and opens the app section', async () => {
     h.updatesPhase.mockResolvedValue(phase({ phase: 'downloading', version: '0.1.0-beta.32', downloadedBytes: 42, totalBytes: 100 }))
-    const view = mount(<UpdateBadge />)
-    views.push(view)
-    await view.settle()
-    const node = badge(view.host)!
-    expect(node.tagName).toBe('SPAN')
-    expect(node.querySelector('.update-badge-label')?.textContent).toBe('Downloading update')
-    expect(node.querySelector('.update-badge-percent')?.textContent).toBe('42%')
+    const view = await renderPill()
+    const node = trigger()!
+    expect(node.getAttribute('data-update-pill')).toBe('running')
+    expect(node.textContent).toContain('42%')
     expect(node.querySelector<HTMLElement>('.update-bar > i')?.style.width).toBe('42%')
-    expect(node.getAttribute('aria-label')).toBe('Downloading update · 42%')
-    expect(node.getAttribute('title')).toBe('Retinue 0.1.0-beta.32')
-    // Nothing to press while the download runs.
-    expect(view.host.querySelector('button')).toBeNull()
+    expect(node.getAttribute('aria-label')).toBe('Retinue update downloading 42%')
+    expect(node.querySelector('.update-pill-count')?.textContent).toBe('1')
+
+    const card = await openPopover(view)
+    expect(card.querySelector('[data-update-app="downloading"]')?.textContent).toContain('Downloading update')
+    expect(card.querySelector('[data-update-app="downloading"] .update-bar > i')?.getAttribute('style')).toContain('42%')
+    expect(card.querySelector('[data-update-app="downloading"]')?.textContent).toContain('42%')
   })
 
-  it('uses the raw label when the total size is unknown', async () => {
+  it('uses an indeterminate bar when the total size is unknown', async () => {
     h.updatesPhase.mockResolvedValue(phase({ phase: 'downloading', version: '0.1.0-beta.32', downloadedBytes: 512, totalBytes: null }))
-    const view = mount(<UpdateBadge />)
-    views.push(view)
-    await view.settle()
-    expect(badge(view.host)?.textContent).toBe('Downloading update')
-    expect(badge(view.host)?.querySelector('.update-bar.is-indeterminate')).not.toBeNull()
+    const view = await renderPill()
+    expect(trigger()?.textContent).toContain('Updating')
+    expect(trigger()?.querySelector('.update-bar')).toBeNull()
+    await openPopover(view)
+    expect(document.querySelector('[data-update-app="downloading"] .update-bar.is-indeterminate')).not.toBeNull()
   })
 
-  it('offers Restart to update when ready and calls the install command', async () => {
+  it('offers Restart to update when ready, asks once, then says Restarting while the shell installs', async () => {
+    let push: (next: UpdatePhaseState) => void = () => undefined
+    h.listenForUpdateState.mockImplementation(async (handler: (next: UpdatePhaseState) => void) => { push = handler; return () => undefined })
     h.updatesPhase.mockResolvedValue(phase({ phase: 'ready', version: '0.1.0-beta.32' }))
-    const view = mount(<UpdateBadge />)
-    views.push(view)
-    await view.settle()
-    const button = view.host.querySelector<HTMLButtonElement>('[data-update-badge="ready"]')!
-    expect(button.textContent).toBe('Restart to update')
-    expect(button.getAttribute('title')).toBe('Retinue 0.1.0-beta.32')
-    // A restart icon, not an arrow (owner, 3 December 2026).
-    expect(button.querySelector('svg.lucide-rotate-cw')).not.toBeNull()
+    const view = await renderPill()
+    const node = trigger()!
+    expect(node.getAttribute('data-update-pill')).toBe('available')
+    expect(node.textContent).toContain('Update')
+    expect(node.textContent).toContain('1')
+    expect(node.getAttribute('title')).toBe('Retinue 0.1.0-beta.32 is ready to restart')
+    expect(node.querySelector('.update-pill-app-mark')).not.toBeNull()
+
+    await openPopover(view)
+    const restart = document.querySelector<HTMLButtonElement>('[data-update-app-action]')!
+    expect(restart.textContent).toBe('Restart to update')
+    expect(restart.querySelector('svg.lucide-rotate-cw')).not.toBeNull()
     h.updatesInstall.mockImplementation(() => new Promise(() => undefined))
-    await act(async () => { button.click() })
+    await act(async () => { restart.click() })
     // The owner confirms in the update dialog first (owner, 3 December 2026, after Codex).
     expect(h.updatesInstall).not.toHaveBeenCalled()
     expect(document.querySelector('[data-update-dialog="confirm"]')).not.toBeNull()
@@ -131,20 +161,22 @@ describe('update badge', () => {
     await view.settle()
     expect(h.updatesInstall).toHaveBeenCalledTimes(1)
     expect(document.querySelector('[data-update-dialog="updating"]')?.textContent).toContain('Updating Retinue')
-    // While it installs, the control says so and cannot be pressed twice.
-    expect(badge(view.host)?.getAttribute('data-update-badge')).toBe('installing')
-    expect(badge(view.host)?.textContent).toBe('Restarting…')
+
+    // The shell owns the install phase; a pushed installing state is what the pill follows.
+    await act(async () => { push(phase({ phase: 'installing', version: '0.1.0-beta.32' })) })
+    expect(trigger()?.getAttribute('data-update-pill')).toBe('running')
+    expect(trigger()?.textContent).toContain('Restarting')
   })
 
-  it('shows a quick retry on error and never the raw message', async () => {
+  it('shows a quiet retry on error and never the raw message', async () => {
     h.updatesPhase.mockResolvedValue(phase({ phase: 'error', version: '0.1.0-beta.32', message: 'SECRET_RAW_STACK' }))
-    const view = mount(<UpdateBadge />)
-    views.push(view)
-    await view.settle()
-    const button = view.host.querySelector<HTMLButtonElement>('[data-update-badge="error"]')!
-    expect(button.textContent).toBe('Update failed')
-    expect(view.host.textContent).not.toContain('SECRET_RAW_STACK')
-    await act(async () => { button.click() })
+    const view = await renderPill()
+    expect(trigger()?.getAttribute('data-update-pill')).toBe('failed')
+    expect(trigger()?.textContent).toContain('Update failed')
+    expect(trigger()?.textContent).not.toContain('SECRET_RAW_STACK')
+    await openPopover(view)
+    expect(document.body.textContent).not.toContain('SECRET_RAW_STACK')
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-update-app-action]')!.click() })
     await view.settle()
     expect(h.updatesCheck).toHaveBeenCalledTimes(1)
   })
@@ -152,63 +184,158 @@ describe('update badge', () => {
   it('follows the pushed phase event after the initial state', async () => {
     let push: (next: UpdatePhaseState) => void = () => undefined
     h.listenForUpdateState.mockImplementation(async (handler: (next: UpdatePhaseState) => void) => { push = handler; return () => undefined })
-    const view = mount(<UpdateBadge />)
-    views.push(view)
-    await view.settle()
-    expect(badge(view.host)).toBeNull()
+    const view = await renderPill()
+    expect(trigger()).toBeNull()
     await act(async () => { push(phase({ phase: 'ready', version: '0.2.0' })) })
-    expect(badge(view.host)?.getAttribute('data-update-badge')).toBe('ready')
+    expect(trigger()?.getAttribute('data-update-pill')).toBe('available')
+    void view
   })
 
   it('renders nothing in the companion window', async () => {
     history.replaceState({}, '', '/?companion=1')
     h.updatesPhase.mockResolvedValue(phase({ phase: 'ready', version: '0.1.0-beta.32' }))
-    const view = mount(<UpdateBadge />)
-    views.push(view)
-    await view.settle()
-    expect(badge(view.host)).toBeNull()
+    await renderPill()
+    expect(trigger()).toBeNull()
   })
 
-  // FIX39 P5 follow-up: the Director saw "Restart to update" cover the
-  // conversation title at a 1024 px window. The badge goes compact there.
-  it('shrinks to an icon and a short label below the compact width', async () => {
+  it('shrinks to marks and the count below the compact width', async () => {
     vi.stubGlobal('matchMedia', narrowWindow())
     h.updatesPhase.mockResolvedValue(phase({ phase: 'ready', version: '0.1.0-beta.34' }))
-    const view = mount(<UpdateBadge />)
-    views.push(view)
-    await view.settle()
-    const button = view.host.querySelector<HTMLButtonElement>('[data-update-badge="ready"]')!
-    expect(button.classList.contains('is-compact')).toBe(true)
-    expect(button.textContent).toBe('Restart')
-    expect(button.getAttribute('aria-label')).toBe('Restart to update')
-    expect(button.getAttribute('title')).toBe('Restart to update — Retinue 0.1.0-beta.34')
-    expect(button.querySelector('svg[aria-hidden="true"]')).not.toBeNull()
-
-    // A downloading badge keeps the ring and a short label too.
-    h.updatesPhase.mockResolvedValue(phase({ phase: 'downloading', version: '0.1.0-beta.34', downloadedBytes: 42, totalBytes: 100 }))
-    const downloading = mount(<UpdateBadge />)
-    views.push(downloading)
-    await downloading.settle()
-    const node = badge(downloading.host)!
+    await renderPill()
+    const node = trigger()!
     expect(node.classList.contains('is-compact')).toBe(true)
-    expect(node.textContent).toBe('42%')
-    expect(node.getAttribute('aria-label')).toBe('Downloading update · 42%')
-    expect(node.querySelector('.update-bar')).not.toBeNull()
+    expect(node.textContent).not.toContain('Update')
+    expect(node.textContent).toContain('1')
+    expect(node.getAttribute('aria-label')).toBe('Retinue 0.1.0-beta.34 is ready to restart')
+    expect(node.querySelector('.update-pill-app-mark')).not.toBeNull()
+  })
+
+  it('keeps the bar and percentage in the compact width', async () => {
+    vi.stubGlobal('matchMedia', narrowWindow())
+    h.updatesPhase.mockResolvedValue(phase({ phase: 'downloading', version: '0.1.0-beta.34', downloadedBytes: 42, totalBytes: 100 }))
+    await renderPill()
+    expect(trigger()?.classList.contains('is-compact')).toBe(true)
+    expect(trigger()?.textContent).toContain('42%')
+    expect(trigger()?.querySelector('.update-bar')).not.toBeNull()
   })
 
   it('keeps the full label at a wide window', async () => {
-    const view = mount(<UpdateBadge />)
-    views.push(view)
     h.updatesPhase.mockResolvedValue(phase({ phase: 'ready', version: '0.1.0-beta.34' }))
-    await view.settle()
-    expect(badge(view.host)?.textContent).toBe('Restart to update')
-  })
-  it('shows Restarting while the shell installs', async () => {
-    h.updatesPhase.mockResolvedValue(phase({ phase: 'installing', version: '0.1.0-beta.99' }))
-    const view = mount(<UpdateBadge />); views.push(view)
-    await view.settle()
-    expect(badge(view.host)?.getAttribute('data-update-badge')).toBe('installing')
-    expect(view.host.querySelector('button')).toBeNull()
+    await renderPill()
+    expect(trigger()?.textContent).toContain('Update')
   })
 
+  it('says Updated after a quiet update and Update did not finish after a failed one', async () => {
+    let outcome: (next: { kind: 'updated' | 'incomplete'; from: string; to: string }) => void = () => undefined
+    h.listenForUpdateOutcome.mockImplementation(async (handler: typeof outcome) => { outcome = handler; return () => undefined })
+    await renderPill()
+    await act(async () => { outcome({ kind: 'updated', from: '0.1.0-beta.98', to: '0.1.0-beta.99' }) })
+    expect(trigger()?.getAttribute('data-update-pill')).toBe('updated')
+    expect(trigger()?.textContent).toContain('Updated')
+    expect(trigger()?.querySelector('.update-pill-check')).not.toBeNull()
+
+    await act(async () => { outcome({ kind: 'incomplete', from: '0.1.0-beta.98', to: '0.1.0-beta.99' }) })
+    expect(trigger()?.getAttribute('data-update-pill')).toBe('failed')
+    expect(trigger()?.textContent).toContain('Update did not finish')
+    expect(trigger()?.querySelector('.cli-updates-trigger-alert')).not.toBeNull()
+  })
+
+  it('hides the app control when the shell has no updater', async () => {
+    h.updatesPhase.mockResolvedValue(phase({ phase: 'ready', version: '0.1.0-beta.32' }))
+    await renderPill({ appEnabled: false })
+    expect(trigger()).toBeNull()
+  })
+})
+
+describe('the one update pill: agents and both', () => {
+  it('shows one pill with the agents logos, a count and the words, and the agent popover', async () => {
+    updates = [claude]
+    const view = await renderPill()
+    const node = trigger()!
+    expect(node.getAttribute('data-update-pill')).toBe('available')
+    expect(node.textContent).toContain('Update')
+    expect(node.textContent).toContain('1')
+    expect(node.querySelectorAll('.provider-logo').length).toBe(1)
+    expect(node.querySelector('.update-pill-app-mark')).toBeNull()
+
+    const card = await openPopover(view)
+    expect(card.querySelector('header strong')?.textContent).toBe('1 agent update')
+    expect(card.querySelector('[data-cli-update="claude"]')?.textContent).toContain('2.1.40→2.1.52')
+    expect(document.querySelector('[data-cli-updates-settings]')?.textContent).toBe('Settings → Agents')
+  })
+
+  it('combines the app and the agents in one count, one heading and one popover', async () => {
+    updates = [{ ...claude, blocked: 'running_turn', reason: 'Waits for its current turn' }]
+    h.updatesPhase.mockResolvedValue(phase({ phase: 'ready', version: '0.1.0-beta.99' }))
+    const view = await renderPill()
+    const node = trigger()!
+    expect(node.getAttribute('data-update-pill')).toBe('available')
+    expect(node.textContent).toContain('2')
+    expect(node.querySelector('.update-pill-app-mark')).not.toBeNull()
+    expect(node.querySelectorAll('.provider-logo').length).toBe(1)
+
+    const card = await openPopover(view)
+    expect(card.querySelector('header strong')?.textContent).toBe('Retinue and 1 agent update')
+    expect(card.querySelector('[data-update-app="ready"]')?.textContent).toContain('Restart to update')
+    expect(card.querySelector('[data-cli-update="claude"]')?.textContent).toContain('Waits for its current turn')
+    expect(card.textContent).toContain('Settings → Updates')
+  })
+
+  it('still shows an app update when the agent list is dismissed', async () => {
+    updates = [claude]
+    localStorage.setItem(CLI_UPDATES_DISMISSED_KEY, updatesKey(updates))
+    h.updatesPhase.mockResolvedValue(phase({ phase: 'ready', version: '0.1.0-beta.99' }))
+    const view = await renderPill()
+    expect(trigger()?.textContent).toContain('1')
+    const card = await openPopover(view)
+    expect(card.querySelector('[data-update-app="ready"]')).not.toBeNull()
+    expect(card.querySelector('[data-cli-update="claude"]')).toBeNull()
+  })
+
+  it('does not call all-blocked when the app itself can update', async () => {
+    updates = [{ ...claude, canUpdate: false, blocked: 'unsupported', reason: 'A system-wide copy' }]
+    h.updatesPhase.mockResolvedValue(phase({ phase: 'ready', version: '0.1.0-beta.99' }))
+    await renderPill()
+    expect(trigger()?.getAttribute('data-update-pill')).toBe('available')
+    expect(trigger()?.textContent).toContain('2')
+  })
+
+  it('does not restart the app while an agent update is running', async () => {
+    updates = [claude]
+    h.updatesPhase.mockResolvedValue(phase({ phase: 'ready', version: '0.1.0-beta.99' }))
+    h.rpc.mockImplementation(async (method: string) => {
+      if (method === 'runtime.updates.list' || method === 'runtime.updates.check') return { checkedAt: '2026-12-03T10:00:00Z', updates }
+      if (method === 'runtime.install.plan') return { plan: { version: '2.1.52', supported: true, mode: 'adopt', runsTurn: false } }
+      if (method === 'runtime.install') return { jobId: 'job-claude' }
+      throw new Error(`unexpected ${method}`)
+    })
+    const view = await renderPill()
+    await openPopover(view)
+    const restart = document.querySelector<HTMLButtonElement>('[data-update-app-action]')!
+    expect(restart.disabled).toBe(false)
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-cli-update-one="claude"]')!.click() })
+    await view.settle()
+    expect(restart.disabled).toBe(true)
+    expect(restart.title).toBe('Wait for the agent updates to finish')
+  })
+
+  it('states the count in the accessible label for one agent and for both', async () => {
+    updates = [claude]
+    h.updatesPhase.mockResolvedValue(phase({ phase: 'ready', version: '0.1.0-beta.99' }))
+    await renderPill()
+    const label = trigger()?.getAttribute('aria-label') ?? ''
+    expect(label).toContain('Retinue 0.1.0-beta.99 is ready to restart')
+    expect(label).toContain('1 agent update')
+  })
+})
+
+describe('the app tile in the pill and the popover', () => {
+  it('leaves display to the theme classes, so only one of its two images shows', () => {
+    const css = readFileSync('src/ui/cliUpdates.css', 'utf8')
+    for (const selector of ['.update-pill-app-mark img', '.update-app-mark img']) {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const rule = css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`))?.[1] ?? ''
+      expect(rule, selector).not.toMatch(/(^|;)\s*display\s*:/)
+    }
+  })
 })
