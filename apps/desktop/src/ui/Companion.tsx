@@ -9,6 +9,7 @@ import { playCompanionCue, setCompanionSoundsEnabled, setCompanionSoundVolume, u
 import { playDictationCue } from './dictationSound'
 import { CompanionFsm, type CompanionMode } from '../blob/companionFsm'
 import { buildConversationItems, withoutStaleContextNotices } from './conversation'
+import { SESSION_PAGE_LIMIT } from './sessionPaging'
 import { compactMoodLabel, deriveCompanionStatus } from './companionStatus'
 import { ApprovalCard, type PermissionReplyOptions } from './ApprovalCard'
 import { SuggestionTextarea } from './SuggestionTextarea'
@@ -70,7 +71,7 @@ import { OwnerComputerBar, useOwnerGrants } from './OwnerComputer'
 import { imagePromptFrom } from './GeneratedImage'
 import { SlashCommandChip, SlashMenu } from './SlashMenu'
 import { COMPANION_SLASH_ACTIONS, commandMessage, leadingCommand, requestExecutionPicker, slashItems, slashQuery, type SlashCommand, type SlashItem, type SlashSkill } from './slashCommands'
-import { setMediaScope } from './MediaPreview'
+import { setMediaScope } from './mediaScope'
 import { setActivityProvider } from './liveOutput'
 import { fileReferenceText } from './fileReference'
 import { useEntityNoun } from './vocabulary'
@@ -436,7 +437,7 @@ export function Companion({ suggestion, dismissSuggestion, sendShortcut = 'enter
     if (view !== 'chat') openView('chat')
     setSideId(sessionId)
     const known = sessions.find((item) => item.id === sessionId)
-    if (!known || !Array.isArray(known.messages)) void rpc<Session>('session.get', { sessionId }).then((full) => { if (full?.id) onSessionUpdated?.(full) }).catch(() => undefined)
+    if (!known || !Array.isArray(known.messages)) void rpc<Session>('session.get', { sessionId, page: { limit: SESSION_PAGE_LIMIT } }).then((full) => { if (full?.id) onSessionUpdated?.(full) }).catch(() => undefined)
   }
   // Ctrl+E reaches the companion while it is on screen. With the chat open its
   // dictation button handles it; otherwise open the chat and start there.
@@ -802,7 +803,7 @@ export function Companion({ suggestion, dismissSuggestion, sendShortcut = 'enter
                   <StashMenu textOnly disabled={!connected} canStash={!!draft.trim()} onStash={async () => { await rpc('stash.add', { text: draft.trim(), agentId: agent?.id ?? null, sessionId: session && !isDraftSession(session) ? session.id : null, projectId: session && !isDraftSession(session) ? projectOfSession(session, projects)?.id ?? null : null }); setDraft(''); return true }} onRestored={(restored) => setDraft((current) => current.trim() ? `${current}\n\n${restored.text}` : restored.text)} onError={(message) => setDropError(message)} />
                   <button type="button" className="companion-attach" aria-label="Choose a local file" title="Choose a local file" onClick={() => void chooseCompanionFile()} disabled={!connected || !runtimeUsable(runtime) || !session || preparingFile}><Paperclip size={13} /></button>
                   {generatesImages && <button type="button" className="companion-attach" aria-label="Generate an image" title="Generate an image with the employee's own image tool" onClick={askForImage} disabled={!connected || !runtimeUsable(runtime) || !session}><Sparkles size={13} /></button>}
-                  {agent && session && !isDraftSession(session) && onSessionUpdated && onError && <SessionExecutionControls session={session} agent={agent} onSessionUpdated={onSessionUpdated} onError={onError} />}
+                  {agent && session && !isDraftSession(session) && onSessionUpdated && onError && <SessionExecutionControls session={session} agent={agent} provider={runtime?.provider} onSessionUpdated={onSessionUpdated} onError={onError} />}
                 </div>
                 <div className="companion-composer-end">
                 {session && <ContextWindowIndicator used={session.contextUsed} size={session.contextSize} contextModel={session.contextModel} contextEstimated={session.contextEstimated} model={contextModel} isNewConversation={(session.messages ?? []).length === 0} quota={contextQuota} />}

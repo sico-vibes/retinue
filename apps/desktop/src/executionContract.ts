@@ -42,6 +42,7 @@ export interface ServiceTierOption {
 
 export interface CatalogModel {
   id: string
+  hidden?: boolean
   displayName: string
   providerId?: string
   supportedThinking: string[]
@@ -208,6 +209,7 @@ function parseModel(value: unknown): CatalogModel | null {
   return {
     id: value.id,
     displayName: typeof value.displayName === 'string' && value.displayName.trim() ? value.displayName : value.id,
+    ...(value.hidden === true ? { hidden: true } : {}),
     ...(typeof value.providerId === 'string' ? { providerId: value.providerId } : {}),
     supportedThinking: thinking,
     defaultThinking: optionalString(value.defaultThinking),

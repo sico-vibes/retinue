@@ -16,6 +16,32 @@ Newest first. One entry per lesson: date, area, symptom, root cause with evidenc
 - **Demo:** `turn-quiet` (`&demo-live=stoppable&demo-quiet-turn`, which shortens the window to 3 s) and `workflow-session.cancel-timeout` (a refused Stop shows the daemon's sentence).
 - **Gotcha:** never run `npx vitest` twice at once in this workspace, and never edit `App.tsx` while a full run is in progress: the transform picks up a half-written file and mounted tests fail with "missing composer" or 5 s timeouts that do not reproduce alone.
 
+## 2026-12-10 · UI · A lazy screen breaks a mounted test that reads the DOM straight after settle
+
+- **Symptom:** after `App` moved `TeamPage`, `BlobPage`, `Companion`, `FirstRunOnboarding` and the media viewer behind `React.lazy`, mounted tests failed with `missing button Open companion home`, an attribute read as `null`, or a blank `.blob-page` right after `await view.settle()`.
+- **Cause:** the shared `settle()` helper flushes microtasks and advances fake timers, but Vite's dynamic `import()` resolves on its own tick and React then needs one render for the lazy component; the 20 microtasks can miss it. The test sees the Suspense fallback, not a broken component.
+- **Fix:** preload the chunk in the test file: `beforeAll(async () => { await import('./Companion') }, 60000)` (or the page the test opens). `React.lazy` caches the resolved module, so every later mount renders it synchronously. The 60 s hook timeout covers a cold transform of the companion's import graph; the default 10 s is not enough under parallel load.
+- **Avoid:** do not invent a different assertion if the test queries by class or attribute; one preload line keeps the assertion exact. Files updated this way: `App.agent`, `App.analytics`, `App.companion`, `App.hazeCompanion`, `App.lifecycle`, `FIX20.companion`, `FIX21.companion`.
+
+## 2026-12-10 · UI · Effects on a late-mounting element must key on the element, not only on the data
+
+- **Symptom:** the first conversation shown after launch opened at its top (`scrollTop 0` of 366 in the preview at 1280x800), so a pending approval card at the bottom was out of sight; switching conversations pinned correctly.
+- **Cause:** the pin `useLayoutEffect` and the pinning `ResizeObserver` in `App.tsx` depended only on the session and its messages. On first load they ran while the launch screen was up and `.message-list` was not mounted (`messageListRef.current` null) and returned early; when the list mounted, none of their dependencies had changed, so they never ran again.
+- **Fix:** a callback ref (`attachMessageList`) keeps `messageListRef` and also stores the node in state (`messageListNode`), which the pin, the resize pin and the scroll-outline measure now list as a dependency.
+- **Avoid:** an effect that reads a ref to an element that can mount later than the data must depend on that element (a callback ref plus state), or it silently skips its one run.
+
+## 2026-12-10 · UI · A coach hint shows only while its anchor can be seen
+
+- **Symptom:** the "Employees can work together" hint hung clipped at the window's top edge once its anchor row had scrolled out of the conversation.
+- **Cause:** `usePresence` in `tour/ContextualHints.tsx` checked that the anchor existed, not that it was visible.
+- **Fix:** `anchorOnScreen` requires the anchor inside the window and, for a conversation row, inside `.message-list`'s visible area. Test: `ContextualHints.mounted.test.tsx`.
+
+## 2026-12-10 · UI · Every WebGL canvas handles a lost context
+
+- **Symptom:** a light square with a broken-image icon on the launch screen.
+- **Cause:** Chromium draws that placeholder for a WebGL canvas whose context was lost and not handled. `MetallicPaint` hid its canvas on `webglcontextlost`; `GradientASCII` (the launch background) did not.
+- **Fix:** `GradientASCII` now prevents the default, stops its loop and hides the canvas on `webglcontextlost`. Verify by calling `WEBGL_lose_context.loseContext()` on the canvas in `/launch-preview.html?fixture=in-progress`. Any new WebGL canvas needs the same handler.
+
 ## 2026-12-04 · UI · A floating card must take the width of the row it sits on
 
 - **Symptom:** the coding-agent updates card (and its "Updated claude and codex." note) was wider than the sidebar's bottom row and ran past the sidebar's edge into the conversations column.

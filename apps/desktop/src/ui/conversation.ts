@@ -145,7 +145,13 @@ export function buildConversationItems(session: Session): ConversationItem[] {
     if (turnId) errorTurnIds.add(turnId)
     return { kind: 'activity', id, activityKind: 'turn', activity: { ...turn, id: turnId, state: 'error', failureClass: turn?.failureClass ?? message.code, failureMessage: message.text ?? message.content ?? turn?.failureMessage, createdAt: message.createdAt }, ...order, turnId }
   })
-  const nested = nestSubagentSteps((session.tools ?? []).filter((tool) => !HIDDEN_TOOL_KINDS.has(String(tool.kind ?? '').toLowerCase())))
+  // A bounded conversation read sends a settled tool row's preview instead of its
+  // body (December 2026). The preview stands in as the row's detail, so every
+  // reader of `detail` (sub-agent grouping, the tool name, its category and input)
+  // sees what the collapsed row needs; `detailOmitted` still tells the row to fetch
+  // the body when it opens.
+  const tools = (session.tools ?? []).map((tool) => tool.detail === undefined && tool.detailPreview && typeof tool.detailPreview === 'object' ? { ...tool, detail: tool.detailPreview } : tool)
+  const nested = nestSubagentSteps(tools.filter((tool) => !HIDDEN_TOOL_KINDS.has(String(tool.kind ?? '').toLowerCase())))
   const childItems = (id: unknown): ConversationItem[] | undefined => {
     const rows = nested.children.get(String(id ?? ''))
     return rows?.map((activity, index) => ({ kind: 'activity', id: `tool:${String(activity.id ?? index)}`, activity, activityKind: 'tool', children: childItems(activity.id) }))

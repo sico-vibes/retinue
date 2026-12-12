@@ -1,0 +1,10 @@
+.model-visibility-settings { margin-block: 12px; min-width: 0; }
+.model-visibility-head, .model-visibility-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.model-visibility-head { justify-content: space-between; }
+.model-visibility-head h4 { margin: 0; color: var(--text-1); font-size: var(--fs-sm); font-weight: 600; }
+.model-visibility-filter { width: 100%; margin: 4px 0; padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--corner); background: var(--surface-app); color: var(--text-1); font: inherit; }
+.model-visibility-list .settings-row { min-height: 40px; padding-inline: 0; }
+.model-visibility-list .settings-row + .settings-row { border-top: 1px solid var(--line); }
+.model-visibility-list .settings-row-copy strong { overflow-wrap: anywhere; }
+.model-visibility-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 4px 0; color: var(--text-2); font-size: var(--fs-xs); }
+[role="menu"] .model-visibility-notice { padding: 6px 8px; }

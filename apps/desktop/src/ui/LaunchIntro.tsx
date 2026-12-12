@@ -1,13 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Agent, Runtime } from '../types'
 import { type LaunchCheck } from './launchChecks'
-import { friendlyError } from './errorCopy'
 import { ProviderLogo } from './providerBrand'
-import { lazy, Suspense } from 'react'
-import { MetallicMark, canPaintMetal } from './MetallicMark'
-import { AlertTriangle } from 'lucide-react'
-import './tone.css'
-const GradientASCII = lazy(() => import('./reactbits/GradientASCII'))
+import { MetallicMark } from './MetallicMark'
 import { useLegacyPixel } from '../blob/retinue'
 
 type Phase = 'scanning' | 'greeting' | 'ready'
@@ -94,18 +89,6 @@ export function LaunchIntro({ checks, runtimes, agent: _agent = null, onComplete
   </main>
 }
 
-/**
- * The launch screen's background, kept behind onboarding too (owner, 16 November 2026).
- * App renders it at the same place in both screens, so it stays mounted and the
- * Gradient ASCII (owner, 14 November 2026) doesn't replay its reveal between them.
- * `dim` quietens it behind onboarding's forms.
- */
-export function LaunchBackdrop({ dim = false }: { dim?: boolean }) {
-  return <div className="launch-backdrop" data-dim={dim ? 'true' : 'false'} aria-hidden="true">
-    {canPaintMetal() && <Suspense fallback={null}><div className="launch-ascii"><GradientASCII intro shape="horizon" lightMode={document.documentElement.dataset.theme === 'light'} colors={launchColours()} mouseInteraction clickEffect="wave" /></div></Suspense>}
-  </div>
-}
-
 /** Checks scroll inside a fixed window; the one in progress stays in view. */
 function LaunchChecklist({ checks, names }: { checks: LaunchCheck[]; names: Map<string, string> }) {
   const windowRef = useRef<HTMLDivElement>(null)
@@ -150,33 +133,6 @@ function PixelScan() {
   return <div className="launch-pixel-scan" aria-hidden="true">{Array.from({ length: 14 }, (_, index) => <i key={index} style={{ ['--i' as string]: index }} />)}</div>
 }
 
-export function LaunchWarnings({ warnings, details, retrying = false, onSettings, onDismiss }: { warnings: string[]; details?: string; retrying?: boolean; onSettings: () => void; onDismiss: () => void }) {
-  const [open, setOpen] = useState(false)
-  if (!warnings.length && !retrying) return null
-  const lines = details
-    ? details.split('\n').map((line) => line.replace(/Daemon request failed:[^\n]*/g, 'The local service connection was interrupted.').replace(/^(.+?): \1\b/, '$1').trim()).filter(Boolean)
-    : warnings.map((warning) => friendlyError({ message: warning, provider: providerFromWarning(warning) }).title.replace(/[.\s]+$/, ''))
-  const many = lines.length > 1
-  const summary = lines.join('; ')
-  return <aside className="launch-warning-notice tone-wash" data-tone="warning" role="status" aria-label={details ? summary : undefined} title={summary}>
-    <span className="tone-icon" aria-hidden="true"><AlertTriangle size={14} /></span>
-    <div className="launch-warning-body">
-      <span>{retrying ? 'Finding coding agents again…' : many ? `${lines.length} startup checks need attention.` : 'Startup checks need attention: ' + summary + '.'}</span>
-      {many && !retrying && open && <ul className="launch-warning-list">{lines.map((line, index) => <li key={index}>{line}</li>)}</ul>}
-    </div>
-    {many && !retrying && <button className="secondary-button small" aria-expanded={open} onClick={() => setOpen((value) => !value)}>{open ? 'Hide details' : 'Show details'}</button>}
-    <button className="secondary-button small" onClick={onSettings}>Agents settings</button><button className="icon-button small" aria-label="Dismiss agent notice" onClick={onDismiss}>×</button>
-  </aside>
-}
-
-function providerFromWarning(warning: string) {
-  const lower = warning.trim().toLowerCase()
-  if (lower.startsWith('claude code:')) return 'claude'
-  if (lower.startsWith('codex:')) return 'codex'
-  if (lower.startsWith('opencode:')) return 'opencode'
-  return undefined
-}
-
 /** The app's mark on the loading screen: it fades in for the greeting, breathes
  *  while the checks run and rests when ready. White on dark, ink on light. */
 function LaunchLogo({ state, onGreeted }: { state: 'greeting' | 'working' | 'ready' | 'error'; onGreeted: () => void }) {
@@ -193,7 +149,3 @@ function LaunchLogo({ state, onGreeted }: { state: 'greeting' | 'working' | 'rea
 }
 
 /** The background's colours: the owner's accent over the look's greys. */
-function launchColours() {
-  const accent = getComputedStyle(document.documentElement).getPropertyValue('--user-accent').trim()
-  return document.documentElement.dataset.theme === 'light' ? ['#3a3f4a', '#8a93a3', accent || '#5d6b85', '#c9ced8'] : ['#2a2e36', '#8a93a3', accent || '#b7c0d0', '#e6e9ee']
-}

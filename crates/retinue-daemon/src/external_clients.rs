@@ -167,7 +167,7 @@ impl Environment {
         let output = match tokio::time::timeout(CLI_TIMEOUT, child.wait_with_output()).await {
             Ok(output) => output.map_err(|_| ())?,
             Err(_) => {
-                let _ = tree.terminate();
+                let _ = tree.kill_tree().await;
                 return Err(());
             }
         };

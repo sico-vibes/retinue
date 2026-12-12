@@ -5,9 +5,9 @@ import { AboutPage } from './AboutPage'
 import { EXPERIMENTS, DEFAULT_EXPERIMENTS, type Experiments, type ExperimentName } from './experiments'
 import { KeybindingEditor } from './KeybindingEditor'
 import { Keys } from './Keys'
-import { normalizeBindings, normalizeSendShortcut, oppositeKeys, SEND_SHORTCUTS, type SendShortcut, type ShortcutBindings } from './shortcuts'
+import { normalizeBindings, normalizeSendShortcut, mainOppositeKeys, sendAndNextKeys, SEND_AND_NEXT_LABEL, SEND_SHORTCUTS, type SendShortcut, type ShortcutBindings } from './shortcuts'
 import type { ApprovalMode } from '../types'
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Info, Globe, Bot, Cable, Brain, Check, ChevronDown, ChevronRight, Download, MessageSquare, Plus, RefreshCw, ShieldAlert, ShieldCheck, SlidersHorizontal, X, Palette, Search, Smartphone, BriefcaseBusiness, Sparkles, LockKeyhole, Keyboard, Mic, Wand2, Monitor, MessagesSquare, Plug, MousePointer2, KeyRound, ArchiveRestore, HeartPulse } from 'lucide-react'
 import { emitNative, invokeNative, listenNative } from '../transport/nativeBridge'
 import { SettingsSkeleton } from './SettingsSkeleton'
@@ -24,7 +24,6 @@ import { ApprovalRulesPage } from './ApprovalRulesPage'
 import { HealthPage } from './HealthPage'
 import { ManagerPage } from './ManagerPage'
 import { managerOf } from './teamSelectors'
-import { SkillsPage } from './SkillsPage'
 import { BackupPage } from './BackupPage'
 import { normalizeEngineChoice, setDictationEnginePrefs, type DictationEngineChoice } from './dictation'
 import { UpdatesPanel } from './UpdatesPanel'
@@ -34,15 +33,16 @@ import { runtimeAuthSummary } from './launchChecks'
 import { needsSignIn, SignInHelp } from './SignInHelp'
 import { discoveryResultText, EMPTY_DISCOVERY_STATUS, runtimeProbeDetail, scanTime, type DiscoveryStatus } from './runtimeDiscovery'
 import { ScanRecovery } from './ScanRecovery'
-import { ConfirmDialog } from './BlobPage'
+import { ConfirmDialog } from './ConfirmDialog'
 import { RowCopy, SettingsGroup, SettingsRow } from './SettingsParts'
+import { ModelVisibilityCount, ModelVisibilitySettings } from './ModelVisibilitySettings'
+import { HIDDEN_MODELS_SETTING } from './modelVisibility'
 import { OutsideWatchSetting } from './OutsideSessions'
 import { RemoteSettings } from './RemoteSettings'
 import { MachinesPage } from './MachinesPage'
 import { ProvidersPage } from './ProvidersPage'
 import { AccountsPage } from './AccountsPage'
 import { SecretsPage } from './SecretsPage'
-import { VaultPage } from './VaultPage'
 import { ConnectorsPage } from './ConnectorsPage'
 import { ChannelsPage } from './ChannelsPage'
 import { WebPage } from './WebPage'
@@ -65,6 +65,11 @@ import { FOLLOW_UP_SETTING } from './sessionSuggestions'
 import { BlobCanvas } from '../blob/BlobCanvas'
 import { agentLook } from '../blob/look'
 import { ProfileSettings } from './ProfileSettings'
+
+/** The two largest settings screens load when their tab opens; their group keeps its height while it does. */
+const VaultPage = lazy(() => import('./VaultPage').then((module) => ({ default: module.VaultPage })))
+const SkillsPage = lazy(() => import('./SkillsPage').then((module) => ({ default: module.SkillsPage })))
+const settingsPageFallback = <div className="settings-loading" style={{ minHeight: 160 }} aria-busy="true" />
 
 export type SettingsPageId = 'General' | 'Appearance' | 'Chat' | 'Speech' | 'Keyboard' | 'Companion' | 'Agents' | 'Accounts' | 'Providers' | 'Manager' | 'Approvals' | 'Memory' | 'Skills' | 'Remote' | 'Machines' | 'Connections' | 'Computer' | 'Secrets' | 'Connectors' | 'Vault' | 'Channels' | 'Web' | 'Updates' | 'Backup' | 'Health' | 'About'
 
@@ -128,12 +133,14 @@ export function providerDisplayName(provider: string | undefined) {
   return providerBrand(provider ?? '').name || labelize(provider, 'Coding agent')
 }
 
-export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, initialPage, initialGroup = null, onClose, onRefresh, onError, onOpenAgent, onOpenSession, onRunSetup = () => undefined, focusUpdates = false, usageBarEnabled = true, onUsageBarChange, onSendShortcutChange, onShortcutBindingsChange, claudeWorkflowsEnabled = false, onClaudeWorkflowsChange, usageTipsEnabled = false, onUsageTipsChange, activityDetails = false, onActivityDetailsChange, runtimeLogos = false, onRuntimeLogosChange, experiments = DEFAULT_EXPERIMENTS, onExperimentChange, speechEnabled = true, onSpeechEnabledChange, speechModel = '', onSpeechModelChange }: {
+export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, initialPage, initialGroup = null, initialModelRuntime = null, onSaveModelVisibility, onClose, onRefresh, onError, onOpenAgent, onOpenSession, onRunSetup = () => undefined, focusUpdates = false, usageBarEnabled = true, onUsageBarChange, onSendShortcutChange, onShortcutBindingsChange, claudeWorkflowsEnabled = false, onClaudeWorkflowsChange, usageTipsEnabled = false, onUsageTipsChange, activityDetails = false, onActivityDetailsChange, runtimeLogos = false, onRuntimeLogosChange, experiments = DEFAULT_EXPERIMENTS, onExperimentChange, speechEnabled = true, onSpeechEnabledChange, speechModel = '', onSpeechModelChange }: {
   snapshot: Snapshot | null
   scanStatus?: DiscoveryStatus
   initialPage: SettingsPageId
   /** A group on that page to scroll to and flash. */
   initialGroup?: string | null
+  initialModelRuntime?: string | null
+  onSaveModelVisibility?: (value: string) => Promise<void>
   onClose: () => void
   onRefresh: () => void | Promise<void>
   onError: (error: string | null) => void
@@ -231,7 +238,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
   const [contextFirst, setContextFirst] = useState(false)
   const [sendShortcut, setSendShortcut] = useState<SendShortcut>('enter')
   const [bindings, setBindings] = useState<ShortcutBindings>({})
-  const [openRuntimes, setOpenRuntimes] = useState<Record<string, boolean>>({})
+  const [openRuntimes, setOpenRuntimes] = useState<Record<string, boolean>>(() => initialModelRuntime ? { [initialModelRuntime]: true } : {})
   const [speechModels, setSpeechModels] = useState<SpeechModelRow[]>([])
   const [speechReady, setSpeechReady] = useState<Record<string, boolean>>({})
   const [speechProgress, setSpeechProgress] = useState<Record<string, number>>({})
@@ -600,6 +607,16 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
     }, 80)
   }
   useEffect(() => { if (initialGroup && !loading) flashGroup(initialGroup) }, [initialGroup, loading])
+  useEffect(() => {
+    if (!initialModelRuntime || loading || page !== 'Agents') return
+    const frame = requestAnimationFrame(() => {
+      const section = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>('[data-model-settings]') ?? [])
+        .find((item) => item.dataset.modelSettings === initialModelRuntime)
+      section?.scrollIntoView?.({ block: 'start' })
+      section?.querySelector('h4')?.focus({ preventScroll: true })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [initialModelRuntime, loading, page])
   const tab = tabOf(page)
   const pageSwitch = (label: string, checked: boolean, key: string, apply: (next: boolean) => void) => <button type="button" className={`toggle ${checked ? 'on' : ''}`} role="switch" aria-label={label} aria-checked={checked} disabled={saving} onClick={() => { const next = !checked; void saveSetting(key, next).then((failure) => { if (!failure) apply(next) }) }}><i /></button>
   const featureRow = (name: ExperimentName) => {
@@ -678,7 +695,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
               <SettingsRow label="Context before your message" hint="Sends the conversation's context and the bot's notes before your message instead of after it, so your words come last. Off uses the order Retinue has always used. It's off by default for one release while the two orders are compared.">{pageSwitch('Context before your message', contextFirst, 'prompts.contextFirst', setContextFirst)}</SettingsRow>
             </SettingsGroup>
             <SettingsGroup title="Sending">
-              <SettingsRow label="Send a message with" hint={`The other Enter keys add a new line. ${oppositeKeys(sendShortcut)} sends the other way while an employee is working.`}>
+              <SettingsRow label="Send a message with" hint={`${mainOppositeKeys(sendShortcut)} switches between steering and queueing for one message while an employee is working.`}>
                 <Select ariaLabel="Send a message with" variant="muted" value={sendShortcut} disabled={saving} onChange={(value) => { const next = normalizeSendShortcut(value); void saveSetting('composer.sendShortcut', next).then((failure) => { if (!failure) { setSendShortcut(next); onSendShortcutChange?.(next) } }) }} options={SEND_SHORTCUTS.map((item) => ({ value: item.value, label: item.label }))} />
               </SettingsRow>
               <SettingsRow label="When you send while an employee is working" hint="Steer reaches the running turn where the coding agent allows it. Queue waits for it to end.">
@@ -745,6 +762,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
             </SettingsGroup>}
           </>}
 
+          {!loading && page === 'Keyboard' && <SettingsGroup title="Composer"><SettingsRow label={SEND_AND_NEXT_LABEL}><Keys keys={sendAndNextKeys(sendShortcut)} /></SettingsRow></SettingsGroup>}
           {!loading && page === 'Keyboard' && <KeybindingEditor first={featureRow('shortcuts')} bindings={bindings} disabled={saving} onSave={async (next) => { const failure = await saveSetting('shortcuts.bindings', next); if (!failure) { setBindings(next); onShortcutBindingsChange?.(next) } return failure ? 'That shortcut could not be saved.' : null }} />}
           {!loading && page === 'Remote' && <RemoteSettings onOpenPower={() => switchPage('General')} />}
           {!loading && page === 'Machines' && <MachinesPage />}
@@ -752,7 +770,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
           {!loading && page === 'Providers' && <ProvidersPage disabled={disabledRuntimes} saving={saving} onChange={async (next) => { setDisabledRuntimes(next); return saveSetting('runtimes.disabled', next) }} />}
           {!loading && page === 'Secrets' && <SecretsPage />}
           {!loading && page === 'Connectors' && <ConnectorsPage />}
-          {!loading && page === 'Vault' && <VaultPage />}
+          {!loading && page === 'Vault' && <Suspense fallback={settingsPageFallback}><VaultPage /></Suspense>}
           {!loading && page === 'Channels' && <ChannelsPage />}
           {!loading && page === 'Web' && <WebPage />}
           {!loading && page === 'Connections' && <ConnectionsPage connected={inDesktop && !!snapshot} />}
@@ -773,7 +791,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
                 return <div className={`runtime-entry ${open ? 'open' : ''}${off ? ' is-off' : ''}`} key={runtime.id}>
                   <button type="button" className="settings-row runtime-entry-head" aria-expanded={open} onClick={() => setOpenRuntimes((current) => ({ ...current, [runtime.id]: !open }))}>
                     <ProviderLogo provider={runtime.provider} />
-                    <span className="settings-row-copy"><strong>{providerDisplayName(runtime.provider)}</strong><small>{[runtime.version, runtimeAuthSummary(runtime).label].filter(Boolean).join(' · ') || 'Details unavailable'}</small>{probe && <small className="runtime-probe-error">{probe.step}: {probe.message}</small>}</span>
+                    <span className="settings-row-copy"><strong>{providerDisplayName(runtime.provider)}</strong><small>{[runtime.version, runtimeAuthSummary(runtime).label].filter(Boolean).join(' · ') || 'Details unavailable'}</small><ModelVisibilityCount runtime={runtime} />{probe && <small className="runtime-probe-error">{probe.step}: {probe.message}</small>}</span>
                     <span className="settings-value">{off ? 'Turned off' : owned.length === 1 ? `1 ${noun}` : `${owned.length} ${nouns}`}</span>
                     {open ? <ChevronDown size={15} className="row-chevron" aria-hidden="true" /> : <ChevronRight size={15} className="row-chevron" aria-hidden="true" />}
                   </button>
@@ -787,6 +805,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
                       <div><dt>Executable</dt><dd className="mono">{runtime.executablePath ?? 'Unknown'}</dd></div>
                     </dl>
                     {probe && <p className="runtime-recovery-guidance" role="note">{runtime.probeStep === 'Sign-in check' ? <>Check this provider&apos;s CLI sign-in, then choose <strong>Scan again</strong> above. The protocol check passed.</> : <>Update or repair this CLI, then choose <strong>Scan again</strong> above.</>}</p>}
+                    <ModelVisibilitySettings runtime={runtime} saving={saving} onSave={(value) => onSaveModelVisibility ? guarded(() => onSaveModelVisibility(value)) : saveSetting(HIDDEN_MODELS_SETTING, value)} />
                     {owned.length === 0 ? <p className="settings-empty">No {nouns} use this agent yet.</p> : owned.map((agent) => <BlobLink key={agent.id} agent={agent} mode={modeFor(agent)} onOpen={() => onOpenAgent(agent.id)} />)}
                   </div>}
                 </div>
@@ -896,7 +915,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
           </>}
 
           {consentFor && <ConfirmDialog title="Use cloud dictation?" body="Each recording is sent to OpenAI's ChatGPT transcription service using your signed-in Codex account, which Retinue reads from Codex's own file on this computer. Recordings, text and the sign-in are not stored or logged by Retinue. If the cloud is unavailable, dictation uses the on-device model when it is installed. Choose On device in Settings to stop." confirmLabel="Allow cloud" cancelLabel="Keep on device" onCancel={() => setConsentFor(null)} onConfirm={async () => { const engine = consentFor; setConsentFor(null); await applySpeechEngine(engine, true) }} />}
-          {!loading && page === 'Skills' && <SkillsPage connected={inDesktop} />}
+          {!loading && page === 'Skills' && <Suspense fallback={settingsPageFallback}><SkillsPage connected={inDesktop} /></Suspense>}
 
           {!loading && page === 'Backup' && <BackupPage connected={inDesktop} />}
 

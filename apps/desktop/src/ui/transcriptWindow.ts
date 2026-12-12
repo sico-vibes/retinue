@@ -25,6 +25,26 @@ export function onTranscriptShowAll(handler: () => void): () => void {
 }
 
 /**
+ * The message id a transcript anchor names, when it names one
+ * (`conversation-message-message%3A<id>`): the window needs it to fetch the
+ * pages between the newest part and a row it has not loaded yet.
+ */
+export function transcriptAnchorMessageId(anchor: string): string | null {
+  const prefix = 'conversation-message-'
+  if (!anchor.startsWith(prefix)) return null
+  let decoded: string
+  try { decoded = decodeURIComponent(anchor.slice(prefix.length)) } catch { return null }
+  const message = 'message:'
+  return decoded.startsWith(message) && decoded.length > message.length ? decoded.slice(message.length) : null
+}
+
+/** The oldest message a conversation holds, which is the cursor `session.get` resumes before. */
+export function transcriptOldestMessageId(messages: readonly Record<string, unknown>[] | undefined): string | null {
+  const first = messages?.[0]
+  return first && typeof first.id === 'string' && first.id ? first.id : null
+}
+
+/**
  * The first index to render, given the page size: never in the middle of a run of rows that render
  * together (a strip of generated images), so the row that starts the run is always mounted with it.
  */

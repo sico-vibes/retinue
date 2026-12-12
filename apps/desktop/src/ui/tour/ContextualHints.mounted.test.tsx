@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { ContextualHints } from './ContextualHints'
+import { ContextualHints, anchorOnScreen } from './ContextualHints'
 import { resetHints } from '../uiPrefs'
 
 let root: Root | null = null
@@ -50,5 +50,29 @@ describe('ContextualHints', () => {
     act(() => root!.render(<ContextualHints enabled />))
     await flush()
     expect(titles()).toEqual([])
+  })
+
+  it('waits while its anchor is scrolled out of the window', async () => {
+    anchor('class', 'team-chip', -200)
+    host = document.createElement('div'); document.body.append(host); root = createRoot(host)
+    act(() => root!.render(<ContextualHints enabled />))
+    await flush()
+    expect(titles()).toEqual([])
+  })
+})
+
+describe('anchorOnScreen', () => {
+  const box = (top: number, height = 40) => ({ x: 0, y: top, width: 200, height, top, left: 0, right: 200, bottom: top + height, toJSON: () => ({}) }) as DOMRect
+  it('needs the anchor inside the window and inside the conversation list it scrolls in', () => {
+    const list = document.createElement('section'); list.className = 'message-list'
+    list.getBoundingClientRect = () => box(100, 500)
+    const row = document.createElement('div'); list.append(row); document.body.append(list); added.push(list)
+    row.getBoundingClientRect = () => box(300)
+    expect(anchorOnScreen(row, 800)).toBe(true)
+    row.getBoundingClientRect = () => box(20)
+    expect(anchorOnScreen(row, 800)).toBe(false)
+    row.getBoundingClientRect = () => box(-80)
+    expect(anchorOnScreen(row, 800)).toBe(false)
+    expect(anchorOnScreen(null, 800)).toBe(false)
   })
 })

@@ -4,9 +4,13 @@
 // budget in `perf-budgets.json` is exceeded:
 //
 // * cold start: from spawning `retinued` to its ready line, on a seeded
-//   database (200 conversations, 2,000 messages);
+//   database (200 conversations, 2,000 messages, one long conversation of
+//   1,000 messages with a tool and a file change on every turn);
 // * snapshot size: the bytes of `app.snapshot`, with and without `lazy`, on
 //   that same database;
+// * `session.get` size and time on the long conversation: the bytes the window
+//   would receive when it opens one (`sessionGetBytes`, T3 Code's
+//   "data to open a thread", December 2026);
 // * render time is measured where it can be: `apps/desktop/src/ui/perf.mounted.test.tsx`,
 //   which reads `renderMs` from the same budgets file.
 //
@@ -36,7 +40,7 @@ const runs = options.runs ?? budgets.runs ?? 3
 const selfTest = options.selfTest
 // The self-test keeps the real measurement code and only replaces the budgets,
 // so what it demonstrates is exactly the path a regression takes.
-const limits = selfTest ? { ...budgets, coldStartMs: 1, snapshotBytes: 1, snapshotLazyRatio: 0.0001 } : budgets
+const limits = selfTest ? { ...budgets, coldStartMs: 1, snapshotBytes: 1, snapshotLazyRatio: 0.0001, sessionGetBytes: 1 } : budgets
 
 function parseArgs(argv) {
   const found = { runs: null, selfTest: false, json: false, keep: false, daemon: null, seed: null }
@@ -77,7 +81,7 @@ const daemonPath = findBinary(options.daemon, ['RETINUED', 'RETINUE_DAEMON_BIN']
 const seedPath = findBinary(options.seed, ['PERF_SEED_BIN'], 'perf-seed')
 
 function runSeed(database) {
-  const seeded = spawnSync(seedPath, ['--db', database, '--conversations', '200', '--messages', '2000'], { encoding: 'utf8' })
+  const seeded = spawnSync(seedPath, ['--db', database, '--conversations', '200', '--messages', '2000', '--long-messages', '1000'], { encoding: 'utf8' })
   if (seeded.status !== 0) {
     console.error(`perf-gate: seeding failed (${seeded.status})\n${seeded.stdout ?? ''}${seeded.stderr ?? ''}`)
     process.exit(2)
@@ -85,8 +89,8 @@ function runSeed(database) {
   return JSON.parse(String(seeded.stdout).trim().split(/\r?\n/).at(-1))
 }
 
-/** One daemon start: time to the ready line, then the two snapshot sizes. */
-function measureRun(database) {
+/** One daemon start: time to the ready line, then the two snapshot sizes and one conversation read. */
+function measureRun(database, longSessionId) {
   return new Promise((resolve, reject) => {
     const startedAt = process.hrtime.bigint()
     const child = spawn(daemonPath, [], {
@@ -140,6 +144,7 @@ function measureRun(database) {
         // The snapshot follows on the same process: a second start would measure
         // a different database state and a warm file cache.
         snapshotSizes(ready.address, ready.capability)
+          .then(async (sizes) => ({ ...sizes, ...(await sessionRead(ready.address, ready.capability, longSessionId)) }))
           .then(async (sizes) => { await kill(); finish(null, { ...ready, ...sizes }) })
           .catch(async (error) => { await kill(); finish(error) })
         return
@@ -176,6 +181,14 @@ async function snapshotSizes(address, capability) {
   return { snapshotBytes: bytes(full), snapshotLazyBytes: bytes(lazy) }
 }
 
+/** One conversation read as the window opens it: newest page only (SESSION_PAGE_LIMIT in apps/desktop/src/ui/sessionPaging.ts), and its round trip. */
+async function sessionRead(address, capability, sessionId) {
+  const startedAt = process.hrtime.bigint()
+  const session = await rpc(address, capability, 'session.get', { sessionId, page: { limit: 120 } })
+  const sessionGetMs = Number(process.hrtime.bigint() - startedAt) / 1e6
+  return { sessionGetBytes: Buffer.byteLength(JSON.stringify(session), 'utf8'), sessionGetMs }
+}
+
 function median(values) {
   const sorted = [...values].sort((left, right) => left - right)
   const middle = Math.floor(sorted.length / 2)
@@ -194,7 +207,7 @@ async function main() {
       const copy = path.join(work, `run-${run}.db`)
       copyFileSync(database, copy)
       for (const suffix of ['-wal', '-shm']) if (existsSync(database + suffix)) copyFileSync(database + suffix, copy + suffix)
-      results.push(await measureRun(copy))
+      results.push(await measureRun(copy, seeded.longSessionId))
       if (keep) process.stdout.write(`perf-gate: kept ${copy}\n`)
     }
   } finally {
@@ -204,6 +217,8 @@ async function main() {
     coldStartMs: median(results.map((run) => run.coldStartMs)),
     snapshotBytes: median(results.map((run) => run.snapshotBytes)),
     snapshotLazyBytes: median(results.map((run) => run.snapshotLazyBytes)),
+    sessionGetBytes: median(results.map((run) => run.sessionGetBytes)),
+    sessionGetMs: median(results.map((run) => run.sessionGetMs)),
   }
   measured.snapshotLazyRatio = measured.snapshotLazyBytes / measured.snapshotBytes
   const failures = []
@@ -214,18 +229,21 @@ async function main() {
   check('snapshotBytes', measured.snapshotBytes, limits.snapshotBytes, ' bytes')
   check('snapshotLazyBytes', measured.snapshotLazyBytes, limits.snapshotLazyBytes, ' bytes')
   check('snapshotLazyRatio', measured.snapshotLazyRatio, limits.snapshotLazyRatio, '', (actual, bound) => actual <= bound)
+  check('sessionGetBytes', measured.sessionGetBytes, limits.sessionGetBytes, ' bytes')
 
   if (options.json) {
     console.log(JSON.stringify({ seeded, runs: results, measured, limits, ok: failures.length === 0 }, null, 2))
   } else {
     console.log('')
-    console.log(`seeded: ${seeded.conversations} conversations, ${seeded.messages} messages`)
+    console.log(`seeded: ${seeded.conversations} conversations, ${seeded.messages} messages (one long conversation of ${seeded.longMessages})`)
     console.log(`${'measure'.padEnd(22)} ${'measured'.padStart(14)} ${'budget'.padStart(14)}`)
     const row = (name, value, limit, unit) => console.log(`${name.padEnd(22)} ${(format(value) + unit).padStart(14)} ${(format(limit) + unit).padStart(14)}`)
     row('cold start', measured.coldStartMs, limits.coldStartMs, ' ms')
     row('snapshot', measured.snapshotBytes, limits.snapshotBytes, ' B')
     row('snapshot, lazy', measured.snapshotLazyBytes, limits.snapshotLazyBytes, ' B')
     row('lazy share of full', Number((measured.snapshotLazyRatio * 100).toFixed(1)), Number((limits.snapshotLazyRatio * 100).toFixed(1)), ' %')
+    row('session.get', measured.sessionGetBytes, limits.sessionGetBytes, ' B')
+    console.log(`${'session.get time'.padEnd(22)} ${`${format(measured.sessionGetMs)} ms`.padStart(14)}`)
     console.log('')
     for (const failure of failures) console.log(`FAIL ${failure}`)
   }
