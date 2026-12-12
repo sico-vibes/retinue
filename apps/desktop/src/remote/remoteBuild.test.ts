@@ -104,11 +104,16 @@ describe('remote build output', () => {
     // The Haze character art (an avatar and an animated SVG per character) is
     // shown on the phone and counted on its own; everything else is the shell.
     const isArt = (file: string) => /[\\/]assets[\\/](avatar|animated)-[^\\/]*\.svg$/.test(file)
+    // 10 December 2026: theme fonts are optional appearance assets, loaded on
+    // demand by the font picker; Haze and Stone use the system font. They are
+    // counted on their own so the shell budget still measures the shell.
+    const isFont = (file: string) => /[\\/]assets[\\/][^\\/]*\.woff2$/.test(file)
     const size = (files: string[]) => files.reduce((sum, file) => sum + statSync(file).size, 0)
     const files = walk(DIST)
     // The shell today is comfortably under 1 MB; a jump means something got
     // dragged into the phone bundle that should not be there.
-    expect(size(files.filter((file) => !isArt(file)))).toBeLessThan(1_500_000)
+    expect(size(files.filter((file) => !isArt(file) && !isFont(file)))).toBeLessThan(1_500_000)
+    expect(size(files.filter(isFont))).toBeLessThan(900_000)
     expect(size(files.filter(isArt))).toBeLessThan(2_000_000)
   })
 })

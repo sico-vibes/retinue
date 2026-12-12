@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Check, Eye, FolderOpen, RefreshCw, Trash2, X, Sparkles } from 'lucide-react'
 import { listenForDaemonEvents, openProjectFolder, rpc } from '../tauri'
 import { useDialogAccessibility, useDialogEntered } from './dialogFocus'
-import { ConfirmDialog } from './BlobPage'
+import { ConfirmDialog } from './ConfirmDialog'
 import { ProviderLogo } from './providerBrand'
 import { RowCopy } from './SettingsParts'
 import { Skeleton } from './Skeleton'
@@ -14,72 +14,13 @@ import { useEntityNoun } from './vocabulary'
 import './skills.css'
 import { EmptyState } from './EmptyState'
 import { reasonText } from './errorCopy'
+import { candidateKey, defaultPicks, filterSkills, formatBytes, isSkillRow, sourceLabel, type LearnedSkill, type SkillCandidate, type SkillRow } from './skillsModel'
 
-export interface SkillRow {
-  name: string
-  description: string
-  source: string
-  sourcePath?: string | null
-  enabled: boolean
-  fileCount?: number
-  totalBytes?: number
-  disabledFor?: string[]
-  nativeFor?: string[]
-  /** Wave 3: a skill a bot wrote. `pending` is private to that bot until the owner approves it. */
-  reviewState?: 'approved' | 'pending'
-  learnedBy?: string | null
-  learnedByName?: string | null
-  ownerEdited?: boolean
-}
-
-/** One learned skill, as `skills.learned.list` returns it (no body: read it with `skills.get`). */
-export interface LearnedSkill { name: string; description: string; reviewState: 'pending' | 'approved'; learnedBy: string; learnedByName: string | null; ownerEdited: boolean; importedAt: string; updatedAt: string; usedAt: string | null; enabled: boolean }
-
-export interface SkillCandidate {
-  source: string
-  name: string
-  description: string
-  path: string
-  status: 'new' | 'same' | 'changed'
-}
+export type { LearnedSkill, SkillCandidate, SkillRow } from './skillsModel'
 
 interface SkillDetail { name: string; description: string; body: string; files: Array<{ path: string; bytes: number }> }
 
-const SOURCE_LABELS: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', folder: 'Folder', backup: 'Backup', agent: 'Learned' }
 const PROVIDER_SOURCES = new Set(['claude', 'codex', 'opencode'])
-
-export function sourceLabel(source: string): string {
-  return SOURCE_LABELS[source] ?? source
-}
-
-export function formatBytes(bytes: number | undefined): string {
-  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return ''
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
-
-export function isSkillRow(value: unknown): value is SkillRow {
-  const row = value as Partial<SkillRow> | null
-  return !!row && typeof row.name === 'string' && typeof row.description === 'string' && typeof row.source === 'string' && typeof row.enabled === 'boolean'
-}
-
-/** Case-insensitive match on name and description; every word must match. */
-export function filterSkills(skills: readonly SkillRow[], query: string): SkillRow[] {
-  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
-  if (!words.length) return [...skills]
-  return skills.filter((skill) => { const text = `${skill.name} ${skill.description}`.toLowerCase(); return words.every((word) => text.includes(word)) })
-}
-
-/** The candidates worth importing start ticked: new ones and changed ones. */
-export function defaultPicks(candidates: readonly SkillCandidate[]): Set<string> {
-  return new Set(candidates.filter((candidate) => candidate.status !== 'same').map(candidateKey))
-}
-
-export function candidateKey(candidate: Pick<SkillCandidate, 'source' | 'name'>): string {
-  return `${candidate.source}:${candidate.name}`
-}
-
 
 function SourceBadge({ source }: { source: string }) {
   return <span className="skill-source">{PROVIDER_SOURCES.has(source) && <ProviderLogo provider={source} size={12} />}{sourceLabel(source)}</span>

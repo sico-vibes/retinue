@@ -51,7 +51,7 @@ export function KeybindingEditor({ first, bindings, disabled, onSave }: { first?
         const changed = action.id in bindings
         const active = recording === action.id
         const issue = problem?.action === action.id ? problem.message : undefined
-        const label = active ? `Press a new shortcut for ${action.label}. Backspace clears it, Esc cancels.` : keys ? `Change the shortcut for ${action.label}: ${keys}` : `Add a shortcut for ${action.label}`
+        const label = active ? `Press a new shortcut for ${action.label}. Backspace clears it, Esc cancels.` : keys ? `Change the shortcut for ${action.label}: ${keys}` : `Change the shortcut for ${action.label}`
         return <li key={action.id} data-shortcut={action.id}>
           <span className="keybinding-label">{action.label}</span>
           <button type="button" className={`keybinding-keys${active ? ' recording' : ''}`} disabled={disabled} aria-label={label} aria-describedby={issue ? problemId : undefined} onClick={() => { setProblem(null); setRecording(active ? null : action.id) }} onBlur={() => { if (active) setRecording(null) }} onKeyDown={(event) => onKey(action.id, event)}>

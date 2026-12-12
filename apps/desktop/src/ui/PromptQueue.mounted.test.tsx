@@ -231,6 +231,14 @@ describe('ComposerStatus', () => {
     expect(host.querySelectorAll('.queue-item')).toHaveLength(2)
   })
 
+  it('says when a live turn has gone quiet, and a quiet turn still shows its status line', () => {
+    status({ quiet: 'No word from the agent for 4 minutes. Stop ends it.' })
+    expect(q('.composer-status-quiet')?.textContent).toBe('No word from the agent for 4 minutes. Stop ends it.')
+    expect(q('.composer-status-line')).not.toBeNull()
+    status({ quiet: null })
+    expect(q('.composer-status')).toBeNull()
+  })
+
   it('says what an idle conversation waits on, with Details and a confirmed Stop (28 November 2026)', async () => {
     const onDetails = vi.fn(); const onStop = vi.fn(async () => {})
     status({ sessionBusy: true, waiting: { count: 2, noun: 'subagents', line: 'Editing App.tsx', onDetails, onStop } })

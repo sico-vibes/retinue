@@ -95,6 +95,12 @@ impl Storage {
         c.execute("DELETE FROM settings WHERE key=?1", [format!("internal.delete.{id}")])?;
         Ok(())
     }
+    /// The earliest Undo deadline still stored, so the daemon's delete timer can
+    /// sleep until it instead of sweeping (10 December 2026, reliability item 7).
+    pub fn next_session_delete_deadline(&self) -> Result<Option<i64>, StorageError> {
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        Ok(c.query_row("SELECT MIN(json_extract(value,'$.deadline')) FROM settings WHERE key GLOB 'internal.delete.*'", [], |r| r.get::<_, Option<i64>>(0))?)
+    }
     pub fn due_session_deletes(&self, now: i64) -> Result<Vec<(String, i64)>, StorageError> {
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         let mut q = c.prepare("SELECT substr(key,17),json_extract(value,'$.deadline') FROM settings WHERE key GLOB 'internal.delete.*' AND json_extract(value,'$.deadline')<=?1")?;
@@ -130,12 +136,23 @@ mod tests {
     }
 
     #[test]
+    fn idle_sessions_are_listed_before_a_cutoff_and_busy_ones_are_not() {
+        let db = Storage::open_in_memory().unwrap();
+        db.create_session("idle", "rt", "codex", ".", "Idle").unwrap();
+        db.update_session_state("idle", "idle").unwrap();
+        db.create_session("working", "rt", "codex", ".", "Working").unwrap();
+        db.update_session_state("working", "working").unwrap();
+        assert_eq!(db.session_ids_idle_before("2999-01-01T00:00:00.000Z").unwrap(), vec!["idle".to_owned()]);
+        assert!(db.session_ids_idle_before("2000-01-01T00:00:00.000Z").unwrap().is_empty());
+    }
+
+    #[test]
     fn deletion_deadlines_persist_and_can_be_cancelled() {
         let dir = std::env::temp_dir().join(format!("retinue-undo-{}", Uuid::new_v4()));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("db.sqlite");
         { let db = Storage::open(&path).unwrap(); db.set_setting("internal.delete.s", &json!({"deadline":8000,"archived":false})).unwrap(); }
-        { let db = Storage::open(&path).unwrap(); assert!(db.due_session_deletes(7999).unwrap().is_empty()); assert_eq!(db.due_session_deletes(8000).unwrap(), vec![("s".into(),8000)]); db.clear_session_delete("s").unwrap(); assert!(db.due_session_deletes(9000).unwrap().is_empty()); }
+        { let db = Storage::open(&path).unwrap(); assert!(db.due_session_deletes(7999).unwrap().is_empty()); assert_eq!(db.next_session_delete_deadline().unwrap(), Some(8000)); assert_eq!(db.due_session_deletes(8000).unwrap(), vec![("s".into(),8000)]); db.clear_session_delete("s").unwrap(); assert!(db.due_session_deletes(9000).unwrap().is_empty()); assert_eq!(db.next_session_delete_deadline().unwrap(), None); }
         fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -68,6 +68,12 @@ export function attentionOrder<T>(items: readonly T[], rank: (item: T) => number
   return items.map((item, index) => ({ item, index, rank: rank(item) })).sort((a, b) => a.rank - b.rank || a.index - b.index).map((entry) => entry.item)
 }
 
+export type ConversationNavigation = {
+  id: string
+  needsYou: boolean
+  open: () => void
+}
+
 /** A conversation settles once it's finished and an hour old: anything live or recent stays on top. */
 export const SETTLE_AFTER_MS = 60 * 60 * 1000
 

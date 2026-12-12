@@ -11,6 +11,8 @@ import { usePopoverDismiss } from './ComposerControls'
 import { RuntimeMark, providerBrand } from './providerBrand'
 import { runtimeUsable } from './rosterSelectors'
 import { Select } from './Select'
+import { HiddenModelsNotice } from './HiddenModelsNotice'
+import { modelsForPicker, modelVisibilityLabel, useModelVisibility } from './modelVisibility'
 import { BlobCanvas } from '../blob/BlobCanvas'
 import { agentLook } from '../blob/look'
 import { agentColorHex } from './agentColor'
@@ -95,15 +97,22 @@ function LaneForm({ agents, runtimes, hasProject, initial, onCancel, onSave }: {
   // Professional mode never names an employee, so a lane there is done by a coding agent (owner, 29 November 2026).
   const professional = useWorkMode() === 'professional'
   const runtimeId = who.startsWith('runtime:') ? who.slice(8) : null
+  const { hidden, ready: visibilityReady } = useModelVisibility()
+  const runtime = usable.find((entry) => entry.id === runtimeId)
+  const provider = runtime?.provider ?? ''
+  const picker = modelsForPicker(models, provider, hidden, model)
+  const preferred = visibilityReady ? (picker.shown.find((entry) => entry.isDefault) ?? picker.shown[0])?.id : undefined
+  useEffect(() => {
+    if (preferred) setModel((current) => current || preferred)
+  }, [preferred])
   useEffect(() => {
     setModels([]); setModel(''); setThinking('')
     if (!runtimeId) return
     let live = true
-    void runtimeModels(runtimeId).then((catalog) => { if (!live || !catalog) return; setModels(catalog.models); const kept = initial?.runtimeId === runtimeId ? catalog.models.find((entry) => entry.id === initial.model) : undefined; const first = kept ?? catalog.models.find((entry) => entry.isDefault) ?? catalog.models[0]; if (first) setModel(first.id); if (kept && initial?.thinking) setThinking(initial.thinking) }).catch(() => undefined)
+    void runtimeModels(runtimeId).then((catalog) => { if (!live || !catalog) return; setModels(catalog.models); const kept = initial?.runtimeId === runtimeId ? initial.model : null; if (kept) setModel(kept); if (kept && initial?.thinking) setThinking(initial.thinking) }).catch(() => undefined)
     return () => { live = false }
   }, [runtimeId])
   const efforts = models.find((entry) => entry.id === model)?.supportedThinking ?? []
-  const runtime = usable.find((entry) => entry.id === runtimeId)
   const ready = !!label.trim() && !!who && (!runtimeId || !!model)
   const save = async () => {
     setSaving(true)
@@ -120,7 +129,11 @@ function LaneForm({ agents, runtimes, hasProject, initial, onCancel, onSave }: {
       ...(employeesOnly ? [] : usable.map((entry) => ({ value: `runtime:${entry.id}`, label: entry.displayName ?? providerBrand(entry.provider).name, provider: entry.provider }))),
       ...(professional ? [] : agents.map((agent) => ({ value: `agent:${agent.id}`, label: agent.role ? `${agent.name} · ${agent.role}` : agent.name, provider: runtimes.find((runtime) => runtime.id === agent.runtimeId)?.provider }))),
     ]} /></div>
-    {runtimeId && <div className="lanes-field"><span>Model</span><Select ariaLabel="Model" variant="field" align="left" disabled={!models.length} value={model} placeholder="Reading models…" onChange={(value) => { setModel(value); setThinking('') }} options={models.map((entry) => ({ value: entry.id, label: entry.displayName || entry.id, provider: runtime?.provider }))} /></div>}
+    {runtimeId && <div className="lanes-field"><span>Model</span><Select ariaLabel="Model" variant="field" align="left" disabled={picker.choices.length === 0 && !model} value={model} placeholder={picker.allHidden ? "Choose a model" : "Reading models…"} onChange={(value) => { setModel(value); setThinking('') }} options={[
+      ...picker.choices.map((entry) => ({ value: entry.id, label: modelVisibilityLabel(entry.displayName || entry.id, entry, provider, hidden), provider })),
+      ...(model && !models.some((entry) => entry.id === model) ? [{ value: model, label: modelVisibilityLabel(model, { id: model }, provider, hidden), provider }] : []),
+    ]} /></div>}
+    {runtimeId && picker.allHidden && <HiddenModelsNotice runtimeId={runtimeId} />}
     {runtimeId && efforts.length > 0 && <div className="lanes-field"><span>Effort</span><Select ariaLabel="Effort" variant="field" align="left" value={thinking} onChange={setThinking} options={[{ value: '', label: 'Its default' }, ...efforts.map((effort) => ({ value: effort, label: effort.charAt(0).toUpperCase() + effort.slice(1) }))]} /></div>}
     <div className="lanes-field"><span>Applies to</span><Select ariaLabel="Applies to" variant="field" align="left" value={scope} onChange={(value) => setScope(value as LaneScope)} options={[{ value: 'global', label: 'Every conversation' }, ...(hasProject ? [{ value: 'project', label: 'This project' }] : []), { value: 'chat', label: 'This chat only' }]} /></div>
     <div className="lanes-form-actions"><button type="button" className="lanes-button" onClick={onCancel}>Cancel</button><button type="button" className="lanes-button primary" disabled={!ready || saving} onClick={() => void save()}>{saving ? 'Saving…' : initial ? 'Save lane' : 'Add lane'}</button></div>

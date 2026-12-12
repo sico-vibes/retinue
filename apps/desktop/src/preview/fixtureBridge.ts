@@ -3,7 +3,7 @@ import { ICON_PACK_KEY, ICON_PACK_NAV_KEY, isIconPack } from '../ui/icons/iconPa
 import { previewBackdrop } from './frameState'
 import { clipboardReadFailures, pairingFailures, scaffoldFailures, workflowError } from './demoWorkflowErrors'
 import type { Connector, ConnectorSignIn } from '../ui/ConnectorsPage'
-import type { LearnedSkill } from '../ui/SkillsPage'
+import type { LearnedSkill } from '../ui/skillsModel'
 import type { DiagnosticsPreview } from '../tauri'
 import type { ModelChangePlan } from '../types'
 import { normalizeDelegation, type DelegationRecord, type DelegationStatus } from '../ui/delegations'
@@ -12,6 +12,7 @@ import type { MessageSearchResult } from '../ui/ExperimentalFeatures'
 import type { ApprovalRule } from '../ui/ApprovalRulesPage'
 import type { Environment } from '../ui/SessionRail'
 import type { Workspace, Checkpoints } from '../ui/SessionRailExtras'
+import { SESSION_PAGE_LIMIT } from '../ui/sessionPaging'
 // Development-only stand-in for src/tauri.ts, wired by vite.preview.config.ts
 // so the real App can be inspected in a browser without the daemon. Every
 // value below is a visual fixture, not product data.
@@ -32,10 +33,25 @@ import { REMOTE_METHODS } from '../remote/remoteContract'
 import type { RemoteMethod, RemoteStatus, RemoteTailscaleState } from '../remote/remoteContract'
 import { createRemoteSimulator } from './remoteFixture'
 import { SCENE_SESSION_ID, sceneFor } from './fixtureScenes'
+import { HIDDEN_MODELS_SETTING, hiddenModelIds, parseHiddenModels } from '../ui/modelVisibility'
 import type { RemoteSeed } from './remoteFixture'
 import { FEATURED_THEMES } from '../ui/themePacks'
 import { setThinkingLoaderOverride } from '../ui/turnIndicators'
 import { isThinkingLoaderId } from '../ui/kits/amicro/thinking-loaders/ids'
+import { PREVIEW_FONT_FAMILIES } from './fixtureFonts'
+
+// The font picker asks the browser's Local Font Access API (`ui/systemFonts.ts`). In the preview the
+// harness answers instead, so the production module carries no preview code: `demo-fonts=installed`
+// lists the fixture families, `denied` refuses as a browser would, and anything else has no API, so the
+// picker never triggers Chrome's real permission prompt.
+if (typeof window !== 'undefined') {
+  const fontMode = new URLSearchParams(window.location.search).get('demo-fonts')
+  window.queryLocalFonts = fontMode === 'installed'
+    ? async () => PREVIEW_FONT_FAMILIES.map((family) => ({ family }))
+    : fontMode === 'denied'
+      ? async () => { throw new DOMException('Permission denied', 'NotAllowedError') }
+      : undefined
+}
 
 type Unlisten = () => void
 const noop: Unlisten = () => undefined
@@ -55,6 +71,7 @@ function seedPreviewWeb() {
   ]
 }
 const pendingDeletes = new Map<string, { deadline: number; timer: number; archived: boolean }>()
+const modelVisibilityDemo = new URLSearchParams(location.search).get('model-visibility')
 const fixtureSettings: Record<string, unknown> = { 'notifications.enabled': true, 'claude.enableWorkflows': true, ...(new URLSearchParams(location.search).has('providers-off') ? { 'runtimes.disabled': ['antigravity', 'grok'] } : {}) }
 const initialIconFlags = new URLSearchParams(location.search)
 const contentIcons = initialIconFlags.get('icons')
@@ -214,7 +231,7 @@ let agents: Agent[] = [
 
 let sessions: Session[] = [
   {
-    id: 'session-codex', runtimeId: 'runtime-codex', agentId: 'agent-codex', title: 'Invoice parser tests', projectPath: 'C:/work/korus', ...(fixturePreset() === 'moved' ? { link: { movedTo: { machineId: 'preview-laptop', name: 'Work laptop', at: new Date().toISOString() } } } : {}), ...(fixturePreset() === 'imported' ? { imported: { source: 'codex', conversationId: 'rollout-2026-11-13T11-00-00-0190aaaa-bbbb-cccc-dddd-eeeeffff0000', canResumeWith: null, readOnly: true } } : {}), state: flags().has('idle') ? 'idle' : 'working', model: 'gpt-6.1-sol', updatedAt: minutesAgo(fixturePreset() === 'generated-image' ? 0 : 2),
+    id: 'session-codex', runtimeId: 'runtime-codex', agentId: 'agent-codex', title: 'Invoice parser tests', projectPath: 'C:/work/korus', ...(fixturePreset() === 'moved' ? { link: { movedTo: { machineId: 'preview-laptop', name: 'Work laptop', at: new Date().toISOString() } } } : {}), ...(fixturePreset() === 'imported' ? { imported: { source: 'codex', conversationId: 'rollout-2026-11-13T11-00-00-0190aaaa-bbbb-cccc-dddd-eeeeffff0000', canResumeWith: null, readOnly: true } } : {}), state: flags().has('idle') ? 'idle' : 'working', model: 'gpt-6.1-sol', ...(modelVisibilityDemo ? { modelLock: { model: 'gpt-6.1-sol', thinking: 'high' } } : {}), updatedAt: minutesAgo(fixturePreset() === 'generated-image' ? 0 : 2),
     messages: [
       { id: 'm1', role: 'user', content: 'Can you make the invoice parser tests pass?', createdAt: minutesAgo(9), ...(fixturePreset() === 'mcp' ? { meta: { origin: { kind: 'mcp', client: 'claude-code' } } } : {}) },
       ...(flags().has('demo-image') ? [{ id: 'm-image', role: 'user', content: 'Here is the invoice screenshot.', createdAt: minutesAgo(8), attachments: [{ name: 'invoice.png' }] }] : []),
@@ -475,6 +492,11 @@ if (flags().has('demo-first-run') || flags().has('empty')) {
   agents = []
   sessions = []
 }
+if (flags().has('demo-send-next')) {
+  for (const [id, title, age] of [['send-next-question', 'Choose the export format', 1], ['send-next-waiting', 'Review the receipt copy', 3]] as const) {
+    sessions.push({ id, title, runtimeId: 'runtime-codex', agentId: 'agent-codex', projectPath: 'C:/work/korus', state: 'waiting_permission', updatedAt: minutesAgo(age), messages: [{ id: id + '-prompt', role: 'user', content: 'Let me know when this needs a decision.' }] } as Session)
+  }
+}
 // `?chatbg=dither`: a generated chat background, so the inspector can show each effect.
 if (flags().get('chatbg')) void import('../ui/chatBackgroundStore').then((module) => module.seedChatBackgroundForPreview(flags().get('chatbg') as never))
 else if (flags().has('clean')) void import('../ui/chatBackgroundStore').then((module) => module.updateChatBackgroundPrefs({ hasImage: false }))
@@ -492,6 +514,7 @@ if (flags().has('clean')) {
 }
 const teamQuestion: PermissionRequest = { id: 'perm-question', sessionId: teamMainId, runtimeId: 'runtime-codex', status: 'pending', kind: 'question', title: 'Codex has a question', choices: ['answer', 'dismiss'], questions: [{ id: 'q-direction', header: 'Direction', question: 'Which direction should the effort picker follow?', options: [{ label: 'PostHog fork', description: 'Closest behaviour, MIT licensed' }, { label: '21st.dev model select', description: 'One popover for effort, context and fast' }, { label: 'Build our own' }], multiSelect: false, allowOther: true }] }
 // FIX36 D2: a Manager proposal surfaces as a `kind: "proposal"` permission card.
+const sendNextQuestion: PermissionRequest = { ...teamQuestion, id: 'send-next-question-request', sessionId: 'send-next-question', title: 'Choose the export format', questions: [{ id: 'export', header: 'Export format', question: 'Which format should the export support first?', options: [{ label: 'CSV' }, { label: 'JSON' }], multiSelect: false }] }
 let fixtureProposalPending = true
 const teamProposal: PermissionRequest = { id: 'perm-proposal', sessionId: teamMainId, runtimeId: 'runtime-opencode', status: 'pending', kind: 'proposal', title: 'Create the employee "Scout"', detail: 'Research · opencode', choices: ['approve', 'reject'], proposal: { id: 'perm-proposal', kind: 'bot', payload: { name: 'Scout', role: 'Research', provider: 'opencode' } } }
 // 3 December 2026: auto-merge per repository, off until the toggle is used.
@@ -536,7 +559,7 @@ const clearedSignIns = new Set<string>()
 function currentSnapshot(): Snapshot {
   const search = flags()
   const empty = search.has('empty') || search.has('demo-first-run')
-  const runtimes = baseRuntimes.map((runtime) => {
+  const runtimes = fixtureDiscoveredRuntimes().map((runtime) => {
     // `?demo-auth`: OpenCode signed out, so its "Use an API key" terminal and "check again" show.
     if (search.has('demo-auth') && runtime.id === 'runtime-opencode' && !clearedSignIns.has(runtime.id)) return { ...runtime, status: 'auth_required', authState: 'signed_out' }
     if (fixturePreset() === 'opencode-runtime-error' && runtime.id === 'runtime-opencode') return { ...runtime, status: 'error', probeStep: 'Protocol check', probeError: 'The CLI does not advertise the required protocol.' }
@@ -547,7 +570,7 @@ function currentSnapshot(): Snapshot {
     runtimes,
     agents: (search.get('subbots') ? [...agents, { ...agents[0], id: 'sub-1', name: 'Pricing research', hidden: true, parentAgentId: 'agent-codex' } as Agent] : agents).map((agent) => ({ ...agent, customArgs: [...agent.customArgs], customEnv: { ...agent.customEnv } })),
     sessions: sessions.filter((session) => !session.archived).map((session) => ({ ...session })),
-    permissions: [...livePermissions.values(), ...((empty || demoLive) ? [] : fixturePreset() === 'message-links'
+    permissions: [...livePermissions.values(), ...(search.has('demo-send-next') ? [sendNextQuestion] : []), ...((empty || demoLive) ? [] : fixturePreset() === 'message-links'
       ? []
       : search.has('approval')
       ? [{ id: 'perm-1', sessionId: 'session-codex', runtimeId: 'runtime-codex', status: 'pending', title: 'Run shell command', command: 'npm test -- invoice', choices: ['allow_once', 'allow_session', 'deny'] }]
@@ -612,7 +635,12 @@ function fixtureCatalog(runtimeId: string) {
     { id: 'gpt-5.6-terra', displayName: 'GPT-5.6-Terra', supportedThinking: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], defaultThinking: 'low', serviceTiers: [], isDefault: false },
     { id: 'gpt-5.6-luna', displayName: 'GPT-5.6-Luna', supportedThinking: ['low', 'medium', 'high', 'xhigh', 'max'], defaultThinking: 'low', serviceTiers: [], isDefault: false },
   ]
-  return { runtimeId, provider: runtime?.provider ?? '', models, validated: true, source: 'fixture', fetchedAt: '2026-10-04T00:00:00Z' }
+  const provider = runtime?.provider ?? ''
+  const custom: FixtureModel[] = fixtureCustomModels.filter((item) => item.provider === provider).map((item) => ({
+    id: item.modelId, displayName: item.label, supportedThinking: item.efforts, serviceTiers: [],
+  }))
+  const hidden = hiddenModelIds(parseHiddenModels(fixtureSettings[HIDDEN_MODELS_SETTING]), provider)
+  return { runtimeId, provider, models: [...models, ...custom].map((model) => hidden.includes(model.id) ? { ...model, hidden: true } : model), validated: true, source: 'fixture', fetchedAt: '2026-10-04T00:00:00Z' }
 }
 
 export const inDesktop = true
@@ -689,6 +717,10 @@ function fixtureImportedRow() {
 // The coding-agent installer in the preview. Synthetic versions, hosts and digests only.
 let fixtureInstallJob: { jobId: string; provider: string; mode: string; startedAt: number; version: string | null; bytesTotal: number; cancelled: boolean } | null = null
 const fixtureManagedCopies = new Set<string>(['codex'])
+// `?demo-first-install`: a machine with no coding agent yet, so first run offers an install for each.
+function fixtureDiscoveredRuntimes() {
+  return flags().has('demo-first-install') ? [] : baseRuntimes
+}
 function fixtureInstallPlan(provider: string) {
   const names: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', grok: 'Grok Build', antigravity: 'Antigravity' }
   const pages: Record<string, string> = { grok: 'https://x.ai/cli', antigravity: 'https://antigravity.google/docs/getting-started' }
@@ -696,8 +728,14 @@ function fixtureInstallPlan(provider: string) {
   const managed = fixtureManagedCopies.has(provider)
   const base = { provider, displayName: names[provider] ?? provider, target: `C:\\Users\\you\\AppData\\Local\\Retinue\\agents\\${provider}`, freeBytes: 182_000_000_000, runsTurn: provider === 'codex' && flags().has('install-busy'), page: pages[provider] ?? 'https://example.com', installed: { version: managed && !damaged ? '1.5.2' : null, digestPrefix: managed && !damaged ? '4be1c0de9a71' : null, damaged }, previousVersion: null, autoUpdate: fixtureSettings[`agents.${provider}.autoUpdate`] === true }
   if (pages[provider]) return { ...base, mode: 'link', version: null, sourceHost: null, bytes: null, digestPrefix: null, digestAlgorithm: null, supported: false, reason: 'Retinue does not download this coding agent yet. Open its install page instead.', owner: null }
+  if (flags().has('demo-first-install') && provider === 'codex') return { ...base, mode: 'manage', version: '0.160.0', sourceHost: 'github.com', bytes: 62_400_000, digestPrefix: '9f2c41ab07de', digestAlgorithm: 'sha256', supported: true, reason: null, owner: 'none' }
   // 3 December 2026: Codex is the preview's managed copy, so the download card
   // and its demos still exist now that Pi is gone.
+  const listed = !fixturePreset()?.startsWith('agent-install') ? currentFixtureAgentUpdates().find((row) => row.provider === provider) : undefined
+  if (listed) {
+    if (listed.mode === 'manage') return { ...base, mode: 'manage', version: listed.latestVersion, sourceHost: 'github.com', bytes: 62_400_000, digestPrefix: '9f2c41ab07de', digestAlgorithm: 'sha256', supported: true, reason: null, owner: 'none' }
+    return { ...base, mode: 'adopt', version: listed.latestVersion, sourceHost: 'registry.npmjs.org', bytes: null, digestPrefix: null, digestAlgorithm: null, supported: true, reason: null, owner: 'npm' }
+  }
   if (!managed && (provider === 'claude' || provider === 'codex' || provider === 'opencode')) return { ...base, mode: 'adopt', version: provider === 'claude' ? '2.1.330' : provider === 'codex' ? '0.160.0' : '2.2.9', sourceHost: 'registry.npmjs.org', bytes: null, digestPrefix: null, digestAlgorithm: null, supported: true, reason: null, owner: 'npm' }
   return { ...base, mode: 'manage', version: '1.6.0', sourceHost: 'github.com', bytes: 62_400_000, digestPrefix: '9f2c41ab07de', digestAlgorithm: 'sha256', supported: true, reason: null, owner: 'none' }
 }
@@ -721,31 +759,90 @@ function fixtureImportedIds() {
   return ['preview-import-9afaf311-90be-4722-92c3-42957a067383']
 }
 
-// The update list above the section (3 December 2026). Synthetic versions only:
-// Claude Code 2.1.40 → 2.1.52 and Codex 0.130.0 → 0.133.1, both ready to install.
-// The one button installs them in turn, emitting the daemon's own events and
-// emptying the list as each one lands.
+// Coding-agent updates in the top-right header (10 December 2026). Synthetic versions only.
+// `?agent-updates=none|one|several|updating|failed|blocked|mixed` seeds each preview state.
 type FixtureAgentUpdate = { provider: string; displayName: string; installedVersion: string; latestVersion: string; mode: string; canUpdate: boolean; blocked: string | null; reason?: string | null; consentHost?: string }
-// `?agent-updates=mixed` (4 December 2026) shows every reason a row can carry: one ready,
-// one waiting for the owner's OK, one Retinue will not touch, one link-only.
-let fixtureAgentUpdates: FixtureAgentUpdate[] = flags().get('agent-updates') === 'mixed' ? [
-  { provider: 'claude', displayName: 'Claude Code', installedVersion: '2.1.332', latestVersion: '2.1.340', mode: 'adopt', canUpdate: true, blocked: null },
-  { provider: 'grok', displayName: 'Grok Build', installedVersion: '1.0.92', latestVersion: '1.0.100', mode: 'adopt', canUpdate: true, blocked: 'needs_consent', consentHost: 'x.ai' },
-  { provider: 'opencode', displayName: 'OpenCode', installedVersion: '2.2.1', latestVersion: '2.2.9', mode: 'adopt', canUpdate: false, blocked: 'unsupported', reason: 'This install belongs to a system-wide package manager; Retinue will not raise an admin prompt.' },
-  { provider: 'antigravity', displayName: 'Antigravity', installedVersion: '1.5.0', latestVersion: '1.6.0', mode: 'link', canUpdate: false, blocked: 'no_source' },
-] : [
-  { provider: 'claude', displayName: 'Claude Code', installedVersion: '2.1.40', latestVersion: '2.1.52', mode: 'adopt', canUpdate: true, blocked: null },
-  { provider: 'codex', displayName: 'Codex', installedVersion: '0.130.0', latestVersion: '0.133.1', mode: 'manage', canUpdate: true, blocked: null },
-]
+function seedFixtureAgentUpdates(mode: string | null): FixtureAgentUpdate[] {
+  if (mode === 'none') return []
+  if (mode === 'one') return [
+    { provider: 'codex', displayName: 'Codex', installedVersion: '0.130.0', latestVersion: '0.133.1', mode: 'manage', canUpdate: true, blocked: null },
+  ]
+  if (mode === 'several') return [
+    { provider: 'claude', displayName: 'Claude Code', installedVersion: '2.1.40', latestVersion: '2.1.52', mode: 'adopt', canUpdate: true, blocked: null },
+    { provider: 'codex', displayName: 'Codex', installedVersion: '0.130.0', latestVersion: '0.133.1', mode: 'manage', canUpdate: true, blocked: null },
+    { provider: 'opencode', displayName: 'OpenCode', installedVersion: '2.2.1', latestVersion: '2.2.9', mode: 'adopt', canUpdate: true, blocked: null },
+  ]
+  if (mode === 'blocked') return [
+    { provider: 'claude', displayName: 'Claude Code', installedVersion: '2.1.332', latestVersion: '2.1.340', mode: 'adopt', canUpdate: true, blocked: 'running_turn' },
+    { provider: 'grok', displayName: 'Grok Build', installedVersion: '1.0.92', latestVersion: '1.0.100', mode: 'adopt', canUpdate: true, blocked: 'needs_consent', consentHost: 'x.ai' },
+    { provider: 'opencode', displayName: 'OpenCode', installedVersion: '2.2.1', latestVersion: '2.2.9', mode: 'adopt', canUpdate: false, blocked: 'unsupported', reason: 'This install belongs to a system-wide package manager; Retinue will not raise an admin prompt.' },
+    { provider: 'antigravity', displayName: 'Antigravity', installedVersion: '1.5.0', latestVersion: '1.6.0', mode: 'link', canUpdate: false, blocked: 'no_source' },
+  ]
+  if (mode === 'mixed') return [
+    { provider: 'claude', displayName: 'Claude Code', installedVersion: '2.1.332', latestVersion: '2.1.340', mode: 'adopt', canUpdate: true, blocked: null },
+    { provider: 'grok', displayName: 'Grok Build', installedVersion: '1.0.92', latestVersion: '1.0.100', mode: 'adopt', canUpdate: true, blocked: 'needs_consent', consentHost: 'x.ai' },
+    { provider: 'opencode', displayName: 'OpenCode', installedVersion: '2.2.1', latestVersion: '2.2.9', mode: 'adopt', canUpdate: false, blocked: 'unsupported', reason: 'This install belongs to a system-wide package manager; Retinue will not raise an admin prompt.' },
+    { provider: 'antigravity', displayName: 'Antigravity', installedVersion: '1.5.0', latestVersion: '1.6.0', mode: 'link', canUpdate: false, blocked: 'no_source' },
+  ]
+  return [
+    { provider: 'claude', displayName: 'Claude Code', installedVersion: '2.1.40', latestVersion: '2.1.52', mode: 'adopt', canUpdate: true, blocked: null },
+    { provider: 'codex', displayName: 'Codex', installedVersion: '0.130.0', latestVersion: '0.133.1', mode: 'manage', canUpdate: true, blocked: null },
+  ]
+}
+let fixtureAgentUpdatesSeededMode: string | null | undefined = undefined
+let fixtureAgentUpdates: FixtureAgentUpdate[] = []
+function currentFixtureAgentUpdates(): FixtureAgentUpdate[] {
+  const mode = flags().get('agent-updates')
+  if (fixtureAgentUpdatesSeededMode !== mode) {
+    fixtureAgentUpdatesSeededMode = mode
+    fixtureAgentUpdates = seedFixtureAgentUpdates(mode)
+    fixtureInstallAllRunning = false
+  }
+  return fixtureAgentUpdates
+}
 // What an owner's own installer prints while it runs (synthetic), streamed as the daemon does.
 const FIXTURE_INSTALLER_LINES = ['Checking for updates', 'Downloading · 38%', 'Downloading · 91%', 'Installing the new version']
 let fixtureUpdatesCheckedAt: string | null = '2026-12-03T09:00:00.000Z'
 let fixtureInstallAllRunning = false
 function fixtureAgentUpdateList() {
-  return { checkedAt: fixtureUpdatesCheckedAt, updates: fixtureAgentUpdates.map((row) => ({ ...row })) }
+  return { checkedAt: fixtureUpdatesCheckedAt, updates: currentFixtureAgentUpdates().map((row) => ({ ...row })) }
 }
 function fixtureInstallAllWalk(rows: FixtureAgentUpdate[]) {
+  const mode = flags().get('agent-updates')
   fixtureInstallAllRunning = true
+  if (mode === 'updating') {
+    // Hold live mid-progress so the preview can inspect per-row bars and output lines.
+    window.setTimeout(() => {
+      for (const row of rows) {
+        const total = row.mode === 'manage' ? 62_400_000 : 0
+        if (row.mode === 'adopt') notifyFixtureDaemon('runtime.install.changed', { provider: row.provider, phase: 'installing', version: row.latestVersion, bytesDone: 0, bytesTotal: 0, line: 'Downloading · 38%' })
+        else notifyFixtureDaemon('runtime.install.changed', { provider: row.provider, phase: 'downloading', version: row.latestVersion, bytesDone: Math.round(total * 0.48), bytesTotal: total, line: null })
+      }
+    }, 30)
+    return
+  }
+  if (mode === 'failed') {
+    window.setTimeout(() => {
+      for (const row of rows) {
+        const total = row.mode === 'manage' ? 62_400_000 : 0
+        const fails = rows.length === 1 || row.provider === 'codex'
+        if (fails) {
+          notifyFixtureDaemon('runtime.install.changed', {
+            provider: row.provider, phase: 'failed', version: row.latestVersion, bytesDone: total, bytesTotal: total,
+            line: 'sha256 mismatch: expected 9f2c41ab07de, got 1d0e77c2b8a4',
+            error: "The download did not match the publisher's checksum. Nothing was installed.",
+          })
+        } else {
+          notifyFixtureDaemon('runtime.install.changed', { provider: row.provider, phase: 'done', version: row.latestVersion, bytesDone: total, bytesTotal: total, line: null })
+          fixtureAgentUpdates = fixtureAgentUpdates.filter((item) => item.provider !== row.provider)
+        }
+      }
+      fixtureInstallAllRunning = false
+      fixtureUpdatesCheckedAt = new Date().toISOString()
+      notifyFixtureDaemon('runtime.updates.changed', { count: fixtureAgentUpdates.length })
+    }, 40)
+    return
+  }
   const step = (index: number) => {
     if (index >= rows.length) {
       fixtureInstallAllRunning = false
@@ -760,7 +857,7 @@ function fixtureInstallAllWalk(rows: FixtureAgentUpdate[]) {
     const adopt = row.mode === 'adopt'
     if (adopt) {
       // The owner's own installer: no byte count, its own words instead, a line a second.
-      FIXTURE_INSTALLER_LINES.forEach((line, index) => window.setTimeout(() => emit('installing', 0, line), index * 1000))
+      FIXTURE_INSTALLER_LINES.forEach((line, lineIndex) => window.setTimeout(() => emit('installing', 0, line), lineIndex * 1000))
     } else {
       emit('downloading', Math.round(total * 0.4))
       window.setTimeout(() => emit('checking', total), 900)
@@ -777,7 +874,25 @@ function fixtureInstallAllWalk(rows: FixtureAgentUpdate[]) {
   }
   step(0)
 }
-let fixtureCustomModels: Array<{ id: string; provider: string; modelId: string; label: string; efforts: string[] }> = []
+let fixtureCustomModels: Array<{ id: string; provider: string; modelId: string; label: string; efforts: string[] }> = modelVisibilityDemo ? [
+  { id: 'preview-model-private', provider: 'codex', modelId: 'gpt-private', label: 'Internal review model', efforts: ['low', 'high'] },
+  { id: 'preview-model-partner', provider: 'codex', modelId: 'gpt-partner-repository-review', label: 'Partner repository review and migration assistant', efforts: ['medium'] },
+] : []
+if (modelVisibilityDemo) {
+  const codex = fixtureCatalog('runtime-codex').models.map((item) => item.id)
+  fixtureSettings[HIDDEN_MODELS_SETTING] = JSON.stringify({
+    codex: modelVisibilityDemo === 'all' ? codex : ['gpt-6.1-sol', 'gpt-6-astra', 'gpt-private'],
+  })
+  // A previous demo's cached Codex list can mask this fixture's rows or read failure.
+  try {
+    const key = 'retinue.catalogCache.v1'
+    const cached = JSON.parse(localStorage.getItem(key) ?? '{}') as Record<string, unknown>
+    const next = Object.fromEntries(Object.entries(cached).filter(([id]) =>
+      !(id.startsWith('runtime.models:') && id.includes('"runtime-codex"')),
+    ))
+    localStorage.setItem(key, JSON.stringify(next))
+  } catch { /* The preview still works without a cache. */ }
+}
 let fixtureSecrets: Array<{ name: string; updatedAt: string | null; usedBy: string[] }> = [{ name: 'GITHUB_TOKEN', updatedAt: null, usedBy: ['Codex'] }]
 let fixtureSecretAnswered = false
 let fixturePushOn = false
@@ -833,6 +948,8 @@ let fixtureAbandoned = [
   { id: 'wt-1', repo: 'C:/work/site', path: 'C:/work/site-retinue/fix-the-header', branch: 'retinue/fix-the-header', reason: 'conversation_deleted', dirtyFiles: 0, commitsAhead: 0, lastActivityAt: '2026-10-20T10:00:00Z' },
   { id: 'wt-2', repo: 'C:/work/site', path: 'C:/work/site-retinue/try-a-new-rail', branch: 'retinue/try-a-new-rail', reason: 'conversation_deleted', dirtyFiles: 2, commitsAhead: 3, lastActivityAt: '2026-10-22T10:00:00Z' },
   { id: 'wt-3', repo: 'C:/work/korus', path: 'C:/work/korus-retinue/invoice-tests', branch: 'retinue/invoice-tests', reason: 'conversation_archived', dirtyFiles: 0, commitsAhead: 1, lastActivityAt: '2026-10-25T10:00:00Z' },
+  // A copy whose git state could not be read: the daemon keeps it and the window says why (10 December 2026).
+  { id: 'wt-4', repo: 'C:/work/korus', path: 'C:/work/korus-retinue/broken-link', branch: 'retinue/broken-link', reason: 'conversation_deleted', dirtyFiles: null, commitsAhead: null, workUnknown: true, lastActivityAt: '2026-10-26T10:00:00Z' },
 ]
 let fixtureClone: { id: string; url: string; target: string; state: string; detail: string | null; project: null } | null = null
 
@@ -1041,7 +1158,7 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     // ?discovery-timeout-once exercises timeout, background recovery and confirmation.
     if (flags().has('discovery-timeout-once') && discoveryAttempts === 1) await new Promise((resolve) => window.setTimeout(resolve, 31_000))
     else await new Promise((resolve) => window.setTimeout(resolve, 900))
-    const runtimes = baseRuntimes.map((runtime) => fixturePreset() === 'opencode-runtime-error' && runtime.id === 'runtime-opencode'
+    const runtimes = fixtureDiscoveredRuntimes().map((runtime) => fixturePreset() === 'opencode-runtime-error' && runtime.id === 'runtime-opencode'
       ? { ...runtime, probeStep: 'Protocol check', probeError: 'The CLI does not advertise the required protocol.', status: 'error' }
       : flags().has('discovery-probe-error') && runtime.provider === 'codex' ? { ...runtime, probeStep: 'Protocol check', probeError: 'Probe timed out.', status: 'error' } : { ...runtime })
     notifyFixtureDaemon('runtime.changed', { runtimes })
@@ -1052,6 +1169,7 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
   if (method === 'quota.refresh') { window.setTimeout(() => notifyFixtureDaemon('quota.updated', {}), 600); return { started: true } as T }
   if (method === 'settings.get') {
     // Preview flags: ?activity turns on Agent activity, ?no-usage-bar turns the usage bar (the sidebar usage line) off, ?chat=small|medium|large sizes the companion chat.
+    if (flags().get('send-shortcut') === 'ctrl+enter') fixtureSettings['composer.sendShortcut'] = 'ctrl+enter'
     if (flags().has('experiments')) for (const { name } of EXPERIMENTS) fixtureSettings[`experimental.${name}`] = true
     if (flags().has('activity')) fixtureSettings['experimental.activityDetails'] = true
     if (flags().has('thinking')) fixtureSettings['chat.showThinking'] = true
@@ -1088,8 +1206,10 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     return { settings: { ...fixtureSettings, ...(fixturePreset() === 'usage-tip-90' ? { 'experimental.usageTips': true } : {}) } } as T
   }
   if (method === 'settings.set') {
+    if (params.key === HIDDEN_MODELS_SETTING && modelVisibilityDemo === 'save-error') throw rpcError('internal', 'Model visibility could not be saved.')
     if (params.key === 'permissions.default_mode' && params.value === 'bypass' && params.confirm !== true) throw rpcError('invalid_argument', 'Confirm making Full access the default first.')
     fixtureSettings[String(params.key)] = params.value
+    if (params.key === HIDDEN_MODELS_SETTING) notifyFixtureDaemon('settings.changed', { key: params.key, value: params.value })
     return { saved: true } as T
   }
   if (method === 'session.repository') return withStaged(await fixtureRepository(String(params.sessionId ?? ''))) as T
@@ -1415,11 +1535,40 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
   if (method === 'session.get') {
     const session = sessions.find((item) => item.id === params.sessionId)
     if (!session) throw rpcError('not_found', 'That conversation is no longer available.')
-    if (!params.beforeMessageId) return { ...session } as T
-    const index = session.messages?.findIndex((message) => message.id === params.beforeMessageId) ?? -1
-    if (index < 0) throw rpcError('invalid_argument', 'The message is not in this conversation.')
-    const page: Session = { ...session, messages: session.messages?.slice(0, index), turns: [], tools: [], files: [], turnsTruncated: true, toolsTruncated: true, filesTruncated: true }
+    const request = params.page && typeof params.page === 'object' && !Array.isArray(params.page) ? params.page as { limit?: unknown } : null
+    const all = session.messages ?? []
+    let kept = all
+    if (typeof params.beforeMessageId === 'string' && params.beforeMessageId) {
+      const index = all.findIndex((message) => message.id === params.beforeMessageId)
+      if (index < 0) throw rpcError('invalid_argument', 'The message is not in this conversation.')
+      kept = all.slice(0, index)
+      if (!request) return { ...session, messages: kept, turns: [], tools: [], files: [], turnsTruncated: true, toolsTruncated: true, filesTruncated: true } as T
+    }
+    if (!request) return { ...session } as T
+    // The bounded read (December 2026): newest page, its own tools and files,
+    // settled tools as a preview, and a cursor for the page before it.
+    const limit = typeof request.limit === 'number' && Number.isFinite(request.limit) ? Math.max(1, Math.min(500, Math.trunc(request.limit))) : SESSION_PAGE_LIMIT
+    const messages = kept.slice(Math.max(0, kept.length - limit))
+    const more = kept.length > messages.length
+    const turnIds = new Set(messages.map((message) => message.turnId).filter((turnId): turnId is string => typeof turnId === 'string' && !!turnId))
+    const windowed = turnIds.size > 0
+    const settled = (tool: Record<string, unknown>) => {
+      if (tool.state === 'running' || !windowed) return { ...tool, sessionId: session.id }
+      const detail = tool.detail && typeof tool.detail === 'object' ? tool.detail as Record<string, unknown> : {}
+      const preview: Record<string, unknown> = {}
+      if (detail.label !== undefined) preview.label = detail.label
+      if (detail.subagent !== undefined) preview.subagent = detail.subagent
+      return { ...tool, sessionId: session.id, detail: undefined, detailOmitted: true, ...(Object.keys(preview).length ? { detailPreview: preview } : {}) }
+    }
+    const tools = (session.tools ?? []).filter((tool) => !windowed || !tool.turnId || tool.state === 'running' || turnIds.has(String(tool.turnId))).map(settled)
+    const page: Session = { ...session, messages, tools, files: session.files ?? [], ...(more ? { messagesTruncated: true, messagesCursor: messages[0]?.id ?? null } : {}), ...(windowed ? { turnsTruncated: true, toolsTruncated: true, filesTruncated: true } : {}) }
     return page as T
+  }
+  if (method === 'tool.detail') {
+    const session = sessions.find((item) => item.id === params.sessionId)
+    const tool = session?.tools?.find((item) => item.id === params.toolCallId)
+    if (!session || !tool) throw rpcError('not_found', 'That tool call is no longer in this conversation.')
+    return { sessionId: session.id, toolCallId: tool.id, detail: tool.detail ?? {} } as T
   }
   if (method === 'session.list') return { sessions: sessions.filter((session) => params.includeArchived === true || !session.archived).map((session) => ({ ...session })) } as T
   if (method === 'session.rename') {
@@ -1792,7 +1941,7 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
       return { skill: { ...skill } } as T
     }
   }
-  if (method === 'backup.import') return { imported: { bots: 3, memory: 14, skills: 1, automations: 1, settings: 9 }, skipped: { bots: 0, memory: 0, skills: 1, automations: 0, settings: 0 }, renamed: [{ from: String(agents[0]?.name ?? 'Mochi'), to: `${String(agents[0]?.name ?? 'Mochi')} (2)` }] } as T
+  if (method === 'backup.import') return { imported: { bots: 3, memory: 14, skills: 1, automations: 1, settings: 9 }, skipped: { bots: 0, memory: 0, skills: 1, automations: 0, settings: 0 }, renamed: [{ from: String(agents[0]?.name ?? 'Mochi'), to: `${String(agents[0]?.name ?? 'Mochi')} (2)` }], preImportCopy: 'C:\Users\you\AppData\Roaming\Retinue\backups\retinue-pre-import-20261210-171500.db' } as T
   if (typeof method === 'string' && method.startsWith('memory.')) {
     const live = () => fixtureMemory.filter((item) => !item.deletedAt)
     const find = () => fixtureMemory.find((item) => item.id === params.id)
@@ -2126,8 +2275,12 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     const plan = fixtureInstallPlan(String(params.provider))
     if (params.confirm !== true) throw rpcError('invalid_argument', 'Confirm the install first: runtime.install needs confirm: true.')
     if (!plan.supported) throw rpcError('provider_unavailable', plan.reason ?? 'This coding agent cannot be installed here.')
-    if (params.version !== plan.version) throw rpcError('conflict', 'The plan changed since it was shown. Review it again.')
+    if (params.version !== plan.version || params.digestPrefix !== plan.digestPrefix) throw rpcError('conflict', 'The plan changed since it was shown. Review it again.')
     fixtureInstallJob = { jobId: `preview-install-${plan.provider}`, provider: plan.provider, mode: plan.mode, startedAt: Date.now(), version: plan.version, bytesTotal: plan.bytes ?? 0, cancelled: false }
+    if (!fixturePreset()?.startsWith('agent-install')) {
+      const row = currentFixtureAgentUpdates().find((item) => item.provider === plan.provider && item.canUpdate && !item.blocked)
+      if (row) fixtureInstallAllWalk([row])
+    }
     return { jobId: fixtureInstallJob.jobId, provider: plan.provider, mode: plan.mode, version: plan.version } as T
   }
   if (method === 'runtime.install.status') {
@@ -2150,16 +2303,17 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
   if (method === 'runtime.updates.list') return fixtureAgentUpdateList() as T
   if (method === 'runtime.updates.check') {
     fixtureUpdatesCheckedAt = new Date().toISOString()
-    notifyFixtureDaemon('runtime.updates.changed', { count: fixtureAgentUpdates.length })
+    notifyFixtureDaemon('runtime.updates.changed', { count: currentFixtureAgentUpdates().length })
     return fixtureAgentUpdateList() as T
   }
   if (method === 'runtime.updates.installAll') {
     if (params.confirm !== true) throw rpcError('invalid_argument', 'Confirm the updates first: runtime.updates.installAll needs confirm: true.')
     if (fixtureInstallAllRunning) return { joined: true } as T
-    const ready = fixtureAgentUpdates.filter((row) => row.canUpdate && !row.blocked)
+    const listed = currentFixtureAgentUpdates()
+    const ready = listed.filter((row) => row.canUpdate && !row.blocked)
     if (ready.length) fixtureInstallAllWalk(ready)
     // As the daemon does: a row that still needs the owner's OK is named, not run.
-    const skipped = fixtureAgentUpdates.filter((row) => row.canUpdate && row.blocked === 'needs_consent').map((row) => ({ provider: row.provider, reason: 'needs_consent' }))
+    const skipped = listed.filter((row) => row.canUpdate && row.blocked === 'needs_consent').map((row) => ({ provider: row.provider, reason: 'needs_consent' }))
     return { started: ready.map((row) => row.provider), skipped } as T
   }
   if (method === 'session.git.scopes') {
@@ -2369,6 +2523,8 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
   if (method === 'media.reveal') return { ok: true } as T
   if (method === 'runtime.models') {
     const runtimeId = String(params.runtimeId ?? '')
+    if (runtimeId === 'runtime-codex' && modelVisibilityDemo === 'read-error') throw rpcError('internal', 'The model list could not be loaded.')
+    if (runtimeId === 'runtime-codex' && modelVisibilityDemo === 'empty') return { ...fixtureCatalog(runtimeId), models: [] } as T
     return fixtureCatalog(runtimeId) as T
   }
   if (method === 'agent.list') {
@@ -2868,7 +3024,13 @@ export async function harnessUpdate(provider: string) {
   return { provider, version: harnessPreviewVersions[provider] ?? '2.1.303' }
 }
 export async function showMainWindow() {}
-export async function showMainSettings(_sessionId?: string | null, _page?: string) {}
+export async function showMainSettings(_sessionId?: string | null, page?: string) {
+  if (page !== 'Agents') return
+  const url = new URL(location.href)
+  url.searchParams.delete('companion')
+  url.searchParams.set('open', 'settings:Agents')
+  location.assign(url)
+}
 export async function setActiveSession() {}
 export async function getActiveSession() { return composerPreviewSessionId }
 export async function setActiveRuntime() {}

@@ -1,8 +1,8 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "785bff5a",
-  "documentCount": 503,
+  "revision": "318f2242",
+  "documentCount": 532,
   "assets": [
     {
       "source": "scripts/docs-library.mjs",
@@ -1291,7 +1291,7 @@
       "title": "Settings",
       "section": "Permissions & appearance",
       "status": "Reference",
-      "sha256": "4c0548e592974623ccc14aa52bfc9fe737282c872be49c579cb41cfbd0fd4d89",
+      "sha256": "11981b1eace6be5c0b76aa77713ab83514f1fcd8d657bd5613309d98e1ee1d99",
       "headings": [
         {
           "id": "purpose",
@@ -1871,6 +1871,71 @@
       ]
     },
     {
+      "id": "project/research/reliability-2026-12/01-turns",
+      "source": "docs/research/reliability-2026-12/01-turns.md",
+      "title": "01 · Turns that hang or die silently",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "8c99fcf78189fdacdf382c45f2b4608fff18edafdd774f705011ef806a5af163",
+      "headings": [
+        {
+          "id": "what-already-works",
+          "text": "What already works",
+          "level": 2
+        },
+        {
+          "id": "findings",
+          "text": "Findings",
+          "level": 2
+        },
+        {
+          "id": "t1-the-event-stream-can-end-without-finalising-its-turn-high-impact-small-fix",
+          "text": "T1 · The event stream can end without finalising its turn — high impact, small fix",
+          "level": 3
+        },
+        {
+          "id": "t2-stop-has-no-deadline-no-retry-and-no-honest-result-high-impact-small-fix",
+          "text": "T2 · Stop has no deadline, no retry and no honest result — high impact, small fix",
+          "level": 3
+        },
+        {
+          "id": "t3-a-dead-provider-process-is-never-retired-pi-and-claude-while-idle-medium-impact-small-fix",
+          "text": "T3 · A dead provider process is never retired (Pi, and Claude while idle) — medium impact, small fix",
+          "level": 3
+        },
+        {
+          "id": "t4-non-json-stdout-is-dropped-without-a-trace-medium-impact-small-fix",
+          "text": "T4 · Non-JSON stdout is dropped without a trace — medium impact, small fix",
+          "level": 3
+        },
+        {
+          "id": "t5-codex-discards-its-own-output-if-turnstarted-is-missed-low-impact-medium-fix",
+          "text": "T5 · Codex discards its own output if turn/started is missed — low impact, medium fix",
+          "level": 3
+        },
+        {
+          "id": "t6-a-timed-out-codex-turn-keeps-running-on-the-provider-medium-impact-small-fix",
+          "text": "T6 · A timed-out Codex turn keeps running on the provider — medium impact, small fix",
+          "level": 3
+        },
+        {
+          "id": "t7-a-timeout-is-retried-as-overloaded-so-one-stuck-turn-costs-17-minutes-medium-impact-small-fix",
+          "text": "T7 · A timeout is retried as \"overloaded\", so one stuck turn costs ~17 minutes — medium impact, small fix",
+          "level": 3
+        },
+        {
+          "id": "t8-the-window-never-times-out-a-silent-turn-high-impact-as-a-multiplier-small-fix",
+          "text": "T8 · The window never times out a silent turn — high impact as a multiplier, small fix",
+          "level": 3
+        },
+        {
+          "id": "t9-the-event-forwarder-busy-polls-every-open-conversation-low-impact-small-fix",
+          "text": "T9 · The event forwarder busy-polls every open conversation — low impact, small fix",
+          "level": 3
+        }
+      ]
+    },
+    {
       "id": "project/research/n8n-nod/02-llm-providers",
       "source": "docs/research/n8n-nod/02-llm-providers.md",
       "title": "02 — How nod supports so many LLM providers",
@@ -2121,6 +2186,66 @@
       ]
     },
     {
+      "id": "project/research/reliability-2026-12/02-window-daemon",
+      "source": "docs/research/reliability-2026-12/02-window-daemon.md",
+      "title": "02 · The window losing the daemon",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "2b86d8fc35927a0437161a80184c13dc805a5ffb2368f09f16ff3613126f211f",
+      "headings": [
+        {
+          "id": "what-already-works",
+          "text": "What already works",
+          "level": 2
+        },
+        {
+          "id": "findings",
+          "text": "Findings",
+          "level": 2
+        },
+        {
+          "id": "w1-there-is-no-heartbeat-so-a-half-open-socket-is-never-noticed-high-impact-on-laptops-medium-fix",
+          "text": "W1 · There is no heartbeat, so a half-open socket is never noticed — high impact on laptops, medium fix",
+          "level": 3
+        },
+        {
+          "id": "w2-connected-is-set-from-an-rpc-not-from-the-socket-medium-impact-small-fix",
+          "text": "W2 · \"Connected\" is set from an RPC, not from the socket — medium impact, small fix",
+          "level": 3
+        },
+        {
+          "id": "w3-the-phone-drops-replaygap-before-it-can-resync-small-fix-phone-stuck-offline",
+          "text": "W3 · The phone drops replay.gap before it can resync — small fix, phone stuck offline",
+          "level": 3
+        },
+        {
+          "id": "w4-retinue-web-and-the-phone-have-no-rpc-deadline-medium-impact-small-fix",
+          "text": "W4 · Retinue Web and the phone have no RPC deadline — medium impact, small fix",
+          "level": 3
+        },
+        {
+          "id": "w5-eventsreplay-is-applied-as-one-1000-row-batch-with-no-truncation-flag-low-impact-small-fix",
+          "text": "W5 · events.replay is applied as one 1,000-row batch with no truncation flag — low impact, small fix",
+          "level": 3
+        },
+        {
+          "id": "w6-both-windows-run-the-reconnect-poll-low-impact-small-fix",
+          "text": "W6 · Both windows run the reconnect poll — low impact, small fix",
+          "level": 3
+        },
+        {
+          "id": "w7-the-desktop-connection-listener-does-not-replay-its-current-value-low-impact-small-fix",
+          "text": "W7 · The desktop connection listener does not replay its current value — low impact, small fix",
+          "level": 3
+        },
+        {
+          "id": "w8-machine-links-and-the-forwarder-are-outside-this-audits-evidence",
+          "text": "W8 · Machine links and the forwarder are outside this audit's evidence",
+          "level": 3
+        }
+      ]
+    },
+    {
       "id": "project/research/web-version/03-design",
       "source": "docs/research/web-version/03-design.md",
       "title": "03 — The design for Retinue Web (questions 3 to 5)",
@@ -2316,6 +2441,71 @@
       ]
     },
     {
+      "id": "project/research/reliability-2026-12/03-data-safety",
+      "source": "docs/research/reliability-2026-12/03-data-safety.md",
+      "title": "03 · Data safety",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "77b11aee82d08adbb1623d43024e809159a2fdf1c88ae6880f159037d9ad7015",
+      "headings": [
+        {
+          "id": "what-already-works-do-not-spend-effort-here",
+          "text": "What already works (do not spend effort here)",
+          "level": 2
+        },
+        {
+          "id": "findings",
+          "text": "Findings",
+          "level": 2
+        },
+        {
+          "id": "s1-a-swallowed-usage-write-still-announces-the-numbers-low-medium-impact-small-fix",
+          "text": "S1 · A swallowed usage write still announces the numbers — low-medium impact, small fix",
+          "level": 3
+        },
+        {
+          "id": "s2-the-writer-connection-has-no-busy-timeout-every-reader-has-5-s-low-impact-small-fix",
+          "text": "S2 · The writer connection has no busy timeout; every reader has 5 s — low impact, small fix",
+          "level": 3
+        },
+        {
+          "id": "s3-updateturnoutcome-is-three-autocommit-statements-low-impact-small-fix",
+          "text": "S3 · update_turn_outcome is three autocommit statements — low impact, small fix",
+          "level": 3
+        },
+        {
+          "id": "s4-streamed-text-is-read-modify-write-outside-a-transaction-structural-small-fix",
+          "text": "S4 · Streamed text is read-modify-write outside a transaction — structural, small fix",
+          "level": 3
+        },
+        {
+          "id": "s5-a-backup-is-not-a-snapshot-sections-can-disagree-and-one-can-vanish-silently-medium-impact-medium-fix",
+          "text": "S5 · A backup is not a snapshot: sections can disagree and one can vanish silently — medium impact, medium fix",
+          "level": 3
+        },
+        {
+          "id": "s6-import-has-no-pre-import-copy-and-replace-rewrites-in-place-medium-impact-medium-fix",
+          "text": "S6 · Import has no pre-import copy, and \"replace\" rewrites in place — medium impact, medium fix",
+          "level": 3
+        },
+        {
+          "id": "s7-imported-skills-land-after-the-commit-in-a-second-non-atomic-phase-low-impact-medium-fix",
+          "text": "S7 · Imported skills land after the commit, in a second non-atomic phase — low impact, medium fix",
+          "level": 3
+        },
+        {
+          "id": "s8-a-failed-git-read-counts-as-no-work-to-lose-low-likelihood-permanent-consequence-small-fix",
+          "text": "S8 · A failed git read counts as \"no work to lose\" — low likelihood, permanent consequence, small fix",
+          "level": 3
+        },
+        {
+          "id": "s9-imported-conversation-and-task-ledgers-grow-without-a-bound-see-04",
+          "text": "S9 · Imported-conversation and task ledgers grow without a bound — see 04",
+          "level": 3
+        }
+      ]
+    },
+    {
       "id": "project/research/n8n-nod/04-vault",
       "source": "docs/research/n8n-nod/04-vault.md",
       "title": "04 — The vault: cards, passwords and other secrets",
@@ -2471,6 +2661,866 @@
         {
           "id": "evidence",
           "text": "Evidence",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/reliability-2026-12/04-growth",
+      "source": "docs/research/reliability-2026-12/04-growth.md",
+      "title": "04 · Unbounded growth",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "c880576e870eab51005495b4c96fb48e3ffebe5d1e065c3e4443b35ce1a29d73",
+      "headings": [
+        {
+          "id": "the-headline",
+          "text": "The headline",
+          "level": 2
+        },
+        {
+          "id": "what-the-upkeep-loop-does",
+          "text": "What the upkeep loop does",
+          "level": 2
+        },
+        {
+          "id": "findings",
+          "text": "Findings",
+          "level": 2
+        },
+        {
+          "id": "g1-three-event-types-are-never-trimmed-so-appevents-still-grows-forever-medium-impact-small-fix",
+          "text": "G1 · Three event types are never trimmed, so app_events still grows forever — medium impact, small fix",
+          "level": 3
+        },
+        {
+          "id": "g2-four-ledgers-are-never-deleted-at-all-medium-impact-medium-fix",
+          "text": "G2 · Four ledgers are never deleted at all — medium impact, medium fix",
+          "level": 3
+        },
+        {
+          "id": "g3-the-usage-ledger-and-every-message-are-kept-forever-by-design-state-the-policy-do-not-change-it-silently",
+          "text": "G3 · The usage ledger and every message are kept forever, by design — state the policy, do not change it silently",
+          "level": 3
+        },
+        {
+          "id": "g4-three-per-session-maps-are-never-emptied-small-impact-small-fix",
+          "text": "G4 · Three per-session maps are never emptied — small impact, small fix",
+          "level": 3
+        },
+        {
+          "id": "g5-diagnostics-failure-records-have-no-cap-small-impact-small-fix",
+          "text": "G5 · diagnostics failure records have no cap — small impact, small fix",
+          "level": 3
+        },
+        {
+          "id": "g6-frontend-caches-that-outlive-their-keys-small-impact-small-fix",
+          "text": "G6 · Frontend caches that outlive their keys — small impact, small fix",
+          "level": 3
+        },
+        {
+          "id": "what-i-did-not-measure",
+          "text": "What I did not measure",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/reliability-2026-12/05-flaky-tests",
+      "source": "docs/research/reliability-2026-12/05-flaky-tests.md",
+      "title": "05 · Flaky tests",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "babe07c6ebd19af7899a618b90fe6db78dfbadd82ff46ae5d23c9bf48058e64c",
+      "headings": [
+        {
+          "id": "1-teamp7testsrs443-105-renames-2-ms-apart-then-a-tie-sensitive-order-assertion",
+          "text": "1. team_p7_tests.rs:443 — 105 renames, 2 ms apart, then a tie-sensitive order assertion",
+          "level": 3
+        },
+        {
+          "id": "2-phase1atestsrs81-five-15-ms-sleeps-to-make-most-recent-project-win",
+          "text": "2. phase1a_tests.rs:81 — five 15 ms sleeps to make \"most recent project\" win",
+          "level": 3
+        },
+        {
+          "id": "3-phase1testsrs538-a-flat-6-s-wait-to-prove-a-killed-script-wrote-nothing",
+          "text": "3. phase1_tests.rs:538 — a flat 6 s wait to prove a killed script wrote nothing",
+          "level": 3
+        },
+        {
+          "id": "4-phase2atestsrs1534-a-50-ms-sleep-to-force-an-ordering-the-test-is-about",
+          "text": "4. phase2a_tests.rs:1534 — a 50 ms sleep to force an ordering the test is about",
+          "level": 3
+        },
+        {
+          "id": "5-composercontrolsmountedtesttsx301-a-real-900-ms-timer-for-a-retry-backoff",
+          "text": "5. ComposerControls.mounted.test.tsx:301 — a real 900 ms timer for a retry backoff",
+          "level": 3
+        },
+        {
+          "id": "6-machinestestsrs1855-300-ms-to-prove-a-duplicate-never-arrives",
+          "text": "6. machines_tests.rs:1855 — 300 ms to prove a duplicate never arrives",
+          "level": 3
+        },
+        {
+          "id": "7-subbotstestsrs463-300-ms-to-prove-the-parent-queue-is-unchanged",
+          "text": "7. subbots_tests.rs:463 — 300 ms to prove the parent queue is unchanged",
+          "level": 3
+        },
+        {
+          "id": "8-channelstestsrs303-400-ms-before-asserting-absence",
+          "text": "8. channels_tests.rs:303 — 400 ms before asserting absence",
+          "level": 3
+        },
+        {
+          "id": "9-handofftestsrs269-a-150-ms-margin-on-a-500-ms-lease",
+          "text": "9. handoff_tests.rs:269 — a 150 ms margin on a 500 ms lease",
+          "level": 3
+        },
+        {
+          "id": "10-previewrs720-a-full-scan-interval-of-real-time-for-a-negative-assertion",
+          "text": "10. preview.rs:720 — a full scan interval of real time for a negative assertion",
+          "level": 3
+        },
+        {
+          "id": "also-worth-fixing-not-in-the-ten",
+          "text": "Also worth fixing, not in the ten",
+          "level": 2
+        },
+        {
+          "id": "why-this-matters-beyond-ci-noise",
+          "text": "Why this matters beyond CI noise",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/t3code-ui-2026-12/01-settings",
+      "source": "docs/research/t3code-ui-2026-12/01-settings.md",
+      "title": "1. Settings",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "b1e5f1a0afd4e4677471f1b99ad2398953a601c27ac7eca1f552b8d2116e48aa",
+      "headings": [
+        {
+          "id": "what-t3-does",
+          "text": "What T3 does",
+          "level": 2
+        },
+        {
+          "id": "structure-and-navigation",
+          "text": "Structure and navigation",
+          "level": 3
+        },
+        {
+          "id": "search-that-lands-on-a-row-not-a-page",
+          "text": "Search that lands on a row, not a page",
+          "level": 3
+        },
+        {
+          "id": "rows-scope-and-inheritance",
+          "text": "Rows, scope and inheritance",
+          "level": 3
+        },
+        {
+          "id": "sparse-settings",
+          "text": "Sparse settings",
+          "level": 3
+        },
+        {
+          "id": "the-tools-mcp-servers-table-t3code49729",
+          "text": "The Tools / MCP servers table (t3code#49729)",
+          "level": 3
+        },
+        {
+          "id": "keybinding-overrides",
+          "text": "Keybinding overrides",
+          "level": 3
+        },
+        {
+          "id": "what-retinue-does",
+          "text": "What Retinue does",
+          "level": 2
+        },
+        {
+          "id": "structure-and-navigation-1",
+          "text": "Structure and navigation",
+          "level": 3
+        },
+        {
+          "id": "search",
+          "text": "Search",
+          "level": 3
+        },
+        {
+          "id": "rows-and-sparse-settings",
+          "text": "Rows and sparse settings",
+          "level": 3
+        },
+        {
+          "id": "the-connectors-page-retinues-mcp-equivalents",
+          "text": "The Connectors page (Retinue's MCP equivalents)",
+          "level": 3
+        },
+        {
+          "id": "keybindings",
+          "text": "Keybindings",
+          "level": 3
+        },
+        {
+          "id": "concrete-changes-ranked",
+          "text": "Concrete changes, ranked",
+          "level": 2
+        },
+        {
+          "id": "1-make-every-settings-row-a-search-target-value-4-effort-m",
+          "text": "1. Make every settings row a search target (value 4, effort M)",
+          "level": 3
+        },
+        {
+          "id": "2-fold-advanced-and-sparse-rows-and-open-the-fold-on-search-value-3-effort-m",
+          "text": "2. Fold advanced and sparse rows, and open the fold on search (value 3, effort M)",
+          "level": 3
+        },
+        {
+          "id": "3-turn-connectors-into-a-compact-table-value-3-effort-m",
+          "text": "3. Turn Connectors into a compact table (value 3, effort M)",
+          "level": 3
+        },
+        {
+          "id": "4-make-each-keybinding-a-search-target-and-show-its-when-value-3-effort-s",
+          "text": "4. Make each keybinding a search target, and show its when (value 3, effort S)",
+          "level": 3
+        },
+        {
+          "id": "5-scope-and-inheritance-markers-where-they-apply-value-2-effort-m",
+          "text": "5. Scope and inheritance markers, where they apply (value 2, effort M)",
+          "level": 3
+        },
+        {
+          "id": "what-not-to-copy",
+          "text": "What not to copy",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/t3code-ui-2026-12/02-new-conversation",
+      "source": "docs/research/t3code-ui-2026-12/02-new-conversation.md",
+      "title": "2. New conversation",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "a167246fb15001e13e22e14d371564359d5e6fb51294e45910b6e5f43eb51069",
+      "headings": [
+        {
+          "id": "what-t3-does",
+          "text": "What T3 does",
+          "level": 2
+        },
+        {
+          "id": "a-draft-exists-before-a-thread-does",
+          "text": "A draft exists before a thread does",
+          "level": 3
+        },
+        {
+          "id": "the-hero-project-first-then-the-prompt",
+          "text": "The hero: project first, then the prompt",
+          "level": 3
+        },
+        {
+          "id": "model-and-effort-in-the-same-composer",
+          "text": "Model and effort in the same composer",
+          "level": 3
+        },
+        {
+          "id": "the-keyboard-flow",
+          "text": "The keyboard flow",
+          "level": 3
+        },
+        {
+          "id": "the-welcome-page-installs-and-signs-in-to-agents-49783",
+          "text": "The Welcome page installs and signs in to agents (#49783)",
+          "level": 3
+        },
+        {
+          "id": "what-retinue-does",
+          "text": "What Retinue does",
+          "level": 2
+        },
+        {
+          "id": "new-conversation-creates-a-session-immediately",
+          "text": "New conversation creates a session immediately",
+          "level": 3
+        },
+        {
+          "id": "the-empty-conversation",
+          "text": "The empty conversation",
+          "level": 3
+        },
+        {
+          "id": "model-and-effort",
+          "text": "Model and effort",
+          "level": 3
+        },
+        {
+          "id": "project-environment-and-the-send-key",
+          "text": "Project, environment and the send key",
+          "level": 3
+        },
+        {
+          "id": "welcome",
+          "text": "Welcome",
+          "level": 3
+        },
+        {
+          "id": "concrete-changes-ranked",
+          "text": "Concrete changes, ranked",
+          "level": 2
+        },
+        {
+          "id": "1-draft-first-new-conversation-value-5-effort-ml",
+          "text": "1. Draft-first new conversation (value 5, effort M–L)",
+          "level": 3
+        },
+        {
+          "id": "2-ctrlenter-sends-and-moves-to-the-next-thread-value-4-effort-sm",
+          "text": "2. Ctrl+Enter sends and moves to the next thread (value 4, effort S–M)",
+          "level": 3
+        },
+        {
+          "id": "3-put-project-and-environment-in-the-composer-header-value-4-effort-m",
+          "text": "3. Put project and environment in the composer header (value 4, effort M)",
+          "level": 3
+        },
+        {
+          "id": "4-a-welcome-checklist-for-agents-value-3-effort-sm",
+          "text": "4. A Welcome checklist for agents (value 3, effort S–M)",
+          "level": 3
+        },
+        {
+          "id": "5-keyboard-hints-and-a-truthful-send-button-value-3-effort-s",
+          "text": "5. Keyboard hints and a truthful send button (value 3, effort S)",
+          "level": 3
+        },
+        {
+          "id": "what-not-to-copy",
+          "text": "What not to copy",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/t3code-ui-2026-12/03-thinking-chain",
+      "source": "docs/research/t3code-ui-2026-12/03-thinking-chain.md",
+      "title": "3. The thinking chain",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "c3e6709062c6db1ff3c6b3efb895e658d49faefce32e11b9a3f61a584e3a92c7",
+      "headings": [
+        {
+          "id": "what-t3-does",
+          "text": "What T3 does",
+          "level": 2
+        },
+        {
+          "id": "while-it-streams-one-live-line-then-the-work-log",
+          "text": "While it streams: one live line, then the work log",
+          "level": 3
+        },
+        {
+          "id": "after-it-settles-fold-behind-worked-for-48522",
+          "text": "After it settles: fold behind \"Worked for…\" (#48522)",
+          "level": 3
+        },
+        {
+          "id": "previews-bounded-full-detail-fetched-on-demand-48506",
+          "text": "Previews bounded, full detail fetched on demand (#48506)",
+          "level": 3
+        },
+        {
+          "id": "subagents-49751",
+          "text": "Subagents (#49751)",
+          "level": 3
+        },
+        {
+          "id": "what-retinue-does",
+          "text": "What Retinue does",
+          "level": 2
+        },
+        {
+          "id": "thinking-is-one-quiet-line-off-by-default",
+          "text": "Thinking is one quiet line, off by default",
+          "level": 3
+        },
+        {
+          "id": "the-activity-line-is-the-working-line",
+          "text": "The activity line is the working line",
+          "level": 3
+        },
+        {
+          "id": "working-versus-thinking",
+          "text": "Working versus thinking",
+          "level": 3
+        },
+        {
+          "id": "what-is-missing-precisely",
+          "text": "What is missing, precisely",
+          "level": 3
+        },
+        {
+          "id": "concrete-changes-ranked",
+          "text": "Concrete changes, ranked",
+          "level": 2
+        },
+        {
+          "id": "1-fold-each-settled-turn-behind-worked-for-value-5-effort-m",
+          "text": "1. Fold each settled turn behind \"Worked for…\" (value 5, effort M)",
+          "level": 3
+        },
+        {
+          "id": "2-reasoning-preview-in-the-header-full-trace-on-expand-value-4-effort-sm",
+          "text": "2. Reasoning preview in the header, full trace on expand (value 4, effort S–M)",
+          "level": 3
+        },
+        {
+          "id": "3-a-subagent-panel-in-the-rail-value-4-effort-m",
+          "text": "3. A subagent panel in the rail (value 4, effort M)",
+          "level": 3
+        },
+        {
+          "id": "4-extend-the-bounded-output-idea-to-reasoning-value-3-effort-s",
+          "text": "4. Extend the bounded-output idea to reasoning (value 3, effort S)",
+          "level": 3
+        },
+        {
+          "id": "5-keep-retinues-motion-rules-and-say-so-in-the-code-value-2-effort-s",
+          "text": "5. Keep Retinue's motion rules, and say so in the code (value 2, effort S)",
+          "level": 3
+        },
+        {
+          "id": "what-not-to-copy",
+          "text": "What not to copy",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/t3code-ui-2026-12/04-model-visibility",
+      "source": "docs/research/t3code-ui-2026-12/04-model-visibility.md",
+      "title": "4. Model visibility per provider",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "536a6303f4dd6371197f298ab75dff01ebe1f150a695b0e783b27064a4c542c1",
+      "headings": [
+        {
+          "id": "the-short-answer",
+          "text": "The short answer",
+          "level": 2
+        },
+        {
+          "id": "what-t3-does",
+          "text": "What T3 does",
+          "level": 2
+        },
+        {
+          "id": "the-data",
+          "text": "The data",
+          "level": 3
+        },
+        {
+          "id": "the-filtering-precisely",
+          "text": "The filtering, precisely",
+          "level": 3
+        },
+        {
+          "id": "the-settings-ui",
+          "text": "The settings UI",
+          "level": 3
+        },
+        {
+          "id": "where-the-model-list-comes-from",
+          "text": "Where the model list comes from",
+          "level": 3
+        },
+        {
+          "id": "what-retinue-does",
+          "text": "What Retinue does",
+          "level": 2
+        },
+        {
+          "id": "one-catalog-per-runtime-no-visibility-filter",
+          "text": "One catalog per runtime, no visibility filter",
+          "level": 3
+        },
+        {
+          "id": "what-retinue-already-has-that-helps",
+          "text": "What Retinue already has that helps",
+          "level": 3
+        },
+        {
+          "id": "recommended-design-for-retinue",
+          "text": "Recommended design for Retinue",
+          "level": 2
+        },
+        {
+          "id": "the-shape",
+          "text": "The shape",
+          "level": 3
+        },
+        {
+          "id": "where-it-lives-in-settings",
+          "text": "Where it lives in Settings",
+          "level": 3
+        },
+        {
+          "id": "how-the-picker-behaves",
+          "text": "How the picker behaves",
+          "level": 3
+        },
+        {
+          "id": "how-the-phone-sees-it",
+          "text": "How the phone sees it",
+          "level": 3
+        },
+        {
+          "id": "effort-and-risk",
+          "text": "Effort and risk",
+          "level": 3
+        },
+        {
+          "id": "why-this-is-rank-1-in-the-overall-list",
+          "text": "Why this is rank 1 in the overall list",
+          "level": 3
+        },
+        {
+          "id": "what-not-to-copy",
+          "text": "What not to copy",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/t3code-ui-2026-12/05-provider-updates",
+      "source": "docs/research/t3code-ui-2026-12/05-provider-updates.md",
+      "title": "5. Provider and CLI updates",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "8ee611aa74fa2586ec5360a1394b59c87e4a11e0170417cd19d77b204555afde",
+      "headings": [
+        {
+          "id": "what-t3-does-in-one-paragraph",
+          "text": "What T3 does, in one paragraph",
+          "level": 2
+        },
+        {
+          "id": "what-retinue-does-today",
+          "text": "What Retinue does today",
+          "level": 2
+        },
+        {
+          "id": "two-different-places-for-something-is-newer",
+          "text": "Two different places for \"something is newer\"",
+          "level": 3
+        },
+        {
+          "id": "the-governance-conflict-to-resolve",
+          "text": "The governance conflict to resolve",
+          "level": 3
+        },
+        {
+          "id": "what-the-daemon-already-provides",
+          "text": "What the daemon already provides",
+          "level": 3
+        },
+        {
+          "id": "recommended-design-one-top-right-updates-control",
+          "text": "Recommended design: one top-right Updates control",
+          "level": 2
+        },
+        {
+          "id": "placement-and-shape",
+          "text": "Placement and shape",
+          "level": 3
+        },
+        {
+          "id": "states",
+          "text": "States",
+          "level": 3
+        },
+        {
+          "id": "the-popover",
+          "text": "The popover",
+          "level": 3
+        },
+        {
+          "id": "what-happens-to-the-sidebar-card",
+          "text": "What happens to the sidebar card",
+          "level": 3
+        },
+        {
+          "id": "why-the-top-right-is-the-right-place",
+          "text": "Why the top-right is the right place",
+          "level": 3
+        },
+        {
+          "id": "effort-and-risk",
+          "text": "Effort and risk",
+          "level": 3
+        },
+        {
+          "id": "ranked-changes",
+          "text": "Ranked changes",
+          "level": 2
+        },
+        {
+          "id": "what-not-to-copy",
+          "text": "What not to copy",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/t3code-ui-2026-12/06-multi-device",
+      "source": "docs/research/t3code-ui-2026-12/06-multi-device.md",
+      "title": "6. Multi-device UI, over Tailscale only",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "932ab0a1f882eff4b61c47a7992aa18f69a62c36256a0089f09b9061d7a0777e",
+      "headings": [
+        {
+          "id": "the-boundary-first",
+          "text": "The boundary first",
+          "level": 2
+        },
+        {
+          "id": "what-t3-does",
+          "text": "What T3 does",
+          "level": 2
+        },
+        {
+          "id": "run-on-choose-where-the-next-thread-runs-at-draft-time",
+          "text": "\"Run on\": choose where the next thread runs, at draft time",
+          "level": 3
+        },
+        {
+          "id": "pinning-49354",
+          "text": "Pinning (#49354)",
+          "level": 3
+        },
+        {
+          "id": "renaming-49799",
+          "text": "Renaming (#49799)",
+          "level": 3
+        },
+        {
+          "id": "offline-machines-49772",
+          "text": "Offline machines (#49772)",
+          "level": 3
+        },
+        {
+          "id": "linking-several-machines",
+          "text": "Linking several machines",
+          "level": 3
+        },
+        {
+          "id": "what-retinue-does",
+          "text": "What Retinue does",
+          "level": 2
+        },
+        {
+          "id": "machines-settings",
+          "text": "Machines settings",
+          "level": 3
+        },
+        {
+          "id": "professional-modes-device-list",
+          "text": "Professional mode's device list",
+          "level": 3
+        },
+        {
+          "id": "a-conversation-that-lives-elsewhere",
+          "text": "A conversation that lives elsewhere",
+          "level": 3
+        },
+        {
+          "id": "what-is-missing",
+          "text": "What is missing",
+          "level": 3
+        },
+        {
+          "id": "concrete-changes-ranked",
+          "text": "Concrete changes, ranked",
+          "level": 2
+        },
+        {
+          "id": "1-add-run-on-to-the-draft-value-4-effort-ml",
+          "text": "1. Add \"Run on\" to the draft (value 4, effort M–L)",
+          "level": 3
+        },
+        {
+          "id": "2-persist-machine-order-and-pins-on-the-daemon-value-4-effort-m",
+          "text": "2. Persist machine order and pins on the daemon (value 4, effort M)",
+          "level": 3
+        },
+        {
+          "id": "3-offline-machines-last-seen-greyed-read-only-value-3-effort-sm",
+          "text": "3. Offline machines: last seen, greyed, read-only (value 3, effort S–M)",
+          "level": 3
+        },
+        {
+          "id": "4-inline-rename-wherever-a-machine-is-named-value-3-effort-s",
+          "text": "4. Inline rename wherever a machine is named (value 3, effort S)",
+          "level": 3
+        },
+        {
+          "id": "5-pin-remote-conversations-inside-machine-groups-value-2-effort-s",
+          "text": "5. Pin remote conversations inside machine groups (value 2, effort S)",
+          "level": 3
+        },
+        {
+          "id": "6-do-not-add-a-custom-rename-environment-layer-value-1-effort-s",
+          "text": "6. Do not add a custom rename \"environment\" layer (value 1, effort S)",
+          "level": 3
+        },
+        {
+          "id": "tailscale-only-notes",
+          "text": "Tailscale-only notes",
+          "level": 2
+        },
+        {
+          "id": "what-not-to-copy",
+          "text": "What not to copy",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/t3code-ui-2026-12/07-mobile",
+      "source": "docs/research/t3code-ui-2026-12/07-mobile.md",
+      "title": "7. Mobile",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "0b686964b2d4fd368fd5a0a1ef6daf47db1f74d6ef23ccac4554d1a78bc26df5",
+      "headings": [
+        {
+          "id": "what-t3s-mobile-app-is",
+          "text": "What T3's mobile app is",
+          "level": 2
+        },
+        {
+          "id": "home-is-a-shelf-list-not-an-infinite-list",
+          "text": "Home is a shelf list, not an infinite list",
+          "level": 3
+        },
+        {
+          "id": "one-thumb-creation",
+          "text": "One-thumb creation",
+          "level": 3
+        },
+        {
+          "id": "native-layout-not-a-web-shell",
+          "text": "Native layout, not a web shell",
+          "level": 3
+        },
+        {
+          "id": "swipe-undo-and-a-calm-recovery",
+          "text": "Swipe, undo, and a calm recovery",
+          "level": 3
+        },
+        {
+          "id": "settings-as-a-pushed-stack",
+          "text": "Settings as a pushed stack",
+          "level": 3
+        },
+        {
+          "id": "status-that-lives-with-the-list",
+          "text": "Status that lives with the list",
+          "level": 3
+        },
+        {
+          "id": "what-world-class-means-for-codex-claude-and-the-rest",
+          "text": "What \"world-class\" means for Codex, Claude and the rest",
+          "level": 2
+        },
+        {
+          "id": "what-retinues-phone-pwa-does-today",
+          "text": "What Retinue's phone PWA does today",
+          "level": 2
+        },
+        {
+          "id": "structure",
+          "text": "Structure",
+          "level": 3
+        },
+        {
+          "id": "chat-rendering",
+          "text": "Chat rendering",
+          "level": 3
+        },
+        {
+          "id": "the-hard-limit",
+          "text": "The hard limit",
+          "level": 3
+        },
+        {
+          "id": "what-it-does-well",
+          "text": "What it does well",
+          "level": 3
+        },
+        {
+          "id": "concrete-changes-ranked",
+          "text": "Concrete changes, ranked",
+          "level": 2
+        },
+        {
+          "id": "1-a-home-with-shelves-and-a-new-chat-fab-value-5-effort-m",
+          "text": "1. A home with shelves and a new-chat FAB (value 5, effort M)",
+          "level": 3
+        },
+        {
+          "id": "2-let-the-phone-start-a-conversation-on-its-host-value-5-effort-ml-owner-decision",
+          "text": "2. Let the phone start a conversation on its host (value 5, effort M–L; owner decision)",
+          "level": 3
+        },
+        {
+          "id": "3-swipe-actions-with-undo-value-4-effort-sm",
+          "text": "3. Swipe actions with undo (value 4, effort S–M)",
+          "level": 3
+        },
+        {
+          "id": "4-pull-to-refresh-offline-banner-last-updated-value-4-effort-s",
+          "text": "4. Pull-to-refresh, offline banner, last updated (value 4, effort S)",
+          "level": 3
+        },
+        {
+          "id": "5-readable-messages-without-a-markdown-engine-value-3-effort-sm",
+          "text": "5. Readable messages without a Markdown engine (value 3, effort S–M)",
+          "level": 3
+        },
+        {
+          "id": "6-thumb-sized-controls-and-sheets-value-3-effort-sm",
+          "text": "6. Thumb-sized controls and sheets (value 3, effort S–M)",
+          "level": 3
+        },
+        {
+          "id": "7-push-notifications-and-a-badge-value-4-effort-m",
+          "text": "7. Push notifications and a badge (value 4, effort M)",
+          "level": 3
+        },
+        {
+          "id": "8-stay-a-pwa-and-say-so-value-2-effort-s",
+          "text": "8. Stay a PWA, and say so (value 2, effort S)",
+          "level": 3
+        },
+        {
+          "id": "what-not-to-copy",
+          "text": "What not to copy",
+          "level": 2
+        },
+        {
+          "id": "the-honest-limit",
+          "text": "The honest limit",
           "level": 2
         }
       ]
@@ -3066,6 +4116,55 @@
       ]
     },
     {
+      "id": "repository/apps/desktop/src/ui/kits/amicro/thinking-loaders/LICENSE",
+      "source": "apps/desktop/src/ui/kits/amicro/thinking-loaders/LICENSE.md",
+      "title": "Amicro loaders",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "cff4701c344629c960f0bb3c8a27f2b351b928c13de4de00fec72737b9130dde",
+      "headings": []
+    },
+    {
+      "id": "project/research/usage-2026-12/antigravity",
+      "source": "docs/research/usage-2026-12/antigravity.md",
+      "title": "Antigravity usage limits in T3 Code",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "eeefc03108d4bde65564885b50c41a41211e35c56bc0d8bc8156a1e5a33ed4d5",
+      "headings": [
+        {
+          "id": "source-of-the-numbers",
+          "text": "Source of the numbers",
+          "level": 2
+        },
+        {
+          "id": "credential-and-where-it-is-read",
+          "text": "Credential and where it is read",
+          "level": 2
+        },
+        {
+          "id": "poll-cadence",
+          "text": "Poll cadence",
+          "level": 2
+        },
+        {
+          "id": "reset-credits",
+          "text": "Reset credits",
+          "level": 2
+        },
+        {
+          "id": "retinue-gap",
+          "text": "Retinue gap",
+          "level": 2
+        },
+        {
+          "id": "governance",
+          "text": "Governance",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "project/reference/approval-modes",
       "source": "docs/reference/approval-modes.md",
       "title": "Approval modes contract: ask, auto-approve and bypass",
@@ -3281,6 +4380,106 @@
         {
           "id": "proposed-skill-update-not-applied-because-this-run-was-research-only",
           "text": "Proposed skill update (not applied, because this run was research-only)",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/usage-2026-12/claude",
+      "source": "docs/research/usage-2026-12/claude.md",
+      "title": "Claude usage limits in T3 Code",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "c28b45901be88ae78ef6de525ce7dcb629a6af33b27985cd1a9a071736710d95",
+      "headings": [
+        {
+          "id": "source-of-the-numbers",
+          "text": "Source of the numbers",
+          "level": 2
+        },
+        {
+          "id": "window-mapping",
+          "text": "Window mapping",
+          "level": 2
+        },
+        {
+          "id": "credential-and-where-it-is-read",
+          "text": "Credential and where it is read",
+          "level": 2
+        },
+        {
+          "id": "poll-cadence",
+          "text": "Poll cadence",
+          "level": 2
+        },
+        {
+          "id": "reset-credits-cedar-ember",
+          "text": "Reset credits (\"Cedar Ember\")",
+          "level": 2
+        },
+        {
+          "id": "pace-and-hatch",
+          "text": "Pace and hatch",
+          "level": 2
+        },
+        {
+          "id": "retinue-gap",
+          "text": "Retinue gap",
+          "level": 2
+        },
+        {
+          "id": "governance",
+          "text": "Governance",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/usage-2026-12/codex",
+      "source": "docs/research/usage-2026-12/codex.md",
+      "title": "Codex usage limits in T3 Code",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "51c07755b9c0e2f2b004f1a19be45a8422fe47294131ee7738ac6175b4206225",
+      "headings": [
+        {
+          "id": "source-of-the-numbers",
+          "text": "Source of the numbers",
+          "level": 2
+        },
+        {
+          "id": "credential-and-where-it-is-read",
+          "text": "Credential and where it is read",
+          "level": 2
+        },
+        {
+          "id": "poll-cadence",
+          "text": "Poll cadence",
+          "level": 2
+        },
+        {
+          "id": "window-mapping",
+          "text": "Window mapping",
+          "level": 2
+        },
+        {
+          "id": "reset-credits",
+          "text": "Reset credits",
+          "level": 2
+        },
+        {
+          "id": "pace-and-hatch",
+          "text": "Pace and hatch",
+          "level": 2
+        },
+        {
+          "id": "retinue-gap",
+          "text": "Retinue gap",
+          "level": 2
+        },
+        {
+          "id": "governance",
+          "text": "Governance",
           "level": 2
         }
       ]
@@ -3660,6 +4859,15 @@
       ]
     },
     {
+      "id": "repository/apps/desktop/src/ui/kits/designme/LICENSE",
+      "source": "apps/desktop/src/ui/kits/designme/LICENSE.md",
+      "title": "designme.dev components",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "72fed4984fc88cd3c6d4101a55874b738d8441495a1b9a3a45d3e5d9b3b960e0",
+      "headings": []
+    },
+    {
       "id": "project/STYLE",
       "source": "docs/STYLE.md",
       "title": "Documentation style guide",
@@ -3720,6 +4928,96 @@
         {
           "id": "protected-paths",
           "text": "Protected paths",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/usage-2026-12/decisions-draft",
+      "source": "docs/research/usage-2026-12/decisions-draft.md",
+      "title": "Draft amendments for the owner to approve",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "1d4783c8be4969b8bb4d309a9622581fa1bddbf45fe6b5c175b0b13eabf9c1ec",
+      "headings": [
+        {
+          "id": "a-grok-build-usage",
+          "text": "A. Grok Build usage",
+          "level": 2
+        },
+        {
+          "id": "b-antigravity-usage",
+          "text": "B. Antigravity usage",
+          "level": 2
+        },
+        {
+          "id": "c-claude-reset-credits",
+          "text": "C. Claude reset credits",
+          "level": 2
+        },
+        {
+          "id": "d-codex-reset-credits",
+          "text": "D. Codex reset credits",
+          "level": 2
+        },
+        {
+          "id": "e-usage-for-a-named-account",
+          "text": "E. Usage for a named account",
+          "level": 2
+        },
+        {
+          "id": "f-the-switch-if-the-owner-wants-two",
+          "text": "F. The switch, if the owner wants two",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/usage-2026-12/grok-build",
+      "source": "docs/research/usage-2026-12/grok-build.md",
+      "title": "Grok Build usage limits in T3 Code",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "25d3c1c084772388b757a5deb03d64c6ab6f39019c30a123b7b15db181dbe440",
+      "headings": [
+        {
+          "id": "what-grok-build-is-in-t3",
+          "text": "What \"Grok Build\" is in T3",
+          "level": 2
+        },
+        {
+          "id": "source-of-the-numbers",
+          "text": "Source of the numbers",
+          "level": 2
+        },
+        {
+          "id": "credential-and-where-it-is-read",
+          "text": "Credential and where it is read",
+          "level": 2
+        },
+        {
+          "id": "poll-cadence",
+          "text": "Poll cadence",
+          "level": 2
+        },
+        {
+          "id": "reset-credits",
+          "text": "Reset credits",
+          "level": 2
+        },
+        {
+          "id": "retinue-gap",
+          "text": "Retinue gap",
+          "level": 2
+        },
+        {
+          "id": "governance",
+          "text": "Governance",
+          "level": 2
+        },
+        {
+          "id": "naming-question-for-the-owner",
+          "text": "Naming question for the owner",
           "level": 2
         }
       ]
@@ -4090,6 +5388,41 @@
         {
           "id": "7-sources",
           "text": "7. Sources",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "repository/apps/desktop/src/ui/icons/LICENSE",
+      "source": "apps/desktop/src/ui/icons/LICENSE.md",
+      "title": "Icon pack notices",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "078f09b5f0a678929f4686c9de602f7c232022d0a51179b05d51cf0e4bf99c4f",
+      "headings": [
+        {
+          "id": "lucide",
+          "text": "Lucide",
+          "level": 2
+        },
+        {
+          "id": "kubai-icons-and-kubai-react",
+          "text": "Kubai Icons and Kubai React",
+          "level": 2
+        },
+        {
+          "id": "phosphor-icons",
+          "text": "Phosphor Icons",
+          "level": 2
+        },
+        {
+          "id": "tabler-icons-and-tabler-react",
+          "text": "Tabler Icons and Tabler React",
+          "level": 2
+        },
+        {
+          "id": "feather",
+          "text": "Feather",
           "level": 2
         }
       ]
@@ -4530,7 +5863,7 @@
       "title": "Invariants",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "e1c5d41acabbabbdfb2600e47444c4af844fb8b4820b743a100c0bb57f00b0ab",
+      "sha256": "11d6061a0e99dd92af9c9c98de1fd9eaf5dde16927a6ed046fb727f8b32509d0",
       "headings": [
         {
           "id": "safety-and-privacy",
@@ -6487,6 +7820,51 @@
       "headings": []
     },
     {
+      "id": "project/research/usage-2026-12/opencode",
+      "source": "docs/research/usage-2026-12/opencode.md",
+      "title": "OpenCode Go usage limits in T3 Code",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "c8077bb1c6096cec030bfdee7305f99cb2f24938605f475962c9b6717e19fa5c",
+      "headings": [
+        {
+          "id": "source-of-the-numbers",
+          "text": "Source of the numbers",
+          "level": 2
+        },
+        {
+          "id": "credential-and-where-it-is-read",
+          "text": "Credential and where it is read",
+          "level": 2
+        },
+        {
+          "id": "poll-cadence",
+          "text": "Poll cadence",
+          "level": 2
+        },
+        {
+          "id": "reset-credits",
+          "text": "Reset credits",
+          "level": 2
+        },
+        {
+          "id": "pace-and-hatch",
+          "text": "Pace and hatch",
+          "level": 2
+        },
+        {
+          "id": "retinue-gap",
+          "text": "Retinue gap",
+          "level": 2
+        },
+        {
+          "id": "governance",
+          "text": "Governance",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "repository/crates/retinue-daemon/src/openui_guide",
       "source": "crates/retinue-daemon/src/openui_guide.md",
       "title": "openui_guide",
@@ -7067,6 +8445,106 @@
       ]
     },
     {
+      "id": "project/research/usage-2026-12/README",
+      "source": "docs/research/usage-2026-12/README.md",
+      "title": "Plan usage and reset credits: T3 Code, and where Retinue stands",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "6a1dfa1dc162b5e24a673349966fbdadf6ca6e9b7c0380135f222b8f336f47ef",
+      "headings": [
+        {
+          "id": "1-the-question",
+          "text": "1. The question",
+          "level": 2
+        },
+        {
+          "id": "2-short-answer",
+          "text": "2. Short answer",
+          "level": 2
+        },
+        {
+          "id": "3-how-t3-code-gets-the-numbers",
+          "text": "3. How T3 Code gets the numbers",
+          "level": 2
+        },
+        {
+          "id": "31-the-data-model",
+          "text": "3.1 The data model",
+          "level": 3
+        },
+        {
+          "id": "32-how-often-it-polls",
+          "text": "3.2 How often it polls",
+          "level": 3
+        },
+        {
+          "id": "33-the-four-visual-features",
+          "text": "3.3 The four visual features",
+          "level": 3
+        },
+        {
+          "id": "34-named-account-folders",
+          "text": "3.4 Named account folders",
+          "level": 3
+        },
+        {
+          "id": "4-per-provider-summary",
+          "text": "4. Per-provider summary",
+          "level": 2
+        },
+        {
+          "id": "5-reset-credits",
+          "text": "5. Reset credits",
+          "level": 2
+        },
+        {
+          "id": "6-what-retinue-does-today",
+          "text": "6. What Retinue does today",
+          "level": 2
+        },
+        {
+          "id": "7-feature-matrix",
+          "text": "7. Feature matrix",
+          "level": 2
+        },
+        {
+          "id": "8-governance-what-todays-rules-allow",
+          "text": "8. Governance: what today's rules allow",
+          "level": 2
+        },
+        {
+          "id": "9-decisions-the-owner-must-make",
+          "text": "9. Decisions the owner must make",
+          "level": 2
+        },
+        {
+          "id": "10-proposed-implementation-split",
+          "text": "10. Proposed implementation split",
+          "level": 2
+        },
+        {
+          "id": "backend-daemon-rust-opencodegogo-lane",
+          "text": "Backend, daemon (Rust) — OpenCode/Gogo lane",
+          "level": 3
+        },
+        {
+          "id": "window-ui-typescriptreact-director-lane",
+          "text": "Window, UI (TypeScript/React) — Director lane",
+          "level": 3
+        },
+        {
+          "id": "11-what-is-assumed-and-what-to-check-live",
+          "text": "11. What is assumed, and what to check live",
+          "level": 2
+        },
+        {
+          "id": "12-sources",
+          "text": "12. Sources",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "repository/PRIVACY",
       "source": "PRIVACY.md",
       "title": "Privacy",
@@ -7082,6 +8560,51 @@
         {
           "id": "third-party-components",
           "text": "Third-party components",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/usage-2026-12/reset-credits",
+      "source": "docs/research/usage-2026-12/reset-credits.md",
+      "title": "Reset credits in T3 Code",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "fa60b271b83df389408c3bbced4e6fa40cfae35c56d9e7783f41a72fb713f9c6",
+      "headings": [
+        {
+          "id": "what-a-reset-credit-is",
+          "text": "What a reset credit is",
+          "level": 2
+        },
+        {
+          "id": "claude-cedar-ember",
+          "text": "Claude (\"Cedar Ember\")",
+          "level": 3
+        },
+        {
+          "id": "codex",
+          "text": "Codex",
+          "level": 3
+        },
+        {
+          "id": "read-versus-write",
+          "text": "Read versus write",
+          "level": 2
+        },
+        {
+          "id": "safety-in-t3",
+          "text": "Safety in T3",
+          "level": 2
+        },
+        {
+          "id": "what-retinue-has",
+          "text": "What Retinue has",
+          "level": 2
+        },
+        {
+          "id": "governance",
+          "text": "Governance",
           "level": 2
         }
       ]
@@ -7167,7 +8690,7 @@
       "title": "Retinue collaboration instructions",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "b90a905591ce9d040ff43e75fa1a771aaf85241e696b8e24f3e68774fc3dcd2f",
+      "sha256": "cde24c9302503225e84c4a1f957a88de6dd5df0d7c8b6294e9e3b8ea2aed8f3c",
       "headings": []
     },
     {
@@ -7176,7 +8699,7 @@
       "title": "Retinue daemon IPC contract (v1)",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "1bc5aa1bfb9345ba9092734dc72384e212dac0201f03d1864c060e3bd9c1973d",
+      "sha256": "d0eea803f628f9b0468fe743e31fd4880ae683d2a9d9794fb006d35611fd72d2",
       "headings": [
         {
           "id": "update-commands",
@@ -7399,8 +8922,8 @@
           "level": 3
         },
         {
-          "id": "in-app-sign-in-for-antigravity-and-grok-build-3-december-2026",
-          "text": "In-app sign-in for Antigravity and Grok Build (3 December 2026)",
+          "id": "in-app-sign-in-for-every-coding-agent-3-and-4-december-2026",
+          "text": "In-app sign-in for every coding agent (3 and 4 December 2026)",
           "level": 3
         },
         {
@@ -7826,6 +9349,131 @@
         {
           "id": "what-this-research-did-not-do",
           "text": "What this research did not do",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/reliability-2026-12/README",
+      "source": "docs/research/reliability-2026-12/README.md",
+      "title": "Retinue reliability audit, December 2026",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "584a268a3e3bd95ee0205a07910f9ebc440be506a6e2dc5e980148ec84c6ac12",
+      "headings": [
+        {
+          "id": "1-verdict",
+          "text": "1. Verdict",
+          "level": 2
+        },
+        {
+          "id": "2-what-is-already-sound",
+          "text": "2. What is already sound",
+          "level": 2
+        },
+        {
+          "id": "3-the-ranked-top-15",
+          "text": "3. The ranked top 15",
+          "level": 2
+        },
+        {
+          "id": "1-finish-the-turn-when-its-event-stream-ends-lane-a",
+          "text": "1. Finish the turn when its event stream ends — Lane A",
+          "level": 3
+        },
+        {
+          "id": "2-give-stop-a-deadline-and-an-honest-answer-lane-a",
+          "text": "2. Give Stop a deadline and an honest answer — Lane A",
+          "level": 3
+        },
+        {
+          "id": "3-retire-a-dead-provider-handle-lane-a",
+          "text": "3. Retire a dead provider handle — Lane A",
+          "level": 3
+        },
+        {
+          "id": "4-add-a-heartbeat-to-the-loopback-socket-lane-a",
+          "text": "4. Add a heartbeat to the loopback socket — Lane A",
+          "level": 3
+        },
+        {
+          "id": "5-tell-the-owner-when-a-turn-has-gone-quiet-and-when-stop-failed-lane-b",
+          "text": "5. Tell the owner when a turn has gone quiet, and when Stop failed — Lane B",
+          "level": 3
+        },
+        {
+          "id": "6-handle-replaygap-before-the-cursor-check-lane-b",
+          "text": "6. Handle replay.gap before the cursor check — Lane B",
+          "level": 3
+        },
+        {
+          "id": "7-retire-idle-sessions-and-stop-the-10-hz-poll-lane-a",
+          "text": "7. Retire idle sessions and stop the 10 Hz poll — Lane A",
+          "level": 3
+        },
+        {
+          "id": "8-interrupt-a-codex-turn-before-detaching-it-lane-a",
+          "text": "8. Interrupt a Codex turn before detaching it — Lane A",
+          "level": 3
+        },
+        {
+          "id": "9-make-a-backup-one-moment-in-time-lane-a",
+          "text": "9. Make a backup one moment in time — Lane A",
+          "level": 3
+        },
+        {
+          "id": "10-take-a-verified-copy-before-an-import-lane-a",
+          "text": "10. Take a verified copy before an import — Lane A",
+          "level": 3
+        },
+        {
+          "id": "11-report-provider-output-that-is-not-protocol-lane-a",
+          "text": "11. Report provider output that is not protocol — Lane A",
+          "level": 3
+        },
+        {
+          "id": "12-do-not-retry-a-timeout-three-times-lane-a",
+          "text": "12. Do not retry a timeout three times — Lane A",
+          "level": 3
+        },
+        {
+          "id": "13-never-read-a-failed-git-command-as-clean-lane-a",
+          "text": "13. Never read a failed git command as \"clean\" — Lane A",
+          "level": 3
+        },
+        {
+          "id": "14-separate-rpc-reachable-from-socket-live-and-loop-the-replay-lane-b",
+          "text": "14. Separate \"RPC reachable\" from \"socket live\", and loop the replay — Lane B",
+          "level": 3
+        },
+        {
+          "id": "15-fix-the-ten-worst-timing-dependent-tests-lane-a-plus-one-in-b",
+          "text": "15. Fix the ten worst timing-dependent tests — Lane A, plus one in B",
+          "level": 3
+        },
+        {
+          "id": "4-worth-doing-next-lower-rank",
+          "text": "4. Worth doing next, lower rank",
+          "level": 2
+        },
+        {
+          "id": "5-what-i-could-not-verify",
+          "text": "5. What I could not verify",
+          "level": 2
+        },
+        {
+          "id": "6-proposed-skill-text",
+          "text": "6. Proposed skill text",
+          "level": 2
+        },
+        {
+          "id": "2026-12-10-daemon-a-turn-that-ends-without-a-terminal-event-is-never-finalised",
+          "text": "2026-12-10 · Daemon · a turn that ends without a terminal event is never finalised",
+          "level": 2
+        },
+        {
+          "id": "7-lane-b-implemented-10-december-2026",
+          "text": "7. Lane B, implemented (10 December 2026)",
           "level": 2
         }
       ]
@@ -8691,6 +10339,31 @@
       ]
     },
     {
+      "id": "project/research/t3code-ui-2026-12/README",
+      "source": "docs/research/t3code-ui-2026-12/README.md",
+      "title": "T3 Code's UI, read at the source: what Retinue can borrow",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "c0e4ef78456ff13632c1565fc9bed050de32697ab76e93a7f64092cb9a81ebd1",
+      "headings": [
+        {
+          "id": "the-seven-sections",
+          "text": "The seven sections",
+          "level": 2
+        },
+        {
+          "id": "ranked-what-to-build-by-value-and-effort",
+          "text": "Ranked: what to build, by value and effort",
+          "level": 2
+        },
+        {
+          "id": "one-paragraph-answer-to-the-owner",
+          "text": "One-paragraph answer to the owner",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "reference/task-board",
       "source": "docs/library/content/reference/task-board.md",
       "title": "Task board",
@@ -9241,6 +10914,111 @@
       ]
     },
     {
+      "id": "project/research/thinking-loaders-2026-12/README",
+      "source": "docs/research/thinking-loaders-2026-12/README.md",
+      "title": "Thinking loaders: Claude's animation, Amicro's licence, and two prototypes",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "30922a50086ca84b5d98cacd0f8242814206077d898aefd8b00283b2a389d551",
+      "headings": [
+        {
+          "id": "1-what-the-owner-asked",
+          "text": "1. What the owner asked",
+          "level": 2
+        },
+        {
+          "id": "2-how-claude-animates-thinking",
+          "text": "2. How Claude animates thinking",
+          "level": 2
+        },
+        {
+          "id": "21-the-indicator-itself",
+          "text": "2.1 The indicator itself",
+          "level": 3
+        },
+        {
+          "id": "22-the-terminal-is-a-different-animation",
+          "text": "2.2 The terminal is a different animation",
+          "level": 3
+        },
+        {
+          "id": "23-what-we-take-and-what-we-do-not",
+          "text": "2.3 What we take, and what we do not",
+          "level": 3
+        },
+        {
+          "id": "3-amicros-licence",
+          "text": "3. Amicro's licence",
+          "level": 2
+        },
+        {
+          "id": "4-the-ten-picks",
+          "text": "4. The ten picks",
+          "level": 2
+        },
+        {
+          "id": "5-the-prototype",
+          "text": "5. The prototype",
+          "level": 2
+        },
+        {
+          "id": "51-where-it-draws",
+          "text": "5.1 Where it draws",
+          "level": 3
+        },
+        {
+          "id": "52-mode-a-follows-the-agent",
+          "text": "5.2 Mode A: follows the agent",
+          "level": 3
+        },
+        {
+          "id": "53-mode-b-random-each-prompt",
+          "text": "5.3 Mode B: random each prompt",
+          "level": 3
+        },
+        {
+          "id": "54-the-setting",
+          "text": "5.4 The setting",
+          "level": 3
+        },
+        {
+          "id": "55-reduced-motion-and-tokens",
+          "text": "5.5 Reduced motion and tokens",
+          "level": 3
+        },
+        {
+          "id": "56-a-fix-on-the-way",
+          "text": "5.6 A fix on the way",
+          "level": 3
+        },
+        {
+          "id": "6-screenshots",
+          "text": "6. Screenshots",
+          "level": 2
+        },
+        {
+          "id": "7-demo-entries",
+          "text": "7. Demo entries",
+          "level": 2
+        },
+        {
+          "id": "8-gates",
+          "text": "8. Gates",
+          "level": 2
+        },
+        {
+          "id": "9-skill-updates",
+          "text": "9. Skill updates",
+          "level": 2
+        },
+        {
+          "id": "10-open-questions",
+          "text": "10. Open questions",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "repository/crates/retinue-daemon/src/skills/retinue/tools",
       "source": "crates/retinue-daemon/src/skills/retinue/tools.md",
       "title": "Tools, by who may call them",
@@ -9274,6 +11052,15 @@
           "level": 2
         }
       ]
+    },
+    {
+      "id": "repository/apps/desktop/src/ui/kits/uilibrary/LICENSE",
+      "source": "apps/desktop/src/ui/kits/uilibrary/LICENSE.md",
+      "title": "UI Library (uilibrary.dev): free components",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "df3a23a7790569adcdf43c2d4acc5b7a510414cef88467e2e7c9bd5986fc8904",
+      "headings": []
     },
     {
       "id": "project/reports/wave2-agent",
@@ -9981,6 +11768,46 @@
       ]
     },
     {
+      "id": "project/research/t3code-december-2026",
+      "source": "docs/research/t3code-december-2026.md",
+      "title": "What T3 Code shipped in November and December 2026, and what Retinue should take from it",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "41008114e53fb0bb9f9d8a4d0409881ed6e57ca52c8091e45966b73cd6ee1be4",
+      "headings": [
+        {
+          "id": "1-what-t3-shipped",
+          "text": "1. What T3 shipped",
+          "level": 2
+        },
+        {
+          "id": "the-headline-numbers",
+          "text": "The headline numbers",
+          "level": 3
+        },
+        {
+          "id": "v0115-techniques-grouped",
+          "text": "v0.1.15 techniques, grouped",
+          "level": 3
+        },
+        {
+          "id": "2-where-retinue-stands-on-each",
+          "text": "2. Where Retinue stands on each",
+          "level": 2
+        },
+        {
+          "id": "3-recommended-next-steps-ranked",
+          "text": "3. Recommended next steps, ranked",
+          "level": 2
+        },
+        {
+          "id": "4-sources",
+          "text": "4. Sources",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "project/guides/windows-development",
       "source": "docs/guides/windows-development.md",
       "title": "Windows desktop development",
@@ -10518,6 +12345,15 @@
           "level": 2
         }
       ]
+    },
+    {
+      "id": "project/operations/icon-packs",
+      "source": "docs/operations/icon-packs.md",
+      "title": "Bundled icon packs",
+      "section": "Operations",
+      "status": "Operations",
+      "sha256": "b7153ac0a8afbaad395fca6ddccb6613ca9a12171f7820d86b2ae1627ae4fa23",
+      "headings": []
     },
     {
       "id": "project/operations/code-signing",
@@ -27701,7 +29537,7 @@
       "title": "Remote mode: threat model",
       "section": "Remote specifications",
       "status": "Remote specification",
-      "sha256": "ad4109d8e9554fd26edcc1c86548f151d3c08aea00b4b6bb42e9209cfb5abb94",
+      "sha256": "29056bb351a00b763a28b2be6518e826a151571f078bda038547f2fa0555f9f8",
       "headings": [
         {
           "id": "1-the-core-fact",
@@ -27866,6 +29702,11 @@
         {
           "id": "27-in-app-coding-agent-sign-in-3-december-2026",
           "text": "27. In-app coding-agent sign-in (3 December 2026)",
+          "level": 2
+        },
+        {
+          "id": "28-usage-limits-for-the-five-coding-agents-and-reset-credits-11-december-2026",
+          "text": "28. Usage limits for the five coding agents, and reset credits (11 December 2026)",
           "level": 2
         }
       ]

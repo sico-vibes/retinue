@@ -44,6 +44,13 @@
       "params": null
     },
     {
+      "method": "tool.detail",
+      "class": "never",
+      "minTier": null,
+      "why": "Returns one tool row's raw stored detail (commands and output), which a phone or browser must not get unredacted. Remote devices read through session.get's windowed, redacted reply, and a linked machine reads whole conversations without paging.",
+      "params": null
+    },
+    {
       "method": "session.environment",
       "class": "read",
       "minTier": "viewer",
@@ -1633,6 +1640,13 @@
       "params": null
     },
     {
+      "method": "quota.consumeResetCredit",
+      "class": "never",
+      "minTier": null,
+      "why": "Spending a reset credit is a write on the owner's provider account. Only the desktop window may ask for the owner's card and answer it (AGENTS.md, 11 December 2026).",
+      "params": null
+    },
+    {
       "method": "remote.status",
       "class": "manage",
       "minTier": "operator",
@@ -2339,6 +2353,8 @@
     "queue.changed": "allow",
     "usage.updated": "allow",
     "quota.updated": "allow",
+    "quota.resetApproval": "drop",
+    "quota.resetApprovalResolved": "drop",
     "daemon.health": "allow",
     "events.replay.complete": "allow",
     "replay.gap": "allow",
@@ -2429,7 +2445,8 @@
     "appearance.density",
     "notifications.enabled",
     "permissions.default_mode",
-    "experimental.memory"
+    "experimental.memory",
+    "models.hidden"
   ],
   "sensitiveKeyPattern": "token|secret|password|credential|capability|api[-_]?key|private[-_]?key|authorization|bearer|cookie",
   "limits": {
