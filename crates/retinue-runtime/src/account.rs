@@ -195,7 +195,7 @@ async fn plain_output(exe: &Path, args: &[String], extra: &[&str], environment: 
     spawns.count();
     let process_tree = ProcessTree::attach(&mut child).ok()?;
     let result = tokio::time::timeout(limit, child.wait_with_output()).await;
-    let _ = process_tree.terminate();
+    let _ = process_tree.kill_tree().await;
     let output = result.ok()?.ok()?;
     if !output.status.success() {
         return None;
@@ -235,7 +235,7 @@ async fn read_codex(exe: &Path, args: &[String], environment: &[(String, String)
         reply(&mut lines, 2).await
     })
     .await;
-    let _ = process_tree.terminate();
+    let _ = process_tree.kill_tree().await;
     let _ = child.kill().await;
     from_codex_account_read(&result.ok()??)
 }

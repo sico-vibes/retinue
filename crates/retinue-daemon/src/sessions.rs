@@ -723,6 +723,7 @@ pub(crate) async fn finish_turn_cancelled(st: &AppState, sid: &str, turn: &str) 
     let _ = st.db.update_turn_outcome(turn, "cancelled", Some("cancelled"));
     let _ = st.db.update_session_state(sid, "idle");
     st.active_turns.lock().await.remove(sid);
+    crate::turn_events::close_stale_steps(st, sid).await;
     if let Ok(summary) = st.db.session_event_summary(sid) { st.emit("session.changed", summary).await; }
     finish_turn_delivery(st, turn, false).await;
     st.emit("turn.cancelled", json!({"sessionId":sid,"turnId":turn,"state":"cancelled"})).await;
@@ -895,6 +896,18 @@ pub(crate) async fn cancel_session_turn_matched(st: &AppState, id: &str, expecte
                 return Ok(json!({"cancellationRequested": false, "reason": "turn_changed"}));
             }
         }
+        if live.is_none() {
+            // Nothing is running here, so a step still marked running is a
+            // leftover: Antigravity reports steps after its early end_turn, and
+            // late sub-agent rows arrive after a usage-limit end. Stop closes
+            // them with no provider call to wait on, whether or not an idle
+            // handle is still warm (owner, 11 December 2026).
+            let closed = crate::turn_events::close_stale_steps(st, id).await;
+            if closed == 0 {
+                return Err(derr("not_found", "active session not found", StatusCode::NOT_FOUND));
+            }
+            return Ok(json!({"cancellationRequested": false, "closedStaleSteps": closed}));
+        }
         match st.sessions.lock().await.get(id).cloned() {
             Some(active) => {
                 st.db.update_session_state(id, "cancelling").map_err(|e| derr("internal", &e.to_string(), StatusCode::INTERNAL_SERVER_ERROR))?;
@@ -904,28 +917,12 @@ pub(crate) async fn cancel_session_turn_matched(st: &AppState, id: &str, expecte
                 (CancelTarget::Active(Box::new(active)), live)
             }
             None => {
-                if let Some(turn_id) = live.clone() {
-                    st.starting_cancels.lock().await.insert(turn_id);
-                    st.session_cancelled.notify_waiters();
-                    st.db.update_session_state(id, "cancelling").map_err(|e| derr("internal", &e.to_string(), StatusCode::INTERNAL_SERVER_ERROR))?;
-                    if let Ok(summary) = st.db.session_event_summary(id) { st.emit("session.changed", summary).await; }
-                    (CancelTarget::Starting, live)
-                } else {
-                    // No provider session and no live turn, so nothing is running
-                    // here; a step still marked running is a leftover (Antigravity
-                    // reports steps after its early end_turn). Stop closes them
-                    // instead of answering "active session not found" forever
-                    // (owner, 4 December 2026).
-                    let closed = st.db.close_session_open_tool_calls(id).unwrap_or_default();
-                    if closed.is_empty() {
-                        return Err(derr("not_found", "active session not found", StatusCode::NOT_FOUND));
-                    }
-                    for tool in &closed {
-                        st.emit("tool.changed", json!({"sessionId": id, "id": tool, "state": "cancelled"})).await;
-                    }
-                    if let Ok(summary) = st.db.session_event_summary(id) { st.emit("session.changed", summary).await; }
-                    return Ok(json!({"cancellationRequested": false, "closedStaleSteps": closed.len()}));
-                }
+                let turn_id = live.clone().unwrap_or_default();
+                st.starting_cancels.lock().await.insert(turn_id);
+                st.session_cancelled.notify_waiters();
+                st.db.update_session_state(id, "cancelling").map_err(|e| derr("internal", &e.to_string(), StatusCode::INTERNAL_SERVER_ERROR))?;
+                if let Ok(summary) = st.db.session_event_summary(id) { st.emit("session.changed", summary).await; }
+                (CancelTarget::Starting, live)
             }
         }
     };
@@ -1002,7 +999,16 @@ pub(crate) async fn close_session(st: &AppState, id: &str) -> Result<Value, Disp
     };
     if let Some(session) = active {
         if active_turn.is_some() { let _ = session.adapter.cancel(&session.handle).await; }
-        session.adapter.close_session(&session.handle).await.map_err(|e| derr("provider_error", &e.to_string(), StatusCode::BAD_GATEWAY))?;
+        let closed = session.adapter.close_session(&session.handle).await;
+        // Retirement, a manual close and the idle sweep all pass here. Late rows
+        // the provider wrote after its turn ended are closed with the handle, so
+        // a closed conversation cannot keep a step in "Running now"
+        // (11 December 2026). The rows are closed even when the provider close
+        // itself failed.
+        crate::turn_events::close_stale_steps(st, id).await;
+        closed.map_err(|e| derr("provider_error", &e.to_string(), StatusCode::BAD_GATEWAY))?;
+    } else {
+        crate::turn_events::close_stale_steps(st, id).await;
     }
     Ok(json!({"closed":true}))
 }

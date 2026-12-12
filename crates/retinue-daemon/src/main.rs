@@ -847,6 +847,24 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     clock.step("log-level");
     let _log_guard = data_dir.as_deref().and_then(|dir| diagnostics::init_logging(dir, &log_level));
     clock.logging_started();
+    // Lane B4 (11 December 2026): end providers a previous daemon left behind,
+    // before this one can start any of its own. Only a record Retinue wrote for
+    // its own launch authorises a kill, matched by pid and start time; an agent
+    // the owner started in a terminal has no record and is never touched. The
+    // record directory and the sweep are T3 Code's `providerProcesses.ts`.
+    if let Some(dir) = data_dir.as_deref() {
+        retinue_process::ownership::set_directory(dir.join("provider-processes"));
+        let swept = retinue_process::ownership::sweep_configured();
+        if swept.records > 0 {
+            tracing::info!(
+                records = swept.records,
+                killed = swept.killed,
+                kept = swept.kept,
+                unreadable = swept.unreadable,
+                "provider process records swept at start-up"
+            );
+        }
+    }
     let recovery = db.recover_restart_state()?;
     clock.step("restart-recovery");
     let recovered_sessions = recovery.sessions;

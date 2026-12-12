@@ -363,7 +363,7 @@ async fn bounded_output(exe: &Path, args: &[&str], spawns: &SpawnCounter) -> Res
     let result = timeout(Duration::from_secs(PROBE_TIMEOUT_SECS), async {
         tokio::try_join!(child.wait(), read_probe_stream(stdout), read_probe_stream(stderr))
     }).await;
-    let _ = process_tree.terminate();
+    let _ = process_tree.kill_tree().await;
     let (status, stdout, stderr) = result.map_err(|_| "Probe timed out.")?.map_err(|_| "Could not read the probe result.")?;
     if !status.success() { return Err("Probe exited unsuccessfully."); }
     // Successful help may be printed to stderr by a Windows npm shim. Inspect
@@ -745,7 +745,7 @@ async fn acp_sign_in_probe(provider: &str, exe: &Path, args: &[String], spawns: 
     spawns.count();
     let process_tree = ProcessTree::attach(&mut child).ok()?;
     let outcome = acp_sign_in_exchange(&mut child, &cwd_arg).await;
-    let _ = process_tree.terminate();
+    let _ = process_tree.kill_tree().await;
     let _ = child.kill().await;
     let _ = child.wait().await;
     outcome
@@ -1183,7 +1183,7 @@ async fn safe_status_output_within(exe: &Path, args: &[&str], limit: Duration, s
     spawns.count();
     let process_tree = ProcessTree::attach(&mut child).map_err(|_| "Could not supervise the sign-in check.")?;
     let result = timeout(limit, child.wait_with_output()).await;
-    let _ = process_tree.terminate();
+    let _ = process_tree.kill_tree().await;
     let out = result.map_err(|_| "Sign-in check timed out.")?.map_err(|_| "Could not read the sign-in result.")?;
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
     if text.len() < 32 * 1024 && (args.ends_with(&["auth", "status"]) || args.ends_with(&["login", "status"])) {

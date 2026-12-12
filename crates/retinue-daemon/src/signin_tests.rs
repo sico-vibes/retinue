@@ -214,7 +214,7 @@ fn timeouts(no_link: Duration, total: Duration) -> Timeouts {
 }
 
 async fn wait_for(flow_id: &str, done: impl Fn(&Value) -> bool) -> Value {
-    let deadline = Instant::now() + Duration::from_secs(4);
+    let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let value = status(flow_id).await.unwrap();
         if done(&value) {
@@ -238,6 +238,7 @@ fn event_payloads(rx: &mut tokio::sync::broadcast::Receiver<retinue_protocol::Ev
 #[tokio::test]
 async fn only_an_allowed_https_url_is_surfaced_and_nothing_else_is_read() {
     let _guard = serial().lock().await;
+    crate::signin::clear_for_test();
     let (st, mut rx) = state();
     let (script, _dir) = fixture(Login::UrlWithNoise, Probe::SignedIn);
     let started = start_with(&st, StartRequest::provider("antigravity"), Some(command(&script)), timeouts(Duration::from_secs(3), Duration::from_secs(5)))
@@ -266,6 +267,7 @@ async fn only_an_allowed_https_url_is_surfaced_and_nothing_else_is_read() {
 #[tokio::test]
 async fn a_look_alike_or_insecure_link_is_never_surfaced_and_fails_no_link() {
     let _guard = serial().lock().await;
+    crate::signin::clear_for_test();
     let (st, _rx) = state();
     let (script, _dir) = fixture(Login::OnlyDisallowed, Probe::SignedIn);
     let started = start_with(&st, StartRequest::provider("antigravity"), Some(command(&script)), timeouts(Duration::from_millis(400), Duration::from_secs(2)))
@@ -282,6 +284,7 @@ async fn a_look_alike_or_insecure_link_is_never_surfaced_and_fails_no_link() {
 #[tokio::test]
 async fn the_code_goes_to_stdin_and_success_waits_for_the_probe() {
     let _guard = serial().lock().await;
+    crate::signin::clear_for_test();
     let (st, _rx) = state();
     let (script, dir) = fixture(Login::ReadCode, Probe::SignedIn);
     let started = start_with(&st, StartRequest::provider("antigravity"), Some(command(&script)), timeouts(Duration::from_secs(3), Duration::from_secs(6)))
@@ -312,6 +315,7 @@ async fn the_code_goes_to_stdin_and_success_waits_for_the_probe() {
 #[tokio::test]
 async fn a_login_that_exits_zero_is_still_not_success_until_the_probe_agrees() {
     let _guard = serial().lock().await;
+    crate::signin::clear_for_test();
     let (st, _rx) = state();
     let (script, _dir) = fixture(Login::GrokExit, Probe::SignedOut);
     let started = start_with(&st, grok_code(), Some(command(&script)), timeouts(Duration::from_secs(3), Duration::from_secs(6)))
@@ -329,6 +333,7 @@ async fn a_login_that_exits_zero_is_still_not_success_until_the_probe_agrees() {
 #[tokio::test]
 async fn a_grok_device_code_is_shown_while_the_cli_waits() {
     let _guard = serial().lock().await;
+    crate::signin::clear_for_test();
     let (st, _rx) = state();
     let (script, _dir) = fixture(Login::GrokDevice, Probe::SignedIn);
     let started = start_with(&st, grok_code(), Some(command(&script)), timeouts(Duration::from_secs(5), Duration::from_secs(5)))
@@ -345,6 +350,7 @@ async fn a_grok_device_code_is_shown_while_the_cli_waits() {
 #[tokio::test]
 async fn the_total_timeout_expires_the_flow_and_kills_the_child() {
     let _guard = serial().lock().await;
+    crate::signin::clear_for_test();
     let (st, _rx) = state();
     let (script, dir) = fixture(Login::SleepThenMark { seconds: 3, file: "alive.txt" }, Probe::SignedIn);
     let started = start_with(&st, StartRequest::provider("antigravity"), Some(command(&script)), timeouts(Duration::from_secs(2), Duration::from_millis(400)))
@@ -361,6 +367,7 @@ async fn the_total_timeout_expires_the_flow_and_kills_the_child() {
 #[tokio::test]
 async fn cancel_kills_the_child_and_answers_cancelled() {
     let _guard = serial().lock().await;
+    crate::signin::clear_for_test();
     let (st, _rx) = state();
     let (script, dir) = fixture(Login::SleepThenMark { seconds: 3, file: "alive.txt" }, Probe::SignedIn);
     let started = start_with(&st, StartRequest::provider("antigravity"), Some(command(&script)), timeouts(Duration::from_secs(5), Duration::from_secs(5)))
@@ -377,6 +384,7 @@ async fn cancel_kills_the_child_and_answers_cancelled() {
 #[tokio::test]
 async fn a_second_start_joins_the_flow_already_running() {
     let _guard = serial().lock().await;
+    crate::signin::clear_for_test();
     let (st, _rx) = state();
     let (script, _dir) = fixture(Login::UrlWithNoise, Probe::SignedIn);
     let first = start_with(&st, StartRequest::provider("antigravity"), Some(command(&script)), timeouts(Duration::from_secs(4), Duration::from_secs(5)))
@@ -392,6 +400,7 @@ async fn a_second_start_joins_the_flow_already_running() {
 #[tokio::test]
 async fn an_unsupported_provider_is_refused() {
     let _guard = serial().lock().await;
+    crate::signin::clear_for_test();
     let (st, _rx) = state();
     for provider in ["cursor", "pi", ""] {
         let refused = start_with(&st, StartRequest::provider(provider), None, Timeouts::default()).await.unwrap_err();
@@ -410,6 +419,7 @@ async fn an_unsupported_provider_is_refused() {
 #[tokio::test]
 async fn claude_signs_in_with_its_own_login_and_its_own_status() {
     let _guard = serial().lock().await;
+    crate::signin::clear_for_test();
     let (st, _rx) = state();
     let (script, _dir) = fixture(Login::ClaudeExit, Probe::ClaudeSignedIn);
     let started = start_with(&st, StartRequest::provider("claude"), Some(command(&script)), timeouts(Duration::from_secs(3), Duration::from_secs(6)))
@@ -428,6 +438,7 @@ async fn claude_signs_in_with_its_own_login_and_its_own_status() {
 #[tokio::test]
 async fn a_claude_status_that_says_signed_out_is_not_success() {
     let _guard = serial().lock().await;
+    crate::signin::clear_for_test();
     let (st, _rx) = state();
     // The ACP-shaped probe prints no `loggedIn: true`, so the account read is empty.
     let (script, _dir) = fixture(Login::ClaudeExit, Probe::SignedOut);

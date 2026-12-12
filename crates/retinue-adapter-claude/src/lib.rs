@@ -1419,7 +1419,7 @@ impl AgentAdapter for ClaudeAdapter {
             .cloned()
             .ok_or_else(|| AdapterError::Process("Claude session not active".into()))?;
         c.cancellation_requested.store(true, Ordering::SeqCst);
-        let _ = c.process_tree.terminate();
+        let _ = c.process_tree.kill_tree().await;
         let result = c.child.lock().await.kill().await;
         result.map_err(|e| AdapterError::Process(e.to_string()))
     }

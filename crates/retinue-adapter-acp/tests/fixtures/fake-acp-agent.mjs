@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import readline from "node:readline";
+import { spawn } from "node:child_process";
 
 const mode = process.argv[2] ?? "success";
 const INTERLEAVE_DELAY_MS = 5000;
@@ -7,6 +8,13 @@ const pidArgument = process.argv[3];
 // The Antigravity fixture uses argv[3] as its profile folder, never a log.
 const antigravityRoot = mode === "antigravity-children" ? pidArgument : undefined;
 const pidLog = antigravityRoot ? undefined : pidArgument?.includes("/") || pidArgument?.includes("\\") ? pidArgument : undefined;
+// 11 December 2026: a grandchild that inherits stdout, as `opencode serve`
+// does under `opencode acp`. The session close must end it too.
+const grandchildFile = process.argv[5];
+if (grandchildFile) {
+  const grandchild = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: ["ignore", "inherit", "ignore"] });
+  fs.writeFileSync(grandchildFile, String(grandchild.pid));
+}
 const crashEnabled = (mode === "crash" || mode === "crash-reject") && (!pidLog || !fs.existsSync(pidLog) || !fs.readFileSync(pidLog, "utf8").includes("start:"));
 const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 const sessions = new Set();
