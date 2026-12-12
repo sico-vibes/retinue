@@ -172,6 +172,9 @@ fn exportable_setting(key: &str, value: &Value) -> bool {
         // Consent to read the coding agents' sign-ins never travels: the owner
         // gives it again on the new machine.
         || lower.starts_with("usage.")
+        // Telemetry is an egress, so a restored backup must not turn it on.
+        // The install id is not a setting and never travels anyway.
+        || lower.starts_with("telemetry.")
         // Which coding agents are switched off belongs to this machine's installs.
         || lower.starts_with("runtimes.")
         // Phase C: the owner's own computer is this machine's, switched on here and
@@ -1049,6 +1052,9 @@ mod tests {
         assert!(!exportable_setting("proposal.autoMerge", &json!({"c:/work/project": true})), "auto-merge names this machine's folders");
         assert!(!exportable_setting("experimental.notBoolean", &json!("yes")));
         assert!(!exportable_setting("model_catalog_cache", &json!([])));
+        // 12 December 2026: telemetry is an egress, so a restored backup must
+        // never turn it on, and its install id is not a setting at all.
+        assert!(!exportable_setting("telemetry.enabled", &json!(true)));
     }
 
     #[test]

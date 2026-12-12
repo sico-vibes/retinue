@@ -99,6 +99,11 @@ jobs:
           '{"bundle":{"createUpdaterArtifacts":false,"externalBin":["binaries/retinued","binaries/retinue-hook","binaries/open-computer-use"]}}' | Set-Content -Encoding utf8NoBOM (Join-Path $env:RUNNER_TEMP 'release.conf.json')
 
       - name: Build the daemon and the hook
+        env:
+          # 12 December 2026: the public anon key for the owner's telemetry
+          # Supabase edge function. It is a repository variable, not a secret;
+          # without it a build says telemetry is not configured and cannot send.
+          RETINUE_TELEMETRY_ANON_KEY: ${{ vars.RETINUE_TELEMETRY_ANON_KEY }}
         run: cargo build -p retinue-daemon --bin retinued -p retinue-hook --bin retinue-hook --release
 
       - name: Stage them beside the app
@@ -331,6 +336,10 @@ jobs:
         run: echo '{"bundle":{"createUpdaterArtifacts":false}}' > "$RUNNER_TEMP/release.conf.json"
 
       - name: Build the daemon and the hook
+        env:
+          # The public anon key for the owner's telemetry Supabase edge function
+          # (12 December 2026); without it a build cannot send.
+          RETINUE_TELEMETRY_ANON_KEY: ${{ vars.RETINUE_TELEMETRY_ANON_KEY }}
         run: cargo build -p retinue-daemon --bin retinued -p retinue-hook --bin retinue-hook --release
 
       - name: Stage them beside the app

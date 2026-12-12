@@ -21,7 +21,22 @@ use tokio::{
 };
 
 const RPC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+/// A start-up call may wait longer: T3 Code gives Codex's initialize thirty
+/// seconds, and a loaded machine took 23 s just for OpenCode's first answer
+/// (12 December 2026). Two minutes covers a cold, busy start without waiting
+/// forever on a dead app-server.
+const STARTUP_RPC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 const CATALOG_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// A start-up call gets the long budget; every other app-server call keeps the
+/// short one. The prompt itself streams, so it is not a single call.
+fn rpc_limit(method: &str) -> std::time::Duration {
+    if matches!(method, "initialize" | "thread/start" | "thread/resume" | "thread/fork") {
+        STARTUP_RPC_TIMEOUT
+    } else {
+        RPC_TIMEOUT
+    }
+}
 const SHA256_EMPTY: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
 fn sha256_fingerprint(value: &str) -> String {
@@ -697,12 +712,12 @@ impl CodexAdapter {
             c.process.pending.lock().await.remove(&id);
             return Err(AdapterError::Process(e.to_string()));
         }
-        match tokio::time::timeout(RPC_TIMEOUT, rx).await {
+        match tokio::time::timeout(rpc_limit(m), rx).await {
             Ok(Ok(v)) => v,
             Ok(Err(_)) => Err(AdapterError::Process("app-server closed".into())),
             Err(_) => {
                 c.process.pending.lock().await.remove(&id);
-                Err(AdapterError::Timeout)
+                Err(AdapterError::StepTimedOut(m.to_owned()))
             }
         }
     }
@@ -750,6 +765,9 @@ impl CodexAdapter {
             Err(AdapterError::Timeout) if method == "thread/resume" => {
                 Err(AdapterError::ResumeFailed("thread/resume timed out".into()))
             }
+            Err(AdapterError::StepTimedOut(step)) if method == "thread/resume" => {
+                Err(AdapterError::ResumeFailed(format!("{step} timed out")))
+            }
             other => other,
         }
     }
@@ -769,13 +787,13 @@ impl CodexAdapter {
         if let Some(v) = &options.instructions {
             p["developerInstructions"] = json!(v)
         }
-        if let Some(config) = mcp_config(&options.mcp_servers) { p["config"] = config; }
+        p["config"] = thread_config(&options.mcp_servers);
         p
     }
     fn resume_params(id: &str, cwd: &Path, options: &ExecOptions, installed_instruction_hash: Option<&str>) -> Value {
         let (approval,sandbox)=if options.approval_mode==ApprovalMode::Bypass {("never","danger-full-access")}else{("on-request","workspace-write")};
         let mut p = json!({"threadId":id,"cwd":cwd.to_string_lossy(),"approvalPolicy":approval,"sandbox":sandbox});
-        if let Some(config) = mcp_config(&options.mcp_servers) { p["config"] = config; }
+        p["config"] = thread_config(&options.mcp_servers);
         if let Some(v) = &options.model {
             p["model"] = json!(v)
         }
@@ -884,14 +902,18 @@ fn context_exhausted_evidence(message: &str) -> bool {
         .any(|evidence| message.contains(evidence))
 }
 
-/// `config` overrides for app-owned MCP servers (`mcp_servers.<name>`).
-fn mcp_config(servers: &[McpServerSpec]) -> Option<Value> {
-    if servers.is_empty() { return None; }
-    let mut map = serde_json::Map::new();
-    for server in servers {
-        map.insert(server.name.clone(), json!({"command":server.command,"args":server.args,"env":server.env}));
+/// The `config` overrides every thread carries. Codex app-server ships its
+/// `update_plan` tool behind `tools.update_plan.enabled`, off by default; T3
+/// Code sets the same key in `CODEX_THREAD_CONFIG` (11 December 2026). Retinue
+/// tells Codex to keep a task list, so the tool must really be offered. The
+/// app-owned MCP servers ride beside it under `mcp_servers.<name>`.
+fn thread_config(servers: &[McpServerSpec]) -> Value {
+    let mut config = json!({"tools.update_plan.enabled": true});
+    if !servers.is_empty() {
+        let map = servers.iter().map(|server| (server.name.clone(), json!({"command":server.command,"args":server.args,"env":server.env}))).collect::<serde_json::Map<_, _>>();
+        config["mcp_servers"] = Value::Object(map);
     }
-    Some(json!({"mcp_servers":map}))
+    config
 }
 
 /// Answers an MCP elicitation. Approval forms are filled by choosing the
@@ -1945,6 +1967,17 @@ impl AgentAdapter for CodexAdapter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// 12 December 2026: a cold app-server on a loaded machine may take longer
+    /// than an ordinary call; the start-up calls get two minutes, not thirty
+    /// seconds. T3 Code's `CODEX_INITIALIZE_TIMEOUT` is the thirty-second case.
+    #[test]
+    fn start_up_calls_get_a_longer_budget_than_ordinary_ones() {
+        assert_eq!(rpc_limit("initialize"), std::time::Duration::from_secs(120));
+        assert_eq!(rpc_limit("thread/start"), std::time::Duration::from_secs(120));
+        assert_eq!(rpc_limit("thread/resume"), std::time::Duration::from_secs(120));
+        assert_eq!(rpc_limit("turn/interrupt"), std::time::Duration::from_secs(30));
+        assert_eq!(rpc_limit("model/list"), std::time::Duration::from_secs(30));
+    }
     #[test]
     fn activity_titles_keep_full_commands_out_of_the_row() {
         assert_eq!(codex_item_title(&json!({"type":"commandExecution","command":"cargo test\necho complete"})), "Ran cargo test");
@@ -2168,6 +2201,20 @@ mod tests {
             started
         }).await.unwrap();
         assert_eq!(delivered, TOOL_STARTED_FLOOD);
+    }
+
+    #[test]
+    fn every_thread_enables_codex_update_plan_even_without_an_mcp_server() {
+        // Codex app-server leaves `update_plan` off unless `tools.update_plan.enabled`
+        // is set (T3 Code's CODEX_THREAD_CONFIG sets the same key). Retinue's
+        // to-do paragraph names it, so the thread must really offer it.
+        let cwd = Path::new("C:/project");
+        let options = ExecOptions::default();
+        let start = CodexAdapter::start_params(cwd, &options);
+        assert_eq!(start["config"]["tools.update_plan.enabled"], true, "{start}");
+        assert!(start["config"].get("mcp_servers").is_none(), "no servers, no mcp_servers key: {start}");
+        let resume = CodexAdapter::resume_params("thread", cwd, &options, None);
+        assert_eq!(resume["config"]["tools.update_plan.enabled"], true, "{resume}");
     }
 
     #[test] fn accept_edits_launches_like_ask(){let cwd=Path::new("C:/project");let ask=ExecOptions{approval_mode:ApprovalMode::Ask,..ExecOptions::default()};let accept=ExecOptions{approval_mode:ApprovalMode::AcceptEdits,..ExecOptions::default()};let (a,b)=(CodexAdapter::start_params(cwd,&ask),CodexAdapter::start_params(cwd,&accept));assert_eq!(a["approvalPolicy"],b["approvalPolicy"]);assert_eq!(a["sandbox"],b["sandbox"]);assert_eq!(b["approvalPolicy"],"on-request");assert_eq!(b["sandbox"],"workspace-write");let resume=CodexAdapter::resume_params("thread",cwd,&accept,None);assert_eq!(resume["approvalPolicy"],"on-request");assert_eq!(resume["sandbox"],"workspace-write");}

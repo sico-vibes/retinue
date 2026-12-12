@@ -15,6 +15,13 @@ offers (it asks `gh` for the published manifest; a dry run checks the shape only
 prove: that the `require-ci` job's `gh api` query matches this repository's workflow ids, and that a
 green nightly run keeps the split jobs honest.
 
+**Opt-in telemetry key (12 December 2026).** Both Release build jobs pass the repository variable
+`RETINUE_TELEMETRY_ANON_KEY` to the daemon build (`cargo build -p retinue-daemon`). It is the public
+anon key for the owner's Supabase edge function, so a repository variable is enough; it is not a
+secret. When it is unset, the build still releases, but Settings › Telemetry says "This build cannot
+send" and refuses to turn the switch on. The endpoint and the rules are in
+`docs/remote/THREAT_MODEL.md` §29.
+
 Updated 14 November 2026. `v0.2.0-beta.4` is published and is the newest versioned GitHub release. Beta.32 introduced the new updater key; It is signed for the updater with a **new key** (the beta.6 key was not on this machine; owner decision 18 October), and the rolling `channel-beta` manifest now offers 0.2.0-beta.4. Installs older than beta.32 carry the old public key and must install beta.32 by hand; from beta.32 on, the app downloads updates itself. No clean-machine install has been recorded. Status values are `done`, `needs user`, or `blocked`.
 
 Versions read from this worktree: root `package.json`, `package-lock.json`, `apps/desktop/package.json`, `apps/desktop/src-tauri/tauri.conf.json`, and the workspace `Cargo.toml` `[workspace.package].version` are all `0.2.0-beta.4`. Cargo.lock entries for the 15 crates inheriting the workspace version are 0.2.0-beta.4; the internal `retinue-agent-core` and `retinue-protocol` libraries remain independently versioned at `0.1.0`. The desktop crate `retinue-desktop` uses `version.workspace = true`. Product name is `Retinue`, `mainBinaryName` is `Retinue` (so the executable is `Retinue.exe`), and the identifier is `com.retinue.desktop` (development builds use `com.retinue.desktop.dev`).

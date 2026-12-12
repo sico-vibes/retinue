@@ -616,7 +616,7 @@ async fn discover_one_with(
         "codex" => account::read_counted("codex", &resolved.executable, &resolved.args, &[], spawns).await,
         _ => None,
     };
-    for key in ["newSession", "resume", "cancel", "permissions", "usage", "files"] {
+    for key in ["newSession", "resume", "cancel", "permissions", "usage", "files", "planTool"] {
         // A table provider runs the same ACP adapter as OpenCode, so it has the
         // same honest capabilities: sessions, turns, tools, approvals and the
         // models `session/new` reports. No resume, no usage.
@@ -625,6 +625,13 @@ async fn discover_one_with(
             "resume" => matches!(id, "claude" | "codex"),
             "usage" => matches!(id, "claude" | "codex"),
             "permissions" => id == "codex" || is_acp_provider(id),
+            // 11 December 2026: the to-do paragraph may name a provider's own
+            // plan tool only when the runtime says the session really offers
+            // one. Claude has `TodoWrite`; Codex gets `update_plan` because its
+            // thread config enables it; OpenCode has `todowrite` because the
+            // config turns it on. Antigravity and Grok have none, so they use
+            // Retinue's `update_todos`.
+            "planTool" => matches!(id, "claude" | "codex" | "opencode"),
             _ => false,
         };
         runtime.capabilities.insert(key.into(), supported);

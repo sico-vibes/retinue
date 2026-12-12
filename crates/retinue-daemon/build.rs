@@ -30,6 +30,10 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
 }
 
 fn main() {
+    // 12 December 2026: the opt-in telemetry key is read with `option_env!`.
+    // Without this line a local build would keep an older key until something
+    // else forced `retinue-daemon` to recompile.
+    println!("cargo:rerun-if-env-changed=RETINUE_TELEMETRY_ANON_KEY");
     write_skill_library();
     write_version_resource();
 }

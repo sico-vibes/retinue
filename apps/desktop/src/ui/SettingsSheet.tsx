@@ -8,7 +8,7 @@ import { Keys } from './Keys'
 import { normalizeBindings, normalizeSendShortcut, oppositeKeys, SEND_SHORTCUTS, type SendShortcut, type ShortcutBindings } from './shortcuts'
 import type { ApprovalMode } from '../types'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { Info, Globe, Bot, Cable, Brain, Check, ChevronDown, ChevronRight, Download, MessageSquare, Plus, RefreshCw, ShieldAlert, ShieldCheck, SlidersHorizontal, X, Palette, Search, Smartphone, BriefcaseBusiness, Sparkles, LockKeyhole, Keyboard, Mic, Wand2, Monitor, MessagesSquare, Plug, MousePointer2, KeyRound, ArchiveRestore, HeartPulse } from 'lucide-react'
+import { Info, Globe, Bot, Cable, Brain, Check, ChevronDown, ChevronRight, Download, MessageSquare, Plus, RefreshCw, ShieldAlert, ShieldCheck, SlidersHorizontal, X, Palette, Search, Smartphone, BriefcaseBusiness, Sparkles, LockKeyhole, Keyboard, Mic, Wand2, Monitor, MessagesSquare, Plug, MousePointer2, KeyRound, ArchiveRestore, HeartPulse, Activity } from 'lucide-react'
 import { emitNative, invokeNative, listenNative } from '../transport/nativeBridge'
 import { SettingsSkeleton } from './SettingsSkeleton'
 import { usePlatform } from '../transport/platform'
@@ -47,6 +47,7 @@ import { ConnectorsPage } from './ConnectorsPage'
 import { ChannelsPage } from './ChannelsPage'
 import { WebPage } from './WebPage'
 import { ConnectionsPage } from './ConnectionsPage'
+import { TelemetryPage } from './TelemetryPage'
 import { ComputerPage } from './ComputerPage'
 import { DiagnosticsDialog } from './DiagnosticsDialog'
 import { HarnessUpdatesNotice } from './HarnessUpdatesNotice'
@@ -66,7 +67,7 @@ import { BlobCanvas } from '../blob/BlobCanvas'
 import { agentLook } from '../blob/look'
 import { ProfileSettings } from './ProfileSettings'
 
-export type SettingsPageId = 'General' | 'Appearance' | 'Chat' | 'Speech' | 'Keyboard' | 'Companion' | 'Agents' | 'Accounts' | 'Providers' | 'Manager' | 'Approvals' | 'Memory' | 'Skills' | 'Remote' | 'Machines' | 'Connections' | 'Computer' | 'Secrets' | 'Connectors' | 'Vault' | 'Channels' | 'Web' | 'Updates' | 'Backup' | 'Health' | 'About'
+export type SettingsPageId = 'General' | 'Appearance' | 'Chat' | 'Speech' | 'Keyboard' | 'Companion' | 'Agents' | 'Accounts' | 'Providers' | 'Manager' | 'Approvals' | 'Memory' | 'Skills' | 'Remote' | 'Machines' | 'Connections' | 'Computer' | 'Secrets' | 'Connectors' | 'Vault' | 'Channels' | 'Web' | 'Updates' | 'Backup' | 'Health' | 'Telemetry' | 'About'
 
 type SettingsTab = { label: string; icon: typeof SlidersHorizontal; pages: Array<{ id: SettingsPageId; label: string }> }
 
@@ -102,6 +103,7 @@ const NAV: Array<{ label: string; tabs: SettingsTab[] }> = [
     { label: 'Approvals', icon: ShieldCheck, pages: [{ id: 'Approvals', label: 'Approvals' }] },
     { label: 'Vault', icon: LockKeyhole, pages: [{ id: 'Vault', label: 'Vault' }] },
     { label: 'Secrets', icon: KeyRound, pages: [{ id: 'Secrets', label: 'Secrets' }] },
+    { label: 'Telemetry', icon: Activity, pages: [{ id: 'Telemetry', label: 'Telemetry' }] },
   ] },
   { label: 'System', tabs: [
     { label: 'Updates', icon: RefreshCw, pages: [{ id: 'Updates', label: 'Updates' }] },
@@ -373,6 +375,14 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
   }, [])
 
   useEffect(() => { if (page === 'Speech') void loadSpeech() }, [page, loadSpeech])
+
+  // 12 December 2026: the page a window shows is a product event, when the
+  // owner turned telemetry on. The daemon ignores it while off.
+  useEffect(() => {
+    if (!inDesktop) return
+    const timer = window.setTimeout(() => { void rpc('telemetry.screen', { screen: page.toLowerCase() }).catch(() => undefined) }, 500)
+    return () => window.clearTimeout(timer)
+  }, [page])
 
   const downloadModel = async (modelId: string) => {
     setSpeechBusy(modelId)
@@ -756,6 +766,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
           {!loading && page === 'Channels' && <ChannelsPage />}
           {!loading && page === 'Web' && <WebPage />}
           {!loading && page === 'Connections' && <ConnectionsPage connected={inDesktop && !!snapshot} />}
+          {!loading && page === 'Telemetry' && <TelemetryPage connected={inDesktop && !!snapshot} />}
           {!loading && page === 'Computer' && <ComputerPage connected={inDesktop && !!snapshot} />}
 
           {!loading && page === 'Agents' && <>

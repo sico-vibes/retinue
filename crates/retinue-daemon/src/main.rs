@@ -206,6 +206,8 @@ mod integrity;
 // main.rs areas, split out on 29 November 2026. Each re-exports into the crate root so
 // existing paths (`crate::dispatch`, `super::new_session`) keep working.
 mod provider_errors;
+mod background_work;
+mod telemetry;
 mod runtimes;
 mod quota_poll;
 mod router;
@@ -311,6 +313,9 @@ struct AppState {
     /// 28 November 2026 (lane B): the daemon's terminal sessions, their replay
     /// rings and the live-only frame channel. Memory only, never remote.
     terminal: Arc<terminal::Terminals>,
+    /// 12 December 2026: the opt-in telemetry sender's wake and send lock. The
+    /// queue and install id live in storage; nothing here holds content.
+    telemetry: Arc<telemetry::Telemetry>,
 }
 
 /// Whether the window's first request has arrived (21 November 2026).
@@ -391,6 +396,11 @@ impl AppState {
         crate::remote::push::on_event(self, kind, &payload).await;
         self.persist_event(kind, &payload);
         if let Some(summary) = woken { self.persist_event("session.changed", &summary); }
+        // 11 December 2026: the MCP waits are notifications, not polls. A turn
+        // ending, a card appearing or a tool completing wakes every waiter.
+        // After persistence, so a waiter woken by `turn.error` can read the
+        // turn's detail and timed-out step in the same pass (12 December 2026).
+        self.external.changed();
     }
     /// A live-only event (21 November 2026). The follow-up suggestion is held in
     /// memory only, but the window's event stream is ordered by a sequence taken
@@ -889,6 +899,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         first_request: Arc::new(FirstRequest::default()),
         agent_install: Arc::new(agent_install::Installs::default()),
         terminal: Arc::new(terminal::Terminals::new()),
+        telemetry: Arc::new(telemetry::Telemetry::default()),
     };
     // A send right after boot must not fail with "runtime is not installed":
     // show the saved roster until discovery replaces it. `validate_spawn_target`
@@ -973,6 +984,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     use std::io::Write;
     std::io::stdout().flush()?;
     clock.step("ready-line");
+    // 12 December 2026: opt-in telemetry. Off unless the owner turned it on; the
+    // sender starts after the ready line, so a due batch never delays start-up.
+    telemetry::start(&st);
     // 20 November 2026: the cleanup of rows and events stored before this
     // version. Spawned only after the ready line, and its own first pass waits
     // longer still, so it never sits in the window's way at start-up.

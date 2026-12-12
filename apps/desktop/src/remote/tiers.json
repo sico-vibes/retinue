@@ -1290,6 +1290,20 @@
       "params": null
     },
     {
+      "method": "external.usage",
+      "class": "never",
+      "minTier": null,
+      "why": "The local MCP usage summary is the owner's at the computer; it names tool calls and conversation ids and is never sent anywhere, so no device reads it either.",
+      "params": null
+    },
+    {
+      "method": "telemetry.*",
+      "class": "never",
+      "minTier": null,
+      "why": "Opt-in telemetry (12 December 2026) is a local queue and an egress the owner turns on at this computer; a remote device, chat or Full access must never turn it on, read the install id or clear the queue.",
+      "params": null
+    },
+    {
       "method": "mcp.*",
       "class": "never",
       "minTier": null,
@@ -2379,6 +2393,7 @@
     "session.context.updated": "drop",
     "session.context_exhausted": "drop",
     "session.note": "drop",
+    "session.background": "drop",
     "session.plan": "drop",
     "session.suggestion": "drop",
     "session.suggestion.cleared": "drop",

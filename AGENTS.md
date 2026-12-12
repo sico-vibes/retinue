@@ -2,6 +2,16 @@
 
 **Every agent, whatever the model: before working in this repository, read `.claude/skills/retinue-development/SKILL.md` and the reference it points to for your task. Before you report a task done, update that skill with anything the task taught (a fix and its root cause, a changed design rule, a new pattern, a changed tool or gate), as its "Keep this skill current" section describes. If your sandbox is read-only, put the proposed update in your report.**
 
+# Amendment (12 December 2026): opt-in telemetry, content-free
+
+Owner decision of 12 December 2026 (live session). The owner's words: "Sure and the data should store in the supabase under my muzan VPS". It adds one egress path.
+
+- **Off until the owner turns it on** (`telemetry.enabled`). Never on by default, never turned on by an update, and never from a remote device, chat or Full access. `tiers.json` class `never`.
+- **Only counts and codes:** the app version, the OS family, event names from a fixed allowlist (MCP tool names, RPC method names, screens), outcome and error classes, durations, and which coding agent was involved. Never message text, prompts, tool output, file paths, project, repository or bot names, account names or emails, tokens or environment values.
+- **A random install id** that the owner can reset at any time, linked to no account.
+- **Sent in batches over HTTPS to one endpoint the owner runs:** `https://dashboard.synthet.me/database/functions/v1/retinue-telemetry`, a Supabase edge function on the owner's VPS. Recorded in `docs/remote/THREAT_MODEL.md`. Nothing else leaves the machine.
+- **Visible and deletable:** Settings shows exactly what is waiting to be sent, and the owner can clear it.
+
 # Amendment (4 December 2026): browser sign-in for every coding agent, without a terminal
 
 Owner decision of 4 December 2026 (live session). The owner's words: "Yes swtich them and the same for grok bot and antigravity as well". It amends the 3 December rule that Claude Code, Codex and OpenCode "keep the terminal-window sign-in", and extends the 3 December in-app sign-in to them on the same terms.

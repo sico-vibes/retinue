@@ -44,10 +44,15 @@ const ENDPOINT_FILE: &str = "mcp-external.json";
 const BRIDGE_FILE: &str = if cfg!(windows) { "retinue-mcp.exe" } else { "retinue-mcp" };
 /// `external.changed` for ordinary calls goes out at most this often.
 const BROADCAST_EVERY: Duration = Duration::from_secs(5);
-/// The longest `wait_for_turn` may wait.
-const MAX_WAIT_SECS: u64 = 600;
-/// How often `wait_for_turn` looks at the conversation.
-const WAIT_STEP: Duration = Duration::from_millis(300);
+/// The longest `wait_for_turn` or `wait_for_any` may wait. It was 600 s, so a
+/// caller watching several lanes spent hours in blind ten-minute stretches.
+const MAX_WAIT_SECS: u64 = 3_600;
+/// A safety net for a state change that did not wake a waiter. The normal path
+/// is [`External::changed`]; this is deliberately slow and is not a poll.
+const WAIT_STEP: Duration = Duration::from_secs(5);
+/// The default `wait_for_any` wait: one hour is the cap, but a caller usually
+/// wants an answer within a turn's ordinary length.
+const DEFAULT_ANY_WAIT_SECS: u64 = 900;
 /// The longest message text one `send_message` or `steer` may carry.
 const MAX_TEXT_CHARS: usize = 100_000;
 /// The most text one message returned by `read_conversation` carries.
@@ -70,6 +75,13 @@ pub struct External {
     last_call_at: StdMutex<Option<String>>,
     last_client: StdMutex<Option<String>>,
     last_broadcast: StdMutex<Option<Instant>>,
+    /// Wakes `wait_for_turn`, `wait_for_any` and `continue_when_done`. The
+    /// daemon's `emit` notifies it; a waiter reads the stored state once and
+    /// then sleeps on this, not on a timer.
+    changed: tokio::sync::Notify,
+    /// The turn a conversation just ended with steps still running, by session.
+    /// Metadata only: a turn id and the steps' own titles, never their output.
+    background: StdMutex<std::collections::HashMap<String, Value>>,
 }
 
 impl External {
@@ -95,6 +107,44 @@ impl External {
         *self.last_client.lock().unwrap_or_else(|poison| poison.into_inner()) = None;
         *self.last_broadcast.lock().unwrap_or_else(|poison| poison.into_inner()) = None;
     }
+
+    /// Wakes every waiter. Called from `AppState::emit`, so a turn ending, a
+    /// permission appearing or a tool completing is seen at once.
+    pub(crate) fn changed(&self) {
+        self.changed.notify_waiters();
+    }
+
+    /// The notification a waiter registers before it reads the state, so a
+    /// change between the read and the wait is not lost.
+    pub(crate) fn changed_notified(&self) -> tokio::sync::futures::Notified<'_> {
+        self.changed.notified()
+    }
+
+    pub(crate) fn note_background(&self, session_id: &str, note: Value) {
+        self.background.lock().unwrap_or_else(|poison| poison.into_inner()).insert(session_id.to_owned(), note);
+    }
+
+    pub(crate) fn background(&self, session_id: &str) -> Option<Value> {
+        self.background.lock().unwrap_or_else(|poison| poison.into_inner()).get(session_id).cloned()
+    }
+
+    /// Takes the note once, for the next prompt's own context block.
+    pub(crate) fn take_background(&self, session_id: &str) -> Option<Value> {
+        self.background.lock().unwrap_or_else(|poison| poison.into_inner()).remove(session_id)
+    }
+
+    pub(crate) fn clear_background(&self, session_id: &str) {
+        self.background.lock().unwrap_or_else(|poison| poison.into_inner()).remove(session_id);
+    }
+
+    pub(crate) fn background_sessions(&self) -> Vec<Value> {
+        let mut rows = self.background.lock().unwrap_or_else(|poison| poison.into_inner()).iter()
+            .map(|(session_id, note)| json!({"sessionId": session_id, "turnId": note["turnId"], "steps": note["steps"]}))
+            .collect::<Vec<_>>();
+        rows.sort_by(|a, b| a["sessionId"].as_str().cmp(&b["sessionId"].as_str()));
+        rows
+    }
+
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -327,6 +377,12 @@ pub async fn rpc(st: &AppState, method: &str, p: &Value) -> Result<Value, Dispat
     match method {
         "external.clients.list" | "external.clients.connect" | "external.clients.disconnect" => clients::rpc(st, method, p).await,
         "external.status" => Ok(status(st)),
+        // 11 December 2026: the local usage summary. It is read here, on this
+        // computer, and never sent anywhere.
+        "external.usage" => {
+            let days = p["days"].as_i64().unwrap_or(30).clamp(1, 365);
+            st.db.mcp_usage_summary(days).map_err(|error| derr("internal", &error.to_string(), StatusCode::INTERNAL_SERVER_ERROR))
+        }
         "external.enable" => {
             if p["confirm"] != true { return Err(derr("invalid_argument", "Confirm turning on the Retinue MCP first.", StatusCode::BAD_REQUEST)); }
             let tier = requested_tier(p, Some(Tier::Chat))?;
@@ -419,7 +475,9 @@ pub async fn route(st: &AppState, method: &str, p: &Value) -> Result<Value, Disp
             let name = p["name"].as_str().unwrap_or("").to_owned();
             let args = if p["arguments"].is_object() { p["arguments"].clone() } else { json!({}) };
             let tier = tier_of(st);
+            let started = Instant::now();
             let outcome = call_tool(st, tier, &name, &args).await;
+            record_usage(st, "external", &name, &outcome, started.elapsed(), usage_session(&args, &outcome));
             Ok(match outcome {
                 Ok(value) => json!({"content":[{"type":"text","text":value.to_string()}],"isError":false}),
                 Err(message) => json!({"content":[{"type":"text","text":message}],"isError":true}),
@@ -427,6 +485,58 @@ pub async fn route(st: &AppState, method: &str, p: &Value) -> Result<Value, Disp
         }
         _ => Err(derr("not_found", "unknown ext method", StatusCode::NOT_FOUND)),
     }
+}
+
+/// A coarse, stable class for a refused or failed tool call. The tool's own
+/// sentences are fixed daemon copy, so this reads them without ever storing
+/// one. Anything unrecognised is `tool_error`.
+fn tool_error_class(message: &str) -> &'static str {
+    let text = message.to_ascii_lowercase();
+    if text.contains("needs the ") && text.contains(" level") { return "forbidden"; }
+    if text.contains("was not found") || text.contains("not found") || text.contains("no tool called") { return "not_found"; }
+    if text.contains("is required") || text.contains("must ") || text.contains("can't be") || text.contains("at most") || text.contains("give a botid or a sessionid") || text.contains("is longer than") { return "invalid_argument"; }
+    if text.contains("already has an active turn") || text.contains("nothing is running") || text.contains("queue is full") || text.contains("no longer waiting") || text.contains("read-only") || text.contains("archived") || text.contains("full access") || text.contains("conflict") { return "conflict"; }
+    if text.contains("git could not") || text.contains("could not be") { return "internal"; }
+    "tool_error"
+}
+
+/// A tool name the usage log may keep. A real tool name is a short identifier;
+/// an unknown name supplied by a caller could be anything (a sentence, a path),
+/// so it is recorded as `unknown` instead.
+fn safe_usage_tool(name: &str) -> &str {
+    if !name.is_empty() && name.len() <= 64 && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.')) {
+        name
+    } else {
+        "unknown"
+    }
+}
+
+/// Records one MCP call in the local usage log. Metadata only: the tool name,
+/// the outcome code, the class, the duration, the conversation id. The argument
+/// text, the prompt, a path and the tool's output are never passed here.
+fn record_usage(st: &AppState, source: &str, tool: &str, outcome: &Result<Value, String>, duration: Duration, session: Option<String>) {
+    let (code, class) = match outcome {
+        Ok(_) => ("ok", None),
+        Err(message) => ("error", Some(tool_error_class(message))),
+    };
+    let _ = st.db.mcp_usage_record(source, safe_usage_tool(tool), code, class, duration.as_millis() as u64, session.as_deref());
+    // 12 December 2026: the same call, as a content-free telemetry event.
+    crate::telemetry::record_mcp(st, safe_usage_tool(tool), code == "ok", class, duration, session.as_deref());
+}
+
+/// The team bridge's one call site. It never carries the reply text into the log.
+pub(crate) fn log_team_usage(st: &AppState, tool: &str, error: Option<&str>, duration: Duration, session_id: &str) {
+    let (code, class) = match error {
+        Some(message) => ("error", Some(tool_error_class(message))),
+        None => ("ok", None),
+    };
+    let name = safe_usage_tool(tool);
+    let _ = st.db.mcp_usage_record("team", name, code, class, duration.as_millis() as u64, Some(session_id));
+    crate::telemetry::record_mcp(st, name, code == "ok", class, duration, Some(session_id));
+}
+
+fn usage_session(args: &Value, outcome: &Result<Value, String>) -> Option<String> {
+    text_arg(args, "sessionId").map(str::to_owned).or_else(|| outcome.as_ref().ok().and_then(|value| value["sessionId"].as_str().map(str::to_owned)))
 }
 
 /// One content-free activity line: who used which tool, on which bot. Never message text.
@@ -455,7 +565,7 @@ fn catalog() -> Vec<(Tier, Value)> {
     use Tier::{Chat, Operator, Viewer};
     let id = |what: &str| json!({"type": "string", "description": what});
     vec![
-        entry(Viewer, "get_status", "The Retinue version, how many bots there are, the turns running now (bot, start time, what it is doing) and how many approvals are waiting.", schema(json!({}), &[])),
+        entry(Viewer, "get_status", "The Retinue version, how many bots there are, the turns running now (bot, start time, what it is doing), the global turn limit and which conversations have messages queued, and how many approvals are waiting.", schema(json!({}), &[])),
         entry(Viewer, "list_bots", "The owner's bots: id, name, role, coding agent, model, effort, permission mode, project folder, whether it is busy, and whether it is the CEO.", schema(json!({}), &[])),
         entry(Viewer, "list_runtimes", "The coding agents installed on this computer, with the models and efforts each offers: enough to call create_bot.", schema(json!({}), &[])),
         entry(Viewer, "list_projects", "The distinct project folders bots work in, which bots have conversations in each (or default to it), and whether each is a git repository.", schema(json!({}), &[])),
@@ -463,13 +573,15 @@ fn catalog() -> Vec<(Tier, Value)> {
         entry(Viewer, "list_presets", "The preset employees the owner can hire into a project: department, id, nickname, portrait, role, tags, description and whether each is already hired.", schema(json!({}), &[])),
         entry(Viewer, "list_conversations", "Conversations, newest first: id, bot, title, project, state, last update and its separate git copy when it has one.", schema(json!({"botId": id("Only this bot's conversations."), "projectId": id("Only conversations in this project (from list_projects)."), "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "How many to return (default 20)."}}), &[])),
         entry(Viewer, "read_conversation", "One page of a conversation's messages: id, role, text, time and kind. Tool steps are one line each and images are paths only; a generated image names its mediaId and status instead. Without a cursor you get the newest messages; afterMessageId gives the messages after that one and beforeMessageId the ones before it. The reply says whether it was truncated and which id to pass next, firstId going back and lastId going forward.", schema(json!({"sessionId": id("The conversation."), "afterMessageId": id("Only messages after this one."), "beforeMessageId": id("Only messages before this one. Use firstId from a truncated reply to read the page before it."), "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "How many to return (default 50)."}}), &["sessionId"])),
-        entry(Viewer, "wait_for_turn", "Waits for the conversation's running turn to finish (up to timeoutSecs, 600 at most), then returns the reply and the turn's metrics, or the error when the turn failed. It returns early when an approval or a question is waiting.", schema(json!({"sessionId": id("The conversation."), "timeoutSecs": {"type": "integer", "minimum": 1, "maximum": 600, "description": "How long to wait (default 120)."}}), &["sessionId"])),
-        entry(Viewer, "turn_metrics", "Per turn: start and end time, duration, tool calls, tokens when the coding agent reported them, the outcome, and the error (message and detail) of a failed turn. Unknown values are left out, never zero.", schema(json!({"sessionId": id("The conversation."), "last": {"type": "integer", "minimum": 1, "maximum": 50, "description": "How many turns (default 5)."}}), &["sessionId"])),
+        entry(Viewer, "wait_for_turn", "Waits for the conversation's running turn to finish (up to timeoutSecs, 3600 at most), then returns the reply and the turn's metrics, or the error when the turn failed, with its failureClass and, when a start-up step timed out, that step. It returns early when an approval or a question is waiting, and it names any steps the turn left running as backgroundWork.", schema(json!({"sessionId": id("The conversation."), "timeoutSecs": {"type": "integer", "minimum": 1, "maximum": 3600, "description": "How long to wait (default 120)."}}), &["sessionId"])),
+        entry(Viewer, "wait_for_any", "Waits on several conversations at once and returns as soon as the first finishes or needs an approval or answer, with that conversation's reply, metrics and error (including a timed-out start-up step), and every watched conversation's state. Use it instead of a string of blind waits while several lanes run.", schema(json!({"sessionIds": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"type": "string"}, "description": "The conversations to watch."}, "timeoutSecs": {"type": "integer", "minimum": 1, "maximum": 3600, "description": "How long to wait (default 900)."}}), &["sessionIds"])),
+        entry(Viewer, "continue_when_done", "After a turn ended with steps still running, sends one follow-up prompt so the agent checks them and carries the work on. It waits while those steps are still recorded running, and returns timedOut with the steps if the deadline passes first.", schema(json!({"sessionId": id("The conversation."), "text": id("The follow-up message. A sensible one is sent without it."), "timeoutSecs": {"type": "integer", "minimum": 1, "maximum": 3600, "description": "How long to wait (default 120)."}}), &["sessionId"])),
+        entry(Viewer, "turn_metrics", "Per turn: start and end time, duration, tool calls, tokens when the coding agent reported them, the outcome, and the error (message, detail and a timed-out start-up step) of a failed turn. Unknown values are left out, never zero.", schema(json!({"sessionId": id("The conversation."), "last": {"type": "integer", "minimum": 1, "maximum": 50, "description": "How many turns (default 5)."}}), &["sessionId"])),
         entry(Viewer, "worktree_status", "For a conversation working in its own git copy: branch, base, files changed and commits ahead. Null when it has none.", schema(json!({"sessionId": id("The conversation.")}), &["sessionId"])),
         entry(Viewer, "list_approvals", "Approvals waiting for the owner: id, conversation, bot, tool and a summary.", schema(json!({}), &[])),
-        entry(Chat, "send_message", "Sends a message to a bot. With sessionId it continues that conversation (queued after the running turn when it is busy); with botId it continues the bot's latest conversation, or starts a new one when newConversation is true or there is none. Returns at once; use wait_for_turn for the reply.", schema(json!({"botId": id("The bot."), "sessionId": id("An existing conversation."), "text": id("The message, up to 100,000 characters."), "newConversation": {"type": "boolean", "description": "Start a new conversation with botId."}, "projectId": id("The project for a new conversation, from list_projects. Without it (and without projectPath) the conversation opens in the project of the bot's latest conversation, then its default project, then its own folder."), "projectPath": id("The folder for a new conversation; a registered project's folder opens in that project."), "whenLimitResets": {"type": "boolean", "description": "With sessionId, for a conversation waiting for a usage limit: send the message when the limit resets."}}), &["text"])),
+        entry(Chat, "send_message", "Sends a message to a bot. With sessionId it continues that conversation; with botId it continues the bot's latest conversation, or starts a new one when newConversation is true or there is none. Returns at once with outcome started, queued (and its queuePosition, how many messages are ahead, and how many turns run of the global limit) or waiting_for_limit; use wait_for_turn or wait_for_any for the reply.", schema(json!({"botId": id("The bot."), "sessionId": id("An existing conversation."), "text": id("The message, up to 100,000 characters."), "newConversation": {"type": "boolean", "description": "Start a new conversation with botId."}, "projectId": id("The project for a new conversation, from list_projects. Without it (and without projectPath) the conversation opens in the project of the bot's latest conversation, then its default project, then its own folder."), "projectPath": id("The folder for a new conversation; a registered project's folder opens in that project."), "whenLimitResets": {"type": "boolean", "description": "With sessionId, for a conversation waiting for a usage limit: send the message when the limit resets."}}), &["text"])),
         entry(Chat, "fan_out", "Sends one message to several bots at once, each in its own new conversation, so the answers can be compared. Returns at once with a conversation per bot; use wait_for_turn on each for its reply.", schema(json!({"botIds": {"type": "array", "minItems": 2, "maxItems": 6, "items": {"type": "string"}, "description": "2 to 6 different bots."}, "text": id("The message, up to 100,000 characters."), "projectId": id("The project for every conversation, from list_projects. Without it each bot opens in its usual project."), "worktrees": {"type": "boolean", "description": "Give each conversation its own git worktree (the Operator level only; the default below it is false)."}}), &["botIds", "text"])),
-        entry(Chat, "steer", "Sends extra guidance to the turn that is running now, without stopping it.", schema(json!({"sessionId": id("The conversation."), "text": id("The guidance.")}), &["sessionId", "text"])),
+        entry(Chat, "steer", "Sends extra guidance to the turn that is running now, without stopping it. If the turn is still starting, or it just ended, the guidance is queued for the conversation instead of refused.", schema(json!({"sessionId": id("The conversation."), "text": id("The guidance.")}), &["sessionId", "text"])),
         entry(Chat, "stop_turn", "Stops the turn that is running in a conversation.", schema(json!({"sessionId": id("The conversation.")}), &["sessionId"])),
         // 18 November 2026: the linked machines, so an outside session can diagnose
         // and test the laptop, the home PC, the VPS and the phone without the window.
@@ -511,6 +623,12 @@ fn catalog() -> Vec<(Tier, Value)> {
         }), &["botId"])),
         entry(Operator, "answer_approval", "Allows or denies one waiting approval from list_approvals.", schema(json!({"approvalId": id("From list_approvals."), "decision": {"type": "string", "enum": ["allow", "deny"]}}), &["approvalId", "decision"])),
     ]
+}
+
+/// The MCP tool names, for the telemetry allowlist. They are fixed catalog
+/// entries, never a caller's string.
+pub(crate) fn mcp_tool_names() -> Vec<String> {
+    catalog().into_iter().filter_map(|(_, tool)| tool["name"].as_str().map(str::to_owned)).collect()
 }
 
 /// The tools a level may see. `worktree` on `send_message` needs the Operator level, so it is not offered below it.
@@ -579,6 +697,8 @@ async fn call_tool(st: &AppState, tier: Tier, name: &str, args: &Value) -> ToolR
         "list_conversations" => list_conversations(st, args),
         "read_conversation" => read_conversation(st, args),
         "wait_for_turn" => wait_for_turn(st, args).await,
+        "wait_for_any" => wait_for_any(st, args).await,
+        "continue_when_done" => continue_when_done(st, args).await,
         "turn_metrics" => turn_metrics(st, args),
         "worktree_status" => worktree_status(st, args).await,
         "list_approvals" => list_approvals(st),
@@ -719,10 +839,22 @@ async fn get_status(st: &AppState) -> ToolResult {
         "startedAt": st.db.turn_started_at(turn).ok().flatten(),
         "doingNow": doing_now(st, session),
     })).collect();
+    // The global "Bots working at once" limit and every conversation with a
+    // message waiting. A fifth lane used to queue with no visible reason; the
+    // answer now says how many run of how many, and who waits.
+    let limit = crate::global_concurrency_limit(st);
+    let queued: Vec<Value> = st.db.queue_overview().unwrap_or_default().into_iter().map(|(session, count)| json!({
+        "sessionId": session,
+        "bot": session_bot(st, &session),
+        "messages": count,
+        "paused": st.queue.is_paused(&session),
+    })).collect();
     Ok(json!({
         "appVersion": env!("CARGO_PKG_VERSION"),
         "botCount": bots,
         "runningTurns": running,
+        "concurrency": {"running": turns.len(), "limit": limit, "queued": queued},
+        "backgroundWork": st.external.background_sessions(),
         "pendingApprovals": approvals(st, "").len(),
     }))
 }
@@ -796,11 +928,17 @@ fn stamp(value: &Value) -> Option<DateTime<Utc>> {
 /// The error of a failed turn, as the app shows it: the plain message and the Details line.
 pub(crate) fn turn_error(turn: &Value) -> Option<Value> {
     if turn["state"].as_str() != Some("error") { return None; }
-    let message = match turn["failureClass"].as_str() {
+    let class = turn["failureClass"].as_str();
+    let message = match class {
         Some(class) => crate::failure_public_message(class).to_owned(),
         None => turn["failureMessage"].as_str().unwrap_or("The turn could not be completed.").to_owned(),
     };
+    // The classified reason travels beside the sentence, so a caller can tell a
+    // timeout from a process that stopped (11 December 2026).
     let mut error = json!({"message": message});
+    if let Some(class) = class { error["class"] = json!(class); }
+    // The start-up step a timeout named, when there was one (12 December 2026).
+    if let Some(step) = turn["failureStep"].as_str() { error["step"] = json!(step); }
     if let Some(detail) = turn["detail"].as_str().filter(|detail| !detail.is_empty()) {
         error["detail"] = json!(if retinue_security::contains_secret_marker(detail) { "(hidden)".to_owned() } else { cap(detail, 1000) });
     }
@@ -814,10 +952,32 @@ pub(crate) fn turn_error(turn: &Value) -> Option<Value> {
 /// linked machine: the far gateway keeps those for a `machine` device, and the
 /// work log is the point of reading there. A conversation on this computer keeps
 /// the line only, as before.
+/// A short, safe title for one tool row: the provider's own words when it had
+/// any, else the first words of the command, the file name or the search
+/// pattern. The stored row often says only "Ran a command"; the detail carries
+/// what the work actually was. `safe_tool_title` cuts host paths and secrets.
+pub(crate) fn tool_row_title(tool: &Value) -> String {
+    let stored = tool["title"].as_str().unwrap_or("Tool").trim();
+    let detail = &tool["detail"];
+    let generic = matches!(stored, "" | "Tool" | "Activity" | "Ran a command" | "Ran a shell command");
+    let derived = if generic {
+        let first_line = |text: &str, limit: usize| text.lines().next().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ").chars().take(limit).collect::<String>();
+        detail["label"].as_str().map(str::to_owned)
+            .or_else(|| detail["command"].as_str().map(|command| format!("Ran {}", first_line(command, 80))))
+            .or_else(|| detail["path"].as_str().map(|path| format!("Worked on {}", path.split(['\\', '/']).rfind(|part| !part.is_empty()).unwrap_or(path))))
+            .or_else(|| detail["pattern"].as_str().map(|pattern| format!("Searched {}", first_line(pattern, 60))))
+            .or_else(|| detail["query"].as_str().map(|query| format!("Searched {}", first_line(query, 60))))
+            .or_else(|| detail["tool"].as_str().map(str::to_owned))
+            .unwrap_or_else(|| stored.to_owned())
+    } else {
+        stored.to_owned()
+    };
+    crate::remote::policy::safe_tool_title(&derived)
+}
+
 pub(crate) fn conversation_items(detail: &Value, keep_tool_detail: bool) -> Vec<Value> {
     let mut tools: Vec<(Option<DateTime<Utc>>, Value)> = detail["tools"].as_array().cloned().unwrap_or_default().iter().map(|tool| {
-        let raw_title = tool["title"].as_str().unwrap_or("Tool");
-        let title = if retinue_security::contains_secret_marker(raw_title) { "(hidden)".to_owned() } else { cap(raw_title, 160) };
+        let title = tool_row_title(tool);
         let mut item = json!({
             "id": tool["id"], "role": "tool", "text": format!("{title} ({})", tool["state"].as_str().unwrap_or("done")),
             "createdAt": tool["startedAt"], "kind": "tool",
@@ -839,7 +999,9 @@ pub(crate) fn conversation_items(detail: &Value, keep_tool_detail: bool) -> Vec<
         let text = match error["detail"].as_str() { Some(detail) => format!("{}
 {detail}", error["message"].as_str().unwrap_or("")), None => error["message"].as_str().unwrap_or("").to_owned() };
         let at = turn["completedAt"].clone();
-        tools.push((stamp(&at), json!({"id": format!("{}-error", turn["id"].as_str().unwrap_or("turn")), "role": "error", "text": text, "createdAt": at, "kind": "error"})));
+        let mut item = json!({"id": format!("{}-error", turn["id"].as_str().unwrap_or("turn")), "role": "error", "text": text, "createdAt": at, "kind": "error"});
+        if let Some(class) = error["class"].as_str() { item["failureClass"] = json!(class); }
+        tools.push((stamp(&at), item));
     }
     tools.sort_by_key(|(at, _)| (at.is_none(), *at));
     let mut tools = tools.into_iter().peekable();
@@ -972,40 +1134,204 @@ fn turn_metrics(st: &AppState, args: &Value) -> ToolResult {
     Ok(json!(metrics_of(st, &id, count_arg(args, "last", 5, 50))))
 }
 
+/// What one conversation says about waiting right now: finished (with its reply
+/// and error), waiting on a card, or still busy.
+fn wait_state(st: &AppState, id: &str) -> Value {
+    let state = st.db.session_state(id).ok().flatten().unwrap_or_default();
+    json!({"state": state})
+}
+
+/// A plain message waiting behind a turn. A scheduled send-later item is not
+/// work the wait is about, so it never keeps a waiter open.
+fn queued_plain(st: &AppState, id: &str) -> i64 {
+    st.db.queue_list(id).unwrap_or_default().iter().filter(|item| item["status"] == "queued" && item["kind"] == "user").count() as i64
+}
+
+/// One check of a conversation for `wait_for_turn`. `Some(payload)` is the
+/// answer (finished, or a card is waiting); `None` means keep waiting.
+async fn wait_check(st: &AppState, id: &str, watched: Option<&str>) -> Option<Value> {
+    let state = wait_state(st, id);
+    let busy = crate::team::session_busy(st, id).await;
+    // A queued message with no turn yet is still work ahead of the answer.
+    let queued = queued_plain(st, id);
+    if busy || queued > 0 {
+        let waiting: Vec<Value> = st.db.permissions_pending(id).unwrap_or_default().iter().map(|card| {
+            let mut view = card_view(st, card);
+            view["kind"] = json!(if is_approval(card) { "approval" } else { card["kind"].as_str().unwrap_or("question") });
+            view
+        }).collect();
+        if !waiting.is_empty() {
+            let mut answer = json!({"done": false, "state": state["state"], "approvalPending": true, "approvals": waiting});
+            if let Some(note) = st.external.background(id) { answer["backgroundWork"] = note["steps"].clone(); }
+            return Some(answer);
+        }
+        return None;
+    }
+    if queued > 0 { return None; }
+    let reply = watched.and_then(|turn| st.db.turn_reply(id, turn).ok().flatten()).or_else(|| st.db.latest_turn_reply(id).ok().flatten());
+    let mut done = json!({"done": true, "state": state["state"]});
+    if let Some(reply) = reply { done["reply"] = json!(cap(&reply, 60_000)); }
+    if let Some(metrics) = metrics_of(st, id, 1).pop() {
+        if let Some(error) = metrics.get("error") {
+            done["error"] = error.clone();
+            if let Some(class) = error.get("class") { done["failureClass"] = class.clone(); }
+        }
+        if let Some(class) = metrics.get("failureClass") { done["failureClass"] = class.clone(); }
+        done["metrics"] = metrics;
+    }
+    if let Some(note) = st.external.background(id) {
+        done["backgroundWork"] = note["steps"].clone();
+        done["continueWhenDone"] = json!(true);
+    }
+    Some(done)
+}
+
+/// The turn a wait should report: the running one, or the newest finished one.
+fn watched_turn(st: &AppState, id: &str, running: Option<String>) -> Option<String> {
+    running.or_else(|| st.db.session_detail(id).ok().and_then(|detail| detail["turns"].as_array().and_then(|turns| turns.last().and_then(|turn| turn["id"].as_str().map(str::to_owned)))))
+}
+
 async fn wait_for_turn(st: &AppState, args: &Value) -> ToolResult {
     let (id, _) = require_session(st, args)?;
     let secs = args.get("timeoutSecs").and_then(Value::as_u64).unwrap_or(120).clamp(1, MAX_WAIT_SECS);
     let deadline = Instant::now() + Duration::from_secs(secs);
-    // The turn to report: the running one, or the newest finished one.
     let running_turn = st.active_turns.lock().await.get(&id).cloned();
-    let watched = match running_turn {
-        Some(turn) => Some(turn),
-        None => st.db.session_detail(&id).ok().and_then(|detail| detail["turns"].as_array().and_then(|turns| turns.last().and_then(|turn| turn["id"].as_str().map(str::to_owned)))),
+    let watched = watched_turn(st, &id, running_turn);
+    loop {
+        // Register first, then read: a change between the two still wakes this
+        // wait instead of being missed.
+        let notified = st.external.changed_notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if let Some(answer) = wait_check(st, &id, watched.as_deref()).await { return Ok(answer); }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            let state = wait_state(st, &id);
+            let mut answer = json!({"done": false, "state": state["state"], "timedOut": true});
+            if let Some(note) = st.external.background(&id) { answer["backgroundWork"] = note["steps"].clone(); }
+            return Ok(answer);
+        }
+        tokio::select! {
+            _ = notified => {}
+            _ = tokio::time::sleep(WAIT_STEP.min(left)) => {}
+        }
+    }
+}
+
+/// `wait_for_any {sessionIds, timeoutSecs}`: watches several conversations and
+/// returns when the first finishes or needs an answer. One notification wakes
+/// it; the per-session safety net is only there so a missed event still ends.
+async fn wait_for_any(st: &AppState, args: &Value) -> ToolResult {
+    let ids = args.get("sessionIds").and_then(Value::as_array).ok_or("sessionIds must be an array of conversation ids.")?;
+    if ids.is_empty() || ids.len() > 20 { return Err("sessionIds must name 1 to 20 conversations.".to_owned()); }
+    let mut sessions: Vec<String> = Vec::new();
+    for value in ids {
+        let id = value.as_str().map(str::trim).filter(|id| !id.is_empty()).ok_or("Each sessionIds entry must be a conversation id.")?.to_owned();
+        if sessions.contains(&id) { continue; }
+        st.db.session_brief(&id).map_err(|_| format!("The conversation {id} was not found."))?;
+        sessions.push(id);
+    }
+    let secs = args.get("timeoutSecs").and_then(Value::as_u64).unwrap_or(DEFAULT_ANY_WAIT_SECS).clamp(1, MAX_WAIT_SECS);
+    let deadline = Instant::now() + Duration::from_secs(secs);
+    let watched: std::collections::HashMap<String, Option<String>> = {
+        let active = st.active_turns.lock().await;
+        sessions.iter().map(|id| (id.clone(), watched_turn(st, id, active.get(id).cloned()))).collect()
     };
     loop {
-        let state = st.db.session_state(&id).ok().flatten().unwrap_or_default();
-        let busy = crate::team::session_busy(st, &id).await;
-        if busy {
-            let waiting: Vec<Value> = st.db.permissions_pending(&id).unwrap_or_default().iter().map(|card| {
-                let mut view = card_view(st, card);
-                view["kind"] = json!(if is_approval(card) { "approval" } else { card["kind"].as_str().unwrap_or("question") });
-                view
-            }).collect();
-            if !waiting.is_empty() {
-                return Ok(json!({"done": false, "state": state, "approvalPending": true, "approvals": waiting}));
+        let notified = st.external.changed_notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        let mut rows = Vec::new();
+        let mut winner: Option<(String, Value)> = None;
+        for id in &sessions {
+            let state = wait_state(st, id);
+            let busy = crate::team::session_busy(st, id).await;
+            let queued = queued_plain(st, id);
+            let waiting: Vec<Value> = if busy {
+                st.db.permissions_pending(id).unwrap_or_default().iter().map(|card| {
+                    let mut view = card_view(st, card);
+                    view["kind"] = json!(if is_approval(card) { "approval" } else { card["kind"].as_str().unwrap_or("question") });
+                    view
+                }).collect()
+            } else { Vec::new() };
+            let mut row = json!({"sessionId": id, "state": state["state"], "busy": busy, "queued": queued, "approvalPending": !waiting.is_empty()});
+            if let Some(note) = st.external.background(id) { row["backgroundWork"] = note["steps"].clone(); }
+            rows.push(row);
+            // The first conversation that is not busy, has nothing queued, or
+            // holds a card, is the answer. Later rows are still listed.
+            if winner.is_none() && ((!busy && queued == 0) || !waiting.is_empty()) {
+                let mut answer = if busy {
+                    json!({"done": false, "sessionId": id, "state": state["state"], "approvalPending": true, "approvals": waiting})
+                } else {
+                    wait_check(st, id, watched.get(id).and_then(|turn| turn.as_deref())).await.unwrap_or_else(|| json!({"done": true, "sessionId": id, "state": state["state"]}))
+                };
+                answer["sessionId"] = json!(id);
+                winner = Some((id.clone(), answer));
             }
-        } else {
-            let reply = watched.as_deref().and_then(|turn| st.db.turn_reply(&id, turn).ok().flatten()).or_else(|| st.db.latest_turn_reply(&id).ok().flatten());
-            let mut done = json!({"done": true, "state": state});
-            if let Some(reply) = reply { done["reply"] = json!(cap(&reply, 60_000)); }
-            if let Some(metrics) = metrics_of(st, &id, 1).pop() {
-                if let Some(error) = metrics.get("error") { done["error"] = error.clone(); }
-                done["metrics"] = metrics;
-            }
-            return Ok(done);
         }
-        if Instant::now() >= deadline { return Ok(json!({"done": false, "state": state, "timedOut": true})); }
-        tokio::time::sleep(WAIT_STEP.min(deadline.saturating_duration_since(Instant::now()))).await;
+        if let Some((_, mut answer)) = winner {
+            answer["sessions"] = json!(rows);
+            return Ok(answer);
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() { return Ok(json!({"done": false, "timedOut": true, "sessions": rows})); }
+        tokio::select! {
+            _ = notified => {}
+            _ = tokio::time::sleep(WAIT_STEP.min(left)) => {}
+        }
+    }
+}
+
+/// `continue_when_done {sessionId, text?, timeoutSecs?}`: waits until the steps
+/// a finished turn left running have all completed, then sends one follow-up
+/// prompt so the agent carries the work on. It never polls: the daemon wakes it
+/// on every tool change.
+async fn continue_when_done(st: &AppState, args: &Value) -> ToolResult {
+    let (id, _) = require_session(st, args)?;
+    let secs = args.get("timeoutSecs").and_then(Value::as_u64).unwrap_or(120).clamp(1, MAX_WAIT_SECS);
+    let text = text_arg(args, "text").unwrap_or("The background work from your last turn has finished. Continue from where you stopped and report what you find.");
+    if text.chars().count() > MAX_TEXT_CHARS { return Err(format!("text is longer than {MAX_TEXT_CHARS} characters.")); }
+    let started = Instant::now();
+    let deadline = started + Duration::from_secs(secs);
+    let Some(note) = st.external.background(&id) else {
+        return Ok(json!({"done": true, "sessionId": id, "started": false, "note": "No background work was recorded for this conversation."}));
+    };
+    let turn = note["turnId"].as_str().unwrap_or("").to_owned();
+    loop {
+        let notified = st.external.changed_notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        let running = st.db.session_detail(&id).ok().and_then(|detail| {
+            detail["tools"].as_array().map(|tools| tools.iter().filter(|tool| tool["state"] == "running" && tool["turnId"].as_str() == Some(turn.as_str())).cloned().collect::<Vec<_>>())
+        }).unwrap_or_default();
+        if running.is_empty() {
+            // A turn already running is the continuation: the note's own block
+            // is in that prompt, so no second one is sent.
+            if crate::team::session_busy(st, &id).await {
+                return Ok(json!({"done": true, "sessionId": id, "started": false, "alreadyRunning": true}));
+            }
+            let client = st.external.client();
+            let client = client.as_deref().unwrap_or("MCP");
+            match crate::session_prompt_for_mcp(st, json!({"sessionId": id, "text": text, "meta": {"kind": "mcp", "client": client}})).await {
+                Ok(sent) => return Ok(json!({"done": true, "sessionId": id, "started": true, "turnId": sent["turnId"], "waitedMs": started.elapsed().as_millis() as u64})),
+                Err(error) if error.1.code == "conflict" => {
+                    let mut queued = queue_message(st, &id, text, client).await?;
+                    queued["done"] = json!(true);
+                    queued["started"] = json!(false);
+                    queued["waitedMs"] = json!(started.elapsed().as_millis() as u64);
+                    return Ok(queued);
+                }
+                Err(error) => return Err(fail(error)),
+            }
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Ok(json!({"done": false, "timedOut": true, "sessionId": id, "steps": note["steps"].clone(), "running": running.iter().map(|tool| json!({"id": tool["id"], "title": tool["title"]})).collect::<Vec<_>>()}));
+        }
+        tokio::select! {
+            _ = notified => {}
+            _ = tokio::time::sleep(WAIT_STEP.min(left)) => {}
+        }
     }
 }
 
@@ -1087,9 +1413,12 @@ async fn send_message(st: &AppState, tier: Tier, args: &Value) -> ToolResult {
         let client = st.external.client();
         let row = st.db.session_brief(id).map_err(|_| "That conversation was not found.".to_owned())?;
         if row["link"]["kind"] == "side" { return Err("That is a side conversation and is read-only.".to_owned()); }
-        return crate::queue::add_marked(st, json!({"sessionId": id, "text": text, "whenLimitResets": true}), Some(client.as_deref().unwrap_or("MCP"))).await
-            .map(|added| json!({"sessionId": id, "turnStarted": false, "queued": true, "whenLimitResets": true, "dueAt": added["item"]["dueAt"]}))
-            .map_err(fail);
+        let added = crate::queue::add_marked(st, json!({"sessionId": id, "text": text, "whenLimitResets": true}), Some(client.as_deref().unwrap_or("MCP"))).await.map_err(fail)?;
+        let mut answer = queued_outcome(st, id.to_owned(), &added["item"], "waiting_for_limit").await;
+        answer["whenLimitResets"] = json!(true);
+        answer["dueAt"] = added["item"]["dueAt"].clone();
+        if let Some(failure) = st.db.latest_turn_failure(id).ok().flatten() { answer["lastFailure"] = failure; }
+        return Ok(answer);
     }
     let new_conversation = args.get("newConversation").and_then(Value::as_bool).unwrap_or(false);
     let client = st.external.client();
@@ -1173,21 +1502,68 @@ async fn send_message(st: &AppState, tier: Tier, args: &Value) -> ToolResult {
     Ok(result)
 }
 
-/// Queues a message after the running turn, marked as sent by the MCP.
-async fn queue_message(st: &AppState, session_id: &str, text: &str, client: &str) -> ToolResult {
-    crate::queue::add_marked(st, json!({"sessionId": session_id, "text": text}), Some(client)).await
-        .map(|_| json!({"sessionId": session_id, "turnStarted": false, "queued": true}))
-        .map_err(fail)
+/// How many turns run of how many the owner allows.
+async fn concurrency(st: &AppState) -> Value {
+    let running = st.active_turns.lock().await.len();
+    json!({"running": running, "limit": crate::global_concurrency_limit(st).max(0)})
 }
 
-/// Starts a turn with the message, or queues it after the running one.
+/// A queued send's exact answer: which conversation, where in its own queue it
+/// sits, how many messages are ahead, and how many turns run of the limit.
+async fn queued_outcome(st: &AppState, session_id: String, item: &Value, outcome: &str) -> Value {
+    let behind = item["position"].as_i64().unwrap_or(0);
+    let mut answer = json!({
+        "sessionId": session_id,
+        "turnStarted": false,
+        "queued": true,
+        "outcome": outcome,
+        "queuePosition": behind + 1,
+        "queuedBehind": behind,
+        "concurrency": concurrency(st).await,
+    });
+    if let Ok(Some(state)) = st.db.session_state(&session_id) { answer["state"] = json!(state); }
+    answer
+}
+
+/// Queues a message after the running turn, marked as sent by the MCP.
+async fn queue_message(st: &AppState, session_id: &str, text: &str, client: &str) -> ToolResult {
+    let added = crate::queue::add_marked(st, json!({"sessionId": session_id, "text": text}), Some(client)).await.map_err(fail)?;
+    Ok(queued_outcome(st, session_id.to_owned(), &added["item"], "queued").await)
+}
+
+/// Starts a turn with the message, or queues it after the running one, and says
+/// exactly which happened. A failed turn's codes are carried back too: the send
+/// itself returns before a start-up timeout can happen, so the previous turn's
+/// failure class and timed-out step are the only way `send_message` can name
+/// it (12 December 2026).
 async fn deliver(st: &AppState, session_id: &str, text: &str, client: &str) -> ToolResult {
+    // Read before this send starts its own turn: the newest turn is still the
+    // failed one, and the caller is asking why it failed.
+    let previous = st.db.latest_turn_failure(session_id).ok().flatten();
+    let mut result = deliver_now(st, session_id, text, client).await?;
+    if let Some(failure) = previous { result["lastFailure"] = failure; }
+    Ok(result)
+}
+
+async fn deliver_now(st: &AppState, session_id: &str, text: &str, client: &str) -> ToolResult {
     if crate::team::session_busy(st, session_id).await { return queue_message(st, session_id, text, client).await; }
     // A message from the owner's tool supersedes an automatic retry, as a typed one does.
     crate::retry::cancel_pending(st, session_id, crate::retry::DeclineReason::Superseded, false).await;
     match crate::session_prompt_for_mcp(st, json!({"sessionId": session_id, "text": text, "meta": {"kind": "mcp", "client": client}})).await {
-        Ok(_) => Ok(json!({"sessionId": session_id, "turnStarted": true})),
-        Err(error) if error.1.code == "conflict" && crate::team::session_busy(st, session_id).await => queue_message(st, session_id, text, client).await,
+        Ok(accepted) => Ok(json!({
+            "sessionId": session_id,
+            "turnStarted": true,
+            "outcome": "started",
+            "turnId": accepted["turnId"],
+            "state": accepted["state"],
+            "concurrency": concurrency(st).await,
+        })),
+        // At the global limit a send does not fail: it waits its place in this
+        // conversation's queue, and the answer says so.
+        Err(error) if error.1.code == "conflict" && {
+            let c = concurrency(st).await;
+            crate::team::session_busy(st, session_id).await || c["running"].as_u64().unwrap_or(0) >= c["limit"].as_u64().unwrap_or(0)
+        } => queue_message(st, session_id, text, client).await,
         Err(error) => Err(fail(error)),
     }
 }
@@ -1197,7 +1573,19 @@ async fn steer(st: &AppState, args: &Value) -> ToolResult {
     let text = valid_text(args)?;
     let client = st.external.client();
     let outcome = crate::session_steer_marked(st, json!({"sessionId": id, "text": text}), Some(client.as_deref().unwrap_or("MCP"))).await.map_err(fail)?;
-    Ok(outcome)
+    let mut answer = outcome;
+    if answer["queued"] == true {
+        let behind = answer["item"]["position"].as_i64().unwrap_or(0);
+        answer["outcome"] = json!("queued");
+        answer["queuePosition"] = json!(behind + 1);
+        answer["queuedBehind"] = json!(behind);
+        let state = st.db.session_state(&id).ok().flatten();
+        if let Some(state) = state { answer["state"] = json!(state); }
+    } else {
+        answer["outcome"] = json!("steered");
+    }
+    answer["concurrency"] = concurrency(st).await;
+    Ok(answer)
 }
 
 async fn stop_turn(st: &AppState, args: &Value) -> ToolResult {

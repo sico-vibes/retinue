@@ -345,3 +345,9 @@ fieldset.blob-settings-body + .settings-group { border-top: 1px solid var(--line
 .haze-look-editor .look-moods { display: none; }
 .catalog-refresh-action small { display: none; }
 
+
+/* 11 December 2026: Settings › Connections, the local MCP usage summary. */
+.mcp-usage-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); color: var(--text-2); }
+.mcp-usage-table th { padding: 4px 8px 4px 0; text-align: left; font-weight: 500; color: var(--text-3); }
+.mcp-usage-table td { padding: 4px 8px 4px 0; border-top: 1px solid var(--line); }
+.mcp-usage-table td:first-child { color: var(--text-1); }

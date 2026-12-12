@@ -182,8 +182,17 @@ impl SessionEventSink {
 
 const SHARED_PROCESS_IDLE_SHUTDOWN: Duration = Duration::from_secs(30);
 
+/// A request that is not a start-up step: a short, ordinary answer.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+/// A start-up step may wait much longer. On a loaded machine `opencode` took
+/// 23 s to answer a first prompt, and Retinue failed every new conversation at
+/// 20 s (12 December 2026). T3 Code gives Claude's boot five minutes and
+/// Codex's initialize thirty seconds; two minutes covers a slow cold start
+/// without holding a stuck process forever.
+const STARTUP_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+
 /// Test only: when above zero, every request except `session/prompt` times out after this many
-/// milliseconds instead of 20 seconds. A prompt has no timer, so the tests set it small to show that.
+/// milliseconds instead of its normal limit. A prompt has no timer, so the tests set it small to show that.
 #[doc(hidden)]
 pub static TEST_REQUEST_TIMEOUT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 const SESSION_FORWARD_QUEUE_COALESCE_CAP: usize = 128;
@@ -757,6 +766,7 @@ impl AcpAdapter {
                     AdapterError::Protocol(message) if resume_rejected_evidence(&message) => AdapterError::ResumeRejected,
                     AdapterError::Process(message) => AdapterError::ResumeFailed(message),
                     AdapterError::Timeout => AdapterError::ResumeFailed("session/load timed out".into()),
+                    AdapterError::StepTimedOut(step) => AdapterError::ResumeFailed(format!("{step} timed out")),
                     other => other,
                 })
             } else {
@@ -882,17 +892,25 @@ impl AcpAdapter {
                 Ok(Err(_)) => Err(AdapterError::Process("ACP connection closed".into())),
                 Err(_) => {
                     c.process.pending.lock().await.remove(&id);
-                    Err(AdapterError::Timeout)
+                    // Name the step: it is the protocol method, never content.
+                    Err(AdapterError::StepTimedOut(method.to_owned()))
                 }
             },
         }
     }
 
     /// How long a request may wait for its answer. `session/prompt` waits as long as the turn runs.
+    /// The handshake and session start are start-up steps and get the long limit; everything else
+    /// keeps the short one.
     fn request_timeout(method: &str) -> Option<Duration> {
         let test_ms = TEST_REQUEST_TIMEOUT_MS.load(Ordering::Relaxed);
         if method == "session/prompt" { return None; }
-        Some(if test_ms > 0 { Duration::from_millis(test_ms) } else { Duration::from_secs(20) })
+        if test_ms > 0 { return Some(Duration::from_millis(test_ms)); }
+        Some(if matches!(method, "initialize" | "session/new" | "session/load" | "session/set_config_option") {
+            STARTUP_REQUEST_TIMEOUT
+        } else {
+            REQUEST_TIMEOUT
+        })
     }
 
     /// Best effort: tells OpenCode to stop `provider_id`'s turn, so no work carries on unseen after
@@ -1717,6 +1735,7 @@ impl AgentAdapter for AcpAdapter {
                 AdapterError::Timeout => {
                     AdapterError::ResumeFailed("session/load timed out".into())
                 }
+                AdapterError::StepTimedOut(step) => AdapterError::ResumeFailed(format!("{step} timed out")),
                 other => other,
             })?;
             *c.session_id.lock().await = Some(req.provider_session_id.clone());
@@ -2305,14 +2324,25 @@ mod tests {
     }
 
     #[test]
-    fn a_prompt_has_no_timer_and_other_requests_keep_theirs() {
+    fn a_prompt_has_no_timer_and_a_start_up_step_gets_two_minutes() {
         assert_eq!(AcpAdapter::request_timeout("session/prompt"), None);
-        assert_eq!(AcpAdapter::request_timeout("session/new"), Some(Duration::from_secs(20)));
+        // The loaded-machine failure of 12 December 2026 was `session/new` at
+        // 20 s while a hand-run OpenCode needed 23 s. Start-up steps wait longer.
+        assert_eq!(AcpAdapter::request_timeout("initialize"), Some(Duration::from_secs(120)));
+        assert_eq!(AcpAdapter::request_timeout("session/new"), Some(Duration::from_secs(120)));
+        assert_eq!(AcpAdapter::request_timeout("session/load"), Some(Duration::from_secs(120)));
+        assert_eq!(AcpAdapter::request_timeout("session/set_config_option"), Some(Duration::from_secs(120)));
+        assert_eq!(AcpAdapter::request_timeout("session/cancel"), Some(Duration::from_secs(20)));
         TEST_REQUEST_TIMEOUT_MS.store(300, Ordering::Relaxed);
         let (prompt, other) = (AcpAdapter::request_timeout("session/prompt"), AcpAdapter::request_timeout("session/set_config_option"));
         TEST_REQUEST_TIMEOUT_MS.store(0, Ordering::Relaxed);
         assert_eq!(prompt, None, "no setting gives a turn a timer");
-        assert_eq!(other, Some(Duration::from_millis(300)));
+        assert_eq!(other, Some(Duration::from_millis(300)), "a test still shortens every timed request");
+    }
+
+    #[test]
+    fn a_step_timeout_names_the_protocol_method() {
+        assert_eq!(AdapterError::StepTimedOut("session/new".into()).to_string(), "the session/new step timed out");
     }
 
     #[test]

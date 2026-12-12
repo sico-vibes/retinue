@@ -725,7 +725,8 @@ pub(crate) async fn run_turn(state: AppState, driver: TurnDriver) {
         {
             Ok(result) => result,
             Err(error) => {
-                finish_activation_failure(st, &sid, &turn, &derr("provider_error", &error.to_string(), StatusCode::BAD_GATEWAY)).await;
+                let code = if matches!(&error, retinue_agent_core::AdapterError::Timeout | retinue_agent_core::AdapterError::StepTimedOut(_)) { "timeout" } else { "provider_error" };
+                finish_activation_failure(st, &sid, &turn, &derr(code, &error.to_string(), StatusCode::BAD_GATEWAY)).await;
                 return;
             }
         };
@@ -788,6 +789,9 @@ pub(crate) async fn run_turn(state: AppState, driver: TurnDriver) {
         // Wave 2 (nod idea 4): the plan the bot left on this conversation in an
         // earlier turn, so multi-turn work does not lose its list.
         let plan_context = crate::plan::carried_plan_for_prompt(st, &sid, &turn);
+        // 11 December 2026: a previous turn that ended with a step still running
+        // tells this one, once. The note is metadata (a turn id and safe titles).
+        let background_context = crate::background_work::for_prompt(st, &sid);
         // The Manager's profile and playbook travel in their own per-turn block
         // (never inside `<retinue_team>`), so editing either never changes the
         // instruction hash. A model change instead delivers the one-off
@@ -807,7 +811,7 @@ pub(crate) async fn run_turn(state: AppState, driver: TurnDriver) {
         // sent before now looked like.
         if context_first {
             format!(
-                "{setup_failure}{handover}{recap}{manager}{memory}{recall}{skills}{plan}{reference_context}{reply_context}{command}{annotation_block}{text}",
+                "{setup_failure}{handover}{recap}{manager}{memory}{recall}{skills}{plan}{background}{reference_context}{reply_context}{command}{annotation_block}{text}",
                 handover = handover_context.as_deref().unwrap_or(""),
                 recap = recap_context.as_deref().unwrap_or(""),
                 manager = manager_context.as_deref().unwrap_or(""),
@@ -815,11 +819,12 @@ pub(crate) async fn run_turn(state: AppState, driver: TurnDriver) {
                 recall = recall_context.as_deref().unwrap_or(""),
                 skills = skills_context.as_deref().unwrap_or(""),
                 plan = plan_context.as_deref().unwrap_or(""),
+                background = background_context,
                 command = command_context
             )
         } else {
             format!(
-                "{setup_failure}{annotation_block}{text}{handover}{recap}{manager}{memory}{recall}{skills}{plan}{reference_context}{reply_context}{command}",
+                "{setup_failure}{annotation_block}{text}{handover}{recap}{manager}{memory}{recall}{skills}{plan}{background}{reference_context}{reply_context}{command}",
                 handover = handover_context.as_deref().unwrap_or(""),
                 recap = recap_context.as_deref().unwrap_or(""),
                 manager = manager_context.as_deref().unwrap_or(""),
@@ -827,6 +832,7 @@ pub(crate) async fn run_turn(state: AppState, driver: TurnDriver) {
                 recall = recall_context.as_deref().unwrap_or(""),
                 skills = skills_context.as_deref().unwrap_or(""),
                 plan = plan_context.as_deref().unwrap_or(""),
+                background = background_context,
                 command = command_context
             )
         }
@@ -933,10 +939,21 @@ pub(crate) async fn steer_live(st: &AppState, sid: &str, text: &str, client_mess
     if session_is_deleted(st, sid).await || !session_gate_is_current(st, sid, &gate).await {
         return Err(derr("not_found", "active session not found", StatusCode::NOT_FOUND));
     }
+    // 11 December 2026: a send answers `turnStarted: true` as soon as the turn
+    // is reserved, but the provider is activated asynchronously. A steer that
+    // lands in that window found a turn and no live session and was refused
+    // with "active session not found". It is queued now: the text waits for the
+    // conversation rather than failing, which is what the caller meant anyway.
     let Some(turn_id) = st.active_turns.lock().await.get(sid).cloned() else {
-        return Err(derr("conflict", "Nothing is running to steer.", StatusCode::CONFLICT));
+        return if matches!(session["state"].as_str(), Some("starting" | "working" | "waiting_permission")) {
+            Ok(SteerAttempt::Stale)
+        } else {
+            Err(derr("conflict", "Nothing is running to steer.", StatusCode::CONFLICT))
+        };
     };
-    let active = st.sessions.lock().await.get(sid).cloned().ok_or_else(|| derr("not_found", "active session not found", StatusCode::NOT_FOUND))?;
+    let Some(active) = st.sessions.lock().await.get(sid).cloned() else {
+        return Ok(SteerAttempt::Stale);
+    };
     match active.adapter.steer(&active.handle, SteerRequest { turn_id: turn_id.clone(), text: text.to_owned() }).await {
         Ok(SteerOutcome::Accepted) => {
             let mut meta = json!({"kind":"steer"});
@@ -967,7 +984,7 @@ pub(crate) async fn steer_live(st: &AppState, sid: &str, text: &str, client_mess
 pub(crate) fn steer_dispatch_error(error: retinue_agent_core::AdapterError) -> DispatchError {
     match error {
         retinue_agent_core::AdapterError::Unsupported(message) => derr("unsupported", &message, StatusCode::BAD_REQUEST),
-        retinue_agent_core::AdapterError::Timeout => derr("provider_unavailable", "The provider did not answer the steering request.", StatusCode::BAD_GATEWAY),
+        retinue_agent_core::AdapterError::Timeout | retinue_agent_core::AdapterError::StepTimedOut(_) => derr("provider_unavailable", "The provider did not answer the steering request.", StatusCode::BAD_GATEWAY),
         retinue_agent_core::AdapterError::Process(_) => derr("provider_unavailable", "The provider process is unavailable.", StatusCode::BAD_GATEWAY),
         retinue_agent_core::AdapterError::Rejected(_) => derr("provider_error", "The provider rejected the steering request.", StatusCode::BAD_GATEWAY),
         _ => derr("provider_error", "The provider could not accept the steering request.", StatusCode::BAD_GATEWAY),

@@ -30,7 +30,29 @@ const TIERS: Array<{ value: ExternalTier; name: string; sentence: string; Icon: 
   { value: 'operator', name: 'Operator', sentence: 'Also creates and edits employees, answers approvals and starts work in a new git worktree.', Icon: Wrench },
 ]
 
+export type UsageTool = { tool: string; calls: number; errors: number; failureRate: number; avgMs: number; maxMs: number }
+export type ExternalUsage = { localOnly: true; days: number; calls: number; failures: number; failureRate: number; tools: UsageTool[]; slowest: UsageTool[]; lastAt: string | null }
+
 const text = (value: unknown) => typeof value === 'string' && value ? value : null
+
+/** Accepts only a well-formed, local-only summary from the daemon. */
+export function normalizeExternalUsage(raw: unknown): ExternalUsage | null {
+  if (!raw || typeof raw !== 'object') return null
+  const item = raw as Record<string, unknown>
+  if (item.localOnly !== true || typeof item.calls !== 'number' || !Array.isArray(item.tools)) return null
+  const row = (value: unknown): UsageTool | null => {
+    if (!value || typeof value !== 'object') return null
+    const tool = value as Record<string, unknown>
+    if (typeof tool.tool !== 'string' || typeof tool.calls !== 'number') return null
+    return { tool: tool.tool, calls: tool.calls, errors: Number(tool.errors ?? 0), failureRate: Number(tool.failureRate ?? 0), avgMs: Number(tool.avgMs ?? 0), maxMs: Number(tool.maxMs ?? 0) }
+  }
+  const tools = item.tools.map(row).filter((value): value is UsageTool => value !== null)
+  const slowest = Array.isArray(item.slowest) ? item.slowest.map(row).filter((value): value is UsageTool => value !== null) : []
+  return { localOnly: true, days: Number(item.days ?? 30), calls: item.calls, failures: Number(item.failures ?? 0), failureRate: Number(item.failureRate ?? 0), tools, slowest, lastAt: text(item.lastAt) }
+}
+
+const percent = (rate: number) => `${Math.round(rate * 100)}%`
+const millis = (ms: number) => ms >= 1000 ? `${(ms / 1000).toFixed(ms >= 10_000 ? 0 : 1)} s` : `${Math.round(ms)} ms`
 
 /** Accepts only a well-formed status from the daemon. */
 export function normalizeExternalStatus(raw: unknown): ExternalStatus | null {
@@ -82,6 +104,7 @@ export function ConnectionsPage({ connected }: { connected: boolean }) {
   const [notice, setNotice] = useState<string | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
+  const [usage, setUsage] = useState<ExternalUsage | null>(null)
   const [, setTick] = useState(0)
   useEffect(() => {
     if (!connected) return
@@ -97,6 +120,18 @@ export function ConnectionsPage({ connected }: { connected: boolean }) {
     const timer = window.setInterval(() => setTick((tick) => tick + 1), 30_000)
     return () => { active = false; off?.(); window.clearInterval(timer) }
   }, [connected])
+  // The usage summary is read locally and refreshed when the MCP is used. It
+  // stays visible after the switch is turned off: past calls are still history.
+  useEffect(() => {
+    if (!connected) { setUsage(null); return }
+    let active = true
+    rpc<unknown>('external.usage', { days: 30 })
+      .then((raw) => { if (active) setUsage(normalizeExternalUsage(raw)) })
+      // A summary that cannot be read is not an error the page needs to shout
+      // about; the MCP itself still works and the other rows are the answer.
+      .catch(() => { if (active) setUsage(null) })
+    return () => { active = false }
+  }, [connected, status?.lastCallAt])
   const run = async (method: string, params: Record<string, unknown>, done?: string) => {
     setProblem(null); setNotice(null); setBusy(true)
     try {
@@ -140,6 +175,20 @@ export function ConnectionsPage({ connected }: { connected: boolean }) {
       </>}
     </SettingsGroup>
     {status && <ExternalClients enabled={on} onNotice={setNotice} onProblem={setProblem} />}
+    {usage && <SettingsGroup title="Usage on this computer">
+      <SettingsRow label={`${usage.calls} calls in the last ${usage.days} days`} detail={`${usage.failures} failed (${percent(usage.failureRate)})${usage.lastAt ? ` · last ${usedAgo(usage.lastAt)}` : ''}`} />
+      <SettingsRow stacked label="Slowest tools">
+        {usage.slowest.length === 0
+          ? <p className="settings-row-note">No calls recorded yet.</p>
+          : <table className="mcp-usage-table">
+              <thead><tr><th>Tool</th><th>Calls</th><th>Failed</th><th>Failure rate</th><th>Average</th><th>Slowest</th></tr></thead>
+              <tbody>{usage.slowest.map((row) => <tr key={row.tool}>
+                <td>{row.tool}</td><td>{row.calls}</td><td>{row.errors}</td><td>{percent(row.failureRate)}</td><td>{millis(row.avgMs)}</td><td>{millis(row.maxMs)}</td>
+              </tr>)}</tbody>
+            </table>}
+      </SettingsRow>
+      <p className="settings-row-note">Recorded in Retinue's own database on this computer: tool names, outcomes, durations and conversation ids only. This summary is never uploaded.</p>
+    </SettingsGroup>}
     {on && status && <SettingsGroup title="Other apps">
       <SettingsRow stacked label="Connect another app" detail={status.command ? 'For an MCP app not listed above, run this once in a terminal, or put the same program and arguments in that app’s MCP settings.' : 'The connection program is still being prepared. Check again in a moment.'}>
         {status.command && <div className="connect-command">

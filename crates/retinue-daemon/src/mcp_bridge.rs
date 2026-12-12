@@ -34,8 +34,9 @@ use tokio::{
 const PROTOCOL_VERSION: &str = "2025-06-18";
 /// The team bridge's request timeout.
 const TEAM_TIMEOUT: Duration = Duration::from_secs(60);
-/// The Retinue MCP's request timeout: `wait_for_turn` may wait up to 600 s, plus a margin.
-const EXTERNAL_TIMEOUT: Duration = Duration::from_secs(660);
+/// The Retinue MCP's request timeout: `wait_for_turn` or `wait_for_any` may
+/// wait up to 3600 s, plus a margin.
+const EXTERNAL_TIMEOUT: Duration = Duration::from_secs(3660);
 /// The computer bridge's request timeout: one `exec` may run for 300 s, plus a margin.
 const COMPUTER_TIMEOUT: Duration = Duration::from_secs(330);
 /// The owner's computer's bridge: a card may wait for the owner, and a read or an

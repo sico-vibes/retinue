@@ -26,6 +26,8 @@ mod vault; // 16 November 2026: vault item metadata and the content-free ledger
 mod computer_link; // The linked VPS computer (Harbor): address, switch, token reference
 mod connectors; // Section D: owner-added MCP servers the daemon calls
 mod wave2; // Wave 2 (nod adoption): the per-model failure ledger
+mod mcp_usage; // 11 December 2026: the local, content-free MCP usage log
+pub mod telemetry; // 12 December 2026: the opt-in, content-free telemetry queue
 // 21 November 2026: the full database check, after the ready line, with the marker
 // that keeps a failed file refused until it passes.
 mod integrity;
@@ -2372,6 +2374,7 @@ fn validate_setting_value(k:&str,v:&Value)->Result<(),StorageError>{
     // 28 November 2026 (orchestration, B3/B7): whether the window shows the model's
     // thinking. Off unless the owner turns it on; the value never leaves this machine.
     if k=="chat.showThinking" && !v.is_boolean(){return Err(StorageError::InvalidAgent)}
+    if k=="telemetry.enabled" && !v.is_boolean(){return Err(StorageError::InvalidAgent)}
     if k=="orchestrator.lanes" { validate_lanes(v)?; }
     // 3 December 2026: auto-merge entries name this machine's repositories by path.
     if k=="proposal.autoMerge" && !valid_auto_merge(v){return Err(StorageError::InvalidAgent)}
@@ -2811,7 +2814,7 @@ impl Storage {
         { let c = storage.conn.lock().map_err(|_| StorageError::Poisoned)?; phase1b::ensure_phase1b_schema(&c)?; phase2::ensure_phase2_schema(&c)?; phase4::ensure_phase4_schema(&c)?; phase5::ensure_phase5_schema(&c)?; phase6::ensure_phase6_schema(&c)?; phase8::ensure_phase8_schema(&c)?; phase9::ensure_phase9_schema(&c)?; phase10::ensure_phase10_schema(&c)?; default_agents::ensure_schema(&c)?; ensure_tasks_schema(&c)?; connectors::ensure_connectors_schema(&c)?; ensure_delegation_schema(&c)?; ensure_permission_rules_schema(&c)?; ensure_team_queue_schema(&c)?; ensure_client_message_id_indexes(&c)?; integrity::ensure_schema(&c)?; }
         { let c = storage.conn.lock().map_err(|_| StorageError::Poisoned)?; phase9::ensure_phase9_data(&c)?; }
         { let c = storage.conn.lock().map_err(|_| StorageError::Poisoned)?; channels::ensure_channel_schema(&c)?; }
-        { let c = storage.conn.lock().map_err(|_| StorageError::Poisoned)?; secret_refs::ensure_secret_refs_schema(&c)?; computer_link::ensure_computer_link_schema(&c)?; vault::ensure_vault_schema(&c)?; ensure_acp_table_gates(&c)?; close_open_tool_calls(&c, None)?; wave2::ensure_wave2_schema(&c)?; web_sessions::ensure_web_sessions_schema(&c)?; }
+        { let c = storage.conn.lock().map_err(|_| StorageError::Poisoned)?; secret_refs::ensure_secret_refs_schema(&c)?; computer_link::ensure_computer_link_schema(&c)?; vault::ensure_vault_schema(&c)?; ensure_acp_table_gates(&c)?; close_open_tool_calls(&c, None)?; wave2::ensure_wave2_schema(&c)?; web_sessions::ensure_web_sessions_schema(&c)?; mcp_usage::ensure_mcp_usage_schema(&c)?; telemetry::ensure_telemetry_schema(&c)?; }
         Ok(storage)
     }
     fn migrate_versions(mut conn: Connection, path: Option<&Path>) -> Result<Self, StorageError> {
@@ -4439,6 +4442,26 @@ impl Storage {
     pub fn session_state(&self, id: &str) -> Result<Option<String>, StorageError> {
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         Ok(c.query_row("SELECT state FROM sessions WHERE id=?1", [id], |r| r.get(0)).optional()?)
+    }
+    /// The newest failed turn of a conversation, for `send_message`'s
+    /// `lastFailure`: its id, failure class and the start-up step a timeout
+    /// named. Codes only, never text, and it survives a daemon restart. `None`
+    /// when the newest turn did not fail.
+    pub fn latest_turn_failure(&self, session_id: &str) -> Result<Option<Value>, StorageError> {
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        let row: Option<(String, String, Option<String>, Option<String>)> = c.query_row(
+            "SELECT id, state, COALESCE(failure_class_v2, failure_class), json_extract(data,'$.failureStep') FROM turns WHERE session_id=?1 ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            [session_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        ).optional()?;
+        let Some((turn_id, state, class, step)) = row else { return Ok(None) };
+        // Only the newest turn matters: a later completed work proves the
+        // conversation works again, so an older failure is not reported.
+        if state != "error" || (class.is_none() && step.is_none()) { return Ok(None); }
+        let mut failure = json!({"turnId": turn_id});
+        if let Some(class) = class { failure["class"] = json!(class); }
+        if let Some(step) = step.filter(|step| !step.is_empty()) { failure["step"] = json!(step); }
+        Ok(Some(failure))
     }
     /// The few session fields the recovery hooks decide with. Reading them must
     /// not load the conversation: a turn-end hook asks only what kind of session
@@ -7260,9 +7283,14 @@ impl Storage {
                 },
                 failure_class.filter(|class| matches!(*class, "provider_error" | "permission_denied" | "cancelled" | "timeout" | "budget_stop" | "config_unsupported" | "other")),
                 // `failure_class_v2` has no CHECK constraint, so the classes
-                // added after the original column (`context`, and the
-                // `unauthenticated` class for an expired CLI sign-in) live here.
-                failure_class.filter(|class| matches!(*class, "context" | "unauthenticated"))
+                // added after the original column (`context`, the
+                // `unauthenticated` class for an expired CLI sign-in,
+                // `provider_unavailable` for a coding agent that never started,
+                // and `process_error` for one that stopped) live here. A class
+                // missing from these lists used to be silently written as NULL,
+                // which is why a failed turn said only "The turn could not be
+                // completed." even though the daemon knew why (11 December 2026).
+                failure_class.filter(|class| matches!(*class, "context" | "unauthenticated" | "provider_unavailable" | "process_error"))
             ],
         )?;
         if matches!(state, "completed" | "error" | "cancelled") {
@@ -8093,7 +8121,7 @@ impl Storage {
             v["partial"] = json!(true);
             return Ok(v);
         }
-        let mut turns=query_jsons(c,"SELECT json_object('id',t.id,'state',t.state,'createdAt',t.created_at,'completedAt',t.completed_at,'recoveryHandled',json(CASE WHEN json_extract(t.data,'$.recoveryHandled')=1 THEN 'true' ELSE 'false' END),'failureClass',COALESCE(t.failure_class_v2,t.failure_class),'failureMessage',CASE COALESCE(t.failure_class_v2,t.failure_class) WHEN 'context' THEN 'Context window is full. Start a new conversation.' WHEN 'timeout' THEN 'The provider stopped making progress before the turn completed.' WHEN 'permission_denied' THEN 'A required permission was denied.' WHEN 'cancelled' THEN 'The turn was cancelled.' WHEN 'budget_stop' THEN 'The turn stopped because an applicable budget was reached.' WHEN 'config_unsupported' THEN 'Requested execution settings were unsupported.' WHEN 'provider_error' THEN 'The provider reported a turn error.' WHEN 'other' THEN 'The turn could not be completed.' ELSE NULL END,'delivery',json_extract(t.data,'$.delivery'),'plan',json(json_extract(t.data,'$.plan'))) FROM turns t WHERE t.session_id=?1 ORDER BY t.created_at",id)?;
+        let mut turns=query_jsons(c,"SELECT json_object('id',t.id,'state',t.state,'createdAt',t.created_at,'completedAt',t.completed_at,'recoveryHandled',json(CASE WHEN json_extract(t.data,'$.recoveryHandled')=1 THEN 'true' ELSE 'false' END),'failureClass',COALESCE(t.failure_class_v2,t.failure_class),'failureStep',json_extract(t.data,'$.failureStep'),'failureMessage',CASE COALESCE(t.failure_class_v2,t.failure_class) WHEN 'context' THEN 'Context window is full. Start a new conversation.' WHEN 'timeout' THEN 'The provider stopped making progress before the turn completed.' WHEN 'permission_denied' THEN 'A required permission was denied.' WHEN 'cancelled' THEN 'The turn was cancelled.' WHEN 'budget_stop' THEN 'The turn stopped because an applicable budget was reached.' WHEN 'config_unsupported' THEN 'Requested execution settings were unsupported.' WHEN 'provider_error' THEN 'The provider reported a turn error.' WHEN 'process_error' THEN 'The coding agent''s process stopped before the turn completed.' WHEN 'other' THEN 'The turn could not be completed.' ELSE NULL END,'delivery',json_extract(t.data,'$.delivery'),'plan',json(json_extract(t.data,'$.plan'))) FROM turns t WHERE t.session_id=?1 ORDER BY t.created_at",id)?;
         // A failed turn's detail, one turn at a time with the turn id as a bound
         // value. Written as a correlated subquery inside the statement above,
         // SQLite cannot seek the partial `idx_app_events_turn_error` index for it
@@ -8103,6 +8131,9 @@ impl Storage {
         // 10 ms (2026-11-01). The same lookup with the id bound uses the index
         // (SEARCH … USING INDEX) and costs about 0.01 ms.
         {
+            // The failed turn's detail comes from its newest `turn.error`; the
+            // start-up step a timeout named is on the turn row itself (12
+            // December 2026), so a waiter sees it even before that event lands.
             let mut detail = c.prepare("SELECT json_extract(payload,'$.detail') FROM app_events WHERE event_type='turn.error' AND json_valid(payload) AND json_extract(payload,'$.turnId')=?1 ORDER BY sequence DESC LIMIT 1")?;
             for turn in turns.iter_mut() {
                 let turn_id = turn["id"].as_str().unwrap_or("").to_owned();
@@ -8113,6 +8144,7 @@ impl Storage {
                     Some(text) => serde_json::from_str(&text).unwrap_or(Value::String(text)),
                     None => Value::Null,
                 };
+                if turn["failureStep"].as_str().is_some_and(|step| step.is_empty()) { turn["failureStep"] = Value::Null; }
             }
         }
         let msgs=query_jsons(c,SESSION_MESSAGES_SQL,id)?;
@@ -11177,17 +11209,36 @@ mod tests {
         db.create_session("session", "runtime", "codex", ".", "Turn DTO").unwrap();
         db.create_turn("failed", "session").unwrap();
         db.update_turn_outcome("failed", "error", Some("timeout")).unwrap();
-        db.push_event("turn.error", &json!({"sessionId":"session","turnId":"failed","detail":"429 rate limit exceeded"})).unwrap();
+        db.merge_turn_data("failed", &json!({"failureStep":"session/new"})).unwrap();
+        db.push_event("turn.error", &json!({"sessionId":"session","turnId":"failed","detail":"the session/new step timed out"})).unwrap();
         db.create_turn("successful", "session").unwrap();
         db.update_turn_outcome("successful", "completed", None).unwrap();
         let turns = db.session_detail("session").unwrap()["turns"].as_array().unwrap().clone();
         let failed = turns.iter().find(|turn| turn["id"] == "failed").unwrap();
         assert_eq!(failed["failureClass"], "timeout");
         assert_eq!(failed["failureMessage"], "The provider stopped making progress before the turn completed.");
-        assert_eq!(failed["detail"], "429 rate limit exceeded");
+        assert_eq!(failed["detail"], "the session/new step timed out");
+        assert_eq!(failed["failureStep"], "session/new", "the timed-out step travels with the turn");
         let successful = turns.iter().find(|turn| turn["id"] == "successful").unwrap();
         assert!(successful["failureClass"].is_null());
         assert!(successful["failureMessage"].is_null());
+    }
+
+    #[test]
+    fn the_newest_failed_turn_is_the_only_one_send_message_reports() {
+        let db = Storage::open_in_memory().unwrap();
+        db.create_session("failure-session", "runtime", "codex", ".", "Failure").unwrap();
+        db.create_turn("failure-turn", "failure-session").unwrap();
+        db.update_turn_outcome("failure-turn", "error", Some("timeout")).unwrap();
+        db.merge_turn_data("failure-turn", &json!({"failureStep":"session/new"})).unwrap();
+        let failure = db.latest_turn_failure("failure-session").unwrap().expect("the failed turn");
+        assert_eq!(failure["turnId"], "failure-turn");
+        assert_eq!(failure["class"], "timeout");
+        assert_eq!(failure["step"], "session/new");
+        // A later completed turn means the newest turn did not fail.
+        db.create_turn("later-turn", "failure-session").unwrap();
+        db.update_turn_outcome("later-turn", "completed", None).unwrap();
+        assert!(db.latest_turn_failure("failure-session").unwrap().is_none());
     }
 
     #[test]
@@ -11199,12 +11250,14 @@ mod tests {
         db.create_session("detail-session", "runtime", "codex", ".", "Turn detail").unwrap();
         db.create_turn("first-turn", "detail-session").unwrap();
         db.update_turn_outcome("first-turn", "error", Some("provider_error")).unwrap();
+        db.merge_turn_data("first-turn", &json!({"failureStep":"session/new"})).unwrap();
         db.push_event("turn.error", &json!({"sessionId":"detail-session","turnId":"first-turn","detail":"first"})).unwrap();
         db.push_event("turn.error", &json!({"sessionId":"detail-session","turnId":"first-turn","detail":"second"})).unwrap();
         db.create_turn("object-turn", "detail-session").unwrap();
         db.push_event("turn.error", &json!({"sessionId":"detail-session","turnId":"object-turn","detail":{"kind":"rate_limit","retryAfter":30}})).unwrap();
         let turns = db.session_detail("detail-session").unwrap()["turns"].as_array().unwrap().clone();
         assert_eq!(turns.iter().find(|turn| turn["id"] == "first-turn").unwrap()["detail"], "second", "the newest error wins");
+        assert_eq!(turns.iter().find(|turn| turn["id"] == "first-turn").unwrap()["failureStep"], "session/new");
         assert_eq!(turns.iter().find(|turn| turn["id"] == "object-turn").unwrap()["detail"], json!({"kind":"rate_limit","retryAfter":30}), "a structured detail keeps its shape");
     }
 

@@ -4,6 +4,20 @@ Checks and test harnesses, toolchains, CI, the docs build, releases and the site
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-12 · Gates · A full daemon suite on a loaded machine fails timing-sensitive tests that pass alone
+
+- **Symptom:** a full `cargo test -p retinue-daemon` with `C:\b5-target` to itself reported **1572 passed, 6 failed** in 942.7 s while other lanes ran cargo, vitest and browser processes. The failures were four `machines_tests` (a take-over that never finished), `phase2a_tests::a_thousand_small_deltas_become_a_few_commits_and_the_row_is_their_concatenation` (9 commits inside a 40 ms window), and `signin_tests::the_code_goes_to_stdin_and_success_waits_for_the_probe` (the fake login reached `failed`/`not_signed_in`).
+- **Cause:** the tests measure short windows and child-process timing (git take-overs, 40 ms coalescing, a fake sign-in CLI). At 100% CPU those windows stretch past their assertions; none is a code regression.
+- **Avoid:** rerun each failure alone from the already-built binary, no cargo rebuild and no shared target:
+  `& C:\b5-target\debug\deps\retinued-<hash>.exe machines_tests::<name> --exact --test-threads=1`.
+  All six passed alone (64.7 s, 93.9 s, 38.5 s, 9.6 s, 0.39 s, 2.5 s). Report both numbers: the full run and the single runs. This is a different contamination from the 11 December entry (two cargo suites on one target); both belong in a gate report.
+
+## 2026-12-11 · Gates · Two cargo test suites on one CARGO_TARGET_DIR contaminate each other's filesystem tests
+
+- **Symptom:** a full `cargo test -p retinue-daemon` reported 11 `machines_tests`/handoff failures ("the take-over never finished", `origin.git` does not appear to be a git repository, a missing identity) while another process's `cargo test ... --no-fail-fast` ran against the same `C:\b5-target`. The same tests pass alone, and the first full run (with the target to itself) had only 3 unrelated git/setup flakes that also pass alone.
+- **Cause:** both suites spawn git against temporary repositories under `%TEMP%` and rebuild/link the same test executables; the overlap also produced `LNK1104: cannot open file ...retinued-...exe` when one suite was running the binary the other tried to relink.
+- **Avoid:** one cargo invocation per target directory at a time. Check `Get-CimInstance Win32_Process -Filter "Name='cargo.exe'"` before a full suite; a lane that owns `C:\b5-target` should ask the other process to finish or use its own target. Treat a contaminated full run as no evidence either way; re-run alone.
+
 ## 2026-12-04 · Gates · A shell fixture written with CRLF passes on Windows and fails only on CI's Linux job
 
 - **Symptom:** five `signin_tests` failed on CI's `linux` job only (the flow went `failed`/`not_signed_in` at once); every Windows gate was green, so it showed up only after the push, blocking the release build's `require-ci`.

@@ -738,6 +738,21 @@ fn preview_word(word: &str) -> String {
     format!("{lead}{}{tail}", reduced_path(&body))
 }
 
+/// A short tool row title safe for an outside reader (11 December 2026): the
+/// same host-path reduction a phone's work log already gets, no secret-shaped
+/// text, and a bounded length. It is the one place the MCP and a linked machine
+/// title a tool row, so the two cannot drift.
+pub(crate) fn safe_tool_title(title: &str) -> String {
+    let reduced = reduced_preview(title.trim());
+    if reduced.is_empty() {
+        return "Tool".into();
+    }
+    if retinue_security::contains_secret_marker(&reduced) {
+        return "(hidden)".into();
+    }
+    reduced.chars().take(160).collect()
+}
+
 /// The final segment of a path, for names that identify a file only.
 fn file_name_of(path: &str) -> String {
     match path_segments(path).last() {

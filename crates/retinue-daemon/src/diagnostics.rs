@@ -421,6 +421,13 @@ async fn collect(st: &AppState) -> Result<Vec<Entry>, DispatchError> {
         name: "events.json".to_string(),
         bytes: pretty(&events_document(st)?),
     });
+    // 11 December 2026: the local MCP usage log. Tool names, outcomes, error
+    // classes, durations and conversation ids; never a prompt, an argument, a
+    // path or tool output.
+    entries.push(Entry {
+        name: "mcp-usage.json".to_string(),
+        bytes: pretty(&mcp_usage_document(st)),
+    });
     if let Some(dir) = data_dir_of(st) {
         for (name, bytes) in log_files(&log_dir(&dir)) {
             // Belt and braces: an old file written before the filter existed is
@@ -449,6 +456,7 @@ fn readme() -> String {
         "environment.json  the Retinue version, the operating system and the coding agents found with their versions",
         "settings.json     your Retinue settings with secrets removed",
         "events.json       the last app events with message text, command text and recap text removed",
+        "mcp-usage.json    how often each MCP tool was called, its failures and durations; no content",
         "logs/             the most recent daemon and desktop log lines",
         "",
         "Privacy: the logs and this export never contain message or prompt text, recap text, command text,",
@@ -493,6 +501,14 @@ fn environment_document(runtimes: &[Value]) -> Value {
 fn settings_document(st: &AppState) -> Value {
     let settings = st.db.settings().unwrap_or_else(|_| json!({}));
     scrub_settings(&settings)
+}
+
+/// The MCP usage summary and its newest rows. Every field is metadata; the
+/// storage module cannot hold message text, an argument, a path or output.
+fn mcp_usage_document(st: &AppState) -> Value {
+    let summary = st.db.mcp_usage_summary(90).unwrap_or_else(|_| json!({"localOnly": true, "calls": 0}));
+    let recent = st.db.mcp_usage_recent(200).unwrap_or_default();
+    json!({"generatedAt": timestamp(), "summary": summary, "recent": recent})
 }
 
 fn events_document(st: &AppState) -> Result<Value, DispatchError> {
