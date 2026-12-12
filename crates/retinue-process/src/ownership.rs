@@ -460,7 +460,7 @@ mod platform {
             // no children left under its pid: any found there belong to an
             // unrelated process the pid was reused for. Walk only a root that is
             // still the recorded process.
-            if !identity(root.pid).is_some_and(|now| now.start_time == root.start_time) {
+            if identity(root.pid).is_none_or(|now| now.start_time != root.start_time) {
                 continue;
             }
             let mut held = HashSet::from([root.pid]);
