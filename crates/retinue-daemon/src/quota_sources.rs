@@ -1,27 +1,83 @@
-use crate::quota::{normalize_claude_quota, normalize_opencode_go_quota, ProviderQuota};
+use crate::quota::{
+    normalize_antigravity_quota, normalize_claude_quota, normalize_grok_quota,
+    normalize_opencode_go_quota, ProviderQuota,
+};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::{
     env, fs,
     path::{Path, PathBuf},
+    process::Stdio,
     time::Duration,
 };
 use zeroize::Zeroize;
 
 const CLAUDE_USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
+const CLAUDE_USAGE_QUERY: &str = "cedar_ember=1&skip_spend=1";
+const CLAUDE_RESET_CREDITS_URL: &str = "https://api.anthropic.com/api/organizations";
+const CLAUDE_PROGRAM: &str = "cedar_ember";
 const OPENCODE_GO_USAGE_URL: &str = "https://opencode.ai/zen/go/v1/usage";
 const MAX_CREDENTIAL_FILE_BYTES: u64 = 1024 * 1024;
+const MAX_COMMAND_STDERR_BYTES: usize = 4096;
+const USAGE_COMMAND_TIMEOUT: Duration = Duration::from_secs(20);
 /// Integration ids that carry the Zen/Go API key, most specific first.
 const OPENCODE_KEY_INTEGRATION_IDS: [&str; 2] = ["opencode-go", "opencode"];
+/// The environment a named account relies on. Only these names are read from
+/// the process environment; nothing else is copied.
+const ACCOUNT_ENVIRONMENT_KEYS: [&str; 8] = [
+    "USERPROFILE",
+    "HOME",
+    "XDG_DATA_HOME",
+    "XDG_CONFIG_HOME",
+    "OPENCODE_DB",
+    "CLAUDE_CONFIG_DIR",
+    "CODEX_HOME",
+    "OPENCODE_API_KEY",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceFailure {
     NoCredentials,
+    /// The CLI's own answer said nobody is signed in.
+    SignedOut,
     Unauthorized,
     NoSubscription,
     Unavailable,
     Protocol,
+}
+
+/// The environment lookup for one read: the process environment's account
+/// paths, with a named account's folder laid over them.
+pub fn process_environment() -> Vec<(String, String)> {
+    ACCOUNT_ENVIRONMENT_KEYS
+        .into_iter()
+        .filter_map(|name| {
+            env::var_os(name).map(|value| (name.to_owned(), value.to_string_lossy().into_owned()))
+        })
+        .collect()
+}
+
+fn environment_value<'a>(environment: &'a [(String, String)], key: &str) -> Option<&'a str> {
+    environment
+        .iter()
+        .rev()
+        .find(|(name, _)| name == key)
+        .map(|(_, value)| value.as_str())
+}
+
+/// Lays a named account's folder over the process environment; a later value
+/// wins, and the account's own folder always wins.
+pub fn environment_with_overrides(
+    base: Vec<(String, String)>,
+    overrides: Vec<(String, String)>,
+) -> Vec<(String, String)> {
+    let mut merged = base;
+    for (name, value) in overrides {
+        merged.retain(|(existing, _)| existing != &name);
+        merged.push((name, value));
+    }
+    merged
 }
 
 #[derive(Deserialize)]
@@ -36,6 +92,18 @@ struct ClaudeOAuthCredentials {
     access_token: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct ClaudeConfigFile {
+    #[serde(rename = "oauthAccount")]
+    oauth_account: Option<ClaudeOAuthAccount>,
+}
+
+#[derive(Deserialize)]
+struct ClaudeOAuthAccount {
+    #[serde(rename = "organizationUuid")]
+    organization_uuid: Option<String>,
+}
+
 fn parse_claude_access_token(raw: &str) -> Option<String> {
     let value: ClaudeCredentialsFile = serde_json::from_str(raw).ok()?;
     let mut token = value.oauth?.access_token?;
@@ -48,11 +116,19 @@ fn parse_claude_access_token(raw: &str) -> Option<String> {
     Some(trimmed)
 }
 
+fn claude_home(home: &Path, config_dir: Option<&Path>) -> PathBuf {
+    config_dir.map(Path::to_path_buf).unwrap_or_else(|| home.join(".claude"))
+}
+
 fn claude_credentials_path(home: &Path, config_dir: Option<&Path>) -> PathBuf {
-    config_dir
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| home.join(".claude"))
-        .join(".credentials.json")
+    claude_home(home, config_dir).join(".credentials.json")
+}
+
+fn claude_account_config_path(home: &Path, config_dir: Option<&Path>) -> PathBuf {
+    match config_dir {
+        Some(dir) => dir.join(".claude.json"),
+        None => home.join(".claude.json"),
+    }
 }
 
 fn read_claude_access_token_at(path: &Path) -> Result<String, SourceFailure> {
@@ -66,22 +142,41 @@ fn read_claude_access_token_at(path: &Path) -> Result<String, SourceFailure> {
     token.ok_or(SourceFailure::NoCredentials)
 }
 
-fn current_claude_access_token() -> Result<String, SourceFailure> {
-    let home = env::var_os("USERPROFILE")
-        .or_else(|| env::var_os("HOME"))
+/// Reads the token from the account's own folder (`CLAUDE_CONFIG_DIR`), or the
+/// CLI's default folder when the environment names none.
+fn claude_access_token(environment: &[(String, String)]) -> Result<String, SourceFailure> {
+    let home = environment_value(environment, "USERPROFILE")
+        .or_else(|| environment_value(environment, "HOME"))
         .map(PathBuf::from)
         .ok_or(SourceFailure::NoCredentials)?;
-    let config_dir = env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from);
+    let config_dir = environment_value(environment, "CLAUDE_CONFIG_DIR").map(PathBuf::from);
     read_claude_access_token_at(&claude_credentials_path(&home, config_dir.as_deref()))
 }
 
+/// The organization id lives in `.claude.json`; only that one field is read.
+fn claude_organization_id(environment: &[(String, String)]) -> Result<String, SourceFailure> {
+    let home = environment_value(environment, "USERPROFILE")
+        .or_else(|| environment_value(environment, "HOME"))
+        .map(PathBuf::from)
+        .ok_or(SourceFailure::NoCredentials)?;
+    let config_dir = environment_value(environment, "CLAUDE_CONFIG_DIR").map(PathBuf::from);
+    let path = claude_account_config_path(&home, config_dir.as_deref());
+    let metadata = fs::metadata(&path).map_err(|_| SourceFailure::NoCredentials)?;
+    if metadata.len() > MAX_CREDENTIAL_FILE_BYTES {
+        return Err(SourceFailure::Protocol);
+    }
+    let raw = fs::read_to_string(path).map_err(|_| SourceFailure::NoCredentials)?;
+    let config: ClaudeConfigFile = serde_json::from_str(&raw).map_err(|_| SourceFailure::Protocol)?;
+    config
+        .oauth_account
+        .and_then(|account| account.organization_uuid)
+        .map(|id| id.trim().to_owned())
+        .filter(|id| !id.is_empty() && id.len() <= 80 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+        .ok_or(SourceFailure::NoCredentials)
+}
+
 fn opencode_data_dir(environment: &[(String, String)]) -> Option<PathBuf> {
-    let value = |key: &str| {
-        environment
-            .iter()
-            .find(|(name, _)| name == key)
-            .map(|(_, value)| value.as_str())
-    };
+    let value = |key: &str| environment_value(environment, key);
     if let Some(path) = value("XDG_DATA_HOME").filter(|value| !value.is_empty()) {
         return Some(PathBuf::from(path).join("opencode"));
     }
@@ -170,12 +265,7 @@ fn key_from_auth_file(path: &Path) -> Option<String> {
 }
 
 fn opencode_db_paths(environment: &[(String, String)]) -> Vec<PathBuf> {
-    let value = |key: &str| {
-        environment
-            .iter()
-            .find(|(name, _)| name == key)
-            .map(|(_, value)| value.as_str())
-    };
+    let value = |key: &str| environment_value(environment, key);
     if let Some(path) = value("OPENCODE_DB").filter(|value| !value.is_empty()) {
         return vec![PathBuf::from(path)];
     }
@@ -252,42 +342,23 @@ fn resolve_opencode_saved_go_key(environment: &[(String, String)]) -> Option<Str
     None
 }
 
-#[cfg(test)]
 fn resolve_opencode_go_key(environment: &[(String, String)]) -> Option<String> {
-    if let Some(key) = environment
-        .iter()
-        .find(|(name, value)| name == "OPENCODE_API_KEY" && !value.trim().is_empty())
-        .map(|(_, value)| value.trim().to_owned())
+    if let Some(key) = environment_value(environment, "OPENCODE_API_KEY")
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+        .map(str::to_owned)
     {
         return Some(key);
     }
     resolve_opencode_saved_go_key(environment)
 }
 
-fn current_opencode_go_key() -> Result<String, SourceFailure> {
-    let environment = ["USERPROFILE", "HOME", "XDG_DATA_HOME", "OPENCODE_DB"]
-        .into_iter()
-        .filter_map(|name| {
-            env::var_os(name).map(|value| (name.to_owned(), value.to_string_lossy().into_owned()))
-        })
-        .collect::<Vec<_>>();
-    let mut api_key = env::var("OPENCODE_API_KEY").ok();
-    if let Some(key) = api_key
-        .as_deref()
-        .map(str::trim)
-        .filter(|key| !key.is_empty())
-    {
-        let resolved = key.to_owned();
-        api_key.zeroize();
-        return Ok(resolved);
-    }
-    api_key.zeroize();
-    resolve_opencode_saved_go_key(&environment).ok_or(SourceFailure::NoCredentials)
-}
-
 fn client() -> Result<reqwest::Client, SourceFailure> {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
+        // The credential goes to its provider's own host and nowhere else; a
+        // process proxy must not become a second destination.
+        .no_proxy()
         .build()
         .map_err(|_| SourceFailure::Unavailable)
 }
@@ -311,6 +382,15 @@ fn usage_request(
     request.build().map_err(|_| SourceFailure::Unavailable)
 }
 
+fn claude_usage_request(
+    client: &reqwest::Client,
+    base: &str,
+    bearer: &str,
+) -> Result<reqwest::Request, SourceFailure> {
+    let url = format!("{base}?{CLAUDE_USAGE_QUERY}");
+    usage_request(client, &url, bearer, true)
+}
+
 fn decode_usage_response(
     status: reqwest::StatusCode,
     body: &[u8],
@@ -328,74 +408,305 @@ fn decode_usage_response(
 
 async fn get_json(
     client: &reqwest::Client,
-    url: &str,
-    bearer: &str,
-    claude: bool,
+    request: Result<reqwest::Request, SourceFailure>,
+    bearer: &mut String,
 ) -> Result<Value, SourceFailure> {
-    let response = client
-        .execute(usage_request(client, url, bearer, claude)?)
-        .await
-        .map_err(|_| SourceFailure::Unavailable)?;
+    let request = match request {
+        Ok(request) => request,
+        Err(failure) => {
+            bearer.zeroize();
+            return Err(failure);
+        }
+    };
+    let response = client.execute(request).await;
+    bearer.zeroize();
+    let response = response.map_err(|_| SourceFailure::Unavailable)?;
     let status = response.status();
     let body = response
         .bytes()
         .await
         .map_err(|_| SourceFailure::Unavailable)?;
-    decode_usage_response(status, &body, claude)
+    decode_usage_response(status, &body, true)
 }
 
-pub async fn fetch_claude_quota(
-    runtime_id: String,
-    fetched_at: String,
-) -> Result<ProviderQuota, SourceFailure> {
-    fetch_claude_quota_from(
-        &runtime_id,
-        &fetched_at,
-        current_claude_access_token()?,
-        CLAUDE_USAGE_URL,
-    )
-    .await
-}
-
-async fn fetch_claude_quota_from(
+async fn fetch_claude_from(
     runtime_id: &str,
+    account_id: &str,
     fetched_at: &str,
     token: String,
     url: &str,
 ) -> Result<ProviderQuota, SourceFailure> {
     let client = client()?;
     let mut token = token;
-    let response = get_json(&client, url, &token, true).await;
-    token.zeroize();
+    let response = get_json(&client, claude_usage_request(&client, url, &token), &mut token).await;
     let response = response?;
-    normalize_claude_quota(runtime_id, &response, fetched_at).ok_or(SourceFailure::Protocol)
+    normalize_claude_quota(runtime_id, account_id, &response, fetched_at)
+        .ok_or(SourceFailure::Protocol)
+}
+
+pub async fn fetch_claude_quota(
+    runtime_id: String,
+    account_id: String,
+    environment: Vec<(String, String)>,
+    fetched_at: String,
+) -> Result<ProviderQuota, SourceFailure> {
+    fetch_claude_from(
+        &runtime_id,
+        &account_id,
+        &fetched_at,
+        claude_access_token(&environment)?,
+        CLAUDE_USAGE_URL,
+    )
+    .await
 }
 
 pub async fn fetch_opencode_go_quota(
     runtime_id: String,
+    account_id: String,
+    environment: Vec<(String, String)>,
     fetched_at: String,
 ) -> Result<ProviderQuota, SourceFailure> {
-    fetch_opencode_go_quota_from(
+    fetch_opencode_from(
         &runtime_id,
+        &account_id,
         &fetched_at,
-        current_opencode_go_key()?,
+        resolve_opencode_go_key(&environment).ok_or(SourceFailure::NoCredentials)?,
         OPENCODE_GO_USAGE_URL,
     )
     .await
 }
 
-async fn fetch_opencode_go_quota_from(
+async fn fetch_opencode_from(
     runtime_id: &str,
+    account_id: &str,
     fetched_at: &str,
     key: String,
     url: &str,
 ) -> Result<ProviderQuota, SourceFailure> {
     let client = client()?;
     let mut key = key;
-    let response = get_json(&client, url, &key, false).await;
+    let request = usage_request(&client, url, &key, false);
+    let request = match request {
+        Ok(request) => request,
+        Err(failure) => {
+            key.zeroize();
+            return Err(failure);
+        }
+    };
+    let response = client.execute(request).await;
     key.zeroize();
-    let response = response?;
-    normalize_opencode_go_quota(runtime_id, &response, fetched_at).ok_or(SourceFailure::Protocol)
+    let response = response.map_err(|_| SourceFailure::Unavailable)?;
+    let status = response.status();
+    let body = response
+        .bytes()
+        .await
+        .map_err(|_| SourceFailure::Unavailable)?;
+    let decoded = decode_usage_response(status, &body, false)?;
+    normalize_opencode_go_quota(runtime_id, account_id, &decoded, fetched_at)
+        .ok_or(SourceFailure::Protocol)
+}
+
+/// The bare CLI's `usage --json`. The runtime row may carry an npm shim's
+/// script before the provider's ACP arguments; those arguments are dropped and
+/// `usage --json` is appended, so `node .../agy.js usage --json` runs, not
+/// `agy acp usage --json`.
+pub(crate) fn usage_command(provider: &str, executable: &Path, launch_args: &[String]) -> tokio::process::Command {
+    let mut args = launch_args.to_vec();
+    let acp = retinue_runtime::acp_launch_args(provider);
+    if !acp.is_empty()
+        && args.len() >= acp.len()
+        && args[args.len() - acp.len()..]
+            .iter()
+            .map(String::as_str)
+            .eq(acp.iter().copied())
+    {
+        args.truncate(args.len() - acp.len());
+    }
+    args.push("usage".into());
+    args.push("--json".into());
+    let mut command = tokio::process::Command::new(executable);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        // CREATE_NO_WINDOW: the usage read never flashes a console window.
+        command.creation_flags(0x0800_0000);
+    }
+    if provider == "antigravity" {
+        // The sign-in probe's own quieting: no updater, no browser.
+        command
+            .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
+            .env("NO_BROWSER", "true");
+    }
+    command
+}
+
+/// Runs the CLI's own `usage --json` and reads only its JSON. A non-zero exit
+/// or a "not signed in" answer is `signed_out`; nothing else in stderr is
+/// parsed, and no stderr text is stored or logged.
+async fn run_usage_json(provider: &str, executable: &Path, launch_args: &[String]) -> Result<Value, SourceFailure> {
+    let mut command = usage_command(provider, executable, launch_args);
+    let output = tokio::time::timeout(USAGE_COMMAND_TIMEOUT, command.output())
+        .await
+        .map_err(|_| SourceFailure::Unavailable)?
+        .map_err(|_| SourceFailure::Unavailable)?;
+    if !output.status.success() {
+        let mut stderr = String::from_utf8_lossy(&output.stderr)
+            .chars()
+            .take(MAX_COMMAND_STDERR_BYTES)
+            .collect::<String>()
+            .to_ascii_lowercase();
+        let signed_out = stderr.contains("not signed in") || stderr.contains("please sign in");
+        stderr.zeroize();
+        return Err(if signed_out {
+            SourceFailure::SignedOut
+        } else {
+            SourceFailure::Unavailable
+        });
+    }
+    serde_json::from_slice(&output.stdout).map_err(|_| SourceFailure::Protocol)
+}
+
+pub async fn fetch_grok_quota(
+    runtime_id: String,
+    account_id: String,
+    executable: PathBuf,
+    launch_args: Vec<String>,
+    fetched_at: String,
+) -> Result<ProviderQuota, SourceFailure> {
+    let response = run_usage_json("grok", &executable, &launch_args).await?;
+    normalize_grok_quota(&runtime_id, &account_id, &response, &fetched_at)
+        .ok_or(SourceFailure::Protocol)
+}
+
+pub async fn fetch_antigravity_quota(
+    runtime_id: String,
+    account_id: String,
+    executable: PathBuf,
+    launch_args: Vec<String>,
+    fetched_at: String,
+) -> Result<ProviderQuota, SourceFailure> {
+    let response = run_usage_json("antigravity", &executable, &launch_args).await?;
+    normalize_antigravity_quota(&runtime_id, &account_id, &response, &fetched_at)
+        .ok_or(SourceFailure::Protocol)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResetSpendOutcome {
+    Reset,
+    NothingToReset,
+    NoCredit,
+    AlreadyRedeemed,
+    RateLimited,
+    CoolingDown,
+    Unconfirmed,
+}
+
+impl ResetSpendOutcome {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Reset => "reset",
+            Self::NothingToReset => "nothingToReset",
+            Self::NoCredit => "noCredit",
+            Self::AlreadyRedeemed => "alreadyRedeemed",
+            Self::RateLimited => "rateLimited",
+            Self::CoolingDown => "coolingDown",
+            Self::Unconfirmed => "unconfirmed",
+        }
+    }
+}
+
+fn valid_claude_credit_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 40
+        && value
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+}
+
+fn valid_request_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 64
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// T3 Code `consumeClaudeResetCredit`
+/// (`apps/server/src/provider/claudeResetCredits.ts:260-320`): one POST to
+/// Anthropic's own reset endpoint, with the same bearer the usage bar reads.
+/// The organization id is the only field taken from `.claude.json`.
+pub async fn consume_claude_reset_credit(
+    environment: &[(String, String)],
+    credit_id: &str,
+    request_id: &str,
+) -> Result<ResetSpendOutcome, SourceFailure> {
+    if !valid_claude_credit_id(credit_id) || !valid_request_id(request_id) {
+        return Err(SourceFailure::Protocol);
+    }
+    let mut token = claude_access_token(environment)?;
+    let organization = claude_organization_id(environment);
+    let organization = match organization {
+        Ok(organization) => organization,
+        Err(failure) => {
+            token.zeroize();
+            return Err(failure);
+        }
+    };
+    let url = format!(
+        "{CLAUDE_RESET_CREDITS_URL}/{organization}/reset_rate_limits"
+    );
+    let body = json!({
+        "program": CLAUDE_PROGRAM,
+        "grant_id": credit_id,
+        "request_id": request_id,
+    });
+    let client = client()?;
+    let request = client
+        .post(&url)
+        .bearer_auth(&token)
+        .header(reqwest::header::ACCEPT, "application/json")
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .header("anthropic-beta", "oauth-2025-04-20")
+        .header(reqwest::header::USER_AGENT, "claude-code/2.1.0")
+        .body(body.to_string())
+        .build()
+        .map_err(|_| SourceFailure::Unavailable);
+    let request = match request {
+        Ok(request) => request,
+        Err(failure) => {
+            token.zeroize();
+            return Err(failure);
+        }
+    };
+    let response = tokio::time::timeout(Duration::from_secs(25), client.execute(request)).await;
+    token.zeroize();
+    let response = response
+        .map_err(|_| SourceFailure::Unavailable)?
+        .map_err(|_| SourceFailure::Unavailable)?;
+    match response.status().as_u16() {
+        429 => return Ok(ResetSpendOutcome::RateLimited),
+        401 | 403 => return Err(SourceFailure::SignedOut),
+        status if !(200..300).contains(&status) => return Err(SourceFailure::Unavailable),
+        _ => {}
+    }
+    let body = response
+        .bytes()
+        .await
+        .map_err(|_| SourceFailure::Unavailable)?;
+    let decoded: Value = serde_json::from_slice(&body).map_err(|_| SourceFailure::Protocol)?;
+    match decoded["result"].as_str() {
+        Some("reset") => Ok(ResetSpendOutcome::Reset),
+        Some("not_limited") => Ok(ResetSpendOutcome::NothingToReset),
+        Some("already_used") => Ok(ResetSpendOutcome::AlreadyRedeemed),
+        Some("ineligible") => Ok(ResetSpendOutcome::NoCredit),
+        Some("cooldown") => Ok(ResetSpendOutcome::CoolingDown),
+        Some("unavailable") => Ok(ResetSpendOutcome::Unconfirmed),
+        _ => Err(SourceFailure::Protocol),
+    }
 }
 
 #[cfg(test)]
@@ -437,6 +748,33 @@ mod tests {
         assert_eq!(
             read_claude_access_token_at(&path),
             Err(SourceFailure::NoCredentials)
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_named_account_claude_folder_wins_over_the_process_environment() {
+        let dir = temp_dir("claude-account");
+        let default_home = dir.join("home");
+        let account = dir.join("accounts").join("acct");
+        fs::create_dir_all(&account).unwrap();
+        fs::write(
+            account.join(".credentials.json"),
+            r#"{"claudeAiOauth":{"accessToken":"account-token"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            account.join(".claude.json"),
+            r#"{"oauthAccount":{"organizationUuid":"org-123"}}"#,
+        )
+        .unwrap();
+        let mut environment = vec![("USERPROFILE".into(), default_home.to_string_lossy().into_owned())];
+        environment.push(("CLAUDE_CONFIG_DIR".into(), account.to_string_lossy().into_owned()));
+        assert_eq!(claude_access_token(&environment).unwrap(), "account-token");
+        assert_eq!(claude_organization_id(&environment).unwrap(), "org-123");
+        assert_eq!(
+            claude_account_config_path(Path::new("C:/Users/u"), Some(Path::new("D:/claude-config"))),
+            Path::new("D:/claude-config/.claude.json")
         );
         let _ = fs::remove_dir_all(dir);
     }
@@ -608,10 +946,12 @@ mod tests {
     }
 
     #[test]
-    fn provider_http_requests_and_fake_responses_are_normalized_without_secrets() {
+    fn provider_http_requests_point_only_at_the_provider_and_keep_the_token_in_its_header() {
         let secret = "test-go-secret-never-emit";
         let client = reqwest::Client::new();
         let go_request = usage_request(&client, OPENCODE_GO_USAGE_URL, secret, false).unwrap();
+        assert_eq!(go_request.url().scheme(), "https");
+        assert_eq!(go_request.url().host_str(), Some("opencode.ai"));
         assert_eq!(
             go_request.headers()[reqwest::header::AUTHORIZATION],
             format!("Bearer {secret}")
@@ -620,7 +960,11 @@ mod tests {
             go_request.headers()[reqwest::header::ACCEPT],
             "application/json"
         );
-        let claude_request = usage_request(&client, CLAUDE_USAGE_URL, secret, true).unwrap();
+        let claude_request = claude_usage_request(&client, CLAUDE_USAGE_URL, secret).unwrap();
+        assert_eq!(claude_request.url().scheme(), "https");
+        assert_eq!(claude_request.url().host_str(), Some("api.anthropic.com"));
+        assert_eq!(claude_request.url().path(), "/api/oauth/usage");
+        assert_eq!(claude_request.url().query(), Some("cedar_ember=1&skip_spend=1"));
         assert_eq!(
             claude_request.headers()[reqwest::header::AUTHORIZATION],
             format!("Bearer {secret}")
@@ -633,7 +977,7 @@ mod tests {
         let go_body = br#"{"usage":{"rolling":{"status":"ok","percent":34,"resetsAt":"2026-10-06T14:00:00Z"}}}"#;
         let go = decode_usage_response(reqwest::StatusCode::OK, go_body, false).unwrap();
         assert_eq!(
-            normalize_opencode_go_quota("rt", &go, "now")
+            normalize_opencode_go_quota("rt", "", &go, "now")
                 .unwrap()
                 .limits[0]
                 .primary
@@ -646,7 +990,7 @@ mod tests {
             br#"{"five_hour":{"utilization":34.0,"resets_at":"2026-10-06T14:00:00Z"}}"#;
         let claude = decode_usage_response(reqwest::StatusCode::OK, claude_body, true).unwrap();
         assert_eq!(
-            normalize_claude_quota("rt", &claude, "now").unwrap().limits[0]
+            normalize_claude_quota("rt", "", &claude, "now").unwrap().limits[0]
                 .primary
                 .as_ref()
                 .unwrap()
@@ -688,5 +1032,52 @@ mod tests {
         );
         assert!(!format!("{:?}", SourceFailure::Unauthorized).contains(secret));
         assert!(!format!("{:?}", SourceFailure::NoSubscription).contains("body-secret"));
+    }
+
+    #[tokio::test]
+    async fn both_usage_reads_reach_only_the_local_mock_and_never_emit_the_token() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let secret = "local-mock-token-never-emit";
+        let body = r#"{"five_hour":{"utilization":34.0,"resets_at":"2026-10-06T14:00:00Z"},"cedar_ember":{"eligible":true,"next_grant_id":"g1","grants":[{"id":"g1","resets_left":1,"usable_now":true,"type":"session"}]}}"#;
+        let respond = move |body: &'static str| async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buffer = vec![0u8; 8192];
+            let read = socket.read(&mut buffer).await.unwrap();
+            let request = String::from_utf8_lossy(&buffer[..read]).to_string();
+            assert!(request.starts_with("GET /api/oauth/usage?cedar_ember=1&skip_spend=1 "), "{request}");
+            assert!(request.to_ascii_lowercase().contains(&format!("authorization: bearer {secret}")));
+            let response = format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            socket.write_all(response.as_bytes()).await.unwrap();
+        };
+        let server = tokio::spawn(respond(body));
+        let url = format!("http://{address}/api/oauth/usage");
+        let quota = fetch_claude_from("rt", "acct", "now", secret.into(), &url).await.unwrap();
+        server.await.unwrap();
+        assert_eq!(quota.account_id, "acct");
+        assert_eq!(quota.reset_credits.as_ref().unwrap().available_count, 1);
+        let serialized = format!("{quota:?}");
+        assert!(!serialized.contains(secret));
+
+        let go_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let go_address = go_listener.local_addr().unwrap();
+        let go_secret = "local-mock-go-key-never-emit";
+        let go_server = tokio::spawn(async move {
+            let (mut socket, _) = go_listener.accept().await.unwrap();
+            let mut buffer = vec![0u8; 8192];
+            let read = socket.read(&mut buffer).await.unwrap();
+            let request = String::from_utf8_lossy(&buffer[..read]).to_string();
+            assert!(request.starts_with("GET /zen/go/v1/usage "), "{request}");
+            assert!(request.to_ascii_lowercase().contains(&format!("authorization: bearer {go_secret}")));
+            let payload = br#"{"usage":{"rolling":{"status":"ok","percent":21}}}"#;
+            let response = format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", payload.len(), String::from_utf8_lossy(payload));
+            socket.write_all(response.as_bytes()).await.unwrap();
+        });
+        let go_url = format!("http://{go_address}/zen/go/v1/usage");
+        let go = fetch_opencode_from("rt", "acct", "now", go_secret.into(), &go_url).await.unwrap();
+        go_server.await.unwrap();
+        assert_eq!(go.windows[0].used_percent, 21);
+        assert!(!format!("{go:?}").contains(go_secret));
     }
 }

@@ -207,8 +207,15 @@ fn limit_still_ahead(summary: &Value) -> bool {
 /// unread or stale quota never blocks a suggestion.
 fn near_limit(st: &AppState, summary: &Value) -> bool {
     let provider = summary["provider"].as_str().unwrap_or("");
+    // Usage follows the account: a bot on a named account is judged by that
+    // account's reading, not by the default account's.
+    let account = summary["agentId"]
+        .as_str()
+        .and_then(|id| st.db.agent_get(id).ok())
+        .and_then(|agent| agent["accountId"].as_str().map(str::to_owned))
+        .unwrap_or_default();
     let Ok(snapshots) = st.db.quota_snapshots() else { return false };
-    let Some(row) = snapshots.iter().find(|row| row["provider"].as_str() == Some(provider)) else { return false };
+    let Some(row) = snapshots.iter().find(|row| row["provider"].as_str() == Some(provider) && row["accountId"].as_str().unwrap_or("") == account) else { return false };
     let snapshot = &row["snapshot"];
     if snapshot["ordinaryUsageAllowed"] == false { return true; }
     snapshot["limits"].as_array().is_some_and(|limits| limits.iter().any(|limit| {

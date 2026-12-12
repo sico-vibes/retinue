@@ -899,6 +899,73 @@ fn ensure_read_indexes(c: &Connection) -> Result<(), StorageError> {
     Ok(())
 }
 
+/// 11 December 2026: usage snapshots follow the account. A bar read from a
+/// named account's folder must not overwrite the default account's bar, so the
+/// key becomes `(provider, account_id)`. Additive and idempotent like the other
+/// `ensure_*` functions: an older table is rebuilt once, its rows kept as the
+/// default account's.
+fn ensure_quota_account_schema(c: &mut Connection) -> Result<(), StorageError> {
+    let table: bool = c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='quota_snapshots')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !table {
+        return Ok(());
+    }
+    let account_pk: i64 = c
+        .query_row(
+            "SELECT pk FROM pragma_table_info('quota_snapshots') WHERE name='account_id'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or(0);
+    if account_pk > 0 {
+        return Ok(());
+    }
+    let has_account: bool = c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('quota_snapshots') WHERE name='account_id')",
+        [],
+        |r| r.get(0),
+    )?;
+    let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    tx.execute_batch(
+        "DROP TABLE IF EXISTS quota_snapshots_v13;
+         CREATE TABLE quota_snapshots_v13(
+            provider TEXT NOT NULL,
+            account_id TEXT NOT NULL DEFAULT '',
+            runtime_id TEXT NOT NULL,
+            snapshot_json TEXT CHECK(snapshot_json IS NULL OR json_valid(snapshot_json)),
+            fetched_at TEXT,
+            last_attempt_at TEXT NOT NULL,
+            failure_count INTEGER NOT NULL DEFAULT 0 CHECK(failure_count>=0),
+            retry_after TEXT,
+            last_error TEXT,
+            PRIMARY KEY(provider, account_id)
+         );",
+    )?;
+    if has_account {
+        tx.execute(
+            "INSERT INTO quota_snapshots_v13(provider,account_id,runtime_id,snapshot_json,fetched_at,last_attempt_at,failure_count,retry_after,last_error)
+             SELECT provider,account_id,runtime_id,snapshot_json,fetched_at,last_attempt_at,failure_count,retry_after,last_error FROM quota_snapshots",
+            [],
+        )?;
+    } else {
+        tx.execute(
+            "INSERT INTO quota_snapshots_v13(provider,account_id,runtime_id,snapshot_json,fetched_at,last_attempt_at,failure_count,retry_after,last_error)
+             SELECT provider,'',runtime_id,snapshot_json,fetched_at,last_attempt_at,failure_count,retry_after,last_error FROM quota_snapshots",
+            [],
+        )?;
+    }
+    tx.execute_batch(
+        "DROP TABLE quota_snapshots;
+         ALTER TABLE quota_snapshots_v13 RENAME TO quota_snapshots;",
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
 /// Shared skills pool schema (FIX32). Additive and idempotent like the other
 /// `ensure_*` functions, so it runs on every open without a `user_version`
 /// bump. `skills` is the one pool every bot shares; `skill_agent_settings`
@@ -3195,7 +3262,8 @@ impl Storage {
     /// the file is settled: a reader opened before a migration would serve the
     /// old schema. A file database gets them; an in-memory one does not, because
     /// a second connection would see an empty database.
-    fn finish(conn: Connection, path: Option<&Path>) -> Result<Self, StorageError> {
+    fn finish(mut conn: Connection, path: Option<&Path>) -> Result<Self, StorageError> {
+        ensure_quota_account_schema(&mut conn)?;
         let (snapshot_reader, read_conn, detail_conn) = match path {
             Some(path) => (Some(Mutex::new(open_reader(path)?)), Some(Mutex::new(open_reader(path)?)), Some(Mutex::new(open_reader(path)?))),
             None => (None, None, None),
@@ -3249,50 +3317,52 @@ impl Storage {
     }
     pub fn quota_snapshots(&self) -> Result<Vec<Value>, StorageError> {
         let conn = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
-        let mut query = conn.prepare("SELECT provider,runtime_id,snapshot_json,fetched_at,last_attempt_at,failure_count,retry_after,last_error FROM quota_snapshots ORDER BY provider")?;
+        let mut query = conn.prepare("SELECT provider,account_id,runtime_id,snapshot_json,fetched_at,last_attempt_at,failure_count,retry_after,last_error FROM quota_snapshots ORDER BY provider,account_id")?;
         let rows = query.query_map([], |row| {
-            let snapshot: Option<String> = row.get(2)?;
-            let snapshot = snapshot.map(|value| serde_json::from_str::<Value>(&value)).transpose().map_err(|error| rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, Box::new(error)))?;
+            let snapshot: Option<String> = row.get(3)?;
+            let snapshot = snapshot.map(|value| serde_json::from_str::<Value>(&value)).transpose().map_err(|error| rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(error)))?;
             Ok(json!({
                 "provider": row.get::<_, String>(0)?,
-                "runtimeId": row.get::<_, String>(1)?,
+                "accountId": row.get::<_, String>(1)?,
+                "runtimeId": row.get::<_, String>(2)?,
                 "snapshot": snapshot,
-                "fetchedAt": row.get::<_, Option<String>>(3)?,
-                "lastAttemptAt": row.get::<_, String>(4)?,
-                "failureCount": row.get::<_, u32>(5)?,
-                "retryAfter": row.get::<_, Option<String>>(6)?,
-                "lastError": row.get::<_, Option<String>>(7)?,
+                "fetchedAt": row.get::<_, Option<String>>(4)?,
+                "lastAttemptAt": row.get::<_, String>(5)?,
+                "failureCount": row.get::<_, u32>(6)?,
+                "retryAfter": row.get::<_, Option<String>>(7)?,
+                "lastError": row.get::<_, Option<String>>(8)?,
             }))
         })?.collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
     }
-    pub fn save_quota_snapshot(&self, provider: &str, runtime_id: &str, snapshot: &Value, fetched_at: &str) -> Result<(), StorageError> {
+    pub fn save_quota_snapshot(&self, provider: &str, account_id: &str, runtime_id: &str, snapshot: &Value, fetched_at: &str) -> Result<(), StorageError> {
         if snapshot.is_null() || !snapshot.is_object() { return Err(StorageError::InvalidAnalytics); }
         let conn = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         conn.execute(
-            "INSERT INTO quota_snapshots(provider,runtime_id,snapshot_json,fetched_at,last_attempt_at,failure_count,retry_after,last_error) VALUES(?1,?2,?3,?4,?4,0,NULL,NULL) ON CONFLICT(provider) DO UPDATE SET runtime_id=excluded.runtime_id,snapshot_json=excluded.snapshot_json,fetched_at=excluded.fetched_at,last_attempt_at=excluded.last_attempt_at,failure_count=0,retry_after=NULL,last_error=NULL",
-            params![provider, runtime_id, snapshot.to_string(), fetched_at],
+            "INSERT INTO quota_snapshots(provider,account_id,runtime_id,snapshot_json,fetched_at,last_attempt_at,failure_count,retry_after,last_error) VALUES(?1,?2,?3,?4,?5,?5,0,NULL,NULL) ON CONFLICT(provider,account_id) DO UPDATE SET runtime_id=excluded.runtime_id,snapshot_json=excluded.snapshot_json,fetched_at=excluded.fetched_at,last_attempt_at=excluded.last_attempt_at,failure_count=0,retry_after=NULL,last_error=NULL",
+            params![provider, account_id, runtime_id, snapshot.to_string(), fetched_at],
         )?;
         Ok(())
     }
-    pub fn record_quota_failure(&self, provider: &str, runtime_id: &str, attempted_at: &str, failure_count: u32, retry_after: &str, error_code: &str) -> Result<(), StorageError> {
-        if !["timeout", "unavailable", "protocol", "other", "no_credentials", "unauthorized", "no_subscription"].contains(&error_code) { return Err(StorageError::InvalidAnalytics); }
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_quota_failure(&self, provider: &str, account_id: &str, runtime_id: &str, attempted_at: &str, failure_count: u32, retry_after: &str, error_code: &str) -> Result<(), StorageError> {
+        if !["timeout", "unavailable", "protocol", "other", "no_credentials", "signed_out", "unauthorized", "no_subscription"].contains(&error_code) { return Err(StorageError::InvalidAnalytics); }
         let conn = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         conn.execute(
-            "INSERT INTO quota_snapshots(provider,runtime_id,snapshot_json,fetched_at,last_attempt_at,failure_count,retry_after,last_error) VALUES(?1,?2,NULL,NULL,?3,?4,?5,?6) ON CONFLICT(provider) DO UPDATE SET last_attempt_at=excluded.last_attempt_at,failure_count=excluded.failure_count,retry_after=excluded.retry_after,last_error=excluded.last_error",
-            params![provider, runtime_id, attempted_at, failure_count, retry_after, error_code],
+            "INSERT INTO quota_snapshots(provider,account_id,runtime_id,snapshot_json,fetched_at,last_attempt_at,failure_count,retry_after,last_error) VALUES(?1,?2,?3,NULL,NULL,?4,?5,?6,?7) ON CONFLICT(provider,account_id) DO UPDATE SET last_attempt_at=excluded.last_attempt_at,failure_count=excluded.failure_count,retry_after=excluded.retry_after,last_error=excluded.last_error",
+            params![provider, account_id, runtime_id, attempted_at, failure_count, retry_after, error_code],
         )?;
         Ok(())
     }
     /// The owner has not allowed the sign-in read, so this provider keeps no
     /// snapshot: drop any cached bar and record why it is missing, so nothing
     /// stale shows and the reason is `read_off`.
-    pub fn clear_quota_snapshot(&self, provider: &str, runtime_id: &str, attempted_at: &str, error_code: &str) -> Result<(), StorageError> {
+    pub fn clear_quota_snapshot(&self, provider: &str, account_id: &str, runtime_id: &str, attempted_at: &str, error_code: &str) -> Result<(), StorageError> {
         if error_code != "read_off" { return Err(StorageError::InvalidAnalytics); }
         let conn = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         conn.execute(
-            "INSERT INTO quota_snapshots(provider,runtime_id,snapshot_json,fetched_at,last_attempt_at,failure_count,retry_after,last_error) VALUES(?1,?2,NULL,NULL,?3,0,NULL,?4) ON CONFLICT(provider) DO UPDATE SET runtime_id=excluded.runtime_id,snapshot_json=NULL,fetched_at=NULL,last_attempt_at=excluded.last_attempt_at,failure_count=0,retry_after=NULL,last_error=excluded.last_error",
-            params![provider, runtime_id, attempted_at, error_code],
+            "INSERT INTO quota_snapshots(provider,account_id,runtime_id,snapshot_json,fetched_at,last_attempt_at,failure_count,retry_after,last_error) VALUES(?1,?2,?3,NULL,NULL,?4,0,NULL,?5) ON CONFLICT(provider,account_id) DO UPDATE SET runtime_id=excluded.runtime_id,snapshot_json=NULL,fetched_at=NULL,last_attempt_at=excluded.last_attempt_at,failure_count=0,retry_after=NULL,last_error=excluded.last_error",
+            params![provider, account_id, runtime_id, attempted_at, error_code],
         )?;
         Ok(())
     }
@@ -10432,13 +10502,68 @@ mod tests {
         {
             let db = Storage::open(&path).unwrap();
             let first = json!({"provider":"codex","status":"available","limits":[]});
-            db.save_quota_snapshot("codex", "rt-codex", &first, "2026-01-03T00:00:00Z").unwrap();
-            db.record_quota_failure("codex", "rt-codex", "2026-01-03T00:05:00Z", 1, "2026-01-03T00:05:10Z", "timeout").unwrap();
+            db.save_quota_snapshot("codex", "", "rt-codex", &first, "2026-01-03T00:00:00Z").unwrap();
+            db.record_quota_failure("codex", "", "rt-codex", "2026-01-03T00:05:00Z", 1, "2026-01-03T00:05:10Z", "timeout").unwrap();
             let cache = db.quota_snapshots().unwrap();
             assert_eq!(cache[0]["snapshot"], first);
             assert_eq!(cache[0]["fetchedAt"], "2026-01-03T00:00:00Z");
             assert_eq!(cache[0]["failureCount"], 1);
             assert_eq!(cache[0]["lastError"], "timeout");
+        }
+        let _ = fs::remove_dir_all(root);
+    }
+    #[test]
+    fn quota_snapshots_are_kept_per_account_and_an_old_table_is_rebuilt() {
+        let root = std::env::temp_dir().join(format!("retinue-quota-account-{}", Uuid::new_v4()));
+        let path = root.join("usage.db");
+        fs::create_dir_all(&root).unwrap();
+        {
+            let db = Storage::open(&path).unwrap();
+            let snapshot = json!({"provider":"claude","limits":[]});
+            db.save_quota_snapshot("claude", "", "rt-claude", &snapshot, "2026-12-11T00:00:00Z").unwrap();
+            db.save_quota_snapshot("claude", "acct-1", "rt-claude", &snapshot, "2026-12-11T00:01:00Z").unwrap();
+            db.record_quota_failure("grok", "", "rt-grok", "2026-12-11T00:02:00Z", 1, "2026-12-11T00:02:10Z", "signed_out").unwrap();
+        }
+        {
+            let db = Storage::open(&path).unwrap();
+            let rows = db.quota_snapshots().unwrap();
+            let claude: Vec<&Value> = rows.iter().filter(|row| row["provider"] == "claude").collect();
+            assert_eq!(claude.len(), 2, "the default and the named account keep separate bars");
+            assert_eq!(claude[0]["accountId"], "");
+            assert_eq!(claude[1]["accountId"], "acct-1");
+            assert_eq!(rows.iter().find(|row| row["provider"] == "grok").unwrap()["lastError"], "signed_out");
+        }
+        // The 11 December 2026 shape: an older single-key table is rebuilt once,
+        // its row kept as the default account's, not discarded.
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "DROP TABLE quota_snapshots;
+                 CREATE TABLE quota_snapshots(
+                    provider TEXT PRIMARY KEY NOT NULL,
+                    runtime_id TEXT NOT NULL,
+                    snapshot_json TEXT,
+                    fetched_at TEXT,
+                    last_attempt_at TEXT NOT NULL,
+                    failure_count INTEGER NOT NULL DEFAULT 0,
+                    retry_after TEXT,
+                    last_error TEXT
+                 );
+                 INSERT INTO quota_snapshots(provider,runtime_id,snapshot_json,fetched_at,last_attempt_at,failure_count,last_error)
+                 VALUES('codex','rt-codex','{\"provider\":\"codex\"}','2026-12-10T00:00:00Z','2026-12-10T00:00:00Z',0,NULL);",
+            ).unwrap();
+        }
+        {
+            let db = Storage::open(&path).unwrap();
+            let rows = db.quota_snapshots().unwrap();
+            let codex = rows.iter().find(|row| row["provider"] == "codex").unwrap();
+            assert_eq!(codex["accountId"], "", "the old row becomes the default account's");
+            assert_eq!(codex["snapshot"]["provider"], "codex");
+            let conn = Connection::open(&path).unwrap();
+            let account_pk: i64 = conn
+                .query_row("SELECT pk FROM pragma_table_info('quota_snapshots') WHERE name='account_id'", [], |row| row.get(0))
+                .unwrap();
+            assert!(account_pk > 0, "the rebuilt table keys on (provider, account_id)");
         }
         let _ = fs::remove_dir_all(root);
     }
