@@ -3350,12 +3350,16 @@ function fixtureUpdateInfo(channel: UpdateChannel): UpdateInfo {
 function fixtureUpdatesState(): UpdatesState {
   const mode = flags().get('updates') ?? 'up_to_date'
   const channel = fixtureUpdateChannel()
+  // `?update=` seeds the shell's phase; a downloading, ready or installing phase
+  // means the same check found an update, so Settings and the install agree with it.
+  const phase = flags().get('update')
+  const phaseOffersUpdate = phase === 'downloading' || phase === 'ready' || phase === 'installing'
   return {
     currentVersion: '0.1.0',
     channel,
     autoCheck: flags().get('autoCheck') !== '0',
     lastCheckedAt: mode === 'idle' ? null : '2026-10-02T08:00:00.000Z',
-    available: mode === 'available' || mode === 'progress' ? fixtureUpdateInfo(channel) : null,
+    available: mode === 'available' || mode === 'progress' || phaseOffersUpdate ? fixtureUpdateInfo(channel) : null,
     devBuild: mode === 'dev',
     storeBuild: mode === 'store',
   }
@@ -3405,7 +3409,9 @@ export async function updatesCheck() {
 
 export async function updatesInstall() {
   if (!previewUpdates.available) throw new Error('no_update')
+  const version = previewUpdates.available.version
   const known = flags().get('updateProgress') !== 'unknown'
+  const pushState = (state: UpdatePhaseState) => { for (const handler of updateStateHandlers) handler(state) }
   const steps: UpdateProgress[] = known
     ? [
       { phase: 'downloading', downloadedBytes: 256, totalBytes: 1024 },
@@ -3416,8 +3422,17 @@ export async function updatesInstall() {
       { phase: 'downloading', downloadedBytes: 256, totalBytes: null },
       { phase: 'installing', downloadedBytes: 256, totalBytes: null },
     ]
+  // The pill and its popover follow the same shell state the real updater pushes.
+  pushState({ phase: 'downloading', version, downloadedBytes: 0, totalBytes: known ? 1024 : null, message: null })
   for (const step of steps) {
     for (const handler of updateProgressHandlers) handler({ ...step })
+    pushState({
+      phase: step.phase,
+      version,
+      downloadedBytes: step.downloadedBytes ?? null,
+      totalBytes: step.totalBytes ?? null,
+      message: null,
+    })
     await new Promise((resolve) => setTimeout(resolve, 280))
   }
 }

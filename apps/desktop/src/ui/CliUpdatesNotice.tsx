@@ -1,16 +1,25 @@
-// Coding-agent updates in the top-right header, beside the app-update badge (owner,
-// 10 December 2026): a compact button showing the count and provider logos opens a
-// top-right popover listing each agent ("Codex 0.130.0 → 0.133.1"), per-row Update,
-// Update all, live per-row progress, blocked reasons in the daemon's own words, and
-// Settings → Agents. The daemon owns the check and installs (`runtime.updates.*` and
-// `runtime.install.*`); this only shows what it reports.
+// One update control in the top-right header (owner, 12 December 2026, after
+// Antigravity's "Restart to Update" pill and T3 Code's update control). It mirrors
+// T3's one control with a status and a popover (apps/web/src/components/sidebar/
+// SidebarUpdatePill.tsx) and VS Code's single title-bar update indicator whose
+// restart asks first (microsoft/vscode PR #318825). A single pill shows the app's
+// tile, the coding agents' logos, a count and the state (Update, Updating, Update
+// failed, Updated). It opens one popover holding the app update (Restart to
+// update) and each agent ("Codex 0.130.0 → 0.133.1"), per-row Update, Update all,
+// live progress, blocked reasons in the daemon's own words, and Settings. The
+// daemon owns the agent check and installs (`runtime.updates.*` and
+// `runtime.install.*`); the shell owns the app update. This only shows what they report.
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, ChevronDown, TriangleAlert, X } from 'lucide-react'
+import { Check, ChevronDown, RotateCw, TriangleAlert, X } from 'lucide-react'
 import { listenForDaemonEvents, rpc } from '../tauri'
 import { useDialogAccessibility } from './dialogFocus'
-import { UpdateBar, useCompactUpdateBadge } from './UpdateBadge'
+import { useUpdatePhase, UpdateBar, useCompactUpdateBadge, type UpdateOutcome, UPDATED_NOTICE_MS } from './updatePhase'
+import { UpdateDialog } from './UpdateDialog'
+import { describeUpdatePhase, UPDATE_INCOMPLETE_MESSAGE } from '../updatesContract'
 import { ProviderLogo } from './providerBrand'
+import retinueTileDark from '../assets/brand/retinue-tile-dark.png'
+import retinueTileLight from '../assets/brand/retinue-tile-light.png'
 import './cliUpdates.css'
 
 export interface CliUpdate {
@@ -37,6 +46,17 @@ const isActivePhase = (phase: RowRun['phase']) => phase === 'queued' || phase ==
 
 function isCompanionWindow() {
   try { return new URLSearchParams(window.location.search).has('companion') } catch { return false }
+}
+
+type AppUpdateBridge = {
+  updatesInstall?: () => Promise<void>
+  updatesCheck?: () => Promise<unknown>
+  listenForUpdateOutcome?: (handler: (outcome: UpdateOutcome) => void) => Promise<() => void>
+}
+
+/** The shell's updater bridge is optional, so tests and the preview can omit it. */
+async function appUpdateBridge(): Promise<AppUpdateBridge> {
+  try { return (await import('../tauri')) as AppUpdateBridge } catch { return {} }
 }
 
 /** The notice stays away once dismissed, until a version it has not shown appears. */
@@ -90,6 +110,13 @@ function countLabel(count: number): string {
   return count === 1 ? '1 agent update' : `${count} agent updates`
 }
 
+/** One heading for the one popover: the app, the agents, or both. */
+function popoverTitle(appVisible: boolean, count: number, appOutcome: UpdateOutcome | null): string {
+  if (appVisible) return count ? `Retinue and ${countLabel(count)}` : 'Retinue update'
+  if (count === 0 && appOutcome) return appOutcome.kind === 'updated' ? 'Update finished' : 'Update did not finish'
+  return countLabel(count)
+}
+
 function usePopoverAnchor(triggerRef: RefObject<HTMLButtonElement | null>, open: boolean): { top: number; right: number } {
   const [anchor, setAnchor] = useState({ top: 52, right: 12 })
   useLayoutEffect(() => {
@@ -119,11 +146,17 @@ function CliUpdatesPopover({
   runs,
   running,
   finish,
+  appPhase,
+  appOutcome,
+  appEnabled,
   onClose,
   onDismiss,
   onUpdateOne,
   onUpdateAll,
   onOpenAgents,
+  onOpenUpdates,
+  onAppAsk,
+  onAppRetry,
 }: {
   id: string
   triggerRef: RefObject<HTMLButtonElement | null>
@@ -131,11 +164,17 @@ function CliUpdatesPopover({
   runs: Record<string, RowRun>
   running: boolean
   finish: string | null
+  appPhase: ReturnType<typeof useUpdatePhase>
+  appOutcome: UpdateOutcome | null
+  appEnabled: boolean
   onClose: () => void
   onDismiss: () => void
   onUpdateOne: (update: CliUpdate) => void
   onUpdateAll: () => void
   onOpenAgents: () => void
+  onOpenUpdates?: () => void
+  onAppAsk: () => void
+  onAppRetry: () => void
 }) {
   const { ref, close } = useDialogAccessibility(onClose)
   const anchor = usePopoverAnchor(triggerRef, true)
@@ -154,15 +193,42 @@ function CliUpdatesPopover({
   const ready = updates.filter(installable)
   const needsOk = updates.some((update) => update.blocked === 'needs_consent')
   const openAgents = () => { onClose(); onOpenAgents() }
+  const appVisible = appEnabled && (appPhase.phase === 'downloading' || appPhase.phase === 'ready' || appPhase.phase === 'installing' || appPhase.phase === 'error')
+  const canDismiss = updates.length > 0 && !running && !appVisible
+  const appLine = describeUpdatePhase(appPhase)
+  const appPercent = appLine.percent
+
+  const appSection = appVisible ? <section className="update-app" data-update-app={appPhase.phase} aria-label="Retinue update">
+    <div className="update-app-main">
+      <span className="update-app-mark" aria-hidden="true"><img className="theme-on-dark" src={retinueTileDark} alt="" /><img className="theme-on-light" src={retinueTileLight} alt="" /></span>
+      <div className="update-app-copy">
+        <strong>Retinue</strong>
+        <span className="update-app-version">{appPhase.version ?? 'the next version'}</span>
+      </div>
+      {appPhase.phase === 'ready' && <button type="button" className="primary-button small update-app-action" data-update-app-action disabled={running} title={running ? 'Wait for the agent updates to finish' : undefined} onClick={onAppAsk}><RotateCw size={13} aria-hidden="true" />Restart to update</button>}
+      {appPhase.phase === 'error' && <button type="button" className="secondary-button small update-app-action" data-update-app-action onClick={onAppRetry}>Try again</button>}
+      {appPhase.phase === 'installing' && <span className="update-app-state" role="status"><RotateCw size={12} className="update-badge-spin" aria-hidden="true" />Restarting…</span>}
+    </div>
+    {appPhase.phase === 'downloading' && <div className="update-app-progress" role="status">
+      <span>Downloading update</span>
+      <UpdateBar percent={appPercent} className="update-app-bar" />
+      {appPercent != null && <small>{appPercent}%</small>}
+    </div>}
+    {appPhase.phase === 'error' && <small className="update-app-note is-failed">The update did not finish. Retinue is unchanged.</small>}
+  </section> : null
+
+  const outcomeSection = !appVisible && appOutcome ? <p className={`update-app-outcome${appOutcome.kind === 'incomplete' ? ' is-failed' : ''}`} role="status">{appOutcome.kind === 'updated' ? `Updated to ${appOutcome.to}.` : UPDATE_INCOMPLETE_MESSAGE} {onOpenUpdates && <button type="button" className="cli-updates-settings-link" onClick={() => { onClose(); onOpenUpdates() }}>Details</button>}</p> : null
 
   return createPortal(<div className="cli-updates-popover-layer" style={{ top: anchor.top, right: anchor.right }}>
-    <section ref={ref} id={id} className="cli-updates-popover" role="dialog" aria-label="Coding agent updates" data-cli-updates-popover tabIndex={-1}>
+    <section ref={ref} id={id} className="cli-updates-popover" role="dialog" aria-label="Updates" data-cli-updates-popover tabIndex={-1}>
       <header className="cli-updates-head">
-        <strong>{countLabel(updates.length)}</strong>
-        {running
-          ? <button type="button" className="cli-updates-close" aria-label="Close" title="Close" onClick={close}><X size={13} aria-hidden="true" /></button>
-          : <button type="button" className="cli-updates-close" aria-label="Dismiss until a newer version" title="Hide until a newer version comes out" onClick={onDismiss}><X size={13} aria-hidden="true" /></button>}
+        <strong>{popoverTitle(appVisible, updates.length, appOutcome)}</strong>
+        {canDismiss
+          ? <button type="button" className="cli-updates-close" aria-label="Dismiss until a newer version" title="Hide until a newer version comes out" onClick={onDismiss}><X size={13} aria-hidden="true" /></button>
+          : <button type="button" className="cli-updates-close" aria-label="Close" title="Close" onClick={close}><X size={13} aria-hidden="true" /></button>}
       </header>
+      {appSection}
+      {outcomeSection}
       <ul className="cli-updates-list">
         {updates.map((update) => {
           const run = runs[update.provider]
@@ -201,18 +267,23 @@ function CliUpdatesPopover({
       </ul>
       {finish && <p className="cli-updates-finish-line" role="status">{finish}</p>}
       <footer className="cli-updates-footer">
-        <button type="button" className="cli-updates-settings-link" data-cli-updates-settings onClick={openAgents}>Settings → Agents</button>
+        <div className="cli-updates-links">
+          {updates.length > 0 && <button type="button" className="cli-updates-settings-link" data-cli-updates-settings onClick={openAgents}>Settings → Agents</button>}
+          {onOpenUpdates && <button type="button" className="cli-updates-settings-link" data-cli-updates-app-settings onClick={() => { onClose(); onOpenUpdates() }}>Settings → Updates</button>}
+        </div>
         <div className="cli-updates-actions">
-          {/* Nothing runs yet, but one asks for the owner's OK: Review is the main action then. */}
-          {needsOk && !running && <button type="button" className={ready.length === 0 ? 'primary-button small' : 'ghost-button small'} data-cli-updates-review data-dialog-initial-focus={ready.length === 0 ? '' : undefined} onClick={openAgents}>Review</button>}
-          {(ready.length > 0 || running || !needsOk) && <button type="button" className="primary-button small" data-cli-updates-all data-dialog-initial-focus={ready.length > 0 ? '' : undefined} disabled={running || ready.length === 0} onClick={onUpdateAll}>{running ? 'Updating…' : updateButtonLabel(updates)}</button>}
+          {updates.length > 0 && <>
+            {/* Nothing runs yet, but one asks for the owner's OK: Review is the main action then. */}
+            {needsOk && !running && <button type="button" className={ready.length === 0 ? 'primary-button small' : 'ghost-button small'} data-cli-updates-review data-dialog-initial-focus={ready.length === 0 ? '' : undefined} onClick={openAgents}>Review</button>}
+            {(ready.length > 0 || running || !needsOk) && <button type="button" className="primary-button small" data-cli-updates-all data-dialog-initial-focus={ready.length > 0 ? '' : undefined} disabled={running || ready.length === 0} onClick={onUpdateAll}>{running ? 'Updating…' : updateButtonLabel(updates)}</button>}
+          </>}
         </div>
       </footer>
     </section>
   </div>, document.body)
 }
 
-export function CliUpdatesNotice({ onOpenAgents }: { onOpenAgents: () => void }) {
+export function UpdatePill({ onOpenAgents, onOpenUpdates, appEnabled = true, affected = 0 }: { onOpenAgents: () => void; onOpenUpdates?: () => void; appEnabled?: boolean; affected?: number }) {
   const [updates, setUpdates] = useState<CliUpdate[]>([])
   const [dismissed, setDismissed] = useState<string | null>(() => readDismissed())
   const [runs, setRuns] = useState<Record<string, RowRun>>({})
@@ -220,6 +291,9 @@ export function CliUpdatesNotice({ onOpenAgents }: { onOpenAgents: () => void })
   const [finish, setFinish] = useState<string | null>(null)
   const [finishFailed, setFinishFailed] = useState(false)
   const [open, setOpen] = useState(false)
+  const [appAsking, setAppAsking] = useState(false)
+  const [appOutcome, setAppOutcome] = useState<UpdateOutcome | null>(null)
+  const appPhase = useUpdatePhase()
   const compact = useCompactUpdateBadge()
   const popoverId = useId()
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -227,6 +301,28 @@ export function CliUpdatesNotice({ onOpenAgents }: { onOpenAgents: () => void })
   const batchRef = useRef<Set<string>>(new Set())
   // Names as the run began: a finished row leaves the list before the summary is written.
   const namesRef = useRef<Record<string, string>>({})
+
+  useEffect(() => {
+    let live = true
+    let stop: (() => void) | undefined
+    void appUpdateBridge().then(async (api) => {
+      try { const unlisten = await api.listenForUpdateOutcome?.((next) => { if (live) setAppOutcome(next) }); if (live) stop = unlisten; else unlisten?.() } catch { /* no marker in tests or the preview */ }
+    })
+    return () => { live = false; stop?.() }
+  }, [])
+  useEffect(() => {
+    if (appOutcome?.kind !== 'updated') return
+    const timer = window.setTimeout(() => setAppOutcome(null), UPDATED_NOTICE_MS)
+    return () => window.clearTimeout(timer)
+  }, [appOutcome])
+
+  const installApp = useCallback(async () => {
+    const api = await appUpdateBridge()
+    await api.updatesInstall?.()
+  }, [])
+  const retryApp = useCallback(() => {
+    void appUpdateBridge().then((api) => api.updatesCheck?.()).catch(() => undefined)
+  }, [])
 
   const load = useCallback(async () => {
     try {
@@ -345,32 +441,49 @@ export function CliUpdatesNotice({ onOpenAgents }: { onOpenAgents: () => void })
 
   const key = updatesKey(updates)
   const showList = updates.length > 0 && (running || key !== dismissed)
-  if (!showList && !finish) return null
+  const appVisible = appEnabled && (appPhase.phase === 'downloading' || appPhase.phase === 'ready' || appPhase.phase === 'installing' || appPhase.phase === 'error')
+  const appPercent = describeUpdatePhase(appPhase).percent
+  if (!showList && !finish && !appVisible && !appOutcome) return null
 
-  if (!showList && finish) {
-    return <span className={`cli-updates-finished${finishFailed ? ' is-failed' : ''}${compact ? ' is-compact' : ''}`} role="status" data-cli-updates="finished" title={finish}>
+  // The finished chip belongs to agent runs only; an app update keeps the pill.
+  if (!showList && finish && !appVisible && !appOutcome) {
+    return <span className={`cli-updates-finished update-pill is-outcome${finishFailed ? ' is-failed' : ''}${compact ? ' is-compact' : ''}`} role="status" data-cli-updates="finished" data-update-pill="finished" title={finish}>
       {finishFailed ? <TriangleAlert size={13} aria-hidden="true" /> : <Check size={13} aria-hidden="true" />}
       <span className="cli-updates-trigger-label">{finish}</span>
       <button type="button" className="cli-updates-finish-close" aria-label="Dismiss" onClick={() => setFinish(null)}><X size={12} aria-hidden="true" /></button>
     </span>
   }
 
-  const ready = updates.filter(installable)
-  const hasFailed = !running && updates.some((update) => runs[update.provider]?.phase === 'failed')
-  const allBlocked = !running && ready.length === 0
-  const status = running ? 'running' : hasFailed ? 'failed' : allBlocked ? 'blocked' : 'available'
+  const ready = showList ? updates.filter(installable) : []
+  const agentFailed = !running && showList && updates.some((update) => runs[update.provider]?.phase === 'failed')
+  const appFailed = appEnabled && appPhase.phase === 'error'
+  // The app's own failure matters when no agent can update instead; an agent failure always shows.
+  const hasFailed = agentFailed || (appFailed && ready.length === 0)
+  const appRunning = appPhase.phase === 'downloading' || appPhase.phase === 'installing'
+  const appReady = appEnabled && appPhase.phase === 'ready'
+  const allBlocked = !running && !appReady && showList && ready.length === 0
+  const status = running || appRunning ? 'running' : hasFailed ? 'failed' : allBlocked ? 'blocked' : appOutcome?.kind === 'updated' ? 'updated' : appOutcome?.kind === 'incomplete' ? 'failed' : 'available'
   const activeRun = running ? Object.values(runs).find((run) => run.phase === 'downloading' && run.bytesTotal) : undefined
-  const activePercent = activeRun?.bytesTotal ? Math.min(100, Math.floor(((activeRun.bytesDone ?? 0) / activeRun.bytesTotal) * 100)) : null
-  const logoProviders = updates.map((update) => update.provider).slice(0, compact ? 2 : 3)
-  const title = updates.map((update) => `${update.displayName} ${update.installedVersion ?? '?'} → ${update.latestVersion}${blockedReason(update) ? ` (${blockedReason(update)!.toLowerCase()})` : ''}`).join('\n')
-  const fullLabel = running ? (activePercent != null ? `Updating agents · ${activePercent}%` : 'Updating agents') : hasFailed ? `${countLabel(updates.length)} · update failed` : countLabel(updates.length)
+  const activePercent = activeRun?.bytesTotal ? Math.min(100, Math.floor(((activeRun.bytesDone ?? 0) / activeRun.bytesTotal) * 100)) : appPhase.phase === 'downloading' ? appPercent : null
+  const logoProviders = showList ? updates.map((update) => update.provider).slice(0, compact ? 2 : 3) : []
+  const totalCount = (showList ? updates.length : 0) + (appVisible ? 1 : 0)
+  const appTitle = appVisible ? `Retinue ${appPhase.phase === 'ready' ? `${appPhase.version ?? ''} is ready to restart` : appPhase.phase === 'downloading' ? `update downloading${appPercent != null ? ` ${appPercent}%` : ''}` : appPhase.phase === 'installing' ? 'update installing' : 'update failed'}` : appOutcome ? (appOutcome.kind === 'updated' ? `Updated to ${appOutcome.to}` : UPDATE_INCOMPLETE_MESSAGE) : ''
+  const title = [appTitle, ...updates.map((update) => `${update.displayName} ${update.installedVersion ?? '?'} → ${update.latestVersion}${blockedReason(update) ? ` (${blockedReason(update)!.toLowerCase()})` : ''}`)].filter(Boolean).join('\n')
+  const label = running || appRunning ? (appPhase.phase === 'installing' ? 'Restarting' : 'Updating') : hasFailed ? 'Update failed' : appOutcome?.kind === 'updated' ? 'Updated' : appOutcome?.kind === 'incomplete' ? 'Update did not finish' : 'Update'
+  const fullLabel = [appTitle, ...(showList ? [countLabel(updates.length)] : [])].filter(Boolean).join('. ') || label
+  const appMark = appVisible || appOutcome?.kind === 'updated'
+  // Below the compact width the marks and the count say it; the words stay in the aria-label.
+  const showLabel = !compact || running || appRunning || hasFailed || appOutcome !== null
+
+  const dialog = appAsking && createPortal(<UpdateDialog version={appPhase.version} affected={affected} start={installApp} onClose={() => setAppAsking(false)} />, document.body)
 
   return <>
     <button
       ref={triggerRef}
       type="button"
-      className={`cli-updates-trigger${compact ? ' is-compact' : ''}${open ? ' is-open' : ''}${running ? ' is-running' : ''}${hasFailed ? ' is-failed' : ''}`}
+      className={`cli-updates-trigger update-pill${compact ? ' is-compact' : ''}${open ? ' is-open' : ''}${running || appRunning ? ' is-running' : ''}${hasFailed ? ' is-failed' : ''}${appOutcome ? ' is-outcome' : ''}`}
       data-cli-updates={status}
+      data-update-pill={status}
       aria-haspopup="dialog"
       aria-expanded={open}
       aria-controls={open ? popoverId : undefined}
@@ -378,30 +491,41 @@ export function CliUpdatesNotice({ onOpenAgents }: { onOpenAgents: () => void })
       title={title}
       onClick={() => setOpen((current) => !current)}
     >
-      <span className="cli-updates-logos" aria-hidden="true">
+      <span className="cli-updates-logos update-pill-marks" aria-hidden="true">
+        {(hasFailed || appOutcome?.kind === 'incomplete') && !appMark && <TriangleAlert size={13} className="cli-updates-trigger-alert" />}
+        {appMark && (appOutcome?.kind === 'updated' && !appVisible
+          ? <Check size={13} className="update-pill-check" />
+          : <span className="update-pill-app-mark"><img className="theme-on-dark" src={retinueTileDark} alt="" /><img className="theme-on-light" src={retinueTileLight} alt="" /></span>)}
         {logoProviders.map((provider) => <ProviderLogo key={provider} provider={provider} size={14} />)}
       </span>
-      {running && activePercent != null
+      {activePercent != null && (running || appPhase.phase === 'downloading')
         ? <><UpdateBar percent={activePercent} className="cli-updates-trigger-bar" /><span className="cli-updates-trigger-percent">{activePercent}%</span></>
-        : running
-          ? <span className="cli-updates-trigger-label">{compact ? 'Updating…' : 'Updating agents…'}</span>
-          : hasFailed
-            ? <><TriangleAlert size={13} className="cli-updates-trigger-alert" aria-hidden="true" /><span className="cli-updates-trigger-label">{compact ? String(updates.length) : updates.length === 1 ? 'Update failed' : countLabel(updates.length)}</span></>
-            : <span className="cli-updates-trigger-label">{compact ? String(updates.length) : countLabel(updates.length)}</span>}
+        : showLabel && <span className="cli-updates-trigger-label">{label}</span>}
+      {totalCount > 0 && <span className="cli-updates-trigger-count update-pill-count" aria-label={`${totalCount} update${totalCount === 1 ? '' : 's'}`}>{totalCount}</span>}
       <ChevronDown size={12} className="cli-updates-chevron" aria-hidden="true" />
     </button>
     {open && <CliUpdatesPopover
       id={popoverId}
       triggerRef={triggerRef}
-      updates={updates}
+      updates={showList ? updates : []}
       runs={runs}
       running={running}
       finish={finish}
+      appPhase={appPhase}
+      appOutcome={appOutcome}
+      appEnabled={appEnabled}
       onClose={() => setOpen(false)}
       onDismiss={() => { writeDismissed(key); setDismissed(key); setOpen(false); setFinish(null) }}
       onUpdateOne={(update) => void updateOne(update)}
       onUpdateAll={() => void updateAll()}
       onOpenAgents={onOpenAgents}
+      onOpenUpdates={onOpenUpdates}
+      onAppAsk={() => { setOpen(false); setAppAsking(true) }}
+      onAppRetry={retryApp}
     />}
+    {dialog}
   </>
 }
+
+/** Kept for the agent-update tests and older callers; the one control is `UpdatePill`. */
+export const CliUpdatesNotice = UpdatePill

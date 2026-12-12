@@ -9,7 +9,7 @@ import {
   type UpdatePhaseState, type UpdateProgress,
 } from '../updatesContract'
 import { useDialogAccessibility } from './dialogFocus'
-import { UpdateBar } from './UpdateBadge'
+import { UpdateBar } from './updatePhase'
 
 type DialogBridge = {
   listenForUpdateProgress?: (handler: (progress: UpdateProgress) => void) => Promise<() => void>

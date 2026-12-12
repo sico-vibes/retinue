@@ -1,8 +1,8 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "ccdef179",
-  "documentCount": 534,
+  "revision": "ab83af6d",
+  "documentCount": 545,
   "assets": [
     {
       "source": "scripts/docs-library.mjs",
@@ -4210,6 +4210,56 @@
       ]
     },
     {
+      "id": "project/research/prior-art/approvals-permissions",
+      "source": "docs/research/prior-art/approvals-permissions.md",
+      "title": "Approvals and permissions",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "db8fe55de1ef8032a3f1ca0f2c00ec0d10df07ef703e8e807cd5dfed52777982",
+      "headings": [
+        {
+          "id": "what-retinue-does-today-the-baseline",
+          "text": "What Retinue does today (the baseline)",
+          "level": 2
+        },
+        {
+          "id": "t3-code-a-managed-policy-with-a-ceiling",
+          "text": "T3 Code — a managed policy with a ceiling",
+          "level": 2
+        },
+        {
+          "id": "openbot",
+          "text": "OpenBot",
+          "level": 2
+        },
+        {
+          "id": "orca",
+          "text": "Orca",
+          "level": 2
+        },
+        {
+          "id": "opencode-monocode-vibe-kanban-openhands-cappy-synara",
+          "text": "OpenCode, Monocode, Vibe Kanban, OpenHands, Cappy, Synara",
+          "level": 2
+        },
+        {
+          "id": "what-retinue-should-take",
+          "text": "What Retinue should take",
+          "level": 2
+        },
+        {
+          "id": "what-not-to-copy",
+          "text": "What not to copy",
+          "level": 2
+        },
+        {
+          "id": "still-open",
+          "text": "Still open",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "project/reference/architecture",
       "source": "docs/reference/architecture.md",
       "title": "Architecture",
@@ -4968,6 +5018,81 @@
         {
           "id": "f-the-switch-if-the-owner-wants-two",
           "text": "F. The switch, if the owner wants two",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/prior-art/features-retinue-lacks",
+      "source": "docs/research/prior-art/features-retinue-lacks.md",
+      "title": "Features Retinue lacks",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "ae88a28e508254bfc2c0748b8e0570d432d89d0a571444fbdd599f600b762841",
+      "headings": [
+        {
+          "id": "1-a-model-fallback-when-the-chosen-one-is-exhausted",
+          "text": "1. A model fallback when the chosen one is exhausted",
+          "level": 2
+        },
+        {
+          "id": "2-a-permission-ceiling-above-a-bots-mode",
+          "text": "2. A permission ceiling above a bot's mode",
+          "level": 2
+        },
+        {
+          "id": "3-a-shelldetail-split-for-the-conversation-list",
+          "text": "3. A shell/detail split for the conversation list",
+          "level": 2
+        },
+        {
+          "id": "4-a-guard-against-switching-a-checkout-that-another-conversation-is-working-in",
+          "text": "4. A guard against switching a checkout that another conversation is working in",
+          "level": 2
+        },
+        {
+          "id": "5-worktree-creation-that-verifies-and-recreates",
+          "text": "5. Worktree creation that verifies and recreates",
+          "level": 2
+        },
+        {
+          "id": "6-a-background-work-field-on-a-running-turn",
+          "text": "6. A background-work field on a running turn",
+          "level": 2
+        },
+        {
+          "id": "7-a-cost-view-with-owner-set-prices",
+          "text": "7. A cost view with owner-set prices",
+          "level": 2
+        },
+        {
+          "id": "8-a-quick-composer-that-does-not-boot-the-main-window",
+          "text": "8. A quick composer that does not boot the main window",
+          "level": 2
+        },
+        {
+          "id": "9-account-transfer-between-machines",
+          "text": "9. Account transfer between machines",
+          "level": 2
+        },
+        {
+          "id": "10-a-remote-layout-snapshot",
+          "text": "10. A remote layout snapshot",
+          "level": 2
+        },
+        {
+          "id": "11-a-login-that-can-be-finished-on-another-device",
+          "text": "11. A login that can be finished on another device",
+          "level": 2
+        },
+        {
+          "id": "12-a-hang-watchdog-for-the-app-itself",
+          "text": "12. A hang watchdog for the app itself",
+          "level": 2
+        },
+        {
+          "id": "the-two-ideas-deliberately-left-out",
+          "text": "The two ideas deliberately left out",
           "level": 2
         }
       ]
@@ -5863,7 +5988,7 @@
       "title": "Invariants",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "00167c18738ea933a16236ab9c1cbe53ed02493af0913a4d5757ca789392ba8a",
+      "sha256": "11d6061a0e99dd92af9c9c98de1fd9eaf5dde16927a6ed046fb727f8b32509d0",
       "headings": [
         {
           "id": "safety-and-privacy",
@@ -6392,96 +6517,6 @@
       ]
     },
     {
-      "id": "project/research/mcp-friction-2026-12",
-      "source": "docs/research/mcp-friction-2026-12.md",
-      "title": "MCP friction: what made Retinue hard to drive, and what changed",
-      "section": "Project documentation",
-      "status": "Project reference",
-      "sha256": "93171ed441fa9749191d6303655e19a36f1bb1f6ea0aa57eb38e8d14bcf26eb5",
-      "headings": [
-        {
-          "id": "prior-art-first",
-          "text": "Prior art, first",
-          "level": 2
-        },
-        {
-          "id": "1-a-bot-was-told-to-use-a-tool-its-session-did-not-have",
-          "text": "1. A bot was told to use a tool its session did not have",
-          "level": 2
-        },
-        {
-          "id": "2-waitforturn-capped-at-600-s-and-watched-one-conversation",
-          "text": "2. wait_for_turn capped at 600 s and watched one conversation",
-          "level": 2
-        },
-        {
-          "id": "3-steer-right-after-sendmessage-failed",
-          "text": "3. steer right after send_message failed",
-          "level": 2
-        },
-        {
-          "id": "4-readconversation-hid-what-a-bot-was-doing",
-          "text": "4. read_conversation hid what a bot was doing",
-          "level": 2
-        },
-        {
-          "id": "5-a-bot-ended-its-turn-while-its-background-job-still-ran",
-          "text": "5. A bot ended its turn while its background job still ran",
-          "level": 2
-        },
-        {
-          "id": "6-a-failed-turn-said-nothing",
-          "text": "6. A failed turn said nothing",
-          "level": 2
-        },
-        {
-          "id": "7-the-four-turn-limit-was-invisible",
-          "text": "7. The four-turn limit was invisible",
-          "level": 2
-        },
-        {
-          "id": "8-every-new-conversation-timed-out-on-a-loaded-machine",
-          "text": "8. Every new conversation timed out on a loaded machine",
-          "level": 2
-        },
-        {
-          "id": "the-local-mcp-usage-log",
-          "text": "The local MCP usage log",
-          "level": 2
-        },
-        {
-          "id": "opt-in-telemetry-12-december-2026",
-          "text": "Opt-in telemetry (12 December 2026)",
-          "level": 2
-        },
-        {
-          "id": "the-owners-conditions-12-december-2026-later",
-          "text": "The owner's conditions (12 December 2026, later)",
-          "level": 3
-        },
-        {
-          "id": "what-else-is-affected",
-          "text": "What else is affected",
-          "level": 2
-        },
-        {
-          "id": "gates-run-in-this-lane",
-          "text": "Gates run in this lane",
-          "level": 2
-        },
-        {
-          "id": "gates-after-the-merge-and-the-owners-telemetry-conditions-12-december-2026-later",
-          "text": "Gates after the merge and the owner's telemetry conditions (12 December 2026, later)",
-          "level": 3
-        },
-        {
-          "id": "open-questions-for-the-owner",
-          "text": "Open questions for the owner",
-          "level": 2
-        }
-      ]
-    },
-    {
       "id": "project/research/rust-native-ui-port",
       "source": "docs/research/rust-native-ui-port.md",
       "title": "Moving the Retinue UI to native Rust: is it worth it?",
@@ -6557,6 +6592,61 @@
         {
           "id": "sources",
           "text": "Sources",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/prior-art/multi-agent-worktrees",
+      "source": "docs/research/prior-art/multi-agent-worktrees.md",
+      "title": "Multi-agent and worktrees",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "a2bf5b6b22be9bf66cf38f986cd704244d3daa0360e7c5ed05bb03e0a45948f5",
+      "headings": [
+        {
+          "id": "what-retinue-does-today-the-baseline",
+          "text": "What Retinue does today (the baseline)",
+          "level": 2
+        },
+        {
+          "id": "vibe-kanban-the-most-complete-worktree-manager",
+          "text": "Vibe Kanban — the most complete worktree manager",
+          "level": 2
+        },
+        {
+          "id": "t3-code",
+          "text": "T3 Code",
+          "level": 2
+        },
+        {
+          "id": "orca",
+          "text": "Orca",
+          "level": 2
+        },
+        {
+          "id": "monocode",
+          "text": "Monocode",
+          "level": 2
+        },
+        {
+          "id": "openbot-openhands-cappy-synara",
+          "text": "OpenBot, OpenHands, Cappy, Synara",
+          "level": 2
+        },
+        {
+          "id": "what-retinue-should-take",
+          "text": "What Retinue should take",
+          "level": 2
+        },
+        {
+          "id": "what-not-to-copy",
+          "text": "What not to copy",
+          "level": 2
+        },
+        {
+          "id": "still-open",
+          "text": "Still open",
           "level": 2
         }
       ]
@@ -8310,6 +8400,61 @@
       ]
     },
     {
+      "id": "project/research/prior-art/performance",
+      "source": "docs/research/prior-art/performance.md",
+      "title": "Performance: window memory, list virtualisation, event batching, lazy loading",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "8f4d90775310f207219fb52e3fcfbd35db7596a940da58fca34ca11b12eee5ad",
+      "headings": [
+        {
+          "id": "what-retinue-does-today-the-baseline",
+          "text": "What Retinue does today (the baseline)",
+          "level": 2
+        },
+        {
+          "id": "t3-code-the-most-complete-model",
+          "text": "T3 Code — the most complete model",
+          "level": 2
+        },
+        {
+          "id": "monocode-cheaper-startup-by-splitting-pages",
+          "text": "Monocode — cheaper startup by splitting pages",
+          "level": 2
+        },
+        {
+          "id": "opencode-measure-the-packaged-app-not-the-dev-server",
+          "text": "OpenCode — measure the packaged app, not the dev server",
+          "level": 2
+        },
+        {
+          "id": "openhands-reconnect-after-a-frozen-tab",
+          "text": "OpenHands — reconnect after a frozen tab",
+          "level": 2
+        },
+        {
+          "id": "orca-vibe-kanban-openbot-cappy-synara",
+          "text": "Orca, Vibe Kanban, OpenBot, Cappy, Synara",
+          "level": 2
+        },
+        {
+          "id": "what-retinue-should-take",
+          "text": "What Retinue should take",
+          "level": 2
+        },
+        {
+          "id": "what-not-to-copy",
+          "text": "What not to copy",
+          "level": 2
+        },
+        {
+          "id": "still-open",
+          "text": "Still open",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "project/reference/phase-5-analytics-contract",
       "source": "docs/reference/phase-5-analytics-contract.md",
       "title": "Phase 5 contract: cost and usage analytics (daemon RPC + UI)",
@@ -8635,12 +8780,107 @@
       ]
     },
     {
+      "id": "project/research/prior-art/README",
+      "source": "docs/research/prior-art/README.md",
+      "title": "Prior art for Retinue",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "4d4b59caf4fb827ce1da479df0559f2b4bfb1e25e453459dac3603bf00cae840",
+      "headings": [
+        {
+          "id": "read-by-area",
+          "text": "Read by area",
+          "level": 2
+        },
+        {
+          "id": "the-10-highest-value-ideas-ranked",
+          "text": "The 10 highest-value ideas, ranked",
+          "level": 2
+        },
+        {
+          "id": "1-a-windows-job-object-per-agent-process-plus-an-ownership-record",
+          "text": "1. A Windows job object per agent process, plus an ownership record",
+          "level": 3
+        },
+        {
+          "id": "2-stop-a-cli-the-way-it-can-survive-close-stdin-sigterm-the-leader-sigkill-the-group",
+          "text": "2. Stop a CLI the way it can survive: close stdin, SIGTERM the leader, SIGKILL the group",
+          "level": 3
+        },
+        {
+          "id": "3-ensureworktreeexists-instead-of-create-once-and-hope",
+          "text": "3. ensure_worktree_exists instead of “create once and hope”",
+          "level": 3
+        },
+        {
+          "id": "4-a-permission-ceiling-above-a-bots-mode-with-the-launcher-pinned-under-it",
+          "text": "4. A permission ceiling above a bot's mode, with the launcher pinned under it",
+          "level": 3
+        },
+        {
+          "id": "5-a-shelldetail-split-so-the-sidebar-stops-carrying-transcripts",
+          "text": "5. A shell/detail split so the sidebar stops carrying transcripts",
+          "level": 3
+        },
+        {
+          "id": "6-per-driver-quota-semantics-then-a-fallback-model",
+          "text": "6. Per-driver quota semantics, then a fallback model",
+          "level": 3
+        },
+        {
+          "id": "7-refuse-to-switch-a-checkout-another-conversation-is-working-in",
+          "text": "7. Refuse to switch a checkout another conversation is working in",
+          "level": 3
+        },
+        {
+          "id": "8-three-sign-in-states-from-quota-not-two",
+          "text": "8. Three sign-in states from quota, not two",
+          "level": 3
+        },
+        {
+          "id": "9-a-remote-layout-snapshot",
+          "text": "9. A remote layout snapshot",
+          "level": 3
+        },
+        {
+          "id": "10-a-packaged-build-startup-benchmark-with-epoch-marks",
+          "text": "10. A packaged-build startup benchmark with epoch marks",
+          "level": 3
+        },
+        {
+          "id": "watch-items-not-in-the-top-10-but-decide-before-shipping",
+          "text": "Watch items (not in the top 10, but decide before shipping)",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/prior-art/projects",
+      "source": "docs/research/prior-art/projects.md",
+      "title": "Prior art: which projects these files study",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "6a03a32f8da85424d787c88e06ca5a1b64a1b2d002be48205dd1b8b270e0f56c",
+      "headings": [
+        {
+          "id": "the-projects",
+          "text": "The projects",
+          "level": 2
+        },
+        {
+          "id": "how-to-clone-any-of-them-again",
+          "text": "How to clone any of them again",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "repository/PRIVACY",
       "source": "PRIVACY.md",
       "title": "Privacy",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "89865d11deaa961eca98524b6cf6f09fb7dffe17f54d4f7e198f1f4d15f08b08",
+      "sha256": "ad1051f0a2f41d296565ead4a84884d04136b496cb655d809282ea29cd616ae2",
       "headings": [
         {
           "id": "when-retinue-itself-goes-online",
@@ -8650,6 +8890,121 @@
         {
           "id": "third-party-components",
           "text": "Third-party components",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/prior-art/process-lifecycle",
+      "source": "docs/research/prior-art/process-lifecycle.md",
+      "title": "Process and session lifecycle: spawn, kill tree, idle, orphans",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "0de2281c769ef538a9dbb4a2950ea709ca78a9844166046142c357b175f9ab10",
+      "headings": [
+        {
+          "id": "what-retinue-does-today-the-baseline",
+          "text": "What Retinue does today (the baseline)",
+          "level": 2
+        },
+        {
+          "id": "t3-code",
+          "text": "T3 Code",
+          "level": 2
+        },
+        {
+          "id": "orca",
+          "text": "Orca",
+          "level": 2
+        },
+        {
+          "id": "vibe-kanban",
+          "text": "Vibe Kanban",
+          "level": 2
+        },
+        {
+          "id": "monocode",
+          "text": "Monocode",
+          "level": 2
+        },
+        {
+          "id": "opencode-openbot-openhands-cappy-synara",
+          "text": "OpenCode, OpenBot, OpenHands, Cappy, Synara",
+          "level": 2
+        },
+        {
+          "id": "what-retinue-should-take",
+          "text": "What Retinue should take",
+          "level": 2
+        },
+        {
+          "id": "what-not-to-copy",
+          "text": "What not to copy",
+          "level": 2
+        },
+        {
+          "id": "still-open",
+          "text": "Still open",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/prior-art/remote-mobile",
+      "source": "docs/research/prior-art/remote-mobile.md",
+      "title": "Remote and mobile",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "a7a09a2e6759675b45c9f0e4158a266e344cc2a6cbad995af518820c07115774",
+      "headings": [
+        {
+          "id": "what-retinue-does-today-the-baseline",
+          "text": "What Retinue does today (the baseline)",
+          "level": 2
+        },
+        {
+          "id": "t3-code",
+          "text": "T3 Code",
+          "level": 2
+        },
+        {
+          "id": "monocode",
+          "text": "Monocode",
+          "level": 2
+        },
+        {
+          "id": "vibe-kanban",
+          "text": "Vibe Kanban",
+          "level": 2
+        },
+        {
+          "id": "orca",
+          "text": "Orca",
+          "level": 2
+        },
+        {
+          "id": "openbot",
+          "text": "OpenBot",
+          "level": 2
+        },
+        {
+          "id": "openhands-cappy-synara",
+          "text": "OpenHands, Cappy, Synara",
+          "level": 2
+        },
+        {
+          "id": "what-retinue-should-take",
+          "text": "What Retinue should take",
+          "level": 2
+        },
+        {
+          "id": "what-not-to-copy",
+          "text": "What not to copy",
+          "level": 2
+        },
+        {
+          "id": "still-open",
+          "text": "Still open",
           "level": 2
         }
       ]
@@ -8780,7 +9135,7 @@
       "title": "Retinue collaboration instructions",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "901146aa82c1b0961e1c09f6a247d14f9b78bb2501c1736d64774d73bf0001a8",
+      "sha256": "cde24c9302503225e84c4a1f957a88de6dd5df0d7c8b6294e9e3b8ea2aed8f3c",
       "headings": []
     },
     {
@@ -8789,7 +9144,7 @@
       "title": "Retinue daemon IPC contract (v1)",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "1a58e6048d811b8e1bb151cbbb98431859b0b8dd4b565e95db4c6bb1a4f88ec4",
+      "sha256": "d0eea803f628f9b0468fe743e31fd4880ae683d2a9d9794fb006d35611fd72d2",
       "headings": [
         {
           "id": "update-commands",
@@ -10144,6 +10499,106 @@
       ]
     },
     {
+      "id": "project/research/prior-art/sign-in",
+      "source": "docs/research/prior-art/sign-in.md",
+      "title": "Sign-in: how each app gets a coding agent signed in without holding its token",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "27f7a3355313004aa43fc0b304898e6ba0d42872c4d47ee66e4541ee09e5d3c9",
+      "headings": [
+        {
+          "id": "what-retinue-does-today-the-baseline",
+          "text": "What Retinue does today (the baseline)",
+          "level": 2
+        },
+        {
+          "id": "monocode-the-cleanest-statement-of-the-rule",
+          "text": "Monocode — the cleanest statement of the rule",
+          "level": 2
+        },
+        {
+          "id": "orca",
+          "text": "Orca",
+          "level": 2
+        },
+        {
+          "id": "t3-code",
+          "text": "T3 Code",
+          "level": 2
+        },
+        {
+          "id": "opencode",
+          "text": "OpenCode",
+          "level": 2
+        },
+        {
+          "id": "openbot-the-counter-example",
+          "text": "OpenBot — the counter-example",
+          "level": 2
+        },
+        {
+          "id": "vibe-kanban-openhands-cappy-synara",
+          "text": "Vibe Kanban, OpenHands, Cappy, Synara",
+          "level": 2
+        },
+        {
+          "id": "what-retinue-should-take",
+          "text": "What Retinue should take",
+          "level": 2
+        },
+        {
+          "id": "what-not-to-copy",
+          "text": "What not to copy",
+          "level": 2
+        },
+        {
+          "id": "still-open",
+          "text": "Still open",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/prior-art/status-indicators",
+      "source": "docs/research/prior-art/status-indicators.md",
+      "title": "Status indicators and thinking animation",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "5d34165e0fe2d844781b8f3dba811fad028707daf3d0ca72ee5f6291c9c06893",
+      "headings": [
+        {
+          "id": "what-retinue-does-today-the-baseline",
+          "text": "What Retinue does today (the baseline)",
+          "level": 2
+        },
+        {
+          "id": "t3-code",
+          "text": "T3 Code",
+          "level": 2
+        },
+        {
+          "id": "monocode-orca-vibe-kanban-openbot",
+          "text": "Monocode, Orca, Vibe Kanban, OpenBot",
+          "level": 2
+        },
+        {
+          "id": "lessons-that-shaped-the-prototype",
+          "text": "Lessons that shaped the prototype",
+          "level": 2
+        },
+        {
+          "id": "what-retinue-should-take",
+          "text": "What Retinue should take",
+          "level": 2
+        },
+        {
+          "id": "still-open",
+          "text": "Still open",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "project/research/synara-2026-11",
       "source": "docs/research/synara-2026-11.md",
       "title": "Synara, read against Retinue",
@@ -10889,7 +11344,7 @@
       "title": "The prompt layers",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "56b72c4c2433362fc55df12fcac6719e7aefa50bd028d54534e1954df17e9ccb",
+      "sha256": "f33716f820d73c97c7727e330d5979cf1b95e9b70582bcfcef4daefa1f1b9380",
       "headings": [
         {
           "id": "the-layers",
@@ -11144,6 +11599,81 @@
       ]
     },
     {
+      "id": "project/research/prior-art/ui-libraries",
+      "source": "docs/research/prior-art/ui-libraries.md",
+      "title": "UI libraries: licence, runtime, and what fits Retinue",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "0fdb2752e308632c6e3c1f54350f1d246d382200b2ca365f9409f91a19bc2191",
+      "headings": [
+        {
+          "id": "the-table",
+          "text": "The table",
+          "level": 2
+        },
+        {
+          "id": "how-each-fits-retinue-component-by-component",
+          "text": "How each fits Retinue, component by component",
+          "level": 2
+        },
+        {
+          "id": "reactbitsdev-4-already-vendored-gradientascii-lanyard-metallicpaint-latticeloader",
+          "text": "reactbits.dev (4 already vendored: GradientASCII, Lanyard, MetallicPaint, LatticeLoader)",
+          "level": 3
+        },
+        {
+          "id": "diceuicom",
+          "text": "diceui.com",
+          "level": 3
+        },
+        {
+          "id": "kokonutuicom",
+          "text": "kokonutui.com",
+          "level": 3
+        },
+        {
+          "id": "cosscomui",
+          "text": "coss.com/ui",
+          "level": 3
+        },
+        {
+          "id": "base-uicom",
+          "text": "base-ui.com",
+          "level": 3
+        },
+        {
+          "id": "tailarkcom",
+          "text": "tailark.com",
+          "level": 3
+        },
+        {
+          "id": "motion-primitivescom",
+          "text": "motion-primitives.com",
+          "level": 3
+        },
+        {
+          "id": "skiper-uicom",
+          "text": "skiper-ui.com",
+          "level": 3
+        },
+        {
+          "id": "craftworkdesign",
+          "text": "craftwork.design",
+          "level": 3
+        },
+        {
+          "id": "what-to-do-first-recommendation",
+          "text": "What to do first (recommendation)",
+          "level": 2
+        },
+        {
+          "id": "still-open",
+          "text": "Still open",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "repository/apps/desktop/src/ui/kits/uilibrary/LICENSE",
       "source": "apps/desktop/src/ui/kits/uilibrary/LICENSE.md",
       "title": "UI Library (uilibrary.dev): free components",
@@ -11151,6 +11681,106 @@
       "status": "Project reference",
       "sha256": "df3a23a7790569adcdf43c2d4acc5b7a510414cef88467e2e7c9bd5986fc8904",
       "headings": []
+    },
+    {
+      "id": "project/research/prior-art/updates",
+      "source": "docs/research/prior-art/updates.md",
+      "title": "Updates",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "22b865c8d80d1b2d4e2fc17ddab519e61444d583c87e7a60702958b196e25378",
+      "headings": [
+        {
+          "id": "what-retinue-does-today-the-baseline",
+          "text": "What Retinue does today (the baseline)",
+          "level": 2
+        },
+        {
+          "id": "t3-code-the-comments-are-the-design",
+          "text": "T3 Code — the comments are the design",
+          "level": 2
+        },
+        {
+          "id": "orca",
+          "text": "Orca",
+          "level": 2
+        },
+        {
+          "id": "monocode",
+          "text": "Monocode",
+          "level": 2
+        },
+        {
+          "id": "opencode-openbot-openhands-vibe-kanban-cappy-synara",
+          "text": "OpenCode, OpenBot, OpenHands, Vibe Kanban, Cappy, Synara",
+          "level": 2
+        },
+        {
+          "id": "what-retinue-should-take",
+          "text": "What Retinue should take",
+          "level": 2
+        },
+        {
+          "id": "what-not-to-copy",
+          "text": "What not to copy",
+          "level": 2
+        },
+        {
+          "id": "still-open",
+          "text": "Still open",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/prior-art/usage-limits",
+      "source": "docs/research/prior-art/usage-limits.md",
+      "title": "Usage and limits",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "50880460b06368b3ca2c2696bc1ce9ec6b94c9aa6c6ec291728e5663937e0783",
+      "headings": [
+        {
+          "id": "what-retinue-does-today-the-baseline",
+          "text": "What Retinue does today (the baseline)",
+          "level": 2
+        },
+        {
+          "id": "t3-code",
+          "text": "T3 Code",
+          "level": 2
+        },
+        {
+          "id": "orca",
+          "text": "Orca",
+          "level": 2
+        },
+        {
+          "id": "monocode",
+          "text": "Monocode",
+          "level": 2
+        },
+        {
+          "id": "vibe-kanban-openbot-openhands-cappy-synara",
+          "text": "Vibe Kanban, OpenBot, OpenHands, Cappy, Synara",
+          "level": 2
+        },
+        {
+          "id": "what-retinue-should-take",
+          "text": "What Retinue should take",
+          "level": 2
+        },
+        {
+          "id": "rules-any-of-this-must-respect",
+          "text": "Rules any of this must respect",
+          "level": 2
+        },
+        {
+          "id": "still-open",
+          "text": "Still open",
+          "level": 2
+        }
+      ]
     },
     {
       "id": "project/reports/wave2-agent",
@@ -12666,7 +13296,7 @@
       "title": "Release checklist",
       "section": "Operations",
       "status": "Operations",
-      "sha256": "6a51e1f8813f13f4186c2915bed7ca7ac9b3e2bfae2f7f5840fcb9989cb08e02",
+      "sha256": "1e97a272a8883a60027ccf1774952395b57256fd8da4f36464012f53b4c6fbd3",
       "headings": [
         {
           "id": "release-command",
@@ -29627,7 +30257,7 @@
       "title": "Remote mode: threat model",
       "section": "Remote specifications",
       "status": "Remote specification",
-      "sha256": "22c8ed6abb96e178b92272a578d4b3223ab5ae13f55b2ecb47397dd646264d79",
+      "sha256": "29056bb351a00b763a28b2be6518e826a151571f078bda038547f2fa0555f9f8",
       "headings": [
         {
           "id": "1-the-core-fact",
@@ -29797,16 +30427,6 @@
         {
           "id": "28-usage-limits-for-the-five-coding-agents-and-reset-credits-11-december-2026",
           "text": "28. Usage limits for the five coding agents, and reset credits (11 December 2026)",
-          "level": 2
-        },
-        {
-          "id": "29-the-local-mcp-usage-log-11-december-2026",
-          "text": "29. The local MCP usage log (11 December 2026)",
-          "level": 2
-        },
-        {
-          "id": "30-opt-in-telemetry-to-the-owners-supabase-12-december-2026",
-          "text": "30. Opt-in telemetry to the owner's Supabase (12 December 2026)",
           "level": 2
         }
       ]
@@ -30605,15 +31225,6 @@
           "level": 2
         }
       ]
-    },
-    {
-      "id": "project/evidence/telemetry-2026-12/README",
-      "source": "docs/evidence/telemetry-2026-12/README.md",
-      "title": "Telemetry page, both looks (12 December 2026)",
-      "section": "Evidence",
-      "status": "Evidence",
-      "sha256": "38afac8cb782e90641088ca5df6a2d643ea99989befb8dd240bee0f135835dbd",
-      "headings": []
     },
     {
       "id": "project/evidence/wire-fixtures",
