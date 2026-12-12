@@ -3,6 +3,7 @@
 // this status, and never the token.
 import { useCallback, useEffect, useState } from 'react'
 import { listenForDaemonEvents, rpc } from '../tauri'
+import { everyWhileVisible } from './visiblePoll'
 
 export type ComputerState = 'awake' | 'asleep' | 'missing' | 'unknown'
 
@@ -197,8 +198,8 @@ export function useComputer(active: boolean): { status: ComputerStatus | null; f
     const read = () => { void rpc<unknown>('computer.status', {}).then((reply) => { if (live) apply(reply) }).catch(() => { if (live) setFailed(true) }) }
     read()
     void listenForDaemonEvents((event) => { if (live && event.type === 'computer.changed') apply(event.payload) }).then((unlisten) => { if (live) off = unlisten; else unlisten() })
-    const timer = window.setInterval(read, REFRESH_MS)
-    return () => { live = false; off?.(); window.clearInterval(timer) }
+    const stop = everyWhileVisible(read, REFRESH_MS)
+    return () => { live = false; off?.(); stop() }
   }, [active, apply, turn])
   const refresh = useCallback(() => setTurn((value) => value + 1), [])
   return { status, failed, refresh, apply }
