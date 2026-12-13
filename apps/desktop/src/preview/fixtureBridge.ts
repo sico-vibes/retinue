@@ -440,6 +440,20 @@ sessions.push({
   ],
 })
 
+// Issue #16: a failed side conversation under the leader's, to show Dismiss and "Clear finished".
+if (flags().has('side-failed')) sessions.push({
+  id: 'session-team-side-failed', runtimeId: 'runtime-opencode', agentId: 'agent-pololo', title: 'Icon licence check', projectPath: 'C:/work/korus', state: 'failed', updatedAt: minutesAgo(8),
+  link: { kind: 'side', peerAgentId: 'agent-codex', peerName: 'Codex', originSessionId: teamMainId, topic: 'Icon licence check' },
+  messages: [
+    { id: 'side3-m1', role: 'user', content: 'Can you check the licence of the Kubai icon set before we ship it?', createdAt: minutesAgo(9), meta: { kind: 'blob_message', fromAgentId: 'agent-codex', fromName: 'Codex' } },
+  ],
+})
+// Issue #17: steps a finished turn left marked running (a missed end event). Running now must not list them.
+if (flags().has('stale-steps')) {
+  const finished = sessions.find((session) => session.id === teamSideId)
+  if (finished) finished.tools = [...(finished.tools ?? []), ...Array.from({ length: 6 }, (_, index) => ({ id: `stale-step-${index}`, kind: 'read', title: `Reading src/ui/part${index}.tsx`, state: 'running', startedAt: minutesAgo(540 - index) }))]
+}
+
 // The CEO's own conversation (29 November 2026): opening the Manager in the preview shows a saved chat, so the
 // composer's Lanes and the rest of the CEO's controls appear as they do in the installed app.
 if (!flags().has('empty') && !flags().has('demo-first-run')) sessions.push({

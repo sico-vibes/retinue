@@ -146,15 +146,32 @@ export function ConversationsPanel({ agent, agents, projects = [], sessions, sel
   const openMenu = (trigger: HTMLElement, label: string, items: MenuItem[]) => { lastTrigger.current = trigger; const rect = trigger.getBoundingClientRect(); setMenu({ items, label, x: rect.left, y: rect.bottom + 4, trigger }) }
   const openMenuAt = (trigger: HTMLElement, label: string, items: MenuItem[], x: number, y: number) => { lastTrigger.current = trigger; setMenu({ items, label, x, y, trigger }) }
   const copyIdItem = (session: Session): MenuItem => ({ label: 'Copy conversation ID', icon: <Copy size={15} />, onSelect: () => { void navigator.clipboard?.writeText(session.id).catch(() => undefined) } })
-  const rowItems = (session: Session, title: string, busy: boolean, needsYou: boolean): MenuItem[] => [
+  const rowItems = (session: Session, title: string, busy: boolean, needsYou: boolean, node?: ConversationNode): MenuItem[] => [
     { label: 'Rename', icon: <Pencil size={15} />, onSelect: () => setRenaming(session.id) },
     ...(onSnooze && !needsYou ? [{ label: session.snoozed ? 'Wake' : 'Snooze until it needs you', icon: session.snoozed ? <BellRing size={15} /> : <BellOff size={15} />, onSelect: () => onSnooze(session, session.snoozed !== true) } as MenuItem] : []),
     ...(!needsYou ? [{ label: isSettled(session, now, choices) ? 'Move back to active' : 'Settle', icon: isSettled(session, now, choices) ? <ArchiveRestore size={15} /> : <CheckCheck size={15} />, disabled: busy, onSelect: () => setSettledChoice(session.id, isSettled(session, now, choices) ? 'active' : 'settled') } as MenuItem] : []),
+    ...(node ? clearFinishedItem(node) : []),
     copyIdItem(session),
     'separator',
     ...(onArchive ? [{ label: 'Archive', icon: <Archive size={15} />, disabled: busy, onSelect: () => onArchive(session) } as MenuItem] : []),
     { label: `Delete ${title.length > 28 ? 'conversation' : `“${title}”`}`, icon: <Trash2 size={15} />, danger: true, disabled: busy, onSelect: () => onDelete(session) },
   ]
+  // Issue #16: a side conversation settles the same way a main one does. Archive hides it
+  // (it stays readable, and restorable, from the bot's archived conversations).
+  const sideFailed = (session: Session) => ['error', 'failed'].includes(String(presentedSessionState(session) ?? '').toLowerCase())
+  const sideItems = (session: Session, busy: boolean): MenuItem[] => [
+    ...(onArchive ? [{ label: sideFailed(session) ? 'Dismiss' : 'Archive', icon: <Archive size={15} />, disabled: busy, onSelect: () => onArchive(session) } as MenuItem] : []),
+    copyIdItem(session),
+  ]
+  /** Side conversations under `node` (at any depth) that have finished or failed and need nothing. */
+  const finishedSides = (node: ConversationNode): Session[] => node.children.flatMap((child) => [
+    ...(child.kind === 'side' && !sessionIsBusy(child.session) && !needsAttention(child.session) ? [child.session] : []),
+    ...finishedSides(child),
+  ])
+  const clearFinishedItem = (node: ConversationNode): MenuItem[] => {
+    const finished = onArchive ? finishedSides(node) : []
+    return finished.length ? [{ label: `Clear finished side conversations (${finished.length})`, icon: <CheckCheck size={15} />, onSelect: () => { for (const session of finished) onArchive?.(session) } }] : []
+  }
   const pickerItems = (): MenuItem[] => [
     ...projects.map((project): MenuItem => ({ label: project.name, icon: <ProjectIcon project={project} size={15} />, checked: project.id === fallback?.id, disabled: !project.path, onSelect: () => onNew(project.id) })),
     { label: 'No project', icon: <FolderOpen size={15} />, checked: !fallback, onSelect: () => onNew(null) },
@@ -186,7 +203,7 @@ export function ConversationsPanel({ agent, agents, projects = [], sessions, sel
     const title = node.kind === 'side' ? sideTitle(session, agents as Agent[]) : (session.title?.trim() || 'New chat')
     const open_ = () => node.kind === 'side' ? onOpenSide(session.id) : onSelect(session)
     return <li key={session.id} className="convo-item" role="treeitem" aria-level={depth + 1} aria-selected={active} aria-expanded={node.children.length ? open : undefined}>
-      <div className={`convo-row ${active ? 'active' : ''} ${node.kind}${node.children.length > 0 ? ' branch' : ''}`} style={{ ['--depth' as string]: depth }} onContextMenu={(event) => { if (renaming === session.id) return; event.preventDefault(); openMenuAt(event.currentTarget as HTMLElement, `Actions for ${title}`, node.kind === 'main' ? rowItems(session, title, busy, needsYou) : [copyIdItem(session)], event.clientX, event.clientY) }}>
+      <div data-session-id={session.id} className={`convo-row ${active ? 'active' : ''} ${node.kind}${node.children.length > 0 ? ' branch' : ''}`} style={{ ['--depth' as string]: depth }} onContextMenu={(event) => { if (renaming === session.id) return; event.preventDefault(); openMenuAt(event.currentTarget as HTMLElement, `Actions for ${title}`, node.kind === 'main' ? rowItems(session, title, busy, needsYou, node) : sideItems(session, busy), event.clientX, event.clientY) }}>
         {node.children.length > 0
           ? <button type="button" className={`convo-twisty ${open ? 'open' : ''}`} aria-label={open ? `Hide conversations under ${title}` : `Show ${node.children.length} conversation${node.children.length === 1 ? '' : 's'} under ${title}`} onClick={() => toggle(session.id)}><ChevronRight size={12} aria-hidden="true" /></button>
           : <span className="convo-twisty-space" aria-hidden="true" />}
@@ -208,7 +225,7 @@ export function ConversationsPanel({ agent, agents, projects = [], sessions, sel
             {session.link?.movedTo ? <MachineBadge name={session.link.movedTo.name} /> : node.kind !== 'side' ? null : needsYou ? <span className="convo-flag needs">Needs you</span> : failed ? <span className="convo-flag failed">Failed</span> : busy ? <i className="convo-dot" aria-label="Working" /> : node.kind === 'side' ? <time className="convo-time">{relativeTime(session.lastMessageAt ?? session.updatedAt ?? session.createdAt, now)}</time> : null}
           </button>}
         {node.kind === 'main' && renaming !== session.id && <span className="convo-actions">
-          <button type="button" className="convo-action" aria-label={`Actions for ${title}`} title="More" aria-haspopup="menu" onClick={(event) => openMenu(event.currentTarget, `Actions for ${title}`, rowItems(session, title, busy, needsYou))}><MoreHorizontal size={13} aria-hidden="true" /></button>
+          <button type="button" className="convo-action" aria-label={`Actions for ${title}`} title="More" aria-haspopup="menu" onClick={(event) => openMenu(event.currentTarget, `Actions for ${title}`, rowItems(session, title, busy, needsYou, node))}><MoreHorizontal size={13} aria-hidden="true" /></button>
         </span>}
       </div>
       {node.children.length > 0 && <Collapse open={open}><ul role="group" className="convo-children" style={{ ['--parent-depth' as string]: depth }}>{node.children.map((child) => renderNode(child, depth + 1))}</ul></Collapse>}

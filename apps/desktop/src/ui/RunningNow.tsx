@@ -6,6 +6,7 @@ import { agentLook } from '../blob/look'
 import { agentColorHex } from './agentColor'
 import { doingNowLabel } from './doingNow'
 import type { LiveToolTarget } from './LiveToolView'
+import { workingSince } from './workTimer'
 
 /** A tool the daemon reports as in flight; the same states the status line treats as running. */
 const RUNNING = ['running', 'pending', 'started']
@@ -21,47 +22,51 @@ export type RunningRow = {
   agentId: string | null
   title: string
   label: string
+  /** Other steps of the same turn running at the same time. */
+  more: number
   startedAt: number | null
 }
 
 const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '')
 
-/** Every conversation running something right now, one row per running tool (owner request, 30 November 2026). */
+/**
+ * One row per conversation whose turn is live (issue #17). A tool step belongs to
+ * its turn: a step still marked running in a conversation that is no longer
+ * moving lost its end event, so it is not work and gets no row and no Stop.
+ * A live turn shows its newest running step, how many more are running, and
+ * the time since that step (or, before the first step, the turn) started.
+ */
 export function runningRows(sessions: readonly Session[]): RunningRow[] {
   const rows: RunningRow[] = []
   for (const session of sessions) {
     if (session.archived) continue
-    const busy = MOVING.includes(String(session.state ?? '').toLowerCase())
+    const state = String(session.state ?? '').toLowerCase()
     const tools = (session.tools ?? []) as ToolRecord[]
     const running = tools.filter((tool) => RUNNING.includes(String(tool.state ?? '').toLowerCase()))
-    if (!busy && !running.length) continue
+    // Waiting on the owner is still a live turn while one of its steps runs.
+    const live = MOVING.includes(state) || (state === 'waiting_permission' && running.length > 0)
+    if (!live) continue
     const title = session.title?.trim() || session.link?.topic?.trim() || 'Conversation'
+    const stampOf = (tool: ToolRecord) => Date.parse(String(tool.startedAt ?? tool.createdAt ?? ''))
+    const newest = running.reduce<ToolRecord | null>((best, tool) => (!best || (stampOf(tool) || 0) >= (stampOf(best) || 0) ? tool : best), null)
+    // The shown step's own age; before the first step, the turn's start.
+    const stepStart = newest ? stampOf(newest) : NaN
+    const since = workingSince(session)
+    const turnStart = since ? Date.parse(since) : NaN
     const sessionStart = Date.parse(String(session.updatedAt ?? session.createdAt ?? ''))
-    for (const tool of running) {
-      const stamp = Date.parse(String(tool.startedAt ?? tool.createdAt ?? ''))
-      const toolId = text(tool.id) || null
-      rows.push({
-        key: `${session.id}:${toolId || text(tool.title) || rows.length}`,
-        sessionId: session.id,
-        toolId,
-        agentId: session.agentId ?? null,
-        title,
-        label: doingNowLabel(tool),
-        startedAt: Number.isFinite(stamp) ? stamp : Number.isFinite(sessionStart) ? sessionStart : null
-      })
-    }
-    // A turn can start before its first tool appears; say so rather than nothing.
-    if (!running.length && busy) {
-      rows.push({
-        key: session.id,
-        sessionId: session.id,
-        toolId: null,
-        agentId: session.agentId ?? null,
-        title,
-        label: String(session.state ?? '').toLowerCase() === 'starting' ? 'Starting' : 'Working',
-        startedAt: Number.isFinite(sessionStart) ? sessionStart : null
-      })
-    }
+    const startedAt = Number.isFinite(stepStart) ? stepStart : Number.isFinite(turnStart) ? turnStart : Number.isFinite(sessionStart) ? sessionStart : null
+    const more = running.length - 1
+    rows.push({
+      key: session.id,
+      sessionId: session.id,
+      toolId: newest ? text(newest.id) || null : null,
+      agentId: session.agentId ?? null,
+      title,
+      // A turn can start before its first tool appears; say so rather than nothing.
+      label: newest ? doingNowLabel(newest) : state === 'starting' ? 'Starting' : 'Working',
+      more: Math.max(0, more),
+      startedAt
+    })
   }
   return rows.sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0) || a.title.localeCompare(b.title))
 }
@@ -103,10 +108,10 @@ export function RunningNow({ sessions, agents, selectedId, onOpenSession, onStop
       const selected = selectedId === row.sessionId
       return <li key={row.key}>
         <div className={`running-now-row${selected ? ' active' : ''}`}>
-          <button type="button" className="running-now-open" onClick={() => onOpenSession?.(row.sessionId)} title={`${name}: ${row.label} — ${row.title}`} aria-label={`Open ${name}'s conversation, ${row.title}`}>
+          <button type="button" className="running-now-open" onClick={() => onOpenSession?.(row.sessionId)} title={`${name}: ${row.label}${row.more > 0 ? ` and ${row.more} more` : ''} — ${row.title}`} aria-label={`Open ${name}'s conversation, ${row.title}`}>
             {agent && <BlobCanvas decorative color={agentColorHex(agent.color)} size={22} mini mood="working" look={agentLook(agent)} label={name} />}
             <span className="running-now-copy">
-              <span className="running-now-line"><strong>{row.label}</strong></span>
+              <span className="running-now-line"><strong>{row.label}</strong>{row.more > 0 && <span className="running-now-more"> · {row.more} more</span>}</span>
               <span className="running-now-sub"><span>{name} · {row.title}</span><time aria-label="Running for">{elapsed(row.startedAt, now)}</time></span>
             </span>
           </button>
