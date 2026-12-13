@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{async_runtime::JoinHandle, AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Error as UpdaterError, Update, UpdaterExt};
+use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 use url::Url;
 
 use crate::{connection, rpc_call, stop_daemon_for_update, AppState};
@@ -319,6 +320,12 @@ pub struct UpdateService {
     available: Mutex<Option<UpdateInfo>>,
     staged: Mutex<Option<StagedUpdate>>,
     checker: Mutex<Option<JoinHandle<()>>>,
+    /// Serialises background checks, manual checks, downloads, and installs so
+    /// concurrent calls cannot race on `staged` or download the installer twice.
+    operation: Arc<AsyncMutex<()>>,
+    /// Bumped on channel switches so an in-flight download for the previous
+    /// channel is discarded instead of overwriting the new channel's state.
+    generation: AtomicU64,
     /// The marker's verdict for this run, settled in `setup`.
     startup: Mutex<Option<StartupOutcome>>,
     /// The startup event goes out once, on the window's first paint.
@@ -340,10 +347,30 @@ impl UpdateService {
             .unwrap_or_default()
     }
 
+    fn generation(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
+    }
+
+    fn available(&self) -> Option<UpdateInfo> {
+        self.available.lock().ok()?.clone()
+    }
+
     fn set_available(&self, info: Option<UpdateInfo>) {
         if let Ok(mut available) = self.available.lock() {
             *available = info;
         }
+    }
+
+    /// Drops any staged or advertised update when the owner switches channels so
+    /// `updates_get_state` never reports an offer from the previous channel and
+    /// any in-flight download for the old channel is discarded on completion.
+    fn clear_for_channel_change(&self, sink: &PhaseSink) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        self.set_available(None);
+        if let Ok(mut staged) = self.staged.lock() {
+            *staged = None;
+        }
+        sink.publish(UpdateStateEvent::idle());
     }
 
     fn stage(&self, staged: StagedUpdate) {
@@ -364,6 +391,9 @@ impl UpdateService {
 #[derive(Debug)]
 pub(crate) enum CycleOutcome {
     UpToDate,
+    /// A newer version exists, but this copy cannot self-update (such as a
+    /// Linux `.deb`/`.rpm` package), so nothing was downloaded into RAM.
+    Available { info: UpdateInfo },
     Ready { info: UpdateInfo },
     Failed { code: &'static str, message: &'static str },
 }
@@ -544,6 +574,20 @@ pub(crate) async fn run_background_cycle<C>(
 where
     C: FnOnce() -> BoxFuture<Result<Option<Box<dyn UpdateSource>>, CheckFailure>>,
 {
+    run_background_cycle_with_download(check, sink, service, true).await
+}
+
+/// Drives one check and, only when `can_download` is true (this copy can
+/// replace itself in place), downloads and stages the installer in memory.
+pub(crate) async fn run_background_cycle_with_download<C>(
+    check: C,
+    sink: &PhaseSink,
+    service: &UpdateService,
+    can_download: bool,
+) -> CycleOutcome
+where
+    C: FnOnce() -> BoxFuture<Result<Option<Box<dyn UpdateSource>>, CheckFailure>>,
+{
     sink.publish(UpdateStateEvent::checking());
     let source = match check().await {
         Ok(Some(source)) => source,
@@ -560,6 +604,11 @@ where
             };
         }
     };
+    if !can_download {
+        let info = source.info().clone();
+        sink.publish(UpdateStateEvent::idle());
+        return CycleOutcome::Available { info };
+    }
     download_source(source, sink, service).await
 }
 
@@ -568,11 +617,15 @@ async fn download_source(
     sink: &PhaseSink,
     service: &UpdateService,
 ) -> CycleOutcome {
+    let start_generation = service.generation();
     let info = source.info().clone();
     sink.publish(UpdateStateEvent::downloading(&info.version, 0, None));
     let progress = sink.progress(info.version.clone());
     match source.download(progress).await {
         Ok(bytes) => {
+            if service.generation() != start_generation {
+                return CycleOutcome::UpToDate;
+            }
             service.stage(StagedUpdate {
                 source,
                 info: info.clone(),
@@ -582,6 +635,9 @@ async fn download_source(
             CycleOutcome::Ready { info }
         }
         Err(failure) => {
+            if service.generation() != start_generation {
+                return CycleOutcome::UpToDate;
+            }
             let message = install_message(failure.code());
             sink.publish(UpdateStateEvent::error(message));
             CycleOutcome::Failed {
@@ -637,23 +693,35 @@ where
     }
 }
 
-async fn run_cycle(app: &AppHandle, channel: UpdateChannel) -> CycleOutcome {
+async fn run_cycle(app: &AppHandle, channel: UpdateChannel) -> Option<CycleOutcome> {
     let Some(service) = app.try_state::<UpdateService>() else {
-        return CycleOutcome::Failed {
+        return Some(CycleOutcome::Failed {
             code: "unavailable",
             message: install_message("unavailable"),
-        };
+        });
     };
+    let Ok(_guard) = service.operation.try_lock() else {
+        return None;
+    };
+    let generation = service.generation();
     let sink = service.phase(app_emitter(app));
     let check = plugin_check(app, channel);
-    let outcome = run_background_cycle(check, &sink, &service).await;
-    apply_outcome(app, &service, &outcome);
-    outcome
+    let outcome = run_background_cycle_with_download(
+        check,
+        &sink,
+        &service,
+        crate::distribution::updates_itself(),
+    )
+    .await;
+    if service.generation() == generation {
+        apply_outcome(app, &service, &outcome);
+    }
+    Some(outcome)
 }
 
 fn apply_outcome(app: &AppHandle, service: &UpdateService, outcome: &CycleOutcome) {
     match outcome {
-        CycleOutcome::Ready { info } => {
+        CycleOutcome::Ready { info } | CycleOutcome::Available { info } => {
             service.set_available(Some(info.clone()));
             let _ = app.emit(AVAILABLE_EVENT, info);
         }
@@ -662,15 +730,26 @@ fn apply_outcome(app: &AppHandle, service: &UpdateService, outcome: &CycleOutcom
     }
 }
 
-fn spawn_download(app: &AppHandle, source: Box<dyn UpdateSource>) {
+fn spawn_download(
+    app: &AppHandle,
+    source: Box<dyn UpdateSource>,
+    generation: u64,
+    guard: OwnedMutexGuard<()>,
+) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
+        let _guard = guard;
         let Some(service) = app.try_state::<UpdateService>() else {
             return;
         };
+        if service.generation() != generation {
+            return;
+        }
         let sink = service.phase(app_emitter(&app));
         let outcome = download_source(source, &sink, &service).await;
-        apply_outcome(&app, &service, &outcome);
+        if service.generation() == generation {
+            apply_outcome(&app, &service, &outcome);
+        }
     });
 }
 
@@ -679,7 +758,7 @@ pub async fn updates_get_state(app: AppHandle) -> Result<UpdateStateDto, String>
     let preferences = read_preferences(&app).await?;
     let available = app
         .try_state::<UpdateService>()
-        .and_then(|service| service.available.lock().ok()?.clone());
+        .and_then(|service| service.available());
     Ok(UpdateStateDto {
         current_version: app.package_info().version.to_string(),
         channel: preferences.channel,
@@ -719,10 +798,8 @@ pub async fn updates_set_preferences(
         if parsed != current.channel {
             save_setting(&app, CHANNEL_KEY, Value::String(parsed.as_str().to_owned())).await?;
             if let Some(service) = app.try_state::<UpdateService>() {
-                if let Ok(mut staged) = service.staged.lock() {
-                    *staged = None;
-                }
-                service.phase(app_emitter(&app)).publish(UpdateStateEvent::idle());
+                let sink = service.phase(app_emitter(&app));
+                service.clear_for_channel_change(&sink);
             }
         }
     }
@@ -763,18 +840,34 @@ pub async fn updates_check(app: AppHandle) -> CheckResult {
             error: Some("unavailable"),
         };
     };
+    let guard = Arc::clone(&service.operation).lock_owned().await;
+    let generation = service.generation();
     let sink = service.phase(app_emitter(&app));
     match perform_check(&app, preferences.channel).await {
         Ok(Some(update)) => {
             let info = update_info(&update, preferences.channel);
+            if service.generation() != generation {
+                return CheckResult {
+                    status: "up_to_date",
+                    update: None,
+                    checked_at,
+                    error: None,
+                };
+            }
             service.set_available(Some(info.clone()));
-            spawn_download(
-                &app,
-                Box::new(PluginUpdate {
-                    update,
-                    info: info.clone(),
-                }),
-            );
+            if crate::distribution::updates_itself() {
+                spawn_download(
+                    &app,
+                    Box::new(PluginUpdate {
+                        update,
+                        info: info.clone(),
+                    }),
+                    generation,
+                    guard,
+                );
+            } else {
+                sink.publish(UpdateStateEvent::idle());
+            }
             CheckResult {
                 status: "available",
                 update: Some(info),
@@ -783,8 +876,10 @@ pub async fn updates_check(app: AppHandle) -> CheckResult {
             }
         }
         Ok(None) => {
-            service.set_available(None);
-            sink.publish(UpdateStateEvent::idle());
+            if service.generation() == generation {
+                service.set_available(None);
+                sink.publish(UpdateStateEvent::idle());
+            }
             CheckResult {
                 status: "up_to_date",
                 update: None,
@@ -793,7 +888,10 @@ pub async fn updates_check(app: AppHandle) -> CheckResult {
             }
         }
         Err(CheckFailure::NoStableRelease) => {
-            sink.publish(UpdateStateEvent::idle());
+            if service.generation() == generation {
+                service.set_available(None);
+                sink.publish(UpdateStateEvent::idle());
+            }
             CheckResult {
                 status: "no_stable_release",
                 update: None,
@@ -802,7 +900,9 @@ pub async fn updates_check(app: AppHandle) -> CheckResult {
             }
         }
         Err(failure) => {
-            sink.publish(UpdateStateEvent::error(install_message(failure.code())));
+            if service.generation() == generation {
+                sink.publish(UpdateStateEvent::error(install_message(failure.code())));
+            }
             CheckResult {
                 status: "error",
                 update: None,
@@ -841,6 +941,7 @@ pub async fn updates_install(app: AppHandle) -> Result<(), InstallError> {
             message: "The update service is unavailable.",
         });
     };
+    let _guard = service.operation.lock().await;
     let sink = service.phase(app_emitter(&app));
 
     if !service.has_staged() {
@@ -856,6 +957,12 @@ pub async fn updates_install(app: AppHandle) -> Result<(), InstallError> {
         let check = plugin_check(&app, preferences.channel);
         match run_background_cycle(check, &sink, &service).await {
             CycleOutcome::Ready { info } => service.set_available(Some(info)),
+            CycleOutcome::Available { .. } => {
+                return Err(InstallError {
+                    code: "unavailable",
+                    message: install_message("unavailable"),
+                });
+            }
             CycleOutcome::UpToDate => {
                 return Err(InstallError {
                     code: "no_update",
@@ -1015,6 +1122,7 @@ mod tests {
     struct FakeSource {
         info: UpdateInfo,
         download: Result<Vec<u8>, CheckFailure>,
+        downloads: Arc<AtomicUsize>,
         installs: Arc<AtomicUsize>,
         install_result: Result<(), CheckFailure>,
         /// Runs inside `install`, so a test can look at what is on disk at the
@@ -1029,6 +1137,7 @@ mod tests {
                 Self {
                     info: offer(version),
                     download,
+                    downloads: Arc::new(AtomicUsize::new(0)),
                     installs: Arc::clone(&installs),
                     install_result: Ok(()),
                     on_install: None,
@@ -1045,7 +1154,9 @@ mod tests {
 
         fn download(&self, progress: ProgressFn) -> BoxFuture<Result<Vec<u8>, CheckFailure>> {
             let result = self.download.clone();
+            let downloads = Arc::clone(&self.downloads);
             Box::pin(async move {
+                downloads.fetch_add(1, Ordering::SeqCst);
                 if let Ok(bytes) = &result {
                     if let Ok(mut report) = progress.lock() {
                         report(bytes.len() as u64, Some(bytes.len() as u64));
@@ -1322,5 +1433,82 @@ mod tests {
         let unreadable: Result<Preferences, String> = Err("offline".to_owned());
         let skipped = tauri::async_runtime::block_on(scheduler_tick(&unreadable, |_| async {}));
         assert!(skipped.is_none());
+    }
+
+    #[test]
+    fn channel_change_clears_available_and_staged_update() {
+        let (sink, _seen, service) = harness();
+        let (source, _installs) = FakeSource::new("0.2.0-beta.21", Ok(vec![1, 2, 3]));
+        let outcome = tauri::async_runtime::block_on(run_background_cycle(
+            check_with(source),
+            &sink,
+            &service,
+        ));
+        let CycleOutcome::Ready { info } = outcome else {
+            panic!("expected ready outcome");
+        };
+        service.set_available(Some(info));
+        assert!(service.available().is_some());
+        assert!(service.has_staged());
+        assert_eq!(service.snapshot().phase, UpdatePhase::Ready);
+
+        service.clear_for_channel_change(&sink);
+        assert!(service.available().is_none(), "channel switch clears stale available offer");
+        assert!(!service.has_staged(), "channel switch drops staged installer bytes");
+        assert_eq!(service.snapshot().phase, UpdatePhase::Idle);
+    }
+
+    #[test]
+    fn background_cycle_skips_download_when_copy_cannot_self_update() {
+        let (sink, seen, service) = harness();
+        let (source, installs) = FakeSource::new("0.2.0-beta.21", Ok(vec![1, 2, 3, 4]));
+        let downloads = Arc::clone(&source.downloads);
+
+        let outcome = tauri::async_runtime::block_on(run_background_cycle_with_download(
+            check_with(source),
+            &sink,
+            &service,
+            false,
+        ));
+
+        match outcome {
+            CycleOutcome::Available { info } => assert_eq!(info.version, "0.2.0-beta.21"),
+            other => panic!("expected Available without downloading, got {other:?}"),
+        }
+        assert_eq!(downloads.load(Ordering::SeqCst), 0, "must not download into RAM");
+        assert_eq!(installs.load(Ordering::SeqCst), 0);
+        assert!(!service.has_staged());
+        let phases: Vec<UpdatePhase> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|event| event.phase)
+            .collect();
+        assert!(!phases.contains(&UpdatePhase::Downloading));
+        assert_eq!(service.snapshot().phase, UpdatePhase::Idle);
+    }
+
+    #[test]
+    fn operation_mutex_serializes_concurrent_update_work() {
+        let service = UpdateService::default();
+        tauri::async_runtime::block_on(async {
+            let guard = Arc::clone(&service.operation).lock_owned().await;
+            assert!(
+                service.operation.try_lock().is_err(),
+                "a background cycle skips while a manual check/download or install holds the lock"
+            );
+            let op = Arc::clone(&service.operation);
+            let acquired = Arc::new(AtomicBool::new(false));
+            let acquired_task = Arc::clone(&acquired);
+            let waiter = tauri::async_runtime::spawn(async move {
+                let _second = op.lock().await;
+                acquired_task.store(true, Ordering::SeqCst);
+            });
+            tokio::task::yield_now().await;
+            assert!(!acquired.load(Ordering::SeqCst));
+            drop(guard);
+            waiter.await.unwrap();
+            assert!(acquired.load(Ordering::SeqCst));
+        });
     }
 }

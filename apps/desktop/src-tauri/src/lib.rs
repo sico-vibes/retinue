@@ -84,6 +84,95 @@ struct SupervisorState {
     armed: bool,
     /// One watch thread at a time, even after `daemon_restart_now`.
     watching: bool,
+    /// Set when a restart attempt failed or a dead child was already reaped, so
+    /// the next watcher pass keeps retrying with backoff until recovery or
+    /// [`SUPERVISOR_CRASH_LIMIT`].
+    pending_retry: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SupervisorDecision {
+    Continue,
+    Stop { gave_up: bool },
+    RetryAfter(Duration),
+}
+
+impl SupervisorState {
+    fn observe_poll(
+        &mut self,
+        exited: Option<Option<i32>>,
+        live: bool,
+        now: Instant,
+    ) -> (SupervisorDecision, bool) {
+        if self.stopping {
+            self.watching = false;
+            return (SupervisorDecision::Stop { gave_up: false }, false);
+        }
+        if exited.is_none() {
+            if live {
+                self.armed = true;
+                self.pending_retry = false;
+                let changed = self.payload.state != "running"
+                    || self.payload.next_retry_ms.is_some();
+                if changed {
+                    self.payload = DaemonSupervisor {
+                        state: "running".into(),
+                        attempt: 0,
+                        next_retry_ms: None,
+                        last_exit_code: self.payload.last_exit_code,
+                    };
+                }
+                return (SupervisorDecision::Continue, changed);
+            }
+            if !self.pending_retry {
+                return (SupervisorDecision::Continue, false);
+            }
+        }
+        // The child is gone. Before it ever ran, that is not a crash unless a
+        // restart was already scheduled (`pending_retry`).
+        if !self.armed && !self.pending_retry {
+            return (SupervisorDecision::Continue, false);
+        }
+        if let Some(code) = exited {
+            self.payload.last_exit_code = code;
+        }
+        self.crashes
+            .retain(|at| now.saturating_duration_since(*at) < SUPERVISOR_WINDOW);
+        self.crashes.push(now);
+        if self.crashes.len() >= SUPERVISOR_CRASH_LIMIT {
+            self.pending_retry = false;
+            self.payload.state = "gave_up".into();
+            self.payload.next_retry_ms = None;
+            self.watching = false;
+            (SupervisorDecision::Stop { gave_up: true }, true)
+        } else {
+            // The wait grows with the crashes inside the window, not with a
+            // counter a successful restart would reset (found in the live test).
+            let attempt = self.crashes.len() as u32;
+            let wait = SUPERVISOR_BACKOFF_MS
+                [(attempt as usize).saturating_sub(1).min(SUPERVISOR_BACKOFF_MS.len() - 1)];
+            self.pending_retry = true;
+            self.payload.state = "restarting".into();
+            self.payload.attempt = attempt;
+            self.payload.next_retry_ms = Some(wait);
+            (SupervisorDecision::RetryAfter(Duration::from_millis(wait)), true)
+        }
+    }
+
+    fn record_restart_outcome(&mut self, succeeded: bool) {
+        if succeeded {
+            self.armed = true;
+            self.pending_retry = false;
+            self.payload = DaemonSupervisor {
+                state: "running".into(),
+                attempt: 0,
+                next_retry_ms: None,
+                last_exit_code: self.payload.last_exit_code,
+            };
+        } else {
+            self.pending_retry = true;
+        }
+    }
 }
 
 /// The backoff between restarts: 1, 2, 4, 8, 16 and then 30 seconds.
@@ -229,6 +318,45 @@ struct DaemonEvent {
 /// leaves the cursor alone, because the same sequence number is normally equal
 /// to `last`; a persisted event must be after the cursor to be delivered and
 /// becomes the cursor when it is.
+/// Advances `event_cursor` monotonically so a slow `app.snapshot` response can
+/// never regress the cursor behind events already delivered over the socket.
+fn advance_event_cursor(cursor: &AtomicU64, sequence: u64) -> u64 {
+    cursor.fetch_max(sequence, Ordering::AcqRel).max(sequence)
+}
+
+/// Exponential backoff after `replay.gap` when no snapshot has advanced the
+/// cursor yet: 1, 2, 4, 8, 16, 30 seconds.
+const REPLAY_GAP_BACKOFF_MS: [u64; 6] = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000];
+
+fn replay_gap_backoff(attempt: u32) -> Duration {
+    let index = (attempt as usize)
+        .saturating_sub(1)
+        .min(REPLAY_GAP_BACKOFF_MS.len() - 1);
+    Duration::from_millis(REPLAY_GAP_BACKOFF_MS[index])
+}
+
+/// Waits up to `max_wait` for `app.snapshot` to advance `cursor` past
+/// `stale_cursor`, waking early as soon as it does. Returns `true` when the
+/// cursor moved forward.
+async fn wait_for_cursor_advance(
+    cursor: &AtomicU64,
+    stale_cursor: u64,
+    max_wait: Duration,
+    poll: Duration,
+) -> bool {
+    let deadline = Instant::now() + max_wait;
+    loop {
+        if cursor.load(Ordering::Acquire) > stale_cursor {
+            return true;
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return false;
+        }
+        tokio::time::sleep(poll.min(remaining)).await;
+    }
+}
+
 fn advance_event(event: &DaemonEvent, last: u64) -> Option<u64> {
     if event.live {
         return Some(last);
@@ -348,16 +476,22 @@ fn connection(state: &State<'_, AppState>) -> Result<DaemonConnection, String> {
     let Some(daemon) = process.as_mut() else {
         return Err("The local Retinue daemon is not running.".to_string());
     };
-    if daemon
+    if let Some(status) = daemon
         .child
         .try_wait()
         .map_err(|error| error.to_string())?
-        .is_some()
     {
         // The private copy stays: it is reused for as long as the build is the
         // same (see `reusable_daemon_copy`), so a crash does not pay for a 39 MB
         // copy on the way back up.
         *process = None;
+        drop(process);
+        if let Ok(mut inner) = state.daemon_supervisor.lock() {
+            if inner.armed && !inner.stopping {
+                inner.payload.last_exit_code = status.code();
+                inner.pending_retry = true;
+            }
+        }
         return Err("The local Retinue daemon stopped unexpectedly.".to_string());
     }
     Ok(process
@@ -508,6 +642,70 @@ fn is_starting_line(line: &str) -> bool {
         .is_some_and(|kind| kind == DAEMON_STARTING_TYPE)
 }
 
+/// Drains a child stream to EOF on a background thread so a noisy child can
+/// never deadlock on a full OS pipe buffer during bootstrap. Uses raw byte copy
+/// rather than UTF-8 line reading so non-UTF-8 output cannot stall draining.
+fn spawn_stream_drainer<R: std::io::Read + Send + 'static>(mut reader: R) -> thread::JoinHandle<()> {
+    thread::spawn(move || {
+        let _ = std::io::copy(&mut reader, &mut std::io::sink());
+    })
+}
+
+/// Starts draining `child`'s stderr immediately, reads stdout lines on a
+/// background thread, and waits for the bootstrap line.
+fn bootstrap_child_stdout(
+    child: &mut Child,
+    progress: &mut dyn FnMut(u64),
+) -> Result<String, String> {
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "Daemon bootstrap stream is unavailable.".to_string())?;
+    // Spawn the stderr drainer before `await_bootstrap`: if `retinued` writes
+    // more than the OS pipe buffer during startup or database migration before
+    // emitting `retinued.ready`, leaving stderr unread would deadlock startup.
+    if let Some(stderr) = child.stderr.take() {
+        let _ = spawn_stream_drainer(stderr);
+    }
+    // Every line is forwarded, not just the first: the daemon says it is
+    // starting, then says it is ready, and the thread stays to drain whatever
+    // follows so the child can never block on a full pipe.
+    let (line_tx, line_rx) = std::sync::mpsc::channel::<BootstrapLine>();
+    thread::spawn(move || {
+        let mut reader = BufReader::new(stdout);
+        loop {
+            let mut line = String::new();
+            match reader.read_line(&mut line) {
+                Ok(0) => {
+                    let _ = line_tx.send(BootstrapLine::Closed);
+                    return;
+                }
+                Ok(_) => {
+                    // A send error only means the start finished and stopped
+                    // listening; the rest is drained either way.
+                    let _ = line_tx.send(BootstrapLine::Line(line));
+                }
+                Err(error) => {
+                    let _ = line_tx.send(BootstrapLine::Failed(error.to_string()));
+                    return;
+                }
+            }
+        }
+    });
+    let bootstrap_start = Instant::now();
+    await_bootstrap(
+        |slice| match line_rx.recv_timeout(slice) {
+            Ok(item) => item,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => BootstrapLine::Idle,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => BootstrapLine::Closed,
+        },
+        // An unreadable process state is not a death: keep waiting to the cap.
+        || !matches!(child.try_wait(), Ok(Some(_))),
+        || bootstrap_start.elapsed(),
+        progress,
+    )
+}
+
 fn start_daemon(app: &AppHandle, state: &AppState) -> Result<(), String> {
     let _startup_guard = state
         .daemon_start_lock
@@ -594,52 +792,11 @@ fn start_daemon(app: &AppHandle, state: &AppState) -> Result<(), String> {
         format!("Could not start {}: {error}", program_name("retinued"))
     })?;
 
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| "Daemon bootstrap stream is unavailable.".to_string())?;
-    let stderr = child.stderr.take();
-    // Every line is forwarded, not just the first: the daemon says it is
-    // starting, then says it is ready, and the thread stays to drain whatever
-    // follows so the child can never block on a full pipe.
-    let (line_tx, line_rx) = std::sync::mpsc::channel::<BootstrapLine>();
-    thread::spawn(move || {
-        let mut reader = BufReader::new(stdout);
-        loop {
-            let mut line = String::new();
-            match reader.read_line(&mut line) {
-                Ok(0) => {
-                    let _ = line_tx.send(BootstrapLine::Closed);
-                    return;
-                }
-                Ok(_) => {
-                    // A send error only means the start finished and stopped
-                    // listening; the rest is drained either way.
-                    let _ = line_tx.send(BootstrapLine::Line(line));
-                }
-                Err(error) => {
-                    let _ = line_tx.send(BootstrapLine::Failed(error.to_string()));
-                    return;
-                }
-            }
-        }
-    });
     let app_for_progress = app.clone();
     let mut progress = move |elapsed_ms: u64| {
         let _ = app_for_progress.emit("daemon-starting", json!({ "elapsedMs": elapsed_ms }));
     };
-    let bootstrap_start = Instant::now();
-    let line = match await_bootstrap(
-        |slice| match line_rx.recv_timeout(slice) {
-            Ok(item) => item,
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => BootstrapLine::Idle,
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => BootstrapLine::Closed,
-        },
-        // An unreadable process state is not a death: keep waiting to the cap.
-        || !matches!(child.try_wait(), Ok(Some(_))),
-        || bootstrap_start.elapsed(),
-        &mut progress,
-    ) {
+    let line = match bootstrap_child_stdout(&mut child, &mut progress) {
         Ok(line) => line,
         Err(error) => {
             let _ = child.kill();
@@ -665,9 +822,6 @@ fn start_daemon(app: &AppHandle, state: &AppState) -> Result<(), String> {
         let _ = child.wait();
         let _ = fs::remove_file(&executable_copy);
         return Err("Daemon bootstrap did not satisfy the local IPC contract.".to_string());
-    }
-    if let Some(stderr) = stderr {
-        thread::spawn(move || for _line in BufReader::new(stderr).lines() {});
     }
 
     let mut slot = state
@@ -820,7 +974,7 @@ async fn daemon_rpc(
     };
     if method == "app.snapshot" {
         if let Some(sequence) = result.get("sequence").and_then(Value::as_u64) {
-            state.event_cursor.store(sequence, Ordering::Release);
+            advance_event_cursor(&state.event_cursor, sequence);
         }
     }
     Ok(result)
@@ -1034,6 +1188,43 @@ mod bootstrap_wait_tests {
         assert_eq!(result.unwrap(), READY);
         assert_eq!(heard, 0, "an older daemon sends no starting line");
     }
+
+    #[test]
+    fn bootstrap_drains_large_stderr_without_deadlocking() {
+        // Write 128 KiB to stderr before printing the ready line on stdout —
+        // larger than both the Windows 4 KiB and Linux 64 KiB pipe buffers.
+        let mut command = if cfg!(windows) {
+            let mut cmd = Command::new("powershell.exe");
+            retinue_process::hide_std_window(&mut cmd);
+            cmd.args([
+                "-NoProfile",
+                "-Command",
+                &format!(
+                    "[Console]::Error.Write(('x' * 131072)); [Console]::Out.WriteLine('{READY}')"
+                ),
+            ]);
+            cmd
+        } else {
+            let mut cmd = Command::new("sh");
+            retinue_process::hide_std_window(&mut cmd);
+            cmd.args([
+                "-c",
+                &format!(
+                    "head -c 131072 /dev/zero | tr '\\0' 'x' >&2; printf '%s\\n' '{READY}'"
+                ),
+            ]);
+            cmd
+        };
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn().expect("spawn noisy bootstrap child");
+        let line = bootstrap_child_stdout(&mut child, &mut |_| {})
+            .expect("stderr is drained before await_bootstrap, preventing pipe deadlock");
+        let _ = child.wait();
+        assert_eq!(line, READY);
+    }
 }
 
 #[cfg(test)]
@@ -1046,6 +1237,88 @@ mod supervisor_gate_tests {
         assert!(supervisor_blocks_start(&DaemonSupervisor::running()).is_none());
         assert!(supervisor_blocks_start(&at("restarting")).is_some());
         assert!(supervisor_blocks_start(&at("gave_up")).unwrap().contains("Try again"));
+    }
+
+    #[test]
+    fn failed_start_retries_with_backoff_and_reaches_gave_up() {
+        let base = Instant::now();
+        let mut state = SupervisorState {
+            payload: DaemonSupervisor::running(),
+            armed: true,
+            watching: true,
+            ..SupervisorState::default()
+        };
+
+        // Initial crash schedules attempt 1 (1 s backoff).
+        let (decision, emit) = state.observe_poll(Some(Some(7)), false, base);
+        assert!(emit);
+        assert_eq!(decision, SupervisorDecision::RetryAfter(Duration::from_millis(1_000)));
+        assert_eq!(state.payload.state, "restarting");
+        assert_eq!(state.payload.attempt, 1);
+        assert_eq!(state.payload.last_exit_code, Some(7));
+
+        // Subsequent start_daemon failures leave daemon slot = None (exited = None, live = false).
+        // Each poll must advance the backoff instead of stalling in `restarting`.
+        let expected_waits = [2_000u64, 4_000, 8_000];
+        for (index, wait_ms) in expected_waits.into_iter().enumerate() {
+            state.record_restart_outcome(false);
+            let now = base + Duration::from_secs((index as u64 + 1) * 2);
+            let (decision, emit) = state.observe_poll(None, false, now);
+            assert!(emit);
+            assert_eq!(decision, SupervisorDecision::RetryAfter(Duration::from_millis(wait_ms)));
+            assert_eq!(state.payload.state, "restarting");
+            assert_eq!(state.payload.attempt, (index + 2) as u32);
+            assert_eq!(state.payload.last_exit_code, Some(7), "preserves exit code across retry failures");
+        }
+
+        // Fifth failure within the 2-minute window transitions cleanly to gave_up.
+        state.record_restart_outcome(false);
+        let (decision, emit) = state.observe_poll(None, false, base + Duration::from_secs(12));
+        assert!(emit);
+        assert_eq!(decision, SupervisorDecision::Stop { gave_up: true });
+        assert_eq!(state.payload.state, "gave_up");
+        assert_eq!(state.payload.next_retry_ms, None);
+        assert!(!state.watching);
+        assert!(!state.pending_retry);
+    }
+
+    #[test]
+    fn recovery_after_failed_restart_resets_to_running_and_unarmed_start_is_ignored() {
+        let base = Instant::now();
+        let mut unarmed = SupervisorState {
+            payload: DaemonSupervisor::running(),
+            watching: true,
+            ..SupervisorState::default()
+        };
+        assert_eq!(
+            unarmed.observe_poll(None, false, base),
+            (SupervisorDecision::Continue, false)
+        );
+
+        let mut state = SupervisorState {
+            payload: DaemonSupervisor::running(),
+            armed: true,
+            watching: true,
+            ..SupervisorState::default()
+        };
+        assert_eq!(
+            state.observe_poll(Some(Some(1)), false, base).0,
+            SupervisorDecision::RetryAfter(Duration::from_millis(1_000))
+        );
+        state.record_restart_outcome(false);
+        assert_eq!(
+            state.observe_poll(None, false, base + Duration::from_secs(2)).0,
+            SupervisorDecision::RetryAfter(Duration::from_millis(2_000))
+        );
+        state.record_restart_outcome(true);
+        assert_eq!(state.payload.state, "running");
+        assert_eq!(state.payload.attempt, 0);
+        assert_eq!(state.payload.next_retry_ms, None);
+        assert!(!state.pending_retry);
+        assert_eq!(
+            state.observe_poll(None, true, base + Duration::from_secs(3)),
+            (SupervisorDecision::Continue, false)
+        );
     }
 }
 
@@ -1071,6 +1344,7 @@ fn daemon_restart_now(app: AppHandle, state: State<'_, AppState>) -> Result<Daem
     {
         let mut inner = supervisor.lock().map_err(|_| "Daemon supervisor state is unavailable.".to_string())?;
         inner.crashes.clear();
+        inner.pending_retry = false;
         inner.payload = DaemonSupervisor { state: "restarting".into(), attempt: 0, next_retry_ms: Some(0), last_exit_code: inner.payload.last_exit_code };
     }
     emit_supervisor(&app, &supervisor);
@@ -1084,9 +1358,12 @@ fn daemon_restart_now(app: AppHandle, state: State<'_, AppState>) -> Result<Daem
         match &started {
             Ok(()) => {
                 inner.armed = true;
+                inner.pending_retry = false;
                 inner.payload = DaemonSupervisor { state: "running".into(), attempt: 0, next_retry_ms: None, last_exit_code: inner.payload.last_exit_code };
             }
             Err(error) => {
+                inner.armed = true;
+                inner.pending_retry = true;
                 inner.payload.state = "restarting".into();
                 inner.payload.attempt = 1;
                 inner.payload.next_retry_ms = Some(SUPERVISOR_BACKOFF_MS[0]);
@@ -1109,6 +1386,7 @@ fn emit_supervisor(app: &AppHandle, supervisor: &Arc<Mutex<SupervisorState>>) {
 fn mark_daemon_stopping(supervisor: &Arc<Mutex<SupervisorState>>) {
     if let Ok(mut inner) = supervisor.lock() {
         inner.stopping = true;
+        inner.pending_retry = false;
     }
 }
 
@@ -1140,76 +1418,38 @@ fn start_daemon_watcher(app: &AppHandle) {
                 return;
             }
             // One read of the child: it is either running, or it has exited and its
-            // record (and private copy) goes now.
-            let exited: Option<Option<i32>> = {
+            // record goes now while the private copy stays for reuse.
+            let (exited, live) = {
                 let Ok(mut slot) = state.daemon.lock() else { continue };
-                let status = match slot.as_mut() {
-                    Some(process) => process.child.try_wait().ok().flatten(),
-                    None => None,
-                };
-                if status.is_some() {
-                    // The copy is left in place for the next start (see
-                    // `reusable_daemon_copy`); only the record of the child goes.
-                    let _ = slot.take();
-                    Some(status.and_then(|status| status.code()))
-                } else {
-                    None
+                match slot.as_mut() {
+                    Some(process) => match process.child.try_wait().ok().flatten() {
+                        Some(status) => {
+                            let _ = slot.take();
+                            (Some(status.code()), false)
+                        }
+                        None => (None, true),
+                    },
+                    None => (None, false),
                 }
             };
-            if exited.is_none() {
-                let live = state.daemon.lock().map(|slot| slot.is_some()).unwrap_or(false);
-                let changed = {
-                    let Ok(mut inner) = supervisor.lock() else { continue };
-                    if !live {
-                        false
-                    } else {
-                        inner.armed = true;
-                        let changed = inner.payload.state != "running" || inner.payload.next_retry_ms.is_some();
-                        if changed {
-                            inner.payload = DaemonSupervisor { state: "running".into(), attempt: 0, next_retry_ms: None, last_exit_code: inner.payload.last_exit_code };
-                        }
-                        changed
-                    }
-                };
-                if changed { emit_supervisor(&app, &supervisor); }
-                continue;
-            }
-            // The child is gone. Before it ever ran, or during a stop the owner
-            // asked for, that is not a crash.
-            let give_up = {
+            let (decision, should_emit) = {
                 let Ok(mut inner) = supervisor.lock() else { continue };
-                if inner.stopping {
-                    inner.watching = false;
+                inner.observe_poll(exited, live, Instant::now())
+            };
+            if should_emit {
+                emit_supervisor(&app, &supervisor);
+            }
+            let wait = match decision {
+                SupervisorDecision::Continue => continue,
+                SupervisorDecision::Stop { gave_up } => {
+                    if gave_up {
+                        log_shell("error", "daemon stopped five times in two minutes; the supervisor gave up");
+                    }
                     return;
                 }
-                if !inner.armed { continue }
-                let now = Instant::now();
-                inner.crashes.retain(|at| now.duration_since(*at) < SUPERVISOR_WINDOW);
-                inner.crashes.push(now);
-                inner.payload.last_exit_code = exited.unwrap_or(None);
-                if inner.crashes.len() >= SUPERVISOR_CRASH_LIMIT {
-                    inner.payload.state = "gave_up".into();
-                    inner.payload.next_retry_ms = None;
-                    true
-                } else {
-                    // The wait grows with the crashes inside the window, not with a
-                    // counter a successful restart would reset (found in the live test).
-                    let attempt = inner.crashes.len() as u32;
-                    let wait = SUPERVISOR_BACKOFF_MS[(attempt as usize).saturating_sub(1).min(SUPERVISOR_BACKOFF_MS.len() - 1)];
-                    inner.payload.state = "restarting".into();
-                    inner.payload.attempt = attempt;
-                    inner.payload.next_retry_ms = Some(wait);
-                    false
-                }
+                SupervisorDecision::RetryAfter(wait) => wait,
             };
-            emit_supervisor(&app, &supervisor);
-            if give_up {
-                log_shell("error", "daemon stopped five times in two minutes; the supervisor gave up");
-                if let Ok(mut inner) = supervisor.lock() { inner.watching = false; }
-                return;
-            }
-            let wait = supervisor.lock().ok().and_then(|inner| inner.payload.next_retry_ms).unwrap_or(SUPERVISOR_BACKOFF_MS[0]);
-            let deadline = Instant::now() + Duration::from_millis(wait);
+            let deadline = Instant::now() + wait;
             while Instant::now() < deadline {
                 thread::sleep(Duration::from_millis(100));
                 if supervisor.lock().map(|inner| inner.stopping).unwrap_or(true) {
@@ -1220,16 +1460,16 @@ fn start_daemon_watcher(app: &AppHandle) {
             let started = start_daemon(&app, &state);
             {
                 let Ok(mut inner) = supervisor.lock() else { continue };
-                match &started {
-                    Ok(()) => {
-                        inner.armed = true;
-                        inner.payload = DaemonSupervisor { state: "running".into(), attempt: 0, next_retry_ms: None, last_exit_code: inner.payload.last_exit_code };
-                    }
-                    // The attempt failed: the next pass counts it and waits longer.
-                    Err(error) => log_shell("warn", &format!("daemon restart failed: {error}")),
+                inner.record_restart_outcome(started.is_ok());
+                if let Err(error) = &started {
+                    // The attempt failed: `pending_retry` stays true so the next
+                    // pass counts it and waits longer.
+                    log_shell("warn", &format!("daemon restart failed: {error}"));
                 }
             }
-            emit_supervisor(&app, &supervisor);
+            if started.is_ok() {
+                emit_supervisor(&app, &supervisor);
+            }
         }
     });
 }
@@ -1249,6 +1489,7 @@ fn event_loop(
     runtime.block_on(async move {
         let mut last = initial;
         let mut stream_connected = false;
+        let mut gap_attempt: u32 = 0;
         loop {
             let conn = daemon
                 .lock()
@@ -1259,7 +1500,7 @@ fn event_loop(
                     let _ = app.emit("daemon-connection", false);
                     stream_connected = false;
                 }
-                thread::sleep(Duration::from_millis(900));
+                tokio::time::sleep(Duration::from_millis(900)).await;
                 continue;
             };
             let url = format!("ws://{}/v1/events", conn.address);
@@ -1270,13 +1511,11 @@ fn event_loop(
             if let Ok(value) = format!("Bearer {}", conn.capability).parse() {
                 request.headers_mut().insert(AUTHORIZATION, value);
             }
+            let mut hit_replay_gap: Option<u64> = None;
             match tokio_tungstenite::connect_async(request).await {
                 Ok((mut socket, _)) => {
-                    let snapshot_cursor = cursor.load(Ordering::Acquire);
-                    if snapshot_cursor < last {
-                        last = snapshot_cursor;
-                    }
                     let sequence = cursor.load(Ordering::Acquire);
+                    last = last.max(sequence);
                     let hello = json!({"v": 1, "afterSequence": sequence});
                     if socket
                         .send(Message::Text(hello.to_string().into()))
@@ -1287,7 +1526,7 @@ fn event_loop(
                             let _ = app.emit("daemon-connection", false);
                             stream_connected = false;
                         }
-                        thread::sleep(Duration::from_millis(250));
+                        tokio::time::sleep(Duration::from_millis(250)).await;
                         continue;
                     }
                     while let Some(frame) = socket.next().await {
@@ -1311,13 +1550,14 @@ fn event_loop(
                             continue;
                         }
                         if event.event_type == "events.replay.complete" {
+                            gap_attempt = 0;
                             let through = event
                                 .payload
                                 .get("throughSequence")
                                 .and_then(Value::as_u64)
                                 .unwrap_or(last);
                             last = last.max(through);
-                            cursor.fetch_max(last, Ordering::Release);
+                            advance_event_cursor(&cursor, last);
                             if !stream_connected {
                                 let _ = app.emit("daemon-connection", true);
                                 stream_connected = true;
@@ -1330,6 +1570,7 @@ fn event_loop(
                                 let _ = app.emit("daemon-connection", false);
                                 stream_connected = false;
                             }
+                            hit_replay_gap = Some(sequence);
                             break;
                         }
                         let Some(next) = advance_event(&event, last) else {
@@ -1337,7 +1578,7 @@ fn event_loop(
                         };
                         if !event.live {
                             last = next;
-                            cursor.store(last, Ordering::Release);
+                            advance_event_cursor(&cursor, last);
                         }
                         let _ = app.emit("daemon-event", event);
                     }
@@ -1353,9 +1594,34 @@ fn event_loop(
                     }
                 }
             }
-            thread::sleep(Duration::from_millis(900));
+            if let Some(stale_cursor) = hit_replay_gap {
+                gap_attempt = gap_attempt.saturating_add(1);
+                if wait_for_cursor_advance(
+                    &cursor,
+                    stale_cursor,
+                    replay_gap_backoff(gap_attempt),
+                    Duration::from_millis(100),
+                )
+                .await
+                {
+                    gap_attempt = 0;
+                }
+                continue;
+            }
+            tokio::time::sleep(Duration::from_millis(900)).await;
         }
     });
+}
+
+/// Waits for a callback-based native file dialog off the main thread and off
+/// Tokio's async worker threads.
+async fn await_file_dialog(
+    rx: std::sync::mpsc::Receiver<Option<tauri_plugin_dialog::FilePath>>,
+) -> Option<tauri_plugin_dialog::FilePath> {
+    tauri::async_runtime::spawn_blocking(move || rx.recv().ok().flatten())
+        .await
+        .ok()
+        .flatten()
 }
 
 /// Shows the folder picker without blocking the main thread. A synchronous
@@ -1370,10 +1636,8 @@ async fn select_project_folder(app: AppHandle) -> Option<String> {
         .file()
         .set_title("Choose a project folder")
         .pick_folder(move |path| { let _ = tx.send(path); });
-    tauri::async_runtime::spawn_blocking(move || rx.recv().ok().flatten())
+    await_file_dialog(rx)
         .await
-        .ok()
-        .flatten()
         .and_then(|path| path.into_path().ok())
         .map(|path| path.to_string_lossy().into_owned())
 }
@@ -1386,10 +1650,8 @@ async fn select_local_file(app: AppHandle) -> Option<String> {
         .file()
         .set_title("Choose a local file to reference")
         .pick_file(move |path| { let _ = tx.send(path); });
-    tauri::async_runtime::spawn_blocking(move || rx.recv().ok().flatten())
+    await_file_dialog(rx)
         .await
-        .ok()
-        .flatten()
         .and_then(|path| path.into_path().ok())
         .map(|path| path.to_string_lossy().into_owned())
 }
@@ -1438,18 +1700,18 @@ fn write_markdown_export(state: &AppState, selection_token: &str, text: &str) ->
 }
 
 #[tauri::command]
-fn select_markdown_export_path(
+async fn select_markdown_export_path(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Option<String>, String> {
     use tauri_plugin_dialog::DialogExt;
-    let Some(selected) = app
-        .dialog()
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.dialog()
         .file()
         .set_file_name("conversation.md")
         .add_filter("Markdown", &["md"])
-        .blocking_save_file()
-    else {
+        .save_file(move |path| { let _ = tx.send(path); });
+    let Some(selected) = await_file_dialog(rx).await else {
         return Ok(None);
     };
     let path = selected
@@ -1468,7 +1730,7 @@ fn write_selected_export_text(
 }
 
 #[tauri::command]
-fn select_blob_export_path(
+async fn select_blob_export_path(
     app: AppHandle,
     state: State<'_, AppState>,
     name: String,
@@ -1476,13 +1738,13 @@ fn select_blob_export_path(
     use tauri_plugin_dialog::DialogExt;
     let stem = name.trim().chars().filter(|character| character.is_ascii_alphanumeric() || *character == '-' || *character == '_').take(48).collect::<String>();
     let suggested_name = if stem.is_empty() { "blob.json".to_string() } else { format!("{stem}.json") };
-    let Some(selected) = app
-        .dialog()
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.dialog()
         .file()
         .set_file_name(suggested_name)
         .add_filter("JSON", &["json"])
-        .blocking_save_file()
-    else {
+        .save_file(move |path| { let _ = tx.send(path); });
+    let Some(selected) = await_file_dialog(rx).await else {
         return Ok(None);
     };
     let path = selected.into_path().map_err(|_| "The selected file path is unavailable.".to_string())?;
@@ -1490,13 +1752,14 @@ fn select_blob_export_path(
 }
 
 #[tauri::command]
-fn select_blob_import_path(app: AppHandle, state: State<'_, AppState>) -> Result<Option<String>, String> {
+async fn select_blob_import_path(app: AppHandle, state: State<'_, AppState>) -> Result<Option<String>, String> {
     use tauri_plugin_dialog::DialogExt;
-    let Some(selected) = app.dialog()
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.dialog()
         .file()
         .add_filter("JSON", &["json"])
-        .blocking_pick_file()
-    else {
+        .pick_file(move |path| { let _ = tx.send(path); });
+    let Some(selected) = await_file_dialog(rx).await else {
         return Ok(None);
     };
     let path = selected.into_path().map_err(|_| "The selected blob file path is unavailable.".to_string())?;
@@ -1531,7 +1794,7 @@ fn read_blob_import(state: State<'_, AppState>, selection_token: String) -> Resu
 const MAX_BACKUP_BYTES: u64 = 64 * 1024 * 1024;
 
 #[tauri::command]
-fn select_backup_export_path(app: AppHandle, state: State<'_, AppState>, suggested_name: Option<String>) -> Result<Option<String>, String> {
+async fn select_backup_export_path(app: AppHandle, state: State<'_, AppState>, suggested_name: Option<String>) -> Result<Option<String>, String> {
     use tauri_plugin_dialog::DialogExt;
     // A bot template suggests the bot's name; only plain file-name characters are kept.
     let template_name = suggested_name.map(|name| name.chars().filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_')).take(60).collect::<String>().trim().to_owned()).filter(|name| !name.is_empty());
@@ -1539,14 +1802,14 @@ fn select_backup_export_path(app: AppHandle, state: State<'_, AppState>, suggest
         Some(name) => format!("{name}.retinue-backup.json"),
         None => format!("retinue-backup-{}.retinue-backup.json", chrono::Utc::now().format("%Y-%m-%d")),
     };
-    let Some(selected) = app
-        .dialog()
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.dialog()
         .file()
         .set_title("Save a Retinue backup")
         .set_file_name(suggested_name)
         .add_filter("Retinue backup", &["json"])
-        .blocking_save_file()
-    else {
+        .save_file(move |path| { let _ = tx.send(path); });
+    let Some(selected) = await_file_dialog(rx).await else {
         return Ok(None);
     };
     let path = selected.into_path().map_err(|_| "The selected file path is unavailable.".to_string())?;
@@ -1554,15 +1817,15 @@ fn select_backup_export_path(app: AppHandle, state: State<'_, AppState>, suggest
 }
 
 #[tauri::command]
-fn select_backup_import_path(app: AppHandle, state: State<'_, AppState>) -> Result<Option<String>, String> {
+async fn select_backup_import_path(app: AppHandle, state: State<'_, AppState>) -> Result<Option<String>, String> {
     use tauri_plugin_dialog::DialogExt;
-    let Some(selected) = app
-        .dialog()
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.dialog()
         .file()
         .set_title("Choose a Retinue backup")
         .add_filter("Retinue backup", &["json"])
-        .blocking_pick_file()
-    else {
+        .pick_file(move |path| { let _ = tx.send(path); });
+    let Some(selected) = await_file_dialog(rx).await else {
         return Ok(None);
     };
     let path = selected.into_path().map_err(|_| "The selected backup file path is unavailable.".to_string())?;
@@ -1791,17 +2054,17 @@ async fn backup_import_preview(state: State<'_, AppState>, selection_token: Stri
 /// FIX39 P12: the save dialog for the diagnostics `.zip`; returns an opaque
 /// selection token. The renderer never supplies a path.
 #[tauri::command]
-fn select_diagnostics_export_path(app: AppHandle, state: State<'_, AppState>) -> Result<Option<String>, String> {
+async fn select_diagnostics_export_path(app: AppHandle, state: State<'_, AppState>) -> Result<Option<String>, String> {
     use tauri_plugin_dialog::DialogExt;
     let suggested_name = format!("retinue-diagnostics-{}.zip", chrono::Utc::now().format("%Y-%m-%d"));
-    let Some(selected) = app
-        .dialog()
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.dialog()
         .file()
         .set_title("Save the diagnostics file")
         .set_file_name(suggested_name)
         .add_filter("Zip", &["zip"])
-        .blocking_save_file()
-    else {
+        .save_file(move |path| { let _ = tx.send(path); });
+    let Some(selected) = await_file_dialog(rx).await else {
         return Ok(None);
     };
     let path = selected.into_path().map_err(|_| "The selected file path is unavailable.".to_string())?;
@@ -1858,14 +2121,14 @@ async fn save_generated_image(app: AppHandle, state: State<'_, AppState>, sessio
         _ => ("PNG image", "png"),
     };
     use tauri_plugin_dialog::DialogExt;
-    let Some(selected) = app
-        .dialog()
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.dialog()
         .file()
         .set_title("Save the image")
         .set_file_name(name)
         .add_filter(filter.0, &[filter.1])
-        .blocking_save_file()
-    else {
+        .save_file(move |path| { let _ = tx.send(path); });
+    let Some(selected) = await_file_dialog(rx).await else {
         return Ok(false);
     };
     let path = selected.into_path().map_err(|_| "The selected file path is unavailable.".to_string())?;
@@ -4767,7 +5030,15 @@ mod daemon_copy_name_tests {
 /// would drop every one of them and the cursor rule must not apply to them.
 #[cfg(test)]
 mod daemon_event_tests {
-    use super::{advance_event, DaemonEvent};
+    use super::{
+        advance_event, advance_event_cursor, replay_gap_backoff, wait_for_cursor_advance,
+        DaemonEvent,
+    };
+    use std::sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    };
+    use std::time::Duration;
 
     fn event(text: &str) -> DaemonEvent {
         serde_json::from_str(text).expect("a daemon event")
@@ -4787,5 +5058,50 @@ mod daemon_event_tests {
         assert_eq!(advance_event(&replayed, 7512), None, "a persisted event at the cursor is a replay");
         let fresh = event(r#"{"v":1,"eventId":"e2","sequence":7513,"type":"message.completed","payload":{}}"#);
         assert_eq!(advance_event(&fresh, 7512), Some(7513));
+    }
+
+    #[test]
+    fn event_cursor_never_regresses_on_stale_snapshot() {
+        let cursor = AtomicU64::new(100);
+        assert_eq!(advance_event_cursor(&cursor, 80), 100);
+        assert_eq!(cursor.load(Ordering::Acquire), 100);
+        assert_eq!(advance_event_cursor(&cursor, 100), 100);
+        assert_eq!(advance_event_cursor(&cursor, 125), 125);
+        assert_eq!(cursor.load(Ordering::Acquire), 125);
+    }
+
+    #[test]
+    fn replay_gap_backoff_grows_and_wakes_when_cursor_advances() {
+        assert_eq!(replay_gap_backoff(1), Duration::from_secs(1));
+        assert_eq!(replay_gap_backoff(2), Duration::from_secs(2));
+        assert_eq!(replay_gap_backoff(3), Duration::from_secs(4));
+        assert_eq!(replay_gap_backoff(6), Duration::from_secs(30));
+        assert_eq!(replay_gap_backoff(10), Duration::from_secs(30));
+
+        tauri::async_runtime::block_on(async {
+            let cursor = Arc::new(AtomicU64::new(50));
+            let advanced = wait_for_cursor_advance(
+                &cursor,
+                50,
+                Duration::from_millis(30),
+                Duration::from_millis(10),
+            )
+            .await;
+            assert!(!advanced, "stale cursor waits out backoff without spinning");
+
+            let writer = Arc::clone(&cursor);
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                advance_event_cursor(&writer, 90);
+            });
+            let advanced = wait_for_cursor_advance(
+                &cursor,
+                50,
+                Duration::from_secs(2),
+                Duration::from_millis(10),
+            )
+            .await;
+            assert!(advanced, "wakes promptly once app.snapshot advances the cursor");
+        });
     }
 }
