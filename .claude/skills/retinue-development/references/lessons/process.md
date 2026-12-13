@@ -2,6 +2,13 @@
 
 How work is split and run: lanes, pipelines, owner directions and this skill itself. Part of the living log indexed in [../lessons.md](../lessons.md).
 
+## 2026-12-13 · Process · Releasing with an unsigned installer, and merging a long PR queue
+
+- **Unsigned installer:** the Release build's installer is `NotSigned` until SignPath is set up, so `-SignedInstaller` refuses it outside a dry run. Use `-SkipBuild -BundleDir <win> -LinuxBundleDir <linux>`: pack the AppImage with `node scripts/linux-release.mjs pack-appimage <AppImage> --out <AppImage>.tar.gz`, then make both `.sig` files with `npx tauri signer sign --app-version <v>` in a child `pwsh` that loads `~/.retinue-release/updater.key` and `updater.pass` into its own environment and prints nothing. With both `.sig` files present, the script needs no Tauri CLI and the dry run writes no placeholder.
+- **Branch check:** the script refuses unless the checkout is on `main` and clean. A worktree cannot check out `main` while the main checkout has it, so fast-forward the clean main checkout (`git merge --ff-only origin/main`) and run the script there.
+- **A queue of PRs:** every merge makes the others conflict on `docs/DOCUMENTATION.html` and `docs/library/catalog.json` (and often a `lessons/*.md`). Merge main in, take either side of the two generated files, drop the conflict-marker lines in lessons (both entries stay), commit, then rebuild the library (it reads committed files only), commit and push. Merge one PR at a time as each turns green.
+- **A key-shaped value in an earlier commit:** gitleaks scans every commit in the PR range, so fixing the value in a later commit is not enough, and the allowlist is not ours to widen. Re-open the change as one squashed commit on a fresh branch and close the old PR with a pointer.
+
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
 ## 2026-12-12 · Process · Landing a chain of squashed rebase branches, watching lanes, and the telemetry receiver
