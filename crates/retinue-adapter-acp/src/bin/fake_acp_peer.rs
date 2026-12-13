@@ -396,6 +396,15 @@ fn acp_main(_args: &[String], flags: &Flags) {
                             "params": {"sessionId": session_id, "update": {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": history}}}
                         });
                         let _ = writeln!(stdout, "{}", serde_json::to_string(&update).unwrap_or_default());
+                        // A real agent replays its own earlier answer and plan
+                        // too: they are history, never the next turn's output.
+                        for replayed in [
+                            json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "REPLAYED EARLIER ANSWER"}}),
+                            json!({"sessionUpdate": "plan", "entries": [{"content": "Replayed earlier step", "status": "in_progress", "priority": "medium"}]}),
+                        ] {
+                            let update = json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": replayed}});
+                            let _ = writeln!(stdout, "{}", serde_json::to_string(&update).unwrap_or_default());
+                        }
                     }
                 }
                 respond(&mut stdout, &id, result);
