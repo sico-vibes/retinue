@@ -39,6 +39,22 @@ const tool = (id: string, kind: string, title: string, state: string, detail: Re
   return { id, kind, title, state, sequence: serial, turnId: 'scene-turn', startedAt: ago(30), detail, ...extra }
 }
 
+/** A step's time, in milliseconds after a fixed start ten minutes ago, so durations read the same on every load. */
+const STEP_START = Date.now() - 10 * 60_000
+const STEP_AT = (ms: number) => new Date(STEP_START + ms).toISOString()
+const STEP_DIFF = `--- a/src/lib/runs.ts
++++ b/src/lib/runs.ts
+@@ -10,7 +10,9 @@ export async function getRuns(projectId: string) {
+-  const rows = await db.runs.findMany({ where: { projectId } })
+-  return rows
+-}
++  const rows = await db.runs.findMany({ where: { projectId }, take: 21, cursor })
++  const next = rows.length > 20 ? rows.pop()!.id : null
++  return { rows, next }
++}
++export type RunsPage = Awaited<ReturnType<typeof getRuns>>
++export const RUNS_PAGE = 20`
+
 const MARKDOWN = `# Heading one
 ## Heading two
 ### Heading three
@@ -296,15 +312,49 @@ const SCENES: Record<string, () => Scene> = {
     tool('th1', 'read', 'Read src/export.ts', 'completed', { path: 'src/export.ts' }),
     tool('th2', 'commandExecution', 'npm test -- export', 'running', { command: 'npm test -- export' }),
   ] }),
-  // The same turn once it has finished: the line folds into "thought once" on the summary.
+  // The same turn once it has finished: the thinking becomes one "Thought for 12 s" line that opens to the thoughts (13 December 2026).
   'thinking-line-done': () => ({ title: 'Thinking, settled', state: 'idle', messages: [
     user('Why does the export button do nothing on Safari?'),
-    say('thinking', 'Safari blocks downloads that do not come from a user gesture. The Blob URL is made after an await, so the gesture is lost. I will create the link synchronously.'),
+    say('thinking', 'The click handler is attached in a useEffect. Safari blocks downloads that do not come from a user gesture.', { createdAt: STEP_AT(0), updatedAt: STEP_AT(5_000) }),
+    say('thinking', 'Safari blocks downloads that do not come from a user gesture. The Blob URL is made after an await, so the gesture is lost. I will create the link synchronously.', { createdAt: STEP_AT(6_000), updatedAt: STEP_AT(12_000) }),
     bot('Safari drops the download because the link is created after an `await`. I now create it inside the click and fill it when the file is ready.'),
   ], tools: [
     tool('td1', 'read', 'Read src/export.ts', 'completed', { path: 'src/export.ts' }),
     tool('td2', 'edit', 'Edited src/export.ts', 'completed', { path: 'src/export.ts' }),
   ] }),
+  // Step lines (owner, 13 December 2026, after chatcn): a bold verb, the target in mono, an edit's size and the time each step took.
+  'step-lines': () => ({ title: 'Step lines', state: 'idle', messages: [
+    user('Fix the empty state of the runs list and run the tests.'),
+    bot('Done. The runs list shows its empty state again, and the tests pass.'),
+  ], tools: [
+    tool('sl1', 'read', 'Read src/app/runs/page.tsx', 'completed', { path: 'src/app/runs/page.tsx' }, { startedAt: STEP_AT(0), completedAt: STEP_AT(254) }),
+    tool('sl2', 'search', 'Searched getRuns(', 'completed', { pattern: 'getRuns(', path: 'src/lib' }, { startedAt: STEP_AT(400), completedAt: STEP_AT(3_800) }),
+    tool('sl3', 'edit', 'Edited src/lib/runs.ts', 'completed', { path: 'src/lib/runs.ts', diff: STEP_DIFF }, { startedAt: STEP_AT(4_000), completedAt: STEP_AT(4_210) }),
+    tool('sl4', 'commandExecution', 'npm test -- runs', 'completed', { command: 'npm test -- runs', output: '✓ runs list (9 tests)\n\nTests  9 passed', exitCode: 0 }, { startedAt: STEP_AT(4_500), completedAt: STEP_AT(16_700) }),
+    tool('sl5', 'commandExecution', 'npm run lint', 'failed', { command: 'npm run lint', output: 'src/lib/runs.ts:14 unused variable', exitCode: 1 }, { startedAt: STEP_AT(17_000), completedAt: STEP_AT(19_400) }),
+  ] }),
+  // An approval drawn as its step: the edit's line, its diff in place, Always allow, and Deny / Allow at the end.
+  'step-approval': () => ({ title: 'Approval in its step', state: 'waiting_permission', messages: [
+    user('Make the runs list load 20 at a time.'),
+  ], tools: [
+    tool('sa1', 'read', 'Read src/lib/runs.ts', 'completed', { path: 'src/lib/runs.ts' }, { startedAt: STEP_AT(0), completedAt: STEP_AT(180) }),
+    tool('sa2', 'edit', 'Edited src/lib/runs.ts', 'pending', { path: 'src/lib/runs.ts', diff: STEP_DIFF }, { startedAt: STEP_AT(400) }),
+  ], session: { turns: [{ id: 'scene-turn', state: 'working', createdAt: ago(1) }] }, permissions: [
+    { id: 'scene-step-permission', title: 'Edit a file', kind: 'edit', detail: 'Codex wants to change src/lib/runs.ts.', choices: ['allow_once', 'allow_session', 'deny'], rememberable: true, rememberLabel: 'Edit files in this project' },
+  ] }),
+  // The running turn's plan, pinned above the composer: cells, "Current step · 3 of 5", and the list on a click.
+  'plan-pinned': () => ({ title: 'Plan above the composer', state: 'working', messages: [
+    user('Add cursor pagination to the runs list.'),
+  ], tools: [
+    tool('pp1', 'read', 'Read src/lib/runs.ts', 'completed', { path: 'src/lib/runs.ts' }, { startedAt: STEP_AT(0), completedAt: STEP_AT(200) }),
+    tool('pp2', 'edit', 'Edited src/lib/runs.ts', 'running', { path: 'src/lib/runs.ts' }, { startedAt: new Date(Date.now() - 4_000).toISOString() }),
+  ], session: { turns: [{ id: 'scene-turn', state: 'working', createdAt: ago(1), plan: { items: [
+    { text: 'Read how the runs list loads', status: 'completed' },
+    { text: 'Add a cursor to getRuns', status: 'completed' },
+    { text: 'Load 20 at a time with Load more', status: 'in_progress' },
+    { text: 'Test the empty and last pages', status: 'pending' },
+    { text: 'Open a draft pull request', status: 'pending' },
+  ] } }] } }),
   team: () => ({ title: 'Assignments in every state', state: 'idle', messages: [
     user('Split this up across the team.'),
     bot('Sending it out now.'),
