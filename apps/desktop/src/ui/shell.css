@@ -691,7 +691,7 @@
 /* Back to the latest message (owner, 14 November 2026): sits centred just above the composer. */
 /* Issue #14: a plain button. Centred with margins (no transform), always mounted, and shown or
    hidden by opacity alone, so it never slides or moves under the pointer. */
-.jump-latest { position: absolute; z-index: 1; left: 0; right: 0; margin-inline: auto; top: -38px; width: 32px; height: 32px; display: grid; place-items: center; padding: 0; color: var(--text-1); border: 1px solid var(--border-strong, var(--border)); border-radius: var(--corner); background: var(--surface-raised, var(--surface-2)); box-shadow: var(--shadow-sm, 0 2px 8px rgb(0 0 0 / .18)); cursor: pointer; opacity: 0; pointer-events: none; transition: opacity 120ms ease-out; }
+.jump-latest { position: absolute; z-index: 1; left: 0; right: 0; margin-inline: auto; top: -38px; width: max-content; height: 30px; display: flex; align-items: center; gap: 6px; padding: 0 12px; font-size: var(--fs-sm); font-weight: 500; white-space: nowrap; color: var(--text-1); border: 1px solid var(--border-strong, var(--border)); border-radius: var(--corner); background: var(--surface-raised, var(--surface-2)); box-shadow: var(--shadow-sm, 0 2px 8px rgb(0 0 0 / .18)); cursor: pointer; opacity: 0; pointer-events: none; transition: opacity 120ms ease-out; }
 .jump-latest.is-shown { opacity: 1; pointer-events: auto; }
 .jump-latest:hover { background: var(--surface-selected-strong); }
 .jump-latest:focus-visible { outline: none; box-shadow: var(--focus-ring); }

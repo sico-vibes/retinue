@@ -55,7 +55,7 @@ export function TeamMenu({ items, position, label, onClose }: { items: MenuItem[
     const next = event.key === 'ArrowDown' ? (index + 1) % buttons.length : event.key === 'ArrowUp' ? (index - 1 + buttons.length) % buttons.length : event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : -1
     if (next >= 0 && buttons.length) { event.preventDefault(); event.stopPropagation(); buttons[next].focus() }
   }
-  const left = Math.max(8, Math.min(position.x, window.innerWidth - 236))
+  const left = Math.max(8, Math.min(position.x, window.innerWidth - 388))
   const top = Math.max(8, Math.min(position.y, window.innerHeight - 40 - items.length * 34))
   // Drawn at the page root: a panel with a transform or backdrop filter would otherwise move a fixed menu away
   // from the button that opened it (owner, 29 November 2026).
@@ -442,7 +442,7 @@ export function TeamSidebar({ agents, projects, sessions, runtimes, runtimeLogos
       </span>
       <span className="bot-row-copy">
         <span className="bot-row-line">
-          <span className="team-row-name">{runtimeLogos && !haze && <RuntimeMark provider={runtime?.provider} />}{/* The CEO badge sits before the name: a star centred in a small square, named on hover (owner, 29 November 2026). */}{isManager(agent) && <Tip text="CEO: runs the team" className="leader-star-tip"><span className="leader-star" aria-label="CEO" role="img"><Star size={10} fill="currentColor" strokeWidth={0} /></span></Tip>}<strong>{agent.name}</strong><RuntimeProblemMarker runtime={runtime} inline idSuffix={agent.id} showTooltip={runtimeTooltipAgentId === agent.id} />{agent.role?.trim() && <span className="role-chip">{agent.role.trim()}</span>}</span>
+          <span className="team-row-name">{runtimeLogos && !haze && <span className="team-row-runtime"><RuntimeMark provider={runtime?.provider} /></span>}{/* The CEO badge sits before the name: a star centred in a small square, named on hover (owner, 29 November 2026). */}{isManager(agent) && <Tip text="CEO: runs the team" className="leader-star-tip"><span className="leader-star" aria-label="CEO" role="img"><Star size={10} fill="currentColor" strokeWidth={0} /></span></Tip>}<strong>{agent.name}</strong><RuntimeProblemMarker runtime={runtime} inline idSuffix={agent.id} showTooltip={runtimeTooltipAgentId === agent.id} />{agent.role?.trim() && <span className="role-chip">{agent.role.trim()}</span>}</span>
           {(unread || approval || failedPreview) && !(waiting || failed || working) && <i className={`unread-dot ${approval ? 'approval' : failedPreview || (unread && failed) ? 'failed' : ''}`} aria-hidden="true" />}
           {/* The same status icons as Professional mode, with the word as a tooltip; working counts up live (owner, 29 November 2026). */}
           {(waiting || failed || working) ? <span className="team-row-state">{working && !waiting && !failed && workingSession && workingSince(workingSession) && <WorkTimer since={workingSince(workingSession)!} />}<ProStatusIcon tone={waiting ? 'needs' : failed ? 'bad' : 'working'} label={waiting ? 'Needs you' : failed ? 'Failed' : 'Working'} /></span> : (session?.lastMessageAt ?? session?.updatedAt) && <time>{shortTime((session.lastMessageAt ?? session.updatedAt)!)}</time>}

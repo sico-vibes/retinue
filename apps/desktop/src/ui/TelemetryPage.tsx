@@ -3,9 +3,12 @@
 // clear it, and can reset the random install id. Nothing here leaves the
 // machine until the owner turns the switch on.
 import { useEffect, useState } from 'react'
+import { Activity, Bot, Brain, Cable, CalendarClock, Download, FileText, FolderGit2, Gauge, Globe, KeyRound, MessageSquare, Monitor, MonitorPlay, Server, Settings, Wrench, type LucideIcon } from 'lucide-react'
 import { rpc } from '../tauri'
 import { ConfirmDialog } from './ConfirmDialog'
+import { Pager, usePaged } from './Pager'
 import { SettingsGroup, SettingsRow } from './SettingsParts'
+import './telemetry.css'
 
 export type TelemetryStatus = {
   enabled: boolean
@@ -73,6 +76,46 @@ export function normalizeTelemetryEvents(raw: unknown): TelemetryEvents {
 const millis = (ms: number) => ms >= 1000 ? `${(ms / 1000).toFixed(ms >= 10_000 ? 0 : 1)} s` : `${Math.round(ms)} ms`
 const when = (at: string | null) => at ? new Date(at).toLocaleString() : 'never'
 
+/** What an event is about, read from its name: `rpc.<area>.<verb>` is a call the window made, `mcp.<tool>` a tool a bot used. */
+const AREAS: [RegExp, string, LucideIcon][] = [
+  [/^(session|turn|message|conversation|steer|send|read_conversation|list_conversations|wait_for_turn|stop_turn)/, 'Conversations', MessageSquare],
+  [/^(agent|bot|blob|manager|team|list_bots|create_bot|update_bot)/, 'Bots', Bot],
+  [/^(remote|web|channel)/, 'Remote', Globe],
+  [/^(machine|handoff|list_machines)/, 'Machines', Server],
+  [/^preview/, 'Preview', MonitorPlay],
+  [/^(computer|owner|browser)/, 'Computer', Monitor],
+  [/^(usage|quota|analytics|turn_metrics)/, 'Usage', Gauge],
+  [/^(runtime|updates|update|install)/, 'Updates', Download],
+  [/^(project|worktree|git|file|files|changes|list_projects)/, 'Projects', FolderGit2],
+  [/^(memory|playbook|skill)/, 'Memory', Brain],
+  [/^(schedule|automation|task)/, 'Schedules', CalendarClock],
+  [/^(vault|account|secret)/, 'Accounts', KeyRound],
+  [/^(settings|appearance|theme)/, 'Settings', Settings],
+  [/^(doc|note|library)/, 'Documents', FileText],
+  [/^(telemetry|get_status|status|diagnostics)/, 'Status', Activity],
+]
+
+export function telemetryKind(name: string): { source: 'App' | 'Bot tool' | 'Other'; area: string; Icon: LucideIcon } {
+  const [kind, ...rest] = name.split('.')
+  const subject = rest.join('.')
+  const source = kind === 'rpc' ? 'App' : kind === 'mcp' ? 'Bot tool' : 'Other'
+  const match = AREAS.find(([pattern]) => pattern.test(subject))
+  if (match) return { source, area: match[1], Icon: match[2] }
+  return { source, area: source === 'Bot tool' ? 'Tool' : 'Other', Icon: source === 'Bot tool' ? Wrench : Cable }
+}
+
+const OUTCOME_LABEL: Record<TelemetryEvent['outcome'], string> = { ok: 'OK', error: 'Failed', refused: 'Refused', timeout: 'Timed out' }
+
+function TelemetryRow({ event }: { event: TelemetryEvent }) {
+  const { source, area, Icon } = telemetryKind(event.name)
+  return <tr>
+    <td><span className="telemetry-event" title={`${source} · ${area}`}><span className={`telemetry-icon source-${source === 'App' ? 'app' : 'tool'}`}><Icon size={14} aria-hidden="true" /></span><span className="telemetry-name"><b>{event.name}</b><small>{source} · {area}</small></span></span></td>
+    <td><span className={`telemetry-outcome outcome-${event.outcome}`}>{OUTCOME_LABEL[event.outcome]}</span></td>
+    <td className={event.durationMs >= 1000 ? 'telemetry-slow' : undefined}>{millis(event.durationMs)}</td>
+    <td>{event.provider ?? '-'}</td><td>{event.errorClass ?? '-'}</td><td className="telemetry-at">{when(event.at)}</td>
+  </tr>
+}
+
 /** Settings › Privacy & security › Telemetry. */
 export function TelemetryPage({ connected }: { connected: boolean }) {
   const [status, setStatus] = useState<TelemetryStatus | null>(null)
@@ -81,6 +124,7 @@ export function TelemetryPage({ connected }: { connected: boolean }) {
   const [problem, setProblem] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [confirmOn, setConfirmOn] = useState(false)
+  const paged = usePaged(events.events, 20)
   const refresh = async () => {
     const [rawStatus, rawEvents] = await Promise.all([rpc<unknown>('telemetry.status', {}), rpc<unknown>('telemetry.events', {})])
     setStatus(normalizeTelemetryStatus(rawStatus))
@@ -121,12 +165,11 @@ export function TelemetryPage({ connected }: { connected: boolean }) {
         {events.events.length === 0
           ? <p className="settings-row-note">{on ? 'Nothing is waiting to be sent.' : 'Telemetry is off, so nothing is waiting.'}</p>
           : <>
-              <table className="mcp-usage-table">
+              <table className="mcp-usage-table telemetry-table">
                 <thead><tr><th>Event</th><th>Outcome</th><th>Duration</th><th>Agent</th><th>Error</th><th>At</th></tr></thead>
-                <tbody>{events.events.map((event, index) => <tr key={`${event.at}-${event.name}-${index}`}>
-                  <td>{event.name}</td><td>{event.outcome}</td><td>{millis(event.durationMs)}</td><td>{event.provider ?? '-'}</td><td>{event.errorClass ?? '-'}</td><td>{when(event.at)}</td>
-                </tr>)}</tbody>
+                <tbody>{paged.rows.map((event, index) => <TelemetryRow key={`${event.at}-${event.name}-${paged.start + index}`} event={event} />)}</tbody>
               </table>
+              <Pager paged={paged} label="Telemetry pages" />
               <p className="settings-row-note">Showing the oldest {events.count} of {events.total} waiting; {events.bytes} bytes. The batch cap is {events.maxEvents} events and {Math.round(events.maxBytes / 1024)} KB.</p>
             </>}
       </SettingsRow>

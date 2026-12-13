@@ -77,6 +77,7 @@ import { fileReferenceText } from './fileReference'
 import { useEntityNoun } from './vocabulary'
 import { inDesktop, inspectLocalFile, previewMode, rpc, selectLocalFile, setCompanionMode, setCompanionMonitor, setCompanionSizePreset, setCompanionVisibility, currentCompanionMonitor } from '../tauri'
 import { formatBytes, formatCount, messageOf, recordFrom } from './appText'
+import { LoadingBlock } from './Skeleton'
 
 /** How long a press on the companion's name area waits before it becomes a drag, and how far it may wander first. */
 const COMPACT_HOLD_TO_DRAG_MS = 220
@@ -894,7 +895,7 @@ export function Companion({ suggestion, dismissSuggestion, sendShortcut = 'enter
         <button type="button" className="icon-btn" aria-label="Open in Retinue" title="Open in Retinue" onClick={() => onOpenSession?.(sideSession.id)}><ArrowUpRight size={11} /></button>
       </div>
       <div className="chat-log companion-side-log" data-companion-no-drag="">
-        {!Array.isArray(sideSession.messages) && <p className="companion-empty" role="status">Loading the conversation…</p>}
+        {!Array.isArray(sideSession.messages) && <LoadingBlock label="Loading the conversation…" lines={3} variant="text" />}
         {(sideSession.messages ?? []).map((message, index) => <CompanionChatItem key={String(message.id ?? index)} message={message} agents={agents} currentSessionId={sideSession.id} onOpenSide={(sessionId) => { if (sessionId) openSide(sessionId) }} onOpenAgent={selectTeamBlob} />)}
         {Array.isArray(sideSession.messages) && sideSession.messages.length === 0 && <p className="companion-empty">No messages yet.</p>}
       </div>

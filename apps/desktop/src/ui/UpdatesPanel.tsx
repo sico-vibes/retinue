@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { RotateCw } from 'lucide-react'
+import { Check, LoaderCircle, RefreshCw, RotateCw } from 'lucide-react'
 import { RowCopy } from './SettingsParts'
 import {
   AUTO_DOWNLOAD_HINT, AUTO_DOWNLOAD_LABEL,
@@ -126,7 +126,11 @@ export function UpdatesPanel({ sessions = [], permissions = [] }: {
   const shownProgress = barProgress
   const lastChecked = formatUpdateTimestamp(state?.lastCheckedAt ?? null) ?? 'Not checked yet'
   const version = state?.currentVersion?.trim() || 'Unknown'
-  const checkLabel = checkKind === 'checking' ? 'Checking…' : checkKind === 'error' || loadFailed ? 'Retry' : 'Check now'
+  // The button carries the check's state (owner, 13 December 2026): it turns while checking and then says
+  // what it found; only a failure still needs a line of its own under the row.
+  const checkLabel = checkKind === 'checking' ? 'Checking…' : checkKind === 'error' || loadFailed ? 'Retry' : checkKind === 'up_to_date' ? 'Up to date' : checkKind === 'no_stable_release' ? 'No stable release yet' : 'Check now'
+  const CheckIcon = checkKind === 'checking' ? LoaderCircle : checkKind === 'up_to_date' ? Check : RefreshCw
+  const statusInButton = checkKind === 'checking' || checkKind === 'up_to_date' || checkKind === 'no_stable_release'
 
   const runCheck = async () => {
     if (devBuild || installingRef.current) return
@@ -214,10 +218,11 @@ export function UpdatesPanel({ sessions = [], permissions = [] }: {
           <small>{state && lastChecked !== 'Not checked yet' ? <>Last checked <span data-update-last-checked>{lastChecked}</span></> : <span data-update-last-checked>Not checked yet</span>}</small>
         </span>
         <span className="settings-row-control">
-          <button type="button" className="secondary-button small" data-update-check disabled={controlsDisabled || checkKind === 'checking'} onClick={() => { if (!state) void load(); else void runCheck() }}>{checkLabel}</button>
+          <button type="button" className={`secondary-button small update-check-button is-${checkKind}`} data-update-check disabled={controlsDisabled || checkKind === 'checking'} title={checkKind === 'up_to_date' || checkKind === 'no_stable_release' ? 'Check again' : undefined} onClick={() => { if (!state) void load(); else void runCheck() }}><CheckIcon size={13} className={checkKind === 'checking' ? 'spinning' : undefined} aria-hidden="true" />{checkLabel}</button>
         </span>
       </div>
-      {statusText && <div className="update-results">
+      {statusText && statusInButton && <p className="sr-only" role="status" aria-live="polite" aria-busy={checkKind === 'checking'} data-update-status>{statusText}</p>}
+      {statusText && !statusInButton && <div className="update-results">
         <p className="update-status" role="status" aria-live="polite" aria-busy={checkKind === 'checking' || installing} data-update-status>{statusText}</p>
       </div>}
       {!statusText && <p className="sr-only" role="status" aria-live="polite" data-update-status />}

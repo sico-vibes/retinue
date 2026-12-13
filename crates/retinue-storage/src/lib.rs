@@ -9749,6 +9749,8 @@ impl Storage {
         let tz_name = request["tz"].as_str().filter(|s| !s.is_empty()).ok_or(StorageError::InvalidAnalytics)?;
         let tz: Tz = tz_name.parse().map_err(|_| StorageError::InvalidAnalytics)?;
         let project_filter = request["projectPath"].as_str().map(normalize_project_path);
+        // A registered project covers its conversations in task worktrees too, which live at other paths (13 December 2026).
+        let project_id_filter = request["projectId"].as_str().filter(|id| !id.is_empty()).map(str::to_owned);
         let agent_filter = request["agentId"].as_str();
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         if let Some(agent_id) = agent_filter {
@@ -9761,11 +9763,12 @@ impl Storage {
         let mut series: Vec<(DateTime<Utc>, AnalyticsAccumulator)> = buckets.drain(..).map(|start| (start, AnalyticsAccumulator::default())).collect();
         let mut leaders: std::collections::BTreeMap<(Option<String>, String), (Option<String>, AnalyticsAccumulator)> = std::collections::BTreeMap::new();
         let mut errors = Vec::new();
-        let mut query = c.prepare("SELECT t.id,t.session_id,t.state,t.created_at,t.started_at,t.completed_at,COALESCE(t.failure_class_v2,t.failure_class),s.agent_id,s.project_path,s.runtime_id,COALESCE(a.name,'') FROM turns t JOIN sessions s ON s.id=t.session_id LEFT JOIN agents a ON a.id=s.agent_id ORDER BY COALESCE(t.completed_at,t.started_at,t.created_at)")?;
-        let rows = query.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?, row.get::<_, Option<String>>(4)?, row.get::<_, Option<String>>(5)?, row.get::<_, Option<String>>(6)?, row.get::<_, Option<String>>(7)?, row.get::<_, String>(8)?, row.get::<_, String>(9)?, row.get::<_, String>(10)?)))?.collect::<Result<Vec<_>, _>>()?;
-        for (turn_id, session_id, state, created, started, completed, failure_class, agent_id, project_path, runtime_id, agent_name) in rows {
+        let mut query = c.prepare("SELECT t.id,t.session_id,t.state,t.created_at,t.started_at,t.completed_at,COALESCE(t.failure_class_v2,t.failure_class),s.agent_id,s.project_path,s.runtime_id,COALESCE(a.name,''),COALESCE(json_extract(s.data,'$.projectId'),(SELECT p.id FROM projects p WHERE p.path=s.project_path LIMIT 1)) FROM turns t JOIN sessions s ON s.id=t.session_id LEFT JOIN agents a ON a.id=s.agent_id ORDER BY COALESCE(t.completed_at,t.started_at,t.created_at)")?;
+        let rows = query.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?, row.get::<_, Option<String>>(4)?, row.get::<_, Option<String>>(5)?, row.get::<_, Option<String>>(6)?, row.get::<_, Option<String>>(7)?, row.get::<_, String>(8)?, row.get::<_, String>(9)?, row.get::<_, String>(10)?, row.get::<_, Option<String>>(11)?)))?.collect::<Result<Vec<_>, _>>()?;
+        for (turn_id, session_id, state, created, started, completed, failure_class, agent_id, project_path, runtime_id, agent_name, project_id) in rows {
             if agent_filter.is_some_and(|filter| agent_id.as_deref() != Some(filter)) { continue; }
             if project_filter.as_deref().is_some_and(|filter| normalize_project_path(&project_path) != filter) { continue; }
+            if project_id_filter.as_deref().is_some_and(|filter| project_id.as_deref() != Some(filter)) { continue; }
             let at_text = completed.as_deref().or(started.as_deref()).unwrap_or(&created);
             let Some(at) = DateTime::parse_from_rfc3339(at_text).ok().map(|v| v.with_timezone(&Utc)) else { continue; };
             if at < from || at >= to { continue; }

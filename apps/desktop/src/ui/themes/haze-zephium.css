@@ -242,7 +242,7 @@
 /* ── Settings as a full window: the column becomes the settings list, the page pane holds the page ── */
 .settings-nav-title { display: none; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sheet-backdrop.settings-backdrop { padding: 8px; display: block; background: var(--z-chrome); backdrop-filter: none; animation: z-menu-fade-in var(--z-base) var(--z-ease-out) both; }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-sheet { width: 100%; height: 100%; max-width: none; max-height: none; grid-template-columns: 240px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); column-gap: 8px; border: 0; border-radius: 0; background: transparent; box-shadow: none; backdrop-filter: none; animation: none; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-sheet { width: 100%; height: 100%; max-width: none; max-height: none; grid-template-columns: 256px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); column-gap: 8px; border: 0; border-radius: 0; background: transparent; box-shadow: none; backdrop-filter: none; animation: none; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-sheet::before { content: ""; grid-column: 2; grid-row: 1 / 3; border-radius: var(--corner); background: var(--z-page); animation: z-stage-in var(--z-page-motion) var(--z-ease-emphasized) backwards; transform-origin: 50% 40%; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-sheet > .settings-page-head,
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-sheet > .settings-content { grid-column: 2; position: relative; z-index: 1; padding-inline: max(clamp(22px, 5vw, 60px), calc((100% - 850px) / 2)); animation: z-stage-in var(--z-page-motion) var(--z-ease-emphasized) backwards; }
@@ -315,7 +315,7 @@
 }
 
 /* Settings close button sits in the list's header, beside "Settings", as Zephium's does. */
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-page-head > .icon-button { position: fixed; top: 16px; left: 220px; right: auto; z-index: 3; width: 26px; height: 26px; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-page-head > .icon-button { position: fixed; top: 16px; left: 236px; right: auto; z-index: 3; width: 26px; height: 26px; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-row .select.muted .select-trigger { height: 26px; padding: 0 8px 0 10px; border: 0; color: var(--text-1); background: var(--z-row-active); box-shadow: var(--z-shine-top); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-row .select.muted .select-trigger:hover:not(:disabled),
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .settings-row .select.muted.open .select-trigger { background: var(--z-row-pressed); }
