@@ -32,7 +32,7 @@ export function LookSwatch({ look }: { look: ThemeStyle }) {
     <defs>
       <radialGradient id={`${id}-fill`} cx="22%" cy="18%" r="95%"><stop stopColor={stops[0]} /><stop offset=".5" stopColor={stops[1]} /><stop offset="1" stopColor={stops[2]} /></radialGradient>
       <linearGradient id={`${id}-band`} x1="0" x2="1"><stop style={{ stopColor: band }} stopOpacity="0" /><stop offset=".55" style={{ stopColor: band }} stopOpacity={haze ? '.55' : '.38'} /><stop offset="1" style={{ stopColor: band }} stopOpacity={haze ? '.9' : '.75'} /></linearGradient>
-      
+
     </defs>
     <rect x="0" y="0" width="240" height="96" fill={`url(#${id}-fill)`} />
     <rect x="40" y="40" width="200" height="16" rx="8" fill={`url(#${id}-band)`} />
