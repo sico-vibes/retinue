@@ -261,7 +261,8 @@ describe('the one update pill: agents and both', () => {
     const card = await openPopover(view)
     expect(card.querySelector('header strong')?.textContent).toBe('1 agent update')
     expect(card.querySelector('[data-cli-update="claude"]')?.textContent).toContain('2.1.40→2.1.52')
-    expect(document.querySelector('[data-cli-updates-settings]')?.textContent).toBe('Settings → Agents')
+    // One settings button, an icon with its name as the label (13 December 2026), replaced the "Settings → …" links.
+    expect(document.querySelector('[data-cli-updates-settings]')?.getAttribute('aria-label')).toBe('Agent settings')
   })
 
   it('combines the app and the agents in one count, one heading and one popover', async () => {
@@ -278,7 +279,7 @@ describe('the one update pill: agents and both', () => {
     expect(card.querySelector('header strong')?.textContent).toBe('Retinue and 1 agent update')
     expect(card.querySelector('[data-update-app="ready"]')?.textContent).toContain('Restart to update')
     expect(card.querySelector('[data-cli-update="claude"]')?.textContent).toContain('Waits for its current turn')
-    expect(card.textContent).toContain('Settings → Updates')
+    expect(card.querySelectorAll('[data-cli-updates-settings]').length).toBe(1)
   })
 
   it('still shows an app update when the agent list is dismissed', async () => {

@@ -1696,6 +1696,7 @@ async fn create_bot(st: &AppState, args: &Value) -> ToolResult {
     if !Path::new(&project).is_dir() { return Err("projectPath must be an existing folder.".to_owned()); }
     let mut fields = json!({"name": name, "runtimeId": runtime_id, "model": model, "approvalMode": mode});
     if let Some(effort) = text_arg(args, "effort") { fields["thinking"] = json!(effort); }
+    check_requested_options(st, runtime_id, None, Some(model), text_arg(args, "effort")).await?;
     if let Some(role) = text_arg(args, "role") { fields["role"] = json!(role); }
     if let Some(icons) = args.get("replyIcons") { fields["replyIcons"] = json!(icons.as_bool().ok_or("replyIcons must be true or false.")?); }
     let project_id = project_for_folder(st, &project).await?;
@@ -1707,6 +1708,31 @@ async fn create_bot(st: &AppState, args: &Value) -> ToolResult {
     let agent = st.db.agent_get(&agent_id).map_err(|error| fail(agent_error(error)))?;
     let runtimes = st.runtimes.read().await.clone();
     Ok(bot_view(st, &agent, &runtimes, &HashSet::new()))
+}
+
+/// An explicit model or effort from a client must be one the coding agent lists. The save path
+/// normalises quietly for the window (a model change drops an effort the new model lacks), so
+/// without this an MCP caller's "claude-nonexistent" or "ultra" was stored or silently cleared
+/// and reported as a success (function test cases 31 and 32, 13 December 2026). With no
+/// verified catalog the values pass, as the save path does.
+async fn check_requested_options(st: &AppState, runtime_id: &str, current_model: Option<&str>, model: Option<&str>, effort: Option<&str>) -> Result<(), String> {
+    if model.is_none() && effort.is_none() { return Ok(()); }
+    let Some(runtime) = st.runtimes.read().await.iter().find(|runtime| runtime["id"] == runtime_id).cloned() else { return Ok(()) };
+    let wanted = model.or(current_model);
+    let catalog = match tokio::time::timeout(Duration::from_secs(8), crate::catalog::get(st, &runtime, None, None, crate::catalog::Mode::CachedOnly)).await {
+        Ok(Ok(Some(served))) => served.value,
+        _ => return Ok(()),
+    };
+    if catalog["validated"] != true || catalog["fallback"] == true { return Ok(()); }
+    let Some(models) = catalog["models"].as_array() else { return Ok(()) };
+    if let Some(id) = model {
+        if !models.iter().any(|item| item["id"] == id) { return Err(format!("{id} is not a model this coding agent lists. Use list_runtimes for its models.")); }
+    }
+    let (Some(effort), Some(id)) = (effort, wanted) else { return Ok(()) };
+    let Some(selected) = models.iter().find(|item| item["id"] == id) else { return Ok(()) };
+    let levels: Vec<&str> = selected["supportedThinking"].as_array().map(|items| items.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    if levels.contains(&effort) || (levels.is_empty() && effort == "default") { return Ok(()); }
+    Err(if levels.is_empty() { format!("{id} has no effort levels; leave effort out.") } else { format!("{id} takes effort {}; {effort} is not one of them.", levels.join(", ")) })
 }
 
 /// The settings `update_bot` may change (`botId` names the bot).
@@ -1772,6 +1798,10 @@ async fn update_bot(st: &AppState, args: &Value) -> ToolResult {
         }
     };
     if agent["systemRole"] == "manager" && matches!(folder, Some(Some(_))) { return Err("The CEO works across every project".to_owned()); }
+    // A model kept across a runtime change is not this runtime's to judge, so only the same runtime lends its model.
+    let runtime_id = fields["runtimeId"].as_str().or(agent["runtimeId"].as_str()).unwrap_or("").to_owned();
+    let same_runtime = agent["runtimeId"].as_str() == Some(runtime_id.as_str());
+    check_requested_options(st, &runtime_id, agent["model"].as_str().filter(|_| same_runtime), fields["model"].as_str(), fields["thinking"].as_str()).await?;
     // The coding-agent settings first (model and effort checks, the lock check and the change event apply); if that fails, nothing else is written.
     if fields.as_object().is_some_and(|object| object.len() > 1) {
         crate::dispatch(st, "agent.update", fields).await.map_err(fail)?;

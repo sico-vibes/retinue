@@ -792,6 +792,30 @@ async fn update_bot_changes_name_model_effort_and_role() {
     let _ = std::fs::remove_dir_all(&c.dir);
 }
 
+/// Function test cases 31 and 32 (13 December 2026): an unknown model or an unlisted effort
+/// is refused and changes nothing, instead of being stored or silently cleared.
+#[tokio::test]
+async fn update_bot_refuses_a_model_or_effort_the_catalog_does_not_list() {
+    let c = fixture("operator", false).await;
+    let st = &c.st;
+    let runtime = st.runtimes.read().await.iter().find(|runtime| runtime["id"] == "ext-rt").cloned().unwrap();
+    crate::catalog::seed(st, &runtime, json!({"validated": true, "fallback": false, "provider": "codex", "models": [
+        {"id": "gpt-real", "supportedThinking": ["low", "high"]},
+        {"id": "gpt-plain", "supportedThinking": []}
+    ]}));
+    let (error, bot) = tool(st, "update_bot", json!({"botId": c.agent, "model": "gpt-real", "effort": "low"})).await;
+    assert!(!error, "{bot}");
+    let (error, message) = tool(st, "update_bot", json!({"botId": c.agent, "model": "gpt-nonexistent"})).await;
+    assert!(error && message.as_str().unwrap().contains("not a model"), "{message}");
+    let (error, message) = tool(st, "update_bot", json!({"botId": c.agent, "effort": "ultra"})).await;
+    assert!(error && message.as_str().unwrap().contains("low, high"), "{message}");
+    let stored = st.db.agent_get(&c.agent).unwrap();
+    assert_eq!((stored["model"].as_str(), stored["thinking"].as_str()), (Some("gpt-real"), Some("low")), "nothing changed");
+    let (error, message) = tool(st, "update_bot", json!({"botId": c.agent, "model": "gpt-plain", "effort": "high"})).await;
+    assert!(error && message.as_str().unwrap().contains("no effort levels"), "{message}");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
 #[tokio::test]
 async fn update_bot_sets_and_clears_the_default_project_by_folder() {
     let c = fixture("operator", false).await;

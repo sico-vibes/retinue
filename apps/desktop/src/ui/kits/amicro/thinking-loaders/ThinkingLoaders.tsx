@@ -11,8 +11,8 @@ const PIECES: Record<ThinkingLoaderId, number> = { pulse: 3, wave: 5, bounce: 3,
  * words, so the mark is hidden from assistive technology. `currentColor` follows the pill's ink.
  */
 export function ThinkingLoader({ id = 'pulse', className }: { readonly id?: ThinkingLoaderId; readonly className?: string }) {
-  return <span data-dm="" data-loader={id} className={cx('dm-tl', `dm-tl-${id}`, className)} aria-hidden="true">
-    {Array.from({ length: PIECES[id] }, (_, index) => <i key={index} />)}
+  return <span data-loader={id} className={cx('dm-tl', `dm-tl-${id}`, className)} aria-hidden="true">
+    <span className="dm-tl-art">{Array.from({ length: PIECES[id] }, (_, index) => <i key={index} />)}</span>
   </span>
 }
 
