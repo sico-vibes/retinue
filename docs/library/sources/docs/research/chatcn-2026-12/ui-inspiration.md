@@ -53,3 +53,77 @@ Each change follows the rules for UI work here:
 - no change to the companion.
 
 **Suggested first batch: 1, 2, 3 and 4.** Together they make the conversation read like chatcn's coding agent: every step readable, the approval where the work is, and the plan in view. None of them needs a daemon change beyond reading the timestamps that already exist.
+
+## Deeper pass: the free components, one by one
+
+The owner, 13 December 2026: "you only picked a handful of components and missed a lot … do a deeper dive to see how nice they are and see if anything will fit". The Director opened each free component's preview that touches what Retinue shows. The verdicts:
+- **Fits** means it is adapted in Retinue's own CSS.
+- **Have** means Retinue already does it.
+- **No** means it clashes with the design rules or the product.
+
+### Agent work
+
+| Component | What it does well | Verdict for Retinue |
+|---|---|---|
+| Tool call, file read, search code, web search, MCP | One line: icon, bold verb, mono target, muted duration on the right; a spinner while running | **Fits**, item 1 |
+| Trace group | Collapses a run of the same kind: "Reading 6 files · src/lib/runs.ts · 2 s", with the current file shown while live | **Fits**: a run of reads or searches folds into one line that names the current target |
+| File edit | "Edited path +5 −3 210 ms", a unified mini diff with line numbers and row tints | **Fits**, items 1 and 2 (the +/− counts in the line) |
+| Bash / terminal | "Running `pnpm build` 2 s", a monochrome terminal block with Stop | **Have** (live terminal dock); borrow the one-line header only |
+| Todo list | "Todos 1 of 7" header, a hairline progress rail, check circles, a spinner on the current item | **Fits**, item 3; the hairline rail replaces a bar, as no pills are allowed |
+| Reasoning | "Thinking 2 s · current thought" while live, then "Thought for 12 s" | **Fits**, item 4 |
+| Subagent | "Explore agent · Searching for … · 2 tools · 1 s" | **Have** (side conversations under the parent); borrow the tool count and time on the row |
+| Changed files | "Review changes 6 files +76 −23", M/A/R/D letters, dimmed folders, a five-cell size bar | **Fits**: the turn's change summary gets status letters and the five-cell bar (cells, not a pill) |
+| Test results | "Tests 9 of 13 · 1 failed · 7 passed · 1 skipped", files grouped, durations | **Fits later**: needs a parser for test output; propose as its own task |
+| Queued messages | "3 queued · Steering goes in at the next step", edit, remove, drag handle | **Have**; styling only |
+| Checkpoint | A hairline divider under a prompt, "Checkpoint · 15:42", "Restore to here" on the right | **Fits** with Retinue's file revert: a divider per turn that changed files |
+| System notice | Centred hairline divider with a short line: "Context compacted · 46 messages summarized · View summary" | **Fits**: model switches, compaction, a bot joining, memory updates |
+| Thread summary | "Catch up · 86 messages since yesterday": summary, decisions, open questions | **Fits later**: needs a model call; propose with the CEO's daily report |
+| Message error | A titled block with one sentence and the fix: Retry, "Retry in 41 s", "Start new chat" | **Fits**: Retinue's error rows get a title, one sentence and the action |
+| Commit card | The commit message streams in, then the branch and a hash | **Fits** with handoff and the merge card: show the message and branch the same way |
+| Stack trace | App frames in front, framework frames folded ("6 frames from node_modules") | **Fits later** inside code blocks that look like a trace |
+| Context meter | A small ring and a percentage; colour only near full; "Compacted" state | **Have** (context ring); add the "Compacted" state |
+| Agent notification | Toasts for Needs input, Done and Failed that stack and fan out on hover | **Have** (island and companion); no change |
+| Approval inbox, permission mode, approval mode | A list of waiting approvals; a mode chip | **Have** (Needs you, approval modes) |
+
+### Composer and shell
+
+| Component | Verdict |
+|---|---|
+| Prompt input, send button that becomes Stop, model picker, reasoning effort, dictation | **Have** |
+| Context chips, mention menu, slash menu, upload queue | **Have**; the upload queue's per-file progress line is worth matching |
+| Command palette, chat search, keyboard shortcuts | **Have** (Ctrl+K, search, shortcuts sheet) |
+| Chat header (title, branch chip, model chip, state with time) | **Fits**, item 6 |
+| Chat sidebar with grouped dates | **Have** |
+| Rate-limit banner, usage meter, cost display, model status | **Have** (usage bars, honest unknown prices) |
+
+### Content
+
+| Component | Verdict |
+|---|---|
+| Code block with file header, copy, line numbers, fold | **Fits**, item 5 |
+| JSON viewer (collapsible keys) | **Fits later**: tool output that parses as JSON |
+| ANSI output | **Have** in the terminal dock; the thread's command output could read ANSI colour too |
+| File card, link preview, snippet | **Have** (attachments, file chips) |
+| Suggestions, follow-ups after a reply | **No** for now: the owner's bots are not a chatbot; the CEO's next steps already come as cards |
+| Message actions (copy, retry, edit, branch) | **Have** |
+
+### Microinteractions
+
+The microinteractions page mostly shows motion Retinue already follows: a shimmer on the live line, numbers that count, and a spinner that becomes a check. What is new is that **a step's spinner turns into a check in place**, and **the duration settles when the step ends**. Retinue keeps one shimmer and honours reduced motion.
+
+### What this adds to the plan
+
+After the first batch (items 1 to 4):
+- system notice dividers;
+- the change summary with status letters and the five-cell bar;
+- trace groups for runs of reads and searches;
+- error rows with a title and their action;
+- checkpoint dividers with Restore;
+- the "Compacted" context state.
+
+Each comes with:
+- a demo entry and a fixture;
+- a mounted test;
+- a Haze and Stone check.
+
+Test results, the thread summary, the JSON viewer and stack traces need new parsing or a model call. Each is its own task.

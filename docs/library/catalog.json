@@ -1,7 +1,7 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "eddb0925",
+  "revision": "098fa3f2",
   "documentCount": 555,
   "assets": [
     {
@@ -4440,7 +4440,7 @@
       "title": "chatcn as inspiration for Retinue's own UI",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "7ed69bb9bf4faf0a08b8553393473a03bececda646f80f996d2191bdbe99d65d",
+      "sha256": "7015bd9ff5c1068e6d909c6a98300daa740b90a0b9a7755643a4a798cdce6572",
       "headings": [
         {
           "id": "what-chatcn-does-that-reads-better",
@@ -4456,6 +4456,36 @@
           "id": "proposal-ranked",
           "text": "Proposal, ranked",
           "level": 2
+        },
+        {
+          "id": "deeper-pass-the-free-components-one-by-one",
+          "text": "Deeper pass: the free components, one by one",
+          "level": 2
+        },
+        {
+          "id": "agent-work",
+          "text": "Agent work",
+          "level": 3
+        },
+        {
+          "id": "composer-and-shell",
+          "text": "Composer and shell",
+          "level": 3
+        },
+        {
+          "id": "content",
+          "text": "Content",
+          "level": 3
+        },
+        {
+          "id": "microinteractions",
+          "text": "Microinteractions",
+          "level": 3
+        },
+        {
+          "id": "what-this-adds-to-the-plan",
+          "text": "What this adds to the plan",
+          "level": 3
         }
       ]
     },
