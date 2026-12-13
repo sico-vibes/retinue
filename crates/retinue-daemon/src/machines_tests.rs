@@ -1889,11 +1889,13 @@ async fn the_other_machines_conversations_are_listed_from_memory() {
     other.st.db.create_session_for_agent("s-two", "rt-test", "codex", ".", "Second", Some(&bot)).unwrap();
     other.st.db.update_session_state("s-two", "working").unwrap();
     let (me, dir) = local("sessions-me");
+    // Before any read the list is empty rather than an error: it is memory.
+    // Checked before the link exists, because once it does the live socket may
+    // re-read the far machine on its own (a replay gap on connect), and that
+    // race made this assertion fail on CI.
+    assert!(dispatch(&me, "machine.sessions", json!({})).await.unwrap()["sessions"].as_array().unwrap().is_empty());
     link_native(&me, &other, "viewer").await;
     let other_id = host_id(&other);
-
-    // Before any read the list is empty rather than an error: it is memory.
-    assert!(dispatch(&me, "machine.sessions", json!({})).await.unwrap()["sessions"].as_array().unwrap().is_empty());
     machines::refresh_one(&me, &other_id).await.unwrap();
 
     let rows = dispatch(&me, "machine.sessions", json!({})).await.unwrap();

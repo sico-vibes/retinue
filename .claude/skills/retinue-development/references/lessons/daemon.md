@@ -1,5 +1,11 @@
 # Lessons: Daemon, storage and providers
 
+## 2026-12-13 · Daemon · A machine-link test checks "empty" before the link exists
+
+- **Symptom:** `machines_tests::the_other_machines_conversations_are_listed_from_memory` failed twice on Windows CI for PR #50, which changes no machine code: the "before any read the list is empty" assertion found rows.
+- **Cause:** `link_native` starts the live machine socket. When the far machine answers with a replay gap, `machine_stream::handle_frame` calls `machines::refresh_one` at once, so the in-memory list can be filled before the test's first read. It is a timing race that any change to start-up timing can expose.
+- **Fix:** assert the empty list before `link_native`. Rule: in a test that links machines, anything that must hold "before a read" is checked before the link, never after it.
+
 ## 2026-12-12 · Daemon · Opt-in telemetry is a fixed allowlist and one sender, never a general event log
 
 - **What it is:** one egress the owner approved (`AGENTS.md`, 12 December 2026): a local queue of counts and codes, sent in batches at most hourly to one owner-run Supabase edge function, off until `telemetry.enabled` is true.
