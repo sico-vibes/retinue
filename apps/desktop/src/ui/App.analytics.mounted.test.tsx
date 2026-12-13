@@ -219,10 +219,11 @@ describe('sidebar usage analytics', () => {
     // One line at the foot of the sidebar: the limit closest to running out, among current readings.
     expect(view.host.querySelector('.quota-bar')).toBeNull()
     const row = view.host.querySelector<HTMLButtonElement>('.sidebar-usage')
-    expect(row?.textContent).toContain('62%')
-    expect(row?.getAttribute('aria-label')).toContain('Codex Session: 62% used')
+    // It reads "left" by default, as the Usage panel does; the tone stays on used.
+    expect(row?.textContent).toContain('38%')
+    expect(row?.getAttribute('aria-label')).toContain('Codex Session: 38% left')
     expect(row?.querySelector('.provider-logo')?.getAttribute('aria-hidden')).toBe('true')
-    expect(row?.querySelector('.quota-meter > b')?.getAttribute('style')).toContain('width: 62%')
+    expect(row?.querySelector('.quota-meter > b')?.getAttribute('style')).toContain('width: 38%')
     // One panel with every provider's limits; nothing behind hover or a mode.
     await click(row)
     await view.settle()
