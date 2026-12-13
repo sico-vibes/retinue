@@ -165,7 +165,9 @@ type FixtureExternalClient = { id: string; name: string; installed: boolean; sta
 const fixtureExternalClients: FixtureExternalClient[] = [
   { id: 'claude-code', name: 'Claude Code', installed: true, state: fixturePreset() === 'mcp' ? 'connected' : 'not_connected', configPath: 'C:/Users/you/.claude.json', addedByRetinue: fixturePreset() === 'mcp', error: null },
   { id: 'codex', name: 'Codex', installed: true, state: 'not_connected', configPath: 'C:/Users/you/.codex/config.toml', addedByRetinue: false, error: null },
-  { id: 'opencode', name: 'OpenCode', installed: true, state: 'not_connected', configPath: 'C:/Users/you/.config/opencode/opencode.json', addedByRetinue: false, error: null },
+  // Issue #18: `?opencode-jsonc` is a config kept as opencode.jsonc (connects like any other); `?opencode-both`
+  // has opencode.jsonc and opencode.json side by side, the one case Retinue refuses, saying which to keep.
+  { id: 'opencode', name: 'OpenCode', installed: true, state: 'not_connected', configPath: `C:/Users/you/.config/opencode/opencode.json${flags().has('opencode-jsonc') || flags().has('opencode-both') ? 'c' : ''}`, addedByRetinue: false, error: flags().has('opencode-both') ? 'OpenCode has both opencode.jsonc and opencode.json, so Retinue cannot tell which config OpenCode uses. Keep opencode.jsonc and remove or rename opencode.json, then try again.' : null },
   { id: 'cursor', name: 'Cursor', installed: true, state: 'different', configPath: 'C:/Users/you/.cursor/mcp.json', addedByRetinue: false, error: null },
 ]
 // The computer on the owner's server. `?preset=computer` is linked, awake and shared with employees;
@@ -2256,6 +2258,8 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
       if (params.confirm !== true) throw rpcError('invalid_argument', 'Confirm connecting the coding agent first.')
       const row = client(String(params.id))
       if (!row.installed) throw rpcError('conflict', `${row.name} isn't installed on this computer.`)
+      // Issue #18: both config files side by side stay refused until the owner removes one.
+      if (row.id === 'opencode' && flags().has('opencode-both')) throw rpcError('conflict', row.error ?? 'OpenCode has two config files.')
       Object.assign(row, { state: 'connected', addedByRetinue: true, error: null })
       notifyFixtureDaemon('external.changed', status())
       return { client: { ...row } } as T
