@@ -207,6 +207,24 @@ async fn the_setting_off_makes_no_title_call_at_all() {
     assert_eq!(title_of(&st), RULE_TITLE);
 }
 
+/// Function tests, 13 December 2026: a provider's quota notice is not a reply. It gets no title,
+/// and the first real reply after it still can.
+#[tokio::test]
+async fn a_quota_notice_gets_no_title_and_the_next_real_reply_still_can() {
+    let (st, _events, _stub, _runtime) = title_fixture("notice").await;
+    st.db.create_session("notice-session", "rt-title", "claude", ".", "New chat").unwrap();
+    st.db.update_session_state("notice-session", "idle").unwrap();
+    st.db.session_auto_title("notice-session", "Reply with the word OK").unwrap();
+    st.db.create_turn("notice-turn", "notice-session").unwrap();
+    st.db.append_message_with_data("notice-session", "notice-turn", "user", "Reply with the word OK.", &json!({"meta":{"kind":"text"}})).unwrap();
+    st.db.append_message("notice-session", "notice-turn", "assistant", "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1m41s.\n").unwrap();
+    assert!(crate::model_title::prepare(&st, "notice-session", "notice-turn").await.is_none(), "a notice is not titled");
+    st.db.create_turn("real-turn", "notice-session").unwrap();
+    st.db.append_message_with_data("notice-session", "real-turn", "user", "List the top-level folders.", &json!({"meta":{"kind":"text"}})).unwrap();
+    st.db.append_message("notice-session", "real-turn", "assistant", "There are 15 top-level folders, including apps and crates.").unwrap();
+    assert!(crate::model_title::prepare(&st, "notice-session", "real-turn").await.is_some(), "the first real reply is eligible");
+}
+
 #[tokio::test]
 async fn a_silent_answer_or_a_missing_runtime_keeps_the_rule_title() {
     // The stub runs but says nothing: the model failed to produce a title.

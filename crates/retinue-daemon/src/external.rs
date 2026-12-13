@@ -1234,10 +1234,17 @@ async fn wait_check(st: &AppState, id: &str, watched: Option<&str>) -> Option<Va
         return None;
     }
     if queued > 0 { return None; }
-    let reply = watched.and_then(|turn| st.db.turn_reply(id, turn).ok().flatten()).or_else(|| st.db.latest_turn_reply(id).ok().flatten());
+    // The reply and the metrics come from one turn: the newest, since nothing is busy or queued
+    // now. Before, the reply came from the turn watched when the wait began, which was the
+    // previous turn when the message was still queued, while the metrics came from the newest;
+    // a turn with no reply also borrowed an older turn's text (function tests, 13 December 2026).
+    let newest = metrics_of(st, id, 1).pop();
+    let turn = newest.as_ref().and_then(|metrics| metrics["turnId"].as_str().map(str::to_owned)).or_else(|| watched.map(str::to_owned));
+    let reply = turn.as_deref().and_then(|turn| st.db.turn_reply(id, turn).ok().flatten());
     let mut done = json!({"done": true, "state": state["state"]});
+    if let Some(turn) = &turn { done["turnId"] = json!(turn); }
     if let Some(reply) = reply { done["reply"] = json!(cap(&reply, 60_000)); }
-    if let Some(metrics) = metrics_of(st, id, 1).pop() {
+    if let Some(metrics) = newest {
         if let Some(error) = metrics.get("error") {
             done["error"] = error.clone();
             if let Some(class) = error.get("class") { done["failureClass"] = class.clone(); }

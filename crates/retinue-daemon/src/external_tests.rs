@@ -435,6 +435,25 @@ async fn external_wait_for_turn_returns_reply_and_metrics() {
     let _ = std::fs::remove_dir_all(&c.dir);
 }
 
+/// Function tests, 13 December 2026: the reply and the metrics of one answer belong to the same
+/// turn, the newest, even when the wait began while the message was still queued.
+#[tokio::test]
+async fn wait_for_turn_reports_the_reply_and_metrics_of_one_turn() {
+    let c = fixture("chat", false).await;
+    let st = &c.st;
+    let (_, sent) = tool(st, "send_message", json!({"botId": c.agent, "text": "First question", "newConversation": true})).await;
+    let session = sent["sessionId"].as_str().unwrap().to_owned();
+    let (_, first) = tool(st, "wait_for_turn", json!({"sessionId": session, "timeoutSecs": 10})).await;
+    assert!(first["reply"].as_str().unwrap().contains("handled: First question"), "{first}");
+    let (error, again) = tool(st, "send_message", json!({"sessionId": session, "text": "Second question"})).await;
+    assert!(!error, "{again}");
+    let (_, second) = tool(st, "wait_for_turn", json!({"sessionId": session, "timeoutSecs": 10})).await;
+    assert!(second["reply"].as_str().unwrap().contains("handled: Second question"), "{second}");
+    assert_eq!(second["turnId"], second["metrics"]["turnId"], "{second}");
+    assert_ne!(second["turnId"], first["turnId"], "{second}");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
 #[tokio::test]
 async fn failed_turn_shows_its_error_in_wait_for_turn_read_conversation_and_turn_metrics() {
     let c = fixture_with("chat", Arc::new(FailAdapter)).await;
