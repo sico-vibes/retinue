@@ -2,12 +2,13 @@
 // reply that opens into each step, and each step opens into its details
 // (command and output, tool input and result, search query, file and diff).
 // Shown only when Settings → Chat → "Agent activity" is on.
-import { lastSentence } from './thinking'
+import { lastSentence, thoughtLabel, type TurnThought } from './thinking'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Brain, ChevronDown, ChevronRight, FileText, Globe, Image as ImageIcon, ShieldAlert, Terminal, Wrench, Bot, FilePen, SquareTerminal } from 'lucide-react'
 import type { JsonRecord, Session } from '../types'
 import { activityCategory, activityClauses, activityInput, activitySummary, activityToolName, subagentOutput, type ActivityGroup, type ConversationItem } from './conversation'
 import { omittedToolDetail } from './sessionPaging'
+import { editSize, formatStepTime, stepMillis, stepParts } from './stepLine'
 import { rpc } from '../tauri'
 import { TAIL_LINES, lastLine, maskSecrets, outputStreaming, tailOf, useActivityProvider } from './liveOutput'
 import './ActivityDetails.css'
@@ -201,6 +202,31 @@ function StepDetail({ item, detail: fetched, onDiff }: { item: ConversationItem;
   </div>
 }
 
+/** The step's title as a line: a bold verb, the target (monospace for a command, path or pattern), and an edit's size. */
+function StepTitle({ item }: { item: ConversationItem }) {
+  const title = activityTitle(item)
+  const parts = stepParts(title)
+  const size = activityCategory(item) === 'file' ? editSize(detailOf(item)) : null
+  return <span className="activity-step-title" title={title}>
+    {parts.verb ? <><strong className="activity-step-verb">{parts.verb}</strong> <span className={parts.mono ? 'activity-step-target mono' : 'activity-step-target'}>{parts.target}</span></> : title}
+    {size && <span className="activity-step-size" aria-label={`${size.added} lines added, ${size.removed} removed`}><span className="added">+{size.added}</span> <span className="removed">−{size.removed}</span></span>}
+  </span>
+}
+
+/** How long the step took, or has run so far; nothing when the agent sent no times. */
+function StepTime({ item, running }: { item: ConversationItem; running: boolean }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!running) return
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [running])
+  const ms = stepMillis(item.activity as JsonRecord | undefined, running, now)
+  if (ms === null) return null
+  // A running step counts whole seconds, so the line does not flicker through milliseconds.
+  return <time className="activity-step-time" aria-label={running ? 'Running for' : 'Took'}>{running ? formatStepTime(Math.floor(ms / 1000) * 1000) : formatStepTime(ms)}</time>
+}
+
 function Step({ item, onDiff }: { item: ConversationItem; onDiff?: (path: string, content: string) => void }) {
   const [open, setOpen] = useState(false)
   const [fetched, setFetched] = useState<JsonRecord | null>(null)
@@ -225,12 +251,13 @@ function Step({ item, onDiff }: { item: ConversationItem; onDiff?: (path: string
   return <li className={`activity-step state-${state}`}>
     <button type="button" className="activity-step-head" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
       <span className="activity-step-icon"><StepIcon item={item} /></span>
-      <span className="activity-step-title" title={activityTitle(item)}>{activityTitle(item)}</span>
+      <StepTitle item={item} />
       {state === 'running' && <span className="activity-step-state">Running</span>}
       {state === 'stopped' && <span className="activity-step-state">Did not finish</span>}
       {children.length > 0 && <span className="activity-step-state">{children.length} step{children.length === 1 ? '' : 's'}</span>}
       {state === 'running' && liveOutput && <span className="activity-step-live" aria-hidden="true">{lastLine(maskSecrets(liveOutput).text)}</span>}
       {state === 'failed' && <span className="activity-step-state failed">Failed</span>}
+      <StepTime item={item} running={state === 'running'} />
       {open ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
     </button>
     {open && <StepDetail item={item} detail={fetched ?? undefined} onDiff={onDiff} />}
@@ -252,22 +279,37 @@ function ReasoningIndicator({ session, turnId }: { session: Session; turnId: str
   </span></Suspense>
 }
 
+/** A settled turn's thinking as one line that opens to every thought, still behind Show thinking. */
+function ThoughtDisclosure({ thought }: { thought: TurnThought }) {
+  const [open, setOpen] = useState(false)
+  const label = thoughtLabel(thought.seconds)
+  return <div className={`activity-thought${open ? ' open' : ''}`}>
+    <button type="button" className="activity-thought-toggle" aria-expanded={open} onClick={() => setOpen((value) => !value)} title={open ? undefined : lastSentence(thought.text) ?? undefined}>
+      <Brain size={12} aria-hidden="true" />
+      <span>{label}</span>
+      {thought.count > 1 && <span className="activity-thought-count">· {thought.count} thoughts</span>}
+      {open ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
+    </button>
+    {open && <div className="activity-thought-body">{thought.texts.map((entry, index) => <p key={index}>{entry.length > 4000 ? `${entry.slice(0, 3999)}…` : entry}</p>)}</div>}
+  </div>
+}
+
 /** "Ran 3 commands · used 2 tools", collapsed, under the reply it belongs to. */
-export function ActivitySummaryLine({ group, onDiff, thought, live, reasoningSession }: { group: ActivityGroup; onDiff?: (path: string, content: string) => void; /** The newest thought of this turn, when the owner shows thinking. */ thought?: { text: string; count: number } | null; /** The turn is running and this is its newest group: the line is also the working line (owner, 3 December 2026), so the conversation shows one row, not two. */ live?: { label: string; step: { kind: DoingKind; label: string } | null } | null; reasoningSession?: Session | null }) {
+export function ActivitySummaryLine({ group, onDiff, thought, live, reasoningSession }: { group: ActivityGroup; onDiff?: (path: string, content: string) => void; /** The newest thought of this turn, when the owner shows thinking. */ thought?: TurnThought | null; /** The turn is running and this is its newest group: the line is also the working line (owner, 3 December 2026), so the conversation shows one row, not two. */ live?: { label: string; step: { kind: DoingKind; label: string } | null } | null; reasoningSession?: Session | null }) {
   const [open, setOpen] = useState(false)
   const thinking = thought ? lastSentence(thought.text) : null
-  const thoughtCount = thought && !group.runningTitle ? ` · thought ${thought.count === 1 ? 'once' : `${thought.count} times`}` : ''
-  const summary = (group.runningTitle ? `Working · ${activitySummary(group)}` : activitySummary(group)) + thoughtCount
+  // A settled turn's thinking is its own line, "Thought for N s", not a clause (owner, 13 December 2026, after chatcn).
+  const summary = group.runningTitle ? `Working · ${activitySummary(group)}` : activitySummary(group)
   // Owner, 14 November 2026: while a bot is making an image, the chat shows a placeholder where it will appear.
   const making = group.items.filter((entry) => isMakingImage(entry))
   const line = <section className={`activity-summary${group.failed ? ' has-failed' : ''}${open ? ' open' : ''}`}>
+    {thought && !group.runningTitle && <ThoughtDisclosure thought={thought} />}
     <button type="button" className="activity-summary-toggle" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
       {live ? <WorkingMark label={live.label} step={live.step} /> : group.runningTitle && <WorkingMark label="" timer={false} compact />}
       <span className="activity-summary-clauses" title={summary}>
         {[
           ...(!live && group.runningTitle ? [<span key="working">Working</span>] : []),
           ...activityClauses(group).map((clause) => { const Icon = CLAUSE_ICON[clause.kind]; return <span key={clause.kind} className="activity-summary-clause">{Icon && <Icon size={12} aria-hidden="true" />}{clause.text}</span> }),
-          ...(thoughtCount ? [<span key="thought" className="activity-summary-clause">{thoughtCount.replace(/^ · /, '')}</span>] : []),
           ...(group.failed > 0 ? [<span key="failed" className="activity-summary-clause is-failed">{group.failed} failed</span>] : []),
         ].flatMap((part, index) => index === 0 ? [part] : [<span key={`sep-${index}`} className="activity-summary-sep" aria-hidden="true"> · </span>, part])}
       </span>
@@ -275,7 +317,6 @@ export function ActivitySummaryLine({ group, onDiff, thought, live, reasoningSes
     </button>
     {/* The thought line folds into the summary when the turn ends. */}
     {thinking && group.runningTitle && <p className="activity-thinking" title={thought!.text.slice(0, 300)}>{reasoningSession ? <ReasoningIndicator session={reasoningSession} turnId={group.turnId} /> : <Brain size={12} aria-hidden="true" />}<span>{thinking}</span></p>}
-    {open && thought && !group.runningTitle && <p className="activity-thinking settled" title={thought.text.slice(0, 300)}><Brain size={12} aria-hidden="true" /><span>{lastSentence(thought.text)}</span></p>}
     {open && <GroupedSteps items={group.items} onDiff={onDiff} />}
   </section>
   return making.length ? <>{line}<div className="image-making-strip">{making.map((entry) => <ImageMakingCard key={entry.id} since={String(entry.activity?.startedAt ?? entry.activity?.createdAt ?? '')} />)}</div></> : line

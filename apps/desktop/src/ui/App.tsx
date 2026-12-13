@@ -1,4 +1,4 @@
-import { SHOW_THINKING_SETTING, thoughtsByTurn } from './thinking'
+import { SHOW_THINKING_SETTING, thoughtsByTurn, type TurnThought } from './thinking'
 import { Fragment, lazy, Suspense, useCallback, useContext, useMemo, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import { ProfessionalTabs } from './ProfessionalTabs'
 import { currentWorkMode, localRemoteSidebar, setWorkMode, useWorkMode } from './workMode'
@@ -22,7 +22,7 @@ import type { AutomationInput } from './SchedulesView'
 import type { DaemonSchedule } from './automationSchedule'
 import { previewSchedule } from './schedulePreview'
 import { isPendingPermissionLive, nextPermissionDeadline, selectPendingPermission } from './permissionSelection'
-import { ApprovalCard, type PermissionReplyOptions } from './ApprovalCard'
+import { ApprovalCard, type ApprovalStep, type PermissionReplyOptions } from './ApprovalCard'
 import { requestPauseAll } from './trayActions'
 import { SuggestionTextarea } from './SuggestionTextarea'
 import { FOLLOW_UP_SETTING, useSessionSuggestion } from './sessionSuggestions'
@@ -44,7 +44,7 @@ import { PhotoOwnersContext, photoOwners } from './photoOwners'
 import { flushSync } from 'react-dom'
 import { LOAD_EARLIER_WITHIN, TRANSCRIPT_PAGE, onTranscriptShowAll, transcriptElement, transcriptOldestMessageId, transcriptWindowStart } from './transcriptWindow'
 import { SESSION_PAGE_LIMIT, mergeSessionMessages, mergeSessionPage, mergeSessionRows } from './sessionPaging'
-import { ActivitySummaryLine, ImageMakingCards, isMakingImage } from './ActivityDetails'
+import { ActivitySummaryLine, ImageMakingCards, activityTitle, detailOf, isMakingImage } from './ActivityDetails'
 import { eventSessionId, noteSessionActivity } from './sessionActivity'
 import { QUIET_AFTER_MS, quietFor, quietLine, useQuietSince } from './turnQuiet'
 import { stopTurn } from './turnStop'
@@ -150,7 +150,7 @@ import { ProjectsContext, splitProjectTags } from './projectMentions'
 import { ProjectIcon } from './ProjectIcon'
 import { ImportedBar } from './ImportedBar'
 import { OwnerComputerBar, useOwnerGrants } from './OwnerComputer'
-import { TurnPlan, planOf } from './TurnPlan'
+import { PinnedPlan, TurnPlan, planOf } from './TurnPlan'
 import { BrandLockup } from './BrandLockup'
 import { GeneratedImage, generatedImageMeta, imagePromptFrom, type GeneratedImageMeta } from './GeneratedImage'
 import { ConversationOutline, outlineItemsFromMessages } from './ConversationOutline'
@@ -1052,6 +1052,24 @@ export function App() {
     // Questions wait in their own conversation (the sidebar shows "Waiting for you");
     // only approvals pull focus across blobs.
     : selectPendingPermission((snapshot?.permissions ?? []).filter((permission) => permission.kind !== 'question' || permission.sessionId === selectedSession?.id), selectedSession?.id, activeSessionId, permissionClock)
+  // The step an approval waits on (owner, 13 December 2026, after chatcn): the newest unfinished tool row of the
+  // conversation on screen. The daemon does not link the two, so the card is drawn as a step only when that row is
+  // there to draw and the activity is shown; otherwise it stays the plain card.
+  const approvalStep = useMemo((): ApprovalStep | null => {
+    if (!activePermission || activePermission.kind === 'question' || activePermission.kind === 'proposal' || !activityDetails) return null
+    const session = sideSession ?? selectedSession
+    if (!session || activePermission.sessionId !== session.id) return null
+    const items = buildConversationItems(session)
+    for (let index = items.length - 1; index >= 0; index -= 1) {
+      const item = items[index]!
+      if (item.kind !== 'activity' || item.activityKind === 'turn') continue
+      const state = String(item.activity?.state ?? item.activity?.status ?? '').toLowerCase()
+      if (!['pending', 'waiting', 'waiting_permission', 'running', 'started', 'in_progress'].includes(state)) return null
+      const detail = detailOf(item)
+      return { title: activityTitle(item), diff: typeof detail.diff === 'string' ? detail.diff : null }
+    }
+    return null
+  }, [activePermission, activityDetails, sideSession, selectedSession])
   // How many requests wait in the same conversation as the one on screen: they are answered one at a time, so say there are more.
   const waitingWithActive = activePermission ? (snapshot?.permissions ?? []).filter((permission) => permission.sessionId === activePermission.sessionId && isPendingPermissionLive(permission, permissionClock)).length : 0
   const sideAgent = sideSession ? agents.find((agent) => agent.id === sideSession.agentId) ?? null : null
@@ -3259,7 +3277,7 @@ ${fileReferenceText(sentFile)}` : typed
     defaultsAsked.current = true
     void rpc<{ agents?: unknown[] }>('agent.ensureDefaults', {}).then((result) => { if (result?.agents?.length) void refresh() }).catch(() => undefined)
   }, [waitingProfessional, connection, runtimes, refresh])
-  const thoughts = useMemo(() => showThinking ? thoughtsByTurn(selectedSession) : new Map<string, { text: string; count: number }>(), [showThinking, selectedSession])
+  const thoughts = useMemo(() => showThinking ? thoughtsByTurn(selectedSession) : new Map<string, TurnThought>(), [showThinking, selectedSession])
   const waitingLine = activeDelegations.length && selectedSession ? {
     count: activeDelegations.length,
     noun: waitingProfessional ? (activeDelegations.length === 1 ? 'subagent' : 'subagents') : (activeDelegations.length === 1 ? 'teammate' : 'teammates'),
@@ -3275,6 +3293,8 @@ ${fileReferenceText(sentFile)}` : typed
     'conversation.togglePanel': () => setConvosVisible(!convosOpen),
   }
   const turnLive = ['working', 'waiting_permission'].includes(selectedSession?.state ?? '')
+  // While the turn runs, its plan sits above the composer; when it ends the plan settles back into the thread.
+  const planPinned = !!latestPlan && latestPlan.live && !latestPlan.earlier && !sideSession && ['working', 'waiting_permission', 'starting'].includes(selectedSession?.state ?? '')
   /** The preview shortens the quiet window so the state can be seen without waiting minutes. */
   const quietThreshold = quietPreview ? 3_000 : QUIET_AFTER_MS
   const quietSince = useQuietSince(selectedSession?.id, selectedSession?.state)
@@ -3763,9 +3783,9 @@ ${fileReferenceText(sentFile)}` : typed
                 ? <ProposalCard key={activePermission.id} request={activePermission} managerName={managerOf(agents)?.name} projects={projects} runtimes={snapshot?.runtimes ?? []} agents={agents} siblings={proposalSiblings(snapshot?.permissions ?? [], activePermission)} onDecided={() => void refresh()} />
                 : activePermission.kind === 'question'
                 ? <QuestionCard request={activePermission} onAnswer={(answers) => answerQuestion(activePermission, answers)} onDismiss={() => void answerQuestion(activePermission, null)} />
-                : <ApprovalCard permission={activePermission} focusOnMount={approvalFocusOnMount} onReply={(choice, options) => answerPermission(activePermission, choice, options)} />)}
+                : <ApprovalCard permission={activePermission} step={approvalStep} focusOnMount={approvalFocusOnMount} onReply={(choice, options) => answerPermission(activePermission, choice, options)} />)}
               {!sideSession && lastTurnWasPlan && !latestPlanId && <div className="plan-ready-bar" role="status"><span>Plan mode is on. Approve the plan to let {agentName} start building.</span><button type="button" className="primary-button small" onClick={() => void approvePlan()}>Approve &amp; build</button></div>}
-              {latestPlan && <TurnPlan plan={latestPlan.plan} stopped={(!turnLive && latestPlan.live) || latestPlan.earlier} earlier={latestPlan.earlier} />}
+              {latestPlan && !planPinned && <TurnPlan plan={latestPlan.plan} stopped={(!turnLive && latestPlan.live) || latestPlan.earlier} earlier={latestPlan.earlier} />}
               {selectedSession.state === 'starting' && <div className="working-indicator starting"><WorkingMark label={`Starting ${agentName}…`} timer={false} /></div>}
               {selectedSession.state === 'working' && !liveGroupItem && <div className="working-indicator"><WorkingMark label={`${agentName} is working`} step={doingNowStep(selectedSession)} /></div>}
               {waitingDelegation && selectedSession.state !== 'working' && <div className="working-indicator waiting"><WorkingMark label={`Waiting for a free working slot for ${sideAgent?.name ?? agentName}…`} timer={false} /></div>}
@@ -3779,6 +3799,7 @@ ${fileReferenceText(sentFile)}` : typed
             {ownerGrants.filter((grant) => grant.sessionId === selectedSession?.id).map((grant) => <OwnerComputerBar key={grant.sessionId} grant={grant} name={agents.find((agent) => agent.id === grant.agentId)?.name ?? agentName} />)}
             {/* Issue #14: always mounted and never moved; showing or hiding is opacity only, and a click jumps straight to the latest message. */}
             <button type="button" className={`jump-latest${farFromBottom ? ' is-shown' : ''}`} aria-hidden={!farFromBottom} tabIndex={farFromBottom ? 0 : -1} aria-label="Back to the latest message" title="Back to the latest message" onClick={() => { const node = messageListRef.current; if (!node) return; stickToBottom.current = true; node.scrollTop = node.scrollHeight; setFarFromBottom(false) }}><ArrowDown size={15} aria-hidden="true" /></button>
+            {planPinned && latestPlan && <PinnedPlan plan={latestPlan.plan} />}
             {usageTip && <UsageTip tip={usageTip} onDismiss={() => dismissUsageTip(usageTip)} onViewUsage={() => showUsage()} />}
             <div data-tour="composer" className={`composer-box ${composerDropActive ? 'drop-active' : ''}`} onDragOver={(event) => { if (!imagesSupported || !Array.from(event.dataTransfer.items).some((item) => item.kind === 'file')) return; event.preventDefault(); setComposerDropActive(true) }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setComposerDropActive(false) }} onDrop={(event) => { setComposerDropActive(false); if (!imagesSupported) return; const files = Array.from(event.dataTransfer.files); if (!files.length) return; event.preventDefault(); addAttachments(files) }}>
               <ComposerStatus activitySession={connection === 'connected' ? selectedSession : null} onInterrupt={turnLive && composer.trim() && !busy ? () => void interruptAndSend() : undefined} quiet={quiet ? quietLine(quiet) : null} items={promptQueue?.items ?? []} paused={promptQueue?.paused ?? false} sessionBusy={sessionBusy} notice={resumeNote ?? deliveryNotice} queueError={queueAction?.error} resuming={queueAction?.resuming} nowMs={queueNowMs} disabled={connection !== 'connected' || queueAction?.pending} limit={limitLine} editing={queueEdit && queueEdit.key === composerKey ? { id: queueEdit.id, onCancel: cancelQueueEdit } : null} botName={agentName} waiting={waitingLine} steer={steerAvailable && selectedSession?.state === 'working'} waitNote={queueWaitNote} onResume={resumeQueue} onSendNow={sendQueuedNow} onSteer={(id) => void steerQueued(id)} onStopAndSend={turnLive ? (id) => void stopAndSendQueued(id) : undefined} onEdit={editQueued} onDelete={(id) => { if (queueEdit?.id === id) cancelQueueEdit(); deleteQueued(id) }} onReorder={reorderQueued} onCancelRetry={cancelAutoRetry} />
