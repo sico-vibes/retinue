@@ -285,6 +285,7 @@ fn read_config_bytes(path: &Path, jsonc: bool) -> Result<(Option<Vec<u8>>, Value
     Ok((original, value))
 }
 
+#[cfg(test)]
 fn read_json(path: &Path) -> Result<(Option<Vec<u8>>, Value), ()> {
     read_config_bytes(path, false)
 }
