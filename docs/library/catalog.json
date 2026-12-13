@@ -1,8 +1,8 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "706daa1c",
-  "documentCount": 555,
+  "revision": "925f652d",
+  "documentCount": 556,
   "assets": [
     {
       "source": "scripts/docs-library.mjs",
@@ -30372,6 +30372,66 @@
         {
           "id": "safer-under-the-hood",
           "text": "Safer under the hood",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/releases/0.2.0-beta.22",
+      "source": "docs/releases/0.2.0-beta.22.md",
+      "title": "Retinue 0.2.0-beta.22",
+      "section": "Release notes",
+      "status": "Release note",
+      "sha256": "d6bdf1199662ce49142cdf2dbab3b30d95325bec98179a495378f89edc0c2341",
+      "headings": [
+        {
+          "id": "sign-in-to-every-coding-agent-inside-the-app",
+          "text": "Sign in to every coding agent inside the app",
+          "level": 2
+        },
+        {
+          "id": "usage-limits-for-all-five-coding-agents",
+          "text": "Usage limits for all five coding agents",
+          "level": 2
+        },
+        {
+          "id": "clearer-turns",
+          "text": "Clearer turns",
+          "level": 2
+        },
+        {
+          "id": "task-lists-from-every-coding-agent",
+          "text": "Task lists from every coding agent",
+          "level": 2
+        },
+        {
+          "id": "one-update-pill",
+          "text": "One update pill",
+          "level": 2
+        },
+        {
+          "id": "themes-you-can-install-experimental",
+          "text": "Themes you can install (experimental)",
+          "level": 2
+        },
+        {
+          "id": "faster-and-steadier",
+          "text": "Faster and steadier",
+          "level": 2
+        },
+        {
+          "id": "data-safety",
+          "text": "Data safety",
+          "level": 2
+        },
+        {
+          "id": "smaller-things",
+          "text": "Smaller things",
+          "level": 2
+        },
+        {
+          "id": "telemetry-experimental-off-by-default",
+          "text": "Telemetry (experimental, off by default)",
           "level": 2
         }
       ]
