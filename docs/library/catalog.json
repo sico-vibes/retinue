@@ -1,7 +1,7 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "bf72ea45",
+  "revision": "9b2dff7d",
   "documentCount": 555,
   "assets": [
     {
@@ -6478,7 +6478,7 @@
       "title": "Invariants",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "00167c18738ea933a16236ab9c1cbe53ed02493af0913a4d5757ca789392ba8a",
+      "sha256": "ab4ee56110ec1133ee2a5192344958f41eab5924723d3bcb5c96790f026cc59a",
       "headings": [
         {
           "id": "safety-and-privacy",
@@ -9724,7 +9724,7 @@
       "title": "Retinue daemon IPC contract (v1)",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "1a58e6048d811b8e1bb151cbbb98431859b0b8dd4b565e95db4c6bb1a4f88ec4",
+      "sha256": "3af740a0638877b86bdc488532c963efcf05b93cdbf2bc28dcaacb36637c638a",
       "headings": [
         {
           "id": "update-commands",
@@ -9889,6 +9889,11 @@
         {
           "id": "wave-14-retinue-mcp",
           "text": "Wave 14: Retinue MCP",
+          "level": 2
+        },
+        {
+          "id": "issue-15-task-lists-for-every-provider-readable-and-pushed-8-december-2026",
+          "text": "Issue #15: task lists for every provider, readable and pushed (8 December 2026)",
           "level": 2
         },
         {
@@ -11924,7 +11929,7 @@
       "title": "The prompt layers",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "56b72c4c2433362fc55df12fcac6719e7aefa50bd028d54534e1954df17e9ccb",
+      "sha256": "8e754710ef2fe9636a6a91f931265dd4915eca7538848266ebf6e5e9a22fc5fc",
       "headings": [
         {
           "id": "the-layers",
@@ -30837,7 +30842,7 @@
       "title": "Remote mode: threat model",
       "section": "Remote specifications",
       "status": "Remote specification",
-      "sha256": "22c8ed6abb96e178b92272a578d4b3223ab5ae13f55b2ecb47397dd646264d79",
+      "sha256": "41a065d1e18e8eeba02f7bfcc03c9ae224a3c573abaa1948381fe704d5baf872",
       "headings": [
         {
           "id": "1-the-core-fact",
@@ -31017,6 +31022,11 @@
         {
           "id": "30-opt-in-telemetry-to-the-owners-supabase-12-december-2026",
           "text": "30. Opt-in telemetry to the owner's Supabase (12 December 2026)",
+          "level": 2
+        },
+        {
+          "id": "31-outbound-task-list-webhook-8-december-2026",
+          "text": "31. Outbound task-list webhook (8 December 2026)",
           "level": 2
         }
       ]
