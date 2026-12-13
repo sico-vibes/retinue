@@ -726,5 +726,6 @@
 .activity-thinking > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .activity-thinking > svg { flex: none; opacity: .8; }
 .activity-thinking.settled { margin: 6px 0 2px; }
+.activity-thinking.is-live { margin: 0 0 4px; }
 .step-retinue-mark { display: inline-block; flex: none; width: 13px; height: 13px; background: currentColor; -webkit-mask: url('../assets/brand/retinue-mark-white.png') center / contain no-repeat; mask: url('../assets/brand/retinue-mark-white.png') center / contain no-repeat; }
 .update-badge.is-updated svg { color: var(--status-ok, var(--status-success)); }

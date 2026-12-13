@@ -5320,6 +5320,17 @@ impl Storage {
         let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?.collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
     }
+    /// Conversations holding a plain message that is due now, the one whose
+    /// message has waited longest first. A send refused by the global "bots at
+    /// once" limit waits here, in its own conversation's queue, until a slot opens
+    /// anywhere (edge-case runs of 13 December 2026: an idle conversation's
+    /// message never started, because only its own turn ending drained it).
+    pub fn queue_slot_waiters(&self) -> Result<Vec<String>, StorageError> {
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        let mut q = c.prepare("SELECT session_id FROM queued_prompts WHERE status='queued' AND kind='user' AND due_at IS NULL GROUP BY session_id ORDER BY MIN(created_at), session_id")?;
+        let rows = q.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
     pub fn queue_paused_sessions(&self) -> Result<Vec<String>, StorageError> {
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         let mut q = c.prepare("SELECT DISTINCT session_id FROM queued_prompts WHERE status='queued' AND kind='user'")?;
