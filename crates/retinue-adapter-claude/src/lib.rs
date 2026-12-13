@@ -302,6 +302,8 @@ struct Conn {
     api_retry_count: std::sync::atomic::AtomicU32,
     api_retry_http_status_seen: AtomicBool,
     api_retry_connection_failure: AtomicBool,
+    /// Set by `mark_stale`: the next prompt restarts the process and resumes.
+    stale: AtomicBool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -888,6 +890,7 @@ impl ClaudeAdapter {
             api_retry_count: std::sync::atomic::AtomicU32::new(0),
             api_retry_http_status_seen: AtomicBool::new(false),
             api_retry_connection_failure: AtomicBool::new(false),
+            stale: AtomicBool::new(false),
         });
         let reader = conn.clone();
         let (resume_ready_tx, resume_ready_rx) = tokio::sync::oneshot::channel();
@@ -1243,6 +1246,9 @@ impl AgentAdapter for ClaudeAdapter {
         if c.launch_options.instructions != q.exec_options.instructions { changed_fields.push("instructions"); }
         if c.launch_options.env != q.exec_options.env { changed_fields.push("customEnv"); }
         if instruction_changed { changed_fields.push("instruction hash"); }
+        // A connection marked stale (a wedged process, or the machine slept)
+        // restarts here even when no option changed, resuming the conversation.
+        if c.stale.swap(false, Ordering::SeqCst) && changed_fields.is_empty() { changed_fields.push("provider process"); }
         let options_changed = !changed_fields.is_empty();
         // T3 (10 December 2026): a Claude process that died between turns (a
         // crash, an OOM kill, a dead pipe) is replaced before the prompt, in the
@@ -1414,6 +1420,11 @@ impl AgentAdapter for ClaudeAdapter {
             Ok(Some(_)) => None,
             _ => child.id(),
         }
+    }
+    /// Claude runs one process per conversation, so a stale mark only makes the
+    /// next prompt restart it with `--resume`; nothing else is shared.
+    async fn mark_stale(&self, session_id: &str) {
+        if let Some(c) = self.sessions.lock().await.get(session_id) { c.stale.store(true, Ordering::Release); }
     }
     async fn cancel(&self, h: &SessionHandle) -> Result<(), AdapterError> {
         let c = self

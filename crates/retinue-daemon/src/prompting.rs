@@ -180,6 +180,11 @@ pub(crate) fn sanitize_prompt_meta(value: &Value, origin: PromptOrigin) -> Optio
         PromptOrigin::Mcp => (kind == "mcp").then(|| json!({"origin": external::origin(object.get("client").and_then(Value::as_str))})),
         PromptOrigin::Team => matches!(kind, "blob_message" | "blob_reply" | "blob_update").then(|| Value::Object(object.clone())),
         PromptOrigin::Queue => {
+            if kind == "auto_resend" {
+                let resend_of = object.get("resendOf")?.as_str()?.to_owned();
+                if resend_of.is_empty() { return None; }
+                return Some(json!({"kind":"auto_resend","resendOf":resend_of}));
+            }
             if kind != "auto_retry" {
                 return None;
             }
@@ -517,6 +522,10 @@ pub(crate) async fn session_prompt_impl(st: &AppState, p: Value, origin: PromptO
         let retry_chain = allowed_meta.as_ref().filter(|meta| meta["kind"] == "auto_retry").and_then(|meta| {
             Some((meta["retryOf"].as_str()?.to_owned(), meta["attempt"].as_u64()?))
         });
+        // A message Retinue sent again after resolving an unacknowledged
+        // delivery: the turn remembers which message it replaces, so it is
+        // never resent a second time by the same rule.
+        let resend_of = allowed_meta.as_ref().filter(|meta| meta["kind"] == "auto_resend").and_then(|meta| meta["resendOf"].as_str().map(str::to_owned));
         let mut message_data = if attachments.is_empty() { json!({}) } else {
             let stored = persist_message_images(st, &turn, &attachments);
             json!({"attachments": attachments.iter().enumerate().map(|(index, a)| {
@@ -527,6 +536,9 @@ pub(crate) async fn session_prompt_impl(st: &AppState, p: Value, origin: PromptO
         };
         if let Some((retry_of, attempt)) = &retry_chain {
             let _ = st.db.merge_turn_data(&turn, &json!({"retryOf":retry_of,"attempt":attempt}));
+        }
+        if let Some(resend_of) = &resend_of {
+            let _ = st.db.merge_turn_data(&turn, &json!({"resendOf":resend_of,"attempt":1}));
         }
         if client_message_id.is_some() || allowed_meta.is_some() || reply_snapshot.is_some() || !annotations.is_empty() {
             let mut meta = allowed_meta.unwrap_or_else(|| json!({}));

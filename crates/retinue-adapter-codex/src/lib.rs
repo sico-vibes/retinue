@@ -68,6 +68,8 @@ struct Conn {
     /// per-session instruction hash map below.
     session_id: String,
     instruction_hashes: Arc<Mutex<HashMap<String, Option<String>>>>,
+    /// Set by `mark_stale`: this conversation's process must not be reused.
+    stale: AtomicBool,
 }
 
 struct SharedProcess {
@@ -88,6 +90,8 @@ struct SharedProcess {
     /// the last of them, bounded. Only `diagnostic()` reads these.
     unparsed_lines: AtomicU32,
     unparsed_tail: Mutex<String>,
+    /// A wedged process that must not serve a replacement connection.
+    retired: AtomicBool,
 }
 
 #[derive(Clone)]
@@ -264,7 +268,7 @@ impl CodexAdapter {
         let _gate = gate.lock().await;
         {
             let processes = self.processes.lock().await;
-            if let Some(process) = processes.get(key).filter(|process| process.alive.load(Ordering::Acquire)) {
+            if let Some(process) = processes.get(key).filter(|process| process.alive.load(Ordering::Acquire) && !process.retired.load(Ordering::Acquire)) {
                 process.active_sessions.fetch_add(1, Ordering::AcqRel);
                 return Ok(process.clone());
             }
@@ -325,6 +329,7 @@ impl CodexAdapter {
             turn: Mutex::new(TurnState::default()),
             session_id: session_id.to_owned(),
             instruction_hashes: Arc::clone(&self.thread_instruction_hashes),
+            stale: AtomicBool::new(false),
         }))
     }
 
@@ -378,6 +383,7 @@ impl CodexAdapter {
             intentional_shutdown: AtomicBool::new(false),
             unparsed_lines: AtomicU32::new(0),
             unparsed_tail: Mutex::new(String::new()),
+            retired: AtomicBool::new(false),
         });
         let reader = process.clone();
         tokio::spawn(async move {
@@ -642,21 +648,26 @@ impl CodexAdapter {
         let _gate = gate.lock().await;
         if let Some(provider_id) = provider_id { c.process.routes.lock().await.remove(provider_id); }
         if c.detached.swap(true, Ordering::AcqRel) { return false; }
-        let removed = {
+        let (shutdown_now, idle) = {
             let mut processes = self.processes.lock().await;
-            if processes.get(&c.process_key).is_some_and(|current| Arc::ptr_eq(current, &c.process)) {
-                let prior = c.process.active_sessions.load(Ordering::Acquire);
-                if prior > 0 {
-                    let remaining = c.process.active_sessions.fetch_sub(1, Ordering::AcqRel) - 1;
-                    if remaining == 0 && shutdown_when_empty {
+            let prior = c.process.active_sessions.load(Ordering::Acquire);
+            if prior == 0 {
+                (false, false)
+            } else {
+                let remaining = c.process.active_sessions.fetch_sub(1, Ordering::AcqRel) - 1;
+                if remaining == 0 {
+                    let shutdown_now = shutdown_when_empty || c.process.retired.load(Ordering::Acquire);
+                    if shutdown_now && processes.get(&c.process_key).is_some_and(|current| Arc::ptr_eq(current, &c.process)) {
                         processes.remove(&c.process_key);
-                        true
-                    } else { remaining == 0 }
-                } else { false }
-            } else { false }
+                    }
+                    (shutdown_now, true)
+                } else {
+                    (false, false)
+                }
+            }
         };
-        if removed && shutdown_when_empty { c.process.shutdown().await; }
-        removed
+        if shutdown_now { c.process.shutdown().await; }
+        idle
     }
 
     async fn resume_after_crash(&self, session_id: &str, old: &Arc<Conn>, current: &ExecOptions) -> Result<Arc<Conn>, AdapterError> {
@@ -676,6 +687,7 @@ impl CodexAdapter {
             turn: Mutex::new(TurnState { thread_id: Some(previous_id.clone()), ..TurnState::default() }),
             session_id: session_id.to_owned(),
             instruction_hashes: Arc::clone(&self.thread_instruction_hashes),
+            stale: AtomicBool::new(false),
         });
         let installed_instruction_hash = new.meta.lock().await.baseline_hash.clone();
         // The replacement thread must carry the text the current prompt asked
@@ -1724,6 +1736,12 @@ impl AgentAdapter for CodexAdapter {
             .get(&h.session_id)
             .cloned()
             .ok_or_else(|| AdapterError::Process("Codex session is not active".into()))?;
+        if c.stale.swap(false, Ordering::AcqRel) && !c.detached.load(Ordering::Acquire) {
+            // A stale connection is detached here even if no close preceded it,
+            // so the next prompt below resumes the thread on a fresh process.
+            let thread_id = c.turn.lock().await.thread_id.clone();
+            let _ = self.detach_route(&c, thread_id.as_deref(), true).await;
+        }
         if c.detached.load(Ordering::Acquire) || !c.process.alive.load(Ordering::Acquire) {
             c = self.resume_after_crash(&h.session_id, &c, &q.exec_options).await?;
         }
@@ -1930,6 +1948,39 @@ impl AgentAdapter for CodexAdapter {
             _ => child.id(),
         }
     }
+
+    /// A wedged app-server is never reused: this connection is detached and its
+    /// process retired, so the next prompt or retry resumes the thread on a
+    /// fresh process. A process another conversation is working on stays alive.
+    async fn mark_stale(&self, session_id: &str) {
+        let Some(c) = self.sessions.lock().await.get(session_id).cloned() else { return };
+        c.stale.store(true, Ordering::Release);
+        c.process.retired.store(true, Ordering::Release);
+        let thread_id = c.turn.lock().await.thread_id.clone();
+        let busy = {
+            let active = c.process.active_turns.lock().await;
+            thread_id.as_ref().is_some_and(|id| active.contains(id))
+        };
+        if !busy {
+            let _ = self.detach_route(&c, thread_id.as_deref(), true).await;
+        }
+    }
+
+    async fn last_user_message_recorded(&self, h: &SessionHandle, text: &str) -> Result<Option<bool>, AdapterError> {
+        let c = self.sessions.lock().await.get(&h.session_id).cloned().ok_or_else(|| AdapterError::Process("Codex session is not active".into()))?;
+        let thread = c.turn.lock().await.thread_id.clone().ok_or_else(|| AdapterError::Process("Codex session has no provider thread".into()))?;
+        let read = Self::call(&c, "thread/read", json!({"threadId": thread, "includeTurns": true})).await?;
+        let Some(turns) = read["thread"]["turns"].as_array() else { return Ok(None) };
+        // An empty or turn-less read is no history, never "absent"; the shared
+        // verdict also refuses text too short to be evidence.
+        let recorded = turns.iter()
+            .flat_map(|turn| turn["items"].as_array().into_iter().flatten())
+            .filter(|item| item["type"].as_str() == Some("userMessage"))
+            .flat_map(|item| item["content"].as_array().into_iter().flatten())
+            .filter_map(|part| part["text"].as_str())
+            .collect::<Vec<_>>();
+        Ok(retinue_agent_core::delivery_verdict(recorded, text))
+    }
     async fn cancel(&self, h: &SessionHandle) -> Result<(), AdapterError> {
         let c = self
             .sessions
@@ -2031,7 +2082,11 @@ impl AgentAdapter for CodexAdapter {
         ))
     }
     async fn close_session(&self, h: &SessionHandle) -> Result<(), AdapterError> {
-        if let Some(c) = self.sessions.lock().await.remove(&h.session_id) {
+        // Taken out of the map before anything is awaited, so a wedged
+        // app-server's shutdown never holds every other conversation's prompt.
+        let closing = self.sessions.lock().await.remove(&h.session_id);
+        if let Some(c) = closing {
+            let stale = c.stale.load(Ordering::Acquire);
             let (thread_id, live_turn) = {
                 let turn = c.turn.lock().await;
                 (turn.thread_id.clone(), turn.id.clone().filter(|_| !turn.completed))
@@ -2047,8 +2102,10 @@ impl AgentAdapter for CodexAdapter {
                     Self::call(&c, "turn/interrupt", json!({"threadId":thread,"turnId":turn})),
                 ).await;
             }
-            let became_idle = self.detach_route(&c, thread_id.as_deref(), false).await;
-            if became_idle { self.schedule_idle_shutdown(&c).await; }
+            // A stale connection's wedged process is replaced rather than
+            // reused, so it is shut down as soon as its last session leaves.
+            let became_idle = self.detach_route(&c, thread_id.as_deref(), stale).await;
+            if became_idle && !stale { self.schedule_idle_shutdown(&c).await; }
         }
         Ok(())
     }
