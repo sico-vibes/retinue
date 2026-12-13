@@ -9,7 +9,7 @@ button.loader-gallery-tile:focus-visible { outline: 2px solid var(--accent, var(
 .loader-gallery.is-pool .loader-gallery-tile:not(.is-kept) { opacity: .5; background: transparent; }
 .loader-gallery.is-pool .loader-gallery-tile.is-kept { border-color: color-mix(in oklab, var(--accent, var(--text-1)) 55%, var(--line-soft)); }
 button.loader-gallery-tile:disabled { cursor: default; }
-.loader-gallery-mark { height: 22px; display: flex; align-items: center; color: var(--text-1); }
-.loader-gallery-mark .dm-tl { transform: scale(1.4); transform-origin: left center; }
+.loader-gallery-mark { width: 100%; height: 48px; margin-bottom: 6px; display: flex; align-items: center; justify-content: center; border-radius: calc(var(--corner) - 4px); background: color-mix(in oklab, var(--text-1) 4%, transparent); color: var(--text-1); }
+.loader-gallery-mark .dm-tl { transform: scale(2); transform-origin: center; }
 .loader-gallery-name { font-size: var(--fs-sm); font-weight: 500; }
 .loader-gallery-meta { color: var(--text-3); font-size: var(--fs-xs, 11px); }
