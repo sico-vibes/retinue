@@ -540,15 +540,15 @@ mod tests {
             assert_eq!(rpc(&st, "external.webhook.set", &bad).await.unwrap_err().1.code, "invalid_argument", "{bad}");
         }
         // Turning it on needs the owner's confirm, an address and a token.
-        assert_eq!(rpc(&st, "external.webhook.set", &json!({"enabled": true, "url": "https://dash.example.com/hook", "token": "0123456789abcdef"})).await.unwrap_err().1.code, "invalid_argument");
+        assert_eq!(rpc(&st, "external.webhook.set", &json!({"enabled": true, "url": "https://dash.example.com/hook", "token": "test-token"})).await.unwrap_err().1.code, "invalid_argument");
         assert_eq!(rpc(&st, "external.webhook.set", &json!({"enabled": true, "url": "https://dash.example.com/hook", "confirm": true})).await.unwrap_err().1.code, "conflict");
-        let set = rpc(&st, "external.webhook.set", &json!({"enabled": true, "url": "https://dash.example.com/hook", "token": "0123456789abcdef", "confirm": true})).await.unwrap();
+        let set = rpc(&st, "external.webhook.set", &json!({"enabled": true, "url": "https://dash.example.com/hook", "token": "test-token", "confirm": true})).await.unwrap();
         assert_eq!(set["enabled"], true);
         assert_eq!(set["hasToken"], true);
         assert_eq!(set["url"], "https://dash.example.com/hook");
-        assert!(!set.to_string().contains("0123456789abcdef"), "the answer never carries the token");
+        assert!(!set.to_string().contains("test-token"), "the answer never carries the token");
         assert_eq!(status(&st)["enabled"], true);
-        assert!(!status(&st).to_string().contains("0123456789abcdef"));
+        assert!(!status(&st).to_string().contains("test-token"));
         // An address may change while the token stays; it is never returned.
         let moved = rpc(&st, "external.webhook.set", &json!({"url": "https://dash.example.com/other"})).await.unwrap();
         assert_eq!(moved["url"], "https://dash.example.com/other");
