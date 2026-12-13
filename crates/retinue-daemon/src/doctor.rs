@@ -61,7 +61,7 @@ fn runtime_checks(runtimes: &[Value]) -> Vec<Value> {
         let provider = runtime["provider"].as_str().unwrap_or("");
         let name = runtime["displayName"].as_str().map(str::trim).filter(|name| !name.is_empty())
             .map(str::to_owned)
-            .unwrap_or_else(|| match provider { "claude" => "Claude Code".into(), "codex" => "Codex".into(), "opencode" => "OpenCode".into(), _ => "Coding agent".into() });
+            .unwrap_or_else(|| crate::provider_display_name(provider).to_owned());
         // An agent the owner turned off is not failing: one quiet row says so
         // and nothing else is checked (owner report, 15 November 2026: an off
         // optional CLI still reported a protocol failure).
@@ -97,6 +97,20 @@ fn runtime_checks(runtimes: &[Value]) -> Vec<Value> {
             _ => ("warn", format!("Retinue could not tell whether {name} is signed in."), Some(rescan_fix())),
         };
         checks.push(check(&format!("runtime.{id}.auth"), "runtime", &format!("{name} is signed in"), status, detail, fix));
+        // Issue #15 (8 December 2026, revised 13 December): one line per provider
+        // saying whether the conversation's task list reaches the window, and
+        // through what. Claude Code, Codex and OpenCode report their own;
+        // Antigravity reports its own checklist as a tool call; Grok Build has no
+        // documented one, so its list is Retinue's `update_todos`.
+        let plan = match provider {
+            "claude" => "Claude Code's `TodoWrite` list appears under the conversation.",
+            "codex" => "Codex's plan updates appear under the conversation.",
+            "opencode" => "OpenCode's plan update or `todowrite` list appears under the conversation.",
+            "antigravity" => "Antigravity's own `update_steps` checklist becomes the list when it sends one; Retinue's `update_todos` is always there.",
+            "grok" => "Retinue's `update_todos` tool keeps the list; no list of its own is confirmed.",
+            _ => "Retinue's `update_todos` tool keeps the list.",
+        };
+        checks.push(check(&format!("runtime.{id}.plan"), "runtime", &format!("{name} keeps a task list"), "ok", plan.to_owned(), None));
         let online = runtime["status"].as_str().unwrap_or("").eq_ignore_ascii_case("online");
         let step = runtime["probeStep"].as_str().unwrap_or("");
         checks.push(if online {
@@ -430,6 +444,32 @@ mod tests {
         let out = runtime_checks(&[row("unauthenticated")]);
         let auth = out.iter().find(|row| row["id"] == "runtime.rt_agy.auth").expect("a sign-in row");
         assert_eq!(auth["detail"], "Antigravity is not signed in.");
+    }
+
+    #[test]
+    fn every_provider_says_how_its_task_list_is_kept() {
+        // Issue #15 (8 December 2026, revised 13 December): one line per provider,
+        // in the Doctor, naming the real source of the list rather than a tool it
+        // may not have.
+        let row = |provider: &str, display: &str| json!({
+            "id": "rt_plan", "provider": provider, "displayName": display,
+            "protocolFamily": "acp", "executablePath": std::env::current_exe().unwrap().to_string_lossy(),
+            "version": "1.0.0", "authState": "authenticated", "status": "online"
+        });
+        for (provider, display, detail) in [
+            ("claude", "Claude Code", "Claude Code's `TodoWrite` list appears under the conversation."),
+            ("codex", "Codex", "Codex's plan updates appear under the conversation."),
+            ("opencode", "OpenCode", "OpenCode's plan update or `todowrite` list appears under the conversation."),
+            ("antigravity", "Antigravity", "Antigravity's own `update_steps` checklist becomes the list when it sends one; Retinue's `update_todos` is always there."),
+            ("grok", "Grok Build", "Retinue's `update_todos` tool keeps the list; no list of its own is confirmed."),
+        ] {
+            let checks = runtime_checks(&[row(provider, display)]);
+            let plan = checks.iter().find(|row| row["id"] == "runtime.rt_plan.plan").unwrap_or_else(|| panic!("{provider} has a task-list row"));
+            assert_eq!(plan["status"], "ok", "{provider}");
+            assert_eq!(plan["label"], format!("{display} keeps a task list"));
+            assert_eq!(plan["detail"], detail, "{provider}");
+            assert!(plan["fix"].is_null(), "nothing to fix: the list is available");
+        }
     }
 
     #[test]

@@ -4,6 +4,13 @@ Checks and test harnesses, toolchains, CI, the docs build, releases and the site
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-13 — Gates — A `TEMP` with a space in it fails the clone tests, and "the long form" does not mean your own folder
+
+- **Symptom:** `cargo test -p retinue-daemon --bin retinued` failed six clone/machine tests (`machines_tests::a_device_clone_is_confined…`, `a_link_clones_on_the_other_machine…`, `only_one_machine_can_run_it_at_every_step`, `phase2a_tests::a_failed_clone_removes_only_its_own_folder`, …) with `invalid_argument: "That doesn't look like a repository address."` and one expected `forbidden_remote`. They failed alone too, so it looked like a code regression.
+- **Cause:** I set `TEMP` to `C:\Users\Sico Vibes\AppData\Local\Temp\opencode` — the right long form, but it contains a space. `LocalRepo::real` (`phase3_tests.rs`) builds its test repository under `std::env::temp_dir()`, and `project_clone::refuse_url` refuses any address containing whitespace (`project_clone.rs:145`) before the test-only local-path allowance is read. So every clone test that hands a local path failed.
+- **Fix:** run the gate with `$env:TEMP='C:\tmp'; $env:TMP='C:\tmp'` — a long, space-free folder. With it, five of the six passed and the sixth (`one_offline_machine_does_not_hold_up_another`) passed alone, as `verification.md` says it does.
+- **Avoid:** "the long form of your temp folder" means the long form of **`C:\tmp`**, not a path under the owner's profile. A space in `TEMP` also survives into any test that builds a URL or a git argument from it. Before believing a clone/repository failure, print `std::env::temp_dir()` (or set `C:\tmp`) and rerun one failing test alone.
+
 ## 2026-12-12 · Gates · Linux CI lost the sherpa-onnx library when rust-cache restored `target/`
 
 - **Symptom:** the `linux` and `linuxDesktop` jobs failed to link `sherpa-onnx-sys` (static library not found) although the same commit had built before. Setting `SHERPA_ONNX_ARCHIVE_DIR` and pre-downloading the archive did not help.

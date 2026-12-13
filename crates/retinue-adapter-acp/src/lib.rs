@@ -58,6 +58,9 @@ struct Conn {
     turn_lifecycle: Mutex<()>,
     prompt_ack_pending: AtomicBool,
     question_calls: Mutex<std::collections::HashSet<String>>,
+    /// Antigravity's checklist calls (`Run update_steps`), by id, so a later
+    /// update that names the call by id alone is still read (issue #15).
+    plan_calls: Mutex<std::collections::HashSet<String>>,
     image_calls: Mutex<ImageCalls>,
     local_session_id: String,
     events: SessionEventSink,
@@ -466,6 +469,7 @@ impl AcpAdapter {
             turn_lifecycle: Mutex::new(()),
             prompt_ack_pending: AtomicBool::new(false),
             question_calls: Mutex::new(std::collections::HashSet::new()),
+            plan_calls: Mutex::new(std::collections::HashSet::new()),
             image_calls: Mutex::new(ImageCalls::default()),
             local_session_id: local_session_id.to_owned(),
             events: SessionEventSink::new(events),
@@ -650,6 +654,10 @@ impl AcpAdapter {
                             if prompt_accepted { let _ = session.events.enqueue(AgentEvent::PromptAccepted); }
                             continue;
                         }
+                        // Issue #15: Antigravity's own checklist is a tool call, not an
+                        // ACP `plan` update. Its list becomes the task list here, and a
+                        // later update that names the call by id alone still carries it.
+                        let checklist = steps_checklist(&mut *session.plan_calls.lock().await, &params["update"]);
                         // Phase 2: a request for an image, or its completion, is
                         // reported as its own event; the tool row is unchanged
                         // and nothing here depends on a turn being active.
@@ -660,7 +668,7 @@ impl AcpAdapter {
                             session.antigravity.lock().await.note(&params["update"]);
                         }
                         let context_model = session.applied.lock().await.model.clone();
-                        emit_update(&session.events, &params, context_model, &session.runtime.provider).await;
+                        emit_update(&session.events, &params, context_model, &session.runtime.provider, checklist.as_ref()).await;
                         if prompt_accepted { let _ = session.events.enqueue(AgentEvent::PromptAccepted); }
                     }
                 }
@@ -823,6 +831,7 @@ impl AcpAdapter {
             turn_lifecycle: Mutex::new(()),
             prompt_ack_pending: AtomicBool::new(false),
             question_calls: Mutex::new(std::collections::HashSet::new()),
+            plan_calls: Mutex::new(std::collections::HashSet::new()),
             image_calls: Mutex::new(ImageCalls::default()),
             local_session_id: old.local_session_id.clone(),
             events: old.events.clone(),
@@ -1408,6 +1417,47 @@ fn hides_question_card(calls: &mut std::collections::HashSet<String>, update: &V
 /// The one tool whose structured output may name a file: OpenCode's image tool.
 const IMAGE_TOOL: &str = "experimental_image_generate";
 
+/// The whole task list a tool call carries: OpenCode's `todowrite` uses `todos`,
+/// Antigravity's checklist uses `steps`. `input` is read beside `rawInput`
+/// because a provider may put the call's arguments under either key.
+fn plan_list(update: &Value) -> Option<Value> {
+    ["todos", "steps"].iter().find_map(|key| {
+        update["rawInput"].get(*key).or_else(|| update["input"].get(*key)).filter(|list| list.is_array()).cloned()
+    })
+}
+
+/// Whether a tool name is Antigravity's checklist: `Run update_steps`, which is
+/// how `agy` reports the list it keeps (T3 Code's
+/// `makeAntigravityUpdateStepsPlans`, `docs/research/antigravity-subagents-2026-12/AntigravityProtocol.ts:646-673`).
+/// `agy` never sends an ACP `plan` update, so this call is the provider's own
+/// list, and its other updates name the call by id only.
+fn is_steps_checklist(name: &str) -> bool {
+    let name: String = name.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_lowercase()).collect();
+    name.ends_with("updatesteps")
+}
+
+/// Antigravity's checklist call, remembered by id so a later update that carries
+/// only the id is still read. Returns the list this update carries, if any; the
+/// call is forgotten when it completes or fails.
+fn steps_checklist(calls: &mut std::collections::HashSet<String>, update: &Value) -> Option<Value> {
+    let id = update["toolCallId"].as_str().unwrap_or("");
+    match update["sessionUpdate"].as_str() {
+        Some("tool_call") => {
+            let named = |key: &str| update[key].as_str().is_some_and(is_steps_checklist);
+            if named("title") || named("name") {
+                calls.insert(id.to_owned());
+                return plan_list(update);
+            }
+            None
+        }
+        Some("tool_call_update") if calls.contains(id) => {
+            if matches!(update["status"].as_str(), Some("completed" | "failed")) { calls.remove(id); }
+            plan_list(update)
+        }
+        _ => None,
+    }
+}
+
 /// What this session has already reported about images.
 ///
 /// OpenCode 2.2.2 names the tool only in the *started* update (`title` is the
@@ -1554,17 +1604,22 @@ async fn emit_image_request(tx: &SessionEventSink, u: &Value, calls: &tokio::syn
     });
 }
 
-async fn emit_update(tx: &SessionEventSink, p: &Value, context_model: Option<String>, provider: &str) {
+async fn emit_update(tx: &SessionEventSink, p: &Value, context_model: Option<String>, provider: &str, checklist: Option<&Value>) {
     let u = &p["update"];
     let kind = u["sessionUpdate"].as_str().unwrap_or("");
     let content = &u["content"];
     let text = content["text"].as_str().unwrap_or("");
+    // Antigravity's checklist (issue #15): the call's list is the plan, before
+    // the call's own row so the window draws the list and hides the row.
+    if let Some(list) = checklist {
+        let _ = tx.enqueue(AgentEvent::PlanUpdated { items: plan_items_from_todos(Some(list)) });
+    }
     let event = match kind {
         "agent_message_chunk" => Some(AgentEvent::AssistantDelta { text: text.into() }),
         "agent_thought_chunk" => Some(AgentEvent::ThinkingDelta { text: text.into() }),
         "tool_call" => {
             let name = u["name"].as_str().or_else(|| u["title"].as_str()).unwrap_or("");
-            let plan_tool = is_plan_tool(name);
+            let plan_tool = is_plan_tool(name) || checklist.is_some();
             // OpenCode's `todowrite` carries the whole list in its input; when it
             // does, that list is the plan, and its row is marked `plan` rather
             // than shown as a tool.
@@ -2305,7 +2360,7 @@ mod tests {
             ("read", json!({"path":"README.md"}), "Read README.md"),
             ("execute", json!({"command":"cargo test\necho complete"}), "Ran cargo test"),
         ] {
-            emit_update(&sink, &json!({"update":{"sessionUpdate":"tool_call","toolCallId":"tool","kind":kind,"title":kind,"rawInput":input}}), None, "opencode").await;
+            emit_update(&sink, &json!({"update":{"sessionUpdate":"tool_call","toolCallId":"tool","kind":kind,"title":kind,"rawInput":input}}), None, "opencode", None).await;
             assert!(matches!(rx.recv().await, Some(AgentEvent::ToolStarted { title, .. }) if title == expected), "{kind}");
         }
     }
@@ -2322,7 +2377,7 @@ mod tests {
             {"content":"Fix the float totals","priority":"medium","status":"in_progress"},
             {"content":"Run the suite","priority":"low","status":"pending"}
         ]}});
-        emit_update(&sink, &plan, None, "opencode").await;
+        emit_update(&sink, &plan, None, "opencode", None).await;
         match rx.recv().await {
             Some(AgentEvent::PlanUpdated { items }) => {
                 assert_eq!(items.len(), 3);
@@ -2332,23 +2387,77 @@ mod tests {
             _ => panic!("the plan update was expected"),
         }
         // An empty plan clears the list rather than being ignored.
-        emit_update(&sink, &json!({"update":{"sessionUpdate":"plan","entries":[]}}), None, "opencode").await;
+        emit_update(&sink, &json!({"update":{"sessionUpdate":"plan","entries":[]}}), None, "opencode", None).await;
         assert!(matches!(rx.recv().await, Some(AgentEvent::PlanUpdated { items }) if items.is_empty()));
         // The tool call alone still gives the list, and its row is a plan row.
         let call = json!({"update":{"sessionUpdate":"tool_call","toolCallId":"todo-1","status":"in_progress","kind":"other","title":"todowrite","rawInput":{"todos":[
             {"content":"Write the fix","status":"in_progress"},
             {"content":"Run the suite","status":"pending"}
         ]}}});
-        emit_update(&sink, &call, None, "opencode").await;
+        emit_update(&sink, &call, None, "opencode", None).await;
         assert!(matches!(rx.recv().await, Some(AgentEvent::PlanUpdated { items }) if items.len() == 2));
         assert!(matches!(rx.recv().await, Some(AgentEvent::ToolStarted { kind, title, .. }) if kind == "plan" && title == "Updated the task list"));
         // 3 December 2026: Retinue's own `update_todos` reaches an ACP agent under
         // the MCP server's name. Its row is the plan row too, and it emits no
         // second list, because the daemon already wrote the plan for that call.
         let ours = json!({"update":{"sessionUpdate":"tool_call","toolCallId":"todo-2","status":"in_progress","kind":"other","title":"retinue_update_todos","rawInput":{"items":[{"text":"Write the fix","status":"in_progress"}]}}});
-        emit_update(&sink, &ours, None, "opencode").await;
+        emit_update(&sink, &ours, None, "opencode", None).await;
         assert!(matches!(rx.recv().await, Some(AgentEvent::ToolStarted { kind, title, .. }) if kind == "plan" && title == "Updated the task list"));
         assert!(rx.try_recv().is_err(), "Retinue's own tool adds no second list");
+    }
+
+    /// Issue #15 (8 December 2026, revised 13 December): Antigravity and Grok
+    /// Build speak ACP through this same adapter. Whatever the CLI reports — an
+    /// ACP `plan` update, its own checklist (the next test) or Retinue's
+    /// `update_todos` — the bot keeps one list, and its row is the plan row.
+    #[tokio::test]
+    async fn the_table_providers_share_the_generic_plan_mapping() {
+        for provider in ["antigravity", "grok"] {
+            let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+            let sink = SessionEventSink::new(tx);
+            emit_update(&sink, &json!({"update":{"sessionUpdate":"plan","entries":[{"content":"Scan the repo","priority":"high","status":"pending"}]}}), None, provider, None).await;
+            assert!(matches!(rx.recv().await, Some(AgentEvent::PlanUpdated { items }) if items.len() == 1 && items[0].text == "Scan the repo"), "{provider}");
+            emit_update(&sink, &json!({"update":{"sessionUpdate":"tool_call","toolCallId":"t","status":"in_progress","kind":"other","title":"retinue_update_todos","rawInput":{"items":[{"text":"Write the fix","status":"in_progress"}]}}}), None, provider, None).await;
+            assert!(matches!(rx.recv().await, Some(AgentEvent::ToolStarted { kind, title, .. }) if kind == "plan" && title == "Updated the task list"), "{provider}");
+        }
+    }
+
+    /// Issue #15: `agy` reports its checklist only as a tool call titled
+    /// `Run update_steps` whose `rawInput.steps` holds `{title, status: "done"}`
+    /// (T3 Code's `makeAntigravityUpdateStepsPlans`, read in
+    /// `docs/research/antigravity-subagents-2026-12/AntigravityProtocol.ts:621-672`).
+    /// It is the task list, the call is the plan row, and a later update that
+    /// names the call by id alone still replaces the list. Grok Build has no such
+    /// call, so the same payload from it is an ordinary tool row.
+    #[tokio::test]
+    async fn antigravitys_own_checklist_call_becomes_the_task_list() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let sink = SessionEventSink::new(tx);
+        let mut calls = std::collections::HashSet::new();
+        let started = json!({"sessionUpdate":"tool_call","toolCallId":"steps-1","status":"in_progress","kind":"other","title":"Run update_steps","rawInput":{"steps":[
+            {"title":"Read the parser","status":"done"},
+            {"title":"Fix the totals","status":"pending"}
+        ]}});
+        let list = steps_checklist(&mut calls, &started).expect("the call carries the list");
+        emit_update(&sink, &json!({"update": started}), None, "antigravity", Some(&list)).await;
+        assert!(matches!(rx.recv().await, Some(AgentEvent::PlanUpdated { items }) if items[0].text == "Read the parser" && items[0].status == PlanItemStatus::Completed && items[1].status == PlanItemStatus::Pending));
+        assert!(matches!(rx.recv().await, Some(AgentEvent::ToolStarted { kind, .. }) if kind == "plan"), "the checklist is not a second tool row");
+        // The call's later update names it by id: the list it carries still lands.
+        let later = json!({"sessionUpdate":"tool_call_update","toolCallId":"steps-1","status":"in_progress","rawInput":{"steps":[
+            {"title":"Read the parser","status":"done"},
+            {"title":"Fix the totals","status":"done"}
+        ]}});
+        let list = steps_checklist(&mut calls, &later).expect("a known call keeps its list");
+        emit_update(&sink, &json!({"update": later}), None, "antigravity", Some(&list)).await;
+        assert!(matches!(rx.recv().await, Some(AgentEvent::PlanUpdated { items }) if items[1].status == PlanItemStatus::Completed));
+        // The call is forgotten when it finishes, so a late update is not read.
+        let finished = json!({"sessionUpdate":"tool_call_update","toolCallId":"steps-1","status":"completed"});
+        assert!(steps_checklist(&mut calls, &finished).is_none());
+        assert!(steps_checklist(&mut calls, &later).is_none(), "a finished call is not read again");
+        // An unknown tool with a `steps` list is no plan at all.
+        let other = json!({"sessionUpdate":"tool_call","toolCallId":"x","status":"in_progress","kind":"other","title":"run_build","rawInput":{"steps":[{"title":"Build","status":"done"}]}});
+        assert!(steps_checklist(&mut calls, &other).is_none());
+        assert!(calls.is_empty());
     }
 
     /// The image tool's finished update carries `rawOutput.metadata.path` (the
@@ -2654,11 +2763,11 @@ mod tests {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let (bounded, mut rx) = tokio::sync::mpsc::channel(1);
             let tx = SessionEventSink::new(bounded);
-            emit_update(&tx, &params, None, "opencode").await;
+            emit_update(&tx, &params, None, "opencode", None).await;
             assert!(matches!(rx.recv().await, Some(AgentEvent::AssistantDelta { text }) if text == "hello"));
-            emit_update(&tx, &usage, Some("opencode-go/deepseek-v4.1-flash".into()), "opencode").await;
+            emit_update(&tx, &usage, Some("opencode-go/deepseek-v4.1-flash".into()), "opencode", None).await;
             assert!(matches!(rx.recv().await, Some(AgentEvent::ContextUpdated { used: Some(1), size: Some(2), model: Some(ref model), estimated:false }) if model == "opencode-go/deepseek-v4.1-flash"));
-            emit_update(&tx, &json!({"sessionId":"s","update":{"sessionUpdate":"session_info_update","title":"ACP generated title"}}), None, "opencode").await;
+            emit_update(&tx, &json!({"sessionId":"s","update":{"sessionUpdate":"session_info_update","title":"ACP generated title"}}), None, "opencode", None).await;
             assert!(matches!(rx.recv().await, Some(AgentEvent::SessionTitle { title }) if title == "ACP generated title"));
             assert!(rx.try_recv().is_err());
         });

@@ -444,8 +444,11 @@ const TRUST_INSTRUCTIONS: &str = "What tells you what to do. The user's own word
 const OPENUI_INSTRUCTIONS: &str = "Interactive views. You may answer with an interactive view in a ```openui block (cards, stats, tables, charts, lists, tabs and buttons that reply), only when it genuinely helps. Call the `ui_guide` tool first for the exact components and syntax. Keep a one-line text summary outside the block, and never invent data.";
 
 /// The to-do instruction (3 December 2026, owner decision: every bot on every
-/// coding agent keeps its own list). It names the tool that agent actually has,
-/// because a bot told to use a tool it does not have writes no list at all.
+/// coding agent keeps its own list; issue #15, 8 December 2026: name a tool the
+/// agent really has). Claude Code, Codex and OpenCode have a to-do tool of their
+/// own; Antigravity and Grok Build have no documented one, so their bots are told
+/// to use Retinue's `update_todos`, which always exists. An ACP `plan` update one
+/// of them does send is still mapped to the same list.
 ///
 /// The list it writes is the one the window draws under the conversation
 /// (`session.plan`), so the bot is asked for the list itself, never a format of

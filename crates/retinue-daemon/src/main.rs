@@ -90,6 +90,7 @@ mod automations;
 mod outside;
 // Wave 14: the Retinue MCP, an MCP server that lets an outside Claude Code session see and drive this app.
 mod external;
+mod external_webhook;
 // Durable task board (expansion-v2 slice 1A): owner dispatch, queue and runs.
 mod tasks;
 // FIX47: the durable ledger of Manager assignments into side conversations.
@@ -420,6 +421,10 @@ impl AppState {
         // owner's phone. Content-free, and only when the owner turned it on and
         // is not already looking at that conversation (`crate::attention`).
         crate::remote::push::on_event(self, kind, &payload).await;
+        // Issue #15 (7 December 2026): the owner's own dashboard may follow the
+        // task list and turn changes from outside this computer. Content-free,
+        // off by default, and queued without waiting on the network.
+        crate::external_webhook::on_event(self, kind, &payload);
         self.persist_event(kind, &payload);
         if let Some(summary) = woken { self.persist_event("session.changed", &summary); }
         // 11 December 2026: the MCP waits are notifications, not polls. A turn
@@ -1029,6 +1034,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Wave 14: a fresh token and endpoint file for the Retinue MCP, when it is on.
     external::startup(&st);
     external::watch_endpoint(&st);
+    // Issue #15: the outbound task-list webhook's delivery loop, idle until the
+    // owner turns it on.
+    external_webhook::start(&st);
     clock.step("endpoints");
     println!("{}", ready_line(paths::headless(), &addr.to_string(), &token));
     use std::io::Write;

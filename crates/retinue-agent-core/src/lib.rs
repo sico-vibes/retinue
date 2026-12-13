@@ -68,12 +68,14 @@ pub fn is_plan_tool(name: &str) -> bool {
 /// The steps in a provider's `{content, status}` array: Claude Code's `TodoWrite`
 /// `todos`, OpenCode's `todowrite` input and the ACP `plan` update's `entries`
 /// all use that shape. Anything else in the array is skipped rather than guessed
-/// at; `text` is accepted where a provider spells the field that way.
+/// at; `text` is accepted where a provider spells the field that way, and `title`
+/// for Antigravity's own `update_steps` checklist (`{title, status: "done"}`,
+/// issue #15).
 pub fn plan_items_from_todos(todos: Option<&Value>) -> Vec<PlanItem> {
     let Some(items) = todos.and_then(Value::as_array) else { return Vec::new() };
     items.iter()
         .filter_map(|item| {
-            let text = item["content"].as_str().or_else(|| item["text"].as_str()).map(str::trim).filter(|text| !text.is_empty())?;
+            let text = item["content"].as_str().or_else(|| item["text"].as_str()).or_else(|| item["title"].as_str()).map(str::trim).filter(|text| !text.is_empty())?;
             Some(PlanItem::new(text, item["status"].as_str().unwrap_or("")))
         })
         .take(PLAN_ITEMS_LIMIT)
@@ -1789,6 +1791,18 @@ mod plan_tests {
                 PlanItem { text: "Read the failing test".into(), status: PlanItemStatus::Completed },
                 PlanItem { text: "Fix the parser".into(), status: PlanItemStatus::InProgress },
                 PlanItem { text: "Run the suite".into(), status: PlanItemStatus::Pending },
+            ]
+        );
+        // Antigravity's own checklist spells the step `title` and a finished one `done`.
+        let steps = json!([
+            {"title": "Read the parser", "status": "done"},
+            {"title": "Fix the totals", "status": "pending"},
+        ]);
+        assert_eq!(
+            plan_items_from_todos(Some(&steps)),
+            vec![
+                PlanItem { text: "Read the parser".into(), status: PlanItemStatus::Completed },
+                PlanItem { text: "Fix the totals".into(), status: PlanItemStatus::Pending },
             ]
         );
         assert!(plan_items_from_todos(None).is_empty());
