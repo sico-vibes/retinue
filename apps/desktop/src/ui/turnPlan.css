@@ -34,7 +34,7 @@
 .pinned-plan-head { width: 100%; min-height: 34px; padding: 6px 10px; display: flex; align-items: center; gap: 10px; color: var(--text-2); text-align: left; border: 0; border-radius: var(--corner); background: transparent; font-size: var(--fs-xs); cursor: pointer; }
 .pinned-plan-head:hover { color: var(--text-1); }
 .pinned-plan-cells { flex: none; display: inline-flex; gap: 2px; }
-.pinned-plan-cell { width: 10px; height: 6px; border-radius: 1px; background: color-mix(in srgb, var(--text-3) 28%, transparent); }
+.pinned-plan-cell { width: 10px; height: 6px; background: color-mix(in srgb, var(--text-3) 28%, transparent); }
 .pinned-plan-cell[data-status="completed"] { background: var(--text-2); }
 .pinned-plan-cell[data-status="in_progress"] { background: var(--text-1); }
 .pinned-plan-copy { min-width: 0; flex: 1; display: flex; align-items: baseline; overflow: hidden; white-space: nowrap; }
