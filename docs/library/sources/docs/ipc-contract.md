@@ -656,6 +656,36 @@ The Retinue MCP lets a Claude Code session the owner started outside Retinue see
 
 **Origin mark.** A user message sent through `send_message`, a queued `send_message` or `steer` carries `meta.origin = {kind: "mcp", client}` (`client` is the last client name, or "MCP"). Snapshots and `session.get` carry it unchanged, so the app can show "via Claude Code"; the remote redaction passes it through (it holds no path).
 
+## Issue #15: task lists for every provider, readable and pushed (8 December 2026)
+
+**The list per provider.** `session.plan` is the one shape, and Retinue maps every provider's own mechanism to it. Claude Code: its `TodoWrite` tool. Codex: the `turn/plan/updated` notification. OpenCode: its ACP `plan` update or its `todowrite` tool call (issue #10 fixes `todowrite` being off by default). Antigravity: its own checklist, which `agy` reports only as a tool call titled `Run update_steps` carrying `rawInput.steps` of `{title, status}` (`done` is completed) — the call is remembered by id, so a later update that names it by id alone still replaces the list, and its row is a `plan` row, not a second tool row. Grok Build: an ACP `plan` update is mapped the same way, and nothing on disk proves it sends one or a to-do tool of its own. Retinue's own `update_todos` is the guaranteed path for both. The bot's instruction names the tool it really has (`TodoWrite`, `update_plan`, `todowrite`, else `Retinue's update_todos`), and the Doctor has one `runtime.<id>.plan` row per provider saying where its list comes from. Rows with no list at all are not produced: every provider has a way.
+
+**Reading the list (`external.rs`, Viewer level).** `get_status` now carries `botId`, `botName` and `plan` on each running turn. `plan` is `{sessionId, botId, botName, turnId, items: [{text, status}], updatedAt}`, where `status` is `pending`, `in_progress` or `completed`, or `null` when that turn has written no list. A list the conversation kept from an earlier turn is never put on the running turn. Example:
+
+```json
+{"appVersion":"0.2.0-beta.21","botCount":3,"pendingApprovals":0,"runningTurns":[
+  {"sessionId":"s-1","bot":"Scout","botId":"b-1","botName":"Scout","startedAt":"2026-12-08T10:00:00.000Z","doingNow":"Running the tests",
+   "plan":{"sessionId":"s-1","botId":"b-1","botName":"Scout","turnId":"t-7","items":[{"text":"Read the parser","status":"completed"},{"text":"Fix the totals","status":"in_progress"}],"updatedAt":"2026-12-08T10:01:02.000Z"}}]}
+```
+
+`get_plan {sessionId}` returns `{sessionId, botId, botName, runningTurnId, plan}`. `plan` is `{turnId, items, updatedAt, current}` or `null` when the conversation has no list. `current` is true only while the turn that wrote the list is the one running now; otherwise the list is the latest from an earlier turn, and `runningTurnId` names the turn running now (or is null). An unknown conversation is a tool error, like every other `sessionId` tool.
+
+**Pushing it (off until the owner turns it on).** A dashboard on a server cannot reach a loopback daemon, so Retinue can POST the same content-free events to an https address: `plan.updated` (same fields as the `plan` object above), `turn.started` and `turn.finished` (same fields without `items`, plus `state`: `working`, `completed`, `cancelled` or `error`). Every body also carries `provider` and `model`. It never carries message text, tool output, a path or thinking. `updatedAt` is the event's own time, in RFC 3339 with milliseconds.
+
+```json
+{"event":"plan.updated","sessionId":"s-1","botId":"b-1","botName":"Scout","turnId":"t-7","provider":"codex","model":"gpt-5.1","items":[{"text":"Fix the totals","status":"in_progress"}],"updatedAt":"2026-12-08T10:01:02.000Z"}
+{"event":"turn.finished","sessionId":"s-1","botId":"b-1","botName":"Scout","turnId":"t-7","provider":"codex","model":"gpt-5.1","state":"completed","updatedAt":"2026-12-08T10:04:11.000Z"}
+```
+
+The request is `POST <url>` with `Authorization: Bearer <token>`, `Content-Type: application/json` and no redirect followed, so the token never travels to another host. An attempt times out after 5 s; a transport failure, `5xx` or `429` is retried twice more (after 200 ms and 800 ms) and any other `4xx` is final. At most 64 events wait in memory; past that the oldest are dropped and `dropped` counts them. Nothing is stored on disk, in the database or in a backup, and no body, address or token is logged.
+
+**Settings and RPCs (each `tiers.json` class `never`, so only the desktop).**
+- `external.webhook.status {}` → `{enabled, url, hasToken, lastDeliveryAt, lastError, dropped}`. Never the token.
+- `external.webhook.set {enabled?, url?, token?, confirm?}` → the same status. `url` must be `https://` with no user name or password; `token` 8 to 512 characters with no spaces, written to the credential store as `external-webhook` (never to the database, a setting value or a backup); turning it on from off needs `confirm: true`, and it always needs an address and a token (`invalid_argument` or `conflict` otherwise).
+- `external.webhook.clear {}` → the status with `enabled: false`; deletes the token and the address.
+
+Stored settings are `external.webhook.enabled` and `external.webhook.url`; neither is settable through `settings.set`, like `mcp.external.*`. The delivery loop starts with the daemon and is idle while the switch is off. The house rule stands: the token is never in a result, an event, a log or a backup.
+
 ## Phase 1, Lane B: sign-in read, experiments, shortcuts and shims (30 October 2026)
 
 **The usage-bar sign-in read is opt-in.** `usage.readCliSignIns` (JSON boolean, off unless it is an explicit `true`; validated by `settings.set` and `validate_setting_value`) is the owner's consent for the daemon to read a coding agent's stored sign-in or run its own usage command, read-only, to fetch a usage bar. It covers Claude Code, OpenCode, Grok Build and Antigravity: while it is off, no path opens a credential file or database or starts `grok usage --json` or `agy usage --json`. Codex is not behind it: its bars and reset credits come from its own app server (`account/rateLimits/read`), which reads no stored sign-in, so they show as they did before 11 December 2026. The gate is the first statement of `poll_local_quota`, so the poll, `quota.refresh`, the retry policy's `refresh_provider_quota` and the switch itself are all covered. A provider then reports `read_off` in `quota.list`'s `lastError`, in the place `no_credentials` is reported, and keeps no snapshot (`snapshot` and `fetchedAt` are null), so no stale bar shows; the retry policy then sees an unknown reset and declines a rate-limited retry with `unknown_reset` instead of probing for one. Turning the switch on polls soon after (no restart), turning it off clears every provider's and account's snapshots at once with a `quota.updated` per row. A named account is read from its own folder and keeps its own row (`accountId`). The key never travels in a backup (`exportable_setting`) and is not in the remote settings allowlist. `quota.consumeResetCredit` is desktop-only; `quota.updated` is `allow` remote but `quota.resetApproval` and `quota.resetApprovalResolved` are `drop`.

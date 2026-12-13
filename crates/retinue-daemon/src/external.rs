@@ -82,6 +82,8 @@ pub struct External {
     /// The turn a conversation just ended with steps still running, by session.
     /// Metadata only: a turn id and the steps' own titles, never their output.
     background: StdMutex<std::collections::HashMap<String, Value>>,
+    /// Issue #15: the outbound task-list webhook's queue and receipts.
+    pub(crate) webhook: crate::external_webhook::Webhook,
 }
 
 impl External {
@@ -376,6 +378,7 @@ pub async fn rpc(st: &AppState, method: &str, p: &Value) -> Result<Value, Dispat
     let _clients = st.external.clients_lock.lock().await;
     match method {
         "external.clients.list" | "external.clients.connect" | "external.clients.disconnect" => clients::rpc(st, method, p).await,
+        "external.webhook.status" | "external.webhook.set" | "external.webhook.clear" => crate::external_webhook::rpc(st, method, p).await,
         "external.status" => Ok(status(st)),
         // 11 December 2026: the local usage summary. It is read here, on this
         // computer, and never sent anywhere.
@@ -565,7 +568,8 @@ fn catalog() -> Vec<(Tier, Value)> {
     use Tier::{Chat, Operator, Viewer};
     let id = |what: &str| json!({"type": "string", "description": what});
     vec![
-        entry(Viewer, "get_status", "The Retinue version, how many bots there are, the turns running now (bot, start time, what it is doing), the global turn limit and which conversations have messages queued, and how many approvals are waiting.", schema(json!({}), &[])),
+        entry(Viewer, "get_status", "The Retinue version, how many bots there are, the turns running now (bot, start time, what it is doing, and its task list), the global turn limit and which conversations have messages queued, and how many approvals are waiting.", schema(json!({}), &[])),
+        entry(Viewer, "get_plan", "One conversation's task list, item for item: the whole list on every update, from the bot's own to-do tool or Retinue's. plan.current is true only while the turn that wrote it is running; otherwise it is the latest list from an earlier turn and runningTurnId names the turn running now. plan is null when the conversation has no list.", schema(json!({"sessionId": id("The conversation.")}), &["sessionId"])),
         entry(Viewer, "list_bots", "The owner's bots: id, name, role, coding agent, model, effort, permission mode, project folder, whether it is busy, and whether it is the CEO.", schema(json!({}), &[])),
         entry(Viewer, "list_runtimes", "The coding agents installed on this computer, with the models and efforts each offers: enough to call create_bot.", schema(json!({}), &[])),
         entry(Viewer, "list_projects", "The distinct project folders bots work in, which bots have conversations in each (or default to it), and whether each is a git repository.", schema(json!({}), &[])),
@@ -689,6 +693,7 @@ async fn call_tool(st: &AppState, tier: Tier, name: &str, args: &Value) -> ToolR
     let bot = bot_for(st, args);
     let outcome = match name {
         "get_status" => get_status(st).await,
+        "get_plan" => get_plan(st, args).await,
         "list_bots" => list_bots(st).await,
         "list_runtimes" => list_runtimes(st).await,
         "list_projects" => list_projects(st).await,
@@ -742,6 +747,35 @@ fn bot_name(st: &AppState, agent_id: &str) -> Option<String> {
 
 fn session_bot(st: &AppState, session_id: &str) -> Option<String> {
     st.db.session_brief(session_id).ok().and_then(|row| row["agentId"].as_str().and_then(|id| bot_name(st, id)))
+}
+
+/// The bot's id for a conversation: the dashboard needs both the id and the
+/// name, and `session_bot` only ever returned the name.
+fn bot_id_of(st: &AppState, session_id: &str) -> Option<String> {
+    st.db.session_brief(session_id).ok().and_then(|row| row["agentId"].as_str().map(str::to_owned))
+}
+
+/// The running turn's own list. A plan the conversation kept from an earlier
+/// turn is never relabelled as this turn's: the running turn shows only what it
+/// wrote (the conversation copy when its `turnId` matches, else the turn row).
+fn running_plan(st: &AppState, session_id: &str, turn: &str) -> Value {
+    let kept = st.db.session_plan(session_id).ok().flatten().filter(|plan| plan["turnId"].as_str() == Some(turn));
+    let (items, updated_at) = match kept {
+        Some(plan) => (plan["items"].clone(), plan["updatedAt"].clone()),
+        None => {
+            let data = st.db.turn_data(turn).unwrap_or(Value::Null);
+            (data["plan"]["items"].clone(), data["plan"]["updatedAt"].clone())
+        }
+    };
+    if !items.is_array() { return Value::Null; }
+    json!({
+        "sessionId": session_id,
+        "botId": bot_id_of(st, session_id),
+        "botName": session_bot(st, session_id),
+        "turnId": turn,
+        "items": items,
+        "updatedAt": updated_at,
+    })
 }
 
 /// The bot a call is about, for its activity line: a bot id, a conversation's bot, or a new bot's name.
@@ -836,8 +870,11 @@ async fn get_status(st: &AppState) -> ToolResult {
     let running: Vec<Value> = turns.iter().map(|(session, turn)| json!({
         "sessionId": session,
         "bot": session_bot(st, session),
+        "botId": bot_id_of(st, session),
+        "botName": session_bot(st, session),
         "startedAt": st.db.turn_started_at(turn).ok().flatten(),
         "doingNow": doing_now(st, session),
+        "plan": running_plan(st, session, turn),
     })).collect();
     // The global "Bots working at once" limit and every conversation with a
     // message waiting. A fifth lane used to queue with no visible reason; the
@@ -856,6 +893,35 @@ async fn get_status(st: &AppState) -> ToolResult {
         "concurrency": {"running": turns.len(), "limit": limit, "queued": queued},
         "backgroundWork": st.external.background_sessions(),
         "pendingApprovals": approvals(st, "").len(),
+    }))
+}
+
+/// `get_plan`: the conversation's own task list, never one it no longer owns.
+/// `plan.current` is true only while the turn that wrote the list is still
+/// running; otherwise the list is the latest from an earlier turn, and
+/// `runningTurnId` says which turn is running now (or null).
+async fn get_plan(st: &AppState, args: &Value) -> ToolResult {
+    let (session_id, row) = require_session(st, args)?;
+    let running = st.active_turns.lock().await.get(&session_id).cloned();
+    let kept = st.db.session_plan(&session_id).map_err(|error| fail(agent_error(error)))?;
+    let plan = match kept {
+        Some(plan) => {
+            let from = plan["turnId"].as_str().unwrap_or("");
+            json!({
+                "turnId": plan["turnId"].clone(),
+                "items": plan["items"].clone(),
+                "updatedAt": plan["updatedAt"].clone(),
+                "current": running.as_deref() == Some(from),
+            })
+        }
+        None => Value::Null,
+    };
+    Ok(json!({
+        "sessionId": session_id,
+        "botId": row["agentId"].clone(),
+        "botName": session_bot(st, &session_id),
+        "runningTurnId": running,
+        "plan": plan,
     }))
 }
 

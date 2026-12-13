@@ -770,6 +770,9 @@ pub(crate) async fn run_turn(state: AppState, driver: TurnDriver) {
     if let Ok(working) = st.db.session_event_summary(&sid) {
         st.emit("session.changed", working).await;
     }
+    // Issue #15: an outside dashboard follows turns as well as task lists. The
+    // event is content-free and queued, so it never delays the prompt below.
+    crate::external_webhook::note_turn_started(st, &sid, &turn);
     let prompt_text = {
         // 17 November 2026 (report 09, idea 6): whether this turn's context blocks
         // come before the owner's words, with the instruction last. Off is the

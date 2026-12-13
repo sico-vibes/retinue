@@ -738,7 +738,7 @@ async fn every_coding_agent_is_told_which_todo_tool_to_use_and_the_setting_turns
     let path = std::path::Path::new(".");
     let link = json!({"kind":"main"});
     let agent = st.db.agent_get(&worker).unwrap();
-    let cases = [("claude", "`TodoWrite`"), ("codex", "`update_plan`"), ("opencode", "`todowrite`"), ("antigravity", "`update_todos`"), ("grok", "`update_todos`")];
+    let cases = [("claude", "`TodoWrite`"), ("codex", "`update_plan`"), ("opencode", "`todowrite`"), ("antigravity", "Retinue's `update_todos`"), ("grok", "Retinue's `update_todos`")];
     let mut texts = Vec::new();
     // A bot's conversation must sit on the bot's own runtime (the storage refuses
     // any other), so each case keeps that runtime and varies the conversation's
@@ -750,7 +750,7 @@ async fn every_coding_agent_is_told_which_todo_tool_to_use_and_the_setting_turns
         st.db.update_session_state(&sid, "idle").unwrap();
         let text = runtime_instructions_in(&st, &agent, &link, path, None, Some(&sid));
         assert!(text.contains("To-do lists. For any task with more than one step, you may keep a to-do list with"), "{provider} is offered a list: {text}");
-        assert!(text.contains(tool), "{provider} is told its own tool: {text}");
+        assert!(text.contains(tool), "{provider} is told the tool it has: {text}");
         assert!(text.contains("keep exactly one item in progress"), "{provider}: {text}");
         // The paragraph is short: it is part of every turn's instructions.
         let paragraph = text.lines().find(|line| line.starts_with("To-do lists.")).unwrap();

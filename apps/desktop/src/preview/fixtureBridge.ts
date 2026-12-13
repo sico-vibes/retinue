@@ -736,6 +736,9 @@ function fixtureSubbots() {
   })
 }
 // Phase 5: accounts, custom models and secrets. `?secretrequest=1` shows a bot asking for one.
+const fixtureWebhook: { enabled: boolean; url: string | null; hasToken: boolean; lastDeliveryAt: string | null; lastError: string | null; dropped: number } = flags().has('webhook') || flags().has('webhook-failing')
+  ? { enabled: true, url: 'https://dashboard.example.com/retinue', hasToken: true, lastDeliveryAt: flags().has('webhook-failing') ? null : new Date(Date.now() - 3 * 60_000).toISOString(), lastError: flags().has('webhook-failing') ? 'The dashboard answered 503.' : null, dropped: flags().has('webhook-failing') ? 4 : 0 }
+  : { enabled: false, url: null, hasToken: false, lastDeliveryAt: null, lastError: null, dropped: 0 }
 let fixtureAccounts: Array<{ id: string; provider: string; name: string; signedIn: boolean; label: string | null; plan: string | null; bots: number }> = [{ id: 'preview-account-1', provider: 'claude', name: 'Work', signedIn: true, label: 'work@example.com', plan: 'max', bots: 2 }]
 
 // Phase 10: what `import.*` answers in the browser preview. Synthetic rows only.
@@ -2184,6 +2187,26 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     if (method === 'telemetry.clear') { fixtureTelemetry.events = []; return { cleared: true } as T }
     if (method === 'telemetry.resetInstallId') { fixtureTelemetry.installId = crypto.randomUUID(); return { installId: fixtureTelemetry.installId } as T }
     if (method === 'telemetry.screen') return { recorded: fixtureTelemetry.enabled } as T
+  }
+  // Issue #15: the outbound task-list webhook. `?webhook` starts with it set up and delivering; `?webhook-failing` with a failed delivery.
+  if (method.startsWith('external.webhook.')) {
+    const status = () => ({ enabled: fixtureWebhook.enabled, url: fixtureWebhook.url, hasToken: fixtureWebhook.hasToken, lastDeliveryAt: fixtureWebhook.lastDeliveryAt, lastError: fixtureWebhook.lastError, dropped: fixtureWebhook.dropped })
+    if (method === 'external.webhook.status') return status() as T
+    if (method === 'external.webhook.clear') { Object.assign(fixtureWebhook, { enabled: false, url: null, hasToken: false }); return status() as T }
+    if (method === 'external.webhook.set') {
+      const url = typeof params.url === 'string' ? params.url.trim() : ''
+      const token = typeof params.token === 'string' ? params.token.trim() : ''
+      if (url && !/^https:\/\/[^\s@/]+/i.test(url)) throw new Error('The webhook needs an https address, with no user name or password in it.')
+      if (token && token.length < 8) throw new Error('The token must be 8 to 512 characters with no spaces.')
+      const enabled = typeof params.enabled === 'boolean' ? params.enabled : fixtureWebhook.enabled
+      if (enabled && !fixtureWebhook.enabled && params.confirm !== true) throw new Error('Confirm turning the webhook on first.')
+      if (enabled && !(url || fixtureWebhook.url)) throw new Error('Add the https address first.')
+      if (enabled && !(token || fixtureWebhook.hasToken)) throw new Error('Add the bearer token first.')
+      if (url) fixtureWebhook.url = url
+      if (token) fixtureWebhook.hasToken = true
+      fixtureWebhook.enabled = enabled
+      return status() as T
+    }
   }
   // Wave 14: the Retinue MCP. `?preset=mcp` starts with it on and used a few minutes ago.
   if (method.startsWith('external.')) {

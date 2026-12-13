@@ -1304,6 +1304,27 @@
       "params": null
     },
     {
+      "method": "external.webhook.status",
+      "class": "never",
+      "minTier": null,
+      "why": "The outbound task-list webhook's address and delivery state are the owner's at the computer.",
+      "params": null
+    },
+    {
+      "method": "external.webhook.set",
+      "class": "never",
+      "minTier": null,
+      "why": "The webhook sends Retinue's events off this computer; only the owner at the computer may set its address, token or switch.",
+      "params": null
+    },
+    {
+      "method": "external.webhook.clear",
+      "class": "never",
+      "minTier": null,
+      "why": "Only the owner at the computer may turn the outbound webhook off and delete its token.",
+      "params": null
+    },
+    {
       "method": "telemetry.*",
       "class": "never",
       "minTier": null,
