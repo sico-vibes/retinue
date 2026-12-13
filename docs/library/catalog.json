@@ -1,7 +1,7 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "d1ed24dd",
+  "revision": "9461ba4d",
   "documentCount": 553,
   "assets": [
     {
@@ -12074,7 +12074,7 @@
       "title": "UI libraries: licence, runtime, and what fits Retinue",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "0fdb2752e308632c6e3c1f54350f1d246d382200b2ca365f9409f91a19bc2191",
+      "sha256": "001fafe2732f9ca21295b843a5751c190a4f73e28df5c1b149932cce5c7db6d9",
       "headings": [
         {
           "id": "the-table",
