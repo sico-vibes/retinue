@@ -4,6 +4,7 @@ import type { PermissionRequest } from '../types'
 import { formatUnknownSafe } from '../types'
 import { PermissionChoiceButton } from './PermissionChoiceButton'
 import { permissionChoiceLabel } from './permissionChoices'
+import { editSize, stepParts } from './stepLine'
 
 /** "in 4 min" / "in 30 s" / "now" for an absolute deadline. */
 export function expiresIn(deadlineMs: number, now: number): string {
@@ -24,8 +25,13 @@ function choicesForShortcuts(choices: string[]) {
 /** Options a reply carries to `permission.reply`. Phase 1A: an Always rule is for this project or for every project. */
 export type PermissionReplyOptions = { remember?: boolean; rememberScope?: 'project' | 'bot' }
 
-export function ApprovalCard({ permission, onReply, focusOnMount = true, variant = 'main' }: {
+/** The step an approval belongs to (owner, 13 December 2026, after chatcn): its line, and its diff when it is an edit. */
+export type ApprovalStep = { title: string; diff?: string | null }
+
+export function ApprovalCard({ permission, onReply, focusOnMount = true, variant = 'main', step = null }: {
   permission: PermissionRequest
+  /** When set, the card is drawn as that step: its line, the diff or command in place, and Deny / Allow at the end. */
+  step?: ApprovalStep | null
   onReply: (choice: string, options?: PermissionReplyOptions) => boolean | void | Promise<boolean | void>
   focusOnMount?: boolean
   variant?: 'main' | 'companion'
@@ -85,8 +91,18 @@ export function ApprovalCard({ permission, onReply, focusOnMount = true, variant
       replyFromShortcut(shortcuts.deny)
     }
   }
-  return <section ref={cardRef} tabIndex={-1} data-permission-card="" data-tour={variant === "main" ? "approval" : undefined} className={`permission-card ${variant === 'companion' ? 'companion-approval-card' : ''}`} onKeyDown={onKeyDown} aria-label="Approval requested">
+  const inStep = !!step && variant === 'main'
+  const stepLine = inStep ? stepParts(step!.title) : null
+  const stepDiff = inStep && typeof step!.diff === 'string' && step!.diff.trim() ? step!.diff : null
+  const stepSize = stepDiff ? editSize({ diff: stepDiff }) : null
+  return <section ref={cardRef} tabIndex={-1} data-permission-card="" data-tour={variant === "main" ? "approval" : undefined} className={`permission-card ${variant === 'companion' ? 'companion-approval-card' : ''}${inStep ? ' in-step' : ''}`} onKeyDown={onKeyDown} aria-label="Approval requested">
     <div className="permission-icon"><ShieldAlert size={17} /></div><div className="permission-copy">
+      {stepLine && <div className="permission-step-line">
+        {stepLine.verb ? <><strong>{stepLine.verb}</strong> <span className={stepLine.mono ? 'mono' : undefined}>{stepLine.target}</span></> : <span>{step!.title}</span>}
+        {stepSize && <span className="activity-step-size"><span className="added">+{stepSize.added}</span> <span className="removed">−{stepSize.removed}</span></span>}
+        <span className="permission-step-waiting">Waiting for you</span>
+      </div>}
+      {stepDiff && <pre className="diff permission-step-diff" tabIndex={0} aria-label="The change waiting for approval">{stepDiff.split(/\r?\n/).map((line, index) => <span key={index} className={line.startsWith('+++') || line.startsWith('---') ? 'diff-head' : line.startsWith('@@') ? 'diff-hunk' : line.startsWith('+') ? 'diff-added' : line.startsWith('-') ? 'diff-removed' : undefined}>{line}{'\n'}</span>)}</pre>}
       <div className="permission-head">
         <strong>{formatUnknownSafe(permission.title, 'Approval requested')}</strong>
         {tool && <span className="permission-tool">{tool}</span>}

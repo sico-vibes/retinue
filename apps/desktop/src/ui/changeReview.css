@@ -29,3 +29,11 @@
 .change-review-more { margin: 4px 0 0 12px; height: 24px; padding: 0 6px; color: var(--text-3); border: 0; border-radius: var(--corner); background: transparent; font: inherit; cursor: pointer; }
 .change-review-more:hover { color: var(--text-1); background: var(--surface-hover); }
 @media (hover: none) { .review-row-actions { position: static; transform: none; display: inline-flex; } .change-review li > .review-counts { visibility: visible !important; } .change-review li { grid-template-columns: minmax(0, 1fr) auto auto; } }
+/* Five cells for a file's share of added and removed lines (owner, 13 December 2026, after chatcn). */
+.review-cells { display: inline-flex; flex: 0 0 auto; gap: 2px; margin-left: 6px; }
+.review-cells i { width: 6px; height: 6px; border-radius: 1px; }
+.review-cells i.add { background: var(--status-success); }
+.review-cells i.del { background: var(--status-danger); }
+.change-review li { grid-template-columns: minmax(0, 1fr) auto auto; }
+.change-review li:hover > .review-cells, .change-review li:focus-within > .review-cells { visibility: hidden; }
+@media (hover: none) { .change-review li { grid-template-columns: minmax(0, 1fr) auto auto auto; } .change-review li > .review-cells { visibility: visible !important; } }

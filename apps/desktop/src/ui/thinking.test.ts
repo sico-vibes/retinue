@@ -15,7 +15,7 @@ describe('the thinking line (28 November 2026)', () => {
       { id: 'c', role: 'reasoning', turnId: 't1', content: 'Second.' },
       { id: 'd', role: 'thinking', turnId: 't2', content: '   ' },
     ] } as never)
-    expect(map.get('t1')).toEqual({ text: 'Second.', count: 2 })
+    expect(map.get('t1')).toEqual({ text: 'Second.', count: 2, texts: ['First.', 'Second.'], seconds: null })
     expect(map.has('t2')).toBe(false)
   })
 })

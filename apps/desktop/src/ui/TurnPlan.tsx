@@ -3,7 +3,8 @@
 // React Bits' Status Mark (MIT + Commons Clause, © David Haz), redrawn in CSS
 // so Retinue needs no animation library: a dashed ring waits, an arc turns while
 // the step runs, a tick draws itself and the text is struck through when done.
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useState } from 'react'
+import { ChevronDown, ChevronUp } from 'lucide-react'
 import { useThemePacks } from './themePacks'
 import './turnPlan.css'
 import './designmeScope.css'
@@ -74,5 +75,32 @@ export function TurnPlan({ plan, stopped = false, earlier = false }: { plan: Tur
         </li>
       })}
     </ol>
+  </section>
+}
+
+/**
+ * The running turn's plan, pinned above the composer (owner, 13 December 2026, after chatcn): one cell per
+ * step, the done ones filled and the current one marked, with "Current step · 3 of 5". It opens to the full
+ * list. When the turn ends it leaves, and the plan settles back into the thread.
+ */
+export function PinnedPlan({ plan }: { plan: TurnPlanData }) {
+  const [open, setOpen] = useState(false)
+  const total = plan.items.length
+  const done = plan.items.filter((item) => item.status === 'completed').length
+  const currentIndex = plan.items.findIndex((item) => item.status === 'in_progress')
+  const nextIndex = currentIndex >= 0 ? currentIndex : plan.items.findIndex((item) => item.status !== 'completed')
+  const current = nextIndex >= 0 ? plan.items[nextIndex]! : null
+  const position = current ? nextIndex + 1 : total
+  return <section className={`pinned-plan${open ? ' open' : ''}`} aria-label={`Task list, ${done} of ${total} done`}>
+    <button type="button" className="pinned-plan-head" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+      <span className="pinned-plan-cells" aria-hidden="true">{plan.items.map((item, index) => <span key={index} className="pinned-plan-cell" data-status={item.status} />)}</span>
+      <span className="pinned-plan-copy">
+        <span className="pinned-plan-label">{current ? (currentIndex >= 0 ? 'Current step' : 'Next step') : 'All steps done'}</span>
+        <span className="pinned-plan-count"> · {position} of {total}</span>
+        {current && <span className="pinned-plan-step" title={current.text}>{current.text}</span>}
+      </span>
+      {open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronUp size={14} aria-hidden="true" />}
+    </button>
+    {open && <div className="pinned-plan-list"><TurnPlan plan={plan} /></div>}
   </section>
 }

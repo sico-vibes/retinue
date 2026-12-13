@@ -71,6 +71,20 @@ export function newestFirst(edits: readonly JsonRecord[], files: readonly JsonRe
   return [...edits].sort((a, b) => time(b) - time(a) || files.indexOf(b) - files.indexOf(a))
 }
 
+/** Five cells split by the share of added and removed lines (owner, 13 December 2026, after chatcn). */
+export function sizeCells(added: number, removed: number): Array<'add' | 'del'> {
+  const total = added + removed
+  if (total <= 0) return []
+  const plus = Math.min(5, Math.max(added > 0 ? 1 : 0, Math.round((5 * added) / total)))
+  const adds = removed > 0 ? Math.min(plus, 4) : plus
+  return Array.from({ length: 5 }, (_, index) => index < adds ? 'add' : 'del')
+}
+
+function SizeCells({ added, removed }: { added: number; removed: number }) {
+  const cells = sizeCells(added, removed)
+  return cells.length ? <span className="review-cells" aria-hidden="true">{cells.map((cell, index) => <i key={index} className={cell} />)}</span> : null
+}
+
 function Counts({ added, removed }: { added: number; removed: number }) {
   return <span className="review-counts" aria-label={`${added} added, ${removed} removed`}><span className="add">+{added}</span><span className="del">−{removed}</span></span>
 }
@@ -113,7 +127,7 @@ export function ChangeReview({ files, folder, dismissed, onKeep, onRevert, onDif
         <span className="review-name"><bdi dir="ltr">{row.name}</bdi></span>
         {row.folder && <span className="review-folder"><bdi dir="ltr">{row.folder}</bdi></span>}
       </button>
-      {row.missing ? <span className="review-counts" aria-label="Diff unavailable">—</span> : <Counts added={row.added} removed={row.removed} />}
+      {row.missing ? <span className="review-counts" aria-label="Diff unavailable">—</span> : <><Counts added={row.added} removed={row.removed} /><SizeCells added={row.added} removed={row.removed} /></>}
       <span className="review-row-actions">
         <button type="button" className="change-review-button" aria-label={`Keep ${row.display}`} onClick={() => onKeep(row.edits.map((edit) => String(edit.id)))}>Keep</button>
         <button type="button" className="change-review-button" aria-label={`Undo ${row.display}`} disabled={row.clipped} title={row.clipped ? 'This diff was too large to keep, so it cannot be undone here.' : undefined} onClick={() => onRevert(newestFirst(row.edits, files), row.display)}>Undo</button>
