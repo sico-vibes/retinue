@@ -86,6 +86,15 @@ struct Conn {
     /// Set by `cancel`, so a turn held open for a child ends promptly instead of
     /// waiting for the 30-minute cap.
     stop_requested: AtomicBool,
+    /// Set by `mark_stale`: this conversation's connection must not be reused.
+    /// A new prompt re-establishes the provider session on a fresh process.
+    stale: AtomicBool,
+    /// True once `session/load` succeeded, so the user messages replayed for
+    /// that load are the provider's own record rather than a fresh session.
+    history_loaded: AtomicBool,
+    /// The user messages replayed by the last `session/load`, oldest first,
+    /// each capped. Read-only evidence for an unacknowledged delivery.
+    loaded_user_messages: StdMutex<Vec<String>>,
 }
 
 struct SharedProcess {
@@ -117,6 +126,9 @@ struct SharedProcess {
     /// the last of them, bounded. Only `diagnostic()` reads these.
     unparsed_lines: AtomicU32,
     unparsed_tail: Mutex<String>,
+    /// Set when a wedged process is replaced: it keeps serving sessions already
+    /// open on it, but no new connection may reuse it.
+    retired: AtomicBool,
 }
 
 #[derive(Clone)]
@@ -209,6 +221,29 @@ const STARTUP_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 #[doc(hidden)]
 pub static TEST_REQUEST_TIMEOUT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 const SESSION_FORWARD_QUEUE_COALESCE_CAP: usize = 128;
+/// How much of the replayed user history is kept: enough for a delivery check,
+/// far below what a provider can send.
+const USER_HISTORY_MESSAGES_LIMIT: usize = 500;
+const USER_HISTORY_TEXT_LIMIT: usize = 20_000;
+
+/// The text of a `user_message_chunk` update. Providers send `content` either
+/// as one text block or as an array of blocks; anything else contributes
+/// nothing rather than being guessed at.
+fn user_message_text(update: &Value) -> Option<String> {
+    if let Some(text) = update["content"]["text"].as_str() {
+        if !text.is_empty() { return Some(text.to_owned()); }
+    }
+    let parts = update["content"].as_array()?;
+    let text = parts.iter().filter_map(|part| part["text"].as_str()).collect::<String>();
+    (!text.is_empty()).then_some(text)
+}
+
+/// The provider's own record answers a delivery question only when it carried
+/// at least one user message: an empty replay means "no history", never
+/// "absent". `None` keeps the caller's existing card.
+fn history_verdict(messages: &[String], text: &str) -> Option<bool> {
+    retinue_agent_core::delivery_verdict(messages.iter().map(String::as_str), text)
+}
 
 fn is_stream_event(event: &AgentEvent) -> bool {
     matches!(event, AgentEvent::AssistantDelta { .. } | AgentEvent::ThinkingDelta { .. } | AgentEvent::ToolUpdated { .. })
@@ -266,7 +301,7 @@ impl AcpAdapter {
         let _gate = gate.lock().await;
         {
             let processes = self.processes.lock().await;
-            if let Some(process) = processes.get(key).filter(|process| process.alive.load(Ordering::Acquire)) {
+            if let Some(process) = processes.get(key).filter(|process| process.alive.load(Ordering::Acquire) && !process.retired.load(Ordering::Acquire)) {
                 process.active_sessions.fetch_add(1, Ordering::AcqRel);
                 return Ok(process.clone());
             }
@@ -447,6 +482,9 @@ impl AcpAdapter {
             antigravity_emitted: StdMutex::new(std::collections::BTreeSet::new()),
             antigravity_profile: if runtime.provider == "antigravity" { self.antigravity_profile() } else { None },
             stop_requested: AtomicBool::new(false),
+            stale: AtomicBool::new(false),
+            history_loaded: AtomicBool::new(false),
+            loaded_user_messages: StdMutex::new(Vec::new()),
         }))
     }
 
@@ -528,6 +566,7 @@ impl AcpAdapter {
             intentional_shutdown: AtomicBool::new(false),
             unparsed_lines: AtomicU32::new(0),
             unparsed_tail: Mutex::new(String::new()),
+            retired: AtomicBool::new(false),
         });
         let reader = Arc::clone(&process);
         tokio::spawn(async move {
@@ -580,6 +619,18 @@ impl AcpAdapter {
                     let params = msg.get("params").cloned().unwrap_or(Value::Null);
                     let provider_id = params["sessionId"].as_str().unwrap_or("");
                     if let Some(session) = reader.routes.lock().await.get(provider_id).and_then(Weak::upgrade) {
+                        // `session/load` replays the provider's own history as
+                        // user message chunks. Keep them (capped) so an
+                        // unacknowledged delivery can be resolved by asking the
+                        // provider instead of guessing.
+                        if params["update"]["sessionUpdate"].as_str() == Some("user_message_chunk") {
+                            if let Some(text) = user_message_text(&params["update"]) {
+                                let mut messages = session.loaded_user_messages.lock().unwrap();
+                                if messages.len() < USER_HISTORY_MESSAGES_LIMIT {
+                                    messages.push(text.chars().take(USER_HISTORY_TEXT_LIMIT).collect());
+                                }
+                            }
+                        }
                         // The first session/update after the prompt is written is
                         // positive evidence the provider took it. Enqueued after
                         // the update's own mapping so existing event order holds.
@@ -696,21 +747,30 @@ impl AcpAdapter {
         let _gate = gate.lock().await;
         if let Some(provider_id) = provider_id { c.process.routes.lock().await.remove(provider_id); }
         if c.detached.swap(true, Ordering::AcqRel) { return false; }
-        let removed = {
+        let (shutdown_now, idle) = {
             let mut processes = self.processes.lock().await;
-            if processes.get(&c.process_key).is_some_and(|current| Arc::ptr_eq(current, &c.process)) {
-                let prior = c.process.active_sessions.load(Ordering::Acquire);
-                if prior > 0 {
-                    let remaining = c.process.active_sessions.fetch_sub(1, Ordering::AcqRel) - 1;
-                    if remaining == 0 && shutdown_when_empty {
+            let prior = c.process.active_sessions.load(Ordering::Acquire);
+            if prior == 0 {
+                (false, false)
+            } else {
+                let remaining = c.process.active_sessions.fetch_sub(1, Ordering::AcqRel) - 1;
+                if remaining == 0 {
+                    let shutdown_now = shutdown_when_empty || c.process.retired.load(Ordering::Acquire);
+                    // The normal path leaves the process in the map so
+                    // `schedule_idle_shutdown` can reap it; a shutdown here
+                    // removes it. A replacement process may already own this
+                    // key, and is never removed for the old one.
+                    if shutdown_now && processes.get(&c.process_key).is_some_and(|current| Arc::ptr_eq(current, &c.process)) {
                         processes.remove(&c.process_key);
-                        true
-                    } else { remaining == 0 }
-                } else { false }
-            } else { false }
+                    }
+                    (shutdown_now, true)
+                } else {
+                    (false, false)
+                }
+            }
         };
-        if removed && shutdown_when_empty { c.process.shutdown().await; }
-        removed
+        if shutdown_now { c.process.shutdown().await; }
+        idle
     }
 
     /// True when the requested turn needs a process started with a different
@@ -779,10 +839,17 @@ impl AcpAdapter {
             antigravity_emitted: StdMutex::new(emitted),
             antigravity_profile: old.antigravity_profile.clone(),
             stop_requested: AtomicBool::new(false),
+            stale: AtomicBool::new(false),
+            history_loaded: AtomicBool::new(false),
+            loaded_user_messages: StdMutex::new(Vec::new()),
         });
         let setup = async {
             let can_load = Self::ensure_initialized(&new).await?;
             let result = if can_load {
+                // Register the provider id first: `session/load` replays the
+                // conversation's user messages as updates while it answers.
+                *new.session_id.lock().await = Some(prior_id.clone());
+                new.process.routes.lock().await.insert(prior_id.clone(), Arc::downgrade(&new));
                 Self::request(&new, "session/load", json!({"sessionId":prior_id,"cwd":new.cwd.to_string_lossy(),"mcpServers":exec::acp_mcp_servers(&new.base_options.mcp_servers)})).await.map_err(|error| match error {
                     AdapterError::Protocol(message) if resume_rejected_evidence(&message) => AdapterError::ResumeRejected,
                     AdapterError::Process(message) => AdapterError::ResumeFailed(message),
@@ -796,6 +863,8 @@ impl AcpAdapter {
             let (provider_id, result, resumed) = match result {
                 Ok(result) => (prior_id, result, true),
                 Err(AdapterError::ResumeRejected | AdapterError::ResumeFailed(_) | AdapterError::Unsupported(_)) => {
+                    new.process.routes.lock().await.remove(&prior_id);
+                    new.session_id.lock().await.take();
                     let result = Self::request(&new, "session/new", json!({"cwd":new.cwd.to_string_lossy(),"mcpServers":exec::acp_mcp_servers(&new.base_options.mcp_servers)})).await?;
                     let id = result["sessionId"].as_str().ok_or_else(|| AdapterError::Protocol("session/new returned no sessionId".into()))?.to_owned();
                     (id, result, false)
@@ -804,6 +873,7 @@ impl AcpAdapter {
             };
             *new.session_id.lock().await = Some(provider_id.clone());
             new.can_resume.store(can_load, Ordering::Release);
+            if resumed { new.history_loaded.store(true, Ordering::Release); }
             let config_options = exec::options_from_result(&result);
             *new.default_mode.lock().await = exec::default_provider_mode(&config_options);
             *new.config_options.lock().await = config_options;
@@ -1746,6 +1816,11 @@ impl AgentAdapter for AcpAdapter {
                 return Err(AdapterError::Unsupported("ACP agent did not advertise loadSession".into()));
             }
             c.can_resume.store(true, Ordering::Relaxed);
+            // The route must exist before `session/load`: the agent replays the
+            // conversation's history as `session/update` notifications while
+            // answering that call, and an unknown session id would drop them.
+            *c.session_id.lock().await = Some(req.provider_session_id.clone());
+            c.process.routes.lock().await.insert(req.provider_session_id.clone(), Arc::downgrade(&c));
             let result = Self::request(
                 &c,
                 "session/load",
@@ -1766,8 +1841,7 @@ impl AgentAdapter for AcpAdapter {
                 AdapterError::StepTimedOut(step) => AdapterError::ResumeFailed(format!("{step} timed out")),
                 other => other,
             })?;
-            *c.session_id.lock().await = Some(req.provider_session_id.clone());
-            c.process.routes.lock().await.insert(req.provider_session_id.clone(), Arc::downgrade(&c));
+            c.history_loaded.store(true, Ordering::Release);
             let config_options = exec::options_from_result(&result);
             *c.default_mode.lock().await = exec::default_provider_mode(&config_options);
             *c.config_options.lock().await = config_options;
@@ -1804,6 +1878,11 @@ impl AgentAdapter for AcpAdapter {
             .get(&handle.session_id)
             .cloned()
             .ok_or_else(|| AdapterError::Process("ACP session missing".into()))?;
+        if c.stale.swap(false, Ordering::AcqRel) && !c.detached.load(Ordering::Acquire) {
+            // A stale connection is detached here even if no close preceded it,
+            // so the next prompt below re-establishes it on a fresh process.
+            let _ = self.detach_route(&c, None, true).await;
+        }
         if c.detached.load(Ordering::Acquire) || !c.process.alive.load(Ordering::Acquire) {
             c = self.resume_after_crash(&handle.session_id, &c).await?;
         }
@@ -1994,6 +2073,26 @@ impl AgentAdapter for AcpAdapter {
         }
     }
 
+    /// A wedged process is never reused: this conversation's connection is
+    /// detached and its process retired, so the next prompt or retry starts a
+    /// fresh one and continues through `session/load`. A process another
+    /// conversation is still working on stays alive.
+    async fn mark_stale(&self, session_id: &str) {
+        let Some(c) = self.sessions.lock().await.get(session_id).cloned() else { return };
+        c.stale.store(true, Ordering::Release);
+        c.process.retired.store(true, Ordering::Release);
+        if c.active_turn_id.lock().await.is_none() {
+            let _ = self.detach_route(&c, None, true).await;
+        }
+    }
+
+    async fn last_user_message_recorded(&self, handle: &SessionHandle, text: &str) -> Result<Option<bool>, AdapterError> {
+        let Some(c) = self.sessions.lock().await.get(&handle.session_id).cloned() else { return Ok(None) };
+        if !c.history_loaded.load(Ordering::Acquire) { return Ok(None); }
+        let messages = c.loaded_user_messages.lock().unwrap().clone();
+        Ok(history_verdict(&messages, text))
+    }
+
     async fn cancel(&self, handle: &SessionHandle) -> Result<(), AdapterError> {
         let c = self
             .sessions
@@ -2072,7 +2171,12 @@ impl AgentAdapter for AcpAdapter {
     }
 
     async fn close_session(&self, handle: &SessionHandle) -> Result<(), AdapterError> {
-        if let Some(c) = self.sessions.lock().await.remove(&handle.session_id) {
+        // The connection is taken out of the map before anything is awaited: a
+        // wedged process's shutdown must not hold the conversation map while
+        // every other conversation's prompt waits on it.
+        let closing = self.sessions.lock().await.remove(&handle.session_id);
+        if let Some(c) = closing {
+            let stale = c.stale.load(Ordering::Acquire);
             let provider_id = c.session_id.lock().await.clone().unwrap_or_else(|| handle.provider_session_id.clone());
             if c.process.alive.load(Ordering::Acquire) {
                 // Closing a conversation whose turn is still running (the watchdog does this when it gives
@@ -2086,8 +2190,10 @@ impl AgentAdapter for AcpAdapter {
                 )
                 .await;
             }
-            let became_idle = self.detach_route(&c, Some(&provider_id), false).await;
-            if became_idle { self.schedule_idle_shutdown(&c).await; }
+            // A stale connection's wedged process is replaced rather than
+            // reused, so it is shut down as soon as its last session leaves.
+            let became_idle = self.detach_route(&c, Some(&provider_id), stale).await;
+            if became_idle && !stale { self.schedule_idle_shutdown(&c).await; }
         }
         Ok(())
     }
@@ -2137,6 +2243,27 @@ mod tests {
     fn a_session_from_another_folder_counts_as_a_rejected_resume() {
         assert!(resume_rejected_evidence(r#"{"code":-32602,"message":"Invalid params: session ses_e6 does not belong to cwd: C:\\b"}"#));
         assert!(!resume_rejected_evidence(r#"{"code":-32602,"message":"Invalid params: cwd must be absolute"}"#));
+    }
+
+    /// A replayed history answers "present" or "absent" only when it carried at
+    /// least one user message; an empty replay is "cannot tell", never "absent".
+    /// Text too short to be evidence is also "cannot tell".
+    #[test]
+    fn replayed_user_history_resolves_delivery_only_when_it_has_history() {
+        let history = vec!["Please fix the failing test".to_owned(), "Now use auto mode".to_owned()];
+        assert_eq!(history_verdict(&history, "Now use auto mode"), Some(true));
+        assert_eq!(history_verdict(&history, "A message that never arrived"), Some(false));
+        assert_eq!(history_verdict(&[], "A message that never arrived"), None);
+        assert_eq!(history_verdict(&history, "  "), None);
+        // Short text sits inside half a conversation; it is never proof either way.
+        assert_eq!(history_verdict(&history, "ok"), None);
+        // The prompt the daemon sent may carry context after the owner's text.
+        let wrapped = vec!["hello there\n\n<retinue_context>notes</retinue_context>".to_owned()];
+        assert_eq!(history_verdict(&wrapped, "hello there"), Some(true));
+        // A provider that re-wrapped the replayed text still matches, so a
+        // message the agent already has is never sent a second time.
+        let rewrapped = vec!["hello   there\nand more".to_owned()];
+        assert_eq!(history_verdict(&rewrapped, "hello there"), Some(true));
     }
 
     /// OpenCode's `_session/steering` answer decides the caller's next step: an

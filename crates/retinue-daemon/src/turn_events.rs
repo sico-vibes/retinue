@@ -97,9 +97,10 @@ pub(crate) async fn finish_turn_failed(
     }
     retry::after_failed_turn(st, sid, Some(turn_id)).await;
     let recovering = st.db.turn_data(turn_id).unwrap_or(Value::Null)["recoveryHandled"] == true;
+    let delivery = st.db.turn_data(turn_id).unwrap_or(Value::Null)["delivery"].clone();
     let state = st.db.session_state(sid).ok().flatten().unwrap_or_else(|| session_state.to_owned());
     if let Ok(summary) = st.db.session_event_summary(sid) { st.emit("session.changed", summary).await; }
-    st.emit("turn.error", json!({"sessionId":sid,"turnId":turn_id,"message":public_message,"failureClass":failure_class,"step":step,"detail":detail,"state":state,"recoveryHandled":recovering})).await;
+    st.emit("turn.error", json!({"sessionId":sid,"turnId":turn_id,"message":public_message,"failureClass":failure_class,"step":step,"detail":detail,"state":state,"recoveryHandled":recovering,"delivery":delivery})).await;
 }
 
 /// Closes every step still marked running in one conversation, and tells the
@@ -145,7 +146,13 @@ pub(crate) fn after_provider_failure(st: &AppState, sid: &str, turn: &str, detai
 pub(crate) async fn finish_turn_delivery(st: &AppState, turn_id: &str, infer_unknown: bool) {
     let accepted = st.accepted_turns.lock().await.remove(turn_id);
     if infer_unknown && !accepted {
-        let _ = st.db.merge_turn_data(turn_id, &json!({"delivery":"unknown"}));
+        // A delivery resolved from the provider's own record is never turned
+        // back into a guess: `absent` means the message was not there and was
+        // (or is about to be) sent again, `acknowledged` means it was.
+        let resolved = st.db.turn_data(turn_id).unwrap_or(Value::Null)["delivery"]
+            .as_str()
+            .is_some_and(|delivery| matches!(delivery, "absent" | "acknowledged"));
+        if !resolved { let _ = st.db.merge_turn_data(turn_id, &json!({"delivery":"unknown"})); }
     }
 }
 
@@ -369,7 +376,12 @@ pub(crate) async fn forward_events_with_timeouts(
                     };
                     let mut resumed = None;
                     let mut provider_diagnostic = None;
+                    // No output and no `PromptAccepted`: the provider may never
+                    // have taken the prompt, and the process may be wedged.
+                    let start_timeout = !saw_semantic_progress && !st.accepted_turns.lock().await.contains(turn_id);
                     if let Some(active) = active {
+                        // A new prompt or retry must not reuse this process.
+                        if start_timeout { active.adapter.mark_stale(&sid).await; }
                         provider_diagnostic = active.adapter.diagnostic(&active.handle.session_id).await;
                         let _ = active.adapter.close_session(&active.handle).await;
                         if let Ok(row) = st.db.session_detail(&sid) {
@@ -397,12 +409,12 @@ pub(crate) async fn forward_events_with_timeouts(
                             }
                         }
                     }
-                    let _guard = gate.lock().await;
+                    let guard = gate.lock().await;
                     if !session_gate_is_current(&st, &sid, &gate).await
                         || session_is_deleted(&st, &sid).await
                         || !st.db.session_exists(&sid).unwrap_or(false)
                     {
-                        drop(_guard);
+                        drop(guard);
                         if let Some((active, _)) = resumed { let _ = active.adapter.close_session(&active.handle).await; }
                         break;
                     }
@@ -411,6 +423,9 @@ pub(crate) async fn forward_events_with_timeouts(
                         rx = fresh_rx;
                     }
                     let resumed_session = st.sessions.lock().await.contains_key(&sid);
+                    // The fresh process has resumed the provider session, so its
+                    // own record can say whether this turn's message arrived.
+                    let resend = if start_timeout { crate::delivery::resolve_start_timeout(&st, &sid, turn_id).await } else { None };
                     let detail = safe_timeout_diagnostic(&provider, provider_diagnostic);
                     let public_message = silence_message(&provider, saw_semantic_progress, limit);
                     let after_detail = detail.clone().or(Some(public_message.clone()));
@@ -419,6 +434,11 @@ pub(crate) async fn forward_events_with_timeouts(
                     crate::diagnostics::record_failure("stalled_turn", if saw_semantic_progress { "silent" } else { "no_start" });
                     finish_turn_failed(&st, &sid, turn_id, "timeout", &public_message, detail, if resumed_session { "idle" } else { "error" }).await;
                     after_provider_failure(&st, &sid, turn_id, after_detail);
+                    // The turn is finalized above; a resend the provider proved
+                    // absent waits for the delivery loop, so the prompt path is
+                    // never part of this forwarder's own future.
+                    drop(guard);
+                    if resend.is_some() { st.delivery.queue(&sid, turn_id); }
                     watched_turn = None;
                     continue;
                 }

@@ -738,7 +738,7 @@ export function applyEvent(snapshot: Snapshot, event: DaemonEvent): Snapshot {
         const turns = [...(session.turns ?? [])]
         if (turnId) {
           const index = turns.findIndex((turn) => turn.id === turnId)
-          const terminal = { ...turns[index], id: turnId, state: cancelled ? 'cancelled' : 'error', failureClass: cancelled ? 'cancelled' : payload.failureClass, failureMessage: payload.message, detail: payload.detail, recoveryHandled: payload.recoveryHandled }
+          const terminal = { ...turns[index], id: turnId, state: cancelled ? 'cancelled' : 'error', failureClass: cancelled ? 'cancelled' : payload.failureClass, failureMessage: payload.message, detail: payload.detail, recoveryHandled: payload.recoveryHandled, ...(typeof payload.delivery === 'string' ? { delivery: payload.delivery } : {}) }
           if (index < 0) turns.push(terminal)
           else turns[index] = terminal
         }

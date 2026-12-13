@@ -135,9 +135,24 @@ async fn new_session_with(
     (handle, rx)
 }
 
+/// A turn has no client-side time limit in the adapter (a long one is
+/// legitimate), so a peer that never answers `session/prompt` would leave a
+/// test waiting forever. Every prompt in these tests settles within this bound
+/// and fails by name instead: `timed_out_acp_cancel_detaches_only_session_a_while_session_b_completes`
+/// once ran for 28 minutes this way.
+const PROMPT_SETTLE_TIMEOUT: Duration = Duration::from_secs(60);
+
+async fn settled_prompt(
+    prompt: impl std::future::Future<Output = Result<(), retinue_agent_core::AdapterError>>,
+) -> Result<(), retinue_agent_core::AdapterError> {
+    tokio::time::timeout(PROMPT_SETTLE_TIMEOUT, prompt)
+        .await
+        .expect("prompt did not settle: the fake agent never answered session/prompt")
+}
+
 fn prompt(adapter: Arc<AcpAdapter>, handle: retinue_agent_core::SessionHandle, text: &'static str) -> tokio::task::JoinHandle<Result<(), retinue_agent_core::AdapterError>> {
     tokio::spawn(async move {
-        adapter.prompt(&handle, PromptRequest { attachments: Vec::new(), turn_id: format!("turn-{text}"), text: text.into(), exec_options: Default::default() }).await
+        settled_prompt(adapter.prompt(&handle, PromptRequest { attachments: Vec::new(), turn_id: format!("turn-{text}"), text: text.into(), exec_options: Default::default() })).await
     })
 }
 
@@ -148,17 +163,16 @@ async fn prompt_with_instructions(
     text: &str,
     instructions: &str,
 ) -> Result<(), retinue_agent_core::AdapterError> {
-    adapter
-        .prompt(
-            handle,
-            PromptRequest {
-                attachments: Vec::new(),
-                turn_id: turn_id.into(),
-                text: text.into(),
-                exec_options: ExecOptions { instructions: Some(instructions.into()), ..ExecOptions::default() },
-            },
-        )
-        .await
+    settled_prompt(adapter.prompt(
+        handle,
+        PromptRequest {
+            attachments: Vec::new(),
+            turn_id: turn_id.into(),
+            text: text.into(),
+            exec_options: ExecOptions { instructions: Some(instructions.into()), ..ExecOptions::default() },
+        },
+    ))
+    .await
 }
 
 async fn crash_report_before_error(events: &mut mpsc::Receiver<AgentEvent>) -> bool {
@@ -540,11 +554,11 @@ async fn idle_join_race_never_kills_a_new_acp_attachment() {
             },
             tx,
         ).await.unwrap();
-        adapter.prompt(&handle, PromptRequest { attachments: Vec::new(),
+        settled_prompt(adapter.prompt(&handle, PromptRequest { attachments: Vec::new(),
             turn_id: format!("acp-idle-race-turn-{index}"),
             text: "idle race verification".into(),
             exec_options: ExecOptions::default(),
-        }).await.unwrap();
+        })).await.unwrap();
         let mut completed = false;
         while !completed {
             match tokio::time::timeout(TURN_EVENT_TIMEOUT, events.recv()).await.unwrap().unwrap() {

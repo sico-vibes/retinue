@@ -1447,3 +1447,72 @@ async fn fake_peer_acknowledges_the_first_update_per_prompt_and_never_a_rejected
     }
     adapter.close_session(&handle).await.unwrap();
 }
+
+#[tokio::test]
+async fn a_stale_connection_is_replaced_by_a_fresh_process_on_the_next_prompt() {
+    let temp = Temp::new();
+    let adapter = AcpAdapter::default();
+    let args = vec!["--record".into(), temp.record().to_string_lossy().into()];
+    let (handle, _events) = open_session(&adapter, args, ExecOptions::default()).await;
+    adapter
+        .prompt(&handle, PromptRequest { attachments: Vec::new(), turn_id: "before-stale".into(), text: "hello".into(), exec_options: ExecOptions::default() })
+        .await
+        .unwrap();
+    let first_pid = read_record(&temp.record())["pid"].clone();
+
+    // A start timeout marks the conversation's connection stale: its wedged
+    // process must not be reused for the next prompt.
+    adapter.mark_stale(&handle.session_id).await;
+    adapter
+        .prompt(&handle, PromptRequest { attachments: Vec::new(), turn_id: "after-stale".into(), text: "again".into(), exec_options: ExecOptions::default() })
+        .await
+        .unwrap();
+
+    let record = read_record(&temp.record());
+    assert_ne!(record["pid"], first_pid, "the next prompt starts a fresh provider process");
+    let trace = rpc_trace(&record);
+    assert!(trace.contains(&"session/load".to_owned()), "the fresh process resumes the provider session: {trace:?}");
+    assert_eq!(trace.iter().filter(|call| *call == "session/load").count(), 1, "{trace:?}");
+    adapter.close_session(&handle).await.unwrap();
+}
+
+#[tokio::test]
+async fn session_load_history_answers_the_delivery_check() {
+    async fn resumed(history: Option<&str>) -> (AcpAdapter, SessionHandle, Temp, mpsc::Receiver<AgentEvent>) {
+        let temp = Temp::new();
+        let adapter = AcpAdapter::default();
+        let mut args = vec!["--record".into(), temp.record().to_string_lossy().into()];
+        if let Some(history) = history {
+            args.push("--history".into());
+            args.push(history.to_owned());
+        }
+        let (tx, rx) = mpsc::channel(64);
+        let handle = adapter
+            .resume_session(
+                &runtime(args),
+                ResumeSessionRequest {
+                    session_id: "local".into(),
+                    provider_session_id: "native-session".into(),
+                    project_path: temp.dir.clone(),
+                    exec_options: ExecOptions::default(),
+                },
+                tx,
+            )
+            .await
+            .unwrap();
+        (adapter, handle, temp, rx)
+    }
+
+    let (adapter, handle, _temp, _rx) = resumed(Some("Please fix the failing test")).await;
+    assert_eq!(adapter.last_user_message_recorded(&handle, "Please fix the failing test").await.unwrap(), Some(true));
+    adapter.close_session(&handle).await.unwrap();
+
+    let (adapter, handle, _temp, _rx) = resumed(Some("An earlier message")).await;
+    assert_eq!(adapter.last_user_message_recorded(&handle, "Please fix the failing test").await.unwrap(), Some(false));
+    adapter.close_session(&handle).await.unwrap();
+
+    // No replayed history is "cannot tell", never "absent".
+    let (adapter, handle, _temp, _rx) = resumed(None).await;
+    assert_eq!(adapter.last_user_message_recorded(&handle, "Please fix the failing test").await.unwrap(), None);
+    adapter.close_session(&handle).await.unwrap();
+}

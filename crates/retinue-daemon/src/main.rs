@@ -70,6 +70,10 @@ mod subbots;
 mod subbots_tests;
 mod queue;
 mod retry;
+// 4 December 2026: a delivery that was never acknowledged is resolved from the
+// provider's own record, and a process left behind by a sleep is replaced.
+mod delivery;
+mod sleep_watch;
 mod experiments;
 // Lane 6 (11 November 2026): what the owner is looking at, and the snooze that
 // keeps a conversation quiet until it needs them.
@@ -265,6 +269,9 @@ struct AppState {
     delete_armed: Arc<tokio::sync::mpsc::UnboundedSender<()>>,
     denied_turns: Arc<Mutex<HashSet<String>>>,
     accepted_turns: Arc<Mutex<HashSet<String>>>,
+    /// 4 December 2026: deliveries resolved from the provider's own record and
+    /// waiting for their one automatic resend. Memory only, ids only.
+    delivery: Arc<delivery::Pending>,
     session_gates: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
     deleted_sessions: Arc<Mutex<HashSet<String>>>,
     quota_poll_gate: Arc<Mutex<QuotaPollGate>>,
@@ -909,6 +916,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         delete_armed: Arc::new(delete_armed),
         denied_turns: Arc::new(Mutex::new(HashSet::new())),
         accepted_turns: Arc::new(Mutex::new(HashSet::new())),
+        delivery: Arc::new(delivery::Pending::default()),
         session_gates: Arc::new(Mutex::new(HashMap::new())),
         deleted_sessions: Arc::new(Mutex::new(HashSet::new())),
         quota_poll_gate: Arc::new(Mutex::new(QuotaPollGate::default())),
@@ -1135,6 +1143,13 @@ async fn resume_after_ready(st: AppState, delete_waits: tokio::sync::mpsc::Unbou
         }
     });
     tokio::spawn(retry::sweep_loop(st.clone()));
+    // 4 December 2026: the one automatic resend of a message the provider
+    // proved absent runs here, outside the turn forwarder's own future.
+    tokio::spawn(delivery::sweep_loop(st.clone()));
+    // 4 December 2026: a wall-clock jump that the monotonic clock did not see
+    // means the machine slept; idle provider processes are replaced on the next
+    // prompt instead of being reused.
+    tokio::spawn(sleep_watch::sleep_watch_loop(st.clone()));
     // 16 November 2026: a chat channel that still has its credential picks up
     // polling again, so a restart does not silently stop the owner's chat.
     channels::start_at_boot(&st).await;

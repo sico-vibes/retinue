@@ -71,6 +71,20 @@ Newest first. One entry per lesson: date, area, symptom, root cause with evidenc
 - **Holding a folder on Windows:** `Command::spawn` returns before the child opens its working-folder handle (the child does it during its own start-up), so a holder process can lose the race under load and git deletes the "held" folder. `hold_as_working_folder` (`team_p10_tests.rs`) pipes ping's stdout and waits for its first byte before returning.
 - **Automation tool list:** `update_todos` is allowed in automation runs (`team.rs` automation filter); it writes only the caller's own running turn.
 
+## 2026-12-04 · Gates · The daemon suite's clone tests fail when `TEMP` contains a space
+
+- **Symptom:** `cargo test -p retinue-daemon` failed 12 tests on this machine, 8 of them clones (`clone_registers_the_project`, `clone_refuses_an_existing_target`, `cancel_stops_the_clone_and_cleans_up`, three `machines_tests` links, `whatsapp_cloud_connects_and_sends_the_outbound_half`, `a_failed_clone_removes_only_its_own_folder`), all with "That doesn't look like a repository address."
+- **Cause:** `LocalRepo::real` builds its test repository under `std::env::temp_dir()`, and `project_clone::refuse_url` refuses any URL containing whitespace. The default temp on a Windows account whose name has a space is `C:\Users\Sico Vibes\AppData\Local\Temp`, so the clone URL was refused before git ran. Confirmed by rerunning the three `phase3_tests` clones alone with `TEMP=C:\Windows\Temp`: all pass.
+- **Fix:** run the daemon suite with `TEMP`/`TMP` set to a space-free folder (`C:\Windows\Temp`). Failures dropped from 12 to 5.
+- **Avoid:** "repository address" on a machine whose user name has a space is this, not a clone regression.
+
+## 2026-12-04 · Gates · Five daemon tests that fail on a worktree branched before `4c575283`
+
+- **Symptom:** on a lane worktree based on `0a2b7a30`, the full daemon suite failed `phase2a_tests::update_todos_writes_the_callers_running_turn_and_refuses_everything_else`, `phase2a_tests::automation_recursion_guard_blocks_tools_and_schedule_task_only_proposes`, `team::p7_tests::every_coding_agent_is_told_which_todo_tool_to_use_and_the_setting_turns_it_off`, `team::p10_tests::p10_auto_merge_posts_the_card_on_a_conflict`, plus `machines_tests::one_offline_machine_does_not_hold_up_another` when the whole suite ran.
+- **Cause:** the first four are the base commit's own test text against the base commit's code: `session_detail` already spreads `turns.data` onto the row (so `turn["data"]["plan"]` is null), automations already get `update_todos`, storage already refuses a bot's conversation on a runtime that is not the bot's (`InvalidAgent`), and the merge card's detail already lives on the permission row. `4c575283` rewrites exactly those four assertions. The fifth is load: `one_offline_machine_does_not_hold_up_another` sets `call_timeout: 1.5 s`, and passes alone in 5.9 s.
+- **Fix:** rebase onto main before reading the suite as a gate; treat those four as fixed by `4c575283`. For the fifth, run it alone before reporting it.
+- **Avoid:** do not "fix" these in a lane; they are main's.
+
 ## 2026-11-29 · Tests · A screen that loads on first use is missing in a fake-timer test
 
 - **Symptom:** after `SettingsSheet` became `React.lazy`, three `App.lifecycle.mounted` tests found no `.settings-sheet` after clicking Settings and `view.settle()`.

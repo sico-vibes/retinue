@@ -142,6 +142,24 @@ fn main() {
         let (result, notes) = match method {
             "initialize" => (json!({"serverInfo":{"name":"fake","version":"1"}}), vec![]),
             "thread/list" => (json!({"data":[],"nextCursor":null}), vec![]),
+            // The provider's own record of a conversation. A delivery that was
+            // never acknowledged is resolved by reading it, not by guessing:
+            // `--mode history-present` and `--mode history-absent` give a thread
+            // that does or does not carry the message, and any other mode gives
+            // a thread with no turns at all ("cannot tell").
+            "thread/read" => {
+                let thread_id = params["threadId"].as_str().unwrap_or("thread-1");
+                let user_text = match mode.as_str() {
+                    "history-present" => Some("Please fix the failing test"),
+                    "history-absent" => Some("An earlier message"),
+                    _ => None,
+                };
+                let turns = match user_text {
+                    Some(text) => json!([{"id":"turn-1","items":[{"type":"userMessage","id":"msg-1","content":[{"type":"text","text":text}]}]}]),
+                    None => json!([]),
+                };
+                (json!({"thread":{"id":thread_id,"turns":turns}}), vec![])
+            }
             "thread/start" => {
                 thread += 1;
                 let thread_id = format!("thread-{thread}");
