@@ -517,6 +517,12 @@ Task detail dialogs close on a direct backdrop pointer-down. Only the detail bod
 - **Root cause:** `launchChecks` run once at startup and are frozen. The banner read them as is.
 - **Fix:** `openLaunchProblems(checks, runtimes)` (`launchChecks.ts`) drops an `auth:` or `models:` check when that runtime now reads `authenticated`. It also drops an `auth:` check whose `models:` check passed, which replaces the old OpenCode-only special case. The banner and `launchWarningsFor` both use it.
 
+## 2026-12-08 · UI · AI-chat kits are Tailwind-first: borrow the behaviour, not the file (chatcn)
+
+- chatcn.dev is a shadcn copy-in registry: React 19, Tailwind v4, Base UI or Radix, and `--chatcn-*` tokens. Its licence is its own and is not open source. It allows commercial use and shipping inside Retinue, forbids redistribution as a kit, and its copied files carry no licence header.
+- Taking a component means adding Tailwind and a second token and primitive layer, which fights `theme.css` and the looks. Read its docs for behaviour, then write that behaviour in Retinue's own CSS.
+- Grey's ranked list of behaviours worth taking is in `docs/research/chatcn-2026-12/report.md`: code folding and highlighting, an anchored sent turn with an unread count on the jump button, reasoning duration, per-step duration, a JSON tree for tool input, and ANSI output.
+- Before copying any kit file, follow `docs/research/prior-art/ui-libraries.md`: free items only, in its own `ui/kits/<name>/` folder with a `LICENSE.md`.
 ## 2026-12-13 · UI · Running now lists live turns, and side conversations settle (issues #16, #17)
 
 - **#17, symptom:** Running now kept a Bot's tool steps for hours, each with its own Stop, while `get_status` reported no running turns.
