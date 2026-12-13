@@ -1,8 +1,8 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "9461ba4d",
-  "documentCount": 553,
+  "revision": "eddb0925",
+  "documentCount": 555,
   "assets": [
     {
       "source": "scripts/docs-library.mjs",
@@ -4430,6 +4430,86 @@
         {
           "id": "proposed-skill-update-not-applied-because-this-run-was-research-only",
           "text": "Proposed skill update (not applied, because this run was research-only)",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/chatcn-2026-12/ui-inspiration",
+      "source": "docs/research/chatcn-2026-12/ui-inspiration.md",
+      "title": "chatcn as inspiration for Retinue's own UI",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "7ed69bb9bf4faf0a08b8553393473a03bececda646f80f996d2191bdbe99d65d",
+      "headings": [
+        {
+          "id": "what-chatcn-does-that-reads-better",
+          "text": "What chatcn does that reads better",
+          "level": 2
+        },
+        {
+          "id": "what-retinue-keeps",
+          "text": "What Retinue keeps",
+          "level": 2
+        },
+        {
+          "id": "proposal-ranked",
+          "text": "Proposal, ranked",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/chatcn-2026-12/report",
+      "source": "docs/research/chatcn-2026-12/report.md",
+      "title": "chatcn: what it is, what it could give Retinue, and whether to take it",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "012754d8437dd54a7fbb716b95e87878a63bc28537698139ee32b82112130c2b",
+      "headings": [
+        {
+          "id": "1-what-chatcn-is",
+          "text": "1. What chatcn is",
+          "level": 2
+        },
+        {
+          "id": "2-the-free-components-retinue-would-care-about",
+          "text": "2. The free components Retinue would care about",
+          "level": 2
+        },
+        {
+          "id": "3-gaps-ranked-by-value-to-the-owner",
+          "text": "3. Gaps, ranked by value to the owner",
+          "level": 2
+        },
+        {
+          "id": "4-streamlining-adopt-adapt-or-skip",
+          "text": "4. Streamlining: adopt, adapt or skip",
+          "level": 2
+        },
+        {
+          "id": "5-risks-and-rule-conflicts",
+          "text": "5. Risks and rule conflicts",
+          "level": 2
+        },
+        {
+          "id": "6-what-i-could-not-verify",
+          "text": "6. What I could not verify",
+          "level": 2
+        },
+        {
+          "id": "7-recommendation-in-one-paragraph",
+          "text": "7. Recommendation in one paragraph",
+          "level": 2
+        },
+        {
+          "id": "proposed-skill-update-for-the-director-to-apply",
+          "text": "Proposed skill update (for the Director to apply)",
+          "level": 2
+        },
+        {
+          "id": "sources",
+          "text": "Sources",
           "level": 2
         }
       ]
