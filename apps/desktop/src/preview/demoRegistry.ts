@@ -267,6 +267,8 @@ export const demoEntries: readonly DemoEntry[] = [
   demo('mcp-usage', 'Remote', 'MCP usage recorded on this computer', settings('Connections', '&preset=mcp')),
   demo('mcp-clients', 'Remote', 'Coding agents the Retinue MCP can connect to', settings('Connections', '&preset=mcp')),
   demo('mcp-clients-connect', 'Remote', 'Connect a coding agent to the Retinue MCP', settings('Connections', '&preset=mcp'), [{ click: 'button[aria-label="Connect Codex"]' }]),
+  demo('mcp-clients-opencode-jsonc', 'Remote', 'OpenCode with its config in opencode.jsonc: connects like any other (issue #18)', settings('Connections', '&preset=mcp&opencode-jsonc'), [{ click: 'button[aria-label="Connect OpenCode"]' }]),
+  demo('mcp-clients-opencode-both', 'Remote', 'OpenCode with both opencode.jsonc and opencode.json: says which one to keep (issue #18)', settings('Connections', '&preset=mcp&opencode-both')),
   demo('mcp-clients-connect-all', 'Remote', 'Connect every coding agent at once', settings('Connections', '&preset=mcp'), [click('Connect all')]),
   demo('mcp-clients-disconnect', 'Remote', 'Remove the Retinue MCP from a coding agent', settings('Connections', '&preset=mcp'), [{ click: 'button[aria-label="Disconnect Claude Code"]' }]),
   demo('mcp-clients-off', 'Remote', 'Entries left in coding agents while the MCP is off', settings('Connections', '&preset=mcp'), [{ click: '[aria-label="Let outside sessions use Retinue"]' }]),
