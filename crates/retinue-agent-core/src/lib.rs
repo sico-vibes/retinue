@@ -1505,6 +1505,31 @@ impl ModelSwitch {
     pub fn as_str(self) -> &'static str { match self { Self::KeepsSession => "keepsSession", Self::NewSession => "newSession" } }
 }
 
+/// A user message's text in the form a delivery check compares, or `None` when
+/// it is too short to be evidence: "ok" sits inside half of any conversation.
+///
+/// Whitespace is collapsed, so a provider that re-wrapped the text it replayed
+/// still matches. The check may therefore only ever answer "present" when it is
+/// sure: an "absent" answer is what allows one automatic resend, and a message
+/// the agent already has must never be sent twice.
+pub fn delivery_text(text: &str) -> Option<String> {
+    let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    (normalized.len() >= 8).then_some(normalized)
+}
+
+/// Whether one of the provider's own recorded user messages carries `text`.
+/// `Some(true)` present, `Some(false)` absent, `None` when the record is empty
+/// or the text is too short to compare. An empty record is never "absent".
+pub fn delivery_verdict<'a>(recorded: impl IntoIterator<Item = &'a str>, text: &str) -> Option<bool> {
+    let wanted = delivery_text(text)?;
+    let mut any = false;
+    let present = recorded.into_iter().any(|message| {
+        any = true;
+        delivery_text(message).is_some_and(|message| message.contains(&wanted))
+    });
+    any.then_some(present)
+}
+
 #[async_trait]
 pub trait AgentAdapter: Send + Sync {
     /// The provider's own way of applying a new model between turns. Override
@@ -1545,6 +1570,18 @@ pub trait AgentAdapter: Send + Sync {
     /// reliability item 4): no prompt, no model call. The default claims nothing,
     /// which is the honest answer for an adapter with no such request.
     async fn liveness(&self, _session_id: &str) -> Liveness { Liveness::Unknown }
+    /// Marks this conversation's provider connection stale, so the next prompt
+    /// or retry starts a fresh provider process and resumes the provider
+    /// session. An adapter that never reuses a process ignores it. Called after
+    /// a start timeout and when the machine has slept, never for a turn that is
+    /// producing output.
+    async fn mark_stale(&self, _session_id: &str) {}
+    /// Whether the provider's own record of the conversation contains `text`
+    /// as a user message: `Some(true)` present, `Some(false)` absent, `None`
+    /// when the adapter cannot tell (no history, an error, a timeout). Only the
+    /// last completed check matters: callers use it to resolve a delivery that
+    /// was never acknowledged, and never resend on `None`.
+    async fn last_user_message_recorded(&self, _handle: &SessionHandle, _text: &str) -> Result<Option<bool>, AdapterError> { Ok(None) }
     /// The operating-system process serving this conversation, when the adapter
     /// can name a live one. Observation only: the daemon reads it to attribute a
     /// local dev-server listener to the conversation that started it, and nothing
@@ -1601,6 +1638,23 @@ mod exec_option_tests {
     }
     #[test]
     fn instruction_sha256_is_standard_and_empty_is_absent(){assert_eq!(instruction_sha256("abc").as_deref(),Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));assert_eq!(instruction_sha256(""),None);}
+
+    /// The delivery check may only answer "absent" when it is sure, because
+    /// "absent" is what allows one automatic resend.
+    #[test]
+    fn a_delivery_verdict_needs_real_text_and_a_real_record() {
+        let record = ["Please fix the failing test", "Now use auto mode"];
+        assert_eq!(delivery_verdict(record, "Now use auto mode"), Some(true));
+        assert_eq!(delivery_verdict(record, "A message that never arrived"), Some(false));
+        // No record at all is "cannot tell", never "absent".
+        assert_eq!(delivery_verdict([], "A message that never arrived"), None);
+        // Short text sits inside half a conversation.
+        assert_eq!(delivery_verdict(record, "ok"), None);
+        assert_eq!(delivery_verdict(record, "   "), None);
+        // A provider that re-wrapped the replayed text still matches.
+        assert_eq!(delivery_verdict(["hello   there\nand more"], "hello there"), Some(true));
+        assert_eq!(delivery_text("  a \n b  "), None, "two letters is not evidence");
+    }
 
     #[test]
     fn recovery_hint_and_context_changed_serialize_with_expected_names() {

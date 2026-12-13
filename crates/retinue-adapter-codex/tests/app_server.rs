@@ -165,6 +165,41 @@ async fn consume_reset_credit_sends_one_idempotent_app_server_call() {
 fn pid_is_live(pid: u32) -> bool {
     std::path::Path::new("/proc").join(pid.to_string()).exists()
 }
+
+/// 4 December 2026: an unacknowledged delivery is resolved from Codex's own
+/// `thread/read`; a thread whose turns do not carry the message says so, and an
+/// empty read is "cannot tell", never "absent".
+#[tokio::test]
+async fn thread_read_answers_the_delivery_check() {
+    for (mode, expected) in [
+        (Some("history-present"), Some(true)),
+        (Some("history-absent"), Some(false)),
+        (None, None),
+    ] {
+        let (runtime, _record) = setup(mode);
+        let adapter = CodexAdapter::default();
+        let (tx, _rx) = tokio::sync::mpsc::channel(32);
+        let handle = adapter
+            .new_session(
+                &runtime,
+                NewSessionRequest {
+                    session_id: format!("delivery-{mode:?}"),
+                    project_path: runtime.cwd.clone().unwrap(),
+                    exec_options: ExecOptions::default(),
+                },
+                tx,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            adapter.last_user_message_recorded(&handle, "Please fix the failing test").await.unwrap(),
+            expected,
+            "mode {mode:?}"
+        );
+        adapter.close_session(&handle).await.unwrap();
+        let _ = std::fs::remove_dir_all(runtime.cwd.unwrap());
+    }
+}
 fn opts() -> ExecOptions {
     ExecOptions {
         model: Some("m1".into()),

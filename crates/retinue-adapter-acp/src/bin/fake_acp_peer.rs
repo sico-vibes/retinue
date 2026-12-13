@@ -73,6 +73,9 @@ struct Flags {
     image_stem: Option<String>,
     steering: bool,
     steering_prompt_required: bool,
+    /// One user message replayed by `session/load`, so a test can prove the
+    /// adapter reads the provider's own history for a delivery check.
+    history: Option<String>,
 }
 
 impl Flags {
@@ -95,6 +98,7 @@ impl Flags {
         let mut image_stem = None;
         let mut steering = false;
         let mut steering_prompt_required = false;
+        let mut history = None;
         let mut index = 0;
         while index < args.len() {
             let arg = &args[index];
@@ -118,9 +122,10 @@ impl Flags {
                 "--image-stem" => image_stem = next.map(str::to_owned),
                 "--steering" => steering = true,
                 "--steering-prompt-required" => steering_prompt_required = true,
+                "--history" => history = next.map(str::to_owned),
                 _ => {}
             }
-            index += if matches!(arg.as_str(), "--record" | "--models" | "--variant-models" | "--efforts" | "--effort-id" | "--reject-effort" | "--stale-effort" | "--fail-load" | "--usage" | "--v2-stop-after" | "--pid-log" | "--image-stem") {
+            index += if matches!(arg.as_str(), "--record" | "--models" | "--variant-models" | "--efforts" | "--effort-id" | "--reject-effort" | "--stale-effort" | "--fail-load" | "--usage" | "--v2-stop-after" | "--pid-log" | "--image-stem" | "--history") {
                 2
             } else {
                 1
@@ -145,6 +150,7 @@ impl Flags {
             image_stem,
             steering,
             steering_prompt_required,
+            history,
         }
     }
 }
@@ -378,6 +384,19 @@ fn acp_main(_args: &[String], flags: &Flags) {
                 let mut result = json!({"sessionId": session_id});
                 if !env::args().any(|arg| arg == "--catalog-no-config-options") {
                     result["configOptions"] = session.options();
+                }
+                // A real agent replays the conversation's history while it
+                // answers `session/load`; the adapter must read it for a
+                // delivery check.
+                if method == "session/load" {
+                    if let Some(history) = &flags.history {
+                        let update = json!({
+                            "jsonrpc": "2.0",
+                            "method": "session/update",
+                            "params": {"sessionId": session_id, "update": {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": history}}}
+                        });
+                        let _ = writeln!(stdout, "{}", serde_json::to_string(&update).unwrap_or_default());
+                    }
                 }
                 respond(&mut stdout, &id, result);
             }

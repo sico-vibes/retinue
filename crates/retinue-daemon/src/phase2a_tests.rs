@@ -1353,7 +1353,7 @@ pub(crate) fn state()->(AppState,broadcast::Receiver<EventEnvelope>){ state_with
 /// a second state on the same file.
 pub(crate) fn state_with(db:Storage)->(AppState,broadcast::Receiver<EventEnvelope>){
     let db=Arc::new(db);db.upsert_runtime(&json!({"id":"rt-test","provider":"codex","status":"offline"})).unwrap();let(events,rx)=broadcast::channel(64);
-    let st=AppState{token:Arc::new("test-only".into()),started:Instant::now(),db,events,runtimes:Arc::new(RwLock::new(vec![json!({"id":"rt-test","provider":"codex","status":"offline"})])),catalog:Arc::new(catalog::CatalogCache::default()),discovery:Arc::new(Mutex::new(None)),adapters:Arc::new(Adapters{acp:Arc::new(AcpAdapter::default()),codex:Arc::new(CodexAdapter::default()),claude:Arc::new(ClaudeAdapter::default())}),sessions:Arc::new(Mutex::new(HashMap::new())),active_turns:Arc::new(Mutex::new(HashMap::new())),turn_admitted:Arc::new(tokio::sync::Notify::new()),session_cancelled:Arc::new(tokio::sync::Notify::new()),project_setup_limit_ms:Arc::new(std::sync::atomic::AtomicU64::new(0)),delete_armed:Arc::new(tokio::sync::mpsc::unbounded_channel().0),denied_turns:Arc::new(Mutex::new(HashSet::new())),accepted_turns:Arc::new(Mutex::new(HashSet::new())),session_gates:Arc::new(Mutex::new(HashMap::new())),deleted_sessions:Arc::new(Mutex::new(HashSet::new())),quota_poll_gate:Arc::new(Mutex::new(QuotaPollGate::default())),stopping:Arc::new(tokio::sync::Notify::new()),team:Arc::new(team::Team::default()),queue:Arc::new(queue::Queue::default()),automations:Arc::new(automations::Automations::default()),outside:Arc::new(outside::Outside::default()),external:Arc::new(external::External::default()),memory:Arc::new(memory::Memory::default()),knowledge:Arc::new(knowledge::Knowledge::default()),skills:Arc::new(skills::Skills::default()),backup_previews:Arc::new(backup::BackupPreviews::default()),remote:Arc::new(remote::RemoteState::new()),web:Arc::new(web::WebState::default()),machines:Arc::new(machines::Machines::default()),activation_locks:Arc::new(Mutex::new(HashMap::new())),starting_cancels:Arc::new(Mutex::new(HashSet::new())),warm_lru:Arc::new(Mutex::new(Vec::new())),preview:Arc::new(preview::Preview::default()),attention:Arc::new(attention::Attention::default()),computer:Arc::new(computer::Computer::default()),browser:Arc::new(browser::Browser::default()),owner_computer:Arc::new(owner_computer::OwnerComputer::default()),channels:Arc::new(channels::Channels::default()),console:Arc::new(console::Console::default()),follow_up:Arc::new(follow_up::FollowUp::default()),probe_cache:Arc::new(Mutex::new(retinue_runtime::ProbeCache::empty())),first_request:Arc::new(FirstRequest::default()),agent_install:Arc::new(agent_install::Installs::default()),terminal:Arc::new(terminal::Terminals::new()),telemetry:Arc::new(telemetry::Telemetry::default())};(st,rx)
+    let st=AppState{token:Arc::new("test-only".into()),started:Instant::now(),db,events,runtimes:Arc::new(RwLock::new(vec![json!({"id":"rt-test","provider":"codex","status":"offline"})])),catalog:Arc::new(catalog::CatalogCache::default()),discovery:Arc::new(Mutex::new(None)),adapters:Arc::new(Adapters{acp:Arc::new(AcpAdapter::default()),codex:Arc::new(CodexAdapter::default()),claude:Arc::new(ClaudeAdapter::default())}),sessions:Arc::new(Mutex::new(HashMap::new())),active_turns:Arc::new(Mutex::new(HashMap::new())),turn_admitted:Arc::new(tokio::sync::Notify::new()),session_cancelled:Arc::new(tokio::sync::Notify::new()),project_setup_limit_ms:Arc::new(std::sync::atomic::AtomicU64::new(0)),delete_armed:Arc::new(tokio::sync::mpsc::unbounded_channel().0),denied_turns:Arc::new(Mutex::new(HashSet::new())),accepted_turns:Arc::new(Mutex::new(HashSet::new())),delivery:Arc::new(delivery::Pending::default()),session_gates:Arc::new(Mutex::new(HashMap::new())),deleted_sessions:Arc::new(Mutex::new(HashSet::new())),quota_poll_gate:Arc::new(Mutex::new(QuotaPollGate::default())),stopping:Arc::new(tokio::sync::Notify::new()),team:Arc::new(team::Team::default()),queue:Arc::new(queue::Queue::default()),automations:Arc::new(automations::Automations::default()),outside:Arc::new(outside::Outside::default()),external:Arc::new(external::External::default()),memory:Arc::new(memory::Memory::default()),knowledge:Arc::new(knowledge::Knowledge::default()),skills:Arc::new(skills::Skills::default()),backup_previews:Arc::new(backup::BackupPreviews::default()),remote:Arc::new(remote::RemoteState::new()),web:Arc::new(web::WebState::default()),machines:Arc::new(machines::Machines::default()),activation_locks:Arc::new(Mutex::new(HashMap::new())),starting_cancels:Arc::new(Mutex::new(HashSet::new())),warm_lru:Arc::new(Mutex::new(Vec::new())),preview:Arc::new(preview::Preview::default()),attention:Arc::new(attention::Attention::default()),computer:Arc::new(computer::Computer::default()),browser:Arc::new(browser::Browser::default()),owner_computer:Arc::new(owner_computer::OwnerComputer::default()),channels:Arc::new(channels::Channels::default()),console:Arc::new(console::Console::default()),follow_up:Arc::new(follow_up::FollowUp::default()),probe_cache:Arc::new(Mutex::new(retinue_runtime::ProbeCache::empty())),first_request:Arc::new(FirstRequest::default()),agent_install:Arc::new(agent_install::Installs::default()),terminal:Arc::new(terminal::Terminals::new()),telemetry:Arc::new(telemetry::Telemetry::default())};(st,rx)
 }
 #[tokio::test]
 async fn bot_purge_is_confirmed_atomic_and_removes_both_sides_only() {
@@ -9646,4 +9646,190 @@ async fn full_access_never_posts_a_github_issue() {
     let text = answer["content"][0]["text"].as_str().unwrap();
     assert!(text.contains("waiting for the owner's approval"), "{text}");
     assert_eq!(st.db.proposals_pending().unwrap().len(), 1, "an issue is always the owner's card");
+}
+
+/// 4 December 2026: the delivery check's stub. It answers with the provider
+/// record a test supplies and records what the daemon asked it to do.
+struct DeliveryAdapter {
+    verdict: Option<bool>,
+    prompts: StdMutex<Vec<String>>,
+    stale: StdMutex<Vec<String>>,
+    events: StdMutex<Option<tokio::sync::mpsc::Sender<AgentEvent>>>,
+}
+impl DeliveryAdapter {
+    fn new(verdict: Option<bool>) -> Self {
+        Self { verdict, prompts: StdMutex::new(Vec::new()), stale: StdMutex::new(Vec::new()), events: StdMutex::new(None) }
+    }
+    fn prompts(&self) -> Vec<String> { self.prompts.lock().unwrap().clone() }
+    fn stale(&self) -> Vec<String> { self.stale.lock().unwrap().clone() }
+}
+#[async_trait::async_trait]
+impl AgentAdapter for DeliveryAdapter {
+    async fn probe(&self, _: &RuntimeSpec) -> Result<retinue_agent_core::ProbeResult, retinue_agent_core::AdapterError> { Err(retinue_agent_core::AdapterError::Unsupported("test".into())) }
+    async fn new_session(&self, _: &RuntimeSpec, request: NewSessionRequest, events: tokio::sync::mpsc::Sender<AgentEvent>) -> Result<SessionHandle, retinue_agent_core::AdapterError> {
+        *self.events.lock().unwrap() = Some(events.clone());
+        let _ = events.send(AgentEvent::SessionStarted { provider_session_id: "fresh-delivery-session".into() }).await;
+        Ok(SessionHandle { session_id: request.session_id, provider_session_id: "fresh-delivery-session".into(), capabilities: retinue_agent_core::AgentCapabilities { resume: true, ..Default::default() } })
+    }
+    async fn resume_session(&self, _: &RuntimeSpec, request: ResumeSessionRequest, events: tokio::sync::mpsc::Sender<AgentEvent>) -> Result<SessionHandle, retinue_agent_core::AdapterError> {
+        *self.events.lock().unwrap() = Some(events.clone());
+        let _ = events.send(AgentEvent::SessionStarted { provider_session_id: request.provider_session_id.clone() }).await;
+        Ok(SessionHandle { session_id: request.session_id, provider_session_id: request.provider_session_id, capabilities: retinue_agent_core::AgentCapabilities { resume: true, ..Default::default() } })
+    }
+    async fn prompt(&self, _: &SessionHandle, request: PromptRequest) -> Result<(), retinue_agent_core::AdapterError> {
+        self.prompts.lock().unwrap().push(request.text);
+        let events = self.events.lock().unwrap().clone();
+        if let Some(events) = events { let _ = events.send(AgentEvent::TurnCompleted).await; }
+        Ok(())
+    }
+    async fn mark_stale(&self, session_id: &str) { self.stale.lock().unwrap().push(session_id.to_owned()); }
+    async fn last_user_message_recorded(&self, _: &SessionHandle, _: &str) -> Result<Option<bool>, retinue_agent_core::AdapterError> { Ok(self.verdict) }
+    async fn cancel(&self, _: &SessionHandle) -> Result<(), retinue_agent_core::AdapterError> { Ok(()) }
+    async fn reply_permission(&self, _: &str, _: &str) -> Result<(), retinue_agent_core::AdapterError> { Ok(()) }
+    async fn close_session(&self, _: &SessionHandle) -> Result<(), retinue_agent_core::AdapterError> { Ok(()) }
+}
+
+async fn delivery_setup(adapter: Arc<DeliveryAdapter>, sid: &str) -> (AppState, PathBuf) {
+    let (mut st, _events) = state();
+    let project = std::env::temp_dir().join(format!("retinue-delivery-{sid}-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&project).unwrap();
+    let runtime = json!({"id":"rt-test","provider":"codex","status":"online","executablePath":std::env::current_exe().unwrap(),"launchArgs":[]});
+    st.db.upsert_runtime(&runtime).unwrap();
+    *st.runtimes.write().await = vec![runtime];
+    st.db.create_session(sid, "rt-test", "codex", &project.to_string_lossy(), "Delivery").unwrap();
+    st.db.set_session_provider_id(sid, "saved-provider-id", true).unwrap();
+    st.db.merge_session_data(sid, &json!({"providerTurns":1})).unwrap();
+    st.db.update_session_state(sid, "idle").unwrap();
+    let daemon_adapter: Arc<dyn AgentAdapter> = adapter.clone();
+    st.adapters = Arc::new(Adapters { acp: Arc::new(AcpAdapter::default()), codex: daemon_adapter.clone(), claude: daemon_adapter.clone() });
+    let handle = SessionHandle { session_id: sid.into(), provider_session_id: "saved-provider-id".into(), capabilities: retinue_agent_core::AgentCapabilities { resume: true, ..Default::default() } };
+    let runtime = RuntimeSpec { runtime_id: "rt-test".into(), provider: "codex".into(), executable: PathBuf::from("fake"), args: vec![], cwd: None };
+    st.sessions.lock().await.insert(sid.into(), ActiveSession { handle, runtime, adapter: daemon_adapter, launch_approval_mode: ApprovalMode::Ask });
+    (st, project)
+}
+
+fn delivery_message(st: &AppState, sid: &str, turn: &str, text: &str) {
+    st.db.create_turn(turn, sid).unwrap();
+    st.db.append_message_with_data(sid, turn, "user", text, &json!({})).unwrap();
+}
+
+async fn wait_for_delivery_prompts(adapter: &Arc<DeliveryAdapter>) -> Vec<String> {
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            let prompts = adapter.prompts();
+            if !prompts.is_empty() { break prompts; }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    }).await.unwrap()
+}
+
+fn delivery_notices(st: &AppState, sid: &str) -> Vec<String> {
+    st.db.session_detail(sid).unwrap()["messages"].as_array().unwrap().iter()
+        .filter(|message| message["role"] == "notice")
+        .filter_map(|message| message["content"].as_str().map(str::to_owned))
+        .collect()
+}
+
+#[tokio::test]
+async fn delivery_unknown_with_the_message_absent_is_resent_exactly_once() {
+    let sid = "delivery-absent";
+    let adapter = Arc::new(DeliveryAdapter::new(Some(false)));
+    let (st, project) = delivery_setup(adapter.clone(), sid).await;
+    let turn = "delivery-absent-turn";
+    delivery_message(&st, sid, turn, "Please fix the failing test");
+
+    let resend = crate::delivery::resolve_start_timeout(&st, sid, turn).await.expect("the message is absent, so it is sent again");
+    crate::delivery::send_again(&st, sid, turn, resend).await;
+    let prompts = wait_for_delivery_prompts(&adapter).await;
+    assert_eq!(prompts.len(), 1, "exactly one automatic resend: {prompts:?}");
+    assert!(prompts[0].contains("Please fix the failing test"));
+    assert_eq!(st.db.turn_data(turn).unwrap()["delivery"], "absent");
+    assert!(delivery_notices(&st, sid).iter().any(|note| note.as_str() == crate::delivery::AUTO_RESEND_NOTE), "the conversation says what happened");
+
+    // The same message is never resent a second time.
+    assert!(crate::delivery::resolve_start_timeout(&st, sid, turn).await.is_none());
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert_eq!(adapter.prompts().len(), 1);
+    let _ = std::fs::remove_dir_all(project);
+}
+
+#[tokio::test]
+async fn delivery_unknown_with_the_message_present_is_acknowledged_without_a_resend() {
+    let sid = "delivery-present";
+    let adapter = Arc::new(DeliveryAdapter::new(Some(true)));
+    let (st, project) = delivery_setup(adapter.clone(), sid).await;
+    let turn = "delivery-present-turn";
+    delivery_message(&st, sid, turn, "Please fix the failing test");
+
+    assert!(crate::delivery::resolve_start_timeout(&st, sid, turn).await.is_none());
+    assert_eq!(st.db.turn_data(turn).unwrap()["delivery"], "acknowledged");
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(adapter.prompts().is_empty(), "a message the provider already has is never sent again");
+    assert!(delivery_notices(&st, sid).is_empty());
+    let _ = std::fs::remove_dir_all(project);
+}
+
+#[tokio::test]
+async fn delivery_unknown_with_no_history_keeps_the_card_and_never_resends() {
+    let sid = "delivery-cannot-tell";
+    let adapter = Arc::new(DeliveryAdapter::new(None));
+    let (st, project) = delivery_setup(adapter.clone(), sid).await;
+    let turn = "delivery-cannot-tell-turn";
+    delivery_message(&st, sid, turn, "Please fix the failing test");
+    st.db.merge_turn_data(turn, &json!({"delivery":"unknown"})).unwrap();
+
+    assert!(crate::delivery::resolve_start_timeout(&st, sid, turn).await.is_none());
+    assert_eq!(st.db.turn_data(turn).unwrap()["delivery"], "unknown", "cannot tell keeps today's card");
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(adapter.prompts().is_empty());
+    assert!(delivery_notices(&st, sid).is_empty());
+    let _ = std::fs::remove_dir_all(project);
+}
+
+#[tokio::test]
+async fn a_start_timeout_marks_the_connection_stale() {
+    let sid = "delivery-start-timeout-stale";
+    let adapter = Arc::new(DeliveryAdapter::new(None));
+    let (st, project) = delivery_setup(adapter.clone(), sid).await;
+    let turn = "delivery-start-timeout-turn";
+    delivery_message(&st, sid, turn, "Please fix the failing test");
+    st.db.update_session_state(sid, "working").unwrap();
+    st.active_turns.lock().await.insert(sid.into(), turn.into());
+    let (_tx, rx) = tokio::sync::mpsc::channel(4);
+    let task = tokio::spawn(forward_events_with_timeouts(
+        st.clone(),
+        sid.into(),
+        "codex".into(),
+        "rt-test".into(),
+        rx,
+        std::time::Duration::from_millis(20),
+        std::time::Duration::from_millis(20),
+    ));
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop { if adapter.stale().iter().any(|id| id.as_str() == sid) { break; } tokio::time::sleep(std::time::Duration::from_millis(5)).await; }
+    }).await.expect("a start timeout marks the connection stale");
+    task.abort();
+    let _ = std::fs::remove_dir_all(project);
+}
+
+#[tokio::test]
+async fn a_sleep_sized_clock_jump_marks_only_idle_connections_stale() {
+    let sid = "sleep-idle";
+    let adapter = Arc::new(DeliveryAdapter::new(None));
+    let (st, project) = delivery_setup(adapter.clone(), "sleep-idle").await;
+    let runtime = RuntimeSpec { runtime_id: "rt-test".into(), provider: "codex".into(), executable: PathBuf::from("fake"), args: vec![], cwd: None };
+    let handle = SessionHandle { session_id: "sleep-running".into(), provider_session_id: "running".into(), capabilities: retinue_agent_core::AgentCapabilities::default() };
+    st.db.create_session("sleep-running", "rt-test", "codex", &project.to_string_lossy(), "Running").unwrap();
+    st.sessions.lock().await.insert("sleep-running".into(), ActiveSession { handle, runtime, adapter: adapter.clone(), launch_approval_mode: ApprovalMode::Ask });
+    st.active_turns.lock().await.insert("sleep-running".into(), "sleep-running-turn".into());
+
+    let marked = crate::sleep_watch::mark_idle_connections_stale_on_sleep(&st, std::time::Duration::from_secs(600), std::time::Duration::from_secs(15)).await;
+    assert_eq!(marked, 1);
+    assert_eq!(adapter.stale(), vec![sid.to_owned()], "the running turn is left alone");
+
+    adapter.stale.lock().unwrap().clear();
+    let marked = crate::sleep_watch::mark_idle_connections_stale_on_sleep(&st, std::time::Duration::from_secs(16), std::time::Duration::from_secs(15)).await;
+    assert_eq!(marked, 0, "an ordinary tick is not a sleep");
+    assert!(adapter.stale().is_empty());
+    let _ = std::fs::remove_dir_all(project);
 }

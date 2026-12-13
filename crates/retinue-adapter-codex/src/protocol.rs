@@ -82,6 +82,7 @@ pub const METHODS: &[MethodUse] = &[
     MethodUse { method: "initialize", direction: Direction::Send, at: "src/lib.rs:721" },
     MethodUse { method: "thread/start", direction: Direction::Send, at: "src/lib.rs:659,1519" },
     MethodUse { method: "thread/resume", direction: Direction::Send, at: "src/lib.rs:653,1576" },
+    MethodUse { method: "thread/read", direction: Direction::Send, at: "src/lib.rs:1860" },
     MethodUse { method: "turn/start", direction: Direction::Send, at: "src/lib.rs:1703" },
     MethodUse { method: "turn/steer", direction: Direction::Send, at: "src/lib.rs:1784" },
     MethodUse { method: "turn/interrupt", direction: Direction::Send, at: "src/lib.rs:1808" },

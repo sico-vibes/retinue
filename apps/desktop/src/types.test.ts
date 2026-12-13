@@ -159,6 +159,18 @@ describe('daemon event reconciliation', () => {
     })
   })
 
+  it('carries a resolved delivery onto the turn so a resent message shows its note, not the card', () => {
+    const initial = base()
+    initial.sessions![0]!.turns = [{ id: 't-a', state: 'working' }]
+    // A start timeout whose message the provider had not recorded: Retinue
+    // records `absent` and sends it again, so the window drops the old card.
+    const resent = applyEvent(initial, event('turn.error', 5, { sessionId: 's-a', turnId: 't-a', failureClass: 'timeout', delivery: 'absent' }))
+    expect(resent.sessions?.[0].turns?.[0]).toMatchObject({ id: 't-a', state: 'error', delivery: 'absent' })
+    // "Cannot tell" keeps the existing unknown card.
+    const unknown = applyEvent(initial, event('turn.error', 5, { sessionId: 's-a', turnId: 't-a', failureClass: 'timeout', delivery: 'unknown' }))
+    expect(unknown.sessions?.[0].turns?.[0]).toMatchObject({ id: 't-a', delivery: 'unknown' })
+  })
+
   it('merges session changes without dropping previously hydrated activity', () => {
     const next = applyEvent(base(), event('session.changed', 5, { session: { id: 's-a', runtimeId: 'rt-a', title: 'Updated', state: 'idle', modelLock:{ model:'new-model', thinking:'high' } } }))
     expect(next.sessions?.[0]).toMatchObject({ title: 'Updated', state: 'idle' })

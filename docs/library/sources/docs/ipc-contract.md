@@ -590,7 +590,7 @@ Usage token buckets are mutually exclusive: `inputTokens` excludes `cacheReadTok
 
 `usage.updated` may include `evidenceNote` when a provider reports incomplete or internally inconsistent token buckets. Codex usage is scoped to the current provider `turnId`; cached input and cache-write tokens are subtracted from `inputTokens` only when all buckets are present and the subtraction remains non-negative. Otherwise the reported input count is retained with an evidence note. Codex usage has no reported cost and its model comes from the thread start/resume echo. Failed Codex turns report `usageStatus: "unreported"` with nullable token and model fields.
 
-Provider prompt delivery is recorded internally on the turn (`turns.data.delivery`): `acknowledged` when the provider accepted the prompt, `unknown` when a turn ended without that evidence. It is never emitted as a wire event and adds no client-facing field.
+Provider prompt delivery is recorded internally on the turn (`turns.data.delivery`): `acknowledged` when the provider accepted the prompt, `unknown` when a turn ended without that evidence, and, after a start timeout, `acknowledged` or `absent` when the provider's own replayed history (`session/load`, Codex `thread/read`) proves whether the message arrived. An `absent` message is sent again automatically exactly once; `unknown` never is. The value also travels on `turn.error` so the window can drop the delivery card when the message was resent; it is not an RPC field.
 
 ## Errors and compatibility
 
