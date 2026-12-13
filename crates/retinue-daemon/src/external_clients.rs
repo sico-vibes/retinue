@@ -56,7 +56,13 @@ impl Client {
             Self::Claude => env.claude_dir.as_deref().or(home).map(|dir| dir.join(".claude.json")),
             Self::Codex => env.codex_dir.clone().or_else(|| home.map(|dir| dir.join(".codex"))).map(|dir| dir.join("config.toml")),
             Self::Cursor => home.map(|dir| dir.join(".cursor/mcp.json")),
-            Self::OpenCode => env.opencode_dir.as_ref().map(|dir| dir.join("opencode.json")),
+            // OpenCode's own docs use opencode.jsonc, and only one form per
+            // directory is expected. Prefer the .jsonc the owner has when it
+            // exists; otherwise keep the historical opencode.json path.
+            Self::OpenCode => env.opencode_dir.as_ref().map(|dir| {
+                let jsonc = dir.join("opencode.jsonc");
+                if jsonc.is_file() { jsonc } else { dir.join("opencode.json") }
+            }),
         }
     }
 
@@ -197,19 +203,94 @@ fn matches(entry: &Value, expected: &Value) -> bool {
         && entry.get("type").is_none_or(|kind| kind == "stdio")
 }
 
-fn read_json(path: &Path) -> Result<(Option<Vec<u8>>, Value), ()> {
+// Strip // and /* */ comments and trailing commas so JSONC validates with the
+// strict serde_json parser. Only the validation copy is cleaned; edits keep the
+// original bytes so the owner's comments and formatting survive.
+fn strip_jsonc(input: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(input.len());
+    let mut i = 0;
+    let mut in_string = false;
+    let mut escaped = false;
+    while i < input.len() {
+        let byte = input[i];
+        if in_string {
+            out.push(byte);
+            if escaped { escaped = false; }
+            else if byte == b'\\' { escaped = true; }
+            else if byte == b'"' { in_string = false; }
+            i += 1;
+            continue;
+        }
+        if byte == b'"' { in_string = true; out.push(byte); i += 1; continue; }
+        if byte == b'/' && i + 1 < input.len() {
+            if input[i + 1] == b'/' {
+                i += 2;
+                while i < input.len() && input[i] != b'\n' { i += 1; }
+                continue;
+            }
+            if input[i + 1] == b'*' {
+                i += 2;
+                while i + 1 < input.len() && !(input[i] == b'*' && input[i + 1] == b'/') { i += 1; }
+                i = (i + 2).min(input.len());
+                continue;
+            }
+        }
+        out.push(byte);
+        i += 1;
+    }
+    strip_trailing_commas(&out)
+}
+
+fn strip_trailing_commas(input: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(input.len());
+    let mut i = 0;
+    let mut in_string = false;
+    let mut escaped = false;
+    while i < input.len() {
+        let byte = input[i];
+        if in_string {
+            out.push(byte);
+            if escaped { escaped = false; }
+            else if byte == b'\\' { escaped = true; }
+            else if byte == b'"' { in_string = false; }
+            i += 1;
+            continue;
+        }
+        if byte == b'"' { in_string = true; out.push(byte); i += 1; continue; }
+        if byte == b',' {
+            let mut next = i + 1;
+            while next < input.len() && input[next].is_ascii_whitespace() { next += 1; }
+            if next < input.len() && (input[next] == b'}' || input[next] == b']') { i += 1; continue; }
+        }
+        out.push(byte);
+        i += 1;
+    }
+    out
+}
+
+fn read_config_bytes(path: &Path, jsonc: bool) -> Result<(Option<Vec<u8>>, Value), ()> {
     let original = match fs::read(path) {
         Ok(bytes) => Some(bytes),
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(_) => return Err(()),
     };
     let value = if let Some(bytes) = &original {
-        serde_json::from_slice::<Value>(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)).map_err(|_| ())?
+        let body = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+        let parsed = if jsonc { strip_jsonc(body) } else { body.to_vec() };
+        serde_json::from_slice::<Value>(&parsed).map_err(|_| ())?
     } else {
         json!({})
     };
     if !value.is_object() { return Err(()); }
     Ok((original, value))
+}
+
+fn read_json(path: &Path) -> Result<(Option<Vec<u8>>, Value), ()> {
+    read_config_bytes(path, false)
+}
+
+fn read_config(client: Client, path: &Path) -> Result<(Option<Vec<u8>>, Value), ()> {
+    read_config_bytes(path, client == Client::OpenCode)
 }
 
 fn json_entry<'a>(doc: &'a Value, section: &[&str]) -> Result<Option<&'a Value>, ()> {
@@ -228,11 +309,92 @@ struct Member {
     value: Range<usize>,
 }
 
+// End (exclusive) of the JSON value starting at `start`, tolerating the
+// comments and trailing commas JSONC allows inside objects and arrays. A strict
+// serde parse of a value span would fail on a comment nested inside it.
+fn value_end(bytes: &[u8], start: usize) -> Result<usize, ()> {
+    match bytes.get(start) {
+        Some(b'{') | Some(b'[') => {
+            let mut depth = 0i32;
+            let mut i = start;
+            let mut in_string = false;
+            let mut escaped = false;
+            while i < bytes.len() {
+                let byte = bytes[i];
+                if in_string {
+                    if escaped { escaped = false; }
+                    else if byte == b'\\' { escaped = true; }
+                    else if byte == b'"' { in_string = false; }
+                    i += 1;
+                    continue;
+                }
+                if byte == b'"' { in_string = true; i += 1; continue; }
+                if byte == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+                    i += 2;
+                    while i < bytes.len() && bytes[i] != b'\n' { i += 1; }
+                    continue;
+                }
+                if byte == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+                    i += 2;
+                    while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') { i += 1; }
+                    i = (i + 2).min(bytes.len());
+                    continue;
+                }
+                match byte {
+                    b'{' | b'[' => depth += 1,
+                    b'}' | b']' => {
+                        depth -= 1;
+                        if depth == 0 { return Ok(i + 1); }
+                    }
+                    _ => {}
+                }
+                i += 1;
+            }
+            Err(())
+        }
+        Some(b'"') => {
+            let mut i = start + 1;
+            let mut escaped = false;
+            while i < bytes.len() {
+                let byte = bytes[i];
+                if escaped { escaped = false; }
+                else if byte == b'\\' { escaped = true; }
+                else if byte == b'"' { return Ok(i + 1); }
+                i += 1;
+            }
+            Err(())
+        }
+        Some(_) => {
+            let mut i = start;
+            while i < bytes.len() && !matches!(bytes[i], b',' | b'}' | b']' | b' ' | b'\t' | b'\r' | b'\n') { i += 1; }
+            Ok(i)
+        }
+        None => Err(()),
+    }
+}
+
 // The whole document is already validated. Find member spans so edits preserve
 // whitespace, key order, and even the original spelling of other JSON values.
 fn members(bytes: &[u8], mut offset: usize) -> Result<Vec<Member>, ()> {
-    fn skip(bytes: &[u8], at: usize) -> usize {
-        at + bytes[at..].iter().take_while(|byte| byte.is_ascii_whitespace()).count()
+    // Skip ASCII whitespace and JSONC comments between members.
+    fn skip(bytes: &[u8], mut at: usize) -> usize {
+        loop {
+            while at < bytes.len() && bytes[at].is_ascii_whitespace() { at += 1; }
+            if at + 1 < bytes.len() && bytes[at] == b'/' {
+                if bytes[at + 1] == b'/' {
+                    at += 2;
+                    while at < bytes.len() && bytes[at] != b'\n' { at += 1; }
+                    continue;
+                }
+                if bytes[at + 1] == b'*' {
+                    at += 2;
+                    while at + 1 < bytes.len() && !(bytes[at] == b'*' && bytes[at + 1] == b'/') { at += 1; }
+                    at = (at + 2).min(bytes.len());
+                    continue;
+                }
+            }
+            return at;
+        }
     }
 
     let mut members: Vec<Member> = Vec::new();
@@ -244,9 +406,7 @@ fn members(bytes: &[u8], mut offset: usize) -> Result<Vec<Member>, ()> {
         let name = key.next().ok_or(())?.map_err(|_| ())?;
         if members.iter().any(|member| member.key == name) { return Err(()); }
         let value_start = skip(bytes, skip(bytes, start + key.byte_offset()) + 1);
-        let mut value = serde_json::Deserializer::from_slice(&bytes[value_start..]).into_iter::<Value>();
-        value.next().ok_or(())?.map_err(|_| ())?;
-        let end = value_start + value.byte_offset();
+        let end = value_end(bytes, value_start)?;
         members.push(Member { key: name, start, value: value_start..end });
         offset = skip(bytes, end);
         if bytes[offset] == b'}' { return Ok(members); }
@@ -254,79 +414,136 @@ fn members(bytes: &[u8], mut offset: usize) -> Result<Vec<Member>, ()> {
     }
 }
 
-fn edit_json_bytes(original: Option<&[u8]>, client: Client, expected: &Value, connect: bool) -> Result<Vec<u8>, ()> {
-    let bytes = original.unwrap_or(b"{}\n");
-    let root = bytes.iter().position(|byte| *byte == b'{').ok_or(())?;
-    let mut section = root;
-    if client == Client::OpenCode {
-        section = members(bytes, root)?.into_iter().find(|field| field.key == "mcp").ok_or(())?.value.start;
-    }
-    let fields = members(bytes, section)?;
-    let servers = fields.iter().find(|field| field.key == if client == Client::OpenCode { "servers" } else { "mcpServers" });
-    let (range, replacement) = if connect {
-        let entry = format!("\"retinue\":{}", serde_json::to_string(expected).map_err(|_| ())?);
-        let (start, fields, entry) = if let Some(servers) = servers {
-            (servers.value.start, members(bytes, servers.value.start)?, entry)
-        } else {
-            (root, fields, format!("\"mcpServers\":{{{entry}}}"))
-        };
-        if let Some(last) = fields.last() {
-            let end = last.value.end;
-            let spacing = if fields.len() > 1 {
-                let previous_end = fields[fields.len() - 2].value.end;
-                let between = std::str::from_utf8(&bytes[previous_end..last.start]).map_err(|_| ())?;
-                between.split_once(',').map_or("", |(_, space)| space)
-            } else {
-                std::str::from_utf8(&bytes[start + 1..last.start]).map_err(|_| ())?
-            };
-            (end..end, format!(",{spacing}{entry}"))
-        } else {
-            (start + 1..start + 1, entry)
-        }
+// Insert `member` (a "key":value pair) as the last member of the object whose
+// opening brace is at `object_start`, reusing its indentation. Comments and the
+// original spelling of every other member are left untouched.
+fn append_member(bytes: &[u8], object_start: usize, member: &str) -> Result<Vec<u8>, ()> {
+    let fields = members(bytes, object_start)?;
+    let (range, replacement) = if let Some(last) = fields.last() {
+        let mut ws = last.start;
+        while ws > object_start + 1 && bytes[ws - 1].is_ascii_whitespace() { ws -= 1; }
+        let spacing = std::str::from_utf8(&bytes[ws..last.start]).map_err(|_| ())?;
+        (last.value.end..last.value.end, format!(",{spacing}{member}"))
     } else {
-        let fields = members(bytes, servers.ok_or(())?.value.start)?;
-        let index = fields.iter().position(|field| field.key == "retinue").ok_or(())?;
-        let field = &fields[index];
-        let range = if index > 0 {
-            fields[index - 1].value.end..field.value.end
-        } else {
-            field.start..fields.get(1).map_or(field.value.end, |next| next.start)
-        };
-        (range, String::new())
+        (object_start + 1..object_start + 1, member.to_owned())
     };
     let mut updated = bytes.to_vec();
-    updated.splice(range, replacement.bytes());
+    updated.splice(range, replacement.into_bytes());
     Ok(updated)
 }
 
-async fn entry(env: &Environment, client: Client, path: &Path) -> Result<Option<Value>, ()> {
-    if client != Client::Codex {
-        let (_, doc) = read_json(path)?;
-        if client == Client::OpenCode {
-            // The verified CLI writes mcp.servers to opencode.json. Refuse
-            // ambiguous user configs and preserve any legacy flat entry.
-            for other in ["opencode.jsonc", "config.json"] {
-                if path.with_file_name(other).try_exists().map_err(|_| ())? { return Err(()); }
-            }
-            if doc["mcp"].get("retinue").is_some() { return Ok(Some(Value::Null)); }
+// Remove a named member from the object at `object_start`. A trailing comma
+// after the removed member (JSONC) is swallowed so the result stays valid.
+fn remove_member(bytes: &[u8], object_start: usize, key: &str) -> Result<Vec<u8>, ()> {
+    let fields = members(bytes, object_start)?;
+    let index = fields.iter().position(|field| field.key == key).ok_or(())?;
+    let field = &fields[index];
+    let trailing_end = |field: &Member| {
+        let mut cursor = field.value.end;
+        while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() { cursor += 1; }
+        if cursor < bytes.len() && bytes[cursor] == b',' { cursor + 1 } else { field.value.end }
+    };
+    // With a previous member, removing "prev_end .. this_end" drops the comma
+    // before this member and leaves any comma after it, so an original trailing
+    // comma returns to the member before it (byte-exact). The only-member case
+    // must also drop a following comma so the object stays empty and parseable.
+    let range = if index > 0 {
+        fields[index - 1].value.end..field.value.end
+    } else if let Some(next) = fields.get(1) {
+        field.start..next.start
+    } else {
+        field.start..trailing_end(field)
+    };
+    let mut updated = bytes.to_vec();
+    updated.splice(range, std::iter::empty::<u8>());
+    Ok(updated)
+}
+
+// Drop an empty mcp.servers or mcp object that a Retinue connect created, so
+// disconnecting restores the owner's original bytes.
+fn prune_empty_opencode(bytes: Vec<u8>) -> Result<Vec<u8>, ()> {
+    let Some(root) = bytes.iter().position(|byte| *byte == b'{') else { return Ok(bytes) };
+    let Some(mcp) = members(&bytes, root)?.into_iter().find(|field| field.key == "mcp") else { return Ok(bytes) };
+    let Some(servers) = members(&bytes, mcp.value.start)?.into_iter().find(|field| field.key == "servers") else { return Ok(bytes) };
+    if !members(&bytes, servers.value.start)?.is_empty() { return Ok(bytes); }
+    let without_servers = remove_member(&bytes, mcp.value.start, "servers")?;
+    let Some(root) = without_servers.iter().position(|byte| *byte == b'{') else { return Ok(without_servers) };
+    let Some(mcp) = members(&without_servers, root)?.into_iter().find(|field| field.key == "mcp") else { return Ok(without_servers) };
+    if !members(&without_servers, mcp.value.start)?.is_empty() { return Ok(without_servers); }
+    remove_member(&without_servers, root, "mcp")
+}
+
+fn edit_json_bytes(original: Option<&[u8]>, client: Client, expected: &Value, connect: bool) -> Result<Vec<u8>, ()> {
+    let bytes = original.unwrap_or(b"{}\n");
+    let root = bytes.iter().position(|byte| *byte == b'{').ok_or(())?;
+    let entry = format!("\"retinue\":{}", serde_json::to_string(expected).map_err(|_| ())?);
+
+    if client == Client::OpenCode {
+        let mcp = members(bytes, root)?.into_iter().find(|field| field.key == "mcp");
+        let servers = match &mcp {
+            Some(mcp) => members(bytes, mcp.value.start)?.into_iter().find(|field| field.key == "servers"),
+            None => None,
+        };
+        return match (connect, servers, mcp) {
+            (true, Some(servers), _) => append_member(bytes, servers.value.start, &entry),
+            (true, None, Some(mcp)) => append_member(bytes, mcp.value.start, &format!("\"servers\":{{{entry}}}")),
+            (true, None, None) => append_member(bytes, root, &format!("\"mcp\":{{\"servers\":{{{entry}}}}}")),
+            (false, Some(servers), _) => prune_empty_opencode(remove_member(bytes, servers.value.start, "retinue")?),
+            (false, None, _) => Err(()),
+        };
+    }
+
+    let servers = members(bytes, root)?.into_iter().find(|field| field.key == "mcpServers");
+    if connect {
+        match servers {
+            Some(servers) => append_member(bytes, servers.value.start, &entry),
+            None => append_member(bytes, root, &format!("\"mcpServers\":{{{entry}}}")),
         }
-        return Ok(json_entry(&doc, client.section())?.cloned());
+    } else {
+        remove_member(bytes, servers.ok_or(())?.value.start, "retinue")
     }
-    // A missing user config needs no CLI probe, including on an uninstalled host.
-    match fs::metadata(path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(()),
-        Ok(_) => {}
-    }
-    let args = ["mcp", "list", "--json"].map(str::to_owned);
-    let output = env.run(client, path, &args, true).await?;
-    let rows: Vec<Value> = serde_json::from_slice(&output).map_err(|_| ())?;
-    Ok(rows.into_iter().find(|row| row["name"] == "retinue").map(|row| row["transport"].clone()))
 }
 
 fn read_error(client: Client, path: &Path) -> String {
     let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("config file");
     format!("{}'s {name} could not be read.", client.name())
+}
+
+// Both forms side by side is the only genuinely ambiguous OpenCode config: the
+// CLI writes opencode.json while OpenCode's docs use opencode.jsonc.
+fn ambiguous_error() -> String {
+    "OpenCode has both opencode.jsonc and opencode.json, so Retinue cannot tell which config OpenCode uses. Keep opencode.jsonc and remove or rename opencode.json, then try again.".to_owned()
+}
+
+async fn entry(env: &Environment, client: Client, path: &Path) -> Result<Option<Value>, String> {
+    if client != Client::Codex {
+        if client == Client::OpenCode {
+            let dir = path.parent().unwrap_or(path);
+            if dir.join("opencode.jsonc").is_file() && dir.join("opencode.json").is_file() {
+                return Err(ambiguous_error());
+            }
+            // Keep today's refusal of the legacy flat config, but say so plainly.
+            if dir.join("config.json").is_file() {
+                return Err("OpenCode has a config.json beside its config. Retinue edits opencode.json or opencode.jsonc only; remove or rename config.json, then try again.".to_owned());
+            }
+        }
+        let (_, doc) = read_config(client, path).map_err(|()| read_error(client, path))?;
+        if client == Client::OpenCode && doc["mcp"].get("retinue").is_some() {
+            // Preserve a legacy flat entry rather than claim a match.
+            return Ok(Some(Value::Null));
+        }
+        return Ok(json_entry(&doc, client.section()).map_err(|()| read_error(client, path))?.cloned());
+    }
+    // A missing user config needs no CLI probe, including on an uninstalled host.
+    match fs::metadata(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(read_error(client, path)),
+        Ok(_) => {}
+    }
+    let args = ["mcp", "list", "--json"].map(str::to_owned);
+    let output = env.run(client, path, &args, true).await.map_err(|()| read_error(client, path))?;
+    let rows: Vec<Value> = serde_json::from_slice(&output).map_err(|_| read_error(client, path))?;
+    Ok(rows.into_iter().find(|row| row["name"] == "retinue").map(|row| row["transport"].clone()))
 }
 
 async fn row(st: &AppState, env: &Environment, client: Client, owners: &Value, expected: Option<&Value>) -> Value {
@@ -345,7 +562,7 @@ async fn row(st: &AppState, env: &Environment, client: Client, owners: &Value, e
                 }
             }
             Ok(None) => {}
-            Err(()) => error = Some(read_error(client, path)),
+            Err(message) => error = Some(message),
         }
     }
     json!({
@@ -359,7 +576,7 @@ fn edit_config(client: Client, path: &Path, expected: &Value, connect: bool) -> 
     if fs::symlink_metadata(path).is_ok_and(|meta| !meta.file_type().is_file()) {
         return Err(());
     }
-    let (original, doc) = read_json(path)?;
+    let (original, doc) = read_config(client, path)?;
     let current = json_entry(&doc, client.section())?;
     if connect && current.is_some() || !connect && !current.is_some_and(|value| matches(value, expected)) {
         return Err(());
@@ -398,7 +615,7 @@ fn edit_config(client: Client, path: &Path, expected: &Value, connect: bool) -> 
         }
         file.write_all(&updated).and_then(|()| file.sync_all()).map_err(|_| ())?;
         drop(file);
-        if read_json(path)?.0 != original { return Err(()); }
+        if read_config(client, path)?.0 != original { return Err(()); }
         fs::rename(&temp, path).map_err(|_| ())
     })();
     if result.is_err() { let _ = fs::remove_file(&temp); }
@@ -407,8 +624,10 @@ fn edit_config(client: Client, path: &Path, expected: &Value, connect: bool) -> 
 
 async fn change(env: &Environment, client: Client, path: &Path, registration: &Value, connect: bool) -> Result<(), ()> {
     // Cursor's --add-mcp writes the editor profile's settings.json rather
-    // than .cursor/mcp.json. OpenCode 2 has a global add but no CLI remove.
-    if client == Client::Cursor || client == Client::OpenCode && !connect {
+    // than .cursor/mcp.json. OpenCode 2 has a global add but no CLI remove,
+    // and its CLI only writes opencode.json, so a .jsonc is edited directly.
+    let opencode_jsonc = path.file_name().and_then(|name| name.to_str()) == Some("opencode.jsonc");
+    if client == Client::Cursor || client == Client::OpenCode && (!connect || opencode_jsonc) {
         return edit_config(client, path, &client.expected(registration), connect);
     }
     let mut args = vec!["mcp".to_owned(), if connect { "add" } else { "remove" }.into()];
@@ -444,7 +663,7 @@ async fn update(
     let expected = client.expected(&registration);
     let current = match entry(env, client, &path).await {
         Ok(current) => current,
-        Err(()) => return Ok(Some(read_error(client, &path))),
+        Err(message) => return Ok(Some(message)),
     };
     if connect {
         if let Some(current) = current {
@@ -467,7 +686,7 @@ async fn update(
     let changed = match entry(env, client, &path).await {
         Ok(current) if connect => current.is_some_and(|entry| matches(&entry, &expected)),
         Ok(current) => current.is_none(),
-        Err(()) => false,
+        Err(_) => false,
     };
     if !changed {
         let verb = if connect { "connect" } else { "disconnect" };
