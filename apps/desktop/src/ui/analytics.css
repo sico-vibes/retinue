@@ -120,3 +120,11 @@
 .analytics-scale span { position: absolute; right: 0; transform: translateY(-50%); line-height: 1; white-space: nowrap; }
 .analytics-chart .analytics-baseline { stroke: var(--line-strong); }
 .analytics-chart .analytics-rule { stroke: var(--line); stroke-dasharray: 3 4; }
+
+/* Plan limits, remade (owner, 13 December 2026): each card leads with the split ring (session on top, weekly below,
+   the logo inside), and every limit, monthly included, is listed beside it. */
+.analytics-limits-grid { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.analytics-limits-grid > .usage-provider.has-ring { gap: 12px; }
+.usage-provider-body { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 16px; }
+.usage-provider-rows { min-width: 0; display: grid; gap: 10px; }
+@media (max-width: 720px) { .usage-provider-body { grid-template-columns: minmax(0, 1fr); justify-items: start; } }

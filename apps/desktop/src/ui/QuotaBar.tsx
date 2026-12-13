@@ -9,7 +9,8 @@ import { ArrowRight, Check, RefreshCw, RotateCw, Ticket, X } from 'lucide-react'
 import { rpc } from '../tauri'
 import { messageOf } from './appText'
 import { ProviderLogo } from './providerBrand'
-import { quotaTone, resetIn, updatedAgo, windowElapsedPercent, type QuotaProviderRow, type QuotaWindowRow, type QuotaResetOption } from './quotaModel'
+import { quotaTone, resetIn, stackedWindows, updatedAgo, windowElapsedPercent, type QuotaProviderRow, type QuotaWindowRow, type QuotaResetOption } from './quotaModel'
+import { UsageRing } from './UsageRing'
 import { useUsageDisplay } from './usageDisplay'
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
@@ -177,9 +178,12 @@ export function ResetCredits({ row, onRefreshQuota }: { row: QuotaProviderRow; o
 }
 
 /** A provider's (and account's) name, its limits, and the reason when it has none. */
-export function ProviderLimits({ row, onTurnOn, onRefreshQuota, now }: { row: QuotaProviderRow; onTurnOn?: () => void; onRefreshQuota?: () => void; now?: number }) {
+export function ProviderLimits({ row, onTurnOn, onRefreshQuota, now, ring = false }: { row: QuotaProviderRow; onTurnOn?: () => void; onRefreshQuota?: () => void; now?: number; /** The Usage page: the split ring beside the rows (owner, 13 December 2026). */ ring?: boolean }) {
   const empty = !row.windows.length
-  return <section className={`usage-provider${empty ? ' empty' : ''}`} data-provider={row.provider} data-account={row.accountId || undefined}>
+  const [showUsed] = useUsageDisplay()
+  const fill = (window: QuotaWindowRow) => showUsed ? window.usedPercent : window.remainingPercent
+  const ringWindows = stackedWindows(row)
+  return <section className={`usage-provider${empty ? ' empty' : ''}${ring && !empty ? ' has-ring' : ''}`} data-provider={row.provider} data-account={row.accountId || undefined}>
     <header>
       <ProviderLogo provider={row.provider} size={16} />
       <span className="usage-provider-title">
@@ -192,7 +196,12 @@ export function ProviderLimits({ row, onTurnOn, onRefreshQuota, now }: { row: Qu
     </header>
     {row.readOff && <p className="usage-off">Usage reading is off. Turn it on in Settings.</p>}
     {!row.readOff && empty && <p className="usage-off">{row.signedOut ? 'Signed out. Sign in with this coding agent in Settings.' : row.status === 'Unavailable' || !row.status ? 'Usage is unavailable. Retinue will try again.' : 'No limits were reported.'}</p>}
-    {row.windows.map((window) => <LimitRow key={window.key} window={window} stale={row.stale} now={now} />)}
+    {ring && !empty
+      ? <div className="usage-provider-body">
+        <UsageRing provider={row.provider} windows={ringWindows} fill={fill} size={76} label={`${row.name}: ${ringWindows.map((window) => `${window.label} ${fill(window)}% ${showUsed ? 'used' : 'left'}`).join(', ')}`} />
+        <div className="usage-provider-rows">{row.windows.map((window) => <LimitRow key={window.key} window={window} stale={row.stale} now={now} />)}</div>
+      </div>
+      : row.windows.map((window) => <LimitRow key={window.key} window={window} stale={row.stale} now={now} />)}
     {!row.readOff && <ResetCredits row={row} onRefreshQuota={onRefreshQuota} />}
   </section>
 }

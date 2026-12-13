@@ -176,7 +176,7 @@ function UsageLimitsPanel({ quotas, accounts, onTurnOn, onRefreshQuota, now }: {
       <h3 id="analytics-limits-heading">Plan limits</h3>
       <p>Every coding agent and account, refreshed every five minutes.</p>
     </div>
-    <div className="analytics-limits-grid">{rows.map((row) => <ProviderLimits key={row.key} row={row} onTurnOn={onTurnOn} onRefreshQuota={onRefreshQuota} now={now} />)}</div>
+    <div className="analytics-limits-grid">{rows.map((row) => <ProviderLimits key={row.key} row={row} onTurnOn={onTurnOn} onRefreshQuota={onRefreshQuota} now={now} ring />)}</div>
   </section>
 }
 
