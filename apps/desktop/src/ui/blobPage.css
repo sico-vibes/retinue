@@ -351,3 +351,4 @@ fieldset.blob-settings-body + .settings-group { border-top: 1px solid var(--line
 .mcp-usage-table th { padding: 4px 8px 4px 0; text-align: left; font-weight: 500; color: var(--text-3); }
 .mcp-usage-table td { padding: 4px 8px 4px 0; border-top: 1px solid var(--line); }
 .mcp-usage-table td:first-child { color: var(--text-1); }
+.task-webhook-actions { display: inline-flex; gap: 6px; }

@@ -9,6 +9,7 @@ import { useDialogAccessibility, useDialogEntered } from './dialogFocus'
 import { SettingsGroup, SettingsRow } from './SettingsParts'
 import { clientLabel } from './messageOrigin'
 import { ExternalClients } from './ExternalClients'
+import { ExternalWebhook } from './ExternalWebhook'
 import './blobPage.css'
 
 export type ExternalTier = 'viewer' | 'chat' | 'operator'
@@ -197,6 +198,8 @@ export function ConnectionsPage({ connected }: { connected: boolean }) {
         </div>}
       </SettingsRow>
     </SettingsGroup>}
+    {/* Issue #15: task lists pushed to a dashboard the owner runs. */}
+    <ExternalWebhook connected={connected} />
     {notice && <p className="backup-done settings-row-note" role="status">{notice}</p>}
     {problem && <p className="memory-problem settings-row-note" role="alert">{problem}</p>}
     {consent && <ConnectConsentDialog tier={consent} busy={busy} onPick={setConsent} onCancel={() => setConsent(null)} onConfirm={() => void enable(consent)} />}

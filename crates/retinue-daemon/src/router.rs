@@ -87,6 +87,9 @@ async fn dispatch_inner(st: &AppState, method: &str, p: Value) -> Result<Value, 
         "outside.status" | "outside.preview" | "outside.enable" | "outside.disable" | "outside.sessions" => outside::rpc(st, method, &p).await,
         "external.status" | "external.enable" | "external.disable" | "external.setTier" | "external.setFullAccess" | "external.rotate" | "external.usage"
         | "external.clients.list" | "external.clients.connect" | "external.clients.disconnect" => external::rpc(st, method, &p).await,
+        // Issue #15: the outbound task-list webhook. `never` remote; its address,
+        // token and switch are the owner's at this computer.
+        "external.webhook.status" | "external.webhook.set" | "external.webhook.clear" => external::rpc(st, method, &p).await,
         // 12 December 2026: opt-in telemetry. All `never` remote; the switch,
         // queue and install id are the owner's at this computer.
         "telemetry.status" | "telemetry.events" | "telemetry.setEnabled" | "telemetry.clear" | "telemetry.resetInstallId" | "telemetry.screen" => crate::telemetry::rpc(st, method, &p).await,
@@ -1008,6 +1011,12 @@ async fn dispatch_inner(st: &AppState, method: &str, p: Value) -> Result<Value, 
             // `external.*`, which also makes the token and the endpoint file.
             if k.starts_with("mcp.external.") {
                 return Err(derr("invalid_argument", "use external.enable", StatusCode::BAD_REQUEST));
+            }
+            // Issue #15: the outbound task-list webhook's switch and address move
+            // only through `external.webhook.*`, which also keeps its token in the
+            // credential store and checks that the address is https.
+            if k.starts_with("external.webhook.") {
+                return Err(derr("invalid_argument", "use external.webhook.set", StatusCode::BAD_REQUEST));
             }
             // 28 November 2026 (orchestration): the lane list checks each lane's bot,
             // coding agent and effort, so it moves only through its own method.

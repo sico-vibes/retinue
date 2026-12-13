@@ -102,6 +102,11 @@ export const ALLOWLIST = [
   },
   {
     rule: 'daemon-network',
+    path: 'crates/retinue-daemon/src/external_webhook.rs',
+    reason: 'the owner-set outbound task-list webhook (issue #15), content-free events to one https address, off by default, with its bearer token read only to write one header',
+  },
+  {
+    rule: 'daemon-network',
     path: 'crates/retinue-daemon/src/machines.rs',
     reason: 'passes a request method into machine_client, which owns the client and the pinned certificate',
   },

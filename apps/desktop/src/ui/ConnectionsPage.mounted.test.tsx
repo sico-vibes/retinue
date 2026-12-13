@@ -154,6 +154,7 @@ describe('Retinue MCP settings', () => {
   it('shows a plain problem when the daemon refuses', async () => {
     rpc.mockImplementation(async (method: string) => {
       if (method === 'external.status') return off
+      if (method === 'external.webhook.status') return { enabled: false, url: null, hasToken: false, lastDeliveryAt: null, lastError: null, dropped: 0 }
       if (method === 'external.enable') throw new Error('The Retinue MCP could not be turned on.')
       throw new Error(`unexpected ${method}`)
     })

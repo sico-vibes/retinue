@@ -523,6 +523,14 @@ Task detail dialogs close on a direct backdrop pointer-down. Only the detail bod
 - Taking a component means adding Tailwind and a second token and primitive layer, which fights `theme.css` and the looks. Read its docs for behaviour, then write that behaviour in Retinue's own CSS.
 - Grey's ranked list of behaviours worth taking is in `docs/research/chatcn-2026-12/report.md`: code folding and highlighting, an anchored sent turn with an unread count on the jump button, reasoning duration, per-step duration, a JSON tree for tool input, and ANSI output.
 - Before copying any kit file, follow `docs/research/prior-art/ui-libraries.md`: free items only, in its own `ui/kits/<name>/` folder with a `LICENSE.md`.
+## 2026-12-13 · UI · The dashboard webhook in Settings (issue #15)
+
+- **Where:** `ExternalWebhook.tsx`, mounted on the Retinue MCP page (`ConnectionsPage.tsx`) under "Send task lists to a dashboard". It calls `external.webhook.status`, `.set` and `.clear`, all `never` remote.
+- **The token goes one way.** The field is `type="password"` with `autoComplete="new-password"`. It empties after every save, and status only reports `hasToken`, so the placeholder says "Saved". The window never receives the token back.
+- **Turning it on asks first.** The switch is disabled until an address and a token exist. The consent dialog names the host and the fields the daemon's `plan_body`/`turn_body` send. It warns that step text is the coding agent's own words. Only Turn on sends `confirm: true`.
+- **Class clash:** `accounts.css` already has `.webhook-actions`, so this section uses `.task-webhook-actions`.
+- **Tests that mock `rpc` with "throw unexpected method" break when a page gains a section with its own status call.** `ConnectionsPage.mounted.test.tsx` now answers `external.webhook.status`.
+- **Demos:** `webhook-off`, `webhook-on` (`?webhook`), `webhook-failing` (`?webhook-failing`), `webhook-consent`, `webhook-load-error` and `webhook-save-error`.
 ## 2026-12-13 · UI · Running now lists live turns, and side conversations settle (issues #16, #17)
 
 - **#17, symptom:** Running now kept a Bot's tool steps for hours, each with its own Stop, while `get_status` reported no running turns.

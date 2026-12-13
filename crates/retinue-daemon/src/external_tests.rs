@@ -568,6 +568,47 @@ async fn stop_closes_leftover_steps_when_nothing_is_running() {
 }
 
 #[tokio::test]
+async fn external_get_plan_returns_the_list_and_never_relabels_an_earlier_turn() {
+    let c = fixture("viewer", false).await;
+    let st = &c.st;
+    st.db.create_session_for_agent("ext-plan", "ext-rt", "codex", ".", "Planned", Some(&c.agent)).unwrap();
+    // A conversation with no list says so plainly.
+    let (no_error, empty) = tool(st, "get_plan", json!({"sessionId": "ext-plan"})).await;
+    assert!(!no_error, "{empty}");
+    assert_eq!(empty["plan"], Value::Null);
+    assert_eq!(empty["botName"], "Scout");
+    // The latest list from an earlier turn is returned and labelled.
+    crate::plan::record(st, "ext-plan", Some("turn-old"), &[json!({"text": "Read the parser", "status": "completed"})]);
+    let (no_error, earlier) = tool(st, "get_plan", json!({"sessionId": "ext-plan"})).await;
+    assert!(!no_error, "{earlier}");
+    assert_eq!(earlier["botId"], json!(c.agent));
+    assert_eq!(earlier["runningTurnId"], Value::Null);
+    assert_eq!(earlier["plan"]["turnId"], "turn-old");
+    assert_eq!(earlier["plan"]["current"], false, "nothing is running, so no list is current");
+    assert_eq!(earlier["plan"]["items"][0], json!({"text": "Read the parser", "status": "completed"}));
+    // A newer turn that has not written a list of its own does not inherit it.
+    st.db.create_turn("turn-now", "ext-plan").unwrap();
+    st.active_turns.lock().await.insert("ext-plan".into(), "turn-now".into());
+    let (_, running_old) = tool(st, "get_plan", json!({"sessionId": "ext-plan"})).await;
+    assert_eq!(running_old["runningTurnId"], "turn-now");
+    assert_eq!(running_old["plan"]["turnId"], "turn-old");
+    assert_eq!(running_old["plan"]["current"], false, "an earlier turn's list is never relabelled");
+    // The running turn's own list is current, through get_plan and get_status alike.
+    crate::plan::record(st, "ext-plan", Some("turn-now"), &[json!({"text": "Write the fix", "status": "in_progress"})]);
+    let (_, current) = tool(st, "get_plan", json!({"sessionId": "ext-plan"})).await;
+    assert_eq!(current["plan"]["current"], true);
+    assert_eq!(current["plan"]["items"][0]["status"], "in_progress");
+    let (_, status) = tool(st, "get_status", json!({})).await;
+    let running = status["runningTurns"].as_array().unwrap().iter().find(|turn| turn["sessionId"] == "ext-plan").expect("the running turn");
+    assert_eq!(running["plan"]["items"][0]["text"], "Write the fix");
+    assert_eq!(running["plan"]["botId"], json!(c.agent));
+    assert_eq!(running["plan"]["turnId"], "turn-now");
+    // An unknown conversation is refused like every other sessionId tool.
+    assert!(tool(st, "get_plan", json!({"sessionId": "not-a-conversation"})).await.0);
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+#[tokio::test]
 async fn external_wait_for_turn_returns_early_on_approval() {
     let c = fixture("chat", false).await;
     let st = &c.st;
@@ -974,6 +1015,7 @@ async fn external_results_never_contain_the_token_or_env_values() {
     for (name, args) in [
         ("get_status", json!({})), ("list_bots", json!({})), ("list_runtimes", json!({})), ("list_projects", json!({})),
         ("list_conversations", json!({})), ("list_approvals", json!({})),
+        ("get_plan", json!({"sessionId": session["sessionId"]})),
         ("read_conversation", json!({"sessionId": session["sessionId"]})),
         ("turn_metrics", json!({"sessionId": session["sessionId"]})),
         ("worktree_status", json!({"sessionId": session["sessionId"]})),
