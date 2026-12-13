@@ -136,9 +136,9 @@ function Sheet() {
 
     <Section id="usage" title="Usage parts">
       <div style={{ width: 340, display: 'grid', gap: 16 }}>
-        <ProviderLimits row={{ provider: 'codex', name: 'Codex', status: null, stale: false, readOff: false, fetchedAt: null, windows: [{ key: 's', label: 'Session', short: '5h', usedPercent: 24, resetsAt: new Date(Date.now() + 3 * 3_600_000).toISOString(), durationMins: 300 }, { key: 'w', label: 'Weekly', short: 'wk', usedPercent: 91, resetsAt: new Date(Date.now() + 2 * 86_400_000).toISOString(), durationMins: 10_080 }] }} />
-        <ProviderLimits row={{ provider: 'claude', name: 'Claude', status: 'Usage reading is off', stale: false, readOff: true, fetchedAt: null, windows: [] }} onTurnOn={() => undefined} />
-        <ProviderLimits row={{ provider: 'opencode', name: 'OpenCode Go', status: 'Sign-in needed', stale: false, readOff: false, fetchedAt: null, windows: [] }} />
+        <ProviderLimits row={{ key: 'codex:', provider: 'codex', accountId: '', accountLabel: null, name: 'Codex', status: null, stale: false, readOff: false, signedOut: false, fetchedAt: null, resetCredits: null, windows: [{ key: 's', id: 'primary', kind: 'session', label: 'Session', short: '5h', usedPercent: 24, remainingPercent: 76, resetsAt: new Date(Date.now() + 3 * 3_600_000).toISOString(), durationMins: 300, refillPercent: 24 }, { key: 'w', id: 'secondary', kind: 'weekly', label: 'Weekly', short: 'wk', usedPercent: 91, remainingPercent: 9, resetsAt: new Date(Date.now() + 2 * 86_400_000).toISOString(), durationMins: 10_080, refillPercent: 91 }] }} />
+        <ProviderLimits row={{ key: 'claude:', provider: 'claude', accountId: '', accountLabel: null, name: 'Claude Code', status: 'Usage reading is off', stale: false, readOff: true, signedOut: false, fetchedAt: null, resetCredits: null, windows: [] }} onTurnOn={() => undefined} />
+        <ProviderLimits row={{ key: 'opencode:', provider: 'opencode', accountId: '', accountLabel: null, name: 'OpenCode Go', status: 'Signed out', stale: false, readOff: false, signedOut: true, fetchedAt: null, resetCredits: null, windows: [] }} />
       </div>
     </Section>
 

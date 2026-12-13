@@ -598,26 +598,60 @@ function currentSnapshot(): Snapshot {
   }
 }
 
+let fixtureResetSpent = 0
 const hoursFromNow = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString()
 function fixtureQuotas() {
   if (flags().has('no-quota')) return []
-  const window = (usedPercent: number, hours: number, windowDurationMins: number | null) => ({ usedPercent, remainingPercent: 100 - usedPercent, resetsAt: hoursFromNow(hours), windowDurationMins })
-  const presetUsage = fixturePreset() === 'usage-tip-90'
   const orb = flags().get('orb')
+  const used = (value: number) => orb === 'zero' ? 0 : orb === 'full' ? 100 : value
+  const window = (id: string, kind: string, label: string, usedPercent: number, hours: number, mins: number | null) => {
+    const percent = used(usedPercent)
+    return { id, kind, label, usedPercent: percent, remainingPercent: 100 - percent, resetsAt: hoursFromNow(hours), windowDurationMins: mins }
+  }
+  const presetUsage = fixturePreset() === 'usage-tip-90'
   const fetchedAt = minutesAgo(1)
+  const readOff = flags().has('quota-read-off')
+  const signedOut = flags().has('quota-signed-out')
+  const unavailable = flags().has('quota-unavailable')
+  const stale = flags().has('quota-stale')
+  const claudeCredits = {
+    availableCount: Math.max(0, 2 - fixtureResetSpent),
+    nextCreditId: fixtureResetSpent < 2 ? 'preview-credit-session' : null,
+    nextExpiresAt: hoursFromNow(120),
+    options: fixtureResetSpent < 2 ? [
+      { creditId: 'preview-credit-session', kind: 'session', label: '5-hour reset', description: 'Refills your 5-hour limit.', availableCount: Math.max(0, 1 - fixtureResetSpent), expiresAt: hoursFromNow(120) },
+      { creditId: 'preview-credit-weekly', kind: 'weekly', label: 'Weekly reset', description: 'Refills your weekly limit.', availableCount: 1, expiresAt: hoursFromNow(168) },
+    ] : [],
+  }
   return [
-    { provider: 'claude', runtimeId: 'runtime-claude', fetchedAt, lastAttemptAt: fetchedAt, failureCount: 0, lastError: null, snapshot: { provider: 'claude', limits: [
-      { label: 'Claude Code', primary: window(1, 3.9, 300), secondary: orb === 'unknown' ? null : window(orb === 'zero' ? 0 : orb === 'full' ? 100 : 27, 52, 10_080) },
-      { label: 'Claude Opus', primary: window(12, 52, 10_080), secondary: null },
-    ] } },
-    { provider: 'codex', runtimeId: 'runtime-codex', fetchedAt, lastAttemptAt: fetchedAt, failureCount: 0, lastError: null, snapshot: { provider: 'codex', limits: [
-      { label: 'Codex', primary: window(0, 4.98, 300), secondary: orb === 'unknown' ? null : window(orb === 'zero' ? 0 : orb === 'full' ? 100 : presetUsage ? 90 : 44, presetUsage ? 18 : 107, 10_080) },
-    ] } },
-    { provider: 'opencode', runtimeId: 'runtime-opencode', fetchedAt, lastAttemptAt: fetchedAt, failureCount: 0, lastError: flags().has('quota-error') ? 'unauthorized' : null, snapshot: { provider: 'opencode', limits: [
-      { label: '5-hour', primary: window(0, 2.78, 300), secondary: null },
-      { label: 'Weekly', primary: orb === 'unknown' ? null : window(orb === 'zero' ? 0 : orb === 'full' ? 100 : 4, 48, 10_080), secondary: null },
-      { label: 'Monthly', primary: window(16, 493, null), secondary: null },
-    ] } },
+    { provider: 'claude', accountId: '', runtimeId: 'runtime-claude', fetchedAt, lastAttemptAt: fetchedAt, failureCount: 0, lastError: readOff ? 'read_off' : null, snapshot: readOff ? null : { provider: 'claude', accountId: '', runtimeId: 'runtime-claude', fetchedAt, windows: [
+      window('five_hour', 'session', 'Session', used(31), 3.9, 300),
+      window('seven_day', 'weekly', 'Weekly', used(27), 52, 10_080),
+      window('seven_day_opus', 'weekly', 'Weekly · Opus', used(12), 52, 10_080),
+    ], limits: [], resetCredits: claudeCredits } },
+    { provider: 'claude', accountId: 'preview-account-1', runtimeId: 'runtime-claude', fetchedAt, lastAttemptAt: fetchedAt, failureCount: 0, lastError: readOff ? 'read_off' : null, snapshot: readOff ? null : { provider: 'claude', accountId: 'preview-account-1', runtimeId: 'runtime-claude', fetchedAt, windows: [
+      window('five_hour', 'session', 'Session', used(58), 2.2, 300),
+      window('seven_day', 'weekly', 'Weekly', used(12), 40, 10_080),
+    ], limits: [], resetCredits: { availableCount: 1, nextCreditId: 'preview-credit-work', nextExpiresAt: null, options: [
+      { creditId: 'preview-credit-work', kind: 'weekly', label: 'Weekly reset', description: 'Refills your weekly limit.', availableCount: 1, expiresAt: null },
+    ] } } },
+    { provider: 'codex', accountId: '', runtimeId: 'runtime-codex', fetchedAt, lastAttemptAt: fetchedAt, failureCount: stale ? 1 : 0, lastError: readOff ? 'read_off' : stale ? 'timeout' : null, snapshot: readOff ? null : { provider: 'codex', accountId: '', runtimeId: 'runtime-codex', fetchedAt, ordinaryUsageAllowed: true, windows: [
+      window('primary', 'session', 'Session', used(0), 4.98, 300),
+      window('secondary', 'weekly', 'Weekly', presetUsage ? 90 : used(44), presetUsage ? 18 : 107, 10_080),
+    ], limits: [], resetCredits: { availableCount: 1, nextCreditId: null, nextExpiresAt: hoursFromNow(240), options: [] } } },
+    { provider: 'opencode', accountId: '', runtimeId: 'runtime-opencode', fetchedAt, lastAttemptAt: fetchedAt, failureCount: 0, lastError: readOff ? 'read_off' : flags().has('quota-error') ? 'unauthorized' : null, snapshot: readOff ? null : { provider: 'opencode', accountId: '', runtimeId: 'runtime-opencode', fetchedAt, windows: [
+      window('rolling', 'session', '5-hour', used(0), 2.78, 300),
+      window('weekly', 'weekly', 'Weekly', used(4), 48, 10_080),
+      window('monthly', 'monthly', 'Monthly', used(16), 493, 43_200),
+    ], limits: [], resetCredits: null } },
+    { provider: 'grok', accountId: '', runtimeId: 'runtime-grok', fetchedAt, lastAttemptAt: fetchedAt, failureCount: signedOut ? 1 : 0, lastError: readOff ? 'read_off' : signedOut ? 'signed_out' : null, snapshot: readOff || signedOut ? null : { provider: 'grok', accountId: '', runtimeId: 'runtime-grok', fetchedAt, windows: [
+      window('subscription', 'weekly', 'Weekly', used(18), 74, 10_080),
+    ], limits: [], resetCredits: null } },
+    { provider: 'antigravity', accountId: '', runtimeId: 'runtime-antigravity', fetchedAt, lastAttemptAt: fetchedAt, failureCount: unavailable ? 1 : 0, lastError: readOff ? 'read_off' : unavailable ? 'unavailable' : null, snapshot: readOff || unavailable ? null : { provider: 'antigravity', accountId: '', runtimeId: 'runtime-antigravity', fetchedAt, windows: [
+      window('gemini-5h', 'session', 'Gemini Models · 5-hour', used(20), 4.1, 300),
+      window('gemini-weekly', 'weekly', 'Gemini Models · Weekly', used(63), 58, 10_080),
+      window('claude-gpt-5h', 'session', 'Claude/GPT · 5-hour', used(42), 3.4, 300),
+    ], limits: [], resetCredits: null } },
   ]
 }
 
@@ -1179,6 +1213,43 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
   if (method === 'events.replay') return { replayAvailable: true, events: [] } as T
   if (method === 'quota.list') return { quotas: fixtureQuotas() } as T
   if (method === 'quota.refresh') { window.setTimeout(() => notifyFixtureDaemon('quota.updated', {}), 600); return { started: true } as T }
+  if (method === 'quota.consumeResetCredit') {
+    // The card first; only the owner's answer spends. ?reset-outcome picks what
+    // the provider answers with, so every ending has a demo route.
+    if (params.approvalId) {
+      const decision = String(params.decision ?? '')
+      if (decision === 'deny') return { status: 'denied' } as T
+      const outcome = String(flags().get('reset-outcome') ?? 'reset')
+      if (outcome === 'reset') fixtureResetSpent += 1
+      window.setTimeout(() => notifyFixtureDaemon('quota.updated', {}), 250)
+      return {
+        status: outcome === 'reset' || outcome === 'alreadyRedeemed' ? 'spent' : 'notSpent',
+        provider: 'claude',
+        accountId: '',
+        outcome,
+      } as T
+    }
+    const provider = String(params.provider ?? 'claude')
+    const name = provider === 'codex' ? 'Codex' : 'Claude Code'
+    const creditId = typeof params.creditId === 'string' ? params.creditId : null
+    return {
+      status: 'pending',
+      approval: {
+        id: 'preview-reset-card',
+        kind: 'quota_reset',
+        provider,
+        accountId: String(params.accountId ?? ''),
+        creditId,
+        title: `Spend one ${name} reset credit?`,
+        detail: `Spend one ${name} reset credit${creditId ? ` (${creditId})` : ''} on your account. This is a write on your provider account and cannot be undone.`,
+        choices: ['approve', 'deny'],
+        risk: 'write',
+        status: 'pending',
+        rememberable: false,
+        expiresAt: hoursFromNow(0.08),
+      },
+    } as T
+  }
   if (method === 'settings.get') {
     // Preview flags: ?activity turns on Agent activity, ?no-usage-bar turns the usage bar (the sidebar usage line) off, ?chat=small|medium|large sizes the companion chat.
     if (flags().get('send-shortcut') === 'ctrl+enter') fixtureSettings['composer.sendShortcut'] = 'ctrl+enter'

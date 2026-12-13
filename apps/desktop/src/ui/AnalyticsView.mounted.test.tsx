@@ -121,16 +121,18 @@ describe('analytics view', () => {
     ]
     const view = mount(<AnalyticsView sessions={sessions} agents={[claude, codex]} quotas={quotas} connected now={now} />)
     await view.flush()
+    await click(buttonNamed(view.host, 'Limits'))
     const providers = [...view.host.querySelectorAll<HTMLElement>('.analytics-limits .usage-provider')]
-    expect(providers.map((item) => item.dataset.provider)).toEqual(['claude', 'codex', 'opencode'])
-    expect(providers[0]?.querySelector('.limit-value')?.textContent).toBe('0%')
-    expect(providers[1]?.querySelector('.limit-value')?.textContent).toBe('100%')
+    expect(providers.map((item) => item.dataset.provider)).toEqual(['claude', 'codex', 'opencode', 'grok', 'antigravity'])
+    expect(providers[0]?.querySelector('.limit-value')?.textContent).toBe('100% left')
+    expect(providers[1]?.querySelector('.limit-value')?.textContent).toBe('0% left')
     expect(providers[1]?.querySelector('.quota-meter')?.classList.contains('tone-critical')).toBe(true)
     expect(providers[2]?.querySelector('.limit-value')).toBeNull()
     expect(providers[2]?.textContent).toContain('Unavailable')
     const partialQuotas = [{ provider:'claude', fetchedAt:stamp, snapshot:{ limits:[{ label:'Claude Code', primary:{ usedPercent:25, windowDurationMins:10080, resetsAt:'not-a-date' } }] } }]
     const partial = mount(<AnalyticsView sessions={sessions} agents={[claude, codex]} quotas={partialQuotas} connected now={now} />)
     await partial.flush()
+    await click(buttonNamed(partial.host, 'Limits'))
     expect(partial.host.textContent).not.toContain('Invalid Date')
     expect(partial.host.querySelector('.analytics-limits .quota-meter > u')).toBeNull()
   })
@@ -140,7 +142,8 @@ describe('analytics view', () => {
     const quotas = [{ provider:'claude', lastError:'read_off', snapshot:null }]
     const view = mount(<AnalyticsView sessions={sessions} agents={[claude]} quotas={quotas} connected now={now} onTurnOnUsage={onTurnOn} />)
     await view.flush()
-    await click(buttonNamed(view.host, 'Turn on'))
+    await click(buttonNamed(view.host, 'Limits'))
+    await click(buttonNamed(view.host, 'Open Settings'))
     expect(onTurnOn).toHaveBeenCalledOnce()
   })
 

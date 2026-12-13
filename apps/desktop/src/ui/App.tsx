@@ -135,6 +135,7 @@ import { ContextWindowIndicator } from './ContextWindowIndicator'
 import { planProgress, planSteps } from './planProgress'
 import { SidebarUsage } from './SidebarUsage'
 import { UpdatePill } from './CliUpdatesNotice'
+import type { QuotaAccount } from './quotaModel'
 import { countInstallAffectedSessions } from '../updatesContract'
 import { RemoteChip } from './RemoteChip'
 import { TourHost } from './tour/TourHost'
@@ -512,6 +513,7 @@ export function App() {
   const [plusMenuOpen, setPlusMenuOpen] = useState(false)
   const [pendingBlobImport, setPendingBlobImport] = useState<SharedBlob | null>(null)
   const [quotaRefreshing, setQuotaRefreshing] = useState(false)
+  const [usageAccounts, setUsageAccounts] = useState<QuotaAccount[]>([])
   const [refreshing, setRefreshing] = useState(false)
   const { status: discoveryStatus, scan: scanRuntimes } = useRuntimeDiscovery((runtimes) => setSnapshot((current) => current ? { ...current, runtimes } : current))
   const [discoveryConfirmation, setDiscoveryConfirmation] = useState<string | null>(null)
@@ -1488,7 +1490,22 @@ export function App() {
       suggestionEvent.current?.(event)
       const heardFrom = eventSessionId(event.payload)
       if (heardFrom) noteSessionActivity(heardFrom)
-      if (event.type === 'quota.updated') setQuotaRefreshing(false)
+      if (event.type === 'quota.updated') {
+        setQuotaRefreshing(false)
+        const quota = (event.payload as { quota?: Record<string, unknown> } | null)?.quota
+        if (quota && typeof quota.provider === 'string') {
+          setSnapshot((current) => {
+            if (!current) return current
+            const rest = (current.quotas ?? []).filter((item) => !(item.provider === quota.provider && (item.accountId ?? '') === (quota.accountId ?? '')))
+            return { ...current, quotas: [...rest, quota] }
+          })
+        } else {
+          // A bare notification (the preview's refresh) still updates the bars.
+          void rpc<{ quotas?: Record<string, unknown>[] }>('quota.list').then((result) => {
+            if (result?.quotas) setSnapshot((current) => current ? { ...current, quotas: result.quotas ?? [] } : current)
+          }).catch(() => undefined)
+        }
+      }
       if (event.type === 'project.members.changed') announceMembersChanged()
       // A runtime's model list changed (or the runtime itself did): refresh the shared catalog cache.
       if ((event.type === 'runtime.models.changed' || event.type === 'runtime.changed') && event.payload && typeof event.payload === 'object') {
@@ -1553,6 +1570,18 @@ export function App() {
     }).catch(() => undefined)
     return () => { current = false }
   }, [companion, connection])
+
+  // A named account's label beside its provider: the usage surfaces read the
+  // same account list Settings shows. Re-read after Settings closes, because
+  // that is where an account is renamed or added.
+  useEffect(() => {
+    if (companion || connection !== 'connected' || settingsSheet) return
+    let current = true
+    void rpc<{ accounts?: QuotaAccount[] }>('account.list').then((reply) => {
+      if (current) setUsageAccounts(reply?.accounts ?? [])
+    }).catch(() => undefined)
+    return () => { current = false }
+  }, [companion, connection, settingsSheet])
 
   useEffect(() => {
     if (!inDesktop || companion) return
@@ -2954,7 +2983,7 @@ ${fileReferenceText(sentFile)}` : typed
   }
 
   const usageTip = windowSettingsLoaded && usageTipsEnabled && surfaceFocused
-    ? selectUsageTip(companion ? companionRuntime?.provider : selectedRuntime?.provider, snapshot?.quotas ?? [], usageTipDismissals, now)
+    ? selectUsageTip(companion ? companionRuntime?.provider : selectedRuntime?.provider, snapshot?.quotas ?? [], usageTipDismissals, now, companion ? (companionAgent as { accountId?: string | null } | null)?.accountId : selectedAgent?.accountId)
     : null
 
   const dismissUsageTip = (tip: UsageTipModel) => {
@@ -3281,7 +3310,12 @@ ${fileReferenceText(sentFile)}` : typed
     setComposer(next)
     requestAnimationFrame(() => { const field = composerRef.current; field?.focus(); field?.setSelectionRange(next.length, next.length) })
   }
-  const sessionQuota = (snapshot?.quotas ?? []).find((item) => String(item.provider) === String(selectedRuntime?.provider ?? '').toLowerCase()) ?? null
+  const sessionQuota = (() => {
+    const provider = String(selectedRuntime?.provider ?? '').toLowerCase()
+    const accountId = selectedAgent?.accountId ?? ''
+    const own = (snapshot?.quotas ?? []).filter((item) => String(item.provider).toLowerCase() === provider)
+    return own.find((item) => (typeof item.accountId === 'string' ? item.accountId : '') === accountId) ?? own.find((item) => !item.accountId) ?? own[0] ?? null
+  })()
   const selectedModelLock = selectedSession?.modelLock
   const contextModel = selectedModelLock && Object.prototype.hasOwnProperty.call(selectedModelLock, 'model')
     ? selectedModelLock.model ?? null
@@ -3598,7 +3632,7 @@ ${fileReferenceText(sentFile)}` : typed
           onOpenRuntimeSettings: () => { setSettingsInitialPage('Agents'); setSettingsFocus(null); setSettingsSheet(true) },
         }} />
         <RemoteChip onOpen={() => { setSettingsInitialPage('Remote'); setSettingsFocus(null); setSettingsSheet(true) }} />
-        {usageBarEnabled && <SidebarUsage provider={professional ? viewedMachineBot?.provider ?? selectedRuntime?.provider ?? null : undefined} quotas={snapshot?.quotas ?? []} refreshing={quotaRefreshing} onRefresh={refreshQuota} onOpenDetails={showUsage} onTurnOn={openUsageSetting} />}
+        {usageBarEnabled && <SidebarUsage provider={professional ? viewedMachineBot?.provider ?? selectedRuntime?.provider ?? null : undefined} accountId={professional ? (viewedMachineBot as { accountId?: string | null } | null)?.accountId ?? selectedAgent?.accountId ?? null : null} quotas={snapshot?.quotas ?? []} accounts={usageAccounts} refreshing={quotaRefreshing} onRefresh={refreshQuota} onOpenDetails={showUsage} onTurnOn={openUsageSetting} />}
         <ProfileMenu
           connection={connection}
           onShortcuts={experiments.shortcuts ? () => setShortcutsOpen(true) : undefined}
@@ -3624,7 +3658,7 @@ ${fileReferenceText(sentFile)}` : typed
         {professional && <IconRegion value="nav"><ProfessionalTabs sessions={sessions} agents={agents} runtimes={runtimes} selectedSessionId={selectedSession?.id ?? null} openNonce={proOpenNonce} onNewProject={() => { void openNewProject() }} machines={machines} machineView={machineView} onOpenRemote={(machine, bot, sessionId) => setMachineView({ machineId: machine.id, botId: bot.id, sessionId })} onCloseRemote={() => setMachineView(null)} onOpen={(agent, session) => { leavePages(); selectAgent(agent); selectConversation(session) }} onNew={() => { const agent = activeSelectedAgent ?? agents.find((item) => !item.archived); if (agent) { leavePages(); newSession(agent.id, null, null) } }} /></IconRegion>}
         {(launchWarnings.length > 0 || discoveryStatus.retrying) && !agentWarningDismissed && <LaunchWarnings warnings={launchWarnings} details={openLaunchProblems(launchChecks, runtimes).map((check) => check.detail.startsWith(`${check.label}:`) ? check.detail : `${check.label}: ${check.detail}`).join('\n')} retrying={discoveryStatus.retrying} onSettings={() => { setSettingsInitialPage('Agents'); setSettingsSheet(true) }} onDismiss={() => setAgentWarningDismissed(true)} />}
         {discoveryConfirmation && <aside className="launch-scan-confirmation" role="status">{discoveryConfirmation}</aside>}
-        {teamPage ? <Suspense fallback={pageFallback}><TeamPage agents={agents} projects={projects} sessions={sessions} runtimes={runtimes} connected={connection === 'connected'} initialTab={teamPage.tab} initialProjectId={teamPage.projectId} onBack={() => setTeamPage(null)} onOpenAgent={(agent) => { setTeamPage(null); selectAgent(agent) }} onEditAgent={(agent) => { setTeamPage(null); openEdit(agent) }} onCreateOwn={(projectId) => { setTeamPage(null); openCreate(projectId) }} onError={setError} onChanged={() => void refresh()} /></Suspense> : compareOpen ? <Suspense fallback={pageFallback}><CompareView initialId={compareId} agents={agents} connected={connection === 'connected'} onBack={() => setCompareOpen(false)} onStartNew={() => setFanoutOpen(true)} onOpenSession={(sessionId) => { setCompareOpen(false); const session = sessions.find((item) => item.id === sessionId); if (session) { setSelectedAgentId(session.agentId || null); setSelectedSessionId(session.id) } }} /></Suspense> : tasksOpen ? <Suspense fallback={pageFallback}><TasksView agents={agents} projects={projects} runtimes={runtimes} connected={connection === 'connected'} onBack={() => setTasksOpen(false)} onOpenSession={(sessionId) => { setTasksOpen(false); const session = sessions.find((item) => item.id === sessionId); if (session) { setSelectedAgentId(session.agentId || null); setSelectedSessionId(session.id) } }} /></Suspense> : schedulesOpen ? <Suspense fallback={null}><SchedulesView automations={snapshot?.automations ?? []} agents={agents} connected={connection === 'connected'} paused={schedulesPaused} nowMs={schedulesNowMs} agentId={schedulesAgentId} loadError={schedulesError} onBack={() => setSchedulesOpen(false)} onCreate={createAutomation} onUpdate={updateAutomation} onSetEnabled={setAutomationEnabled} onRunNow={runAutomationNow} onDelete={deleteAutomation} onLoadRuns={loadAutomationRuns} onPreview={previewAutomation} onSetPaused={setAutomationsPaused} onOpenSession={openAutomationSession} /></Suspense> : analyticsOpen ? <Suspense fallback={null}><AnalyticsView sessions={sessions} agents={agents} quotas={snapshot?.quotas ?? []} connected={connection === 'connected'} onRefreshQuota={refreshQuota} onTurnOnUsage={openUsageSetting} onBack={closeAnalytics} /></Suspense> : blobPage && draft ? <Suspense fallback={pageFallback}><BlobPage mode={blobPage.mode} agent={editingAgent} onOpenMemory={() => { setSettingsInitialPage('Memory'); setSettingsFocus(null); setSettingsSheet(true) }} onOpenSkills={() => { setSettingsInitialPage('Skills'); setSettingsFocus(null); setSettingsSheet(true) }} changes={draft && baseline ? changedFields(draft, baseline) : []} onDuplicate={editingAgent ? () => void duplicateAgent(editingAgent) : undefined} onExport={editingAgent ? () => void exportBlob(editingAgent) : undefined} draft={draft} runtime={draftRuntime} session={blobPage.mode === 'edit' ? selectedSession : null} runtimes={runtimes} projects={projects} sessions={pageSessions} legacyCount={pageLegacy.length} connected={connection === 'connected'} saving={busy} dirty={draftDirty} ready={draftReady} canStartSession={connection === 'connected' && !busy && runtimeUsable(draftRuntime)} error={formError} remoteNotice={remoteNotice} errors={fieldErrors} execution={executionFromAgent(editingAgent)} autoApprovals={snapshot?.autoApprovals ?? []} bypassNotices={snapshot?.bypassNotices ?? []} onDraftChange={(next) => { setDraft(next); setFormError(null) }} onExecutionGate={(gate) => { executionGate.current = gate }} onBack={() => closeBlobPage(editingAgent?.id ?? activeSelectedAgent?.id ?? null)} onSave={() => void saveBlob()} onCancel={() => { const source = remoteNotice && editingAgent ? draftFromAgent(editingAgent) : baseline; if (!source) return; setDraft(source); setBaseline(source); setRemoteNotice(null); setFormError(null) }} onArchive={() => { if (editingAgent) setArchiveTarget(editingAgent) }} onNewSession={() => { if (editingAgent) newSession(editingAgent.id) }} onOpenSession={(session) => { setSelectedSessionId(session.id); closeBlobPage(editingAgent?.id ?? null) }} /></Suspense> : <>
+        {teamPage ? <Suspense fallback={pageFallback}><TeamPage agents={agents} projects={projects} sessions={sessions} runtimes={runtimes} connected={connection === 'connected'} initialTab={teamPage.tab} initialProjectId={teamPage.projectId} onBack={() => setTeamPage(null)} onOpenAgent={(agent) => { setTeamPage(null); selectAgent(agent) }} onEditAgent={(agent) => { setTeamPage(null); openEdit(agent) }} onCreateOwn={(projectId) => { setTeamPage(null); openCreate(projectId) }} onError={setError} onChanged={() => void refresh()} /></Suspense> : compareOpen ? <Suspense fallback={pageFallback}><CompareView initialId={compareId} agents={agents} connected={connection === 'connected'} onBack={() => setCompareOpen(false)} onStartNew={() => setFanoutOpen(true)} onOpenSession={(sessionId) => { setCompareOpen(false); const session = sessions.find((item) => item.id === sessionId); if (session) { setSelectedAgentId(session.agentId || null); setSelectedSessionId(session.id) } }} /></Suspense> : tasksOpen ? <Suspense fallback={pageFallback}><TasksView agents={agents} projects={projects} runtimes={runtimes} connected={connection === 'connected'} onBack={() => setTasksOpen(false)} onOpenSession={(sessionId) => { setTasksOpen(false); const session = sessions.find((item) => item.id === sessionId); if (session) { setSelectedAgentId(session.agentId || null); setSelectedSessionId(session.id) } }} /></Suspense> : schedulesOpen ? <Suspense fallback={null}><SchedulesView automations={snapshot?.automations ?? []} agents={agents} connected={connection === 'connected'} paused={schedulesPaused} nowMs={schedulesNowMs} agentId={schedulesAgentId} loadError={schedulesError} onBack={() => setSchedulesOpen(false)} onCreate={createAutomation} onUpdate={updateAutomation} onSetEnabled={setAutomationEnabled} onRunNow={runAutomationNow} onDelete={deleteAutomation} onLoadRuns={loadAutomationRuns} onPreview={previewAutomation} onSetPaused={setAutomationsPaused} onOpenSession={openAutomationSession} /></Suspense> : analyticsOpen ? <Suspense fallback={null}><AnalyticsView sessions={sessions} agents={agents} quotas={snapshot?.quotas ?? []} accounts={usageAccounts} connected={connection === 'connected'} onRefreshQuota={refreshQuota} onTurnOnUsage={openUsageSetting} onBack={closeAnalytics} /></Suspense> : blobPage && draft ? <Suspense fallback={pageFallback}><BlobPage mode={blobPage.mode} agent={editingAgent} onOpenMemory={() => { setSettingsInitialPage('Memory'); setSettingsFocus(null); setSettingsSheet(true) }} onOpenSkills={() => { setSettingsInitialPage('Skills'); setSettingsFocus(null); setSettingsSheet(true) }} changes={draft && baseline ? changedFields(draft, baseline) : []} onDuplicate={editingAgent ? () => void duplicateAgent(editingAgent) : undefined} onExport={editingAgent ? () => void exportBlob(editingAgent) : undefined} draft={draft} runtime={draftRuntime} session={blobPage.mode === 'edit' ? selectedSession : null} runtimes={runtimes} projects={projects} sessions={pageSessions} legacyCount={pageLegacy.length} connected={connection === 'connected'} saving={busy} dirty={draftDirty} ready={draftReady} canStartSession={connection === 'connected' && !busy && runtimeUsable(draftRuntime)} error={formError} remoteNotice={remoteNotice} errors={fieldErrors} execution={executionFromAgent(editingAgent)} autoApprovals={snapshot?.autoApprovals ?? []} bypassNotices={snapshot?.bypassNotices ?? []} onDraftChange={(next) => { setDraft(next); setFormError(null) }} onExecutionGate={(gate) => { executionGate.current = gate }} onBack={() => closeBlobPage(editingAgent?.id ?? activeSelectedAgent?.id ?? null)} onSave={() => void saveBlob()} onCancel={() => { const source = remoteNotice && editingAgent ? draftFromAgent(editingAgent) : baseline; if (!source) return; setDraft(source); setBaseline(source); setRemoteNotice(null); setFormError(null) }} onArchive={() => { if (editingAgent) setArchiveTarget(editingAgent) }} onNewSession={() => { if (editingAgent) newSession(editingAgent.id) }} onOpenSession={(session) => { setSelectedSessionId(session.id); closeBlobPage(editingAgent?.id ?? null) }} /></Suspense> : <>
         <ChatBackgroundLayer empty={conversationEmpty} />
         <IconRegion value="nav"><header className="chat-header">
           <div className="chat-title">

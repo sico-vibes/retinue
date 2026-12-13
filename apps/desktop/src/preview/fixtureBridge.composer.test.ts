@@ -88,8 +88,8 @@ describe('composer preview RPC behavior', () => {
       const warning = await fetchSnapshot()
       expect(warning.quotas?.find((quota) => quota.provider === 'codex')).toMatchObject({ lastError:null })
       const quota = warning.quotas?.find((item) => item.provider === 'codex')
-      const snapshot = quota?.snapshot as { limits?: Array<{ secondary?: { usedPercent?: number } }> } | undefined
-      expect(snapshot?.limits?.[0]?.secondary?.usedPercent).toBe(90)
+      const snapshot = quota?.snapshot as { windows?: Array<{ id?: string; usedPercent?: number }> } | undefined
+      expect(snapshot?.windows?.find((window) => window.id === 'secondary')?.usedPercent).toBe(90)
       const settings = await rpc<{ settings: Record<string, unknown> }>('settings.get')
       expect(settings.settings['experimental.usageTips']).toBe(true)
     } finally { window.history.replaceState({}, '', new URL(original).pathname + new URL(original).search) }

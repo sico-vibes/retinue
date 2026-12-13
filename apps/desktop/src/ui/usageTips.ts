@@ -25,7 +25,7 @@ export function parseUsageTipDismissals(value: unknown): UsageTipDismissal[] {
     const windowKey = typeof row.windowKey === 'string' ? row.windowKey : ''
     const threshold = row.threshold
     const resetAt = row.resetAt === null || row.resetAt === undefined ? null : typeof row.resetAt === 'string' && Number.isFinite(Date.parse(row.resetAt)) ? new Date(row.resetAt).toISOString() : undefined
-    if (!['claude', 'codex', 'opencode'].includes(provider) || !windowKey || !/^[a-z0-9._:-]{1,100}$/i.test(windowKey) || resetAt === undefined || !USAGE_TIP_THRESHOLDS.includes(threshold as 75 | 90 | 100)) return []
+    if (!['claude', 'codex', 'opencode', 'grok', 'antigravity'].includes(provider) || !windowKey || !/^[a-z0-9._:-]{1,100}$/i.test(windowKey) || resetAt === undefined || !USAGE_TIP_THRESHOLDS.includes(threshold as 75 | 90 | 100)) return []
     return [{ provider, windowKey, resetAt, threshold: threshold as UsageTipDismissal['threshold'] }]
   })
 }
@@ -50,9 +50,11 @@ function freshRow(row: QuotaProviderRow, now: number) {
   return Number.isFinite(fetched) && fetched <= now + 60_000 && now - fetched <= MAX_QUOTA_AGE_MS
 }
 
-export function selectUsageTip(provider: string | null | undefined, quotas: Record<string, unknown>[], dismissedValues: unknown, now = Date.now()): UsageTip | null {
-  if (!provider || !['claude', 'codex', 'opencode'].includes(provider)) return null
-  const row = quotaRows(quotas).find((candidate) => candidate.provider === provider)
+export function selectUsageTip(provider: string | null | undefined, quotas: Record<string, unknown>[], dismissedValues: unknown, now = Date.now(), accountId: string | null | undefined = ''): UsageTip | null {
+  if (!provider || !['claude', 'codex', 'opencode', 'grok', 'antigravity'].includes(provider)) return null
+  const rows = quotaRows(quotas)
+  const row = rows.find((candidate) => candidate.provider === provider && candidate.accountId === (accountId ?? ''))
+    ?? (!accountId ? rows.find((candidate) => candidate.provider === provider) : undefined)
   if (!row || !freshRow(row, now)) return null
   const dismissed = parseUsageTipDismissals(dismissedValues)
   const candidates = row.windows.flatMap((window) => {

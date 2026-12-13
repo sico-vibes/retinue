@@ -36,9 +36,8 @@
   "apps/desktop/src/ui/teamPage.css": 1,
   "apps/desktop/src/ui/terminal.css": 1,
   "apps/desktop/src/ui/theme.css": 1,
-  "apps/desktop/src/ui/themes/haze-polish.css": 2,
+  "apps/desktop/src/ui/themes/haze-polish.css": 1,
   "apps/desktop/src/ui/themes/haze-zephium.css": 6,
   "apps/desktop/src/ui/themes/haze.css": 1,
-  "apps/desktop/src/ui/usage.css": 1,
   "apps/desktop/src/web/webGate.css": 1
 }

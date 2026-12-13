@@ -28,7 +28,7 @@ describe('Detailed Usage popover', () => {
     const windows = [...host!.querySelectorAll('.usage-popover .limit-row')]
     expect(windows).toHaveLength(3)
     expect(windows.map((item) => item.querySelector('.limit-name')?.textContent)).toEqual(['Session', 'Weekly', 'Monthly'])
-    expect(windows.map((item) => item.querySelector('.limit-value')?.textContent)).toEqual(['5%', '7%', '17%'])
+    expect(windows.map((item) => item.querySelector('.limit-value')?.textContent)).toEqual(['95% left', '93% left', '83% left'])
     expect(windows.every((item) => item.querySelector('.quota-meter'))).toBe(true)
   })
 })

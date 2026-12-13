@@ -41,19 +41,20 @@ import { Select } from './Select'
 import { ArrowLeft, RefreshCw } from 'lucide-react'
 import { BlobCanvas } from '../blob/BlobCanvas'
 import { agentLook } from '../blob/look'
-import { quotaProviderName, quotaRows, type QuotaProviderRow } from './quotaModel'
+import { QUOTA_PROVIDERS, quotaProviderName, quotaRows, type QuotaAccount, type QuotaProviderRow } from './quotaModel'
 import { ProviderLimits } from './QuotaBar'
 import { entityNoun, useEntityNoun } from './vocabulary'
 import { themeStyle } from '../blob/retinue'
 
 const RANGES: AnalyticsRangeDays[] = [7, 30, 90]
-const PANELS = ['overview', 'errors'] as const
+const PANELS = ['overview', 'errors', 'limits'] as const
 
-export function AnalyticsView({ agentId = null, sessions, agents, quotas = [], connected, embedded = false, onBack, onRefreshQuota, onTurnOnUsage, now, timeZone }: {
+export function AnalyticsView({ agentId = null, sessions, agents, quotas = [], accounts = [], connected, embedded = false, onBack, onRefreshQuota, onTurnOnUsage, now, timeZone }: {
   agentId?: string | null
   sessions: readonly Session[]
   agents: readonly Agent[]
   quotas?: Record<string, unknown>[]
+  accounts?: readonly QuotaAccount[]
   connected: boolean
   embedded?: boolean
   onBack?: () => void
@@ -65,7 +66,10 @@ export function AnalyticsView({ agentId = null, sessions, agents, quotas = [], c
 }) {
   const [initial] = useState(() => {
     const prefs = readAnalyticsPrefs()
-    return previewMode && new URLSearchParams(location.search).has('preview-usage') ? { ...prefs, panel:'overview' as const } : prefs
+    const params = new URLSearchParams(location.search)
+    if (previewMode && params.has('preview-usage')) return { ...prefs, panel: 'overview' as const }
+    if (params.get('analytics') === 'limits') return { ...prefs, panel: 'limits' as const }
+    return prefs
   })
   const [days, setDays] = useState<AnalyticsRangeDays>(initial.days)
   const [bucket, setBucket] = useState<AnalyticsBucket>(initial.bucket)
@@ -121,23 +125,25 @@ export function AnalyticsView({ agentId = null, sessions, agents, quotas = [], c
   const clock = updatedAt && data ? formatUpdatedClock(updatedAt, data.range.tz) : null
   const refreshLabel = clock && data ? `Refresh. Updated ${clock}, times in ${data.range.tz}` : 'Refresh usage and provider quotas'
   const controls = connected && <div className="analytics-controls">
-    <div className="analytics-switch" role="group" aria-label="Date range">
+    {panel !== 'limits' && <div className="analytics-switch" role="group" aria-label="Date range">
       {RANGES.map((value) => <button key={value} type="button" aria-pressed={days === value} onClick={() => setDays(value)}>{value} days</button>)}
-    </div>
-    <Select ariaLabel="Project" variant="muted" value={projectPath ? projectChoice : ''} onChange={setProjectChoice} options={[{ value: '', label: 'All projects' }, ...projects.map((option) => ({ value: option.key, label: option.label }))]} />
+    </div>}
+    {panel !== 'limits' && <Select ariaLabel="Project" variant="muted" value={projectPath ? projectChoice : ''} onChange={setProjectChoice} options={[{ value: '', label: 'All projects' }, ...projects.map((option) => ({ value: option.key, label: option.label }))]} />}
     {phase === 'ready' && <button type="button" className="analytics-icon-button" aria-label={refreshLabel} title={refreshLabel} onClick={() => { setRetry((value) => value + 1); onRefreshQuota?.() }}><RefreshCw size={14} /></button>}
   </div>
   return <Frame embedded={embedded} onBack={onBack} actions={controls}>
     {!connected ? <p className="blob-muted analytics-status" role="status">Connect to the local runtime to load usage.</p> : <>
       {phase === 'loading' && <AnalyticsSkeleton />}
-      {phase === 'error' && <AnalyticsTabs panel={panel} onPanel={setPanel}>
-        <div className="blob-card" role="alert" data-analytics-error={panel}>
-          <h3>Usage analytics unavailable</h3>
-          <p className="blob-muted">{loadError}</p>
-          <button type="button" className="secondary-button" onClick={() => setRetry((value) => value + 1)}>Try again</button>
-        </div>
-      </AnalyticsTabs>}
-      {data && phase === 'ready' && <AnalyticsBody data={data} agents={agents} quotas={quotas} metric={metric} bucket={bucket} panel={panel} onMetric={setMetric} onBucket={setBucket} onPanel={setPanel} onTurnOnUsage={onTurnOnUsage} />}
+      {phase === 'error' && (panel === 'limits'
+        ? <AnalyticsTabs panel={panel} onPanel={setPanel}><UsageLimitsPanel quotas={quotas} accounts={accounts} onTurnOn={onTurnOnUsage} onRefreshQuota={onRefreshQuota} now={Date.now()} /></AnalyticsTabs>
+        : <AnalyticsTabs panel={panel} onPanel={setPanel}>
+          <div className="blob-card" role="alert" data-analytics-error={panel}>
+            <h3>Usage analytics unavailable</h3>
+            <p className="blob-muted">{loadError}</p>
+            <button type="button" className="secondary-button" onClick={() => setRetry((value) => value + 1)}>Try again</button>
+          </div>
+        </AnalyticsTabs>)}
+      {data && phase === 'ready' && <AnalyticsBody data={data} agents={agents} quotas={quotas} accounts={accounts} metric={metric} bucket={bucket} panel={panel} onMetric={setMetric} onBucket={setBucket} onPanel={setPanel} onTurnOnUsage={onTurnOnUsage} onRefreshQuota={onRefreshQuota} />}
     </>}
   </Frame>
 }
@@ -155,15 +161,19 @@ function AnalyticsSkeleton() {
   </div>
 }
 
-const LIMIT_PROVIDERS = ['claude', 'codex', 'opencode']
-
-/** Every provider's limits side by side: the same rows as the Usage panel. A provider that reported nothing still gets its place. */
-function PlanLimits({ quotas, onTurnOn }: { quotas: Record<string, unknown>[]; onTurnOn?: () => void }) {
-  const parsed = quotaRows(quotas)
-  const rows = LIMIT_PROVIDERS.map((provider): QuotaProviderRow => parsed.find((row) => row.provider === provider) ?? { provider, name: quotaProviderName(provider), windows: [], status: 'Unavailable', stale: false, readOff: false, fetchedAt: null })
+/** Every provider's and account's limits side by side: the same rows as the Usage panel. A provider that reported nothing still gets its place. */
+function UsageLimitsPanel({ quotas, accounts, onTurnOn, onRefreshQuota, now }: { quotas: Record<string, unknown>[]; accounts: readonly QuotaAccount[]; onTurnOn?: () => void; onRefreshQuota?: () => void; now?: number }) {
+  const parsed = quotaRows(quotas, [], accounts)
+  const rows = QUOTA_PROVIDERS.flatMap((provider): QuotaProviderRow[] => {
+    const own = parsed.filter((row) => row.provider === provider)
+    return own.length ? own : [{ key: `${provider}:`, provider, accountId: '', accountLabel: null, name: quotaProviderName(provider), windows: [], status: 'Unavailable', stale: false, readOff: false, signedOut: false, fetchedAt: null, resetCredits: null }]
+  })
   return <section className="analytics-limits" aria-labelledby="analytics-limits-heading">
-    <h3 id="analytics-limits-heading">Plan limits</h3>
-    <div className="analytics-limits-grid">{rows.map((row) => <ProviderLimits key={row.provider} row={row} onTurnOn={onTurnOn} />)}</div>
+    <div className="analytics-limits-head">
+      <h3 id="analytics-limits-heading">Plan limits</h3>
+      <p>Every coding agent and account, refreshed every five minutes.</p>
+    </div>
+    <div className="analytics-limits-grid">{rows.map((row) => <ProviderLimits key={row.key} row={row} onTurnOn={onTurnOn} onRefreshQuota={onRefreshQuota} now={now} />)}</div>
   </section>
 }
 
@@ -198,8 +208,9 @@ function AnalyticsTabs({ panel, onPanel, children }: { panel: AnalyticsViewPrefs
     <div className="blob-tabs" role="tablist" aria-label="Analytics sections">
       <button type="button" id="analytics-tab-overview" role="tab" aria-selected={panel === 'overview'} aria-controls="analytics-panel-overview" tabIndex={panel === 'overview' ? 0 : -1} onClick={() => onPanel('overview')} onKeyDown={(event) => moveTab(event, panel, onPanel)}>{`By ${noun}`}</button>
       <button type="button" id="analytics-tab-errors" role="tab" aria-selected={panel === 'errors'} aria-controls="analytics-panel-errors" tabIndex={panel === 'errors' ? 0 : -1} onClick={() => onPanel('errors')} onKeyDown={(event) => moveTab(event, panel, onPanel)}>Failures</button>
+      <button type="button" id="analytics-tab-limits" role="tab" aria-selected={panel === 'limits'} aria-controls="analytics-panel-limits" tabIndex={panel === 'limits' ? 0 : -1} onClick={() => onPanel('limits')} onKeyDown={(event) => moveTab(event, panel, onPanel)}>Limits</button>
     </div>
-    <div id={panel === 'overview' ? 'analytics-panel-overview' : 'analytics-panel-errors'} role="tabpanel" aria-labelledby={panel === 'overview' ? 'analytics-tab-overview' : 'analytics-tab-errors'}>
+    <div id={panel === 'overview' ? 'analytics-panel-overview' : panel === 'errors' ? 'analytics-panel-errors' : 'analytics-panel-limits'} role="tabpanel" aria-labelledby={panel === 'overview' ? 'analytics-tab-overview' : panel === 'errors' ? 'analytics-tab-errors' : 'analytics-tab-limits'}>
       {children}
     </div>
   </>
@@ -235,10 +246,11 @@ const CHART_WIDTH = 960
 const CHART_HEIGHT = 180
 const COMPACT = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
 
-function AnalyticsBody({ data, agents, quotas, metric, bucket, panel, onMetric, onBucket, onPanel, onTurnOnUsage }: {
+function AnalyticsBody({ data, agents, quotas, accounts, metric, bucket, panel, onMetric, onBucket, onPanel, onTurnOnUsage, onRefreshQuota }: {
   data: UsageAnalytics
   agents: readonly Agent[]
   quotas: Record<string, unknown>[]
+  accounts: readonly QuotaAccount[]
   metric: AnalyticsMetric
   bucket: AnalyticsBucket
   panel: AnalyticsViewPrefs['panel']
@@ -246,6 +258,7 @@ function AnalyticsBody({ data, agents, quotas, metric, bucket, panel, onMetric, 
   onBucket: (bucket: AnalyticsBucket) => void
   onPanel: (panel: AnalyticsViewPrefs['panel']) => void
   onTurnOnUsage?: () => void
+  onRefreshQuota?: () => void
 }) {
   const nouns = useEntityNoun({ plural: true })
   const bars = chartBars(data.series, metric, data.range.bucket, data.range.tz)
@@ -262,8 +275,8 @@ function AnalyticsBody({ data, agents, quotas, metric, bucket, panel, onMetric, 
   const metricEmpty = bars.length > 0 && bars.every((bar) => bar.gap)
   const tile = (id: AnalyticsMetric, card: string, label: string, figure: string, detail?: string) => <button type="button" className="analytics-card" data-analytics-card={card} aria-pressed={metric === id} onClick={() => onMetric(id)}><span className="analytics-card-label">{label}</span><strong data-figure>{figure}</strong>{detail && <small>{detail}</small>}</button>
   const tokens = data.totals.tokens
+  if (panel === 'limits') return <AnalyticsTabs panel={panel} onPanel={onPanel}><UsageLimitsPanel quotas={quotas} accounts={accounts} onTurnOn={onTurnOnUsage} onRefreshQuota={onRefreshQuota} now={Date.now()} /></AnalyticsTabs>
   return <>
-    <PlanLimits quotas={quotas} onTurnOn={onTurnOnUsage} />
     <section className="analytics-activity" aria-label="Activity">
       <div className="analytics-cards" role="group" aria-label="Chart metric">
         {tile('tokens', 'tokens', 'Tokens', tokenTotal)}

@@ -711,7 +711,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
             <SettingsGroup title="Usage">
               <SettingsRow label="Usage bar" hint="Your coding agents' plan limits at the foot of the sidebar.">{pageSwitch('Usage bar', usageBarEnabled, 'experimental.usageBar', (next) => onUsageBarChange?.(next))}</SettingsRow>
               <SettingsRow label="Usage tips" hint="A notice above the message box when a coding agent reports 75%, 90% or 100% of a limit.">{pageSwitch('Usage tips', usageTipsEnabled, 'experimental.usageTips', (next) => onUsageTipsChange?.(next))}</SettingsRow>
-              <SettingsRow label="Read sign-ins for usage" hint="Lets Retinue use Claude Code's and OpenCode's saved sign-ins to ask each one for your usage. They're never stored, logged or copied. Codex reports its own.">{pageSwitch('Read sign-ins for usage', readSignIns, 'usage.readCliSignIns', setReadSignIns)}</SettingsRow>
+              <SettingsRow label="Read sign-ins for usage" hint="Lets Retinue read Claude Code's and OpenCode's saved sign-ins and run Grok Build's and Antigravity's own usage commands. They're never stored, logged or copied. Codex reports its own, so it needs none.">{pageSwitch('Read sign-ins for usage', readSignIns, 'usage.readCliSignIns', setReadSignIns)}</SettingsRow>
             </SettingsGroup>
             {platform.editor && <SettingsGroup title="Editor">
               <form className="settings-form" onSubmit={(event) => void saveEditor(event)}>

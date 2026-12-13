@@ -30,6 +30,31 @@ describe('quota display model', () => {
     expect(quotaRows([{ provider:'claude', lastError:'unavailable', snapshot:null }])[0].status).toBe('Unavailable')
   })
 
+  it('groups one row per provider and account and keeps named windows', () => {
+    const rows = quotaRows([
+      { provider:'antigravity', accountId:'', lastError:'signed_out', snapshot:null },
+      { provider:'claude', accountId:'', snapshot:{ windows:[
+        { id:'five_hour', kind:'session', label:'Session', usedPercent:31, remainingPercent:69, resetsAt:'2026-10-10T16:00:00Z', windowDurationMins:300 },
+      ], resetCredits:{ availableCount:2, nextCreditId:'g1', nextExpiresAt:null, options:[{ creditId:'g1', kind:'session', label:'5-hour reset', description:'Refills your 5-hour limit.', availableCount:2, expiresAt:null }] } } },
+      { provider:'claude', accountId:'acct', snapshot:{ windows:[
+        { id:'five_hour', kind:'session', label:'Session', usedPercent:58, remainingPercent:42, resetsAt:'2026-10-10T15:00:00Z', windowDurationMins:300 },
+      ] } },
+      { provider:'grok', accountId:'', snapshot:{ windows:[{ id:'subscription', kind:'weekly', label:'Weekly', usedPercent:18, windowDurationMins:10_080 }] } },
+      { provider:'codex', accountId:'', snapshot:{ windows:[{ id:'primary', kind:'session', label:'Session', usedPercent:0, windowDurationMins:300 }] } },
+      { provider:'opencode', accountId:'', snapshot:{ windows:[{ id:'monthly', kind:'monthly', label:'Monthly', usedPercent:16, windowDurationMins:43_200 }] } },
+    ], [], [{ id:'acct', provider:'claude', name:'Work' }])
+    expect(rows.map((item) => `${item.provider}:${item.accountId}`)).toEqual(['claude:', 'claude:acct', 'codex:', 'opencode:', 'grok:', 'antigravity:'])
+    expect(rows[1].accountLabel).toBe('Work')
+    expect(rows[2].windows[0]).toMatchObject({ label:'Session', remainingPercent:100, refillPercent:0 })
+    expect(rows[3].windows[0]).toMatchObject({ short:'30d', kind:'monthly' })
+    expect(rows[4].windows[0]).toMatchObject({ short:'wk' })
+    expect(rows[5]).toMatchObject({ signedOut:true, status:'Signed out', windows:[] })
+    expect(rows[0].resetCredits?.availableCount).toBe(2)
+    expect(rows[0].resetCredits?.options[0]).toMatchObject({ creditId:'g1', label:'5-hour reset' })
+    // The hatched refill is the used part that returns at the reset.
+    expect(rows[0].windows[0].refillPercent).toBe(31)
+  })
+
   it('formats reset countdowns, freshness and tone thresholds', () => {
     expect(resetIn('2026-10-10T16:59:00Z', now)).toBe('4h 59m')
     expect(resetIn('2026-10-14T15:00:00Z', now)).toBe('4d 3h')
