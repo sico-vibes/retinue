@@ -14,3 +14,9 @@
 @media (prefers-reduced-motion: reduce) {
   .working-step.is-doing .lattice-loader__text[data-active] { animation: none; color: var(--text-1); background: none; }
 }
+/* Under an installed theme the thinking loader stands where the lattice's dots were (WorkingMark.tsx). */
+.working-step.has-loader .working-mark { display: contents; }
+.working-step.has-loader .lattice-loader__grid { display: none; }
+.working-step.has-loader .working-loader { order: 0; color: var(--text-2); }
+.working-step.has-loader .lattice-loader__label { order: 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.working-step.has-loader .lattice-loader__timer { order: 3; }

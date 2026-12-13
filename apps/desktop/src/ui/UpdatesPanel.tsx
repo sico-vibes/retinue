@@ -223,7 +223,7 @@ export function UpdatesPanel({ sessions = [], permissions = [] }: {
       </div>
       {statusText && statusInButton && <p className="sr-only" role="status" aria-live="polite" aria-busy={checkKind === 'checking'} data-update-status>{statusText}</p>}
       {statusText && !statusInButton && <div className="update-results">
-        <p className="update-status" role="status" aria-live="polite" aria-busy={checkKind === 'checking' || installing} data-update-status>{statusText}</p>
+        <p className="update-status" role="status" aria-live="polite" aria-busy={installing} data-update-status>{statusText}</p>
       </div>}
       {!statusText && <p className="sr-only" role="status" aria-live="polite" data-update-status />}
       {cardVersion && !devBuild && <article className="update-card" data-update-offer>

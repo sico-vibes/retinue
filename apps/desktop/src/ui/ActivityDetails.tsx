@@ -308,7 +308,7 @@ export function ActivitySummaryLine({ group, onDiff, thought, live, reasoningSes
         under it (owner, 13 December 2026: "should have not showed under the loader but in the same area where thought are"). */}
     {thinking && group.runningTitle && <p className="activity-thinking is-live" title={thought!.text.slice(0, 300)}>{reasoningSession ? <ReasoningIndicator session={reasoningSession} turnId={group.turnId} /> : <Brain size={12} aria-hidden="true" />}<span>{thinking}</span></p>}
     <button type="button" className="activity-summary-toggle" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-      {live ? <WorkingMark label={live.label} step={live.step} /> : group.runningTitle && <WorkingMark label="" timer={false} compact />}
+      {live ? <WorkingMark label={live.label} step={live.step} turnId={group.turnId} /> : group.runningTitle && <WorkingMark label="" timer={false} compact />}
       <span className="activity-summary-clauses" title={summary}>
         {[
           ...(!live && group.runningTitle ? [<span key="working">Working</span>] : []),

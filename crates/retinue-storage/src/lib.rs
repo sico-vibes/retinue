@@ -2464,6 +2464,9 @@ fn validate_setting_value(k:&str,v:&Value)->Result<(),StorageError>{
     if k=="appearance.themes" && !valid_theme_packs(v){return Err(StorageError::InvalidAgent)}
     if k=="appearance.themePack" && !v.as_str().is_some_and(|s| s.is_empty() || valid_theme_id(s)){return Err(StorageError::InvalidAgent)}
     if k=="appearance.motion" && !v.as_str().is_some_and(|s| ["reduced","slow","default","fast"].contains(&s)){return Err(StorageError::InvalidAgent)}
+    // The thinking loaders (owner, 11 and 13 December 2026): the mode, and which of the ten "Random each prompt" uses.
+    if k=="appearance.thinkingLoaders" && !v.as_str().is_some_and(|s| ["follow","random","off"].contains(&s)){return Err(StorageError::InvalidAgent)}
+    if k=="appearance.thinkingLoaderPool" && !v.as_array().is_some_and(|ids| !ids.is_empty() && ids.len()<=10 && ids.iter().all(|id| id.as_str().is_some_and(|s| ["pulse","wave","bounce","bars","lines","ring","grid","sweep","breathe","pulsate"].contains(&s)))){return Err(StorageError::InvalidAgent)}
     if matches!(k,"appearance.iconPack"|"appearance.iconPackNav") && !v.as_str().is_some_and(|s| {
         ["lucide","kubai-color","kubai-line","phosphor","tabler"].contains(&s) || (k=="appearance.iconPackNav" && s.is_empty())
     }) { return Err(StorageError::InvalidAgent) }
