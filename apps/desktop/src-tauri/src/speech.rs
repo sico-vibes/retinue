@@ -54,8 +54,21 @@ struct WorkerHandle {
 enum WorkerCommand {
     Start(SessionPlan),
     Stop,
+    Cancel,
     Teardown,
     Frame(AudioFrame),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SessionEnd {
+    /// Normal stop (or channel closed): finish/transcribe buffered audio.
+    Transcribe,
+    /// Explicit cancel: discard buffered audio without transcribing or uploading.
+    Cancel,
+    /// Frame handler aborted the session (for example, cloud buffer cap hit).
+    Aborted,
+    /// Worker teardown: stop without transcribing and exit the worker thread.
+    Teardown,
 }
 
 /// One dictation session's resolved engine decision, handed to the worker.
@@ -242,14 +255,37 @@ fn reap_finished(state: &SpeechState) {
     }
 }
 
+/// Signals the worker to exit and reaps its thread on the blocking pool so
+/// `join()` never freezes the UI thread while an ONNX decode or a 65 s cloud
+/// upload finishes.
 fn teardown_worker(state: &SpeechState) {
     let handle = state.worker.lock().ok().and_then(|mut slot| slot.take());
     if let Some(mut worker) = handle {
         let _ = worker.commands.send(WorkerCommand::Teardown);
         if let Some(join) = worker.join.take() {
-            let _ = join.join();
+            drop(tauri::async_runtime::spawn_blocking(move || {
+                let _ = join.join();
+            }));
         }
     }
+}
+
+fn complete_or_cancel_start(
+    lifecycle: &Arc<Mutex<DictationLifecycle>>,
+    owner: DictationOwner,
+    started: Result<(), String>,
+) -> Result<(), String> {
+    if let Ok(mut guard) = lifecycle.lock() {
+        match &started {
+            Ok(()) => {
+                let _ = guard.mark_active(owner);
+            }
+            Err(_) => {
+                guard.cancel_start(owner);
+            }
+        }
+    }
+    started
 }
 
 /// Whether the cloud engine is still cooling down after a persistent failure.
@@ -315,7 +351,7 @@ pub async fn speech_model_download(app: AppHandle, model_id: String) -> Result<V
     Ok(json!({ "modelId": model_id, "directory": directory.to_string_lossy() }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn dictation_start(
     app: AppHandle,
     state: State<'_, SpeechState>,
@@ -368,35 +404,35 @@ pub fn dictation_start(
 
     // Reuse a warm worker for the same model, whoever used it last.
     let reusable = {
-        let guard = state
-            .worker
-            .lock()
-            .map_err(|_| "speech state is unavailable".to_string())?;
+        let guard = match state.worker.lock() {
+            Ok(guard) => guard,
+            Err(_) => {
+                return complete_or_cancel_start(
+                    &state.lifecycle,
+                    owner,
+                    Err("speech state is unavailable".to_string()),
+                );
+            }
+        };
         guard.as_ref().and_then(|handle| {
             (handle.model_id == model_id && worker_is_alive(handle)).then(|| handle.commands.clone())
         })
     };
     if let Some(commands) = reusable {
         if commands.send(WorkerCommand::Start(plan)).is_ok() {
-            if let Ok(mut lifecycle) = state.lifecycle.lock() {
-                let _ = lifecycle.mark_active(owner);
-            }
-            return Ok(());
+            return complete_or_cancel_start(&state.lifecycle, owner, Ok(()));
         }
     }
 
     teardown_worker(&state);
-    spawn_worker(&app, &state, manifest, directory, model_id, Some(plan))?;
-    if let Ok(mut lifecycle) = state.lifecycle.lock() {
-        let _ = lifecycle.mark_active(owner);
-    }
-    Ok(())
+    let started = spawn_worker(&app, &state, manifest, directory, model_id, Some(plan));
+    complete_or_cancel_start(&state.lifecycle, owner, started)
 }
 
 /// Loads the model in the background so the first dictation starts at once.
 /// Does nothing while a session runs, when the model is not downloaded, or
 /// when a worker for the same model is already warm.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn dictation_warm(app: AppHandle, state: State<'_, SpeechState>, model_id: String) -> Result<bool, String> {
     let Some(manifest) = get_catalog_model(&model_id).cloned() else { return Ok(false) };
     let root = resolve_cache_root(&app);
@@ -422,7 +458,7 @@ pub fn dictation_warm(app: AppHandle, state: State<'_, SpeechState>, model_id: S
 }
 
 /// Frees the model, for example when dictation is turned off.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn dictation_release(state: State<'_, SpeechState>) -> Result<(), String> {
     if state.lifecycle.lock().map(|lifecycle| lifecycle.phase_name() != "idle").unwrap_or(false) {
         return Ok(());
@@ -444,18 +480,29 @@ fn spawn_worker(
     let worker_app = app.clone();
     let lifecycle = Arc::clone(&state.lifecycle);
     let cooldown = Arc::clone(&state.cloud_cooldown);
-    let join = thread::spawn(move || {
-        run_worker(worker_app, manifest, directory, lifecycle, cooldown, receiver, capture_commands, start);
-    });
-    *state
-        .worker
-        .lock()
-        .map_err(|_| "speech state is unavailable".to_string())? = Some(WorkerHandle {
-        commands,
-        join: Some(join),
-        model_id,
-    });
-    Ok(())
+    let join = thread::Builder::new()
+        .name("retinue-speech".into())
+        .spawn(move || {
+            run_worker(worker_app, manifest, directory, lifecycle, cooldown, receiver, capture_commands, start);
+        })
+        .map_err(|error| format!("Could not start the dictation worker: {error}"))?;
+    match state.worker.lock() {
+        Ok(mut slot) => {
+            *slot = Some(WorkerHandle {
+                commands,
+                join: Some(join),
+                model_id,
+            });
+            Ok(())
+        }
+        Err(_) => {
+            let _ = commands.send(WorkerCommand::Teardown);
+            drop(tauri::async_runtime::spawn_blocking(move || {
+                let _ = join.join();
+            }));
+            Err("speech state is unavailable".to_string())
+        }
+    }
 }
 
 /// Ends a session that could not run and tells the window why.
@@ -526,8 +573,30 @@ pub async fn dictation_cloud_warm() -> Result<Value, String> {
     Ok(cloud_warm_payload(&report))
 }
 
+fn engine_event_has_text(event: &EngineEvent) -> bool {
+    match event {
+        EngineEvent::Partial(text) | EngineEvent::Final(text) => !text.trim().is_empty(),
+    }
+}
+
+/// Forwards decoded local events and returns true only when at least one event
+/// carried non-empty transcript text.
+fn emit_local_events(
+    events: impl IntoIterator<Item = EngineEvent>,
+    mut on_event: impl FnMut(EngineEvent),
+) -> bool {
+    let mut emitted = false;
+    for event in events {
+        if engine_event_has_text(&event) {
+            emitted = true;
+        }
+        on_event(event);
+    }
+    emitted
+}
+
 /// Feed the buffered samples through the local engine after a cloud failure.
-/// Returns true when the local engine produced output.
+/// Returns true only when the local engine actually emitted transcript text.
 fn fallback_to_local(
     app: &AppHandle,
     owner: DictationOwner,
@@ -546,14 +615,35 @@ fn fallback_to_local(
         return false;
     };
     let resampled = resample_to_rate(samples, CLOUD_SAMPLE_RATE, local.sample_rate());
-    for event in local.accept(&resampled) {
+    let accepted = emit_local_events(local.accept(&resampled), |event| {
         emit_engine_event(app, owner, event);
-    }
-    for event in local.finish() {
+    });
+    let finished = emit_local_events(local.finish(), |event| {
         emit_engine_event(app, owner, event);
-    }
+    });
     local.reset();
-    true
+    accepted || finished
+}
+
+/// Drains `receiver` for one active dictation session until it stops, cancels,
+/// aborts on frame overflow, or tears down.
+fn receive_session_commands(
+    receiver: &Receiver<WorkerCommand>,
+    mut on_frame: impl FnMut(AudioFrame) -> bool,
+) -> SessionEnd {
+    loop {
+        match receiver.recv() {
+            Ok(WorkerCommand::Frame(frame)) => {
+                if !on_frame(frame) {
+                    return SessionEnd::Aborted;
+                }
+            }
+            Ok(WorkerCommand::Stop) | Err(_) => return SessionEnd::Transcribe,
+            Ok(WorkerCommand::Cancel) => return SessionEnd::Cancel,
+            Ok(WorkerCommand::Teardown) => return SessionEnd::Teardown,
+            Ok(WorkerCommand::Start(_)) => {}
+        }
+    }
 }
 
 /// The dictation worker's whole state is its arguments: the window, the model,
@@ -629,136 +719,143 @@ fn run_worker(
                     }
                 }
                 let Some(local) = engine.as_mut() else { continue };
-                loop {
-                    match receiver.recv() {
-                        Ok(WorkerCommand::Frame(frame)) => {
-                            let mono = downmix_to_mono(&frame.samples, frame.channels as usize);
-                            let resampled = resample_to_rate(&mono, frame.sample_rate, local.sample_rate());
-                            if last_level.elapsed() >= LEVEL_INTERVAL {
-                                last_level = Instant::now();
-                                let _ = app.emit(
-                                    "retinue-dictation-level",
-                                    json!({ "level": rms_level(&resampled) }),
-                                );
-                            }
-                            for event in local.accept(&resampled) {
-                                emit_engine_event(&app, owner, event);
-                            }
+                match receive_session_commands(&receiver, |frame| {
+                    let mono = downmix_to_mono(&frame.samples, frame.channels as usize);
+                    let resampled = resample_to_rate(&mono, frame.sample_rate, local.sample_rate());
+                    if last_level.elapsed() >= LEVEL_INTERVAL {
+                        last_level = Instant::now();
+                        let _ = app.emit(
+                            "retinue-dictation-level",
+                            json!({ "level": rms_level(&resampled) }),
+                        );
+                    }
+                    for event in local.accept(&resampled) {
+                        emit_engine_event(&app, owner, event);
+                    }
+                    true
+                }) {
+                    SessionEnd::Transcribe => {
+                        capture.stop();
+                        for event in local.finish() {
+                            emit_engine_event(&app, owner, event);
                         }
-                        Ok(WorkerCommand::Stop) | Err(_) => {
-                            capture.stop();
-                            for event in local.finish() {
-                                emit_engine_event(&app, owner, event);
-                            }
-                            emit(&app, owner, "stopped", None);
-                            hide_dictation_bubble_after(&app, BUBBLE_LINGER);
-                            local.reset();
-                            break;
-                        }
-                        Ok(WorkerCommand::Teardown) => {
-                            capture.stop();
-                            let _ = local.finish();
-                            emit(&app, owner, "stopped", None);
-                            hide_dictation_bubble_after(&app, BUBBLE_LINGER);
-                            return;
-                        }
-                        Ok(WorkerCommand::Start(_)) => {}
+                        emit(&app, owner, "stopped", None);
+                        hide_dictation_bubble_after(&app, BUBBLE_LINGER);
+                        local.reset();
+                    }
+                    SessionEnd::Cancel => {
+                        capture.stop();
+                        local.reset();
+                        emit(&app, owner, "stopped", None);
+                        hide_dictation_bubble_after(&app, BUBBLE_LINGER);
+                    }
+                    SessionEnd::Teardown => {
+                        capture.stop();
+                        local.reset();
+                        emit(&app, owner, "stopped", None);
+                        hide_dictation_bubble_after(&app, BUBBLE_LINGER);
+                        return;
+                    }
+                    SessionEnd::Aborted => {
+                        capture.stop();
+                        local.reset();
                     }
                 }
             }
             ResolvedEngine::ChatGpt => {
                 let mut buffer = AudioBuffer::new(MAX_BUFFER_SAMPLES);
-                loop {
-                    match receiver.recv() {
-                        Ok(WorkerCommand::Frame(frame)) => {
-                            let mono = downmix_to_mono(&frame.samples, frame.channels as usize);
-                            let resampled = resample_to_rate(&mono, frame.sample_rate, CLOUD_SAMPLE_RATE);
-                            if last_level.elapsed() >= LEVEL_INTERVAL {
-                                last_level = Instant::now();
-                                let _ = app.emit(
-                                    "retinue-dictation-level",
-                                    json!({ "level": rms_level(&resampled) }),
-                                );
+                match receive_session_commands(&receiver, |frame| {
+                    let mono = downmix_to_mono(&frame.samples, frame.channels as usize);
+                    let resampled = resample_to_rate(&mono, frame.sample_rate, CLOUD_SAMPLE_RATE);
+                    if last_level.elapsed() >= LEVEL_INTERVAL {
+                        last_level = Instant::now();
+                        let _ = app.emit(
+                            "retinue-dictation-level",
+                            json!({ "level": rms_level(&resampled) }),
+                        );
+                    }
+                    buffer.push(&resampled).is_ok()
+                }) {
+                    SessionEnd::Aborted => {
+                        capture.stop();
+                        emit_error(
+                            &app,
+                            owner,
+                            &CloudError::TooLarge.user_message(),
+                            Some(CloudError::TooLarge.code()),
+                        );
+                        if let Ok(mut lifecycle) = lifecycle.lock() {
+                            let _ = lifecycle.begin_stop(owner);
+                        }
+                        hide_dictation_bubble_after(&app, BUBBLE_LINGER);
+                    }
+                    SessionEnd::Transcribe => {
+                        capture.stop();
+                        emit(&app, owner, "processing", None);
+                        let samples = buffer.samples().to_vec();
+                        match transcribe_cloud(&samples) {
+                            Ok(text) => {
+                                if let Ok(mut cooldown) = cooldown.lock() {
+                                    cooldown.clear();
+                                }
+                                if !text.is_empty() {
+                                    emit(&app, owner, "final", Some(&text));
+                                }
+                                emit(&app, owner, "stopped", None);
+                                hide_dictation_bubble_after(&app, BUBBLE_LINGER);
                             }
-                            if buffer.push(&resampled).is_err() {
-                                capture.stop();
-                                emit_error(
-                                    &app,
-                                    owner,
-                                    &CloudError::TooLarge.user_message(),
-                                    Some(CloudError::TooLarge.code()),
+                            Err(error) => {
+                                if let Ok(mut cooldown) = cooldown.lock() {
+                                    cooldown.record(Instant::now(), &error);
+                                }
+                                let recovered = plan.has_local_fallback
+                                    && fallback_to_local(
+                                        &app, owner, &mut engine, &manifest, &directory, &samples,
+                                    );
+                                let events = cloud_failure_events(
+                                    &error,
+                                    plan.has_local_fallback,
+                                    recovered,
                                 );
-                                if let Ok(mut lifecycle) = lifecycle.lock() {
-                                    let _ = lifecycle.begin_stop(owner);
+                                if events.announce_fallback {
+                                    emit_engine_choice(
+                                        &app,
+                                        owner,
+                                        ResolvedEngine::ChatGpt,
+                                        true,
+                                        events.reason,
+                                    );
+                                }
+                                if events.emit_error {
+                                    emit_error(
+                                        &app,
+                                        owner,
+                                        &cloud_failure_message(&error, plan.has_local_fallback),
+                                        events.error_code,
+                                    );
+                                    if let Ok(mut lifecycle) = lifecycle.lock() {
+                                        let _ = lifecycle.begin_stop(owner);
+                                    }
+                                }
+                                if events.emit_stopped {
+                                    emit(&app, owner, "stopped", None);
                                 }
                                 hide_dictation_bubble_after(&app, BUBBLE_LINGER);
-                                break;
                             }
                         }
-                        Ok(WorkerCommand::Stop) | Err(_) => {
-                            capture.stop();
-                            emit(&app, owner, "processing", None);
-                            let samples = buffer.samples().to_vec();
-                            match transcribe_cloud(&samples) {
-                                Ok(text) => {
-                                    if let Ok(mut cooldown) = cooldown.lock() {
-                                        cooldown.clear();
-                                    }
-                                    if !text.is_empty() {
-                                        emit(&app, owner, "final", Some(&text));
-                                    }
-                                }
-                                Err(error) => {
-                                    if let Ok(mut cooldown) = cooldown.lock() {
-                                        cooldown.record(Instant::now(), &error);
-                                    }
-                                    let recovered = plan.has_local_fallback
-                                        && fallback_to_local(
-                                            &app, owner, &mut engine, &manifest, &directory, &samples,
-                                        );
-                                    let events = cloud_failure_events(
-                                        &error,
-                                        plan.has_local_fallback,
-                                        recovered,
-                                    );
-                                    if events.announce_fallback {
-                                        emit_engine_choice(
-                                            &app,
-                                            owner,
-                                            ResolvedEngine::ChatGpt,
-                                            true,
-                                            events.reason,
-                                        );
-                                    }
-                                    if events.emit_error {
-                                        emit_error(
-                                            &app,
-                                            owner,
-                                            &cloud_failure_message(&error, plan.has_local_fallback),
-                                            events.error_code,
-                                        );
-                                        if let Ok(mut lifecycle) = lifecycle.lock() {
-                                            let _ = lifecycle.begin_stop(owner);
-                                        }
-                                    }
-                                    if events.emit_stopped {
-                                        emit(&app, owner, "stopped", None);
-                                    }
-                                    hide_dictation_bubble_after(&app, BUBBLE_LINGER);
-                                    break;
-                                }
-                            }
-                            emit(&app, owner, "stopped", None);
-                            hide_dictation_bubble_after(&app, BUBBLE_LINGER);
-                            break;
-                        }
-                        Ok(WorkerCommand::Teardown) => {
-                            capture.stop();
-                            emit(&app, owner, "stopped", None);
-                            hide_dictation_bubble_after(&app, BUBBLE_LINGER);
-                            return;
-                        }
-                        Ok(WorkerCommand::Start(_)) => {}
+                    }
+                    SessionEnd::Cancel => {
+                        capture.stop();
+                        drop(buffer);
+                        emit(&app, owner, "stopped", None);
+                        hide_dictation_bubble_after(&app, BUBBLE_LINGER);
+                    }
+                    SessionEnd::Teardown => {
+                        capture.stop();
+                        drop(buffer);
+                        emit(&app, owner, "stopped", None);
+                        hide_dictation_bubble_after(&app, BUBBLE_LINGER);
+                        return;
                     }
                 }
             }
@@ -798,9 +895,7 @@ pub fn dictation_stop(
     Ok(())
 }
 
-#[tauri::command]
-pub fn dictation_cancel(state: State<'_, SpeechState>, owner: Option<String>) -> Result<(), String> {
-    let owner = parse_owner(owner)?;
+fn cancel_active_session(state: &SpeechState, owner: DictationOwner) {
     let was_active = state
         .lifecycle
         .lock()
@@ -812,10 +907,16 @@ pub fn dictation_cancel(state: State<'_, SpeechState>, owner: Option<String>) ->
     if was_active {
         if let Ok(guard) = state.worker.lock() {
             if let Some(handle) = guard.as_ref() {
-                let _ = handle.commands.send(WorkerCommand::Stop);
+                let _ = handle.commands.send(WorkerCommand::Cancel);
             }
         }
     }
+}
+
+#[tauri::command]
+pub fn dictation_cancel(state: State<'_, SpeechState>, owner: Option<String>) -> Result<(), String> {
+    let owner = parse_owner(owner)?;
+    cancel_active_session(&state, owner);
     Ok(())
 }
 
@@ -919,5 +1020,122 @@ mod tests {
         let message = cloud_failure_message(&CloudError::Challenged, false);
         assert!(!message.contains("verification"));
         assert!(message.contains("OpenAI"));
+    }
+
+    #[test]
+    fn cancel_command_discards_audio_without_transcribing() {
+        let frame = super::AudioFrame {
+            samples: vec![0.25; 160],
+            sample_rate: 16_000,
+            channels: 1,
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(super::WorkerCommand::Frame(frame.clone())).unwrap();
+        tx.send(super::WorkerCommand::Cancel).unwrap();
+        let mut received_frames = 0usize;
+        let end = super::receive_session_commands(&rx, |_| {
+            received_frames += 1;
+            true
+        });
+        assert_eq!(received_frames, 1);
+        assert_eq!(end, super::SessionEnd::Cancel);
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(super::WorkerCommand::Frame(frame)).unwrap();
+        tx.send(super::WorkerCommand::Stop).unwrap();
+        let end = super::receive_session_commands(&rx, |_| true);
+        assert_eq!(end, super::SessionEnd::Transcribe);
+    }
+
+    #[test]
+    fn cancel_active_session_sends_cancel_not_stop() {
+        let state = super::SpeechState::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        *state.worker.lock().unwrap() = Some(super::WorkerHandle {
+            commands: tx,
+            join: None,
+            model_id: "parakeet-tdt-0.6b-v3".into(),
+        });
+        {
+            let mut lifecycle = state.lifecycle.lock().unwrap();
+            lifecycle
+                .begin_start(super::DictationOwner::Desktop, "parakeet-tdt-0.6b-v3")
+                .unwrap();
+            lifecycle
+                .mark_active(super::DictationOwner::Desktop)
+                .unwrap();
+        }
+        super::cancel_active_session(&state, super::DictationOwner::Desktop);
+        assert!(matches!(rx.try_recv(), Ok(super::WorkerCommand::Cancel)));
+        assert_eq!(state.lifecycle.lock().unwrap().phase_name(), "idle");
+    }
+
+    #[test]
+    fn failed_spawn_cancels_starting_lifecycle() {
+        let lifecycle = std::sync::Arc::new(std::sync::Mutex::new(super::DictationLifecycle::new()));
+        lifecycle
+            .lock()
+            .unwrap()
+            .begin_start(super::DictationOwner::Desktop, "m")
+            .unwrap();
+        assert_eq!(lifecycle.lock().unwrap().phase_name(), "starting");
+
+        let outcome = super::complete_or_cancel_start(
+            &lifecycle,
+            super::DictationOwner::Desktop,
+            Err("spawn failed".into()),
+        );
+        assert!(outcome.is_err());
+        assert_eq!(lifecycle.lock().unwrap().phase_name(), "idle");
+    }
+
+    #[test]
+    fn fallback_reports_false_when_no_transcript_text_was_emitted() {
+        let mut seen = Vec::new();
+        assert!(!super::emit_local_events(Vec::new(), |event| seen.push(event)));
+        assert!(seen.is_empty());
+
+        let blank = vec![
+            super::EngineEvent::Partial("   ".into()),
+            super::EngineEvent::Final("\n\t".into()),
+        ];
+        assert!(!super::emit_local_events(blank, |event| seen.push(event)));
+        assert_eq!(seen.len(), 2);
+
+        let real = vec![super::EngineEvent::Final("hello world".into())];
+        assert!(super::emit_local_events(real, |event| seen.push(event)));
+    }
+
+    #[test]
+    fn teardown_worker_does_not_block_caller_while_worker_finishes() {
+        let state = super::SpeechState::default();
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let (saw_teardown_tx, saw_teardown_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let join = std::thread::spawn(move || {
+            let received = cmd_rx.recv().ok();
+            let _ = saw_teardown_tx.send(matches!(received, Some(super::WorkerCommand::Teardown)));
+            let _ = release_rx.recv();
+            let _ = done_tx.send(());
+        });
+        *state.worker.lock().unwrap() = Some(super::WorkerHandle {
+            commands: cmd_tx,
+            join: Some(join),
+            model_id: "m".into(),
+        });
+
+        // Returns before `release_tx` unblocks the worker thread.
+        super::teardown_worker(&state);
+        assert!(state.worker.lock().unwrap().is_none());
+        assert!(
+            saw_teardown_rx
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .unwrap()
+        );
+        release_tx.send(()).unwrap();
+        done_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap();
     }
 }

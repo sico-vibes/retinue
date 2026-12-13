@@ -31,4 +31,29 @@ describe('Detailed Usage popover', () => {
     expect(windows.map((item) => item.querySelector('.limit-value')?.textContent)).toEqual(['95% left', '93% left', '83% left'])
     expect(windows.every((item) => item.querySelector('.quota-meter'))).toBe(true)
   })
+
+  it('follows the left/used switch on the sidebar line, with the tone kept on used', async () => {
+    host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    await act(async () => root!.render(<SidebarUsage quotas={[{ provider:'opencode', fetchedAt:'2026-10-11T12:00:00Z', snapshot:{ limits:[
+      { label:'5-hour', primary:{ usedPercent:82, windowDurationMins:300, resetsAt:'2026-10-11T13:00:00Z' } },
+    ] } }]} refreshing={false} onRefresh={() => undefined} onOpenDetails={() => undefined} />))
+    const line = () => host!.querySelector('.sidebar-usage') as HTMLButtonElement
+    const value = () => line().querySelector('.sidebar-usage-value')!
+    const fill = () => (line().querySelector('.quota-meter b') as HTMLElement).style.width
+    const startsUsed = localStorage.getItem('retinue.usage.showUsed') === '1'
+    const expectReading = (used: boolean) => {
+      expect(value().textContent).toBe(used ? '82%' : '18%')
+      expect(fill()).toBe(used ? '82%' : '18%')
+      expect(line().getAttribute('aria-label')).toContain(used ? '82% used' : '18% left')
+      expect(value().className).toContain('tone-')
+    }
+    expectReading(startsUsed)
+    const tone = value().className
+    await act(async () => { line().click(); await Promise.resolve() })
+    await act(async () => { (host!.querySelector('.usage-popover .limit-value') as HTMLButtonElement).click(); await Promise.resolve() })
+    expectReading(!startsUsed)
+    expect(value().className).toBe(tone)
+  })
 })

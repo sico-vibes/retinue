@@ -83,17 +83,51 @@ async fn discovered_cli(state: &State<'_, AppState>, provider: &str) -> Option<(
     Some((executable, launch))
 }
 
-/// One CLI invocation, run directly: same binary, same arguments, piped stdio and
-/// no console window. A provider discovery has not found yet falls back to the
-/// bare name on `PATH`.
+/// One CLI invocation, run directly: same binary, same arguments, piped stdio,
+/// no console window, and prepared for [`retinue_process::ProcessTree::attach`]
+/// so any grandchildren terminate with the command on timeout or cancellation.
+/// A provider discovery has not found yet falls back to the bare name on `PATH`.
 async fn cli(state: &State<'_, AppState>, provider: &str, fallback: &'static str, args: &[&str]) -> Command {
     let (executable, launch) = discovered_cli(state, provider)
         .await
         .unwrap_or_else(|| (PathBuf::from(fallback), Vec::new()));
     let mut command = Command::new(executable);
-    retinue_process::hide_window(&mut command);
+    retinue_process::prepare_command(&mut command);
     command.args(launch).args(args);
     command
+}
+
+#[derive(Debug)]
+enum RunTreeError {
+    Spawn(std::io::Error),
+    TimedOut,
+}
+
+/// Runs a prepared command inside a [`retinue_process::ProcessTree`] with a
+/// hard timeout so timing out or dropping the future kills installer
+/// grandchildren as well as the direct child.
+async fn run_in_process_tree(
+    command: &mut Command,
+    limit: Duration,
+) -> Result<std::process::Output, RunTreeError> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let mut child = command.spawn().map_err(RunTreeError::Spawn)?;
+    let tree = retinue_process::ProcessTree::attach(&mut child).map_err(RunTreeError::Spawn)?;
+    match tokio::time::timeout(limit, child.wait_with_output()).await {
+        Ok(Ok(output)) => Ok(output),
+        Ok(Err(error)) => {
+            let _ = tree.terminate();
+            Err(RunTreeError::Spawn(error))
+        }
+        Err(_) => {
+            let _ = tree.terminate();
+            Err(RunTreeError::TimedOut)
+        }
+    }
 }
 
 async fn latest_version(package: &'static str) -> Result<String, String> {
@@ -144,15 +178,16 @@ pub async fn harness_update(
     }
 
     let mut command = cli(&state, &provider, executable, args).await;
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    let output = tokio::time::timeout(UPDATE_TIMEOUT, command.output())
+    let output = run_in_process_tree(&mut command, UPDATE_TIMEOUT)
         .await
-        .map_err(|_| "The harness update timed out. Retry from Settings → Agents.".to_owned())?
-        .map_err(|error| format!("Could not start the harness updater: {error}"))?;
+        .map_err(|error| match error {
+            RunTreeError::TimedOut => {
+                "The harness update timed out. Retry from Settings → Agents.".to_owned()
+            }
+            RunTreeError::Spawn(error) => {
+                format!("Could not start the harness updater: {error}")
+            }
+        })?;
     if !output.status.success() {
         let detail = failure_line(&output.stdout, &output.stderr);
         return Err(match detail {
@@ -183,15 +218,16 @@ async fn read_installed_version(
     executable: &'static str,
 ) -> Result<String, String> {
     let mut command = cli(state, provider, executable, &["--version"]).await;
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    let output = tokio::time::timeout(Duration::from_secs(15), command.output())
+    let output = run_in_process_tree(&mut command, Duration::from_secs(15))
         .await
-        .map_err(|_| "Timed out while verifying the installed harness version.".to_owned())?
-        .map_err(|error| format!("Could not verify the installed harness version: {error}"))?;
+        .map_err(|error| match error {
+            RunTreeError::TimedOut => {
+                "Timed out while verifying the installed harness version.".to_owned()
+            }
+            RunTreeError::Spawn(error) => {
+                format!("Could not verify the installed harness version: {error}")
+            }
+        })?;
     if !output.status.success() {
         let detail = failure_line(&output.stdout, &output.stderr);
         return Err(match detail {
@@ -227,5 +263,44 @@ mod tests {
         assert!(secret.contains("[redacted]"), "{secret}");
         let long = format!("{}\n", "x".repeat(500));
         assert!(failure_line(b"", long.as_bytes()).unwrap().chars().count() <= FAILURE_LINE_CHARS);
+    }
+
+    #[test]
+    fn process_tree_runs_command_and_terminates_on_timeout() {
+        let mut quick = if cfg!(windows) {
+            let mut cmd = Command::new("cmd");
+            retinue_process::prepare_command(&mut cmd);
+            cmd.args(["/C", "echo ok"]);
+            cmd
+        } else {
+            let mut cmd = Command::new("sh");
+            retinue_process::prepare_command(&mut cmd);
+            cmd.args(["-c", "echo ok"]);
+            cmd
+        };
+        let output = tauri::async_runtime::block_on(run_in_process_tree(
+            &mut quick,
+            Duration::from_secs(5),
+        ))
+        .expect("quick command succeeds inside ProcessTree");
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "ok");
+
+        let mut slow = if cfg!(windows) {
+            let mut cmd = Command::new("ping");
+            retinue_process::prepare_command(&mut cmd);
+            cmd.args(["-n", "10", "127.0.0.1"]);
+            cmd
+        } else {
+            let mut cmd = Command::new("sh");
+            retinue_process::prepare_command(&mut cmd);
+            cmd.args(["-c", "sleep 10"]);
+            cmd
+        };
+        let timed_out = tauri::async_runtime::block_on(run_in_process_tree(
+            &mut slow,
+            Duration::from_millis(200),
+        ));
+        assert!(matches!(timed_out, Err(RunTreeError::TimedOut)));
     }
 }

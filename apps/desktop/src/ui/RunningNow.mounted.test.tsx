@@ -69,6 +69,28 @@ describe('running now', () => {
     expect(rows.map((row) => row.sessionId)).toEqual(['a'])
   })
 
+  it('drops steps a finished turn left marked running, with no Stop (issue #17)', async () => {
+    const stale = Array.from({ length: 12 }, (_, i) => ({ id: `t${i}`, state: 'running', kind: 'read', title: `file ${i}`, startedAt: '2026-12-08T01:00:00.000Z' }))
+    for (const state of ['idle', 'completed', 'failed', 'cancelled']) {
+      expect(runningRows([session({ state, tools: stale })])).toEqual([])
+    }
+    await mount([session({ state: 'idle', tools: stale })], { onStop: vi.fn() })
+    expect(host.querySelector('.running-now-stop')).toBeNull()
+    expect(host.textContent).toBe('')
+  })
+
+  it('shows one row per live turn: its newest step and how many more run (issue #17)', async () => {
+    const onStop = vi.fn()
+    await mount([session({ state: 'working', tools: [
+      { id: 't1', state: 'running', kind: 'bash', title: 'npm test', startedAt: '2026-12-13T10:00:00.000Z' },
+      { id: 't2', state: 'running', kind: 'bash', title: 'cargo test', startedAt: '2026-12-13T10:00:05.000Z' },
+      { id: 't3', state: 'done', kind: 'bash', title: 'ls', startedAt: '2026-12-13T09:59:00.000Z' }
+    ] })], { onStop })
+    expect(host.querySelectorAll('.running-now-row')).toHaveLength(1)
+    expect(host.querySelectorAll('.running-now-stop')).toHaveLength(1)
+    expect(host.querySelector('.running-now-line')?.textContent).toMatch(/cargo test.* · 1 more$/)
+  })
+
   it('clamps a long single-token label inside the rail instead of widening the panel', async () => {
     const style = document.createElement('style')
     style.textContent = `${sessionRailCss}\n${workingBotsCss}`
