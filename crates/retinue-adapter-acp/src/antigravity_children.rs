@@ -54,9 +54,14 @@ const TRANSCRIPT_BYTE_CAP: u64 = 256 * 1024;
 const BATCH_TRANSCRIPT_BYTES: u64 = 512 * 1024;
 /// Children shown for one launch call, and records examined to find them.
 const MAX_CHILDREN: usize = 16;
-const MAX_CHILD_RECORDS: usize = 64;
-/// Messages in one inbox, launch calls remembered in one session.
-const MAX_MESSAGE_FILES: usize = 256;
+const MAX_CHILD_RECORDS: usize = 1024;
+/// Messages in one inbox, launch calls remembered in one session. agy never prunes
+/// an inbox, and a long thread passes 500 (T3 Code saw it in real use, #51320, 8
+/// December 2026); the old cap of 256 made a long thread prove nothing, so a turn
+/// ended while its sub-agents still worked. Every file keeps `MAX_FILE_BYTES`, and
+/// one inbox read keeps `MAX_INBOX_BYTES` in all.
+const MAX_MESSAGE_FILES: usize = 8192;
+const MAX_INBOX_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_LAUNCHES: usize = 64;
 /// Bounds on what becomes a row, so a chatty child cannot grow a row without end.
 const TOOL_TEXT_CAP: usize = 8 * 1024;
@@ -506,10 +511,22 @@ fn message_of(value: Value) -> Option<Message> {
 }
 
 /// A conversation's inbox, or `None` when it cannot be read whole: an oversized
-/// or malformed message, a path that leaves the profile, or more files than the
-/// cap. A folder that does not exist is an empty inbox. The caller fails closed
-/// on `None`.
+/// or malformed message, a path that leaves the profile, more files than the cap
+/// or more bytes than the inbox budget. A folder that does not exist is an empty
+/// inbox. The caller fails closed on `None`.
 fn read_inbox(root: &Path, session: &str) -> Option<Vec<Message>> {
+    read_inbox_where(root, session, |_| true)
+}
+
+/// The inbox's messages that `agy` has not marked read. Read messages are skipped
+/// before the cap and before they are opened, so a long thread's history costs
+/// nothing here.
+fn read_unread_inbox(root: &Path, session: &str, receipts: &BTreeMap<String, bool>) -> Option<Vec<Message>> {
+    let unread = read_inbox_where(root, session, |stem| !receipts.get(stem).copied().unwrap_or(false))?;
+    Some(unread.into_iter().filter(|message| message.id.is_empty() || !receipts.get(&message.id).copied().unwrap_or(false)).collect())
+}
+
+fn read_inbox_where(root: &Path, session: &str, keep: impl Fn(&str) -> bool) -> Option<Vec<Message>> {
     if !id_ok(session) {
         return None;
     }
@@ -525,15 +542,21 @@ fn read_inbox(root: &Path, session: &str) -> Option<Vec<Message>> {
         .ok()?
         .filter_map(|entry| entry.ok().map(|entry| entry.file_name().to_string_lossy().into_owned()))
         .filter(|name| name.ends_with(".json") && name != "read.json")
+        .filter(|name| keep(name.trim_end_matches(".json")))
         .collect::<Vec<_>>();
     if names.len() > MAX_MESSAGE_FILES {
         return None;
     }
     names.sort();
+    let mut spent = 0u64;
     names
         .into_iter()
         .map(|name| {
             let path = managed(root, &["brain", session, ".system_generated", "messages", &name])?;
+            spent += std::fs::metadata(&path).ok()?.len();
+            if spent > MAX_INBOX_BYTES {
+                return None;
+            }
             message_of(read_json(&path)?)
         })
         .collect()
@@ -564,12 +587,14 @@ pub(crate) fn children(root: &Path, session: &str, launches: &Launches) -> Vec<C
         .filter_map(|entry| entry.ok().map(|entry| entry.file_name().to_string_lossy().into_owned()))
         .filter(|name| name.ends_with(".json"))
         .filter_map(|name| id_ok(name.trim_end_matches(".json")).then(|| name.trim_end_matches(".json").to_owned()))
-        .take(MAX_CHILD_RECORDS)
         .collect::<Vec<_>>();
     if records.is_empty() {
         return Vec::new();
     }
+    // Sorted before the cap, so which records are examined does not depend on
+    // the order the folder lists them in.
     records.sort();
+    records.truncate(MAX_CHILD_RECORDS);
     // A parent inbox that cannot be read proves nothing, so every child reads as
     // settled and the turn is not held; the steps can still be shown.
     let reported = read_inbox(root, session).map(|messages| {
@@ -628,12 +653,9 @@ pub(crate) fn pending_reply(root: &Path, session: &str) -> bool {
     if !id_ok(session) {
         return false;
     }
-    let Some(messages) = read_inbox(root, session) else { return false };
     let Some(receipts) = read_receipts(root, session) else { return false };
-    let unread_wake = messages.iter().any(|message| {
-        let read = message.id.is_empty() || receipts.get(&message.id).copied().unwrap_or(false);
-        !read && message.priority == PRIORITY_HIGH
-    });
+    let Some(unread) = read_unread_inbox(root, session, &receipts) else { return false };
+    let unread_wake = unread.iter().any(|message| !message.id.is_empty() && message.priority == PRIORITY_HIGH);
     if unread_wake {
         return true;
     }
@@ -899,6 +921,30 @@ mod tests {
         assert!(!found[0].at_work, "an unreadable parent inbox fails closed");
         let mut receipt = BTreeSet::new();
         assert!(child_events(&root, &found[0], TRANSCRIPT_BYTE_CAP, true, &mut receipt).is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// T3 Code #51320 (8 December 2026): agy never prunes an inbox, and a long
+    /// thread passes 256 messages. That used to prove nothing, so a working child
+    /// read as settled and the turn ended early.
+    #[test]
+    fn a_long_threads_inbox_still_proves_which_children_work() {
+        let root = temp_root();
+        child_record(&root, "parent", "child-1", "SUBAGENT_STATE_ALIVE");
+        child_inbox(&root, "parent", "child-1", "call-1", None);
+        let mut receipts = serde_json::Map::new();
+        for index in 0..600 {
+            let id = format!("old-{index:04}");
+            write(&root, &["brain", "parent", ".system_generated", "messages", &format!("{id}.json")], &json!({"id": id, "sender": "system", "priority": "MESSAGE_PRIORITY_NORMAL"}).to_string());
+            receipts.insert(id, json!(true));
+        }
+        write(&root, &["brain", "parent", ".system_generated", "messages", "read.json"], &Value::Object(receipts.clone()).to_string());
+        let found = children(&root, "parent", &launch("call-1", "researcher", "x"));
+        assert_eq!(found.len(), 1);
+        assert!(found[0].at_work, "600 old messages still prove the child has not reported");
+        assert!(!pending_reply(&root, "parent"), "every old message is read");
+        write(&root, &["brain", "parent", ".system_generated", "messages", "wake.json"], &json!({"id": "wake", "sender": "system", "priority": PRIORITY_HIGH}).to_string());
+        assert!(pending_reply(&root, "parent"), "an unread wake after 600 read messages is pending");
         std::fs::remove_dir_all(root).unwrap();
     }
 
