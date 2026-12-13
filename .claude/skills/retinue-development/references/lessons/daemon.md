@@ -1,5 +1,10 @@
 # Lessons: Daemon, storage and providers
 
+## 2026-12-13 · Daemon · Two stalls: queued messages waited for their own session; a bare catalog read wiped OpenCode's efforts
+- **Queue:** a message queued at the global limit (MCP `send_message`, `queue::add_marked`) drained only on its own session's `after_turn`, `resume` or `due_tick`, and `due_tick` sends scheduled items only. So an idle conversation's message waited forever after another turn freed the slot. Fix: `queue::drain_slot_waiters` (storage `queue_slot_waiters`, oldest first) runs after every turn end, every error and every `due_tick`. Test: `fix39_p6_tests::row_a_free_slot_starts_an_idle_conversations_waiting_message`.
+- **Catalog:** OpenCode 2.4.1 dropped `models --verbose`. When the ACP walk ran out of time, it returned the plain list with no efforts, and `persistable_catalog` cached and saved that over the good catalog for 15 minutes. Fix: `catalog::run_probe` keeps the previous catalog (marked stale) when the new read has no effort levels and the old one had them. Test: `phase2a_tests::catalog_read_without_effort_levels_keeps_the_one_that_had_them`.
+- **MCP bot writes:** the save path's normaliser fixes values quietly for the window, so `update_bot` with an unknown model stored it and an unlisted effort was cleared, both "successfully". `external::check_requested_options` now refuses a model or effort the cached catalog does not list, before anything is written. With no verified catalog, the values pass. Test: `update_bot_refuses_a_model_or_effort_the_catalog_does_not_list`.
+
 ## 2026-12-13 · Daemon · ACP `session/load` replays history: read the user messages, emit nothing else
 
 - **Symptom (owner's screenshot):** an OpenCode bot resumed after four days answered "how are you?" with its whole previous report followed by the new reply, and the window pinned the old ten-step plan above the composer as the running turn's plan, stuck at 1/10 with a spinner.
