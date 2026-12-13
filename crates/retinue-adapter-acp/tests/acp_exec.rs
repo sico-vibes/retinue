@@ -1503,8 +1503,16 @@ async fn session_load_history_answers_the_delivery_check() {
         (adapter, handle, temp, rx)
     }
 
-    let (adapter, handle, _temp, _rx) = resumed(Some("Please fix the failing test")).await;
+    let (adapter, handle, _temp, mut rx) = resumed(Some("Please fix the failing test")).await;
     assert_eq!(adapter.last_user_message_recorded(&handle, "Please fix the failing test").await.unwrap(), Some(true));
+    // The load also replays the earlier answer and plan. They are history: no
+    // assistant text or plan reaches the conversation (owner report, 13
+    // December 2026: a resumed OpenCode turn repeated the last reply and pinned
+    // the old plan as the current one).
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    while let Ok(event) = rx.try_recv() {
+        assert!(!matches!(event, AgentEvent::AssistantDelta { .. } | AgentEvent::PlanUpdated { .. }), "replayed history was emitted: {event:?}");
+    }
     adapter.close_session(&handle).await.unwrap();
 
     let (adapter, handle, _temp, _rx) = resumed(Some("An earlier message")).await;

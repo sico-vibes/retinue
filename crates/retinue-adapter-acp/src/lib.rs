@@ -95,6 +95,11 @@ struct Conn {
     /// True once `session/load` succeeded, so the user messages replayed for
     /// that load are the provider's own record rather than a fresh session.
     history_loaded: AtomicBool,
+    /// True while `session/load` is answering. The agent replays the whole
+    /// conversation as `session/update` notifications then: its old replies,
+    /// tool calls and plans are history, never the next turn's output, so the
+    /// reader keeps only the replayed user messages and drops the rest.
+    loading_history: AtomicBool,
     /// The user messages replayed by the last `session/load`, oldest first,
     /// each capped. Read-only evidence for an unacknowledged delivery.
     loaded_user_messages: StdMutex<Vec<String>>,
@@ -488,6 +493,7 @@ impl AcpAdapter {
             stop_requested: AtomicBool::new(false),
             stale: AtomicBool::new(false),
             history_loaded: AtomicBool::new(false),
+            loading_history: AtomicBool::new(false),
             loaded_user_messages: StdMutex::new(Vec::new()),
         }))
     }
@@ -634,6 +640,13 @@ impl AcpAdapter {
                                     messages.push(text.chars().take(USER_HISTORY_TEXT_LIMIT).collect());
                                 }
                             }
+                        }
+                        // Everything else a load replays is the conversation's
+                        // history: old replies, tool calls and plans. Emitting it
+                        // would put the last answer and the last plan into the
+                        // next turn (owner report, 13 December 2026).
+                        if session.loading_history.load(Ordering::Acquire) {
+                            continue;
                         }
                         // The first session/update after the prompt is written is
                         // positive evidence the provider took it. Enqueued after
@@ -850,6 +863,7 @@ impl AcpAdapter {
             stop_requested: AtomicBool::new(false),
             stale: AtomicBool::new(false),
             history_loaded: AtomicBool::new(false),
+            loading_history: AtomicBool::new(false),
             loaded_user_messages: StdMutex::new(Vec::new()),
         });
         let setup = async {
@@ -859,7 +873,10 @@ impl AcpAdapter {
                 // conversation's user messages as updates while it answers.
                 *new.session_id.lock().await = Some(prior_id.clone());
                 new.process.routes.lock().await.insert(prior_id.clone(), Arc::downgrade(&new));
-                Self::request(&new, "session/load", json!({"sessionId":prior_id,"cwd":new.cwd.to_string_lossy(),"mcpServers":exec::acp_mcp_servers(&new.base_options.mcp_servers)})).await.map_err(|error| match error {
+                new.loading_history.store(true, Ordering::Release);
+                let loaded = Self::request(&new, "session/load", json!({"sessionId":prior_id,"cwd":new.cwd.to_string_lossy(),"mcpServers":exec::acp_mcp_servers(&new.base_options.mcp_servers)})).await;
+                new.loading_history.store(false, Ordering::Release);
+                loaded.map_err(|error| match error {
                     AdapterError::Protocol(message) if resume_rejected_evidence(&message) => AdapterError::ResumeRejected,
                     AdapterError::Process(message) => AdapterError::ResumeFailed(message),
                     AdapterError::Timeout => AdapterError::ResumeFailed("session/load timed out".into()),
@@ -1876,13 +1893,15 @@ impl AgentAdapter for AcpAdapter {
             // answering that call, and an unknown session id would drop them.
             *c.session_id.lock().await = Some(req.provider_session_id.clone());
             c.process.routes.lock().await.insert(req.provider_session_id.clone(), Arc::downgrade(&c));
-            let result = Self::request(
+            c.loading_history.store(true, Ordering::Release);
+            let loaded = Self::request(
                 &c,
                 "session/load",
                 json!({"sessionId": req.provider_session_id, "cwd": req.project_path, "mcpServers": exec::acp_mcp_servers(&req.exec_options.mcp_servers)}),
             )
-            .await
-            .map_err(|error| match error {
+            .await;
+            c.loading_history.store(false, Ordering::Release);
+            let result = loaded.map_err(|error| match error {
                 AdapterError::Protocol(message) if resume_rejected_evidence(&message) => {
                     AdapterError::ResumeRejected
                 }

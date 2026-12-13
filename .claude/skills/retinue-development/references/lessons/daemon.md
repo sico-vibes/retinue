@@ -1,5 +1,12 @@
 # Lessons: Daemon, storage and providers
 
+## 2026-12-13 · Daemon · ACP `session/load` replays history: read the user messages, emit nothing else
+
+- **Symptom (owner's screenshot):** an OpenCode bot resumed after four days answered "how are you?" with its whole previous report followed by the new reply, and the window pinned the old ten-step plan above the composer as the running turn's plan, stuck at 1/10 with a spinner.
+- **Cause:** while answering `session/load`, an ACP agent replays the entire conversation as `session/update` notifications: user messages, its own replies, tool calls and plans. The route is registered before the load (so the delivery check can read the replayed user messages), and the reader passed every replayed update to `emit_update`. The old `agent_message_chunk` became `AssistantDelta` in the next turn, and the old `plan` became that turn's `PlanUpdated`.
+- **Fix:** `loading_history` on the ACP session, set around both `session/load` calls. While it is set, the reader keeps `user_message_chunk` text for the delivery check and drops every other update. The fake peer's `--history` now also replays an agent reply and a plan, and `session_load_history_answers_the_delivery_check` fails without the fix.
+- **Rule:** anything a provider replays on resume is history. Never let it reach a turn's events; read only what a check needs from it.
+
 ## 2026-12-13 — Daemon — A provider's task list is what it really sends; read T3's protocol shims before saying "provider X has none"
 
 - **Symptom:** issue #15 asked whether Antigravity and Grok Build ever produce a task list. The adapter's `plan` mapping was generic, but `is_plan_tool` knew only `todowrite`-shaped names, so `agy`'s own checklist was silently a plain tool row.
