@@ -516,3 +516,14 @@ Task detail dialogs close on a direct backdrop pointer-down. Only the detail bod
 - **Symptom:** "3 startup checks need attention" (sign-in required, models `provider_unavailable`) stayed after Scan again showed every agent signed in.
 - **Root cause:** `launchChecks` run once at startup and are frozen. The banner read them as is.
 - **Fix:** `openLaunchProblems(checks, runtimes)` (`launchChecks.ts`) drops an `auth:` or `models:` check when that runtime now reads `authenticated`. It also drops an `auth:` check whose `models:` check passed, which replaces the old OpenCode-only special case. The banner and `launchWarningsFor` both use it.
+
+## 2026-12-13 · UI · Running now lists live turns, and side conversations settle (issues #16, #17)
+
+- **#17, symptom:** Running now kept a Bot's tool steps for hours, each with its own Stop, while `get_status` reported no running turns.
+- **#17, root cause:** `runningRows` added a row for every tool whose state read running, even in a conversation that was no longer moving. A missed end event left those rows forever.
+- **#17, fix:** one row per live turn, where live means `starting`, `working` or `cancelling`, or `waiting_permission` while one of its steps runs. A step still marked running in any other conversation is ignored. The row shows the newest step, "· N more", and that step's age. Before the first step it falls back to the turn start, then the summary stamp.
+- **#16, symptom:** a side conversation's menu offered only Copy conversation ID.
+- **#16, fix:** side rows offer Archive, which reads Dismiss when the conversation failed. A parent offers "Clear finished side conversations (N)", which skips working ones and ones that need the owner. The daemon's `session.archive` already accepted side conversations. Archived ones leave `conversationTree` and stay restorable from the bot's archived list (`BlobSessions.tsx`).
+- **Demos:** `side-conversation-archive`, `-dismiss` and `-clear-finished` use the `?side-failed` fixture; `running-now-stale-steps` uses `?stale-steps`.
+- Demo steps can now right-click: `{ contextmenu: selector }` in `inspector/scenarios.ts`. Conversation rows carry `data-session-id` for selectors.
+- **After pulling main,** run `npm install` before the typecheck: new packages such as `@tabler/icons-react` arrive with the pull. Then restore `package-lock.json` if npm rewrote it.

@@ -47,6 +47,12 @@ export async function runSteps(doc: () => Document | null, steps: readonly Step[
       if (!element || !win) return `no keyboard target ${selector}`
       element.focus()
       element.dispatchEvent(new win.KeyboardEvent('keydown', { ...key, bubbles: true, cancelable: true }))
+    } else if ('contextmenu' in step) {
+      const element = await until(() => doc()?.querySelector<HTMLElement>(step.contextmenu), 8000)
+      const win = element?.ownerDocument.defaultView
+      if (!element || !win) return `no element ${step.contextmenu}`
+      const rect = element.getBoundingClientRect()
+      element.dispatchEvent(new win.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: rect.left + 24, clientY: rect.top + rect.height / 2 }))
     } else if ('hover' in step) {
       const element = await until(() => doc()?.querySelector<HTMLElement>(step.hover), 8000)
       if (!element) return `no element ${step.hover}`
