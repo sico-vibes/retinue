@@ -1,8 +1,8 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "3a0df74e",
-  "documentCount": 556,
+  "revision": "a23aa273",
+  "documentCount": 557,
   "assets": [
     {
       "source": "scripts/docs-library.mjs",
@@ -30432,6 +30432,21 @@
         {
           "id": "telemetry-experimental-off-by-default",
           "text": "Telemetry (experimental, off by default)",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/releases/0.2.0-beta.23",
+      "source": "docs/releases/0.2.0-beta.23.md",
+      "title": "Retinue 0.2.0-beta.23",
+      "section": "Release notes",
+      "status": "Release note",
+      "sha256": "79d66767f8e5356f4f36f070b0f78cbe5305875fb25b070d8b7f47d4882727b3",
+      "headings": [
+        {
+          "id": "a-reopened-conversation-no-longer-repeats-itself",
+          "text": "A reopened conversation no longer repeats itself",
           "level": 2
         }
       ]
