@@ -526,3 +526,13 @@ The owner asked for these, inspired by chatcn.dev; the ideas are drawn in Retinu
 - **Approval in its step:** the daemon sends no tool id on a permission. `approvalStep` in App therefore takes the newest unfinished non-turn tool row of the conversation on screen, and only when Agent activity is on. Otherwise the card stays plain. `ApprovalCard step={…}` adds the step line, the diff with tinted lines, and Always / Deny / Allow ordered by CSS `order`.
 - **Escaping trap:** writing `'\n'` or `/\r?\n/` into TSX through a Python or `node -e` string inside a Bash heredoc turned them into real CR/LF characters and broke the file. Write the fix script to a file with the Write tool, or use Edit.
 - **Preview from a worktree:** a temporary `launch.json` entry can point vite at `C:/<worktree>/apps/desktop` on its own port. The first load of a fresh server can hang a tab for minutes while it optimizes. Open a new tab rather than waiting on the stuck one.
+## 2026-12-13 · UI · Running now lists live turns, and side conversations settle (issues #16, #17)
+
+- **#17, symptom:** Running now kept a Bot's tool steps for hours, each with its own Stop, while `get_status` reported no running turns.
+- **#17, root cause:** `runningRows` added a row for every tool whose state read running, even in a conversation that was no longer moving. A missed end event left those rows forever.
+- **#17, fix:** one row per live turn, where live means `starting`, `working` or `cancelling`, or `waiting_permission` while one of its steps runs. A step still marked running in any other conversation is ignored. The row shows the newest step, "· N more", and that step's age. Before the first step it falls back to the turn start, then the summary stamp.
+- **#16, symptom:** a side conversation's menu offered only Copy conversation ID.
+- **#16, fix:** side rows offer Archive, which reads Dismiss when the conversation failed. A parent offers "Clear finished side conversations (N)", which skips working ones and ones that need the owner. The daemon's `session.archive` already accepted side conversations. Archived ones leave `conversationTree` and stay restorable from the bot's archived list (`BlobSessions.tsx`).
+- **Demos:** `side-conversation-archive`, `-dismiss` and `-clear-finished` use the `?side-failed` fixture; `running-now-stale-steps` uses `?stale-steps`.
+- Demo steps can now right-click: `{ contextmenu: selector }` in `inspector/scenarios.ts`. Conversation rows carry `data-session-id` for selectors.
+- **After pulling main,** run `npm install` before the typecheck: new packages such as `@tabler/icons-react` arrive with the pull. Then restore `package-lock.json` if npm rewrote it.

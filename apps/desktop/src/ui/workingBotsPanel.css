@@ -28,6 +28,7 @@
 .running-now-copy { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 2px; }
 .running-now-line { overflow: hidden; font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
 .running-now-line strong { font-weight: 500; }
+.running-now-more { color: var(--text-3); }
 .running-now-sub { display: flex; align-items: baseline; gap: 8px; min-width: 0; color: var(--text-3); font-size: var(--fs-2xs); }
 .running-now-sub span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .running-now-sub time { margin-left: auto; flex-shrink: 0; font-variant-numeric: tabular-nums; }
