@@ -28,3 +28,18 @@
 /* A plan the conversation kept from an earlier turn (wave 2). */
 .turn-plan.earlier { border-style: dashed; }
 .turn-plan-earlier { margin: 0 0 6px; color: var(--text-3); font-size: var(--fs-xs); }
+
+/* The running turn's plan, pinned above the composer (owner, 13 December 2026, after chatcn). Cells, not a pill. */
+.pinned-plan { margin: 0 0 6px; border: 1px solid var(--line); border-radius: var(--corner); background: var(--surface-raised); }
+.pinned-plan-head { width: 100%; min-height: 34px; padding: 6px 10px; display: flex; align-items: center; gap: 10px; color: var(--text-2); text-align: left; border: 0; border-radius: var(--corner); background: transparent; font-size: var(--fs-xs); cursor: pointer; }
+.pinned-plan-head:hover { color: var(--text-1); }
+.pinned-plan-cells { flex: none; display: inline-flex; gap: 2px; }
+.pinned-plan-cell { width: 10px; height: 6px; background: color-mix(in srgb, var(--text-3) 28%, transparent); }
+.pinned-plan-cell[data-status="completed"] { background: var(--text-2); }
+.pinned-plan-cell[data-status="in_progress"] { background: var(--text-1); }
+.pinned-plan-copy { min-width: 0; flex: 1; display: flex; align-items: baseline; overflow: hidden; white-space: nowrap; }
+.pinned-plan-label { color: var(--text-1); font-weight: 600; }
+.pinned-plan-count { color: var(--text-3); font-variant-numeric: tabular-nums; }
+.pinned-plan-step { min-width: 0; margin-left: 10px; overflow: hidden; color: var(--text-2); text-overflow: ellipsis; }
+.pinned-plan-list { max-height: 40vh; overflow: auto; padding: 0 4px 4px; }
+.pinned-plan-list .turn-plan { margin: 0; max-width: none; border: 0; background: transparent; padding: 4px 8px 6px; }
