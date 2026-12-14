@@ -950,7 +950,9 @@ async fn tool_list_offers_bypass_only_while_allowed() {
 async fn update_bot_refuses_owner_only_fields_and_a_locked_bot() {
     let c = fixture("operator", false).await;
     let st = &c.st;
-    for key in ["customArgs", "customEnv", "locked", "systemRole", "leader", "archived"] {
+    // 14 December 2026: `leader` is now an accepted employee field, so it left
+    // this list; the format and reach fields stay the owner's.
+    for key in ["customArgs", "customEnv", "locked", "systemRole", "archived"] {
         let (error, message) = tool(st, "update_bot", json!({"botId": c.agent, "name": "Sneaky", key: json!("x")})).await;
         assert!(error && message.as_str().unwrap() == format!("update_bot can't change {key}; that stays with the owner in Retinue."), "{key}: {message}");
     }
@@ -1547,10 +1549,16 @@ fn agent_actions_have_one_row_per_daemon_method() {
     assert!(methods.len() > 300, "parsed {} tiers methods", methods.len());
     let rows = crate::agent_actions::rows();
     assert!(rows.len() > 300, "{} rows", rows.len());
+    // A concrete row may sit under a tiers family: `account.list` is part of the
+    // owner-only `account.*` family and gets its own viewer row for the editor's
+    // Account control (14 December 2026).
+    let covered_by_family = |method: &str| methods.iter().any(|tiers| {
+        tiers.strip_suffix(".*").is_some_and(|prefix| method.starts_with(prefix))
+    });
     let mut seen = HashSet::new();
     for row in rows {
         assert!(seen.insert(row.method.clone()), "duplicate row for {}", row.method);
-        assert!(methods.contains(&row.method), "a row names no daemon method: {}", row.method);
+        assert!(methods.contains(&row.method) || covered_by_family(&row.method), "a row names no daemon method: {}", row.method);
         match row.status {
             crate::agent_actions::Status::Allowed => assert!(row.level.is_some(), "allowed row {} has no level", row.method),
             crate::agent_actions::Status::Excluded => {
@@ -1858,5 +1866,272 @@ async fn a_retinue_call_leaves_one_content_free_line() {
     assert_eq!(row["outcome"], "ok");
     assert_eq!(row["source"], "external");
     assert!(!row.to_string().contains("Canary Title 7f3"), "no parameter text: {row}");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+// ---------------------------------------------------------------------------
+// Phase 2: employees complete (14 December 2026)
+
+/// A second employee, created the way the window creates one.
+async fn make_test_bot(st: &AppState, name: &str) -> String {
+    let created = crate::dispatch(st, "agent.create", json!({"name": name, "runtimeId": "ext-rt", "model": "m", "approvalMode": "ask"})).await.unwrap();
+    created["agent"]["id"].as_str().unwrap().to_owned()
+}
+
+/// Every control the employee editor and its row menu write, through
+/// `retinue_call`: profile, look, model and effort, permissions, reply style,
+/// notifications, folder, computer, account, team placement, secret references,
+/// archive, restore and reorder. The account, secret and project are the setup.
+#[tokio::test]
+async fn retinue_call_runs_every_employee_editor_control() {
+    let c = fixture("operator", false).await;
+    let st = &c.st;
+    let bot = c.agent.clone();
+    let second = make_test_bot(st, "Second").await;
+    let folder = temp_dir("employee-folder");
+    let project = crate::dispatch(st, "project.create", json!({"name": "Team", "path": folder.to_string_lossy()})).await.unwrap()["project"]["id"].as_str().unwrap().to_owned();
+    let account = st.db.account_create("codex", "Work").unwrap()["id"].as_str().unwrap().to_owned();
+    crate::dispatch(st, "secret.set", json!({"name": "reference-name", "value": "never-returned", "confirm": true})).await.unwrap();
+    // Profile, look and colour, model, effort, speed, permissions, reply style,
+    // notifications, working folder, computer and account.
+    let (error, updated) = tool(st, "retinue_call", json!({"action": "agent.update", "params": {
+        "agentId": bot, "name": "Scout II", "description": "Reads the room", "instructions": "Be brief.",
+        "color": "#112233", "look": {"shape": "circle", "seed": "seed-two", "photo": "photo-17"}, "model": "some-model", "thinking": "high",
+        "serviceTier": null, "approvalMode": "accept_edits", "notificationLevel": "muted",
+        "computerWorkplace": true, "replyIcons": true, "defaultProject": folder.to_string_lossy(), "accountId": account,
+    }})).await;
+    assert!(!error, "{updated}");
+    let stored = st.db.agent_get(&bot).unwrap();
+    assert_eq!(stored["name"], "Scout II");
+    assert_eq!(stored["description"], "Reads the room");
+    assert_eq!(stored["instructions"], "Be brief.");
+    assert_eq!(stored["color"], "#112233");
+    assert_eq!(stored["look"]["seed"], "seed-two");
+    assert_eq!(stored["look"]["photo"], "photo-17");
+    assert_eq!(stored["model"], "some-model");
+    assert_eq!(stored["thinking"], "high");
+    assert_eq!(stored["approvalMode"], "accept_edits");
+    assert_eq!(stored["notificationLevel"], "muted");
+    assert_eq!(stored["computerWorkplace"], true);
+    assert_eq!(stored["replyIcons"], true);
+    assert_eq!(stored["accountId"], account.as_str());
+    assert_eq!(crate::worktree::normalize(Path::new(stored["defaultProject"].as_str().unwrap())), crate::worktree::normalize(&folder));
+    // Team: role, project, leader, tags, hidden.
+    let (error, team) = tool(st, "retinue_call", json!({"action": "agent.team.update", "params": {"agentId": bot, "role": "CTO", "projectId": project, "leader": true, "tags": ["Backend"], "hidden": true}})).await;
+    assert!(!error, "{team}");
+    let stored = st.db.agent_get(&bot).unwrap();
+    assert_eq!((stored["role"].as_str(), stored["projectId"].as_str(), stored["leader"].as_bool(), stored["hidden"].as_bool()), (Some("CTO"), Some(project.as_str()), Some(true), Some(true)));
+    assert_eq!(stored["tags"], json!(["backend"]));
+    // Secret references attach and detach by name; a password-named environment
+    // variable is still a reference, not a value.
+    let (error, refs) = tool(st, "retinue_call", json!({"action": "agent.update", "params": {"agentId": bot, "envRefs": {"DB_PASSWORD": "reference-name"}}})).await;
+    assert!(!error, "{refs}");
+    let (_, read) = tool(st, "retinue_call", json!({"action": "agent.get", "params": {"agentId": bot}})).await;
+    assert_eq!(read["agent"]["envRefs"]["DB_PASSWORD"], "reference-name", "{read}");
+    let (error, detached) = tool(st, "retinue_call", json!({"action": "agent.update", "params": {"agentId": bot, "envRefs": {}}})).await;
+    assert!(!error, "{detached}");
+    assert!(st.db.env_refs_get(&bot).unwrap().is_empty(), "the reference is gone");
+    // The Account control's own read, at the caller's level under the owner-only family.
+    let (error, accounts) = tool(st, "retinue_call", json!({"action": "account.list", "params": {}})).await;
+    assert!(!error, "{accounts}");
+    assert!(accounts["accounts"].as_array().unwrap().iter().any(|row| row["id"] == account.as_str()), "{accounts}");
+    // Archive, restore, reorder.
+    let (error, archived) = tool(st, "retinue_call", json!({"action": "agent.delete", "params": {"agentId": second}})).await;
+    assert!(!error && archived["agent"]["archived"] == true, "{archived}");
+    let (error, restored) = tool(st, "retinue_call", json!({"action": "agent.restore", "params": {"agentId": second}})).await;
+    assert!(!error && restored["agent"]["archived"] == false, "{restored}");
+    let ids: Vec<String> = crate::dispatch(st, "agent.list", json!({"runtimeId": "ext-rt"})).await.unwrap()["agents"].as_array().unwrap().iter().filter_map(|agent| agent["id"].as_str().map(str::to_owned)).collect();
+    let mut reversed = ids.clone();
+    reversed.reverse();
+    let (error, reordered) = tool(st, "retinue_call", json!({"action": "agent.reorder", "params": {"runtimeId": "ext-rt", "agentIds": reversed}})).await;
+    assert!(!error, "{reordered}");
+    assert_eq!(reordered["agents"][0]["id"], reversed[0].as_str(), "{reordered}");
+    // Coding agent: move to a second runtime and back (no catalog is known for
+    // it, which the daemon accepts, as a failed probe always has).
+    let mut second_runtime = st.runtimes.read().await[0].clone();
+    second_runtime["id"] = json!("ext-rt-2");
+    st.db.upsert_runtime(&second_runtime).unwrap();
+    st.runtimes.write().await.push(second_runtime);
+    let (error, moved) = tool(st, "retinue_call", json!({"action": "agent.update", "params": {"agentId": bot, "runtimeId": "ext-rt-2"}})).await;
+    assert!(!error, "{moved}");
+    assert_eq!(st.db.agent_get(&bot).unwrap()["runtimeId"], "ext-rt-2");
+    let (error, back) = tool(st, "retinue_call", json!({"action": "agent.update", "params": {"agentId": bot, "runtimeId": "ext-rt"}})).await;
+    assert!(!error, "{back}");
+    assert_eq!(st.db.agent_get(&bot).unwrap()["runtimeId"], "ext-rt");
+    let _ = std::fs::remove_dir_all(&folder);
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+/// Skills on/off for the bot, memory read/write for the bot, a connector's
+/// on/off switch and the CEO's preferences, all through `retinue_call`.
+#[tokio::test]
+async fn retinue_call_runs_skills_memory_connectors_and_ceo_preferences() {
+    let c = fixture("operator", false).await;
+    let st = &c.st;
+    let bot = c.agent.clone();
+    // A skill to switch for this bot (built-ins cannot be toggled).
+    let source = temp_dir("skill-source");
+    let skill = source.join("alpha");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(skill.join("SKILL.md"), "---\nname: alpha\ndescription: Alpha skill.\n---\n\nInstructions for alpha.\n").unwrap();
+    crate::dispatch(st, "skills.import", json!({"path": skill.to_string_lossy()})).await.unwrap();
+    let (error, toggled) = tool(st, "retinue_call", json!({"action": "skills.toggle", "params": {"name": "alpha", "enabled": false, "agentId": bot}})).await;
+    assert!(!error, "{toggled}");
+    assert!(toggled["skill"]["disabledFor"].as_array().unwrap().iter().any(|id| id == bot.as_str()), "{toggled}");
+    let (error, listed) = tool(st, "retinue_call", json!({"action": "skills.forAgent", "params": {"agentId": bot}})).await;
+    assert!(!error, "{listed}");
+    assert!(!listed["skills"].as_array().unwrap().iter().any(|row| row["name"] == "alpha"), "a switched-off skill is not offered: {listed}");
+    // Switched back on, it is offered again.
+    let (error, on) = tool(st, "retinue_call", json!({"action": "skills.toggle", "params": {"name": "alpha", "enabled": true, "agentId": bot}})).await;
+    assert!(!error, "{on}");
+    let (_, listed) = tool(st, "retinue_call", json!({"action": "skills.forAgent", "params": {"agentId": bot}})).await;
+    assert!(listed["skills"].as_array().unwrap().iter().any(|row| row["name"] == "alpha"), "{listed}");
+    let _ = std::fs::remove_dir_all(&source);
+    // Memory for the bot: create, read, update.
+    let (error, created) = tool(st, "retinue_call", json!({"action": "memory.create", "params": {"scope": "blob", "scopeId": bot, "kind": "fact", "title": "Short replies", "body": "Keep answers brief."}})).await;
+    assert!(!error, "{created}");
+    let record = &created["record"];
+    let id = record["id"].as_str().unwrap().to_owned();
+    let version = record["version"].as_i64().unwrap_or(1);
+    let (error, read) = tool(st, "retinue_call", json!({"action": "memory.list", "params": {"scope": "blob", "scopeId": bot, "limit": 10}})).await;
+    assert!(!error, "{read}");
+    assert!(read["records"].as_array().unwrap().iter().any(|row| row["id"] == id.as_str()), "{read}");
+    let (error, edited) = tool(st, "retinue_call", json!({"action": "memory.update", "params": {"id": id, "expectedVersion": version, "body": "Keep answers very brief."}})).await;
+    assert!(!error, "{edited}");
+    assert_eq!(edited["record"]["body"], "Keep answers very brief.");
+    // A connector's switch (seeded row, so the test makes no network call).
+    st.db.connector_insert("conn-test", "Local test", "https://example.invalid/mcp", "none", "off").unwrap();
+    let (error, off) = tool(st, "retinue_call", json!({"action": "connector.update", "params": {"id": "conn-test", "enabled": false}})).await;
+    assert!(!error, "{off}");
+    assert_eq!(off["connector"]["enabled"], false, "{off}");
+    // The CEO's preferences: a fact, then the playbook and a revert.
+    let (error, fact) = tool(st, "retinue_call", json!({"action": "manager.profile.set", "params": {"category": "identity", "key": "language", "value": "British English", "locked": true}})).await;
+    assert!(!error, "{fact}");
+    assert_eq!(fact["fact"]["value"], "British English");
+    let fact_id = fact["fact"]["id"].as_str().unwrap().to_owned();
+    let (error, deleted) = tool(st, "retinue_call", json!({"action": "manager.profile.delete", "params": {"id": fact_id}})).await;
+    assert!(!error && deleted["deleted"] == true, "{deleted}");
+    let (error, first) = tool(st, "retinue_call", json!({"action": "manager.playbook.set", "params": {"text": "Keep the team small."}})).await;
+    assert!(!error, "{first}");
+    let first_version = first["playbook"]["version"].as_i64().unwrap();
+    let (error, second) = tool(st, "retinue_call", json!({"action": "manager.playbook.set", "params": {"text": "Keep the team small, and ask first."}})).await;
+    assert!(!error, "{second}");
+    let (error, reverted) = tool(st, "retinue_call", json!({"action": "manager.playbook.revert", "params": {"version": first_version}})).await;
+    assert!(!error, "{reverted}");
+    assert!(reverted["playbook"]["version"].as_i64().unwrap() > first_version, "{reverted}");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+/// The purge card names the employee, deletes nothing until the owner approves,
+/// and then removes it through the same `agent.purge` the window calls.
+#[tokio::test]
+async fn retinue_call_purges_an_employee_only_after_the_owner_approves() {
+    let c = fixture("operator", false).await;
+    let st = &c.st;
+    let doomed = make_test_bot(st, "Doomed").await;
+    // The card needs a conversation to appear in; it is not the doomed bot's.
+    let home = conversation(st, &c.agent, "Card home").await;
+    let (error, pending) = tool(st, "retinue_call", json!({"action": "agent.purge", "params": {"agentId": doomed}})).await;
+    assert!(!error, "{pending}");
+    assert_eq!(pending["status"], "pending_approval", "{pending}");
+    assert!(pending["title"].as_str().unwrap().contains("Permanently delete the employee \"Doomed\""), "{pending}");
+    assert!(st.db.agent_get(&doomed).is_ok(), "nothing is deleted before the owner answers");
+    let id = pending["proposalId"].as_str().unwrap().to_owned();
+    let card = st.db.proposal_get(&id).unwrap();
+    assert_eq!(card["kind"], "agent_call");
+    assert_eq!(card["sessionId"], json!(home));
+    let decided = crate::dispatch(st, "proposal.decide", json!({"id": id, "decision": "approve"})).await.unwrap();
+    assert_eq!(decided["result"]["deleted"], true, "{decided}");
+    assert!(st.db.agent_get(&doomed).is_err(), "the approved card purged the employee");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+/// A locked employee refuses every settings change through both paths; the lock
+/// itself can be lifted through `retinue_call`.
+#[tokio::test]
+async fn a_locked_employee_refuses_both_paths_until_it_is_unlocked() {
+    let c = fixture("operator", false).await;
+    let st = &c.st;
+    let bot = c.agent.clone();
+    let (error, locked) = tool(st, "retinue_call", json!({"action": "agent.lock.set", "params": {"agentId": bot, "locked": true}})).await;
+    assert!(!error && locked["agent"]["locked"] == true, "{locked}");
+    for (action, params) in [
+        ("agent.update", json!({"agentId": bot, "name": "Nope"})),
+        ("agent.team.update", json!({"agentId": bot, "role": "Nope"})),
+        ("agent.delete", json!({"agentId": bot})),
+        ("agent.purge", json!({"agentId": bot})),
+    ] {
+        let (error, message) = tool(st, "retinue_call", json!({"action": action, "params": params})).await;
+        assert!(error, "{action} must be refused on a locked employee");
+        assert!(message.as_str().unwrap().to_lowercase().contains("locked"), "{action}: {message}");
+    }
+    let (error, message) = tool(st, "update_bot", json!({"botId": bot, "name": "Nope"})).await;
+    assert!(error && message.as_str().unwrap().to_lowercase().contains("locked"), "update_bot: {message}");
+    assert_eq!(st.db.agent_get(&bot).unwrap()["name"], "Scout", "nothing was written");
+    let (error, unlocked) = tool(st, "retinue_call", json!({"action": "agent.lock.set", "params": {"agentId": bot, "locked": false}})).await;
+    assert!(!error && unlocked["agent"]["locked"] == false, "{unlocked}");
+    let (error, renamed) = tool(st, "retinue_call", json!({"action": "agent.update", "params": {"agentId": bot, "name": "Scout Again"}})).await;
+    assert!(!error, "{renamed}");
+    assert_eq!(st.db.agent_get(&bot).unwrap()["name"], "Scout Again");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+/// Archiving a busy employee is the window's behaviour: the row leaves the
+/// sidebar at once, its conversations stay, and the running turn is not killed.
+#[tokio::test]
+async fn archiving_a_busy_employee_archives_it_like_the_window() {
+    let c = fixture("operator", true).await;
+    let st = &c.st;
+    let (error, sent) = tool(st, "send_message", json!({"botId": c.agent, "text": "Start a long job", "newConversation": true})).await;
+    assert!(!error, "{sent}");
+    let session = sent["sessionId"].as_str().unwrap().to_owned();
+    assert_eq!(sent["turnStarted"], true, "the turn is live");
+    let (error, archived) = tool(st, "retinue_call", json!({"action": "agent.delete", "params": {"agentId": c.agent}})).await;
+    assert!(!error, "{archived}");
+    assert_eq!(archived["agent"]["archived"], true);
+    assert!(st.db.session_detail(&session).is_ok(), "the conversation stays");
+    assert!(st.active_turns.lock().await.contains_key(&session), "the running turn is not killed");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+/// `update_bot` accepts every field the editor saves: the look, the account, the
+/// secret references by name, the computer switch, the editor's own spellings
+/// and the team placement, with the lock and the catalog checks still applied.
+#[tokio::test]
+async fn update_bot_changes_every_editor_field() {
+    let c = fixture("operator", false).await;
+    let st = &c.st;
+    let account = st.db.account_create("codex", "Work").unwrap()["id"].as_str().unwrap().to_owned();
+    crate::dispatch(st, "secret.set", json!({"name": "reference-name", "value": "never-returned", "confirm": true})).await.unwrap();
+    let folder = temp_dir("editor-folder");
+    let project = crate::dispatch(st, "project.create", json!({"name": "Team", "path": folder.to_string_lossy()})).await.unwrap()["project"]["id"].as_str().unwrap().to_owned();
+    let (error, bot) = tool(st, "update_bot", json!({
+        "botId": c.agent, "name": "Scout Two", "look": {"shape": "circle", "seed": "seed-f"}, "color": "#445566",
+        "thinking": "high", "notificationLevel": "muted", "replyIcons": true, "computerWorkplace": true,
+        "accountId": account, "envRefs": {"DB_PASSWORD": "reference-name"}, "defaultProject": folder.to_string_lossy(),
+        "projectId": project, "leader": true,
+    })).await;
+    assert!(!error, "{bot}");
+    let stored = st.db.agent_get(&c.agent).unwrap();
+    assert_eq!((stored["name"].as_str(), stored["color"].as_str(), stored["thinking"].as_str()), (Some("Scout Two"), Some("#445566"), Some("high")));
+    assert_eq!((stored["look"]["seed"].as_str(), stored["notificationLevel"].as_str()), (Some("seed-f"), Some("muted")));
+    assert_eq!((stored["replyIcons"].as_bool(), stored["computerWorkplace"].as_bool()), (Some(true), Some(true)));
+    assert_eq!(stored["accountId"], account.as_str());
+    assert_eq!(stored["projectId"], project.as_str());
+    assert_eq!(stored["leader"], true);
+    assert_eq!(crate::worktree::normalize(Path::new(stored["defaultProject"].as_str().unwrap())), crate::worktree::normalize(&folder));
+    assert_eq!(st.db.env_refs_get(&c.agent).unwrap().get("DB_PASSWORD").map(String::as_str), Some("reference-name"));
+    // `effort` and `thinking` are one field; two folder spellings are refused.
+    let (error, message) = tool(st, "update_bot", json!({"botId": c.agent, "effort": "low", "thinking": "high"})).await;
+    assert!(error && message.as_str().unwrap().contains("not both"), "{message}");
+    let (error, _) = tool(st, "update_bot", json!({"botId": c.agent, "projectPath": folder.to_string_lossy(), "projectId": project})).await;
+    assert!(error, "projectPath and projectId are two placements");
+    let (error, cleared) = tool(st, "update_bot", json!({"botId": c.agent, "accountId": null, "envRefs": {}, "leader": false})).await;
+    assert!(!error, "{cleared}");
+    let stored = st.db.agent_get(&c.agent).unwrap();
+    assert!(stored["accountId"].is_null(), "a null account is the default account: {stored}");
+    assert_eq!(stored["leader"], false);
+    assert!(st.db.env_refs_get(&c.agent).unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(&folder);
     let _ = std::fs::remove_dir_all(&c.dir);
 }

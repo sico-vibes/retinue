@@ -653,23 +653,31 @@ fn catalog() -> Vec<(Tier, Value)> {
         entry(Operator, "machine_remote_status", "A linked machine's Remote settings: whether Remote is on, the method, the port and how many devices are paired.", schema(json!({"machineId": id("From list_machines.")}), &["machineId"])),
         entry(Viewer, "diagnose_machines", "One report per linked machine - reachability, the live socket, tier, version and OS, and what it refuses with the plain sentence - for diagnosing a link without the window.", schema(json!({}), &[])),
         entry(Operator, "create_bot", "Creates a bot. Use list_runtimes for the runtime and model; the bot works in projectPath. Its permission mode is ask unless you pass auto.", schema(json!({"name": id("The bot's name, up to 60 characters."), "runtimeId": id("From list_runtimes."), "model": id("A model id from list_runtimes."), "effort": id("An effort the model offers."), "projectPath": id("The folder the bot works in."), "role": id("A short role, up to 40 characters."), "approvalMode": {"type": "string", "enum": ["ask", "auto", "accept_edits"], "description": "How the bot asks before acting (default ask). accept_edits allows file edits and reads in the project and asks for everything else."}, "replyIcons": {"type": "boolean", "description": "Let the bot mark table cells, list items and status words with an emoji or a Lucide icon (default false)."}}), &["name", "runtimeId", "model", "projectPath"])),
-        entry(Operator, "update_bot", "Changes a bot's settings. Pass only what changes. Use list_runtimes for runtimes, models and efforts. A locked bot can't be changed.", schema(json!({
+        entry(Operator, "update_bot", "Changes a bot's settings. Pass only what changes. Use list_runtimes for runtimes, models and efforts, and list_bots plus agent.get for its look, account and secret references. A locked bot can't be changed; unlock it with retinue_call agent.lock.set first. The editor's own spellings (thinking, defaultProject) are accepted too.", schema(json!({
             "botId": id("The bot, from list_bots."),
             "name": {"type": "string", "maxLength": 60, "description": "The bot's name."},
             "role": {"type": "string", "maxLength": 40, "description": "A short role; an empty text clears it."},
             "description": id("What the bot is for."),
             "instructions": {"type": "string", "maxLength": 20000, "description": "The bot's standing instructions."},
-            "color": id("The bot's colour."),
+            "color": id("The bot's colour, a named swatch or #RRGGBB."),
+            "look": {"type": "object", "description": "The bot's picture and shape, as agent.get returns it: {shape, seed, photo?, art?}. A stock photo is unique to one bot."},
             "runtimeId": id("From list_runtimes."),
             "model": id("A model id from list_runtimes."),
             "effort": id("An effort the model offers."),
+            "thinking": id("The editor's name for effort; pass one of the two."),
             "serviceTier": {"type": ["string", "null"], "description": "A speed tier the model offers, or null for the default."},
             "approvalMode": {"type": "string", "enum": ["ask", "auto", "accept_edits"], "description": "How the bot asks before acting. accept_edits allows file edits and reads in the project and asks for everything else."},
             "projectPath": {"type": ["string", "null"], "description": "The folder the bot works in, or null for no default project."},
+            "defaultProject": {"type": ["string", "null"], "description": "The editor's name for projectPath; pass one of the two."},
+            "projectId": {"type": ["string", "null"], "description": "The team project, from project.list, or null for Unassigned. Pass it instead of a folder."},
+            "leader": {"type": "boolean", "description": "Make this bot its team's leader."},
             "tags": {"type": "array", "maxItems": 8, "items": {"type": "string", "minLength": 1, "maxLength": 24}, "description": "Routing tags; they replace the current set."},
             "hidden": {"type": "boolean", "description": "Hide the bot from the sidebar."},
-            "notificationLevel": {"type": ["string", "null"], "description": "The bot's notification level, or null for the default."},
+            "notificationLevel": {"type": ["string", "null"], "enum": ["all", "input", "muted", null], "description": "The bot's notification level, or null for the default."},
             "replyIcons": {"type": "boolean", "description": "Let the bot mark table cells, list items and status words with an emoji or a Lucide icon."},
+            "computerWorkplace": {"type": "boolean", "description": "Have new conversations work on the linked computer."},
+            "accountId": {"type": ["string", "null"], "description": "A signed-in account folder from account.list for this bot's provider, or null for the default."},
+            "envRefs": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Environment names mapped to existing secret names (never values), replacing the current set."},
         }), &["botId"])),
         entry(Operator, "answer_approval", "Allows or denies one waiting approval from list_approvals.", schema(json!({"approvalId": id("From list_approvals."), "decision": {"type": "string", "enum": ["allow", "deny"]}}), &["approvalId", "decision"])),
     ]
@@ -909,6 +917,9 @@ fn credential_field(value: &Value, depth: usize) -> Option<String> {
     match value {
         Value::Object(map) => {
             for (key, entry) in map {
+                // `envRefs` maps an environment name to an existing secret's
+                // *name*, so `DB_PASSWORD: "prod-db"` is a reference, not a value.
+                if key.eq_ignore_ascii_case("envRefs") { continue; }
                 if credential_key(key) { return Some(key.clone()); }
                 if let Some(found) = credential_field(entry, depth + 1) { return Some(found); }
             }
@@ -1031,6 +1042,24 @@ async fn retinue_call_inner(st: &AppState, tier: Tier, args: &Value) -> Result<V
         return Err(agent_refusal(&format!(
             "The \"{field}\" field is a credential value, and a value never passes through an agent. The owner adds it at the desktop, or attaches an existing secret by name."
         )));
+    }
+    // The employee editor's fields are the employee's own; these belong to the
+    // app's structure, and `update_bot` refuses them for the same reason.
+    if matches!(action, "agent.create" | "agent.update") {
+        for key in ["systemRole", "customArgs", "customEnv", "locked", "archived", "sortOrder", "parentAgentId", "presetId", "defaultFor"] {
+            if params.get(key).is_some() {
+                return Err(agent_refusal(&format!("The \"{key}\" field stays with the owner; the employee editor and update_bot do not change it.")));
+            }
+        }
+    }
+    // A locked employee refuses a purge before the owner is even asked: the card
+    // would only fail on approval.
+    if action == "agent.purge" {
+        if let Some(id) = params["agentId"].as_str() {
+            if st.db.agent_get(id).is_ok_and(|agent| crate::bot_is_locked(&agent)) {
+                return Err(crate::locked_bot_error());
+            }
+        }
     }
     if row.asks_first() {
         let avoid_agent = (action == "agent.purge").then(|| params["agentId"].as_str()).flatten();
@@ -2046,8 +2075,16 @@ async fn create_bot(st: &AppState, args: &Value) -> ToolResult {
     Ok(bot_view(st, &agent, &runtimes, &HashSet::new()))
 }
 
-/// The settings `update_bot` may change (`botId` names the bot).
-const UPDATE_KEYS: [&str; 16] = ["botId", "name", "role", "description", "instructions", "color", "runtimeId", "model", "effort", "serviceTier", "approvalMode", "projectPath", "tags", "hidden", "notificationLevel", "replyIcons"];
+/// The settings `update_bot` may change (`botId` names the bot). It is the whole
+/// employee editor: profile, look, model and effort, permissions, reply style,
+/// notifications, the working folder, the computer switch, the team placement,
+/// the signed-in account and secret references (names only). `thinking` and
+/// `defaultProject` are the editor's own spellings of `effort` and `projectPath`.
+const UPDATE_KEYS: [&str; 24] = [
+    "botId", "name", "role", "description", "instructions", "color", "look", "runtimeId", "model", "effort", "thinking",
+    "serviceTier", "approvalMode", "projectPath", "defaultProject", "projectId", "leader", "tags", "hidden", "notificationLevel",
+    "replyIcons", "computerWorkplace", "accountId", "envRefs",
+];
 
 /// A text setting that is absent, or a string of at most `max` characters.
 fn text_field<'a>(args: &'a Value, key: &str, max: usize, allow_empty: bool) -> Result<Option<&'a str>, String> {
@@ -2084,10 +2121,37 @@ async fn update_bot(st: &AppState, args: &Value) -> ToolResult {
     for key in ["color", "runtimeId", "model"] {
         if let Some(text) = text_field(args, key, 200, false)? { fields[key] = json!(text); }
     }
-    if let Some(effort) = text_field(args, "effort", 200, false)? { fields["thinking"] = json!(effort); }
+    // `thinking` is the editor's spelling; `effort` the tool's. One of them.
+    if args.get("effort").is_some() && args.get("thinking").is_some() { return Err("Pass effort or thinking, not both.".to_owned()); }
+    let effort = match text_field(args, "effort", 200, false)? {
+        Some(effort) => Some(effort),
+        None => text_field(args, "thinking", 200, false)?,
+    };
+    if let Some(effort) = effort { fields["thinking"] = json!(effort); }
     for key in ["serviceTier", "notificationLevel"] {
         if let Some(value) = text_or_null(args, key)? { fields[key] = value; }
     }
+    if let Some(account) = text_or_null(args, "accountId")? { fields["accountId"] = account; }
+    if let Some(computer) = args.get("computerWorkplace") {
+        fields["computerWorkplace"] = json!(computer.as_bool().ok_or("computerWorkplace must be true or false.")?);
+    }
+    // The look is the editor's picture and shape (`{photo, shape, seed, ...}`);
+    // the daemon validates its fields and a stock portrait is unique.
+    if let Some(look) = args.get("look") {
+        if !look.is_object() && !look.is_null() { return Err("look must be an object (the employee's picture and shape).".to_owned()); }
+        if look.to_string().len() > 200_000 { return Err("look is too large.".to_owned()); }
+        fields["look"] = look.clone();
+    }
+    // Environment references are names only: `{ENV_NAME: "secret name"}`. The
+    // daemon resolves each name and refuses one that does not exist.
+    if let Some(refs) = args.get("envRefs") {
+        if !refs.is_object() && !refs.is_null() { return Err("envRefs must be an object of environment names and secret names.".to_owned()); }
+        if refs.as_object().is_some_and(|object| object.values().any(|value| value.as_str().is_none_or(str::is_empty))) {
+            return Err("Each envRefs value must be an existing secret's name.".to_owned());
+        }
+        fields["envRefs"] = refs.clone();
+    }
+    if let Some(leader) = args.get("leader") { team["leader"] = json!(leader.as_bool().ok_or("leader must be true or false.")?); }
     if let Some(mode) = text_field(args, "approvalMode", 20, false)? { check_mode(st, mode)?; fields["approvalMode"] = json!(mode); }
     if let Some(tags) = args.get("tags") {
         let items = tags.as_array().filter(|items| items.len() <= 8).ok_or("tags must be a list of up to 8 words.")?;
@@ -2096,19 +2160,41 @@ async fn update_bot(st: &AppState, args: &Value) -> ToolResult {
     }
     if let Some(hidden) = args.get("hidden") { team["hidden"] = json!(hidden.as_bool().ok_or("hidden must be true or false.")?); }
     if let Some(icons) = args.get("replyIcons") { fields["replyIcons"] = json!(icons.as_bool().ok_or("replyIcons must be true or false.")?); }
+    // The working folder, in the editor's spelling: a column on the bot, and the
+    // window saves whatever folder text the owner typed.
+    if args.get("projectPath").is_some() && args.get("defaultProject").is_some() { return Err("Pass projectPath or defaultProject, not both.".to_owned()); }
+    if let Some(project) = args.get("defaultProject") {
+        if project.is_null() {
+            fields["defaultProject"] = Value::Null;
+        } else {
+            text_field(args, "defaultProject", 1000, false)?;
+            fields["defaultProject"] = project.clone();
+        }
+    }
+    // `projectPath` is the tool's older spelling: an existing folder that also
+    // places the bot in the project at that folder. `projectId` places it directly.
+    if args.get("projectPath").is_some() && args.get("projectId").is_some() { return Err("Pass projectPath or projectId, not both.".to_owned()); }
     let folder = match args.get("projectPath") {
         None => None,
         Some(Value::Null) => Some(None),
         Some(_) => {
-            // The field check keeps the length rule; the folder itself is taken in
-            // one native form.
             text_field(args, "projectPath", 1000, false)?;
             let folder = folder_arg(args, "projectPath").unwrap_or_default();
             if !Path::new(&folder).is_dir() { return Err("projectPath must be an existing folder.".to_owned()); }
             Some(Some(folder))
         }
     };
-    if agent["systemRole"] == "manager" && matches!(folder, Some(Some(_))) { return Err("The CEO works across every project".to_owned()); }
+    if agent["systemRole"] == "manager" && (matches!(folder, Some(Some(_))) || args.get("projectId").is_some_and(|project| !project.is_null())) {
+        return Err("The CEO works across every project".to_owned());
+    }
+    // The team project by id (the editor's control); the daemon checks it exists.
+    if let Some(project) = args.get("projectId") {
+        match project {
+            Value::Null => team["projectId"] = Value::Null,
+            Value::String(id) if !id.trim().is_empty() => team["projectId"] = json!(id.trim()),
+            _ => return Err("projectId must be a project id or null.".to_owned()),
+        }
+    }
     // The coding-agent settings first (model and effort checks, the lock check and the change event apply); if that fails, nothing else is written.
     if fields.as_object().is_some_and(|object| object.len() > 1) {
         crate::dispatch(st, "agent.update", fields).await.map_err(fail)?;

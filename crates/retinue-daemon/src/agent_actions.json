@@ -1989,6 +1989,12 @@
       "status": "allowed",
       "level": "owner",
       "why": "The terminal is a shell as the owner on this computer; an owner-granted agent may open, list, type in, resize or close one, and none of these returns the screen."
+    },
+    {
+      "method": "account.list",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Lists the owner's signed-in account folders by provider and name, so an employee can be placed on one; it carries no credential."
     }
   ]
 }

@@ -64,6 +64,56 @@ Each row is marked `excluded` in the table, so the parity test enforces it.
 ### 6. Every call is recorded, content-free
 Each `retinue_call` adds a line to the existing external activity list: client, action, success or refusal, duration. No parameter values and no message text. This is how the owner sees what the CEO did.
 
+## Phase 2 inventory (14 December 2026)
+
+Every control the employee editor, its row menu and the CEO page write, with the RPC behind it, the row in `crates/retinue-daemon/src/agent_actions.json` and the test that drives it through `retinue_call` (or the friendly tool where noted). Levels are the row's level; "editor" means the control is part of the employee's own page.
+
+| Control (where) | RPC | Action row (level) | Test |
+|---|---|---|---|
+| Profile photo: a portrait, an upload, or none (Look) | `agent.update {look.photo}` | `agent.update` (operator) | `retinue_call_runs_every_employee_editor_control` |
+| Shape, art, colour (Look) | `agent.update {look, color}` | `agent.update` (operator) | same |
+| Name, description, instructions (Profile / Model) | `agent.update {name, description, instructions}` | `agent.update` (operator) | same |
+| Role (Team) | `agent.team.update {role}` | `agent.team.update` (operator) | same |
+| Team project (Team) | `agent.team.update {projectId}` | `agent.team.update` (operator) | same |
+| Team leader (Team) | `agent.team.update {leader}` | `agent.team.update` (operator) | same |
+| Tags (row menu) | `agent.team.update {tags}` | `agent.team.update` (operator) | same |
+| Hide / show in sidebar (row menu) | `agent.team.update {hidden}` | `agent.team.update` (operator) | same |
+| Coding agent (Model) | `agent.update {runtimeId}` | `agent.update` (operator) | same |
+| Model, thinking, speed (Model) | `agent.update {model, thinking, serviceTier}` | `agent.update` (operator) | same |
+| Working folder (Model) | `agent.update {defaultProject}` | `agent.update` (operator) | same |
+| Works on the computer (Model) | `agent.update {computerWorkplace}` | `agent.update` (operator) | same |
+| Approval mode (Permissions) | `agent.update {approvalMode}` | `agent.update` (operator) | same; `bypass` follows the owner's Full-access switch |
+| Icons and emoji (Reply style) | `agent.update {replyIcons}` | `agent.update` (operator) | same |
+| Notify me (Notifications) | `agent.update {notificationLevel}` | `agent.update` (operator) | same |
+| Account (Account and secrets) | `account.list` then `agent.update {accountId}` | `account.list` (viewer, a concrete row under the owner-only `account.*` family); `agent.update` (operator) | same |
+| Secret references, read (Account and secrets) | `agent.get {envRefs}` | `agent.get` (viewer) | same |
+| Attach an existing secret by name / remove one | `agent.update {envRefs}` | `agent.update` (operator) | same; a value is never passed, and `envRefs` is exempt from the credential-key scan because its values are names |
+| Skill on/off for the bot (Skills) | `skills.list`, `settings.get`, `skills.toggle {name, enabled, agentId}` | `skills.list` (viewer), `skills.toggle` (operator) | `retinue_call_runs_skills_memory_connectors_and_ceo_preferences`; built-in skills cannot be toggled, as for the window |
+| Memory notes, read (Memory group) | `memory.list {scope:"blob", scopeId}` | `memory.list` (viewer) | same |
+| Memory write (Settings › Memory, per bot) | `memory.create`, `memory.update`, `memory.delete`, `memory.restore` | operator | same (create, list, update) |
+| Connector on/off and its switches (Settings › Connectors) | `connector.update {enabled, unattended, name}` | `connector.*` (operator) | same (the row's switch); a connector is global, not per employee |
+| Connector tools and approval rules | `connector.tools`, `connector.tool.rule` | operator | not in the employee page; rows are allowed and tested by the phase-4 walk |
+| Archive (row menu, editor footer) | `agent.delete` | operator | same; `archiving_a_busy_employee_archives_it_like_the_window` |
+| Restore (Archived employees) | `agent.restore` | operator | same |
+| Delete employee for good (row menu) | `agent.purge {confirm:true}` | operator, `confirm: "deletion"` | `retinue_call_purges_an_employee_only_after_the_owner_approves` |
+| Lock / unlock (row menu) | `agent.lock.set` | operator | `a_locked_employee_refuses_both_paths_until_it_is_unlocked` |
+| Rename (row menu) | `agent.update {name}` | operator | `retinue_call_runs_every_employee_editor_control` |
+| Move to a project (row menu drag) | `agent.team.update {projectId}` | operator | same |
+| Reorder (row menu / drag) | `agent.reorder {runtimeId, agentIds}` | operator | same |
+| Duplicate (row menu) | `agent.create` with `duplicateParams` | operator | `external_create_bot_goes_through_validation_and_defaults_to_ask`; the copy's `customArgs`/`customEnv`/`maxConcurrency` are owner-only fields and are not carried by an agent |
+| CEO facts: list, add/edit/lock, delete (Settings › Manager) | `manager.profile.list`, `manager.profile.set`, `manager.profile.delete` | viewer / operator / operator | `retinue_call_runs_skills_memory_connectors_and_ceo_preferences` |
+| CEO playbook: read, edit, restore a version | `manager.playbook.get`, `.history`, `.set`, `.revert` | viewer / viewer / operator / operator | same (set and revert) |
+| CEO troubleshoot | `manager.troubleshoot` | operator | phase-1 row walk |
+| CEO channel settings | none: chat apps are a Settings page, not a per-CEO control | `channel.*` (owner) | not applicable |
+
+**Read-only in the editor, so no agent write exists.** The Technical details card shows concurrency (a stored per-bot cap that is no longer enforced), the last applied execution snapshot (`exec.snapshot.latest`, a session read) and notes that custom arguments are not accepted and custom environment values are limited to `LANG`, `LC_ALL`, `TZ`, `NO_COLOR` and `TERM`. The editor never saves a custom argument or environment value; `customArgs`/`customEnv` stay the owner's, refused by `update_bot` and by `retinue_call` on `agent.create`/`agent.update`. Environment *references* (`envRefs`, names only) are the exposed path.
+
+**Locked employees.** The lock refuses every settings change through both paths: `agent.update`, `agent.team.update` (a project, role, leader or tag change), `agent.delete`, `agent.restore`, `agent.purge` (the card is not even posted) and `update_bot`. Layout the window still allows on a locked employee stays open, as it does in the sidebar: `agent.team.update {hidden}`, `agent.reorder`, and the pins, which are window state. `agent.lock.set` is the one write a locked employee accepts, so it can be unlocked.
+
+**Archiving a busy employee** is what the window does: `agent.delete` archives the row at once, its conversations are kept, and a running turn is not killed (it finishes and the conversation stays archived). The window's archive button is not disabled while a turn runs, and the daemon's `agent_archive` does not check busy state either. Permanent deletion (`agent.purge`) is different: it refuses while any of the employee's conversations is starting, working, cancelling or waiting for approval, with the same conflict the window shows.
+
+**Friendly tools.** `update_bot` now accepts every field the editor saves, in the editor's spelling as well as the tool's: `look`, `accountId`, `envRefs` (names only), `computerWorkplace`, `defaultProject`, `projectId`, `leader`, and `thinking` as the editor's name for `effort`. It still refuses `customArgs`, `customEnv`, `locked`, `systemRole`, `archived`, `presetId`, `defaultFor`, `sortOrder` and `parentAgentId`, keeps the locked-bot refusal, and goes through the same `agent.update`/`agent.team.update` handlers, so `normalize_model_fields` and `validate_agent_catalog_against` (the daemon's catalog checks; there is no function named `check_requested_options`) apply unchanged. No `archive_bot`/`restore_bot` tool was added: `retinue_actions {query:"archive"}` finds `agent.delete` ("Archives a bot, which is reversible with agent.restore") and `agent.restore`, and the two friendly tools would take two permanent places in every agent's tool list for a rare action.
+
 ## Phases
 
 | Phase | Work | Done when |
