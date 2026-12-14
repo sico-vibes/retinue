@@ -6,7 +6,7 @@ import { IconRegion } from './icons/IconRegion'
 import { ICON_PACK_KEY, ICON_PACK_NAV_KEY } from './icons/iconPackIds'
 import { hydrateIconPack } from './icons/iconPackState'
 import { agentForProvider } from './ProfessionalSidebar'
-import { ArrowLeft, KeyRound, Users, LayoutList, ArrowDown, Download, UserPlus, Stethoscope, Cable, Clock, Split, SquareTerminal, ListChecks, ListPlus, ArrowUp, ArrowUpRight, ChevronDown, CircleAlert, ClipboardCopy, Code2, FileDown, FileText, FolderOpen, FolderInput, FolderPlus, Hash, Import, Gauge, GitPullRequest, LoaderCircle, MoreHorizontal, PanelLeft, PanelLeftClose, PanelRight, Paperclip, Plus, RefreshCw, RotateCw, Settings2, ShieldAlert, Square, SquarePen, Terminal, X, BriefcaseBusiness } from 'lucide-react'
+import { ArrowLeft, KeyRound, Users, LayoutList, ArrowDown, Download, UserPlus, Stethoscope, Cable, Clock, Split, SquareTerminal, ListChecks, ListPlus, ArrowUp, ArrowUpRight, ChevronDown, CircleAlert, ClipboardCopy, Code2, FileDown, FileCode2, FileText, FolderOpen, FolderInput, FolderPlus, Hash, Import, Gauge, GitPullRequest, LoaderCircle, MoreHorizontal, PanelLeft, PanelLeftClose, PanelRight, Paperclip, Plus, RefreshCw, RotateCw, Settings2, ShieldAlert, Square, SquarePen, Terminal, X, BriefcaseBusiness } from 'lucide-react'
 import { outsideSender } from './messageOrigin'
 import { agentLook, SHAPE_LABELS, type BlobLook } from '../blob/look'
 import { MAX_COMPANION_PEERS } from '../blob/companionLayout'
@@ -78,6 +78,7 @@ import { parseExecSnapshot } from '../executionContract'
 import { friendlyErrorText, queueErrorText } from './errorCopy'
 import { changedFields, createDraft, createParams, daemonCodeOf, draftFromAgent, teamParams, duplicateParams, executionFromAgent, isAgentDirty, messageForDaemonCode, updateParams, validateAgentDraft, type AgentDraft } from './agentForm'
 import { activeAgents, agentSessions, agentsForRuntime, duplicateAgentName, legacySessions, nextAgentAfterArchive, placeAgentOrder, projectGroups, reorderAgentInProject, runtimeUsable, sessionDisplayTitle, sessionSelectionTarget } from './rosterSelectors'
+import { conversationHtml } from './conversationHtml'
 import { conversationMarkdown } from './conversationMarkdown'
 import { parseSharedBlob, type SharedBlob } from './blobShare'
 import { ApprovalPill } from './approvalUi'
@@ -92,7 +93,8 @@ import { ProviderLogo, RuntimeMark } from './providerBrand'
 import { useClock } from './useClock'
 import { useDialogAccessibility, useDialogEntered } from './dialogFocus'
 import { initialiseSeen, isUnread, markSeen, unreadNeedsApproval, type SeenSessions } from './sessionSeen'
-import { notificationAllowed, notificationForTransition } from './notificationTransitions'
+import { describeAsk, notificationAllowed, notificationForTransition } from './notificationTransitions'
+import { MUTED_PROJECTS_SETTING, isProjectMuted, muteUntil, normalizeMutedProjects, withMute, type MuteChoice, type MutedProjects } from './projectMute'
 import { presentedSessionState } from './sessionOutcome'
 import { flashMainWindow, sendDesktopNotification } from '../desktopIntegrations'
 import { invokeNative, listenNative } from '../transport/nativeBridge'
@@ -455,6 +457,7 @@ export function App() {
   const seenLoaded = useRef(false)
   const [notificationsEnabled, setNotificationsEnabled] = useState(true)
   const [notificationSettingLoaded, setNotificationSettingLoaded] = useState(false)
+  const [mutedProjects, setMutedProjects] = useState<MutedProjects>({})
   const notificationStates = useRef<Map<string, string>>(new Map())
   const notificationStatesBooted = useRef(false)
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null)
@@ -721,6 +724,7 @@ export function App() {
       if (!active) return
       const values = result.settings && typeof result.settings === 'object' ? result.settings as Record<string, unknown> : result
       setNotificationsEnabled(values['notifications.enabled'] !== false)
+      setMutedProjects(normalizeMutedProjects(values[MUTED_PROJECTS_SETTING]))
       setNotificationSettingLoaded(true)
     }).catch(() => { if (active) setNotificationSettingLoaded(true) })
     let unlisten: (() => void) | undefined
@@ -817,6 +821,7 @@ export function App() {
   // Remember every conversation's blob, so a removed id can still be traced to its owner.
   for (const session of sessions) sessionOwnersRef.current.set(session.id, session.agentId ?? null)
   const sessionMessages = selectedSession?.messages ?? selectedSession?.turns?.flatMap((turn) => Array.isArray(turn.messages) ? turn.messages : []) ?? selectedSession?.events ?? []
+  const lastUserMessageId = (() => { for (let index = sessionMessages.length - 1; index >= 0; index -= 1) { const item = sessionMessages[index] as Record<string, unknown>; if (item?.role === 'user' && (item.meta as Record<string, unknown> | undefined)?.kind !== 'empty_turn_continuation' && (item.meta as Record<string, unknown> | undefined)?.kind !== 'auto_retry') return typeof item.id === 'string' ? item.id : null } return null })()
   /**
    * The page before the oldest message the window holds, when the daemon said
    * there is one (December 2026, after T3 Code numbers 48472 and 48506). One
@@ -989,12 +994,20 @@ export function App() {
       if (!notification || mainAttention) continue
       const agent = agents.find((item) => item.id === session.agentId)
       if (!notificationAllowed(agent?.notificationLevel, notification.state)) continue
+      if (isProjectMuted(mutedProjects, typeof session.projectId === 'string' ? session.projectId : null)) continue
       const name = agent?.name ?? labelize(session.provider, entityNoun(themeStyle(), { capital: true }))
       const title = formatUnknownSafe(session.title, 'Conversation')
-      if (notificationsEnabled) void sendDesktopNotification(name, notification.body(title)).catch(() => undefined)
+      const ask = notification.state === 'approval' ? describeAsk((snapshot?.permissions ?? []).find((permission) => permission.sessionId === session.id)) : undefined
+      if (notificationsEnabled) void sendDesktopNotification(name, notification.body(title, ask)).catch(() => undefined)
       if (notification.state === 'approval') void flashMainWindow().catch(() => undefined)
     }
-  }, [snapshot, sessions, agents, companion, notificationSettingLoaded, notificationsEnabled, mainAttention])
+  }, [snapshot, sessions, agents, companion, notificationSettingLoaded, notificationsEnabled, mainAttention, mutedProjects])
+  const muteProject = (projectId: string, choice: MuteChoice | null) => {
+    const next = withMute(mutedProjects, projectId, choice ? muteUntil(choice) : null)
+    const previous = mutedProjects
+    setMutedProjects(next)
+    void rpc('settings.set', { key: MUTED_PROJECTS_SETTING, value: next }).catch((reason) => { setMutedProjects(previous); setError(`Could not change this project's notifications. ${messageOf(reason)}`) })
+  }
   const unreadSessionIds = new Set(sessions.filter((session) => isUnread(session, seenSessions) && !(mainAttention && session.id === selectedSession?.id)).map((session) => session.id))
   const approvalSessionIds = useMemo(() => new Set([
     ...sessions.filter((session) => unreadNeedsApproval(session, seenSessions)).map((session) => session.id),
@@ -1431,7 +1444,7 @@ export function App() {
     const ownerUserCount = sessionMessages.filter((message) => {
       if (!isUserMessage(message)) return false
       const kind = String((message.meta as Record<string, unknown> | undefined)?.kind ?? '')
-      return !['blob_reply', 'blob_update', 'blob_message', 'delegation', 'auto_retry'].includes(kind)
+      return !['blob_reply', 'blob_update', 'blob_message', 'delegation', 'auto_retry', 'empty_turn_continuation'].includes(kind)
     }).length
     const sessionPendingIds = sessionId && !sideSession ? pendingSends.filter((item) => item.sessionId === sessionId).map((item) => item.id) : []
     const prev = lastOwnerSendRef.current
@@ -1993,15 +2006,23 @@ export function App() {
   const restoreMoreFocus = () => window.requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[aria-label="More options"]')?.focus())
   const restoreCreateFocus = () => window.requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-testid="create-blob"]')?.focus())
 
-  const exportConversation = async (copy: boolean) => {
+  const exportConversation = async (copy: boolean, format: 'markdown' | 'html' = 'markdown') => {
     if (!selectedSession) return
-    const markdown = conversationMarkdown(selectedSession, agentName)
+    const text = format === 'html' ? conversationHtml(selectedSession, agentName) : conversationMarkdown(selectedSession, agentName)
     await withFinally(async () => { try {
-      if (copy) await navigator.clipboard.writeText(markdown)
-      else {
-        const selectionToken = await selectMarkdownExportPath()
+      if (copy) await navigator.clipboard.writeText(text)
+      else if (!inDesktop) {
+        // Retinue Web and the preview have no save dialog: the browser downloads the file instead.
+        const url = URL.createObjectURL(new Blob([text], { type: format === 'html' ? 'text/html' : 'text/markdown' }))
+        const link = document.createElement('a')
+        link.href = url
+        link.download = format === 'html' ? 'conversation.html' : 'conversation.md'
+        link.click()
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+      } else {
+        const selectionToken = await selectMarkdownExportPath(format)
         if (!selectionToken) return
-        await writeMarkdownExport(selectionToken, markdown)
+        await writeMarkdownExport(selectionToken, text)
       }
       setError(null)
     } catch (reason) { setError(messageOf(reason)) } }, restoreMoreFocus)
@@ -2442,6 +2463,11 @@ export function App() {
     if (role === 'user' && meta?.kind === 'auto_retry') {
       return <div key={key} className="team-chip-row"><span className="team-notice"><RotateCw size={11} aria-hidden="true" />Continuing automatically</span></div>
     }
+    // 14 December 2026: the daemon's one follow-up after a turn that ended with no reply and no tool call. It is
+    // Retinue's message, not the owner's, so it reads as a chip; the notice beside it says why.
+    if (role === 'user' && meta?.kind === 'empty_turn_continuation') {
+      return <div key={key} className="team-chip-row"><span className="team-notice"><RotateCw size={11} aria-hidden="true" />Asked it to continue once</span></div>
+    }
     if (role === 'notice' && meta?.kind === 'usage_limit') {
       // Only the latest limit of a conversation that is still limited offers a way out.
       const offer = !sideSession && selectedSession?.state === 'limited' && message.id === latestLimitId && handoffChoices > 0
@@ -2500,6 +2526,29 @@ export function App() {
       ...(attachments.length ? { attachments: attachments.map((attachment) => ({ path: attachment.path, name: attachment.name })) } : {}),
     }).then(refresh).catch(() => undefined)
   }
+
+  /** Edit and resend: the latest owner message goes back in the composer. A running turn is stopped first, so the edited text replaces the answer in progress rather than queueing behind it. The agent still remembers the earlier text: this is a new prompt, not a rewrite of history. */
+  const [editingLast, setEditingLast] = useState<{ sessionId: string; stopped: boolean } | null>(null)
+  const editLastMessage = async (message: Record<string, unknown>) => {
+    if (!selectedSession || sideSession) return
+    const prompt = promptForRetry(message)
+    if (!prompt.text) return
+    const session = selectedSession
+    const running = ['working', 'starting', 'waiting_permission'].includes(session.state ?? '')
+    if (running) {
+      if (!(await runStop(session.id))) return // runStop has already said why; the message stays where it was.
+    }
+    setComposer(prompt.text)
+    setConversationRefs(prompt.references)
+    clearAttachments()
+    replyTargetRef.current = prompt.replyTo
+    setReplyTarget(prompt.replyTo)
+    setEditingLast({ sessionId: session.id, stopped: running })
+    requestAnimationFrame(() => composerRef.current?.focus())
+  }
+  useEffect(() => { if (editingLast && selectedSession?.id !== editingLast.sessionId) setEditingLast(null) }, [selectedSession?.id, editingLast])
+  const editingFromMessage = useRef<string | null>(null)
+  useEffect(() => { if (!editingLast) { editingFromMessage.current = null; return } if (editingFromMessage.current === null) { editingFromMessage.current = lastUserMessageId ?? ''; return } if (lastUserMessageId !== editingFromMessage.current) setEditingLast(null) }, [editingLast, lastUserMessageId])
 
   const openUserMessageMenu = (event: ReactMouseEvent<HTMLElement>, message: Record<string, unknown>) => {
     if (!experiments.messageActions || sideSession || message.role !== 'user' || !selectedSession || typeof message.id !== 'string') return
@@ -3218,7 +3267,7 @@ ${fileReferenceText(sentFile)}` : typed
   const renameProject = (project: Project) => setTextPrompt({ title: 'Rename project', label: 'Project name', value: project.name, confirmLabel: 'Rename', onSubmit: async (name) => { await projectAction('project.update', { projectId: project.id, name }) } })
   const changeProjectFolder = (project: Project) => void openProjectFolder().then((path) => { if (path) void projectAction('project.update', { projectId: project.id, path }) })
   /** Phase 1A: projects are managed where their conversations are listed, inside each bot. */
-  const conversationProjectActions: ProjectActions = { onOpenProjectSettings: setProjectSettings, onCreateProject: openNewProject, onImportProject: createProject, onRenameProject: renameProject, onChangeProjectFolder: changeProjectFolder, onDeleteProject: setProjectDelete, onSetProjectIcon: (project, icon) => void setProjectIcon(project, icon) }
+  const conversationProjectActions: ProjectActions = { projectMute: (project) => isProjectMuted(mutedProjects, project.id) ? mutedProjects[project.id] : undefined, onMuteProject: (project, choice) => muteProject(project.id, choice), onOpenProjectSettings: setProjectSettings, onCreateProject: openNewProject, onImportProject: createProject, onRenameProject: renameProject, onChangeProjectFolder: changeProjectFolder, onDeleteProject: setProjectDelete, onSetProjectIcon: (project, icon) => void setProjectIcon(project, icon) }
   /** Opens the CEO's conversation with a starter message to edit and send; false without a Manager. */
   const planWithManager = (text: string) => {
     const manager = managerOf(agents)
@@ -3713,7 +3762,7 @@ ${fileReferenceText(sentFile)}` : typed
             <button className={`icon-button ${inspectorOpen ? 'active' : ''}`} title="Details" aria-label="Toggle context pane" aria-pressed={inspectorOpen} onClick={toggleInspector}><PanelRight size={16} /></button>
             <div className="more-menu-wrap" onKeyDown={(event) => { if (event.key === 'Escape') { setMoreOpen(false); restoreMoreFocus() } }}>
               <button className="icon-button" title="More options" aria-label="More options" aria-haspopup="menu" aria-expanded={moreOpen} onClick={() => setMoreOpen((open) => !open)}><MoreHorizontal size={17} /></button>
-              {moreOpen && <div className="menu-surface more-menu" role="menu"><button className="menu-item" role="menuitem" disabled={refreshing} onClick={() => { setMoreOpen(false); void refresh() }}><RefreshCw size={15} />Refresh state</button><button className="menu-item" role="menuitem" disabled={!selectedSession} onClick={() => { setMoreOpen(false); showUsage() }}><Gauge size={15} />Usage details</button><button className="menu-item" role="menuitem" disabled={!selectedSession} onClick={() => { setMoreOpen(false); void exportConversation(true) }}><ClipboardCopy size={15} />Copy as Markdown</button><button className="menu-item" role="menuitem" disabled={!selectedSession} onClick={() => { setMoreOpen(false); void exportConversation(false) }}><FileDown size={15} />Export as Markdown…</button>{activeSelectedAgent && <button className="menu-item" role="menuitem" onClick={() => { setMoreOpen(false); openEdit(activeSelectedAgent) }}><Settings2 size={15} />{Noun} settings</button>}{selectedSession && !sideSession && handoffChoices > 0 && <button className="menu-item" role="menuitem" onClick={() => { setMoreOpen(false); setHandoffError(null); setHandoffLimited(null); setHandoffOpen(true) }}><ArrowUpRight size={15} />Continue in another {noun}…</button>}<span className="menu-separator" />{platform.tray && <button role="menuitem" className="menu-item danger" onClick={() => void quitRetinue()}><X size={15} />Quit Retinue</button>}</div>}
+              {moreOpen && <div className="menu-surface more-menu" role="menu"><button className="menu-item" role="menuitem" disabled={refreshing} onClick={() => { setMoreOpen(false); void refresh() }}><RefreshCw size={15} />Refresh state</button><button className="menu-item" role="menuitem" disabled={!selectedSession} onClick={() => { setMoreOpen(false); showUsage() }}><Gauge size={15} />Usage details</button><button className="menu-item" role="menuitem" disabled={!selectedSession} onClick={() => { setMoreOpen(false); void exportConversation(true) }}><ClipboardCopy size={15} />Copy as Markdown</button><button className="menu-item" role="menuitem" disabled={!selectedSession} onClick={() => { setMoreOpen(false); void exportConversation(false) }}><FileDown size={15} />Export as Markdown…</button><button className="menu-item" role="menuitem" disabled={!selectedSession} onClick={() => { setMoreOpen(false); void exportConversation(false, 'html') }}><FileCode2 size={15} />Export as a web page…</button>{activeSelectedAgent && <button className="menu-item" role="menuitem" onClick={() => { setMoreOpen(false); openEdit(activeSelectedAgent) }}><Settings2 size={15} />{Noun} settings</button>}{selectedSession && !sideSession && handoffChoices > 0 && <button className="menu-item" role="menuitem" onClick={() => { setMoreOpen(false); setHandoffError(null); setHandoffLimited(null); setHandoffOpen(true) }}><ArrowUpRight size={15} />Continue in another {noun}…</button>}<span className="menu-separator" />{platform.tray && <button role="menuitem" className="menu-item danger" onClick={() => void quitRetinue()}><X size={15} />Quit Retinue</button>}</div>}
             </div>
           </div>
         </header></IconRegion>
@@ -3755,7 +3804,7 @@ ${fileReferenceText(sentFile)}` : typed
                 const message = item.kind === 'message' ? item.value : undefined
                 const text = originalMessageText(message?.content ?? message?.text)
                 const messageMeta = message?.meta && typeof message.meta === 'object' ? message.meta as Record<string, unknown> : {}
-                const hasUserOrAssistantMessage = (message?.role === 'user' || message?.role === 'assistant') && !['blob_reply', 'blob_update', 'blob_message', 'delegation', 'auto_retry'].includes(String(messageMeta.kind ?? ''))
+                const hasUserOrAssistantMessage = (message?.role === 'user' || message?.role === 'assistant') && !['blob_reply', 'blob_update', 'blob_message', 'delegation', 'auto_retry', 'empty_turn_continuation'].includes(String(messageMeta.kind ?? ''))
                 const actions = experiments.messageActions && !sideSession && hasUserOrAssistantMessage
                 const userMessage = message?.role === 'user'
                 const groupStart = !!message && !userMessage && (index === 0 || isPreviousItemNonMessageOrUser(groupedConversationItems, index))
@@ -3768,7 +3817,7 @@ ${fileReferenceText(sentFile)}` : typed
                     if (!row) return
                     const rect = row.getBoundingClientRect()
                     row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: rect.left + Math.min(rect.width, 120), clientY: rect.top + Math.min(rect.height, 48) }))
-                  }}>{content}<MessageActions text={text} time={messageClock(message?.createdAt)} reactions={Array.isArray(message.reactions) ? message.reactions as string[] : []} canReply={!!text.trim() && !!message.id} onReply={() => stageMessageReply(message)} onToggleReaction={(emoji) => toggleMessageReaction(selectedSession.id, String(message.id), emoji)} onError={setError} /></div> : content}
+                  }}>{content}<MessageActions text={text} time={messageClock(message?.createdAt)} reactions={Array.isArray(message.reactions) ? message.reactions as string[] : []} canReply={!!text.trim() && !!message.id} onReply={() => stageMessageReply(message)} onEdit={userMessage && !sideSession && connection === 'connected' && lastUserMessageId === message.id ? () => void editLastMessage(message) : undefined} editLabel={sessionBusy ? 'Stop and edit' : 'Edit and resend'} onToggleReaction={(emoji) => toggleMessageReaction(selectedSession.id, String(message.id), emoji)} onError={setError} /></div> : content}
                   {files.length > 0 && <ChangeReview files={files} folder={(selectedSession.link?.worktree as { path?: string } | undefined)?.path ?? selectedSession.projectPath} dismissed={reviewDismissals[selectedSession.id] ?? []} onKeep={(ids) => dismissReviewFile(selectedSession.id, ids)} onRevert={(edits, label) => setRevertTarget({ sessionId: selectedSession.id, edits, label })} onDiff={(path, content) => setDiffViewer({ path, content })} onReview={() => setChangesFor({ sessionId: selectedSession.id, path: null, scope: 'turn', turnId: typeof message?.turnId === 'string' ? message.turnId : null })} />}
                 </Fragment>
               })}
@@ -3805,6 +3854,7 @@ ${fileReferenceText(sentFile)}` : typed
             <div data-tour="composer" className={`composer-box ${composerDropActive ? 'drop-active' : ''}`} onDragOver={(event) => { if (!imagesSupported || !Array.from(event.dataTransfer.items).some((item) => item.kind === 'file')) return; event.preventDefault(); setComposerDropActive(true) }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setComposerDropActive(false) }} onDrop={(event) => { setComposerDropActive(false); if (!imagesSupported) return; const files = Array.from(event.dataTransfer.files); if (!files.length) return; event.preventDefault(); addAttachments(files) }}>
               <ComposerStatus activitySession={connection === 'connected' ? selectedSession : null} onInterrupt={turnLive && composer.trim() && !busy ? () => void interruptAndSend() : undefined} quiet={quiet ? quietLine(quiet) : null} items={promptQueue?.items ?? []} paused={promptQueue?.paused ?? false} sessionBusy={sessionBusy} notice={resumeNote ?? deliveryNotice} queueError={queueAction?.error} resuming={queueAction?.resuming} nowMs={queueNowMs} disabled={connection !== 'connected' || queueAction?.pending} limit={limitLine} editing={queueEdit && queueEdit.key === composerKey ? { id: queueEdit.id, onCancel: cancelQueueEdit } : null} botName={agentName} waiting={waitingLine} steer={steerAvailable && selectedSession?.state === 'working'} waitNote={queueWaitNote} onResume={resumeQueue} onSendNow={sendQueuedNow} onSteer={(id) => void steerQueued(id)} onStopAndSend={turnLive ? (id) => void stopAndSendQueued(id) : undefined} onEdit={editQueued} onDelete={(id) => { if (queueEdit?.id === id) cancelQueueEdit(); deleteQueued(id) }} onReorder={reorderQueued} onCancelRetry={cancelAutoRetry} />
               {replyTarget && <ReplyContextStrip target={replyTarget} onCancel={() => { replyTargetRef.current = null; setReplyTarget(null) }} />}
+              {editingLast && editingLast.sessionId === selectedSession?.id && <div className="edit-last-strip" role="status"><SquarePen size={13} aria-hidden="true" /><span>{editingLast.stopped ? 'Reply stopped. ' : ''}Editing your last message. Sending makes it a new prompt; the agent still has the earlier one.</span><button type="button" className="reply-context-cancel" aria-label="Stop editing" title="Stop editing" onClick={() => { setEditingLast(null); setComposer('') }}><X size={14} aria-hidden="true" /></button></div>}
               <AnnotationTray annotations={annotations} onRemove={(index) => setAnnotations((current) => current.filter((_, position) => position !== index))} />
               <AttachmentTray attachments={attachments} onRemove={removeAttachment} />
               <ComposerTags text={composer} agents={agents} projects={projects} />
