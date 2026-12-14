@@ -1,5 +1,15 @@
 # Lessons: Daemon, storage and providers
 
+## 2026-12-14 · Daemon · Time-dependent state is stored raw and computed on the read; a sweep only touches rows still waiting
+
+- **What was added:** stale queued messages (`queue.staleDiscard.*`, `queue::stale_tick`), settled conversations in the daemon (`session.settle`, `session.settle.import`, `settle_choice`/`settled_at` on `sessions`), optional deletion of settled conversations (`settled.autoDelete.*`, `settled::auto_delete_tick`), and worktree folders opening in their project (`worktree_projects.rs`, comparing `git rev-parse --git-common-dir`).
+- **Column migrations here are additive, not numbered.** `sessions` gained both settle columns through `ensure_settle_schema` in `crates/retinue-storage/src/lib.rs`, called from `Storage::migrate` on every open, exactly like `limit_auto_resume` in `ensure_queue_schema`. Do not bump `user_version` for a nullable session column: the versioned chain's shape checks and backups make that the expensive path.
+- **The clock lives in the read.** Only `settleChoice`/`settledAt` are stored. `settled::is_settled` (seven days idle, never busy/waiting/failed) is applied by the daemon to `session.list`, `app.snapshot`, `session.get` and the settle replies; the raw fields go in the storage briefs and `session.changed`. Do not cache a computed `settled` in SQLite or in a brief: it changes without a write.
+- **The stale sweep's safety is the status predicate.** `queue_discard_stale` deletes only `status='queued'` rows older than the cutoff. `sending` means the send already started and `failed` is the owner's to clear; a test claims one item and fails another before the sweep and asserts both survive. One `team::note` per conversation and one `queue.changed` follow the delete.
+- **Legacy local choices import once, without overwriting.** `session_settle_import` updates only `settle_choice IS NULL`, so a daemon choice made after the update wins and running the import twice changes nothing.
+- **Worktree inference is read-time and stamped once.** `worktree_projects::apply_to_list` resolves at most 12 unknown folders per list read, memoises a folder's common dir for five minutes (misses included), and writes `data.projectId` only when it finds a project. Never rewrite `project_path`. The comparison also matches a subfolder of a registered repository, which is intended; an explicit `projectId: null` still means no project.
+- **Tests:** `retinue-storage` `settle_tests::*`, `queue::stale_tests::*`, `settled::tests::*`, `worktree_projects::tests::*`; the filtered daemon gate `cargo test -j 2 -p retinue-daemon --bin retinued -- queue settle worktree tiers`.
+
 ## 2026-12-13 · Daemon · ACP `session/load` replays history: read the user messages, emit nothing else
 
 - **Symptom (owner's screenshot):** an OpenCode bot resumed after four days answered "how are you?" with its whole previous report followed by the new reply, and the window pinned the old ten-step plan above the composer as the running turn's plan, stuck at 1/10 with a spinner.

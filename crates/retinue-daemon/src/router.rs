@@ -377,6 +377,13 @@ async fn dispatch_inner(st: &AppState, method: &str, p: Value) -> Result<Value, 
             // A stored bot on a removed coding agent is listed as unavailable
             // (3 December 2026), never deleted or moved.
             if let Some(agents) = snapshot["agents"].as_array_mut() { retired::annotate_agents(&st.db, agents); }
+            // 14 December 2026: the snapshot is the window's main load, so the
+            // worktree project rule and the Settled rule apply here too.
+            if let Some(sessions) = snapshot["sessions"].as_array_mut() {
+                worktree_projects::apply_to_list(st, sessions).await;
+                let now = Utc::now();
+                for session in sessions { settled::apply(session, now); }
+            }
             Ok(snapshot)
         }
         "hook.event" => {
@@ -563,8 +570,15 @@ async fn dispatch_inner(st: &AppState, method: &str, p: Value) -> Result<Value, 
         "session.list" => {
             let include = match p.get("includeArchived") { None => false, Some(value) => value.as_bool().ok_or_else(|| derr("invalid_argument", "includeArchived must be a boolean", StatusCode::BAD_REQUEST))? };
             let mut sessions = st.db.session_list(include).map_err(|e|derr("internal",&e.to_string(),StatusCode::INTERNAL_SERVER_ERROR))?;
+            // 14 December 2026: a conversation in a worktree folder opens in
+            // the project whose repository that folder checks out, and the
+            // Settled section follows the daemon's rule rather than a window
+            // clock. Neither moves a folder.
+            worktree_projects::apply_to_list(st, &mut sessions).await;
             // Phase 4: a trusted .retinue.json may set the project's mode.
             shared_settings::effective_session_modes(st, &mut sessions);
+            let now = Utc::now();
+            for session in &mut sessions { settled::apply(session, now); }
             Ok(json!({"sessions": sessions}))
         },
         "session.rename" => {
@@ -707,6 +721,9 @@ async fn dispatch_inner(st: &AppState, method: &str, p: Value) -> Result<Value, 
         "session.handoff.draft" => handoff_draft(st, &p),
         "turn.retry.cancel" => retry::cancel_rpc(st, &p).await,
         "session.queue.add" | "session.queue.list" | "session.queue.update" | "session.queue.reorder" | "session.queue.delete" | "session.queue.send_now" | "session.queue.resume" | "session.queue.overview" => queue::queue_rpc(st, method, &p).await,
+        // 14 December 2026: Settled conversations now live in the daemon, and
+        // the window moves its old localStorage choices over once.
+        "session.settle" | "session.settle.import" => settled::rpc(st, method, &p).await,
         "session.cancel" => cancel_session_turn(st, p["sessionId"].as_str().unwrap_or("")).await,
         "session.close" => close_session(st, p["sessionId"].as_str().unwrap_or("")).await,
         "session.warm" => session_warm(st, p).await,

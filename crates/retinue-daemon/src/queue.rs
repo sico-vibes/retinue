@@ -10,7 +10,7 @@
 use crate::{derr, session_prompt, AppState, DispatchError};
 use retinue_storage::StorageError;
 use axum::http::StatusCode;
-use chrono::{SecondsFormat, Utc};
+use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
@@ -661,6 +661,46 @@ pub async fn due_loop(st: AppState) {
     }
 }
 
+/// `queue.staleDiscard.enabled` (on by default) and `afterHours` (24, 1 to
+/// 720). Read on every sweep, so a change needs no restart.
+fn stale_discard_settings(st: &AppState) -> (bool, i64) {
+    let settings = st.db.settings().unwrap_or(Value::Null);
+    let enabled = settings["queue.staleDiscard.enabled"].as_bool().unwrap_or(true);
+    let hours = settings["queue.staleDiscard.afterHours"].as_u64().map(|hours| hours as i64).unwrap_or(24).clamp(1, 720);
+    (enabled, hours)
+}
+
+/// 14 December 2026: one conversation's queue can hold a message for days when
+/// its turn failed, its queue was paused, or it waits for a usage limit. One
+/// sweep removes every message still *waiting* past `afterHours` (never one
+/// whose send already started, `sending`, and never a failed one the owner has
+/// not cleared), writes one content-free notice per conversation and emits the
+/// usual `queue.changed`.
+pub(crate) async fn stale_tick(st: &AppState, now: DateTime<Utc>) {
+    let (enabled, hours) = stale_discard_settings(st);
+    if !enabled { return; }
+    let cutoff = (now - chrono::Duration::hours(hours)).to_rfc3339_opts(SecondsFormat::Millis, true);
+    let removed = match st.db.queue_discard_stale(&cutoff) { Ok(rows) => rows, Err(_) => return };
+    for (session_id, count) in removed {
+        let noun = if count == 1 { "message" } else { "messages" };
+        crate::team::note(st, &session_id, &format!("Discarded {count} queued {noun} after {hours} hours"), json!({"kind":"queue_stale_discarded","count":count,"afterHours":hours})).await;
+        emit_changed(st, &session_id).await;
+    }
+}
+
+/// Every ten minutes, with the first pass at start (the daemon spawns it after
+/// the ready line too, so a restart is covered without waiting).
+pub async fn stale_loop(st: AppState) {
+    let mut interval = tokio::time::interval(std::time::Duration::from_secs(600));
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        tokio::select! {
+            _ = interval.tick() => stale_tick(&st, Utc::now()).await,
+            _ = st.stopping.notified() => break,
+        }
+    }
+}
+
 pub async fn queue_rpc(st: &AppState, method: &str, p: &Value) -> Result<Value, DispatchError> {
     match method {
         "session.queue.add" => add(st, p.clone()).await,
@@ -718,5 +758,80 @@ mod steer_meta_tests {
         assert!(!plain_text_item(&extra));
         assert!(!plain_text_item(&json!({"kind":"user","text":"hi","meta":{"kind":"question_answer"}})));
         assert!(!plain_text_item(&json!({"kind":"user","text":"hi","meta":{"kind":"mcp","client":" "}})));
+    }
+}
+
+#[cfg(test)]
+mod stale_tests {
+    use super::*;
+    use crate::dispatch;
+
+    /// 14 December 2026: a message left in a paused, held or waiting queue past
+    /// the owner's limit is discarded, with one content-free notice and the
+    /// usual queue change. A send that already started is never touched.
+    #[tokio::test]
+    async fn a_stale_queue_is_discarded_with_one_notice_and_a_change() {
+        let (st, mut events) = crate::phase2a_tests::state();
+        st.db.create_session("stale-session", "rt-test", "codex", ".", "Queue").unwrap();
+        st.db.update_session_state("stale-session", "idle").unwrap();
+        dispatch(&st, "session.queue.add", json!({"sessionId":"stale-session","text":"old one"})).await.unwrap();
+        dispatch(&st, "session.queue.add", json!({"sessionId":"stale-session","text":"old two"})).await.unwrap();
+        // The two adds emitted their own queue.changed events; the one after the
+        // sweep is the one this test is about.
+        while events.try_recv().is_ok() {}
+        assert_eq!(stale_discard_settings(&st), (true, 24), "on by default, after 24 hours");
+        stale_tick(&st, Utc::now() + chrono::Duration::hours(25)).await;
+        assert!(st.db.queue_list("stale-session").unwrap().is_empty(), "both waiting messages went");
+        let detail = st.db.session_detail("stale-session").unwrap();
+        let notices = detail["messages"].as_array().unwrap().iter().filter(|message| message["role"] == "notice").collect::<Vec<_>>();
+        assert_eq!(notices.len(), 1, "one notice for the whole conversation");
+        assert_eq!(notices[0]["content"], "Discarded 2 queued messages after 24 hours");
+        assert_eq!(notices[0]["meta"]["kind"], "queue_stale_discarded");
+        assert_eq!(notices[0]["meta"]["count"], 2);
+        assert!(!notices[0]["content"].as_str().unwrap().contains("old"), "the notice carries no message text");
+        let changed = loop {
+            let event = events.recv().await.unwrap();
+            if event.event_type == "queue.changed" { break event; }
+        };
+        assert_eq!(changed.payload["sessionId"], "stale-session");
+        assert!(changed.payload["items"].as_array().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_started_send_and_a_fresh_message_are_never_discarded() {
+        let (st, _) = crate::phase2a_tests::state();
+        st.db.create_session("stale-keep", "rt-test", "codex", ".", "Queue").unwrap();
+        st.db.update_session_state("stale-keep", "idle").unwrap();
+        let started = dispatch(&st, "session.queue.add", json!({"sessionId":"stale-keep","text":"started"})).await.unwrap()["item"].clone();
+        st.db.queue_claim("stale-keep", started["id"].as_str().unwrap(), &now_utc()).unwrap();
+        dispatch(&st, "session.queue.add", json!({"sessionId":"stale-keep","text":"fresh"})).await.unwrap();
+        stale_tick(&st, Utc::now() + chrono::Duration::hours(1)).await;
+        let left = st.db.queue_list("stale-keep").unwrap();
+        assert_eq!(left.len(), 2, "one hour is inside the 24-hour window");
+        assert!(left.iter().any(|item| item["status"] == "sending"), "the started send is still there");
+        // Twenty-five hours later the fresh message is gone but the started one stays.
+        stale_tick(&st, Utc::now() + chrono::Duration::hours(25)).await;
+        let left = st.db.queue_list("stale-keep").unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0]["status"], "sending");
+    }
+
+    #[tokio::test]
+    async fn the_switch_keeps_every_message_and_the_hours_are_bounded() {
+        let (st, _) = crate::phase2a_tests::state();
+        st.db.create_session("stale-off", "rt-test", "codex", ".", "Queue").unwrap();
+        st.db.update_session_state("stale-off", "idle").unwrap();
+        dispatch(&st, "session.queue.add", json!({"sessionId":"stale-off","text":"keep me"})).await.unwrap();
+        dispatch(&st, "settings.set", json!({"key":"queue.staleDiscard.enabled","value":false})).await.unwrap();
+        stale_tick(&st, Utc::now() + chrono::Duration::days(30)).await;
+        assert_eq!(st.db.queue_list("stale-off").unwrap().len(), 1, "turned off, nothing is discarded");
+        assert_eq!(stale_discard_settings(&st), (false, 24));
+        // The key accepts only 1 to 720 hours.
+        for refused in [json!(0), json!(721), json!("24")] {
+            assert_eq!(dispatch(&st, "settings.set", json!({"key":"queue.staleDiscard.afterHours","value":refused.clone()})).await.unwrap_err().1.code, "invalid_argument", "{refused}");
+        }
+        dispatch(&st, "settings.set", json!({"key":"queue.staleDiscard.afterHours","value":1})).await.unwrap();
+        dispatch(&st, "settings.set", json!({"key":"queue.staleDiscard.enabled","value":true})).await.unwrap();
+        assert_eq!(stale_discard_settings(&st), (true, 1));
     }
 }
