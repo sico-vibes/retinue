@@ -1,7 +1,7 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "563e4caf",
+  "revision": "49f22dd3",
   "documentCount": 572,
   "assets": [
     {
@@ -10074,7 +10074,7 @@
       "title": "Retinue daemon IPC contract (v1)",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "f34e6d9ddcf181db1a554bcca4d880743e488d0c20c0bc87bbe6e8e26141ca3b",
+      "sha256": "43e508ab78e08ffd9b8fbc90ed96dc826f42691201edfd72a6fee093871d6f36",
       "headings": [
         {
           "id": "update-commands",
@@ -10374,6 +10374,11 @@
         {
           "id": "default-bots-28-november-2026",
           "text": "Default bots (28 November 2026)",
+          "level": 2
+        },
+        {
+          "id": "queue-staleness-settled-conversations-and-worktree-projects-14-december-2026",
+          "text": "Queue staleness, settled conversations and worktree projects (14 December 2026)",
           "level": 2
         }
       ]
