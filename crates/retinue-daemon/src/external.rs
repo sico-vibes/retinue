@@ -47,6 +47,11 @@ const ACTION_LIST_MAX: usize = 120;
 const ACTION_LIST_CHARS: usize = 24_000;
 /// The longest `action` parameter `retinue_call` accepts.
 const ACTION_NAME_MAX: usize = 80;
+/// The most settings `list_settings` lists in one answer, the most characters it
+/// carries, and the longest value it shows. A longer value is not shown.
+const SETTINGS_LIST_MAX: usize = 100;
+const SETTINGS_LIST_CHARS: usize = 24_000;
+const SETTING_VALUE_CHARS: usize = 2_000;
 /// How deep a `params` value is walked for a credential field or Full access.
 /// The handlers read a fixed set of keys, never more than a few levels; the cap
 /// keeps a deliberately deep shape from making the guard expensive.
@@ -607,7 +612,7 @@ fn entry(tier: Tier, name: &str, description: &str, input: Value) -> (Tier, Valu
 
 /// Every tool with the level it needs.
 fn catalog() -> Vec<(Tier, Value)> {
-    use Tier::{Chat, Operator, Viewer};
+    use Tier::{Chat, Operator, Owner, Viewer};
     let id = |what: &str| json!({"type": "string", "description": what});
     vec![
         // 13 December 2026: the two generic tools. The 39 friendly tools below
@@ -679,6 +684,7 @@ fn catalog() -> Vec<(Tier, Value)> {
             "accountId": {"type": ["string", "null"], "description": "A signed-in account folder from account.list for this bot's provider, or null for the default."},
             "envRefs": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Environment names mapped to existing secret names (never values), replacing the current set."},
         }), &["botId"])),
+        entry(Owner, "list_settings", "Every setting the window writes, with its current value, type, choices or range and the Settings page it lives on. Search by words (for example \"dictation\" or \"motion\"). Change one with retinue_call settings.set. The owner's own reach switches (mcp.*, the default permission mode, the owner's computer and its deny list) are not listed; the window keeps them. Values are capped and a credential-shaped value is hidden.", schema(json!({"query": id("Words to match against the key, page and description; case does not matter.")}), &[])),
         entry(Operator, "answer_approval", "Allows or denies one waiting approval from list_approvals.", schema(json!({"approvalId": id("From list_approvals."), "decision": {"type": "string", "enum": ["allow", "deny"]}}), &["approvalId", "decision"])),
     ]
 }
@@ -769,6 +775,7 @@ async fn call_tool(st: &AppState, tier: Tier, name: &str, args: &Value) -> ToolR
         "stop_turn" => stop_turn(st, args).await,
         "create_bot" => create_bot(st, args).await,
         "update_bot" => update_bot(st, args).await,
+        "list_settings" => list_settings(st, args),
         "answer_approval" => answer_approval(st, args).await,
         // The linked machines (18 November 2026): thin wrappers in `machine_mcp.rs`.
         "list_machines" => crate::machine_mcp::list_machines(st, args).await,
@@ -870,20 +877,16 @@ fn agent_refusal(message: &str) -> DispatchError {
 }
 
 /// The settings an agent must not write: the switches that guard an agent's own
-/// reach. The window writes them through `settings.set` as it always has.
+/// reach. The window writes them through `settings.set` as it always has. The
+/// list itself is [crate::setting_catalog::guard].
 fn agent_may_write_setting(key: &str) -> Result<(), String> {
-    if key.starts_with("mcp.") {
-        return Err("That switch guards agents' own reach, so only the owner changes it at the desktop.".to_owned());
+    use crate::setting_catalog::Guard;
+    match crate::setting_catalog::guard(key) {
+        None => Ok(()),
+        Some(Guard::Mcp) => Err("That switch guards agents' own reach, so only the owner changes it at the desktop.".to_owned()),
+        Some(Guard::DefaultMode) => Err("The default permission mode is reach; only the owner changes it at the desktop.".to_owned()),
+        Some(Guard::OwnerComputer) => Err("Control of the owner's computer is the owner's switch at the desktop, never an agent's.".to_owned()),
     }
-    if key == "experimental.ownerComputer" {
-        return Err("Control of the owner's computer is the owner's switch at the desktop, never an agent's.".to_owned());
-    }
-    // The default permission mode is every bot's reach, not one conversation's;
-    // it stays the owner's even with Full access allowed for the MCP.
-    if key == "permissions.default_mode" {
-        return Err("The default permission mode is reach; only the owner changes it at the desktop.".to_owned());
-    }
-    Ok(())
 }
 
 /// Whether any string anywhere in `params` is `bypass` (Full access). A nested
@@ -1086,7 +1089,16 @@ async fn retinue_call_inner(st: &AppState, tier: Tier, args: &Value) -> Result<V
     // The window's own dispatch, with the origin the existing MCP tools use so
     // the router's desktop-only fences (an `owner_computer` or connector card)
     // still refuse: an agent must not answer a card the owner keeps at the desktop.
-    crate::router::dispatch_as(crate::router::DispatchOrigin::ExternalMcp, st, action, params).await
+    let result = crate::router::dispatch_as(crate::router::DispatchOrigin::ExternalMcp, st, action, params).await;
+    match result {
+        Ok(mut value) => {
+            // The window reads every stored value; an agent's read hides one that
+            // looks like a credential, the same rule `list_settings` follows.
+            if action == "settings.get" { hide_credential_settings(&mut value); }
+            Ok(value)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// One content-free line for a `retinue_call`: the client, the action, the
@@ -2210,6 +2222,67 @@ async fn update_bot(st: &AppState, args: &Value) -> ToolResult {
     let agent = st.db.agent_get(id).map_err(|error| fail(agent_error(error)))?;
     let runtimes = st.runtimes.read().await.clone();
     Ok(bot_view(st, &agent, &runtimes, &HashSet::new()))
+}
+
+/// `list_settings {query?}`: every setting the window writes through
+/// `settings.set`, at the owner level, with its value, type, choices or range
+/// and the Settings page it lives on. Guarded reach switches are not listed;
+/// those are the window's. `query` matches the key, page and description.
+fn list_settings(st: &AppState, args: &Value) -> ToolResult {
+    let query = text_arg(args, "query").map(str::to_ascii_lowercase).filter(|query| !query.is_empty());
+    let stored = st.db.settings().map_err(|error| fail(agent_error(error)))?;
+    let mut rows = Vec::new();
+    let mut matched = 0usize;
+    let mut chars = 0usize;
+    for spec in crate::setting_catalog::specs() {
+        if crate::setting_catalog::guard(spec.key).is_some() { continue; }
+        if let Some(query) = query.as_deref() {
+            let haystack = format!("{} {} {}", spec.key, spec.page, spec.description).to_ascii_lowercase();
+            if !haystack.contains(query) { continue; }
+        }
+        matched += 1;
+        let mut row = json!({
+            "key": spec.key,
+            "page": spec.page,
+            "description": spec.description,
+            "value": shown_setting_value(stored.get(spec.key)),
+            "type": spec.kind.label(),
+        });
+        spec.kind.describe(&mut row);
+        let cost = row.to_string().len();
+        if rows.len() >= SETTINGS_LIST_MAX || chars + cost > SETTINGS_LIST_CHARS { continue; }
+        chars += cost;
+        rows.push(row);
+    }
+    let shown = rows.len();
+    Ok(json!({
+        "settings": rows,
+        "matched": matched,
+        "truncated": shown < matched,
+        "guarded": ["mcp.*", "permissions.default_mode", "experimental.ownerComputer", "ownerComputer.*"],
+        "hint": if shown < matched { format!("Showing {shown} of {matched} settings; narrow the query.") } else { String::new() },
+    }))
+}
+
+/// A setting's value as `list_settings` may show it: null when unset, `[hidden]`
+/// when it looks like a credential, and not shown at all when it is very long.
+fn shown_setting_value(value: Option<&Value>) -> Value {
+    let Some(value) = value else { return Value::Null };
+    if crate::setting_catalog::looks_like_credential(value) { return json!("[hidden]"); }
+    let text = value.to_string();
+    let length = text.chars().count();
+    if length > SETTING_VALUE_CHARS { return json!(format!("[not shown: {length} characters]")); }
+    value.clone()
+}
+
+/// An agent's `settings.get` hides any value that looks like a credential; the
+/// window's own read keeps the stored value.
+fn hide_credential_settings(settings: &mut Value) {
+    if let Some(object) = settings.as_object_mut() {
+        for value in object.values_mut() {
+            if crate::setting_catalog::looks_like_credential(value) { *value = json!("[hidden]"); }
+        }
+    }
 }
 
 async fn answer_approval(st: &AppState, args: &Value) -> ToolResult {

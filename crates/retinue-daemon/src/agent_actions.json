@@ -226,7 +226,7 @@
       "method": "account.*",
       "status": "allowed",
       "level": "owner",
-      "why": "Accounts and sign-ins on this computer: the owner reaches them at the desktop, and an owner-granted agent may start or read one."
+      "why": "The owner's signed-in account folders: account.list (a viewer row of its own), account.create, account.rename, account.delete, account.check and account.signIn. The owner reaches the sign-ins at the desktop."
     },
     {
       "method": "account.signIn.start",
@@ -310,7 +310,7 @@
       "method": "model.custom.*",
       "status": "allowed",
       "level": "owner",
-      "why": "The owner's custom model names are a setting; an owner-granted agent may manage them."
+      "why": "The owner's custom model names: model.custom.list, model.custom.save and model.custom.delete. An owner-granted agent may manage them."
     },
     {
       "method": "settings.get",
@@ -486,7 +486,7 @@
       "method": "web.*",
       "status": "allowed",
       "level": "owner",
-      "why": "Retinue Web's listener, one-time sign-in links and sessions are the owner's; an owner-granted agent may manage them."
+      "why": "Retinue Web's listener, port, one-time sign-in links and signed-in browsers: web.status, web.enable, web.disable, web.setPort, web.signinLink and web.sessions.list/revoke. An owner-granted agent may manage them."
     },
     {
       "method": "computer.status",
@@ -1105,7 +1105,7 @@
       "method": "telemetry.*",
       "status": "allowed",
       "level": "owner",
-      "why": "Opt-in telemetry is an egress the owner controls at this computer; an owner-granted agent may read or change it."
+      "why": "Opt-in telemetry is an egress the owner controls at this computer: telemetry.status, telemetry.events, telemetry.setEnabled, telemetry.clear, telemetry.resetInstallId and telemetry.screen. An owner-granted agent may read or change it."
     },
     {
       "method": "mcp.*",
@@ -1731,7 +1731,7 @@
       "method": "machine.*",
       "status": "allowed",
       "level": "owner",
-      "why": "Every other machine-link action (linking, renaming, removing) is the owner's at this computer."
+      "why": "Every other machine-link action is the owner's at this computer: machine.self and machine.self.rename (this machine's name), machine.probe, machine.pair.begin/cancel/list, machine.rename, machine.remove, machine.refresh and machine.stream.status. The rows above name what a paired device may read or steer."
     },
     {
       "method": "machine.list",

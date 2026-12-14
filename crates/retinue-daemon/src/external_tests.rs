@@ -2135,3 +2135,188 @@ async fn update_bot_changes_every_editor_field() {
     let _ = std::fs::remove_dir_all(&folder);
     let _ = std::fs::remove_dir_all(&c.dir);
 }
+
+// ---------------------------------------------------------------------------
+// Phase 3: every setting (14 December 2026)
+
+/// A valid pair of values for one catalogue entry: a value to set and a value to
+/// set back. The daemon normalises a few (accent case, models.hidden's canonical
+/// string, profile.about's trim), so the test compares against `expected_stored`.
+fn setting_values(spec: &crate::setting_catalog::Spec) -> (Value, Value) {
+    use crate::setting_catalog::Kind;
+    match spec.key {
+        "appearance.accent" => (json!("#AABBCC"), json!("")),
+        "appearance.corners" => (json!("round"), json!(9)),
+        "appearance.themePack" => (json!(""), json!("test-theme")),
+        "appearance.themes" => (json!([]), json!([{"format": "retinue-theme", "version": 1, "id": "test-theme", "name": "Test", "tokens": {}}])),
+        "appearance.thinkingLoaders" => (json!("follow"), json!("off")),
+        "companion.pinnedBlobs" => (json!([]), json!(["bot-1"])),
+        "companion.positions" => (json!({}), json!({"Display":{"x":10,"y":20}})),
+        "editorArgs" => (json!([]), json!(["{file}"])),
+        "experimental.usageTipDismissals" => (json!([]), json!([{"provider": "codex", "windowKey": "five-hour", "resetAt": null, "threshold": 90}])),
+        "hints.seen" => (json!([]), json!(["companion.drag"])),
+        "models.hidden" => (json!("{}"), json!("{\"codex\":[\"test-model\"]}")),
+        "onboarding.tour" => (json!({"version":0,"done":false,"step":0}), json!({"version":1,"done":true,"step":3})),
+        "projects.folder" | "projects.devices.folder" => (json!(temp_dir("setting-folder").to_string_lossy()), json!("")),
+        "runtimes.disabled" => (json!([]), json!(["grok"])),
+        "shortcuts.bindings" => (json!({}), json!({"app.shortcutSheet":"Ctrl+/"})),
+        "speech.cloud.consentAt" => (json!(null), json!("2026-12-14T00:00:00Z")),
+        "usage.readCliSignIns" => (json!(false), json!(false)),
+        _ => match spec.kind {
+            Kind::Bool => (json!(true), json!(false)),
+            Kind::Int { min, max } => (json!(min), json!(max)),
+            Kind::Number => (json!(0.25), json!(0.5)),
+            Kind::Choice(choices) => (json!(choices[0]), json!(choices.get(1).copied().unwrap_or(choices[0]))),
+            Kind::Text { .. } => (json!("Test value"), json!("")),
+            Kind::Json(_) => (json!("{}"), json!("{}")),
+            Kind::List => (json!([]), json!(["test"])),
+            Kind::Map => (json!({}), json!({"test": "test"})),
+        },
+    }
+}
+
+/// What the daemon stores for a value, after its own normalisation.
+fn expected_stored(key: &str, value: &Value) -> Value {
+    match key {
+        "appearance.accent" => json!(value.as_str().unwrap_or("").to_ascii_lowercase()),
+        "models.hidden" => {
+            let parsed: Value = serde_json::from_str(value.as_str().unwrap_or("{}")).unwrap_or_else(|_| json!({}));
+            json!(parsed.to_string())
+        }
+        "profile.about" => json!(value.as_str().unwrap_or("").trim()),
+        _ => value.clone(),
+    }
+}
+
+/// Every daemon setting in the catalogue, set to a valid value and back through
+/// `retinue_call settings.set` at the owner level, through the router's own
+/// `validate_setting`.
+#[tokio::test]
+async fn every_daemon_setting_round_trips_through_retinue_call() {
+    let c = fixture("operator", false).await;
+    let st = &c.st;
+    rpc(st, "external.setTier", &json!({"tier": "owner", "confirm": true})).await.unwrap();
+    let mut checked = 0;
+    for spec in crate::setting_catalog::specs() {
+        if crate::setting_catalog::guard(spec.key).is_some() { continue; }
+        let (first, second) = setting_values(spec);
+        for value in [first, second] {
+            let (error, reply) = tool(st, "retinue_call", json!({"action": "settings.set", "params": {"key": spec.key, "value": value}})).await;
+            assert!(!error, "{} = {value}: {reply}", spec.key);
+            let stored = st.db.settings().unwrap();
+            assert_eq!(stored.get(spec.key).cloned().unwrap_or(Value::Null), expected_stored(spec.key, &value), "{} stores what it set", spec.key);
+        }
+        checked += 1;
+    }
+    assert!(checked > 80, "the catalogue covered {checked} settings");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+/// The reach switches, the owner computer and its deny list are refused through
+/// `retinue_call`, and `list_settings` does not offer them. The window keeps them.
+#[tokio::test]
+async fn settings_that_guard_reach_stay_the_windows() {
+    let c = fixture("operator", false).await;
+    let st = &c.st;
+    rpc(st, "external.setTier", &json!({"tier": "owner", "confirm": true})).await.unwrap();
+    for (key, value) in [
+        ("mcp.allowDeletionWithoutAsking", json!(true)),
+        ("mcp.external.tier", json!("viewer")),
+        ("permissions.default_mode", json!("auto")),
+        ("experimental.ownerComputer", json!(true)),
+        ("ownerComputer.denyList", json!(["Bank"])),
+    ] {
+        let (error, message) = tool(st, "retinue_call", json!({"action": "settings.set", "params": {"key": key, "value": value}})).await;
+        assert!(error, "{key} must be refused through retinue_call");
+        assert!(message.as_str().unwrap().contains("owner"), "{key}: {message}");
+        let (_, listed) = tool(st, "list_settings", json!({"query": key})).await;
+        assert_eq!(listed["settings"].as_array().unwrap().len(), 0, "{key} must not be listed");
+    }
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+/// `list_settings` finds a setting by its words, has the page and the choices,
+/// and hides a credential-shaped value; an agent's `settings.get` hides it too.
+#[tokio::test]
+async fn list_settings_finds_settings_and_hides_credentials() {
+    let c = fixture("operator", false).await;
+    let st = &c.st;
+    rpc(st, "external.setTier", &json!({"tier": "owner", "confirm": true})).await.unwrap();
+    let (error, found) = tool(st, "list_settings", json!({"query": "dictation"})).await;
+    assert!(!error, "{found}");
+    let rows = found["settings"].as_array().unwrap();
+    let keys: Vec<&str> = rows.iter().filter_map(|row| row["key"].as_str()).collect();
+    assert!(keys.contains(&"speech.enabled") && keys.contains(&"speech.engine"), "{keys:?}");
+    let engine = rows.iter().find(|row| row["key"] == "speech.engine").unwrap();
+    assert_eq!((engine["page"].as_str(), engine["type"].as_str()), (Some("Speech"), Some("choice")));
+    assert!(engine["choices"].as_array().unwrap().contains(&json!("local")), "{engine}");
+    let (_, motion) = tool(st, "list_settings", json!({"query": "motion"})).await;
+    let motion_row = motion["settings"].as_array().unwrap().iter().find(|row| row["key"] == "appearance.motion").cloned().unwrap();
+    assert!(motion_row["choices"].as_array().unwrap().contains(&json!("reduced")), "{motion_row}");
+    let (_, range) = tool(st, "list_settings", json!({"query": "botsAtOnce"})).await;
+    let range_row = &range["settings"][0];
+    assert_eq!((range_row["type"].as_str(), range_row["min"].as_i64(), range_row["max"].as_i64()), (Some("integer"), Some(1), Some(16)));
+    // The whole catalogue is capped and says how many matched.
+    let (_, all) = tool(st, "list_settings", json!({})).await;
+    assert!(all["settings"].as_array().unwrap().len() <= 100, "at most 100 rows");
+    assert!(all["matched"].as_u64().unwrap() > 80, "the catalogue is reported as matched");
+    // A credential-shaped stored value never comes back from either path.
+    crate::dispatch(st, "settings.set", json!({"key": "hints.seen", "value": ["ghp_0123456789abcdefghijklmnop"]})).await.unwrap();
+    let (_, hints) = tool(st, "list_settings", json!({"query": "hints.seen"})).await;
+    assert_eq!(hints["settings"][0]["value"], "[hidden]", "{hints}");
+    let (_, settings) = tool(st, "retinue_call", json!({"action": "settings.get", "params": {}})).await;
+    assert_eq!(settings["hints.seen"], "[hidden]", "{settings}");
+    // Below the owner level the tool is not offered.
+    rpc(st, "external.setTier", &json!({"tier": "operator"})).await.unwrap();
+    let (error, message) = tool(st, "list_settings", json!({})).await;
+    assert!(error && message.as_str().unwrap().contains("Owner level"), "{message}");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+/// Settings with their own RPC family are reached by their method, not through
+/// `settings.set`: web, telemetry, machine, remote, channel, custom models,
+/// auto-merge and lanes, every one at the level its row names.
+#[tokio::test]
+async fn family_routed_settings_work_at_owner_level() {
+    let c = fixture("operator", false).await;
+    let st = &c.st;
+    rpc(st, "external.setTier", &json!({"tier": "owner", "confirm": true})).await.unwrap();
+    // web.*: status and the port (the listener is off, so the port may change).
+    let (error, web) = tool(st, "retinue_call", json!({"action": "web.status", "params": {}})).await;
+    assert!(!error && web["enabled"] == false, "{web}");
+    let (error, port) = tool(st, "retinue_call", json!({"action": "web.setPort", "params": {"port": 49000}})).await;
+    assert!(!error, "{port}");
+    assert_eq!(port["port"], 49000, "{port}");
+    // telemetry.*: off is always allowed.
+    assert!(!tool(st, "retinue_call", json!({"action": "telemetry.status", "params": {}})).await.0);
+    assert!(!tool(st, "retinue_call", json!({"action": "telemetry.setEnabled", "params": {"enabled": false}})).await.0);
+    // machine.*: the family row covers machine.self and its rename (machine.name).
+    let (error, machine) = tool(st, "retinue_call", json!({"action": "machine.self", "params": {}})).await;
+    assert!(!error, "{machine}");
+    let original = machine["name"].as_str().unwrap().to_owned();
+    let (error, renamed) = tool(st, "retinue_call", json!({"action": "machine.self.rename", "params": {"name": "Test Rig"}})).await;
+    assert!(!error, "{renamed}");
+    assert_eq!(renamed["name"], "Test Rig");
+    tool(st, "retinue_call", json!({"action": "machine.self.rename", "params": {"name": original}})).await;
+    // remote.*: approvals from remote, a safe write.
+    let (error, security) = tool(st, "retinue_call", json!({"action": "remote.security.set", "params": {"approvalsFromRemote": true}})).await;
+    assert!(!error, "{security}");
+    let (_, read) = tool(st, "retinue_call", json!({"action": "remote.security.get", "params": {}})).await;
+    assert_eq!(read["approvalsFromRemote"], true, "{read}");
+    tool(st, "retinue_call", json!({"action": "remote.security.set", "params": {"approvalsFromRemote": false}})).await;
+    // channel.*: the list reads; a write without a channel is its own refusal,
+    // never an origin one.
+    assert!(!tool(st, "retinue_call", json!({"action": "channel.list", "params": {}})).await.0);
+    let (error, message) = tool(st, "retinue_call", json!({"action": "channel.update", "params": {"kind": "telegram", "approvals": true}})).await;
+    assert!(error && !message.as_str().unwrap().to_lowercase().contains("desktop"), "the origin is not the refusal: {message}");
+    // model.custom.*, proposal.autoMerge.* and orchestrator.lanes.*.
+    assert!(!tool(st, "retinue_call", json!({"action": "model.custom.list", "params": {"provider": "codex"}})).await.0);
+    let repo = temp_dir("auto-merge");
+    let (error, auto) = tool(st, "retinue_call", json!({"action": "proposal.autoMerge.get", "params": {"repo": repo.to_string_lossy()}})).await;
+    assert!(!error && auto["enabled"] == false, "{auto}");
+    let (error, off) = tool(st, "retinue_call", json!({"action": "proposal.autoMerge.set", "params": {"repo": repo.to_string_lossy(), "enabled": false}})).await;
+    assert!(!error, "{off}");
+    assert!(!tool(st, "retinue_call", json!({"action": "orchestrator.lanes.get", "params": {}})).await.0);
+    let _ = std::fs::remove_dir_all(&repo);
+    let _ = std::fs::remove_dir_all(&c.dir);
+}

@@ -153,9 +153,20 @@ pub(crate) fn rows() -> &'static [ActionRow] {
     &catalog().rows
 }
 
-/// One row by exact method name.
+/// One row by method name: an exact row first, otherwise the longest `family.*`
+/// row the method belongs to (the same rule the remote policy uses). So
+/// `web.enable` resolves to the `web.*` row, and `account.list` keeps its own
+/// concrete row because it is exact.
 pub(crate) fn row(method: &str) -> Option<&'static ActionRow> {
-    rows().iter().find(|row| row.method == method)
+    if let Some(row) = rows().iter().find(|row| row.method == method) { return Some(row); }
+    let mut best: Option<&'static ActionRow> = None;
+    for row in rows() {
+        let Some(prefix) = row.method.strip_suffix('*') else { continue };
+        if !row.method.ends_with(".*") || !method.starts_with(prefix) { continue; }
+        let longer = best.is_none_or(|current| prefix.len() > current.method.len() - 1);
+        if longer { best = Some(row); }
+    }
+    best
 }
 
 /// The area a method belongs to: the part before its first dot (`session`,

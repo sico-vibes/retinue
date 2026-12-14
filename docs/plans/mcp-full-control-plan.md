@@ -114,6 +114,138 @@ Every control the employee editor, its row menu and the CEO page write, with the
 
 **Friendly tools.** `update_bot` now accepts every field the editor saves, in the editor's spelling as well as the tool's: `look`, `accountId`, `envRefs` (names only), `computerWorkplace`, `defaultProject`, `projectId`, `leader`, and `thinking` as the editor's name for `effort`. It still refuses `customArgs`, `customEnv`, `locked`, `systemRole`, `archived`, `presetId`, `defaultFor`, `sortOrder` and `parentAgentId`, keeps the locked-bot refusal, and goes through the same `agent.update`/`agent.team.update` handlers, so `normalize_model_fields` and `validate_agent_catalog_against` (the daemon's catalog checks; there is no function named `check_requested_options`) apply unchanged. No `archive_bot`/`restore_bot` tool was added: `retinue_actions {query:"archive"}` finds `agent.delete` ("Archives a bot, which is reversible with agent.restore") and `agent.restore`, and the two friendly tools would take two permanent places in every agent's tool list for a rare action.
 
+## Phase 3 inventory (14 December 2026)
+
+Every setting the window writes, how it writes it, and the agent path. All rows are level **owner** unless the row says otherwise. Every key below is in `crates/retinue-daemon/src/setting_catalog.rs` and is walked by `every_daemon_setting_round_trips_through_retinue_call` (set to a valid value and back through `retinue_call settings.set`); the guarded rows are covered by `settings_that_guard_reach_stay_the_windows`, and the family rows by `family_routed_settings_work_at_owner_level`.
+
+**Through `settings.set` (the window's own validation: `validate_setting` and the storage rules).**
+
+| Key | Page | Window control | Agent path |
+|---|---|---|---|
+| `appearance.style` | Appearance | Look (Haze or Stone) | `retinue_call settings.set` |
+| `appearance.theme` | Appearance | Theme (system, light, dark) | same |
+| `appearance.accent` | Appearance | Accent | same |
+| `appearance.wallpaper` | Appearance | Retired Haze wallpaper | same |
+| `appearance.glass` | Appearance | Retired glass level | same |
+| `appearance.font` / `.monoFont` / `.headingFont` | Appearance | Interface, code and heading fonts | same |
+| `appearance.textSize` | Appearance | Text size | same |
+| `appearance.density` | Appearance | Density | same |
+| `appearance.corners` | Appearance | Corner size | same |
+| `appearance.motion` | Appearance | Motion speed | same |
+| `appearance.iconPack` / `.iconPackNav` | Appearance | Icon packs (window / navigation) | same |
+| `appearance.thinkingLoaders` | Appearance | Thinking loader style | same |
+| `appearance.themes` / `.themePack` | Appearance | Installed themes and the applied one | same |
+| `models.hidden` | Agents | Model visibility | same |
+| `experimental.runtimeLogos` | Appearance | Coding agent logos | same |
+| `experimental.sidebarModel` | Appearance | Model and effort under the name | same |
+| `notifications.enabled` | General | Notifications | same |
+| `concurrency.botsAtOnce` | General | Employees working at once (1–16) | same |
+| `experimental.autoRetry` | General | Automatic retry | same |
+| `experimental.approvalBadge` | General | Taskbar badge | same |
+| `experimental.resumeAfterUsageLimits` | General | Resume after usage limits | same |
+| `experimental.retinue` | General | The Retinue experiment switch | same |
+| `experimental.usageBar` | General | Usage bar | same |
+| `experimental.usageTips` / `.usageTipDismissals` | General | Usage tips and the dismissed ones | same |
+| `usage.readCliSignIns` | General | Read sign-ins for usage | same |
+| `retry.maxWaitSecs` | General | Longest retry delay (0–86400) | same |
+| `profile.about` | General | The about-you note (≤1500, no secrets) | same |
+| `profile.name` | General | The owner's display name | same |
+| `power.keepAwake` | General | Keep this computer awake | same |
+| `hints.seen` | General | Seen one-time hints | same |
+| `onboarding.tour` | General | Tour progress `{version, done, step}` | same |
+| `projects.folder` | General | The clone dialog's last folder | same |
+| `projects.devices.enabled` / `.folder` | Machines | Projects from other devices | same |
+| `editorExecutable` / `editorArgs` | General | Editor executable and arguments | same |
+| `composer.sendShortcut` | Chat | Send a message with | same |
+| `composer.busySendMode` | Chat | Send while an employee is working (steer / queue) | same |
+| `prompts.contextFirst` | Chat | Context before your message | same |
+| `chat.followUpSuggestions` | Chat | Show follow-up suggestions | same |
+| `chat.showThinking` | Chat | Show the model's thinking | same |
+| `experimental.activityDetails` | Chat | Agent activity | same |
+| `experimental.messageActions` | Chat | Message actions | same |
+| `experimental.changeReview` | Chat | Change review | same |
+| `experimental.autoTitles` | Chat | Automatic titles | same |
+| `experimental.search` | Chat | Search all conversations | same |
+| `experimental.undo` | Chat | Undo | same |
+| `experimental.shortcuts` | Keyboard | Shortcut list | same |
+| `experimental.memory` | Memory | Memory | same |
+| `experimental.botLock` | Approvals | Lock an employee in the row menu | same |
+| `memory.sharedAgentWrites` | Memory | Shared agent writes | same |
+| `skills.enabled` | Skills | Skills on for every employee | same |
+| `speech.enabled` | Speech | Dictation | same |
+| `speech.engine` | Speech | Transcription engine (local / automatic / cloud) | same |
+| `speech.model` | Speech | On-device model | same |
+| `speech.cloud.consent` / `.consentAt` | Speech | Cloud-dictation consent | same |
+| `shortcuts.bindings` | Keyboard | The shortcut bindings | same |
+| `companion.openAtStartup` | Companion | Open the companion at startup | same |
+| `companion.hotkey` | Companion | Show/hide shortcut | same |
+| `companion.startPosition` | Companion | Start position (launch / last) | same |
+| `companion.focusMode` | Companion | Focus mode | same |
+| `companion.soundsEnabled` / `.soundVolume` | Companion | Sounds and volume | same |
+| `companion.pinnedBlobs` | Companion | Pinned employees | same |
+| `companion.positions` | Companion | Last position per display | same |
+| `agents.todoInstruction` | Agents | The standing to-do instruction | same |
+| `claude.enableWorkflows` | Agents | Claude Code workflows and Ultracode | same |
+| `runtimes.disabled` | Providers | Coding agents switched off | same |
+| `agents.<provider>.mode` / `.autoUpdate` (claude, codex, opencode, grok, antigravity) | Agents | Install choice and "keep this one up to date" | same |
+| `exec_gate.<provider>.steer` (claude, codex, opencode) | Chat | Steer a running turn of that agent | same |
+| `automations.paused` / `.maxConcurrent` | Automations | Pause schedules; how many run at once (1–3) | same |
+| `task.globalPaused` / `task.concurrency.max` | Tasks | Pause tasks; how many run at once (1–3) | same |
+| `delegation.paused` | Manager | Pause new hand-offs | same |
+| `diagnostics.logLevel` | Health | Log level (info / debug) | same |
+| `questions.expirySecs` | General | Question timeout (1800–604800) | same |
+
+**Guarded (the window writes them; an agent is refused, and `list_settings` does not offer them).**
+
+| Key | Why |
+|---|---|
+| `mcp.external.*`, `mcp.allowDeletionWithoutAsking` | The Retinue MCP's own reach: tier, Full access, deletion policy |
+| `permissions.default_mode` | Every bot's default approval mode is reach |
+| `experimental.ownerComputer`, `ownerComputer.denyList` | The owner's own computer and its deny list |
+
+**Through their own RPC family (not `settings.set`), every one at the level its row names.**
+
+| Setting / control | Method(s) | Row and level | Test |
+|---|---|---|---|
+| Remote on/off, method, Native listener, security, push, devices, pairing | `remote.enable`/`.disable`/`.method.set`/`.security.set`/`.push.set`/`.native.*`/`.devices.*`/`.pair.*` | `remote.*` (owner; the read rows are exact) | `family_routed_settings_work_at_owner_level` (status, security set/get) |
+| Retinue Web switch, port, sign-in links, sessions | `web.enable`/`.disable`/`.setPort`/`.signinLink`/`.sessions.*` | `web.*` (owner; family row) | same (status, setPort) |
+| Machine name and links | `machine.self.rename`, `machine.rename`, `machine.remove`, `machine.pair.*` | `machine.*` (owner; family row) plus the named `machine.*` rows | same (`machine.self`, rename) |
+| Chat apps: Telegram, WhatsApp, approvals in chat | `channel.telegram.connect`/`.whatsappWeb.start`/`.whatsappCloud.connect`/`.update`/`.disconnect`/`.test`/`.pairing.answer` | `channel.*` (owner) | same (`list`; an unconfigured update is its own refusal, never an origin one). A connect takes a token, so an agent's call is refused by the credential rule: the owner adds it at the desktop |
+| Telemetry switch, queue, install id | `telemetry.setEnabled`/`.status`/`.events`/`.clear`/`.resetInstallId`/`.screen` | `telemetry.*` (owner; family row) | same (status, setEnabled false) |
+| Outbound task-list webhook | `external.webhook.status`/`.set`/`.clear` | `external.webhook.*` (owner) | phase-1 read; a set carries a token and is refused by the credential rule |
+| Auto-merge per repository | `proposal.autoMerge.get` / `.set` | viewer / owner | same (get, set off) |
+| Lane presets | `orchestrator.lanes.get` / `.set` | viewer / owner | same (get) |
+| Custom model names | `model.custom.list`/`.save`/`.delete` | `model.custom.*` (owner; family row) | same (list) |
+| Coding-agent installs and updates | `runtime.install.*`, `runtime.updates.*` | exact rows (owner) | inventory only; an install downloads and runs a build |
+| Accounts and sign-ins | `account.list` (viewer) and `account.create`/`.rename`/`.delete`/`.signIn` (owner) | `account.*` family, `account.list` concrete | phase-2 account test |
+| Watch outside sessions | `outside.enable`/`.disable`/`.status`/`.preview`/`.sessions` | `outside.*` (owner) | inventory only |
+| Push subscriptions (this device) | `push.key` / `.subscribe` / `.unsubscribe` | viewer / chat | not a desktop setting |
+
+**Window-only settings (localStorage, native window storage or IndexedDB).** These cannot be changed by an agent; the lane does not move them.
+
+| Key | What it is | Daemon mirror | Move to the daemon? |
+|---|---|---|---|
+| `retinue.density` | First-paint density cache | `appearance.density` | No; the daemon is already the source |
+| `retinue.motion` | First-paint motion cache | `appearance.motion` | No; mirrored |
+| `retinue.corners` | First-paint corner cache | `appearance.corners` | No; mirrored |
+| `retinue.font`, `retinue.monoFont`, `retinue.headingFont`, `retinue.style`, `retinue.wallpaper`, `retinue.glass`, `retinue.accent`, `retinue.thinkingLoaders`, `retinue.themePacks`, `retinue.iconPacks`, `retinue.appearance` | First-paint appearance caches | `appearance.*` | No; mirrored |
+| `retinue.hints`, `retinue.tour` | First-paint hint and tour caches | `hints.seen`, `onboarding.tour` | No; mirrored |
+| `retinue.profile.name` | First-paint name | `profile.name` | No; mirrored |
+| `retinue.chatBackground` (+ IndexedDB `retinue-chat-background`) | The chat background image and its effect/opacity | none (the module says nothing goes to the daemon) | Could move later as `appearance.chatBackground`; the image is 25 MB and belongs in a media store, not a setting |
+| `retinue.sidebar.sort`, `.groupByProject`, `.view`, `.place`, `.pins`, `.foldedProjects`; `retinue.collapsedProjects`; `retinue.roster.expanded`; `retinue.selectedAgentId`; `retinue.conversations.open`; `retinue.sessions.seen` | Sidebar layout, selection and unread state for this window | none | No; per-window view state |
+| `retinue.conversations.settled` | Settled conversation choices for this window | none (the other lane adds `settled.autoDelete.*` daemon settings; not this lane's) | Could move later if the owner wants it to travel; out of scope here |
+| `retinue.pro.*` (devices, flat, folded, machines.folded, pinnedTabs, remoteTabs, tabs, sidebarWidth) | Professional-mode window layout | none | No; window layout |
+| `retinue.inspector.*`, `retinue.terminal.height`, `retinue.diff.mode`, `retinue.usage.showUsed`, `retinue.analytics.view` | Panel and view state | none | No |
+| `retinue.drafts.v1` | The composer's unsent drafts | none | No; local drafts stay local |
+| `retinue.profile.photo`, `retinue.profile.skipped`, `retinue.workMode`, `retinue.hazeTuning`, `retinue.backdrop` | Profile picture (local), work mode and Haze tuning | none | No |
+| `retinue.catalogCache.v1` | The model catalogue cache | none | No; a cache |
+| `retinue.recentFolders` | Recent working folders | none | No; per-window history |
+| `retinue.firstRun.complete`, `retinue.firstRun.connected` | First-run marks | none | No |
+| `retinue.update.dismissedVersion`, `retinue.whatsNew.seen`, `retinue.cliUpdates.dismissed` | Dismissals | none | No |
+| `retinue.instructionHistory.<agent>` | The on-device instructions version history | none | No; the window's own history |
+| `retinue.remote.cursor`, `retinue.remote.layout`, `retinue.remote.preview.device` | Remote-view state | none | No |
+| Native: start with the system, close to tray, show the companion, companion display | Tauri window storage, not localStorage | none | Not now; they are this computer's window settings |
+
 ## Phases
 
 | Phase | Work | Done when |
