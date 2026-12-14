@@ -4,6 +4,13 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-14 · UI · Every icon in every pack: meanings, shorter forms and a sibling pack
+
+- **Symptom:** in Phosphor, Tabler or Kubai many icons stayed Lucide (the owner: "some icons are missing"). **Root cause:** `ui/icons/generate.mjs` matched a Lucide name only to a hand-written synonym or the same name, so Phosphor drew 165 of 286 and Tabler 177. The committed maps were also stale on main (`--check` failed), because new icon imports had landed without regenerating.
+- **Fix:** the generator squashes every glyph name (lowercase, no dashes; Tabler loses its `Icon` prefix, Hugeicons its `Icon` suffix, and a bare word stands for its lowest number), then tries the pack's own pick, the name, a shared `meanings` table, the name without its digit, without a framing prefix (`Square`, `Circle`, `Badge`) and with tokens dropped from the end (`FolderGit2` → `Folder`). `--missing` prints what is left. Coverage: Phosphor, Tabler, Hugeicons and Kubai line 286/286, Kubai colour 280 (it lacks plain check, plus and x, and `FALLBACK` borrows them from Kubai line at runtime), Iconoir 275.
+- **Two packs, MIT:** Iconoir (`iconoir-react/regular`) and Hugeicons (`@hugeicons/core-free-icons`, drawn by `HugeiconsIcon`). Neither allows per-icon import paths, so their maps import by name; the production chunks were 222 and 248 kB, so tree-shaking worked. A test that loads them needs a 30 s limit (the index loads whole under vitest).
+- **Kubai colour inks three ways** (`appearance.iconColor`: accent, multi, ink). Multi colours by meaning through `iconTone(name)` (danger red, success green, files blue, git orange, people violet, messages teal) with `badgeColor: 'semantic'`. The daemon validates icon pack ids and appearance keys (`setting_catalog.rs`, router's `validation_key`, the backup allowlist, storage), so a new pack or key needs that change with it.
+
 ## 2026-12-14 · UI · Themes are a gallery; a kit can change the shell; a page header is part of the page
 
 - **Seven more themes, all data.** Midnight, Paper, Ember, Forest, Graphite, Lilac and Workspace are `retinue-theme` JSON in `ui/themePacks/`, listed in `FEATURED_THEMES` (installed ones first, the rest one click from install-and-apply). `themePacks.test.ts` runs every featured theme through `parseThemePack`, so a bad token fails the build. `?theme-pack=<id>` applies any of them in the preview.

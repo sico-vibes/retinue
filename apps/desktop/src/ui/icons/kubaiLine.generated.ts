@@ -6,224 +6,258 @@ import Glyph3 from 'kubai-icons-react/line/icons/triangle-alert'
 import Glyph4 from 'kubai-icons-react/line/icons/anchor'
 import Glyph5 from 'kubai-icons-react/line/icons/archive'
 import Glyph6 from 'kubai-icons-react/line/icons/arrow-down'
-import Glyph7 from 'kubai-icons-react/line/icons/arrow-left'
-import Glyph8 from 'kubai-icons-react/line/icons/arrow-left-right'
-import Glyph9 from 'kubai-icons-react/line/icons/arrow-right'
-import Glyph10 from 'kubai-icons-react/line/icons/arrow-up'
-import Glyph11 from 'kubai-icons-react/line/icons/circle-arrow-up'
+import Glyph7 from 'kubai-icons-react/line/icons/arrow-up-down'
+import Glyph8 from 'kubai-icons-react/line/icons/arrow-left'
+import Glyph9 from 'kubai-icons-react/line/icons/arrow-left-right'
+import Glyph10 from 'kubai-icons-react/line/icons/arrow-right'
+import Glyph11 from 'kubai-icons-react/line/icons/arrow-up'
 import Glyph12 from 'kubai-icons-react/line/icons/arrow-up-right'
 import Glyph13 from 'kubai-icons-react/line/icons/at-sign'
-import Glyph14 from 'kubai-icons-react/line/icons/ban'
-import Glyph15 from 'kubai-icons-react/line/icons/bell'
-import Glyph16 from 'kubai-icons-react/line/icons/bell-off'
-import Glyph17 from 'kubai-icons-react/line/icons/bell-ring'
-import Glyph18 from 'kubai-icons-react/line/icons/blocks'
-import Glyph19 from 'kubai-icons-react/line/icons/book'
-import Glyph20 from 'kubai-icons-react/line/icons/book-open'
-import Glyph21 from 'kubai-icons-react/line/icons/bookmark-plus'
-import Glyph22 from 'kubai-icons-react/line/icons/bot'
-import Glyph23 from 'kubai-icons-react/line/icons/braces'
-import Glyph24 from 'kubai-icons-react/line/icons/brain'
-import Glyph25 from 'kubai-icons-react/line/icons/briefcase'
-import Glyph26 from 'kubai-icons-react/line/icons/briefcase-business'
-import Glyph27 from 'kubai-icons-react/line/icons/bug'
-import Glyph28 from 'kubai-icons-react/line/icons/cable'
-import Glyph29 from 'kubai-icons-react/line/icons/calendar'
-import Glyph30 from 'kubai-icons-react/line/icons/calendar-clock'
-import Glyph31 from 'kubai-icons-react/line/icons/camera'
-import Glyph32 from 'kubai-icons-react/line/icons/case-sensitive'
-import Glyph33 from 'kubai-icons-react/line/icons/chart-line'
-import Glyph34 from 'kubai-icons-react/line/icons/check'
-import Glyph35 from 'kubai-icons-react/line/icons/check-check'
-import Glyph36 from 'kubai-icons-react/line/icons/circle-check'
-import Glyph37 from 'kubai-icons-react/line/icons/chevron-down'
-import Glyph38 from 'kubai-icons-react/line/icons/chevron-left'
-import Glyph39 from 'kubai-icons-react/line/icons/chevron-right'
-import Glyph40 from 'kubai-icons-react/line/icons/chevron-up'
-import Glyph41 from 'kubai-icons-react/line/icons/chevrons-up-down'
-import Glyph42 from 'kubai-icons-react/line/icons/circle-dashed'
-import Glyph43 from 'kubai-icons-react/line/icons/circle-dot'
-import Glyph44 from 'kubai-icons-react/line/icons/circle-help'
-import Glyph45 from 'kubai-icons-react/line/icons/circle-minus'
-import Glyph46 from 'kubai-icons-react/line/icons/circle-x'
-import Glyph47 from 'kubai-icons-react/line/icons/clipboard-check'
-import Glyph48 from 'kubai-icons-react/line/icons/clipboard-copy'
-import Glyph49 from 'kubai-icons-react/line/icons/clipboard-list'
-import Glyph50 from 'kubai-icons-react/line/icons/clock'
-import Glyph51 from 'kubai-icons-react/line/icons/cloud'
-import Glyph52 from 'kubai-icons-react/line/icons/clover'
-import Glyph53 from 'kubai-icons-react/line/icons/code'
-import Glyph54 from 'kubai-icons-react/line/icons/compass'
-import Glyph55 from 'kubai-icons-react/line/icons/container'
-import Glyph56 from 'kubai-icons-react/line/icons/copy'
-import Glyph57 from 'kubai-icons-react/line/icons/corner-up-left'
-import Glyph58 from 'kubai-icons-react/line/icons/cpu'
-import Glyph59 from 'kubai-icons-react/line/icons/credit-card'
-import Glyph60 from 'kubai-icons-react/line/icons/crown'
-import Glyph61 from 'kubai-icons-react/line/icons/database'
-import Glyph62 from 'kubai-icons-react/line/icons/download'
-import Glyph63 from 'kubai-icons-react/line/icons/droplet'
-import Glyph64 from 'kubai-icons-react/line/icons/dumbbell'
-import Glyph65 from 'kubai-icons-react/line/icons/external-link'
-import Glyph66 from 'kubai-icons-react/line/icons/eye'
-import Glyph67 from 'kubai-icons-react/line/icons/eye-off'
-import Glyph68 from 'kubai-icons-react/line/icons/file'
-import Glyph69 from 'kubai-icons-react/line/icons/file-archive'
-import Glyph70 from 'kubai-icons-react/line/icons/file-audio'
-import Glyph71 from 'kubai-icons-react/line/icons/file-diff'
-import Glyph72 from 'kubai-icons-react/line/icons/file-down'
-import Glyph73 from 'kubai-icons-react/line/icons/file-image'
-import Glyph74 from 'kubai-icons-react/line/icons/file-lock'
-import Glyph75 from 'kubai-icons-react/line/icons/file-spreadsheet'
-import Glyph76 from 'kubai-icons-react/line/icons/file-terminal'
-import Glyph77 from 'kubai-icons-react/line/icons/file-text'
-import Glyph78 from 'kubai-icons-react/line/icons/file-up'
-import Glyph79 from 'kubai-icons-react/line/icons/file-video'
-import Glyph80 from 'kubai-icons-react/line/icons/flag'
-import Glyph81 from 'kubai-icons-react/line/icons/flame'
-import Glyph82 from 'kubai-icons-react/line/icons/folder'
-import Glyph83 from 'kubai-icons-react/line/icons/folder-input'
-import Glyph84 from 'kubai-icons-react/line/icons/folder-open'
-import Glyph85 from 'kubai-icons-react/line/icons/folder-plus'
-import Glyph86 from 'kubai-icons-react/line/icons/gauge'
-import Glyph87 from 'kubai-icons-react/line/icons/git-branch'
-import Glyph88 from 'kubai-icons-react/line/icons/git-compare'
-import Glyph89 from 'kubai-icons-react/line/icons/git-fork'
-import Glyph90 from 'kubai-icons-react/line/icons/git-merge'
-import Glyph91 from 'kubai-icons-react/line/icons/git-pull-request'
-import Glyph92 from 'kubai-icons-react/line/icons/globe'
-import Glyph93 from 'kubai-icons-react/line/icons/graduation-cap'
-import Glyph94 from 'kubai-icons-react/line/icons/grip-vertical'
-import Glyph95 from 'kubai-icons-react/line/icons/hammer'
-import Glyph96 from 'kubai-icons-react/line/icons/hand'
-import Glyph97 from 'kubai-icons-react/line/icons/hash'
-import Glyph98 from 'kubai-icons-react/line/icons/heart'
-import Glyph99 from 'kubai-icons-react/line/icons/heart-pulse'
-import Glyph100 from 'kubai-icons-react/line/icons/history'
-import Glyph101 from 'kubai-icons-react/line/icons/hourglass'
-import Glyph102 from 'kubai-icons-react/line/icons/home'
-import Glyph103 from 'kubai-icons-react/line/icons/image'
-import Glyph104 from 'kubai-icons-react/line/icons/image-off'
-import Glyph105 from 'kubai-icons-react/line/icons/image-plus'
-import Glyph106 from 'kubai-icons-react/line/icons/image-up'
-import Glyph107 from 'kubai-icons-react/line/icons/import'
-import Glyph108 from 'kubai-icons-react/line/icons/info'
-import Glyph109 from 'kubai-icons-react/line/icons/key'
-import Glyph110 from 'kubai-icons-react/line/icons/key-round'
-import Glyph111 from 'kubai-icons-react/line/icons/keyboard'
-import Glyph112 from 'kubai-icons-react/line/icons/languages'
-import Glyph113 from 'kubai-icons-react/line/icons/laptop'
-import Glyph114 from 'kubai-icons-react/line/icons/layers'
-import Glyph115 from 'kubai-icons-react/line/icons/layout-grid'
-import Glyph116 from 'kubai-icons-react/line/icons/layout-list'
-import Glyph117 from 'kubai-icons-react/line/icons/leaf'
-import Glyph118 from 'kubai-icons-react/line/icons/lightbulb'
-import Glyph119 from 'kubai-icons-react/line/icons/link'
-import Glyph120 from 'kubai-icons-react/line/icons/list'
-import Glyph121 from 'kubai-icons-react/line/icons/list-check'
-import Glyph122 from 'kubai-icons-react/line/icons/list-plus'
-import Glyph123 from 'kubai-icons-react/line/icons/list-todo'
-import Glyph124 from 'kubai-icons-react/line/icons/list-tree'
-import Glyph125 from 'kubai-icons-react/line/icons/loader-circle'
-import Glyph126 from 'kubai-icons-react/line/icons/lock'
-import Glyph127 from 'kubai-icons-react/line/icons/lock-keyhole'
-import Glyph128 from 'kubai-icons-react/line/icons/lock-open'
-import Glyph129 from 'kubai-icons-react/line/icons/log-in'
-import Glyph130 from 'kubai-icons-react/line/icons/log-out'
-import Glyph131 from 'kubai-icons-react/line/icons/mail'
-import Glyph132 from 'kubai-icons-react/line/icons/mail-open'
-import Glyph133 from 'kubai-icons-react/line/icons/megaphone'
-import Glyph134 from 'kubai-icons-react/line/icons/message-circle'
-import Glyph135 from 'kubai-icons-react/line/icons/message-square'
-import Glyph136 from 'kubai-icons-react/line/icons/message-square-plus'
-import Glyph137 from 'kubai-icons-react/line/icons/messages-square'
-import Glyph138 from 'kubai-icons-react/line/icons/mic'
-import Glyph139 from 'kubai-icons-react/line/icons/microscope'
-import Glyph140 from 'kubai-icons-react/line/icons/minus'
-import Glyph141 from 'kubai-icons-react/line/icons/monitor'
-import Glyph142 from 'kubai-icons-react/line/icons/monitor-smartphone'
-import Glyph143 from 'kubai-icons-react/line/icons/moon'
-import Glyph144 from 'kubai-icons-react/line/icons/more-horizontal'
-import Glyph145 from 'kubai-icons-react/line/icons/mouse-pointer-click'
-import Glyph146 from 'kubai-icons-react/line/icons/music'
-import Glyph147 from 'kubai-icons-react/line/icons/newspaper'
-import Glyph148 from 'kubai-icons-react/line/icons/notebook'
-import Glyph149 from 'kubai-icons-react/line/icons/package'
-import Glyph150 from 'kubai-icons-react/line/icons/palette'
-import Glyph151 from 'kubai-icons-react/line/icons/panel-left-close'
-import Glyph152 from 'kubai-icons-react/line/icons/panel-right'
-import Glyph153 from 'kubai-icons-react/line/icons/panels-top-left'
-import Glyph154 from 'kubai-icons-react/line/icons/paperclip'
-import Glyph155 from 'kubai-icons-react/line/icons/pause'
-import Glyph156 from 'kubai-icons-react/line/icons/pen-tool'
-import Glyph157 from 'kubai-icons-react/line/icons/pencil'
-import Glyph158 from 'kubai-icons-react/line/icons/pencil-ruler'
-import Glyph159 from 'kubai-icons-react/line/icons/pin'
-import Glyph160 from 'kubai-icons-react/line/icons/pin-off'
-import Glyph161 from 'kubai-icons-react/line/icons/plane'
-import Glyph162 from 'kubai-icons-react/line/icons/play'
-import Glyph163 from 'kubai-icons-react/line/icons/plug'
-import Glyph164 from 'kubai-icons-react/line/icons/plus'
-import Glyph165 from 'kubai-icons-react/line/icons/quote'
-import Glyph166 from 'kubai-icons-react/line/icons/radio'
-import Glyph167 from 'kubai-icons-react/line/icons/regex'
-import Glyph168 from 'kubai-icons-react/line/icons/repeat'
-import Glyph169 from 'kubai-icons-react/line/icons/rocket'
-import Glyph170 from 'kubai-icons-react/line/icons/rotate-ccw'
-import Glyph171 from 'kubai-icons-react/line/icons/rotate-cw'
-import Glyph172 from 'kubai-icons-react/line/icons/route'
-import Glyph173 from 'kubai-icons-react/line/icons/scale'
-import Glyph174 from 'kubai-icons-react/line/icons/search'
-import Glyph175 from 'kubai-icons-react/line/icons/send'
-import Glyph176 from 'kubai-icons-react/line/icons/send-horizontal'
-import Glyph177 from 'kubai-icons-react/line/icons/server'
-import Glyph178 from 'kubai-icons-react/line/icons/settings'
-import Glyph179 from 'kubai-icons-react/line/icons/shield'
-import Glyph180 from 'kubai-icons-react/line/icons/shield-alert'
-import Glyph181 from 'kubai-icons-react/line/icons/shield-check'
-import Glyph182 from 'kubai-icons-react/line/icons/signal'
-import Glyph183 from 'kubai-icons-react/line/icons/signal-high'
-import Glyph184 from 'kubai-icons-react/line/icons/signal-low'
-import Glyph185 from 'kubai-icons-react/line/icons/signal-medium'
-import Glyph186 from 'kubai-icons-react/line/icons/signal-zero'
-import Glyph187 from 'kubai-icons-react/line/icons/siren'
-import Glyph188 from 'kubai-icons-react/line/icons/smartphone'
-import Glyph189 from 'kubai-icons-react/line/icons/smile'
-import Glyph190 from 'kubai-icons-react/line/icons/sparkles'
-import Glyph191 from 'kubai-icons-react/line/icons/split'
-import Glyph192 from 'kubai-icons-react/line/icons/square'
-import Glyph193 from 'kubai-icons-react/line/icons/square-pen'
-import Glyph194 from 'kubai-icons-react/line/icons/square-terminal'
-import Glyph195 from 'kubai-icons-react/line/icons/star'
-import Glyph196 from 'kubai-icons-react/line/icons/stethoscope'
-import Glyph197 from 'kubai-icons-react/line/icons/sun'
-import Glyph198 from 'kubai-icons-react/line/icons/tablet'
-import Glyph199 from 'kubai-icons-react/line/icons/tag'
-import Glyph200 from 'kubai-icons-react/line/icons/target'
-import Glyph201 from 'kubai-icons-react/line/icons/telescope'
-import Glyph202 from 'kubai-icons-react/line/icons/terminal'
-import Glyph203 from 'kubai-icons-react/line/icons/thumbs-down'
-import Glyph204 from 'kubai-icons-react/line/icons/thumbs-up'
-import Glyph205 from 'kubai-icons-react/line/icons/timer'
-import Glyph206 from 'kubai-icons-react/line/icons/trending-down'
-import Glyph207 from 'kubai-icons-react/line/icons/trending-up'
-import Glyph208 from 'kubai-icons-react/line/icons/type'
-import Glyph209 from 'kubai-icons-react/line/icons/unplug'
-import Glyph210 from 'kubai-icons-react/line/icons/upload'
-import Glyph211 from 'kubai-icons-react/line/icons/user'
-import Glyph212 from 'kubai-icons-react/line/icons/user-cog'
-import Glyph213 from 'kubai-icons-react/line/icons/user-plus'
-import Glyph214 from 'kubai-icons-react/line/icons/users'
-import Glyph215 from 'kubai-icons-react/line/icons/vault'
-import Glyph216 from 'kubai-icons-react/line/icons/video'
-import Glyph217 from 'kubai-icons-react/line/icons/volume-x'
-import Glyph218 from 'kubai-icons-react/line/icons/wand-sparkles'
-import Glyph219 from 'kubai-icons-react/line/icons/webhook'
-import Glyph220 from 'kubai-icons-react/line/icons/wifi'
-import Glyph221 from 'kubai-icons-react/line/icons/wifi-off'
-import Glyph222 from 'kubai-icons-react/line/icons/wrench'
-import Glyph223 from 'kubai-icons-react/line/icons/x'
-import Glyph224 from 'kubai-icons-react/line/icons/zap'
+import Glyph14 from 'kubai-icons-react/line/icons/circle-check'
+import Glyph15 from 'kubai-icons-react/line/icons/ban'
+import Glyph16 from 'kubai-icons-react/line/icons/chart-bar'
+import Glyph17 from 'kubai-icons-react/line/icons/bell'
+import Glyph18 from 'kubai-icons-react/line/icons/bell-off'
+import Glyph19 from 'kubai-icons-react/line/icons/bell-ring'
+import Glyph20 from 'kubai-icons-react/line/icons/blocks'
+import Glyph21 from 'kubai-icons-react/line/icons/book'
+import Glyph22 from 'kubai-icons-react/line/icons/book-open'
+import Glyph23 from 'kubai-icons-react/line/icons/bookmark-plus'
+import Glyph24 from 'kubai-icons-react/line/icons/bot'
+import Glyph25 from 'kubai-icons-react/line/icons/braces'
+import Glyph26 from 'kubai-icons-react/line/icons/brain'
+import Glyph27 from 'kubai-icons-react/line/icons/briefcase'
+import Glyph28 from 'kubai-icons-react/line/icons/briefcase-business'
+import Glyph29 from 'kubai-icons-react/line/icons/bug'
+import Glyph30 from 'kubai-icons-react/line/icons/cable'
+import Glyph31 from 'kubai-icons-react/line/icons/calendar'
+import Glyph32 from 'kubai-icons-react/line/icons/calendar-clock'
+import Glyph33 from 'kubai-icons-react/line/icons/camera'
+import Glyph34 from 'kubai-icons-react/line/icons/case-sensitive'
+import Glyph35 from 'kubai-icons-react/line/icons/chart-line'
+import Glyph36 from 'kubai-icons-react/line/icons/check'
+import Glyph37 from 'kubai-icons-react/line/icons/check-check'
+import Glyph38 from 'kubai-icons-react/line/icons/checkbox'
+import Glyph39 from 'kubai-icons-react/line/icons/chevron-down'
+import Glyph40 from 'kubai-icons-react/line/icons/chevron-left'
+import Glyph41 from 'kubai-icons-react/line/icons/chevron-right'
+import Glyph42 from 'kubai-icons-react/line/icons/chevron-up'
+import Glyph43 from 'kubai-icons-react/line/icons/chevrons-up-down'
+import Glyph44 from 'kubai-icons-react/line/icons/circle-dashed'
+import Glyph45 from 'kubai-icons-react/line/icons/coin'
+import Glyph46 from 'kubai-icons-react/line/icons/circle-dot'
+import Glyph47 from 'kubai-icons-react/line/icons/circle-help'
+import Glyph48 from 'kubai-icons-react/line/icons/circle-minus'
+import Glyph49 from 'kubai-icons-react/line/icons/circle-x'
+import Glyph50 from 'kubai-icons-react/line/icons/clipboard-check'
+import Glyph51 from 'kubai-icons-react/line/icons/clipboard-copy'
+import Glyph52 from 'kubai-icons-react/line/icons/clipboard-list'
+import Glyph53 from 'kubai-icons-react/line/icons/clock'
+import Glyph54 from 'kubai-icons-react/line/icons/cloud'
+import Glyph55 from 'kubai-icons-react/line/icons/clover'
+import Glyph56 from 'kubai-icons-react/line/icons/code'
+import Glyph57 from 'kubai-icons-react/line/icons/columns'
+import Glyph58 from 'kubai-icons-react/line/icons/compass'
+import Glyph59 from 'kubai-icons-react/line/icons/container'
+import Glyph60 from 'kubai-icons-react/line/icons/copy'
+import Glyph61 from 'kubai-icons-react/line/icons/corner-up-left'
+import Glyph62 from 'kubai-icons-react/line/icons/cpu'
+import Glyph63 from 'kubai-icons-react/line/icons/credit-card'
+import Glyph64 from 'kubai-icons-react/line/icons/crown'
+import Glyph65 from 'kubai-icons-react/line/icons/database'
+import Glyph66 from 'kubai-icons-react/line/icons/currency-dollar'
+import Glyph67 from 'kubai-icons-react/line/icons/download'
+import Glyph68 from 'kubai-icons-react/line/icons/droplet'
+import Glyph69 from 'kubai-icons-react/line/icons/dumbbell'
+import Glyph70 from 'kubai-icons-react/line/icons/more-horizontal'
+import Glyph71 from 'kubai-icons-react/line/icons/external-link'
+import Glyph72 from 'kubai-icons-react/line/icons/eye'
+import Glyph73 from 'kubai-icons-react/line/icons/eye-off'
+import Glyph74 from 'kubai-icons-react/line/icons/file'
+import Glyph75 from 'kubai-icons-react/line/icons/file-archive'
+import Glyph76 from 'kubai-icons-react/line/icons/file-audio'
+import Glyph77 from 'kubai-icons-react/line/icons/file-code'
+import Glyph78 from 'kubai-icons-react/line/icons/file-diff'
+import Glyph79 from 'kubai-icons-react/line/icons/file-down'
+import Glyph80 from 'kubai-icons-react/line/icons/file-image'
+import Glyph81 from 'kubai-icons-react/line/icons/file-lock'
+import Glyph82 from 'kubai-icons-react/line/icons/file-plus'
+import Glyph83 from 'kubai-icons-react/line/icons/file-spreadsheet'
+import Glyph84 from 'kubai-icons-react/line/icons/file-terminal'
+import Glyph85 from 'kubai-icons-react/line/icons/file-text'
+import Glyph86 from 'kubai-icons-react/line/icons/file-up'
+import Glyph87 from 'kubai-icons-react/line/icons/file-video'
+import Glyph88 from 'kubai-icons-react/line/icons/flag'
+import Glyph89 from 'kubai-icons-react/line/icons/flame'
+import Glyph90 from 'kubai-icons-react/line/icons/flask'
+import Glyph91 from 'kubai-icons-react/line/icons/flower'
+import Glyph92 from 'kubai-icons-react/line/icons/folder'
+import Glyph93 from 'kubai-icons-react/line/icons/folder-input'
+import Glyph94 from 'kubai-icons-react/line/icons/folder-kanban'
+import Glyph95 from 'kubai-icons-react/line/icons/folder-open'
+import Glyph96 from 'kubai-icons-react/line/icons/folder-plus'
+import Glyph97 from 'kubai-icons-react/line/icons/gamepad'
+import Glyph98 from 'kubai-icons-react/line/icons/gauge'
+import Glyph99 from 'kubai-icons-react/line/icons/git-branch'
+import Glyph100 from 'kubai-icons-react/line/icons/git-commit'
+import Glyph101 from 'kubai-icons-react/line/icons/git-compare'
+import Glyph102 from 'kubai-icons-react/line/icons/git-fork'
+import Glyph103 from 'kubai-icons-react/line/icons/git-merge'
+import Glyph104 from 'kubai-icons-react/line/icons/git-pull-request'
+import Glyph105 from 'kubai-icons-react/line/icons/globe'
+import Glyph106 from 'kubai-icons-react/line/icons/graduation-cap'
+import Glyph107 from 'kubai-icons-react/line/icons/grip-vertical'
+import Glyph108 from 'kubai-icons-react/line/icons/hammer'
+import Glyph109 from 'kubai-icons-react/line/icons/hand'
+import Glyph110 from 'kubai-icons-react/line/icons/hash'
+import Glyph111 from 'kubai-icons-react/line/icons/heading'
+import Glyph112 from 'kubai-icons-react/line/icons/heart'
+import Glyph113 from 'kubai-icons-react/line/icons/heart-pulse'
+import Glyph114 from 'kubai-icons-react/line/icons/history'
+import Glyph115 from 'kubai-icons-react/line/icons/hourglass'
+import Glyph116 from 'kubai-icons-react/line/icons/home'
+import Glyph117 from 'kubai-icons-react/line/icons/user'
+import Glyph118 from 'kubai-icons-react/line/icons/image'
+import Glyph119 from 'kubai-icons-react/line/icons/image-off'
+import Glyph120 from 'kubai-icons-react/line/icons/image-plus'
+import Glyph121 from 'kubai-icons-react/line/icons/image-up'
+import Glyph122 from 'kubai-icons-react/line/icons/import'
+import Glyph123 from 'kubai-icons-react/line/icons/info'
+import Glyph124 from 'kubai-icons-react/line/icons/kanban'
+import Glyph125 from 'kubai-icons-react/line/icons/key'
+import Glyph126 from 'kubai-icons-react/line/icons/key-round'
+import Glyph127 from 'kubai-icons-react/line/icons/keyboard'
+import Glyph128 from 'kubai-icons-react/line/icons/languages'
+import Glyph129 from 'kubai-icons-react/line/icons/laptop'
+import Glyph130 from 'kubai-icons-react/line/icons/layers'
+import Glyph131 from 'kubai-icons-react/line/icons/layout-grid'
+import Glyph132 from 'kubai-icons-react/line/icons/layout-list'
+import Glyph133 from 'kubai-icons-react/line/icons/leaf'
+import Glyph134 from 'kubai-icons-react/line/icons/lightbulb'
+import Glyph135 from 'kubai-icons-react/line/icons/link'
+import Glyph136 from 'kubai-icons-react/line/icons/list'
+import Glyph137 from 'kubai-icons-react/line/icons/list-check'
+import Glyph138 from 'kubai-icons-react/line/icons/funnel'
+import Glyph139 from 'kubai-icons-react/line/icons/list-plus'
+import Glyph140 from 'kubai-icons-react/line/icons/list-todo'
+import Glyph141 from 'kubai-icons-react/line/icons/list-tree'
+import Glyph142 from 'kubai-icons-react/line/icons/loader-circle'
+import Glyph143 from 'kubai-icons-react/line/icons/lock'
+import Glyph144 from 'kubai-icons-react/line/icons/lock-keyhole'
+import Glyph145 from 'kubai-icons-react/line/icons/lock-open'
+import Glyph146 from 'kubai-icons-react/line/icons/log-in'
+import Glyph147 from 'kubai-icons-react/line/icons/log-out'
+import Glyph148 from 'kubai-icons-react/line/icons/mail'
+import Glyph149 from 'kubai-icons-react/line/icons/mail-open'
+import Glyph150 from 'kubai-icons-react/line/icons/maximize'
+import Glyph151 from 'kubai-icons-react/line/icons/megaphone'
+import Glyph152 from 'kubai-icons-react/line/icons/message-circle'
+import Glyph153 from 'kubai-icons-react/line/icons/message-square'
+import Glyph154 from 'kubai-icons-react/line/icons/message-square-plus'
+import Glyph155 from 'kubai-icons-react/line/icons/message-square-reply'
+import Glyph156 from 'kubai-icons-react/line/icons/messages-square'
+import Glyph157 from 'kubai-icons-react/line/icons/mic'
+import Glyph158 from 'kubai-icons-react/line/icons/microscope'
+import Glyph159 from 'kubai-icons-react/line/icons/minimize'
+import Glyph160 from 'kubai-icons-react/line/icons/minus'
+import Glyph161 from 'kubai-icons-react/line/icons/monitor'
+import Glyph162 from 'kubai-icons-react/line/icons/monitor-play'
+import Glyph163 from 'kubai-icons-react/line/icons/monitor-smartphone'
+import Glyph164 from 'kubai-icons-react/line/icons/moon'
+import Glyph165 from 'kubai-icons-react/line/icons/cursor'
+import Glyph166 from 'kubai-icons-react/line/icons/mouse-pointer-click'
+import Glyph167 from 'kubai-icons-react/line/icons/music'
+import Glyph168 from 'kubai-icons-react/line/icons/music-2'
+import Glyph169 from 'kubai-icons-react/line/icons/newspaper'
+import Glyph170 from 'kubai-icons-react/line/icons/notebook'
+import Glyph171 from 'kubai-icons-react/line/icons/package'
+import Glyph172 from 'kubai-icons-react/line/icons/palette'
+import Glyph173 from 'kubai-icons-react/line/icons/sidebar'
+import Glyph174 from 'kubai-icons-react/line/icons/panel-left-close'
+import Glyph175 from 'kubai-icons-react/line/icons/panel-right'
+import Glyph176 from 'kubai-icons-react/line/icons/panels-top-left'
+import Glyph177 from 'kubai-icons-react/line/icons/paperclip'
+import Glyph178 from 'kubai-icons-react/line/icons/sparkles'
+import Glyph179 from 'kubai-icons-react/line/icons/pause'
+import Glyph180 from 'kubai-icons-react/line/icons/paw'
+import Glyph181 from 'kubai-icons-react/line/icons/pencil-line'
+import Glyph182 from 'kubai-icons-react/line/icons/pen-tool'
+import Glyph183 from 'kubai-icons-react/line/icons/pencil'
+import Glyph184 from 'kubai-icons-react/line/icons/pencil-ruler'
+import Glyph185 from 'kubai-icons-react/line/icons/pin'
+import Glyph186 from 'kubai-icons-react/line/icons/pin-off'
+import Glyph187 from 'kubai-icons-react/line/icons/plane'
+import Glyph188 from 'kubai-icons-react/line/icons/play'
+import Glyph189 from 'kubai-icons-react/line/icons/plug'
+import Glyph190 from 'kubai-icons-react/line/icons/plus'
+import Glyph191 from 'kubai-icons-react/line/icons/film'
+import Glyph192 from 'kubai-icons-react/line/icons/quote'
+import Glyph193 from 'kubai-icons-react/line/icons/radio'
+import Glyph194 from 'kubai-icons-react/line/icons/rotate-cw'
+import Glyph195 from 'kubai-icons-react/line/icons/regex'
+import Glyph196 from 'kubai-icons-react/line/icons/repeat'
+import Glyph197 from 'kubai-icons-react/line/icons/rocket'
+import Glyph198 from 'kubai-icons-react/line/icons/rotate-ccw'
+import Glyph199 from 'kubai-icons-react/line/icons/route'
+import Glyph200 from 'kubai-icons-react/line/icons/scale'
+import Glyph201 from 'kubai-icons-react/line/icons/scroll'
+import Glyph202 from 'kubai-icons-react/line/icons/search'
+import Glyph203 from 'kubai-icons-react/line/icons/send'
+import Glyph204 from 'kubai-icons-react/line/icons/send-horizontal'
+import Glyph205 from 'kubai-icons-react/line/icons/server'
+import Glyph206 from 'kubai-icons-react/line/icons/settings'
+import Glyph207 from 'kubai-icons-react/line/icons/sliders'
+import Glyph208 from 'kubai-icons-react/line/icons/shield'
+import Glyph209 from 'kubai-icons-react/line/icons/shield-alert'
+import Glyph210 from 'kubai-icons-react/line/icons/shield-check'
+import Glyph211 from 'kubai-icons-react/line/icons/basket'
+import Glyph212 from 'kubai-icons-react/line/icons/signal'
+import Glyph213 from 'kubai-icons-react/line/icons/signal-high'
+import Glyph214 from 'kubai-icons-react/line/icons/signal-low'
+import Glyph215 from 'kubai-icons-react/line/icons/signal-medium'
+import Glyph216 from 'kubai-icons-react/line/icons/signal-zero'
+import Glyph217 from 'kubai-icons-react/line/icons/siren'
+import Glyph218 from 'kubai-icons-react/line/icons/smartphone'
+import Glyph219 from 'kubai-icons-react/line/icons/smile'
+import Glyph220 from 'kubai-icons-react/line/icons/split'
+import Glyph221 from 'kubai-icons-react/line/icons/square'
+import Glyph222 from 'kubai-icons-react/line/icons/square-pen'
+import Glyph223 from 'kubai-icons-react/line/icons/square-terminal'
+import Glyph224 from 'kubai-icons-react/line/icons/star'
+import Glyph225 from 'kubai-icons-react/line/icons/stethoscope'
+import Glyph226 from 'kubai-icons-react/line/icons/sun'
+import Glyph227 from 'kubai-icons-react/line/icons/table'
+import Glyph228 from 'kubai-icons-react/line/icons/tablet'
+import Glyph229 from 'kubai-icons-react/line/icons/tag'
+import Glyph230 from 'kubai-icons-react/line/icons/tags'
+import Glyph231 from 'kubai-icons-react/line/icons/target'
+import Glyph232 from 'kubai-icons-react/line/icons/telescope'
+import Glyph233 from 'kubai-icons-react/line/icons/terminal'
+import Glyph234 from 'kubai-icons-react/line/icons/thumbs-down'
+import Glyph235 from 'kubai-icons-react/line/icons/thumbs-up'
+import Glyph236 from 'kubai-icons-react/line/icons/ticket'
+import Glyph237 from 'kubai-icons-react/line/icons/timer'
+import Glyph238 from 'kubai-icons-react/line/icons/trash'
+import Glyph239 from 'kubai-icons-react/line/icons/trending-down'
+import Glyph240 from 'kubai-icons-react/line/icons/trending-up'
+import Glyph241 from 'kubai-icons-react/line/icons/type'
+import Glyph242 from 'kubai-icons-react/line/icons/undo-2'
+import Glyph243 from 'kubai-icons-react/line/icons/unplug'
+import Glyph244 from 'kubai-icons-react/line/icons/upload'
+import Glyph245 from 'kubai-icons-react/line/icons/user-cog'
+import Glyph246 from 'kubai-icons-react/line/icons/user-plus'
+import Glyph247 from 'kubai-icons-react/line/icons/users'
+import Glyph248 from 'kubai-icons-react/line/icons/vault'
+import Glyph249 from 'kubai-icons-react/line/icons/video'
+import Glyph250 from 'kubai-icons-react/line/icons/volume-2'
+import Glyph251 from 'kubai-icons-react/line/icons/volume-x'
+import Glyph252 from 'kubai-icons-react/line/icons/wand-sparkles'
+import Glyph253 from 'kubai-icons-react/line/icons/webhook'
+import Glyph254 from 'kubai-icons-react/line/icons/wifi'
+import Glyph255 from 'kubai-icons-react/line/icons/wifi-off'
+import Glyph256 from 'kubai-icons-react/line/icons/wrench'
+import Glyph257 from 'kubai-icons-react/line/icons/x'
+import Glyph258 from 'kubai-icons-react/line/icons/zap'
 
 export default {
   Accessibility: Glyph0,
@@ -232,231 +266,284 @@ export default {
   AlertTriangle: Glyph3,
   Anchor: Glyph4,
   Archive: Glyph5,
+  ArchiveRestore: Glyph5,
   ArrowDown: Glyph6,
-  ArrowLeft: Glyph7,
-  ArrowLeftRight: Glyph8,
-  ArrowRight: Glyph9,
-  ArrowUp: Glyph10,
-  ArrowUpCircle: Glyph11,
+  ArrowDownUp: Glyph7,
+  ArrowLeft: Glyph8,
+  ArrowLeftRight: Glyph9,
+  ArrowRight: Glyph10,
+  ArrowRightLeft: Glyph9,
+  ArrowUp: Glyph11,
   ArrowUpRight: Glyph12,
   AtSign: Glyph13,
-  Ban: Glyph14,
-  Bell: Glyph15,
-  BellOff: Glyph16,
-  BellRing: Glyph17,
-  Blocks: Glyph18,
-  Book: Glyph19,
-  BookOpen: Glyph20,
-  BookmarkPlus: Glyph21,
-  Bot: Glyph22,
-  Braces: Glyph23,
-  Brain: Glyph24,
-  Briefcase: Glyph25,
-  BriefcaseBusiness: Glyph26,
-  Bug: Glyph27,
-  Cable: Glyph28,
-  Calendar: Glyph29,
-  CalendarClock: Glyph30,
-  Camera: Glyph31,
-  CaseSensitive: Glyph32,
-  ChartLine: Glyph33,
-  Check: Glyph34,
-  CheckCheck: Glyph35,
-  CheckCircle2: Glyph36,
-  ChevronDown: Glyph37,
-  ChevronLeft: Glyph38,
-  ChevronRight: Glyph39,
-  ChevronUp: Glyph40,
-  ChevronsUpDown: Glyph41,
+  BadgeCheck: Glyph14,
+  Ban: Glyph15,
+  BarChart3: Glyph16,
+  Bell: Glyph17,
+  BellOff: Glyph18,
+  BellRing: Glyph19,
+  Blocks: Glyph20,
+  Book: Glyph21,
+  BookOpen: Glyph22,
+  BookmarkPlus: Glyph23,
+  Bot: Glyph24,
+  Braces: Glyph25,
+  Brain: Glyph26,
+  Briefcase: Glyph27,
+  BriefcaseBusiness: Glyph28,
+  Bug: Glyph29,
+  Cable: Glyph30,
+  Calendar: Glyph31,
+  CalendarClock: Glyph32,
+  Camera: Glyph33,
+  CaseSensitive: Glyph34,
+  ChartColumn: Glyph16,
+  ChartLine: Glyph35,
+  Check: Glyph36,
+  CheckCheck: Glyph37,
+  CheckCircle2: Glyph14,
+  CheckSquare: Glyph38,
+  ChevronDown: Glyph39,
+  ChevronLeft: Glyph40,
+  ChevronRight: Glyph41,
+  ChevronUp: Glyph42,
+  ChevronsUpDown: Glyph43,
   CircleAlert: Glyph2,
-  CircleCheck: Glyph36,
-  CircleDashed: Glyph42,
-  CircleDot: Glyph43,
-  CircleHelp: Glyph44,
-  CircleMinus: Glyph45,
-  CircleX: Glyph46,
-  ClipboardCheck: Glyph47,
-  ClipboardCopy: Glyph48,
-  ClipboardList: Glyph49,
-  Clock: Glyph50,
-  Cloud: Glyph51,
-  Clover: Glyph52,
-  Code: Glyph53,
-  Code2: Glyph53,
-  Compass: Glyph54,
-  Container: Glyph55,
-  Copy: Glyph56,
-  CornerUpLeft: Glyph57,
-  Cpu: Glyph58,
-  CreditCard: Glyph59,
-  Crown: Glyph60,
-  Database: Glyph61,
-  Download: Glyph62,
-  Droplet: Glyph63,
-  Dumbbell: Glyph64,
-  ExternalLink: Glyph65,
-  Eye: Glyph66,
-  EyeOff: Glyph67,
-  File: Glyph68,
-  FileArchive: Glyph69,
-  FileAudio: Glyph70,
-  FileDiff: Glyph71,
-  FileDown: Glyph72,
-  FileImage: Glyph73,
-  FileLock: Glyph74,
-  FileSpreadsheet: Glyph75,
-  FileTerminal: Glyph76,
-  FileText: Glyph77,
-  FileUp: Glyph78,
-  FileVideo: Glyph79,
-  Flag: Glyph80,
-  Flame: Glyph81,
-  Folder: Glyph82,
-  FolderInput: Glyph83,
-  FolderOpen: Glyph84,
-  FolderPlus: Glyph85,
-  Gauge: Glyph86,
-  GitBranch: Glyph87,
-  GitCompare: Glyph88,
-  GitFork: Glyph89,
-  GitMerge: Glyph90,
-  GitPullRequest: Glyph91,
-  Globe: Glyph92,
-  GraduationCap: Glyph93,
-  GripVertical: Glyph94,
-  Hammer: Glyph95,
-  Hand: Glyph96,
-  Hash: Glyph97,
-  Heart: Glyph98,
-  HeartPulse: Glyph99,
-  HelpCircle: Glyph44,
-  History: Glyph100,
-  Hourglass: Glyph101,
-  House: Glyph102,
-  Image: Glyph103,
-  ImageIcon: Glyph103,
-  ImageOff: Glyph104,
-  ImagePlus: Glyph105,
-  ImageUp: Glyph106,
-  Import: Glyph107,
-  Info: Glyph108,
-  Key: Glyph109,
-  KeyRound: Glyph110,
-  Keyboard: Glyph111,
-  Languages: Glyph112,
-  Laptop: Glyph113,
-  Layers: Glyph114,
-  LayoutGrid: Glyph115,
-  LayoutList: Glyph116,
-  Leaf: Glyph117,
-  Lightbulb: Glyph118,
-  Link: Glyph119,
-  List: Glyph120,
-  ListChecks: Glyph121,
-  ListPlus: Glyph122,
-  ListTodo: Glyph123,
-  ListTree: Glyph124,
-  LoaderCircle: Glyph125,
-  Lock: Glyph126,
-  LockKeyhole: Glyph127,
-  LockOpen: Glyph128,
-  LogIn: Glyph129,
-  LogOut: Glyph130,
-  Mail: Glyph131,
-  MailOpen: Glyph132,
-  Megaphone: Glyph133,
-  MessageCircle: Glyph134,
-  MessageSquare: Glyph135,
-  MessageSquarePlus: Glyph136,
-  MessagesSquare: Glyph137,
-  Mic: Glyph138,
-  Microscope: Glyph139,
-  Minus: Glyph140,
-  Monitor: Glyph141,
-  MonitorSmartphone: Glyph142,
-  Moon: Glyph143,
-  MoreHorizontal: Glyph144,
-  MousePointerClick: Glyph145,
-  Music: Glyph146,
-  Newspaper: Glyph147,
-  Notebook: Glyph148,
-  Package: Glyph149,
-  Palette: Glyph150,
-  PanelLeftClose: Glyph151,
-  PanelRight: Glyph152,
-  PanelsTopLeft: Glyph153,
-  Paperclip: Glyph154,
-  Pause: Glyph155,
-  PenTool: Glyph156,
-  Pencil: Glyph157,
-  PencilRuler: Glyph158,
-  Pin: Glyph159,
-  PinOff: Glyph160,
-  Plane: Glyph161,
-  Play: Glyph162,
-  Plug: Glyph163,
-  Plus: Glyph164,
-  Quote: Glyph165,
-  Radio: Glyph166,
-  Regex: Glyph167,
-  Repeat: Glyph168,
-  Rocket: Glyph169,
-  RotateCcw: Glyph170,
-  RotateCw: Glyph171,
-  Route: Glyph172,
-  Scale: Glyph173,
-  Search: Glyph174,
-  Send: Glyph175,
-  SendHorizontal: Glyph176,
-  Server: Glyph177,
-  Settings: Glyph178,
-  Shield: Glyph179,
-  ShieldAlert: Glyph180,
-  ShieldCheck: Glyph181,
-  Signal: Glyph182,
-  SignalHigh: Glyph183,
-  SignalLow: Glyph184,
-  SignalMedium: Glyph185,
-  SignalZero: Glyph186,
-  Siren: Glyph187,
-  Smartphone: Glyph188,
-  Smile: Glyph189,
-  Sparkles: Glyph190,
-  Split: Glyph191,
-  Square: Glyph192,
-  SquarePen: Glyph193,
-  SquareTerminal: Glyph194,
-  Star: Glyph195,
-  Stethoscope: Glyph196,
-  Sun: Glyph197,
-  Tablet: Glyph198,
-  Tag: Glyph199,
-  Target: Glyph200,
-  Telescope: Glyph201,
-  Terminal: Glyph202,
-  ThumbsDown: Glyph203,
-  ThumbsUp: Glyph204,
-  Timer: Glyph205,
-  TrendingDown: Glyph206,
-  TrendingUp: Glyph207,
+  CircleCheck: Glyph14,
+  CircleDashed: Glyph44,
+  CircleDollarSign: Glyph45,
+  CircleDot: Glyph46,
+  CircleHelp: Glyph47,
+  CircleMinus: Glyph48,
+  CircleX: Glyph49,
+  ClipboardCheck: Glyph50,
+  ClipboardCopy: Glyph51,
+  ClipboardList: Glyph52,
+  Clock: Glyph53,
+  Cloud: Glyph54,
+  Clover: Glyph55,
+  Code: Glyph56,
+  Code2: Glyph56,
+  Columns3: Glyph57,
+  Compass: Glyph58,
+  Container: Glyph59,
+  Copy: Glyph60,
+  CornerUpLeft: Glyph61,
+  Cpu: Glyph62,
+  CreditCard: Glyph63,
+  Crown: Glyph64,
+  Database: Glyph65,
+  DollarSign: Glyph66,
+  Download: Glyph67,
+  Droplet: Glyph68,
+  Dumbbell: Glyph69,
+  Ellipsis: Glyph70,
+  ExternalLink: Glyph71,
+  Eye: Glyph72,
+  EyeOff: Glyph73,
+  File: Glyph74,
+  FileArchive: Glyph75,
+  FileAudio: Glyph76,
+  FileCode2: Glyph77,
+  FileCog: Glyph74,
+  FileDiff: Glyph78,
+  FileDown: Glyph79,
+  FileImage: Glyph80,
+  FileJson: Glyph25,
+  FileLock: Glyph81,
+  FilePen: Glyph74,
+  FilePenLine: Glyph74,
+  FilePlus2: Glyph82,
+  FileSpreadsheet: Glyph83,
+  FileTerminal: Glyph84,
+  FileText: Glyph85,
+  FileUp: Glyph86,
+  FileVideo: Glyph87,
+  Flag: Glyph88,
+  Flame: Glyph89,
+  FlaskConical: Glyph90,
+  Flower2: Glyph91,
+  Folder: Glyph92,
+  FolderClosed: Glyph92,
+  FolderGit2: Glyph92,
+  FolderInput: Glyph93,
+  FolderKanban: Glyph94,
+  FolderOpen: Glyph95,
+  FolderPen: Glyph92,
+  FolderPlus: Glyph96,
+  Gamepad2: Glyph97,
+  Gauge: Glyph98,
+  GitBranch: Glyph99,
+  GitCommitHorizontal: Glyph100,
+  GitCompare: Glyph101,
+  GitFork: Glyph102,
+  GitMerge: Glyph103,
+  GitPullRequest: Glyph104,
+  Github: Glyph99,
+  Globe: Glyph105,
+  GraduationCap: Glyph106,
+  GripVertical: Glyph107,
+  Hammer: Glyph108,
+  Hand: Glyph109,
+  Hash: Glyph110,
+  Heading: Glyph111,
+  Heart: Glyph112,
+  HeartPulse: Glyph113,
+  HelpCircle: Glyph47,
+  History: Glyph114,
+  Hourglass: Glyph115,
+  House: Glyph116,
+  IdCard: Glyph117,
+  Image: Glyph118,
+  ImageIcon: Glyph118,
+  ImageOff: Glyph119,
+  ImagePlus: Glyph120,
+  ImageUp: Glyph121,
+  Import: Glyph122,
+  Info: Glyph123,
+  KanbanSquare: Glyph124,
+  Key: Glyph125,
+  KeyRound: Glyph126,
+  Keyboard: Glyph127,
+  Languages: Glyph128,
+  Laptop: Glyph129,
+  Layers: Glyph130,
+  LayoutGrid: Glyph131,
+  LayoutList: Glyph132,
+  Leaf: Glyph133,
+  Lightbulb: Glyph134,
+  Link: Glyph135,
+  List: Glyph136,
+  ListChecks: Glyph137,
+  ListFilter: Glyph138,
+  ListPlus: Glyph139,
+  ListTodo: Glyph140,
+  ListTree: Glyph141,
+  LoaderCircle: Glyph142,
+  Lock: Glyph143,
+  LockKeyhole: Glyph144,
+  LockOpen: Glyph145,
+  LogIn: Glyph146,
+  LogOut: Glyph147,
+  Mail: Glyph148,
+  MailOpen: Glyph149,
+  Maximize2: Glyph150,
+  Megaphone: Glyph151,
+  MessageCircle: Glyph152,
+  MessageSquare: Glyph153,
+  MessageSquarePlus: Glyph154,
+  MessageSquareReply: Glyph155,
+  MessagesSquare: Glyph156,
+  Mic: Glyph157,
+  Microscope: Glyph158,
+  Minimize2: Glyph159,
+  Minus: Glyph160,
+  Monitor: Glyph161,
+  MonitorPlay: Glyph162,
+  MonitorSmartphone: Glyph163,
+  Moon: Glyph164,
+  MoreHorizontal: Glyph70,
+  MousePointer2: Glyph165,
+  MousePointerClick: Glyph166,
+  Music: Glyph167,
+  Music2: Glyph168,
+  Newspaper: Glyph169,
+  Notebook: Glyph170,
+  Package: Glyph171,
+  Palette: Glyph172,
+  PanelLeft: Glyph173,
+  PanelLeftClose: Glyph174,
+  PanelRight: Glyph175,
+  PanelsTopLeft: Glyph176,
+  Paperclip: Glyph177,
+  PartyPopper: Glyph178,
+  Pause: Glyph179,
+  PawPrint: Glyph180,
+  PenLine: Glyph181,
+  PenTool: Glyph182,
+  Pencil: Glyph183,
+  PencilRuler: Glyph184,
+  Pin: Glyph185,
+  PinOff: Glyph186,
+  Plane: Glyph187,
+  Play: Glyph188,
+  Plug: Glyph189,
+  Plus: Glyph190,
+  Popcorn: Glyph191,
+  Quote: Glyph192,
+  Radio: Glyph193,
+  RefreshCw: Glyph194,
+  Regex: Glyph195,
+  Repeat: Glyph196,
+  Rocket: Glyph197,
+  RotateCcw: Glyph198,
+  RotateCw: Glyph194,
+  Route: Glyph199,
+  Scale: Glyph200,
+  ScrollText: Glyph201,
+  Search: Glyph202,
+  Send: Glyph203,
+  SendHorizontal: Glyph204,
+  Server: Glyph205,
+  Settings: Glyph206,
+  Settings2: Glyph207,
+  Shield: Glyph208,
+  ShieldAlert: Glyph209,
+  ShieldCheck: Glyph210,
+  ShoppingBasket: Glyph211,
+  Signal: Glyph212,
+  SignalHigh: Glyph213,
+  SignalLow: Glyph214,
+  SignalMedium: Glyph215,
+  SignalZero: Glyph216,
+  Siren: Glyph217,
+  SlidersHorizontal: Glyph207,
+  Smartphone: Glyph218,
+  Smile: Glyph219,
+  SmilePlus: Glyph219,
+  Sparkles: Glyph178,
+  Split: Glyph220,
+  Square: Glyph221,
+  SquareKanban: Glyph124,
+  SquarePen: Glyph222,
+  SquareTerminal: Glyph223,
+  Star: Glyph224,
+  Stethoscope: Glyph225,
+  Sun: Glyph226,
+  Table2: Glyph227,
+  Tablet: Glyph228,
+  Tag: Glyph229,
+  Tags: Glyph230,
+  Target: Glyph231,
+  Telescope: Glyph232,
+  Terminal: Glyph233,
+  ThumbsDown: Glyph234,
+  ThumbsUp: Glyph235,
+  Ticket: Glyph236,
+  Timer: Glyph237,
+  Trash2: Glyph238,
+  TrendingDown: Glyph239,
+  TrendingUp: Glyph240,
   TriangleAlert: Glyph3,
-  Type: Glyph208,
-  Unplug: Glyph209,
-  Upload: Glyph210,
-  User: Glyph211,
-  UserCog: Glyph212,
-  UserPlus: Glyph213,
-  UserRound: Glyph211,
-  Users: Glyph214,
-  Vault: Glyph215,
-  Video: Glyph216,
-  VolumeX: Glyph217,
-  Wand2: Glyph218,
-  Webhook: Glyph219,
-  Wifi: Glyph220,
-  WifiOff: Glyph221,
-  Wrench: Glyph222,
-  X: Glyph223,
-  XCircle: Glyph46,
-  Zap: Glyph224,
+  Type: Glyph241,
+  Undo2: Glyph242,
+  Unplug: Glyph243,
+  Upload: Glyph244,
+  User: Glyph117,
+  UserCog: Glyph245,
+  UserPlus: Glyph246,
+  UserRound: Glyph117,
+  Users: Glyph247,
+  Vault: Glyph248,
+  Video: Glyph249,
+  Volume2: Glyph250,
+  VolumeX: Glyph251,
+  Wand2: Glyph252,
+  Webhook: Glyph253,
+  Wifi: Glyph254,
+  WifiOff: Glyph255,
+  Wrench: Glyph256,
+  X: Glyph257,
+  XCircle: Glyph49,
+  Zap: Glyph258,
 }
