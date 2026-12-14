@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { moodWithFileReference, type FileReferenceStage } from './characterState'
 import { BlobEngine, hexToRGB, type EngineState } from './blobEngine'
 import { drawGreetingScene, GREETING_END_MS, GREETING_REFERENCE } from './greetingScene'
@@ -416,16 +416,19 @@ function ProfilePhotoMark({ url, color, size = 24, mood = 'idle', look, label = 
  */
 export function PresenceRing({ state, size }: { state: Presence; size: number }) {
   const inner = size >= 14
+  // What moves sits in HTML over the disc, never inside the <svg>: Chromium paints an animated SVG child on the main
+  // thread every frame, an HTML one runs on the compositor (14 December 2026).
+  const mark = (children: ReactNode) => <span className="presence-ring-glyph"><svg viewBox="0 0 24 24" width={size} height={size}>{children}</svg></span>
   return <span className={`presence-ring is-${state}`} style={{ width: size, height: size }} title={PRESENCE_WORDS[state]} aria-hidden="true">
     <svg viewBox="0 0 24 24" width={size} height={size}>
       <circle className="presence-ring-edge" cx="12" cy="12" r="12" />
       <circle className="presence-ring-disc" cx="12" cy="12" r="9.6" />
-      {inner && state === 'working' && [0, 1, 2].map((index) => <circle key={index} className="presence-ring-dot" cx={7.4 + index * 4.6} cy="12" r="1.65" style={{ ['--i' as string]: index }} />)}
-      {inner && state === 'asking' && <g className="presence-ring-mark"><path d="M12 6.9v6" /><circle cx="12" cy="16.7" r="1.2" stroke="none" fill="currentColor" /></g>}
-      {inner && state === 'failed' && <g className="presence-ring-mark"><path d="M9 9l6 6M15 9l-6 6" /></g>}
-      {inner && state === 'limited' && <g className="presence-ring-mark"><path d="M10 8.6v6.8M14 8.6v6.8" /></g>}
-      {inner && state === 'offline' && <text className="presence-ring-z" x="12" y="12.6" textAnchor="middle" dominantBaseline="central">z</text>}
     </svg>
+    {inner && state === 'working' && <span className="presence-ring-dots">{[0, 1, 2].map((index) => <i key={index} className="presence-ring-dot" style={{ ['--i' as string]: index }} />)}</span>}
+    {inner && state === 'asking' && mark(<g className="presence-ring-mark"><path d="M12 6.9v6" /><circle cx="12" cy="16.7" r="1.2" stroke="none" fill="currentColor" /></g>)}
+    {inner && state === 'failed' && mark(<g className="presence-ring-mark"><path d="M9 9l6 6M15 9l-6 6" /></g>)}
+    {inner && state === 'limited' && mark(<g className="presence-ring-mark"><path d="M10 8.6v6.8M14 8.6v6.8" /></g>)}
+    {inner && state === 'offline' && mark(<text className="presence-ring-z" x="12" y="12.6" textAnchor="middle" dominantBaseline="central">z</text>)}
   </span>
 }
 

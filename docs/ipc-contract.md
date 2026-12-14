@@ -1312,3 +1312,74 @@ default rather than renaming the owner's bot.
 **Who is affected.** The window's Professional mode calls this once on show and
 uses `defaultFor` to tell a default bot from one the owner made; a daemon without
 the method answers `unsupported` to an older window that never calls it.
+
+## Queue staleness, settled conversations and worktree projects (14 December 2026)
+
+**Queued messages are discarded when they go stale.** Settings
+`queue.staleDiscard.enabled` (JSON boolean, default `true`) and
+`queue.staleDiscard.afterHours` (integer 1 to 720, default `24`). Every ten
+minutes, and once when the daemon starts, a sweep removes each plain `user`
+message and internal `retry` row that is still `queued` and older than the
+limit. A `send_later` item is never discarded, however old: a time the owner
+picked, and a wait for a usage-limit reset, both survive. A message whose send
+already started (`sending`) and a `failed` message are never removed either.
+Each conversation that lost one gets one `notice` message, content-free:
+
+- `Discarded N queued messages after H hours` (the singular `message` for one),
+  with meta `{"kind":"queue_stale_discarded","count":N,"afterHours":H}`.
+
+The usual `queue.changed` event follows, so the queue list updates at once.
+
+**Settled conversations now live in the daemon.** Every session row, brief and
+`session.changed` payload carries `settledAt` (RFC 3339 string or `null`) and
+`settleChoice` (`"settled"`, `"active"` or `null`). Reads that the window lists
+from (`session.list`, `app.snapshot`, `session.get`) and the replies below also
+carry the computed `settled` boolean.
+
+- `session.settle {ids: string[], choice: "settled"|"active"|null}` — one choice
+  for one or many conversations (1 to 500 ids, duplicates ignored). Returns
+  `{sessions: Brief[], skipped: integer}`; each updated conversation gets a
+  `session.changed` event. An unknown id is skipped rather than failing the batch.
+  Setting `settled` again keeps the first `settledAt`, so the automatic deletion
+  clock never restarts. `active` keeps `settleChoice` but clears `settledAt`;
+  `null` clears both. `updated_at` is not touched.
+- `session.settle.import {choices: { [sessionId]: "settled"|"active" }}` — the
+  window's one-time move of its localStorage choices (at most 5000). It fills
+  only conversations with no daemon choice, so a later choice is never
+  overwritten and a second run changes nothing. Returns
+  `{imported: integer, skipped: integer, sessionIds: string[]}` and emits
+  `session.changed` for each imported row. Desktop-only (`never` remote); settling
+  itself is a `chat` method for a paired device.
+
+**The rule is the daemon's** (`crates/retinue-daemon/src/settled.rs`), so the
+window can rely on it instead of keeping its own copy: a conversation is never
+settled while `starting`, `working`, `cancelling` or `waiting_permission`, nor
+when it is `error` or `failed`; a stored `settled` choice settles it as soon as
+it is quiet; `active` keeps it out; with no choice it settles itself after seven
+days without activity (`lastMessageAt`, else `createdAt`, else `updatedAt`).
+The computed `settled` boolean in the reads above is this rule at the moment of
+the read; it moves with the clock, so clients re-read rather than cache it.
+
+**Automatic deletion of settled conversations is off by default.** Settings
+`settled.autoDelete.enabled` (JSON boolean, default `false`) and
+`settled.autoDelete.afterHours` (integer 1 to 8760, default `168`). An hourly
+sweep deletes a conversation that has been settled longer than the limit
+(strictly more), through `session.delete` itself, so worktree and file handling
+follow exactly that method's rules; a busy, waiting or failed conversation and
+the CEO's own channel conversation are never deleted. One content-free activity
+line records the count (`Deleted N settled conversations after H hours.`). Both
+housekeeping settings travel in a backup like other preferences.
+
+**A worktree folder belongs to its project.** When a conversation starts in a
+folder that is a git worktree of a registered project's repository (compared by
+`git rev-parse --git-common-dir`), it opens in that project. Existing
+conversations are inferred the same way when `session.list` or `app.snapshot`
+is read, and are stamped in `data.projectId` once, never moved. A conversation
+created with `projectId: null` starts unstamped; the same folder rule applies
+to it when the list is read. The inference resolves at most twelve unknown
+folders per read and remembers each folder's answer for five minutes.
+
+**Who is affected.** The window's sidebar, Settled section, queue list and
+Settings page are the Director's lane; this is the contract they use. An older
+window ignores the new fields and methods. `session.settle.import` is expected
+once after the upgrade, before the window relies on daemon choices.

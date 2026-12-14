@@ -1276,6 +1276,7 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     if (flags().has('activity')) fixtureSettings['experimental.activityDetails'] = true
     if (flags().has('thinking')) fixtureSettings['chat.showThinking'] = true
     if (flags().has('no-usage-bar')) fixtureSettings['experimental.usageBar'] = false
+    if (flags().has('settled-timer')) { fixtureSettings['settled.autoDelete.enabled'] = true; fixtureSettings['settled.autoDelete.afterHours'] = 336 }
     if (flags().has('logos')) fixtureSettings['experimental.runtimeLogos'] = true
     if (flags().get('style')) fixtureSettings['appearance.style'] = flags().get('style')
     if (flags().get('style') && ['haze','stone'].includes(String(flags().get('style')))) localStorage.setItem('retinue.style', String(flags().get('style')))
@@ -1673,6 +1674,24 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     return { sessionId: session.id, toolCallId: tool.id, detail: tool.detail ?? {} } as T
   }
   if (method === 'session.list') return { sessions: sessions.filter((session) => params.includeArchived === true || !session.archived).map((session) => ({ ...session })) } as T
+  // Bulk settle (14 December 2026): the daemon keeps the choice; ?settle-fails makes it refuse.
+  if (method === 'session.settle') {
+    if (flags().has('settle-fails')) throw rpcError('internal', 'Retinue could not save that.')
+    const ids = Array.isArray(params.ids) ? params.ids.filter((id): id is string => typeof id === 'string') : []
+    const choice = params.choice === 'settled' || params.choice === 'active' ? params.choice : null
+    const changed: Session[] = []
+    const skipped: string[] = []
+    for (const id of ids) {
+      const session = sessions.find((item) => item.id === id)
+      if (!session || ['working', 'starting', 'cancelling', 'waiting_permission'].includes(String(session.state))) { skipped.push(id); continue }
+      session.settleChoice = choice
+      session.settledAt = choice === 'settled' ? new Date().toISOString() : null
+      changed.push(session)
+      notifyFixtureDaemon('session.changed', { session: { ...session } })
+    }
+    return { sessions: changed, skipped } as T
+  }
+  if (method === 'session.settle.import') return { imported: Object.keys(params.choices ?? {}).length } as T
   if (method === 'session.rename') {
     const session = sessions.find((item) => item.id === params.sessionId)
     const title = typeof params.title === 'string' ? params.title.trim() : ''

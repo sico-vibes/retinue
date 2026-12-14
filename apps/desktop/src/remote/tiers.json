@@ -772,6 +772,20 @@
       "params": null
     },
     {
+      "method": "session.settle",
+      "class": "chat",
+      "minTier": "chat",
+      "why": "Puts a conversation in or out of the Settled section, or clears the choice. It writes the owner's own display choice and no content.",
+      "params": null
+    },
+    {
+      "method": "session.settle.import",
+      "class": "never",
+      "minTier": null,
+      "why": "A one-time move of the desktop window's own local Settled choices into the daemon. A paired device has no such local list and must not rewrite the owner's sections.",
+      "params": null
+    },
+    {
       "method": "message.reaction.toggle",
       "class": "chat",
       "minTier": "chat",

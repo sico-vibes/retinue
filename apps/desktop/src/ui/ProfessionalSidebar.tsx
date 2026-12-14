@@ -2,8 +2,8 @@
 // (this computer, a remote PC, a VPS, a phone), grouped by project (or one flat list), working and waiting ones on top.
 // Other devices keep their own groups below; every settled conversation, from any device, sits in one shelf docked at the
 // bottom. See workMode.ts.
-import { useImperativeHandle, useMemo, useState, type DragEvent, type ReactNode, type Ref } from 'react'
-import { CheckCheck, ChevronRight, FolderOpen, GitBranch, ListFilter, MoreHorizontal, Plus, Search, MessageSquare } from 'lucide-react'
+import { useEffect, useImperativeHandle, useMemo, useState, type DragEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type Ref } from 'react'
+import { ArchiveRestore, Check, CheckCheck, ChevronRight, FolderOpen, GitBranch, ListChecks, ListFilter, MoreHorizontal, Plus, Search, MessageSquare, X } from 'lucide-react'
 import type { Agent, Project, Runtime, Session } from '../types'
 import { RuntimeMark, providerBrand } from './providerBrand'
 import { ProBadge, ProStatusIcon, proBadgeFor, type ProTone } from './ProBadge'
@@ -11,8 +11,8 @@ import { ProjectIcon } from './ProjectIcon'
 import { Collapse } from './Collapse'
 import { TeamMenu, type MenuItem } from './TeamSidebar'
 import { attentionOrder, attentionRank, type ConversationNavigation } from './sidebarOrder'
-import { isSettled, useSettledChoices } from './settledStore'
-import { activityAt, isEmptyConversation } from './teamSelectors'
+import { isSettled, settleConversations, useSettledChoices } from './settledStore'
+import { activityAt, isEmptyConversation, sessionIsBusy as sessionBusy } from './teamSelectors'
 import { shortTime } from './rosterSelectors'
 import { LOCAL_WHERE, DeviceMenu, WhereIcon, useDevicePrefs, useDeviceRows, whereKindOf, type Where } from './ProfessionalDevices'
 import { rememberRemoteTab } from './ProfessionalTabs'
@@ -50,11 +50,11 @@ function projectKeyOf(session: Session, byId: ReadonlyMap<string, Project>, byPa
 
 /** One chat: provider logo, title and the time of its last message (or, while it works, how long it has been working) on the
  *  first line; its project, status and place on the second. The project starts under the title; the status sits under the time. */
-export function ProRow({ title, provider, badge, project, projectIcon, stamp, since, where, selected, dimmed = false, onOpen }: { title: string; provider: string | null | undefined; badge: { tone: ProTone; label: string }; project?: string | null; projectIcon?: ReactNode; stamp: string; since?: string | null; where?: Where; selected: boolean; dimmed?: boolean; onOpen: () => void }) {
+export function ProRow({ title, provider, badge, project, projectIcon, stamp, since, where, selected, dimmed = false, picked, onOpen, onClick, onContextMenu }: { title: string; provider: string | null | undefined; badge: { tone: ProTone; label: string }; project?: string | null; projectIcon?: ReactNode; stamp: string; since?: string | null; where?: Where; selected: boolean; dimmed?: boolean; /** In a multiple selection (14 December 2026): undefined when none is under way. */ picked?: boolean; onOpen: () => void; onClick?: (event: ReactMouseEvent<HTMLButtonElement>) => void; onContextMenu?: (event: ReactMouseEvent<HTMLButtonElement>) => void }) {
   const working = badge.tone === 'working' && !!since
-  return <li role="none"><button type="button" role="treeitem" aria-current={selected ? 'true' : undefined} className={`pro-row${selected ? ' selected' : ''}${dimmed ? ' dimmed' : ''}`} onClick={onOpen} title={title}>
+  return <li role="none"><button type="button" role="treeitem" aria-current={selected ? 'true' : undefined} aria-selected={picked === undefined ? undefined : picked} className={`pro-row${selected ? ' selected' : ''}${dimmed ? ' dimmed' : ''}${picked ? ' picked' : ''}`} onClick={onClick ?? onOpen} onContextMenu={onContextMenu} title={title}>
     {previewPolish() && <span className={`pro-row-ribbon ${badge.tone}`} aria-hidden="true" />}
-    <span className="pro-row-line"><span className="pro-row-logo"><RuntimeMark provider={provider} size={16} /></span><span className="pro-row-title">{title}</span>{working ? <WorkTimer since={since!} /> : <time className="pro-row-time" dateTime={stamp}>{shortTime(stamp)}</time>}</span>
+    <span className="pro-row-line"><span className="pro-row-logo">{picked === undefined ? <RuntimeMark provider={provider} size={16} /> : <span className={`pro-row-check${picked ? ' on' : ''}`} aria-hidden="true">{picked && <Check size={11} strokeWidth={3} />}</span>}</span><span className="pro-row-title">{title}</span>{working ? <WorkTimer since={since!} /> : <time className="pro-row-time" dateTime={stamp}>{shortTime(stamp)}</time>}</span>
     <span className="pro-row-foot">{project !== undefined && <span className="pro-row-project">{projectIcon}<span className="pro-row-project-name">{project || 'No project'}</span></span>}<ProStatusIcon {...badge} />{where && <span className="pro-row-where"><WhereIcon where={where} size={13} /></span>}</span>
   </button></li>
 }
@@ -62,8 +62,7 @@ export function ProRow({ title, provider, badge, project, projectIcon, stamp, si
 /** When the work under way began: the current turn if the record has it, else the message that started it. */
 
 /** A row in any list, wherever the chat lives: this computer or another device. */
-type Item = { key: string; title: string; provider: string | null | undefined; badge: { tone: ProTone; label: string }; project: string | null; projectNode: ReactNode; stamp: string; since: string | null; where: Where; selected: boolean; dimmed: boolean; onOpen: () => void }
-const renderItem = (item: Item) => <ProRow key={item.key} title={item.title} provider={item.provider} badge={item.badge} project={item.project} projectIcon={item.projectNode} stamp={item.stamp} since={item.since} where={item.where} selected={item.selected} dimmed={item.dimmed} onOpen={item.onOpen} />
+type Item = { key: string; title: string; provider: string | null | undefined; badge: { tone: ProTone; label: string }; project: string | null; projectNode: ReactNode; stamp: string; since: string | null; where: Where; selected: boolean; dimmed: boolean; onOpen: () => void; /** A conversation on this computer, which can be settled from here. */ local?: boolean; settled?: boolean }
 
 export type ProDevices = {
   machines: readonly Machine[]
@@ -96,6 +95,18 @@ export function ProfessionalSidebar({ agents, projects, sessions, runtimes, sele
   const [deviceMenu, setDeviceMenu] = useState<{ machine: Machine; x: number; y: number } | null>(null)
   const [dragId, setDragId] = useState<string | null>(null)
   const [dropId, setDropId] = useState<string | null>(null)
+  // Bulk settle (owner, 14 December 2026): Ctrl or Cmd-click picks chats, Shift-click picks a run of them, and the bar
+  // at the bottom settles or reopens them in one go. Only chats on this computer can be picked.
+  const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set())
+  const [anchorKey, setAnchorKey] = useState<string | null>(null)
+  const [pickProblem, setPickProblem] = useState<string | null>(null)
+  const picking = picked.size > 0
+  useEffect(() => {
+    if (!picking) return
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') { setPicked(new Set()); setAnchorKey(null) } }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [picking])
   const now = Date.now()
   const machines = devices?.machines ?? []
   const deviceRows = useDeviceRows(machines)
@@ -115,7 +126,8 @@ export function ProfessionalSidebar({ agents, projects, sessions, runtimes, sele
     const agent = agentById.get(session.agentId ?? '')
     const runtime = runtimeById.get(session.runtimeId ?? agent?.runtimeId ?? '')
     const project = projectById.get(projectKeyOf(session, projectById, projectByPath)) ?? null
-    return { key: session.id, title: session.title?.trim() || 'New chat', provider: runtime?.provider, badge: proBadgeFor(session, approvalSessionIds?.has(session.id) ?? false), project: project?.name ?? null, projectNode: <ProjectIcon project={project} size={13} />, stamp: activityAt(session), since: workingSince(session), where: LOCAL_WHERE, selected: session.id === selectedSessionId && !devices?.selected?.sessionId, dimmed: false, onOpen: () => { if (agent) onOpenConversation(agent, session) } }
+    const needsYou = approvalSessionIds?.has(session.id) ?? false
+    return { key: session.id, title: session.title?.trim() || 'New chat', provider: runtime?.provider, badge: proBadgeFor(session, needsYou), project: project?.name ?? null, projectNode: <ProjectIcon project={project} size={13} />, stamp: activityAt(session), since: workingSince(session), where: LOCAL_WHERE, selected: session.id === selectedSessionId && !devices?.selected?.sessionId, dimmed: false, onOpen: () => { if (agent) onOpenConversation(agent, session) }, local: true, settled: !needsYou && isSettled(session, now, choices) }
   }
   const deviceItem = (machine: Machine, row: MachineSessionRow): Item => {
     const bot = row.agentId ? machine.bots.find((item) => item.id === row.agentId) : undefined
@@ -143,6 +155,46 @@ export function ProfessionalSidebar({ agents, projects, sessions, runtimes, sele
   const words = settledQuery.trim().toLowerCase().split(/\s+/).filter(Boolean)
   const settledShown = words.length ? settledItems.filter((item) => { const hay = `${item.title} ${item.project ?? 'no project'} ${item.where.name ?? ''}`.toLowerCase(); return words.every((word) => hay.includes(word)) }) : settledItems
   const liveOnDevice = (machine: Machine) => (deviceRows[machine.id] ?? []).filter((row) => !isSettled(asSession(row), now, choices))
+  // The order a Shift-click runs through: the live lists top to bottom, then the settled shelf.
+  const pickOrder = [...groups.flatMap((group) => (flat || !folded.has(group.key) ? group.sessions : []).map((session) => session.id)), ...(shelfShown ? settledShown.filter((item) => item.local).map((item) => item.key) : [])]
+  const localById = new Map(rows.map((session) => [session.id, session]))
+  const pickedSessions = [...picked].map((id) => localById.get(id)).filter((session): session is Session => !!session)
+  const pickedSettled = pickedSessions.filter((session) => isSettled(session, now, choices) && !approvalSessionIds?.has(session.id)).length
+  const clearPicks = () => { setPicked(new Set()); setAnchorKey(null); setPickProblem(null) }
+  const togglePick = (key: string) => setPicked((current) => { const next = new Set(current); if (next.has(key)) next.delete(key); else next.add(key); return next })
+  const rowClick = (item: Item) => (event: ReactMouseEvent<HTMLButtonElement>) => {
+    if (!item.local) { item.onOpen(); return }
+    if (event.shiftKey && (anchorKey || picking)) {
+      const from = pickOrder.indexOf(anchorKey ?? [...picked][0])
+      const to = pickOrder.indexOf(item.key)
+      if (from >= 0 && to >= 0) { const [a, b] = from < to ? [from, to] : [to, from]; setPicked((current) => new Set([...current, ...pickOrder.slice(a, b + 1)])); return }
+    }
+    if (event.ctrlKey || event.metaKey || picking) { togglePick(item.key); setAnchorKey(item.key); return }
+    item.onOpen()
+  }
+  const settlePicked = async (choice: 'settled' | 'active') => {
+    const ids = pickedSessions.filter((session) => !sessionBusy(session) && !approvalSessionIds?.has(session.id)).map((session) => session.id)
+    setPickProblem(null)
+    try { await settleConversations(ids, choice); clearPicks() } catch { setPickProblem(choice === 'settled' ? 'Those chats could not be settled. Try again.' : 'Those chats could not be moved back. Try again.') }
+  }
+  const rowMenu = (item: Item) => (event: ReactMouseEvent<HTMLButtonElement>) => {
+    if (!item.local) return
+    event.preventDefault()
+    const session = localById.get(item.key)
+    const busy = !!session && sessionBusy(session)
+    const many = picked.has(item.key) && picked.size > 1
+    setMenu({ x: event.clientX, y: event.clientY, label: item.title, items: many ? [
+      { label: `Settle ${picked.size} chats`, icon: <CheckCheck size={15} />, onSelect: () => void settlePicked('settled') },
+      { label: `Move ${picked.size} chats back to active`, icon: <ArchiveRestore size={15} />, onSelect: () => void settlePicked('active') },
+      'separator',
+      { label: 'Clear the selection', icon: <X size={15} />, onSelect: clearPicks },
+    ] : [
+      { label: 'Open', icon: <MessageSquare size={15} />, onSelect: item.onOpen },
+      { label: item.settled ? 'Move back to active' : 'Settle', icon: item.settled ? <ArchiveRestore size={15} /> : <CheckCheck size={15} />, disabled: busy, onSelect: () => void settleConversations([item.key], item.settled ? 'active' : 'settled').catch(() => undefined) },
+      { label: 'Select several', icon: <ListChecks size={15} />, onSelect: () => { setPicked(new Set([item.key])); setAnchorKey(item.key) } },
+    ] })
+  }
+  const renderItem = (item: Item) => <ProRow key={item.key} title={item.title} provider={item.provider} badge={item.badge} project={item.project} projectIcon={item.projectNode} stamp={item.stamp} since={item.since} where={item.where} selected={item.selected} dimmed={item.dimmed} picked={picking && item.local ? picked.has(item.key) : undefined} onOpen={item.onOpen} onClick={rowClick(item)} onContextMenu={rowMenu(item)} />
   useImperativeHandle(navigationRef, () => () => [
     ...groups.flatMap(({ sessions: groupSessions }) => groupSessions.flatMap((session) => {
       const agent = agentById.get(session.agentId ?? '')
@@ -253,6 +305,13 @@ export function ProfessionalSidebar({ agents, projects, sessions, runtimes, sele
       </div>}
     </div>
 
+    {picking && <div className="pro-pick-bar" role="toolbar" aria-label="Selected chats">
+      <span className="pro-pick-count" aria-live="polite">{picked.size} selected</span>
+      {pickedSettled < pickedSessions.length && <button type="button" className="secondary-button small" onClick={() => void settlePicked('settled')}><CheckCheck size={13} aria-hidden="true" />Settle</button>}
+      {pickedSettled > 0 && <button type="button" className="secondary-button small" onClick={() => void settlePicked('active')}><ArchiveRestore size={13} aria-hidden="true" />Move back</button>}
+      <button type="button" className="icon-button tiny" aria-label="Clear the selection" title="Clear the selection (Esc)" onClick={clearPicks}><X size={13} aria-hidden="true" /></button>
+      {pickProblem && <p className="pro-pick-problem" role="alert">{pickProblem}</p>}
+    </div>}
     {settledItems.length > 0 && <div className={`pro-settled pro-shelf${shelfShown ? ' open' : ''}`}>
       <button type="button" className="pro-settled-head" aria-expanded={shelfShown} onClick={() => setSettledOpen(!shelfShown)}>
         <span className="pro-shelf-icon" aria-hidden="true"><CheckCheck size={13} /></span><span className="pro-shelf-title">Settled</span><span className="pro-shelf-count">{settledItems.length}</span>

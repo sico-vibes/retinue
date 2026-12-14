@@ -123,6 +123,19 @@ pub(crate) fn repo_root(path: &Path) -> Option<PathBuf> {
     run(path, &["rev-parse", "--show-toplevel"]).ok().map(PathBuf::from)
 }
 
+/// The repository a folder belongs to, as `git rev-parse --git-common-dir`
+/// reports it (`D:/repo/.git`, also for a linked worktree), resolved against
+/// the folder and canonicalised. Two folders with the same answer are checkouts
+/// of one repository: the main checkout and every worktree of it (14 December
+/// 2026, owner request). A folder that is not in a repository, or where git
+/// cannot answer, gives `None`.
+pub(crate) fn common_dir(path: &Path) -> Option<PathBuf> {
+    if !path.is_dir() { return None; }
+    let raw = PathBuf::from(run(path, &["rev-parse", "--git-common-dir"]).ok()?);
+    let full = if raw.is_absolute() { raw } else { path.join(raw) };
+    Some(std::fs::canonicalize(&full).unwrap_or(full))
+}
+
 /// A case- and separator-insensitive key for comparing two folders on Windows.
 pub(crate) fn normalize(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_lowercase()

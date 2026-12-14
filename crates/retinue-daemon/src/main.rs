@@ -225,6 +225,12 @@ mod sessions;
 mod prompting;
 mod attachments;
 mod turn_events;
+/// 14 December 2026: settled conversations in the daemon and their optional
+/// automatic deletion.
+mod settled;
+/// 14 December 2026: a worktree folder belongs to the project whose repository
+/// it checks out.
+mod worktree_projects;
 use provider_errors::*;
 use runtimes::*;
 use quota_poll::*;
@@ -1168,6 +1174,12 @@ async fn resume_after_ready(st: AppState, delete_waits: tokio::sync::mpsc::Unbou
     tokio::spawn(browser::sweep_loop(st.clone()));
     tokio::spawn(quota_poll_loop(st.clone(), st.events.subscribe()));
     tokio::spawn(queue::due_loop(st.clone()));
+    // 14 December 2026: a queued message left waiting past the owner's limit is
+    // discarded with one content-free notice, and a conversation settled longer
+    // than the owner's limit is deleted (off by default). Both run their first
+    // pass at start.
+    tokio::spawn(queue::stale_loop(st.clone()));
+    tokio::spawn(settled::auto_delete_loop(st.clone()));
     // 10 December 2026 (reliability items 4 and 7): an idle conversation's
     // provider process is probed for free once a minute and retired after half an
     // hour without a turn; the next prompt reopens it with resume.
