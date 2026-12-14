@@ -1,7 +1,7 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "448889ef",
+  "revision": "7714fcb1",
   "documentCount": 572,
   "assets": [
     {
@@ -10074,7 +10074,7 @@
       "title": "Retinue daemon IPC contract (v1)",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "43e508ab78e08ffd9b8fbc90ed96dc826f42691201edfd72a6fee093871d6f36",
+      "sha256": "ba9832a264a721a0af44959f685af670f3ee1dee1a6fb6568641cc3d6663b50b",
       "headings": [
         {
           "id": "update-commands",
@@ -16026,7 +16026,7 @@
       "title": "Plan: everything in Retinue, native to agents (MCP full control)",
       "section": "Plans & briefs",
       "status": "Plan",
-      "sha256": "6db7d584ca0843a7ee61ab898dacf75fc3411e2dac2ae713bbe1bf563c71e77b",
+      "sha256": "279b01dbdf8c2fbe31138ee8b1d60f73ccdbebb70a0797fa5002088ce093a9e1",
       "headings": [
         {
           "id": "the-goal-in-the-owners-words",
@@ -16072,6 +16072,21 @@
           "id": "6-every-call-is-recorded-content-free",
           "text": "6. Every call is recorded, content-free",
           "level": 3
+        },
+        {
+          "id": "phase-2-inventory-14-december-2026",
+          "text": "Phase 2 inventory (14 December 2026)",
+          "level": 2
+        },
+        {
+          "id": "phase-3-inventory-14-december-2026",
+          "text": "Phase 3 inventory (14 December 2026)",
+          "level": 2
+        },
+        {
+          "id": "phase-4-inventory-14-december-2026",
+          "text": "Phase 4 inventory (14 December 2026)",
+          "level": 2
         },
         {
           "id": "phases",
