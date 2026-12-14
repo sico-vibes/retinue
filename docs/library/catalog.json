@@ -1,8 +1,8 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "7714fcb1",
-  "documentCount": 572,
+  "revision": "c46a0a3e",
+  "documentCount": 573,
   "assets": [
     {
       "source": "scripts/docs-library.mjs",
@@ -31212,6 +31212,51 @@
         {
           "id": "a-reopened-conversation-no-longer-repeats-itself",
           "text": "A reopened conversation no longer repeats itself",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/releases/0.2.0-beta.24",
+      "source": "docs/releases/0.2.0-beta.24.md",
+      "title": "Retinue 0.2.0-beta.24",
+      "section": "Release notes",
+      "status": "Release note",
+      "sha256": "14b8de2da0529bd151a8f71d797df94a5579fd512dbe03b001c6e57d28dd3f1b",
+      "headings": [
+        {
+          "id": "smoother-animation",
+          "text": "Smoother animation",
+          "level": 2
+        },
+        {
+          "id": "settle-many-chats-at-once",
+          "text": "Settle many chats at once",
+          "level": 2
+        },
+        {
+          "id": "old-queued-messages-are-cleared",
+          "text": "Old queued messages are cleared",
+          "level": 2
+        },
+        {
+          "id": "delete-settled-chats-after-a-while-off-by-default",
+          "text": "Delete settled chats after a while (off by default)",
+          "level": 2
+        },
+        {
+          "id": "the-usage-ring-and-thinking-loaders",
+          "text": "The usage ring and thinking loaders",
+          "level": 2
+        },
+        {
+          "id": "outside-agents-can-run-the-whole-app-off-by-default",
+          "text": "Outside agents can run the whole app (off by default)",
+          "level": 2
+        },
+        {
+          "id": "fixes",
+          "text": "Fixes",
           "level": 2
         }
       ]
