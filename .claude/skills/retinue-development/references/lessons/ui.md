@@ -4,6 +4,13 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-14 · UI · A mock is built inside the shipping shell, never a lookalike
+
+- **What:** the first groups mock drew its own Slack-style sidebar (workspace header, `#` channel tree, direct messages). The owner: "the side bar in the mock drifted so much from what makes retinue sidebar what it is right now this is not realistic of what will be implemented when it ships."
+- **Rule:** a mock of a new feature shows where it would land in today's window. It uses the real shell's markup and class names (`main.app-shell`, `aside.sidebar` with `team-group` / `bot-row team-row` rows, `aside.conversations-panel` with `convo-project` / `convo-row`, `section.conversation-pane`) and loads the same stylesheets `main.tsx` loads, then adds only the new parts (for groups: a Groups section in the rail under Employees, the members' conversations in the Conversations column).
+- **How:** read the live markup from the running preview (`document.querySelector('aside.sidebar')`, `.conversations-panel`) before writing the mock. Inline sizes are part of it: a row's `profile-photo-mark` gets `width/height: 40px` inline, so copying the classes alone leaves the photo unsized.
+- **Avoid:** an invented layout, invented section names or a different navigation model in a mock, however polished. A mock tells the owner what will ship.
+
 ## 2026-12-14 · UI · A preview-only page imports Lucide directly, not through the icon-pack shim
 
 - **What:** `groups-mock.html` (the clickable groups mock) rendered a blank page with `ReferenceError: Cannot access 'Bot' before initialization` in `ActivityDetails.tsx`.

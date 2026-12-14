@@ -5,10 +5,12 @@
 // It imports Lucide directly: the icon-pack shim reads the app's state, whose import graph loops back to the shim
 // when this page loads it without the app's entry first.
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, AtSign, BookOpen, Check, ChevronDown, ChevronRight, Code2, FlaskConical, FolderGit2, Gavel, Hash, Megaphone, Palette, Pencil, Play, Plus, Rocket, Search, Square, Star, Terminal, UserPlus, Users, X } from 'lucide-react-original'
+import { ArrowLeft, AtSign, BookOpen, Check, ChevronDown, ChevronRight, Code2, FlaskConical, FolderGit2, Gavel, Hash, ListChecks, Megaphone, Palette, Pencil, Play, Plus, Rocket, Search, Square, Star, Terminal, UserPlus, Users, X } from 'lucide-react-original'
 import { PROFILE_PHOTOS } from '../../blob/photos'
+import retinueTileDark from '../../assets/brand/retinue-tile-dark.png'
+import retinueTileLight from '../../assets/brand/retinue-tile-light.png'
 import { agentColorHex } from '../../ui/agentColor'
-import { EMPLOYEES, PRESETS, PROJECTS, byId, privateSteps, replyFor, topicOwner, type Preset } from './data'
+import { EMPLOYEES, PRESETS, PROJECTS, byId, privateSteps, replyFor, topicOwner, type Employee, type Preset } from './data'
 
 type RunState = 'queued' | 'working' | 'done' | 'pass' | 'stopped' | 'unavailable'
 type Run = { employee: string; state: RunState; startedAt?: number; endedAt?: number }
@@ -58,6 +60,22 @@ function Face({ id, size = 24, ring }: { id: string; size?: number; ring?: boole
   </span>
 }
 
+/** An employee row as the real sidebar draws it (`bot-row team-row`, the photo in `profile-photo-mark`). */
+function BotRow({ employee, preview, time }: { employee: Employee; preview: string; time?: string }) {
+  return <button type="button" className="bot-row team-row" aria-label={`${employee.name}, ${employee.role}`}>
+    <span className="team-row-avatar"><span className="profile-photo-mark" role="img" aria-label={employee.name} style={{ width: 40, height: 40 }}><span className="profile-photo-clip"><img alt="" draggable={false} src={PROFILE_PHOTOS.find((photo) => photo.id === employee.photo)?.url} /></span></span></span>
+    <span className="bot-row-copy">
+      <span className="bot-row-line"><span className="team-row-name">{employee.id === 'rio' && <Star size={11} className="gm-ceo-star" aria-label="CEO" />}<strong>{employee.name}</strong>{employee.id === 'rio' && <span className="role-chip">CEO</span>}</span>{time && <time>{time}</time>}</span>
+      <span className="bot-row-line"><span className="bot-row-preview">{preview}</span></span>
+    </span>
+  </button>
+}
+
+/** A group's mark in the sidebar: its first members' faces, overlapped, in the avatar's square. */
+function GroupMark({ members }: { members: string[] }) {
+  return <span className="gm-group-mark" aria-hidden="true">{members.slice(0, 3).map((id) => <Face key={id} id={id} size={22} ring />)}</span>
+}
+
 function Faces({ ids, lead, max = 4 }: { ids: string[]; lead?: string; max?: number }) {
   return <span className="gm-faces">{ids.slice(0, max).map((id) => <span key={id} className="gm-faces-item"><Face id={id} size={20} ring />{id === lead && <Star className="gm-lead-star" size={9} aria-label="Lead" />}</span>)}{ids.length > max && <span className="gm-faces-more">+{ids.length - max}</span>}</span>
 }
@@ -90,7 +108,7 @@ export function GroupsMock() {
   const [membersOpen, setMembersOpen] = useState(false)
   const [opened, setOpened] = useState<{ employee: string; ask: string } | null>(null)
   const [switcher, setSwitcher] = useState(false)
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({ 'g-design': true })
+  const [newMenu, setNewMenu] = useState(false)
   const downProvider = scenario === 'reviewer-down' ? 'grey' : null
   const timers = useRef<number[]>([])
   useEffect(() => () => { timers.current.forEach((timer) => window.clearTimeout(timer)) }, [])
@@ -230,7 +248,6 @@ export function GroupsMock() {
     const fresh: Group = { id, name, preset: preset.id, project, members, lead, unread: 0, items: [{ id: nextId(), kind: 'system', text: `You created ${name} from the ${preset.name} preset. It works in ${PROJECTS.find((item) => item.id === project)!.name}, and its context stays there.` }] }
     setGroups((current) => [...current, fresh])
     setActiveId(id)
-    setExpanded((current) => ({ ...current, [id]: true }))
     setCreating(false)
   }
 
@@ -238,56 +255,104 @@ export function GroupsMock() {
   const mentionQuery = /(^|\s)@([A-Za-z]*)$/.exec(composer)?.[2]
   const runsUnder = (item: Group) => item.items.flatMap((entry) => entry.kind === 'fold' ? entry.runs.filter((run) => run.state === 'working' || run.state === 'queued').map((run) => run.employee) : [])
 
-  return <div className="gm-shell">
-    <aside className="gm-sidebar" aria-label="Groups">
-      <div className="gm-switcher-wrap">
-        <button type="button" className="gm-switcher" onClick={() => setSwitcher((open) => !open)} aria-expanded={switcher}>
-          <span className="gm-workspace-mark">B</span><span className="gm-switcher-name">Basem's workspace</span><ChevronDown size={14} />
-        </button>
-        {switcher && <div className="gm-menu" role="menu">
-          <div className="gm-menu-item current" role="menuitem"><span className="gm-workspace-mark">B</span>Basem's workspace<Check size={14} /></div>
-          <div className="gm-menu-item planned" role="menuitem" aria-disabled="true"><span className="gm-workspace-mark alt">A</span>Ahmad's workspace<span className="gm-planned">Planned</span></div>
-          <div className="gm-menu-sep" />
-          <div className="gm-menu-item planned" role="menuitem" aria-disabled="true"><UserPlus size={14} />Invite people<span className="gm-planned">Planned</span></div>
-        </div>}
-      </div>
-      <button type="button" className="gm-new-group" onClick={() => setCreating(true)}><Plus size={15} />New group</button>
-      <div className="gm-search"><Search size={13} /><span>Search</span></div>
-      {PROJECTS.map((project) => <section key={project.id} className="gm-project">
-        <h2 className="gm-project-head"><FolderGit2 size={12} />{project.name}</h2>
-        {groups.filter((item) => item.project === project.id).map((item) => {
-          const working = runsUnder(item)
-          const open = expanded[item.id]
-          return <div key={item.id} className="gm-group-block">
-            <button type="button" className={`gm-group-row${item.id === activeId ? ' active' : ''}`} onClick={() => { setActiveId(item.id); update(item.id, (value) => ({ ...value, unread: 0 })) }}>
-              <span className="gm-disclose" role="presentation" onClick={(event) => { event.stopPropagation(); setExpanded((current) => ({ ...current, [item.id]: !current[item.id] })) }}>{open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}</span>
-              <Hash size={14} className="gm-hash" />
-              <span className="gm-group-name">{item.name}</span>
-              {working.length > 0 && <span className="gm-working-dot" title={`${working.length} working`}>{working.length}</span>}
-              {item.unread > 0 && item.id !== activeId && <span className="gm-unread">{item.unread}</span>}
-            </button>
-            {open && <div className="gm-members-tree">
-              {item.members.map((member) => {
-                const busy = working.includes(member)
-                return <button key={member} type="button" className="gm-member-row" onClick={() => { setActiveId(item.id); setOpened({ employee: member, ask: item.name }) }}>
-                  <Face id={member} size={16} /><span>{byId(member).name}</span>{member === item.lead && <Star size={10} className="gm-lead-inline" aria-label="Lead" />}{busy && <span className="gm-mini-working">working</span>}
-                </button>
-              })}
+  const ceo = byId('rio')
+  const team = EMPLOYEES.filter((employee) => employee.id !== 'rio')
+  const memberWork = (member: string) => {
+    const councils = group.items.flatMap((entry) => entry.kind === 'council' ? [entry.council] : [])
+    const inCouncil = (state: 'working' | 'done') => councils.some((council) => council.rounds.some((round) => round.verdicts.some((verdict) => verdict.employee === member && (state === 'working' ? verdict.state === 'working' : verdict.state === 'scored')) || (council.doer === member && round.change?.state === state)))
+    const busy = runsUnder(group).includes(member) || inCouncil('working')
+    const replied = group.items.some((entry) => entry.kind === 'reply' && entry.employee === member) || inCouncil('done')
+    return { busy, replied }
+  }
+  return <main className="app-shell convos-open gm-root">
+    <aside className="sidebar" aria-label="Agents">
+      <div className="sidebar-top">
+        <div className="gm-switcher-wrap">
+          <button type="button" className="brand-lockup gm-brand" onClick={() => setSwitcher((open) => !open)} aria-expanded={switcher} aria-haspopup="menu" title="Workspaces (planned)">
+            <span className="brand-logo-stack"><img className="brand-logo theme-on-dark" src={retinueTileDark} alt="Retinue logo" /><img className="brand-logo theme-on-light" src={retinueTileLight} alt="" /></span>
+            <strong>Retinue</strong><ChevronDown size={13} className="gm-brand-chevron" />
+          </button>
+          {switcher && <div className="gm-menu" role="menu">
+            <div className="gm-menu-item current" role="menuitem"><span className="gm-workspace-mark">B</span>Basem's workspace<Check size={14} /></div>
+            <div className="gm-menu-item planned" role="menuitem" aria-disabled="true"><span className="gm-workspace-mark alt">A</span>Ahmad's workspace<span className="gm-planned">Planned</span></div>
+            <div className="gm-menu-sep" />
+            <div className="gm-menu-item planned" role="menuitem" aria-disabled="true"><UserPlus size={14} />Invite people<span className="gm-planned">Planned</span></div>
+          </div>}
+        </div>
+        <div className="sidebar-create-actions">
+          <button type="button" className="icon-button" aria-label="Tasks" title="Tasks"><ListChecks size={16} /></button>
+          <div className="more-menu-wrap">
+            <button type="button" className="icon-button" aria-label="New project, employee or group" title="New" aria-haspopup="menu" aria-expanded={newMenu} onClick={() => setNewMenu((open) => !open)}><Plus size={16} /></button>
+            {newMenu && <div className="gm-menu right" role="menu">
+              <div className="gm-menu-item planned" role="menuitem" aria-disabled="true"><FolderGit2 size={14} />New project</div>
+              <div className="gm-menu-item planned" role="menuitem" aria-disabled="true"><UserPlus size={14} />Hire an employee</div>
+              <button type="button" className="gm-menu-item" role="menuitem" onClick={() => { setNewMenu(false); setCreating(true) }}><Hash size={14} />New group</button>
             </div>}
           </div>
-        })}
-      </section>)}
-      <section className="gm-project">
-        <h2 className="gm-project-head">Direct messages</h2>
-        {EMPLOYEES.slice(0, 4).map((employee) => <div key={employee.id} className="gm-dm-row"><Face id={employee.id} size={18} /><span>{employee.name}</span><span className="gm-dm-role">{employee.role}</span></div>)}
-      </section>
-      <section className="gm-project">
-        <h2 className="gm-project-head">People<span className="gm-planned">Planned</span></h2>
-        <div className="gm-dm-row person"><span className="gm-person-avatar">A</span><span>Ahmad</span><span className="gm-presence away" aria-label="Away" /><span className="gm-dm-role">Reviewing PRs</span></div>
-      </section>
+        </div>
+      </div>
+      <div className="team-sidebar">
+        <button type="button" className="sidebar-search" aria-label="Search"><Search size={14} /><span>Search</span><kbd>Ctrl K</kbd></button>
+        <nav className="sidebar-scroll" aria-label="Employees"><div>
+          <section className="team-group manager-group" aria-label="CEO"><div className="team-group-rows">
+            <BotRow employee={ceo} preview="Here is the split: copy to Mira, the pricing table to Ada…" time="5:59 PM" />
+          </div></section>
+          <div className="sidebar-view-switch" role="group" aria-label="Sidebar view"><button type="button" className="active" aria-pressed="true">Local<small>{EMPLOYEES.length}</small></button><button type="button" aria-pressed="false">Remote<small>0</small></button></div>
+          <section className="team-group" aria-label="Employees">
+            <div className="team-group-head static"><span className="team-group-title"><span>Employees</span></span></div>
+            <div className="team-group-rows">{team.map((employee) => <BotRow key={employee.id} employee={employee} preview={employee.role} />)}</div>
+          </section>
+          <button type="button" className="team-hidden-toggle">Hire an employee</button>
+          <section className="team-group gm-groups" aria-label="Groups">
+            <div className="team-group-head static"><span className="team-group-title"><span>Groups</span></span><span className="team-group-actions"><button type="button" className="icon-button tiny" aria-label="New group" title="New group" onClick={() => setCreating(true)}><Plus size={13} /></button></span></div>
+            <div className="team-group-rows">{groups.map((item) => {
+              const working = runsUnder(item)
+              const last = [...item.items].reverse().find((entry) => entry.kind === 'reply' || entry.kind === 'owner')
+              const preview = !last ? PROJECTS.find((project) => project.id === item.project)!.name : last.kind === 'owner' ? `You: ${last.text}` : last.kind === 'reply' ? `${byId(last.employee).name}: ${last.text}` : ''
+              return <button key={item.id} type="button" className={`bot-row team-row gm-group-row${item.id === activeId ? ' selected' : ''}`} aria-label={`${item.name}, group of ${item.members.length}`} onClick={() => { setActiveId(item.id); setOpened(null); update(item.id, (value) => ({ ...value, unread: 0 })) }}>
+                <span className="team-row-avatar"><GroupMark members={item.members} /></span>
+                <span className="bot-row-copy">
+                  <span className="bot-row-line"><span className="team-row-name"><strong>{item.name}</strong><span className="role-chip">{PROJECTS.find((project) => project.id === item.project)!.name}</span></span>{working.length > 0 ? <span className="gm-working-dot" title={`${working.length} working`}>{working.length}</span> : item.unread > 0 && item.id !== activeId ? <span className="gm-unread">{item.unread}</span> : null}</span>
+                  <span className="bot-row-line"><span className="bot-row-preview">{preview}</span></span>
+                </span>
+              </button>
+            })}</div>
+          </section>
+          <section className="team-group gm-people" aria-label="People">
+            <div className="team-group-head static"><span className="team-group-title"><span>People</span></span><span className="gm-planned">Planned</span></div>
+            <div className="gm-person-row"><span className="gm-person-avatar">A</span><span>Ahmad</span><span className="gm-dm-role">Reviewing PRs</span></div>
+          </section>
+        </div></nav>
+      </div>
     </aside>
 
-    <main className="gm-main">
+    <aside className="conversations-panel" aria-label={`${group.name} conversations`}>
+      <div className="convo-head"><strong>Conversations</strong></div>
+      <div className="convo-new-row"><div className="convo-new-split"><button type="button" className="convo-new" onClick={() => setMembersOpen(true)}><UserPlus size={14} />Members</button></div></div>
+      <div className="convo-scroll">
+        <section className="convo-project" aria-label={group.name}>
+          <h3 className="convo-group convo-project-head"><span className="convo-project-fold"><Hash size={13} /><span className="convo-project-name">{group.name}</span></span><span className="convo-project-end"><span className="convo-project-count">{group.members.length + 1}</span></span></h3>
+          <ul role="tree" className="convo-list">
+            <li className="convo-item" role="treeitem" aria-selected={!opened}><div className={`convo-row main${!opened ? ' active' : ''}`}>
+              <span className="convo-twisty-space" aria-hidden="true" />
+              <button type="button" className="convo-open" onClick={() => setOpened(null)}><span className="convo-copy"><span className="convo-title-line"><span className="convo-title">Group thread</span></span><span className="convo-sub convo-meta"><span>{PROJECTS.find((project) => project.id === group.project)!.name}</span></span></span></button>
+            </div></li>
+            {group.members.map((member) => { const work = memberWork(member); const active = opened?.employee === member; return <li key={member} className="convo-item" role="treeitem" aria-selected={active}><div className={`convo-row side${active ? ' active' : ''}`}>
+              <span className="convo-twisty-space" aria-hidden="true" />
+              <button type="button" className="convo-open" onClick={() => setOpened({ employee: member, ask: group.name })}>
+                <span className="convo-pair" aria-hidden="true"><Face id={member} size={18} /></span>
+                <span className="convo-copy"><span className="convo-title-line"><span className="convo-title">{byId(member).name}{member === group.lead ? ' · lead' : ''}</span></span>
+                  <span className="convo-sub convo-meta"><span>{work.busy ? 'Working' : work.replied ? 'Replied' : 'Nothing yet'}</span><span className="convo-state">{work.busy ? <span className="gm-pulse" /> : work.replied ? <Check size={12} className="gm-done" /> : null}</span></span></span>
+              </button>
+            </div></li> })}
+          </ul>
+        </section>
+      </div>
+    </aside>
+
+    <section className="conversation-pane gm-pane">
+    {opened ? <MemberDrawer employee={opened.employee} group={group} idle={!memberWork(opened.employee).busy && !memberWork(opened.employee).replied} onClose={() => setOpened(null)} /> : <>
+    <div className="gm-main">
       <header className="gm-header">
         <div className="gm-title"><Hash size={18} /><h1>{group.name}</h1><span className="gm-tag">{PRESETS.find((item) => item.id === group.preset)?.name}</span><span className="gm-project-chip"><FolderGit2 size={12} />{PROJECTS.find((item) => item.id === group.project)?.name}</span></div>
         <div className="gm-header-actions">
@@ -328,9 +393,9 @@ export function GroupsMock() {
           </div>
         </div>
       </div>
-    </main>
-
-    {opened && <MemberDrawer employee={opened.employee} group={group} onClose={() => setOpened(null)} />}
+    </div>
+    </>}
+    </section>
     {creating && <CreateGroupDialog onClose={() => setCreating(false)} onCreate={createGroup} />}
     {councilOpen && <CouncilDialog group={group} downProvider={downProvider} onClose={() => setCouncilOpen(false)} onStart={(task, reviewers, doer, rounds, target) => { setCouncilOpen(false); startCouncil(task, reviewers, doer, rounds, target) }} />}
     {membersOpen && <MembersSheet group={group} onClose={() => setMembersOpen(false)}
@@ -338,7 +403,7 @@ export function GroupsMock() {
       onRemove={(id) => update(group.id, (value) => ({ ...value, members: value.members.filter((member) => member !== id), lead: value.lead === id ? '' : value.lead }))}
       onAdd={(id) => addMember(group.id, id)} />}
     <div className="gm-mock-badge" title="A mock: nothing here reaches the daemon">Mock · Groups</div>
-  </div>
+  </main>
 }
 
 function audienceLabel(target: ReturnType<typeof audience>) {
@@ -453,7 +518,7 @@ function CouncilCard({ council, group, onStop, onOpen }: { council: Council; gro
   </section>
 }
 
-function MemberDrawer({ employee, group, onClose }: { employee: string; group: Group; onClose: () => void }) {
+function MemberDrawer({ employee, group, idle, onClose }: { employee: string; group: Group; idle?: boolean; onClose: () => void }) {
   const person = byId(employee)
   const steps = privateSteps(employee)
   const icon = { read: BookOpen, run: Terminal, edit: Pencil, think: FlaskConical } as const
@@ -465,9 +530,11 @@ function MemberDrawer({ employee, group, onClose }: { employee: string; group: G
       <span className="gm-lineage"><Hash size={11} />Working for {group.name}</span>
       <button type="button" className="gm-icon-button" onClick={onClose} aria-label="Close"><X size={15} /></button>
     </header>
-    <p className="gm-drawer-note">{person.name}'s own conversation for this group. Its steps and thinking stay here; only the final reply goes to #{group.name}. It is listed under the group in the sidebar.</p>
+    <p className="gm-drawer-note">{person.name}'s own conversation for this group. Its steps and thinking stay here; only the final reply goes to #{group.name}. It is listed under the group in the Conversations column.</p>
+    {idle ? <p className="gm-drawer-idle">{person.name} hasn't been asked anything in #{group.name} yet. An @mention, @everyone or the lead wakes them.</p> : <>
     <ol className="gm-steps">{steps.map((step, index) => { const Icon = icon[step.kind]; return <li key={index} className={step.kind}><Icon size={13} /><span>{step.text}</span></li> })}</ol>
     <div className="gm-drawer-reply"><b>Reply posted to the group</b><p>{replyFor(employee, group.name)}</p></div>
+    </>}
   </div>
 }
 
