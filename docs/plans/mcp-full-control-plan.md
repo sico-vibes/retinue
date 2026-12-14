@@ -64,6 +64,245 @@ Each row is marked `excluded` in the table, so the parity test enforces it.
 ### 6. Every call is recorded, content-free
 Each `retinue_call` adds a line to the existing external activity list: client, action, success or refusal, duration. No parameter values and no message text. This is how the owner sees what the CEO did.
 
+## Phase 2 inventory (14 December 2026)
+
+Every control the employee editor, its row menu and the CEO page write, with the RPC behind it, the row in `crates/retinue-daemon/src/agent_actions.json` and the test that drives it through `retinue_call` (or the friendly tool where noted). Levels are the row's level; "editor" means the control is part of the employee's own page.
+
+| Control (where) | RPC | Action row (level) | Test |
+|---|---|---|---|
+| Profile photo: a portrait, an upload, or none (Look) | `agent.update {look.photo}` | `agent.update` (operator) | `retinue_call_runs_every_employee_editor_control` |
+| Shape, art, colour (Look) | `agent.update {look, color}` | `agent.update` (operator) | same |
+| Name, description, instructions (Profile / Model) | `agent.update {name, description, instructions}` | `agent.update` (operator) | same |
+| Role (Team) | `agent.team.update {role}` | `agent.team.update` (operator) | same |
+| Team project (Team) | `agent.team.update {projectId}` | `agent.team.update` (operator) | same |
+| Team leader (Team) | `agent.team.update {leader}` | `agent.team.update` (operator) | same |
+| Tags (row menu) | `agent.team.update {tags}` | `agent.team.update` (operator) | same |
+| Hide / show in sidebar (row menu) | `agent.team.update {hidden}` | `agent.team.update` (operator) | same |
+| Coding agent (Model) | `agent.update {runtimeId}` | `agent.update` (operator) | same |
+| Model, thinking, speed (Model) | `agent.update {model, thinking, serviceTier}` | `agent.update` (operator) | same |
+| Working folder (Model) | `agent.update {defaultProject}` | `agent.update` (operator) | same |
+| Works on the computer (Model) | `agent.update {computerWorkplace}` | `agent.update` (operator) | same |
+| Approval mode (Permissions) | `agent.update {approvalMode}` | `agent.update` (operator) | same; `bypass` follows the owner's Full-access switch |
+| Icons and emoji (Reply style) | `agent.update {replyIcons}` | `agent.update` (operator) | same |
+| Notify me (Notifications) | `agent.update {notificationLevel}` | `agent.update` (operator) | same |
+| Account (Account and secrets) | `account.list` then `agent.update {accountId}` | `account.list` (viewer, a concrete row under the owner-only `account.*` family); `agent.update` (operator) | same |
+| Secret references, read (Account and secrets) | `agent.get {envRefs}` | `agent.get` (viewer) | same |
+| Attach an existing secret by name / remove one | `agent.update {envRefs}` | `agent.update` (operator) | same; a value is never passed, and `envRefs` is exempt from the credential-key scan because its values are names |
+| Skill on/off for the bot (Skills) | `skills.list`, `settings.get`, `skills.toggle {name, enabled, agentId}` | `skills.list` (viewer), `skills.toggle` (operator) | `retinue_call_runs_skills_memory_connectors_and_ceo_preferences`; built-in skills cannot be toggled, as for the window |
+| Memory notes, read (Memory group) | `memory.list {scope:"blob", scopeId}` | `memory.list` (viewer) | same |
+| Memory write (Settings › Memory, per bot) | `memory.create`, `memory.update`, `memory.delete`, `memory.restore` | operator | same (create, list, update) |
+| Connector on/off and its switches (Settings › Connectors) | `connector.update {enabled, unattended, name}` | `connector.*` (operator) | same (the row's switch); a connector is global, not per employee |
+| Connector tools and approval rules | `connector.tools`, `connector.tool.rule` | operator | not in the employee page; rows are allowed and tested by the phase-4 walk |
+| Archive (row menu, editor footer) | `agent.delete` | operator | same; `archiving_a_busy_employee_archives_it_like_the_window` |
+| Restore (Archived employees) | `agent.restore` | operator | same |
+| Delete employee for good (row menu) | `agent.purge {confirm:true}` | operator, `confirm: "deletion"` | `retinue_call_purges_an_employee_only_after_the_owner_approves` |
+| Lock / unlock (row menu) | `agent.lock.set` | operator | `a_locked_employee_refuses_both_paths_until_it_is_unlocked` |
+| Rename (row menu) | `agent.update {name}` | operator | `retinue_call_runs_every_employee_editor_control` |
+| Move to a project (row menu drag) | `agent.team.update {projectId}` | operator | same |
+| Reorder (row menu / drag) | `agent.reorder {runtimeId, agentIds}` | operator | same |
+| Duplicate (row menu) | `agent.create` with `duplicateParams` | operator | `external_create_bot_goes_through_validation_and_defaults_to_ask`; the copy's `customArgs`/`customEnv`/`maxConcurrency` are owner-only fields and are not carried by an agent |
+| CEO facts: list, add/edit/lock, delete (Settings › Manager) | `manager.profile.list`, `manager.profile.set`, `manager.profile.delete` | viewer / operator / operator | `retinue_call_runs_skills_memory_connectors_and_ceo_preferences` |
+| CEO playbook: read, edit, restore a version | `manager.playbook.get`, `.history`, `.set`, `.revert` | viewer / viewer / operator / operator | same (set and revert) |
+| CEO troubleshoot | `manager.troubleshoot` | operator | phase-1 row walk |
+| CEO channel settings | none: chat apps are a Settings page, not a per-CEO control | `channel.*` (owner) | not applicable |
+
+**Read-only in the editor, so no agent write exists.** The Technical details card shows concurrency (a stored per-bot cap that is no longer enforced), the last applied execution snapshot (`exec.snapshot.latest`, a session read) and notes that custom arguments are not accepted and custom environment values are limited to `LANG`, `LC_ALL`, `TZ`, `NO_COLOR` and `TERM`. The editor never saves a custom argument or environment value; `customArgs`/`customEnv` stay the owner's, refused by `update_bot` and by `retinue_call` on `agent.create`/`agent.update`. Environment *references* (`envRefs`, names only) are the exposed path.
+
+**Locked employees.** The lock refuses every settings change through both paths: `agent.update`, `agent.team.update` (a project, role, leader or tag change), `agent.delete`, `agent.restore`, `agent.purge` (the card is not even posted) and `update_bot`. Layout the window still allows on a locked employee stays open, as it does in the sidebar: `agent.team.update {hidden}`, `agent.reorder`, and the pins, which are window state. `agent.lock.set` is the one write a locked employee accepts, so it can be unlocked.
+
+**Archiving a busy employee** is what the window does: `agent.delete` archives the row at once, its conversations are kept, and a running turn is not killed (it finishes and the conversation stays archived). The window's archive button is not disabled while a turn runs, and the daemon's `agent_archive` does not check busy state either. Permanent deletion (`agent.purge`) is different: it refuses while any of the employee's conversations is starting, working, cancelling or waiting for approval, with the same conflict the window shows.
+
+**Friendly tools.** `update_bot` now accepts every field the editor saves, in the editor's spelling as well as the tool's: `look`, `accountId`, `envRefs` (names only), `computerWorkplace`, `defaultProject`, `projectId`, `leader`, and `thinking` as the editor's name for `effort`. It still refuses `customArgs`, `customEnv`, `locked`, `systemRole`, `archived`, `presetId`, `defaultFor`, `sortOrder` and `parentAgentId`, keeps the locked-bot refusal, and goes through the same `agent.update`/`agent.team.update` handlers, so `normalize_model_fields` and `validate_agent_catalog_against` (the daemon's catalog checks; there is no function named `check_requested_options`) apply unchanged. No `archive_bot`/`restore_bot` tool was added: `retinue_actions {query:"archive"}` finds `agent.delete` ("Archives a bot, which is reversible with agent.restore") and `agent.restore`, and the two friendly tools would take two permanent places in every agent's tool list for a rare action.
+
+## Phase 3 inventory (14 December 2026)
+
+Every setting the window writes, how it writes it, and the agent path. All rows are level **owner** unless the row says otherwise. Every key below is in `crates/retinue-daemon/src/setting_catalog.rs` and is walked by `every_daemon_setting_round_trips_through_retinue_call` (set to a valid value and back through `retinue_call settings.set`); the guarded rows are covered by `settings_that_guard_reach_stay_the_windows`, and the family rows by `family_routed_settings_work_at_owner_level`.
+
+**Through `settings.set` (the window's own validation: `validate_setting` and the storage rules).**
+
+| Key | Page | Window control | Agent path |
+|---|---|---|---|
+| `appearance.style` | Appearance | Look (Haze or Stone) | `retinue_call settings.set` |
+| `appearance.theme` | Appearance | Theme (system, light, dark) | same |
+| `appearance.accent` | Appearance | Accent | same |
+| `appearance.wallpaper` | Appearance | Retired Haze wallpaper | same |
+| `appearance.glass` | Appearance | Retired glass level | same |
+| `appearance.font` / `.monoFont` / `.headingFont` | Appearance | Interface, code and heading fonts | same |
+| `appearance.textSize` | Appearance | Text size | same |
+| `appearance.density` | Appearance | Density | same |
+| `appearance.corners` | Appearance | Corner size | same |
+| `appearance.motion` | Appearance | Motion speed | same |
+| `appearance.iconPack` / `.iconPackNav` | Appearance | Icon packs (window / navigation) | same |
+| `appearance.thinkingLoaders` | Appearance | Thinking loader style | same |
+| `appearance.themes` / `.themePack` | Appearance | Installed themes and the applied one | same |
+| `models.hidden` | Agents | Model visibility | same |
+| `experimental.runtimeLogos` | Appearance | Coding agent logos | same |
+| `experimental.sidebarModel` | Appearance | Model and effort under the name | same |
+| `notifications.enabled` | General | Notifications | same |
+| `concurrency.botsAtOnce` | General | Employees working at once (1–16) | same |
+| `experimental.autoRetry` | General | Automatic retry | same |
+| `experimental.approvalBadge` | General | Taskbar badge | same |
+| `experimental.resumeAfterUsageLimits` | General | Resume after usage limits | same |
+| `experimental.retinue` | General | The Retinue experiment switch | same |
+| `experimental.usageBar` | General | Usage bar | same |
+| `experimental.usageTips` / `.usageTipDismissals` | General | Usage tips and the dismissed ones | same |
+| `usage.readCliSignIns` | General | Read sign-ins for usage | same |
+| `retry.maxWaitSecs` | General | Longest retry delay (0–86400) | same |
+| `profile.about` | General | The about-you note (≤1500, no secrets) | same |
+| `profile.name` | General | The owner's display name | same |
+| `power.keepAwake` | General | Keep this computer awake | same |
+| `hints.seen` | General | Seen one-time hints | same |
+| `onboarding.tour` | General | Tour progress `{version, done, step}` | same |
+| `projects.folder` | General | The clone dialog's last folder | same |
+| `projects.devices.enabled` / `.folder` | Machines | Projects from other devices | same |
+| `editorExecutable` / `editorArgs` | General | Editor executable and arguments | same |
+| `composer.sendShortcut` | Chat | Send a message with | same |
+| `composer.busySendMode` | Chat | Send while an employee is working (steer / queue) | same |
+| `prompts.contextFirst` | Chat | Context before your message | same |
+| `chat.followUpSuggestions` | Chat | Show follow-up suggestions | same |
+| `chat.showThinking` | Chat | Show the model's thinking | same |
+| `experimental.activityDetails` | Chat | Agent activity | same |
+| `experimental.messageActions` | Chat | Message actions | same |
+| `experimental.changeReview` | Chat | Change review | same |
+| `experimental.autoTitles` | Chat | Automatic titles | same |
+| `experimental.search` | Chat | Search all conversations | same |
+| `experimental.undo` | Chat | Undo | same |
+| `experimental.shortcuts` | Keyboard | Shortcut list | same |
+| `experimental.memory` | Memory | Memory | same |
+| `experimental.botLock` | Approvals | Lock an employee in the row menu | same |
+| `memory.sharedAgentWrites` | Memory | Shared agent writes | same |
+| `skills.enabled` | Skills | Skills on for every employee | same |
+| `speech.enabled` | Speech | Dictation | same |
+| `speech.engine` | Speech | Transcription engine (local / automatic / cloud) | same |
+| `speech.model` | Speech | On-device model | same |
+| `speech.cloud.consent` / `.consentAt` | Speech | Cloud-dictation consent | same |
+| `shortcuts.bindings` | Keyboard | The shortcut bindings | same |
+| `companion.openAtStartup` | Companion | Open the companion at startup | same |
+| `companion.hotkey` | Companion | Show/hide shortcut | same |
+| `companion.startPosition` | Companion | Start position (launch / last) | same |
+| `companion.focusMode` | Companion | Focus mode | same |
+| `companion.soundsEnabled` / `.soundVolume` | Companion | Sounds and volume | same |
+| `companion.pinnedBlobs` | Companion | Pinned employees | same |
+| `companion.positions` | Companion | Last position per display | same |
+| `agents.todoInstruction` | Agents | The standing to-do instruction | same |
+| `claude.enableWorkflows` | Agents | Claude Code workflows and Ultracode | same |
+| `runtimes.disabled` | Providers | Coding agents switched off | same |
+| `agents.<provider>.mode` / `.autoUpdate` (claude, codex, opencode, grok, antigravity) | Agents | Install choice and "keep this one up to date" | same |
+| `exec_gate.<provider>.steer` (claude, codex, opencode) | Chat | Steer a running turn of that agent | same |
+| `automations.paused` / `.maxConcurrent` | Automations | Pause schedules; how many run at once (1–3) | same |
+| `task.globalPaused` / `task.concurrency.max` | Tasks | Pause tasks; how many run at once (1–3) | same |
+| `delegation.paused` | Manager | Pause new hand-offs | same |
+| `diagnostics.logLevel` | Health | Log level (info / debug) | same |
+| `questions.expirySecs` | General | Question timeout (1800–604800) | same |
+
+**Guarded (the window writes them; an agent is refused, and `list_settings` does not offer them).**
+
+| Key | Why |
+|---|---|
+| `mcp.external.*`, `mcp.allowDeletionWithoutAsking` | The Retinue MCP's own reach: tier, Full access, deletion policy |
+| `permissions.default_mode` | Every bot's default approval mode is reach |
+| `experimental.ownerComputer`, `ownerComputer.denyList` | The owner's own computer and its deny list |
+
+**Through their own RPC family (not `settings.set`), every one at the level its row names.**
+
+| Setting / control | Method(s) | Row and level | Test |
+|---|---|---|---|
+| Remote on/off, method, Native listener, security, push, devices, pairing | `remote.enable`/`.disable`/`.method.set`/`.security.set`/`.push.set`/`.native.*`/`.devices.*`/`.pair.*` | `remote.*` (owner; the read rows are exact) | `family_routed_settings_work_at_owner_level` (status, security set/get) |
+| Retinue Web switch, port, sign-in links, sessions | `web.enable`/`.disable`/`.setPort`/`.signinLink`/`.sessions.*` | `web.*` (owner; family row) | same (status, setPort) |
+| Machine name and links | `machine.self.rename`, `machine.rename`, `machine.remove`, `machine.pair.*` | `machine.*` (owner; family row) plus the named `machine.*` rows | same (`machine.self`, rename) |
+| Chat apps: Telegram, WhatsApp, approvals in chat | `channel.telegram.connect`/`.whatsappWeb.start`/`.whatsappCloud.connect`/`.update`/`.disconnect`/`.test`/`.pairing.answer` | `channel.*` (owner) | same (`list`; an unconfigured update is its own refusal, never an origin one). A connect takes a token, so an agent's call is refused by the credential rule: the owner adds it at the desktop |
+| Telemetry switch, queue, install id | `telemetry.setEnabled`/`.status`/`.events`/`.clear`/`.resetInstallId`/`.screen` | `telemetry.*` (owner; family row) | same (status, setEnabled false) |
+| Outbound task-list webhook | `external.webhook.status`/`.set`/`.clear` | `external.webhook.*` (owner) | phase-1 read; a set carries a token and is refused by the credential rule |
+| Auto-merge per repository | `proposal.autoMerge.get` / `.set` | viewer / owner | same (get, set off) |
+| Lane presets | `orchestrator.lanes.get` / `.set` | viewer / owner | same (get) |
+| Custom model names | `model.custom.list`/`.save`/`.delete` | `model.custom.*` (owner; family row) | same (list) |
+| Coding-agent installs and updates | `runtime.install.*`, `runtime.updates.*` | exact rows (owner) | inventory only; an install downloads and runs a build |
+| Accounts and sign-ins | `account.list` (viewer) and `account.create`/`.rename`/`.delete`/`.signIn` (owner) | `account.*` family, `account.list` concrete | phase-2 account test |
+| Watch outside sessions | `outside.enable`/`.disable`/`.status`/`.preview`/`.sessions` | `outside.*` (owner) | inventory only |
+| Push subscriptions (this device) | `push.key` / `.subscribe` / `.unsubscribe` | viewer / chat | not a desktop setting |
+
+**Window-only settings (localStorage, native window storage or IndexedDB).** These cannot be changed by an agent; the lane does not move them.
+
+| Key | What it is | Daemon mirror | Move to the daemon? |
+|---|---|---|---|
+| `retinue.density` | First-paint density cache | `appearance.density` | No; the daemon is already the source |
+| `retinue.motion` | First-paint motion cache | `appearance.motion` | No; mirrored |
+| `retinue.corners` | First-paint corner cache | `appearance.corners` | No; mirrored |
+| `retinue.font`, `retinue.monoFont`, `retinue.headingFont`, `retinue.style`, `retinue.wallpaper`, `retinue.glass`, `retinue.accent`, `retinue.thinkingLoaders`, `retinue.themePacks`, `retinue.iconPacks`, `retinue.appearance` | First-paint appearance caches | `appearance.*` | No; mirrored |
+| `retinue.hints`, `retinue.tour` | First-paint hint and tour caches | `hints.seen`, `onboarding.tour` | No; mirrored |
+| `retinue.profile.name` | First-paint name | `profile.name` | No; mirrored |
+| `retinue.chatBackground` (+ IndexedDB `retinue-chat-background`) | The chat background image and its effect/opacity | none (the module says nothing goes to the daemon) | Could move later as `appearance.chatBackground`; the image is 25 MB and belongs in a media store, not a setting |
+| `retinue.sidebar.sort`, `.groupByProject`, `.view`, `.place`, `.pins`, `.foldedProjects`; `retinue.collapsedProjects`; `retinue.roster.expanded`; `retinue.selectedAgentId`; `retinue.conversations.open`; `retinue.sessions.seen` | Sidebar layout, selection and unread state for this window | none | No; per-window view state |
+| `retinue.conversations.settled` | Settled conversation choices for this window | none (the other lane adds `settled.autoDelete.*` daemon settings; not this lane's) | Could move later if the owner wants it to travel; out of scope here |
+| `retinue.pro.*` (devices, flat, folded, machines.folded, pinnedTabs, remoteTabs, tabs, sidebarWidth) | Professional-mode window layout | none | No; window layout |
+| `retinue.inspector.*`, `retinue.terminal.height`, `retinue.diff.mode`, `retinue.usage.showUsed`, `retinue.analytics.view` | Panel and view state | none | No |
+| `retinue.drafts.v1` | The composer's unsent drafts | none | No; local drafts stay local |
+| `retinue.profile.photo`, `retinue.profile.skipped`, `retinue.workMode`, `retinue.hazeTuning`, `retinue.backdrop` | Profile picture (local), work mode and Haze tuning | none | No |
+| `retinue.catalogCache.v1` | The model catalogue cache | none | No; a cache |
+| `retinue.recentFolders` | Recent working folders | none | No; per-window history |
+| `retinue.firstRun.complete`, `retinue.firstRun.connected` | First-run marks | none | No |
+| `retinue.update.dismissedVersion`, `retinue.whatsNew.seen`, `retinue.cliUpdates.dismissed` | Dismissals | none | No |
+| `retinue.instructionHistory.<agent>` | The on-device instructions version history | none | No; the window's own history |
+| `retinue.remote.cursor`, `retinue.remote.layout`, `retinue.remote.preview.device` | Remote-view state | none | No |
+| Native: start with the system, close to tray, show the companion, companion display | Tauri window storage, not localStorage | none | Not now; they are this computer's window settings |
+
+## Phase 4 inventory (14 December 2026)
+
+Every allowed row outside employees, settings and conversations, and the test that calls it through `retinue_call` under the `ExternalMcp` origin. `phase4_every_allowed_row_outside_employees_settings_and_conversations_is_covered` keeps this complete: it fails when a row has neither a test nor a reason. Tests are in `crates/retinue-daemon/src/external_tests.rs`.
+
+**Exercised (116 rows).**
+
+| Area | Rows | Test |
+|---|---|---|
+| Project | `list`, `members`, `create`, `update`, `delete` (card), `suggestions`, `sharedSettings.get/trust/untrust/write`, `icon.set`, `favicon`, `files.search`, `content.search`, `discover`, `browse`, `createFromFolder`, `findByIdentity`, `clone.list`, `scaffold.status`, `hire`, `release` | `phase4_a_project_lifecycle_works_through_retinue_call` |
+| Task | `create`, `list`, `get`, `update`, `checkBack`, `reorder` (a queued task), `dispatch`, `runs`, `review`, `unassign`, `cancel`, `stop` | `phase4_a_task_lifecycle_works_through_retinue_call`, `phase4_task_cancel_unassign_and_stop_work_through_retinue_call` |
+| Automation | `create`, `list`, `get`, `preview`, `update`, `run_now`, `runs`, `pause`, `resume`, `delete`, `webhook.update`, `webhook.disable` | `phase4_an_automation_lifecycle_works_through_retinue_call` |
+| Skills | `list`, `get`, `forAgent`, `scan`, `import`, `toggle`, `delete` (card), `learned.list`, `learned.approve`, `learned.edit`, `learned.forget` (card) | `phase4_skills_and_memory_lifecycles_work_through_retinue_call` |
+| Memory | `create`, `get`, `list`, `update`, `approve`, `delete`, `restore` | same |
+| Connector | `list`, `update`, `remove`, `tool.rule` | `phase4_connectors_channels_and_accounts_work_through_retinue_call` |
+| Channel | `list`, `update`, `disconnect` | same |
+| Account | `list`; `account.create`/`rename`/`check`/`delete` through the `account.*` family | same |
+| Backup | `export`, `preview` | `phase4_backups_diagnostics_runtimes_machines_and_small_reads_work_through_retinue_call` |
+| Diagnostics | `preview`, `export`, `issueDraft` | same |
+| Runtime | `list`, `capabilities`, `models` (seeded catalogue), `profile.list`, `profile.save`, `profile.delete`, `updates.list` | same |
+| Machine | `list`, `info`; `machine.*` through its family (`self`, `self.rename`) | same; `family_routed_settings_work_at_owner_level` |
+| Fan-out | `start`, `get`, `list`, `pick`, `delete` | `phase4_a_bot_comparison_lifecycle_works_through_retinue_call` |
+| Message / search / media / preview | `message.reaction.toggle`, `search.messages`, `media.preview`, `preview.servers` | `phase4_backups_diagnostics_runtimes_machines_and_small_reads_work_through_retinue_call` |
+| Small reads | `app.snapshot`, `doctor.run`, `events.replay`, `exec.snapshot.*`, `preset.list`, `permissions.policy.get`, `reach.statement`, `subbot.list`, `usage.*`, `quota.list`, `worktree.abandoned`, `terminal.list`, `delegation.list`, `permission.pending`, `permission.rules.list` | same |
+| Phase-3 rows re-used | `proposal.autoMerge.get/set`, `orchestrator.lanes.get/set`, `model.custom.*` | `family_routed_settings_work_at_owner_level` and the small reads above |
+
+**Documented, not exercised (65 rows), with what is missing and the double that would cover it.**
+
+| Rows | Why / double |
+|---|---|
+| `account.*` (the old sign-in path), `account.signIn.start/submit/cancel/status` | Starts and drives the vendor CLI's own login child; a fake login CLI that prints a link and accepts a code. |
+| `channel.telegram.connect`, `whatsappCloud.connect` | Need bot/cloud tokens, which the credential rule refuses through an agent; the owner adds them at the desktop. |
+| `channel.whatsappWeb.start` | WhatsApp Web linking and the owner's QR scan; no headless double. |
+| `channel.pairing.answer` | Needs a pending pairing candidate from a real chat message. |
+| `channel.test` | Sends a real message through the owner's own bot. |
+| `connector.add`, `connector.test`, `connector.tools` | Phone the connector's address; a local MCP server double (the connector tests have one). |
+| `connector.oauth.start/status/cancel` | Open the owner's browser and grant a token; an OAuth double. |
+| `diagnostics.issuePost` | Posts to GitHub with the owner's sign-in. |
+| `import.*` | Reads the owner's Claude/Codex/OpenCode history; a temp agent home. |
+| `machine.sessions`, `machine.conversation`, `machine.permissions`, `machine.start`, `machine.prompt`, `machine.steer`, `machine.cancel`, `machine.permission.reply`, `machine.projects`, `machine.project.browse`, `machine.project.create`, `machine.project.clone`, `machine.clone.status` | Need a second linked daemon. |
+| `media.reveal` | Opens the OS file manager; not assertable headless. |
+| `message.image` | Needs an image message; the fixture writes none. |
+| `outside.status/preview/enable/disable/sessions` | Read or write the owner's Claude Code settings; a temp agent home (the outside tests have one). |
+| `permission.reply` | Needs a live provider approval card; the daemon's approval tests cover the reply. |
+| `permission.rules.update/delete` | Need a remembered approval, which only an "always allow" card creates. |
+| `project.clone`, `project.clone.status`, `project.clone.cancel` | Network clones; a local bare repository is the double. |
+| `project.scaffold`, `project.scaffold.login` | Create folders, run git and can publish; `scaffold.login` reads the owner's GitHub CLI. |
+| `quota.refresh` | Starts a provider poll (network and the CLIs' sign-ins). |
+| `runtime.install.plan` | Fetches the publisher's manifest. |
+| `runtime.install`, `install.status`, `install.cancel`, `install.remove`, `updates.check`, `updates.installAll` | Download and run builds; a local archive and a fake publisher. |
+| `runtime.refresh`, `runtime.auth.clear` | Rescan installed CLIs; a fake PATH. |
+| `task.image` | Needs a task image attachment. |
+| `terminal.open/write/resize/close` | A real PTY as the owner; the terminal tests drive a PTY, this suite does not. |
+| `tool.detail` | Needs a stored tool row; a turn with a tool step. |
+| `worktree.removeAbandoned` | Needs an abandoned worktree and its deletion card; the card path is covered by the purge/delete rows. |
+
+**Changed for this phase.** `backup.import` is now **excluded** (it was allowed at owner): a restore overwrites bots, memory, skills, automations and settings on this computer, and the owner-confirmed card the repo rules require for a destructive act does not exist yet. It is refused with that reason. No handler refused or misbehaved under `ExternalMcp`: every exercised row above ran through the same `dispatch` the window uses. (One test-side fix: the phase-4 `call` helper boxes its future, because the debug-build dispatch future overflowed the test thread's stack when a long test awaited it several times.) `task.reorder` only accepts a queued task, which is its real rule and is what the test uses.
+
 ## Phases
 
 | Phase | Work | Done when |

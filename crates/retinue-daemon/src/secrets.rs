@@ -27,6 +27,15 @@ use tokio::sync::oneshot;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+/// Tests share one in-memory credential store across the whole test binary, so a
+/// test that uses a fixed credential name (the outbound webhook's) takes this lock
+/// to keep out of another's way. Production never calls it.
+#[cfg(test)]
+pub(crate) fn test_store_lock() -> &'static tokio::sync::Mutex<()> {
+    static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    &LOCK
+}
+
 const NAME_MAX: usize = 64;
 /// The credential store's limit for a generic credential, as the plan states it.
 pub(crate) const VALUE_MAX: usize = 2_048;

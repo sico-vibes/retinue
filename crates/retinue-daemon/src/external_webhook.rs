@@ -530,6 +530,9 @@ mod tests {
 
     #[tokio::test]
     async fn the_webhook_settings_need_confirm_and_https_and_never_return_the_token() {
+        // The test binary shares one in-memory credential store; this test owns
+        // the fixed webhook name while it runs.
+        let _store = crate::secrets::test_store_lock().lock().await;
         let (st, _) = crate::phase2a_tests::state();
         // A plain http address, a user name in the address, and a token with a space are all refused.
         for bad in [

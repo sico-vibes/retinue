@@ -151,6 +151,44 @@ describe('Retinue MCP settings', () => {
     expect(normalizeExternalStatus({ ...off, allowFullAccess: true })?.allowFullAccess).toBe(false)
   })
 
+  // 13 December 2026: the owner level has its own switch, a confirmation, and the permanent-deletion opt-out.
+  it('gives the owner level only after a confirmation, then offers the deletion switch', async () => {
+    let current: Record<string, unknown> = { ...off, enabled: true, tier: 'operator', ownerLevel: false }
+    const settings: Record<string, unknown> = {}
+    rpc.mockImplementation(async (method: string, params: Record<string, unknown>) => {
+      if (method === 'external.status') return current
+      if (method === 'external.setTier') { current = { ...current, tier: params.tier, ownerLevel: params.tier === 'owner' }; return current }
+      if (method === 'settings.get') return settings
+      if (method === 'settings.set') { settings[params.key as string] = params.value; return {} }
+      throw new Error(`unexpected ${method}`)
+    })
+    const view = await mount(<ConnectionsPage connected />)
+    const owner = () => view.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Give outside sessions the owner level"]')
+    const deletion = () => view.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Allow permanent deletion without asking"]')
+    expect(owner()!.getAttribute('aria-checked')).toBe('false')
+    expect(deletion()).toBeNull()
+    await act(async () => { owner()!.click() }); await settle()
+    expect(rpc).not.toHaveBeenCalledWith('external.setTier', expect.anything())
+    const consent = document.querySelector('.owner-level-consent')!
+    expect(consent.textContent).toContain('the vault and its values')
+    const give = [...consent.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Give the owner level')!
+    await act(async () => { give.click() }); await settle()
+    expect(rpc).toHaveBeenCalledWith('external.setTier', { tier: 'owner', confirm: true })
+    expect(owner()!.getAttribute('aria-checked')).toBe('true')
+    // Operator stays the chosen radio, since the owner level includes it.
+    const checked = view.querySelector('[role="radio"][aria-checked="true"]')!
+    expect(checked.textContent).toContain('Operator')
+    expect(deletion()!.getAttribute('aria-checked')).toBe('false')
+    await act(async () => { deletion()!.click() }); await settle()
+    expect(rpc).toHaveBeenCalledWith('settings.set', { key: 'mcp.allowDeletionWithoutAsking', value: true })
+    expect(deletion()!.getAttribute('aria-checked')).toBe('true')
+    // Turning the owner level off goes back to Operator in one click.
+    await act(async () => { owner()!.click() }); await settle()
+    expect(rpc).toHaveBeenLastCalledWith('external.setTier', { tier: 'operator' })
+    expect(deletion()).toBeNull()
+    expect(normalizeExternalStatus({ ...off, tier: 'owner' })?.ownerLevel).toBe(false)
+  })
+
   it('shows a plain problem when the daemon refuses', async () => {
     rpc.mockImplementation(async (method: string) => {
       if (method === 'external.status') return off

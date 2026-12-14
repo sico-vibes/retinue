@@ -1096,7 +1096,7 @@ fn ensure_proposal_schema(c: &Connection) -> Result<(), StorageError> {
             id TEXT PRIMARY KEY NOT NULL,
             session_id TEXT NOT NULL,
             agent_id TEXT,
-            kind TEXT NOT NULL CHECK(kind IN ('project','bot','task','playbook','profile','permission','merge')),
+            kind TEXT NOT NULL CHECK(kind IN ('project','bot','task','playbook','profile','permission','merge','hire','agent_call')),
             payload TEXT NOT NULL CHECK(json_valid(payload)),
             status TEXT NOT NULL CHECK(status IN ('pending','approved','rejected','expired')),
             result TEXT CHECK(result IS NULL OR json_valid(result)),
@@ -1108,11 +1108,12 @@ fn ensure_proposal_schema(c: &Connection) -> Result<(), StorageError> {
     // FIX36 D3 widens the `kind` CHECK with `profile`; FIX39 P5 widens it again
     // with `permission` (a Manager-proposed side-conversation mode) and FIX39 P10
     // with `merge` (a finished task's worktree offered for merge). Phase 9 widens
-    // it with `hire` (the CEO proposing an employee for a project). SQLite bakes a
-    // CHECK into the table definition, so an older database is rebuilt (rows
-    // copied verbatim) instead of silently refusing the new kind.
+    // it with `hire` (the CEO proposing an employee for a project), and 13
+    // December 2026 with `agent_call` (a `retinue_call` deletion card). SQLite
+    // bakes a CHECK into the table definition, so an older database is rebuilt
+    // (rows copied verbatim) instead of silently refusing the new kind.
     let ddl: String = c.query_row("SELECT sql FROM sqlite_master WHERE type='table' AND name='proposals'", [], |r| r.get(0))?;
-    if !ddl.contains("'profile'") || !ddl.contains("'permission'") || !ddl.contains("'merge'") || !ddl.contains("'hire'") {
+    if !ddl.contains("'profile'") || !ddl.contains("'permission'") || !ddl.contains("'merge'") || !ddl.contains("'hire'") || !ddl.contains("'agent_call'") {
         c.execute_batch(
             "BEGIN IMMEDIATE;
              ALTER TABLE proposals RENAME TO proposals_pre_profile;
@@ -1120,7 +1121,7 @@ fn ensure_proposal_schema(c: &Connection) -> Result<(), StorageError> {
                  id TEXT PRIMARY KEY NOT NULL,
                  session_id TEXT NOT NULL,
                  agent_id TEXT,
-                 kind TEXT NOT NULL CHECK(kind IN ('project','bot','task','playbook','profile','permission','merge','hire')),
+                 kind TEXT NOT NULL CHECK(kind IN ('project','bot','task','playbook','profile','permission','merge','hire','agent_call')),
                  payload TEXT NOT NULL CHECK(json_valid(payload)),
                  status TEXT NOT NULL CHECK(status IN ('pending','approved','rejected','expired')),
                  result TEXT CHECK(result IS NULL OR json_valid(result)),
@@ -4023,7 +4024,9 @@ impl Storage {
         let kind = record["kind"].as_str().ok_or(StorageError::InvalidAgent)?;
         let agent_id = record["agentId"].as_str();
         let payload = &record["payload"];
-        if !["project", "bot", "task", "playbook", "profile", "permission", "merge", "hire"].contains(&kind) { return Err(StorageError::InvalidAgent); }
+        // 13 December 2026: `agent_call` is the card a `retinue_call` deletion
+        // posts; approving it runs the action through dispatch.
+        if !["project", "bot", "task", "playbook", "profile", "permission", "merge", "hire", "agent_call"].contains(&kind) { return Err(StorageError::InvalidAgent); }
         let mut c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1)", [session], |r| r.get(0))?;
