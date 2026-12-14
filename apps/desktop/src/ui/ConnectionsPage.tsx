@@ -3,7 +3,7 @@
 // page only turns it on, picks the level, connects the coding agents on this computer (`ExternalClients`) and
 // shows the command for any other MCP app. The key never reaches the UI.
 import { useEffect, useState } from 'react'
-import { Check, Copy, Eye, MessageSquare, ShieldAlert, Wrench } from 'lucide-react'
+import { Check, Copy, Crown, Eye, MessageSquare, ShieldAlert, Wrench } from 'lucide-react'
 import { listenForDaemonEvents, rpc } from '../tauri'
 import { useDialogAccessibility, useDialogEntered } from './dialogFocus'
 import { SettingsGroup, SettingsRow } from './SettingsParts'
@@ -12,7 +12,9 @@ import { ExternalClients } from './ExternalClients'
 import { ExternalWebhook } from './ExternalWebhook'
 import './blobPage.css'
 
-export type ExternalTier = 'viewer' | 'chat' | 'operator'
+/** The level the radio choices offer; `owner` (13 December 2026) has its own switch and confirmation. */
+export type BaseTier = 'viewer' | 'chat' | 'operator'
+export type ExternalTier = BaseTier | 'owner'
 export type ExternalStatus = {
   enabled: boolean
   tier: ExternalTier
@@ -23,9 +25,14 @@ export type ExternalStatus = {
   lastClient: string | null
   /** Whether update_bot and create_bot may set a bot to Full access (owner's switch, off by default). */
   allowFullAccess: boolean
+  /** The owner level (13 December 2026): agents may reach every app action but the excluded ones. */
+  ownerLevel: boolean
 }
 
-const TIERS: Array<{ value: ExternalTier; name: string; sentence: string; Icon: typeof Eye }> = [
+/** The owner's opt-out from the deletion card; only applies to a conversation on Full access. */
+export const ALLOW_DELETION_SETTING = 'mcp.allowDeletionWithoutAsking'
+
+const TIERS: Array<{ value: BaseTier; name: string; sentence: string; Icon: typeof Eye }> = [
   { value: 'viewer', name: 'View', sentence: 'Sees your employees, projects, conversations and how long turns take. Changes nothing.', Icon: Eye },
   { value: 'chat', name: 'Chat', sentence: 'Also messages, steers and stops employees, and starts conversations.', Icon: MessageSquare },
   { value: 'operator', name: 'Operator', sentence: 'Also creates and edits employees, answers approvals and starts work in a new git worktree.', Icon: Wrench },
@@ -60,8 +67,9 @@ export function normalizeExternalStatus(raw: unknown): ExternalStatus | null {
   if (!raw || typeof raw !== 'object') return null
   const item = raw as Record<string, unknown>
   if (typeof item.enabled !== 'boolean') return null
-  const tier = TIERS.some((choice) => choice.value === item.tier) ? item.tier as ExternalTier : 'chat'
-  return { enabled: item.enabled, tier, endpointPath: text(item.endpointPath), bridgePath: text(item.bridgePath), command: text(item.command), lastCallAt: text(item.lastCallAt), lastClient: text(item.lastClient), allowFullAccess: item.enabled && item.allowFullAccess === true }
+  const owner = item.tier === 'owner' || item.ownerLevel === true
+  const tier: ExternalTier = owner ? 'owner' : TIERS.some((choice) => choice.value === item.tier) ? item.tier as BaseTier : 'chat'
+  return { enabled: item.enabled, tier, endpointPath: text(item.endpointPath), bridgePath: text(item.bridgePath), command: text(item.command), lastCallAt: text(item.lastCallAt), lastClient: text(item.lastClient), allowFullAccess: item.enabled && item.allowFullAccess === true, ownerLevel: item.enabled && owner }
 }
 
 /** "just now", "5 min ago", "3 h ago", or the date. */
@@ -76,7 +84,7 @@ export function usedAgo(at: string | null, now = Date.now()): string | null {
   return new Date(time).toLocaleDateString()
 }
 
-function TierChoices({ value, disabled, onPick }: { value: ExternalTier; disabled?: boolean; onPick: (tier: ExternalTier) => void }) {
+function TierChoices({ value, disabled, onPick }: { value: BaseTier; disabled?: boolean; onPick: (tier: BaseTier) => void }) {
   return <div className="approval-choices" role="radiogroup" aria-label="What outside sessions may do">
     {TIERS.map((choice) => <button
       key={choice.value}
@@ -99,8 +107,10 @@ function TierChoices({ value, disabled, onPick }: { value: ExternalTier; disable
 /** Settings › Connections: the Retinue MCP switch, its level and the connect command. */
 export function ConnectionsPage({ connected }: { connected: boolean }) {
   const [status, setStatus] = useState<ExternalStatus | null>(null)
-  const [consent, setConsent] = useState<ExternalTier | null>(null)
+  const [consent, setConsent] = useState<BaseTier | null>(null)
   const [fullConsent, setFullConsent] = useState(false)
+  const [ownerConsent, setOwnerConsent] = useState(false)
+  const [deleteWithoutAsking, setDeleteWithoutAsking] = useState(false)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
@@ -120,6 +130,13 @@ export function ConnectionsPage({ connected }: { connected: boolean }) {
     // Keeps "Last used" fresh while the page is open.
     const timer = window.setInterval(() => setTick((tick) => tick + 1), 30_000)
     return () => { active = false; off?.(); window.clearInterval(timer) }
+  }, [connected])
+  // The deletion opt-out is an ordinary setting the window writes; agents are refused it.
+  useEffect(() => {
+    if (!connected) return
+    let active = true
+    rpc<Record<string, unknown>>('settings.get').then((settings) => { if (active) setDeleteWithoutAsking(settings?.[ALLOW_DELETION_SETTING] === true) }).catch(() => undefined)
+    return () => { active = false }
   }, [connected])
   // The usage summary is read locally and refreshed when the MCP is used. It
   // stays visible after the switch is turned off: past calls are still history.
@@ -147,7 +164,18 @@ export function ConnectionsPage({ connected }: { connected: boolean }) {
       return false
     } finally { setBusy(false) }
   }
-  const enable = async (tier: ExternalTier) => { if (await run('external.enable', { tier, confirm: true })) setConsent(null) }
+  const grantOwner = async () => { if (await run('external.setTier', { tier: 'owner', confirm: true }, 'Outside sessions now have the owner level.')) setOwnerConsent(false) }
+  const setDeletion = async (value: boolean) => {
+    setProblem(null); setNotice(null); setBusy(true)
+    try {
+      await rpc('settings.set', { key: ALLOW_DELETION_SETTING, value })
+      setDeleteWithoutAsking(value)
+      setNotice(value ? 'Agents on Full access can now delete for good without asking.' : 'Permanent deletions ask you again.')
+    } catch (reason) {
+      setProblem(reason instanceof Error && reason.message ? reason.message : 'That could not be changed.')
+    } finally { setBusy(false) }
+  }
+  const enable = async (tier: BaseTier) => { if (await run('external.enable', { tier, confirm: true })) setConsent(null) }
   const allowFull = async () => { if (await run('external.setFullAccess', { allow: true, confirm: true }, 'Outside sessions can now give employees Full access.')) setFullConsent(false) }
   const copy = async () => {
     if (!status?.command) return
@@ -159,14 +187,22 @@ export function ConnectionsPage({ connected }: { connected: boolean }) {
     <p className="settings-intro">Let your coding agents, such as Claude Code and Codex, work with your employees. They use Retinue's own key, never your sign-ins.</p>
     <SettingsGroup title="Access">
       <SettingsRow label="Let outside sessions use Retinue" hint="Sessions you connect can do what the level below allows. Turning this off cuts them off at once.">
-        <button type="button" className={`toggle ${on ? 'on' : ''}`} role="switch" aria-label="Let outside sessions use Retinue" aria-checked={on} disabled={!connected || busy || !status} onClick={() => on ? void run('external.disable', {}, 'Off. Connected sessions can no longer reach Retinue.') : setConsent(status?.tier ?? 'chat')}><i /></button>
+        <button type="button" className={`toggle ${on ? 'on' : ''}`} role="switch" aria-label="Let outside sessions use Retinue" aria-checked={on} disabled={!connected || busy || !status} onClick={() => on ? void run('external.disable', {}, 'Off. Connected sessions can no longer reach Retinue.') : setConsent(status && status.tier !== 'owner' ? status.tier : 'chat')}><i /></button>
       </SettingsRow>
       {on && status && <>
         <SettingsRow stacked label="What they may do">
-          <TierChoices value={status.tier} disabled={busy} onPick={(tier) => { if (tier !== status.tier) void run('external.setTier', { tier }) }} />
+          {/* The owner level includes Operator, so Operator reads as chosen; picking a lower level lowers it. */}
+          <TierChoices value={status.tier === 'owner' ? 'operator' : status.tier} disabled={busy} onPick={(tier) => { if (tier !== status.tier) void run('external.setTier', { tier }) }} />
         </SettingsRow>
+        {/* 13 December 2026: the owner level, everything the window can do but the excluded actions. */}
+        {(status.tier === 'operator' || status.tier === 'owner') && <SettingsRow label="Let them run the whole app" hint="The owner level: settings, installs, chat apps, Remote and backups too. Your vault, control of your computer, secret values and their own access stay out of reach.">
+          <button type="button" className={`toggle ${status.ownerLevel ? 'on' : ''}`} role="switch" aria-label="Give outside sessions the owner level" aria-checked={status.ownerLevel} disabled={busy} onClick={() => status.ownerLevel ? void run('external.setTier', { tier: 'operator' }, 'Outside sessions are back to Operator.') : setOwnerConsent(true)}><i /></button>
+        </SettingsRow>}
+        {status.ownerLevel && <SettingsRow label="Allow permanent deletion without asking" hint="Off: deleting a conversation, project or employee for good always asks you on a card. On: an agent in a conversation on Full access deletes without the card.">
+          <button type="button" className={`toggle ${deleteWithoutAsking ? 'on' : ''}`} role="switch" aria-label="Allow permanent deletion without asking" aria-checked={deleteWithoutAsking} disabled={busy} onClick={() => void setDeletion(!deleteWithoutAsking)}><i /></button>
+        </SettingsRow>}
         {/* 30 October 2026: an Operator session may edit bots; giving one Full access stays behind this switch. */}
-        {status.tier === 'operator' && <SettingsRow label="Let them give employees Full access" hint="An employee on Full access runs commands and edits files without asking you. Turning the MCP off turns this off too.">
+        {(status.tier === 'operator' || status.tier === 'owner') && <SettingsRow label="Let them give employees Full access" hint="An employee on Full access runs commands and edits files without asking you. Turning the MCP off turns this off too.">
           <button type="button" className={`toggle ${status.allowFullAccess ? 'on' : ''}`} role="switch" aria-label="Let outside sessions give employees Full access" aria-checked={status.allowFullAccess} disabled={busy} onClick={() => status.allowFullAccess ? void run('external.setFullAccess', { allow: false }, 'Outside sessions can no longer give employees Full access.') : setFullConsent(true)}><i /></button>
         </SettingsRow>}
         <SettingsRow label="Last used" detail={ago ? `${ago}, by ${clientLabel(status.lastClient)}` : 'Not used yet'} />
@@ -203,6 +239,7 @@ export function ConnectionsPage({ connected }: { connected: boolean }) {
     {notice && <p className="backup-done settings-row-note" role="status">{notice}</p>}
     {problem && <p className="memory-problem settings-row-note" role="alert">{problem}</p>}
     {consent && <ConnectConsentDialog tier={consent} busy={busy} onPick={setConsent} onCancel={() => setConsent(null)} onConfirm={() => void enable(consent)} />}
+    {ownerConsent && <OwnerLevelConsentDialog busy={busy} onCancel={() => setOwnerConsent(false)} onConfirm={() => void grantOwner()} />}
     {fullConsent && <FullAccessConsentDialog busy={busy} onCancel={() => setFullConsent(false)} onConfirm={() => void allowFull()} />}
   </>
 }
@@ -222,7 +259,24 @@ function FullAccessConsentDialog({ busy, onCancel, onConfirm }: { busy: boolean;
   </div>
 }
 
-function ConnectConsentDialog({ tier, busy, onPick, onCancel, onConfirm }: { tier: ExternalTier; busy: boolean; onPick: (tier: ExternalTier) => void; onCancel: () => void; onConfirm: () => void }) {
+function OwnerLevelConsentDialog({ busy, onCancel, onConfirm }: { busy: boolean; onCancel: () => void; onConfirm: () => void }) {
+  const entered = useDialogEntered()
+  const { ref, close } = useDialogAccessibility(onCancel, () => !busy)
+  return <div className={`sheet-backdrop blob-dialog-backdrop ${entered ? 'is-entered' : ''}`}>
+    <section ref={ref} className="blob-dialog connect-consent owner-level-consent" role="dialog" aria-modal="true" aria-labelledby="owner-level-consent-title" tabIndex={-1}>
+      <h2 id="owner-level-consent-title"><Crown size={18} aria-hidden="true" />Give outside sessions the owner level?</h2>
+      <p>A connected session, and the CEO or an employee using the Retinue MCP, could then do almost anything you can do in this window: change settings, install and update coding agents, connect chat apps, turn on Remote, and manage backups. Every call is listed under Usage.</p>
+      <p>These stay yours: the vault and its values, control of your computer, secret values, and the agents' own access. Deleting anything for good still asks you on a card unless you turn that off.</p>
+      <p>An agent can be misled by a web page or a file it reads. Give this level only to sessions you trust.</p>
+      <div className="blob-dialog-actions">
+        <button type="button" className="secondary-button" data-dialog-initial-focus="" disabled={busy} onClick={close}>Cancel</button>
+        <button type="button" className="secondary-button danger-button" disabled={busy} onClick={onConfirm}>{busy ? 'Giving…' : 'Give the owner level'}</button>
+      </div>
+    </section>
+  </div>
+}
+
+function ConnectConsentDialog({ tier, busy, onPick, onCancel, onConfirm }: { tier: BaseTier; busy: boolean; onPick: (tier: BaseTier) => void; onCancel: () => void; onConfirm: () => void }) {
   const entered = useDialogEntered()
   const { ref, close } = useDialogAccessibility(onCancel, () => !busy)
   return <div className={`sheet-backdrop blob-dialog-backdrop ${entered ? 'is-entered' : ''}`}>

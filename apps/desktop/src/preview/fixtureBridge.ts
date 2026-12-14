@@ -148,7 +148,7 @@ const fixtureSkills: Array<Record<string, unknown>> = [
 const fixtureRuns: Record<string, Array<Record<string, unknown>>> = {}
 const fixtureFanouts: Array<{ id: string; title: string; text: string; projectId: string | null; projectName: string | null; createdAt: string; chosenSessionId: string | null; rows: Array<{ agentId: string; sessionId: string }> }> = []
 const fixtureStash: Array<{ id: string; text: string; attachments: Array<{ file: string; name: string }>; agentId: string | null; agentName: string | null; projectId: string | null; projectName: string | null; createdAt: string; updatedAt: string }> = []
-const fixtureExternal: { enabled: boolean; tier: string; lastCallAt: string | null; lastClient: string | null; allowFullAccess: boolean } = fixturePreset() === 'mcp' ? { enabled: true, tier: 'operator', lastCallAt: new Date(Date.now() - 4 * 60_000).toISOString(), lastClient: 'claude-code', allowFullAccess: false } : { enabled: false, tier: 'chat', lastCallAt: null, lastClient: null, allowFullAccess: false }
+const fixtureExternal: { enabled: boolean; tier: string; lastCallAt: string | null; lastClient: string | null; allowFullAccess: boolean } = fixturePreset() === 'mcp' ? { enabled: true, tier: new URLSearchParams(window.location.search).has('owner-level') ? 'owner' : 'operator', lastCallAt: new Date(Date.now() - 4 * 60_000).toISOString(), lastClient: 'claude-code', allowFullAccess: false } : { enabled: false, tier: 'chat', lastCallAt: null, lastClient: null, allowFullAccess: false }
 // 12 December 2026: opt-in telemetry. `?preset=telemetry` starts it on with a
 // few waiting events; the default is off and empty.
 const fixtureTelemetry: { enabled: boolean; installId: string; events: Array<Record<string, unknown>> } = fixturePreset() === 'telemetry' ? {
@@ -2228,7 +2228,7 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
   if (method.startsWith('external.')) {
     const bridge = 'C:/Users/you/AppData/Local/com.retinue.desktop/retinue-mcp.exe'
     const endpoint = 'C:/Users/you/AppData/Local/com.retinue.desktop/external-mcp.json'
-    const status = () => ({ enabled: fixtureExternal.enabled, tier: fixtureExternal.tier, endpointPath: fixtureExternal.enabled ? endpoint : null, bridgePath: bridge, command: `claude mcp add retinue -- "${bridge}" mcp-server --endpoint "${endpoint}"`, lastCallAt: fixtureExternal.lastCallAt, lastClient: fixtureExternal.lastClient, allowFullAccess: fixtureExternal.enabled && fixtureExternal.allowFullAccess })
+    const status = () => ({ enabled: fixtureExternal.enabled, tier: fixtureExternal.tier, endpointPath: fixtureExternal.enabled ? endpoint : null, bridgePath: bridge, command: `claude mcp add retinue -- "${bridge}" mcp-server --endpoint "${endpoint}"`, lastCallAt: fixtureExternal.lastCallAt, lastClient: fixtureExternal.lastClient, allowFullAccess: fixtureExternal.enabled && fixtureExternal.allowFullAccess, ownerLevel: fixtureExternal.enabled && fixtureExternal.tier === 'owner', levels: ['viewer', 'chat', 'operator', 'owner'] })
     const changed = () => { notifyFixtureDaemon('external.changed', status()); return status() as T }
     if (method === 'external.status') return status() as T
     // 11 December 2026: the local, content-free MCP usage summary.
@@ -2252,6 +2252,7 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     if (method === 'external.enable') {
       if (params.confirm !== true) throw rpcError('invalid_argument', 'Confirm turning on the Retinue MCP first.')
       fixtureExternal.enabled = true
+      if (params.tier === 'owner') throw rpcError('invalid_argument', 'Choose the owner level after the Retinue MCP is on, from its own switch.')
       if (typeof params.tier === 'string') fixtureExternal.tier = params.tier
       return changed()
     }
@@ -2264,6 +2265,7 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     }
     if (method === 'external.setTier') {
       if (!fixtureExternal.enabled) throw rpcError('conflict', 'Turn on the Retinue MCP first.')
+      if (params.tier === 'owner' && params.confirm !== true) throw rpcError('invalid_argument', 'Confirm giving outside sessions the owner level first.')
       if (typeof params.tier === 'string') fixtureExternal.tier = params.tier
       return changed()
     }

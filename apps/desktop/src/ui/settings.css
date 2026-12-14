@@ -262,8 +262,8 @@
 /* Phase 1A: an Always rule shows where it applies. */
 .approval-rule-list li .approval-rule-label { flex: 1 1 auto; }
 .approval-rule-list li .ghost-button { flex: none; }
-.full-access-consent h2 { display: flex; align-items: center; gap: 8px; }
-.full-access-consent h2 svg { flex: none; color: var(--status-danger-text); }
+.full-access-consent h2, .owner-level-consent h2 { display: flex; align-items: center; gap: 8px; }
+.full-access-consent h2 svg, .owner-level-consent h2 svg { flex: none; color: var(--status-danger-text); }
 .worktree-list { margin: 0; padding: 0; list-style: none; }
 .worktree-list > li { padding-inline: 16px; }
 .keys { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }

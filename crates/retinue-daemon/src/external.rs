@@ -38,6 +38,19 @@ pub const ENABLED: &str = "mcp.external.enabled";
 pub const TIER: &str = "mcp.external.tier";
 /// The owner's switch for Full access (`bypass`) through the MCP. Not settable through `settings.set`.
 pub const ALLOW_FULL_ACCESS: &str = "mcp.external.allowFullAccess";
+/// The owner's opt-out from the deletion card (13 December 2026): off unless
+/// set, it only applies to a conversation that already has Full access.
+pub const ALLOW_DELETION_WITHOUT_ASKING: &str = "mcp.allowDeletionWithoutAsking";
+/// The most actions `retinue_actions` lists in one answer, and the most
+/// characters of purposes it carries. The answer names how many matched.
+const ACTION_LIST_MAX: usize = 120;
+const ACTION_LIST_CHARS: usize = 24_000;
+/// The longest `action` parameter `retinue_call` accepts.
+const ACTION_NAME_MAX: usize = 80;
+/// How deep a `params` value is walked for a credential field or Full access.
+/// The handlers read a fixed set of keys, never more than a few levels; the cap
+/// keeps a deliberately deep shape from making the guard expensive.
+const PARAM_DEPTH: usize = 8;
 /// The endpoint file's name inside the data folder.
 const ENDPOINT_FILE: &str = "mcp-external.json";
 /// The bridge copy's name inside the data folder.
@@ -149,36 +162,44 @@ impl External {
 
 }
 
+/// What an agent attached to the Retinue MCP may do. Higher levels include
+/// everything below them. `Owner` (13 December 2026) adds app settings, runtime
+/// installs, chat channels, Remote, backups and accounts; it is off until the
+/// owner chooses it, and it is stored per client like the other levels.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-enum Tier {
+pub(crate) enum Tier {
     Viewer,
     Chat,
     Operator,
+    Owner,
 }
 
 impl Tier {
-    fn parse(value: &str) -> Option<Self> {
+    pub(crate) fn parse(value: &str) -> Option<Self> {
         match value {
             "viewer" => Some(Self::Viewer),
             "chat" => Some(Self::Chat),
             "operator" => Some(Self::Operator),
+            "owner" => Some(Self::Owner),
             _ => None,
         }
     }
 
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Viewer => "viewer",
             Self::Chat => "chat",
             Self::Operator => "operator",
+            Self::Owner => "owner",
         }
     }
 
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Viewer => "Viewer",
             Self::Chat => "Chat",
             Self::Operator => "Operator",
+            Self::Owner => "Owner",
         }
     }
 }
@@ -347,9 +368,14 @@ fn status(st: &AppState) -> Value {
         (Some(bridge), Some(endpoint)) => Some(format!("claude mcp add retinue -- \"{}\" mcp-server --endpoint \"{}\"", bridge.display(), endpoint.display())),
         _ => None,
     };
+    let tier = tier_of(st);
     json!({
         "enabled": on,
-        "tier": tier_of(st).as_str(),
+        "tier": tier.as_str(),
+        // 13 December 2026: the Settings switch reads `ownerLevel`; `tier` stays
+        // the one stored level, so an older window still shows viewer/chat/operator.
+        "ownerLevel": tier == Tier::Owner,
+        "levels": ["viewer", "chat", "operator", "owner"],
         "allowFullAccess": full_access_allowed(st),
         "endpointPath": endpoint.map(|path| path.display().to_string()),
         "bridgePath": bridge.map(|path| path.display().to_string()),
@@ -370,7 +396,7 @@ fn store(st: &AppState, key: &str, value: Value) -> Result<(), DispatchError> {
 fn requested_tier(p: &Value, default: Option<Tier>) -> Result<Tier, DispatchError> {
     match p.get("tier") {
         None | Some(Value::Null) => default.ok_or_else(|| derr("invalid_argument", "tier is required", StatusCode::BAD_REQUEST)),
-        Some(value) => value.as_str().and_then(Tier::parse).ok_or_else(|| derr("invalid_argument", "tier must be viewer, chat or operator", StatusCode::BAD_REQUEST)),
+        Some(value) => value.as_str().and_then(Tier::parse).ok_or_else(|| derr("invalid_argument", "tier must be viewer, chat, operator or owner", StatusCode::BAD_REQUEST)),
     }
 }
 
@@ -389,6 +415,11 @@ pub async fn rpc(st: &AppState, method: &str, p: &Value) -> Result<Value, Dispat
         "external.enable" => {
             if p["confirm"] != true { return Err(derr("invalid_argument", "Confirm turning on the Retinue MCP first.", StatusCode::BAD_REQUEST)); }
             let tier = requested_tier(p, Some(Tier::Chat))?;
+            // 13 December 2026: the owner level has its own switch and its own
+            // confirmation, so turning the MCP on never grants it in passing.
+            if tier == Tier::Owner {
+                return Err(derr("invalid_argument", "Choose the owner level after the Retinue MCP is on, from its own switch.", StatusCode::BAD_REQUEST));
+            }
             let token = retinue_security::new_capability();
             write_endpoint(st, &token)?;
             if let Err(error) = store(st, TIER, json!(tier.as_str())).and_then(|()| store(st, ENABLED, json!(true))) {
@@ -422,6 +453,17 @@ pub async fn rpc(st: &AppState, method: &str, p: &Value) -> Result<Value, Dispat
         "external.setTier" => {
             if !enabled(st) { return Err(derr("conflict", "Turn the Retinue MCP on first.", StatusCode::CONFLICT)); }
             let tier = requested_tier(p, None)?;
+            // 13 December 2026: the owner level is granted only at this computer,
+            // after the confirmation that says what it means. Lowering a level is
+            // unchanged, so an older window keeps working.
+            if tier == Tier::Owner {
+                if crate::router::current_dispatch_origin() != crate::router::DispatchOrigin::Desktop {
+                    return Err(derr("forbidden", "The owner level can only be chosen in the desktop app.", StatusCode::FORBIDDEN));
+                }
+                if p["confirm"] != true {
+                    return Err(derr("invalid_argument", "Confirm giving outside sessions the owner level first.", StatusCode::BAD_REQUEST));
+                }
+            }
             store(st, TIER, json!(tier.as_str()))?;
             announce(st).await;
             Ok(status(st))
@@ -568,6 +610,10 @@ fn catalog() -> Vec<(Tier, Value)> {
     use Tier::{Chat, Operator, Viewer};
     let id = |what: &str| json!({"type": "string", "description": what});
     vec![
+        // 13 December 2026: the two generic tools. The 39 friendly tools below
+        // stay as they are; these reach every method `agent_actions.json` allows.
+        entry(Viewer, "retinue_actions", "The app's actions you may take here, at your level: method, one-line purpose, level and whether the owner is asked first. Search by words or narrow by area (session, agent, project, settings, ...). Call retinue_call with one of them.", schema(json!({"query": id("Words to match against the method and its purpose; case does not matter."), "area": id("Only one area, such as session, agent, project, settings or runtime.")}), &[])),
+        entry(Viewer, "retinue_call", "Runs one action from retinue_actions through the same path the window uses, so it validates, locks and updates the window exactly as a click would. An excluded action is refused with its reason, and an action above your level is refused. A permanent deletion posts the owner's approval card instead of running, unless the owner allowed it.", schema(json!({"action": id("A method from retinue_actions."), "params": {"type": "object", "description": "The action's parameters, as retinue_actions describes them."}}), &["action"])),
         entry(Viewer, "get_status", "The Retinue version, how many bots there are, the turns running now (bot, start time, what it is doing, and its task list), the global turn limit and which conversations have messages queued, and how many approvals are waiting.", schema(json!({}), &[])),
         entry(Viewer, "get_plan", "One conversation's task list, item for item: the whole list on every update, from the bot's own to-do tool or Retinue's. plan.current is true only while the turn that wrote it is running; otherwise it is the latest list from an earlier turn and runningTurnId names the turn running now. plan is null when the conversation has no list.", schema(json!({"sessionId": id("The conversation.")}), &["sessionId"])),
         entry(Viewer, "list_bots", "The owner's bots: id, name, role, coding agent, model, effort, permission mode, project folder, whether it is busy, and whether it is the CEO.", schema(json!({}), &[])),
@@ -692,6 +738,8 @@ async fn call_tool(st: &AppState, tier: Tier, name: &str, args: &Value) -> ToolR
     if needed > tier { return Err(needs(needed)); }
     let bot = bot_for(st, args);
     let outcome = match name {
+        "retinue_actions" => retinue_actions(tier, args),
+        "retinue_call" => retinue_call(st, tier, args).await,
         "get_status" => get_status(st).await,
         "get_plan" => get_plan(st, args).await,
         "list_bots" => list_bots(st).await,
@@ -734,8 +782,297 @@ async fn call_tool(st: &AppState, tier: Tier, name: &str, args: &Value) -> ToolR
         "diagnose_machines" => crate::machine_mcp::diagnose_machines(st, args).await,
         _ => Err(format!("There is no tool called {name}.")),
     };
-    record(st, name, bot).await;
+    // `retinue_call` writes its own line naming the action it ran; a second
+    // `used retinue_call` line would say less.
+    if name != "retinue_call" { record(st, name, bot).await; }
     outcome
+}
+
+// ---------------------------------------------------------------------------
+// The generic action tools (13 December 2026)
+
+/// The parameter hint `retinue_actions` gives for the actions whose shape is
+/// stable and known here. A hint, not validation: the handler still checks.
+fn action_params(method: &str) -> Option<Value> {
+    let text = |what: &str| json!({"type": "string", "description": what});
+    let schema = |properties: Value, required: &[&str]| json!({"type": "object", "properties": properties, "required": required, "additionalProperties": false});
+    match method {
+        "agent.purge" => Some(schema(json!({"agentId": text("The bot, from agent.list."), "confirm": {"type": "boolean", "description": "The card supplies this when it is approved."}}), &["agentId"])),
+        "project.delete" => Some(schema(json!({"projectId": text("The project, from project.list.")}), &["projectId"])),
+        "session.delete" => Some(schema(json!({"sessionId": text("The conversation.")}), &["sessionId"])),
+        "session.prompt" => Some(schema(json!({"sessionId": text("The conversation."), "text": text("The message.")}), &["sessionId", "text"])),
+        "session.rename" => Some(schema(json!({"sessionId": text("The conversation."), "title": text("The new title, 1 to 120 characters.")}), &["sessionId", "title"])),
+        "session.steer" => Some(schema(json!({"sessionId": text("The conversation."), "text": text("The guidance.")}), &["sessionId", "text"])),
+        "settings.get" => Some(schema(json!({}), &[])),
+        "settings.set" => Some(schema(json!({"key": text("The setting's name."), "value": {"description": "The setting's new value."}}), &["key", "value"])),
+        _ => None,
+    }
+}
+
+/// `retinue_actions {query?, area?}`: the allowed rows at the caller's level.
+fn retinue_actions(tier: Tier, args: &Value) -> ToolResult {
+    if let Some(problem) = crate::agent_actions::problem() {
+        return Err(format!("The action catalog is unavailable: {problem}"));
+    }
+    let (rows, matched, truncated) = crate::agent_actions::list(
+        tier,
+        text_arg(args, "area"),
+        text_arg(args, "query"),
+        ACTION_LIST_MAX,
+        ACTION_LIST_CHARS,
+    );
+    let actions: Vec<Value> = rows.into_iter().map(|row| {
+        let mut value = json!({
+            "method": row.method,
+            "purpose": row.why,
+            "level": row.level.map(Tier::as_str),
+        });
+        if row.asks_first() { value["confirm"] = json!("deletion"); }
+        if let Some(params) = action_params(&row.method) { value["params"] = params; }
+        value
+    }).collect();
+    let shown = actions.len();
+    Ok(json!({
+        "actions": actions,
+        "matched": matched,
+        "truncated": truncated,
+        "hint": if truncated { format!("Showing {shown} of {matched} actions; narrow the query or area to see the rest.") } else { String::new() },
+    }))
+}
+
+/// One action's outcome, recorded as `ok`, `refused` or `error`.
+async fn retinue_call(st: &AppState, tier: Tier, args: &Value) -> ToolResult {
+    let started = Instant::now();
+    let action = text_arg(args, "action").unwrap_or("").chars().take(ACTION_NAME_MAX).collect::<String>();
+    let session = args.get("params").and_then(|params| params["sessionId"].as_str()).map(str::to_owned);
+    let outcome = retinue_call_inner(st, tier, args).await;
+    let code = match &outcome {
+        Ok(_) => "ok",
+        Err(error) if error.1.code.starts_with("forbidden") => "refused",
+        Err(_) => "error",
+    };
+    let class = outcome.as_ref().err().map(|error| tool_error_class(&error.1.message));
+    record_action(st, &action, code, class, started.elapsed(), session).await;
+    outcome.map_err(|error| error.1.message)
+}
+
+/// The refusal for a call an agent may not make.
+fn agent_refusal(message: &str) -> DispatchError {
+    derr("forbidden", message, StatusCode::FORBIDDEN)
+}
+
+/// The settings an agent must not write: the switches that guard an agent's own
+/// reach. The window writes them through `settings.set` as it always has.
+fn agent_may_write_setting(key: &str) -> Result<(), String> {
+    if key.starts_with("mcp.") {
+        return Err("That switch guards agents' own reach, so only the owner changes it at the desktop.".to_owned());
+    }
+    if key == "experimental.ownerComputer" {
+        return Err("Control of the owner's computer is the owner's switch at the desktop, never an agent's.".to_owned());
+    }
+    // The default permission mode is every bot's reach, not one conversation's;
+    // it stays the owner's even with Full access allowed for the MCP.
+    if key == "permissions.default_mode" {
+        return Err("The default permission mode is reach; only the owner changes it at the desktop.".to_owned());
+    }
+    Ok(())
+}
+
+/// Whether any string anywhere in `params` is `bypass` (Full access). A nested
+/// shape such as a project override or an automation action can carry it as
+/// surely as a top-level `approvalMode`, so the whole value is walked rather
+/// than one key. `depth` is capped by [PARAM_DEPTH].
+fn carries_bypass(value: &Value, depth: usize) -> bool {
+    if depth > PARAM_DEPTH { return false; }
+    match value {
+        Value::String(text) => text == "bypass",
+        Value::Array(items) => items.iter().any(|item| carries_bypass(item, depth + 1)),
+        Value::Object(map) => map.values().any(|entry| carries_bypass(entry, depth + 1)),
+        _ => false,
+    }
+}
+
+/// Whether this object key names a credential value. Case and separators do not
+/// matter, and any name ending in `token`, `password` or `secret` counts, so
+/// `botToken`, `api_key`, `appSecret` and `dbPassword` all match while a
+/// reference such as `secretName` does not.
+fn credential_key(key: &str) -> bool {
+    let normalized: String = key.chars().filter(|ch| !matches!(ch, '_' | '-' | ' ')).flat_map(char::to_lowercase).collect();
+    matches!(normalized.as_str(), "apikey" | "credential" | "credentials")
+        || ["token", "password", "secret"].iter().any(|suffix| normalized.ends_with(suffix))
+}
+
+/// The first credential field anywhere in `params`, by name only (never its
+/// value), or None. Depth-capped like [carries_bypass].
+fn credential_field(value: &Value, depth: usize) -> Option<String> {
+    if depth > PARAM_DEPTH { return None; }
+    match value {
+        Value::Object(map) => {
+            for (key, entry) in map {
+                if credential_key(key) { return Some(key.clone()); }
+                if let Some(found) = credential_field(entry, depth + 1) { return Some(found); }
+            }
+            None
+        }
+        Value::Array(items) => items.iter().find_map(|item| credential_field(item, depth + 1)),
+        _ => None,
+    }
+}
+
+/// The newest conversation an approval card can appear in: the CEO's, so the
+/// owner reviews app-wide deletions where the CEO's work is, otherwise the newest
+/// ordinary conversation. A conversation the action is about to delete, or one of
+/// the bot it is about to purge, is skipped so the card does not vanish with it.
+fn card_home(st: &AppState, avoid_session: Option<&str>, avoid_agent: Option<&str>) -> Option<(String, Option<String>)> {
+    let usable = |session: &str, agent: Option<&str>| {
+        Some(session) != avoid_session && agent.zip(avoid_agent).is_none_or(|(agent, avoid)| agent != avoid)
+    };
+    let agents = st.db.agent_list(false, None).ok()?;
+    if let Some(manager) = agents.iter().find(|agent| agent["systemRole"] == "manager" && agent["archived"] != true) {
+        if let Some(id) = manager["id"].as_str() {
+            if let Some(session) = latest_conversation(st, id, None).filter(|session| usable(session, Some(id))) {
+                return Some((session, Some(id.to_owned())));
+            }
+        }
+    }
+    st.db.session_list(false).ok()?.into_iter().find(|row| {
+        row["agentId"].is_string()
+            && !matches!(row["link"]["kind"].as_str(), Some("side") | Some("automation") | Some("task"))
+            && row["id"].as_str().is_some_and(|id| usable(id, row["agentId"].as_str()))
+    }).and_then(|row| row["id"].as_str().map(|id| (id.to_owned(), row["agentId"].as_str().map(str::to_owned))))
+}
+
+/// Whether the owner turned the deletion card off and this conversation already
+/// runs in Full access. Both are required; the setting alone changes nothing.
+fn deletion_without_asking(st: &AppState, session_id: &str) -> bool {
+    let opted_out = st.db.settings().ok().is_some_and(|settings| settings[ALLOW_DELETION_WITHOUT_ASKING] == true);
+    if !opted_out { return false; }
+    st.db.session_detail(session_id).ok()
+        .is_some_and(|session| crate::approval_mode_for_session(st, &session) == retinue_agent_core::ApprovalMode::Bypass)
+}
+
+/// The card's title: what will go, named from the app's own rows, never guessed
+/// from a parameter alone.
+fn deletion_title(st: &AppState, action: &str, params: &Value) -> String {
+    let quoted = |name: &str| format!("\"{name}\"");
+    match action {
+        "session.delete" => {
+            let id = params["sessionId"].as_str().unwrap_or("");
+            let title = st.db.session_detail(id).ok().and_then(|row| row["title"].as_str().map(str::to_owned));
+            match title.filter(|title| !title.is_empty()) {
+                Some(title) => format!("Delete the conversation {} for good", quoted(&title)),
+                None => format!("Delete the conversation {id} for good"),
+            }
+        }
+        "agent.purge" => {
+            let id = params["agentId"].as_str().unwrap_or("");
+            let name = st.db.agent_get(id).ok().and_then(|row| row["name"].as_str().map(str::to_owned));
+            match name {
+                Some(name) => format!("Permanently delete the employee {}", quoted(&name)),
+                None => format!("Permanently delete the employee {id}"),
+            }
+        }
+        "project.delete" => {
+            let id = params["projectId"].as_str().unwrap_or("");
+            let name = st.db.project_list().ok().and_then(|rows| rows.into_iter().find(|row| row["id"].as_str() == Some(id)).and_then(|row| row["name"].as_str().map(str::to_owned)));
+            match name {
+                Some(name) => format!("Delete the project {} for good", quoted(&name)),
+                None => format!("Delete the project {id} for good"),
+            }
+        }
+        "skills.delete" => format!("Delete the skill {} for good", quoted(params["name"].as_str().unwrap_or(""))),
+        "skills.learned.forget" => format!("Forget the learned skill {} for good", quoted(params["name"].as_str().unwrap_or(""))),
+        "worktree.removeAbandoned" => format!("Remove the abandoned worktree {}", quoted(params["id"].as_str().unwrap_or(""))),
+        _ => format!("Run {action}, which deletes for good"),
+    }
+}
+
+async fn retinue_call_inner(st: &AppState, tier: Tier, args: &Value) -> Result<Value, DispatchError> {
+    let action = text_arg(args, "action").ok_or_else(|| derr("invalid_argument", "action is required", StatusCode::BAD_REQUEST))?;
+    if let Some(problem) = crate::agent_actions::problem() {
+        return Err(derr("unavailable", &format!("The action catalog is unavailable: {problem}"), StatusCode::SERVICE_UNAVAILABLE));
+    }
+    let mut params = match args.get("params") {
+        None | Some(Value::Null) => json!({}),
+        Some(value) if value.is_object() => value.clone(),
+        Some(_) => return Err(derr("invalid_argument", "params must be an object", StatusCode::BAD_REQUEST)),
+    };
+    let Some(row) = crate::agent_actions::row(action) else {
+        return Err(derr("not_found", &format!("There is no action called {action}."), StatusCode::NOT_FOUND));
+    };
+    if !row.allowed() {
+        return Err(agent_refusal(&format!("{action} is not available to agents: {}", row.why)));
+    }
+    let needed = row.level.unwrap_or(Tier::Owner);
+    if needed > tier {
+        return Err(agent_refusal(&format!("{action} needs the {} level in Retinue › Settings › Connections.", needed.label())));
+    }
+    if action == "settings.set" {
+        if let Some(key) = params["key"].as_str() {
+            agent_may_write_setting(key).map_err(|message| agent_refusal(&message))?;
+        }
+    }
+    // A standing approval is a permission rule, and those rows are the owner's;
+    // the existing `answer_approval` tool answers one card at a time for the same
+    // reason. `permission.reply` also fences desktop-only cards by origin below.
+    if action == "permission.reply" && (params["remember"] == true || params.get("rememberScope").is_some()) {
+        return Err(agent_refusal("Standing approvals are the owner's permission rules; answer this card once."));
+    }
+    // The same rule `update_bot` follows: Full access is the owner's switch, not
+    // a parameter an agent can choose. `bypass` is refused wherever it appears,
+    // because `session.permissions.set`, `session.model.update`, settings, project
+    // overrides and automation or task payloads can all carry it below the top level.
+    if carries_bypass(&params, 0) && !full_access_allowed(st) {
+        return Err(agent_refusal("Full access needs the owner's switch in Retinue › Settings › Connections."));
+    }
+    // A credential value never passes through an agent. The owner adds one at the
+    // desktop, or attaches an existing secret by name; the refusal names the field.
+    if let Some(field) = credential_field(&params, 0) {
+        return Err(agent_refusal(&format!(
+            "The \"{field}\" field is a credential value, and a value never passes through an agent. The owner adds it at the desktop, or attaches an existing secret by name."
+        )));
+    }
+    if row.asks_first() {
+        let avoid_agent = (action == "agent.purge").then(|| params["agentId"].as_str()).flatten();
+        let home = card_home(st, params["sessionId"].as_str(), avoid_agent);
+        if !home.as_ref().is_some_and(|(session, _)| deletion_without_asking(st, session)) {
+            let Some((session_id, agent_id)) = home else {
+                return Err(derr("conflict", "There is no conversation to post the owner's approval card in. Open one first.", StatusCode::CONFLICT));
+            };
+            // The owner's card is the confirmation the handlers ask for.
+            params["confirm"] = json!(true);
+            let title = deletion_title(st, action, &params);
+            let payload = json!({"action": action, "params": params, "client": st.external.client()});
+            let id = crate::proposals::create_call_card(st, &session_id, agent_id.as_deref(), title.clone(), payload).await
+                .map_err(|message| derr("conflict", &message, StatusCode::CONFLICT))?;
+            return Ok(json!({
+                "status": "pending_approval",
+                "proposalId": id,
+                "title": title,
+                "message": format!("{title}. The owner was asked; nothing has been deleted yet."),
+            }));
+        }
+        params["confirm"] = json!(true);
+    }
+    // The window's own dispatch, with the origin the existing MCP tools use so
+    // the router's desktop-only fences (an `owner_computer` or connector card)
+    // still refuse: an agent must not answer a card the owner keeps at the desktop.
+    crate::router::dispatch_as(crate::router::DispatchOrigin::ExternalMcp, st, action, params).await
+}
+
+/// One content-free line for a `retinue_call`: the client, the action, the
+/// outcome and the duration. The parameters and the result's text are never
+/// passed here.
+async fn record_action(st: &AppState, action: &str, code: &str, class: Option<&'static str>, duration: Duration, session: Option<String>) {
+    if !action.is_empty() {
+        let _ = st.db.mcp_usage_record("external", safe_usage_tool(action), code, class, duration.as_millis() as u64, session.as_deref());
+    }
+    // Telemetry keeps the fixed tool name, never the action, which is a parameter.
+    crate::telemetry::record_mcp(st, "retinue_call", code == "ok", class, duration, session.as_deref());
+    let client = st.external.client().map(|name| clean(&name)).filter(|name| !name.is_empty()).unwrap_or_else(|| "MCP".to_owned());
+    let action = if action.is_empty() { "retinue_call" } else { action };
+    let line = format!("{client} called {action} through the Retinue MCP: {code}, {} ms.", duration.as_millis());
+    crate::remote::audit(st, None, "mcp", &line).await;
 }
 
 // ---------------------------------------------------------------------------

@@ -309,6 +309,32 @@ pub(crate) async fn create_proposal_with(st: &AppState, session_id: &str, manage
     Ok(Recorded::Waiting { text: waiting(&id), id })
 }
 
+/// A card for a `retinue_call` that must have the owner's approval before it runs
+/// (13 December 2026: a permanent deletion). The payload is `{action, params,
+/// client}`; approving the card runs the action through `dispatch`, once, so the
+/// same locks, validation and events apply as when the window calls it.
+pub(crate) async fn create_call_card(st: &AppState, session_id: &str, agent_id: Option<&str>, title: String, payload: Value) -> Result<String, String> {
+    let id = Uuid::new_v4().to_string();
+    let at = Utc::now();
+    let created_at = iso(at);
+    let expires_at = iso(at + Duration::hours(EXPIRY_HOURS));
+    let record = json!({"id": &id, "sessionId": session_id, "agentId": agent_id, "kind": "agent_call", "payload": &payload});
+    let proposal = json!({"id": &id, "kind": "agent_call", "payload": &payload});
+    let permission = json!({
+        "id": &id, "sessionId": session_id, "kind": "proposal", "category": "proposal",
+        "title": title, "detail": Value::Null, "risk": "none", "choices": ["approve", "reject"],
+        "proposal": proposal, "expiresAt": expires_at, "status": "pending"
+    });
+    st.db
+        .insert_proposal(&record, &permission, &created_at, &expires_at)
+        .map_err(|error| format!("The approval card could not be recorded: {error}"))?;
+    // The card and its event are the same object plus the runtime.
+    let mut event = permission;
+    if let Ok(session) = st.db.session_detail(session_id) { event["runtimeId"] = session["runtimeId"].clone(); }
+    st.emit("permission.requested", event).await;
+    Ok(id)
+}
+
 /// Whether the owner's Full access on this CEO conversation turns a proposal into
 /// an action: the conversation's effective mode is `bypass`, the conversation is
 /// not archived and is not unattended, and the card is not a merge offer (that
@@ -590,6 +616,7 @@ pub(crate) fn describe(kind: &str, payload: &Value) -> String {
         "hire" => format!("hire {} into {}", payload["nickname"].as_str().unwrap_or("an employee"), named(payload, "projectName", "projectId", "a project")),
         "merge" => format!("merge {} into {}", payload["branch"].as_str().unwrap_or("a task branch"), payload["baseBranch"].as_str().unwrap_or("its branch")),
         "playbook" => "change the CEO's playbook".to_owned(),
+        "agent_call" => format!("run {}", payload["action"].as_str().unwrap_or("an action")),
         "profile" => match payload["op"].as_str().unwrap_or("set") {
             "forget" => format!("forget what the CEO knows ({})", payload["key"].as_str().unwrap_or("a preference")),
             _ => format!("change what the CEO knows ({})", payload["key"].as_str().unwrap_or("a preference")),
@@ -654,6 +681,18 @@ async fn apply(st: &AppState, session_id: &str, agent_id: Option<&str>, kind: &s
         "merge" => apply_merge(st, session_id, payload).await,
         "playbook" => apply_playbook(st, payload),
         "profile" => apply_profile(st, payload),
+        // 13 December 2026: an approved `retinue_call` deletion card. The action
+        // was checked against `agent_actions.json` when the card was made; the
+        // owner's approval is the confirmation, so it runs through `dispatch`.
+        "agent_call" => {
+            let action = payload["action"].as_str().map(str::trim).filter(|action| !action.is_empty())
+                .ok_or_else(|| invalid("The approval card names no action.".into()))?;
+            let params = payload.get("params").cloned().filter(Value::is_object).unwrap_or_else(|| json!({}));
+            // Boxed like every other dispatch-inside-a-handler: `decide` can reach
+            // `apply` again through a proposal, so the future needs indirection.
+            let result = Box::pin(crate::router::dispatch(st, action, params)).await?;
+            Ok((result, format!("ran {action}")))
+        }
         _ => Err(invalid("That proposal kind is not supported.".into())),
     }
 }

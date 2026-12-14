@@ -1530,3 +1530,333 @@ async fn wait_for_any_wakes_on_the_turn_end_not_on_a_timer() {
     assert_eq!(waited["sessionId"], "wake-busy", "{waited}");
     let _ = std::fs::remove_dir_all(&c.dir);
 }
+
+// ---------------------------------------------------------------------------
+// The generic action tools and the owner level (13 December 2026)
+
+/// The methods `agent_actions.json` is checked against: every row in tiers.json.
+fn tiers_methods() -> Vec<String> {
+    let doc: Value = serde_json::from_str(include_str!("../../../apps/desktop/src/remote/tiers.json")).expect("tiers.json parses");
+    doc["methods"].as_array().expect("methods").iter().filter_map(|row| row["method"].as_str().map(str::to_owned)).collect()
+}
+
+#[test]
+fn agent_actions_have_one_row_per_daemon_method() {
+    assert_eq!(crate::agent_actions::problem(), None, "the table parses: {:?}", crate::agent_actions::problem());
+    let methods = tiers_methods();
+    assert!(methods.len() > 300, "parsed {} tiers methods", methods.len());
+    let rows = crate::agent_actions::rows();
+    assert!(rows.len() > 300, "{} rows", rows.len());
+    let mut seen = HashSet::new();
+    for row in rows {
+        assert!(seen.insert(row.method.clone()), "duplicate row for {}", row.method);
+        assert!(methods.contains(&row.method), "a row names no daemon method: {}", row.method);
+        match row.status {
+            crate::agent_actions::Status::Allowed => assert!(row.level.is_some(), "allowed row {} has no level", row.method),
+            crate::agent_actions::Status::Excluded => {
+                assert!(!row.why.trim().is_empty(), "excluded row {} has no reason", row.method);
+                assert!(row.level.is_none(), "excluded row {} names a level", row.method);
+            }
+        }
+        assert!(row.confirm.is_none() || row.allowed() && row.asks_first(), "{} has a confirmation it cannot use", row.method);
+    }
+    let missing: Vec<&String> = methods.iter().filter(|method| crate::agent_actions::row(method).is_none()).collect();
+    assert!(missing.is_empty(), "daemon methods with no agent_actions row: {missing:?}");
+}
+
+#[test]
+fn agent_actions_exclude_the_vault_computer_reach_and_shutdown() {
+    let rows = crate::agent_actions::rows();
+    let excluded = |method: &str| rows.iter().find(|row| row.method == method).is_some_and(|row| !row.allowed());
+    // Every method of these families is excluded, whether named or a family row.
+    for row in rows {
+        let guarded = row.method.starts_with("vault.")
+            || row.method.starts_with("owner_computer.")
+            || row.method.starts_with("computer.");
+        assert!(!guarded || !row.allowed(), "{} is reachable by agents", row.method);
+    }
+    // The methods that change an agent's own reach, and the daemon's own stop.
+    for method in [
+        "external.enable", "external.disable", "external.rotate", "external.setTier", "external.setFullAccess",
+        "external.clients.connect", "external.clients.disconnect", "proposal.decide", "proposal.decideAll",
+        "daemon.shutdown", "mcp.*", "ext.*",
+    ] {
+        assert!(crate::agent_actions::row(method).is_some(), "the table has a row for {method}");
+        assert!(excluded(method), "{method} is reachable by agents");
+    }
+    // The card is asked for on every permanent deletion the table names.
+    let asks: Vec<&str> = rows.iter().filter(|row| row.asks_first()).map(|row| row.method.as_str()).collect();
+    for method in ["agent.purge", "session.delete", "project.delete"] {
+        assert!(asks.contains(&method), "{method} does not ask");
+    }
+    // 14 December 2026: the terminal's screen is what the owner typed, so only the
+    // methods that carry no transcript stay reachable at owner level.
+    assert!(excluded("terminal.state"), "the terminal screen is the owner's");
+    for method in ["terminal.list", "terminal.open", "terminal.write", "terminal.resize", "terminal.close"] {
+        assert!(!excluded(method), "{method} returns no transcript and stays at owner level");
+    }
+}
+
+async fn conversation(st: &AppState, bot: &str, text: &str) -> String {
+    let (error, sent) = tool(st, "send_message", json!({"botId": bot, "text": text, "newConversation": true})).await;
+    assert!(!error, "{sent}");
+    let id = sent["sessionId"].as_str().unwrap().to_owned();
+    let (_, waited) = tool(st, "wait_for_turn", json!({"sessionId": id, "timeoutSecs": 10})).await;
+    assert_eq!(waited["done"], true, "{waited}");
+    id
+}
+
+#[tokio::test]
+async fn external_owner_level_needs_its_confirmation_and_the_desktop() {
+    let c = fixture("operator", false).await;
+    let st = &c.st;
+    let status = rpc(st, "external.status", &json!({})).await.unwrap();
+    assert_eq!(status["levels"], json!(["viewer", "chat", "operator", "owner"]));
+    assert_eq!(status["ownerLevel"], false);
+    assert_eq!(rpc(st, "external.setTier", &json!({"tier": "owner"})).await.unwrap_err().1.code, "invalid_argument", "no confirm");
+    let refused = crate::router::dispatch_as(crate::router::DispatchOrigin::Web, st, "external.setTier", json!({"tier": "owner", "confirm": true})).await.unwrap_err();
+    assert_eq!(refused.1.code, "forbidden", "the owner level is a desktop choice");
+    assert_eq!(tier_of(st), Tier::Operator, "a refused change writes nothing");
+    let owner = rpc(st, "external.setTier", &json!({"tier": "owner", "confirm": true})).await.unwrap();
+    assert_eq!(owner["tier"], "owner");
+    assert_eq!(owner["ownerLevel"], true);
+    // Turning the MCP on never grants the owner level in passing.
+    rpc(st, "external.disable", &json!({})).await.unwrap();
+    assert_eq!(rpc(st, "external.enable", &json!({"tier": "owner", "confirm": true})).await.unwrap_err().1.code, "invalid_argument");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+#[tokio::test]
+async fn retinue_actions_lists_at_the_callers_level_and_hides_excluded_actions() {
+    let c = fixture("viewer", false).await;
+    let st = &c.st;
+    assert_eq!(tool_names(st).await.iter().filter(|name| matches!(name.as_str(), "retinue_actions" | "retinue_call")).count(), 2, "both generic tools are offered to a viewer");
+    let (error, listed) = tool(st, "retinue_actions", json!({"area": "runtime"})).await;
+    assert!(!error, "{listed}");
+    let methods: Vec<String> = listed["actions"].as_array().unwrap().iter().filter_map(|action| action["method"].as_str().map(str::to_owned)).collect();
+    assert!(methods.contains(&"runtime.list".to_owned()), "{methods:?}");
+    assert!(!methods.contains(&"runtime.install".to_owned()), "an install is the Owner level");
+    assert!(!methods.iter().any(|method| method == "vault.reveal"), "an excluded action is never listed");
+    // A query matches the method and its purpose, case-insensitively, and still
+    // never shows an action above the caller: a viewer finds the reads only.
+    let (error, searched) = tool(st, "retinue_actions", json!({"query": "CONVERSATIONS"})).await;
+    assert!(!error, "{searched}");
+    let found: Vec<&str> = searched["actions"].as_array().unwrap().iter().filter_map(|action| action["method"].as_str()).collect();
+    assert!(found.contains(&"session.list"), "{found:?}");
+    assert!(!found.contains(&"session.rename"), "the query still respects the level: {found:?}");
+    rpc(st, "external.setTier", &json!({"tier": "owner", "confirm": true})).await.unwrap();
+    let (error, renamed) = tool(st, "retinue_actions", json!({"query": "RENAME"})).await;
+    assert!(!error, "{renamed}");
+    let renamed_methods: Vec<&str> = renamed["actions"].as_array().unwrap().iter().filter_map(|action| action["method"].as_str()).collect();
+    assert!(renamed_methods.contains(&"session.rename"), "{renamed_methods:?}");
+    assert!(!renamed_methods.contains(&"session.prompt"), "the query narrows: {renamed_methods:?}");
+    let (_, owned) = tool(st, "retinue_actions", json!({"area": "settings"})).await;
+    let owned_methods: Vec<&str> = owned["actions"].as_array().unwrap().iter().filter_map(|action| action["method"].as_str()).collect();
+    assert!(owned_methods.contains(&"settings.set"), "{owned_methods:?}");
+    let (_, capped) = tool(st, "retinue_actions", json!({})).await;
+    assert_eq!(capped["truncated"], true, "the whole catalog is capped");
+    assert!(capped["actions"].as_array().unwrap().len() <= 120, "at most 120 rows");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+#[tokio::test]
+async fn retinue_call_refuses_an_excluded_action_with_its_reason() {
+    let c = fixture("operator", false).await;
+    let st = &c.st;
+    rpc(st, "external.setTier", &json!({"tier": "owner", "confirm": true})).await.unwrap();
+    let (error, message) = tool(st, "retinue_call", json!({"action": "vault.reveal", "params": {"id": "x"}})).await;
+    assert!(error, "an excluded action is refused");
+    let text = message.as_str().unwrap();
+    assert!(text.contains("not available to agents"), "{text}");
+    assert!(text.contains("vault value"), "the reason is the row's own: {text}");
+    // The reach guards stay refused even at owner level, through the one action that writes settings.
+    let (error, message) = tool(st, "retinue_call", json!({"action": "settings.set", "params": {"key": "mcp.allowDeletionWithoutAsking", "value": true}})).await;
+    assert!(error && message.as_str().unwrap().contains("guards agents' own reach"), "{message}");
+    let (error, _) = tool(st, "retinue_call", json!({"action": "settings.set", "params": {"key": "experimental.ownerComputer", "value": true}})).await;
+    assert!(error, "the owner-computer switch is the owner's");
+    let (error, _) = tool(st, "retinue_call", json!({"action": "external.enable", "params": {"confirm": true}})).await;
+    assert!(error, "enabling the MCP is excluded");
+    // An agent must not approve the card it just posted, nor make a standing approval.
+    let (error, message) = tool(st, "retinue_call", json!({"action": "proposal.decide", "params": {"id": "x", "decision": "approve"}})).await;
+    assert!(error && message.as_str().unwrap().contains("owner's decision"), "{message}");
+    let (error, message) = tool(st, "retinue_call", json!({"action": "permission.reply", "params": {"permissionId": "x", "choice": "allow", "remember": true}})).await;
+    assert!(error && message.as_str().unwrap().contains("Standing approvals"), "{message}");
+    // Full access stays the owner's switch, even through a handler that accepts `bypass`.
+    let (error, message) = tool(st, "retinue_call", json!({"action": "session.permissions.set", "params": {"sessionId": "x", "approvalMode": "bypass"}})).await;
+    assert!(error && message.as_str().unwrap().contains("Full access needs the owner's switch"), "{message}");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+/// 14 December 2026: Full access is refused wherever it appears in `params`, the
+/// default permission setting is the owner's outright, and a credential value is
+/// refused by field name at any depth. A name that refers to an existing secret
+/// is not a value and stays allowed.
+#[tokio::test]
+async fn retinue_call_guards_full_access_and_credential_values() {
+    let c = fixture("operator", false).await;
+    let st = &c.st;
+    rpc(st, "external.setTier", &json!({"tier": "owner", "confirm": true})).await.unwrap();
+    // A nested shape, not only `approvalMode` at the top level.
+    let nested = json!({"action": "project.update", "params": {"projectId": "missing", "sharedSettings": {"mode": {"approval": "bypass"}}}});
+    let (error, message) = tool(st, "retinue_call", nested.clone()).await;
+    assert!(error && message.as_str().unwrap().contains("Full access needs the owner's switch"), "{message}");
+    let (error, message) = tool(st, "retinue_call", json!({"action": "settings.set", "params": {"key": "permissions.default_mode", "value": "bypass"}})).await;
+    assert!(error && message.as_str().unwrap().contains("default permission mode"), "{message}");
+    // With the owner's switch on, the nested mode passes this guard and the
+    // handler answers; the default permission setting stays the owner's.
+    allow_full_access(st).await;
+    let (_, message) = tool(st, "retinue_call", nested).await;
+    assert!(!message.to_string().contains("Full access needs the owner's switch"), "the owner's switch lets it through: {message}");
+    let (error, message) = tool(st, "retinue_call", json!({"action": "settings.set", "params": {"key": "permissions.default_mode", "value": "auto"}})).await;
+    assert!(error && message.as_str().unwrap().contains("default permission mode"), "the key stays the owner's: {message}");
+    // A credential value, in any case and at any depth, is refused by name.
+    for params in [
+        json!({"id": "github", "token": "canary"}),
+        json!({"id": "linear", "API_KEY": "canary"}),
+        json!({"id": "sentry", "settings": {"BotToken": "canary"}}),
+        json!({"id": "notion", "nested": [{"dbPassword": "canary"}]}),
+    ] {
+        let (error, message) = tool(st, "retinue_call", json!({"action": "connector.add", "params": params})).await;
+        assert!(error, "a credential is refused: {params}");
+        assert!(message.as_str().unwrap().contains("credential value"), "{message}");
+    }
+    // A reference to an existing secret is a name, not a value.
+    let (_, message) = tool(st, "retinue_call", json!({"action": "agent.update", "params": {"botId": "missing", "secretName": "read-canary"}})).await;
+    assert!(!message.to_string().contains("credential value"), "a secret's name stays allowed: {message}");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+/// 14 December 2026: results stay unredacted (phases 2 and 3 need every field),
+/// so the guarantee is narrower and tested: no allowed read through `retinue_call`
+/// may return a value from the vault, the secret store or the outbound webhook.
+#[tokio::test]
+async fn no_allowed_read_returns_a_seeded_credential_value() {
+    // The outbound webhook's token has a fixed credential name in the shared
+    // in-memory test store, so this test and the webhook settings test take turns.
+    let _store = crate::secrets::test_store_lock().lock().await;
+    let c = fixture("operator", false).await;
+    let st = &c.st;
+    let secret = "canary-secret-2f6d4a";
+    let vault = "canary-vault-9b1e7c";
+    let webhook = "canary-webhook-5a3d8e";
+    crate::dispatch(st, "secret.set", json!({"name": "read-canary", "value": secret, "confirm": true})).await.unwrap();
+    let item = crate::dispatch(st, "vault.create", json!({"kind": "apiKey", "title": "Read canary", "secrets": {"value": vault}})).await.unwrap();
+    let item_id = item["item"]["id"].as_str().unwrap().to_owned();
+    crate::dispatch(st, "external.webhook.set", json!({"url": "https://dash.example.com/hook", "token": webhook})).await.unwrap();
+    let mut walked = 0;
+    for row in crate::agent_actions::rows().iter().filter(|row| row.allowed() && row.level == Some(Tier::Viewer)) {
+        // A refresh starts a provider poll in the background and carries no result.
+        if row.method == "quota.refresh" { continue; }
+        walked += 1;
+        let (_, reply) = tool(st, "retinue_call", json!({"action": row.method, "params": {}})).await;
+        let text = reply.to_string();
+        for (label, canary) in [("secret", secret), ("vault", vault), ("webhook", webhook)] {
+            assert!(!text.contains(canary), "{} returned the seeded {label} value: {text}", row.method);
+        }
+    }
+    assert!(walked > 60, "walked {walked} read actions");
+    // The reads above the Viewer level that only look are walked too: connector
+    // and channel state, Remote, the activity list, sign-in state, the stash,
+    // diagnostics and runtime profiles. None may carry a seeded value.
+    rpc(st, "external.setTier", &json!({"tier": "owner", "confirm": true})).await.unwrap();
+    for method in ["connector.list", "connector.oauth.status", "remote.status", "remote.devices.list", "remote.activity.list", "channel.list", "account.signIn.status", "stash.list", "diagnostics.preview", "runtime.profile.list"] {
+        let (_, reply) = tool(st, "retinue_call", json!({"action": method, "params": {}})).await;
+        let text = reply.to_string();
+        for (label, canary) in [("secret", secret), ("vault", vault), ("webhook", webhook)] {
+            assert!(!text.contains(canary), "{method} returned the seeded {label} value: {text}");
+        }
+    }
+    // The in-memory test store outlives this test; leave none of the seeds behind.
+    crate::dispatch(st, "vault.delete", json!({"id": item_id, "confirm": true})).await.unwrap();
+    crate::dispatch(st, "secret.delete", json!({"name": "read-canary", "confirm": true})).await.unwrap();
+    crate::dispatch(st, "external.webhook.clear", json!({})).await.unwrap();
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+#[tokio::test]
+async fn retinue_call_refuses_an_action_above_the_level() {
+    let c = fixture("viewer", false).await;
+    let (error, message) = tool(&c.st, "retinue_call", json!({"action": "session.rename", "params": {"sessionId": "x", "title": "t"}})).await;
+    assert!(error);
+    assert!(message.as_str().unwrap().contains("needs the Operator level in Retinue › Settings › Connections"), "{message}");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+#[tokio::test]
+async fn retinue_call_dispatches_an_allowed_read_and_a_write() {
+    let c = fixture("operator", false).await;
+    let st = &c.st;
+    let (error, health) = tool(st, "retinue_call", json!({"action": "daemon.health"})).await;
+    assert!(!error, "{health}");
+    assert!(health["version"].is_string(), "{health}");
+    let session = conversation(st, &c.agent, "Name me later").await;
+    let (error, renamed) = tool(st, "retinue_call", json!({"action": "session.rename", "params": {"sessionId": session, "title": "Renamed by action"}})).await;
+    assert!(!error, "{renamed}");
+    assert_eq!(renamed["session"]["title"], "Renamed by action", "{renamed}");
+    let (_, listed) = tool(st, "list_conversations", json!({"botId": c.agent})).await;
+    assert!(listed.as_array().unwrap().iter().any(|row| row["title"] == "Renamed by action"), "the change reaches the window's own read: {listed}");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+#[tokio::test]
+async fn retinue_call_posts_a_deletion_card_and_deletes_nothing_until_it_is_approved() {
+    let c = fixture("operator", false).await;
+    let st = &c.st;
+    let target = conversation(st, &c.agent, "This one will go").await;
+    let home = conversation(st, &c.agent, "The card lives here").await;
+    let (error, pending) = tool(st, "retinue_call", json!({"action": "session.delete", "params": {"sessionId": target}})).await;
+    assert!(!error, "{pending}");
+    assert_eq!(pending["status"], "pending_approval", "{pending}");
+    assert!(pending["title"].as_str().unwrap().contains("Delete the conversation"), "{pending}");
+    let id = pending["proposalId"].as_str().unwrap().to_owned();
+    assert!(st.db.session_detail(&target).is_ok(), "nothing is deleted before the owner answers");
+    let cards = st.db.proposals_pending().unwrap();
+    let card = cards.iter().find(|row| row["id"] == json!(id)).expect("the card is waiting");
+    assert_eq!(card["kind"], "agent_call");
+    assert_eq!(st.db.proposal_get(&id).unwrap()["sessionId"], json!(home), "the card sits in another conversation, so deleting the target does not take it");
+    // Approving runs the action through dispatch, once.
+    let decided = crate::dispatch(st, "proposal.decide", json!({"id": id, "decision": "approve"})).await.unwrap();
+    assert_eq!(decided["result"]["deleted"], true, "{decided}");
+    assert!(st.db.session_detail(&target).is_err(), "the approved card deleted the conversation");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+#[tokio::test]
+async fn the_deletion_card_is_off_only_under_full_access_with_the_owners_opt_out() {
+    let c = fixture("operator", false).await;
+    let st = &c.st;
+    let target = conversation(st, &c.agent, "Delete me").await;
+    let home = conversation(st, &c.agent, "Card home").await;
+    st.db.set_setting(ALLOW_DELETION_WITHOUT_ASKING, &json!(true)).unwrap();
+    let (error, pending) = tool(st, "retinue_call", json!({"action": "session.delete", "params": {"sessionId": target}})).await;
+    assert!(!error, "{pending}");
+    assert_eq!(pending["status"], "pending_approval", "the setting alone changes nothing without Full access");
+    crate::dispatch(st, "session.permissions.set", json!({"sessionId": home, "approvalMode": "bypass"})).await.unwrap();
+    let second = conversation(st, &c.agent, "Delete this one too").await;
+    let (error, done) = tool(st, "retinue_call", json!({"action": "session.delete", "params": {"sessionId": second}})).await;
+    assert!(!error, "{done}");
+    assert_eq!(done["deleted"], true, "{done}");
+    assert!(st.db.session_detail(&second).is_err(), "the owner's opt-out let it run");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+#[tokio::test]
+async fn a_retinue_call_leaves_one_content_free_line() {
+    let c = fixture("operator", false).await;
+    let st = &c.st;
+    route(st, "ext.hello", &json!({"clientName": "claude-code"})).await.unwrap();
+    let session = conversation(st, &c.agent, "Name me").await;
+    let (error, renamed) = tool(st, "retinue_call", json!({"action": "session.rename", "params": {"sessionId": session, "title": "Canary Title 7f3"}})).await;
+    assert!(!error, "{renamed}");
+    let lines = st.db.remote_activity_list(50).unwrap();
+    let line = lines.iter().find(|line| line["kind"] == "mcp" && line["summary"].as_str().is_some_and(|text| text.contains("session.rename"))).expect("an activity line for the action");
+    let summary = line["summary"].as_str().unwrap();
+    assert!(summary.contains("claude-code") && summary.contains("ok"), "{summary}");
+    assert!(!summary.contains("Canary Title 7f3"), "no parameter text: {summary}");
+    let usage = st.db.mcp_usage_recent(50).unwrap();
+    let row = usage.iter().find(|row| row["tool"] == "session.rename").expect("a usage row for the action");
+    assert_eq!(row["outcome"], "ok");
+    assert_eq!(row["source"], "external");
+    assert!(!row.to_string().contains("Canary Title 7f3"), "no parameter text: {row}");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
