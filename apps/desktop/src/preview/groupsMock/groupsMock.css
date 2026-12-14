@@ -26,7 +26,7 @@ body { background: var(--surface-app); color: var(--text-1); font-family: var(--
 .gm-group-row { width: 100%; display: flex; align-items: center; gap: 6px; padding: 5px 8px 5px 4px; border: 0; border-radius: calc(var(--corner) * 0.6); background: transparent; cursor: pointer; text-align: left; font-size: var(--fs-sm); color: var(--text-2); }
 .gm-group-row:hover { background: var(--surface-hover); color: var(--text-1); }
 .gm-group-row.active { background: var(--surface-selected); color: var(--text-1); font-weight: 600; }
-.gm-disclose { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 4px; color: var(--text-3); }
+.gm-disclose { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: calc(var(--corner) * 0.4); color: var(--text-3); }
 .gm-disclose:hover { background: var(--surface-hover); color: var(--text-1); }
 .gm-hash { color: var(--text-3); flex: none; }
 .gm-group-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -39,7 +39,7 @@ body { background: var(--surface-app); color: var(--text-1); font-family: var(--
 .gm-mini-working { margin-left: auto; color: var(--status-working-text); font-size: var(--fs-2xs); }
 .gm-dm-row { display: flex; align-items: center; gap: 8px; padding: 5px 10px; color: var(--text-2); font-size: var(--fs-sm); }
 .gm-dm-role { margin-left: auto; color: var(--text-3); font-size: var(--fs-2xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100px; }
-.gm-person-avatar { width: 18px; height: 18px; display: inline-grid; place-items: center; border-radius: 6px; background: #7a6cf0; color: #fff; font-size: var(--fs-2xs); font-weight: 700; }
+.gm-person-avatar { width: 18px; height: 18px; display: inline-grid; place-items: center; border-radius: calc(var(--corner) * 0.4); background: #7a6cf0; color: #fff; font-size: var(--fs-2xs); font-weight: 700; }
 .gm-presence { width: 8px; height: 8px; border-radius: 999px; background: var(--status-success); }
 .gm-presence.away { background: transparent; border: 1.5px solid var(--text-3); }
 
@@ -80,7 +80,7 @@ body { background: var(--surface-app); color: var(--text-1); font-family: var(--
 .gm-thread-inner { max-width: 760px; margin: 0 auto; padding: 22px 20px 30px; display: flex; flex-direction: column; gap: 14px; }
 .gm-owner { display: flex; justify-content: flex-end; }
 .gm-owner-bubble { max-width: 75%; padding: 9px 13px; border-radius: var(--corner); background: var(--surface-selected); line-height: 1.5; }
-.gm-mention { padding: 0 3px; border-radius: 5px; background: color-mix(in srgb, #7a6cf0 22%, transparent); color: color-mix(in srgb, #b8b0ff 80%, var(--text-1)); font-weight: 600; }
+.gm-mention { padding: 0 3px; border-radius: calc(var(--corner) * 0.4); background: color-mix(in srgb, #7a6cf0 22%, transparent); color: color-mix(in srgb, #b8b0ff 80%, var(--text-1)); font-weight: 600; }
 .gm-system { align-self: center; color: var(--text-3); font-size: var(--fs-xs); text-align: center; }
 .gm-notice { align-self: center; max-width: 80%; padding: 7px 12px; border-radius: var(--corner); font-size: var(--fs-sm); text-align: center; }
 .gm-notice.warning { background: var(--surface-warning); color: var(--status-working-text); border: 1px solid var(--warning-line); }
@@ -209,7 +209,7 @@ body { background: var(--surface-app); color: var(--text-1); font-family: var(--
 .gm-pick-main:not(.static):hover { background: var(--surface-hover); }
 .gm-pick-main > span:not(.gm-check):not(.gm-face) { color: var(--text-3); font-size: var(--fs-xs); }
 .gm-pick-main .gm-run-model { margin-left: auto; }
-.gm-check { width: 16px; height: 16px; display: inline-grid; place-items: center; border: 1.5px solid var(--line-strong); border-radius: 5px; flex: none; }
+.gm-check { width: 16px; height: 16px; display: inline-grid; place-items: center; border: 1.5px solid var(--line-strong); border-radius: calc(var(--corner) * 0.4); flex: none; }
 .gm-check.on { background: var(--text-1); border-color: var(--text-1); color: var(--text-inverse); }
 .gm-lead-pick { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--text-3); cursor: pointer; font-size: var(--fs-2xs); white-space: nowrap; }
 .gm-lead-pick.on { border-color: var(--warning-line); background: var(--surface-warning); color: var(--status-working-text); }
