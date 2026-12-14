@@ -493,6 +493,15 @@ export const demoEntries: readonly DemoEntry[] = [
   { id: 'corner-status-error', area: 'Corner status (prototype)', label: 'Corner card: error', url: '/corner-status.html?state=error&style=haze&theme=dark' },
   { id: 'corner-status-light', area: 'Corner status (prototype)', label: 'Corner card: Haze light', url: '/corner-status.html?state=all&style=haze&theme=light' },
   { id: 'corner-status-stone', area: 'Corner status (prototype)', label: 'Corner card: Stone dark', url: '/corner-status.html?state=all&style=stone&theme=dark' },
+  // Groups (mock, 14 December 2026): channels of employees, before any real implementation. `groups-mock.html` keeps
+  // everything in memory; the plan is docs/research/groups-2026-12-14/README.md.
+  { id: 'groups-mock', area: 'Groups (mock)', label: 'A group: mention, @everyone, lead routing', url: '/groups-mock.html' },
+  { id: 'groups-mock-new', area: 'Groups (mock)', label: 'New group from a preset', url: '/groups-mock.html?new' },
+  { id: 'groups-mock-council-setup', area: 'Groups (mock)', label: 'Start a council', url: '/groups-mock.html?council' },
+  { id: 'groups-mock-council', area: 'Groups (mock)', label: 'A council running to its target', url: '/groups-mock.html?scenario=council' },
+  { id: 'groups-mock-reviewer-down', area: 'Groups (mock)', label: 'A council with one reviewer rate-limited', url: '/groups-mock.html?scenario=reviewer-down' },
+  { id: 'groups-mock-no-lead', area: 'Groups (mock)', label: 'A group with no lead', url: '/groups-mock.html?scenario=no-lead' },
+  { id: 'groups-mock-light', area: 'Groups (mock)', label: 'Groups in Haze light', url: '/groups-mock.html?theme=light&scenario=council' },
   { id: 'corner-status-corners', area: 'Corner status (prototype)', label: 'Corner card: flat and round corners', url: '/corner-status.html?state=all&style=haze&theme=dark&corners=2' },
   { id: 'corner-status-fallback', area: 'Corner status (prototype)', label: 'Corner card: rounded fallback (no border-shape)', url: '/corner-status.html?state=all&style=haze&theme=dark&fallback' },
   ...errorCodes.map((errorCode): DemoEntry => ({ ...live(`error-${errorCode}`, 'Provider errors', errorCode), errorCode })),

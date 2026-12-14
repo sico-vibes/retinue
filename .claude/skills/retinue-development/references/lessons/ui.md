@@ -4,6 +4,13 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-14 · UI · A preview-only page imports Lucide directly, not through the icon-pack shim
+
+- **What:** `groups-mock.html` (the clickable groups mock) rendered a blank page with `ReferenceError: Cannot access 'Bot' before initialization` in `ActivityDetails.tsx`.
+- **Why:** `lucide-react` is aliased to `ui/icons/lucideShim.tsx`, which reads the app's icon-pack state; that import graph reaches `ActivityDetails.tsx`, which imports `Bot` from the shim again. Through `main.tsx` the app's entry order settles the cycle; a page that starts from its own entry and imports a few app modules meets the half-initialised shim. `BlobCanvas` pulls in the same graph.
+- **Fix:** the mock imports icons from `lucide-react-original` (the alias the shim itself uses) and draws faces from `blob/photos` (`PROFILE_PHOTOS`) with a plain `<img>`.
+- **Avoid:** a new preview-only page (`*.html` at `apps/desktop`, listed in `demoRegistry.ts` by URL) imports leaf modules only; if it needs an app component, open the real app with `?scene=` instead, or check the page renders before building on it (`document.getElementById('root').innerHTML.length`).
+
 ## 2026-12-14 · UI · Status notes fold; a conversation reads as prompts and replies
 
 - **What:** the owner found retries, reconnects, empty-turn notes and error cards between a prompt and its reply cluttered the chat: "the thing that the end user cares about the most is the prompt sent and the final response".
