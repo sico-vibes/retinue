@@ -28,3 +28,18 @@ describe('motion speed', () => {
     expect(document.documentElement.dataset.motion).toBe('default')
   })
 })
+
+describe('a hidden window', () => {
+  it('marks the root while hidden and clears it when shown', async () => {
+    const { watchWindowHidden } = await import('./motionPrefs')
+    const root = document.createElement('div')
+    let state: DocumentVisibilityState = 'hidden'
+    const spy = vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => state)
+    const stop = watchWindowHidden(root)
+    expect(root.dataset.windowHidden).toBe('true')
+    state = 'visible'
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(root.dataset.windowHidden).toBeUndefined()
+    stop(); spy.mockRestore()
+  })
+})

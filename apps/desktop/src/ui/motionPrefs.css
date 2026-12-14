@@ -10,3 +10,6 @@
   animation-duration: 1.6s !important;
   animation-iteration-count: infinite !important;
 }
+
+/* A hidden window holds every animation still (motionPrefs.ts, watchWindowHidden). */
+:root[data-window-hidden] *, :root[data-window-hidden] *::before, :root[data-window-hidden] *::after { animation-play-state: paused !important; }

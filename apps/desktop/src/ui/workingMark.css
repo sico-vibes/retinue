@@ -9,8 +9,10 @@
 .working-step.is-doing .lattice-loader__label { order: 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .working-step.is-doing .lattice-loader__timer { order: 3; }
 /* The step's words shimmer: a lighter band runs across the text. */
-.working-step.is-doing .lattice-loader__text[data-active] { color: transparent; background: linear-gradient(90deg, var(--text-3) 0%, var(--text-3) 35%, var(--text-1) 50%, var(--text-3) 65%, var(--text-3) 100%) 0 0 / 250% 100%; -webkit-background-clip: text; background-clip: text; animation: working-step-shimmer 2s linear infinite; }
-@keyframes working-step-shimmer { from { background-position: 100% 0; } to { background-position: -150% 0; } }
+/* 14 December 2026: an infinite background-position shimmer repainted the whole window every frame (3.9 s of paint in 5 s,
+   idle). Opacity runs on the compositor and paints nothing. */
+.working-step.is-doing .lattice-loader__text[data-active] { color: var(--text-2); animation: working-step-breathe 2s ease-in-out infinite; }
+@keyframes working-step-breathe { 50% { opacity: .5; } }
 @media (prefers-reduced-motion: reduce) {
   .working-step.is-doing .lattice-loader__text[data-active] { animation: none; color: var(--text-1); background: none; }
 }

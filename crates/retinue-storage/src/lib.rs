@@ -5406,8 +5406,11 @@ impl Storage {
         let rows = q.query_map([], |r| r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
         Ok(rows)
     }
-    /// Remove every still-waiting queued message created before `cutoff` (14
-    /// December 2026), one statement, and say how many went per conversation.
+    /// Remove the plain queued messages created before `cutoff` that would be
+    /// sent at the first chance (14 December 2026), plus any internal `retry`
+    /// row, one statement, and say how many went per conversation. A
+    /// `send_later` row — a time the owner picked, or a wait for a usage-limit
+    /// reset — is never discarded, whatever its age (owner, 14 December 2026).
     /// A row in `sending` is a message whose turn already started and a `failed`
     /// row is the owner's to review; neither is touched. `created_at` uses the
     /// fixed millisecond form every queue write uses, so text comparison is
@@ -5416,11 +5419,11 @@ impl Storage {
         let mut c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let rows = {
-            let mut q = tx.prepare("SELECT session_id,COUNT(*) FROM queued_prompts WHERE status='queued' AND created_at<?1 GROUP BY session_id")?;
+            let mut q = tx.prepare("SELECT session_id,COUNT(*) FROM queued_prompts WHERE status='queued' AND kind IN ('user','retry') AND created_at<?1 GROUP BY session_id")?;
             let collected = q.query_map([cutoff], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?.collect::<Result<Vec<_>, _>>()?;
             collected
         };
-        tx.execute("DELETE FROM queued_prompts WHERE status='queued' AND created_at<?1", [cutoff])?;
+        tx.execute("DELETE FROM queued_prompts WHERE status='queued' AND kind IN ('user','retry') AND created_at<?1", [cutoff])?;
         tx.commit()?;
         Ok(rows)
     }

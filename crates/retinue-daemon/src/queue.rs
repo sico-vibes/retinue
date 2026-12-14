@@ -671,11 +671,13 @@ fn stale_discard_settings(st: &AppState) -> (bool, i64) {
 }
 
 /// 14 December 2026: one conversation's queue can hold a message for days when
-/// its turn failed, its queue was paused, or it waits for a usage limit. One
-/// sweep removes every message still *waiting* past `afterHours` (never one
-/// whose send already started, `sending`, and never a failed one the owner has
-/// not cleared), writes one content-free notice per conversation and emits the
-/// usual `queue.changed`.
+/// its turn failed or its queue was paused. One sweep removes each plain
+/// `user` message and internal `retry` row still *waiting* past `afterHours`;
+/// a `send_later` row (a time the owner picked, or a wait for a usage-limit
+/// reset) is never discarded, however old, and neither is a message whose send
+/// already started (`sending`) or a failed one the owner has not cleared. It
+/// writes one content-free notice per conversation and emits the usual
+/// `queue.changed`.
 pub(crate) async fn stale_tick(st: &AppState, now: DateTime<Utc>) {
     let (enabled, hours) = stale_discard_settings(st);
     if !enabled { return; }
@@ -814,6 +816,29 @@ mod stale_tests {
         let left = st.db.queue_list("stale-keep").unwrap();
         assert_eq!(left.len(), 1);
         assert_eq!(left[0]["status"], "sending");
+    }
+
+    /// Owner, 14 December 2026: a message the owner scheduled with "send later"
+    /// is never discarded by the stale sweep, however old it is. Only the plain
+    /// messages that would be sent at the first chance (and internal retries)
+    /// go.
+    #[tokio::test]
+    async fn a_send_later_message_is_never_discarded_by_the_stale_sweep() {
+        let (st, _) = crate::phase2a_tests::state();
+        st.db.create_session("stale-scheduled", "rt-test", "codex", ".", "Queue").unwrap();
+        st.db.update_session_state("stale-scheduled", "idle").unwrap();
+        let plain = dispatch(&st, "session.queue.add", json!({"sessionId":"stale-scheduled","text":"plain"})).await.unwrap()["item"].clone();
+        let due = (Utc::now() + chrono::Duration::days(3)).to_rfc3339();
+        let scheduled = dispatch(&st, "session.queue.add", json!({"sessionId":"stale-scheduled","text":"later","dueAt":due})).await.unwrap()["item"].clone();
+        assert_eq!(scheduled["kind"], "send_later");
+        // Both rows are older than 24 hours when the sweep runs; only the plain
+        // one is stale.
+        stale_tick(&st, Utc::now() + chrono::Duration::hours(25)).await;
+        let left = st.db.queue_list("stale-scheduled").unwrap();
+        assert_eq!(left.len(), 1, "the scheduled send stays: {left:?}");
+        assert_eq!(left[0]["id"], scheduled["id"]);
+        assert_eq!(left[0]["kind"], "send_later");
+        assert!(left.iter().all(|item| item["id"] != plain["id"]), "the plain message went");
     }
 
     #[tokio::test]

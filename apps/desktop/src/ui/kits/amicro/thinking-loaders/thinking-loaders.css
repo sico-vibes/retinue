@@ -29,12 +29,13 @@
 
 /* Bar cascade: five thin bars grow and shrink in a run, as a tool's steps would. */
 .dm-tl-bars { grid-auto-flow: column; align-items: center; gap: 1px; }
-.dm-tl-bars i { width: 1.5px; height: 4px; animation-name: dm-tl-bar; animation-duration: 1s; }
+.dm-tl-bars i { width: 1.5px; height: 8px; transform-origin: center; animation-name: dm-tl-bar; animation-duration: 1s; }
 .dm-tl-bars i:nth-child(2) { animation-delay: .1s; }
 .dm-tl-bars i:nth-child(3) { animation-delay: .2s; }
 .dm-tl-bars i:nth-child(4) { animation-delay: .3s; }
 .dm-tl-bars i:nth-child(5) { animation-delay: .4s; }
-@keyframes dm-tl-bar { 0%, 100% { height: 3px; opacity: .5; } 50% { height: 8px; opacity: 1; } }
+/* scaleY, not height: height re-lays out the line every frame. */
+@keyframes dm-tl-bar { 0%, 100% { transform: scaleY(.375); opacity: .5; } 50% { transform: none; opacity: 1; } }
 
 /* Bouncing lines: three lines stretch from their left edge, one after another. Reading, not writing. */
 .dm-tl-lines { grid-template-rows: repeat(3, 1.5px); align-content: center; gap: 1.5px; }

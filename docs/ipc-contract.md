@@ -1313,9 +1313,11 @@ the method answers `unsupported` to an older window that never calls it.
 **Queued messages are discarded when they go stale.** Settings
 `queue.staleDiscard.enabled` (JSON boolean, default `true`) and
 `queue.staleDiscard.afterHours` (integer 1 to 720, default `24`). Every ten
-minutes, and once when the daemon starts, a sweep removes each message that is
-still `queued` (held, paused or waiting) and older than the limit. A message
-whose send already started (`sending`) and a `failed` message are never removed.
+minutes, and once when the daemon starts, a sweep removes each plain `user`
+message and internal `retry` row that is still `queued` and older than the
+limit. A `send_later` item is never discarded, however old: a time the owner
+picked, and a wait for a usage-limit reset, both survive. A message whose send
+already started (`sending`) and a `failed` message are never removed either.
 Each conversation that lost one gets one `notice` message, content-free:
 
 - `Discarded N queued messages after H hours` (the singular `message` for one),

@@ -4,6 +4,13 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-14 · UI · An infinite animation must move only opacity or transform, on an HTML element
+
+- **What:** the owner reported animations at "5 FPS" on collapse and expand. Retinue's idle window used about 0.4 of a core in the renderer and 0.6 in the GPU process. A Chrome trace of the preview (agent-browser `profiler_start`/`profiler_stop`, summed per event name) showed two full-window layers repainted about 90 times a second: 4.2 s of Paint and 2.8 s of Layerize in 10 s.
+- **Root cause:** (1) text shimmers that animate `background-position` under `background-clip: text` (`.pro-row-timer`, `.ps-shimmer`, the chat's working line, the companion, `dm-shim`) repaint the layer they sit in every frame; `pro-shimmer` alone cost 3.9 s of paint in 5.3 s. (2) Chromium never composites an animation on an SVG element, the outer `<svg>` included, so the spinning and ringing status icons and the presence-ring dots forced style, pre-paint and layerize every frame (2.1 s of Layerize in 2.5 s). (3) `dm-tl-bar` animated `height`.
+- **Fix:** shimmers became an opacity breathe; the image sheen slides with `transform`; loader bars use `scaleY`; status icons animate an HTML wrapper (`.pro-status-glyph`), and the presence ring's dots and marks are HTML laid over the disc. `watchWindowHidden` (motionPrefs.ts) pauses every animation while the window is hidden. Idle paint went from 2.5 s per 5 s to 21 ms.
+- **Avoid:** an infinite animation may change only `opacity` and `transform`, and its target must be an HTML element, never an SVG one. To check, profile 3 s of an idle window with `animation-play-state: paused` on everything except one animation name; Paint, Layerize and UpdateLayoutTree should stay near zero.
+
 ## 2026-12-12 · UI · A demo of a remembered display choice must take its state from the URL
 
 - **What:** `ui/usageDisplay.ts` remembers "% left / % used" in `localStorage`, shared by every window and preview tab. A demo that clicked the toggle would leak into the next scenario on the same origin, so a "left" route could open showing "used".

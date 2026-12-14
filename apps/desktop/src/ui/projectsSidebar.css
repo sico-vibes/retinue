@@ -57,8 +57,10 @@
 .ps-state.bad { color: var(--status-danger-text, var(--status-danger)); }
 .ps-state > svg { flex: 0 0 auto; }
 /* Working: a soft light sweeps across the word (owner, 8 November 2026). */
-.ps-shimmer { background: linear-gradient(100deg, var(--status-working) 0 38%, color-mix(in srgb, var(--status-working) 35%, var(--text-1)) 50%, var(--status-working) 62% 100%); background-size: 260% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: ps-shimmer 1.9s linear infinite; }
-@keyframes ps-shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
+/* 14 December 2026: an infinite background-position shimmer repainted the whole window every frame (3.9 s of paint in 5 s,
+   idle). Opacity runs on the compositor and paints nothing. */
+.ps-shimmer { color: var(--status-working); animation: ps-breathe 1.9s ease-in-out infinite; }
+@keyframes ps-breathe { 50% { opacity: .5; } }
 
 /* Projects | Team switch (Projects first since 8 November 2026). */
 .sidebar-view-switch { display: flex; gap: 2px; margin: 8px 8px 4px; padding: 2px; border-radius: var(--corner)); background: var(--surface-hover); }
