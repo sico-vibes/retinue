@@ -142,6 +142,8 @@ fn expand_percent_with(text: &str, lookup: impl Fn(&str) -> Option<String>) -> S
 
 #[cfg(test)]
 mod tests {
+    // Only the Windows tests reach this module's private helpers.
+    #[cfg(windows)]
     use super::*;
 
     #[cfg(windows)]
