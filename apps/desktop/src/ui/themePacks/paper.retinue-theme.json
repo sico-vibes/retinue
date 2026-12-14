@@ -1,0 +1,55 @@
+{
+  "format": "retinue-theme",
+  "version": 1,
+  "id": "paper",
+  "name": "Paper",
+  "author": "Retinue",
+  "description": "Warm paper and ink, a terracotta accent and a calm serif-free rhythm.",
+  "base": "stone",
+  "tokens": {
+    "dark": {
+      "surface-app": "#1a1712",
+      "surface-sidebar": "#201c16",
+      "surface-panel": "#201c16",
+      "surface-raised": "#29241d",
+      "surface-overlay": "#2d2820",
+      "surface-input": "#29241d",
+      "surface-hover": "#fff3dc0d",
+      "surface-selected": "#353026",
+      "surface-selected-strong": "#3f392e",
+      "surface-subtle": "#fff3dc06",
+      "line": "#fff3dc14",
+      "line-soft": "#fff3dc14",
+      "line-strong": "#fff3dc24",
+      "text-1": "#f1e9db",
+      "text-2": "#b8ab96",
+      "text-3": "#9d907b",
+      "accent": "#e08a5b"
+    },
+    "light": {
+      "surface-app": "#f6f2ea",
+      "surface-sidebar": "#efe9de",
+      "surface-panel": "#efe9de",
+      "surface-raised": "#fffdf8",
+      "surface-overlay": "#fffdf8",
+      "surface-input": "#fffdf8",
+      "surface-hover": "#3a2a100c",
+      "surface-selected": "#e6ddcc",
+      "surface-selected-strong": "#dbd0bb",
+      "surface-subtle": "#3a2a1006",
+      "line": "#3a2a1417",
+      "line-soft": "#3a2a1417",
+      "line-strong": "#3a2a142e",
+      "text-1": "#2a2118",
+      "text-2": "#5b4c3b",
+      "text-3": "#6f604e",
+      "accent": "#b4532a"
+    }
+  },
+  "defaults": {
+    "corners": 8,
+    "font": "ibm-plex-sans",
+    "monoFont": "ibm-plex-mono",
+    "motion": "slow"
+  }
+}

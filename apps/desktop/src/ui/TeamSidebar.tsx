@@ -486,7 +486,7 @@ export function TeamSidebar({ agents, projects, sessions, runtimes, runtimeLogos
           : <div className="team-group-rows" role="group">{rows.map(withSubbots)}</div>}
       </section>}
       {!remoteView && agents.filter((agent) => !agent.archived).length === 0 && <EmptyState icon={Users}>No {nouns} yet. Create one to start chatting.</EmptyState>}
-      {!projectsView && !remoteView && <button type="button" className="team-hidden-toggle" aria-pressed={teamOpen} onClick={() => onOpenTeam ? onOpenTeam('hire') : actions.onCreate(null)}><Plus size={13} aria-hidden="true" />Hire an employee</button>}
+      {!projectsView && !remoteView && <button type="button" className="team-hidden-toggle" data-place="hire" aria-pressed={teamOpen} onClick={() => onOpenTeam ? onOpenTeam('hire') : actions.onCreate(null)}><Plus size={13} aria-hidden="true" />Hire an employee</button>}
       </div>
       {placeSwitch ? remoteView && (machines ?? <EmptyState icon={MonitorSmartphone} title="No other devices">Pair a computer in Settings, Machines, or a phone in Settings, Remote.</EmptyState>) : machines}
       {hiddenCount > 0 && !remoteView && <button type="button" className="team-hidden-toggle" onClick={() => setShowHidden((value) => !value)}>{showHidden ? <EyeOff size={13} /> : <Eye size={13} />}{showHidden ? `Hide hidden ${nouns}` : `Show ${hiddenCount} hidden ${noun}${hiddenCount === 1 ? '' : 's'}`}</button>}

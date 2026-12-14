@@ -36,6 +36,8 @@ import { TeamSidebar } from './TeamSidebar'
 import { RuntimeProblemMarker } from './RuntimeProblemMarker'
 import { AutoRetryNotice, ContextResetDivider, NoticeRunDivider, CreatedBotChip, HandoffDialog, DelegationChip, MentionPicker, MiniBlob, PlanCard, ProjectPicker, QuestionCard, ReplyChip, SideConversationHeader, UpdateChip, UsageLimitNotice, mentionMatches } from './TeamMessages'
 import { FailureCard } from './FailureCard'
+import { WorkspaceNav, type WorkspacePlace } from './kits/workspace/WorkspaceNav'
+import { useThemePacks } from './themePacks'
 import { setDraft as setStoredDraft } from './draftStore'
 import { ProposalCard } from './ProposalCard'
 import { HireNoticeChip } from './ProposalNoticeChip'
@@ -582,6 +584,8 @@ export function App() {
   const setConvosVisible = (open: boolean) => { setConvosOpen(open); try { localStorage.setItem('retinue.conversations.open', open ? '1' : '0') } catch { /* preference only */ } }
   const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false)
   const openQuickSwitcher = useCallback(() => setQuickSwitcherOpen(true), [])
+  const themePackState = useThemePacks()
+  const workspaceKit = themePackState.installed.find((pack) => pack.id === themePackState.active)?.kit === 'workspace'
   const [pins, setPins] = useState<SidebarPins>(() => companion ? emptyPins() : readPins())
   const updatePins = (change: (current: SidebarPins) => SidebarPins) => setPins((current) => { const next = change(current); writePins(next); return next })
   const composerRef = useRef<HTMLTextAreaElement>(null)
@@ -3050,6 +3054,17 @@ ${fileReferenceText(sentFile)}` : typed
 
   const showUsage = () => { setTeamPage(null); setSchedulesOpen(false); setTasksOpen(false); setCompareOpen(false); setAnalyticsOpen(true) }
   const openTeam = (tab: TeamTab = 'team', projectId: string | null = null) => { setSchedulesOpen(false); setTasksOpen(false); setCompareOpen(false); setAnalyticsOpen(false); setBlobPage(null); setTeamPage({ tab, projectId }) }
+  // The Workspace kit's list of places (owner, 14 December 2026): each place is an action the window already has.
+  const openWorkspacePlace = (place: WorkspacePlace) => {
+    const closePages = () => { setSchedulesOpen(false); setTasksOpen(false); setCompareOpen(false); setAnalyticsOpen(false) }
+    if (place === 'new') { const agent = activeSelectedAgent ?? managerOf(agents); if (agent) { closePages(); void createConversation(agent) } return }
+    if (place === 'search') { openQuickSwitcher(); return }
+    if (place === 'tasks') { const next = !tasksOpen; closePages(); setTasksOpen(next); return }
+    if (place === 'scheduled') { const next = !schedulesOpen; closePages(); setSchedulesAgentId(null); setSchedulesOpen(next); return }
+    if (place === 'usage') { const next = !analyticsOpen; closePages(); setAnalyticsOpen(next); return }
+    if (place === 'project') { void openNewProject(); return }
+    openTeam('hire')
+  }
   /** Starts a CEO conversation in a project and asks it to staff the project. */
   const askCeoToStaff = async (projectId: string) => {
     const ceo = managerOf(agents)
@@ -3705,6 +3720,7 @@ ${fileReferenceText(sentFile)}` : typed
           </div>
         </div>
         <div className="sr-only" aria-live="polite">{rosterAnnouncement}</div>
+        {workspaceKit && <WorkspaceNav disabled={connection !== 'connected' || busy} active={{ tasks: tasksOpen, scheduled: schedulesOpen, usage: analyticsOpen }} hidden={professional ? ['hire'] : []} onOpen={openWorkspacePlace} />}
         <TeamSidebar navigationRef={professional ? conversationNavigation : undefined} remoteCount={machines.length} canCreate={runtimeReady} onOpenTeam={(tab) => openTeam(tab)} teamOpen={!!teamPage} onHire={(projectId) => openTeam('hire', projectId)} onAskCeo={(projectId) => void askCeoToStaff(projectId)} onOpenConversation={(agent, session) => { leavePages(); selectAgent(agent); selectConversation(session) }} onStartInProject={(agent, projectId) => { leavePages(); newSession(agent.id, null, projectId) }} selectedSessionId={sideSessionId ?? selectedSession?.id ?? null} onOpenSubbot={openSideConversation} proDevices={professional && machines.length ? { machines, selected: machineView, onOpen: (machine, bot, sessionId) => setMachineView({ machineId: machine.id, botId: bot.id, sessionId }), onReload: () => void reloadMachines(), onNewProject: (machine, mode) => setMachineAction({ kind: 'project', machineId: machine.id, mode }), onStartChat: (machine, bot) => void startRemoteChat(machine, bot) } : undefined} machines={machines.length && !professional ? <MachineGroups bare={localRemoteSidebar()} machines={machines} selected={machineView} onOpen={(machine, bot) => setMachineView({ machineId: machine.id, botId: bot.id })} onNewProject={(machine) => setMachineAction({ kind: 'project', machineId: machine.id })} onManage={(machine) => setMachineAction({ kind: 'manage', machineId: machine.id })} /> : null} banner={!managerOf(agents) && connection === 'connected' ? <ManagerSetupCard runtimes={runtimes.filter((runtime) => runtimeUsable(runtime))} disabled={connection !== 'connected'} onCreate={createOnboardedBlob} openSignal={ceoSetupSignal} /> : null} agents={agents} projects={projects} sessions={sessions} runtimes={runtimes} runtimeLogos={runtimeLogos} sidebarModel={experiments.sidebarModel} botLock={experiments.botLock} connected={connection === 'connected'} now={now} pinnedIds={pins.favorites ?? []} unreadSessionIds={unreadSessionIds} approvalSessionIds={approvalSessionIds} selectedAgentId={activeSelectedAgent?.id ?? null} onOpenSearch={openQuickSwitcher} actions={{
           onSelect: (agent) => { leavePages(); selectAgent(agent) },
           onCreate: (projectId) => openCreate(projectId),

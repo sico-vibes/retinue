@@ -32,20 +32,44 @@ p.appearance-quiet { margin:0; padding:12px 16px; color:var(--text-2); font-size
 .settings-row:has(> .settings-row-control .font-toggle) .settings-row-copy small { color: var(--text-2); }
 
 /* Settings > Appearance > Themes (owner, 10 December 2026). */
-.theme-pack-list { display: grid; gap: 8px; }
 .theme-pack-intro, .theme-pack-soon { margin: 0; color: var(--text-3); font-size: var(--fs-xs); line-height: 1.5; }
 .theme-pack-soon code { font: var(--fs-xs) var(--font-mono); }
-.theme-pack-card { min-width: 0; padding: 10px 12px; display: flex; align-items: center; gap: 12px; border: 1px solid var(--line); border-radius: var(--corner); background: var(--surface-panel); }
-.theme-pack-card.is-active { border-color: var(--line-strong); background: var(--surface-selected); }
-.theme-pack-swatch { width: 44px; height: 32px; flex: 0 0 auto; display: grid; grid-template-columns: 2fr 1fr; grid-template-rows: 1fr 1fr; gap: 2px; overflow: hidden; border-radius: var(--corner); }
-.theme-pack-swatch span:nth-child(1) { grid-row: 1 / 3; background: #f6f6f7; }
-.theme-pack-swatch span:nth-child(2) { background: #111113; }
-.theme-pack-swatch span:nth-child(3) { background: #e0e0e4; }
-.theme-pack-copy { min-width: 0; flex: 1; display: grid; gap: 2px; }
-.theme-pack-copy strong { display: flex; align-items: center; gap: 8px; color: var(--text-1); font-size: var(--fs-sm); font-weight: 500; }
-.theme-pack-copy small { overflow: hidden; color: var(--text-2); font-size: var(--fs-xs); text-overflow: ellipsis; }
-.theme-pack-copy .theme-pack-author { color: var(--text-3); }
 .theme-pack-tag { padding: 1px 7px; display: inline-flex; align-items: center; gap: 4px; color: var(--text-2); border-radius: var(--corner); background: var(--surface-subtle); font-size: var(--fs-2xs); font-weight: 500; }
-.theme-pack-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; }
-.theme-pack-actions button { display: inline-flex; align-items: center; gap: 5px; }
 .theme-pack-error { margin: 0; color: var(--status-danger-text); font-size: var(--fs-xs); }
+
+/* The theme gallery (owner, 14 December 2026: "I don't like how the theming section look"). */
+.theme-gallery-wrap { display: grid; gap: 12px; }
+.theme-gallery-current { padding: 8px 10px 8px 12px; display: flex; align-items: center; gap: 8px; border-radius: var(--corner); background: var(--surface-subtle); font-size: var(--fs-sm); }
+.theme-gallery-current > span { color: var(--text-3); font-size: var(--fs-xs); }
+.theme-gallery-current > strong { color: var(--text-1); font-weight: 500; }
+.theme-gallery-current > button { margin-left: auto; }
+.theme-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
+.theme-gallery > [role="listitem"] { min-width: 0; display: grid; }
+.theme-card { min-width: 0; display: grid; grid-template-rows: auto 1fr; overflow: hidden; border: 1px solid var(--line); border-radius: var(--corner); background: var(--surface-panel); transition: border-color 140ms ease, transform 140ms ease; }
+.theme-card:hover { border-color: var(--line-strong); }
+.theme-card.is-active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.theme-card-preview { position: relative; aspect-ratio: 16 / 9; padding: 12px 12px 0; display: flex; align-items: flex-end; border: 0; border-bottom: 1px solid var(--line); background: var(--surface-subtle); cursor: pointer; }
+.theme-card-preview:disabled { cursor: default; }
+.theme-card-preview:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tc-window { width: 100%; height: 100%; display: grid; grid-template-columns: 30% 1fr; overflow: hidden; border: 1px solid var(--tc-line); border-bottom: 0; border-radius: var(--tc-corner) var(--tc-corner) 0 0; background: var(--tc-app); box-shadow: 0 6px 18px #0000002e; transition: transform 180ms cubic-bezier(.2, .8, .2, 1); }
+.theme-card-preview:hover:not(:disabled) .tc-window { transform: translateY(-3px); }
+.tc-window i, .tc-window b { display: block; }
+.tc-sidebar { padding: 8px 6px; display: grid; align-content: start; gap: 5px; background: var(--tc-sidebar); border-right: 1px solid var(--tc-line); }
+.tc-sidebar > i { height: 5px; border-radius: 999px; background: var(--tc-text-2); opacity: .55; }
+.tc-sidebar > .tc-face { height: 10px; border-radius: calc(var(--tc-corner) / 2); background: var(--tc-raised); border: 1px solid var(--tc-line); opacity: 1; }
+.tc-sidebar.is-places > b { height: 1px; margin: 2px 0; background: var(--tc-line); }
+.tc-main { padding: 8px; display: grid; grid-template-rows: auto auto auto 1fr; gap: 5px; }
+.tc-bubble { justify-self: end; width: 46%; height: 9px; border-radius: calc(var(--tc-corner) / 1.5); background: var(--tc-raised); border: 1px solid var(--tc-line); }
+.tc-line { width: 78%; height: 4px; border-radius: 999px; background: var(--tc-text); opacity: .7; }
+.tc-line.is-short { width: 52%; opacity: .4; }
+.tc-composer { align-self: end; height: 14px; display: flex; justify-content: flex-end; align-items: center; padding: 0 3px; border-radius: calc(var(--tc-corner) / 1.5); background: var(--tc-raised); border: 1px solid var(--tc-line); }
+.tc-send { width: 8px; height: 8px; border-radius: 999px; background: var(--tc-accent); }
+.theme-card-check { position: absolute; top: 8px; right: 8px; width: 20px; height: 20px; display: grid; place-items: center; color: var(--text-inverse); border-radius: 999px; background: var(--accent); }
+.theme-card-body { min-width: 0; padding: 10px 12px 12px; display: grid; align-content: start; gap: 4px; }
+.theme-card-title { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.theme-card-title strong { color: var(--text-1); font-size: var(--fs-sm); font-weight: 600; }
+.theme-card-description { margin: 0; display: -webkit-box; overflow: hidden; color: var(--text-2); font-size: var(--fs-xs); line-height: 1.45; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.theme-card-actions { margin-top: 6px; min-width: 0; display: flex; align-items: center; gap: 8px; }
+.theme-card-author { min-width: 0; flex: 1 1 auto; overflow: hidden; color: var(--text-3); font-size: var(--fs-2xs); text-overflow: ellipsis; white-space: nowrap; }
+.theme-card-remove { flex: 0 0 auto; width: 28px; height: 28px; padding: 0; display: grid; place-items: center; }
+@media (prefers-reduced-motion: reduce) { .theme-card, .tc-window { transition: none; } .theme-card-preview:hover .tc-window { transform: none; } }
