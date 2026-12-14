@@ -10,6 +10,10 @@ pub use probe_cache::{ProbeCache, ProbeEntry, SpawnCounter};
 // 28 November 2026 (Linux port): the login shell's PATH, merged once at start.
 pub mod shell;
 pub use shell::hydrate_login_shell_path;
+// 14 December 2026: the user's PATH, read again after an install or a refresh,
+// so a CLI that appeared while Retinue runs is found without a relaunch.
+mod path_refresh;
+pub use path_refresh::refresh_user_path;
 use std::{
     collections::BTreeMap,
     env,

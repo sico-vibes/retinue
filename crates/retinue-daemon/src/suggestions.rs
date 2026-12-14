@@ -204,7 +204,9 @@ fn quoted_value(line: &str) -> Option<String> {
 
 /// The five newest commit subjects: "pick up the last change".
 async fn commit_suggestion(folder: &Path) -> Option<Value> {
-    let run = crate::repository::run_git(folder, &["log", &format!("-{COMMITS}"), "--format=%h %s"], 8 * 1024).await;
+    // `--no-show-signature`: with `log.showSignature` set, git adds the signature
+    // verification lines, and "No signature" would read as a subject (T3 Code #29580).
+    let run = crate::repository::run_git(folder, &["log", "--no-show-signature", &format!("-{COMMITS}"), "--format=%h %s"], 8 * 1024).await;
     if !run.ok {
         return None;
     }
@@ -233,4 +235,38 @@ fn agents_suggestion(folder: &Path) -> Option<Value> {
         "prompt": clip(&format!("Read this project's AGENTS.md (\"{heading}\") and tell me the rules I must not break while working here."), MAX_PROMPT_CHARS),
         "source": {"file": "AGENTS.md", "detail": format!("heading: {heading}")},
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    fn git(dir: &Path, args: &[&str]) -> bool {
+        Command::new("git").current_dir(dir).args(args).output().map(|output| output.status.success()).unwrap_or(false)
+    }
+
+    /// `log.showSignature` adds git's verification lines to `git log`, and a line
+    /// reader took "No signature" for a subject (T3 Code #29580).
+    #[tokio::test]
+    async fn a_signed_commit_never_becomes_a_suggestion() {
+        let dir = std::env::temp_dir().join(format!("retinue-suggestions-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(git(&dir, &["init", "-q", "-b", "main"]));
+        assert!(git(&dir, &["config", "user.email", "test@example.com"]));
+        assert!(git(&dir, &["config", "user.name", "Test"]));
+        std::fs::write(dir.join("readme.md"), "hello\n").unwrap();
+        assert!(git(&dir, &["add", "-A"]) && git(&dir, &["commit", "-q", "-m", "Start the project"]));
+        let Some(_key) = crate::git_sign_tests::configure(&dir) else { return };
+        assert!(git(&dir, &["config", "log.showSignature", "true"]));
+        assert!(crate::git_sign_tests::commit(&dir, "signed.txt", "signed\n", "The real change"));
+        let suggestion = commit_suggestion(&dir).await.expect("a commit suggestion");
+        let prompt = suggestion["prompt"].as_str().unwrap();
+        assert!(prompt.contains("The real change"), "{prompt}");
+        assert!(!prompt.contains("No signature") && !prompt.contains("gpg:"), "signature text reached the prompt: {prompt}");
+        // The detail is the newest commit's own line, never a verification line.
+        let detail = suggestion["source"]["detail"].as_str().unwrap();
+        assert!(detail.contains("The real change") && !detail.contains("No signature"), "{}", suggestion["source"]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }
