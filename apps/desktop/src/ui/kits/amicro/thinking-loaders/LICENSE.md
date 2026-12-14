@@ -1,9 +1,9 @@
 # Amicro loaders
 
-The ten marks under `thinking-loaders/` are adapted from Amicro (amicro.dev), Syed Subhan Uddin's
-open-source React micro-interaction registry, read on 11 December 2026:
+The thinking loaders under `thinking-loaders/` are adapted from Amicro (amicro.dev), Syed Subhan Uddin's
+open-source React micro-interaction registry, read on 11 and 14 December 2026:
 
-- `https://github.com/Subhan-code/Amicro--Micro-transitions-` (`registry/ui/loading/*.tsx`)
+- `https://github.com/Subhan-code/Amicro--Micro-transitions-` (`registry/ui/loading/*.tsx`, commit `fa5f8ff`)
 - `https://amicro.dev/loaders`
 
 Licence: **MIT** (below). MIT permits use, copy, modification and redistribution, including in a
@@ -15,10 +15,14 @@ then scaled as one piece to the slot it sits in, with a reduced-motion still pos
 (11 December 2026) re-drew them at 14px and lost their shapes; the faithful port replaced it on 13
 December 2026. No Amicro artwork, fonts or images are copied.
 
-Picks: Pulse Dots, Wave Dots, Bounce Dots, Bar Cascade, Bouncing Lines, Dots Ring, Grid Dots, Ring
-Sweep, Breathe Ring, Pulsating Dots. Upstream files, in the same order: `pulse-dots.tsx`,
-`wave-dots.tsx`, `bounce-dots.tsx`, `bar-cascade.tsx`, `bouncing-lines.tsx`, `dots-ring.tsx`,
-`grid-dots.tsx`, `ring-sweep.tsx`, `breathe-ring.tsx`, `pulsating-dots.tsx`.
+Picks (owner, 14 December 2026), with upstream files: Liquid Dots (`liquid-dots.tsx`), Grid Dots
+(`grid-dots.tsx`), Triple Dots (`triple-dot-spinner.tsx`), Morph Ring (`morph-dot-ring.tsx`), Diamond Grid
+(`diamond-grid.tsx`), Bouncing Square (`bouncing-square.tsx`), Floating Diamonds (`floating-diamonds.tsx`), Flip Square
+(`flip-square.tsx`), Morphing Shape (`morphing-shape.tsx`), Spinning Squares (`spinning-squares.tsx`), Square Grid
+(`square-grid.tsx`), Diamond Spin (`diamond-rotate-spring.tsx`) and Shape Shift (`shape-shift-grid.tsx`). Where Amicro
+animates a layout or paint property (`gap` in Morph Ring, `border-radius` in Morphing Shape and Shape Shift) or uses an
+SVG filter (Liquid Dots' goo), Retinue redraws the same motion with transforms and opacity. Popping Dots is not an
+Amicro loader (it is not on the site); it is Retinue's own drawing.
 
 Change: the marks are Retinue's own CSS (`thinking-loaders.css`), not Amicro's components; sizes,
 timing, colour and the still pose are Retinue's. The runtime dependency is removed.

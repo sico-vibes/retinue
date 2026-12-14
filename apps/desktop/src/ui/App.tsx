@@ -118,6 +118,7 @@ import { AnnotationTray, MAX_ANNOTATIONS, MessageAnnotations, ReplyAnnotator, ty
 import { limitResetTime, limitWaitingUntil } from './usageLimitSend'
 import { appVersion } from '../appRelease'
 import { ConnectionBanner } from './ConnectionBanner'
+import { turnActivityFor } from './turnIndicators'
 import { removeUndoToast, useUndoToasts, useUndoable } from './undo'
 import { messageExcerpt, MessageActions, MessageContextMenu, MessageReactionBadges, originalMessageText, ReplyContextStrip, type ReplyTarget } from './MessageActions'
 import { UsageTip } from './UsageTip'
@@ -3886,9 +3887,9 @@ ${fileReferenceText(sentFile)}` : typed
                 : <ApprovalCard permission={activePermission} step={approvalStep} focusOnMount={approvalFocusOnMount} onReply={(choice, options) => answerPermission(activePermission, choice, options)} />)}
               {!sideSession && lastTurnWasPlan && !latestPlanId && <div className="plan-ready-bar" role="status"><span>Plan mode is on. Approve the plan to let {agentName} start building.</span><button type="button" className="primary-button small" onClick={() => void approvePlan()}>Approve &amp; build</button></div>}
               {latestPlan && !planPinned && <TurnPlan plan={latestPlan.plan} stopped={(!turnLive && latestPlan.live) || latestPlan.earlier} earlier={latestPlan.earlier} />}
-              {selectedSession.state === 'starting' && <div className="working-indicator starting"><WorkingMark label={`Starting ${agentName}…`} timer={false} /></div>}
-              {selectedSession.state === 'working' && !liveGroupItem && <div className="working-indicator"><WorkingMark label={`${agentName} is working`} step={doingNowStep(selectedSession)} /></div>}
-              {waitingDelegation && selectedSession.state !== 'working' && <div className="working-indicator waiting"><WorkingMark label={`Waiting for a free working slot for ${sideAgent?.name ?? agentName}…`} timer={false} /></div>}
+              {selectedSession.state === 'starting' && <div className="working-indicator starting"><WorkingMark label={`Starting ${agentName}…`} timer={false} activity="starting" /></div>}
+              {selectedSession.state === 'working' && !liveGroupItem && <div className="working-indicator"><WorkingMark label={`${agentName} is working`} step={doingNowStep(selectedSession)} activity={turnActivityFor(selectedSession)} turnId={typeof selectedSession.turns?.at(-1)?.id === "string" ? String(selectedSession.turns.at(-1)!.id) : null} /></div>}
+              {waitingDelegation && selectedSession.state !== 'working' && <div className="working-indicator waiting"><WorkingMark label={`Waiting for a free working slot for ${sideAgent?.name ?? agentName}…`} timer={false} activity="waiting" /></div>}
               </div>
             </div>
           </section>

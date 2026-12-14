@@ -505,6 +505,9 @@ export const demoEntries: readonly DemoEntry[] = [
   { id: 'corner-status-error', area: 'Corner status (prototype)', label: 'Corner card: error', url: '/corner-status.html?state=error&style=haze&theme=dark' },
   { id: 'corner-status-light', area: 'Corner status (prototype)', label: 'Corner card: Haze light', url: '/corner-status.html?state=all&style=haze&theme=light' },
   { id: 'corner-status-stone', area: 'Corner status (prototype)', label: 'Corner card: Stone dark', url: '/corner-status.html?state=all&style=stone&theme=dark' },
+  // The dynamic loader, for review (14 December 2026): a scripted turn on the real working line, then all fourteen.
+  { id: 'loader-review', area: 'Appearance', label: 'Dynamic loader: a turn playing, and every loader', url: '/loader-review.html' },
+  { id: 'loader-review-stone-light', area: 'Appearance', label: 'Dynamic loader in Stone, light', url: '/loader-review.html?style=stone&theme=light' },
   // Groups (mock, 14 December 2026): channels of employees, before any real implementation. `groups-mock.html` keeps
   // everything in memory; the plan is docs/research/groups-2026-12-14/README.md.
   { id: 'groups-mock', area: 'Groups (mock)', label: 'A group: mention, @everyone, lead routing', url: '/groups-mock.html' },

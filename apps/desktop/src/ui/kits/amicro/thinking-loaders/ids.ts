@@ -1,21 +1,31 @@
-// The ten thinking loaders (owner, 11 December 2026). Each is a small mark for one agent state,
-// ported from Amicro's MIT loaders at their own sizes and timings (see LICENSE.md), then scaled to
-// the 14px slot beside a status line and inside the 24px chip. Kept free of JSX so tests and the
-// demo registry can list them without loading React or CSS.
-export const THINKING_LOADER_IDS = ['pulse', 'wave', 'bounce', 'bars', 'lines', 'ring', 'grid', 'sweep', 'breathe', 'pulsate'] as const
+// The fourteen thinking loaders (owner, 14 December 2026: "these loaders that you selected are pretty bad", then a list
+// of picks from amicro.dev/loaders). Thirteen are ported from Amicro's MIT loaders at their own sizes and timings (see
+// LICENSE.md); Popping Dots is not on the site, so it is Retinue's own. Each is scaled to its slot as one piece. Kept free
+// of JSX so tests and the demo registry can list them without loading React or CSS.
+export const THINKING_LOADER_IDS = ['liquid', 'popping', 'grid', 'triple', 'morph-ring', 'diamond-grid', 'bouncing-square', 'floating-diamonds', 'flip-square', 'morphing-shape', 'spinning-squares', 'square-grid', 'diamond-spin', 'shape-shift'] as const
 export type ThinkingLoaderId = typeof THINKING_LOADER_IDS[number]
 
 export const THINKING_LOADER_LABELS: Record<ThinkingLoaderId, string> = {
-  pulse: 'Pulse dots',
-  wave: 'Wave dots',
-  bounce: 'Bounce dots',
-  bars: 'Bar cascade',
-  lines: 'Bouncing lines',
-  ring: 'Dots ring',
+  liquid: 'Liquid dots',
+  popping: 'Popping dots',
   grid: 'Grid dots',
-  sweep: 'Ring sweep',
-  breathe: 'Breathe ring',
-  pulsate: 'Pulsating dots',
+  triple: 'Triple dots',
+  'morph-ring': 'Morph ring',
+  'diamond-grid': 'Diamond grid',
+  'bouncing-square': 'Bouncing square',
+  'floating-diamonds': 'Floating diamonds',
+  'flip-square': 'Flip square',
+  'morphing-shape': 'Morphing shape',
+  'spinning-squares': 'Spinning squares',
+  'square-grid': 'Square grid',
+  'diamond-spin': 'Diamond spin',
+  'shape-shift': 'Shape shift',
+}
+
+/** How many pieces each mark draws. */
+export const THINKING_LOADER_PIECES: Record<ThinkingLoaderId, number> = {
+  liquid: 3, popping: 3, grid: 9, triple: 3, 'morph-ring': 4, 'diamond-grid': 4, 'bouncing-square': 2, 'floating-diamonds': 3,
+  'flip-square': 1, 'morphing-shape': 2, 'spinning-squares': 2, 'square-grid': 4, 'diamond-spin': 1, 'shape-shift': 8,
 }
 
 export function isThinkingLoaderId(value: unknown): value is ThinkingLoaderId {

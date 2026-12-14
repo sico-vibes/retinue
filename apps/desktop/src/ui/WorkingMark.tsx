@@ -10,23 +10,23 @@ import LatticeLoader from './reactbits/LatticeLoader'
 import './reactbits/LatticeLoader.css'
 import { useThemeStyle } from '../blob/retinue'
 import type { DoingKind } from './doingNow'
-import { useThemePacks } from './themePacks'
 import { useThinkingLoaderPool, useThinkingLoaders } from './thinkingPrefs'
-import { thinkingLoaderFor } from './turnIndicators'
+import { thinkingLoaderFor, type TurnActivity } from './turnIndicators'
 import { ThinkingLoader } from './kits/amicro/thinking-loaders/ThinkingLoaders'
 import './workingMark.css'
 
 // Owner, 13 December 2026: "the new thinking loaders don't show up". They were only in the composer's status pill;
 // under an installed theme the working line in the conversation wears the same loader in place of the lattice's
 // dots, following what the agent is doing or, on Random each prompt, one mark for the whole turn.
-export function WorkingMark({ label, timer = true, compact = false, step = null, turnId = null }: { label: string; timer?: boolean; compact?: boolean; step?: { kind: DoingKind; label: string } | null; turnId?: string | null }) {
+export function WorkingMark({ label, timer = true, compact = false, step = null, turnId = null, activity = null }: { label: string; timer?: boolean; compact?: boolean; step?: { kind: DoingKind; label: string } | null; turnId?: string | null; activity?: TurnActivity | null }) {
   const style = useThemeStyle()
-  const { active } = useThemePacks()
   const mode = useThinkingLoaders()
   useThinkingLoaderPool()
-  const loader = active ? thinkingLoaderFor(mode, step?.kind ?? 'working', turnId) : null
+  // Owner, 14 December 2026: "I also don't see the loaders still". The working line wears its loader in every look now,
+  // not only under an installed theme; the lattice's dots stay as the still fallback when the setting is Off.
+  const loader = thinkingLoaderFor(mode, step?.kind ?? activity ?? 'working', turnId)
   return <span className={`working-step${step ? ' is-doing' : ''}${loader ? ' has-loader' : ''}`} data-kind={step?.kind}>
-    {loader && <ThinkingLoader id={loader} className="working-loader" />}
+    {loader && <ThinkingLoader key={loader} id={loader} className="working-loader is-swapping" />}
     <LatticeLoader className="working-mark" label={step ? step.label : label} pattern="arrow" grid={3} shape={style === 'stone' ? 'round' : 'square'} cellSize={compact ? 3 : 4} gap={compact ? 1 : 1.5} fontSize={compact ? 12 : 13} showTimer={timer} />
   </span>
 }
