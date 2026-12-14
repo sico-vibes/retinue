@@ -1,8 +1,8 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "67c8fc2a",
-  "documentCount": 577,
+  "revision": "d7f2d33d",
+  "documentCount": 578,
   "assets": [
     {
       "source": "scripts/docs-library.mjs",
@@ -11964,6 +11964,141 @@
         {
           "id": "8-open-items-in-the-order-they-would-bite",
           "text": "8. Open items, in the order they would bite",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/self-healing-2026-12-14",
+      "source": "docs/research/self-healing-2026-12-14.md",
+      "title": "Self-healing and recovery: what other agent desktops do, and what Retinue should adopt",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "93fec17a986acbb6f62f5b75c6e45bb9daace074722bc9fbb494038a541e4a58",
+      "headings": [
+        {
+          "id": "0-short-answer",
+          "text": "0. Short answer",
+          "level": 2
+        },
+        {
+          "id": "1-how-the-others-do-it",
+          "text": "1. How the others do it",
+          "level": 2
+        },
+        {
+          "id": "11-the-shared-idea-a-typed-failure-plus-a-record-of-what-was-done-about-it",
+          "text": "1.1 The shared idea: a typed failure, plus a record of what was done about it",
+          "level": 3
+        },
+        {
+          "id": "12-a-provider-process-that-crashes-or-hangs-mid-turn",
+          "text": "1.2 A provider process that crashes or hangs mid-turn",
+          "level": 3
+        },
+        {
+          "id": "13-a-lost-connection-to-the-provider-and-to-their-own-backend",
+          "text": "1.3 A lost connection: to the provider, and to their own backend",
+          "level": 3
+        },
+        {
+          "id": "14-a-turn-stuck-working-forever",
+          "text": "1.4 A turn stuck \"working\" forever",
+          "level": 3
+        },
+        {
+          "id": "15-rate-limits-overload-and-switching-account-or-model",
+          "text": "1.5 Rate limits, overload, and switching account or model",
+          "level": 3
+        },
+        {
+          "id": "16-a-corrupted-or-missing-session",
+          "text": "1.6 A corrupted or missing session",
+          "level": 3
+        },
+        {
+          "id": "17-a-daemon-or-backend-crash-and-how-the-ui-reconnects",
+          "text": "1.7 A daemon or backend crash, and how the UI reconnects",
+          "level": 3
+        },
+        {
+          "id": "18-how-each-tells-the-person-what-happened",
+          "text": "1.8 How each tells the person what happened",
+          "level": 3
+        },
+        {
+          "id": "2-retinue-today-mapped-against-those",
+          "text": "2. Retinue today, mapped against those",
+          "level": 2
+        },
+        {
+          "id": "21-where-it-already-recovers-and-should-be-left-alone",
+          "text": "2.1 Where it already recovers (and should be left alone)",
+          "level": 3
+        },
+        {
+          "id": "22-where-it-only-shows-an-error",
+          "text": "2.2 Where it only shows an error",
+          "level": 3
+        },
+        {
+          "id": "23-where-it-can-get-stuck",
+          "text": "2.3 Where it can get stuck",
+          "level": 3
+        },
+        {
+          "id": "3-design-ask-the-ceo-when-the-ceo-cannot-help",
+          "text": "3. Design: \"Ask the CEO\" when the CEO cannot help",
+          "level": 2
+        },
+        {
+          "id": "31-detect-that-the-ceo-is-the-wrong-troubleshooter",
+          "text": "3.1 Detect that the CEO is the wrong troubleshooter",
+          "level": 3
+        },
+        {
+          "id": "32-offer-the-alternatives-in-this-order",
+          "text": "3.2 Offer the alternatives, in this order",
+          "level": 3
+        },
+        {
+          "id": "33-the-picture-the-troubleshooter-gets",
+          "text": "3.3 The picture the troubleshooter gets",
+          "level": 3
+        },
+        {
+          "id": "34-the-tools-to-fix-it-and-whose-rules-apply",
+          "text": "3.4 The tools to fix it, and whose rules apply",
+          "level": 3
+        },
+        {
+          "id": "35-what-the-owner-sees",
+          "text": "3.5 What the owner sees",
+          "level": 3
+        },
+        {
+          "id": "36-copy-error-details-the-exact-format",
+          "text": "3.6 \"Copy error details\": the exact format",
+          "level": 3
+        },
+        {
+          "id": "4-telemetry-which-error-fields-may-be-reported-and-why-they-are-content-free",
+          "text": "4. Telemetry: which error fields may be reported, and why they are content-free",
+          "level": 2
+        },
+        {
+          "id": "5-ranked-list-of-changes",
+          "text": "5. Ranked list of changes",
+          "level": 2
+        },
+        {
+          "id": "6-what-was-not-verified",
+          "text": "6. What was not verified",
+          "level": 2
+        },
+        {
+          "id": "7-sources",
+          "text": "7. Sources",
           "level": 2
         }
       ]
