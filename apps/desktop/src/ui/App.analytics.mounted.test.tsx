@@ -216,15 +216,18 @@ describe('sidebar usage analytics', () => {
     expect(view.host.querySelector('[role="progressbar"][aria-label="Context window used"]')?.getAttribute('aria-valuenow')).toBe('50')
     expect(view.host.querySelector('.context-window-ring-value')?.getAttribute('stroke-dasharray')).toBeTruthy()
     expect(view.host.querySelector('.context-window-center')).toBeNull()
-    // One line at the foot of the sidebar: the limit closest to running out, among current readings.
+    // One line at the foot of the sidebar: the open employee's own coding agent, in both modes (owner, 14 December
+    // 2026: "it shows me now the codex usage, but when I click on an employee that is assigned as open code, this should
+    // dynamically … change"). The employee open here runs on Claude Code, so Codex's tighter 38% is not the one shown.
     expect(view.host.querySelector('.quota-bar')).toBeNull()
     const row = view.host.querySelector<HTMLButtonElement>('.sidebar-usage')
     // It reads "left" by default, as the Usage panel does; the tone stays on used.
-    expect(row?.textContent).toContain('38%')
-    expect(row?.getAttribute('aria-label')).toContain('Codex: Session 38% left')
+    expect(row?.textContent).toContain('90%')
+    expect(row?.getAttribute('aria-label')).toContain('Claude Code')
+    expect(row?.getAttribute('aria-label')).toContain('Session 90% left')
     expect(row?.querySelector('.provider-logo')?.getAttribute('aria-hidden')).toBe('true')
     // The split ring (13 December 2026): the session arc's dash offset is the share left empty.
-    expect((row?.querySelector('.usage-ring-value') as SVGPathElement | null)?.style.strokeDashoffset).toBe('62')
+    expect((row?.querySelector('.usage-ring-value') as SVGPathElement | null)?.style.strokeDashoffset).toBe('10')
     // One panel with every provider's limits; nothing behind hover or a mode.
     await click(row)
     await view.settle()
