@@ -4,6 +4,17 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-13 · UI · A "port" of a component library must keep its geometry; and `data-dm` brings designme's resets
+- **Symptom:** the owner asked "those loaders are not from the library I sent?". The Amicro thinking loaders showed square dots and Ring Sweep drew as a U.
+- **Root cause:** the first port (11 December 2026) re-drew each loader at the 14px slot (2-3px dots, 1.5px bars), so dots rasterised square and the ring lost its arc. The span also carried `data-dm`, and `kits/designme/designme.css` gives every `[data-dm] *` square corners with `!important`.
+- **Fix (branch `ui/polish-dec13`):** `kits/amicro/thinking-loaders/thinking-loaders.css` draws each loader at Amicro's own Tailwind sizes, gaps, keyframes and timings (read from `registry/ui/loading/*.tsx`), then scales the drawing as one piece with `--dm-tl-size` / `--dm-tl-n`. The `data-dm` marker is gone from `ThinkingLoader`.
+- **Avoid:** before porting, fetch the upstream source and copy its numbers. Draw at native size and scale with a transform, never shrink the geometry. Compare with the library's own page in a screenshot. Only designme components carry `data-dm`.
+- **Also:** Vite can inject an empty `<style>` when a CSS file is rewritten in one go (heredoc). If a stylesheet "doesn't apply", check `style[data-vite-dev-id]` length and touch the file.
+
+## 2026-12-13 · UI · Usage meters are the split ring; in Haze the sidebar usage has its own grid row
+- **Change:** `UsageRing.tsx` is an SVG ring with session on the top arc and weekly on the bottom (one window gives a full ring), the provider logo inside, `pathLength=100` and a dash offset of 100 minus the shown share. It is used in the sidebar foot (`SidebarUsage.tsx`) and on the Usage page's Plan limits (`ProviderLimits ring`). Tests read `.usage-ring-value` `strokeDashoffset`, not a bar width.
+- **Layout:** Haze's sidebar grid (`themes/haze-zephium.css`) puts usage on row 3 across all columns, with settings, divider and Remote on row 4. Squeezed into one 131px column, the lines cut off. In other looks `.sidebar-usage-root:has(.foot-row.ring)` keeps 8px above the footer divider (the "Gemini weekly touches the divider" report).
+
 ## 2026-12-12 · UI · A demo of a remembered display choice must take its state from the URL
 
 - **What:** `ui/usageDisplay.ts` remembers "% left / % used" in `localStorage`, shared by every window and preview tab. A demo that clicked the toggle would leak into the next scenario on the same origin, so a "left" route could open showing "used".

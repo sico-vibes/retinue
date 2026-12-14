@@ -1,0 +1,15 @@
+/* Settings › Appearance › Thinking indicator: every loader, moving (ThemePackSettings.tsx LoaderGallery). */
+.loader-gallery-wrap { display: grid; gap: 10px; padding: 4px 16px 14px; }
+.loader-gallery-wrap > .settings-row-note { margin: 0; padding: 0; }
+.loader-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
+.loader-gallery-tile { width: 100%; min-height: 84px; display: grid; justify-items: start; align-content: start; gap: 4px; padding: 12px; border: 1px solid var(--line-soft); border-radius: var(--corner); background: var(--surface-subtle); color: var(--text-1); font: inherit; text-align: left; transition: border-color .15s, background-color .15s, opacity .15s; }
+button.loader-gallery-tile { cursor: pointer; }
+button.loader-gallery-tile:hover:not(:disabled) { border-color: var(--line-strong); }
+button.loader-gallery-tile:focus-visible { outline: 2px solid var(--accent, var(--text-1)); outline-offset: 2px; }
+.loader-gallery.is-pool .loader-gallery-tile:not(.is-kept) { opacity: .5; background: transparent; }
+.loader-gallery.is-pool .loader-gallery-tile.is-kept { border-color: color-mix(in oklab, var(--accent, var(--text-1)) 55%, var(--line-soft)); }
+button.loader-gallery-tile:disabled { cursor: default; }
+.loader-gallery-mark { width: 100%; height: 48px; margin-bottom: 6px; display: flex; align-items: center; justify-content: center; border-radius: var(--corner); background: color-mix(in oklab, var(--text-1) 4%, transparent); color: var(--text-1); }
+.loader-gallery-mark .dm-tl { --dm-tl-size: 34; }
+.loader-gallery-name { font-size: var(--fs-sm); font-weight: 500; }
+.loader-gallery-meta { color: var(--text-3); font-size: var(--fs-xs, 11px); }

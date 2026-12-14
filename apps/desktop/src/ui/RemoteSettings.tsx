@@ -12,6 +12,7 @@ import { useEntityNoun } from './vocabulary'
 import { NativeAccountGroup, NativeAddresses, NativeConnectivityGroup, NativePortRow, RemoteMethodSwitch } from './NativeRemote'
 import './remoteSettings.css'
 import { EmptyState } from './EmptyState'
+import { SettingsSkeleton } from './SettingsSkeleton'
 
 const TIER_LABEL: Record<RemoteTier, string> = { viewer: 'View only', chat: 'Chat', operator: 'Chat and approve' }
 const TIER_HINT: Record<RemoteTier, string> = {
@@ -139,7 +140,7 @@ export function RemoteSettings({ onOpenPower }: { onOpenPower?: () => void }) {
   const approvalsOn = state.security.approvalsFromRemote
   const tierOptions = useMemo(() => REMOTE_TIERS.filter((tier) => tier !== 'operator' || approvalsOn).map((tier) => ({ value: tier, label: TIER_LABEL[tier] })), [approvalsOn])
 
-  if (state.available === null) return <p className="settings-loading">Loading Remote…</p>
+  if (state.available === null) return <SettingsSkeleton label="Loading Remote" />
 
   const intro = <div className="remote-hero">
     <span className={`remote-hero-art${on && status?.link === 'online' ? ' live' : ''}`} aria-hidden="true"><Monitor size={18} /><i /><Smartphone size={16} /></span>

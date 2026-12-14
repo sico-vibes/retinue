@@ -1,0 +1,15 @@
+/* The usage ring (UsageRing.tsx). Arcs use pathLength 100, so the dash offset is the share left empty. */
+.usage-ring { position: relative; flex: none; display: inline-grid; place-items: center; }
+.usage-ring svg { position: absolute; inset: 0; overflow: visible; }
+.usage-ring path { fill: none; stroke-linecap: round; }
+.usage-ring-track { stroke: color-mix(in srgb, var(--text-1) 13%, transparent); }
+.usage-ring-value { stroke: var(--text-2); stroke-dasharray: 100 100; transition: stroke-dashoffset 700ms cubic-bezier(.2, .7, .2, 1), stroke 220ms ease; animation: usage-ring-in 900ms cubic-bezier(.2, .7, .2, 1) both; }
+.usage-ring-value.tone-normal { stroke: var(--status-success, var(--text-2)); }
+.usage-ring-value.tone-warning { stroke: var(--status-working, var(--warning)); }
+.usage-ring-value.tone-critical { stroke: var(--status-danger, var(--bad)); }
+.usage-ring-value.is-empty { opacity: 0; }
+@keyframes usage-ring-in { from { stroke-dashoffset: 100; } }
+.usage-ring-logo { position: relative; display: grid; place-items: center; color: var(--text-1); }
+@media (prefers-reduced-motion: reduce) {
+  .usage-ring-value { transition: none; animation: none; }
+}

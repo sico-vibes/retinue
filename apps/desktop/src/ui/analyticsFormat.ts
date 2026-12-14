@@ -78,6 +78,7 @@ export function buildAnalyticsRequest(args: {
   now?: Date
   timeZone?: string
   projectPath?: string | null
+  projectId?: string | null
   agentId?: string | null
 }): UsageAnalyticsRequest {
   const timeZone = args.timeZone ?? resolvedTimeZone()
@@ -85,6 +86,8 @@ export function buildAnalyticsRequest(args: {
   const request: UsageAnalyticsRequest = { from: window.from, to: window.to, bucket: args.bucket, tz: timeZone }
   const projectPath = args.projectPath?.trim()
   if (projectPath) request.projectPath = projectPath
+  const projectId = args.projectId?.trim()
+  if (projectId) request.projectId = projectId
   const agentId = args.agentId?.trim()
   if (agentId) request.agentId = agentId
   return request

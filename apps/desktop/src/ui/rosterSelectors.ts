@@ -368,12 +368,25 @@ export interface AnalyticsProjectChoice {
   key: string
   path: string
   label: string
+  /** The registered project, when the conversations carry one; it covers their task worktrees too. */
+  projectId?: string
 }
 
 /** Projects for the analytics filter. Representative `path` is the newest stored string, not the grouping key. */
 export function analyticsProjectChoices(sessions: readonly Session[] | null | undefined): AnalyticsProjectChoice[] {
+  // Owner, 13 December 2026: the filter lists projects, not each task worktree's folder. A conversation
+  // stamped with a registered project groups under it; an older one without a stamp keeps its folder.
+  const registered = new Map<string, { key: string; projectId: string; label: string; newest: string }>()
   const buckets = new Map<string, { key: string; path: string; newest: string; id: string }>()
   for (const session of sessions ?? []) {
+    if (session.projectId) {
+      const key = `project:${session.projectId}`
+      const newest = session.updatedAt ?? ''
+      const existing = registered.get(key)
+      const label = session.projectName?.trim() || existing?.label || projectFolderName(session.projectPath ?? '')
+      if (!existing || newest.localeCompare(existing.newest) > 0) registered.set(key, { key, projectId: session.projectId, label, newest })
+      continue
+    }
     const key = projectKey(session.projectPath)
     if (!key) continue
     const newest = session.updatedAt ?? ''
@@ -384,7 +397,11 @@ export function analyticsProjectChoices(sessions: readonly Session[] | null | un
   }
   const named = [...buckets.values()].sort((left, right) => right.newest.localeCompare(left.newest) || left.key.localeCompare(right.key) || left.path.localeCompare(right.path))
   const labels = disambiguateLabels(named.map((bucket) => ({ path: bucket.path })))
-  return named.map((bucket, index) => ({ key: bucket.key, path: bucket.path, label: labels[index] ?? projectFolderName(bucket.path) }))
+  const projects = [...registered.values()].sort((left, right) => right.newest.localeCompare(left.newest) || left.label.localeCompare(right.label))
+  return [
+    ...projects.map((project) => ({ key: project.key, path: '', label: project.label, projectId: project.projectId })),
+    ...named.map((bucket, index) => ({ key: bucket.key, path: bucket.path, label: labels[index] ?? projectFolderName(bucket.path) })),
+  ]
 }
 
 export interface RecentProject {

@@ -1,7 +1,7 @@
 //! Desktop-only registration of the stable, token-free Retinue MCP command.
 
 use super::*;
-use retinue_runtime::ResolvedCommand;
+use retinue_runtime::{strip_utf8_bom, ResolvedCommand};
 use std::{fs, io, ops::Range, process::Stdio};
 
 const OWNERSHIP: &str = "mcp.external.clients";
@@ -275,7 +275,7 @@ fn read_config_bytes(path: &Path, jsonc: bool) -> Result<(Option<Vec<u8>>, Value
         Err(_) => return Err(()),
     };
     let value = if let Some(bytes) = &original {
-        let body = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+        let body = strip_utf8_bom(bytes);
         let parsed = if jsonc { strip_jsonc(body) } else { body.to_vec() };
         serde_json::from_slice::<Value>(&parsed).map_err(|_| ())?
     } else {

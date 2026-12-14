@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
-import { ProviderLogo } from './providerBrand'
 import { usePopoverDismiss } from './ComposerControls'
-import { LimitMeter, UsagePanel } from './QuotaBar'
+import { UsagePanel } from './QuotaBar'
+import { UsageRing } from './UsageRing'
 import { useUsageDisplay } from './usageDisplay'
-import { mostPressingWindow, quotaRows, quotaTone, resetIn, type QuotaAccount, type QuotaProviderRow, type QuotaWindowRow } from './quotaModel'
+import { mostPressingWindow, quotaRows, quotaTone, resetIn, stackedWindows, type QuotaAccount, type QuotaProviderRow, type QuotaWindowRow } from './quotaModel'
 import './sidebarUsage.css'
 
 /** Current, accurate readings only: stale readings and failed checks are left out of the glance. */
@@ -16,13 +16,8 @@ export function currentReadings(rows: QuotaProviderRow[]): QuotaProviderRow[] {
  * across every coding agent. Clicking it opens the Usage panel with the rest.
  * With no reading it renders nothing.
  */
-/** The two windows worth showing for a provider: the 5-hour session and the weekly limit when it reports them, else its first two. */
-export function stackedWindows(row: QuotaProviderRow): QuotaWindowRow[] {
-  const session = row.windows.find((item) => item.short === '5h')
-  const weekly = row.windows.find((item) => item.short === 'wk')
-  const picked = [session, weekly].filter((item): item is QuotaWindowRow => !!item)
-  return picked.length ? picked : row.windows.slice(0, 2)
-}
+export { stackedWindows } from './quotaModel'
+
 
 export function SidebarUsage({ provider, accountId, quotas, accounts = [], refreshing, onRefresh, onOpenDetails, onTurnOn }: { /** Professional mode: the provider of the conversation open now. Its 5-hour and weekly limits are shown instead of the one closest to running out. */ provider?: string | null; /** The bot's named account, when it has one. */ accountId?: string | null; quotas: Record<string, unknown>[]; accounts?: readonly QuotaAccount[]; refreshing: boolean; onRefresh: () => void; onOpenDetails: () => void; onTurnOn?: () => void }) {
   const [now, setNow] = useState(() => Date.now())
@@ -58,16 +53,23 @@ export function SidebarUsage({ provider, accountId, quotas, accounts = [], refre
     // that line so it can never run past the top of a short window.
     setPanelAt(rect ? { position: 'fixed', left: rect.left, bottom: window.innerHeight - rect.top + 6, maxHeight: Math.max(240, rect.top - 18), transformOrigin: 'bottom left' } : {})
   }
+  // Owner, 13 December 2026: the sidebar's usage is a ring split in two (session on top, weekly below) with the
+  // provider's logo in the middle, and the two readings beside it. A provider with one window gets a whole ring.
+  // Monthly and the rest wait in the panel this opens.
+  const shown = stacked ?? stackedWindows(row)
+  const shortName = (item: QuotaWindowRow) => item.short === '5h' ? 'Session' : item.short === 'wk' ? 'Weekly' : (item.label.split(' · ').at(-1) ?? item.label)
   return <div ref={rootRef} className="sidebar-usage-root">
-    {stacked ? <button ref={triggerRef} type="button" className="sidebar-usage foot-row stacked" onClick={toggle} aria-haspopup="dialog" aria-expanded={panelAt !== null} aria-label={`${row.name}${row.accountLabel ? ` (${row.accountLabel})` : ''}: ${stacked.map((item) => `${item.label} ${value(item)}% ${word}`).join(', ')}. Open usage`} title={summary} data-tour="usage">
-      <span className="foot-row-icon"><ProviderLogo provider={row.provider} size={16} /></span>
-      <span className="usage-lines">{stacked.map((item) => <span key={item.key} className="usage-line"><em>{item.short}</em><LimitMeter percent={item.usedPercent} fill={value(item)} /><b className={`sidebar-usage-value tone-${quotaTone(item.usedPercent)}`}>{value(item)}%</b></span>)}</span>
-    </button> : <button ref={triggerRef} type="button" className="sidebar-usage foot-row" onClick={toggle} aria-haspopup="dialog" aria-expanded={panelAt !== null} aria-label={`${summary}. Open usage`} title={summary} data-tour="usage">
-      <span className="foot-row-icon"><ProviderLogo provider={row.provider} size={14} /></span>
-      <span className="foot-row-label">{reading.label}</span>
-      <LimitMeter percent={reading.usedPercent} fill={value(reading)} />
-      <b className={`sidebar-usage-value tone-${quotaTone(reading.usedPercent)}`}>{value(reading)}%</b>
-    </button>}
+    <button ref={triggerRef} type="button" className="sidebar-usage foot-row ring" onClick={toggle} aria-haspopup="dialog" aria-expanded={panelAt !== null} aria-label={`${row.name}${row.accountLabel ? ` (${row.accountLabel})` : ''}: ${shown.map((item) => `${shortName(item)} ${value(item)}% ${word}`).join(', ')}. Open usage`} title={summary} data-tour="usage">
+      <UsageRing provider={row.provider} windows={shown} fill={value} size={40} />
+      <span className="usage-ring-lines">{shown.map((item) => {
+        const left = resetIn(item.resetsAt, now)
+        return <span key={item.key} className="usage-ring-line">
+          <em>{shortName(item)}</em>
+          <b className={`sidebar-usage-value tone-${quotaTone(item.usedPercent)}`}>{value(item)}%</b><small className="usage-ring-word">{word}</small>
+          {left && <span className="usage-ring-reset">{left}</span>}
+        </span>
+      })}</span>
+    </button>
     {panelAt && <UsagePanel rows={rows} refreshing={refreshing} onRefresh={onRefresh} onRefreshQuota={onRefresh} style={panelAt} onOpenDetails={() => { close(false); onOpenDetails() }} onTurnOn={onTurnOn ? () => { close(false); onTurnOn() } : undefined} />}
   </div>
 }

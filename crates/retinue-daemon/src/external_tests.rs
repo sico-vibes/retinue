@@ -435,6 +435,25 @@ async fn external_wait_for_turn_returns_reply_and_metrics() {
     let _ = std::fs::remove_dir_all(&c.dir);
 }
 
+/// Function tests, 13 December 2026: the reply and the metrics of one answer belong to the same
+/// turn, the newest, even when the wait began while the message was still queued.
+#[tokio::test]
+async fn wait_for_turn_reports_the_reply_and_metrics_of_one_turn() {
+    let c = fixture("chat", false).await;
+    let st = &c.st;
+    let (_, sent) = tool(st, "send_message", json!({"botId": c.agent, "text": "First question", "newConversation": true})).await;
+    let session = sent["sessionId"].as_str().unwrap().to_owned();
+    let (_, first) = tool(st, "wait_for_turn", json!({"sessionId": session, "timeoutSecs": 10})).await;
+    assert!(first["reply"].as_str().unwrap().contains("handled: First question"), "{first}");
+    let (error, again) = tool(st, "send_message", json!({"sessionId": session, "text": "Second question"})).await;
+    assert!(!error, "{again}");
+    let (_, second) = tool(st, "wait_for_turn", json!({"sessionId": session, "timeoutSecs": 10})).await;
+    assert!(second["reply"].as_str().unwrap().contains("handled: Second question"), "{second}");
+    assert_eq!(second["turnId"], second["metrics"]["turnId"], "{second}");
+    assert_ne!(second["turnId"], first["turnId"], "{second}");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
 #[tokio::test]
 async fn failed_turn_shows_its_error_in_wait_for_turn_read_conversation_and_turn_metrics() {
     let c = fixture_with("chat", Arc::new(FailAdapter)).await;
@@ -789,6 +808,30 @@ async fn update_bot_changes_name_model_effort_and_role() {
     let (error, _) = tool(st, "update_bot", json!({"botId": c.agent, "name": "Half", "role": "x".repeat(41)})).await;
     assert!(error);
     assert_eq!(st.db.agent_get(&c.agent).unwrap()["name"], "Scout Two");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+/// Function test cases 31 and 32 (13 December 2026): an unknown model or an unlisted effort
+/// is refused and changes nothing, instead of being stored or silently cleared.
+#[tokio::test]
+async fn update_bot_refuses_a_model_or_effort_the_catalog_does_not_list() {
+    let c = fixture("operator", false).await;
+    let st = &c.st;
+    let runtime = st.runtimes.read().await.iter().find(|runtime| runtime["id"] == "ext-rt").cloned().unwrap();
+    crate::catalog::seed(st, &runtime, json!({"validated": true, "fallback": false, "provider": "codex", "models": [
+        {"id": "gpt-real", "supportedThinking": ["low", "high"]},
+        {"id": "gpt-plain", "supportedThinking": []}
+    ]}));
+    let (error, bot) = tool(st, "update_bot", json!({"botId": c.agent, "model": "gpt-real", "effort": "low"})).await;
+    assert!(!error, "{bot}");
+    let (error, message) = tool(st, "update_bot", json!({"botId": c.agent, "model": "gpt-nonexistent"})).await;
+    assert!(error && message.as_str().unwrap().contains("not a model"), "{message}");
+    let (error, message) = tool(st, "update_bot", json!({"botId": c.agent, "effort": "ultra"})).await;
+    assert!(error && message.as_str().unwrap().contains("low, high"), "{message}");
+    let stored = st.db.agent_get(&c.agent).unwrap();
+    assert_eq!((stored["model"].as_str(), stored["thinking"].as_str()), (Some("gpt-real"), Some("low")), "nothing changed");
+    let (error, message) = tool(st, "update_bot", json!({"botId": c.agent, "model": "gpt-plain", "effort": "high"})).await;
+    assert!(error && message.as_str().unwrap().contains("no effort levels"), "{message}");
     let _ = std::fs::remove_dir_all(&c.dir);
 }
 

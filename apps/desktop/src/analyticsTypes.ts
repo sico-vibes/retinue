@@ -75,5 +75,6 @@ export interface UsageAnalyticsRequest {
   bucket: AnalyticsBucket
   tz: string
   projectPath?: string
+  projectId?: string
   agentId?: string
 }

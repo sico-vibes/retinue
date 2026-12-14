@@ -159,7 +159,8 @@ describe('updates settings', () => {
     await view.settle()
     expect(view.host.querySelector('[data-update-status]')?.textContent).toBe(UP_TO_DATE_MESSAGE)
     expect(view.host.querySelector<HTMLButtonElement>('[data-update-check]')!.disabled).toBe(false)
-    expect(view.host.querySelector('[data-update-check]')?.textContent).toBe('Check now')
+    // Owner, 13 December 2026: the button says what the check found, and clicking it checks again.
+    expect(view.host.querySelector('[data-update-check]')?.textContent).toBe('Up to date')
   })
 
   it('shows an available release with its version, date, and notes', async () => {

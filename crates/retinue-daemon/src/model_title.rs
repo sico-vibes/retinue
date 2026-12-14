@@ -24,7 +24,9 @@
 //!   and a provider title (`data.titleSource = 'provider'`) win, and a side
 //!   conversation is never retitled. `conversations.autoTitle` off means no
 //!   call at all.
-//! - Only the first reply of a conversation can do this, once.
+//! - Only the first reply of a conversation can do this, once. A provider's
+//!   notice in place of a reply (a quota or usage limit) is not a reply: it gets
+//!   no title and does not use up the chance. A failed request is retried once.
 //! - Nothing here logs the prompt, the reply or the title. The generated title is
 //!   plain text, at most 48 characters, like the rule title.
 
@@ -74,10 +76,49 @@ impl Plan {
 pub async fn after_turn(st: &AppState, session: &str, turn: &str) {
     let Some(plan) = prepare(st, session, turn).await else { return; };
     let st = st.clone();
+    let (session, turn) = (session.to_owned(), turn.to_owned());
     tokio::spawn(async move {
-        let Some((answer, _usage)) = follow_up::answer_with(&st, &plan.ask, TIMEOUT).await else { return; };
-        apply(&st, &plan, &answer).await;
+        // One retry after a pause: a one-shot that fails (a busy machine, a rate-limited cheap
+        // model) used to leave the raw prompt as the title for good (function tests, 13 December
+        // 2026). The retry asks `prepare` again, so a rename in the meantime still wins.
+        let answer = match follow_up::answer_with(&st, &plan.ask, TIMEOUT).await {
+            Some((answer, _)) => Some((plan, answer)),
+            None => {
+                tokio::time::sleep(RETRY_AFTER).await;
+                match prepare(&st, &session, &turn).await {
+                    Some(again) => follow_up::answer_with(&st, &again.ask, TIMEOUT).await.map(|(answer, _)| (again, answer)),
+                    None => None,
+                }
+            }
+        };
+        if let Some((plan, answer)) = answer { apply(&st, &plan, &answer).await; }
     });
+}
+
+/// The pause before the one retry of a failed title request.
+const RETRY_AFTER: Duration = Duration::from_secs(15);
+
+/// A provider's own notice in place of a reply: a usage limit, a quota, a rate limit. It says
+/// nothing about the conversation, so it neither gets a title nor counts as the first reply
+/// (Antigravity's "⚠ Individual quota reached…" was titled "Frontend Engineer Instructions
+/// Initialization" and then blocked every later title; 13 December 2026).
+pub(crate) fn is_provider_notice(reply: &str) -> bool {
+    let text = reply.trim();
+    if text.is_empty() { return true; }
+    if text.chars().count() > 400 { return false; }
+    let lower = text.to_lowercase();
+    text.starts_with('⚠')
+        || ["quota reached", "quota exceeded", "usage limit", "rate limit", "limit reached", "upgrade your subscription", "out of credits"].iter().any(|phrase| lower.contains(phrase))
+}
+
+/// Whether an earlier turn of this conversation already had a real reply (not a notice).
+fn replied_before(st: &AppState, session: &str, turn: &str) -> Option<bool> {
+    let detail = st.db.session_detail(session).ok()?;
+    let messages = detail["messages"].as_array()?;
+    Some(messages.iter().any(|message| {
+        message["role"] == "assistant" && message["turnId"].as_str() != Some(turn)
+            && !is_provider_notice(message["content"].as_str().unwrap_or(""))
+    }))
 }
 
 /// Whether a model title may replace the stored one now, and the request to ask.
@@ -92,12 +133,13 @@ pub(crate) async fn prepare(st: &AppState, session: &str, turn: &str) -> Option<
     // `titleOverride`, and the storage write refuses it as well.
     if brief["titleOverride"].is_string() { return None; }
     if brief["titleSource"].as_str() != Some("rule") { return None; }
-    if st.db.session_replied_before(session, turn).ok()? { return None; }
+    if replied_before(st, session, turn)? { return None; }
     let user = st.db.turn_user_text(session, turn).ok().flatten()?;
     // An image-only first message says nothing a title could be written from;
     // the rule's "Shared 1 image" stays.
     if user.trim().is_empty() { return None; }
     let reply = st.db.turn_reply(session, turn).ok().flatten()?;
+    if is_provider_notice(&reply) { return None; }
     let runtime = st.runtimes.read().await.iter().find(|runtime| runtime["id"] == brief["runtimeId"]).cloned()?;
     let ask = ask_for(st, &brief, &runtime, prompt_for(&user, &reply))?;
     Some(Plan { session: session.to_owned(), ask })
@@ -188,6 +230,16 @@ mod tests {
         assert!(prompt.contains("<first_message>") && prompt.contains("<reply>"));
         assert!(prompt.contains("NONE"));
         assert!(!prompt.contains("project"), "no project, no paths, no transcript");
+    }
+
+    #[test]
+    fn a_provider_notice_is_not_a_reply_to_title_from() {
+        assert!(is_provider_notice("\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1m41s.\n"));
+        assert!(is_provider_notice("You've hit your usage limit. Try again at 5pm."));
+        assert!(is_provider_notice("   "));
+        assert!(!is_provider_notice("Verified 15 top-level folders in the project."));
+        // A long reply that mentions a rate limit is a real answer about rate limits.
+        assert!(!is_provider_notice(&format!("The rate limit middleware {}", "explains the design. ".repeat(40))));
     }
 
     #[test]

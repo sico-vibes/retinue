@@ -16,14 +16,29 @@
 :is(.tasks-column, .schedules-column) > .flair-banner { margin: 0 0 12px; }
 .settings-content > .flair-banner { margin: 6px 0 14px; }
 /* The banner carries the page's introduction (pageBanners.tsx), so the intro line right under it is not said twice. */
-.settings-content > .flair-banner + .settings-intro, .settings-content > .flair-banner + * > .settings-intro:first-child { display: none; }
+.settings-content > .flair-banner:not(.keeps-intro) + .settings-intro, .settings-content > .flair-banner:not(.keeps-intro) + * > .settings-intro:first-child { display: none; }
 /* The drawing is the eye-catcher (owner, 10 December 2026: "the animation side of the banners should be a bit bigger and
    emphasized"): a wider art area, the drawing at 1.45 times its size, a taller banner, and the words kept clear of it. */
 .flair-banner .dm-bnx { min-height: 216px; }
-.flair-banner .dm-bnx-art { width: min(50%, 440px); }
-.flair-banner .dm-bnx-svg { transform: scale(1.45); transform-origin: 50% 50%; }
-.flair-banner .dm-bnx-tx { padding-right: calc(min(50%, 440px) + 8px); }
+/* Owner, 13 December 2026: "some of the banners … the flooring is not complete and it's cut from the side". The drawing
+   is scaled only as far as the art area holds it whole (240 by 160 at 1.3 is 312 by 208, inside a 216 tall banner and an
+   art area at least 340 wide), and the art area's left fade is short, so the floor's far corner is never faded away. */
+.flair-banner .dm-bnx-art { width: min(52%, 460px); min-width: 340px; -webkit-mask-image: linear-gradient(90deg, transparent, #000 18px); mask-image: linear-gradient(90deg, transparent, #000 18px); }
+.flair-banner .dm-bnx-svg { transform: scale(1.3); transform-origin: 50% 50%; }
+.flair-banner .dm-bnx-tx { padding-right: calc(max(min(52%, 460px), 340px) + 8px); }
+/* Undrawn until the page has settled, then drawn from the first line (FlairBanner.tsx). */
+.flair-banner.is-waiting .dm-bnx-svg * { animation-play-state: paused !important; }
+/* What the pointer does, by page (flairArt.tsx FLAIR_HOVER). */
+@keyframes flair-flow { to { stroke-dashoffset: -10; } }
+@keyframes flair-blink { 50% { opacity: .15; } }
+@keyframes flair-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@media (hover: hover) and (pointer: fine) {
+  .flair-banner[data-flair-hover="flow"] .dm-bnx:hover .dm-bnx-svg .dm-dt { animation: flair-flow .8s linear infinite; }
+  .flair-banner[data-flair-hover="type"] .dm-bnx:hover .dm-bnx-svg .dm-ac { animation: flair-blink 1s steps(1) infinite; }
+  .flair-banner[data-flair-hover="redraw"] .dm-bnx:hover .dm-bnx-svg .dm-ac { animation: flair-draw .9s cubic-bezier(.2, .7, .2, 1) both; }
+}
+@media (prefers-reduced-motion: reduce) { .flair-banner .dm-bnx:hover .dm-bnx-svg * { animation: none !important; } }
 .flair-banner .dm-bnx-t { font-size: 16px; line-height: 22px; }
-@container bnx (max-width: 479px) { .flair-banner .dm-bnx-svg { transform: scale(.72); } .flair-banner .dm-bnx-tx { padding-right: var(--dm-s-6); } .flair-banner .dm-bnx-art { width: auto; } }
+@container bnx (max-width: 479px) { .flair-banner .dm-bnx-svg { transform: scale(.72); } .flair-banner .dm-bnx-tx { padding-right: var(--dm-s-6); } .flair-banner .dm-bnx-art { width: auto; min-width: 0; } }
 /* Remote access puts its preview note between the banner and its intro; the banner still replaces the intro. */
 .settings-content > .flair-banner ~ * .remote-hero, .settings-content > .flair-banner ~ .remote-hero { display: none; }

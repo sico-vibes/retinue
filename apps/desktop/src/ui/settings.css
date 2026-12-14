@@ -9,7 +9,7 @@
 :root[data-style="stone"][data-theme="light"] .settings-backdrop .settings-sheet { box-shadow: 0 0 0 1px rgb(0 0 0 / .08), 0 30px 80px -24px rgb(0 0 0 / .28); }
 @keyframes z-dialog-in { from { opacity: 0; translate: 0 8px; scale: .975; } }
 @media (prefers-reduced-motion: reduce) { :root[data-style="stone"] .settings-backdrop .settings-sheet { animation: none; } }
-.settings-sheet { width: min(1080px, calc(100vw - 56px)); height: min(780px, calc(100vh - 56px)); display: grid; grid-template-columns: 208px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "nav head" "nav content"; overflow: hidden; border-radius: var(--corner); background: var(--surface-panel); box-shadow: var(--shadow-pop); animation: sheet-in 160ms ease-out; }
+.settings-sheet { width: min(1080px, calc(100vw - 56px)); height: min(780px, calc(100vh - 56px)); display: grid; grid-template-columns: 236px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "nav head" "nav content"; overflow: hidden; border-radius: var(--corner); background: var(--surface-panel); box-shadow: var(--shadow-pop); animation: sheet-in 160ms ease-out; }
 .settings-sheet:focus-visible { box-shadow: var(--shadow-pop); }
 
 .settings-nav { grid-area: nav; min-height: 0; padding: 16px 10px; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; border-right: 1px solid var(--line); background: var(--surface-sidebar); }
@@ -116,6 +116,10 @@
 .update-summary .settings-row-copy strong { font-weight: 500; }
 .update-results { padding: 0 16px 14px; display: grid; gap: 10px; border-top: 0 !important; }
 .update-status { margin: 0; color: var(--text-2); font-size: var(--fs-sm); line-height: 1.5; }
+/* Check now carries its own state: turning while it checks, then what it found (13 December 2026). */
+.update-check-button { display: inline-flex; align-items: center; gap: 6px; min-width: 112px; justify-content: center; transition: color 160ms ease, background 160ms ease; }
+.update-check-button.is-up_to_date { color: var(--status-success); }
+.update-check-button.is-error { color: var(--status-danger); }
 /* The update card (owner, 3 December 2026): version and state, the action, a loading bar with
    sizes, then the release note rendered as Markdown in its own scrolling area. */
 .update-card { margin: 0 16px 14px; display: grid; border: 1px solid var(--line); border-radius: var(--corner); background: var(--surface-raised); overflow: hidden; }

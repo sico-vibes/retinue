@@ -304,8 +304,11 @@ export function ActivitySummaryLine({ group, onDiff, thought, live, reasoningSes
   const making = group.items.filter((entry) => isMakingImage(entry))
   const line = <section className={`activity-summary${group.failed ? ' has-failed' : ''}${open ? ' open' : ''}`}>
     {thought && !group.runningTitle && <ThoughtDisclosure thought={thought} />}
+    {/* While the turn runs, its newest thought sits where the settled "Thought" line will be: above the working line, never
+        under it (owner, 13 December 2026: "should have not showed under the loader but in the same area where thought are"). */}
+    {thinking && group.runningTitle && <p className="activity-thinking is-live" title={thought!.text.slice(0, 300)}>{reasoningSession ? <ReasoningIndicator session={reasoningSession} turnId={group.turnId} /> : <Brain size={12} aria-hidden="true" />}<span>{thinking}</span></p>}
     <button type="button" className="activity-summary-toggle" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-      {live ? <WorkingMark label={live.label} step={live.step} /> : group.runningTitle && <WorkingMark label="" timer={false} compact />}
+      {live ? <WorkingMark label={live.label} step={live.step} turnId={group.turnId} /> : group.runningTitle && <WorkingMark label="" timer={false} compact />}
       <span className="activity-summary-clauses" title={summary}>
         {[
           ...(!live && group.runningTitle ? [<span key="working">Working</span>] : []),
@@ -315,8 +318,6 @@ export function ActivitySummaryLine({ group, onDiff, thought, live, reasoningSes
       </span>
       {open ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
     </button>
-    {/* The thought line folds into the summary when the turn ends. */}
-    {thinking && group.runningTitle && <p className="activity-thinking" title={thought!.text.slice(0, 300)}>{reasoningSession ? <ReasoningIndicator session={reasoningSession} turnId={group.turnId} /> : <Brain size={12} aria-hidden="true" />}<span>{thinking}</span></p>}
     {open && <GroupedSteps items={group.items} onDiff={onDiff} />}
   </section>
   return making.length ? <>{line}<div className="image-making-strip">{making.map((entry) => <ImageMakingCard key={entry.id} since={String(entry.activity?.startedAt ?? entry.activity?.createdAt ?? '')} />)}</div></> : line

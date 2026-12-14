@@ -55,6 +55,7 @@
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .analytics-limits-grid .limit-row > .quota-meter > b { background: var(--polish-bar); transform-origin: left; animation: polish-grow 480ms var(--polish-ease) backwards; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .analytics-limits-grid .limit-row > .quota-meter.tone-warning > b { background: var(--status-working); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .analytics-limits-grid .limit-row > .quota-meter.tone-critical > b { background: var(--status-danger); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .analytics-limits-grid .usage-ring-value.tone-normal { stroke: var(--polish-bar); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .analytics-limits-grid .limit-value { font-size: var(--fs-sm); }
 @keyframes polish-grow { from { transform: scaleX(0); } }
 @keyframes polish-grow-up { from { transform: scaleY(0); } }

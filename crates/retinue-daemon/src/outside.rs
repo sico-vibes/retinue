@@ -142,7 +142,7 @@ pub fn installed(settings: &Value) -> bool {
 fn read_settings(path: &Path) -> Result<Value, String> {
     match std::fs::read_to_string(path) {
         Ok(text) if text.trim().is_empty() => Ok(json!({})),
-        Ok(text) => serde_json::from_str::<Value>(&text).ok().filter(Value::is_object)
+        Ok(text) => serde_json::from_slice::<Value>(retinue_runtime::strip_utf8_bom(text.as_bytes())).ok().filter(Value::is_object)
             .ok_or_else(|| "Claude Code's settings file is not valid JSON, so Retinue did not change it.".to_owned()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(json!({})),
         Err(_) => Err("Claude Code's settings file could not be read.".to_owned()),
@@ -351,6 +351,18 @@ mod tests {
         std::fs::write(&path, "{ not json").unwrap();
         assert!(read_settings(&path).is_err());
         assert_eq!(read_settings(&dir.join("missing.json")).unwrap(), json!({}), "a missing file is an empty one");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// 13 December 2026 (ADE watch item 7, Orca #65622): a settings.json saved
+    /// with a UTF-8 BOM is still valid JSON.
+    #[test]
+    fn a_settings_file_with_a_byte_order_mark_is_read() {
+        let dir = std::env::temp_dir().join(format!("retinue-outside-bom-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        std::fs::write(&path, b"\xef\xbb\xbf{\"model\":\"opus\"}").unwrap();
+        assert_eq!(read_settings(&path).unwrap(), json!({"model":"opus"}));
         let _ = std::fs::remove_dir_all(dir);
     }
 
