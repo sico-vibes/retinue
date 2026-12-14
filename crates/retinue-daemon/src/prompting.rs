@@ -157,6 +157,10 @@ pub(crate) enum PromptOrigin {
     /// 16 November 2026: an inbound chat-channel message. It sends like a user,
     /// and its message is marked `meta = {channel: "telegram" | ...}`.
     Channel,
+    /// 14 December 2026: Retinue's one automatic continuation after a turn that
+    /// produced no reply and no tool call. Its message is marked so it is never
+    /// continued again.
+    Continuation,
 }
 
 /// An optional client-supplied key that makes a send safe to replay. Eight to
@@ -227,6 +231,13 @@ pub(crate) fn sanitize_prompt_meta(value: &Value, origin: PromptOrigin) -> Optio
             let channel = object.get("channel")?.as_str().filter(|channel| channels::KINDS.contains(channel))?;
             Some(json!({"channel": channel}))
         }
+        PromptOrigin::Continuation => {
+            if kind != "empty_turn_continuation" {
+                return None;
+            }
+            let of = object.get("continuationOf")?.as_str().filter(|id| !id.is_empty())?;
+            Some(json!({"kind":"empty_turn_continuation","continuationOf":of}))
+        }
     }
 }
 
@@ -272,6 +283,12 @@ pub(crate) async fn session_prompt_for_question_answer(st: &AppState, p: Value) 
 /// `{kind:"channel", channel}` meta survives sanitization here.
 pub(crate) async fn session_prompt_for_channel(st: &AppState, p: Value) -> Result<Value, DispatchError> {
     session_prompt_impl(st, p, PromptOrigin::Channel).await
+}
+
+/// Entry point for Retinue's one automatic continuation after a turn that
+/// produced nothing. Only allowlisted `empty_turn_continuation` meta survives.
+pub(crate) async fn session_prompt_for_continuation(st: &AppState, p: Value) -> Result<Value, DispatchError> {
+    session_prompt_impl(st, p, PromptOrigin::Continuation).await
 }
 
 /// Structured per-turn arguments handed to the spawned provider driver

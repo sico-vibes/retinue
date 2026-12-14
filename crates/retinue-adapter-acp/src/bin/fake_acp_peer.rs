@@ -559,6 +559,11 @@ fn handle_prompt(stdout: &mut impl Write, flags: &Flags, session: &mut Session, 
         "partial" => notify(stdout, &usage_line(4000, 200000, "0.0015894")),
         "none" => {}
         "failed" => notify(stdout, &usage_line(0, 200000, "0")),
+        // ACP v2: the agent reports the failure itself, then its prompt answer
+        // still says `end_turn`. The adapter must fail the turn, not complete it empty.
+        "error-notice" => {
+            notify(stdout, &json!({"sessionUpdate":"state_update","state":"idle","stopReason":"error","error":{"code":-32000,"message":"Provider API error: model overloaded"}}).to_string());
+        }
         "error" => {
             error(stdout, id, -32000, "provider failed");
             return;
@@ -575,7 +580,9 @@ fn handle_prompt(stdout: &mut impl Write, flags: &Flags, session: &mut Session, 
             }
         }
     }
-    notify(stdout, &chunk("fixture response"));
+    if flags.usage != "error-notice" {
+        notify(stdout, &chunk("fixture response"));
+    }
     let result = match flags.usage.as_str() {
         "partial" | "none" => json!({"stopReason": "end_turn"}),
         "failed" => json!({"stopReason": "error", "usage": {"inputTokens": 0, "outputTokens": 0, "totalTokens": 0, "thoughtTokens": 0, "cachedReadTokens": 0}}),

@@ -572,10 +572,56 @@ fn read_receipts(root: &Path, session: &str) -> Option<BTreeMap<String, bool>> {
     Some(object.iter().filter_map(|(key, value)| value.as_bool().map(|read| (key.clone(), read))).collect())
 }
 
+/// The newest messages in a conversation's inbox, newest first, up to the file
+/// and byte caps. A scan that runs out of budget keeps what it read: a recent
+/// report proves a child finished, and an older message could only add to that
+/// set. Failing the whole inbox closed on a long thread is what made a working
+/// child read as "none running" (T3 Code #51320, 8 December 2026).
+fn read_recent_inbox_with(root: &Path, session: &str, byte_cap: u64) -> Option<Vec<Message>> {
+    if !id_ok(session) {
+        return None;
+    }
+    let mut raw = root.to_path_buf();
+    for part in ["brain", session, ".system_generated", "messages"] {
+        raw.push(part);
+    }
+    if !raw.exists() {
+        return Some(Vec::new());
+    }
+    let directory = managed(root, &["brain", session, ".system_generated", "messages"])?;
+    let mut names = std::fs::read_dir(&directory)
+        .ok()?
+        .filter_map(|entry| entry.ok().map(|entry| entry.file_name().to_string_lossy().into_owned()))
+        .filter(|name| name.ends_with(".json") && name != "read.json")
+        .collect::<Vec<_>>();
+    if names.len() > MAX_MESSAGE_FILES {
+        return None;
+    }
+    // agy names a message after its own id, so the name order is the newest
+    // first without reading every file's metadata.
+    names.sort_by(|left, right| right.cmp(left));
+    let mut messages = Vec::new();
+    let mut spent = 0u64;
+    for name in names {
+        let path = managed(root, &["brain", session, ".system_generated", "messages", &name])?;
+        let size = std::fs::metadata(&path).ok()?.len();
+        if spent + size > byte_cap {
+            break;
+        }
+        spent += size;
+        messages.push(message_of(read_json(&path)?)?);
+    }
+    Some(messages)
+}
+
 /// The children the parent's own record proves it launched. A child is at work
 /// unless its message or idle notice is in the parent's inbox, or its record
 /// says it was killed. Empty when the records prove nothing.
 pub(crate) fn children(root: &Path, session: &str, launches: &Launches) -> Vec<Child> {
+    children_with_budget(root, session, launches, MAX_INBOX_BYTES)
+}
+
+fn children_with_budget(root: &Path, session: &str, launches: &Launches, inbox_bytes: u64) -> Vec<Child> {
     if !id_ok(session) || launches.is_empty() {
         return Vec::new();
     }
@@ -595,9 +641,11 @@ pub(crate) fn children(root: &Path, session: &str, launches: &Launches) -> Vec<C
     // the order the folder lists them in.
     records.sort();
     records.truncate(MAX_CHILD_RECORDS);
-    // A parent inbox that cannot be read proves nothing, so every child reads as
-    // settled and the turn is not held; the steps can still be shown.
-    let reported = read_inbox(root, session).map(|messages| {
+    // A parent inbox that cannot be read at all proves nothing, so every child
+    // reads as settled and the turn is not held; the steps can still be shown.
+    // A scan that stops at the budget keeps the newest messages, so a recent
+    // report still settles the child (the safe direction is waiting longer).
+    let reported = read_recent_inbox_with(root, session, inbox_bytes).map(|messages| {
         messages
             .iter()
             .filter_map(|message| if message.sender == "system" { message.conversation_id.clone() } else if message.sender.is_empty() { None } else { Some(message.sender.clone()) })
@@ -945,6 +993,34 @@ mod tests {
         assert!(!pending_reply(&root, "parent"), "every old message is read");
         write(&root, &["brain", "parent", ".system_generated", "messages", "wake.json"], &json!({"id": "wake", "sender": "system", "priority": PRIORITY_HIGH}).to_string());
         assert!(pending_reply(&root, "parent"), "an unread wake after 600 read messages is pending");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// 14 December 2026 (T3 Code #51320's other half): the inbox is read newest
+    /// first, so an older history larger than the read budget cannot hide the
+    /// report that says a child finished. The caps stay at T3's.
+    #[test]
+    fn the_newest_messages_are_read_first_and_a_budget_overrun_stays_safe() {
+        const { assert!(MAX_MESSAGE_FILES >= 8192, "T3's inbox cap") };
+        const { assert!(MAX_CHILD_RECORDS >= 1024, "T3's child-record cap") };
+        let root = temp_root();
+        child_record(&root, "parent", "child-1", "SUBAGENT_STATE_ALIVE");
+        child_inbox(&root, "parent", "child-1", "call-1", None);
+        // Three old messages, each larger than the tiny test budget, then the
+        // newest: the child's report.
+        for index in 0..3 {
+            let body = json!({"id": format!("old-{index}"), "sender": "someone-else", "priority": "MESSAGE_PRIORITY_NORMAL", "content": "x".repeat(64)}).to_string();
+            write(&root, &["brain", "parent", ".system_generated", "messages", &format!("00000{index}.json")], &body);
+        }
+        write(&root, &["brain", "parent", ".system_generated", "messages", "zzzz-report.json"], &json!({"id": "report", "sender": "child-1", "priority": PRIORITY_HIGH}).to_string());
+        let found = children_with_budget(&root, "parent", &launch("call-1", "researcher", "x"), 120);
+        assert_eq!(found.len(), 1);
+        assert!(!found[0].at_work, "the newest report settles the child even though the old history is over budget");
+        // A budget that cannot hold even the newest message keeps the child at
+        // work: waiting longer is the safe direction, never ending the turn early.
+        let found = children_with_budget(&root, "parent", &launch("call-1", "researcher", "x"), 1);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].at_work, "an unreadable newest message cannot prove the child finished");
         std::fs::remove_dir_all(root).unwrap();
     }
 

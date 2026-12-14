@@ -228,6 +228,8 @@ mod sessions;
 mod prompting;
 mod attachments;
 mod turn_events;
+/// 14 December 2026: a turn that produced nothing gets one bounded continuation.
+mod empty_turn;
 /// 14 December 2026: settled conversations in the daemon and their optional
 /// automatic deletion.
 mod settled;
