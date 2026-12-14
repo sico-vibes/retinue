@@ -2,6 +2,11 @@
 
 How work is split and run: lanes, pipelines, owner directions and this skill itself. Part of the living log indexed in [../lessons.md](../lessons.md).
 
+## 2026-12-14 · Process · `gh pr merge` does not wait for green: read the checks first
+
+- **What:** #59 was merged with `daemonTests` and `linux` failing; `main` has no branch protection, so `gh pr merge` merged a red PR. The failure was `spawn_window_tests` (four test `git` spawns in `worktree_projects.rs` without `hide_std_window`), fixed in the next PR.
+- **Avoid:** before every merge, run `gh pr checks <n>` and merge only when every job but Vercel (which has failed on every PR) is `pass` or `skipping`; a background `--watch` ending with exit 0 says the run finished, not that it passed. A lane's new spawns, test helpers included, go through `retinue_process::hide_std_window`/`hide_window` or a test helper that does.
+
 ## 2026-12-13 · Process · Function tests test Retinue, not the model; and keep the machine load low
 - The owner: the edge-case tests "shouldn't be related to the AI reply… test each function". `docs/research/edge-cases-2026-12-13/functions.md` holds 42 function cases (state reads, conversation life, plans and worktrees, bots and approvals, refusals). Each run uses a trigger like "Reply with the word OK." and checks Retinue's fields and timings, never the answer. Results are in `fn-results-1..5.md`.
 - The owner's PC crashed under five parallel runners. Run one MCP runner at a time (a cheap model is enough), cap vitest with `--maxWorkers`, and run cargo with `-j 4`. A test that times out only under full-suite load (App.agent at 5.1s) passes alone, so rerun it alone before calling it a bug.
