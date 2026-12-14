@@ -32,6 +32,14 @@ pub(crate) const CONTINUE_TEXT: &str =
 const UNANSWERED: &str =
     "The agent finished without a reply again. Send a message to try another approach.";
 
+/// The setting. Absent means on; only an explicit `false` turns it off
+/// (14 December 2026).
+pub(crate) const SETTING: &str = "turns.continueEmpty";
+
+fn enabled(st: &AppState) -> bool {
+    st.db.settings().map(|settings| settings[SETTING] != false).unwrap_or(true)
+}
+
 /// A boxed task for the turn event loop to spawn. The event loop's own future is
 /// reached by [`after_turn`] through `session_prompt_impl` -> `run_turn` ->
 /// `forward_events`, so the concrete boxed `Send` future breaks that cycle.
@@ -48,6 +56,7 @@ pub(crate) fn after_turn_task(
 /// owner message.
 pub(crate) async fn after_turn(st: &AppState, session: &str, turn: &str) {
     if turn.is_empty() { return; }
+    if !enabled(st) { return; }
     let Some((_, meta)) = st.db.session_latest_user_message(session).ok().flatten() else { return };
     // A continuation that also ended empty stops here: one owner message gets
     // one automatic follow-up, ever.
@@ -112,6 +121,9 @@ mod tests {
     /// continuation really starts a turn.
     async fn state_with_team_adapter() -> (AppState, Arc<TeamAdapter>) {
         let (mut st, _) = state();
+        // Every other daemon test runs with the continuation off (the shared
+        // helper stores it false); these three exercise it, so turn it on.
+        st.db.set_setting(super::SETTING, &json!(true)).unwrap();
         st.db.upsert_runtime(&json!({"id":"rt-test","provider":"codex","status":"online"})).unwrap();
         *st.runtimes.write().await = vec![json!({"id":"rt-test","provider":"codex","status":"online","executablePath":"unused-test-runtime","launchArgs":[]})];
         let adapter = Arc::new(TeamAdapter::default());

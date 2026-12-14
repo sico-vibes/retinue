@@ -158,6 +158,7 @@ static SPECS: &[Spec] = &[
     Spec { key: "experimental.undo", page: "Chat", description: "Eight seconds to undo archiving an employee or deleting a conversation.", kind: Kind::Bool },
     Spec { key: "memory.sharedAgentWrites", page: "Memory", description: "Let employees write memory notes other employees can read.", kind: Kind::Bool },
     Spec { key: "prompts.contextFirst", page: "Chat", description: "Send the conversation's context before the owner's message.", kind: Kind::Bool },
+    Spec { key: "turns.continueEmpty", page: "Chat", description: "Continue a turn that ended with no reply and no tool call once, asking the employee to continue or say what is blocking it.", kind: Kind::Bool },
     Spec { key: "skills.enabled", page: "Skills", description: "Turn the shared skill pool on for every employee.", kind: Kind::Bool },
     // Speech
     Spec { key: "speech.cloud.consent", page: "Speech", description: "The owner's consent to cloud dictation, when automatic falls back to it.", kind: Kind::Bool },

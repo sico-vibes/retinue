@@ -87,6 +87,9 @@ pub(crate) fn validate_setting(k: &str, value: &Value) -> Result<Value, Dispatch
     // (not in `tiers.json`'s `settingsAllowlist`), on by default, and travelling
     // in a backup like any other preference.
     if k == "chat.followUpSuggestions" && !value.is_boolean() { return Err(derr("invalid_argument", "chat.followUpSuggestions requires a JSON boolean", StatusCode::BAD_REQUEST)); }
+    // 14 December 2026: the one bounded continuation after an empty turn. On by
+    // default; a desktop preference that travels in a backup like the others.
+    if k == "turns.continueEmpty" && !value.is_boolean() { return Err(derr("invalid_argument", "turns.continueEmpty requires a JSON boolean", StatusCode::BAD_REQUEST)); }
     // 3 December 2026: the standing to-do instruction every bot is given. Desktop
     // only (not in `tiers.json`'s `settingsAllowlist`), on by default, and
     // travelling in a backup like any other preference.
