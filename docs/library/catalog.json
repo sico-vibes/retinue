@@ -1,8 +1,8 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "70aa9dd5",
-  "documentCount": 579,
+  "revision": "a9e17bb7",
+  "documentCount": 583,
   "assets": [
     {
       "source": "scripts/docs-library.mjs",
@@ -5803,6 +5803,171 @@
       ]
     },
     {
+      "id": "project/research/groups-2026-12-14/peers",
+      "source": "docs/research/groups-2026-12-14/peers.md",
+      "title": "Group chats of AI employees: how Buzz and five other projects do it, at source",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "695d90ff83844109b8f0c80118811b1438ab4723f4db8915b4d4066f91805f09",
+      "headings": [
+        {
+          "id": "evidence-markers-and-how-to-read-the-citations",
+          "text": "Evidence markers and how to read the citations",
+          "level": 2
+        },
+        {
+          "id": "1-answers-at-a-glance",
+          "text": "1. Answers at a glance",
+          "level": 2
+        },
+        {
+          "id": "2-buzz-blockbuzz-blockbuzz-app",
+          "text": "2. Buzz (block/buzz + block/buzz-app)",
+          "level": 2
+        },
+        {
+          "id": "21-which-buzz-is-meant",
+          "text": "2.1 Which Buzz is meant",
+          "level": 3
+        },
+        {
+          "id": "22-how-a-group-and-its-members-are-stored",
+          "text": "2.2 How a group and its members are stored",
+          "level": 3
+        },
+        {
+          "id": "23-a-message-with-no-mention-who-answers",
+          "text": "2.3 A message with no mention: who answers?",
+          "level": 3
+        },
+        {
+          "id": "24-mentions-everyone-turn-taking-ordering-and-loop-stopping",
+          "text": "2.4 Mentions, @everyone, turn-taking, ordering, and loop stopping",
+          "level": 3
+        },
+        {
+          "id": "25-how-each-agent-sees-the-groups-context-and-what-it-costs",
+          "text": "2.5 How each agent sees the group's context, and what it costs",
+          "level": 3
+        },
+        {
+          "id": "26-keeping-private-reasoning-and-tool-work-apart-from-the-group-thread",
+          "text": "2.6 Keeping private reasoning and tool work apart from the group thread",
+          "level": 3
+        },
+        {
+          "id": "27-suggesting-or-adding-a-member",
+          "text": "2.7 Suggesting or adding a member",
+          "level": 3
+        },
+        {
+          "id": "28-tying-a-group-to-a-project-or-workspace-so-context-does-not-leak",
+          "text": "2.8 Tying a group to a project or workspace so context does not leak",
+          "level": 3
+        },
+        {
+          "id": "3-the-rest",
+          "text": "3. The rest",
+          "level": 2
+        },
+        {
+          "id": "31-autogen-agentchat-microsoftautogen-archived-2026-11-12",
+          "text": "3.1 AutoGen AgentChat (microsoft/autogen, archived 2026-11-12)",
+          "level": 3
+        },
+        {
+          "id": "32-crewai-crewaiinccrewai",
+          "text": "3.2 CrewAI (crewAIInc/crewAI)",
+          "level": 3
+        },
+        {
+          "id": "33-camel-workforce-camel-aicamel",
+          "text": "3.3 CAMEL Workforce (camel-ai/camel)",
+          "level": 3
+        },
+        {
+          "id": "34-agent-office-baturyilmazagent-office-slack-for-ai-agents-no-licence-file",
+          "text": "3.4 agent-office (baturyilmaz/agent-office, \"Slack for AI Agents\"; no licence file)",
+          "level": 3
+        },
+        {
+          "id": "35-relaycast-agentworkforcerelaycast-headless-slack-for-ai-agents",
+          "text": "3.5 Relaycast (AgentWorkforce/relaycast, \"Headless Slack for AI agents\")",
+          "level": 3
+        },
+        {
+          "id": "36-agentverse-fetchaiagentverse-why-it-is-not-a-group-chat-peer",
+          "text": "3.6 Agentverse (fetchai/agentverse) — why it is not a group-chat peer",
+          "level": 3
+        },
+        {
+          "id": "4-what-works-and-what-breaks-what-the-peer-trackers-say",
+          "text": "4. What works and what breaks — what the peer trackers say",
+          "level": 2
+        },
+        {
+          "id": "41-agents-talking-over-each-other",
+          "text": "4.1 Agents talking over each other",
+          "level": 3
+        },
+        {
+          "id": "42-endless-agent-to-agent-loops",
+          "text": "4.2 Endless agent-to-agent loops",
+          "level": 3
+        },
+        {
+          "id": "43-everyone-answering-hi-who-gets-an-untagged-message",
+          "text": "4.3 Everyone answering \"hi\" / who gets an untagged message",
+          "level": 3
+        },
+        {
+          "id": "44-cost-of-every-member-reading-every-message",
+          "text": "4.4 Cost of every member reading every message",
+          "level": 3
+        },
+        {
+          "id": "45-lost-context-and-context-overflow",
+          "text": "4.5 Lost context and context overflow",
+          "level": 3
+        },
+        {
+          "id": "46-a-slow-member-holding-up-the-room",
+          "text": "4.6 A slow member holding up the room",
+          "level": 3
+        },
+        {
+          "id": "47-leaks-across-groups-projects-and-channels",
+          "text": "4.7 Leaks across groups, projects and channels",
+          "level": 3
+        },
+        {
+          "id": "5-what-retinue-should-take-from-this",
+          "text": "5. What Retinue should take from this",
+          "level": 2
+        },
+        {
+          "id": "6-licence-notes",
+          "text": "6. Licence notes",
+          "level": 2
+        },
+        {
+          "id": "7-what-i-could-not-verify",
+          "text": "7. What I could not verify",
+          "level": 2
+        },
+        {
+          "id": "sources",
+          "text": "Sources",
+          "level": 2
+        },
+        {
+          "id": "8-proposed-skill-text-for-the-director-per-agentsmd-keep-this-skill-current",
+          "text": "8. Proposed skill text (for the Director, per AGENTS.md \"Keep this skill current\")",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "project/research/designme-2026-12/agent-status",
       "source": "docs/research/designme-2026-12/agent-status.md",
       "title": "Group: Agent status",
@@ -6128,6 +6293,216 @@
         {
           "id": "12-file-explorer-partial",
           "text": "12. File explorer — PARTIAL",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/groups-2026-12-14/retinue-fit",
+      "source": "docs/research/groups-2026-12-14/retinue-fit.md",
+      "title": "Groups (channels) of AI employees: how they fit Retinue as it is today",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "a97cf4a54df0e5b0679f686fafe0e33ef62279de81536cdaadd4c22b12402a9d",
+      "headings": [
+        {
+          "id": "1-todays-pieces-mapped-to-groups",
+          "text": "1. Today's pieces, mapped to groups",
+          "level": 2
+        },
+        {
+          "id": "11-side-conversations-between-bots-linkkind-side",
+          "text": "1.1 Side conversations between bots (link.kind == \"side\")",
+          "level": 3
+        },
+        {
+          "id": "12-delegation-messageblobblob-fanout-spawnsubbots-continuewhendone",
+          "text": "1.2 Delegation, message_blob/blob_*, fan_out, spawn_subbots, continue_when_done",
+          "level": 3
+        },
+        {
+          "id": "13-the-ceo-and-the-manager-role-hire-proposals",
+          "text": "1.3 The CEO and the manager role, hire proposals",
+          "level": 3
+        },
+        {
+          "id": "14-projects-and-task-copies-worktrees",
+          "text": "1.4 Projects and task copies (worktrees)",
+          "level": 3
+        },
+        {
+          "id": "15-the-conversation-list-side-conversation-headers-delegationgroup",
+          "text": "1.5 The conversation list, side-conversation headers, DelegationGroup",
+          "level": 3
+        },
+        {
+          "id": "16-the-turn-queue-empty-turn-follow-up-unattended-rules-usage-limits",
+          "text": "1.6 The turn queue, empty-turn follow-up, unattended rules, usage limits",
+          "level": 3
+        },
+        {
+          "id": "2-storage-shape-and-what-each-members-turn-is",
+          "text": "2. Storage shape and what each member's turn is",
+          "level": 2
+        },
+        {
+          "id": "21-recommendation-a-group-is-its-own-table-set-not-a-sessions-row",
+          "text": "2.1 Recommendation: a group is its own table set, not a sessions row",
+          "level": 3
+        },
+        {
+          "id": "22-what-a-member-session-needs-from-the-daemon",
+          "text": "2.2 What a member session needs from the daemon",
+          "level": 3
+        },
+        {
+          "id": "3-turn-taking-design",
+          "text": "3. Turn-taking design",
+          "level": 2
+        },
+        {
+          "id": "31-parsing-mentions",
+          "text": "3.1 Parsing mentions",
+          "level": 3
+        },
+        {
+          "id": "32-a-message-with-no-mention-options-and-recommendation",
+          "text": "3.2 A message with no mention: options and recommendation",
+          "level": 3
+        },
+        {
+          "id": "33-everyone-parallel-or-in-turn",
+          "text": "3.3 @everyone: parallel or in turn?",
+          "level": 3
+        },
+        {
+          "id": "34-ordering-replies-when-several-run-at-once-keeping-steps-out-of-the-thread",
+          "text": "3.4 Ordering replies when several run at once; keeping steps out of the thread",
+          "level": 3
+        },
+        {
+          "id": "35-council-rounds-scores-and-verdicts",
+          "text": "3.5 Council rounds, scores and verdicts",
+          "level": 3
+        },
+        {
+          "id": "4-shared-context-and-cost",
+          "text": "4. Shared context and cost",
+          "level": 2
+        },
+        {
+          "id": "41-what-a-member-sees",
+          "text": "4.1 What a member sees",
+          "level": 3
+        },
+        {
+          "id": "42-what-each-turn-costs",
+          "text": "4.2 What each turn costs",
+          "level": 3
+        },
+        {
+          "id": "43-how-a-late-joiner-catches-up",
+          "text": "4.3 How a late joiner catches up",
+          "level": 3
+        },
+        {
+          "id": "44-files-and-task-copies-in-one-project",
+          "text": "4.4 Files and task copies in one project",
+          "level": 3
+        },
+        {
+          "id": "5-edge-cases-ranked",
+          "text": "5. Edge cases, ranked",
+          "level": 2
+        },
+        {
+          "id": "51-top-10-by-risk-the-ones-to-design-first",
+          "text": "5.1 Top 10 by risk (the ones to design first)",
+          "level": 3
+        },
+        {
+          "id": "52-full-register-70-cases",
+          "text": "5.2 Full register (70 cases)",
+          "level": 3
+        },
+        {
+          "id": "6-what-the-web-demo-mock-should-show",
+          "text": "6. What the web-demo mock should show",
+          "level": 2
+        },
+        {
+          "id": "61-screens-and-states",
+          "text": "6.1 Screens and states",
+          "level": 3
+        },
+        {
+          "id": "7-evidence-assumptions-open-questions-and-the-skill-update",
+          "text": "7. Evidence, assumptions, open questions, and the skill update",
+          "level": 2
+        },
+        {
+          "id": "what-is-evidence-read-in-this-checkout",
+          "text": "What is evidence (read in this checkout)",
+          "level": 3
+        },
+        {
+          "id": "what-is-assumption-or-proposal-not-built-not-measured",
+          "text": "What is assumption or proposal (not built, not measured)",
+          "level": 3
+        },
+        {
+          "id": "open-questions-for-the-owner",
+          "text": "Open questions for the owner",
+          "level": 3
+        },
+        {
+          "id": "proposed-skill-update-read-only-lane-not-applied",
+          "text": "Proposed skill update (read-only lane: not applied)",
+          "level": 3
+        }
+      ]
+    },
+    {
+      "id": "project/research/groups-2026-12-14/README",
+      "source": "docs/research/groups-2026-12-14/README.md",
+      "title": "Groups and workspaces: research and plan (14 December 2026)",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "7ac39dc665acb7ab5e8ba41443221ed3ee5786ae7d8860918f7b901fc4f63de2",
+      "headings": [
+        {
+          "id": "the-owners-words",
+          "text": "The owner's words",
+          "level": 2
+        },
+        {
+          "id": "the-reports",
+          "text": "The reports",
+          "level": 2
+        },
+        {
+          "id": "decisions-the-owner-made-14-december-2026",
+          "text": "Decisions the owner made (14 December 2026)",
+          "level": 2
+        },
+        {
+          "id": "groups-the-shape-from-retinue-fitmd",
+          "text": "Groups: the shape (from retinue-fit.md)",
+          "level": 2
+        },
+        {
+          "id": "the-top-edge-cases-full-list-of-70-in-retinue-fitmd-section-5",
+          "text": "The top edge cases (full list of 70 in retinue-fit.md, section 5)",
+          "level": 2
+        },
+        {
+          "id": "workspaces-the-shape-from-workspacesmd",
+          "text": "Workspaces: the shape (from workspaces.md)",
+          "level": 2
+        },
+        {
+          "id": "next",
+          "text": "Next",
           "level": 2
         }
       ]
@@ -14488,6 +14863,236 @@
         {
           "id": "the-ceos-loop",
           "text": "The CEO's loop",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/groups-2026-12-14/workspaces",
+      "source": "docs/research/groups-2026-12-14/workspaces.md",
+      "title": "Workspaces and invited people: how others do it, and how Retinue could do it safely",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "c5a1a18a56eabc536d9942f0f69c4a1b212d54742f4f0b28b3725ce6b0443a05",
+      "headings": [
+        {
+          "id": "method-and-evidence-markers",
+          "text": "Method and evidence markers",
+          "level": 2
+        },
+        {
+          "id": "1-summary-the-shape-that-fits-and-the-decisions-it-forces",
+          "text": "1. Summary: the shape that fits, and the decisions it forces",
+          "level": 2
+        },
+        {
+          "id": "2-paperclip-invites-members-roles-permissions-reaching-agents",
+          "text": "2. Paperclip: invites, members, roles, permissions, reaching agents",
+          "level": 2
+        },
+        {
+          "id": "21-two-deployment-modes-and-two-human-roles-on-top",
+          "text": "2.1 Two deployment modes and two human roles on top",
+          "level": 3
+        },
+        {
+          "id": "22-what-each-human-role-grants",
+          "text": "2.2 What each human role grants",
+          "level": 3
+        },
+        {
+          "id": "23-invites",
+          "text": "2.3 Invites",
+          "level": 3
+        },
+        {
+          "id": "24-members-roles-and-removal-guardrails",
+          "text": "2.4 Members, roles and removal guardrails",
+          "level": 3
+        },
+        {
+          "id": "25-how-a-member-reaches-agents",
+          "text": "2.5 How a member reaches agents",
+          "level": 3
+        },
+        {
+          "id": "3-buzz-communities-invites-channel-roles-presence-agents-workspaces",
+          "text": "3. Buzz: communities, invites, channel roles, presence, agents, workspaces",
+          "level": 2
+        },
+        {
+          "id": "31-tenancy-community-workspace-identity",
+          "text": "3.1 Tenancy: community, workspace, identity",
+          "level": 3
+        },
+        {
+          "id": "32-community-roles-and-channel-roles",
+          "text": "3.2 Community roles and channel roles",
+          "level": 3
+        },
+        {
+          "id": "33-community-invites-how-buzz-invites-people",
+          "text": "3.3 Community invites (how Buzz invites people)",
+          "level": 3
+        },
+        {
+          "id": "34-presence-and-status",
+          "text": "3.4 Presence and status",
+          "level": 3
+        },
+        {
+          "id": "35-how-agents-are-reached-and-governed",
+          "text": "3.5 How agents are reached and governed",
+          "level": 3
+        },
+        {
+          "id": "4-t3-code-version-control-providers-detection-and-authentication",
+          "text": "4. T3 Code: version control providers, detection and authentication",
+          "level": 2
+        },
+        {
+          "id": "41-supported-providers",
+          "text": "4.1 Supported providers",
+          "level": 3
+        },
+        {
+          "id": "42-detection",
+          "text": "4.2 Detection",
+          "level": 3
+        },
+        {
+          "id": "43-authentication",
+          "text": "4.3 Authentication",
+          "level": 3
+        },
+        {
+          "id": "5-slack-like-tools-invites-guests-presence-and-switching",
+          "text": "5. Slack-like tools: invites, guests, presence and switching",
+          "level": 2
+        },
+        {
+          "id": "51-slack-roles",
+          "text": "5.1 Slack roles",
+          "level": 3
+        },
+        {
+          "id": "52-presence-and-custom-status",
+          "text": "5.2 Presence and custom status",
+          "level": 3
+        },
+        {
+          "id": "53-what-slack-like-tools-teach-retinue",
+          "text": "5.3 What Slack-like tools teach Retinue",
+          "level": 3
+        },
+        {
+          "id": "6-forge-checks-confirming-this-person-is-a-collaborator-on-this-repository",
+          "text": "6. Forge checks: confirming \"this person is a collaborator on this repository\"",
+          "level": 2
+        },
+        {
+          "id": "61-what-collaborator-means-per-forge",
+          "text": "6.1 What \"collaborator\" means per forge",
+          "level": 3
+        },
+        {
+          "id": "62-who-holds-the-token-and-how-retinue-avoids-holding-it",
+          "text": "6.2 Who holds the token, and how Retinue avoids holding it",
+          "level": 3
+        },
+        {
+          "id": "63-forks-versus-branches-on-the-same-repository",
+          "text": "6.3 Forks versus branches on the same repository",
+          "level": 3
+        },
+        {
+          "id": "64-whose-pr-is-it-when-the-owners-employee-does-the-work",
+          "text": "6.4 Whose PR is it when the owner's employee does the work",
+          "level": 3
+        },
+        {
+          "id": "7-how-retinue-could-do-it-safely",
+          "text": "7. How Retinue could do it safely",
+          "level": 2
+        },
+        {
+          "id": "71-principals-and-the-workspace-model",
+          "text": "7.1 Principals and the workspace model",
+          "level": 3
+        },
+        {
+          "id": "72-where-the-agents-run",
+          "text": "7.2 Where the agents run",
+          "level": 3
+        },
+        {
+          "id": "73-what-an-invitee-must-never-reach",
+          "text": "7.3 What an invitee must never reach",
+          "level": 3
+        },
+        {
+          "id": "74-tiers-as-rows-like-tiersjson",
+          "text": "7.4 Tiers as rows like tiers.json",
+          "level": 3
+        },
+        {
+          "id": "75-the-invitees-own-claude-via-retinues-mcp",
+          "text": "7.5 The invitee's own Claude via Retinue's MCP",
+          "level": 3
+        },
+        {
+          "id": "76-presence-and-custom-status",
+          "text": "7.6 Presence and custom status",
+          "level": 3
+        },
+        {
+          "id": "77-shared-projects-and-the-invite-flow-step-by-step",
+          "text": "7.7 Shared projects and the invite flow, step by step",
+          "level": 3
+        },
+        {
+          "id": "78-what-is-reused-and-what-is-new",
+          "text": "7.8 What is reused, and what is new",
+          "level": 3
+        },
+        {
+          "id": "79-hosted-version-later",
+          "text": "7.9 Hosted version later",
+          "level": 3
+        },
+        {
+          "id": "8-options-compared",
+          "text": "8. Options compared",
+          "level": 2
+        },
+        {
+          "id": "9-threat-model-additions-for-docsremotethreatmodelmd",
+          "text": "9. Threat model additions (for docs/remote/THREAT_MODEL.md)",
+          "level": 2
+        },
+        {
+          "id": "10-amendments-the-owner-would-have-to-approve",
+          "text": "10. Amendments the owner would have to approve",
+          "level": 2
+        },
+        {
+          "id": "11-open-questions-and-what-i-could-not-verify",
+          "text": "11. Open questions and what I could not verify",
+          "level": 2
+        },
+        {
+          "id": "12-decisions-the-owner-must-make",
+          "text": "12. Decisions the owner must make",
+          "level": 2
+        },
+        {
+          "id": "13-sources",
+          "text": "13. Sources",
+          "level": 2
+        },
+        {
+          "id": "14-proposed-skill-text-read-only-lane-for-the-director-to-apply",
+          "text": "14. Proposed skill text (read-only lane; for the Director to apply)",
           "level": 2
         }
       ]
