@@ -138,6 +138,6 @@
 .convo-meta { width: 100%; min-width: 0; }
 .convo-meta > .convo-state { margin-left: auto; gap: 4px; }
 .convo-meta > .convo-state .pro-status { width: 14px; height: 14px; }
-.convo-meta > .convo-state .pro-status svg { width: 12px; height: 12px; }
+.convo-meta > .convo-state .pro-status svg, .convo-meta > .convo-state .pro-status-glyph { width: 12px; height: 12px; }
 .convo-row .convo-actions { top: 4px; transform: none; }
 .convo-row:hover .convo-meta > .convo-state, .convo-row:focus-within .convo-meta > .convo-state { opacity: 1; }

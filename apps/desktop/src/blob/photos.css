@@ -93,14 +93,19 @@
 .presence-ring.is-failed { --presence: #f45063; }
 .presence-ring.is-limited { --presence: #fb923c; }
 .presence-ring.is-offline { --presence: #94a2b8; }
-.presence-ring-dot { fill: #fff; transform-box: fill-box; transform-origin: center; animation: presence-ring-bounce 1.05s ease-in-out infinite; animation-delay: calc(var(--i) * .15s); }
+/* The moving parts are HTML laid over the disc (see PresenceRing): animations inside an <svg> repaint on the main thread. */
+.presence-ring-dots, .presence-ring-glyph { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+.presence-ring-dots { gap: 5.4%; }
+.presence-ring-dot { width: 13.75%; aspect-ratio: 1; border-radius: 50%; background: #fff; animation: presence-ring-bounce 1.05s ease-in-out infinite; animation-delay: calc(var(--i) * .15s); }
+.presence-ring-glyph svg { display: block; overflow: visible; }
 .presence-ring-mark { color: #fff; stroke: #fff; stroke-width: 2.2; stroke-linecap: round; fill: none; }
-.presence-ring.is-asking .presence-ring-mark { transform-box: view-box; transform-origin: 12px 12px; animation: presence-ring-nudge 1.8s ease-in-out infinite; }
-.presence-ring-z { fill: #fff; font: 800 11px/1 var(--font-ui, system-ui); animation: presence-ring-doze 2.6s ease-in-out infinite; }
-@keyframes presence-ring-bounce { 0%, 60%, 100% { transform: translateY(0); opacity: .75; } 30% { transform: translateY(-2.6px); opacity: 1; } }
+.presence-ring.is-asking .presence-ring-glyph { animation: presence-ring-nudge 1.8s ease-in-out infinite; }
+.presence-ring-z { fill: #fff; font: 800 11px/1 var(--font-ui, system-ui); }
+.presence-ring.is-offline .presence-ring-glyph { animation: presence-ring-doze 2.6s ease-in-out infinite; }
+@keyframes presence-ring-bounce { 0%, 60%, 100% { transform: translateY(0); opacity: .75; } 30% { transform: translateY(-80%); opacity: 1; } }
 @keyframes presence-ring-nudge { 0%, 70%, 100% { transform: rotate(0); } 78% { transform: rotate(-12deg); } 86% { transform: rotate(10deg); } 94% { transform: rotate(-4deg); } }
 @keyframes presence-ring-doze { 0%, 100% { opacity: .55; transform: translateY(.6px); } 50% { opacity: 1; transform: translateY(-.6px); } }
-@media (prefers-reduced-motion: reduce) { .presence-ring-dot, .presence-ring-mark, .presence-ring-z { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .presence-ring-dot, .presence-ring-glyph { animation: none !important; } }
 /* Taken photos and the pager (owner, 9 November 2026). */
 .profile-photo-grid .profile-photo-option.taken { position: relative; cursor: not-allowed; }
 .profile-photo-grid .profile-photo-option.taken img { opacity: .3; filter: grayscale(.8); }

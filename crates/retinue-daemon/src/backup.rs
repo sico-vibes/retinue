@@ -42,7 +42,7 @@ const MAX_SKILL_TOTAL_BYTES: u64 = 50 * 1024 * 1024;
 
 /// The exact settings keys a backup may carry. `experimental.*` boolean flags
 /// are allowed in addition to this list (see `exportable_setting`).
-const SETTING_ALLOWLIST: [&str; 46] = [
+const SETTING_ALLOWLIST: [&str; 50] = [
     "appearance.style",
     "appearance.accent",
     "appearance.density",
@@ -100,6 +100,13 @@ const SETTING_ALLOWLIST: [&str; 46] = [
     // 10 December 2026: which models the owner switched off, per provider. A
     // preference only: a hidden model still runs, so a restore changes no turn.
     "models.hidden",
+    // 14 December 2026: the two housekeeping rules. A restore brings back the
+    // owner's own window and age choices; the conversations themselves are
+    // never in a backup.
+    "queue.staleDiscard.enabled",
+    "queue.staleDiscard.afterHours",
+    "settled.autoDelete.enabled",
+    "settled.autoDelete.afterHours",
 ];
 
 /// Previews awaiting `backup.import`. At most `PREVIEW_LIMIT`, each ten

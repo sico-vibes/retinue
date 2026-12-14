@@ -21,6 +21,18 @@ pub(crate) fn validate_setting(k: &str, value: &Value) -> Result<Value, Dispatch
     // 12 December 2026: the opt-in telemetry switch. Off unless the owner turns
     // it on; never from a remote device, chat or Full access.
     if k == "telemetry.enabled" && !value.is_boolean() { return Err(derr("invalid_argument", "telemetry.enabled requires a JSON boolean", StatusCode::BAD_REQUEST)); }
+    // 14 December 2026: stale queued messages, and deleting settled
+    // conversations. Both are desktop preferences, validated in storage too so
+    // a backup import agrees.
+    if matches!(k, "queue.staleDiscard.enabled" | "settled.autoDelete.enabled") && !value.is_boolean() {
+        return Err(derr("invalid_argument", &format!("{k} requires a JSON boolean"), StatusCode::BAD_REQUEST));
+    }
+    if k == "queue.staleDiscard.afterHours" && !value.as_u64().is_some_and(|hours| (1..=720).contains(&hours)) {
+        return Err(derr("invalid_argument", "queue.staleDiscard.afterHours requires an integer between 1 and 720", StatusCode::BAD_REQUEST));
+    }
+    if k == "settled.autoDelete.afterHours" && !value.as_u64().is_some_and(|hours| (1..=8_760).contains(&hours)) {
+        return Err(derr("invalid_argument", "settled.autoDelete.afterHours requires an integer between 1 and 8760", StatusCode::BAD_REQUEST));
+    }
     // The lane list's shape lives in storage, so a backup restore and this path agree.
     if k == "orchestrator.lanes" {
         return retinue_storage::validate_lanes(value).map_err(|_| derr("invalid_argument", "orchestrator.lanes must be {\"version\":1,\"lanes\":[...]}: at most 20 lanes, each an employee or a coding agent with a model", StatusCode::BAD_REQUEST));

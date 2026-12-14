@@ -40,6 +40,9 @@ pub(crate) fn session_get(st:&AppState,p:&Value)->Result<Value,DispatchError>{
         row["filesTruncated"]=json!(true);
     }
     shared_settings::effective_session_modes(st, std::slice::from_mut(&mut row));
+    // 14 December 2026: the detail carries the daemon's Settled rule too, so an
+    // open conversation and the sidebar cannot disagree.
+    settled::apply(&mut row, Utc::now());
     Ok(row)
 }
 
@@ -69,6 +72,7 @@ fn session_get_page(st:&AppState,id:&str,before:Option<&str>,page:&Value)->Resul
         other=>derr("not_found",&other.to_string(),StatusCode::NOT_FOUND),
     })?;
     shared_settings::effective_session_modes(st, std::slice::from_mut(&mut session));
+    settled::apply(&mut session, Utc::now());
     Ok(session)
 }
 
@@ -226,6 +230,14 @@ pub(crate) async fn new_session_in(st: &AppState, p: Value, pin: Option<&ModePin
     let project_id = explicit_project.as_ref().and_then(|chosen| chosen["id"].as_str().map(str::to_owned))
         .or(folder_project.clone())
         .or_else(|| if explicit_none { None } else { agent_id.as_deref().and_then(|id| st.db.agent_get(id).ok()).and_then(|agent| agent["projectId"].as_str().map(str::to_owned)) });
+    // 14 December 2026: a folder that is a worktree of a registered project's
+    // repository opens in that project. A bot's default project above still
+    // wins; an explicit null is not stamped here, and the read path infers a
+    // folder's project for it as it already did.
+    let project_id = match project_id {
+        None if !explicit_none => worktree_projects::resolve(st, project.clone()).await,
+        other => other,
+    };
     let options_session=json!({"agentId":agent_id,"provider":provider,"projectId":project_id});
     let base_options=exec_options_for_session(st,&options_session)?;
     let (mut exec_options,mut model_lock)=resolve_session_model_lock(st,&runtime,base_options).await;

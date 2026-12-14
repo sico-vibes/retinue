@@ -153,6 +153,9 @@
 /* Row status as an icon alone, beside the location icon. Working turns; needs you, failed and limited breathe. */
 .pro-status { --tone: var(--text-3); --pro-badge-ink: #16161a; width: 18px; height: 18px; flex: none; display: inline-grid; place-items: center; line-height: 0; color: var(--tone); }
 .pro-status svg { width: 15px; height: 15px; }
+/* The glyph's HTML wrapper is what moves: Chromium never composites an animation on an <svg>, so a spinning icon
+   re-laid out its layers every frame (2 s of work in 5 s, idle; 14 December 2026). */
+.pro-status-glyph { width: 15px; height: 15px; display: inline-grid; place-items: center; line-height: 0; }
 :root[data-theme="light"] .pro-status { --pro-badge-ink: #fff; }
 .pro-status.working { --tone: #e8923a; }
 .pro-status.needs { --tone: #4c8dff; }
@@ -160,22 +163,24 @@
 .pro-status.bad { --tone: #e5534b; }
 .pro-status.limited { --tone: #d4a12e; }
 :root[data-theme="light"] .pro-status { color: color-mix(in srgb, var(--tone) 88%, #000 12%); }
-.pro-status.working svg { animation: pro-spin 1.6s linear infinite; }
+.pro-status.working .pro-status-glyph { animation: pro-spin 1.6s linear infinite; }
 /* No ring or glow (design rules): the icon itself breathes, a slow fade with a slight beat. */
-.pro-status.bad svg { transform-origin: 50% 50%; animation: pro-shake 2.4s ease-in-out infinite; }
+.pro-status.bad .pro-status-glyph { transform-origin: 50% 50%; animation: pro-shake 2.4s ease-in-out infinite; }
 /* Needs you: the bell rings (after animated Lucide icons), a few swings from its top, then rests; the clapper lags behind. */
-.pro-status.needs .pro-bell { transform-box: view-box; transform-origin: 12px 2px; animation: pro-ring 2.2s ease-in-out infinite; }
-.pro-status.needs .pro-bell-clapper { transform-box: view-box; transform-origin: 12px 2px; animation: pro-ring 2.2s ease-in-out .06s infinite; }
+/* The whole icon swings: a transform on a group inside an SVG is painted every frame, one on the <svg> is composited. */
+.pro-status.needs .pro-status-glyph { transform-origin: 50% 8%; animation: pro-ring 2.2s ease-in-out infinite; }
 @keyframes pro-ring { 0%, 50%, 100% { rotate: 0deg; } 8% { rotate: 16deg; } 16% { rotate: -14deg; } 24% { rotate: 10deg; } 32% { rotate: -7deg; } 40% { rotate: 3deg; } }
 @keyframes pro-spin { to { rotate: 360deg; } }
 /* Failed gives a short shake now and then, as the bell rings (owner, 29 November 2026: no pulse). */
 @keyframes pro-shake { 0%, 60%, 100% { translate: 0; rotate: 0deg; } 6% { translate: -1.5px; rotate: -8deg; } 12% { translate: 1.5px; rotate: 8deg; } 18% { translate: -1px; rotate: -5deg; } 24% { translate: 1px; rotate: 4deg; } 30% { translate: 0; rotate: 0deg; } }
 /* A live timer shimmers while the work runs, in every list (owner, 29 November 2026). */
-.pro-row-timer { background: linear-gradient(90deg, var(--text-3) 0%, var(--text-3) 35%, var(--text-1) 50%, var(--text-3) 65%, var(--text-3) 100%) 0 0 / 250% 100%; -webkit-background-clip: text; background-clip: text; color: transparent !important; animation: pro-shimmer 2.2s linear infinite; }
-@keyframes pro-shimmer { from { background-position: 100% 0; } to { background-position: -150% 0; } }
-@media (prefers-reduced-motion: reduce) { .pro-row-timer { animation: none; color: var(--text-2) !important; background: none; } .pro-status.bad svg { animation: none; } }
+/* 14 December 2026: an infinite background-position shimmer repainted the whole window every frame (3.9 s of paint in 5 s,
+   idle). Opacity runs on the compositor and paints nothing. */
+.pro-row-timer { color: var(--text-2) !important; animation: pro-breathe 2.2s ease-in-out infinite; }
+@keyframes pro-breathe { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .pro-row-timer { animation: none; color: var(--text-2) !important; background: none; } .pro-status.bad .pro-status-glyph { animation: none; } }
 @keyframes pro-breathe { 0%, 100% { opacity: 1; scale: 1; } 50% { opacity: .45; scale: .86; } }
-@media (prefers-reduced-motion: reduce) { .pro-status svg, .pro-status svg * { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .pro-status-glyph, .pro-status svg, .pro-status svg * { animation: none !important; } }
 .pro-row-foot { gap: 4px; }
 .pro-row-foot .pro-row-project { margin-right: 4px; }
 
@@ -318,3 +323,14 @@ body:has(.pro-resize.dragging) { cursor: col-resize; user-select: none; }
 .pro-tab-pin-off { display: none; }
 .pro-tab.pinned .pro-tab-pin:hover .pro-tab-pin-off { display: block; }
 .pro-tab.pinned .pro-tab-pin:hover .pro-tab-pin-on { display: none; }
+/* Bulk settle (owner, 14 December 2026): picked chats show a check where the logo was, and a bar docks above the shelf. */
+.pro-row.picked { color: var(--text-1); background: color-mix(in srgb, var(--accent, var(--text-1)) 12%, transparent); }
+.pro-row.picked:hover { background: color-mix(in srgb, var(--accent, var(--text-1)) 16%, transparent); }
+.pro-row-check { width: 14px; height: 14px; display: inline-grid; place-items: center; border: 1.5px solid var(--text-3); border-radius: calc(var(--corner) / 3); color: var(--surface-app); transition: background-color 120ms linear, border-color 120ms linear; }
+.pro-row-check.on { border-color: var(--accent, var(--text-1)); background: var(--accent, var(--text-1)); }
+.pro-pick-bar { position: sticky; bottom: 0; z-index: 3; margin: 6px -4px 0; padding: 6px 6px 6px 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; border: 1px solid color-mix(in srgb, var(--text-1) 10%, transparent); border-radius: var(--corner); background: linear-gradient(var(--surface-sidebar), var(--surface-sidebar)), var(--surface-app); box-shadow: 0 6px 18px -10px rgb(0 0 0 / .5); animation: pro-pick-in 160ms cubic-bezier(.2, .7, .2, 1); }
+.pro-pick-count { flex: 1 1 auto; min-width: 0; color: var(--text-1); font-size: 12px; font-weight: 600; }
+.pro-pick-bar .secondary-button.small { display: inline-flex; align-items: center; gap: 5px; }
+.pro-pick-problem { flex-basis: 100%; margin: 0; color: var(--status-danger-text); font-size: 12px; }
+@keyframes pro-pick-in { from { opacity: 0; transform: translateY(6px); } }
+@media (prefers-reduced-motion: reduce) { .pro-pick-bar { animation: none; } .pro-row-check { transition: none; } }

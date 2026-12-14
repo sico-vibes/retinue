@@ -370,6 +370,10 @@ export interface Session extends JsonRecord {
   updatedAt?: string
   /** The last user or assistant message's time; the sidebar shows and sorts by it, so opening a conversation never moves it. */
   lastMessageAt?: string | null
+  /** The owner's settle choice, kept by the daemon since 14 December 2026 (`session.settle`). */
+  settleChoice?: 'settled' | 'active' | null
+  /** When the owner settled it by hand. */
+  settledAt?: string | null
   /** Set when another program started this conversation through the MCP. */
   origin?: { kind: 'mcp'; client?: string }
   turnId?: string

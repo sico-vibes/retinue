@@ -34,7 +34,7 @@ function Icon({ tone }: { tone: ProTone }) {
  *  waiting on you, failed and limited pulse, so what needs a look moves and what is done keeps still. */
 export function ProStatusIcon({ tone, label }: { tone: ProTone; label: string }) {
   // The word shows at once in Retinue's own tooltip, in both modes (owner, 29 November 2026).
-  return <Tip text={label} className="pro-status-tip"><span className={`pro-status ${tone}`} role="img" aria-label={label}><Icon tone={tone} /></span></Tip>
+  return <Tip text={label} className="pro-status-tip"><span className={`pro-status ${tone}`} role="img" aria-label={label}><span className="pro-status-glyph"><Icon tone={tone} /></span></span></Tip>
 }
 
 export function ProBadge({ tone, label }: { tone: ProTone; label: string }) {

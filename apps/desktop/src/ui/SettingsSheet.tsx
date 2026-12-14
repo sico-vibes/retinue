@@ -137,6 +137,31 @@ export function providerDisplayName(provider: string | undefined) {
   return providerBrand(provider ?? '').name || labelize(provider, 'Coding agent')
 }
 
+
+const STALE_DISCARD_SETTING = 'queue.staleDiscard.enabled'
+const STALE_HOURS_SETTING = 'queue.staleDiscard.afterHours'
+const AUTO_DELETE_SETTING = 'settled.autoDelete.enabled'
+const AUTO_DELETE_HOURS_SETTING = 'settled.autoDelete.afterHours'
+const STALE_CHOICES = [1, 3, 6, 12, 24, 48, 72, 168, 336, 720]
+const AUTO_DELETE_CHOICES = [6, 12, 24, 72, 168, 336, 720, 2160, 4320, 8760]
+/** A whole number of hours from a setting, inside the daemon's range, else the default. */
+export function hoursSetting(value: unknown, fallback: number, max: number): number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= max ? value : fallback
+}
+/** "6 hours", "1 day", "2 weeks", "1 month", "1 year". */
+export function durationLabel(hours: number): string {
+  const unit = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`
+  if (hours % 8760 === 0) return unit(hours / 8760, 'year')
+  if (hours % 720 === 0) return unit(hours / 720, 'month')
+  if (hours % 168 === 0) return unit(hours / 168, 'week')
+  if (hours % 24 === 0) return unit(hours / 24, 'day')
+  return unit(hours, 'hour')
+}
+/** The usual choices, plus the stored one when an agent or an older window chose another. */
+function durationOptions(choices: readonly number[], current: number) {
+  const all = choices.includes(current) ? choices : [...choices, current].sort((a, b) => a - b)
+  return all.map((hours) => ({ value: String(hours), label: durationLabel(hours) }))
+}
 export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, initialPage, initialGroup = null, initialModelRuntime = null, onSaveModelVisibility, onClose, onRefresh, onError, onOpenAgent, onOpenSession, onRunSetup = () => undefined, focusUpdates = false, usageBarEnabled = true, onUsageBarChange, onSendShortcutChange, onShortcutBindingsChange, claudeWorkflowsEnabled = false, onClaudeWorkflowsChange, usageTipsEnabled = false, onUsageTipsChange, activityDetails = false, onActivityDetailsChange, runtimeLogos = false, onRuntimeLogosChange, experiments = DEFAULT_EXPERIMENTS, onExperimentChange, speechEnabled = true, onSpeechEnabledChange, speechModel = '', onSpeechModelChange }: {
   snapshot: Snapshot | null
   scanStatus?: DiscoveryStatus
@@ -185,6 +210,11 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
   const [page, setPage] = useState<SettingsPageId>(focusUpdates ? 'Updates' : initialPage)
   useEffect(() => { setPage(focusUpdates ? 'Updates' : initialPage) }, [initialPage, focusUpdates])
   const [busyMode, setBusyMode] = useState<'steer' | 'queue'>('steer')
+  // 14 December 2026: stale queued messages are discarded (on, 24 hours); settled chats can be deleted after a while (off).
+  const [staleDiscard, setStaleDiscard] = useState(true)
+  const [staleHours, setStaleHours] = useState(24)
+  const [autoDelete, setAutoDelete] = useState(false)
+  const [autoDeleteHours, setAutoDeleteHours] = useState(168)
   // Starts true: the sheet unmounts when it closes, so every open fetched
   // everything again. Starting false painted the real page with default values
   // for a frame, then the skeleton, then the real values — a content, skeleton,
@@ -272,6 +302,10 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
       const preferences = recordFrom(settingsResult)
       const settings = recordFrom(preferences.settings ?? preferences)
       setBusyMode(settings['composer.busySendMode'] === 'queue' ? 'queue' : 'steer')
+      setStaleDiscard(settings[STALE_DISCARD_SETTING] !== false)
+      setStaleHours(hoursSetting(settings[STALE_HOURS_SETTING], 24, 720))
+      setAutoDelete(settings[AUTO_DELETE_SETTING] === true)
+      setAutoDeleteHours(hoursSetting(settings[AUTO_DELETE_HOURS_SETTING], 168, 8760))
       setSendShortcut(normalizeSendShortcut(settings['composer.sendShortcut']))
       setBindings(normalizeBindings(settings['shortcuts.bindings']))
       setReadSignIns(settings['usage.readCliSignIns'] === true)
@@ -733,6 +767,10 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
               <SettingsRow label="When you send while an employee is working" hint="Steer reaches the running turn where the coding agent allows it. Queue waits for it to end.">
                 <Select ariaLabel="When you send while an employee is working" variant="muted" value={busyMode} disabled={saving} onChange={(value) => { const next = value === 'queue' ? 'queue' : 'steer'; void saveSetting('composer.busySendMode', next).then((failure) => { if (!failure) setBusyMode(next) }) }} options={[{ value: 'steer', label: 'Steer' }, { value: 'queue', label: 'Queue' }]} />
               </SettingsRow>
+              <SettingsRow label="Discard queued messages that wait too long" hint={'A message still waiting to be sent after this long is removed, and the conversation says so. Messages you scheduled with "Send later" are never discarded.'}>{pageSwitch('Discard queued messages that wait too long', staleDiscard, STALE_DISCARD_SETTING, setStaleDiscard)}</SettingsRow>
+              {staleDiscard && <SettingsRow label="Discard them after">
+                <Select ariaLabel="Discard queued messages after" variant="muted" value={String(staleHours)} disabled={saving} onChange={(value) => { const next = Number(value); void saveSetting(STALE_HOURS_SETTING, next).then((failure) => { if (!failure) setStaleHours(next) }) }} options={durationOptions(STALE_CHOICES, staleHours)} />
+              </SettingsRow>}
               <SettingsRow label="Steer a running Codex turn" hint="If the turn has ended, your message queues instead.">{pageSwitch('Steer a running Codex turn', steerGate, 'exec_gate.codex.steer', setSteerGate)}</SettingsRow>
               <SettingsRow label="Steer a running Claude Code turn" hint="Claude reads the message at its next step.">{pageSwitch('Steer a running Claude Code turn', steerGates.claude, 'exec_gate.claude.steer', (next) => setSteerGates((current) => ({ ...current, claude: next })))}</SettingsRow>
               <SettingsRow label="Steer a running OpenCode turn" hint="Needs OpenCode 2.2.7 or later. Older versions queue the message.">{pageSwitch('Steer a running OpenCode turn', steerGates.opencode, 'exec_gate.opencode.steer', (next) => setSteerGates((current) => ({ ...current, opencode: next })))}</SettingsRow>
@@ -746,6 +784,12 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
               {featureRow('autoTitles')}
               {featureRow('search')}
               {featureRow('undo')}
+            </SettingsGroup>
+            <SettingsGroup title="Settled chats">
+              <SettingsRow label="Delete settled chats after a while" hint="Deletes a chat for good once it has been settled this long: its messages, its notes and its place in the list. Working chats, chats waiting for you and your chat apps' conversation are never deleted. Off by default.">{pageSwitch('Delete settled chats after a while', autoDelete, AUTO_DELETE_SETTING, setAutoDelete)}</SettingsRow>
+              {autoDelete && <SettingsRow label="Delete them after">
+                <Select ariaLabel="Delete settled chats after" variant="muted" value={String(autoDeleteHours)} disabled={saving} onChange={(value) => { const next = Number(value); void saveSetting(AUTO_DELETE_HOURS_SETTING, next).then((failure) => { if (!failure) setAutoDeleteHours(next) }) }} options={durationOptions(AUTO_DELETE_CHOICES, autoDeleteHours)} />
+              </SettingsRow>}
             </SettingsGroup>
           </>}
 

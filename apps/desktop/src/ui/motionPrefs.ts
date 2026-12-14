@@ -46,3 +46,13 @@ export function useMotion(): MotionChoice {
 }
 
 if (typeof document !== 'undefined') applyMotion()
+
+// While the window is hidden (minimised, or behind the tray), every animation holds still: an animation no one can
+// see still costs paint and the GPU (owner, 14 December 2026: "animations feel jittery"). It resumes where it was.
+export function watchWindowHidden(root: HTMLElement = document.documentElement): () => void {
+  const sync = () => { if (document.visibilityState === 'hidden') root.dataset.windowHidden = 'true'; else delete root.dataset.windowHidden }
+  sync()
+  document.addEventListener('visibilitychange', sync)
+  return () => { document.removeEventListener('visibilitychange', sync); delete root.dataset.windowHidden }
+}
+if (typeof document !== 'undefined') watchWindowHidden()
