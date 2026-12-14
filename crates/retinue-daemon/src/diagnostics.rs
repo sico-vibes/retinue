@@ -104,19 +104,27 @@ pub fn redact(text: &str) -> String {
 // ---------------------------------------------------------------------------
 // The failure sink
 
-/// Record one failure: one line in the log, and — under `cfg(test)` only — one
-/// entry a test can assert on.
+/// Record one failure: one line in the log, and one entry in a small in-memory
+/// ring (the last sixteen, this process only).
 ///
 /// A failure path that returns an error without recording one is invisible in
 /// the diagnostics bundle the owner sends us, and no test noticed. `event` and
 /// `code` are fixed strings on purpose: nothing the owner typed can reach the
-/// line, so [`RedactingWriter`] stays the second line of defence. The sink is
-/// compiled only into test binaries, so production holds no second copy of
-/// anything.
+/// line, so [`RedactingWriter`] stays the second line of defence.
+///
+/// 14 December 2026: the ring is also read by the troubleshooting report's
+/// Diagnostics section (self-healing design §3.3) and by a test that asserts the
+/// failure was reported at all. Only those two static strings are kept; nothing
+/// is persisted, sent or shown by itself.
 pub fn record_failure(event: &'static str, code: &'static str) {
     tracing::error!(event, code, "a failure was recorded");
-    #[cfg(test)]
     sink::push(event, code);
+}
+
+/// The newest `limit` recorded failures as `(event, code)`, newest first, for
+/// the troubleshooting report. Static strings only; never message text.
+pub(crate) fn recent_failures(limit: usize) -> Vec<(&'static str, &'static str)> {
+    sink::recent(limit)
 }
 
 /// How many recorded failures carry this event and code. Test only: a test that
@@ -127,33 +135,60 @@ pub(crate) fn failures_with(event: &str, code: &str) -> usize {
     sink::count(event, code)
 }
 
-#[cfg(test)]
 mod sink {
-    //! Test-only. The log is not initialised in a test binary, so the same call
-    //! also lands here; a test then asserts that the failure was reported at
-    //! all, which is the property no test had.
+    //! The in-memory record of failures: its event and its code, and nothing
+    //! else. Production keeps a small ring (the report reads it); a test binary
+    //! also keeps every entry, because tests share one process and assert on
+    //! counts that other threads' failures must not evict.
     use std::sync::{Mutex, OnceLock};
 
-    /// One recorded failure: its event and its code, and nothing else.
-    #[derive(Debug, Clone)]
+    /// How many pairs production keeps: enough for the report's "last 5" with
+    /// room for the reads and writes in between.
+    const KEEP: usize = 16;
+
+    /// One recorded failure: its event and its code.
+    #[derive(Debug, Clone, Copy)]
     pub(super) struct FailureRecord {
         pub event: &'static str,
         pub code: &'static str,
     }
 
-    fn entries() -> &'static Mutex<Vec<FailureRecord>> {
-        static ENTRIES: OnceLock<Mutex<Vec<FailureRecord>>> = OnceLock::new();
-        ENTRIES.get_or_init(|| Mutex::new(Vec::new()))
+    fn ring() -> &'static Mutex<Vec<FailureRecord>> {
+        static RING: OnceLock<Mutex<Vec<FailureRecord>>> = OnceLock::new();
+        RING.get_or_init(|| Mutex::new(Vec::new()))
+    }
+
+    #[cfg(test)]
+    fn all() -> &'static Mutex<Vec<FailureRecord>> {
+        static ALL: OnceLock<Mutex<Vec<FailureRecord>>> = OnceLock::new();
+        ALL.get_or_init(|| Mutex::new(Vec::new()))
     }
 
     pub(super) fn push(event: &'static str, code: &'static str) {
-        if let Ok(mut entries) = entries().lock() {
+        if let Ok(mut entries) = ring().lock() {
+            entries.push(FailureRecord { event, code });
+            if entries.len() > KEEP {
+                let excess = entries.len() - KEEP;
+                entries.drain(0..excess);
+            }
+        }
+        #[cfg(test)]
+        if let Ok(mut entries) = all().lock() {
             entries.push(FailureRecord { event, code });
         }
     }
 
+    /// Newest first: the report reads the most recent failures first.
+    pub(super) fn recent(limit: usize) -> Vec<(&'static str, &'static str)> {
+        ring()
+            .lock()
+            .map(|entries| entries.iter().rev().take(limit).map(|record| (record.event, record.code)).collect())
+            .unwrap_or_default()
+    }
+
+    #[cfg(test)]
     pub(super) fn count(event: &str, code: &str) -> usize {
-        entries()
+        all()
             .lock()
             .map(|entries| entries.iter().filter(|record| record.event == event && record.code == code).count())
             .unwrap_or_default()

@@ -35,6 +35,11 @@ pub struct RpcError {
     /// refused an agent, never on an ordinary validation error.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refusal: Option<Value>,
+    /// Data the window needs to act on a structured error, such as the
+    /// pre-filled troubleshooting report. Codes, counts and already-redacted
+    /// lines only; never message text or tool output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

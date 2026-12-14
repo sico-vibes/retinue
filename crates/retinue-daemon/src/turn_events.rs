@@ -78,6 +78,10 @@ pub(crate) async fn finish_turn_failed(
     // persisted, and it survives event pruning (12 December 2026).
     if let Some(step) = &step { let _ = st.db.merge_turn_data(turn_id, &json!({"failureStep": step})); }
     let _ = st.db.update_turn_outcome(turn_id, "error", Some(failure_class));
+    // 14 December 2026: one content-free `turn.failed` telemetry event, queued
+    // only while telemetry is on and configured. The turn row keeps the marker,
+    // so `turn.errorDetails` answers `reported: true` only when it really was.
+    crate::telemetry::record_turn_failure(st, sid, turn_id, failure_class);
     // A provider error or a usage limit ends every step this conversation is
     // showing, not just the rows that carry this turn's id: a late sub-agent
     // row with no turn id used to sit in "Running now" for days (owner,

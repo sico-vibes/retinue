@@ -807,6 +807,13 @@
       "params": null
     },
     {
+      "method": "turn.errorDetails",
+      "class": "never",
+      "minTier": null,
+      "why": "The error-details block carries the provider's own error line (scrubbed, not structured), the app, system and agent versions and quota: built for the owner to copy at the desktop, and no remote screen uses it.",
+      "params": null
+    },
+    {
       "method": "session.resume",
       "class": "chat",
       "minTier": "chat",
@@ -895,6 +902,13 @@
       "class": "never",
       "minTier": null,
       "why": "Starting a CEO investigation of a failed turn is a desktop action; the report is built on the host.",
+      "params": null
+    },
+    {
+      "method": "troubleshoot.health",
+      "class": "never",
+      "minTier": null,
+      "why": "It only chooses who answers manager.troubleshoot, which is a desktop action (never remote), so it stays with it.",
       "params": null
     },
     {

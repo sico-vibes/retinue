@@ -636,6 +636,7 @@ fn error(id: String, code: &str, message: &str) -> RpcResponse {
             code: code.into(),
             message: message.into(),
             refusal: None,
+            data: None,
         }),
     }
 }
@@ -651,6 +652,7 @@ fn derr(code: &str, msg: &str, status: StatusCode) -> DispatchError {
             code: code.into(),
             message: msg.into(),
             refusal: None,
+            data: None,
         },
     )
 }

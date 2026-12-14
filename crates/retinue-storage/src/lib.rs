@@ -4807,6 +4807,34 @@ impl Storage {
         Ok(Some(failure))
     }
 
+    /// 14 December 2026, self-healing row 9: the classes of the newest `limit`
+    /// failed turns across the app for one provider and, when a conversation
+    /// recorded the model it ran, that model. Codes and counts only — no id, no
+    /// text, no path — for the troubleshooting report's "recent shape" line.
+    /// Ordered by count (descending) then class name, so the answer is stable.
+    pub fn recent_failure_classes(&self, provider: &str, model: Option<&str>, limit: i64) -> Result<Vec<Value>, StorageError> {
+        if provider.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        let mut q = c.prepare(
+            "SELECT class, COUNT(*) AS n FROM (
+                SELECT COALESCE(t.failure_class_v2, t.failure_class) AS class
+                FROM turns t JOIN sessions s ON s.id = t.session_id
+                WHERE s.provider = ?1 AND t.state = 'error'
+                  AND COALESCE(t.failure_class_v2, t.failure_class) IS NOT NULL
+                  AND (?2 IS NULL OR json_extract(s.model_lock_json, '$.model') IS NULL
+                       OR json_extract(s.model_lock_json, '$.model') = ?2)
+                ORDER BY t.created_at DESC, t.rowid DESC
+                LIMIT ?3
+            ) GROUP BY class ORDER BY n DESC, class",
+        )?;
+        let rows = q.query_map(params![provider, model, limit.clamp(1, 100)], |r| {
+            Ok(json!({"class": r.get::<_, String>(0)?, "count": r.get::<_, i64>(1)?}))
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(StorageError::from)
+    }
+
     /// 10 December 2026 (reliability item 7): conversations that have not changed
     /// since `cutoff` (RFC 3339, the same millisecond form every session write
     /// uses) and have no turn running. The daemon closes their provider handles

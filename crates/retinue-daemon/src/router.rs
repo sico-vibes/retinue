@@ -250,6 +250,10 @@ async fn dispatch_inner(st: &AppState, method: &str, p: Value) -> Result<Value, 
         "manager.get" => st.db.manager_agent().map(|manager| json!({"manager": manager})).map_err(agent_error),
         "manager.profile.list" | "manager.profile.set" | "manager.profile.delete" | "manager.playbook.get" | "manager.playbook.history" | "manager.playbook.set" | "manager.playbook.revert" => knowledge::rpc(st, method, &p).await,
         "manager.troubleshoot" => troubleshoot::rpc(st, &p).await,
+        // 14 December 2026: whether the CEO is a healthy troubleshooter for this
+        // conversation, and the healthiest other coding agent. Read-only and
+        // content-free (ids, provider/model names and codes).
+        "troubleshoot.health" => troubleshoot::health_rpc(st, &p).await,
         "manager.ensure" => {
             if let Some(manager) = st.db.manager_agent().map_err(agent_error)? { return Ok(json!({"manager": manager, "created": false})); }
             let mut fields = if p.is_object() { p.clone() } else { json!({}) };
@@ -774,6 +778,11 @@ async fn dispatch_inner(st: &AppState, method: &str, p: Value) -> Result<Value, 
         "attention.focus" => attention_focus(st, &p),
         "session.handoff.draft" => handoff_draft(st, &p),
         "turn.retry.cancel" => retry::cancel_rpc(st, &p).await,
+        // 14 December 2026: the "Copy error details" block, built by the daemon
+        // from the same facts as the troubleshooting report. Read-only and
+        // content-free; `reported` says whether the turn's `turn.failed`
+        // telemetry event was queued.
+        "turn.errorDetails" => troubleshoot::error_details_rpc(st, &p).await,
         "session.queue.add" | "session.queue.list" | "session.queue.update" | "session.queue.reorder" | "session.queue.delete" | "session.queue.send_now" | "session.queue.resume" | "session.queue.overview" => queue::queue_rpc(st, method, &p).await,
         // 14 December 2026: Settled conversations now live in the daemon, and
         // the window moves its old localStorage choices over once.

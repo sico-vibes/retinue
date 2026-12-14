@@ -9,6 +9,7 @@ import { Check, Copy, KeyRound, Radio } from 'lucide-react'
 import { rpc } from '../tauri'
 import { SignInHelp } from './SignInHelp'
 import { TONE_ICON } from './ToneNote'
+import { providerBrand } from './providerBrand'
 import type { Runtime } from '../types'
 
 type JsonRecord = Record<string, unknown>
@@ -24,7 +25,8 @@ export type CeoHealth = {
 export function ceoChoice(health: CeoHealth | null, failingProviderLabel: string | null): { label: string; runtimeId?: string; hint?: string; fallback?: boolean } {
   if (!health || health.ceo.healthy) return { label: 'Ask the CEO' }
   const name = health.ceo.name || 'The CEO'
-  const why = ceoReason(health.ceo.reasons, health.ceo.provider || failingProviderLabel)
+  // The daemon sends the provider's id (`codex`); the sentence names the coding agent (`Codex`).
+  const why = ceoReason(health.ceo.reasons, health.ceo.provider ? providerBrand(health.ceo.provider).name : failingProviderLabel)
   if (health.alternative) return { label: `Ask the CEO on ${health.alternative.label}`, runtimeId: health.alternative.runtimeId, hint: `${name} ${why}, so ${health.alternative.label} will read this instead. ${name} gets the answer.` }
   return { label: "Open the CEO's conversation", fallback: true, hint: `${name} ${why}, and no other coding agent is ready. The facts are put in ${name}'s message box for you to send when it's back.` }
 }
