@@ -2305,8 +2305,9 @@ export function App() {
       const opened = result.sessionId ? sessions.find((item) => item.id === result.sessionId) ?? ({ id: result.sessionId, runtimeId: choice.runtimeId ?? ceo?.runtimeId ?? '', agentId: choice.runtimeId ? null : ceo?.id ?? null } as Session) : null
       if (ceo && opened) { leavePages(); selectAgent(ceo); selectConversation(opened) }
     } catch (reason) {
-      // A daemon that refuses because the CEO cannot read this still lets the owner ask it by hand.
-      if (/refus|unhealthy|no healthy|same provider/i.test(messageOf(reason))) { await openWithFacts(); return }
+      // A daemon that refuses because the CEO cannot read this still lets the owner ask it by hand. The desktop shell
+      // passes only `code: message`, so the refusal is recognised by the daemon's own sentence (troubleshoot.rs).
+      if (/cannot investigate this turn|refus|unhealthy|no healthy|same provider/i.test(messageOf(reason))) { await openWithFacts(); return }
       setError(messageOf(reason))
     }
   }

@@ -180,3 +180,38 @@ async fn rpc_events_are_the_daemons_own_methods_only() {
     assert_eq!(st.db.telemetry_count().unwrap(), 1, "only session.prompt is recorded");
     assert_eq!(st.db.telemetry_queue(10).unwrap()[0]["name"], "rpc.session.prompt");
 }
+
+#[tokio::test]
+async fn a_failed_turn_queues_one_allowlisted_event_and_a_hostile_class_is_dropped() {
+    let _guard = LOCK.lock().await;
+    let (url, _bodies) = mock(202).await;
+    set_test_endpoint(&url);
+    let (st, _) = state();
+    // Off first: nothing queued, no marker on the turn.
+    st.db.create_session_for_agent("tf-off", "rt-test", "codex", ".", "T", None).unwrap();
+    st.db.create_turn("tf-off-turn", "tf-off").unwrap();
+    assert!(!record_turn_failure(&st, "tf-off", "tf-off-turn", "provider_error"));
+    assert_eq!(st.db.turn_data("tf-off-turn").unwrap()["telemetryReported"], Value::Null);
+    enable(&st);
+    st.db.create_session_for_agent("tf-on", "rt-test", "codex", ".", "T", None).unwrap();
+    st.db.create_turn("tf-on-turn", "tf-on").unwrap();
+    assert!(record_turn_failure(&st, "tf-on", "tf-on-turn", "provider_error"), "the event is queued");
+    assert_eq!(st.db.turn_data("tf-on-turn").unwrap()["telemetryReported"], true, "the turn carries the marker");
+    // The same turn again (a late terminal event) is never queued twice.
+    assert!(!record_turn_failure(&st, "tf-on", "tf-on-turn", "provider_error"));
+    // A class outside the fixed list is dropped; the event itself still goes.
+    st.db.create_turn("tf-hostile", "tf-on").unwrap();
+    assert!(record_turn_failure(&st, "tf-on", "tf-hostile", "hostile class with a path"));
+    let rows = st.db.telemetry_queue(10).unwrap();
+    let events: Vec<&Value> = rows.iter().filter(|row| row["name"] == "turn.failed").collect();
+    assert_eq!(events.len(), 2, "{rows:?}");
+    let real = events.iter().find(|row| row["errorClass"] == "provider_error").expect("the allowlisted class");
+    assert_eq!(real["outcome"], "error");
+    assert_eq!(real["provider"], "codex");
+    assert!(real["durationMs"].as_i64().unwrap() >= 0);
+    assert!(events.iter().any(|row| row["errorClass"].is_null()), "the hostile class is stored as null, never as text: {rows:?}");
+    assert!(event_name_allowed("turn.failed"));
+    assert!(!event_name_allowed("turn.failed.extra"));
+    assert!(!event_name_allowed("turn.errored"));
+    clear_test_endpoint();
+}

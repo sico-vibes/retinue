@@ -740,6 +740,18 @@
       "why": "Starts a CEO investigation of a failed turn."
     },
     {
+      "method": "troubleshoot.health",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Whether the CEO is a healthy troubleshooter for a conversation, and the healthiest other coding agent: ids, provider and model names and codes only."
+    },
+    {
+      "method": "turn.errorDetails",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "The facts-only error-details block for one failed turn: the failure class and redacted line session.get already shows, with no path or credential."
+    },
+    {
       "method": "manager.ensure",
       "status": "allowed",
       "level": "operator",

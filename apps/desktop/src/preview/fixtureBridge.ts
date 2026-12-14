@@ -1175,7 +1175,7 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     const mode = flags().get('ceo')
     const manager = agents.find((agent) => agent.systemRole === 'manager' && !agent.archived)
     const healthy = mode !== 'failing' && mode !== 'stuck'
-    return { ceo: { agentId: manager?.id, name: manager?.name ?? 'Rio', provider: 'Codex', model: 'gpt-5.5', healthy, reasons: mode === 'failing' ? ['same_provider'] : mode === 'stuck' ? ['signed_out'] : [] }, alternative: mode === 'failing' ? { runtimeId: 'runtime-opencode', provider: 'opencode', label: 'OpenCode' } : null } as T
+    return { ceo: { agentId: manager?.id, name: manager?.name ?? 'Rio', provider: 'codex', model: 'gpt-5.5', healthy, reasons: mode === 'failing' ? ['same_provider'] : mode === 'stuck' ? ['signed_out'] : [] }, alternative: mode === 'failing' ? { runtimeId: 'runtime-opencode', provider: 'opencode', label: 'OpenCode' } : null } as T
   }
   if (method === 'turn.errorDetails') {
     const original = sessions.find((item) => item.id === params.sessionId)

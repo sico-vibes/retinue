@@ -1814,6 +1814,12 @@ pub fn after_turn(st: &AppState, session_id: &str, turn: Option<String>, outcome
         // Only the link and the bot are read here, so the turn end must not load the whole conversation.
         if let Ok(row) = st.db.session_brief(&session_id) {
             let link = row["link"].clone();
+            // 14 December 2026: a troubleshooting conversation on another coding
+            // agent owns no bot, so its finding is posted into the CEO's own
+            // conversation as a note rather than relayed as a side reply.
+            if link["kind"] == "troubleshoot" {
+                crate::troubleshoot::relay_finding(&st, &session_id, &link, &outcome, turn.as_deref(), detail.as_deref()).await;
+            }
             if link["kind"] == "side" {
                 // FIX47: the assignment that owned this turn gets its outcome
                 // before the reply is relayed, so a status shown to the user is
