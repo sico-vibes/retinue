@@ -154,7 +154,11 @@ async fn propose(detail: &Value, facts: &Facts) -> (String, String) {
     let mut subjects: Vec<String> = Vec::new();
     if !facts.range.is_empty() {
         let limit = MAX_SUBJECTS.to_string();
-        let mut args = vec!["log", "--format=%s", "--reverse", "-n", limit.as_str()];
+        // Never the signature text: with `log.showSignature` set, a global git
+        // setting, `git log` prints the verification lines too, which a line
+        // reader would take for subjects and which uses up the `-n` limit
+        // (T3 Code #29580).
+        let mut args = vec!["log", "--no-show-signature", "--format=%s", "--reverse", "-n", limit.as_str()];
         args.extend(facts.range.iter().map(String::as_str));
         if let Some(out) = read(root, &args).await {
             subjects = out.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_owned).collect();
@@ -562,6 +566,27 @@ mod tests {
         f.st.db.session_rename("review", &"t".repeat(100)).unwrap();
         let long = call(&f.st, "session.pr.draft", json!({"sessionId": "review"})).await.unwrap();
         assert_eq!(long["title"].as_str().unwrap().chars().count(), 72);
+    }
+
+    #[tokio::test]
+    async fn draft_ignores_signature_output_of_a_signed_commit() {
+        // T3 Code #29580: with `log.showSignature` set (a global git setting), a
+        // signed commit's verification lines land in `git log`'s output, and a
+        // line reader folded them into the PR body and lost a subject to the -n limit.
+        let _gh = GhStub::install().await;
+        let f = fixture("signed");
+        let Some(_key) = crate::git_sign_tests::configure(&f.work) else { return };
+        git(&f.work, &["config", "log.showSignature", "true"]);
+        assert!(crate::git_sign_tests::commit(&f.work, "signed.txt", "signed\n", "Signed change"));
+        // The noise is real: the same command without the flag carries it.
+        let raw = git(&f.work, &["log", "--format=%s", "--reverse", "-n", "5"]);
+        assert!(raw.lines().any(|line| line != "Add the feature" && line != "Signed change"), "the signature lines are there: {raw}");
+        let draft = draft_of(&f.st).await;
+        let body = draft["body"].as_str().unwrap();
+        assert!(body.contains("- Add the feature\n- Signed change\n"), "{body}");
+        for noise in ["No signature", "gpg:", "error:"] {
+            assert!(!body.contains(noise), "signature text reached the body: {body}");
+        }
     }
 
     #[tokio::test]

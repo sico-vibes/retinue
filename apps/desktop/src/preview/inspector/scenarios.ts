@@ -123,6 +123,8 @@ export const GROUPS: Group[] = [
     scene('proposal-project', 'Create a project', 'Marketing site'),
     scene('proposal-task', 'Assign a task', 'Effort picker research'),
     scene('proposal-task-group', 'Approve a task batch', 'Approve all 2', 'Two tasks from one CEO turn: one click approves the group.'),
+    scene('notice-run', 'Status notes and a recovered error, folded', '1 error, recovered'),
+    scene('notice-run-open-error', 'Status notes folded, the open error in view', 'status updates'),
     scene('empty-turn', 'A turn with no reply, continued once', 'Asked it to continue once'),
     scene('empty-turn-unanswered', 'A turn with no reply, still unanswered', 'without a reply again'),
     scene('proposal-hire', 'Hire employees', 'Runs on', 'Two candidates from one call: each says what it runs on, one has a first task, and Hire all takes both.'),

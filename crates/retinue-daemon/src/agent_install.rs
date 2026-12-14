@@ -1530,6 +1530,11 @@ async fn run_job(st: AppState, id: String, plan: Plan) {
     .await;
     match outcome {
         Ok(Ok(())) => {
+            // The owner's own package manager may have added or moved the CLI in
+            // the user's PATH, so read it again before the next turn resolves
+            // one (T3 Code #28714, 14 December 2026). A managed install has
+            // already rescanned the roster through `rescan`.
+            refresh_path_after_install();
             if let Some(value) = st.agent_install.update(&id, |job| job.phase = "done") {
                 announce(&st, value).await;
             }
@@ -2021,7 +2026,19 @@ fn read_previous_version(folder: &Path) -> Option<String> {
 /// skipped there: it would probe this machine's own installs, and no test may.
 async fn rescan(st: &AppState) {
     if test_origin().is_none() {
+        refresh_path_after_install();
         crate::refresh_runtime_discovery_now(st).await;
+    }
+}
+
+/// The PATH read that precedes a rescan or follows an adopted update. Skipped
+/// under a test's stub origin for the same reason the scan is: it is this
+/// machine's own environment, and no test may read it.
+fn refresh_path_after_install() {
+    if test_origin().is_none() {
+        // A CLI that the install added to the user's PATH is invisible to this
+        // process until the path is read again (T3 Code #28714, 14 December 2026).
+        crate::runtimes::refresh_user_path();
     }
 }
 

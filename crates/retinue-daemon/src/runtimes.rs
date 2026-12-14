@@ -52,6 +52,17 @@ pub(crate) fn stamp_runtime_state(runtime: &mut Value, disabled: &[String]) {
     }
 }
 
+/// Re-read the PATH the owner's environment now holds, so a coding agent
+/// installed or updated while Retinue runs is found without a relaunch (T3 Code
+/// #28714, 14 December 2026). Called on `runtime.refresh`, after an install and
+/// after an update; the discovery scan that follows resolves the executable
+/// again. One fixed sentence, never the PATH itself.
+pub(crate) fn refresh_user_path() {
+    if retinue_runtime::refresh_user_path() {
+        tracing::info!("the coding-agent search list changed since start and was read again");
+    }
+}
+
 /// The refusal for a conversation or send that needs a switched-off coding agent.
 pub(crate) fn runtime_off_error() -> DispatchError {
     derr("provider_unavailable", "This coding agent is turned off in Settings › Coding agents.", StatusCode::CONFLICT)
