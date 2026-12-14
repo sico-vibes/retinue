@@ -8,7 +8,9 @@
 //! git call is a plain argument list — never a shell — and its output is read
 //! only to branch on it, never logged.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 /// The longest a worktree branch slug may be; the folder name matches.
 const MAX_SLUG: usize = 40;
@@ -114,6 +116,27 @@ fn run(dir: &Path, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
+/// One `git [-C dir] args...` run for its raw bytes, for a `-z` format where NUL
+/// separates the records. Git's output is never logged.
+fn run_bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    let output = crate::experiments::git_command()
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .map_err(|_| "Git could not be started.".to_owned())?;
+    if !output.status.success() {
+        return Err("Git did not complete that command.".to_owned());
+    }
+    Ok(output.stdout)
+}
+
+/// The NUL-separated paths of a `-z` git answer, in order, without the empty
+/// field after the last separator.
+fn nul_paths(bytes: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(bytes).split('\0').filter(|path| !path.is_empty()).map(str::to_owned).collect()
+}
+
 /// The repository root for a folder inside it, as git reports it, or `None` when
 /// the folder is missing or is not in a git repository. The path is left as git
 /// prints it (absolute, forward slashes) so sibling worktree paths git accepts
@@ -189,8 +212,16 @@ pub(crate) fn candidate_slug(base: &str, attempt: usize) -> String {
 
 /// Create `<repo>-retinue/<slug>` on a new `retinue/<slug>` branch from `HEAD`.
 /// Returns `Err` (never panics) so the caller can fall back to the shared folder.
+///
+/// Choosing a name and `git worktree add` are two steps, and fan-out runs a
+/// copy per bot at once, so the two are held under one lock per repository
+/// (keyed by its common git dir, which is the same for every copy). Without it
+/// two bots read the same free name and one `worktree add` fails, which used to
+/// fail the bot's whole conversation (T3 Code #25700). A name another process
+/// took between the lock's release and the call is one retry with another name.
 pub(crate) fn create(repo: &Path, topic: &str) -> Result<Worktree, String> {
     let repo = repo_root(repo).ok_or_else(|| "That folder is not a git repository.".to_owned())?;
+    let _creating = lock_repository(&repo);
     let base = current_branch(&repo)?;
     let base_commit = run(&repo, &["rev-parse", "HEAD"])?;
     let parent = repo.parent().ok_or_else(|| "The repository has no parent folder.".to_owned())?;
@@ -198,45 +229,88 @@ pub(crate) fn create(repo: &Path, topic: &str) -> Result<Worktree, String> {
     let family = parent.join(format!("{name}{FAMILY_SUFFIX}"));
     std::fs::create_dir_all(&family).map_err(|error| format!("The task copy folder could not be created: {error}"))?;
     let base_slug = slug(topic);
+    let mut retried = false;
     for attempt in 0..NAME_ATTEMPTS {
         let slug = candidate_slug(&base_slug, attempt);
         let branch = format!("retinue/{slug}");
         let path = family.join(&slug);
         if path.exists() || branch_exists(&repo, &branch) { continue; }
         let path_arg = path.to_string_lossy().into_owned();
-        run(&repo, &["worktree", "add", "-b", &branch, &path_arg, &base_commit]).map_err(|_| "The task copy could not be created.".to_owned())?;
-        return Ok(Worktree { repo, path, branch, base, base_commit });
+        match add_worktree(&repo, &branch, &path_arg, &base_commit) {
+            Add::Created => return Ok(Worktree { repo, path, branch, base, base_commit }),
+            // The name went between the check and the call: take another one,
+            // once. A second clash is a refusal rather than a name hunt.
+            Add::Exists if !retried => retried = true,
+            Add::Exists | Add::Failed => return Err("The task copy could not be created.".to_owned()),
+        }
     }
     Err("No free name was available for a task copy.".to_owned())
 }
 
+/// One creation per repository at a time. The map holds one small lock per
+/// repository Retinue has made a copy in, leaked so a guard can borrow it for as
+/// long as it lives; a guard is only ever held around name selection and
+/// `git worktree add`.
+pub(crate) fn lock_repository(repo: &Path) -> MutexGuard<'static, ()> {
+    static LOCKS: OnceLock<Mutex<HashMap<String, &'static Mutex<()>>>> = OnceLock::new();
+    let key = common_dir(repo).map(|dir| normalize(&dir)).unwrap_or_else(|| normalize(repo));
+    let mut locks = LOCKS.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    locks.entry(key).or_insert_with(|| Box::leak(Box::new(Mutex::new(())))).lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// What `git worktree add` did: created it, found the name taken, or failed for
+/// another reason.
+enum Add {
+    Created,
+    Exists,
+    Failed,
+}
+
+/// `git worktree add -b <branch> <path> <commit>`, with "the name is taken" told
+/// apart from any other failure so `create` can retry with another name. Its
+/// output is read to branch on it and never logged.
+fn add_worktree(repo: &Path, branch: &str, path: &str, base_commit: &str) -> Add {
+    let Ok(output) = crate::experiments::git_command().arg("-C").arg(repo).args(["worktree", "add", "-b", branch, path, base_commit]).output() else {
+        return Add::Failed;
+    };
+    if output.status.success() { return Add::Created; }
+    let stderr = String::from_utf8_lossy(&output.stderr).to_lowercase();
+    // A branch or folder that already exists (`already exists`), a branch another
+    // copy has checked out, and a worktree record left behind by a half-finished
+    // add (`already registered`) are all "another name will do".
+    if stderr.contains("already exists") || stderr.contains("already checked out") || stderr.contains("already registered") { Add::Exists } else { Add::Failed }
+}
+
 /// What the task copy changed against `base_commit`: tracked changes (committed
 /// or not) plus untracked files, with an insertion/deletion count.
+///
+/// The lists and the counts both come from a `-z` format, so a path with a
+/// space, a rename and a non-ASCII name each count as one exact path. Git's
+/// human-readable output quotes a non-ASCII name (`core.quotepath`) and writes a
+/// rename as `old => new`, and neither ever matched the file list this used to
+/// compare against (Monocode #815 and #465, 14 December 2026).
 pub(crate) fn inspect(worktree: &Path, base_commit: &str) -> Result<Summary, String> {
     let base = if base_commit.trim().is_empty() { "HEAD" } else { base_commit };
-    let mut files: Vec<String> = run(worktree, &["diff", "--name-only", base])?
-        .lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_owned).collect();
-    let untracked: Vec<String> = run(worktree, &["ls-files", "--others", "--exclude-standard"])?
-        .lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_owned).collect();
+    let mut files = nul_paths(&run_bytes(worktree, &["diff", "-M", "--name-only", "-z", "--no-ext-diff", "--no-textconv", base])?);
+    let untracked = nul_paths(&run_bytes(worktree, &["ls-files", "--others", "--exclude-standard", "-z"])?);
+    // A rename's counts are keyed under both its names, so the new name that
+    // `--name-only` reports finds them (repository::parse_numstat).
+    let counts = crate::repository::parse_numstat(&run_bytes(worktree, &["diff", "-M", "--numstat", "-z", "--no-ext-diff", "--no-textconv", base])?);
     files.extend(untracked.iter().cloned());
     files.sort();
     files.dedup();
     let mut insertions = 0u64;
     let mut deletions = 0u64;
-    let mut counts = std::collections::HashMap::new();
-    for line in run(worktree, &["diff", "--numstat", base])?.lines() {
-        let mut columns = line.split('\t');
-        if let (Some(added), Some(removed), Some(path)) = (columns.next(), columns.next(), columns.next()) {
-            let (added, removed) = (added.trim().parse::<u64>().ok(), removed.trim().parse::<u64>().ok());
-            insertions += added.unwrap_or(0);
-            deletions += removed.unwrap_or(0);
-            counts.insert(path.trim().to_owned(), (added, removed));
+    for path in &files {
+        if let Some(stat) = counts.get(path) {
+            insertions += stat.added.unwrap_or(0);
+            deletions += stat.removed.unwrap_or(0);
         }
     }
     let stats = files.iter().map(|path| {
         let new = untracked.contains(path);
-        let (added, removed) = counts.get(path).copied().unwrap_or((None, None));
-        FileStat { path: path.clone(), added, removed, new }
+        let stat = counts.get(path);
+        FileStat { path: path.clone(), added: stat.and_then(|stat| stat.added), removed: stat.and_then(|stat| stat.removed), new }
     }).collect();
     Ok(Summary { files, insertions, deletions, untracked: untracked.len() as u64, stats })
 }
@@ -333,16 +407,136 @@ pub(crate) fn merge(repo: &Path, worktree: &Path, branch: &str, base: &str) -> R
     }
 }
 
-/// Take a task copy away. Returns whether it is gone. On Windows git deletes the
-/// files and its record, then fails on the folder itself while a process, such as
-/// the coding agent, has it as its working folder. The copy is gone by then, and
-/// the empty folder only lasts as long as that process. A folder with anything
-/// left in it is a leftover, and must never be reported as a completed cleanup.
+/// Take a task copy away. Returns whether it is gone.
+///
+/// Retinue deletes the copy itself, never following a link, and lets git drop
+/// only its own record (T3 Code #21099). `git worktree remove` walking the tree
+/// is the danger: before git 2.54 it follows an NTFS junction inside the copy —
+/// a pnpm `node_modules` link to the main checkout's, for instance — and deletes
+/// what it points at; from 2.54 it skips one, exits 0 and leaves it, so the copy
+/// can never be removed. So every junction and symlink is unlinked as the link
+/// it is, the remaining files go, and `git worktree remove --force --force` on
+/// the now-missing path only drops metadata (a prune takes what it refuses).
+///
+/// On Windows git also deletes the files and then fails on the folder itself
+/// while a process, such as the coding agent, has it as its working folder. The
+/// copy is gone by then, and the empty folder only lasts as long as that
+/// process. A folder with anything left in it is a leftover, and must never be
+/// reported as a completed cleanup.
 fn remove_copy(repo: &Path, worktree: &Path) -> bool {
-    let path = worktree.to_string_lossy().into_owned();
-    let _ = run(repo, &["worktree", "remove", "--force", &path]);
-    let _ = run(repo, &["worktree", "prune"]);
-    is_empty_or_missing(worktree) && !is_registered(repo, worktree).unwrap_or(true)
+    // The repository's own folder is never a copy to clear, however it was named.
+    if same_folder(repo, worktree) { return false; }
+    let cleared = clear_copy(worktree);
+    // A removal that failed above keeps git's record: letting git finish a tree
+    // walk here is exactly what deletes through a junction.
+    if cleared {
+        let path = worktree.to_string_lossy().into_owned();
+        let _ = run(repo, &["worktree", "remove", "--force", "--force", &path]);
+        let _ = run(repo, &["worktree", "prune"]);
+    }
+    cleared && !is_registered(repo, worktree).unwrap_or(true)
+}
+
+/// Delete everything a task copy holds without ever following a link: a junction
+/// or a symlink goes as the link itself, never the folder it points at, and a
+/// read-only file is cleared the way git clears one. Returns whether the folder
+/// is gone or empty afterwards. Called with a folder git has already checked is
+/// this repository's own copy.
+pub(crate) fn clear_copy(path: &Path) -> bool {
+    // The copy's own folder may itself be a link (a copy moved to another drive
+    // and linked back): take the link away and never walk into what it points at.
+    if let Ok(metadata) = std::fs::symlink_metadata(path) {
+        if metadata_is_link(&metadata) {
+            if std::fs::remove_dir(path).is_err() { let _ = std::fs::remove_file(path); }
+            return is_empty_or_missing(path);
+        }
+    }
+    remove_inside(&extended(path));
+    is_empty_or_missing(path)
+}
+
+/// Whether two paths name the same folder, after resolving them.
+fn same_folder(a: &Path, b: &Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// A symlink, or on Windows any reparse point (a junction included), read
+/// without following it.
+fn metadata_is_link(metadata: &std::fs::Metadata) -> bool {
+    if metadata.file_type().is_symlink() { return true; }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt as _;
+        if metadata.file_attributes() & 0x400 != 0 { return true; }
+    }
+    false
+}
+
+fn remove_inside(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(kind) = entry.file_type() else { continue };
+        if is_link(&entry, &kind) {
+            // `remove_file` takes a file symlink; a Windows junction, and a
+            // directory symlink, need `remove_dir`. Either removes only the link.
+            if std::fs::remove_file(&path).is_err() { let _ = std::fs::remove_dir(&path); }
+            continue;
+        }
+        if kind.is_dir() {
+            remove_inside(&path);
+            let _ = std::fs::remove_dir(&path);
+            continue;
+        }
+        if std::fs::remove_file(&path).is_err() { remove_read_only(&path); }
+    }
+    let _ = std::fs::remove_dir(dir);
+}
+
+/// Whether an entry is a link: a symlink, or a Windows junction (a mount-point
+/// reparse point), read without following it.
+fn is_link(entry: &std::fs::DirEntry, kind: &std::fs::FileType) -> bool {
+    if kind.is_symlink() { return true; }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt as _;
+        // FILE_ATTRIBUTE_REPARSE_POINT: any reparse point is removed as itself
+        // rather than walked into, whatever tag it carries.
+        if entry.metadata().map(|metadata| metadata.file_attributes() & 0x400 != 0).unwrap_or(false) { return true; }
+    }
+    let _ = entry;
+    false
+}
+
+/// Windows refuses `remove_file` on a read-only file; git clears the attribute
+/// before deleting one, and a copy being taken away has no use for it.
+fn remove_read_only(path: &Path) {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else { return };
+    let mut permissions = metadata.permissions();
+    if !permissions.readonly() { return; }
+    // The file is deleted on the next line; the warning is about a live file.
+    #[allow(clippy::permissions_set_readonly_false)]
+    permissions.set_readonly(false);
+    let _ = std::fs::set_permissions(path, permissions);
+    let _ = std::fs::remove_file(path);
+}
+
+/// The path as one the long-path API accepts on Windows (`\\?\C:\…`, or
+/// `\\?\UNC\server\share\…`), and unchanged elsewhere. A copy after a package
+/// install can hold paths past 260 characters. Git prints `C:/…`, and a verbatim
+/// path takes no forward slash, so the separators are made native here.
+fn extended(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let text = path.to_string_lossy().replace('/', "\\");
+        if text.starts_with(r"\\?\") { return PathBuf::from(text); }
+        if let Some(rest) = text.strip_prefix(r"\\") { return PathBuf::from(format!(r"\\?\UNC\{rest}")); }
+        if text.len() > 2 && text.as_bytes()[1] == b':' { return PathBuf::from(format!(r"\\?\{text}")); }
+    }
+    path.to_path_buf()
 }
 
 /// Remove a task copy and its now-merged branch. Returns whether the copy is gone.
@@ -492,6 +686,140 @@ mod tests {
         std::fs::remove_dir_all(&repo).ok();
     }
 
+    #[test]
+    fn simultaneous_creates_all_get_their_own_copy() {
+        // A fan-out starts a copy per bot at the same moment. Picking a name and
+        // `git worktree add` used to be two unlocked steps, so two bots read the
+        // same free name and one failed (T3 Code #25700).
+        let Some(repo) = repo() else { return };
+        let mut made = Vec::new();
+        for _ in 0..3 {
+            let start = std::sync::Arc::new(std::sync::Barrier::new(6));
+            let mut threads = Vec::new();
+            for _ in 0..6 {
+                let repo = repo.clone();
+                let start = start.clone();
+                threads.push(std::thread::spawn(move || {
+                    start.wait();
+                    create(&repo, "Add login")
+                }));
+            }
+            for thread in threads {
+                match thread.join().expect("the creating thread finishes") {
+                    Ok(copy) => made.push(copy),
+                    Err(error) => panic!("a simultaneous create failed: {error}"),
+                }
+            }
+        }
+        let branches: std::collections::BTreeSet<String> = made.iter().map(|copy| copy.branch.clone()).collect();
+        let paths: std::collections::BTreeSet<String> = made.iter().map(|copy| normalize(&copy.path)).collect();
+        assert_eq!(branches.len(), made.len(), "every copy has its own branch: {branches:?}");
+        assert_eq!(paths.len(), made.len(), "every copy has its own folder: {paths:?}");
+        for copy in &made {
+            assert!(copy.path.is_dir(), "{:?}", copy.path);
+            assert!(git(&copy.path, &["rev-parse", "--abbrev-ref", "HEAD"]));
+        }
+        for copy in &made {
+            discard(&repo, &copy.path, &copy.branch);
+        }
+        std::fs::remove_dir_all(&repo).ok();
+    }
+
+    /// The folder the copy's junction points at: outside the copy, with a file in
+    /// it that must survive every removal path.
+    fn outside_folder() -> PathBuf {
+        let outside = std::env::temp_dir().join(format!("retinue-outside-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("precious.txt"), "keep me\n").unwrap();
+        outside
+    }
+
+    /// A link named `name` inside `copy` that points at `outside`.
+    #[cfg(windows)]
+    fn link_to(copy: &Path, name: &str, outside: &Path) -> PathBuf {
+        let link = copy.join(name);
+        // A junction needs no elevation (a symlink does), and it is what pnpm and
+        // a shared `node_modules` really use. mklink takes native separators only:
+        // git prints `C:/…`, and mklink reads `/Users` as a switch.
+        let native = |path: &Path| path.to_string_lossy().replace('/', "\\");
+        let made = Command::new("cmd").args(["/c", "mklink", "/J"]).arg(native(&link)).arg(native(outside)).output().unwrap();
+        assert!(made.status.success(), "mklink /J: {}", String::from_utf8_lossy(&made.stderr));
+        link
+    }
+
+    #[cfg(unix)]
+    fn link_to(copy: &Path, name: &str, outside: &Path) -> PathBuf {
+        let link = copy.join(name);
+        std::os::unix::fs::symlink(outside, &link).unwrap();
+        link
+    }
+
+    fn lists_copy(repo: &Path, copy: &Path) -> bool {
+        run(repo, &["worktree", "list", "--porcelain"]).unwrap()
+            .lines().filter_map(|line| line.strip_prefix("worktree "))
+            .any(|path| normalize(Path::new(path.trim())) == normalize(copy))
+    }
+
+    #[test]
+    fn removing_a_copy_with_a_junction_never_touches_the_folder_outside() {
+        // `git worktree remove` used to walk the copy: before git 2.54 it deletes
+        // through a junction, and from 2.54 it leaves the junction and fails the
+        // removal, so the copy is stuck forever (T3 Code #21099).
+        let Some(repo) = repo() else { return };
+        let created = create(&repo, "Junction").unwrap();
+        let outside = outside_folder();
+        let link = link_to(&created.path, "node_modules", &outside);
+        assert!(link.join("precious.txt").is_file(), "the junction points at the outside folder");
+        assert!(discard(&repo, &created.path, &created.branch), "the copy is gone");
+        assert!(!created.path.exists(), "the copy folder is gone");
+        assert!(outside.join("precious.txt").is_file(), "the folder outside the copy survives, with its file");
+        assert!(!lists_copy(&repo, &created.path), "git no longer lists the copy");
+        std::fs::remove_dir_all(&outside).ok();
+        std::fs::remove_dir_all(&repo).ok();
+    }
+
+    #[test]
+    fn a_copy_folder_that_is_itself_a_link_is_unlinked_never_walked() {
+        // The top of the copy as a junction must go as the link: walking into it
+        // would empty the folder it points at.
+        let Some(repo) = repo() else { return };
+        let outside = outside_folder();
+        let parent = std::env::temp_dir().join(format!("retinue-link-parent-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&parent).unwrap();
+        let link = link_to(&parent, "copy", &outside);
+        assert!(link.join("precious.txt").is_file(), "the link points at the outside folder");
+        assert!(clear_copy(&link), "the link is gone");
+        assert!(!link.exists(), "the link itself is removed");
+        assert!(outside.join("precious.txt").is_file(), "the folder the link pointed at keeps its file");
+        assert!(!remove_copy(&repo, &repo), "the repository's own folder is never cleared");
+        assert!(repo.join(".git").exists(), "the repository is untouched");
+        std::fs::remove_dir_all(&outside).ok();
+        std::fs::remove_dir_all(&parent).ok();
+        std::fs::remove_dir_all(&repo).ok();
+    }
+
+    #[test]
+    fn a_path_with_spaces_a_rename_and_a_non_ascii_name_counts_correctly() {
+        // Git's human output quotes `ü` (`core.quotepath`) and writes a rename as
+        // `old => new`, so neither matched the file list and the rename showed no
+        // counts (Monocode #815, 14 December 2026).
+        let Some(repo) = repo() else { return };
+        let created = create(&repo, "Stats").unwrap();
+        std::fs::create_dir_all(created.path.join("docs")).unwrap();
+        std::fs::write(created.path.join("docs/übung notes.md"), "eins\nzwei\n").unwrap();
+        assert!(git(&created.path, &["add", "-A"]));
+        assert!(git(&created.path, &["mv", "readme.txt", "readme renamed.txt"]));
+        std::fs::write(created.path.join("new file with spaces.txt"), "x\n").unwrap();
+        let summary = inspect(&created.path, &created.base_commit).unwrap();
+        let stats = |name: &str| summary.stats.iter().find(|stat| stat.path == name).unwrap_or_else(|| panic!("{name} in {:?}", summary.stats)).clone();
+        assert_eq!(summary.files, vec!["docs/übung notes.md".to_owned(), "new file with spaces.txt".to_owned(), "readme renamed.txt".to_owned()], "{:?}", summary.files);
+        assert_eq!(stats("docs/übung notes.md"), FileStat { path: "docs/übung notes.md".into(), added: Some(2), removed: Some(0), new: false });
+        assert_eq!(stats("readme renamed.txt"), FileStat { path: "readme renamed.txt".into(), added: Some(0), removed: Some(0), new: false }, "the rename's own counts, not none");
+        assert_eq!(stats("new file with spaces.txt"), FileStat { path: "new file with spaces.txt".into(), added: None, removed: None, new: true });
+        assert_eq!((summary.insertions, summary.deletions, summary.untracked), (2, 0, 1));
+        discard(&repo, &created.path, &created.branch);
+        std::fs::remove_dir_all(&repo).ok();
+    }
     #[test]
     fn worktree_round_trip_merges_then_cleans_up() {
         let Some(repo) = repo() else { return };

@@ -479,6 +479,10 @@ async fn dispatch_inner(st: &AppState, method: &str, p: Value) -> Result<Value, 
             // every installed CLI. The launch checks send `{}`, so a relaunch
             // reuses them.
             let force = p["force"].as_bool().unwrap_or(false);
+            // A CLI installed while Retinue ran is in the user's PATH only now,
+            // so the path is read again before discovery resolves anything
+            // (T3 Code #28714, 14 December 2026).
+            refresh_user_path();
             st.catalog.invalidate_all();
             if force { *st.discovery.lock().await = None; }
             let values = refresh_runtime_discovery(st, discover_enabled_with(st, force)).await.map_err(|_| derr("internal", "Could not save the coding agent scan.", StatusCode::INTERNAL_SERVER_ERROR))?;

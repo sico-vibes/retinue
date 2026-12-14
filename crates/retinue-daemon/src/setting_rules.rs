@@ -20,6 +20,11 @@ pub(crate) fn validate_setting(k: &str, value: &Value) -> Result<Value, Dispatch
     if k == "chat.showThinking" && !value.is_boolean() { return Err(derr("invalid_argument", "chat.showThinking requires a JSON boolean", StatusCode::BAD_REQUEST)); }
     // 12 December 2026: the opt-in telemetry switch. Off unless the owner turns
     // it on; never from a remote device, chat or Full access.
+    // 14 December 2026: per-project notification mute, {projectId: ISO time | "always"}.
+    if k == "notifications.mutedProjects" {
+        let ok = value.as_object().is_some_and(|map| map.len() <= 500 && map.iter().all(|(id, until)| !id.is_empty() && id.len() <= 128 && until.as_str().is_some_and(|until| until == "always" || chrono::DateTime::parse_from_rfc3339(until).is_ok())));
+        if !ok { return Err(derr("invalid_argument", "notifications.mutedProjects requires {projectId: an RFC 3339 time or \"always\"}", StatusCode::BAD_REQUEST)); }
+    }
     if k == "telemetry.enabled" && !value.is_boolean() { return Err(derr("invalid_argument", "telemetry.enabled requires a JSON boolean", StatusCode::BAD_REQUEST)); }
     // 14 December 2026: stale queued messages, and deleting settled
     // conversations. Both are desktop preferences, validated in storage too so
@@ -87,6 +92,9 @@ pub(crate) fn validate_setting(k: &str, value: &Value) -> Result<Value, Dispatch
     // (not in `tiers.json`'s `settingsAllowlist`), on by default, and travelling
     // in a backup like any other preference.
     if k == "chat.followUpSuggestions" && !value.is_boolean() { return Err(derr("invalid_argument", "chat.followUpSuggestions requires a JSON boolean", StatusCode::BAD_REQUEST)); }
+    // 14 December 2026: the one bounded continuation after an empty turn. On by
+    // default; a desktop preference that travels in a backup like the others.
+    if k == "turns.continueEmpty" && !value.is_boolean() { return Err(derr("invalid_argument", "turns.continueEmpty requires a JSON boolean", StatusCode::BAD_REQUEST)); }
     // 3 December 2026: the standing to-do instruction every bot is given. Desktop
     // only (not in `tiers.json`'s `settingsAllowlist`), on by default, and
     // travelling in a backup like any other preference.
@@ -199,6 +207,15 @@ pub(crate) fn valid_companion_positions(value: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn muted_projects_takes_a_time_or_always_per_project() {
+        validate_setting("notifications.mutedProjects", &json!({"project-a": "always", "project-b": "2026-12-15T08:00:00.000Z"})).unwrap();
+        validate_setting("notifications.mutedProjects", &json!({})).unwrap();
+        for bad in [json!(["project-a"]), json!({"project-a": "soon"}), json!({"project-a": 3}), json!({"": "always"}), json!(true)] {
+            assert!(validate_setting("notifications.mutedProjects", &bad).is_err(), "{bad} should be refused");
+        }
+    }
 
     #[test]
     fn models_hidden_accepts_the_contract_shape_and_refuses_the_rest() {

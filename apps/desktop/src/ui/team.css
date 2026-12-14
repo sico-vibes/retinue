@@ -88,6 +88,15 @@
 .context-divider::before, .context-divider::after { content: ''; height: 1px; flex: 1 1 24px; background: var(--line); }
 .context-divider span { max-width: min(520px, 80%); text-align: center; }
 .context-divider.lost { color: var(--warning); }
+/* A run of status notes and recovered errors, folded (owner, 14 December 2026). */
+.context-divider.notice-run span { max-width: none; }
+.notice-run-toggle { display: inline-flex; align-items: center; gap: 8px; padding: 2px 8px; color: var(--text-3); border: 0; border-radius: var(--corner); background: transparent; font: inherit; cursor: pointer; }
+.notice-run-toggle:hover { color: var(--text-1); background: var(--surface-hover); }
+.notice-run-toggle:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.notice-run-action { display: inline-flex; align-items: center; gap: 2px; color: var(--text-2); }
+.notice-run-toggle[aria-expanded='true'] .notice-run-action svg { transform: rotate(180deg); }
+.context-divider.notice-run.has-errors .notice-run-toggle > span:first-child { color: color-mix(in srgb, var(--warning) 70%, var(--text-3)); }
+
 .context-divider.lost::before, .context-divider.lost::after { background: var(--warning-line); }
 
 /* Side conversations. */

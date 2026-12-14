@@ -1278,6 +1278,8 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     if (flags().has('no-usage-bar')) fixtureSettings['experimental.usageBar'] = false
     if (flags().has('settled-timer')) { fixtureSettings['settled.autoDelete.enabled'] = true; fixtureSettings['settled.autoDelete.afterHours'] = 336 }
     if (flags().has('logos')) fixtureSettings['experimental.runtimeLogos'] = true
+    // ?project-muted mutes the Board project's notifications until turned back on (14 December 2026).
+    if (flags().has('project-muted')) fixtureSettings['notifications.mutedProjects'] = { 'project-board': 'always' }
     if (flags().get('style')) fixtureSettings['appearance.style'] = flags().get('style')
     if (flags().get('style') && ['haze','stone'].includes(String(flags().get('style')))) localStorage.setItem('retinue.style', String(flags().get('style')))
     if (['system','dark','light'].includes(String(flags().get('theme')))) { fixtureSettings['appearance.theme'] = flags().get('theme'); try { const saved = JSON.parse(localStorage.getItem('retinue.appearance') ?? '{}'); localStorage.setItem('retinue.appearance', JSON.stringify({ ...saved, theme: flags().get('theme') })) } catch {} }
@@ -3139,8 +3141,9 @@ export async function readClipboardImage() {
   if (!response.ok) throw new Error('The preview image is unavailable.')
   return new Uint8Array(await response.arrayBuffer())
 }
-export async function selectMarkdownExportPath() { return 'preview-markdown-token' }
-export async function writeMarkdownExport(_selectionToken: string, _text: string) {}
+export async function selectMarkdownExportPath(_format: 'markdown' | 'html' = 'markdown') { return 'preview-markdown-token' }
+/** The preview has no file system: the last export is kept on `window.__retinueLastExport` so it can be opened and checked. */
+export async function writeMarkdownExport(_selectionToken: string, text: string) { (window as unknown as { __retinueLastExport?: string }).__retinueLastExport = text }
 export async function selectBlobExportPath(_name: string) { return 'preview-blob-export-token' }
 export async function selectBlobImportPath() { return 'preview-blob-import-token' }
 export async function readBlobImport(_selectionToken: string) {

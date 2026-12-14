@@ -132,6 +132,7 @@ static SPECS: &[Spec] = &[
     Spec { key: "experimental.usageTips", page: "General", description: "Show a notice when a coding agent reports 75%, 90% or 100% of a limit.", kind: Kind::Bool },
     Spec { key: "hints.seen", page: "General", description: "The one-time hints that have been seen.", kind: Kind::List },
     Spec { key: "notifications.enabled", page: "General", description: "Desktop notifications.", kind: Kind::Bool },
+    Spec { key: "notifications.mutedProjects", page: "General", description: "Projects whose desktop notifications are muted: project id to the time the mute ends, or \"always\".", kind: Kind::Map },
     Spec { key: "onboarding.tour", page: "General", description: "The onboarding tour's progress: {version, done, step}.", kind: Kind::Map },
     Spec { key: "power.keepAwake", page: "General", description: "Keep this computer awake while employees work.", kind: Kind::Bool },
     Spec { key: "profile.about", page: "General", description: "The about-you note every employee reads.", kind: Kind::Text { max: 1500, allow_empty: true } },
@@ -158,6 +159,7 @@ static SPECS: &[Spec] = &[
     Spec { key: "experimental.undo", page: "Chat", description: "Eight seconds to undo archiving an employee or deleting a conversation.", kind: Kind::Bool },
     Spec { key: "memory.sharedAgentWrites", page: "Memory", description: "Let employees write memory notes other employees can read.", kind: Kind::Bool },
     Spec { key: "prompts.contextFirst", page: "Chat", description: "Send the conversation's context before the owner's message.", kind: Kind::Bool },
+    Spec { key: "turns.continueEmpty", page: "Chat", description: "Continue a turn that ended with no reply and no tool call once, asking the employee to continue or say what is blocking it.", kind: Kind::Bool },
     Spec { key: "skills.enabled", page: "Skills", description: "Turn the shared skill pool on for every employee.", kind: Kind::Bool },
     // Speech
     Spec { key: "speech.cloud.consent", page: "Speech", description: "The owner's consent to cloud dictation, when automatic falls back to it.", kind: Kind::Bool },

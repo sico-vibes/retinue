@@ -247,6 +247,22 @@ const SCENES: Record<string, () => Scene> = {
     { id: 's-file-2', turnId: 'scene-turn', sequence: 91, path: 'docs/effort-picker.md', createdAt: ago(5), detail: { path: 'docs/effort-picker.md', change: 'add', diff: '+# Effort picker options\n+- PostHog ReasoningLevelDropdown (MIT)' } },
     { id: 's-file-3', turnId: 'scene-turn', sequence: 92, path: 'src/old.ts', createdAt: ago(5), detail: { path: 'src/old.ts', change: 'delete', diff: '-export const old = true' } },
   ] }),
+  // Owner, 14 December 2026: status notes and a recovered error fold into one divider; the reply stays in view.
+  'notice-run': () => ({ title: 'A noisy turn, folded', state: 'completed', messages: [
+    user('Update the changelog for the release.'),
+    notice('The provider is overloaded. Retrying in 10 seconds.', { kind: 'auto_retry', status: 'scheduled' }),
+    user('Continue.', { meta: { kind: 'auto_retry' } }),
+    say('error', 'The connection to the coding agent dropped.\nconnection reset', { kind: 'error' }),
+    notice('Reconnected to the coding agent and resumed the conversation.', { kind: 'resume' }),
+    bot('Updated CHANGELOG.md with the 14 fixes and 6 features, grouped by area.'),
+  ] }),
+  'notice-run-open-error': () => ({ title: 'A noisy turn that still needs you', state: 'error', messages: [
+    user('Update the changelog for the release.'),
+    notice('The provider is overloaded. Retrying in 10 seconds.', { kind: 'auto_retry', status: 'scheduled' }),
+    user('Continue.', { meta: { kind: 'auto_retry' } }),
+    notice('Reconnected to the coding agent and resumed the conversation.', { kind: 'resume' }),
+    say('error', 'The turn could not be completed.\noperation timed out', { kind: 'error' }),
+  ] }),
   'turn-failed-before-reply': () => ({ title: 'Failed before replying', state: 'error', messages: [user('Run the tests.'), say('error', 'The turn could not be completed.\noperation timed out', { kind: 'error' })] }),
   'turn-failed': () => ({ title: 'Failed after replying', state: 'error', messages: [user('Run the tests.'), bot('Starting now.')], session: { turns: [{ id: 'scene-turn', state: 'error', failureClass: 'process_exited', failureMessage: 'The coding agent stopped unexpectedly.', completedAt: ago(5) }] } }),
   'turn-stalled': () => ({ title: 'Stopped after going silent', state: 'error', messages: [user('Run the tests.'), bot('Starting now.')], session: { turns: [{ id: 'scene-turn', state: 'error', failureClass: 'timeout', failureMessage: 'The provider stopped making progress before the turn completed.', completedAt: ago(5) }] } }),
@@ -276,6 +292,24 @@ const SCENES: Record<string, () => Scene> = {
   'proposal-task-group': () => ({ title: 'Proposal: a task batch', state: 'waiting_permission', messages: lead(), permissions: [
     { id: 'perm-proposal-task-1', kind: 'proposal', title: 'Assign "Import the parser"', detail: null, choices: ['approve', 'reject'], proposal: { id: 'perm-proposal-task-1', kind: 'task', payload: { bot: 'agent-pololo', botName: 'Pololo', project: 'project-board', projectName: 'Board', topic: 'Import the parser', brief: 'Import the invoice parser and its tests.', doneGoal: 'The parser imports cleanly.', reportBack: 'Results and open questions.', groupId: 'waveora-fixes' } } },
     { id: 'perm-proposal-task-2', kind: 'proposal', title: 'Assign "Test the parser"', detail: null, choices: ['approve', 'reject'], proposal: { id: 'perm-proposal-task-2', kind: 'task', payload: { bot: 'agent-pololo', botName: 'Pololo', project: 'project-board', projectName: 'Board', topic: 'Test the parser', brief: 'Add the missing parser tests.', doneGoal: 'The tests pass.', reportBack: 'Results and open questions.', groupId: 'waveora-fixes' } } },
+  ] }),
+  // 14 December 2026: a turn that ended with no reply and no tool call gets one automatic follow-up, shown as a chip.
+  'empty-turn': () => ({ title: 'An empty turn, continued once', state: 'completed', messages: [
+    user('Rename the settings keys to the new scheme.'),
+    notice('The agent finished without a reply. Asking it to continue once.', { kind: 'empty_turn', status: 'continuing' }),
+    user('Your last turn ended without a reply: no answer and no tool call. Continue the work now and report what you did, or say plainly what is blocking you. Do not re-plan.', { meta: { kind: 'empty_turn_continuation' } }),
+    bot('Renamed the 14 keys in settings.ts and updated the three readers. Tests pass.'),
+  ] }),
+  'empty-turn-unanswered': () => ({ title: 'An empty turn, still unanswered', state: 'completed', messages: [
+    user('Rename the settings keys to the new scheme.'),
+    notice('The agent finished without a reply. Asking it to continue once.', { kind: 'empty_turn', status: 'continuing' }),
+    user('Your last turn ended without a reply: no answer and no tool call. Continue the work now and report what you did, or say plainly what is blocking you. Do not re-plan.', { meta: { kind: 'empty_turn_continuation' } }),
+    notice('The agent finished without a reply again. Send a message to try another approach.', { kind: 'empty_turn', status: 'unanswered' }),
+  ] }),
+  // 14 December 2026: a hire card says what the employee runs on and its first task (Paperclip's hire payload).
+  'proposal-hire': () => ({ title: 'Proposal: hire', state: 'waiting_permission', messages: lead(), permissions: [
+    { id: 'perm-proposal-hire-1', kind: 'proposal', title: 'Hire Wolfie into Board', detail: null, choices: ['approve', 'reject'], proposal: { id: 'perm-proposal-hire-1', kind: 'hire', payload: { projectId: 'project-board', projectName: 'Board', presetId: 'wolfie', nickname: 'Wolfie', role: 'Frontend engineer', portrait: '', reason: 'The settings pages need building.', firstTask: 'Build the notification settings page', groupId: 'hire-group' } } },
+    { id: 'perm-proposal-hire-2', kind: 'proposal', title: 'Hire Pololo into Board', detail: null, choices: ['approve', 'reject'], proposal: { id: 'perm-proposal-hire-2', kind: 'hire', payload: { projectId: 'project-board', projectName: 'Board', agentId: 'agent-pololo', nickname: 'Pololo', role: 'UI/UX designer', portrait: '', reason: 'Finds the component references first.', groupId: 'hire-group' } } },
   ] }),
   'proposal-merge': () => ({ title: 'Proposal: merge', state: 'waiting_permission', messages: lead(), permissions: [proposal('merge', { action: 'merge', worktree: 'C:/work/korus-retinue/task', repo: 'C:/work/korus', branch: 'retinue/effort-picker', baseBranch: 'main', baseCommit: 'abc1234', conversation: SCENE_SESSION_ID, botName: 'Pololo', taskTitle: 'Effort picker research', files: ['apps/web/src/components/add-product-dialog.tsx','apps/web/src/components/admin-review-client.tsx','apps/web/src/app/[locale]/products/page.tsx','apps/web/messages/en.json','apps/web/messages/ar.json','apps/web/e2e/fullstack-tracking.spec.ts','apps/web/openapi.json','apps/web/playwright.config.ts','.specify/memory/constitution.md','apps/web/src/components/price-history-chart.tsx','apps/web/src/components/api-status.tsx','apps/web/src/app/[locale]/admin/stores/page.tsx'], fileStats: [{path: 'apps/web/src/components/add-product-dialog.tsx',added: 412,removed: 0,new: true},{path: 'apps/web/src/components/admin-review-client.tsx',added: 233,removed: 12,new: true},{path: 'apps/web/src/app/[locale]/products/page.tsx',added: 96,removed: 31,new: false},{path: 'apps/web/messages/en.json',added: 58,removed: 4,new: false},{path: 'apps/web/messages/ar.json',added: 58,removed: 4,new: false},{path: 'apps/web/e2e/fullstack-tracking.spec.ts',added: 190,removed: 0,new: true},{path: 'apps/web/openapi.json',added: 2840,removed: 0,new: true},{path: 'apps/web/playwright.config.ts',added: 24,removed: 2,new: false},{path: '.specify/memory/constitution.md',added: 12,removed: 9,new: false},{path: 'apps/web/src/components/price-history-chart.tsx',added: 301,removed: 0,new: true},{path: 'apps/web/src/components/api-status.tsx',added: 44,removed: 0,new: true},{path: 'apps/web/src/app/[locale]/admin/stores/page.tsx',added: 128,removed: 6,new: false}], diffSummary: '12 files changed, +4346 −68, 6 new' }, 'Merge "Effort picker research"')] }),
   'proposal-update': () => ({ title: 'Proposal: update an employee', state: 'waiting_permission', messages: lead(), permissions: [proposal('bot', { action: 'update', blob: 'agent-pololo', targetName: 'Pololo', role: 'Lead designer', thinking: 'max', approvalMode: 'auto', instructions: 'Lead the design work, and ask before changing tokens.' }, 'Update Pololo')] }),

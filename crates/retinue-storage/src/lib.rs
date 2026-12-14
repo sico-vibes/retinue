@@ -4328,6 +4328,12 @@ impl Storage {
         let text = rows.join("\n\n").trim().to_owned();
         Ok((!text.is_empty()).then_some(text))
     }
+    /// Whether a turn has any tool row of its own: a provider step or an MCP
+    /// call. An empty turn is one with no reply and none of these (14 December 2026).
+    pub fn turn_has_tools(&self, turn: &str) -> Result<bool, StorageError> {
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM tool_calls WHERE turn_id=?1)", [turn], |r| r.get(0))?)
+    }
     /// The first user message of a turn: what started it. Used to name a
     /// conversation from its first exchange without reading a transcript.
     pub fn turn_user_text(&self, session: &str, turn: &str) -> Result<Option<String>, StorageError> {
@@ -7764,6 +7770,16 @@ impl Storage {
         let raw: Option<String> = c.query_row("SELECT data FROM turns WHERE id=?1", [id], |row| row.get(0)).optional()?;
         Ok(raw.and_then(|value| serde_json::from_str::<Value>(&value).ok()).unwrap_or(Value::Null))
     }
+    /// Claims the one automatic continuation for a turn (14 December 2026).
+    /// Exactly one caller wins, even when two completion events race.
+    pub fn claim_empty_turn_continuation(&self, turn: &str) -> Result<bool, StorageError> {
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        let changed = c.execute(
+            "UPDATE turns SET data=json_set(COALESCE(data,'{}'),'$.emptyTurnContinued',json('true')) WHERE id=?1 AND json_extract(COALESCE(data,'{}'),'$.emptyTurnContinued') IS NULL",
+            [turn],
+        )?;
+        Ok(changed == 1)
+    }
     pub fn upsert_tool(
         &self,
         session: &str,
@@ -7815,12 +7831,19 @@ impl Storage {
         };
         let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
         let started_at = existing["startedAt"].as_str().map(str::to_owned).unwrap_or_else(|| now.clone());
+        // A step that already finished never goes back to running: a late or
+        // repeated provider update must keep the terminal state, its
+        // `completedAt` and its output (Zed #66765; ADE watch #1, 14 December 2026).
+        let was_terminal = matches!(existing["state"].as_str(), Some("completed" | "failed" | "error" | "cancelled"));
+        let late_for_finished = was_terminal && !matches!(state, "completed" | "failed" | "error" | "cancelled");
         // A step cannot still be running once its turn has ended. Antigravity
         // reports tool updates after its early end_turn, and its sub-agent rows
         // can name a turn that has already finished, so a sweep that only sees
         // the rows open at the instant the turn ends misses them (11 December 2026).
         let state: &str = if matches!(state, "completed" | "failed" | "error" | "cancelled") {
             state
+        } else if was_terminal {
+            existing["state"].as_str().unwrap_or(state)
         } else if let Some(turn_id) = turn {
             let ended: Option<String> = c
                 .query_row("SELECT state FROM turns WHERE id=?1", [turn_id], |row| row.get(0))
@@ -7835,12 +7858,14 @@ impl Storage {
             state
         };
         let mut detail = existing["detail"].as_object().cloned().unwrap_or_default();
-        if let Value::Object(mut fresh) = tool_detail(kind, raw) {
-            if let Some(delta) = raw["outputDelta"].as_str() {
-                let prior = detail.get("output").and_then(Value::as_str).unwrap_or_default();
-                fresh.insert("output".into(), json!(clip_text(&format!("{prior}{delta}"), DETAIL_TEXT_LIMIT)));
+        if !late_for_finished {
+            if let Value::Object(mut fresh) = tool_detail(kind, raw) {
+                if let Some(delta) = raw["outputDelta"].as_str() {
+                    let prior = detail.get("output").and_then(Value::as_str).unwrap_or_default();
+                    fresh.insert("output".into(), json!(clip_text(&format!("{prior}{delta}"), DETAIL_TEXT_LIMIT)));
+                }
+                detail.extend(fresh);
             }
-            detail.extend(fresh);
         }
         // The provider's own payload is not stored: `detail` is the bounded,
         // provider-neutral row the window draws, and until 20 November 2026 the
@@ -7855,7 +7880,10 @@ impl Storage {
         } else if existing["parentToolCallId"].as_str().is_some() {
             v["parentToolCallId"] = existing["parentToolCallId"].clone();
         }
-        if matches!(state, "completed" | "failed" | "error" | "cancelled") { v["completedAt"] = json!(now); }
+        if matches!(state, "completed" | "failed" | "error" | "cancelled") {
+            // The original terminal time stands: a late update is not a second finish.
+            v["completedAt"] = existing["completedAt"].as_str().filter(|_| was_terminal).map_or_else(|| json!(now), |at| json!(at));
+        }
         let row_trimmed = cap_row(&mut v, TOOL_ROW_BYTES);
         if row_trimmed { v["detailTruncated"] = json!(true); }
         c.execute("INSERT INTO tool_calls(id,session_id,turn_id,state,data) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET state=excluded.state,data=excluded.data,turn_id=COALESCE(tool_calls.turn_id,excluded.turn_id)",params![id,session,turn,state,v.to_string()])?;
@@ -12404,6 +12432,41 @@ mod tests {
         assert!(tool.get("raw").is_none(), "raw provider payloads stay in the daemon");
         assert_eq!(detail["files"][0]["turnId"], "t-tools");
         assert_eq!(detail["files"][0]["detail"]["diff"], "+x");
+    }
+
+    /// 14 December 2026 (ADE #1): a late provider update never reopens a
+    /// finished row or moves its completion time, and never replaces its output.
+    #[test]
+    fn a_finished_tool_never_returns_to_running() {
+        let db = Storage::open_in_memory().unwrap();
+        db.upsert_runtime(&json!({"id":"rt-late","provider":"codex"})).unwrap();
+        db.create_session("s-late", "rt-late", "codex", ".", "Late").unwrap();
+        db.create_turn("t-late", "s-late").unwrap();
+        db.upsert_tool_in_turn("s-late", Some("t-late"), "row", "execute", "Run tests", "running", &json!({"command":"cargo test"}), None).unwrap();
+        let finished = db.upsert_tool_in_turn("s-late", Some("t-late"), "row", "other", "Tool", "completed", &json!({"status":"completed","output":"all passed"}), None).unwrap();
+        assert_eq!(finished["state"], "completed");
+        let completed_at = finished["completedAt"].clone();
+        let late = db.upsert_tool_in_turn("s-late", Some("t-late"), "row", "other", "Activity", "running", &json!({"status":"in_progress","outputDelta":"late"}), None).unwrap();
+        assert_eq!(late["state"], "completed", "a finished row stays terminal");
+        assert_eq!(late["completedAt"], completed_at, "its completion time stands");
+        assert_eq!(late["detail"]["output"], "all passed", "a late delta does not replace the finished output");
+        // A repeated completion keeps the first terminal time too.
+        let again = db.upsert_tool_in_turn("s-late", Some("t-late"), "row", "other", "Tool", "completed", &json!({"status":"completed","output":"all passed again"}), None).unwrap();
+        assert_eq!(again["completedAt"], completed_at);
+    }
+
+    /// 14 December 2026: exactly one completion may claim the automatic
+    /// continuation for a turn, even if two arrive.
+    #[test]
+    fn an_empty_turn_claims_one_continuation() {
+        let db = Storage::open_in_memory().unwrap();
+        db.upsert_runtime(&json!({"id":"rt-claim","provider":"codex"})).unwrap();
+        db.create_session("s-claim", "rt-claim", "codex", ".", "Claim").unwrap();
+        db.create_turn("t-claim", "s-claim").unwrap();
+        assert!(db.claim_empty_turn_continuation("t-claim").unwrap(), "the first completion claims it");
+        assert!(!db.claim_empty_turn_continuation("t-claim").unwrap(), "a second has nothing to claim");
+        assert_eq!(db.turn_data("t-claim").unwrap()["emptyTurnContinued"], json!(true));
+        assert!(!db.claim_empty_turn_continuation("t-missing").unwrap(), "an unknown turn claims nothing");
     }
 
     #[test]

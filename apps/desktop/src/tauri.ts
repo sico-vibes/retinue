@@ -44,13 +44,13 @@ export async function selectLocalFile(): Promise<string | null> {
   return invoke<string | null>('select_local_file')
 }
 
-export async function selectMarkdownExportPath(): Promise<string | null> {
+export async function selectMarkdownExportPath(format: 'markdown' | 'html' = 'markdown'): Promise<string | null> {
   if (!inDesktop) return null
-  return invoke<string | null>('select_markdown_export_path')
+  return invoke<string | null>('select_markdown_export_path', format === 'html' ? { format } : {})
 }
 
 export async function writeMarkdownExport(selectionToken: string, text: string): Promise<void> {
-  if (!inDesktop) throw new Error('Markdown export is available only in the desktop app.')
+  if (!inDesktop) throw new Error('Export to a file is available only in the desktop app.')
   await invoke('write_selected_export_text', { selectionToken, text })
 }
 

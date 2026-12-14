@@ -160,8 +160,15 @@ pub(crate) fn attach_branch(repo_root: &Path, branch: &str) -> Result<Attached, 
     if branch_exists(&repo, branch) {
         let ancestor = run(&repo, &["merge-base", "--is-ancestor", &format!("refs/heads/{branch}"), "FETCH_HEAD"]).is_ok();
         if !ancestor { return Err(format!("`{branch}` has commits here that aren't on the remote.")); }
-        let path = free_path(&repo, branch)?;
-        run_limited(&repo, &["worktree", "add", &path.to_string_lossy(), branch], WRITE_LIMIT).map_err(|_| "The task copy could not be created.".to_owned())?;
+        // The name is chosen and the copy made under the repository's creation
+        // lock, as `worktree::create` does: a fan-out to the same repository must
+        // not take this folder between the two (T3 Code #25700).
+        let path = {
+            let _creating = worktree::lock_repository(&repo);
+            let path = free_path(&repo, branch)?;
+            run_limited(&repo, &["worktree", "add", &path.to_string_lossy(), branch], WRITE_LIMIT).map_err(|_| "The task copy could not be created.".to_owned())?;
+            path
+        };
         // Fast-forward only: the branch is an ancestor of what was fetched, so this can never lose work.
         if run_limited(&path, &["merge", "--ff-only", &fetched], WRITE_LIMIT).is_err() {
             let _ = run(&repo, &["worktree", "remove", &path.to_string_lossy()]);
@@ -171,8 +178,12 @@ pub(crate) fn attach_branch(repo_root: &Path, branch: &str) -> Result<Attached, 
     }
 
     // 3. No local branch: a new one at the fetched commit.
-    let path = free_path(&repo, branch)?;
-    run_limited(&repo, &["worktree", "add", "-b", branch, &path.to_string_lossy(), "FETCH_HEAD"], WRITE_LIMIT).map_err(|_| "The task copy could not be created.".to_owned())?;
+    let path = {
+        let _creating = worktree::lock_repository(&repo);
+        let path = free_path(&repo, branch)?;
+        run_limited(&repo, &["worktree", "add", "-b", branch, &path.to_string_lossy(), "FETCH_HEAD"], WRITE_LIMIT).map_err(|_| "The task copy could not be created.".to_owned())?;
+        path
+    };
     Ok(attached(path))
 }
 

@@ -163,6 +163,9 @@ mod machine_phone_tests;
 // 21 November 2026: no process Retinue starts may show a console window.
 #[cfg(test)]
 mod spawn_window_tests;
+// 14 December 2026: a signed commit for the tests that read `git log`.
+#[cfg(test)]
+mod git_sign_tests;
 // Phase 5: secrets in the credential store and one-use secret requests.
 mod secrets;
 // Section D: connectors, owner-added MCP servers the daemon calls.
@@ -225,6 +228,8 @@ mod sessions;
 mod prompting;
 mod attachments;
 mod turn_events;
+/// 14 December 2026: a turn that produced nothing gets one bounded continuation.
+mod empty_turn;
 /// 14 December 2026: settled conversations in the daemon and their optional
 /// automatic deletion.
 mod settled;
