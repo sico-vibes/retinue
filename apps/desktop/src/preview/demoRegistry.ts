@@ -154,6 +154,7 @@ export const demoEntries: readonly DemoEntry[] = [
   demo('thinking-line-live', 'Conversation', 'The thinking line while a reply is being written (Settings › Messages)', '/?no-intro&clean&scene=thinking-line&thinking'),
   demo('thinking-line-settled', 'Conversation', 'A finished turn’s thinking as one line, “Thought for 12 s”, opened to every thought', '/?no-intro&clean&scene=thinking-line-done&thinking', [tap('.activity-thought-toggle')]),
   demo('step-lines', 'Conversation', 'Step lines: a bold verb, the target in mono, an edit’s +/− size and each step’s time', '/?no-intro&clean&scene=step-lines&activity', [tap('.activity-summary-toggle')]),
+  demo('step-lines-long', 'Conversation', 'A long turn: each kind of step shows five rows and scrolls the rest', '/?no-intro&clean&scene=step-lines-long&activity', [tap('.activity-summary-toggle')]),
   demo('step-approval', 'Approvals', 'An approval drawn as its step: the edit’s line and diff in place, Always allow, Deny / Allow', '/?no-intro&clean&scene=step-approval&activity'),
   demo('plan-pinned', 'Conversation', 'The running turn’s plan pinned above the composer: cells and “Current step · 3 of 5”', '/?no-intro&clean&scene=plan-pinned&activity'),
   demo('review-size-cells', 'Conversation', 'Changed files with their letter, +/− counts and a five-cell size bar', '/?no-intro&clean&scene=review-turn'),

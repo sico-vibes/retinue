@@ -60,6 +60,9 @@ export function SidebarUsage({ provider, accountId, quotas, accounts = [], refre
   const shortName = (item: QuotaWindowRow) => item.short === '5h' ? 'Session' : item.short === 'wk' ? 'Weekly' : (item.label.split(' · ').at(-1) ?? item.label)
   return <div ref={rootRef} className="sidebar-usage-root">
     <button ref={triggerRef} type="button" className="sidebar-usage foot-row ring" onClick={toggle} aria-haspopup="dialog" aria-expanded={panelAt !== null} aria-label={`${row.name}${row.accountLabel ? ` (${row.accountLabel})` : ''}: ${shown.map((item) => `${shortName(item)} ${value(item)}% ${word}`).join(', ')}. Open usage`} title={summary} data-tour="usage">
+      {/* Keyed by provider and account: opening an employee on another coding agent swaps the reading with a short
+          cross-fade, in both modes (owner, 14 December 2026: "it should dynamically, in a smooth animation, change"). */}
+      <span key={`${row.provider}:${row.accountId ?? ''}`} className="usage-swap">
       <UsageRing provider={row.provider} windows={shown} fill={value} size={40} />
       <span className="usage-ring-lines">{shown.map((item) => {
         const left = resetIn(item.resetsAt, now)
@@ -69,6 +72,7 @@ export function SidebarUsage({ provider, accountId, quotas, accounts = [], refre
           {left && <span className="usage-ring-reset">{left}</span>}
         </span>
       })}</span>
+      </span>
     </button>
     {panelAt && <UsagePanel rows={rows} refreshing={refreshing} onRefresh={onRefresh} onRefreshQuota={onRefresh} style={panelAt} onOpenDetails={() => { close(false); onOpenDetails() }} onTurnOn={onTurnOn ? () => { close(false); onTurnOn() } : undefined} />}
   </div>

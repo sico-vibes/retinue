@@ -171,30 +171,8 @@
   :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .app-shell { transition: none; }
 }
 
-/* ── The dock: the profile plate, a rule, then Remote and Usage as tiles ── */
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sidebar { display: grid; grid-template-columns: 40px 1px 44px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto auto; column-gap: 8px; padding-bottom: 0; }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sidebar > * { grid-column: 1 / -1; min-width: 0; }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sidebar > .team-sidebar { grid-row: 2; min-height: 0; }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sidebar::before { content: ""; grid-row: 4; grid-column: 2; align-self: center; width: 1px; height: 30px; background: var(--line); margin-top: 8px; }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sidebar > .sidebar-foot { grid-row: 4; grid-column: 1; padding: 8px 0 0; border: 0; align-self: end; }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sidebar > .remote-chip { grid-row: 4; grid-column: 3; align-self: end; width: 44px; height: 44px; margin: 8px 0 0; padding: 0; justify-content: center; background: var(--z-fill); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sidebar > .remote-chip:hover { background: var(--z-fill-hover); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sidebar > .remote-chip .remote-chip-copy { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-/* The usage ring has its own full-width line above the bottom buttons (owner, 13 December 2026: "the sidebar's usage gets taller"). */
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sidebar > .sidebar-usage-root { grid-row: 3; grid-column: 1 / -1; align-self: end; margin-top: 8px; padding-bottom: 0; }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sidebar > .sidebar-usage-root .foot-row { width: 100%; height: auto; min-height: 56px; margin: 0; padding: 8px 12px; background: var(--z-fill); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sidebar > .sidebar-usage-root .foot-row:hover { background: var(--z-fill-hover); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sidebar > .sidebar-usage-root .foot-row-label { display: none; }
-
-/* The plate: 40px, a rounded rectangle (Retinue keeps circles for badges only), one inner top light. */
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .profile-button { width: 40px; height: 40px; padding: 0; justify-content: center; border-radius: var(--corner); background: var(--z-row-active); box-shadow: var(--z-shine-top); transition: background-color var(--z-fast) var(--z-ease-out), scale var(--z-slow) var(--z-ease-out); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .profile-button:hover,
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .profile-button.open { background: var(--z-row-pressed); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .profile-button:active { scale: .94; transition-duration: var(--z-instant); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .profile-button > .profile-copy,
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .profile-button > svg { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .profile-button .profile-avatar { width: 40px; height: 40px; border-radius: var(--z-radius-row); background: transparent; font-size: 13px; font-weight: 600; letter-spacing: .01em; }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .profile-button .profile-avatar .presence { right: 3px; bottom: 3px; border-color: var(--z-chrome); }
+/* The dock follows Stone's: Remote, usage and the profile row at full width (owner, 14 December 2026: "the bottom
+   section of the left navigation should be the same in the haze skin and the stone skin … follow the stone one"). */
 
 /* The stack: rises out of the plate, nearest row first, the name last. */
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .profile-menu.menu-surface { position: absolute; z-index: 50; bottom: calc(100% + 8px); left: 0; right: auto; min-width: 232px; max-height: calc(100vh - 120px); overflow: auto; overscroll-behavior: contain; padding: 6px; display: grid; gap: 0; border: 0; border-radius: var(--corner); background: var(--z-menu); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); box-shadow: var(--z-shadow-menu), var(--z-shine-top); transform-origin: bottom left; }

@@ -3,7 +3,7 @@
 // (command and output, tool input and result, search query, file and diff).
 // Shown only when Settings → Chat → "Agent activity" is on.
 import { lastSentence, thoughtLabel, type TurnThought } from './thinking'
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Brain, ChevronDown, ChevronRight, FileText, Globe, Image as ImageIcon, ShieldAlert, Terminal, Wrench, Bot, FilePen, SquareTerminal } from 'lucide-react'
 import type { JsonRecord, Session } from '../types'
 import { activityCategory, activityClauses, activityInput, activitySummary, activityToolName, subagentOutput, type ActivityGroup, type ConversationItem } from './conversation'
@@ -332,9 +332,38 @@ function GroupedSteps({ items, onDiff, flat }: { items: ConversationItem[]; onDi
     const steps = items.filter((item) => activityCategory(item) === category || (category === 'tool' && activityCategory(item) === 'turn'))
     return steps.length > 0 && <div className="activity-step-group" key={category}>
       <h4>{label}</h4>
-      <ol className={`activity-steps${flat ? ' flat' : ''}`} aria-label={label}>{steps.map((item) => <Step key={item.id} item={item} onDiff={onDiff} />)}</ol>
+      <CappedSteps className={`activity-steps${flat ? ' flat' : ''}`} label={label}>{steps.map((item) => <Step key={item.id} item={item} onDiff={onDiff} />)}</CappedSteps>
     </div>
   })}</>
+}
+
+/** How many rows of one kind show before the list scrolls (owner, 14 December 2026: "5 max and then scrolling"). */
+export const STEP_ROWS_SHOWN = 5
+
+/** A step list that shows its first five rows and scrolls the rest. Rows differ in height (a step can open), so the cap
+ * is measured: the list stops where its sixth row starts, and is measured again when a row opens or the width changes. */
+function CappedSteps({ className, label, children }: { className: string; label: string; children: ReactNode }) {
+  const list = useRef<HTMLOListElement>(null)
+  const [cap, setCap] = useState<number | null>(null)
+  useEffect(() => {
+    const element = list.current
+    if (!element) return
+    const measure = () => {
+      const rows = element.children
+      if (rows.length <= STEP_ROWS_SHOWN) { setCap(null); return }
+      const top = element.getBoundingClientRect().top - element.scrollTop
+      const next = Math.ceil((rows[STEP_ROWS_SHOWN] as HTMLElement).getBoundingClientRect().top - top)
+      // Before layout (or in a test's DOM) every row measures 0: no cap rather than a list of height 0.
+      setCap((current) => next <= 0 ? null : current === next ? current : next)
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    for (const row of Array.from(element.children).slice(0, STEP_ROWS_SHOWN + 1)) observer.observe(row)
+    return () => observer.disconnect()
+  })
+  return <ol ref={list} className={`${className}${cap !== null ? ' is-capped' : ''}`} aria-label={label} tabIndex={cap !== null ? 0 : undefined} style={cap !== null ? { maxHeight: cap } : undefined}>{children}</ol>
 }
 
 /** The companion uses the same readable groups as the conversation, laid flat. */

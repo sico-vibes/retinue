@@ -27,3 +27,8 @@
 .usage-ring-line em { flex: 0 0 auto; min-width: 48px; color: var(--text-2); font-size: var(--fs-xs); font-style: normal; }
 .usage-ring-word { margin-left: -3px; color: var(--text-3); font-size: var(--fs-2xs); }
 .usage-ring-reset { margin-left: auto; color: var(--text-3); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
+
+/* The reading follows the open employee's coding agent (14 December 2026): a new provider fades and rises in. */
+.usage-swap { min-width: 0; flex: 1 1 auto; display: flex; align-items: center; gap: 12px; animation: usage-swap-in 260ms cubic-bezier(.2, .8, .2, 1); }
+@keyframes usage-swap-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .usage-swap { animation: none; } }

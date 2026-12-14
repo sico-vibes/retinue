@@ -165,21 +165,28 @@
 :root[data-theme="light"] .pro-status { color: color-mix(in srgb, var(--tone) 88%, #000 12%); }
 .pro-status.working .pro-status-glyph { animation: pro-spin 1.6s linear infinite; }
 /* No ring or glow (design rules): the icon itself breathes, a slow fade with a slight beat. */
-.pro-status.bad .pro-status-glyph { transform-origin: 50% 50%; animation: pro-shake 2.4s ease-in-out infinite; }
+.pro-status.bad .pro-status-glyph { position: relative; }
+.pro-status-cross { position: absolute; inset: 0; display: grid; place-items: center; animation: pro-cross-fade 2.4s ease-in-out infinite; }
+@keyframes pro-cross-fade { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
 /* Needs you: the bell rings (after animated Lucide icons), a few swings from its top, then rests; the clapper lags behind. */
 /* The whole icon swings: a transform on a group inside an SVG is painted every frame, one on the <svg> is composited. */
 .pro-status.needs .pro-status-glyph { transform-origin: 50% 8%; animation: pro-ring 2.2s ease-in-out infinite; }
 @keyframes pro-ring { 0%, 50%, 100% { rotate: 0deg; } 8% { rotate: 16deg; } 16% { rotate: -14deg; } 24% { rotate: 10deg; } 32% { rotate: -7deg; } 40% { rotate: 3deg; } }
 @keyframes pro-spin { to { rotate: 360deg; } }
 /* Failed gives a short shake now and then, as the bell rings (owner, 29 November 2026: no pulse). */
-@keyframes pro-shake { 0%, 60%, 100% { translate: 0; rotate: 0deg; } 6% { translate: -1.5px; rotate: -8deg; } 12% { translate: 1.5px; rotate: 8deg; } 18% { translate: -1px; rotate: -5deg; } 24% { translate: 1px; rotate: 4deg; } 30% { translate: 0; rotate: 0deg; } }
 /* A live timer shimmers while the work runs, in every list (owner, 29 November 2026). */
 /* 14 December 2026: an infinite background-position shimmer repainted the whole window every frame (3.9 s of paint in 5 s,
    idle). Opacity runs on the compositor and paints nothing. */
-.pro-row-timer { color: var(--text-2) !important; animation: pro-breathe 2.2s ease-in-out infinite; }
-@keyframes pro-breathe { 50% { opacity: .45; } }
-@media (prefers-reduced-motion: reduce) { .pro-row-timer { animation: none; color: var(--text-2) !important; background: none; } .pro-status.bad .pro-status-glyph { animation: none; } }
-@keyframes pro-breathe { 0%, 100% { opacity: 1; scale: 1; } 50% { opacity: .45; scale: .86; } }
+/* 14 December 2026, later: the breathing timer also zoomed (a second pro-breathe with scale .86). The owner: "I hate
+   this bouncing effect … We should have just a casual shimmer." Now a band of light crosses the digits: the window
+   (.pro-timer-sheen, 40% wide) slides right while its bright copy slides left by the same distance, so the copy lines
+   up with the digits under it. Only transforms animate; both layers run on the compositor. */
+.pro-row-timer { position: relative; display: inline-block; color: var(--text-2) !important; white-space: nowrap; }
+.pro-timer-sheen { position: absolute; inset: 0 auto 0 0; width: 40%; overflow: hidden; pointer-events: none; -webkit-mask-image: linear-gradient(90deg, transparent, #000 45%, #000 55%, transparent); mask-image: linear-gradient(90deg, transparent, #000 45%, #000 55%, transparent); animation: pro-sheen-window 2.6s cubic-bezier(.45, 0, .25, 1) infinite; will-change: transform; }
+.pro-timer-sheen > span { position: absolute; top: 0; left: 0; width: 250%; color: var(--text-1); animation: pro-sheen-copy 2.6s cubic-bezier(.45, 0, .25, 1) infinite; will-change: transform; }
+@keyframes pro-sheen-window { 0% { transform: translateX(-100%); } 70%, 100% { transform: translateX(250%); } }
+@keyframes pro-sheen-copy { 0% { transform: translateX(40%); } 70%, 100% { transform: translateX(-100%); } }
+@media (prefers-reduced-motion: reduce) { .pro-timer-sheen { display: none; } .pro-status-cross { animation: none; } }
 @media (prefers-reduced-motion: reduce) { .pro-status-glyph, .pro-status svg, .pro-status svg * { animation: none !important; } }
 .pro-row-foot { gap: 4px; }
 .pro-row-foot .pro-row-project { margin-right: 4px; }
@@ -223,9 +230,6 @@ body:has(.pro-resize.dragging) { cursor: col-resize; user-select: none; }
 
 /* The foot: profile and Remote are the same 44px tile as the usage card. */
 /* The profile button is the same flat square in both modes, matching the Remote button beside it (owner, 29 November 2026). */
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sidebar .profile-button { width: 44px; height: 44px; background: var(--z-fill); box-shadow: none; }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sidebar .profile-button:is(:hover, .open) { background: var(--z-fill-hover); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sidebar .profile-button .profile-avatar { width: 44px; height: 44px; }
 
 /* A chat on another machine uses the local chat's own header, rows and composer; only these small pieces are its own. */
 :root[data-mode="professional"] .machine-pane { background: var(--z-page, var(--surface-app)); }
@@ -238,7 +242,6 @@ body:has(.pro-resize.dragging) { cursor: col-resize; user-select: none; }
 .pro-remote-working { margin: 0; display: flex; align-items: center; gap: 6px; color: var(--text-3); font-size: var(--fs-xs); }
 .pro-remote-working .pro-dots { margin-left: 0; color: var(--status-working, #e8923a); }
 :root[data-mode="professional"][data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sidebar { grid-template-columns: 44px 1px 44px minmax(0, 1fr); }
-:root[data-mode="professional"][data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sidebar > .sidebar-foot { padding: 8px 0 0; }
 :root[data-mode="professional"][data-theme="light"] .pro-tabs { background: color-mix(in srgb, #000 7%, var(--z-page, var(--surface-app))); }
 
 /* Working dots sit on the text baseline, right after the word. */
