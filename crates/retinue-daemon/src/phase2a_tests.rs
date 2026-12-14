@@ -6916,6 +6916,20 @@ async fn appearance_settings_validate_persist_and_broadcast() {
         assert_eq!(dispatch(&st, "settings.set", json!({"key":key,"value":value})).await.unwrap_err().1.code, "invalid_argument");
     }
     assert_eq!(dispatch(&st, "settings.set", json!({"key":"appearance.font","value":"x".repeat(81)})).await.unwrap_err().1.code, "invalid_argument");
+    // Icon packs (14 December 2026): the new packs and the icon colour setting.
+    for id in ["iconoir", "hugeicons"] {
+        for key in ["appearance.iconPack", "appearance.iconPackNav"] {
+            dispatch(&st, "settings.set", json!({"key":key,"value":id})).await.unwrap();
+            assert_eq!(st.db.settings().unwrap()[key], id);
+        }
+    }
+    for choice in ["accent", "ink", "multi"] {
+        dispatch(&st, "settings.set", json!({"key":"appearance.iconColor","value":choice})).await.unwrap();
+        assert_eq!(st.db.settings().unwrap()["appearance.iconColor"], choice);
+    }
+    for (key, value) in [("appearance.iconPack", "custom"), ("appearance.iconPackNav", "custom"), ("appearance.iconColor", "custom")] {
+        assert_eq!(dispatch(&st, "settings.set", json!({"key":key,"value":value})).await.unwrap_err().1.code, "invalid_argument");
+    }
 }
 
 #[tokio::test]

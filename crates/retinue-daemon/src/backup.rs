@@ -42,7 +42,7 @@ const MAX_SKILL_TOTAL_BYTES: u64 = 50 * 1024 * 1024;
 
 /// The exact settings keys a backup may carry. `experimental.*` boolean flags
 /// are allowed in addition to this list (see `exportable_setting`).
-const SETTING_ALLOWLIST: [&str; 50] = [
+const SETTING_ALLOWLIST: [&str; 51] = [
     "appearance.style",
     "appearance.accent",
     "appearance.density",
@@ -52,6 +52,7 @@ const SETTING_ALLOWLIST: [&str; 50] = [
     "appearance.motion",
     "appearance.iconPack",
     "appearance.iconPackNav",
+    "appearance.iconColor",
     "appearance.headingFont",
     "appearance.font",
     "appearance.monoFont",
@@ -1104,6 +1105,7 @@ mod tests {
         assert!(exportable_setting("companion.hotkey", &json!("Ctrl+Space")));
         assert!(exportable_setting("experimental.memory", &json!(true)));
         assert!(exportable_setting("models.hidden", &json!("{\"codex\":[\"gpt-5.5\"]}")), "a model preference travels");
+        assert!(exportable_setting("appearance.iconColor", &json!("ink")), "the icon colour travels");
         assert!(!exportable_setting("exec_gate.codex.model", &json!(true)));
         assert!(!exportable_setting("internal.foo", &json!(1)));
         assert!(!exportable_setting("remote.token", &json!("x")));

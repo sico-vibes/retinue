@@ -21,6 +21,8 @@
 .running-now-heading { display: flex; align-items: center; gap: 6px; padding: 4px 8px 6px; color: var(--text-2); font-size: var(--fs-xs); }
 .running-now-heading strong { flex: 1; font-weight: 500; }
 .running-now ul { list-style: none; margin: 0; padding: 0; }
+/* A row never grows past the rail: a long command ends in an ellipsis even when a theme makes the list a grid (14 December 2026). */
+.running-now li, .working-bots li { min-width: 0; }
 .running-now-row { min-width: 0; display: flex; align-items: center; gap: 6px; border-radius: var(--corner); }
 .running-now-row:hover, .running-now-row.active { background: var(--surface-hover); }
 .running-now-open { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; padding: 6px 8px; border: 0; border-radius: var(--corner); background: transparent; color: var(--text-1); text-align: left; cursor: pointer; }

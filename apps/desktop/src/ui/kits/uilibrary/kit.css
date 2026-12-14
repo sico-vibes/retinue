@@ -322,7 +322,7 @@
 :root[data-kit="uilibrary"] .rail-card-body { margin-inline: 12px; padding: 8px 0 12px; gap: 6px; border-top: 1px solid var(--ul-line); }
 :root[data-kit="uilibrary"] .session-rail :is(.working-bots, .running-now) { padding: 6px; }
 :root[data-kit="uilibrary"] .session-rail :is(.working-bots-heading, .working-bots-finished-toggle, .running-now-heading) { padding-inline: 6px; color: var(--ul-fg); }
-:root[data-kit="uilibrary"] .session-rail :is(.working-bots, .running-now) ul { display: grid; gap: 6px; }
+:root[data-kit="uilibrary"] .session-rail :is(.working-bots, .running-now) ul { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 :root[data-kit="uilibrary"] :is(.working-bot-row, .running-now-row, .rail-computer, .rail-confirm) { border: 0; border-radius: calc(var(--ul-tile) * .75); background: var(--ul-raised); box-shadow: var(--ul-shadow-1); }
 :root[data-kit="uilibrary"] :is(.working-bot-row, .running-now-row, .rail-computer):is(:hover, .active) { background: var(--ul-surface-3); }
 :root[data-kit="uilibrary"] :is(.running-now-watch, .running-now-stop, .rail-changes-actions .rail-pr, .rail-tag) { border: 0; border-radius: 999px; background: var(--ul-raised); box-shadow: var(--ul-shadow-1); }
