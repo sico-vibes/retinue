@@ -101,6 +101,7 @@ export const GROUPS: Group[] = [
     scene('turn-failed-before-reply', 'Failed before replying', 'operation timed out'),
     scene('turn-failed', 'Failed after replying', 'The coding agent stopped unexpectedly.'),
     scene('turn-stalled', 'A stalled turn', 'The provider stopped making progress'),
+    scene('turn-failed-recovery', 'Failed, with what Retinue did', 'What Retinue did'),
     scene('turn-cancelled', 'A cancelled turn', 'The turn was cancelled.'),
     scene('limited', 'Stopped at the usage limit', 'Limited until', 'The offer to hand over to another coding agent.'),
     scene('context', 'Context nearly full', 'How much room', 'The ring beside the composer, and its warning.'),

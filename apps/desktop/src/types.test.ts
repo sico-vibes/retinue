@@ -171,6 +171,17 @@ describe('daemon event reconciliation', () => {
     expect(unknown.sessions?.[0].turns?.[0]).toMatchObject({ id: 't-a', delivery: 'unknown' })
   })
 
+  it('keeps the failing step and what Retinue decided from a live turn.error, and ignores a malformed one', () => {
+    const initial = base()
+    initial.sessions![0]!.turns = [{ id: 't-a', state: 'working' }]
+    const failed = applyEvent(initial, event('turn.error', 5, { sessionId: 's-a', turnId: 't-a', failureClass: 'provider_error', step: 'thread/resume', attempt: 3, retryDecision: { decision: 'decline', reason: 'max_attempts' } }))
+    expect(failed.sessions?.[0].turns?.[0]).toMatchObject({ step: 'thread/resume', attempt: 3, retryDecision: { decision: 'decline', reason: 'max_attempts' } })
+    const odd = applyEvent(initial, event('turn.error', 5, { sessionId: 's-a', turnId: 't-a', failureClass: 'other', step: 7, attempt: 'x', retryDecision: 'no' }))
+    expect(odd.sessions?.[0].turns?.[0]).not.toHaveProperty('step')
+    expect(odd.sessions?.[0].turns?.[0]).not.toHaveProperty('attempt')
+    expect(odd.sessions?.[0].turns?.[0]).not.toHaveProperty('retryDecision')
+  })
+
   it('merges session changes without dropping previously hydrated activity', () => {
     const next = applyEvent(base(), event('session.changed', 5, { session: { id: 's-a', runtimeId: 'rt-a', title: 'Updated', state: 'idle', modelLock:{ model:'new-model', thinking:'high' } } }))
     expect(next.sessions?.[0]).toMatchObject({ title: 'Updated', state: 'idle' })
