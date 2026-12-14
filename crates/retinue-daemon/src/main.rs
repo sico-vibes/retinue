@@ -231,6 +231,9 @@ mod settled;
 /// 14 December 2026: a worktree folder belongs to the project whose repository
 /// it checks out.
 mod worktree_projects;
+/// 14 December 2026: refusals carry a machine-readable object beside their
+/// sentence (employee-ades idea 3).
+mod refusals;
 use provider_errors::*;
 use runtimes::*;
 use quota_poll::*;
@@ -627,6 +630,7 @@ fn error(id: String, code: &str, message: &str) -> RpcResponse {
         error: Some(RpcError {
             code: code.into(),
             message: message.into(),
+            refusal: None,
         }),
     }
 }
@@ -641,6 +645,7 @@ fn derr(code: &str, msg: &str, status: StatusCode) -> DispatchError {
         RpcError {
             code: code.into(),
             message: msg.into(),
+            refusal: None,
         },
     )
 }
@@ -1415,3 +1420,12 @@ mod fix39_p5_tests;
 /// (item 20), the delegated task's project (item 19.4) and tags (item 21).
 #[cfg(test)]
 mod fix39_p6_tests;
+
+/// 14 December 2026: the size gate on the MCP tool list (`t3code.md` item 10).
+#[cfg(test)]
+mod mcp_tool_budget_tests;
+
+/// 14 December 2026: task custody (`employee-ades.md` idea 10), one test per
+/// caller.
+#[cfg(test)]
+mod tasks_custody_tests;

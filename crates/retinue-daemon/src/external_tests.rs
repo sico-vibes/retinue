@@ -175,6 +175,14 @@ async fn tool(st: &AppState, name: &str, args: Value) -> (bool, Value) {
     (reply["isError"] == true, serde_json::from_str(&text).unwrap_or(Value::String(text)))
 }
 
+/// The whole tool result, for the fields beside the text (a refusal's
+/// `structuredContent`, 14 December 2026). Boxed: the dispatch future is large
+/// in a debug build, and a test that awaits it several times would otherwise
+/// overflow the test thread's stack (see the 14 December lessons entry).
+fn raw_tool<'a>(st: &'a AppState, name: &'a str, args: Value) -> std::pin::Pin<Box<dyn std::future::Future<Output = Value> + 'a>> {
+    Box::pin(async move { route(st, "ext.tools.call", &json!({"name": name, "arguments": args})).await.unwrap() })
+}
+
 async fn tool_names(st: &AppState) -> Vec<String> {
     let listed = route(st, "ext.tools.list", &json!({})).await.unwrap();
     listed["tools"].as_array().unwrap().iter().filter_map(|tool| tool["name"].as_str().map(str::to_owned)).collect()
@@ -2561,6 +2569,76 @@ async fn phase4_task_cancel_unassign_and_stop_work_through_retinue_call() {
     assert_eq!(stopped["stopRequested"], true, "{stopped}");
     let runs = st.db.task_runs_list(&running).unwrap();
     assert!(runs.iter().any(|row| row["cancelRequestedAt"].is_string()), "{runs:?}");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+/// 14 December 2026 (`employee-ades.md` idea 3): every refusal an outside agent
+/// meets keeps its sentence and carries the machine-readable object beside it.
+#[tokio::test]
+async fn retinue_call_refusals_carry_a_structured_object_and_keep_their_sentence() {
+    let c = fixture("operator", false).await;
+    let st = &c.st;
+    // An excluded action.
+    let excluded = raw_tool(st, "retinue_call", json!({"action": "vault.reveal", "params": {"id": "x"}})).await;
+    assert_eq!(excluded["isError"], true, "{excluded}");
+    let text = excluded["content"][0]["text"].as_str().unwrap();
+    assert!(text.starts_with("vault.reveal is not available to agents: "), "the sentence is unchanged: {text}");
+    let refusal = &excluded["structuredContent"]["refusal"];
+    assert_eq!(refusal["action"], "vault.reveal");
+    assert_eq!(refusal["reason"], "excluded_action");
+    assert_eq!(refusal["rule"], "agent_actions.json");
+    assert!(refusal["remediation"].as_str().is_some_and(|text| !text.is_empty()));
+    // An action above this level.
+    let above = raw_tool(st, "retinue_call", json!({"action": "settings.set", "params": {"key": "appearance.style", "value": "stone"}})).await;
+    assert_eq!(above["isError"], true, "{above}");
+    assert_eq!(above["content"][0]["text"], "settings.set needs the Owner level in Retinue › Settings › Connections.", "the sentence is unchanged");
+    assert_eq!(above["structuredContent"]["refusal"]["reason"], "not_allowed_at_level");
+    assert_eq!(above["structuredContent"]["refusal"]["action"], "settings.set");
+    // Full access is the owner's switch, refused wherever it appears.
+    let full = raw_tool(st, "retinue_call", json!({"action": "session.permissions.set", "params": {"sessionId": "x", "approvalMode": "bypass"}})).await;
+    assert_eq!(full["isError"], true, "{full}");
+    assert_eq!(full["content"][0]["text"], "Full access needs the owner's switch in Retinue › Settings › Connections.", "the sentence is unchanged");
+    assert_eq!(full["structuredContent"]["refusal"]["reason"], "full_access_refused");
+    // A credential value never passes through an agent.
+    let credential = raw_tool(st, "retinue_call", json!({"action": "connector.add", "params": {"name": "X", "command": "npx x", "apiKey": "secret-value"}})).await;
+    assert_eq!(credential["isError"], true, "{credential}");
+    let text = credential["content"][0]["text"].as_str().unwrap();
+    assert!(text.starts_with("The \"apiKey\" field is a credential value"), "the sentence is unchanged: {text}");
+    assert_eq!(credential["structuredContent"]["refusal"]["reason"], "excluded_action");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+/// 14 December 2026 (`employee-ades.md` idea 10): an outside agent may cancel a
+/// task it assigned and not one another client assigned.
+#[tokio::test]
+async fn an_outside_agent_cancels_only_the_task_it_assigned() {
+    let c = fixture("operator", false).await;
+    let st = &c.st;
+    crate::dispatch(st, "settings.set", json!({"key": "task.globalPaused", "value": true})).await.unwrap();
+    route(st, "ext.hello", &json!({"clientName": "Claude Code"})).await.unwrap();
+    let (error, created) = call(st, "task.create", json!({"title": "Mine", "brief": "b", "doneGoal": "d", "reportBack": "r"})).await;
+    assert!(!error, "{created}");
+    let task = created["task"].clone();
+    assert_eq!(task["assignedBy"], "external:Claude Code");
+    let id = task["id"].as_str().unwrap().to_owned();
+    let (error, dispatched) = call(st, "task.dispatch", json!({"taskId": id, "assigneeAgentId": c.agent, "expectedVersion": task["version"], "idempotencyKey": "outside-1"})).await;
+    assert!(!error, "{dispatched}");
+    assert_eq!(dispatched["task"]["assignedBy"], "external:Claude Code");
+    let version = st.db.task_get(&id).unwrap()["version"].as_i64().unwrap();
+    // Another client on the same MCP may not cancel it.
+    route(st, "ext.hello", &json!({"clientName": "Other Client"})).await.unwrap();
+    let refused = raw_tool(st, "retinue_call", json!({"action": "task.cancel", "params": {"taskId": id, "expectedVersion": version}})).await;
+    assert_eq!(refused["isError"], true, "{refused}");
+    assert_eq!(refused["content"][0]["text"], "Only the CEO or the bot that assigned it can cancel this task; report it blocked instead.");
+    let refusal = &refused["structuredContent"]["refusal"];
+    assert_eq!(refusal["action"], "task.cancel");
+    assert_eq!(refusal["reason"], "custody");
+    assert_eq!(refusal["rule"], "tasks.rs (task custody)");
+    // The assigning client may.
+    route(st, "ext.hello", &json!({"clientName": "Claude Code"})).await.unwrap();
+    let (error, cancelled) = call(st, "task.cancel", json!({"taskId": id, "expectedVersion": version})).await;
+    assert!(!error, "{cancelled}");
+    assert_eq!(cancelled["task"]["state"], "cancelled");
     let _ = std::fs::remove_dir_all(&c.dir);
 }
 

@@ -30,6 +30,11 @@ pub struct RpcResponse {
 pub struct RpcError {
     pub code: String,
     pub message: String,
+    /// 14 December 2026: the machine-readable half of a refusal, beside the
+    /// sentence: `{ "action", "reason", "rule", "remediation" }` when a rule
+    /// refused an agent, never on an ordinary validation error.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refusal: Option<Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

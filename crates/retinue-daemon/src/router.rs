@@ -38,6 +38,49 @@ pub(crate) fn current_dispatch_origin() -> DispatchOrigin {
     DISPATCH_ORIGIN.try_with(|origin| *origin).unwrap_or(DispatchOrigin::Desktop)
 }
 
+/// Who made a call, for rules that depend on the caller rather than the origin
+/// (task custody, 14 December 2026, `employee-ades.md` idea 10).
+///
+/// The window, Retinue Web and the owner's paired devices are the owner. An
+/// in-app bot is `Agent` with the session's bot; an outside MCP client is
+/// `OutsideAgent` with the name it gave at `ext.hello` ("MCP" when it gave
+/// none).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum DispatchCaller {
+    Owner,
+    Agent { agent_id: String, manager: bool },
+    OutsideAgent { client: String },
+}
+
+impl DispatchCaller {
+    /// The identity tasks store as `assignedBy`: `owner`, `agent:<id>` or
+    /// `external:<client>`.
+    pub(crate) fn key(&self) -> String {
+        match self {
+            DispatchCaller::Owner => "owner".to_owned(),
+            DispatchCaller::Agent { agent_id, .. } => format!("agent:{agent_id}"),
+            DispatchCaller::OutsideAgent { client } => format!("external:{client}"),
+        }
+    }
+}
+
+tokio::task_local! {
+    static DISPATCH_CALLER: DispatchCaller;
+}
+
+/// Runs one call under a caller. Every entry point that can reach a
+/// caller-sensitive handler sets it; a bare `dispatch` is the owner's.
+pub(crate) async fn with_caller<T, F: std::future::Future<Output = T>>(caller: DispatchCaller, future: F) -> T {
+    DISPATCH_CALLER.scope(caller, future).await
+}
+
+pub(crate) fn current_caller() -> DispatchCaller {
+    DISPATCH_CALLER.try_with(|caller| caller.clone()).unwrap_or_else(|_| match current_dispatch_origin() {
+        DispatchOrigin::Desktop | DispatchOrigin::Remote | DispatchOrigin::Web => DispatchCaller::Owner,
+        DispatchOrigin::ExternalMcp => DispatchCaller::OutsideAgent { client: String::new() },
+    })
+}
+
 /// A card the owner answered whose provider request is gone: it is marked
 /// expired, announced as resolved so every window clears it, and a conversation
 /// left showing "waiting for you" with no live turn and no other card goes back
@@ -67,7 +110,14 @@ fn desktop_only_permission_error(origin: DispatchOrigin, kind: &str) -> Dispatch
         "connector" => "Connector approvals can only be answered in the desktop app.",
         _ => "This approval can only be answered in the desktop app.",
     };
-    derr(code, message, StatusCode::FORBIDDEN)
+    let mut error = derr(code, message, StatusCode::FORBIDDEN);
+    error.1.refusal = Some(crate::refusals::Refusal::new(
+        "permission.reply",
+        "needs_owner_approval",
+        "router.rs (desktop-only approvals)",
+        "Ask the owner to answer this card in the desktop app.",
+    ).value());
+    error
 }
 
 pub(crate) async fn dispatch(st: &AppState, method: &str, p: Value) -> Result<Value, DispatchError> {

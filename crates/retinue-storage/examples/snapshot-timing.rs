@@ -656,7 +656,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         store.agent_get(&bot).map_err(|e| e.to_string())?;
         store.settings().map_err(|e| e.to_string())?;
         let key = format!("timing-{index}-{}", Uuid::new_v4());
-        store.task_dispatch_claim(&id, &bot, version, &key, true, Some("timing_probe")).map_err(|e| e.to_string())?;
+        store.task_dispatch_claim(&id, &bot, version, &key, true, Some("timing_probe"), None).map_err(|e| e.to_string())?;
         Ok(())
     };
 

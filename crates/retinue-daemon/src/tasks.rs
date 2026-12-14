@@ -11,6 +11,8 @@
 //! to `awaiting_review`; only an owner review closes it.
 
 use crate::{derr, new_session, session_prompt_for_task, AppState, DispatchError};
+use crate::refusals::{dispatch_refusal, refuse, Refusal};
+use crate::router::{current_caller, DispatchCaller};
 use axum::http::StatusCode;
 use base64::Engine as _;
 use chrono::{DateTime, Utc};
@@ -260,6 +262,43 @@ fn task_cap(settings: &Value) -> i64 {
     settings["task.concurrency.max"].as_u64().unwrap_or(1).clamp(1, 3) as i64
 }
 
+/// Task custody (14 December 2026, `employee-ades.md` idea 10): the owner, the
+/// CEO, or the actor that created or assigned the task may change it. A bot
+/// that received a task from someone else may report it blocked or done
+/// (its turn ending does that), but may not cancel it.
+fn custody_allows(task: &Value, caller: &DispatchCaller) -> bool {
+    let assigned_by = task["assignedBy"].as_str();
+    match caller {
+        DispatchCaller::Owner => true,
+        DispatchCaller::Agent { agent_id, manager } => *manager || assigned_by == Some(format!("agent:{agent_id}").as_str()),
+        DispatchCaller::OutsideAgent { client } => !client.is_empty() && assigned_by == Some(format!("external:{client}").as_str()),
+    }
+}
+
+/// The one sentence a refused bot reads, per action.
+fn custody_sentence(action: &str) -> &'static str {
+    match action {
+        "cancel" => "Only the CEO or the bot that assigned it can cancel this task; report it blocked instead.",
+        "unassign" => "Only the CEO or the bot that assigned it can move this task; report it blocked instead.",
+        "stop" => "Only the CEO or the bot that assigned it can stop this task; report it blocked instead.",
+        "update" => "Only the CEO or the bot that assigned it can change this task; report it blocked instead.",
+        _ => "Only the CEO or the bot that assigned it can reassign this task; report it blocked instead.",
+    }
+}
+
+/// Refuse a change to someone else's task. `method` is the daemon method (for
+/// the refusal object) and `action` picks the sentence.
+fn check_custody(task: &Value, method: &str, action: &str) -> Result<(), DispatchError> {
+    let caller = current_caller();
+    if custody_allows(task, &caller) {
+        return Ok(());
+    }
+    Err(dispatch_refusal(
+        Refusal::new(method, "custody", "tasks.rs (task custody)", "Report it blocked instead, or ask the CEO or the bot that assigned it to change it."),
+        custody_sentence(action),
+    ))
+}
+
 /// Decide whether a drop can start now or has to wait, and why. `None` means
 /// the run may start.
 async fn queue_reason(st: &AppState, agent_id: &str, settings: &Value) -> Option<&'static str> {
@@ -282,6 +321,10 @@ pub async fn rpc(st: &AppState, method: &str, p: &Value) -> Result<Value, Dispat
         "task.create" => {
             check_policy(&p["supervisionPolicy"])?;
             let mut input = p.clone();
+            // The caller's identity is the daemon's to stamp, never a client's
+            // parameter (task custody, 14 December 2026).
+            if let Some(object) = input.as_object_mut() { object.remove("assignedBy"); }
+            input["assignedBy"] = json!(current_caller().key());
             let created = adopt_images(st, &mut input, None)?;
             let task = match st.db.task_create(&input) {
                 Ok(task) => task,
@@ -301,7 +344,9 @@ pub async fn rpc(st: &AppState, method: &str, p: &Value) -> Result<Value, Dispat
             check_policy(&p["supervisionPolicy"])?;
             let id = required_str(p, "taskId")?;
             let before = st.db.task_get(id).map_err(storage_error)?;
+            check_custody(&before, "task.update", "update")?;
             let mut input = p.clone();
+            if let Some(object) = input.as_object_mut() { object.remove("assignedBy"); }
             let created = adopt_images(st, &mut input, Some(&before))?;
             let task = match st.db.task_update(id, required_version(p)?, &input) {
                 Ok(task) => task,
@@ -314,7 +359,10 @@ pub async fn rpc(st: &AppState, method: &str, p: &Value) -> Result<Value, Dispat
         "task.dispatch" => dispatch(st, p, false).await,
         "task.image" => image_data(st, p),
         "task.unassign" => {
-            let task = st.db.task_unassign(required_str(p, "taskId")?, required_version(p)?).map_err(storage_error)?;
+            let id = required_str(p, "taskId")?;
+            let before = st.db.task_get(id).map_err(storage_error)?;
+            check_custody(&before, "task.unassign", "unassign")?;
+            let task = st.db.task_unassign(id, required_version(p)?).map_err(storage_error)?;
             emit_task(st, &task).await;
             advance_queue(st).await;
             Ok(json!({"task": task}))
@@ -326,13 +374,19 @@ pub async fn rpc(st: &AppState, method: &str, p: &Value) -> Result<Value, Dispat
             Ok(json!({"task": task}))
         }
         "task.cancel" => {
-            let task = st.db.task_cancel_pending(required_str(p, "taskId")?, required_version(p)?).map_err(storage_error)?;
+            let id = required_str(p, "taskId")?;
+            let before = st.db.task_get(id).map_err(storage_error)?;
+            check_custody(&before, "task.cancel", "cancel")?;
+            let task = st.db.task_cancel_pending(id, required_version(p)?).map_err(storage_error)?;
             emit_task(st, &task).await;
             advance_queue(st).await;
             Ok(json!({"task": task}))
         }
         "task.stop" => {
-            let task = st.db.task_request_stop(required_str(p, "taskId")?, required_version(p)?).map_err(storage_error)?;
+            let id = required_str(p, "taskId")?;
+            let before = st.db.task_get(id).map_err(storage_error)?;
+            check_custody(&before, "task.stop", "stop")?;
+            let task = st.db.task_request_stop(id, required_version(p)?).map_err(storage_error)?;
             emit_task(st, &task).await;
             // The cancellation is durable even if the turn is already gone.
             if let Ok(Some(run)) = st.db.task_run_latest(task["id"].as_str().unwrap_or("")) {
@@ -398,6 +452,12 @@ async fn dispatch(st: &AppState, p: &Value, scheduled: bool) -> Result<Value, Di
     let key = required_str(p, "idempotencyKey")?;
     let expected = required_version(p)?;
     let task = st.db.task_get(task_id).map_err(storage_error)?;
+    // Reassigning work someone else put on a bot follows the same custody rule
+    // as cancelling it (14 December 2026). Dropping an unassigned draft is how a
+    // bot or an outside agent takes custody in the first place.
+    if task["assigneeAgentId"].as_str().is_some_and(|id| !id.is_empty()) {
+        check_custody(&task, "task.dispatch", "reassign")?;
+    }
     if !scheduled && task["scheduleState"] == "active" {
         return Err(derr("conflict", "This task is scheduled. Set When to Now to start it yourself.", StatusCode::CONFLICT));
     }
@@ -423,7 +483,8 @@ async fn dispatch(st: &AppState, p: &Value, scheduled: bool) -> Result<Value, Di
     let settings = st.db.settings().unwrap_or(Value::Null);
     let reason = queue_reason(st, agent_id, &settings).await;
     let queued = reason.is_some();
-    let (task, run, replayed) = st.db.task_dispatch_claim(task_id, agent_id, expected, key, queued, reason).map_err(storage_error)?;
+    let assigned_by = current_caller().key();
+    let (task, run, replayed) = st.db.task_dispatch_claim(task_id, agent_id, expected, key, queued, reason, Some(&assigned_by)).map_err(storage_error)?;
     if !replayed {
         emit_task(st, &task).await;
         emit_run(st, &run).await;
@@ -562,7 +623,7 @@ async fn check_backs(st: &AppState) {
 pub async fn check_back_tool(st: &AppState, session_id: &str, args: &Value) -> Result<String, String> {
     let session = st.db.session_detail(session_id).map_err(|_| "This conversation is no longer available.".to_string())?;
     if session["link"]["kind"] != "task" {
-        return Err("A check-back belongs to a task run; this conversation is not one.".into());
+        return Err(refuse(Refusal::new("check_back", "excluded_action", "tasks.rs (check-back needs a task run)", "Use check_back only inside a task run."), "A check-back belongs to a task run; this conversation is not one."));
     }
     let task_id = session["link"]["taskId"].as_str().ok_or("This task conversation has no task id.")?.to_owned();
     let at = args["at"].as_str().map(str::trim).filter(|at| !at.is_empty()).ok_or("at is required: an RFC3339 instant.")?;
@@ -771,7 +832,11 @@ pub async fn manager_create(st: &AppState, origin_session: &str, args: &Value) -
         object.remove("attachments");
         object.remove("images");
         object.remove("unattended");
+        object.remove("assignedBy");
     }
+    // The CEO creates the draft; the caller's own identity is what custody
+    // records (14 December 2026).
+    input["assignedBy"] = json!(current_caller().key());
     let picked = pick_images(st, origin_session, &wanted)?;
     let mut created = Vec::new();
     if !picked.is_empty() {

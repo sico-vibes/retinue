@@ -58,6 +58,14 @@ Errors:
 {"v":1,"id":"req_01","ok":false,"error":{"code":"invalid_argument","message":"The project path does not exist."}}
 ```
 
+A refusal by a rule an agent met keeps its `code` and `message` and carries the machine-readable object beside them (14 December 2026, `employee-ades.md` idea 3):
+
+```json
+{"v":1,"id":"req_02","ok":false,"error":{"code":"forbidden","message":"Only the CEO or the bot that assigned it can cancel this task; report it blocked instead.","refusal":{"action":"task.cancel","reason":"custody","rule":"tasks.rs (task custody)","remediation":"Report it blocked instead, or ask the CEO or the bot that assigned it to change it."}}}
+```
+
+`refusal.reason` is one of six fixed codes: `not_allowed_at_level`, `excluded_action`, `needs_owner_approval`, `custody`, `exec_rule`, `full_access_refused`. `rule` names the file and check that refused; `remediation` says what to do instead. The field is absent on an ordinary validation error. The MCP tool results (`ext.tools.call`, `mcp.tools.call`) carry the same object as `structuredContent` next to the unchanged text block, so a model can read it.
+
 Events:
 
 ```json
@@ -304,6 +312,8 @@ A task is a durable board record, not a conversation. `crates/retinue-daemon/src
 | `task.checkBack` | `{ "taskId", "expectedVersion", "at": string\|null }` | `{ "task": Task }` and `task.changed`. `at` is RFC3339, one minute to 90 days ahead, or null to clear. The task's `nextCheckAt` makes the sweep start one new run of the same task when it is due (never a schedule, never a clone): a fixed nudge is appended to the task prompt and the run is unattended. A task that is queued, running or needs a person keeps its check for a later tick. `never` for a remote device; a bot plans its own check with the `check_back` tool (30 days at most) inside a task run. |
 
 States: `unassigned`, `queued`, `running`, `needs_you`, `awaiting_review`, `done`, `failed`, `cancelled`. Runs use the same names plus `claimed` and `ambiguous`.
+
+**Task custody (14 December 2026, `employee-ades.md` idea 10).** Every task carries `assignedBy`: `"owner"`, `"agent:<bot id>"` or `"external:<client name>"`. The daemon stamps it when the task is created and again on every `task.dispatch`; a client parameter of that name is ignored. `task.update`, `task.unassign`, `task.cancel` and `task.stop` are allowed for the owner's window, Retinue Web and paired devices, for the CEO, and for the bot or outside client named by `assignedBy`; `task.dispatch` on a task that already has an assignee follows the same rule. A bot that received a task from someone else may report it blocked or done (its turn ending does that) but not cancel it. The refusal is `forbidden` with "Only the CEO or the bot that assigned it can cancel this task; report it blocked instead." (or "move", "stop", "change", "reassign"), and carries the refusal object with `reason: "custody"`. A row from before this change has no `assignedBy` and reads as the owner's. An outside client is identified by the name it gave at `ext.hello`, or `"MCP"` when it gave none.
 
 Events (content-free: ids, state, version and timestamps only, never the title, brief, done goal or report text):
 
