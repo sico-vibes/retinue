@@ -277,6 +277,19 @@ const SCENES: Record<string, () => Scene> = {
     { id: 'perm-proposal-task-1', kind: 'proposal', title: 'Assign "Import the parser"', detail: null, choices: ['approve', 'reject'], proposal: { id: 'perm-proposal-task-1', kind: 'task', payload: { bot: 'agent-pololo', botName: 'Pololo', project: 'project-board', projectName: 'Board', topic: 'Import the parser', brief: 'Import the invoice parser and its tests.', doneGoal: 'The parser imports cleanly.', reportBack: 'Results and open questions.', groupId: 'waveora-fixes' } } },
     { id: 'perm-proposal-task-2', kind: 'proposal', title: 'Assign "Test the parser"', detail: null, choices: ['approve', 'reject'], proposal: { id: 'perm-proposal-task-2', kind: 'task', payload: { bot: 'agent-pololo', botName: 'Pololo', project: 'project-board', projectName: 'Board', topic: 'Test the parser', brief: 'Add the missing parser tests.', doneGoal: 'The tests pass.', reportBack: 'Results and open questions.', groupId: 'waveora-fixes' } } },
   ] }),
+  // 14 December 2026: a turn that ended with no reply and no tool call gets one automatic follow-up, shown as a chip.
+  'empty-turn': () => ({ title: 'An empty turn, continued once', state: 'completed', messages: [
+    user('Rename the settings keys to the new scheme.'),
+    notice('The agent finished without a reply. Asking it to continue once.', { kind: 'empty_turn', status: 'continuing' }),
+    user('Your last turn ended without a reply: no answer and no tool call. Continue the work now and report what you did, or say plainly what is blocking you. Do not re-plan.', { meta: { kind: 'empty_turn_continuation' } }),
+    bot('Renamed the 14 keys in settings.ts and updated the three readers. Tests pass.'),
+  ] }),
+  'empty-turn-unanswered': () => ({ title: 'An empty turn, still unanswered', state: 'completed', messages: [
+    user('Rename the settings keys to the new scheme.'),
+    notice('The agent finished without a reply. Asking it to continue once.', { kind: 'empty_turn', status: 'continuing' }),
+    user('Your last turn ended without a reply: no answer and no tool call. Continue the work now and report what you did, or say plainly what is blocking you. Do not re-plan.', { meta: { kind: 'empty_turn_continuation' } }),
+    notice('The agent finished without a reply again. Send a message to try another approach.', { kind: 'empty_turn', status: 'unanswered' }),
+  ] }),
   // 14 December 2026: a hire card says what the employee runs on and its first task (Paperclip's hire payload).
   'proposal-hire': () => ({ title: 'Proposal: hire', state: 'waiting_permission', messages: lead(), permissions: [
     { id: 'perm-proposal-hire-1', kind: 'proposal', title: 'Hire Wolfie into Board', detail: null, choices: ['approve', 'reject'], proposal: { id: 'perm-proposal-hire-1', kind: 'hire', payload: { projectId: 'project-board', projectName: 'Board', presetId: 'wolfie', nickname: 'Wolfie', role: 'Frontend engineer', portrait: '', reason: 'The settings pages need building.', firstTask: 'Build the notification settings page', groupId: 'hire-group' } } },

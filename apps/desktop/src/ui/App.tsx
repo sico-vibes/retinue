@@ -821,7 +821,7 @@ export function App() {
   // Remember every conversation's blob, so a removed id can still be traced to its owner.
   for (const session of sessions) sessionOwnersRef.current.set(session.id, session.agentId ?? null)
   const sessionMessages = selectedSession?.messages ?? selectedSession?.turns?.flatMap((turn) => Array.isArray(turn.messages) ? turn.messages : []) ?? selectedSession?.events ?? []
-  const lastUserMessageId = (() => { for (let index = sessionMessages.length - 1; index >= 0; index -= 1) { const item = sessionMessages[index] as Record<string, unknown>; if (item?.role === 'user') return typeof item.id === 'string' ? item.id : null } return null })()
+  const lastUserMessageId = (() => { for (let index = sessionMessages.length - 1; index >= 0; index -= 1) { const item = sessionMessages[index] as Record<string, unknown>; if (item?.role === 'user' && (item.meta as Record<string, unknown> | undefined)?.kind !== 'empty_turn_continuation' && (item.meta as Record<string, unknown> | undefined)?.kind !== 'auto_retry') return typeof item.id === 'string' ? item.id : null } return null })()
   /**
    * The page before the oldest message the window holds, when the daemon said
    * there is one (December 2026, after T3 Code numbers 48472 and 48506). One
@@ -1444,7 +1444,7 @@ export function App() {
     const ownerUserCount = sessionMessages.filter((message) => {
       if (!isUserMessage(message)) return false
       const kind = String((message.meta as Record<string, unknown> | undefined)?.kind ?? '')
-      return !['blob_reply', 'blob_update', 'blob_message', 'delegation', 'auto_retry'].includes(kind)
+      return !['blob_reply', 'blob_update', 'blob_message', 'delegation', 'auto_retry', 'empty_turn_continuation'].includes(kind)
     }).length
     const sessionPendingIds = sessionId && !sideSession ? pendingSends.filter((item) => item.sessionId === sessionId).map((item) => item.id) : []
     const prev = lastOwnerSendRef.current
@@ -2462,6 +2462,11 @@ export function App() {
     }
     if (role === 'user' && meta?.kind === 'auto_retry') {
       return <div key={key} className="team-chip-row"><span className="team-notice"><RotateCw size={11} aria-hidden="true" />Continuing automatically</span></div>
+    }
+    // 14 December 2026: the daemon's one follow-up after a turn that ended with no reply and no tool call. It is
+    // Retinue's message, not the owner's, so it reads as a chip; the notice beside it says why.
+    if (role === 'user' && meta?.kind === 'empty_turn_continuation') {
+      return <div key={key} className="team-chip-row"><span className="team-notice"><RotateCw size={11} aria-hidden="true" />Asked it to continue once</span></div>
     }
     if (role === 'notice' && meta?.kind === 'usage_limit') {
       // Only the latest limit of a conversation that is still limited offers a way out.
@@ -3799,7 +3804,7 @@ ${fileReferenceText(sentFile)}` : typed
                 const message = item.kind === 'message' ? item.value : undefined
                 const text = originalMessageText(message?.content ?? message?.text)
                 const messageMeta = message?.meta && typeof message.meta === 'object' ? message.meta as Record<string, unknown> : {}
-                const hasUserOrAssistantMessage = (message?.role === 'user' || message?.role === 'assistant') && !['blob_reply', 'blob_update', 'blob_message', 'delegation', 'auto_retry'].includes(String(messageMeta.kind ?? ''))
+                const hasUserOrAssistantMessage = (message?.role === 'user' || message?.role === 'assistant') && !['blob_reply', 'blob_update', 'blob_message', 'delegation', 'auto_retry', 'empty_turn_continuation'].includes(String(messageMeta.kind ?? ''))
                 const actions = experiments.messageActions && !sideSession && hasUserOrAssistantMessage
                 const userMessage = message?.role === 'user'
                 const groupStart = !!message && !userMessage && (index === 0 || isPreviousItemNonMessageOrUser(groupedConversationItems, index))

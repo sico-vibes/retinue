@@ -443,6 +443,8 @@ export const demoEntries: readonly DemoEntry[] = [
   { id: 'app-update-outcome-updated', area: 'Updates', label: 'Updated to the new version, after the restart', url: '/?no-intro&clean&update-outcome=updated&agent-updates=none' },
   { id: 'app-update-outcome-incomplete', area: 'Updates', label: 'The update did not finish, after the restart', url: '/?no-intro&clean&update-outcome=incomplete&agent-updates=none' },
   // Merge card and auto-merge (3 December 2026).
+  demo('empty-turn-continued', 'Conversation', 'A turn that ended with no reply: one automatic follow-up, shown as a chip, and the answer', '/?no-intro&clean&scene=empty-turn'),
+  demo('empty-turn-unanswered', 'Conversation', 'A turn that ended with no reply twice: the note says to try another approach', '/?no-intro&clean&scene=empty-turn-unanswered'),
   demo('proposal-hire-card', 'Conversation', 'Hire cards: what each candidate runs on (the CEO\'s coding agent and model for a preset, its own for an employee), its first task, and Hire all', '/?no-intro&clean&scene=proposal-hire'),
   demo('merge-card', 'Conversation', 'Merge a finished task: branch to base, files with +/−, Show more', '/?no-intro&clean&scene=proposal-merge'),
   demo('merge-auto-confirm', 'Conversation', 'Turning on auto-merge asks for confirmation and says what it means', '/?no-intro&clean&scene=proposal-merge', [{ click: '[data-auto-merge]' }]),
