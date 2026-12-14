@@ -4,6 +4,13 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-14 · UI · The preview pretends to be the desktop app, so a browser-only path never runs there
+
+- **What:** the HTML conversation export downloads the file when there is no save dialog (Retinue Web), but in the preview clicking "Export as a web page…" did nothing visible, and no download was caught.
+- **Root cause:** `vite.preview.config.ts` aliases `../tauri` to `preview/fixtureBridge.ts`, whose `inDesktop` is `true` and whose save functions are no-ops. Code behind `!inDesktop` (Retinue Web's branch) is unreachable in the preview, and a fixture that silently returns hides whether the desktop path did anything.
+- **Fix:** the fixture's `writeMarkdownExport` now keeps the last export on `window.__retinueLastExport`, so the output can be opened and checked; the browser branch is covered by reading the code and by Retinue Web.
+- **Avoid:** before writing a "browser" branch, remember the preview is the desktop path. Make a fixture that stands in for a side effect record what it received, so a demo and a check can see it. A shared export (Markdown or HTML) never carries commands, output, paths or diffs: `conversationMarkdown.test.ts` and `conversationHtml.test.ts` hold that line.
+
 ## 2026-12-14 · UI · An infinite animation must move only opacity or transform, on an HTML element
 
 - **What:** the owner reported animations at "5 FPS" on collapse and expand. Retinue's idle window used about 0.4 of a core in the renderer and 0.6 in the GPU process. A Chrome trace of the preview (agent-browser `profiler_start`/`profiler_stop`, summed per event name) showed two full-window layers repainted about 90 times a second: 4.2 s of Paint and 2.8 s of Layerize in 10 s.
