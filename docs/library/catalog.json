@@ -1,7 +1,7 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "46c78697",
+  "revision": "f637d0f5",
   "documentCount": 583,
   "assets": [
     {
@@ -17261,7 +17261,7 @@
       "title": "Plan: everything in Retinue, native to agents (MCP full control)",
       "section": "Plans & briefs",
       "status": "Plan",
-      "sha256": "279b01dbdf8c2fbe31138ee8b1d60f73ccdbebb70a0797fa5002088ce093a9e1",
+      "sha256": "e2de2579b793739f93de45d6349932c4217c93331c09aaa825323efc53ad1448",
       "headings": [
         {
           "id": "the-goal-in-the-owners-words",
