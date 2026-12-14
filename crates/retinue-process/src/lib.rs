@@ -127,8 +127,11 @@ impl StdinWriter {
 
     /// Close stdin, allow the child a short graceful exit, then kill its whole
     /// owned tree and wait for the direct child if it does not exit in time.
+    /// A second close does nothing: two owners can race to release an idle child
+    /// (an idle release and `close_session`), and polling an already-finished
+    /// writer task panics (14 December 2026).
     pub async fn close(&mut self, child: &mut Child, tree: &ProcessTree) {
-        self.sender.take();
+        if self.sender.take().is_none() { return; }
         if timeout(Duration::from_millis(500), &mut self.task)
             .await
             .is_err()

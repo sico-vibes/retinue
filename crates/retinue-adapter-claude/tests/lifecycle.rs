@@ -136,6 +136,109 @@ async fn default_permission_uses_the_stream_json_host_control_protocol() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// T3 Code #41174 (23 November 2026): an idle conversation's Claude CLI holds
+/// about 140 MB. It is released after two minutes with no turn running, and the
+/// next message resumes it natively with `--resume`.
+#[tokio::test]
+async fn an_idle_conversation_releases_its_cli_and_resumes_on_the_next_message() {
+    let (root, private, audit_path) = paths();
+    let system_root = setup_test_acl(&root);
+    let adapter = ClaudeAdapter::with_test_acl_executable(private, system_root)
+        .with_idle_release(Duration::from_millis(120));
+    let rt = runtime(&audit_path, &[]);
+    let (tx, mut rx) = mpsc::channel(32);
+    let handle = adapter
+        .new_session(&rt, NewSessionRequest { session_id: "s-idle".into(), project_path: root.clone(), exec_options: ExecOptions::default() }, tx)
+        .await
+        .unwrap();
+    wait_session_start(&mut rx).await;
+    let first_pid = adapter.process_id(&handle.session_id).await.expect("a live process after the first turn");
+    adapter
+        .prompt(&handle, PromptRequest { attachments: Vec::new(), turn_id: "turn-idle-1".into(), text: "hello".into(), exec_options: ExecOptions::default() })
+        .await
+        .unwrap();
+    let seen = events_through_turn(&mut rx).await;
+    assert!(seen.iter().any(|event| matches!(event, AgentEvent::TurnCompleted)), "{seen:?}");
+    // The release fires with no turn running; the fake exits when its stdin closes.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while adapter.process_id(&handle.session_id).await == Some(first_pid) {
+        assert!(tokio::time::Instant::now() < deadline, "the idle CLI is released");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(adapter.liveness(&handle.session_id).await, Liveness::Dead, "the released connection reports its process gone");
+    // The next message restarts the CLI with `--resume <provider id>`.
+    adapter
+        .prompt(&handle, PromptRequest { attachments: Vec::new(), turn_id: "turn-idle-2".into(), text: "again".into(), exec_options: ExecOptions::default() })
+        .await
+        .unwrap();
+    let seen = events_through_turn(&mut rx).await;
+    assert!(seen.iter().any(|event| matches!(event, AgentEvent::TurnCompleted)), "the resumed turn completes: {seen:?}");
+    let rows = audit(&audit_path);
+    assert_eq!(rows.len(), 2, "one start, one resume: {rows:?}");
+    let resumed = rows[1]["args"].as_array().unwrap().iter().filter_map(Value::as_str).collect::<Vec<_>>();
+    let at = resumed.iter().position(|arg| *arg == "--resume").expect("a resumed start");
+    assert!(at + 1 < resumed.len(), "the resumed CLI carries its provider session id: {resumed:?}");
+    assert!(!resumed.contains(&"--session-id"), "a resume is not a fresh session: {resumed:?}");
+    adapter.close_session(&handle).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// 14 December 2026: a turn that starts a background Bash (`run_in_background`)
+/// keeps its CLI after the idle timeout, because closing it would kill the dev
+/// server or watcher; a plain idle turn is still released.
+#[tokio::test]
+async fn background_work_keeps_the_idle_cli_alive_but_a_plain_turn_is_released() {
+    let (root, private, audit_path) = paths();
+    let system_root = setup_test_acl(&root);
+    // A background Bash started by the turn: the process must stay.
+    let adapter = ClaudeAdapter::with_test_acl_executable(private.clone(), system_root.clone())
+        .with_idle_release(Duration::from_millis(120));
+    let rt = runtime(&audit_path, &["--fake-background-bash"]);
+    let (tx, mut rx) = mpsc::channel(32);
+    let handle = adapter
+        .new_session(&rt, NewSessionRequest { session_id: "s-background".into(), project_path: root.clone(), exec_options: ExecOptions::default() }, tx)
+        .await
+        .unwrap();
+    wait_session_start(&mut rx).await;
+    let pid = adapter.process_id(&handle.session_id).await.expect("a live process");
+    adapter
+        .prompt(&handle, PromptRequest { attachments: Vec::new(), turn_id: "turn-background".into(), text: "start the server".into(), exec_options: ExecOptions::default() })
+        .await
+        .unwrap();
+    let seen = events_through_turn(&mut rx).await;
+    assert!(seen.iter().any(|event| matches!(event, AgentEvent::ToolStarted { .. })), "the background call is a tool row: {seen:?}");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(adapter.process_id(&handle.session_id).await, Some(pid), "a background Bash keeps its CLI after the idle timeout");
+    assert_eq!(adapter.liveness(&handle.session_id).await, Liveness::Alive);
+    adapter.close_session(&handle).await.unwrap();
+
+    // The same setup without background work is released as before.
+    let adapter = ClaudeAdapter::with_test_acl_executable(private, system_root)
+        .with_idle_release(Duration::from_millis(120));
+    let rt = runtime(&audit_path, &[]);
+    let (tx, mut rx) = mpsc::channel(32);
+    let handle = adapter
+        .new_session(&rt, NewSessionRequest { session_id: "s-plain-idle".into(), project_path: root.clone(), exec_options: ExecOptions::default() }, tx)
+        .await
+        .unwrap();
+    wait_session_start(&mut rx).await;
+    let pid = adapter.process_id(&handle.session_id).await.expect("a live process");
+    adapter
+        .prompt(&handle, PromptRequest { attachments: Vec::new(), turn_id: "turn-plain-idle".into(), text: "hello".into(), exec_options: ExecOptions::default() })
+        .await
+        .unwrap();
+    events_through_turn(&mut rx).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while adapter.process_id(&handle.session_id).await == Some(pid) {
+        assert!(tokio::time::Instant::now() < deadline, "a plain idle turn is released");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    adapter.close_session(&handle).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[tokio::test]
 async fn stderr_only_turn_exit_is_forwarded_as_actionable_error() {
     let (root, private, audit_path) = paths();

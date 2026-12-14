@@ -103,6 +103,10 @@ struct Conn {
     /// The user messages replayed by the last `session/load`, oldest first,
     /// each capped. Read-only evidence for an unacknowledged delivery.
     loaded_user_messages: StdMutex<Vec<String>>,
+    /// An error the agent reported for the running turn before its
+    /// `session/prompt` answered (`state_update` idle with `stopReason:"error"`).
+    /// The message is kept so the turn fails with it instead of completing empty.
+    turn_error: Mutex<Option<String>>,
 }
 
 struct SharedProcess {
@@ -495,6 +499,7 @@ impl AcpAdapter {
             history_loaded: AtomicBool::new(false),
             loading_history: AtomicBool::new(false),
             loaded_user_messages: StdMutex::new(Vec::new()),
+            turn_error: Mutex::new(None),
         }))
     }
 
@@ -646,6 +651,25 @@ impl AcpAdapter {
                         // would put the last answer and the last plan into the
                         // next turn (owner report, 13 December 2026).
                         if session.loading_history.load(Ordering::Acquire) {
+                            continue;
+                        }
+                        // ACP v2: the agent ends foreground work with an idle
+                        // `state_update`, and `stopReason: "error"` carries the
+                        // failure beside it (`error: {code, message}`). It is a
+                        // failure even when the prompt's own answer says
+                        // `end_turn`; remember it and fail the turn at once so it
+                        // never completes with no text (T3 Code #14487).
+                        if is_idle_error_update(&params["update"]) {
+                            // Only a turn this adapter is watching owns the
+                            // failure; an idle notice between turns changes nothing.
+                            if session.active_turn_id.lock().await.is_some() {
+                                let message = turn_error_message(&params["update"]);
+                                let mut reported = session.turn_error.lock().await;
+                                if reported.is_none() {
+                                    *reported = Some(message.clone());
+                                    let _ = session.events.enqueue(AgentEvent::Error { message });
+                                }
+                            }
                             continue;
                         }
                         // The first session/update after the prompt is written is
@@ -865,6 +889,7 @@ impl AcpAdapter {
             history_loaded: AtomicBool::new(false),
             loading_history: AtomicBool::new(false),
             loaded_user_messages: StdMutex::new(Vec::new()),
+            turn_error: Mutex::new(None),
         });
         let setup = async {
             let can_load = Self::ensure_initialized(&new).await?;
@@ -1621,6 +1646,26 @@ async fn emit_image_request(tx: &SessionEventSink, u: &Value, calls: &tokio::syn
     });
 }
 
+/// ACP v2's idle `state_update` that ends foreground work with the `error` stop
+/// reason. The failure itself is beside it in `error: {code, message}`.
+fn is_idle_error_update(update: &Value) -> bool {
+    update["sessionUpdate"].as_str() == Some("state_update")
+        && update["state"].as_str() == Some("idle")
+        && update["stopReason"].as_str() == Some("error")
+}
+
+/// What the owner reads for that failure: the agent's own message, on one line,
+/// or a plain fallback. Never any provider payload beyond it.
+fn turn_error_message(update: &Value) -> String {
+    let message = update["error"]["message"]
+        .as_str()
+        .or_else(|| update["message"].as_str())
+        .map(|message| message.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|message| !message.is_empty())
+        .unwrap_or_else(|| "The agent reported an error".to_owned());
+    message.chars().take(200).collect()
+}
+
 async fn emit_update(tx: &SessionEventSink, p: &Value, context_model: Option<String>, provider: &str, checklist: Option<&Value>) {
     let u = &p["update"];
     let kind = u["sessionUpdate"].as_str().unwrap_or("");
@@ -1982,6 +2027,7 @@ impl AgentAdapter for AcpAdapter {
             c.turn_completed.store(false, Ordering::SeqCst);
             c.cancelled_turn.store(false, Ordering::Release);
             *c.active_turn_id.lock().await = Some(req.turn_id.clone());
+            *c.turn_error.lock().await = None;
         }
         // A Stop left over from between turns must not end this one.
         c.stop_requested.store(false, Ordering::Release);
@@ -2005,6 +2051,12 @@ impl AgentAdapter for AcpAdapter {
                     (c.cancelled_turn.swap(false, Ordering::AcqRel), c.active_turn_id.lock().await.take().is_some())
                 };
                 if was_cancelled { return Ok(()); }
+                // The agent already reported this failure itself (an idle
+                // `state_update` with `stopReason:"error"`); its `Error` is on
+                // the stream, so this response adds no second terminal event.
+                if let Some(message) = c.turn_error.lock().await.take() {
+                    return Err(AdapterError::TurnErrorReported(message));
+                }
                 let temporary = matches!(&error, AdapterError::Protocol(raw) if c.runtime.provider == "opencode" && opencode_startup_fault(raw));
                 // Retinue is giving this turn up. If the agent is still running it (the request failed on
                 // our side, not because it answered), tell it to stop so nothing carries on unseen.
@@ -2047,6 +2099,14 @@ impl AgentAdapter for AcpAdapter {
             c.active_turn_id.lock().await.take();
             return Ok(());
         }
+        // A failure the agent reported during the turn (an idle `state_update`
+        // with `stopReason:"error"`) already reached the daemon as `Error`.
+        // The prompt's own `end_turn` must not override it with `TurnCompleted`.
+        if let Some(message) = c.turn_error.lock().await.take() {
+            c.process.active_turns.lock().await.remove(&provider_id);
+            c.active_turn_id.lock().await.take();
+            return Err(AdapterError::TurnErrorReported(message));
+        }
         let stop = result["stopReason"].as_str().map(str::to_owned);
         // Antigravity's own sub-agents outlive `session/prompt` and the prompt
         // returns while they still work. The turn stays open until they settle
@@ -2070,7 +2130,10 @@ impl AgentAdapter for AcpAdapter {
             let _ = c
                 .events
                 .send(AgentEvent::Error {
-                    message: "OpenCode turn failed".into(),
+                    message: result["error"]["message"].as_str()
+                        .map(|message| message.split_whitespace().collect::<Vec<_>>().join(" "))
+                        .filter(|message| !message.is_empty())
+                        .unwrap_or_else(|| "OpenCode turn failed".into()),
                 })
                 .await;
         }
