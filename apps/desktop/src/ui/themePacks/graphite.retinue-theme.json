@@ -1,0 +1,56 @@
+{
+  "format": "retinue-theme",
+  "version": 1,
+  "id": "graphite",
+  "name": "Graphite",
+  "author": "Retinue",
+  "description": "Monochrome, sharp corners and fast motion. Nothing but the work.",
+  "base": "stone",
+  "tokens": {
+    "dark": {
+      "surface-app": "#000000",
+      "surface-sidebar": "#0a0a0a",
+      "surface-panel": "#0a0a0a",
+      "surface-raised": "#141414",
+      "surface-overlay": "#181818",
+      "surface-input": "#111111",
+      "surface-hover": "#ffffff10",
+      "surface-selected": "#1f1f1f",
+      "surface-selected-strong": "#2a2a2a",
+      "surface-subtle": "#ffffff06",
+      "line": "#ffffff18",
+      "line-soft": "#ffffff18",
+      "line-strong": "#ffffff30",
+      "text-1": "#ffffff",
+      "text-2": "#b3b3b3",
+      "text-3": "#8c8c8c",
+      "accent": "#ffffff"
+    },
+    "light": {
+      "surface-app": "#ffffff",
+      "surface-sidebar": "#f4f4f4",
+      "surface-panel": "#f4f4f4",
+      "surface-raised": "#ffffff",
+      "surface-overlay": "#ffffff",
+      "surface-input": "#ffffff",
+      "surface-hover": "#0000000c",
+      "surface-selected": "#e8e8e8",
+      "surface-selected-strong": "#dcdcdc",
+      "surface-subtle": "#00000005",
+      "line": "#0000001c",
+      "line-soft": "#0000001c",
+      "line-strong": "#00000038",
+      "text-1": "#000000",
+      "text-2": "#3d3d3d",
+      "text-3": "#5c5c5c",
+      "accent": "#000000"
+    }
+  },
+  "defaults": {
+    "corners": 3,
+    "font": "geist",
+    "monoFont": "geist-mono",
+    "motion": "fast",
+    "iconPack": "tabler"
+  }
+}

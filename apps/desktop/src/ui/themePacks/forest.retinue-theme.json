@@ -1,0 +1,59 @@
+{
+  "format": "retinue-theme",
+  "version": 1,
+  "id": "forest",
+  "name": "Forest",
+  "author": "Retinue",
+  "description": "Moss and pine, low contrast and easy on the eyes for long sessions.",
+  "base": "stone",
+  "tokens": {
+    "dark": {
+      "surface-app": "#0d1210",
+      "surface-sidebar": "#111815",
+      "surface-panel": "#111815",
+      "surface-raised": "#18211d",
+      "surface-overlay": "#1c2621",
+      "surface-input": "#16201b",
+      "surface-hover": "#d8ffe80c",
+      "surface-selected": "#1f2b25",
+      "surface-selected-strong": "#27362e",
+      "surface-subtle": "#d8ffe806",
+      "line": "#d8ffe814",
+      "line-soft": "#d8ffe814",
+      "line-strong": "#d8ffe824",
+      "text-1": "#e4eee8",
+      "text-2": "#9fb3a8",
+      "text-3": "#84978c",
+      "accent": "#6fcf97",
+      "status-success": "#6fcf97",
+      "status-danger": "#ff7b72",
+      "status-danger-text": "#ff7b72",
+      "status-working": "#e3b55b"
+    },
+    "light": {
+      "surface-app": "#f2f6f3",
+      "surface-sidebar": "#e7eee9",
+      "surface-panel": "#e7eee9",
+      "surface-raised": "#ffffff",
+      "surface-overlay": "#ffffff",
+      "surface-input": "#ffffff",
+      "surface-hover": "#0f2a1a0d",
+      "surface-selected": "#d9e6dd",
+      "surface-selected-strong": "#cadbcf",
+      "surface-subtle": "#0f2a1a06",
+      "line": "#0f2a1a17",
+      "line-soft": "#0f2a1a17",
+      "line-strong": "#0f2a1a2e",
+      "text-1": "#14211a",
+      "text-2": "#3f5347",
+      "text-3": "#55695c",
+      "accent": "#2e8b57"
+    }
+  },
+  "defaults": {
+    "corners": 10,
+    "font": "figtree",
+    "monoFont": "fira-code",
+    "motion": "slow"
+  }
+}

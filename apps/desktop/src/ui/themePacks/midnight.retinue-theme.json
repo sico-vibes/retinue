@@ -1,0 +1,59 @@
+{
+  "format": "retinue-theme",
+  "version": 1,
+  "id": "midnight",
+  "name": "Midnight",
+  "author": "Retinue",
+  "description": "Deep navy with a cold blue accent, for late nights.",
+  "base": "stone",
+  "tokens": {
+    "dark": {
+      "surface-app": "#0b0f17",
+      "surface-sidebar": "#0f1520",
+      "surface-panel": "#0f1520",
+      "surface-raised": "#162033",
+      "surface-overlay": "#1a2438",
+      "surface-input": "#141d2d",
+      "surface-hover": "#ffffff0c",
+      "surface-selected": "#1d2a40",
+      "surface-selected-strong": "#24344f",
+      "surface-subtle": "#ffffff06",
+      "line": "#9fb4ff14",
+      "line-soft": "#9fb4ff14",
+      "line-strong": "#9fb4ff26",
+      "text-1": "#e8eef8",
+      "text-2": "#9aa8bd",
+      "text-3": "#7f8da3",
+      "accent": "#7aa2ff",
+      "status-success": "#5fd4a0",
+      "status-danger": "#ff7a7a",
+      "status-danger-text": "#ff7a7a",
+      "status-working": "#f0b65a"
+    },
+    "light": {
+      "surface-app": "#f3f6fb",
+      "surface-sidebar": "#e9eef6",
+      "surface-panel": "#e9eef6",
+      "surface-raised": "#ffffff",
+      "surface-overlay": "#ffffff",
+      "surface-input": "#ffffff",
+      "surface-hover": "#0b1a3a0d",
+      "surface-selected": "#dbe4f2",
+      "surface-selected-strong": "#cdd8ea",
+      "surface-subtle": "#0b1a3a06",
+      "line": "#0b1a3a17",
+      "line-soft": "#0b1a3a17",
+      "line-strong": "#0b1a3a2e",
+      "text-1": "#0f1a2b",
+      "text-2": "#3d4c63",
+      "text-3": "#55647b",
+      "accent": "#2f5fd6"
+    }
+  },
+  "defaults": {
+    "corners": 10,
+    "font": "inter",
+    "monoFont": "jetbrains-mono",
+    "motion": "default"
+  }
+}
