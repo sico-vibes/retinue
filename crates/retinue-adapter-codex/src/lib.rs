@@ -167,7 +167,9 @@ impl SessionEventSink {
     }
 }
 
-const SHARED_PROCESS_IDLE_SHUTDOWN: std::time::Duration = std::time::Duration::from_secs(30);
+/// T3 Code chose two minutes for its shared Codex app-server (#41174, 23
+/// November 2026); thirty seconds made an ordinary pause pay a full start.
+const SHARED_PROCESS_IDLE_SHUTDOWN: std::time::Duration = std::time::Duration::from_secs(120);
 const SESSION_FORWARD_QUEUE_COALESCE_CAP: usize = 128;
 
 fn is_stream_event(event: &AgentEvent) -> bool {
@@ -735,7 +737,7 @@ impl CodexAdapter {
         Self::call_within(c, m, p, rpc_limit(m)).await
     }
     /// One request with its own bound. The liveness probe uses a shorter one so a
-    /// wedged app-server is found between turns rather than after 30 s.
+    /// wedged app-server is found between turns rather than after its idle limit.
     async fn call_within(c: &Conn, m: &str, p: Value, bound: std::time::Duration) -> Result<Value, AdapterError> {
         let id = c.process.next.fetch_add(1, Ordering::Relaxed).to_string();
         let (tx, rx) = oneshot::channel();
@@ -744,7 +746,9 @@ impl CodexAdapter {
             .map_err(|e| AdapterError::Protocol(e.to_string()))?;
         b.push(b'\n');
         if let Err(e) = c.process.stdin.lock().await.write(&b).await {
-            c.process.pending.lock().await.remove(&id);
+            // The pipe may have died with every other caller's request still in
+            // flight; fail them now rather than at EOF.
+            c.process.fail_transport("Codex app-server is no longer accepting input").await;
             return Err(AdapterError::Process(e.to_string()));
         }
         match tokio::time::timeout(bound, rx).await {
@@ -760,12 +764,11 @@ impl CodexAdapter {
         let mut b = serde_json::to_vec(&json!({"jsonrpc":"2.0","method":m,"params":p}))
             .map_err(|e| AdapterError::Protocol(e.to_string()))?;
         b.push(b'\n');
-        c.process.stdin
-            .lock()
-            .await
-            .write(&b)
-            .await
-            .map_err(|e| AdapterError::Process(e.to_string()))
+        if let Err(e) = c.process.stdin.lock().await.write(&b).await {
+            c.process.fail_transport("Codex app-server is no longer accepting input").await;
+            return Err(AdapterError::Process(e.to_string()));
+        }
+        Ok(())
     }
     async fn initialize(c: &Conn) -> Result<(), AdapterError> {
         let _guard = c.process.setup.lock().await;
@@ -876,6 +879,18 @@ impl CodexAdapter {
 }
 
 impl SharedProcess {
+    /// A transport that cannot write cannot complete any request. Fail every
+    /// request in flight at once with the same clear error, instead of leaving
+    /// them to hang until the reader notices EOF (T3 Code #27924, 1 November
+    /// 2026), and retire the process so the next call starts a fresh app-server.
+    async fn fail_transport(&self, message: &str) {
+        self.alive.store(false, Ordering::Release);
+        self.retired.store(true, Ordering::Release);
+        for (_, tx) in std::mem::take(&mut *self.pending.lock().await) {
+            let _ = tx.send(Err(AdapterError::Process(message.to_owned())));
+        }
+    }
+
     async fn shutdown(&self) {
         if self.shutdown_started.swap(true, Ordering::AcqRel) { return; }
         self.intentional_shutdown.store(true, Ordering::Release);
@@ -998,7 +1013,11 @@ fn codex_questions(p: &Value) -> Vec<UserQuestion> {
 async fn write_response(process: &SharedProcess, id: &Value, result: Value) -> Result<(), AdapterError> {
     let mut b = serde_json::to_vec(&json!({"jsonrpc":"2.0","id":id,"result":result})).map_err(|e| AdapterError::Protocol(e.to_string()))?;
     b.push(b'\n');
-    process.stdin.lock().await.write(&b).await.map_err(|e| AdapterError::Process(e.to_string()))
+    if let Err(e) = process.stdin.lock().await.write(&b).await {
+        process.fail_transport("Codex app-server is no longer accepting input").await;
+        return Err(AdapterError::Process(e.to_string()));
+    }
+    Ok(())
 }
 
 /// A readable title for a Codex thread item: the command, the MCP tool, the search.
@@ -2122,6 +2141,90 @@ impl AgentAdapter for CodexAdapter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A real child behind a `SharedProcess`, for the transport tests only.
+    async fn test_process() -> Arc<SharedProcess> {
+        #[cfg(windows)]
+        let mut command = { let mut launch = Command::new("cmd"); launch.args(["/C", "more"]); launch };
+        #[cfg(not(windows))]
+        let mut command = { let mut launch = Command::new("sh"); launch.args(["-c", "cat >/dev/null"]); launch };
+        prepare_command(&mut command);
+        command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+        let mut child = command.spawn().expect("a test child");
+        let process_tree = ProcessTree::attach(&mut child).expect("the child is job-owned");
+        let stdin = child.stdin.take().expect("a piped stdin");
+        Arc::new(SharedProcess {
+            stdin: Mutex::new(StdinWriter::new(stdin)),
+            child: Mutex::new(child),
+            process_tree,
+            pending: Mutex::new(HashMap::new()),
+            next: AtomicU64::new(1),
+            routes: Mutex::new(HashMap::new()),
+            active_turns: Mutex::new(std::collections::HashSet::new()),
+            active_sessions: AtomicUsize::new(0),
+            initialized: AtomicBool::new(false),
+            setup: Mutex::new(()),
+            alive: AtomicBool::new(true),
+            shutdown_started: AtomicBool::new(false),
+            intentional_shutdown: AtomicBool::new(false),
+            unparsed_lines: AtomicU32::new(0),
+            unparsed_tail: Mutex::new(String::new()),
+            retired: AtomicBool::new(false),
+        })
+    }
+
+    fn test_conn(process: Arc<SharedProcess>) -> Arc<Conn> {
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        Arc::new(Conn {
+            plan_active: AtomicBool::new(false),
+            process,
+            process_key: "test".into(),
+            detached: AtomicBool::new(false),
+            runtime: RuntimeSpec { runtime_id: "t".into(), provider: "codex".into(), executable: std::path::PathBuf::from("fake"), args: vec![], cwd: None },
+            cwd: std::path::PathBuf::from("."),
+            base_options: ExecOptions::default(),
+            incoming: Mutex::new(HashMap::new()),
+            turn_id: Mutex::new(None),
+            events: SessionEventSink::new(tx),
+            meta: Mutex::new(ThreadMeta::default()),
+            turn: Mutex::new(TurnState::default()),
+            session_id: "s".into(),
+            instruction_hashes: Arc::new(Mutex::new(HashMap::new())),
+            stale: AtomicBool::new(false),
+        })
+    }
+
+    /// T3 Code #27924 (1 November 2026): a failed stdin write used to surface
+    /// only to that caller; requests already waiting hung until the reader saw
+    /// EOF. It must fail all of them at once and retire the transport.
+    #[tokio::test]
+    async fn a_failed_write_fails_every_pending_request_and_retires_the_transport() {
+        let process = test_process().await;
+        let conn = test_conn(process.clone());
+        let (waiting_tx, waiting_rx) = oneshot::channel();
+        process.pending.lock().await.insert("waiting".into(), waiting_tx);
+        // Closing stdin is a transport this process can no longer write to.
+        process.stdin.lock().await.close(&mut *process.child.lock().await, &process.process_tree).await;
+        let result = CodexAdapter::notify(&conn, "initialized", json!({})).await;
+        assert!(matches!(result, Err(AdapterError::Process(_))), "the write reports its own failure: {result:?}");
+        let waited = tokio::time::timeout(std::time::Duration::from_secs(2), waiting_rx).await.expect("the waiting request is failed at once, not left to EOF").unwrap();
+        assert!(matches!(waited, Err(AdapterError::Process(ref message)) if message.contains("no longer accepting input")), "{waited:?}");
+        assert!(process.pending.lock().await.is_empty(), "every pending request is taken");
+        assert!(!process.alive.load(Ordering::Acquire), "the transport is dead");
+        assert!(process.retired.load(Ordering::Acquire), "the next call starts a fresh app-server");
+        // The stdin writer is already closed above; drop the child's tree.
+        let _ = process.process_tree.terminate();
+    }
+
+    /// T3 Code chose two minutes for the same shared app-server; 30 seconds was
+    /// too eager for an ordinary pause between two messages.
+    #[test]
+    fn a_shared_app_server_idles_for_two_minutes_before_it_is_released() {
+        assert_eq!(SHARED_PROCESS_IDLE_SHUTDOWN, std::time::Duration::from_secs(120));
+        assert_eq!(CodexAdapter::default().idle_shutdown(), std::time::Duration::from_secs(120));
+        assert_eq!(CodexAdapter::with_idle_shutdown(std::time::Duration::from_secs(2)).idle_shutdown(), std::time::Duration::from_secs(2));
+    }
+
     /// 12 December 2026: a cold app-server on a loaded machine may take longer
     /// than an ordinary call; the start-up calls get two minutes, not thirty
     /// seconds. T3 Code's `CODEX_INITIALIZE_TIMEOUT` is the thirty-second case.
