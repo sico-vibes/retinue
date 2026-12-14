@@ -4,6 +4,14 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-14 · UI · The dynamic loader: fourteen picks, following the turn, in every look
+
+- **Symptom:** the owner did not see the thinking loaders and disliked the ten picked. **Root cause:** `WorkingMark` and the composer pill drew a loader only under an installed theme (`active ? … : null`), and the conversation's line only knew tool steps, never thinking, waiting or starting.
+- **Fix:** the kit (`kits/amicro/thinking-loaders`) is now the owner's fourteen (13 from Amicro, MIT; Popping dots is Retinue's own, since it is not on amicro.dev). The working line draws its loader in Haze and Stone too; the composer pill stays a theme feature. `turnActivityFor(session)` (no clock) gives thinking, waiting or the tool step, and `WorkingMark` takes `activity`, so App's starting, working and waiting lines each pass theirs. The mark is keyed by loader id with `.is-swapping`, so a change of activity rises in.
+- **Rule kept:** where Amicro animates `gap` (Morph Ring) or `border-radius` (Morphing Shape, Shape Shift) or uses an SVG goo filter (Liquid Dots), the mark is redrawn with translate and a square-to-circle opacity cross-fade. `ThinkingLoaders.test.tsx` parses every `@keyframes` block and fails on any property but `transform` and `opacity`.
+- **A `.dm-tl` sets `--dm-tl-size` on itself,** so a parent's variable is ignored: size a loader with a selector that targets `.dm-tl` (`.lr-big .dm-tl { --dm-tl-size: 48 }`).
+- **A standalone preview page must import `transport/platform` first** (as `main.tsx` does): `platform.ts` and `tauri.ts` import each other, and a page whose first import reaches `tauri` through `turnIndicators` dies with "Cannot access 'previewMode' before initialization". The review page is `/loader-review.html`.
+
 ## 2026-12-14 · UI · Themes are a gallery; a kit can change the shell; a page header is part of the page
 
 - **Seven more themes, all data.** Midnight, Paper, Ember, Forest, Graphite, Lilac and Workspace are `retinue-theme` JSON in `ui/themePacks/`, listed in `FEATURED_THEMES` (installed ones first, the rest one click from install-and-apply). `themePacks.test.ts` runs every featured theme through `parseThemePack`, so a bad token fails the build. `?theme-pack=<id>` applies any of them in the preview.

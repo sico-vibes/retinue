@@ -18,7 +18,7 @@
 .dm-tl-liquid i { top: 20px; left: 20px; width: 24px; height: 24px; animation-duration: 2s; }
 .dm-tl-liquid i:nth-child(1) { animation-name: dm-tl-liquid-a; }
 .dm-tl-liquid i:nth-child(2) { animation-name: dm-tl-liquid-b; }
-.dm-tl-liquid i:nth-child(3) { top: 26px; left: 16px; width: 32px; height: 12px; border-radius: 6px; transform: scaleX(0); opacity: 0; animation-name: dm-tl-liquid-bridge; animation-duration: 1s; animation-delay: -.5s; }
+.dm-tl-liquid i:nth-child(3) { top: 26px; left: 16px; width: 32px; height: 12px; border-radius: 9999px; transform: scaleX(0); opacity: 0; animation-name: dm-tl-liquid-bridge; animation-duration: 1s; animation-delay: -.5s; }
 @keyframes dm-tl-liquid-a { 0%, 100% { transform: translateX(-16px); } 50% { transform: translateX(16px); } }
 @keyframes dm-tl-liquid-b { 0%, 100% { transform: translateX(16px); } 50% { transform: translateX(-16px); } }
 @keyframes dm-tl-liquid-bridge { 0%, 100% { transform: scaleX(1); opacity: 1; } 50% { transform: scaleX(.3); opacity: 0; } }
@@ -62,7 +62,7 @@
 /* Diamond Grid: a 2x2 grid of w-3 rounded-sm tiles, gap-2, turned 45deg; scale and opacity as Grid Dots, delay i * .2.
    The tiles are placed where the turned grid puts them, each turned itself: Retinue's own mark in four tiles. */
 .dm-tl-diamond-grid { --dm-tl-n: 46; }
-.dm-tl-diamond-grid i { width: 12px; height: 12px; border-radius: 2px; transform: rotate(45deg); animation: dm-tl-diamond 1.5s ease-in-out infinite; }
+.dm-tl-diamond-grid i { width: 12px; height: 12px; border-radius: 17%; transform: rotate(45deg); animation: dm-tl-diamond 1.5s ease-in-out infinite; }
 .dm-tl-diamond-grid i:nth-child(1) { left: 17px; top: 2.9px; }
 .dm-tl-diamond-grid i:nth-child(2) { left: 31.1px; top: 17px; animation-delay: .2s; }
 .dm-tl-diamond-grid i:nth-child(3) { left: 2.9px; top: 17px; animation-delay: .4s; }
@@ -72,7 +72,7 @@
 /* Bouncing Square: a w-6 square, origin-bottom; y [0, -24, 0], scaleY [.8, 1.1, .8], scaleX [1.2, .9, 1.2], .6s, over a
    32x4 shadow. The shadow's blur is a radial gradient (no filter), and it narrows as the square rises. */
 .dm-tl-bouncing-square { --dm-tl-n: 48; }
-.dm-tl-bouncing-square i:nth-child(1) { left: 12px; top: 20px; width: 24px; height: 24px; border-radius: 4px; transform-origin: center bottom; animation: dm-tl-hop .6s ease-in-out infinite; }
+.dm-tl-bouncing-square i:nth-child(1) { left: 12px; top: 20px; width: 24px; height: 24px; border-radius: 17%; transform-origin: center bottom; animation: dm-tl-hop .6s ease-in-out infinite; }
 .dm-tl-bouncing-square i:nth-child(2) { left: 8px; top: 43px; width: 32px; height: 5px; background: radial-gradient(closest-side, currentColor, transparent); opacity: .45; animation: dm-tl-hop-shadow .6s ease-in-out infinite; }
 @keyframes dm-tl-hop { 0%, 100% { transform: translateY(0) scale(1.2, .8); } 50% { transform: translateY(-20px) scale(.9, 1.1); } }
 @keyframes dm-tl-hop-shadow { 0%, 100% { transform: scaleX(1); opacity: .45; } 50% { transform: scaleX(.55); opacity: .18; } }
@@ -80,28 +80,28 @@
 /* Floating Diamonds: three w-3 rounded-sm squares turned 45deg, gap-2.5; y [0, -10, 0], 1s, delay i * .2. */
 .dm-tl-floating-diamonds { --dm-tl-n: 60; }
 .dm-tl-floating-diamonds .dm-tl-art { gap: 10px; height: 34px; padding-top: 10px; box-sizing: border-box; }
-.dm-tl-floating-diamonds i { width: 12px; height: 12px; border-radius: 2px; transform: rotate(45deg); animation: dm-tl-float 1s ease-in-out infinite; }
+.dm-tl-floating-diamonds i { width: 12px; height: 12px; border-radius: 17%; transform: rotate(45deg); animation: dm-tl-float 1s ease-in-out infinite; }
 .dm-tl-floating-diamonds i:nth-child(2) { animation-delay: .2s; }
 .dm-tl-floating-diamonds i:nth-child(3) { animation-delay: .4s; }
 @keyframes dm-tl-float { 0%, 100% { transform: translateY(0) rotate(45deg); } 50% { transform: translateY(-10px) rotate(45deg); } }
 
 /* Flip Square: a w-8 rounded-md square; rotateX [0, 180, 180, 0] and rotateY [0, 0, 180, 180], 2s. */
 .dm-tl-flip-square { --dm-tl-n: 40; }
-.dm-tl-flip-square i { width: 32px; height: 32px; border-radius: 6px; animation: dm-tl-flip 2s ease-in-out infinite; }
+.dm-tl-flip-square i { width: 32px; height: 32px; border-radius: 19%; animation: dm-tl-flip 2s ease-in-out infinite; }
 @keyframes dm-tl-flip { 0%, 100% { transform: perspective(120px) rotateX(0) rotateY(0); } 33% { transform: perspective(120px) rotateX(180deg) rotateY(0); } 66% { transform: perspective(120px) rotateX(180deg) rotateY(180deg); } }
 
 /* Morphing Shape: a w-10 square; border-radius 10% -> 50% -> 10%, rotate 0 -> 90 -> 180, scale 1 -> .8 -> 1, 2s. The
    radius is a cross-fade between a square and a circle that turn and shrink together. */
 .dm-tl-morphing-shape { --dm-tl-n: 52; }
 .dm-tl-morphing-shape i { left: 6px; top: 6px; width: 40px; height: 40px; animation-duration: 2s; }
-.dm-tl-morphing-shape i:nth-child(1) { border-radius: 4px; animation-name: dm-tl-shape-square; }
+.dm-tl-morphing-shape i:nth-child(1) { border-radius: 10%; animation-name: dm-tl-shape-square; }
 .dm-tl-morphing-shape i:nth-child(2) { opacity: 0; animation-name: dm-tl-shape-circle; }
 @keyframes dm-tl-shape-square { 0% { transform: rotate(0) scale(1); opacity: 1; } 50% { transform: rotate(90deg) scale(.8); opacity: 0; } 100% { transform: rotate(180deg) scale(1); opacity: 1; } }
 @keyframes dm-tl-shape-circle { 0% { transform: rotate(0) scale(1); opacity: 0; } 50% { transform: rotate(90deg) scale(.8); opacity: 1; } 100% { transform: rotate(180deg) scale(1); opacity: 0; } }
 
 /* Spinning Squares: w-10 h-10, two w-4 squares in opposite corners trading places round the box, 2s. */
 .dm-tl-spinning-squares { --dm-tl-n: 40; }
-.dm-tl-spinning-squares i { width: 16px; height: 16px; border-radius: 3px; animation-duration: 2s; }
+.dm-tl-spinning-squares i { width: 16px; height: 16px; border-radius: 19%; animation-duration: 2s; }
 .dm-tl-spinning-squares i:nth-child(1) { left: 0; top: 0; animation-name: dm-tl-trade-a; }
 .dm-tl-spinning-squares i:nth-child(2) { left: 24px; top: 24px; opacity: .45; animation-name: dm-tl-trade-b; }
 @keyframes dm-tl-trade-a { 0%, 100% { transform: translate(0, 0); } 25% { transform: translate(24px, 0); } 50% { transform: translate(24px, 24px); } 75% { transform: translate(0, 24px); } }
@@ -110,21 +110,21 @@
 /* Square Grid: a 2x2 grid of w-4 rounded-sm squares, gap-1.5; scale and opacity as Grid Dots, delay i * .2. */
 .dm-tl-square-grid { --dm-tl-n: 40; }
 .dm-tl-square-grid .dm-tl-art { display: grid; grid-template-columns: repeat(2, 16px); gap: 6px; }
-.dm-tl-square-grid i { width: 16px; height: 16px; border-radius: 3px; animation-name: dm-tl-shrink; animation-duration: 1.5s; }
+.dm-tl-square-grid i { width: 16px; height: 16px; border-radius: 19%; animation-name: dm-tl-shrink; animation-duration: 1.5s; }
 .dm-tl-square-grid i:nth-child(2) { animation-delay: .2s; }
 .dm-tl-square-grid i:nth-child(3) { animation-delay: .4s; }
 .dm-tl-square-grid i:nth-child(4) { animation-delay: .6s; }
 
 /* Diamond Rotate Spring: a w-8 rounded-sm square from 45deg in 90deg steps, 2s, each step a spring that overshoots. */
 .dm-tl-diamond-spin { --dm-tl-n: 48; }
-.dm-tl-diamond-spin i { width: 32px; height: 32px; border-radius: 3px; transform: rotate(45deg); animation: dm-tl-spring 2s cubic-bezier(.34, 1.56, .64, 1) infinite; }
+.dm-tl-diamond-spin i { width: 32px; height: 32px; border-radius: 9%; transform: rotate(45deg); animation: dm-tl-spring 2s cubic-bezier(.34, 1.56, .64, 1) infinite; }
 @keyframes dm-tl-spring { 0% { transform: rotate(45deg); } 25% { transform: rotate(135deg); } 50% { transform: rotate(225deg); } 75% { transform: rotate(315deg); } 100% { transform: rotate(405deg); } }
 
 /* Shape Shift Grid: w-8 h-8, a 2x2 grid gap-1 of tiles; border-radius 10% -> 50% -> 10% and scale 1 -> .8 -> 1, 1.5s,
    delay i * .1. Each tile is a square and a circle cross-fading. */
 .dm-tl-shape-shift { --dm-tl-n: 36; }
 .dm-tl-shape-shift i { width: 14px; height: 14px; animation-duration: 1.5s; }
-.dm-tl-shape-shift i:nth-child(odd) { border-radius: 2px; animation-name: dm-tl-shift-square; }
+.dm-tl-shape-shift i:nth-child(odd) { border-radius: 14%; animation-name: dm-tl-shift-square; }
 .dm-tl-shape-shift i:nth-child(even) { opacity: 0; animation-name: dm-tl-shift-circle; }
 .dm-tl-shape-shift i:nth-child(1), .dm-tl-shape-shift i:nth-child(2) { left: 2px; top: 2px; }
 .dm-tl-shape-shift i:nth-child(3), .dm-tl-shape-shift i:nth-child(4) { left: 20px; top: 2px; animation-delay: .1s; }
