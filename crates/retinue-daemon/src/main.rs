@@ -91,6 +91,8 @@ mod outside;
 // Wave 14: the Retinue MCP, an MCP server that lets an outside Claude Code session see and drive this app.
 mod external;
 mod external_webhook;
+mod agent_actions;
+mod setting_catalog;
 // Durable task board (expansion-v2 slice 1A): owner dispatch, queue and runs.
 mod tasks;
 // FIX47: the durable ledger of Manager assignments into side conversations.

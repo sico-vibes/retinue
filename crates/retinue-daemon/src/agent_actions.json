@@ -1,0 +1,2010 @@
+{
+  "version": 1,
+  "methods": [
+    {
+      "method": "app.snapshot",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "The app's whole state as the window builds it."
+    },
+    {
+      "method": "browser.status",
+      "status": "excluded",
+      "why": "Whether the linked computer's browser can start is part of the computer rules: it names a path inside that computer and stays desktop-only."
+    },
+    {
+      "method": "events.replay",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Replays retained events after a cursor."
+    },
+    {
+      "method": "daemon.health",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "The daemon's version, uptime and heartbeat; it carries no user data."
+    },
+    {
+      "method": "session.list",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Lists conversations."
+    },
+    {
+      "method": "session.get",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Reads one conversation and its history."
+    },
+    {
+      "method": "tool.detail",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Reads one stored tool row's command and output."
+    },
+    {
+      "method": "session.environment",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Shows where a conversation works."
+    },
+    {
+      "method": "session.repository",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Reads a conversation's repository state and diff."
+    },
+    {
+      "method": "runtime.list",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Lists the coding agents installed on this computer."
+    },
+    {
+      "method": "runtime.capabilities",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Describes which execution settings a runtime supports."
+    },
+    {
+      "method": "runtime.models",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Lists the models a runtime offers."
+    },
+    {
+      "method": "exec.snapshot.*",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Reads recorded execution snapshots, which already exclude instruction text and environment values."
+    },
+    {
+      "method": "usage.*",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Reads token and cost summaries."
+    },
+    {
+      "method": "quota.list",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Reads the provider quota windows this computer has recorded."
+    },
+    {
+      "method": "search.messages",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Searches conversation text on this computer."
+    },
+    {
+      "method": "memory.list",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Lists memory records for review."
+    },
+    {
+      "method": "memory.get",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Reads one memory record."
+    },
+    {
+      "method": "skills.list",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Lists the shared skill pool."
+    },
+    {
+      "method": "skills.get",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Reads one shared skill."
+    },
+    {
+      "method": "skills.forAgent",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Lists the shared skills switched on for one bot."
+    },
+    {
+      "method": "automation.list",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Lists scheduled automations."
+    },
+    {
+      "method": "automation.get",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Reads one scheduled automation."
+    },
+    {
+      "method": "automation.runs",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Lists an automation's run history."
+    },
+    {
+      "method": "automation.preview",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Previews an automation's next run times without changing anything."
+    },
+    {
+      "method": "agent.list",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Lists the bots so an agent can pick one."
+    },
+    {
+      "method": "agent.get",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Reads one bot's settings."
+    },
+    {
+      "method": "manager.get",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Reads the built-in CEO, or null."
+    },
+    {
+      "method": "manager.profile.list",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Reads the facts the CEO keeps about the owner."
+    },
+    {
+      "method": "manager.playbook.get",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Reads the CEO's current playbook."
+    },
+    {
+      "method": "manager.playbook.history",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Reads the playbook's version history."
+    },
+    {
+      "method": "project.list",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Lists the known projects."
+    },
+    {
+      "method": "preset.list",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "The preset employees Retinue ships."
+    },
+    {
+      "method": "project.members",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Which employees a project has hired, with their order."
+    },
+    {
+      "method": "project.hire",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Hires an employee into a project."
+    },
+    {
+      "method": "project.release",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Releases an employee from a project."
+    },
+    {
+      "method": "permissions.policy.get",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Reads the approval policy."
+    },
+    {
+      "method": "account.*",
+      "status": "allowed",
+      "level": "owner",
+      "why": "The owner's signed-in account folders: account.list (a viewer row of its own), account.create, account.rename, account.delete, account.check and account.signIn. The owner reaches the sign-ins at the desktop."
+    },
+    {
+      "method": "account.signIn.start",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Starts the vendor CLI's own login child on this computer and returns its sign-in link."
+    },
+    {
+      "method": "account.signIn.submit",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Writes a code the owner supplies to the login child's stdin; Retinue never stores it."
+    },
+    {
+      "method": "account.signIn.cancel",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Ends a sign-in child that is waiting."
+    },
+    {
+      "method": "account.signIn.status",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Reports whether a sign-in is waiting and what it shows, never a token."
+    },
+    {
+      "method": "provider.*",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Which coding agents are installed and switched on is the owner's setting."
+    },
+    {
+      "method": "runtime.install.plan",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Plans a coding-agent install, naming the publisher, version and digest; reading it sends this computer to the internet."
+    },
+    {
+      "method": "runtime.install",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Downloads and runs a coding-agent build on this computer."
+    },
+    {
+      "method": "runtime.install.status",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Reads an install's progress."
+    },
+    {
+      "method": "runtime.install.cancel",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Stops an install that is running."
+    },
+    {
+      "method": "runtime.install.remove",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Deletes Retinue's own copy of a coding agent."
+    },
+    {
+      "method": "runtime.updates.list",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Which coding-agent CLIs have a newer release."
+    },
+    {
+      "method": "runtime.updates.check",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Asks the publishers for newer releases, which sends this computer to the internet."
+    },
+    {
+      "method": "runtime.updates.installAll",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Downloads and runs every waiting coding-agent update."
+    },
+    {
+      "method": "model.custom.*",
+      "status": "allowed",
+      "level": "owner",
+      "why": "The owner's custom model names: model.custom.list, model.custom.save and model.custom.delete. An owner-granted agent may manage them."
+    },
+    {
+      "method": "settings.get",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Reads this computer's stored preferences."
+    },
+    {
+      "method": "automation.webhook.enable",
+      "status": "excluded",
+      "why": "Enabling an automation webhook returns its signing secret once, which would put a credential in a model's context."
+    },
+    {
+      "method": "automation.webhook.rotate",
+      "status": "excluded",
+      "why": "Rotating an automation webhook writes a new signing secret and returns it, a credential value a model must not hold."
+    },
+    {
+      "method": "automation.webhook.update",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Changes whether a webhook body reaches the prompt."
+    },
+    {
+      "method": "automation.webhook.disable",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Turns an automation webhook off."
+    },
+    {
+      "method": "secret.list",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Lists secret names and which bots use them, never a value."
+    },
+    {
+      "method": "secret.set",
+      "status": "excluded",
+      "why": "Saving a secret writes its value; a value must never pass through a model (vault and secret rules)."
+    },
+    {
+      "method": "secret.delete",
+      "status": "excluded",
+      "why": "Deleting a secret is a write on the credential store; the owner does it at the desktop."
+    },
+    {
+      "method": "secret.request.list",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Lists the secret requests bots have made, never a value."
+    },
+    {
+      "method": "secret.request.answer",
+      "status": "excluded",
+      "why": "Answering a secret request delivers a secret value to a bot, which a model must never hold or forward."
+    },
+    {
+      "method": "secret.request.decline",
+      "status": "excluded",
+      "why": "Only the owner answers a bot's secret request, including refusing one; an agent must not decide it."
+    },
+    {
+      "method": "vault.list",
+      "status": "excluded",
+      "why": "The vault lists the owner's saved logins, cards and keys; the owner's rule keeps every vault item off a model, and a bot sees vault titles through its own bot tools, not through an action."
+    },
+    {
+      "method": "vault.create",
+      "status": "excluded",
+      "why": "Saving a login or card writes a vault value, which must never pass through a model."
+    },
+    {
+      "method": "vault.update",
+      "status": "excluded",
+      "why": "Changing a saved login or card writes a vault value, which must never pass through a model."
+    },
+    {
+      "method": "vault.delete",
+      "status": "excluded",
+      "why": "Deleting a vault item is a write on the owner's vault; the owner does it at the desktop."
+    },
+    {
+      "method": "vault.reveal",
+      "status": "excluded",
+      "why": "A revealed vault value is shown only at the desktop; it must never reach a model."
+    },
+    {
+      "method": "vault.totp",
+      "status": "excluded",
+      "why": "An authenticator code is as good as the password, so it is shown only at the desktop."
+    },
+    {
+      "method": "vault.activity",
+      "status": "excluded",
+      "why": "The vault's use ledger is the owner's audit view at the computer."
+    },
+    {
+      "method": "vault.use.list",
+      "status": "excluded",
+      "why": "A waiting vault use is the owner's card; agents ask through their own bot tool and never read the queue here."
+    },
+    {
+      "method": "vault.use.answer",
+      "status": "excluded",
+      "why": "Approving a vault use is the owner's decision at the desktop; a model must never approve its own use."
+    },
+    {
+      "method": "connector.list",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Lists the owner's connectors and their state."
+    },
+    {
+      "method": "connector.add",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Adds a connector. A token, when the server needs one, is supplied by the owner; a model must never be given the value to read back."
+    },
+    {
+      "method": "connector.update",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Changes a connector's name, address or switches."
+    },
+    {
+      "method": "connector.remove",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Removes a connector and its stored token."
+    },
+    {
+      "method": "connector.test",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Checks that a connector answers, with the token redacted from the reply."
+    },
+    {
+      "method": "connector.tools",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Lists a connector's tools and their approval rules."
+    },
+    {
+      "method": "connector.tool.rule",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Sets a standing allow or deny for one connector tool."
+    },
+    {
+      "method": "connector.oauth.start",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Starts a connector's browser sign-in; the token stays in the credential store and never passes through a model."
+    },
+    {
+      "method": "connector.oauth.status",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Reads a connector sign-in's state."
+    },
+    {
+      "method": "connector.oauth.cancel",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Stops a connector sign-in that is waiting."
+    },
+    {
+      "method": "console.*",
+      "status": "excluded",
+      "why": "The console is a headless host's own terminal, reached with a token only such a host writes; a model must not drive it."
+    },
+    {
+      "method": "web.*",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Retinue Web's listener, port, one-time sign-in links and signed-in browsers: web.status, web.enable, web.disable, web.setPort, web.signinLink and web.sessions.list/revoke. An owner-granted agent may manage them."
+    },
+    {
+      "method": "computer.status",
+      "status": "excluded",
+      "why": "The linked computer and its address are the owner's at the desktop (14 November 2026 computer rules)."
+    },
+    {
+      "method": "computer.link",
+      "status": "excluded",
+      "why": "Linking a computer stores its token in the credential store; only the owner at the desktop may do that."
+    },
+    {
+      "method": "computer.unlink",
+      "status": "excluded",
+      "why": "Unlinking deletes the linked computer's token; only the owner at the desktop may do that."
+    },
+    {
+      "method": "computer.setEnabled",
+      "status": "excluded",
+      "why": "Whether employees get the linked computer's tools is the owner's switch at the desktop."
+    },
+    {
+      "method": "computer.action",
+      "status": "excluded",
+      "why": "Waking, sleeping or restarting the linked computer is desktop-only under the computer rules."
+    },
+    {
+      "method": "computer.routines",
+      "status": "excluded",
+      "why": "A routine's commands stay on this computer; they are the owner's at the desktop."
+    },
+    {
+      "method": "computer.routine.run",
+      "status": "excluded",
+      "why": "Starting a routine runs a command on the linked computer, which stays a desktop action."
+    },
+    {
+      "method": "computer.logs",
+      "status": "excluded",
+      "why": "A container log can hold anything the linked computer printed, so it never reaches a model."
+    },
+    {
+      "method": "computer.view",
+      "status": "excluded",
+      "why": "The linked computer's live screen is framed at the desktop, and its address and ticket never leave the host."
+    },
+    {
+      "method": "owner_computer.*",
+      "status": "excluded",
+      "why": "The owner's own computer is the capability that must keep asking: it stays desktop-only, attended, with the owner's switch and a card in the conversation (14 November 2026)."
+    },
+    {
+      "method": "runtime.profile.list",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Lists saved runtime profiles."
+    },
+    {
+      "method": "agent.conversation",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Reads one bot's conversation."
+    },
+    {
+      "method": "agent.conversations",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Lists one bot's conversations."
+    },
+    {
+      "method": "agent.projects",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Lists the projects one bot has worked in."
+    },
+    {
+      "method": "session.prompt",
+      "status": "allowed",
+      "level": "chat",
+      "why": "Starts a turn in an existing conversation."
+    },
+    {
+      "method": "session.steer",
+      "status": "allowed",
+      "level": "chat",
+      "why": "Sends guidance into a running turn."
+    },
+    {
+      "method": "session.limit.resume",
+      "status": "allowed",
+      "level": "chat",
+      "why": "Arms or cancels the automatic resume when a usage limit resets."
+    },
+    {
+      "method": "session.limit.snooze",
+      "status": "allowed",
+      "level": "chat",
+      "why": "Holds a limited conversation until the owner wakes it."
+    },
+    {
+      "method": "session.snooze",
+      "status": "allowed",
+      "level": "chat",
+      "why": "Snoozes a conversation until it needs the owner."
+    },
+    {
+      "method": "attention.focus",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Asks the desktop window to bring a conversation or page into view."
+    },
+    {
+      "method": "session.suggestion.get",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Reads the follow-up suggestion held for this desktop's composer."
+    },
+    {
+      "method": "session.suggestion.dismiss",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Dismisses the composer's follow-up suggestion."
+    },
+    {
+      "method": "session.cancel",
+      "status": "allowed",
+      "level": "chat",
+      "why": "Stops a running turn."
+    },
+    {
+      "method": "session.queue.*",
+      "status": "allowed",
+      "level": "chat",
+      "why": "Manages a conversation's queued prompts."
+    },
+    {
+      "method": "session.rename",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Renames a conversation."
+    },
+    {
+      "method": "session.archive",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Hides or restores a conversation."
+    },
+    {
+      "method": "session.settle",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Settles one or many conversations, or moves them back to active."
+    },
+    {
+      "method": "session.settle.import",
+      "status": "excluded",
+      "why": "The window's one-time move of its own saved settle choices into the daemon; desktop only, nothing an agent has."
+    },
+    {
+      "method": "message.reaction.toggle",
+      "status": "allowed",
+      "level": "chat",
+      "why": "Adds or removes an emoji reaction on a message."
+    },
+    {
+      "method": "message.image",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Serves one image the owner sent, by message and position, never by path."
+    },
+    {
+      "method": "turn.retry.cancel",
+      "status": "allowed",
+      "level": "chat",
+      "why": "Cancels a pending automatic retry."
+    },
+    {
+      "method": "session.resume",
+      "status": "allowed",
+      "level": "chat",
+      "why": "Resumes a resumable conversation."
+    },
+    {
+      "method": "session.warm",
+      "status": "allowed",
+      "level": "chat",
+      "why": "Starts a conversation's coding agent ahead of a message."
+    },
+    {
+      "method": "session.close",
+      "status": "allowed",
+      "level": "chat",
+      "why": "Closes a managed adapter process."
+    },
+    {
+      "method": "agent.conversation.create",
+      "status": "allowed",
+      "level": "chat",
+      "why": "Starts a new conversation with a bot."
+    },
+    {
+      "method": "permission.reply",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Answers a waiting approval card."
+    },
+    {
+      "method": "permission.pending",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "The approval cards waiting for the owner."
+    },
+    {
+      "method": "proposal.decide",
+      "status": "excluded",
+      "why": "Approving a proposal is the owner's decision; an agent could otherwise approve the deletion card it just posted, or another card the owner has not seen."
+    },
+    {
+      "method": "proposal.decideAll",
+      "status": "excluded",
+      "why": "Approving a group of proposals is the owner's decision at the desktop; an agent must not decide its own cards."
+    },
+    {
+      "method": "proposal.autoMerge.get",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Reads whether a repository merges its finished task copies automatically."
+    },
+    {
+      "method": "proposal.autoMerge.set",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Turns auto-merge on or off for a repository, a merge-safety toggle the owner confirms at the desktop."
+    },
+    {
+      "method": "settings.set",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Writes a stored preference, through the same validation the window uses. The reach guards (mcp.*, remote.*, web.*, machine.*, experimental.ownerComputer) are refused by retinue_call."
+    },
+    {
+      "method": "agent.create",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Creates a bot with the settings it is given."
+    },
+    {
+      "method": "manager.troubleshoot",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Starts a CEO investigation of a failed turn."
+    },
+    {
+      "method": "manager.ensure",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Creates or adopts the built-in CEO."
+    },
+    {
+      "method": "manager.profile.set",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Writes a fact the CEO keeps about the owner."
+    },
+    {
+      "method": "manager.profile.delete",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Deletes one fact the CEO keeps about the owner."
+    },
+    {
+      "method": "manager.playbook.set",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Edits the CEO's playbook."
+    },
+    {
+      "method": "manager.playbook.revert",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Reverts the CEO's playbook to an earlier version."
+    },
+    {
+      "method": "agent.update",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Changes a bot's editable settings."
+    },
+    {
+      "method": "agent.delete",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Archives a bot, which is reversible with agent.restore."
+    },
+    {
+      "method": "agent.restore",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Restores an archived bot."
+    },
+    {
+      "method": "agent.reorder",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Changes the order of bots in the sidebar."
+    },
+    {
+      "method": "agent.ensureDefaults",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Makes the default bot for each coding agent that has none."
+    },
+    {
+      "method": "agent.team.update",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Changes a bot team's shared settings."
+    },
+    {
+      "method": "agent.lock.set",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Locks or unlocks a bot so its settings cannot change."
+    },
+    {
+      "method": "project.create",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Creates a project from a name and folder."
+    },
+    {
+      "method": "project.update",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Edits a project's name, folder or description."
+    },
+    {
+      "method": "project.delete",
+      "status": "allowed",
+      "level": "operator",
+      "confirm": "deletion",
+      "why": "Deletes a project for good; the owner is asked first."
+    },
+    {
+      "method": "runtime.profile.save",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Saves a runtime profile."
+    },
+    {
+      "method": "runtime.profile.delete",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Deletes a runtime profile."
+    },
+    {
+      "method": "runtime.refresh",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Rescans this computer for coding agents."
+    },
+    {
+      "method": "runtime.auth.clear",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Clears a sign-in failure and rescans for coding agents."
+    },
+    {
+      "method": "session.new",
+      "status": "allowed",
+      "level": "chat",
+      "why": "Starts a new conversation."
+    },
+    {
+      "method": "session.delete",
+      "status": "allowed",
+      "level": "operator",
+      "confirm": "deletion",
+      "why": "Permanently deletes a conversation; the owner is asked first."
+    },
+    {
+      "method": "session.delete.*",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Schedules a conversation's deletion with an undo window, or cancels it."
+    },
+    {
+      "method": "file.revert",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Reverts a file in a conversation's project folder."
+    },
+    {
+      "method": "automation.create",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Creates a scheduled automation."
+    },
+    {
+      "method": "automation.update",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Edits a scheduled automation."
+    },
+    {
+      "method": "automation.pause",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Pauses a scheduled automation."
+    },
+    {
+      "method": "automation.resume",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Resumes a paused automation."
+    },
+    {
+      "method": "automation.delete",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Deletes a scheduled automation."
+    },
+    {
+      "method": "automation.run_now",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Starts one run of a scheduled automation now."
+    },
+    {
+      "method": "memory.create",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Writes a memory record."
+    },
+    {
+      "method": "memory.update",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Edits a memory record."
+    },
+    {
+      "method": "memory.approve",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Approves a memory record a bot wrote."
+    },
+    {
+      "method": "memory.delete",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Deletes a memory record; memory.restore can bring it back."
+    },
+    {
+      "method": "memory.restore",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Restores a deleted memory record."
+    },
+    {
+      "method": "skills.scan",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Scans this computer's coding-agent skill folders."
+    },
+    {
+      "method": "skills.import",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Imports a skill into the shared pool."
+    },
+    {
+      "method": "skills.delete",
+      "status": "allowed",
+      "level": "operator",
+      "confirm": "deletion",
+      "why": "Deletes a shared skill for good; the owner is asked first."
+    },
+    {
+      "method": "skills.toggle",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Switches a shared skill on or off."
+    },
+    {
+      "method": "skills.learned.list",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Lists the skills bots wrote and that wait for review."
+    },
+    {
+      "method": "skills.learned.approve",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Approves a learned skill so every bot may follow it."
+    },
+    {
+      "method": "skills.learned.edit",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Edits a learned skill's text."
+    },
+    {
+      "method": "skills.learned.forget",
+      "status": "allowed",
+      "level": "operator",
+      "confirm": "deletion",
+      "why": "Forgets a learned skill for good; the owner is asked first."
+    },
+    {
+      "method": "project.suggestions",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Suggests a project's next steps."
+    },
+    {
+      "method": "daemon.shutdown",
+      "status": "excluded",
+      "why": "Stopping the daemon would cut the calling agent off mid-call; the owner restarts the app at the desktop."
+    },
+    {
+      "method": "hook.event",
+      "status": "excluded",
+      "why": "A hook event comes from a local coding agent's own hook; accepting one from a model would let it forge events in the app."
+    },
+    {
+      "method": "outside.status",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Watching outside sessions changes Claude Code's own settings on this computer; an owner-granted agent may read or change it."
+    },
+    {
+      "method": "outside.preview",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Watching outside sessions changes Claude Code's own settings on this computer; an owner-granted agent may read or change it."
+    },
+    {
+      "method": "outside.enable",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Watching outside sessions changes Claude Code's own settings on this computer; an owner-granted agent may read or change it."
+    },
+    {
+      "method": "outside.disable",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Watching outside sessions changes Claude Code's own settings on this computer; an owner-granted agent may read or change it."
+    },
+    {
+      "method": "outside.sessions",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Watching outside sessions changes Claude Code's own settings on this computer; an owner-granted agent may read or change it."
+    },
+    {
+      "method": "external.status",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "The Retinue MCP's on/off state, level and paths, never its token."
+    },
+    {
+      "method": "external.enable",
+      "status": "excluded",
+      "why": "Turning the Retinue MCP on mints its token and widens who can drive the app; that is the owner's desktop decision."
+    },
+    {
+      "method": "external.clients.list",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Which coding agents have the Retinue MCP registered, and their config paths."
+    },
+    {
+      "method": "external.clients.connect",
+      "status": "excluded",
+      "why": "Registering the Retinue MCP in a coding agent changes who can drive Retinue; the owner does that at the desktop."
+    },
+    {
+      "method": "external.clients.disconnect",
+      "status": "excluded",
+      "why": "Removing a coding agent's MCP registration changes who can drive Retinue; the owner does that at the desktop."
+    },
+    {
+      "method": "external.disable",
+      "status": "excluded",
+      "why": "Turning the Retinue MCP off changes every outside session's reach; the owner does that at the desktop."
+    },
+    {
+      "method": "external.setTier",
+      "status": "excluded",
+      "why": "This sets the calling MCP client's own level, so an agent could raise its own reach; only the owner at the desktop may."
+    },
+    {
+      "method": "external.setFullAccess",
+      "status": "excluded",
+      "why": "This lets outside sessions give bots Full access, a reach change the owner keeps behind a desktop switch."
+    },
+    {
+      "method": "external.rotate",
+      "status": "excluded",
+      "why": "Replacing the MCP token would cut off or re-authorise clients; only the owner at the desktop may rotate it."
+    },
+    {
+      "method": "external.usage",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "The local, content-free summary of MCP tool calls."
+    },
+    {
+      "method": "external.webhook.status",
+      "status": "allowed",
+      "level": "owner",
+      "why": "The outbound task-list webhook's switch, address and delivery state."
+    },
+    {
+      "method": "external.webhook.set",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Sets the outbound task-list webhook's address, switch or token; an owner-granted agent may configure this egress."
+    },
+    {
+      "method": "external.webhook.clear",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Turns the outbound task-list webhook off and deletes its token."
+    },
+    {
+      "method": "telemetry.*",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Opt-in telemetry is an egress the owner controls at this computer: telemetry.status, telemetry.events, telemetry.setEnabled, telemetry.clear, telemetry.resetInstallId and telemetry.screen. An owner-granted agent may read or change it."
+    },
+    {
+      "method": "mcp.*",
+      "status": "excluded",
+      "why": "The mcp.* route is the bot tool surface (owner computer, browser, vault, computer). Calling it from an agent would act with another bot's tools and bypass every row here."
+    },
+    {
+      "method": "ext.*",
+      "status": "excluded",
+      "why": "The ext.* route is the MCP transport itself, reached with a token that is not the daemon capability; it is not an app action."
+    },
+    {
+      "method": "session.handoff.draft",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Drafts a handoff of a conversation to another machine."
+    },
+    {
+      "method": "session.model.update",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Changes a conversation's model, effort, speed or permission mode."
+    },
+    {
+      "method": "session.model.plan",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Plans a conversation model change without writing it."
+    },
+    {
+      "method": "session.permissions.set",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Changes a conversation's permission mode."
+    },
+    {
+      "method": "backup.export",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Writes a backup of this app's data."
+    },
+    {
+      "method": "backup.preview",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Reads a backup file's contents before it is imported."
+    },
+    {
+      "method": "backup.import",
+      "status": "excluded",
+      "why": "A backup restore overwrites bots, memory, skills, automations and settings on this computer. It needs the owner-confirmed card that a permanent deletion has, and that card path does not exist yet."
+    },
+    {
+      "method": "diagnostics.preview",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Diagnostics read this computer's logs and settings, and a posted report leaves the machine; an owner-granted agent may run one."
+    },
+    {
+      "method": "diagnostics.export",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Diagnostics read this computer's logs and settings, and a posted report leaves the machine; an owner-granted agent may run one."
+    },
+    {
+      "method": "fanout.start",
+      "status": "allowed",
+      "level": "chat",
+      "why": "Sends one message to several bots, each in a new conversation."
+    },
+    {
+      "method": "fanout.get",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Reads one bot comparison and its answers."
+    },
+    {
+      "method": "fanout.list",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Lists the bot comparisons on this computer."
+    },
+    {
+      "method": "fanout.pick",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Chooses which comparison answer is kept."
+    },
+    {
+      "method": "fanout.delete",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Deletes a comparison record."
+    },
+    {
+      "method": "stash.add",
+      "status": "allowed",
+      "level": "owner",
+      "why": "The prompt stash holds the owner's drafts and images; an owner-granted agent may use it."
+    },
+    {
+      "method": "stash.list",
+      "status": "allowed",
+      "level": "owner",
+      "why": "The prompt stash holds the owner's drafts and images; an owner-granted agent may use it."
+    },
+    {
+      "method": "stash.update",
+      "status": "allowed",
+      "level": "owner",
+      "why": "The prompt stash holds the owner's drafts and images; an owner-granted agent may use it."
+    },
+    {
+      "method": "stash.image",
+      "status": "allowed",
+      "level": "owner",
+      "why": "The prompt stash holds the owner's drafts and images; an owner-granted agent may use it."
+    },
+    {
+      "method": "stash.restore",
+      "status": "allowed",
+      "level": "owner",
+      "why": "The prompt stash holds the owner's drafts and images; an owner-granted agent may use it."
+    },
+    {
+      "method": "stash.delete",
+      "status": "allowed",
+      "level": "owner",
+      "why": "The prompt stash holds the owner's drafts and images; an owner-granted agent may use it."
+    },
+    {
+      "method": "project.scaffold.status",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Checks this computer's git and GitHub tools for creating a project."
+    },
+    {
+      "method": "project.scaffold.login",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Asks this computer's GitHub CLI who is signed in."
+    },
+    {
+      "method": "project.scaffold",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Creates a project folder, runs git and can publish a repository."
+    },
+    {
+      "method": "project.findByIdentity",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Matches a repository identity against the known projects."
+    },
+    {
+      "method": "project.sharedSettings.get",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Reads a project's .retinue.json before it is trusted."
+    },
+    {
+      "method": "project.sharedSettings.trust",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Trusts a project's .retinue.json so its settings apply."
+    },
+    {
+      "method": "project.sharedSettings.untrust",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Withdraws trust in a project's .retinue.json."
+    },
+    {
+      "method": "project.sharedSettings.write",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Writes the owner's .retinue.json into a project folder."
+    },
+    {
+      "method": "worktree.abandoned",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Lists abandoned worktrees and their branches."
+    },
+    {
+      "method": "worktree.removeAbandoned",
+      "status": "allowed",
+      "level": "operator",
+      "confirm": "deletion",
+      "why": "Removes an abandoned worktree, deleting its folder and possibly its branch; the owner is asked first."
+    },
+    {
+      "method": "project.clone",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Clones a repository into a folder for a new project."
+    },
+    {
+      "method": "project.clone.status",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Reads one clone's progress."
+    },
+    {
+      "method": "project.browse",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Lists folders under the folder this computer shares for projects."
+    },
+    {
+      "method": "project.createFromFolder",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Registers an existing folder as a project."
+    },
+    {
+      "method": "project.clone.cancel",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Stops a clone that is writing to this computer."
+    },
+    {
+      "method": "project.clone.list",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Lists clone jobs."
+    },
+    {
+      "method": "project.discover",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Lists folders on this computer for a new project."
+    },
+    {
+      "method": "project.files.search",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Searches project file names."
+    },
+    {
+      "method": "project.content.search",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Searches inside project files."
+    },
+    {
+      "method": "project.icon.set",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Sets a project's icon."
+    },
+    {
+      "method": "project.favicon",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Reads a favicon from a project folder."
+    },
+    {
+      "method": "diagnostics.issueDraft",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Diagnostics read this computer's logs and settings, and a posted report leaves the machine; an owner-granted agent may run one."
+    },
+    {
+      "method": "diagnostics.issuePost",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Diagnostics read this computer's logs and settings, and a posted report leaves the machine; an owner-granted agent may run one."
+    },
+    {
+      "method": "pricing.*",
+      "status": "excluded",
+      "why": "Pricing controls are retired: the method answers unsupported, and an agent must not be told otherwise."
+    },
+    {
+      "method": "subscription.*",
+      "status": "excluded",
+      "why": "Subscription controls are retired: the method answers unsupported, and an agent must not be told otherwise."
+    },
+    {
+      "method": "budget.*",
+      "status": "excluded",
+      "why": "Budget controls are retired: the method answers unsupported, and an agent must not be told otherwise."
+    },
+    {
+      "method": "quota.refresh",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Asks the providers for fresh quota windows."
+    },
+    {
+      "method": "quota.consumeResetCredit",
+      "status": "excluded",
+      "why": "Spending a reset credit is a write on the owner's provider account; it happens only from a card the owner approves in the window (11 December 2026)."
+    },
+    {
+      "method": "remote.status",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Remote access and its paired devices, pairing, security and Native listener are the owner's; an owner-granted agent may read or change them."
+    },
+    {
+      "method": "remote.enable",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Remote access and its paired devices, pairing, security and Native listener are the owner's; an owner-granted agent may read or change them."
+    },
+    {
+      "method": "remote.disable",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Remote access and its paired devices, pairing, security and Native listener are the owner's; an owner-granted agent may read or change them."
+    },
+    {
+      "method": "remote.pair.begin",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Remote access and its paired devices, pairing, security and Native listener are the owner's; an owner-granted agent may read or change them."
+    },
+    {
+      "method": "remote.pair.cancel",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Remote access and its paired devices, pairing, security and Native listener are the owner's; an owner-granted agent may read or change them."
+    },
+    {
+      "method": "remote.pair.confirm",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Remote access and its paired devices, pairing, security and Native listener are the owner's; an owner-granted agent may read or change them."
+    },
+    {
+      "method": "remote.pair.pending",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Remote access and its paired devices, pairing, security and Native listener are the owner's; an owner-granted agent may read or change them."
+    },
+    {
+      "method": "remote.devices.list",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Remote access and its paired devices, pairing, security and Native listener are the owner's; an owner-granted agent may read or change them."
+    },
+    {
+      "method": "remote.devices.update",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Remote access and its paired devices, pairing, security and Native listener are the owner's; an owner-granted agent may read or change them."
+    },
+    {
+      "method": "remote.devices.revoke",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Remote access and its paired devices, pairing, security and Native listener are the owner's; an owner-granted agent may read or change them."
+    },
+    {
+      "method": "remote.security.get",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Remote access and its paired devices, pairing, security and Native listener are the owner's; an owner-granted agent may read or change them."
+    },
+    {
+      "method": "remote.security.set",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Remote access and its paired devices, pairing, security and Native listener are the owner's; an owner-granted agent may read or change them."
+    },
+    {
+      "method": "remote.push.get",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Remote access and its paired devices, pairing, security and Native listener are the owner's; an owner-granted agent may read or change them."
+    },
+    {
+      "method": "remote.push.set",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Remote access and its paired devices, pairing, security and Native listener are the owner's; an owner-granted agent may read or change them."
+    },
+    {
+      "method": "remote.activity.list",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Remote access and its paired devices, pairing, security and Native listener are the owner's; an owner-granted agent may read or change them."
+    },
+    {
+      "method": "push.key",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "The VAPID public key a paired device needs to subscribe to pushes."
+    },
+    {
+      "method": "push.subscribe",
+      "status": "allowed",
+      "level": "chat",
+      "why": "Stores this device's own push subscription."
+    },
+    {
+      "method": "push.unsubscribe",
+      "status": "allowed",
+      "level": "chat",
+      "why": "Removes this device's own push subscription."
+    },
+    {
+      "method": "remote.method.set",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Remote access and its paired devices, pairing, security and Native listener are the owner's; an owner-granted agent may read or change them."
+    },
+    {
+      "method": "remote.native.account.set",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Remote access and its paired devices, pairing, security and Native listener are the owner's; an owner-granted agent may read or change them."
+    },
+    {
+      "method": "remote.native.cert.regenerate",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Remote access and its paired devices, pairing, security and Native listener are the owner's; an owner-granted agent may read or change them."
+    },
+    {
+      "method": "remote.native.port.set",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Remote access and its paired devices, pairing, security and Native listener are the owner's; an owner-granted agent may read or change them."
+    },
+    {
+      "method": "remote.native.upnp.set",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Remote access and its paired devices, pairing, security and Native listener are the owner's; an owner-granted agent may read or change them."
+    },
+    {
+      "method": "remote.native.externalIp.set",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Remote access and its paired devices, pairing, security and Native listener are the owner's; an owner-granted agent may read or change them."
+    },
+    {
+      "method": "remote.native.firewall.add",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Remote access and its paired devices, pairing, security and Native listener are the owner's; an owner-granted agent may read or change them."
+    },
+    {
+      "method": "remote.native.firewall.remove",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Remote access and its paired devices, pairing, security and Native listener are the owner's; an owner-granted agent may read or change them."
+    },
+    {
+      "method": "task.create",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Task board work is an employee-management action: create, dispatch, read and close tasks."
+    },
+    {
+      "method": "task.list",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Task board work is an employee-management action: create, dispatch, read and close tasks."
+    },
+    {
+      "method": "task.get",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Task board work is an employee-management action: create, dispatch, read and close tasks."
+    },
+    {
+      "method": "task.update",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Task board work is an employee-management action: create, dispatch, read and close tasks."
+    },
+    {
+      "method": "task.dispatch",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Task board work is an employee-management action: create, dispatch, read and close tasks."
+    },
+    {
+      "method": "task.unassign",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Task board work is an employee-management action: create, dispatch, read and close tasks."
+    },
+    {
+      "method": "task.reorder",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Task board work is an employee-management action: create, dispatch, read and close tasks."
+    },
+    {
+      "method": "task.cancel",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Task board work is an employee-management action: create, dispatch, read and close tasks."
+    },
+    {
+      "method": "task.stop",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Task board work is an employee-management action: create, dispatch, read and close tasks."
+    },
+    {
+      "method": "task.review",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Task board work is an employee-management action: create, dispatch, read and close tasks."
+    },
+    {
+      "method": "task.runs",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Task board work is an employee-management action: create, dispatch, read and close tasks."
+    },
+    {
+      "method": "task.image",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Task board work is an employee-management action: create, dispatch, read and close tasks."
+    },
+    {
+      "method": "task.checkBack",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Task board work is an employee-management action: create, dispatch, read and close tasks."
+    },
+    {
+      "method": "agent.purge",
+      "status": "allowed",
+      "level": "operator",
+      "confirm": "deletion",
+      "why": "Permanently deletes a bot and its conversations; the owner is asked first."
+    },
+    {
+      "method": "delegation.list",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Shows what a CEO's teammates are doing."
+    },
+    {
+      "method": "subbot.list",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Lists a conversation's or bot's sub-bots."
+    },
+    {
+      "method": "delegation.cancel",
+      "status": "allowed",
+      "level": "chat",
+      "why": "Stops one delegated assignment."
+    },
+    {
+      "method": "delegation.cancelGroup",
+      "status": "allowed",
+      "level": "chat",
+      "why": "Stops every assignment in a delegation group."
+    },
+    {
+      "method": "orchestrator.lanes.get",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Reads the lane presets: each lane's bot, coding agent and model."
+    },
+    {
+      "method": "orchestrator.lanes.set",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Writes lane presets, which change what the CEO is instructed to route."
+    },
+    {
+      "method": "session.orchestrator.assignments.set",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Records who does which part, which changes the CEO's instructions for that conversation."
+    },
+    {
+      "method": "session.workspace",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Reads a conversation's workspace, repository and worktree."
+    },
+    {
+      "method": "reach.statement",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Reads what this bot can touch on this computer."
+    },
+    {
+      "method": "media.preview",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Reads one file from a project folder for preview."
+    },
+    {
+      "method": "media.reveal",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Opens this computer's file manager at a generated file, a desktop action."
+    },
+    {
+      "method": "import.*",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Imports conversations from the owner's own Claude Code, Codex or OpenCode history on this computer."
+    },
+    {
+      "method": "session.checkpoints",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Reads the per-turn change report."
+    },
+    {
+      "method": "machine.info",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "This machine's id, name and version, as another linked daemon asks for it."
+    },
+    {
+      "method": "machine.*",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Every other machine-link action is the owner's at this computer: machine.self and machine.self.rename (this machine's name), machine.probe, machine.pair.begin/cancel/list, machine.rename, machine.remove, machine.refresh and machine.stream.status. The rows above name what a paired device may read or steer."
+    },
+    {
+      "method": "machine.list",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "The machines this computer is linked to: names, states, versions and their bots."
+    },
+    {
+      "method": "machine.sessions",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "The conversations of the machines this computer is linked to."
+    },
+    {
+      "method": "machine.permissions",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "The approvals waiting in a conversation on a linked machine."
+    },
+    {
+      "method": "machine.conversation",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "One conversation on a linked machine, as that machine's gateway redacts it."
+    },
+    {
+      "method": "machine.start",
+      "status": "allowed",
+      "level": "chat",
+      "why": "Starts a conversation with a bot on a linked machine."
+    },
+    {
+      "method": "machine.prompt",
+      "status": "allowed",
+      "level": "chat",
+      "why": "Sends a message to a conversation on a linked machine."
+    },
+    {
+      "method": "machine.steer",
+      "status": "allowed",
+      "level": "chat",
+      "why": "Steers the running turn of a conversation on a linked machine."
+    },
+    {
+      "method": "machine.cancel",
+      "status": "allowed",
+      "level": "chat",
+      "why": "Stops the running turn of a conversation on a linked machine."
+    },
+    {
+      "method": "machine.permission.reply",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Answers an approval on a linked machine; that machine decides, at the lower of the two tiers."
+    },
+    {
+      "method": "machine.projects",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Lists a linked machine's projects, under that machine's folder-sharing switch."
+    },
+    {
+      "method": "machine.project.browse",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Lists folders on a linked machine, only under the folder its owner shares."
+    },
+    {
+      "method": "machine.project.create",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Registers a folder on a linked machine as a project there."
+    },
+    {
+      "method": "machine.project.clone",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Clones a repository into a linked machine's shared folder."
+    },
+    {
+      "method": "machine.clone.status",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Reads one clone's progress on a linked machine."
+    },
+    {
+      "method": "handoff.*",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Moves a conversation to another of the owner's machines, committing and pushing its task branch as the handoff rules require."
+    },
+    {
+      "method": "session.git.diff",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Reads one file's diff from a conversation's repository."
+    },
+    {
+      "method": "session.git.scopes",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Reads which turns changed files and what the base branch is."
+    },
+    {
+      "method": "session.git.stage",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Stages or unstages a file in a conversation's repository."
+    },
+    {
+      "method": "session.git.revert",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Discards a file's changes in a conversation's repository."
+    },
+    {
+      "method": "session.git.revertUndo",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Restores a file that a previous revert changed."
+    },
+    {
+      "method": "session.pr.draft",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Drafts a pull request from a conversation's branch."
+    },
+    {
+      "method": "session.pr.create",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Commits, pushes and opens a pull request with the owner's git and GitHub sign-in."
+    },
+    {
+      "method": "permission.rules.list",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Lists the remembered approvals and the commands and folders they cover."
+    },
+    {
+      "method": "permission.rules.update",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Changes a remembered approval's scope, which changes what a bot may do unattended."
+    },
+    {
+      "method": "permission.rules.delete",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Deletes a remembered approval, which changes what a bot may do unattended."
+    },
+    {
+      "method": "doctor.run",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Runs the Doctor's read-only checks and returns this computer's executable and database facts."
+    },
+    {
+      "method": "storage.maintenance",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Reads and runs database maintenance, which names this computer's disk and database file."
+    },
+    {
+      "method": "storage.vacuum",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Compacts this computer's database file."
+    },
+    {
+      "method": "preview.servers",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "The local dev servers this computer is running."
+    },
+    {
+      "method": "channel.list",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Chat channels are an outbound egress with the owner's own bot tokens and paired senders; an owner-granted agent may set up or test one."
+    },
+    {
+      "method": "channel.telegram.connect",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Chat channels are an outbound egress with the owner's own bot tokens and paired senders; an owner-granted agent may set up or test one."
+    },
+    {
+      "method": "channel.whatsappWeb.start",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Chat channels are an outbound egress with the owner's own bot tokens and paired senders; an owner-granted agent may set up or test one."
+    },
+    {
+      "method": "channel.whatsappCloud.connect",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Chat channels are an outbound egress with the owner's own bot tokens and paired senders; an owner-granted agent may set up or test one."
+    },
+    {
+      "method": "channel.pairing.answer",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Chat channels are an outbound egress with the owner's own bot tokens and paired senders; an owner-granted agent may set up or test one."
+    },
+    {
+      "method": "channel.update",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Chat channels are an outbound egress with the owner's own bot tokens and paired senders; an owner-granted agent may set up or test one."
+    },
+    {
+      "method": "channel.disconnect",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Chat channels are an outbound egress with the owner's own bot tokens and paired senders; an owner-granted agent may set up or test one."
+    },
+    {
+      "method": "channel.test",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Chat channels are an outbound egress with the owner's own bot tokens and paired senders; an owner-granted agent may set up or test one."
+    },
+    {
+      "method": "terminal.list",
+      "status": "allowed",
+      "level": "owner",
+      "why": "The terminal is a shell as the owner on this computer; an owner-granted agent may open, list, type in, resize or close one, and none of these returns the screen."
+    },
+    {
+      "method": "terminal.open",
+      "status": "allowed",
+      "level": "owner",
+      "why": "The terminal is a shell as the owner on this computer; an owner-granted agent may open, list, type in, resize or close one, and none of these returns the screen."
+    },
+    {
+      "method": "terminal.state",
+      "status": "excluded",
+      "why": "Returns the terminal's recorded output, which can hold what the owner typed, including a password. The screen stays at the desktop."
+    },
+    {
+      "method": "terminal.write",
+      "status": "allowed",
+      "level": "owner",
+      "why": "The terminal is a shell as the owner on this computer; an owner-granted agent may open, list, type in, resize or close one, and none of these returns the screen."
+    },
+    {
+      "method": "terminal.resize",
+      "status": "allowed",
+      "level": "owner",
+      "why": "The terminal is a shell as the owner on this computer; an owner-granted agent may open, list, type in, resize or close one, and none of these returns the screen."
+    },
+    {
+      "method": "terminal.close",
+      "status": "allowed",
+      "level": "owner",
+      "why": "The terminal is a shell as the owner on this computer; an owner-granted agent may open, list, type in, resize or close one, and none of these returns the screen."
+    },
+    {
+      "method": "account.list",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Lists the owner's signed-in account folders by provider and name, so an employee can be placed on one; it carries no credential."
+    }
+  ]
+}
