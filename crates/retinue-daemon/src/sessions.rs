@@ -264,6 +264,13 @@ pub(crate) async fn new_session_in(st: &AppState, p: Value, pin: Option<&ModePin
         exec_options.plan_mode = plan;
         exec_options.enable_workflows = false;
     }
+    // 14 December 2026: a group member's conversation always starts at Auto, even
+    // for a bot whose approval mode is Full access; the turn resolver clamps it
+    // again on every prompt and model change.
+    if p["link"]["kind"] == "group" {
+        if let Some(map) = model_lock.as_object_mut() { map.insert("approvalMode".to_owned(), json!("auto")); }
+        exec_options.approval_mode = ApprovalMode::Auto;
+    }
     if let Some(pin) = pin {
         if let Some(map) = model_lock.as_object_mut() {
             map.insert("approvalMode".to_owned(), json!(pin.mode));

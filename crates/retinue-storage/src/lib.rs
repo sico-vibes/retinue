@@ -16,6 +16,7 @@ mod phase5;
 mod phase6;
 mod phase8;
 mod phase9; // Phase 9: employees, hiring and the CEO
+mod groups; // 14 December 2026: groups of employees (channels), their roster and thread
 pub use phase9::agent_accepts_preset;
 mod default_agents; // 28 November 2026: the default bot for each coding agent
 mod phase10; // Phase 10: conversations imported from other coding agents
@@ -3140,7 +3141,7 @@ impl Storage {
         { let mut c = storage.conn.lock().map_err(|_| StorageError::Poisoned)?; ensure_agent_accept_edits(&mut c, path)?; }
         { let c = storage.conn.lock().map_err(|_| StorageError::Poisoned)?; ensure_settle_schema(&c)?; phase1b::ensure_phase1b_schema(&c)?; phase2::ensure_phase2_schema(&c)?; phase4::ensure_phase4_schema(&c)?; phase5::ensure_phase5_schema(&c)?; phase6::ensure_phase6_schema(&c)?; phase8::ensure_phase8_schema(&c)?; phase9::ensure_phase9_schema(&c)?; phase10::ensure_phase10_schema(&c)?; default_agents::ensure_schema(&c)?; ensure_tasks_schema(&c)?; connectors::ensure_connectors_schema(&c)?; ensure_delegation_schema(&c)?; ensure_permission_rules_schema(&c)?; ensure_team_queue_schema(&c)?; ensure_client_message_id_indexes(&c)?; integrity::ensure_schema(&c)?; }
         { let c = storage.conn.lock().map_err(|_| StorageError::Poisoned)?; phase9::ensure_phase9_data(&c)?; }
-        { let c = storage.conn.lock().map_err(|_| StorageError::Poisoned)?; channels::ensure_channel_schema(&c)?; }
+        { let c = storage.conn.lock().map_err(|_| StorageError::Poisoned)?; channels::ensure_channel_schema(&c)?; groups::ensure_groups_schema(&c)?; }
         { let c = storage.conn.lock().map_err(|_| StorageError::Poisoned)?; secret_refs::ensure_secret_refs_schema(&c)?; computer_link::ensure_computer_link_schema(&c)?; vault::ensure_vault_schema(&c)?; ensure_acp_table_gates(&c)?; close_open_tool_calls(&c, None)?; wave2::ensure_wave2_schema(&c)?; web_sessions::ensure_web_sessions_schema(&c)?; mcp_usage::ensure_mcp_usage_schema(&c)?; telemetry::ensure_telemetry_schema(&c)?; }
         Ok(storage)
     }
@@ -3590,9 +3591,23 @@ impl Storage {
         tx.execute("DELETE FROM project_members WHERE project_id=?1", [id])?;
         // A rule for a project that no longer exists could never match again.
         tx.execute("DELETE FROM permission_rules WHERE project_id=?1", [id])?;
-        let event = push_team_event(&tx, "project.changed", &json!({"action":"deleted","projectId":id}))?;
+        let mut events = vec![push_team_event(&tx, "project.changed", &json!({"action":"deleted","projectId":id}))?];
+        // 14 December 2026: deleting a project archives its groups read-only; the
+        // thread, roster and member conversations stay where they are.
+        let archived_groups: Vec<String> = {
+            let mut q = tx.prepare("SELECT id FROM \"groups\" WHERE project_id=?1 AND archived=0 ORDER BY created_at,id")?;
+            let rows = q.query_map([id], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+            rows
+        };
+        if !archived_groups.is_empty() {
+            let stamp = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+            for group_id in &archived_groups {
+                tx.execute("UPDATE \"groups\" SET archived=1,updated_at=?2 WHERE id=?1", params![group_id, stamp])?;
+                events.push(push_team_event(&tx, "group.changed", &json!({"groupId": group_id, "action": "projectArchived"}))?);
+            }
+        }
         tx.commit()?;
-        Ok(vec![event])
+        Ok(events)
     }
     /// Placement and identity of a blob in the team: project, role label,
     /// leader flag (one leader at a time), sidebar visibility and order.
@@ -4419,6 +4434,17 @@ impl Storage {
         let remaining=active_ids(&tx,&rt)?;assign_active_order(&tx,&remaining,&before,&now)?;
         let mut events=Vec::new();let archived=agent_read(&tx,id)?;events.push(push_agent_event(&tx,"archived",&archived)?);
         for a in changed_agents(&tx,&rt)?{if before.iter().find(|previous|previous["id"]==a["id"]).is_some_and(|previous|previous["sortOrder"]!=a["sortOrder"]){events.push(push_agent_event(&tx,"reordered",&a)?);}}
+        // 14 December 2026: an archived lead leaves its groups with no lead; the
+        // owner chooses a successor, and unaddressed messages are refused until then.
+        let led: Vec<String> = {
+            let mut q = tx.prepare("SELECT id FROM \"groups\" WHERE lead_agent_id=?1 AND archived=0 ORDER BY created_at,id")?;
+            let rows = q.query_map([id], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+            rows
+        };
+        if !led.is_empty() {
+            tx.execute("UPDATE \"groups\" SET lead_agent_id=NULL,updated_at=?2 WHERE lead_agent_id=?1", params![id,now])?;
+            for group_id in &led { events.push(push_team_event(&tx,"group.changed",&json!({"groupId":group_id,"action":"leadCleared"}))?); }
+        }
         tx.commit()?;Ok((archived,events))
     }
     /// Includes both sides of a bot-to-bot conversation, even when archived.
@@ -4468,6 +4494,12 @@ impl Storage {
         tx.execute("DELETE FROM app_events WHERE event_type='agent.changed' AND json_extract(payload,'$.agentId')=?1", [id])?;
         // Phase 9: a purged bot leaves every project's team.
         tx.execute("DELETE FROM project_members WHERE agent_id=?1", [id])?;
+        // 14 December 2026: a purged bot leaves every group's roster; a group it
+        // led has no lead until the owner chooses one, and its thread rows keep
+        // their text with the author id cleared.
+        tx.execute("DELETE FROM group_members WHERE agent_id=?1", [id])?;
+        tx.execute("UPDATE \"groups\" SET lead_agent_id=NULL WHERE lead_agent_id=?1", [id])?;
+        tx.execute("UPDATE group_messages SET agent_id=NULL WHERE agent_id=?1", [id])?;
         // 28 November 2026: a purged default leaves a marker keyed by its coding
         // agent, so `agent.ensureDefaults` never makes it again.
         default_agents::tombstone_on_purge(&tx, id, &Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true))?;
