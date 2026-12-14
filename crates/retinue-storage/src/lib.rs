@@ -1470,6 +1470,9 @@ fn ensure_tasks_schema(c: &Connection) -> Result<(), StorageError> {
         ("unattended", "INTEGER NOT NULL DEFAULT 0"),
         ("next_check_at", "TEXT"),
         ("check_pending", "INTEGER NOT NULL DEFAULT 0"),
+        // 14 December 2026 (task custody): who put this task in its current
+        // assignment: `owner`, `agent:<id>` or `external:<client>`.
+        ("assigned_by", "TEXT"),
     ] {
         let present: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('tasks') WHERE name=?1)", [column], |r| r.get(0))?;
         if !present { c.execute_batch(&format!("ALTER TABLE tasks ADD COLUMN {column} {ddl};"))?; }
@@ -1745,9 +1748,9 @@ fn task_read(c: &Connection, id: &str) -> Result<Value, StorageError> {
     .ok_or(StorageError::AgentNotFound)?;
     let snapshot: Value = serde_json::from_str(&row.11)?;
     let extra = c.query_row(
-        "SELECT attachments_json,schedule_json,schedule_agent_id,schedule_next_at,schedule_state,schedule_last_at,schedule_last_outcome,unattended,next_check_at FROM tasks WHERE id=?1",
+        "SELECT attachments_json,schedule_json,schedule_agent_id,schedule_next_at,schedule_state,schedule_last_at,schedule_last_outcome,unattended,next_check_at,assigned_by FROM tasks WHERE id=?1",
         [id],
-        |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?, r.get::<_, Option<String>>(5)?, r.get::<_, Option<String>>(6)?, r.get::<_, i64>(7)?, r.get::<_, Option<String>>(8)?)),
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?, r.get::<_, Option<String>>(5)?, r.get::<_, Option<String>>(6)?, r.get::<_, i64>(7)?, r.get::<_, Option<String>>(8)?, r.get::<_, Option<String>>(9)?)),
     )?;
     let images: Value = serde_json::from_str(&extra.0).unwrap_or_else(|_| json!([]));
     let schedule: Value = match extra.1 { Some(raw) => serde_json::from_str(&raw).unwrap_or(Value::Null), None => Value::Null };
@@ -1761,6 +1764,7 @@ fn task_read(c: &Connection, id: &str) -> Result<Value, StorageError> {
         "images":images,"schedule":schedule,"scheduleAgentId":extra.2,"scheduleNextAt":extra.3,"scheduleState":extra.4,
         "scheduleLastAt":extra.5,"scheduleLastOutcome":extra.6,"unattended":extra.7 != 0,
         "nextCheckAt":extra.8,
+        "assignedBy":extra.9,
     }))
 }
 
@@ -1780,6 +1784,24 @@ fn task_images_valid(value: &Value) -> Result<Value, StorageError> {
         out.push(json!({"id":id,"file":file,"mediaType":media_type,"name":if name.trim().is_empty() {"image".to_owned()} else {name},"bytes":bytes}));
     }
     Ok(Value::Array(out))
+}
+
+/// `assignedBy` (14 December 2026, task custody): the actor that created the
+/// task or last assigned it: `owner`, `agent:<id>` or `external:<client>`. The
+/// daemon writes it (a client's own value is stripped there); this checks the
+/// shape only.
+fn task_assigned_by(value: Option<&Value>) -> Result<Option<String>, StorageError> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => {
+            let text = value.as_str().filter(|text| !text.is_empty() && text.len() <= 120 && !text.chars().any(char::is_control)).ok_or(StorageError::InvalidAgent)?;
+            if text == "owner" || text.starts_with("agent:") || text.starts_with("external:") {
+                Ok(Some(text.to_owned()))
+            } else {
+                Err(StorageError::InvalidAgent)
+            }
+        }
+    }
 }
 
 /// The schedule fields of a create or update: the normalized schedule, its bot and its next
@@ -5869,6 +5891,7 @@ impl Storage {
         let estimate_minutes = match input.get("estimateMinutes") { None | Some(Value::Null) => None, Some(value) => Some(value.as_i64().filter(|minutes| (1..=10_080).contains(minutes)).ok_or(StorageError::InvalidAgent)?) };
         let max_runtime_secs = match input.get("maxRuntimeSecs") { None | Some(Value::Null) => 1800, Some(value) => value.as_i64().filter(|secs| (60..=86_400).contains(secs)).ok_or(StorageError::InvalidAgent)? };
         let images = match input.get("images") { None | Some(Value::Null) => json!([]), Some(value) => task_images_valid(value)? };
+        let assigned_by = task_assigned_by(input.get("assignedBy"))?;
         let mut c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let schedule = task_schedule_parse(&tx, input.get("schedule").unwrap_or(&Value::Null), input.get("scheduleAgentId").unwrap_or(&Value::Null))?;
@@ -5887,8 +5910,8 @@ impl Storage {
         let now = task_stamp();
         let snapshot = json!({"policy": supervision_policy, "maxRuntimeSecs": max_runtime_secs});
         tx.execute(
-            "INSERT INTO tasks(id,title,brief,done_goal,report_back,project_id,origin_session_id,parent_task_id,root_task_id,assignee_agent_id,supervision_policy,supervision_snapshot,estimate_minutes,max_runtime_secs,state,queue_position,version,created_at,updated_at,assigned_at,started_at,completed_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,NULL,?10,?11,?12,?13,'unassigned',NULL,1,?14,?14,NULL,NULL,NULL)",
-            params![id, title, brief, done_goal, report_back, project_id, origin_session_id, parent_task_id, root_task_id, supervision_policy, snapshot.to_string(), estimate_minutes, max_runtime_secs, now],
+            "INSERT INTO tasks(id,title,brief,done_goal,report_back,project_id,origin_session_id,parent_task_id,root_task_id,assignee_agent_id,supervision_policy,supervision_snapshot,estimate_minutes,max_runtime_secs,state,queue_position,version,created_at,updated_at,assigned_at,started_at,completed_at,assigned_by) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,NULL,?10,?11,?12,?13,'unassigned',NULL,1,?14,?14,NULL,NULL,NULL,?15)",
+            params![id, title, brief, done_goal, report_back, project_id, origin_session_id, parent_task_id, root_task_id, supervision_policy, snapshot.to_string(), estimate_minutes, max_runtime_secs, now, assigned_by],
         )?;
         tx.execute(
             "UPDATE tasks SET attachments_json=?2,schedule_json=?3,schedule_agent_id=?4,schedule_next_at=?5,schedule_state=?6 WHERE id=?1",
@@ -6137,9 +6160,14 @@ impl Storage {
     /// `queued` is decided by the daemon from live turns and the concurrency
     /// caps; the queue position is computed here, inside the same transaction,
     /// so two simultaneous drops cannot share a position.
-    pub fn task_dispatch_claim(&self, id: &str, agent_id: &str, expected: i64, idempotency_key: &str, queued: bool, reason: Option<&str>) -> Result<(Value, Value, bool), StorageError> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn task_dispatch_claim(&self, id: &str, agent_id: &str, expected: i64, idempotency_key: &str, queued: bool, reason: Option<&str>, assigned_by: Option<&str>) -> Result<(Value, Value, bool), StorageError> {
         let key = idempotency_key.trim();
         if key.is_empty() || key.len() > 200 || key.chars().any(char::is_control) { return Err(StorageError::InvalidAgent); }
+        let assigned_by = match assigned_by {
+            Some(value) => task_assigned_by(Some(&json!(value)))?,
+            None => None,
+        };
         let mut c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if let Some((key_task, key_run)) = tx.query_row("SELECT task_id,run_id FROM task_dispatch_keys WHERE idempotency_key=?1", [key], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).optional()? {
@@ -6174,8 +6202,8 @@ impl Storage {
         )?;
         tx.execute("INSERT INTO task_dispatch_keys(idempotency_key,task_id,run_id,created_at) VALUES(?1,?2,?3,?4)", params![key, id, run_id, now])?;
         tx.execute(
-            "UPDATE tasks SET assignee_agent_id=?2,state=?3,queue_position=?4,version=version+1,assigned_at=COALESCE(assigned_at,?5),updated_at=?5,completed_at=NULL WHERE id=?1",
-            params![id, agent_id, to_state, position, now],
+            "UPDATE tasks SET assignee_agent_id=?2,state=?3,queue_position=?4,version=version+1,assigned_at=COALESCE(assigned_at,?5),updated_at=?5,completed_at=NULL,assigned_by=COALESCE(?6,assigned_by) WHERE id=?1",
+            params![id, agent_id, to_state, position, now, assigned_by],
         )?;
         task_event_insert(&tx, &run_id, id, "dispatch_claimed", &now, &json!({
             "fromState": from_state, "toState": to_state, "fromAgentId": task["assigneeAgentId"], "toAgentId": agent_id,
@@ -14027,7 +14055,7 @@ mod task_ledger_tests {
         let (db, _, agent) = ledger();
         let first = draft(&db, json!({}));
         let id = first["id"].as_str().unwrap();
-        let (claimed, run, replayed) = db.task_dispatch_claim(id, &agent, 1, "drop-1", false, None).unwrap();
+        let (claimed, run, replayed) = db.task_dispatch_claim(id, &agent, 1, "drop-1", false, None, None).unwrap();
         assert!(!replayed);
         assert_eq!(claimed["state"], "running");
         assert_eq!(run["state"], "claimed");
@@ -14036,14 +14064,14 @@ mod task_ledger_tests {
         assert!(claimed["assignedAt"].is_string());
         assert_eq!(claimed["startedAt"], Value::Null);
         // The same key returns the same run and never claims twice.
-        let (again, same_run, replayed) = db.task_dispatch_claim(id, &agent, 1, "drop-1", false, None).unwrap();
+        let (again, same_run, replayed) = db.task_dispatch_claim(id, &agent, 1, "drop-1", false, None, None).unwrap();
         assert!(replayed);
         assert_eq!(again["id"], id);
         assert_eq!(same_run["id"], run["id"]);
         assert_eq!(db.task_runs_list(id).unwrap().len(), 1);
         // A key already used for another task conflicts.
         let other = draft(&db, json!({}));
-        assert!(matches!(db.task_dispatch_claim(other["id"].as_str().unwrap(), &agent, 1, "drop-1", false, None), Err(StorageError::AgentConflict)));
+        assert!(matches!(db.task_dispatch_claim(other["id"].as_str().unwrap(), &agent, 1, "drop-1", false, None, None), Err(StorageError::AgentConflict)));
         // Binding is the observed start.
         bind(&db, run["id"].as_str().unwrap(), &agent, "s-start");
         let started = db.task_get(id).unwrap();
@@ -14053,11 +14081,11 @@ mod task_ledger_tests {
         assert!(db.task_run_latest(id).unwrap().unwrap()["startedAt"].is_string());
         // Queued drops take positions in order.
         let queued_a = db.task_create(&json!({"title":"Queued A"})).unwrap();
-        let (_, run_a, _) = db.task_dispatch_claim(queued_a["id"].as_str().unwrap(), &agent, 1, "drop-a", true, Some("bot_busy")).unwrap();
+        let (_, run_a, _) = db.task_dispatch_claim(queued_a["id"].as_str().unwrap(), &agent, 1, "drop-a", true, Some("bot_busy"), None).unwrap();
         assert_eq!(run_a["state"], "queued");
         assert_eq!(db.task_get(queued_a["id"].as_str().unwrap()).unwrap()["queuePosition"], 0);
         let queued_b = db.task_create(&json!({"title":"Queued B"})).unwrap();
-        db.task_dispatch_claim(queued_b["id"].as_str().unwrap(), &agent, 1, "drop-b", true, Some("bot_busy")).unwrap();
+        db.task_dispatch_claim(queued_b["id"].as_str().unwrap(), &agent, 1, "drop-b", true, Some("bot_busy"), None).unwrap();
         assert_eq!(db.task_get(queued_b["id"].as_str().unwrap()).unwrap()["queuePosition"], 1);
         // Reorder moves B above A and bumps every touched card's version.
         let moved = db.task_reorder(queued_b["id"].as_str().unwrap(), Some(queued_a["id"].as_str().unwrap()), 2).unwrap();
@@ -14079,7 +14107,7 @@ mod task_ledger_tests {
         let (db, _, agent) = ledger();
         let queued = draft(&db, json!({}));
         let queued_id = queued["id"].as_str().unwrap();
-        let (_, queued_run, _) = db.task_dispatch_claim(queued_id, &agent, 1, "unassign-key", true, Some("global_limit")).unwrap();
+        let (_, queued_run, _) = db.task_dispatch_claim(queued_id, &agent, 1, "unassign-key", true, Some("global_limit"), None).unwrap();
         let unassigned = db.task_unassign(queued_id, 2).unwrap();
         assert_eq!(unassigned["state"], "unassigned");
         assert_eq!(unassigned["assigneeAgentId"], Value::Null);
@@ -14094,7 +14122,7 @@ mod task_ledger_tests {
         assert!(matches!(db.task_cancel_pending(queued_id, 4), Err(StorageError::AgentConflict)));
         let running = draft(&db, json!({}));
         let running_id = running["id"].as_str().unwrap();
-        let (_, run, _) = db.task_dispatch_claim(running_id, &agent, 1, "stop-key", false, None).unwrap();
+        let (_, run, _) = db.task_dispatch_claim(running_id, &agent, 1, "stop-key", false, None, None).unwrap();
         bind(&db, run["id"].as_str().unwrap(), &agent, "s-stop");
         assert!(matches!(db.task_cancel_pending(running_id, 3), Err(StorageError::AgentConflict)), "a running task must be stopped");
         let stopping = db.task_request_stop(running_id, 3).unwrap();
@@ -14113,7 +14141,7 @@ mod task_ledger_tests {
         let (db, _, agent) = ledger();
         let task = draft(&db, json!({}));
         let id = task["id"].as_str().unwrap();
-        let (_, run, _) = db.task_dispatch_claim(id, &agent, 1, "events-key", false, None).unwrap();
+        let (_, run, _) = db.task_dispatch_claim(id, &agent, 1, "events-key", false, None, None).unwrap();
         let run_id = run["id"].as_str().unwrap().to_owned();
         bind(&db, &run_id, &agent, "s-events");
         db.task_run_finish(&run_id, "awaiting_review", None, Some(&json!({"summary":"turn ended"}))).unwrap();
@@ -14132,7 +14160,7 @@ mod task_ledger_tests {
         let (db, _, agent) = ledger();
         let task = draft(&db, json!({}));
         let id = task["id"].as_str().unwrap();
-        let (_, run, _) = db.task_dispatch_claim(id, &agent, 1, "review-key", false, None).unwrap();
+        let (_, run, _) = db.task_dispatch_claim(id, &agent, 1, "review-key", false, None, None).unwrap();
         let run_id = run["id"].as_str().unwrap().to_owned();
         bind(&db, &run_id, &agent, "s-review");
         let (awaiting, _) = db.task_run_finish(&run_id, "awaiting_review", None, Some(&json!({"summary":"Provider turn ended; completion requires review.","evidence":[{"source":"turn","id":"turn-1"}]}))).unwrap();
@@ -14155,7 +14183,7 @@ mod task_ledger_tests {
         // A stale version from another board card conflicts.
         let not_done_task = draft(&db, json!({}));
         let nd_id = not_done_task["id"].as_str().unwrap();
-        let (_, nd_run, _) = db.task_dispatch_claim(nd_id, &agent, 1, "nd-key", false, None).unwrap();
+        let (_, nd_run, _) = db.task_dispatch_claim(nd_id, &agent, 1, "nd-key", false, None, None).unwrap();
         let nd_run_id = nd_run["id"].as_str().unwrap().to_owned();
         bind(&db, &nd_run_id, &agent, "s-nd");
         db.task_run_finish(&nd_run_id, "awaiting_review", None, None).unwrap();
@@ -14171,14 +14199,14 @@ mod task_ledger_tests {
         let (db, _, agent) = ledger();
         let claimed_task = draft(&db, json!({}));
         let claimed_id = claimed_task["id"].as_str().unwrap();
-        let (_, claimed_run, _) = db.task_dispatch_claim(claimed_id, &agent, 1, "restart-claim", false, None).unwrap();
+        let (_, claimed_run, _) = db.task_dispatch_claim(claimed_id, &agent, 1, "restart-claim", false, None, None).unwrap();
         let running_task = draft(&db, json!({}));
         let running_id = running_task["id"].as_str().unwrap();
-        let (_, running_run, _) = db.task_dispatch_claim(running_id, &agent, 1, "restart-running", false, None).unwrap();
+        let (_, running_run, _) = db.task_dispatch_claim(running_id, &agent, 1, "restart-running", false, None, None).unwrap();
         bind(&db, running_run["id"].as_str().unwrap(), &agent, "s-restart");
         let queued_task = draft(&db, json!({}));
         let queued_id = queued_task["id"].as_str().unwrap();
-        db.task_dispatch_claim(queued_id, &agent, 1, "restart-queued", true, Some("global_limit")).unwrap();
+        db.task_dispatch_claim(queued_id, &agent, 1, "restart-queued", true, Some("global_limit"), None).unwrap();
         let changed = db.task_recover_after_restart().unwrap();
         assert_eq!(changed.len(), 2);
         for id in [claimed_id, running_id] {
@@ -14223,7 +14251,7 @@ mod task_ledger_tests {
         let busy = draft(&db, json!({}));
         let busy_id = busy["id"].as_str().unwrap();
         db.task_set_next_check(busy_id, 1, Some(&(chrono::Utc::now() - Duration::minutes(1)).to_rfc3339_opts(SecondsFormat::Millis, true))).unwrap();
-        db.task_dispatch_claim(busy_id, &agent, 2, "check-busy", true, Some("global_limit")).unwrap();
+        db.task_dispatch_claim(busy_id, &agent, 2, "check-busy", true, Some("global_limit"), None).unwrap();
         let now = chrono::Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
         assert!(db.task_checks_due(&now).unwrap().iter().all(|row| row["id"] != busy_id), "a queued task keeps its check for later");
         // Clearing works, and a stale version conflicts.
@@ -14408,7 +14436,7 @@ mod task_ledger_tests {
         assert_eq!(clone["schedule"], Value::Null);
         assert_eq!(clone["images"], template["images"]);
         assert_eq!(clone["title"], template["title"]);
-        db.task_dispatch_claim(clone["id"].as_str().unwrap(), &agent, 1, "occurrence-1", false, None).unwrap();
+        db.task_dispatch_claim(clone["id"].as_str().unwrap(), &agent, 1, "occurrence-1", false, None, None).unwrap();
         assert_eq!(db.task_active_children(id).unwrap(), 1, "an occurrence that is running blocks the next one");
         let next = (Utc::now() + Duration::days(1)).to_rfc3339_opts(SecondsFormat::Millis, true);
         let recorded = db.task_schedule_record(id, "started", Some(&next), "active").unwrap();

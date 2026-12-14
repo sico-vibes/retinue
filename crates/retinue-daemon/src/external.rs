@@ -526,11 +526,17 @@ pub async fn route(st: &AppState, method: &str, p: &Value) -> Result<Value, Disp
             let args = if p["arguments"].is_object() { p["arguments"].clone() } else { json!({}) };
             let tier = tier_of(st);
             let started = Instant::now();
-            let outcome = call_tool(st, tier, &name, &args).await;
+            let caller = crate::router::DispatchCaller::OutsideAgent { client: client_key(st) };
+            let (outcome, refusal) = crate::refusals::capturing(crate::router::with_caller(caller, call_tool(st, tier, &name, &args))).await;
             record_usage(st, "external", &name, &outcome, started.elapsed(), usage_session(&args, &outcome));
             Ok(match outcome {
                 Ok(value) => json!({"content":[{"type":"text","text":value.to_string()}],"isError":false}),
-                Err(message) => json!({"content":[{"type":"text","text":message}],"isError":true}),
+                Err(message) => {
+                    let mut answer = json!({"content":[{"type":"text","text":message}],"isError":true});
+                    // The model reads the object; a person reads the sentence.
+                    if let Some(refusal) = refusal { answer["structuredContent"] = refusal; }
+                    answer
+                }
             })
         }
         _ => Err(derr("not_found", "unknown ext method", StatusCode::NOT_FOUND)),
@@ -745,11 +751,21 @@ pub(crate) fn cap(text: &str, max: usize) -> String {
 }
 
 /// Runs one tool the level allows. A refusal or a failure is `Err(message)`.
-async fn call_tool(st: &AppState, tier: Tier, name: &str, args: &Value) -> ToolResult {
+/// Boxed: the dispatch future is large in a debug build (the phase-4 lesson of
+/// 14 December 2026), and every MCP tool call and every test that awaits it
+/// several times would otherwise risk the thread's stack.
+fn call_tool<'a>(st: &'a AppState, tier: Tier, name: &'a str, args: &'a Value) -> std::pin::Pin<Box<dyn std::future::Future<Output = ToolResult> + Send + 'a>> {
+    Box::pin(call_tool_inner(st, tier, name, args))
+}
+
+async fn call_tool_inner(st: &AppState, tier: Tier, name: &str, args: &Value) -> ToolResult {
     let Some((needed, _)) = catalog().into_iter().find(|(_, tool)| tool["name"] == name) else {
         return Err(format!("There is no tool called {name}."));
     };
-    if needed > tier { return Err(needs(needed)); }
+    if needed > tier {
+        crate::refusals::record(&crate::refusals::Refusal::new(name, "not_allowed_at_level", "external.rs (tool catalog)", format!("Ask the owner for the {} level in Retinue › Settings › Connections.", needed.label())));
+        return Err(needs(needed));
+    }
     let bot = bot_for(st, args);
     let outcome = match name {
         "retinue_actions" => retinue_actions(tier, args),
@@ -860,6 +876,8 @@ async fn retinue_call(st: &AppState, tier: Tier, args: &Value) -> ToolResult {
     let started = Instant::now();
     let action = text_arg(args, "action").unwrap_or("").chars().take(ACTION_NAME_MAX).collect::<String>();
     let session = args.get("params").and_then(|params| params["sessionId"].as_str()).map(str::to_owned);
+    // `ext.tools.call` already runs this whole call under the outside client's
+    // caller (see `route`), so task custody sees it without a second scope here.
     let outcome = retinue_call_inner(st, tier, args).await;
     let code = match &outcome {
         Ok(_) => "ok",
@@ -871,9 +889,17 @@ async fn retinue_call(st: &AppState, tier: Tier, args: &Value) -> ToolResult {
     outcome.map_err(|error| error.1.message)
 }
 
-/// The refusal for a call an agent may not make.
-fn agent_refusal(message: &str) -> DispatchError {
-    derr("forbidden", message, StatusCode::FORBIDDEN)
+/// The refusal for a call an agent may not make. The sentence is unchanged and
+/// the machine-readable object travels beside it (14 December 2026).
+fn agent_refusal(refusal: crate::refusals::Refusal, message: &str) -> DispatchError {
+    crate::refusals::dispatch_refusal(refusal, message)
+}
+
+/// The identity an outside agent's task custody is keyed to: the client name it
+/// gave at `ext.hello`, or "MCP" when it gave none (the same fallback the
+/// activity line uses).
+fn client_key(st: &AppState) -> String {
+    st.external.client().map(|name| clean(&name)).filter(|name| !name.is_empty()).unwrap_or_else(|| "MCP".to_owned())
 }
 
 /// The settings an agent must not write: the switches that guard an agent's own
@@ -1015,43 +1041,62 @@ async fn retinue_call_inner(st: &AppState, tier: Tier, args: &Value) -> Result<V
         return Err(derr("not_found", &format!("There is no action called {action}."), StatusCode::NOT_FOUND));
     };
     if !row.allowed() {
-        return Err(agent_refusal(&format!("{action} is not available to agents: {}", row.why)));
+        return Err(agent_refusal(
+            crate::refusals::Refusal::new(action, "excluded_action", "agent_actions.json", "Use retinue_actions to find an action your level allows."),
+            &format!("{action} is not available to agents: {}", row.why),
+        ));
     }
     let needed = row.level.unwrap_or(Tier::Owner);
     if needed > tier {
-        return Err(agent_refusal(&format!("{action} needs the {} level in Retinue › Settings › Connections.", needed.label())));
+        return Err(agent_refusal(
+            crate::refusals::Refusal::new(action, "not_allowed_at_level", "agent_actions.json (level)", format!("Ask the owner for the {} level in Retinue › Settings › Connections, or use an action within your level.", needed.label())),
+            &format!("{action} needs the {} level in Retinue › Settings › Connections.", needed.label()),
+        ));
     }
     if action == "settings.set" {
         if let Some(key) = params["key"].as_str() {
-            agent_may_write_setting(key).map_err(|message| agent_refusal(&message))?;
+            agent_may_write_setting(key).map_err(|message| agent_refusal(
+                crate::refusals::Refusal::new(action, "not_allowed_at_level", "setting_catalog.rs (guard)", "Ask the owner to change this switch at the desktop."),
+                &message,
+            ))?;
         }
     }
     // A standing approval is a permission rule, and those rows are the owner's;
     // the existing `answer_approval` tool answers one card at a time for the same
     // reason. `permission.reply` also fences desktop-only cards by origin below.
     if action == "permission.reply" && (params["remember"] == true || params.get("rememberScope").is_some()) {
-        return Err(agent_refusal("Standing approvals are the owner's permission rules; answer this card once."));
+        return Err(agent_refusal(
+            crate::refusals::Refusal::new(action, "needs_owner_approval", "permission.reply (standing approvals)", "Answer this card once; ask the owner to save a standing approval in Retinue."),
+            "Standing approvals are the owner's permission rules; answer this card once.",
+        ));
     }
     // The same rule `update_bot` follows: Full access is the owner's switch, not
     // a parameter an agent can choose. `bypass` is refused wherever it appears,
     // because `session.permissions.set`, `session.model.update`, settings, project
     // overrides and automation or task payloads can all carry it below the top level.
     if carries_bypass(&params, 0) && !full_access_allowed(st) {
-        return Err(agent_refusal("Full access needs the owner's switch in Retinue › Settings › Connections."));
+        return Err(agent_refusal(
+            crate::refusals::Refusal::new(action, "full_access_refused", "agent_actions.json (Full access)", "Ask the owner for Full access in Retinue › Settings › Connections if you need it."),
+            "Full access needs the owner's switch in Retinue › Settings › Connections.",
+        ));
     }
     // A credential value never passes through an agent. The owner adds one at the
     // desktop, or attaches an existing secret by name; the refusal names the field.
     if let Some(field) = credential_field(&params, 0) {
-        return Err(agent_refusal(&format!(
-            "The \"{field}\" field is a credential value, and a value never passes through an agent. The owner adds it at the desktop, or attaches an existing secret by name."
-        )));
+        return Err(agent_refusal(
+            crate::refusals::Refusal::new(action, "excluded_action", "external.rs (credential values)", "Ask the owner to add the value at the desktop, or attach an existing secret by name."),
+            &format!("The \"{field}\" field is a credential value, and a value never passes through an agent. The owner adds it at the desktop, or attaches an existing secret by name."),
+        ));
     }
     // The employee editor's fields are the employee's own; these belong to the
     // app's structure, and `update_bot` refuses them for the same reason.
     if matches!(action, "agent.create" | "agent.update") {
         for key in ["systemRole", "customArgs", "customEnv", "locked", "archived", "sortOrder", "parentAgentId", "presetId", "defaultFor"] {
             if params.get(key).is_some() {
-                return Err(agent_refusal(&format!("The \"{key}\" field stays with the owner; the employee editor and update_bot do not change it.")));
+                return Err(agent_refusal(
+                    crate::refusals::Refusal::new(action, "excluded_action", "external.rs (employee structure)", "Ask the owner to change this in the employee editor."),
+                    &format!("The \"{key}\" field stays with the owner; the employee editor and update_bot do not change it."),
+                ));
             }
         }
     }
@@ -2048,11 +2093,14 @@ async fn stop_turn(st: &AppState, args: &Value) -> ToolResult {
 // Operator tools
 
 /// An approval mode the MCP may set: `bypass` (Full access) only while the owner's switch is on.
-fn check_mode(st: &AppState, mode: &str) -> Result<(), String> {
+fn check_mode(st: &AppState, tool: &str, mode: &str) -> Result<(), String> {
     match mode {
         "ask" | "auto" | "accept_edits" => Ok(()),
         "bypass" if full_access_allowed(st) => Ok(()),
-        "bypass" => Err("Full access needs the owner's switch in Retinue › Settings › Connections.".to_owned()),
+        "bypass" => Err(crate::refusals::refuse(
+            crate::refusals::Refusal::new(tool, "full_access_refused", "external.rs (Full access)", "Ask the owner for Full access in Retinue › Settings › Connections if you need it."),
+            "Full access needs the owner's switch in Retinue › Settings › Connections.",
+        )),
         _ => Err("approvalMode must be ask, auto or accept_edits.".to_owned()),
     }
 }
@@ -2077,7 +2125,7 @@ async fn create_bot(st: &AppState, args: &Value) -> ToolResult {
     let model = text_arg(args, "model").ok_or("model is required.")?;
     let project = folder_arg(args, "projectPath").ok_or("projectPath is required.")?;
     let mode = text_arg(args, "approvalMode").unwrap_or("ask");
-    check_mode(st, mode)?;
+    check_mode(st, "create_bot", mode)?;
     if !Path::new(&project).is_dir() { return Err("projectPath must be an existing folder.".to_owned()); }
     let mut fields = json!({"name": name, "runtimeId": runtime_id, "model": model, "approvalMode": mode});
     if let Some(effort) = text_arg(args, "effort") { fields["thinking"] = json!(effort); }
@@ -2197,7 +2245,7 @@ async fn update_bot(st: &AppState, args: &Value) -> ToolResult {
         fields["envRefs"] = refs.clone();
     }
     if let Some(leader) = args.get("leader") { team["leader"] = json!(leader.as_bool().ok_or("leader must be true or false.")?); }
-    if let Some(mode) = text_field(args, "approvalMode", 20, false)? { check_mode(st, mode)?; fields["approvalMode"] = json!(mode); }
+    if let Some(mode) = text_field(args, "approvalMode", 20, false)? { check_mode(st, "update_bot", mode)?; fields["approvalMode"] = json!(mode); }
     if let Some(tags) = args.get("tags") {
         let items = tags.as_array().filter(|items| items.len() <= 8).ok_or("tags must be a list of up to 8 words.")?;
         if !items.iter().all(|tag| tag.as_str().map(str::trim).is_some_and(|tag| !tag.is_empty() && tag.chars().count() <= 24)) { return Err("Each tag must be 1 to 24 characters.".to_owned()); }

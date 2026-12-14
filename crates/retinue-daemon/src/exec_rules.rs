@@ -629,7 +629,16 @@ pub(crate) async fn validate_exec_catalog(st:&AppState,runtime:&Value,options:&E
     validate_option_values_against_catalog(options.model.as_deref(),options.thinking.as_deref(),options.service_tier.as_deref(),catalog.as_ref(),runtime["provider"]=="codex")
 }
 pub(crate) async fn preflight_exec_options(st:&AppState,runtime:&Value,provider:&str,options:&ExecOptions)->Option<(String,DispatchError)>{
-    if let Ok(Some((setting,reason)))=exec_option_rejection(st,provider,options){return Some((setting.into(),derr("unsupported",reason,StatusCode::BAD_REQUEST)))}
+    if let Ok(Some((setting,reason)))=exec_option_rejection(st,provider,options){
+        // The execution gate is a rule, not a validation error: the sentence and
+        // the error code are unchanged, and the refusal object says so
+        // (14 December 2026).
+        let refusal = crate::refusals::Refusal::new(setting, "exec_rule", "exec_rules.rs (execution gate)", "The owner can enable this setting in Settings › Agents once the runtime supports it.");
+        crate::refusals::record(&refusal);
+        let (status, mut error) = derr("unsupported", reason, StatusCode::BAD_REQUEST);
+        error.refusal = Some(refusal.value());
+        return Some((setting.into(), (status, error)))
+    }
     if let Err(error)=validate_exec_catalog(st,runtime,options).await {
         let setting=if error.1.message.contains("thinking"){"thinking"}else if error.1.message.contains("serviceTier"){"serviceTier"}else{"model"};return Some((setting.into(),error))
     }
@@ -870,5 +879,29 @@ mod permission_classifier_tests {
         ] {
             assert!(!is_team_tool_permission(&rejected), "must NOT match as team tool: {rejected}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 14 December 2026 (`employee-ades.md` idea 3): the execution gate's refusal
+    /// keeps its code and sentence and carries the machine-readable object.
+    #[tokio::test]
+    async fn the_execution_gate_refusal_carries_its_object_and_keeps_its_sentence() {
+        let (st, _) = crate::phase2a_tests::state();
+        st.db.set_setting("exec_gate.codex.model", &json!(false)).unwrap();
+        let runtime = json!({"id":"rt-test","provider":"codex","status":"online"});
+        let options = ExecOptions { model: Some("gpt-test".into()), ..ExecOptions::default() };
+        let (setting, error) = preflight_exec_options(&st, &runtime, "codex", &options).await.expect("the gate is off");
+        assert_eq!(setting, "model");
+        assert_eq!(error.1.code, "unsupported", "the code is unchanged");
+        assert_eq!(error.1.message, EXEC_UNAVAILABLE, "the sentence is unchanged");
+        let refusal = error.1.refusal.expect("the gate refusal carries its object");
+        assert_eq!(refusal["action"], "model");
+        assert_eq!(refusal["reason"], "exec_rule");
+        assert_eq!(refusal["rule"], "exec_rules.rs (execution gate)");
+        assert!(refusal["remediation"].as_str().is_some_and(|text| !text.is_empty()));
     }
 }

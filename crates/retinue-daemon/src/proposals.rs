@@ -376,7 +376,12 @@ pub async fn assign_task(st: &AppState, session_id: &str, args: &Value) -> Resul
     // FIX39 P7 audit F6: refuse a delegation that is already too deep before the
     // owner is shown an approval card that could never succeed. The delivery
     // path re-checks the depth as well.
-    if crate::team::depth_exceeded(st, session_id) { return Err(crate::team::depth_error()); }
+    if crate::team::depth_exceeded(st, session_id) {
+        return Err(crate::refusals::refuse(
+            crate::refusals::Refusal::new("assign_task", "excluded_action", "team.rs (delegation hop limit)", "Report back to the user instead of delegating again."),
+            crate::team::depth_error(),
+        ));
+    }
     let mut payload = validate_task(args)?;
     validate_task_target(st, &manager, &payload)?;
     let target = crate::team::blob_named(st,payload["bot"].as_str().unwrap_or(""))?;
@@ -419,14 +424,23 @@ pub async fn propose_permission(st: &AppState, session_id: &str, args: &Value) -
     let payload = validate_permission(args)?;
     let conversation = payload["conversation"].as_str().unwrap_or("").to_owned();
     let row = st.db.session_detail(&conversation).map_err(|_| format!("No conversation {conversation}."))?;
-    if row["link"]["kind"] != "side" { return Err("Only a side conversation between two bots can be changed here.".into()); }
+    if row["link"]["kind"] != "side" { return Err(crate::refusals::refuse(
+        crate::refusals::Refusal::new("set_conversation_permission", "excluded_action", "proposals.rs (permission target)", "Choose a side conversation between two bots."),
+        "Only a side conversation between two bots can be changed here.",
+    )); }
     let manager_id = manager["id"].as_str().unwrap_or("");
     if row["link"]["peerAgentId"].as_str() != Some(manager_id) {
-        return Err("Only a side conversation the CEO started can be changed here.".into());
+        return Err(crate::refusals::refuse(
+            crate::refusals::Refusal::new("set_conversation_permission", "excluded_action", "proposals.rs (permission target)", "Choose a side conversation the CEO started."),
+            "Only a side conversation the CEO started can be changed here.",
+        ));
     }
     let target_id = row["agentId"].as_str().unwrap_or("").to_owned();
     if st.db.agent_get(&target_id).map(|agent| crate::bot_is_locked(&agent)).unwrap_or(false) {
-        return Err("This bot is locked. Unlock it to change its settings.".into());
+        return Err(crate::refusals::refuse(
+            crate::refusals::Refusal::new("set_conversation_permission", "excluded_action", "proposals.rs (locked bot)", "Ask the owner to unlock the bot first."),
+            "This bot is locked. Unlock it to change its settings.",
+        ));
     }
     let mode = payload["mode"].as_str().unwrap_or("ask").to_owned();
     let target = st.db.agent_get(&target_id).ok().and_then(|agent| agent["name"].as_str().map(str::to_owned)).unwrap_or_else(|| "the bot".into());
@@ -1547,7 +1561,12 @@ async fn sync_bot_permission(st: &AppState, agent_id: &str) {
 
 fn validate_task_target(st: &AppState, manager: &Value, payload: &Value) -> Result<(), String> {
     let target = crate::team::blob_named(st,payload["bot"].as_str().unwrap_or(""))?;
-    if target["id"] == manager["id"] { return Err("You cannot delegate to yourself.".into()); }
+    if target["id"] == manager["id"] {
+        return Err(crate::refusals::refuse(
+            crate::refusals::Refusal::new("assign_task", "excluded_action", "proposals.rs (delegation target)", "Ask a teammate, or do the work yourself."),
+            "You cannot delegate to yourself.",
+        ));
+    }
     let project = payload["project"].as_str().filter(|p| !p.is_empty()).map(|p| crate::team::project_named(st,p)).transpose()?;
     // Any bot may be asked to work in any project; its folder is visible on the
     // approval card.

@@ -838,7 +838,7 @@ fn tools(is_automation: bool, memory_enabled: bool, ask_user: bool, is_manager: 
         json!({"name":"list_blobs","description":"List your teammates in Retinue: name, role, what each is for, project, whether they are busy, and which one is the CEO.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
         json!({"name":"list_conversations","description":"List your side conversations with teammates, newest first: id, topic, teammate, who started it, size and the latest reply. Use it to find a conversation to continue.","inputSchema":{"type":"object","properties":{"blob":{"type":"string","description":"Only conversations with this teammate (optional)."}},"additionalProperties":false}}),
         json!({"name":"search_history","description":"Search earlier messages, for a decision or a fact that is no longer in front of you. Scope \"conversation\" searches this conversation; \"project\" searches every conversation in its project. Results give the date, the author, the conversation and an excerpt.","inputSchema":{"type":"object","properties":{"query":{"type":"string","description":"Words to look for, up to 200 characters."},"scope":{"type":"string","enum":["conversation","project"],"description":"This conversation (default) or every conversation in its project."}},"required":["query"],"additionalProperties":false}}),
-        json!({"name":"message_blob","description":"Send a message to one teammate in a private side conversation. Use it whenever the user asks you to message, ask or hand work to a teammate: it is sent at once, with no approval card. Continue an earlier conversation you started by passing its id as `conversation`, or start a new one with a short `topic`. Returns at once; their reply is delivered to you later as a message starting with \"[Reply from <name>]\". After sending, tell the user who you asked and end your turn.","inputSchema":{"type":"object","properties":{"blob":{"type":"string","description":"The teammate's name, as shown by list_blobs."},"message":{"type":"string","description":BRIEF_LINES},"doneGoal":{"type":"string","description":"What must be true for the work to count as done. It is relayed back with the reply as a 'Done when' line (optional)."},"role":{"type":"string","description":"The lane this work belongs to, as the routing block lists them, such as \"backend\" (optional). It is a lane id: lower-case letters, digits and hyphens."},"topic":{"type":"string","description":"For a new conversation: a short title of 3 to 6 words, like a chat title."},"conversation":{"type":"string","description":"The id of a conversation you started with this teammate, from list_conversations, to continue it."},"project":{"type":"string","description":"For a new conversation: the project (an id, an exact name, or a tag only one project carries) it opens in. Defaults to the project of this conversation."}},"required":["blob","message"],"additionalProperties":false}}),
+        json!({"name":"message_blob","description":"Send a message to one teammate in a private side conversation. Use it whenever the user asks you to message, ask or hand work to a teammate: it is sent at once, with no approval card. Continue a conversation you started by passing its id as `conversation`, or start a new one with a short `topic`. Returns at once; their reply arrives later as a message starting with \"[Reply from <name>]\". After sending, tell the user who you asked and end your turn.","inputSchema":{"type":"object","properties":{"blob":{"type":"string","description":"The teammate's name, as shown by list_blobs."},"message":{"type":"string","description":BRIEF_LINES},"doneGoal":{"type":"string","description":"What must be true for the work to count as done. It is relayed back with the reply as a 'Done when' line (optional)."},"role":{"type":"string","description":"The lane this work belongs to, as the routing block lists them, such as \"backend\" (optional). It is a lane id: lower-case letters, digits and hyphens."},"topic":{"type":"string","description":"For a new conversation: a short title of 3 to 6 words, like a chat title."},"conversation":{"type":"string","description":"The id of a conversation you started with this teammate, from list_conversations, to continue it."},"project":{"type":"string","description":"For a new conversation: the project (an id, an exact name, or a tag only one project carries) it opens in. Defaults to the project of this conversation."}},"required":["blob","message"],"additionalProperties":false}}),
         json!({"name":"schedule_task","description":format!("Propose a scheduled task for your {noun}. It is created disabled and will never run until the user approves it in Retinue. Use this only when the user asks for something recurring or at a set time."),"inputSchema":{"type":"object","properties":{"name":{"type":"string","description":"A short title, 1 to 80 characters."},"prompt":{"type":"string","description":"The instruction to run unattended when the task fires."},"when":{"type":"object","description":"A schedule object: {\"kind\":\"once\",\"at\":\"<RFC3339>\"} or {\"kind\":\"cron\",\"cron\":\"m h dom mon dow\",\"timezone\":\"Area/City\"}."}},"required":["name","prompt","when"],"additionalProperties":false}}),
         json!({"name":"list_my_schedules","description":format!("List this {noun}'s scheduled tasks, whether each is enabled, and when it next runs."),"inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
         json!({"name":"check_back","description":"Inside a task run: plan one check of this task at a later time instead of asking for a whole schedule. When the time comes the task runs once more in a new conversation, with a note that its planned check is due.","inputSchema":{"type":"object","properties":{"at":{"type":"string","description":"When to check back, as an RFC3339 instant at least a minute and at most 30 days ahead."}},"required":["at"],"additionalProperties":false}}),
@@ -885,8 +885,31 @@ pub(crate) fn mcp_tools_for_test() -> Vec<Value> {
     tools(false, false, false, true, true, &entity_noun(false), &entity_noun(true)).as_array().cloned().unwrap_or_default()
 }
 
+/// The fullest tool list one bot can receive, for the size gate (14 December
+/// 2026): memory, questions and vault on, sub-bots on, with or without the
+/// CEO's own tools.
+#[cfg(test)]
+pub(crate) fn tool_list_for_test(is_manager: bool) -> Vec<Value> {
+    tools(false, true, true, is_manager, true, &entity_noun(false), &entity_noun(true)).as_array().cloned().unwrap_or_default()
+}
+
 /// MCP calls from `retinued mcp-bridge`, authorized by a per-session token.
+///
+/// 14 December 2026: every call runs under the session's own caller, so a task
+/// rule can tell the CEO from an ordinary bot (`employee-ades.md` idea 10).
 pub async fn mcp_rpc(st: &AppState, session_id: &str, method: &str, params: &Value) -> Result<Value, DispatchError> {
+    let caller = match st.db.session_detail(session_id).ok().and_then(|row| row["agentId"].as_str().map(str::to_owned)) {
+        Some(agent_id) => {
+            let manager = st.db.agent_get(&agent_id).is_ok_and(|agent| agent["systemRole"].as_str() == Some("manager") && agent["archived"] != true);
+            crate::router::DispatchCaller::Agent { agent_id, manager }
+        }
+        // A conversation with no bot is the owner's own.
+        None => crate::router::DispatchCaller::Owner,
+    };
+    crate::router::with_caller(caller, mcp_rpc_inner(st, session_id, method, params)).await
+}
+
+async fn mcp_rpc_inner(st: &AppState, session_id: &str, method: &str, params: &Value) -> Result<Value, DispatchError> {
     // Recursion guard: a session linked to an automation run can neither use
     // team/scheduling tools nor reach any automation write RPC. Memory tools
     // are allowed, but only while the feature is on and only blob scope.
@@ -918,12 +941,15 @@ pub async fn mcp_rpc(st: &AppState, session_id: &str, method: &str, params: &Val
             let name = params["name"].as_str().unwrap_or("");
             if is_automation && !name.starts_with("memory_") && !matches!(name, "list_skills" | "load_skill" | "read_skill_file" | "connector_search" | "connector_call" | "search_docs" | "read_doc" | "update_todos") {
                 crate::external::log_team_usage(st, name, Some("Automation runs cannot use team or scheduling tools."), std::time::Duration::ZERO, session_id);
-                return Err(derr("forbidden", "Automation runs cannot use team or scheduling tools.", StatusCode::FORBIDDEN));
+                return Err(crate::refusals::dispatch_refusal(
+                    crate::refusals::Refusal::new(name, "not_allowed_at_level", "team.rs (automation runs have no team tools)", "Do the work in this run and report back; the owner starts anything else."),
+                    "Automation runs cannot use team or scheduling tools.",
+                ));
             }
             let args = &params["arguments"];
             // 11 December 2026: one content-free usage row per bot tool call.
             let usage_started = std::time::Instant::now();
-            let result = match name {
+            let (result, refusal) = crate::refusals::capturing(async { match name {
                 "list_blobs" if is_manager => manager_blobs(st, session_id, args).await,
                 "list_blobs" => list_blobs(st, session_id).await,
                 "list_conversations" if is_manager => manager_conversations(st, session_id, args),
@@ -960,17 +986,26 @@ pub async fn mcp_rpc(st: &AppState, session_id: &str, method: &str, params: &Val
                 "forget_about_user" if is_manager => crate::knowledge::tool_forget(st, session_id, args).await,
                 "recall_about_user" if is_manager => crate::knowledge::tool_recall(st, args),
                 "update_playbook" if is_manager => crate::knowledge::tool_update_playbook(st, session_id, args).await,
-                "read_blob" | "read_project" | "read_conversation" | "get_conversation_permission" | "open_conversation" | "start_conversation" | "list_projects" | "update_blob" | "update_project" | "propose_project" | "propose_bot" | "list_presets" | "propose_hires" | "assign_task" | "create_task" | "project_status" | "set_conversation_permission" | "remember_about_user" | "forget_about_user" | "recall_about_user" | "update_playbook" => Err(non_manager_error(st)),
+                "read_blob" | "read_project" | "read_conversation" | "get_conversation_permission" | "open_conversation" | "start_conversation" | "list_projects" | "update_blob" | "update_project" | "propose_project" | "propose_bot" | "list_presets" | "propose_hires" | "assign_task" | "create_task" | "project_status" | "set_conversation_permission" | "remember_about_user" | "forget_about_user" | "recall_about_user" | "update_playbook" => Err(non_manager_refusal(st, name)),
                 "schedule_task" => crate::automations::schedule_task_tool(st, session_id, args).await,
                 "list_my_schedules" => crate::automations::list_my_schedules_tool(st, session_id).await,
                 "check_back" => crate::tasks::check_back_tool(st, session_id, args).await,
                 "ask_user" if ask_user => crate::questions::ask_user_tool(st, session_id, args).await,
-                "ask_user" => Err("ask_user is not available in this conversation.".into()),
+                "ask_user" => Err(crate::refusals::refuse(
+                    crate::refusals::Refusal::new(name, "needs_owner_approval", "questions.rs (nobody watching)", "Ask the owner in a conversation they are watching."),
+                    "ask_user is not available in this conversation.",
+                )),
                 "request_secret" if ask_user => crate::secrets::request_secret_tool(st, session_id, args).await,
-                "request_secret" => Err("request_secret is not available here: nobody is watching this conversation to answer. Ask for it in a conversation the owner is in.".into()),
+                "request_secret" => Err(crate::refusals::refuse(
+                    crate::refusals::Refusal::new(name, "needs_owner_approval", "secrets.rs (nobody watching)", "Ask for the secret in a conversation the owner is in."),
+                    "request_secret is not available here: nobody is watching this conversation to answer. Ask for it in a conversation the owner is in.",
+                )),
                 "vault_list" => crate::vault::tool_list(st, session_id, args).await,
                 "vault_fill" if ask_user => crate::vault::tool_fill(st, session_id, args).await,
-                "vault_fill" => Err("The vault is not available here: nobody is watching this conversation to approve a use.".into()),
+                "vault_fill" => Err(crate::refusals::refuse(
+                    crate::refusals::Refusal::new(name, "needs_owner_approval", "vault.rs (nobody watching)", "Use the vault from a conversation the owner is in."),
+                    "The vault is not available here: nobody is watching this conversation to approve a use.",
+                )),
                 "memory_search" if memory_enabled => crate::memory::tool_search(st, session_id, args).await,
                 "memory_get" if memory_enabled => crate::memory::tool_get(st, session_id, args).await,
                 "memory_write" if memory_enabled => crate::memory::tool_write(st, session_id, args).await,
@@ -988,7 +1023,7 @@ pub async fn mcp_rpc(st: &AppState, session_id: &str, method: &str, params: &Val
                 "read_doc" => crate::docs_search::read(args["path"].as_str().unwrap_or(""), args["offset"].as_u64().unwrap_or(0).min(100_000) as usize),
                 "search_history" => search_history(st, session_id, args),
                 "open_issue" if is_manager => crate::troubleshoot::open_issue_tool(st, session_id, args).await,
-                "open_issue" => Err(non_manager_error(st)),
+                "open_issue" => Err(non_manager_refusal(st, name)),
                 "list_skills" => crate::skills::tool_list(st, session_id).await,
                 "load_skill" => crate::skills::tool_load(st, session_id, args).await,
                 "read_skill_file" => crate::skills::tool_read_file(st, session_id, args).await,
@@ -1000,11 +1035,16 @@ pub async fn mcp_rpc(st: &AppState, session_id: &str, method: &str, params: &Val
                 "connector_search" => crate::connectors::search_tool(st, session_id, args).await,
                 "connector_call" => crate::connectors::call_tool(st, session_id, args).await,
                 _ => Err(format!("Unknown tool {name}.")),
-            };
+            } }).await;
             crate::external::log_team_usage(st, name, result.as_ref().err().map(String::as_str), usage_started.elapsed(), session_id);
             Ok(match result {
                 Ok(text) => json!({"content":[{"type":"text","text":text}]}),
-                Err(text) => json!({"content":[{"type":"text","text":text}],"isError":true}),
+                Err(text) => {
+                    let mut answer = json!({"content":[{"type":"text","text":text}],"isError":true});
+                    // The model reads the object; a person reads the sentence.
+                    if let Some(refusal) = refusal { answer["structuredContent"] = refusal; }
+                    answer
+                }
             })
         }
         _ => Err(derr("not_found", "unknown team method", StatusCode::NOT_FOUND)),
@@ -1125,6 +1165,15 @@ pub(crate) fn non_manager_error(st: &AppState) -> String {
         Some(manager) => { let name = agent_name(&manager); format!("Only the CEO can list projects or change {}. Ask the CEO (@{name}).", entity_noun(true)) }
         None => format!("Only the CEO can list projects or change {}, and this team has no CEO yet. Ask the user to set one up.", entity_noun(true)),
     }
+}
+
+/// The same sentence, with the machine-readable refusal recorded for the MCP
+/// result (14 December 2026).
+pub(crate) fn non_manager_refusal(st: &AppState, tool: &str) -> String {
+    crate::refusals::refuse(
+        crate::refusals::Refusal::new(tool, "not_allowed_at_level", "team.rs (CEO-only tools)", "Ask the CEO to do this, or ask the owner to give you this reach."),
+        non_manager_error(st),
+    )
 }
 
 /// Manager-only: projects a blob can be attached to.
@@ -2514,5 +2563,64 @@ mod session_endpoint_tests {
         assert!(!dir.join("mcp-sessions").exists(), "the folder goes with it");
         assert!(dir.exists(), "the rest of the data folder is untouched");
         let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// 14 December 2026 (`employee-ades.md` idea 3): a refusal keeps its sentence
+/// and carries `structuredContent.refusal` next to it, for the model to read.
+#[cfg(test)]
+mod refusal_tests {
+    use super::*;
+    use serde_json::json;
+
+    async fn sessions() -> (AppState, String, String) {
+        let (st, _) = crate::phase2a_tests::state();
+        *st.runtimes.write().await = vec![json!({"id":"rt-test","provider":"codex","status":"online","executablePath":"unused-test-runtime","launchArgs":[]})];
+        let manager = crate::dispatch(&st, "manager.ensure", json!({"name":"Lead","runtimeId":"rt-test"})).await.unwrap()["manager"].clone();
+        let manager_id = manager["id"].as_str().unwrap().to_owned();
+        st.db.create_session_for_agent("refusal-boss", "rt-test", "codex", ".", "Boss", Some(&manager_id)).unwrap();
+        let (worker, _) = st.db.agent_create(&json!({"name":"Worker","runtimeId":"rt-test"})).unwrap();
+        let worker_id = worker["id"].as_str().unwrap().to_owned();
+        st.db.create_session_for_agent("refusal-worker", "rt-test", "codex", ".", "Worker", Some(&worker_id)).unwrap();
+        (st, manager_id, worker_id)
+    }
+
+    #[tokio::test]
+    async fn a_ceo_only_tool_refused_to_a_bot_carries_its_object_and_keeps_its_sentence() {
+        let (st, _, _) = sessions().await;
+        let refused = mcp_rpc(&st, "refusal-worker", "mcp.tools.call", &json!({"name":"create_task","arguments":{"title":"Nope","brief":"b","doneGoal":"d","reportBack":"r"}})).await.unwrap();
+        assert_eq!(refused["isError"], true, "{refused}");
+        assert_eq!(refused["content"][0]["text"], json!(non_manager_error(&st)), "the sentence is unchanged");
+        let refusal = &refused["structuredContent"]["refusal"];
+        assert_eq!(refusal["action"], "create_task");
+        assert_eq!(refusal["reason"], "not_allowed_at_level");
+        assert_eq!(refusal["rule"], "team.rs (CEO-only tools)");
+        assert!(refusal["remediation"].as_str().is_some_and(|text| !text.is_empty()));
+    }
+
+    #[tokio::test]
+    async fn an_automation_runs_refusal_carries_its_object_in_the_error_body() {
+        let (st, _, _) = sessions().await;
+        st.db.create_session("refusal-auto", "rt-test", "codex", ".", "Auto").unwrap();
+        st.db.set_session_link("refusal-auto", &json!({"kind":"automation","automationId":"x","runId":"y","approvalMode":"auto"})).unwrap();
+        let refused = mcp_rpc(&st, "refusal-auto", "mcp.tools.call", &json!({"name":"schedule_task","arguments":{}})).await.unwrap_err();
+        assert_eq!(refused.1.code, "forbidden");
+        assert_eq!(refused.1.message, "Automation runs cannot use team or scheduling tools.", "the sentence is unchanged");
+        let refusal = refused.1.refusal.expect("an automation refusal carries its object");
+        assert_eq!(refusal["action"], "schedule_task");
+        assert_eq!(refusal["reason"], "not_allowed_at_level");
+        assert_eq!(refusal["rule"], "team.rs (automation runs have no team tools)");
+    }
+
+    #[tokio::test]
+    async fn a_proposals_refusal_carries_its_object_and_keeps_its_sentence() {
+        let (st, manager_id, _) = sessions().await;
+        let refused = mcp_rpc(&st, "refusal-boss", "mcp.tools.call", &json!({"name":"assign_task","arguments":{"bot":manager_id,"brief":"Do the work myself.","doneGoal":"It is done","reportBack":"What changed"}})).await.unwrap();
+        assert_eq!(refused["isError"], true, "{refused}");
+        assert_eq!(refused["content"][0]["text"], "You cannot delegate to yourself.", "the sentence is unchanged");
+        let refusal = &refused["structuredContent"]["refusal"];
+        assert_eq!(refusal["action"], "assign_task");
+        assert_eq!(refusal["reason"], "excluded_action");
+        assert_eq!(refusal["rule"], "proposals.rs (delegation target)");
     }
 }

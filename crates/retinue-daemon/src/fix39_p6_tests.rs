@@ -731,12 +731,12 @@ async fn task_restart_marks_ambiguous_work_needs_you_and_resumes_queued_work_onc
     // Committed claim without a bound session = ambiguous after a restart.
     let ambiguous=task_draft(&st,"Ambiguous").await;
     let ambiguous_id=ambiguous["id"].as_str().unwrap().to_owned();
-    st.db.task_dispatch_claim(&ambiguous_id,&bot,1,"restart-ambiguous",false,None).unwrap();
+    st.db.task_dispatch_claim(&ambiguous_id,&bot,1,"restart-ambiguous",false,None,None).unwrap();
     // A queued task whose bot is free again must start once, not twice.
     hold_bot(&st,&bot,"busy-restart").await;
     let queued=task_draft(&st,"Queued at restart").await;
     let queued_id=queued["id"].as_str().unwrap().to_owned();
-    st.db.task_dispatch_claim(&queued_id,&bot,1,"restart-queued",true,Some("bot_busy")).unwrap();
+    st.db.task_dispatch_claim(&queued_id,&bot,1,"restart-queued",true,Some("bot_busy"),None).unwrap();
     st.active_turns.lock().await.remove("busy-restart");
     st.db.update_session_state("busy-restart","idle").unwrap();
     tasks::startup(&st).await;
