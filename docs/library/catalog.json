@@ -1,8 +1,8 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "c5e31586",
-  "documentCount": 573,
+  "revision": "37383633",
+  "documentCount": 577,
   "assets": [
     {
       "source": "scripts/docs-library.mjs",
@@ -4979,6 +4979,36 @@
       "headings": []
     },
     {
+      "id": "project/research/deep-dive-2026-12-14/README",
+      "source": "docs/research/deep-dive-2026-12-14/README.md",
+      "title": "Deep dive, 14 December 2026: T3 Code, the other agent desktops, and agent workplaces built around employees",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "8b1d36e75ad86073af510a4ab0cf5a2dd813cb26c0b1262af0e0817bac33f9b4",
+      "headings": [
+        {
+          "id": "one-plan-from-the-three",
+          "text": "One plan from the three",
+          "level": 2
+        },
+        {
+          "id": "fix-first-likely-bugs-in-retinue-today-small-changes",
+          "text": "Fix first: likely bugs in Retinue today, small changes",
+          "level": 3
+        },
+        {
+          "id": "next-features-and-tuning",
+          "text": "Next: features and tuning",
+          "level": 3
+        },
+        {
+          "id": "needs-the-owners-decision",
+          "text": "Needs the owner's decision",
+          "level": 3
+        }
+      ]
+    },
+    {
       "id": "project/reports/preview-demo-inventory",
       "source": "docs/reports/preview-demo-inventory.md",
       "title": "Demo inventory: production app vs the browser preview",
@@ -5353,6 +5383,166 @@
         {
           "id": "e-longer-use-and-memory-runner-5",
           "text": "E. Longer use and memory (runner 5)",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/deep-dive-2026-12-14/employee-ades",
+      "source": "docs/research/deep-dive-2026-12-14/employee-ades.md",
+      "title": "Employee-shaped agent workplaces: who else builds an AI company, and what to take",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "5dea90def7165857e711be4140144ae0dc0c2fd7c48f509ad7a3c6ad43bd31c1",
+      "headings": [
+        {
+          "id": "method-and-evidence-markers",
+          "text": "Method and evidence markers",
+          "level": 2
+        },
+        {
+          "id": "1-summary-the-eight-findings-that-matter",
+          "text": "1. Summary: the eight findings that matter",
+          "level": 2
+        },
+        {
+          "id": "2-profiles",
+          "text": "2. Profiles",
+          "level": 2
+        },
+        {
+          "id": "21-paperclip-paperclipaipaperclip",
+          "text": "2.1 Paperclip — paperclipai/paperclip",
+          "level": 3
+        },
+        {
+          "id": "22-chatdev-20-devall-openbmbchatdev",
+          "text": "2.2 ChatDev 2.0 (DevAll) — OpenBMB/ChatDev",
+          "level": 3
+        },
+        {
+          "id": "23-metagpt-geekanmetagpt",
+          "text": "2.3 MetaGPT — geekan/MetaGPT",
+          "level": 3
+        },
+        {
+          "id": "24-agent-zero-frdelagent-zero",
+          "text": "2.4 Agent Zero — frdel/agent-zero",
+          "level": 3
+        },
+        {
+          "id": "25-agency-swarm-vrsenagency-swarm",
+          "text": "2.5 Agency Swarm — VRSEN/agency-swarm",
+          "level": 3
+        },
+        {
+          "id": "26-crewai-crewaiinccrewai",
+          "text": "2.6 crewAI — crewAIInc/crewAI",
+          "level": 3
+        },
+        {
+          "id": "27-kortix-companyos-formerly-suna-kortix-aisuna",
+          "text": "2.7 Kortix CompanyOS (formerly Suna) — kortix-ai/suna",
+          "level": 3
+        },
+        {
+          "id": "28-adjacent-worth-knowing-not-worth-copying",
+          "text": "2.8 Adjacent, worth knowing, not worth copying",
+          "level": 3
+        },
+        {
+          "id": "3-the-comparison-on-the-dimensions-that-decide-whether-a-team-works",
+          "text": "3. The comparison, on the dimensions that decide whether a team works",
+          "level": 2
+        },
+        {
+          "id": "4-what-they-do-better-than-retinue",
+          "text": "4. What they do better than Retinue",
+          "level": 2
+        },
+        {
+          "id": "5-what-retinue-does-better",
+          "text": "5. What Retinue does better",
+          "level": 2
+        },
+        {
+          "id": "6-the-top-10-ideas-to-adopt-ranked",
+          "text": "6. The top 10 ideas to adopt, ranked",
+          "level": 2
+        },
+        {
+          "id": "1-a-reporting-line-on-every-employee-advisory-first",
+          "text": "1. A reporting line on every employee, advisory first",
+          "level": 3
+        },
+        {
+          "id": "2-a-turn-that-produced-nothing-gets-one-bounded-continuation",
+          "text": "2. A turn that produced nothing gets one bounded continuation",
+          "level": 3
+        },
+        {
+          "id": "3-refusals-as-objects-action-reason-rule-remediation",
+          "text": "3. Refusals as objects: action, reason, rule, remediation",
+          "level": 3
+        },
+        {
+          "id": "4-a-change-gated-what-changed-while-you-were-away-board",
+          "text": "4. A change-gated \"what changed while you were away\" board",
+          "level": 3
+        },
+        {
+          "id": "5-a-cost-ledger-per-bot-and-per-conversation-with-honest-zeros",
+          "text": "5. A cost ledger per bot and per conversation, with honest zeros",
+          "level": 3
+        },
+        {
+          "id": "6-skills-with-versions-a-saved-test-input-and-a-test-this-skill-run",
+          "text": "6. Skills with versions, a saved test input, and a \"test this skill\" run",
+          "level": 3
+        },
+        {
+          "id": "7-a-team-exported-as-a-folder-you-own",
+          "text": "7. A team exported as a folder you own",
+          "level": 3
+        },
+        {
+          "id": "8-one-page-per-bot-that-answers-what-can-start-this-employee-and-what-did-it-start",
+          "text": "8. One page per bot that answers \"what can start this employee, and what did it start\"",
+          "level": 3
+        },
+        {
+          "id": "9-the-hire-card-carries-what-the-decision-depends-on",
+          "text": "9. The hire card carries what the decision depends on",
+          "level": 3
+        },
+        {
+          "id": "10-task-custody-rules-only-the-assigner-may-cancel-and-nobody-reassigns-downward-without-saying-so",
+          "text": "10. Task custody rules: only the assigner may cancel, and nobody reassigns downward without saying so",
+          "level": 3
+        },
+        {
+          "id": "7-considered-and-rejected",
+          "text": "7. Considered and rejected",
+          "level": 2
+        },
+        {
+          "id": "8-licence-concerns",
+          "text": "8. Licence concerns",
+          "level": 2
+        },
+        {
+          "id": "9-what-i-could-not-verify",
+          "text": "9. What I could not verify",
+          "level": 2
+        },
+        {
+          "id": "10-skill-text-applied-per-agentsmd-keep-this-skill-current",
+          "text": "10. Skill text (applied, per AGENTS.md \"Keep this skill current\")",
+          "level": 2
+        },
+        {
+          "id": "sources",
+          "text": "Sources",
           "level": 2
         }
       ]
@@ -9120,6 +9310,141 @@
       ]
     },
     {
+      "id": "project/research/deep-dive-2026-12-14/ades",
+      "source": "docs/research/deep-dive-2026-12-14/ades.md",
+      "title": "Other open-source agent desktops: deep dive, 14 December 2026",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "ae9fc6d64452bef1a4caf7c106a5c96b29a789bd304b2b33e54087fb254b3003",
+      "headings": [
+        {
+          "id": "what-this-adds-to-the-13-december-file",
+          "text": "What this adds to the 13 December file",
+          "level": 2
+        },
+        {
+          "id": "settled-from-the-13-december-files-open-questions",
+          "text": "Settled from the 13 December file's open questions",
+          "level": 3
+        },
+        {
+          "id": "repositories-scanned",
+          "text": "Repositories scanned",
+          "level": 2
+        },
+        {
+          "id": "top-10-ranked-by-value",
+          "text": "Top 10, ranked by value",
+          "level": 2
+        },
+        {
+          "id": "1-a-finished-step-can-fall-back-to-running-mostly-in-retinue",
+          "text": "1. A finished step can fall back to \"running\" — mostly in Retinue",
+          "level": 3
+        },
+        {
+          "id": "2-worktree-file-stats-parse-gits-human-format-in-retinue",
+          "text": "2. Worktree file stats parse git's human format — in Retinue",
+          "level": 3
+        },
+        {
+          "id": "3-no-floor-on-the-agent-clis-version-so-a-rejected-cli-reads-as-a-failed-turn",
+          "text": "3. No floor on the agent CLI's version, so a rejected CLI reads as a failed turn",
+          "level": 3
+        },
+        {
+          "id": "4-the-windows-self-update-finish-after-the-app-quits-and-keep-the-owners-powershell-out-of-it",
+          "text": "4. The Windows self-update: finish after the app quits, and keep the owner's PowerShell out of it",
+          "level": 3
+        },
+        {
+          "id": "5-html-conversation-export-with-a-viewer",
+          "text": "5. HTML conversation export with a viewer",
+          "level": 3
+        },
+        {
+          "id": "6-edit-and-resend-the-last-owner-message",
+          "text": "6. Edit and resend the last owner message",
+          "level": 3
+        },
+        {
+          "id": "7-per-project-notification-mute-and-toasts-that-name-the-ask",
+          "text": "7. Per-project notification mute, and toasts that name the ask",
+          "level": 3
+        },
+        {
+          "id": "8-an-off-screen-agent-pointer-and-an-agents-here-board",
+          "text": "8. An off-screen agent pointer and an \"agents here\" board",
+          "level": 3
+        },
+        {
+          "id": "9-dictation-live-words-at-the-caret-send-while-dictating-a-cpu-only-model",
+          "text": "9. Dictation: live words at the caret, send while dictating, a CPU-only model",
+          "level": 3
+        },
+        {
+          "id": "10-an-empty-plan-update-wipes-the-plan-card",
+          "text": "10. An empty plan update wipes the plan card",
+          "level": 3
+        },
+        {
+          "id": "grouped-findings",
+          "text": "Grouped findings",
+          "level": 2
+        },
+        {
+          "id": "provider-clis-and-protocols",
+          "text": "Provider CLIs and protocols",
+          "level": 3
+        },
+        {
+          "id": "sessions-and-resume",
+          "text": "Sessions and resume",
+          "level": 3
+        },
+        {
+          "id": "worktrees-and-git",
+          "text": "Worktrees and git",
+          "level": 3
+        },
+        {
+          "id": "approvals-and-permissions",
+          "text": "Approvals and permissions",
+          "level": 3
+        },
+        {
+          "id": "notifications",
+          "text": "Notifications",
+          "level": 3
+        },
+        {
+          "id": "performance-and-memory",
+          "text": "Performance and memory",
+          "level": 3
+        },
+        {
+          "id": "windows-specific",
+          "text": "Windows-specific",
+          "level": 3
+        },
+        {
+          "id": "uiux",
+          "text": "UI/UX",
+          "level": 3
+        },
+        {
+          "id": "projects-reviewed-and-what-was-skipped",
+          "text": "Projects reviewed and what was skipped",
+          "level": 2
+        },
+        {
+          "id": "sources-and-limits",
+          "text": "Sources and limits",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "project/research/owner-requests-2026-11-14",
       "source": "docs/research/owner-requests-2026-11-14.md",
       "title": "Owner requests, 14 November 2026",
@@ -11899,6 +12224,161 @@
       ]
     },
     {
+      "id": "project/research/deep-dive-2026-12-14/t3code",
+      "source": "docs/research/deep-dive-2026-12-14/t3code.md",
+      "title": "T3 Code deep dive, 14 December 2026",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "4d3b25e7ac095b45f7d228ab74bd5d047767d3105e43350d495e2b298a8606db",
+      "headings": [
+        {
+          "id": "top-10-ranked-by-value-to-retinue",
+          "text": "Top 10, ranked by value to Retinue",
+          "level": 2
+        },
+        {
+          "id": "1-removing-a-worktree-on-windows-runs-git-worktree-remove---force-without-unlinking-junctions-first",
+          "text": "1. Removing a worktree on Windows runs git worktree remove --force without unlinking junctions first",
+          "level": 3
+        },
+        {
+          "id": "2-parallel-worktree-creation-has-no-lock-and-a-check-then-act-race",
+          "text": "2. Parallel worktree creation has no lock and a check-then-act race",
+          "level": 3
+        },
+        {
+          "id": "3-generated-commit-and-pr-text-reads-git-log-without---no-show-signature",
+          "text": "3. Generated commit and PR text reads git log without --no-show-signature",
+          "level": 3
+        },
+        {
+          "id": "4-a-failed-write-to-the-shared-codex-app-server-must-fail-pending-requests-at-once",
+          "text": "4. A failed write to the shared Codex app-server must fail pending requests at once",
+          "level": 3
+        },
+        {
+          "id": "5-windows-path-is-merged-once-at-start-so-a-cli-installed-or-moved-by-update-all-is-not-found-until-restart",
+          "text": "5. Windows PATH is merged once at start, so a CLI installed or moved by \"Update all\" is not found until restart",
+          "level": 3
+        },
+        {
+          "id": "6-idle-provider-processes-codex-is-released-after-30-s-claude-never",
+          "text": "6. Idle provider processes: Codex is released after 30 s, Claude never",
+          "level": 3
+        },
+        {
+          "id": "7-an-antigravity-sign-in-failure-must-not-outlive-the-sign-in-that-fixed-it",
+          "text": "7. An Antigravity sign-in failure must not outlive the sign-in that fixed it",
+          "level": 3
+        },
+        {
+          "id": "8-an-acp-provider-error-must-fail-the-turn-never-complete-it-empty-and-a-crashed-native-session-must-recover",
+          "text": "8. An ACP provider error must fail the turn, never complete it empty, and a crashed native session must recover",
+          "level": 3
+        },
+        {
+          "id": "9-the-antigravity-hold-must-not-kill-sub-agents-that-are-still-working",
+          "text": "9. The Antigravity hold must not kill sub-agents that are still working",
+          "level": 3
+        },
+        {
+          "id": "10-size-the-mcp-tool-schema-on-purpose-and-never-enumerate-every-model-inside-it",
+          "text": "10. Size the MCP tool schema on purpose, and never enumerate every model inside it",
+          "level": 3
+        },
+        {
+          "id": "what-t3-got-wrong-and-retinue-should-not-copy",
+          "text": "What T3 got wrong, and Retinue should not copy",
+          "level": 2
+        },
+        {
+          "id": "already-correct-in-retinue-verified-this-session-keep-it-that-way",
+          "text": "Already correct in Retinue (verified this session — keep it that way)",
+          "level": 2
+        },
+        {
+          "id": "full-table",
+          "text": "Full table",
+          "level": 2
+        },
+        {
+          "id": "provider-adapters-claude",
+          "text": "Provider adapters — Claude",
+          "level": 3
+        },
+        {
+          "id": "provider-adapters-codex",
+          "text": "Provider adapters — Codex",
+          "level": 3
+        },
+        {
+          "id": "provider-adapters-opencode",
+          "text": "Provider adapters — OpenCode",
+          "level": 3
+        },
+        {
+          "id": "provider-adapters-antigravity-agy",
+          "text": "Provider adapters — Antigravity (agy)",
+          "level": 3
+        },
+        {
+          "id": "provider-adapters-grok",
+          "text": "Provider adapters — Grok",
+          "level": 3
+        },
+        {
+          "id": "provider-adapters-acp-in-general",
+          "text": "Provider adapters — ACP in general",
+          "level": 3
+        },
+        {
+          "id": "process-lifecycle-and-reconnects",
+          "text": "Process lifecycle and reconnects",
+          "level": 3
+        },
+        {
+          "id": "performance",
+          "text": "Performance",
+          "level": 3
+        },
+        {
+          "id": "sessions-and-threads",
+          "text": "Sessions and threads",
+          "level": 3
+        },
+        {
+          "id": "git-and-worktrees",
+          "text": "Git and worktrees",
+          "level": 3
+        },
+        {
+          "id": "terminal",
+          "text": "Terminal",
+          "level": 3
+        },
+        {
+          "id": "ui-and-ux",
+          "text": "UI and UX",
+          "level": 3
+        },
+        {
+          "id": "settings",
+          "text": "Settings",
+          "level": 3
+        },
+        {
+          "id": "packaging-and-updates",
+          "text": "Packaging and updates",
+          "level": 3
+        },
+        {
+          "id": "sources-and-limits",
+          "text": "Sources and limits",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "project/research/t3code-watch/2026-12-13",
       "source": "docs/research/t3code-watch/2026-12-13.md",
       "title": "T3 Code watch, 13 December 2026",
@@ -14551,7 +15031,7 @@
       "title": "Release checklist",
       "section": "Operations",
       "status": "Operations",
-      "sha256": "37e61c3922bd8fd9163be567a4ce645fa70aab0cbb2d4ee791c3318b6a97f066",
+      "sha256": "9bc7e2f964cc87c443aad878c79532fe80d5d35f5fbe2183d3d13bd85c84b331",
       "headings": [
         {
           "id": "release-command",
