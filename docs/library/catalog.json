@@ -1,8 +1,8 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "14f00ae8",
-  "documentCount": 578,
+  "revision": "70aa9dd5",
+  "documentCount": 579,
   "assets": [
     {
       "source": "scripts/docs-library.mjs",
@@ -31872,6 +31872,61 @@
         {
           "id": "outside-agents-can-run-the-whole-app-off-by-default",
           "text": "Outside agents can run the whole app (off by default)",
+          "level": 2
+        },
+        {
+          "id": "fixes",
+          "text": "Fixes",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/releases/0.2.0-beta.25",
+      "source": "docs/releases/0.2.0-beta.25.md",
+      "title": "Retinue 0.2.0-beta.25",
+      "section": "Release notes",
+      "status": "Release note",
+      "sha256": "5fba1a8e044d31617c41fd8968bd387dc9a9d4d750e18a28280bc3401b060671",
+      "headings": [
+        {
+          "id": "a-quieter-conversation",
+          "text": "A quieter conversation",
+          "level": 2
+        },
+        {
+          "id": "edit-your-last-message",
+          "text": "Edit your last message",
+          "level": 2
+        },
+        {
+          "id": "mute-a-project",
+          "text": "Mute a project",
+          "level": 2
+        },
+        {
+          "id": "notifications-that-say-what-is-asked",
+          "text": "Notifications that say what is asked",
+          "level": 2
+        },
+        {
+          "id": "export-a-conversation-as-a-web-page",
+          "text": "Export a conversation as a web page",
+          "level": 2
+        },
+        {
+          "id": "hire-cards-say-more",
+          "text": "Hire cards say more",
+          "level": 2
+        },
+        {
+          "id": "when-an-employee-goes-quiet",
+          "text": "When an employee goes quiet",
+          "level": 2
+        },
+        {
+          "id": "clearer-rules-between-employees",
+          "text": "Clearer rules between employees",
           "level": 2
         },
         {
