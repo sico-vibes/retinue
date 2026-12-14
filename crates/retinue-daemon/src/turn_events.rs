@@ -166,6 +166,19 @@ pub(crate) const RESUMED_TURN_START_LIMIT: std::time::Duration = std::time::Dura
 /// The window once output has started. It is the same for every turn.
 pub(crate) const TURN_SILENCE_LIMIT: std::time::Duration = std::time::Duration::from_secs(300);
 
+/// The silence window that remains, measured in awake time. `tokio`'s timer
+/// counts sleep on Windows (`Instant` is `QueryPerformanceCounter`), so a wait
+/// can end having spent most of the window asleep; [`sleep_watch::awake_now`]
+/// leaves that out, and the leftover awake time is what must still elapse
+/// before a turn is called silent.
+pub(crate) fn silence_remaining(
+    limit: std::time::Duration,
+    last_progress: std::time::Duration,
+    awake_now: std::time::Duration,
+) -> std::time::Duration {
+    limit.saturating_sub(awake_now.saturating_sub(last_progress))
+}
+
 /// The start window for one forwarder. `first_turn` and `resumed_turn` are
 /// parameters so a test can stand in short durations for the real limits.
 pub(crate) fn start_limit(resumes_provider_session: bool, first_turn: std::time::Duration, resumed_turn: std::time::Duration) -> std::time::Duration {
@@ -281,13 +294,36 @@ pub(crate) async fn forward_events_with_timeouts(
     sid: String,
     provider: String,
     runtime_id: String,
-    mut rx: tokio::sync::mpsc::Receiver<AgentEvent>,
+    rx: tokio::sync::mpsc::Receiver<AgentEvent>,
     startup_no_progress_timeout: std::time::Duration,
     semantic_inactivity_timeout: std::time::Duration,
 ) {
+    forward_events_with_clock(
+        st, sid, provider, runtime_id, rx, startup_no_progress_timeout, semantic_inactivity_timeout,
+        sleep_watch::awake_now,
+    ).await;
+}
+
+/// The forwarder with its awake clock supplied, so a test can stand in for a
+/// sleep: [`sleep_watch::awake_now`] leaves sleep out, and the two timeout
+/// branches below only end a turn when that clock says the window really ran.
+// One argument more than the wrapper, only for the test clock.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn forward_events_with_clock<F>(
+    st: AppState,
+    sid: String,
+    provider: String,
+    runtime_id: String,
+    mut rx: tokio::sync::mpsc::Receiver<AgentEvent>,
+    startup_no_progress_timeout: std::time::Duration,
+    semantic_inactivity_timeout: std::time::Duration,
+    clock: F,
+) where
+    F: Fn() -> std::time::Duration + Send,
+{
     let gate = gate_for_session(&st, &sid).await;
     let mut watched_turn: Option<String> = None;
-    let mut last_semantic_progress = Instant::now();
+    let mut last_semantic_progress = clock();
     let mut saw_semantic_progress = false;
     let mut was_waiting = false;
     // Wave 13: tools that started and have not finished. A long command (a build,
@@ -322,13 +358,13 @@ pub(crate) async fn forward_events_with_timeouts(
         // While the user is being asked, the provider is legitimately idle:
         // neither window applies, and leaving that state restarts the window.
         let session_waiting = st.db.session_state(&sid).ok().flatten().as_deref() == Some("waiting_permission");
-        if session_waiting || was_waiting { last_semantic_progress = Instant::now(); }
+        if session_waiting || was_waiting { last_semantic_progress = clock(); }
         was_waiting = session_waiting;
         let active_turn = st.active_turns.lock().await.get(&sid).cloned();
         let received = if let Some(turn_id) = active_turn.as_ref() {
             if watched_turn.as_deref() != Some(turn_id.as_str()) {
                 watched_turn = Some(turn_id.clone());
-                last_semantic_progress = Instant::now();
+                last_semantic_progress = clock();
                 saw_semantic_progress = false;
                 open_tools.clear();
                 new_block = false;
@@ -340,7 +376,7 @@ pub(crate) async fn forward_events_with_timeouts(
             } else {
                 startup_no_progress_timeout
             };
-            let remaining = limit.saturating_sub(last_semantic_progress.elapsed());
+            let remaining = silence_remaining(limit, last_semantic_progress, clock());
             // While text waits to be flushed, wake at its window, whichever is
             // sooner, so a stream that pauses still reaches the window.
             let flush_in = match &delta_buffer {
@@ -362,8 +398,15 @@ pub(crate) async fn forward_events_with_timeouts(
                     flush_delta_buffer(&st, &sid, &mut delta_buffer).await;
                     let session_waiting = st.db.session_state(&sid).ok().flatten().as_deref() == Some("waiting_permission");
                     if session_waiting || was_waiting {
-                        last_semantic_progress = Instant::now();
+                        last_semantic_progress = clock();
                         was_waiting = session_waiting;
+                        continue;
+                    }
+                    // The wait can also end because the machine slept: tokio's
+                    // timer counts sleep on Windows while the awake clock does
+                    // not. Re-arm with the awake time still owed instead of
+                    // calling a suspended turn silent (OpenBot #30432).
+                    if !silence_remaining(limit, last_semantic_progress, clock()).is_zero() {
                         continue;
                     }
                     let active = {
@@ -511,7 +554,7 @@ pub(crate) async fn forward_events_with_timeouts(
                 | AgentEvent::PermissionRequested { .. }
         ) {
             saw_semantic_progress = true;
-            last_semantic_progress = Instant::now();
+            last_semantic_progress = clock();
         }
         let turn = st.active_turns.lock().await.get(&sid).cloned();
         let (ty, payload) = match ev {

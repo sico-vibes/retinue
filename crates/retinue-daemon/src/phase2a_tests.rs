@@ -3052,6 +3052,46 @@ async fn watchdogs_expire_both_progress_windows_close_sessions_and_release_turns
         assert!(st.sessions.lock().await.contains_key(sid));
     }
 }
+// 13 December 2026 (ADE watch item 2, OpenBot #30432): on Windows tokio's timer
+// counts sleep while the awake clock does not, so a laptop that suspends during
+// a turn used to wake with its silence window already gone. The injected awake
+// clock stands in for the suspend; real time still drives tokio's timer.
+#[tokio::test]
+async fn a_turn_that_slept_through_its_silence_window_is_not_ended_as_silent(){
+    let(st,mut events)=state();
+    let(sid,turn)=("sleepy-turn","sleepy-turn-id");
+    st.db.create_session(sid,"rt-test","codex",".","Sleepy").unwrap();
+    st.db.create_turn(turn,sid).unwrap();
+    st.db.update_session_state(sid,"working").unwrap();
+    st.active_turns.lock().await.insert(sid.into(),turn.into());
+    let adapter=Arc::new(LifecycleAdapter{reject_resume:false,allow_resume:true,resume_calls:Default::default(),new_calls:Default::default(),close_calls:Default::default()});
+    let handle=SessionHandle{session_id:sid.into(),provider_session_id:"native".into(),capabilities:retinue_agent_core::AgentCapabilities::default()};
+    let runtime=RuntimeSpec{runtime_id:"rt-test".into(),provider:"codex".into(),executable:PathBuf::from("fake"),args:vec![],cwd:None};
+    st.sessions.lock().await.insert(sid.into(),ActiveSession{handle,runtime,adapter:adapter.clone(),launch_approval_mode:ApprovalMode::Ask});
+    let(tx,rx)=tokio::sync::mpsc::channel(8);
+    let clock=Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let clock_for_task=clock.clone();
+    let task=tokio::spawn(forward_events_with_clock(st.clone(),sid.into(),"codex".into(),"rt-test".into(),rx,std::time::Duration::from_millis(100),std::time::Duration::from_millis(100),move||std::time::Duration::from_millis(clock_for_task.load(std::sync::atomic::Ordering::SeqCst))));
+    tx.send(AgentEvent::AssistantDelta{text:"progress".into()}).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    // The real wait passes its window, but only 10 ms of it was awake: sleep.
+    clock.store(10,std::sync::atomic::Ordering::SeqCst);
+    tokio::time::sleep(std::time::Duration::from_millis(180)).await;
+    assert_eq!(st.db.turn_failure_class(turn).unwrap(),None,"a suspended turn is not silent");
+    assert!(st.active_turns.lock().await.contains_key(sid));
+    assert_eq!(adapter.close_calls.load(std::sync::atomic::Ordering::SeqCst),0);
+    // Real silence now: the awake clock passes the limit and the turn ends.
+    clock.store(150,std::sync::atomic::Ordering::SeqCst);
+    let mut failure=None;
+    while failure.is_none(){
+        let event=tokio::time::timeout(std::time::Duration::from_secs(2),events.recv()).await.unwrap().unwrap();
+        if event.event_type=="turn.error"{failure=Some(event);}
+    }
+    assert_eq!(failure.unwrap().payload["failureClass"],"timeout");
+    assert_eq!(adapter.close_calls.load(std::sync::atomic::Ordering::SeqCst),1);
+    drop(tx);
+    task.await.unwrap();
+}
 // P-03 (10 December 2026): with no turn running the forwarder sleeps on its
 // channel and the turn-admission wake instead of polling every 100 ms. A turn
 // admitted with the provider silent must still start the startup window, and a
