@@ -1,8 +1,8 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "086d030f",
-  "documentCount": 557,
+  "revision": "881353a9",
+  "documentCount": 569,
   "assets": [
     {
       "source": "scripts/docs-library.mjs",
@@ -4121,7 +4121,7 @@
       "title": "Amicro loaders",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "cff4701c344629c960f0bb3c8a27f2b351b928c13de4de00fec72737b9130dde",
+      "sha256": "68d36aa3ec3ad6ede71c1e88d9d83a7f0963013d1b2d4a71da60b68322c9a385",
       "headings": []
     },
     {
@@ -5183,6 +5183,61 @@
       ]
     },
     {
+      "id": "project/research/edge-cases-2026-12-13/results-4",
+      "source": "docs/research/edge-cases-2026-12-13/results-4.md",
+      "title": "Edge-case results, runner 4 (cases 31 to 40), 13 December 2026",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "33d0d889b4b1620e29e40cbd631cbaceea16be7d1e49ca4539dc575731449027",
+      "headings": [
+        {
+          "id": "results",
+          "text": "Results",
+          "level": 2
+        },
+        {
+          "id": "problems-found",
+          "text": "Problems found",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/edge-cases-2026-12-13/cases",
+      "source": "docs/research/edge-cases-2026-12-13/cases.md",
+      "title": "Edge-case run, 13 December 2026",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "422b7ee53b0d4e7f387a55a4b61a68373ef913b69ab9bbc372bf11aebb684491",
+      "headings": [
+        {
+          "id": "a-start-and-first-reply-runner-1",
+          "text": "A. Start and first reply (runner 1)",
+          "level": 2
+        },
+        {
+          "id": "b-titles-and-conversation-housekeeping-runner-2",
+          "text": "B. Titles and conversation housekeeping (runner 2)",
+          "level": 2
+        },
+        {
+          "id": "c-tools-plans-and-approvals-runner-3",
+          "text": "C. Tools, plans and approvals (runner 3)",
+          "level": 2
+        },
+        {
+          "id": "d-limits-errors-and-recovery-runner-4",
+          "text": "D. Limits, errors and recovery (runner 4)",
+          "level": 2
+        },
+        {
+          "id": "e-longer-use-and-memory-runner-5",
+          "text": "E. Longer use and memory (runner 5)",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "project/research/prior-art/features-retinue-lacks",
       "source": "docs/research/prior-art/features-retinue-lacks.md",
       "title": "Features Retinue lacks",
@@ -5253,6 +5308,136 @@
         {
           "id": "the-two-ideas-deliberately-left-out",
           "text": "The two ideas deliberately left out",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/edge-cases-2026-12-13/fn-results-4",
+      "source": "docs/research/edge-cases-2026-12-13/fn-results-4.md",
+      "title": "Function results 4: bots and approvals (cases 29 to 34)",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "7bad862e8bc0e230dd7dd5e88562e0b87372ea3aa77a50bd6e081a3ec7bfe3e6",
+      "headings": [
+        {
+          "id": "case-29-createbot-pass",
+          "text": "Case 29: create_bot (PASS)",
+          "level": 2
+        },
+        {
+          "id": "case-30-updatebot-rename-pass",
+          "text": "Case 30: update_bot rename (PASS)",
+          "level": 2
+        },
+        {
+          "id": "case-31-updatebot-with-an-unknown-model-fail",
+          "text": "Case 31: update_bot with an unknown model (FAIL)",
+          "level": 2
+        },
+        {
+          "id": "case-32-updatebot-with-an-unlisted-effort-fail",
+          "text": "Case 32: update_bot with an unlisted effort (FAIL)",
+          "level": 2
+        },
+        {
+          "id": "case-33-approval-appears-for-a-read-only-command-unclear",
+          "text": "Case 33: approval appears for a read-only command (UNCLEAR)",
+          "level": 2
+        },
+        {
+          "id": "case-34-deny-unclear",
+          "text": "Case 34: deny (UNCLEAR)",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/edge-cases-2026-12-13/fn-summary",
+      "source": "docs/research/edge-cases-2026-12-13/fn-summary.md",
+      "title": "Function tests, 13 December 2026: summary",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "7e7838d4e6ffefbbeb2c6daf0fcb15f2c0360ceec915d88febbb7e6797f2974e",
+      "headings": [
+        {
+          "id": "failures",
+          "text": "Failures",
+          "level": 2
+        },
+        {
+          "id": "defects-seen-during-passing-cases",
+          "text": "Defects seen during passing cases",
+          "level": 2
+        },
+        {
+          "id": "not-exercised",
+          "text": "Not exercised",
+          "level": 2
+        },
+        {
+          "id": "left-in-place",
+          "text": "Left in place",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/edge-cases-2026-12-13/fn-results-5",
+      "source": "docs/research/edge-cases-2026-12-13/fn-results-5.md",
+      "title": "Function tests, section E (cases 35 to 42), 13 December 2026",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "35400733720cd50b7cf249c8c3efa5062348bb399625b1be4272c1db9a110553",
+      "headings": [
+        {
+          "id": "35-sendmessage-to-a-bot-id-that-does-not-exist-pass",
+          "text": "35. send_message to a bot id that does not exist: PASS",
+          "level": 2
+        },
+        {
+          "id": "36-sendmessage-with-empty-text-and-spaces-only-text-pass",
+          "text": "36. send_message with empty text, and spaces-only text: PASS",
+          "level": 2
+        },
+        {
+          "id": "37-sendmessage-with-a-session-id-that-does-not-exist-pass",
+          "text": "37. send_message with a session id that does not exist: PASS",
+          "level": 2
+        },
+        {
+          "id": "38-readconversation-steer-stopturn-turnmetrics-getplan-with-a-missing-session-id-pass-with-a-note",
+          "text": "38. read_conversation, steer, stop_turn, turn_metrics, get_plan with a missing session id: PASS (with a note)",
+          "level": 2
+        },
+        {
+          "id": "39-sendmessage-with-whenlimitresets-true-on-a-conversation-not-waiting-for-a-limit-pass",
+          "text": "39. send_message with whenLimitResets true on a conversation not waiting for a limit: PASS",
+          "level": 2
+        },
+        {
+          "id": "40-answerapproval-with-an-approval-id-that-does-not-exist-pass",
+          "text": "40. answer_approval with an approval id that does not exist: PASS",
+          "level": 2
+        },
+        {
+          "id": "41-sendmessage-with-about-200000-characters-unclear",
+          "text": "41. send_message with about 200,000 characters: UNCLEAR",
+          "level": 2
+        },
+        {
+          "id": "42-sendmessage-with-unusual-characters-pass",
+          "text": "42. send_message with unusual characters: PASS",
+          "level": 2
+        },
+        {
+          "id": "counts",
+          "text": "Counts",
+          "level": 2
+        },
+        {
+          "id": "defects-and-notes",
+          "text": "Defects and notes",
           "level": 2
         }
       ]
@@ -9635,6 +9820,51 @@
       ]
     },
     {
+      "id": "project/research/edge-cases-2026-12-13/results-1",
+      "source": "docs/research/edge-cases-2026-12-13/results-1.md",
+      "title": "Results, runner 1 (cases 1 to 10, section A)",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "d4965e006490d2729cc9f5437b1a48a3a1b3d9a0f77a5debc02adf53cfbf2a92",
+      "headings": [
+        {
+          "id": "problems-found",
+          "text": "Problems found",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/edge-cases-2026-12-13/results-2",
+      "source": "docs/research/edge-cases-2026-12-13/results-2.md",
+      "title": "Results, runner 2 (cases 11 to 20, section B)",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "182d9b17994ba48ae7c784812ae69413290c61982b8b8233e0b74ae0cc5ade5d",
+      "headings": [
+        {
+          "id": "problems-and-observations",
+          "text": "Problems and observations",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/edge-cases-2026-12-13/results-3",
+      "source": "docs/research/edge-cases-2026-12-13/results-3.md",
+      "title": "Results, runner 3 (cases 21 to 30, section C)",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "fb2a9d7601460bf28d22ea270d9348ad80b9eb3b4e351cb6499564e07a74737b",
+      "headings": [
+        {
+          "id": "problems-and-observations",
+          "text": "Problems and observations",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "repository/README",
       "source": "README.md",
       "title": "Retinue",
@@ -10344,6 +10574,246 @@
         {
           "id": "library-work-records",
           "text": "Library work records",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/edge-cases-2026-12-13/functions",
+      "source": "docs/research/edge-cases-2026-12-13/functions.md",
+      "title": "Retinue function tests, 13 December 2026",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "525591840acb684f5985256063e0da2f81cd8b88735034c8dd2bbede09520415",
+      "headings": [
+        {
+          "id": "runner-rules",
+          "text": "Runner rules",
+          "level": 2
+        },
+        {
+          "id": "a-reading-the-state-results-go-to-fn-results-1md",
+          "text": "A. Reading the state (results go to fn-results-1.md)",
+          "level": 2
+        },
+        {
+          "id": "b-a-conversations-life-results-go-to-fn-results-2md",
+          "text": "B. A conversation's life (results go to fn-results-2.md)",
+          "level": 2
+        },
+        {
+          "id": "c-plans-worktrees-and-waiting-results-go-to-fn-results-3md",
+          "text": "C. Plans, worktrees and waiting (results go to fn-results-3.md)",
+          "level": 2
+        },
+        {
+          "id": "d-bots-results-go-to-fn-results-4md",
+          "text": "D. Bots (results go to fn-results-4.md)",
+          "level": 2
+        },
+        {
+          "id": "e-refusals-and-errors-results-go-to-fn-results-5md",
+          "text": "E. Refusals and errors (results go to fn-results-5.md)",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/edge-cases-2026-12-13/fn-results-3",
+      "source": "docs/research/edge-cases-2026-12-13/fn-results-3.md",
+      "title": "Retinue function tests, cases 21 to 28 (fn-results-3)",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "2a52ec3460f277552ac86f5185f22ee8863f38ba8f4debba850fa66159b41cc7",
+      "headings": [
+        {
+          "id": "case-21-plan-pass",
+          "text": "Case 21: Plan (PASS)",
+          "level": 2
+        },
+        {
+          "id": "case-22-getplan-with-no-plan-pass",
+          "text": "Case 22: get_plan with no plan (PASS)",
+          "level": 2
+        },
+        {
+          "id": "case-23-worktree-conversation-pass",
+          "text": "Case 23: worktree conversation (PASS)",
+          "level": 2
+        },
+        {
+          "id": "case-24-worktreestatus-with-no-copy-pass-wording-note",
+          "text": "Case 24: worktree_status with no copy (PASS, wording note)",
+          "level": 2
+        },
+        {
+          "id": "case-25-waitforany-pass",
+          "text": "Case 25: wait_for_any (PASS)",
+          "level": 2
+        },
+        {
+          "id": "case-26-continuewhendone-on-a-running-turn-unclear",
+          "text": "Case 26: continue_when_done on a running turn (UNCLEAR)",
+          "level": 2
+        },
+        {
+          "id": "case-27-fanout-pass",
+          "text": "Case 27: fan_out (PASS)",
+          "level": 2
+        },
+        {
+          "id": "case-28-turnmetrics-counts-tool-calls-pass",
+          "text": "Case 28: turn_metrics counts tool calls (PASS)",
+          "level": 2
+        },
+        {
+          "id": "defects-noticed-on-the-way",
+          "text": "Defects noticed on the way",
+          "level": 2
+        },
+        {
+          "id": "conversations-left-in-place",
+          "text": "Conversations left in place",
+          "level": 2
+        },
+        {
+          "id": "summary",
+          "text": "Summary",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/edge-cases-2026-12-13/fn-results-2",
+      "source": "docs/research/edge-cases-2026-12-13/fn-results-2.md",
+      "title": "Retinue function tests, cases 9 to 20 (B: a conversation's life)",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "a9645e79312a65e0676e2c4dfa55968178836afebf156e47a7c4529b38649bdb",
+      "headings": [
+        {
+          "id": "case-9-start-pass",
+          "text": "Case 9: Start (PASS)",
+          "level": 2
+        },
+        {
+          "id": "case-10-first-reply-time-unclear",
+          "text": "Case 10: First reply time (UNCLEAR)",
+          "level": 2
+        },
+        {
+          "id": "case-11-transcript-pass",
+          "text": "Case 11: Transcript (PASS)",
+          "level": 2
+        },
+        {
+          "id": "case-12-title-unclear",
+          "text": "Case 12: Title (UNCLEAR)",
+          "level": 2
+        },
+        {
+          "id": "case-13-continue-pass",
+          "text": "Case 13: Continue (PASS)",
+          "level": 2
+        },
+        {
+          "id": "case-14-busy-send-queues-pass",
+          "text": "Case 14: Busy send queues (PASS)",
+          "level": 2
+        },
+        {
+          "id": "case-15-two-queued-pass",
+          "text": "Case 15: Two queued (PASS)",
+          "level": 2
+        },
+        {
+          "id": "case-16-stop-pass",
+          "text": "Case 16: Stop (PASS)",
+          "level": 2
+        },
+        {
+          "id": "case-17-stop-when-idle-unclear",
+          "text": "Case 17: Stop when idle (UNCLEAR)",
+          "level": 2
+        },
+        {
+          "id": "case-18-steer-pass",
+          "text": "Case 18: Steer (PASS)",
+          "level": 2
+        },
+        {
+          "id": "case-19-steer-when-idle-pass",
+          "text": "Case 19: Steer when idle (PASS)",
+          "level": 2
+        },
+        {
+          "id": "case-20-after-a-stop-send-again-pass",
+          "text": "Case 20: After a stop, send again (PASS)",
+          "level": 2
+        },
+        {
+          "id": "notes-for-the-owner",
+          "text": "Notes for the owner",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/edge-cases-2026-12-13/fn-results-1",
+      "source": "docs/research/edge-cases-2026-12-13/fn-results-1.md",
+      "title": "Retinue function tests, section A (cases 1 to 8), 13 December 2026",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "330b3da169b7e24f4809baf95dfff448eb6de93d8449a20dadeafa1b5f35e554",
+      "headings": [
+        {
+          "id": "case-1-getstatus-pass",
+          "text": "Case 1: get_status. PASS",
+          "level": 2
+        },
+        {
+          "id": "case-2-listbots-against-listruntimes-fail",
+          "text": "Case 2: list_bots against list_runtimes. FAIL",
+          "level": 2
+        },
+        {
+          "id": "case-3-listruntimes-pass",
+          "text": "Case 3: list_runtimes. PASS",
+          "level": 2
+        },
+        {
+          "id": "case-4-listprojects-pass",
+          "text": "Case 4: list_projects. PASS",
+          "level": 2
+        },
+        {
+          "id": "case-5-listconversations-unclear",
+          "text": "Case 5: list_conversations. UNCLEAR",
+          "level": 2
+        },
+        {
+          "id": "case-6-listpresets-and-uiguide-pass",
+          "text": "Case 6: list_presets and ui_guide. PASS",
+          "level": 2
+        },
+        {
+          "id": "case-7-listapprovals-and-pendingapprovals-pass",
+          "text": "Case 7: list_approvals and pendingApprovals. PASS",
+          "level": 2
+        },
+        {
+          "id": "case-8-listmachines-and-diagnosemachines-pass",
+          "text": "Case 8: list_machines and diagnose_machines. PASS",
+          "level": 2
+        },
+        {
+          "id": "counts",
+          "text": "Counts",
+          "level": 2
+        },
+        {
+          "id": "one-line-per-fail-and-unclear",
+          "text": "One line per FAIL and UNCLEAR",
           "level": 2
         }
       ]
