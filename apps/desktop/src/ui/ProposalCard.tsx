@@ -118,6 +118,11 @@ export function ProposalCard({ request, managerName = 'The CEO', projects, runti
   const assigning = kind === 'task' && !opening && !issue
   const groupId = text(draft.groupId)
   const hireGroup = hiring ? siblings.filter((item) => item.proposal?.kind === 'hire') : []
+  // What a hire runs on (Paperclip's hire payload, 14 December 2026): an existing employee keeps its own coding agent and
+  // model; one made from a preset starts on the CEO's, unless the card was edited to name another.
+  const hireSource = hiring ? (text(draft.agentId) ? agents.find((agent) => agent.id === text(draft.agentId)) : agents.find((agent) => agent.systemRole === 'manager')) : undefined
+  const hireRuntime = hiring ? runtimes.find((item) => item.id === (text(draft.runtimeId) || hireSource?.runtimeId)) : undefined
+  const hireModel = hiring ? text(draft.model) || hireSource?.model || '' : ''
   const taskGroup = assigning ? siblings.filter((item) => item.proposal?.kind === 'task') : []
   const { title, Icon } = updating
     ? { title: kind === 'bot' ? 'Update an employee' : 'Update a project', Icon: Pencil }
@@ -213,6 +218,8 @@ export function ProposalCard({ request, managerName = 'The CEO', projects, runti
           <strong>{text(draft.nickname) || text(draft.botName) || 'An employee'}</strong>
           <span>{[text(draft.role), text(draft.projectName) ? `into ${text(draft.projectName)}` : ''].filter(Boolean).join(' · ')}</span>
           {text(draft.reason) && <p>{text(draft.reason)}</p>}
+          {hireRuntime && <span className="proposal-hire-fact">Runs on {providerBrand(hireRuntime.provider).name}{hireModel ? ` · ${hireModel}` : ''}{!text(draft.agentId) && !text(draft.runtimeId) ? ', like the CEO' : ''}</span>}
+          {text(draft.firstTask) && <span className="proposal-hire-fact">First task: {text(draft.firstTask)}</span>}
         </div>
       </div>}
       {hiring && hireGroup.length > 0 && <p className="proposal-hint">{hireGroup.length} more {hireGroup.length === 1 ? 'candidate is' : 'candidates are'} waiting after this one.</p>}

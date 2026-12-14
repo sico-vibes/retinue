@@ -11,7 +11,7 @@ export function WorkTimer({ since }: { since: string }) {
 }
 
 /** Messages a Bot relayed into the conversation; they are not the owner's prompt (same filter as App's ownerUserCount). */
-const RELAY_KINDS = new Set(['blob_reply', 'blob_update', 'blob_message', 'delegation', 'auto_retry'])
+const RELAY_KINDS = new Set(['blob_reply', 'blob_update', 'blob_message', 'delegation', 'auto_retry', 'empty_turn_continuation'])
 
 const stamp = (value: unknown): number | null => {
   if (typeof value !== 'string') return null

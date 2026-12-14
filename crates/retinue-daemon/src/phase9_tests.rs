@@ -155,7 +155,7 @@ async fn the_ceo_proposes_hires_as_one_group_and_approval_hires() {
     let solo = st.db.agent_create(&json!({"name":"Solo","runtimeId":"rt-test"})).unwrap().0["id"].as_str().unwrap().to_owned();
     let text = call_tool(&st, "ceo-main", "propose_hires", json!({"project":project,"candidates":[
         {"preset":"ada","reason":"Already working here"},
-        {"preset":"wolfie","reason":"The interface needs building"},
+        {"preset":"wolfie","reason":"The interface needs building","firstTask":"Build the settings page"},
         {"bot":"Solo","reason":"Already on the payroll"}
     ]})).await;
     assert_ne!(text["isError"], true, "{text}");
@@ -172,6 +172,9 @@ async fn the_ceo_proposes_hires_as_one_group_and_approval_hires() {
     assert_eq!(wolfie["payload"]["projectId"], project.as_str());
     assert_eq!(wolfie["payload"]["projectName"], "Team");
     assert_eq!(wolfie["payload"]["nickname"], "Wolfie");
+    // 14 December 2026: the first task rides on the card, and the approval still applies with it.
+    assert_eq!(wolfie["payload"]["firstTask"], "Build the settings page");
+    assert!(named["payload"].get("firstTask").is_none(), "no first task, no field");
     assert_eq!(wolfie["payload"]["role"], "Frontend engineer");
     assert_eq!(wolfie["payload"]["portrait"], "char-wolfgang-amadeus-mozart");
     assert_eq!(wolfie["payload"]["photo"], "photo-31");
