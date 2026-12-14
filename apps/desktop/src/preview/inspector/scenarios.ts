@@ -84,6 +84,7 @@ export const GROUPS: Group[] = [
     scene('thinking-line', 'The thinking line, live', 'npm test -- export', 'Turned on with ?thinking (Settings › Messages); one quiet line above the work.', { url: '/?scene=thinking-line&thinking' }),
     scene('thinking-line-done', 'The thinking line, settled', 'Thought for 12 s', 'One “Thought for N s” line above the summary once the turn ends; it opens to every thought.', { url: '/?scene=thinking-line-done&thinking' }),
     scene('step-lines', 'Step lines', 'Edited', 'Each step: a bold verb, the target in mono, an edit’s +/− size and its time. Open the summary.', { url: '/?scene=step-lines&activity' }),
+    scene('step-lines-long', 'A long turn, five rows each', 'Twelve files edited'),
     scene('step-approval', 'An approval in its step', 'Waiting for you', 'The edit’s line and diff in place, Always allow, Deny / Allow.', { url: '/?scene=step-approval&activity' }),
     scene('plan-pinned', 'The plan above the composer', 'Current step', 'While the turn runs: cells, “Current step · 3 of 5”, the list on a click.', { url: '/?scene=plan-pinned&activity' }),
     scene('notices', 'Every notice', 'And a normal reply', 'Limits, context resets, images, a pull request, retries, setup scripts and a restored copy.'),
