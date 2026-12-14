@@ -38,8 +38,11 @@ export function messageExcerpt(value: string, limit = 160) {
  * them (retry lives in the message's right-click menu). `compact` is the
  * companion's smaller size; quote and react appear only when they are given.
  */
-export function MessageActions({ text, time, reactions = [], canReply = true, compact = false, onReply, onToggleReaction, onError }: {
+export function MessageActions({ text, time, reactions = [], canReply = true, compact = false, onReply, onEdit, editLabel = 'Edit and resend', onToggleReaction, onError }: {
   text: string
+  /** Your latest message only: put it back in the composer (stopping its turn first when one is running). */
+  onEdit?: () => void
+  editLabel?: string
   /** Local time of the message, shown beside the buttons on hover. */
   time?: string
   reactions?: string[]
@@ -124,6 +127,7 @@ export function MessageActions({ text, time, reactions = [], canReply = true, co
   const iconSize = compact ? 13 : 15
   return <div ref={rootRef} className={`message-actions${open ? ' open' : ''}${compact ? ' compact' : ''}`} role="toolbar" aria-label="Message actions">
     <button type="button" className={`message-action-button${copied ? ' copied' : ''}`} aria-label={copied ? 'Copied' : 'Copy message text'} title={copied ? 'Copied' : 'Copy'} disabled={!text} onClick={copy}>{copied ? <Check size={iconSize} aria-hidden="true" /> : <Copy size={iconSize - 1} aria-hidden="true" />}</button>
+    {onEdit && <button type="button" className="message-action-button" aria-label={editLabel} title={editLabel} disabled={!text} onClick={onEdit}><SquarePen size={iconSize - 1} aria-hidden="true" /></button>}
     {onReply && <button type="button" className="message-action-button" aria-label={canReply ? 'Quote message' : 'This message cannot be quoted'} title={canReply ? 'Quote' : 'Message text is unavailable'} disabled={!canReply} onClick={onReply}><CornerUpLeft size={iconSize} aria-hidden="true" /></button>}
     {onToggleReaction && <div className="message-reaction-anchor">
       <button ref={triggerRef} type="button" className="message-action-button" aria-label="React to message" title="React" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((value) => !value)}>

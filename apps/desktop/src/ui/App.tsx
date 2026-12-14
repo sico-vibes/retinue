@@ -92,7 +92,8 @@ import { ProviderLogo, RuntimeMark } from './providerBrand'
 import { useClock } from './useClock'
 import { useDialogAccessibility, useDialogEntered } from './dialogFocus'
 import { initialiseSeen, isUnread, markSeen, unreadNeedsApproval, type SeenSessions } from './sessionSeen'
-import { notificationAllowed, notificationForTransition } from './notificationTransitions'
+import { describeAsk, notificationAllowed, notificationForTransition } from './notificationTransitions'
+import { MUTED_PROJECTS_SETTING, isProjectMuted, muteUntil, normalizeMutedProjects, withMute, type MuteChoice, type MutedProjects } from './projectMute'
 import { presentedSessionState } from './sessionOutcome'
 import { flashMainWindow, sendDesktopNotification } from '../desktopIntegrations'
 import { invokeNative, listenNative } from '../transport/nativeBridge'
@@ -455,6 +456,7 @@ export function App() {
   const seenLoaded = useRef(false)
   const [notificationsEnabled, setNotificationsEnabled] = useState(true)
   const [notificationSettingLoaded, setNotificationSettingLoaded] = useState(false)
+  const [mutedProjects, setMutedProjects] = useState<MutedProjects>({})
   const notificationStates = useRef<Map<string, string>>(new Map())
   const notificationStatesBooted = useRef(false)
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null)
@@ -721,6 +723,7 @@ export function App() {
       if (!active) return
       const values = result.settings && typeof result.settings === 'object' ? result.settings as Record<string, unknown> : result
       setNotificationsEnabled(values['notifications.enabled'] !== false)
+      setMutedProjects(normalizeMutedProjects(values[MUTED_PROJECTS_SETTING]))
       setNotificationSettingLoaded(true)
     }).catch(() => { if (active) setNotificationSettingLoaded(true) })
     let unlisten: (() => void) | undefined
@@ -817,6 +820,7 @@ export function App() {
   // Remember every conversation's blob, so a removed id can still be traced to its owner.
   for (const session of sessions) sessionOwnersRef.current.set(session.id, session.agentId ?? null)
   const sessionMessages = selectedSession?.messages ?? selectedSession?.turns?.flatMap((turn) => Array.isArray(turn.messages) ? turn.messages : []) ?? selectedSession?.events ?? []
+  const lastUserMessageId = (() => { for (let index = sessionMessages.length - 1; index >= 0; index -= 1) { const item = sessionMessages[index] as Record<string, unknown>; if (item?.role === 'user') return typeof item.id === 'string' ? item.id : null } return null })()
   /**
    * The page before the oldest message the window holds, when the daemon said
    * there is one (December 2026, after T3 Code numbers 48472 and 48506). One
@@ -989,12 +993,20 @@ export function App() {
       if (!notification || mainAttention) continue
       const agent = agents.find((item) => item.id === session.agentId)
       if (!notificationAllowed(agent?.notificationLevel, notification.state)) continue
+      if (isProjectMuted(mutedProjects, typeof session.projectId === 'string' ? session.projectId : null)) continue
       const name = agent?.name ?? labelize(session.provider, entityNoun(themeStyle(), { capital: true }))
       const title = formatUnknownSafe(session.title, 'Conversation')
-      if (notificationsEnabled) void sendDesktopNotification(name, notification.body(title)).catch(() => undefined)
+      const ask = notification.state === 'approval' ? describeAsk((snapshot?.permissions ?? []).find((permission) => permission.sessionId === session.id)) : undefined
+      if (notificationsEnabled) void sendDesktopNotification(name, notification.body(title, ask)).catch(() => undefined)
       if (notification.state === 'approval') void flashMainWindow().catch(() => undefined)
     }
-  }, [snapshot, sessions, agents, companion, notificationSettingLoaded, notificationsEnabled, mainAttention])
+  }, [snapshot, sessions, agents, companion, notificationSettingLoaded, notificationsEnabled, mainAttention, mutedProjects])
+  const muteProject = (projectId: string, choice: MuteChoice | null) => {
+    const next = withMute(mutedProjects, projectId, choice ? muteUntil(choice) : null)
+    const previous = mutedProjects
+    setMutedProjects(next)
+    void rpc('settings.set', { key: MUTED_PROJECTS_SETTING, value: next }).catch((reason) => { setMutedProjects(previous); setError(`Could not change this project's notifications. ${messageOf(reason)}`) })
+  }
   const unreadSessionIds = new Set(sessions.filter((session) => isUnread(session, seenSessions) && !(mainAttention && session.id === selectedSession?.id)).map((session) => session.id))
   const approvalSessionIds = useMemo(() => new Set([
     ...sessions.filter((session) => unreadNeedsApproval(session, seenSessions)).map((session) => session.id),
@@ -2501,6 +2513,29 @@ export function App() {
     }).then(refresh).catch(() => undefined)
   }
 
+  /** Edit and resend: the latest owner message goes back in the composer. A running turn is stopped first, so the edited text replaces the answer in progress rather than queueing behind it. The agent still remembers the earlier text: this is a new prompt, not a rewrite of history. */
+  const [editingLast, setEditingLast] = useState<{ sessionId: string; stopped: boolean } | null>(null)
+  const editLastMessage = async (message: Record<string, unknown>) => {
+    if (!selectedSession || sideSession) return
+    const prompt = promptForRetry(message)
+    if (!prompt.text) return
+    const session = selectedSession
+    const running = ['working', 'starting', 'waiting_permission'].includes(session.state ?? '')
+    if (running) {
+      if (!(await runStop(session.id))) return // runStop has already said why; the message stays where it was.
+    }
+    setComposer(prompt.text)
+    setConversationRefs(prompt.references)
+    clearAttachments()
+    replyTargetRef.current = prompt.replyTo
+    setReplyTarget(prompt.replyTo)
+    setEditingLast({ sessionId: session.id, stopped: running })
+    requestAnimationFrame(() => composerRef.current?.focus())
+  }
+  useEffect(() => { if (editingLast && selectedSession?.id !== editingLast.sessionId) setEditingLast(null) }, [selectedSession?.id, editingLast])
+  const editingFromMessage = useRef<string | null>(null)
+  useEffect(() => { if (!editingLast) { editingFromMessage.current = null; return } if (editingFromMessage.current === null) { editingFromMessage.current = lastUserMessageId ?? ''; return } if (lastUserMessageId !== editingFromMessage.current) setEditingLast(null) }, [editingLast, lastUserMessageId])
+
   const openUserMessageMenu = (event: ReactMouseEvent<HTMLElement>, message: Record<string, unknown>) => {
     if (!experiments.messageActions || sideSession || message.role !== 'user' || !selectedSession || typeof message.id !== 'string') return
     const prompt = promptForRetry(message)
@@ -3218,7 +3253,7 @@ ${fileReferenceText(sentFile)}` : typed
   const renameProject = (project: Project) => setTextPrompt({ title: 'Rename project', label: 'Project name', value: project.name, confirmLabel: 'Rename', onSubmit: async (name) => { await projectAction('project.update', { projectId: project.id, name }) } })
   const changeProjectFolder = (project: Project) => void openProjectFolder().then((path) => { if (path) void projectAction('project.update', { projectId: project.id, path }) })
   /** Phase 1A: projects are managed where their conversations are listed, inside each bot. */
-  const conversationProjectActions: ProjectActions = { onOpenProjectSettings: setProjectSettings, onCreateProject: openNewProject, onImportProject: createProject, onRenameProject: renameProject, onChangeProjectFolder: changeProjectFolder, onDeleteProject: setProjectDelete, onSetProjectIcon: (project, icon) => void setProjectIcon(project, icon) }
+  const conversationProjectActions: ProjectActions = { projectMute: (project) => isProjectMuted(mutedProjects, project.id) ? mutedProjects[project.id] : undefined, onMuteProject: (project, choice) => muteProject(project.id, choice), onOpenProjectSettings: setProjectSettings, onCreateProject: openNewProject, onImportProject: createProject, onRenameProject: renameProject, onChangeProjectFolder: changeProjectFolder, onDeleteProject: setProjectDelete, onSetProjectIcon: (project, icon) => void setProjectIcon(project, icon) }
   /** Opens the CEO's conversation with a starter message to edit and send; false without a Manager. */
   const planWithManager = (text: string) => {
     const manager = managerOf(agents)
@@ -3768,7 +3803,7 @@ ${fileReferenceText(sentFile)}` : typed
                     if (!row) return
                     const rect = row.getBoundingClientRect()
                     row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: rect.left + Math.min(rect.width, 120), clientY: rect.top + Math.min(rect.height, 48) }))
-                  }}>{content}<MessageActions text={text} time={messageClock(message?.createdAt)} reactions={Array.isArray(message.reactions) ? message.reactions as string[] : []} canReply={!!text.trim() && !!message.id} onReply={() => stageMessageReply(message)} onToggleReaction={(emoji) => toggleMessageReaction(selectedSession.id, String(message.id), emoji)} onError={setError} /></div> : content}
+                  }}>{content}<MessageActions text={text} time={messageClock(message?.createdAt)} reactions={Array.isArray(message.reactions) ? message.reactions as string[] : []} canReply={!!text.trim() && !!message.id} onReply={() => stageMessageReply(message)} onEdit={userMessage && !sideSession && connection === 'connected' && lastUserMessageId === message.id ? () => void editLastMessage(message) : undefined} editLabel={sessionBusy ? 'Stop and edit' : 'Edit and resend'} onToggleReaction={(emoji) => toggleMessageReaction(selectedSession.id, String(message.id), emoji)} onError={setError} /></div> : content}
                   {files.length > 0 && <ChangeReview files={files} folder={(selectedSession.link?.worktree as { path?: string } | undefined)?.path ?? selectedSession.projectPath} dismissed={reviewDismissals[selectedSession.id] ?? []} onKeep={(ids) => dismissReviewFile(selectedSession.id, ids)} onRevert={(edits, label) => setRevertTarget({ sessionId: selectedSession.id, edits, label })} onDiff={(path, content) => setDiffViewer({ path, content })} onReview={() => setChangesFor({ sessionId: selectedSession.id, path: null, scope: 'turn', turnId: typeof message?.turnId === 'string' ? message.turnId : null })} />}
                 </Fragment>
               })}
@@ -3805,6 +3840,7 @@ ${fileReferenceText(sentFile)}` : typed
             <div data-tour="composer" className={`composer-box ${composerDropActive ? 'drop-active' : ''}`} onDragOver={(event) => { if (!imagesSupported || !Array.from(event.dataTransfer.items).some((item) => item.kind === 'file')) return; event.preventDefault(); setComposerDropActive(true) }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setComposerDropActive(false) }} onDrop={(event) => { setComposerDropActive(false); if (!imagesSupported) return; const files = Array.from(event.dataTransfer.files); if (!files.length) return; event.preventDefault(); addAttachments(files) }}>
               <ComposerStatus activitySession={connection === 'connected' ? selectedSession : null} onInterrupt={turnLive && composer.trim() && !busy ? () => void interruptAndSend() : undefined} quiet={quiet ? quietLine(quiet) : null} items={promptQueue?.items ?? []} paused={promptQueue?.paused ?? false} sessionBusy={sessionBusy} notice={resumeNote ?? deliveryNotice} queueError={queueAction?.error} resuming={queueAction?.resuming} nowMs={queueNowMs} disabled={connection !== 'connected' || queueAction?.pending} limit={limitLine} editing={queueEdit && queueEdit.key === composerKey ? { id: queueEdit.id, onCancel: cancelQueueEdit } : null} botName={agentName} waiting={waitingLine} steer={steerAvailable && selectedSession?.state === 'working'} waitNote={queueWaitNote} onResume={resumeQueue} onSendNow={sendQueuedNow} onSteer={(id) => void steerQueued(id)} onStopAndSend={turnLive ? (id) => void stopAndSendQueued(id) : undefined} onEdit={editQueued} onDelete={(id) => { if (queueEdit?.id === id) cancelQueueEdit(); deleteQueued(id) }} onReorder={reorderQueued} onCancelRetry={cancelAutoRetry} />
               {replyTarget && <ReplyContextStrip target={replyTarget} onCancel={() => { replyTargetRef.current = null; setReplyTarget(null) }} />}
+              {editingLast && editingLast.sessionId === selectedSession?.id && <div className="edit-last-strip" role="status"><SquarePen size={13} aria-hidden="true" /><span>{editingLast.stopped ? 'Reply stopped. ' : ''}Editing your last message. Sending makes it a new prompt; the agent still has the earlier one.</span><button type="button" className="reply-context-cancel" aria-label="Stop editing" title="Stop editing" onClick={() => { setEditingLast(null); setComposer('') }}><X size={14} aria-hidden="true" /></button></div>}
               <AnnotationTray annotations={annotations} onRemove={(index) => setAnnotations((current) => current.filter((_, position) => position !== index))} />
               <AttachmentTray attachments={attachments} onRemove={removeAttachment} />
               <ComposerTags text={composer} agents={agents} projects={projects} />

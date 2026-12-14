@@ -132,6 +132,7 @@ static SPECS: &[Spec] = &[
     Spec { key: "experimental.usageTips", page: "General", description: "Show a notice when a coding agent reports 75%, 90% or 100% of a limit.", kind: Kind::Bool },
     Spec { key: "hints.seen", page: "General", description: "The one-time hints that have been seen.", kind: Kind::List },
     Spec { key: "notifications.enabled", page: "General", description: "Desktop notifications.", kind: Kind::Bool },
+    Spec { key: "notifications.mutedProjects", page: "General", description: "Projects whose desktop notifications are muted: project id to the time the mute ends, or \"always\".", kind: Kind::Map },
     Spec { key: "onboarding.tour", page: "General", description: "The onboarding tour's progress: {version, done, step}.", kind: Kind::Map },
     Spec { key: "power.keepAwake", page: "General", description: "Keep this computer awake while employees work.", kind: Kind::Bool },
     Spec { key: "profile.about", page: "General", description: "The about-you note every employee reads.", kind: Kind::Text { max: 1500, allow_empty: true } },

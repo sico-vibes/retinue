@@ -1278,6 +1278,8 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     if (flags().has('no-usage-bar')) fixtureSettings['experimental.usageBar'] = false
     if (flags().has('settled-timer')) { fixtureSettings['settled.autoDelete.enabled'] = true; fixtureSettings['settled.autoDelete.afterHours'] = 336 }
     if (flags().has('logos')) fixtureSettings['experimental.runtimeLogos'] = true
+    // ?project-muted mutes the Board project's notifications until turned back on (14 December 2026).
+    if (flags().has('project-muted')) fixtureSettings['notifications.mutedProjects'] = { 'project-board': 'always' }
     if (flags().get('style')) fixtureSettings['appearance.style'] = flags().get('style')
     if (flags().get('style') && ['haze','stone'].includes(String(flags().get('style')))) localStorage.setItem('retinue.style', String(flags().get('style')))
     if (['system','dark','light'].includes(String(flags().get('theme')))) { fixtureSettings['appearance.theme'] = flags().get('theme'); try { const saved = JSON.parse(localStorage.getItem('retinue.appearance') ?? '{}'); localStorage.setItem('retinue.appearance', JSON.stringify({ ...saved, theme: flags().get('theme') })) } catch {} }
