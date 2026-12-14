@@ -3731,7 +3731,7 @@ ${fileReferenceText(sentFile)}` : typed
           onOpenRuntimeSettings: () => { setSettingsInitialPage('Agents'); setSettingsFocus(null); setSettingsSheet(true) },
         }} />
         <RemoteChip onOpen={() => { setSettingsInitialPage('Remote'); setSettingsFocus(null); setSettingsSheet(true) }} />
-        {usageBarEnabled && <SidebarUsage provider={professional ? viewedMachineBot?.provider ?? selectedRuntime?.provider ?? null : undefined} accountId={professional ? (viewedMachineBot as { accountId?: string | null } | null)?.accountId ?? selectedAgent?.accountId ?? null : null} quotas={snapshot?.quotas ?? []} accounts={usageAccounts} refreshing={quotaRefreshing} onRefresh={refreshQuota} onOpenDetails={showUsage} onTurnOn={openUsageSetting} />}
+        {usageBarEnabled && <SidebarUsage provider={viewedMachineBot?.provider ?? selectedRuntime?.provider ?? null} accountId={(viewedMachineBot as { accountId?: string | null } | null)?.accountId ?? selectedAgent?.accountId ?? null} quotas={snapshot?.quotas ?? []} accounts={usageAccounts} refreshing={quotaRefreshing} onRefresh={refreshQuota} onOpenDetails={showUsage} onTurnOn={openUsageSetting} />}
         <ProfileMenu
           connection={connection}
           onShortcuts={experiments.shortcuts ? () => setShortcutsOpen(true) : undefined}

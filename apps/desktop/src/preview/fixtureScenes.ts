@@ -369,6 +369,15 @@ const SCENES: Record<string, () => Scene> = {
     tool('sl4', 'commandExecution', 'npm test -- runs', 'completed', { command: 'npm test -- runs', output: '✓ runs list (9 tests)\n\nTests  9 passed', exitCode: 0 }, { startedAt: STEP_AT(4_500), completedAt: STEP_AT(16_700) }),
     tool('sl5', 'commandExecution', 'npm run lint', 'failed', { command: 'npm run lint', output: 'src/lib/runs.ts:14 unused variable', exitCode: 1 }, { startedAt: STEP_AT(17_000), completedAt: STEP_AT(19_400) }),
   ] }),
+  // 14 December 2026: a long turn. Each kind of step shows five rows and scrolls the rest.
+  'step-lines-long': () => ({ title: 'A long turn, five rows each', state: 'idle', messages: [
+    user('Wire the troubleshoot report through the daemon and run the gates.'),
+    bot('Done. Twelve files edited, the gates pass.'),
+  ], tools: [
+    ...Array.from({ length: 12 }, (_, index) => tool(`sll-e${index}`, 'edit', `Edited crates/retinue-daemon/src/troubleshoot_part_${index + 1}.rs`, 'completed', { path: `crates/retinue-daemon/src/troubleshoot_part_${index + 1}.rs`, diff: STEP_DIFF }, { startedAt: STEP_AT(index * 2_000), completedAt: STEP_AT(index * 2_000 + 900) })),
+    ...Array.from({ length: 8 }, (_, index) => tool(`sll-c${index}`, 'commandExecution', `cargo test -p retinue-daemon part_${index + 1}`, index === 6 ? 'failed' : 'completed', { command: `cargo test -p retinue-daemon part_${index + 1}`, output: index === 6 ? 'test part_7 ... FAILED' : 'test result: ok', exitCode: index === 6 ? 101 : 0 }, { startedAt: STEP_AT(30_000 + index * 3_000), completedAt: STEP_AT(31_500 + index * 3_000) })),
+    ...Array.from({ length: 3 }, (_, index) => tool(`sll-r${index}`, 'read', `Read docs/ipc-contract.md part ${index + 1}`, 'completed', { path: 'docs/ipc-contract.md' }, { startedAt: STEP_AT(60_000 + index * 500), completedAt: STEP_AT(60_200 + index * 500) })),
+  ] }),
   // An approval drawn as its step: the edit's line, its diff in place, Always allow, and Deny / Allow at the end.
   'step-approval': () => ({ title: 'Approval in its step', state: 'waiting_permission', messages: [
     user('Make the runs list load 20 at a time.'),

@@ -7,7 +7,11 @@ export function WorkTimer({ since }: { since: string }) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => { const id = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(id) }, [])
   const start = Date.parse(since)
-  return <time className="pro-row-time pro-row-timer" dateTime={since} aria-label="Working for">{Number.isFinite(start) ? formatElapsed(Math.max(0, now - start)) : '—'}</time>
+  const text = Number.isFinite(start) ? formatElapsed(Math.max(0, now - start)) : '—'
+  // A band of light crosses the digits (owner, 14 December 2026: "just a casual shimmer", not a bounce). The band is a
+  // window that slides one way while the bright copy inside it slides back, so the digits stay put and only transforms
+  // move: nothing repaints (see professional.css).
+  return <time className="pro-row-time pro-row-timer" dateTime={since} aria-label="Working for">{text}<span className="pro-timer-sheen" aria-hidden="true"><span>{text}</span></span></time>
 }
 
 /** Messages a Bot relayed into the conversation; they are not the owner's prompt (same filter as App's ownerUserCount). */

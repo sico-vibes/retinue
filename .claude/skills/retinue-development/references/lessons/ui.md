@@ -4,6 +4,14 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-14 · UI · Five rows then scroll; one dock for both skins; a sweep, not a bounce
+
+- **Step lists cap at five rows.** `CappedSteps` in `ActivityDetails.tsx` measures where the sixth row starts and sets `max-height` there (rows differ in height, so a fixed CSS height would cut rows), re-measuring through a `ResizeObserver`. A cap of 0 (before layout, or in jsdom) means no cap. The list fades at its bottom edge and takes focus for keyboard scrolling. Scene and demo `step-lines-long`.
+- **Haze's sidebar bottom is Stone's** (owner: "follow the stone one because the stone one is better"): the Haze dock block in `haze-zephium.css` (a grid of a 40px avatar plate, a rule and a square Remote tile) and its Professional-mode rows in `professional.css` are gone; Haze keeps only its colours there.
+- **A live timer sweeps, it does not bounce.** A second `@keyframes pro-breathe` with `scale: .86` overrode the opacity-only one; the owner saw the timer zoom. Now `WorkTimer` renders a bright copy inside `.pro-timer-sheen`: the 40%-wide window slides right while the copy slides left by the same distance, so it lines up with the digits. Only transforms animate. Check for duplicate `@keyframes` names before adding one: the last one wins silently.
+- **Failed keeps still; its cross fades.** `ProBadge`'s failed icon is a still circle plus an HTML `.pro-status-cross` layer with an opacity animation (never inside the SVG). The shake is gone in every skin.
+- **The sidebar's usage follows the open employee in both modes,** keyed by provider and account so a switch cross-fades (`.usage-swap`).
+
 ## 2026-12-14 · UI · The failure card asks before it offers the CEO, and survives an older daemon
 
 - **What:** a failed turn's card (`ui/FailureCard.tsx`) now shows the failure code and step, "What Retinue did" (from the turn's `retryDecision`, `attempt`, `recoveryHandled`, `delivery`), Copy error details (`turn.errorDetails`), "Issue reported" when telemetry sent it, and an Ask the CEO button routed by `troubleshoot.health`: on a healthy agent when the CEO's own is failing, or opening the CEO's conversation with the facts in its message box when none is ready.
