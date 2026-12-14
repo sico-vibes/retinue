@@ -9,9 +9,11 @@ open-source React micro-interaction registry, read on 11 December 2026:
 Licence: **MIT** (below). MIT permits use, copy, modification and redistribution, including in a
 public repository, provided the copyright notice and this permission notice travel with the copies.
 Amicro ships React components that depend on `framer-motion` and Tailwind. Retinue does not take
-that runtime: each pick was re-drawn as plain CSS on the Retinue tokens (`currentColor`), at our own
-sizes (a 14px slot for a 24px chip), with a reduced-motion still pose. No Amicro artwork, fonts or
-images are copied; the motion patterns are.
+that runtime: each pick is ported to plain CSS with Amicro's own sizes, gaps, keyframes and timings
+(its Tailwind classes read as px; its framer keyframes become CSS keyframes), drawn in `currentColor`,
+then scaled as one piece to the slot it sits in, with a reduced-motion still pose. The first port
+(11 December 2026) re-drew them at 14px and lost their shapes; the faithful port replaced it on 13
+December 2026. No Amicro artwork, fonts or images are copied.
 
 Picks: Pulse Dots, Wave Dots, Bounce Dots, Bar Cascade, Bouncing Lines, Dots Ring, Grid Dots, Ring
 Sweep, Breathe Ring, Pulsating Dots. Upstream files, in the same order: `pulse-dots.tsx`,

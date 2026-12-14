@@ -26,6 +26,7 @@ import { announceMembersChanged, useProjectMembers } from './projectMembers'
 import { providerBrand } from './providerBrand'
 import { runtimeUsable } from './rosterSelectors'
 import { isManager, sessionIsBusy } from './teamSelectors'
+import { Skeleton } from './Skeleton'
 import './teamPage.css'
 
 export type TeamTab = 'team' | 'hire'
@@ -312,7 +313,7 @@ function HireDialog({ target, personalities, projects, runtimes, alreadyIn, init
             <div className="hire-brain">
               <label><span>Agent</span><Select ariaLabel="Coding agent" variant="field" align="left" value={runtimeId} disabled={usable.length === 0} placeholder="No coding agent" onChange={setRuntimeId} options={usable.map((item) => ({ value: item.id, label: providerBrand(item.provider ?? '').name, provider: item.provider }))} /></label>
               <label><span>Model</span>{modelsState === 'loading'
-                ? <div className="hire-loading" role="status">Loading models…</div>
+                ? <div className="hire-loading" role="status" aria-busy="true"><Skeleton variant="pill" className="hire-loading-pill" /><span className="sr-only">Loading models…</span></div>
                 : <Select ariaLabel="Model" variant="field" align="left" searchable={8} searchPlaceholder="Search models" placeholder={modelsState === 'error' ? 'Default model' : 'Choose a model'} value={model} disabled={picker.choices.length === 0} onChange={(value) => { setModel(value); setThinking('') }} options={picker.choices.map((item, index) => ({ value: item.id, label: modelVisibilityLabel(item.displayName, item, provider, hidden), ...(item.group && item.group !== picker.choices[index - 1]?.group ? { group: item.group } : {}) }))} />}</label>
               <label><span>Effort</span><Select ariaLabel="Effort" variant="field" align="left" value={thinking} disabled={efforts.length === 0} onChange={setThinking} options={[{ value: '', label: selectedModel?.defaultThinking ? `Default (${labelizeEffort(selectedModel.defaultThinking, runtime?.provider ?? '')})` : 'Default' }, ...efforts.map((level) => ({ value: level, label: labelizeEffort(level, runtime?.provider ?? '') }))]} /></label>
             </div>

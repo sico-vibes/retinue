@@ -43,7 +43,7 @@
 .team-hidden-toggle { margin: 6px 6px 10px; padding: 6px 8px; display: flex; align-items: center; gap: 6px; color: var(--text-3); border: 0; border-radius: var(--corner); background: transparent; font-size: var(--fs-2xs); cursor: pointer; }
 .team-hidden-toggle:hover { color: var(--text-1); background: var(--surface-hover); }
 
-.team-menu { position: fixed; z-index: 60; width: 228px; padding: 5px; display: grid; gap: 1px; color: var(--text-1); border: 1px solid var(--line-strong); border-radius: var(--corner); background: var(--surface-overlay); box-shadow: var(--shadow-pop); animation: composer-menu-in 120ms ease-out both; }
+.team-menu { position: fixed; z-index: 60; width: max-content; min-width: 228px; max-width: min(380px, calc(100vw - 16px)); padding: 5px; display: grid; gap: 1px; color: var(--text-1); border: 1px solid var(--line-strong); border-radius: var(--corner); background: var(--surface-overlay); box-shadow: var(--shadow-pop); animation: composer-menu-in 120ms ease-out both; }
 .team-menu-item { width: 100%; min-height: 32px; padding: 6px 9px; display: flex; align-items: center; gap: 10px; color: var(--text-1); border: 0; border-radius: var(--corner); background: transparent; font-size: var(--fs-sm); text-align: left; cursor: pointer; }
 .team-menu-item:hover:not(:disabled), .team-menu-item:focus-visible, .team-menu-item[aria-expanded="true"] { outline: none; background: var(--surface-hover); }
 .team-menu-item:disabled { color: var(--text-3); cursor: default; }
@@ -171,6 +171,8 @@
 
 .text-prompt-form { display: grid; gap: 14px; }
 .role-input { width: 180px; }
+/* Every menu entry on one line (owner, 13 December 2026): the menu grows to its longest entry instead of wrapping. */
+.team-menu > button, .team-menu > button * { white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { .team-menu, .mention-picker, .side-menu { animation: none; } }
 .message-author.target { color: var(--agent-accent, var(--text-2)); }
 .team-submenu { position: absolute; left: calc(100% + 6px); width: 210px; }
@@ -256,3 +258,6 @@
 .project-mention { gap: 5px; }
 .project-mention > :first-child { flex: none; }
 .project-option-icon { flex: none; width: 22px; height: 22px; display: inline-grid; place-items: center; color: var(--text-2); border-radius: var(--corner); background: color-mix(in srgb, var(--text-1) 7%, transparent); }
+
+/* One provider logo per bot (owner, 13 December 2026): when the photo already wears the provider badge, the logo beside the name steps aside. */
+.team-row:has(.profile-photo-badge) .team-row-runtime { display: none; }

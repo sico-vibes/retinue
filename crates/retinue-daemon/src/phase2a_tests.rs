@@ -5206,6 +5206,27 @@ fn catalog_key_ignores_model_hint_except_claude() {
     assert_eq!(catalog::resolve_probe(&st, &claude, Some(false), Some("claude-sonnet-5-5")).key, catalog::resolve_probe(&st, &claude, Some(false), Some("claude-sonnet-5-5")).key);
 }
 
+/// 13 December 2026: OpenCode 2's ACP walk missed its budget on a loaded machine
+/// and the catalog fell back to the plain model list, which has no effort
+/// levels. That read replaced the good catalog, so DeepSeek showed "does not
+/// report selectable effort levels" while OpenCode itself listed low, high, max.
+#[tokio::test]
+async fn catalog_read_without_effort_levels_keeps_the_one_that_had_them() {
+    let (mut st, _) = state();
+    let mut bare = CatalogProbeAdapter::new(std::time::Duration::ZERO, false, false);
+    bare.catalog.models[0].supported_thinking = Vec::new();
+    bare.catalog.models[0].default_thinking = None;
+    bare.catalog.validated = false;
+    let adapter = Arc::new(bare);
+    install_catalog_probe_adapter(&mut st, &adapter);
+    let runtime = json!({"id":"rt-keep-efforts","provider":"opencode","executablePath":"x","launchArgs":[]});
+    catalog::seed(&st, &runtime, json!({"provider":"opencode","validated":true,"fallback":false,"models":[{"id":"alpha","supportedThinking":["low","high","max"]}]}));
+    let served = catalog::get(&st, &runtime, None, None, catalog::Mode::Refresh).await.unwrap().unwrap();
+    assert_eq!(adapter.calls.load(std::sync::atomic::Ordering::SeqCst), 1, "the refresh probed");
+    assert_eq!(served.value["models"][0]["supportedThinking"], json!(["low","high","max"]), "the levels survive a bare read");
+    let cached = catalog::get(&st, &runtime, None, None, catalog::Mode::CachedOnly).await.unwrap().unwrap();
+    assert_eq!(cached.value["models"][0]["supportedThinking"], json!(["low","high","max"]), "and stay cached");
+}
 #[tokio::test]
 async fn catalog_single_flight() {
     let (mut st, _) = state();

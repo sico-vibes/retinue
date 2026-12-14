@@ -45,19 +45,23 @@
   --ul-dur-base: 200ms;
   --ul-dur-spring: 380ms;
 }
+/* Dark Library is Stone's greys with no white fill (owner, 13 December 2026: "the white is all over the place … the
+   contrast is so bad and some of the text like titling and links do not appear properly … similar to the stone version
+   without the white"). The accent that fills buttons, the sent message and selected pills is a raised grey carrying light
+   text, so a link or a heading inside it stays readable. */
 :root[data-kit="uilibrary"][data-theme="dark"] {
-  --ul-bg: #0a0a0a;
-  --ul-surface: #0a0a0a;
-  --ul-surface-2: #171717;
-  --ul-surface-3: #232323;
-  --ul-raised: #2a2a2a;
-  --ul-fg: #fafafa;
-  --ul-fg-2: #a1a1a6;
-  --ul-fg-3: #71717a;
+  --ul-bg: #121212;
+  --ul-surface: #161616;
+  --ul-surface-2: #1f1f1f;
+  --ul-surface-3: #292929;
+  --ul-raised: #2c2c2e;
+  --ul-fg: #ececec;
+  --ul-fg-2: #a8a8ad;
+  --ul-fg-3: #7a7a82;
   --ul-line: rgb(255 255 255 / .08);
   --ul-line-strong: rgb(255 255 255 / .16);
-  --ul-accent: #fafafa;
-  --ul-accent-fg: #0a0a0a;
+  --ul-accent: #3a3a3d;
+  --ul-accent-fg: #f2f2f2;
   --ul-accent-soft: rgb(255 255 255 / .06);
   --ul-danger: #ff8d85;
   --ul-danger-soft: rgb(255 141 133 / .14);
@@ -204,6 +208,8 @@
 :root[data-kit="uilibrary"] .primary-button:disabled { background: var(--ul-surface-3); color: var(--ul-fg-3); opacity: 1; }
 /* The page scrolls under a soft edge instead of a hard cut below the title. */
 :root[data-kit="uilibrary"] .settings-content { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 14px); mask-image: linear-gradient(to bottom, transparent 0, #000 14px); }
+/* The first line of a page starts below that fade, never inside it (owner, 13 December 2026: the Computer intro sat "under the shadow of the header"). */
+:root[data-kit="uilibrary"] .settings-content { padding-top: 16px; }
 /* One gap between groups on every page. */
 :root[data-kit="uilibrary"] .appearance-page { gap: 0; }
 :root[data-kit="uilibrary"] .settings-content .settings-group { margin-top: var(--settings-group-margin, 28px); }
@@ -358,3 +364,7 @@
 :root[data-kit="uilibrary"] .icon-pack-choice:hover { background: color-mix(in srgb, var(--ul-surface-3) 70%, var(--ul-fg) 6%); }
 :root[data-kit="uilibrary"] .icon-pack-choice:has(input:checked) { background: var(--ul-raised); box-shadow: var(--ul-shadow-1), 0 0 0 1px var(--ul-edge); }
 :root[data-kit="uilibrary"] .icon-pack-picker legend { color: var(--ul-fg-2); font-weight: 500; }
+
+/* Under dark Library the switch stays easy to read on and off: on is a light track, never the grey accent. */
+:root[data-kit="uilibrary"][data-theme="dark"] .toggle.on { background: var(--ul-fg-2); }
+:root[data-kit="uilibrary"][data-theme="dark"] .message-action-shell.user .message-bubble a { color: inherit; text-decoration: underline; }

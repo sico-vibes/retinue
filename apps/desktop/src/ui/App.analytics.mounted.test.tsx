@@ -221,9 +221,10 @@ describe('sidebar usage analytics', () => {
     const row = view.host.querySelector<HTMLButtonElement>('.sidebar-usage')
     // It reads "left" by default, as the Usage panel does; the tone stays on used.
     expect(row?.textContent).toContain('38%')
-    expect(row?.getAttribute('aria-label')).toContain('Codex Session: 38% left')
+    expect(row?.getAttribute('aria-label')).toContain('Codex: Session 38% left')
     expect(row?.querySelector('.provider-logo')?.getAttribute('aria-hidden')).toBe('true')
-    expect(row?.querySelector('.quota-meter > b')?.getAttribute('style')).toContain('width: 38%')
+    // The split ring (13 December 2026): the session arc's dash offset is the share left empty.
+    expect((row?.querySelector('.usage-ring-value') as SVGPathElement | null)?.style.strokeDashoffset).toBe('62')
     // One panel with every provider's limits; nothing behind hover or a mode.
     await click(row)
     await view.settle()

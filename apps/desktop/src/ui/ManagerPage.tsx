@@ -182,7 +182,7 @@ export function ManagerPage({ manager, connected = true, onOpenManager, agents =
             <button className="primary-button small" disabled={busy || !editingPlaybook.trim() || editingPlaybook === current?.text}>Save playbook</button>
           </div>
         </form>
-        : current ? <div className="manager-playbook"><SafeMarkdown text={unwrapMarkdown(current.text)} onOpenLink={(url) => void openSafeLink(url)} /></div> : <p className="settings-loading">Loading…</p>}
+        : current ? <div className="manager-playbook"><SafeMarkdown text={unwrapMarkdown(current.text)} onOpenLink={(url) => void openSafeLink(url)} /></div> : <LoadingBlock label="Loading the playbook…" lines={4} variant="text" />}
       {versions.length > 1 && <div className="manager-history">
         <h4>History</h4>
         <ol>

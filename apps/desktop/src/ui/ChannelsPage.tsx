@@ -12,6 +12,7 @@ import './accounts.css'
 import './channels.css'
 import { ServiceLogo } from './ServiceLogo'
 import { reasonText } from './errorCopy'
+import { LoadingBlock } from './Skeleton'
 
 export type ChannelKind = 'telegram' | 'whatsapp-web' | 'whatsapp-cloud'
 export type Channel = {
@@ -167,7 +168,7 @@ export function ChannelsPage() {
   return <>
     <p className="settings-intro">Message your CEO from your phone. Only you can pair, and only your CEO answers. Your messages and its replies pass through Telegram or Meta.</p>
     {problem && <p className="new-project-error" role="alert">{problem}</p>}
-    {channels === null ? <p className="settings-empty">Loading…</p> : <>
+    {channels === null ? <LoadingBlock label="Loading channels…" lines={2} /> : <>
       <TelegramCard channel={find('telegram')} busy={busy} run={run} />
       <WhatsAppCard web={find('whatsapp-web')} cloud={find('whatsapp-cloud')} busy={busy} run={run} />
     </>}
