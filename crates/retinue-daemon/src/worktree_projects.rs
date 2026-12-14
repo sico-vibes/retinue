@@ -154,12 +154,19 @@ mod tests {
     use super::*;
     use std::process::Command;
 
+    /// `git` with no console window, as every spawn in the daemon must be (spawn_window_tests).
+    fn git() -> Command {
+        let mut command = Command::new("git");
+        retinue_process::hide_std_window(&mut command);
+        command
+    }
+
     fn git_available() -> bool {
-        Command::new("git").arg("--version").output().map(|output| output.status.success()).unwrap_or(false)
+        git().arg("--version").output().map(|output| output.status.success()).unwrap_or(false)
     }
 
     fn git_ok(dir: &Path, args: &[&str]) -> bool {
-        Command::new("git").current_dir(dir).args(args).output().map(|output| output.status.success()).unwrap_or(false)
+        git().current_dir(dir).args(args).output().map(|output| output.status.success()).unwrap_or(false)
     }
 
     /// A repository with one commit and one linked worktree beside it.
@@ -184,7 +191,7 @@ mod tests {
         let linked = crate::worktree::common_dir(&copy).expect("the worktree has a common dir");
         assert_eq!(crate::worktree::normalize(&main), crate::worktree::normalize(&linked));
         assert_eq!(crate::worktree::common_dir(&repo.join("readme.txt")), None, "a file is not a folder");
-        let _ = Command::new("git").current_dir(&repo).args(["worktree", "remove", "--force", copy.to_str().unwrap()]).output();
+        let _ = git().current_dir(&repo).args(["worktree", "remove", "--force", copy.to_str().unwrap()]).output();
         let _ = std::fs::remove_dir_all(&repo);
         let _ = std::fs::remove_dir_all(&copy);
     }
@@ -205,7 +212,7 @@ mod tests {
         // The resolution is stamped, so the next read already carries it.
         let again = st.db.session_list(false).unwrap();
         assert_eq!(again[0]["projectId"], project.as_str());
-        let _ = Command::new("git").current_dir(&repo).args(["worktree", "remove", "--force", copy.to_str().unwrap()]).output();
+        let _ = git().current_dir(&repo).args(["worktree", "remove", "--force", copy.to_str().unwrap()]).output();
         let _ = std::fs::remove_dir_all(&repo);
         let _ = std::fs::remove_dir_all(&copy);
     }
