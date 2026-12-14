@@ -246,6 +246,63 @@ Every setting the window writes, how it writes it, and the agent path. All rows 
 | `retinue.remote.cursor`, `retinue.remote.layout`, `retinue.remote.preview.device` | Remote-view state | none | No |
 | Native: start with the system, close to tray, show the companion, companion display | Tauri window storage, not localStorage | none | Not now; they are this computer's window settings |
 
+## Phase 4 inventory (14 December 2026)
+
+Every allowed row outside employees, settings and conversations, and the test that calls it through `retinue_call` under the `ExternalMcp` origin. `phase4_every_allowed_row_outside_employees_settings_and_conversations_is_covered` keeps this complete: it fails when a row has neither a test nor a reason. Tests are in `crates/retinue-daemon/src/external_tests.rs`.
+
+**Exercised (116 rows).**
+
+| Area | Rows | Test |
+|---|---|---|
+| Project | `list`, `members`, `create`, `update`, `delete` (card), `suggestions`, `sharedSettings.get/trust/untrust/write`, `icon.set`, `favicon`, `files.search`, `content.search`, `discover`, `browse`, `createFromFolder`, `findByIdentity`, `clone.list`, `scaffold.status`, `hire`, `release` | `phase4_a_project_lifecycle_works_through_retinue_call` |
+| Task | `create`, `list`, `get`, `update`, `checkBack`, `reorder` (a queued task), `dispatch`, `runs`, `review`, `unassign`, `cancel`, `stop` | `phase4_a_task_lifecycle_works_through_retinue_call`, `phase4_task_cancel_unassign_and_stop_work_through_retinue_call` |
+| Automation | `create`, `list`, `get`, `preview`, `update`, `run_now`, `runs`, `pause`, `resume`, `delete`, `webhook.update`, `webhook.disable` | `phase4_an_automation_lifecycle_works_through_retinue_call` |
+| Skills | `list`, `get`, `forAgent`, `scan`, `import`, `toggle`, `delete` (card), `learned.list`, `learned.approve`, `learned.edit`, `learned.forget` (card) | `phase4_skills_and_memory_lifecycles_work_through_retinue_call` |
+| Memory | `create`, `get`, `list`, `update`, `approve`, `delete`, `restore` | same |
+| Connector | `list`, `update`, `remove`, `tool.rule` | `phase4_connectors_channels_and_accounts_work_through_retinue_call` |
+| Channel | `list`, `update`, `disconnect` | same |
+| Account | `list`; `account.create`/`rename`/`check`/`delete` through the `account.*` family | same |
+| Backup | `export`, `preview` | `phase4_backups_diagnostics_runtimes_machines_and_small_reads_work_through_retinue_call` |
+| Diagnostics | `preview`, `export`, `issueDraft` | same |
+| Runtime | `list`, `capabilities`, `models` (seeded catalogue), `profile.list`, `profile.save`, `profile.delete`, `updates.list` | same |
+| Machine | `list`, `info`; `machine.*` through its family (`self`, `self.rename`) | same; `family_routed_settings_work_at_owner_level` |
+| Fan-out | `start`, `get`, `list`, `pick`, `delete` | `phase4_a_bot_comparison_lifecycle_works_through_retinue_call` |
+| Message / search / media / preview | `message.reaction.toggle`, `search.messages`, `media.preview`, `preview.servers` | `phase4_backups_diagnostics_runtimes_machines_and_small_reads_work_through_retinue_call` |
+| Small reads | `app.snapshot`, `doctor.run`, `events.replay`, `exec.snapshot.*`, `preset.list`, `permissions.policy.get`, `reach.statement`, `subbot.list`, `usage.*`, `quota.list`, `worktree.abandoned`, `terminal.list`, `delegation.list`, `permission.pending`, `permission.rules.list` | same |
+| Phase-3 rows re-used | `proposal.autoMerge.get/set`, `orchestrator.lanes.get/set`, `model.custom.*` | `family_routed_settings_work_at_owner_level` and the small reads above |
+
+**Documented, not exercised (65 rows), with what is missing and the double that would cover it.**
+
+| Rows | Why / double |
+|---|---|
+| `account.*` (the old sign-in path), `account.signIn.start/submit/cancel/status` | Starts and drives the vendor CLI's own login child; a fake login CLI that prints a link and accepts a code. |
+| `channel.telegram.connect`, `whatsappCloud.connect` | Need bot/cloud tokens, which the credential rule refuses through an agent; the owner adds them at the desktop. |
+| `channel.whatsappWeb.start` | WhatsApp Web linking and the owner's QR scan; no headless double. |
+| `channel.pairing.answer` | Needs a pending pairing candidate from a real chat message. |
+| `channel.test` | Sends a real message through the owner's own bot. |
+| `connector.add`, `connector.test`, `connector.tools` | Phone the connector's address; a local MCP server double (the connector tests have one). |
+| `connector.oauth.start/status/cancel` | Open the owner's browser and grant a token; an OAuth double. |
+| `diagnostics.issuePost` | Posts to GitHub with the owner's sign-in. |
+| `import.*` | Reads the owner's Claude/Codex/OpenCode history; a temp agent home. |
+| `machine.sessions`, `machine.conversation`, `machine.permissions`, `machine.start`, `machine.prompt`, `machine.steer`, `machine.cancel`, `machine.permission.reply`, `machine.projects`, `machine.project.browse`, `machine.project.create`, `machine.project.clone`, `machine.clone.status` | Need a second linked daemon. |
+| `media.reveal` | Opens the OS file manager; not assertable headless. |
+| `message.image` | Needs an image message; the fixture writes none. |
+| `outside.status/preview/enable/disable/sessions` | Read or write the owner's Claude Code settings; a temp agent home (the outside tests have one). |
+| `permission.reply` | Needs a live provider approval card; the daemon's approval tests cover the reply. |
+| `permission.rules.update/delete` | Need a remembered approval, which only an "always allow" card creates. |
+| `project.clone`, `project.clone.status`, `project.clone.cancel` | Network clones; a local bare repository is the double. |
+| `project.scaffold`, `project.scaffold.login` | Create folders, run git and can publish; `scaffold.login` reads the owner's GitHub CLI. |
+| `quota.refresh` | Starts a provider poll (network and the CLIs' sign-ins). |
+| `runtime.install.plan` | Fetches the publisher's manifest. |
+| `runtime.install`, `install.status`, `install.cancel`, `install.remove`, `updates.check`, `updates.installAll` | Download and run builds; a local archive and a fake publisher. |
+| `runtime.refresh`, `runtime.auth.clear` | Rescan installed CLIs; a fake PATH. |
+| `task.image` | Needs a task image attachment. |
+| `terminal.open/write/resize/close` | A real PTY as the owner; the terminal tests drive a PTY, this suite does not. |
+| `tool.detail` | Needs a stored tool row; a turn with a tool step. |
+| `worktree.removeAbandoned` | Needs an abandoned worktree and its deletion card; the card path is covered by the purge/delete rows. |
+
+**Changed for this phase.** `backup.import` is now **excluded** (it was allowed at owner): a restore overwrites bots, memory, skills, automations and settings on this computer, and the owner-confirmed card the repo rules require for a destructive act does not exist yet. It is refused with that reason. No handler refused or misbehaved under `ExternalMcp`: every exercised row above ran through the same `dispatch` the window uses. (One test-side fix: the phase-4 `call` helper boxes its future, because the debug-build dispatch future overflowed the test thread's stack when a long test awaited it several times.) `task.reorder` only accepts a queued task, which is its real rule and is what the test uses.
+
 ## Phases
 
 | Phase | Work | Done when |

@@ -2320,3 +2320,630 @@ async fn family_routed_settings_work_at_owner_level() {
     let _ = std::fs::remove_dir_all(&repo);
     let _ = std::fs::remove_dir_all(&c.dir);
 }
+
+// ---------------------------------------------------------------------------
+// Phase 4: the rest of the app (14 December 2026)
+
+/// One `retinue_call`, as the agent makes it. Boxed: the dispatch future is large
+/// in a debug build, and a long test that awaits it several times would otherwise
+/// overflow the test thread's stack.
+fn call<'a>(st: &'a AppState, action: &'a str, params: Value) -> std::pin::Pin<Box<dyn std::future::Future<Output = (bool, Value)> + 'a>> {
+    Box::pin(async move { tool(st, "retinue_call", json!({"action": action, "params": params})).await })
+}
+
+/// The fixture at the owner level (the MCP never enables at owner; set it after).
+async fn owner(st: &AppState) {
+    rpc(st, "external.setTier", &json!({"tier": "owner", "confirm": true})).await.unwrap();
+}
+
+/// A project folder with a few files for the search and preview rows.
+fn project_folder(label: &str) -> std::path::PathBuf {
+    let dir = temp_dir(label);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("README.md"), "# Phase four\n\nThe needle lives here.\n").unwrap();
+    std::fs::write(dir.join("src").join("main.rs"), "fn main() { println!(\"needle\"); }\n").unwrap();
+    dir
+}
+
+#[tokio::test]
+async fn phase4_a_project_lifecycle_works_through_retinue_call() {
+    let c = fixture("operator", false).await;
+    let st = &c.st;
+    owner(st).await;
+    let folder = project_folder("phase4-project");
+    let base = temp_dir("phase4-share");
+    let shared = base.join("incoming");
+    std::fs::create_dir_all(&shared).unwrap();
+    crate::dispatch(st, "settings.set", json!({"key": "projects.devices.enabled", "value": true})).await.unwrap();
+    crate::dispatch(st, "settings.set", json!({"key": "projects.devices.folder", "value": base.to_string_lossy()})).await.unwrap();
+    // Create, read, update.
+    let (error, created) = call(st, "project.create", json!({"name": "Phase Four", "path": folder.to_string_lossy()})).await;
+    assert!(!error, "{created}");
+    let project = created["project"]["id"].as_str().unwrap().to_owned();
+    let (error, updated) = call(st, "project.update", json!({"projectId": project, "description": "The rest of the app", "tags": ["phase4"]})).await;
+    assert!(!error, "{updated}");
+    assert_eq!(updated["project"]["description"], "The rest of the app");
+    assert!(!call(st, "project.list", json!({})).await.0);
+    assert!(!call(st, "project.suggestions", json!({"projectId": project})).await.0);
+    // Members: hire and release the fixture's bot.
+    let (error, hired) = call(st, "project.hire", json!({"projectId": project, "agentId": c.agent})).await;
+    assert!(!error, "{hired}");
+    let (error, members) = call(st, "project.members", json!({"projectId": project})).await;
+    assert!(!error, "{members}");
+    assert!(members["members"].as_array().unwrap().iter().any(|row| row["agentId"] == c.agent.as_str()), "{members}");
+    let (error, released) = call(st, "project.release", json!({"projectId": project, "agentId": c.agent})).await;
+    assert!(!error, "{released}");
+    // Icon and favicon.
+    let (error, icon) = call(st, "project.icon.set", json!({"projectId": project, "icon": {"kind": "emoji", "value": "🚀"}})).await;
+    assert!(!error, "{icon}");
+    let (error, favicon) = call(st, "project.favicon", json!({"projectId": project})).await;
+    assert!(!error && favicon["found"] == false, "{favicon}");
+    // Search inside the project's own folder.
+    let (error, files) = call(st, "project.files.search", json!({"projectId": project, "query": "readme"})).await;
+    assert!(!error, "{files}");
+    let (error, content) = call(st, "project.content.search", json!({"projectId": project, "query": "needle"})).await;
+    assert!(!error, "{content}");
+    // The shared repository file: write, read, trust, untrust.
+    let (error, _) = call(st, "project.update", json!({"projectId": project, "overrides": {"setupScript": "echo phase4"}})).await;
+    assert!(!error);
+    let (error, written) = call(st, "project.sharedSettings.write", json!({"projectId": project, "confirm": true})).await;
+    assert!(!error, "{written}");
+    let (error, read) = call(st, "project.sharedSettings.get", json!({"projectId": project})).await;
+    assert!(!error, "{read}");
+    assert_eq!(read["found"], true, "{read}");
+    let hash = read["hash"].as_str().unwrap().to_owned();
+    let (error, trusted) = call(st, "project.sharedSettings.trust", json!({"projectId": project, "confirm": true, "hash": hash})).await;
+    assert!(!error, "{trusted}");
+    let (error, untrusted) = call(st, "project.sharedSettings.untrust", json!({"projectId": project})).await;
+    assert!(!error, "{untrusted}");
+    // Discovery and the shared-folder rows.
+    assert!(!call(st, "project.discover", json!({"folder": base.to_string_lossy(), "depth": 1})).await.0);
+    assert!(!call(st, "project.browse", json!({})).await.0);
+    let (error, from_folder) = call(st, "project.createFromFolder", json!({"path": shared.to_string_lossy(), "name": "From A Folder"})).await;
+    assert!(!error, "{from_folder}");
+    assert!(!call(st, "project.findByIdentity", json!({"identity": "github.com/example/phase-four"})).await.0);
+    assert!(!call(st, "project.clone.list", json!({})).await.0);
+    assert!(!call(st, "project.scaffold.status", json!({})).await.0);
+    // Deleting a project for good asks first, then deletes nothing until approved.
+    let home = conversation(st, &c.agent, "Card home").await;
+    let (error, pending) = call(st, "project.delete", json!({"projectId": project})).await;
+    assert!(!error, "{pending}");
+    assert_eq!(pending["status"], "pending_approval", "{pending}");
+    assert!(st.db.project_get(&project).is_ok(), "nothing is deleted before the owner answers");
+    let id = pending["proposalId"].as_str().unwrap().to_owned();
+    assert_eq!(st.db.proposal_get(&id).unwrap()["sessionId"], json!(home));
+    let decided = crate::dispatch(st, "proposal.decide", json!({"id": id, "decision": "approve"})).await.unwrap();
+    assert_eq!(decided["result"]["deleted"], true, "{decided}");
+    assert!(st.db.project_get(&project).is_err(), "the approved card deleted the project");
+    let _ = std::fs::remove_dir_all(&folder);
+    let _ = std::fs::remove_dir_all(&base);
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+
+#[tokio::test]
+async fn phase4_a_task_lifecycle_works_through_retinue_call() {
+    let c = fixture("operator", false).await;
+    let st = &c.st;
+    // Create, read, edit, plan a check, reorder.
+    let (error, created) = call(st, "task.create", json!({"title": "Phase four", "brief": "Inspect the files", "doneGoal": "The suite is green", "reportBack": "What changed"})).await;
+    assert!(!error, "{created}");
+    let task = created["task"].clone();
+    let id = task["id"].as_str().unwrap().to_owned();
+    assert_eq!(task["state"], "unassigned");
+    let version = task["version"].as_i64().unwrap();
+    let (error, updated) = call(st, "task.update", json!({"taskId": id, "expectedVersion": version, "title": "Phase four, renamed", "brief": "Look again"})).await;
+    assert!(!error, "{updated}");
+    let version = updated["task"]["version"].as_i64().unwrap();
+    let at = (Utc::now() + chrono::Duration::hours(1)).to_rfc3339_opts(SecondsFormat::Millis, true);
+    let (error, checked) = call(st, "task.checkBack", json!({"taskId": id, "expectedVersion": version, "at": at})).await;
+    assert!(!error, "{checked}");
+    assert!(checked["task"]["nextCheckAt"].is_string(), "{checked}");
+    assert!(!call(st, "task.list", json!({})).await.0);
+    let version = st.db.task_get(&id).unwrap()["version"].as_i64().unwrap();
+    // Dispatch to the fixture's bot; the turn ends and the run waits for the owner.
+    let (error, dispatched) = call(st, "task.dispatch", json!({"taskId": id, "assigneeAgentId": c.agent, "expectedVersion": version, "idempotencyKey": "phase4-1"})).await;
+    assert!(!error, "{dispatched}");
+    assert_eq!(dispatched["disposition"], "started", "{dispatched}");
+    let run_id = dispatched["run"]["id"].as_str().unwrap().to_owned();
+    let session = dispatched["run"]["sessionId"].as_str().unwrap().to_owned();
+    let (_, waited) = tool(st, "wait_for_turn", json!({"sessionId": session, "timeoutSecs": 10})).await;
+    assert_eq!(waited["done"], true, "{waited}");
+    let (error, runs) = call(st, "task.runs", json!({"taskId": id})).await;
+    assert!(!error, "{runs}");
+    let run = runs["runs"].as_array().unwrap().iter().find(|row| row["id"] == run_id.as_str()).cloned().unwrap();
+    assert_eq!(run["state"], "awaiting_review", "{run}");
+    let (error, current) = call(st, "task.get", json!({"taskId": id})).await;
+    assert!(!error, "{current}");
+    assert_eq!(current["task"]["state"], "awaiting_review", "{current}");
+    let version = current["task"]["version"].as_i64().unwrap();
+    // The owner's review closes it.
+    let (error, reviewed) = call(st, "task.review", json!({"taskId": id, "runId": run_id, "decision": "done", "evidence": "The suite is green and the diff is small.", "expectedVersion": version})).await;
+    assert!(!error, "{reviewed}");
+    assert_eq!(reviewed["task"]["state"], "done", "{reviewed}");
+    assert_eq!(reviewed["run"]["state"], "done", "{reviewed}");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+#[tokio::test]
+async fn phase4_task_cancel_unassign_and_stop_work_through_retinue_call() {
+    let c = fixture("operator", true).await;
+    let st = &c.st;
+    owner(st).await;
+    // A global pause queues the run, so unassign and cancel have their states.
+    crate::dispatch(st, "settings.set", json!({"key": "task.globalPaused", "value": true})).await.unwrap();
+    let (error, created) = call(st, "task.create", json!({"title": "Queued", "brief": "b", "doneGoal": "d", "reportBack": "r"})).await;
+    assert!(!error, "{created}");
+    let id = created["task"]["id"].as_str().unwrap().to_owned();
+    let (error, dispatched) = call(st, "task.dispatch", json!({"taskId": id, "assigneeAgentId": c.agent, "expectedVersion": 1, "idempotencyKey": "phase4-q1"})).await;
+    assert!(!error, "{dispatched}");
+    assert_eq!(dispatched["disposition"], "queued", "{dispatched}");
+    // A second queued task lets the first move ahead of it.
+    let (_, second_created) = call(st, "task.create", json!({"title": "Queued two", "brief": "b", "doneGoal": "d", "reportBack": "r"})).await;
+    let second = second_created["task"]["id"].as_str().unwrap().to_owned();
+    let (error, second_queued) = call(st, "task.dispatch", json!({"taskId": second, "assigneeAgentId": c.agent, "expectedVersion": 1, "idempotencyKey": "phase4-q1b"})).await;
+    assert!(!error, "{second_queued}");
+    let version = st.db.task_get(&second).unwrap()["version"].as_i64().unwrap();
+    let (error, reordered) = call(st, "task.reorder", json!({"taskId": second, "beforeTaskId": id, "expectedVersion": version})).await;
+    assert!(!error, "{reordered}");
+    assert_eq!(reordered["task"]["queuePosition"], 0);
+    let version = st.db.task_get(&id).unwrap()["version"].as_i64().unwrap();
+    let (error, unassigned) = call(st, "task.unassign", json!({"taskId": id, "expectedVersion": version})).await;
+    assert!(!error, "{unassigned}");
+    assert_eq!(unassigned["task"]["state"], "unassigned");
+    // Dispatch again and cancel it while it waits.
+    let version = st.db.task_get(&id).unwrap()["version"].as_i64().unwrap();
+    let (error, again) = call(st, "task.dispatch", json!({"taskId": id, "assigneeAgentId": c.agent, "expectedVersion": version, "idempotencyKey": "phase4-q2"})).await;
+    assert!(!error, "{again}");
+    let version = st.db.task_get(&id).unwrap()["version"].as_i64().unwrap();
+    let (error, cancelled) = call(st, "task.cancel", json!({"taskId": id, "expectedVersion": version})).await;
+    assert!(!error, "{cancelled}");
+    assert_eq!(cancelled["task"]["state"], "cancelled");
+    // Clear the other queued task too, so the running stop below has no queued start.
+    let second_version = st.db.task_get(&second).unwrap()["version"].as_i64().unwrap();
+    let (error, second_cancelled) = call(st, "task.cancel", json!({"taskId": second, "expectedVersion": second_version})).await;
+    assert!(!error, "{second_cancelled}");
+    // A running task stops: the hold adapter keeps the turn live.
+    crate::dispatch(st, "settings.set", json!({"key": "task.globalPaused", "value": false})).await.unwrap();
+    let (error, created) = call(st, "task.create", json!({"title": "Running", "brief": "b", "doneGoal": "d", "reportBack": "r"})).await;
+    assert!(!error, "{created}");
+    let running = created["task"]["id"].as_str().unwrap().to_owned();
+    let (error, started) = call(st, "task.dispatch", json!({"taskId": running, "assigneeAgentId": c.agent, "expectedVersion": 1, "idempotencyKey": "phase4-r1"})).await;
+    assert!(!error, "{started}");
+    assert_eq!(started["disposition"], "started", "{started}");
+    let version = st.db.task_get(&running).unwrap()["version"].as_i64().unwrap();
+    let (error, stopped) = call(st, "task.stop", json!({"taskId": running, "expectedVersion": version})).await;
+    assert!(!error, "{stopped}");
+    assert_eq!(stopped["stopRequested"], true, "{stopped}");
+    let runs = st.db.task_runs_list(&running).unwrap();
+    assert!(runs.iter().any(|row| row["cancelRequestedAt"].is_string()), "{runs:?}");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+
+
+#[tokio::test]
+async fn phase4_an_automation_lifecycle_works_through_retinue_call() {
+    let c = fixture("operator", false).await;
+    let st = &c.st;
+    // Create and read.
+    let (error, created) = call(st, "automation.create", json!({"agentId": c.agent, "name": "Phase four", "prompt": "Summarise the day.", "schedule": {"kind": "cron", "cron": "0 3 * * *", "timezone": "UTC"}})).await;
+    assert!(!error, "{created}");
+    let automation = created["automation"].clone();
+    let id = automation["id"].as_str().unwrap().to_owned();
+    assert_eq!(automation["name"], "Phase four");
+    assert!(!call(st, "automation.list", json!({"agentId": c.agent})).await.0);
+    let (error, fetched) = call(st, "automation.get", json!({"id": id})).await;
+    assert!(!error && fetched["automation"]["id"] == id.as_str(), "{fetched}");
+    let (error, preview) = call(st, "automation.preview", json!({"schedule": {"kind": "cron", "cron": "0 3 * * *", "timezone": "UTC"}, "count": 2})).await;
+    assert!(!error, "{preview}");
+    assert_eq!(preview["utc"].as_array().unwrap().len(), 2, "{preview}");
+    // Update, then run it once and see the run finish.
+    let (error, updated) = call(st, "automation.update", json!({"id": id, "name": "Phase four, renamed", "prompt": "Summarise the week."})).await;
+    assert!(!error, "{updated}");
+    assert_eq!(updated["automation"]["name"], "Phase four, renamed");
+    let (error, ran) = call(st, "automation.run_now", json!({"id": id})).await;
+    assert!(!error, "{ran}");
+    assert_eq!(ran["run"]["automationId"], id.as_str(), "{ran}");
+    let session = ran["run"]["sessionId"].as_str().unwrap().to_owned();
+    let (_, waited) = tool(st, "wait_for_turn", json!({"sessionId": session, "timeoutSecs": 10})).await;
+    assert_eq!(waited["done"], true, "{waited}");
+    let (error, runs) = call(st, "automation.runs", json!({"id": id, "limit": 10})).await;
+    assert!(!error, "{runs}");
+    let run = runs["runs"].as_array().unwrap().iter().find(|row| row["id"] == ran["run"]["id"]).cloned().unwrap();
+    assert!(matches!(run["status"].as_str(), Some("completed" | "completed_with_actions" | "failed" | "cancelled")), "{run}");
+    // Pause and resume.
+    let (error, paused) = call(st, "automation.pause", json!({"id": id})).await;
+    assert!(!error && paused["automation"]["enabled"] == false, "{paused}");
+    let (error, resumed) = call(st, "automation.resume", json!({"id": id})).await;
+    assert!(!error && resumed["automation"]["enabled"] == true, "{resumed}");
+    // The update/disable webhook rows work without enabling one.
+    let (error, webhook) = call(st, "automation.webhook.update", json!({"id": id, "includeBody": true})).await;
+    assert!(!error, "{webhook}");
+    let (error, disabled) = call(st, "automation.webhook.disable", json!({"id": id})).await;
+    assert!(!error && disabled["webhook"]["enabled"] == false, "{disabled}");
+    // Delete.
+    let (error, deleted) = call(st, "automation.delete", json!({"id": id})).await;
+    assert!(!error && deleted["deleted"] == true, "{deleted}");
+    let (_, listed) = call(st, "automation.list", json!({})).await;
+    assert!(!listed["automations"].as_array().unwrap().iter().any(|row| row["id"] == id.as_str()), "{listed}");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+#[tokio::test]
+async fn phase4_skills_and_memory_lifecycles_work_through_retinue_call() {
+    let c = fixture("operator", false).await;
+    let st = &c.st;
+    // A skill to import, read and switch.
+    let source = temp_dir("phase4-skill");
+    let skill = source.join("alpha");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(skill.join("SKILL.md"), "---\nname: alpha\ndescription: Alpha skill.\n---\n\nInstructions for alpha.\n").unwrap();
+    let (error, imported) = call(st, "skills.import", json!({"path": skill.to_string_lossy()})).await;
+    assert!(!error, "{imported}");
+    assert!(imported["imported"].as_array().unwrap().contains(&json!("alpha")), "{imported}");
+    let (error, listed) = call(st, "skills.list", json!({})).await;
+    assert!(!error && listed["skills"].as_array().unwrap().iter().any(|row| row["name"] == "alpha"), "{listed}");
+    let (error, read) = call(st, "skills.get", json!({"name": "alpha"})).await;
+    assert!(!error && read["body"].as_str().unwrap().contains("Instructions for alpha"), "{read}");
+    let (error, offered) = call(st, "skills.forAgent", json!({"agentId": c.agent})).await;
+    assert!(!error && offered["skills"].as_array().unwrap().iter().any(|row| row["name"] == "alpha"), "{offered}");
+    let (error, toggled) = call(st, "skills.toggle", json!({"name": "alpha", "enabled": false, "agentId": c.agent})).await;
+    assert!(!error, "{toggled}");
+    assert!(toggled["skill"]["disabledFor"].as_array().unwrap().iter().any(|id| id == c.agent.as_str()), "{toggled}");
+    assert!(!call(st, "skills.scan", json!({})).await.0);
+    // A learned skill, the way a bot's own tool writes one.
+    st.db.create_session_for_agent("phase4-learned", "ext-rt", "codex", ".", "Learned", Some(&c.agent)).unwrap();
+    st.db.update_session_state("phase4-learned", "idle").unwrap();
+    // The bot's own tool only writes inside a turn the owner started; record one.
+    st.active_turns.lock().await.insert("phase4-learned".into(), "phase4-turn".into());
+    crate::skills::note_turn_origin("phase4-learned", "phase4-turn", true);
+    crate::skills::tool_save(st, "phase4-learned", &json!({"name": "learned-one", "description": "A learned skill", "body": "Do the learned thing."})).await.unwrap();
+    st.active_turns.lock().await.remove("phase4-learned");
+    let (error, learned) = call(st, "skills.learned.list", json!({})).await;
+    assert!(!error && learned["skills"].as_array().unwrap().iter().any(|row| row["name"] == "learned-one"), "{learned}");
+    let (error, edited) = call(st, "skills.learned.edit", json!({"name": "learned-one", "description": "An edited learned skill"})).await;
+    assert!(!error, "{edited}");
+    let (error, approved) = call(st, "skills.learned.approve", json!({"name": "learned-one"})).await;
+    assert!(!error, "{approved}");
+    // Forgetting a learned skill for good asks the owner first.
+    let (error, pending_forget) = call(st, "skills.learned.forget", json!({"name": "learned-one", "confirm": true})).await;
+    assert!(!error && pending_forget["status"] == "pending_approval", "{pending_forget}");
+    assert!(st.db.skills_get("learned-one").is_ok(), "nothing is forgotten before the owner answers");
+    let forget_id = pending_forget["proposalId"].as_str().unwrap().to_owned();
+    let decided = crate::dispatch(st, "proposal.decide", json!({"id": forget_id, "decision": "approve"})).await.unwrap();
+    assert_eq!(decided["result"]["forgotten"], true, "{decided}");
+    assert!(st.db.skills_get("learned-one").is_err(), "the approved card forgot it");
+    // Deleting a shared skill for good also asks first.
+    let (error, pending_delete) = call(st, "skills.delete", json!({"name": "alpha"})).await;
+    assert!(!error && pending_delete["status"] == "pending_approval", "{pending_delete}");
+    assert!(st.db.skills_get("alpha").is_ok(), "nothing is deleted before the owner answers");
+    let delete_id = pending_delete["proposalId"].as_str().unwrap().to_owned();
+    crate::dispatch(st, "proposal.decide", json!({"id": delete_id, "decision": "approve"})).await.unwrap();
+    assert!(st.db.skills_get("alpha").is_err(), "the approved card deleted it");
+    let _ = std::fs::remove_dir_all(&source);
+    // Memory: create, read, update, approve a pending note, delete and restore.
+    let (error, created) = call(st, "memory.create", json!({"scope": "blob", "scopeId": c.agent, "kind": "fact", "title": "Short replies", "body": "Keep answers brief."})).await;
+    assert!(!error, "{created}");
+    let record = created["record"].clone();
+    let id = record["id"].as_str().unwrap().to_owned();
+    let version = record["version"].as_i64().unwrap();
+    let (error, read) = call(st, "memory.get", json!({"id": id})).await;
+    assert!(!error && read["record"]["title"] == "Short replies", "{read}");
+    let (error, listed) = call(st, "memory.list", json!({"scope": "blob", "scopeId": c.agent, "limit": 10})).await;
+    assert!(!error && listed["records"].as_array().unwrap().iter().any(|row| row["id"] == id.as_str()), "{listed}");
+    let (error, updated) = call(st, "memory.update", json!({"id": id, "expectedVersion": version, "body": "Keep answers very brief."})).await;
+    assert!(!error, "{updated}");
+    let pending = st.db.memory_create(&json!({"scope": "blob", "scopeId": c.agent, "kind": "fact", "title": "Pending note", "body": "A bot wrote this.", "origin": "agent", "reviewed": false})).unwrap();
+    let pending_id = pending["id"].as_str().unwrap().to_owned();
+    let (error, approved) = call(st, "memory.approve", json!({"id": pending_id})).await;
+    assert!(!error, "{approved}");
+    let version = st.db.memory_get(&id).unwrap()["version"].as_i64().unwrap();
+    let (error, deleted) = call(st, "memory.delete", json!({"id": id, "expectedVersion": version})).await;
+    assert!(!error && deleted["deleted"] == true, "{deleted}");
+    let (error, restored) = call(st, "memory.restore", json!({"id": id})).await;
+    assert!(!error, "{restored}");
+    assert_eq!(restored["record"]["id"], id.as_str());
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+#[tokio::test]
+async fn phase4_connectors_channels_and_accounts_work_through_retinue_call() {
+    let c = fixture("operator", false).await;
+    let st = &c.st;
+    owner(st).await;
+    // Connectors: a seeded row (adding one phones its address, covered in the
+    // unexercised list), then the switch, a tool rule, remove.
+    st.db.connector_insert("conn-phase4", "Phase Four", "https://example.invalid/mcp", "none", "off").unwrap();
+    let (error, listed) = call(st, "connector.list", json!({})).await;
+    assert!(!error && listed["connectors"].as_array().unwrap().iter().any(|row| row["id"] == "conn-phase4"), "{listed}");
+    let (error, updated) = call(st, "connector.update", json!({"id": "conn-phase4", "enabled": false, "name": "Phase Four, renamed"})).await;
+    assert!(!error, "{updated}");
+    assert_eq!(updated["connector"]["enabled"], false, "{updated}");
+    let (error, rule) = call(st, "connector.tool.rule", json!({"id": "conn-phase4", "tool": "probe", "rule": "deny"})).await;
+    assert!(!error && rule["rule"] == "deny", "{rule}");
+    let (error, removed) = call(st, "connector.remove", json!({"id": "conn-phase4", "confirm": true})).await;
+    assert!(!error, "{removed}");
+    assert!(!call(st, "connector.list", json!({})).await.1["connectors"].as_array().unwrap().iter().any(|row| row["id"] == "conn-phase4"));
+    // Channels: a seeded Telegram row, its approvals switch, then disconnect.
+    st.db.channel_put("telegram", &json!({"kind": "telegram", "status": "off", "detail": null, "account": null, "peer": null, "approvals": true, "sessionId": null, "candidate": null, "lastMessageAt": null, "updatedAt": Utc::now().to_rfc3339()})).unwrap();
+    let (error, channels) = call(st, "channel.list", json!({})).await;
+    assert!(!error && channels["channels"].as_array().unwrap().iter().any(|row| row["kind"] == "telegram"), "{channels}");
+    let (error, updated) = call(st, "channel.update", json!({"kind": "telegram", "approvals": false})).await;
+    assert!(!error, "{updated}");
+    assert_eq!(updated["channel"]["approvals"], false, "{updated}");
+    let (error, disconnected) = call(st, "channel.disconnect", json!({"kind": "telegram"})).await;
+    assert!(!error, "{disconnected}");
+    assert!(st.db.channel_get("telegram").unwrap().is_none(), "the channel row is gone");
+    // Accounts: create, list, rename, check and delete, by the owner-level RPCs.
+    let (error, created) = call(st, "account.create", json!({"provider": "codex", "name": "Phase Four"})).await;
+    assert!(!error, "{created}");
+    let account = created["account"]["id"].as_str().unwrap().to_owned();
+    let (error, accounts) = call(st, "account.list", json!({})).await;
+    assert!(!error && accounts["accounts"].as_array().unwrap().iter().any(|row| row["id"] == account.as_str()), "{accounts}");
+    let (error, renamed) = call(st, "account.rename", json!({"id": account, "name": "Renamed"})).await;
+    assert!(!error && renamed["account"]["name"] == "Renamed", "{renamed}");
+    let (error, checked) = call(st, "account.check", json!({"id": account})).await;
+    assert!(!error, "{checked}");
+    let (error, deleted) = call(st, "account.delete", json!({"id": account, "confirm": true})).await;
+    assert!(!error, "{deleted}");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+#[tokio::test]
+async fn phase4_backups_diagnostics_runtimes_machines_and_small_reads_work_through_retinue_call() {
+    let c = fixture("operator", false).await;
+    let st = &c.st;
+    owner(st).await;
+    // A backup: export a document and preview it. Import is deliberately absent.
+    let (error, exported) = call(st, "backup.export", json!({})).await;
+    assert!(!error, "{exported}");
+    let document = exported["document"].clone();
+    assert!(document.is_object(), "{exported}");
+    let (error, preview) = call(st, "backup.preview", json!({"document": document})).await;
+    assert!(!error, "{preview}");
+    // Diagnostics: the preview and the zip.
+    let (error, diag) = call(st, "diagnostics.preview", json!({})).await;
+    assert!(!error && diag["files"].is_array(), "{diag}");
+    let (error, draft) = call(st, "diagnostics.issueDraft", json!({})).await;
+    assert!(!error, "{draft}");
+    let (error, zip) = call(st, "diagnostics.export", json!({})).await;
+    assert!(!error && zip["sizeBytes"].as_u64().is_some_and(|size| size > 0), "{zip}");
+    // Runtimes: the reads, a saved profile, and updates.list.
+    let (error, runtimes) = call(st, "runtime.list", json!({})).await;
+    assert!(!error && runtimes["runtimes"].as_array().unwrap().iter().any(|row| row["id"] == "ext-rt"), "{runtimes}");
+    assert!(!call(st, "runtime.capabilities", json!({"runtimeId": "ext-rt"})).await.0);
+    // The models read is served from the catalogue; seed one, as a probe would.
+    let runtime = st.runtimes.read().await.iter().find(|row| row["id"] == "ext-rt").cloned().unwrap();
+    crate::catalog::seed(st, &runtime, json!({"runtimeId": "ext-rt", "provider": "codex", "fallback": false, "validated": true, "models": [{"id": "some-model", "supportedThinking": ["low"], "defaultThinking": "low", "serviceTiers": []}]}));
+    let (error, models) = call(st, "runtime.models", json!({"runtimeId": "ext-rt"})).await;
+    assert!(!error, "{models}");
+    let list = models["models"].as_array().unwrap_or_else(|| panic!("runtime.models reply: {models}"));
+    assert!(list.iter().any(|row| row["id"] == "some-model"), "{models}");
+    // Give the fixture's bot that model, so the conversation below can start.
+    crate::dispatch(st, "agent.update", json!({"agentId": c.agent, "model": "some-model", "thinking": "low"})).await.unwrap();
+    assert!(!call(st, "runtime.profile.list", json!({})).await.0);
+    let (error, saved) = call(st, "runtime.profile.save", json!({"profile": {"id": "phase4-profile", "name": "Phase Four", "provider": "codex", "protocolFamily": "codex", "executablePath": "unused-test-runtime", "args": [], "workingDirectoryPolicy": "per_session"}})).await;
+    assert!(!error && saved["saved"] == true, "{saved}");
+    let (error, deleted) = call(st, "runtime.profile.delete", json!({"profileId": "phase4-profile"})).await;
+    assert!(!error && deleted["deleted"] == true, "{deleted}");
+    let (error, updates) = call(st, "runtime.updates.list", json!({})).await;
+    assert!(!error, "{updates}");
+    // Machines: the list and this machine's own identity.
+    let (error, machines) = call(st, "machine.list", json!({})).await;
+    assert!(!error, "{machines}");
+    let (error, info) = call(st, "machine.info", json!({})).await;
+    assert!(!error && info["version"].is_string(), "{info}");
+    // The small read rows.
+    assert!(!call(st, "doctor.run", json!({})).await.0);
+    assert!(!call(st, "events.replay", json!({"after": 0})).await.0);
+    assert!(!call(st, "quota.list", json!({})).await.0);
+    assert!(!call(st, "usage.summary", json!({"days": 7})).await.0);
+    assert!(!call(st, "worktree.abandoned", json!({})).await.0);
+    assert!(!call(st, "terminal.list", json!({})).await.0);
+    assert!(!call(st, "permission.pending", json!({})).await.0);
+    assert!(!call(st, "permission.rules.list", json!({})).await.0);
+    assert!(!call(st, "orchestrator.lanes.get", json!({})).await.0);
+    let (error, lanes) = call(st, "orchestrator.lanes.set", json!({"lanes": null})).await;
+    assert!(!error, "{lanes}");
+    assert!(!call(st, "model.custom.list", json!({"provider": "codex"})).await.0);
+    let (error, saved_model) = call(st, "model.custom.save", json!({"provider": "codex", "modelId": "phase-four-model", "label": "Phase Four", "efforts": ["low"]})).await;
+    assert!(!error, "{saved_model}");
+    let custom_id = saved_model["model"]["id"].as_str().unwrap().to_owned();
+    let (error, deleted_model) = call(st, "model.custom.delete", json!({"id": custom_id})).await;
+    assert!(!error && deleted_model["deleted"] == true, "{deleted_model}");
+    assert!(!call(st, "proposal.autoMerge.get", json!({"repo": c.dir.to_string_lossy()})).await.0);
+    assert!(!call(st, "app.snapshot", json!({})).await.0);
+    // Search and messages need a conversation; the fixture's bot gets one.
+    let session = conversation(st, &c.agent, "Phase four message").await;
+    let (error, found) = call(st, "search.messages", json!({"query": "Phase four"})).await;
+    assert!(!error, "{found}");
+    let detail = st.db.session_detail(&session).unwrap();
+    let message = detail["messages"].as_array().unwrap().iter().find(|row| row["role"] == "user").unwrap()["id"].as_str().unwrap().to_owned();
+    let (error, reaction) = call(st, "message.reaction.toggle", json!({"sessionId": session, "messageId": message, "emoji": "👍"})).await;
+    assert!(!error, "{reaction}");
+    assert!(!call(st, "preview.servers", json!({"sessionId": session})).await.0);
+    assert!(!call(st, "delegation.list", json!({"originSessionId": session})).await.0);
+    assert!(!call(st, "preset.list", json!({})).await.0);
+    assert!(!call(st, "permissions.policy.get", json!({})).await.0);
+    assert!(!call(st, "reach.statement", json!({"agentId": c.agent})).await.0);
+    assert!(!call(st, "subbot.list", json!({"agentId": c.agent})).await.0);
+    assert!(!call(st, "exec.snapshot.latest", json!({"sessionId": session})).await.0);
+    // Media preview reads a text file inside the conversation's own folder.
+    let media_folder = temp_dir("phase4-media");
+    std::fs::write(media_folder.join("notes.txt"), "a preview").unwrap();
+    st.db.create_session_for_agent("phase4-media-session", "ext-rt", "codex", &media_folder.to_string_lossy(), "Media", Some(&c.agent)).unwrap();
+    let (error, previewed) = call(st, "media.preview", json!({"sessionId": "phase4-media-session", "path": "notes.txt"})).await;
+    assert!(!error, "{previewed}");
+    let _ = std::fs::remove_dir_all(&media_folder);
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+
+#[tokio::test]
+async fn phase4_a_bot_comparison_lifecycle_works_through_retinue_call() {
+    let c = fixture("operator", false).await;
+    let st = &c.st;
+    let second = make_test_bot(st, "Second").await;
+    let runtime = st.runtimes.read().await.iter().find(|row| row["id"] == "ext-rt").cloned().unwrap();
+    crate::catalog::seed(st, &runtime, json!({"runtimeId": "ext-rt", "provider": "codex", "fallback": false, "validated": true, "models": [{"id": "some-model", "supportedThinking": ["low"], "defaultThinking": "low", "serviceTiers": []}]}));
+    crate::dispatch(st, "agent.update", json!({"agentId": c.agent, "model": "some-model", "thinking": "low"})).await.unwrap();
+    crate::dispatch(st, "agent.update", json!({"agentId": second, "model": "some-model", "thinking": "low"})).await.unwrap();
+    let (error, started) = call(st, "fanout.start", json!({"agentIds": [c.agent, second], "text": "Compare the two answers."})).await;
+    assert!(!error, "{started}");
+    let fanout = started["fanout"].clone();
+    let id = fanout["id"].as_str().unwrap().to_owned();
+    for row in fanout["rows"].as_array().unwrap() {
+        if let Some(session) = row["sessionId"].as_str() {
+            tool(st, "wait_for_turn", json!({"sessionId": session, "timeoutSecs": 10})).await;
+        }
+    }
+    let (error, fetched) = call(st, "fanout.get", json!({"id": id})).await;
+    assert!(!error && fetched["fanout"]["id"] == id.as_str(), "{fetched}");
+    assert!(!call(st, "fanout.list", json!({"limit": 10})).await.0);
+    let chosen = fetched["fanout"]["rows"].as_array().unwrap().iter().find_map(|row| row["sessionId"].as_str()).unwrap().to_owned();
+    let (error, picked) = call(st, "fanout.pick", json!({"id": id, "sessionId": chosen})).await;
+    assert!(!error, "{picked}");
+    let (error, deleted) = call(st, "fanout.delete", json!({"id": id})).await;
+    assert!(!error && deleted["deleted"] == true, "{deleted}");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+/// The areas phase 4 covers: everything outside employees, settings and
+/// conversations.
+const PHASE4_AREAS: [&str; 37] = [
+    "app", "account", "automation", "backup", "channel", "connector", "delegation", "diagnostics", "doctor", "events", "exec",
+    "fanout", "import", "machine", "media", "memory", "message", "model", "orchestrator", "outside", "permission", "permissions",
+    "preset", "preview", "project", "proposal", "quota", "reach", "runtime", "search", "skills", "subbot", "task", "terminal",
+    "tool", "usage", "worktree",
+];
+
+/// Every phase-4 allowed row a test in this file calls through `retinue_call`.
+const PHASE4_EXERCISED: &[&str] = &[
+    "app.snapshot",
+    "account.list",
+    "automation.list", "automation.get", "automation.runs", "automation.preview", "automation.create", "automation.update",
+    "automation.pause", "automation.resume", "automation.delete", "automation.run_now", "automation.webhook.update", "automation.webhook.disable",
+    "backup.export", "backup.preview",
+    "channel.list", "channel.update", "channel.disconnect",
+    "connector.list", "connector.update", "connector.remove", "connector.tool.rule",
+    "delegation.list",
+    "diagnostics.preview", "diagnostics.export", "diagnostics.issueDraft",
+    "doctor.run", "events.replay", "exec.snapshot.*",
+    "fanout.start", "fanout.get", "fanout.list", "fanout.pick", "fanout.delete",
+    "machine.list", "machine.info", "machine.*",
+    "media.preview",
+    "memory.list", "memory.get", "memory.create", "memory.update", "memory.approve", "memory.delete", "memory.restore",
+    "message.reaction.toggle",
+    "model.custom.*",
+    "orchestrator.lanes.get", "orchestrator.lanes.set",
+    "permission.pending", "permission.rules.list", "permissions.policy.get",
+    "preset.list", "preview.servers",
+    "project.list", "project.members", "project.create", "project.update", "project.delete", "project.suggestions",
+    "project.sharedSettings.get", "project.sharedSettings.trust", "project.sharedSettings.untrust", "project.sharedSettings.write",
+    "project.icon.set", "project.favicon", "project.files.search", "project.content.search", "project.discover", "project.browse",
+    "project.createFromFolder", "project.findByIdentity", "project.clone.list", "project.scaffold.status", "project.hire", "project.release",
+    "proposal.autoMerge.get", "proposal.autoMerge.set",
+    "quota.list", "reach.statement",
+    "runtime.list", "runtime.capabilities", "runtime.models", "runtime.profile.list", "runtime.profile.save", "runtime.profile.delete", "runtime.updates.list",
+    "search.messages",
+    "skills.list", "skills.get", "skills.forAgent", "skills.scan", "skills.import", "skills.delete", "skills.toggle",
+    "skills.learned.list", "skills.learned.approve", "skills.learned.edit", "skills.learned.forget",
+    "subbot.list",
+    "task.create", "task.list", "task.get", "task.update", "task.dispatch", "task.unassign", "task.reorder", "task.cancel", "task.stop",
+    "task.review", "task.runs", "task.checkBack",
+    "terminal.list", "usage.*", "worktree.abandoned",
+];
+
+/// Phase-4 allowed rows no test can exercise here, with what is missing and
+/// which double would cover it.
+const PHASE4_DOCUMENTED: &[(&str, &str)] = &[
+    ("account.*", "The older account sign-in path starts the vendor CLI's own login; no CLI login double exists and a real one would open the owner's browser."),
+    ("account.signIn.start", "Starts the vendor CLI's own login child (4 December 2026); a test would need a fake login CLI that prints a sign-in link."),
+    ("account.signIn.submit", "Writes a code into a live sign-in child; only a fake login CLI could accept one."),
+    ("account.signIn.cancel", "Ends a live sign-in child; only a fake login CLI has one to end."),
+    ("account.signIn.status", "Reads a live sign-in child's state; only the fake login CLI could report one."),
+    ("channel.telegram.connect", "Needs the owner's Telegram bot token. The credential rule refuses a value through an agent, and the owner adds it at the desktop."),
+    ("channel.whatsappWeb.start", "Starts a WhatsApp Web client and needs the owner's QR scan and the network."),
+    ("channel.whatsappCloud.connect", "Needs Meta's access token, app secret and phone-number id, which are credential values an agent never carries."),
+    ("channel.pairing.answer", "Needs a pending pairing candidate from a real chat message."),
+    ("channel.test", "Sends a real message through the owner's own bot to their phone."),
+    ("connector.add", "Phones the connector's address to list its tools; a local MCP server double would cover it (the connector tests have one)."),
+    ("connector.test", "Phones the connector's address with its token; needs the same local MCP server double."),
+    ("connector.tools", "Lists tools from the connector's server; needs the local MCP server double."),
+    ("connector.oauth.start", "Opens the owner's browser on the service's sign-in page and grants a token."),
+    ("connector.oauth.status", "Reads a live OAuth connector's sign-in; needs the service or an OAuth double."),
+    ("connector.oauth.cancel", "Stops a live OAuth sign-in; needs the same double."),
+    ("delegation.cancel", "Needs a live delegation from a CEO fan-out; a row seeded with delegation_create is the double."),
+    ("delegation.cancelGroup", "Needs a live delegation group; the same seeded row is the double."),
+    ("diagnostics.issuePost", "Posts a problem report to GitHub with the owner's own GitHub sign-in."),
+    ("import.*", "Reads the owner's Claude Code, Codex and OpenCode history on this machine and writes conversations from it; a temp agent home is the double it needs."),
+    ("machine.sessions", "Reads another linked machine's conversations; needs a second daemon."),
+    ("machine.conversation", "Reads one conversation on another linked machine; needs a second daemon."),
+    ("machine.permissions", "Reads a linked machine's approval cards; needs a second daemon."),
+    ("machine.start", "Starts work on a linked machine; needs a second daemon."),
+    ("machine.prompt", "Sends a message to a linked machine; needs a second daemon."),
+    ("machine.steer", "Steers a turn on a linked machine; needs a second daemon."),
+    ("machine.cancel", "Stops a turn on a linked machine; needs a second daemon."),
+    ("machine.permission.reply", "Answers a card on a linked machine; needs a second daemon."),
+    ("machine.projects", "Lists a linked machine's projects; needs a second daemon."),
+    ("machine.project.browse", "Browses a linked machine's shared folder; needs a second daemon."),
+    ("machine.project.create", "Adds a project on a linked machine; needs a second daemon."),
+    ("machine.project.clone", "Clones on a linked machine; needs a second daemon and the network."),
+    ("machine.clone.status", "Follows a clone on a linked machine; needs a second daemon."),
+    ("media.reveal", "Opens this computer's file manager at a generated image; no headless assertion is possible."),
+    ("message.image", "Serves an image the owner sent; the fixture writes no image message."),
+    ("outside.status", "Reads the owner's own Claude Code settings on this computer; a test would need a temp agent home (the outside tests have one)."),
+    ("outside.preview", "Shows the owner's Claude Code settings file; same temp-home double."),
+    ("outside.enable", "Changes the owner's own Claude Code settings; same temp-home double."),
+    ("outside.disable", "Changes the owner's own Claude Code settings; same temp-home double."),
+    ("outside.sessions", "Lists sessions started outside Retinue in the owner's terminals; same temp-home double."),
+    ("permission.reply", "Needs a live provider approval card; the daemon's own approval tests cover the reply itself."),
+    ("permission.rules.update", "Needs a remembered approval row; only an approval card with 'always allow' creates one."),
+    ("permission.rules.delete", "Needs a remembered approval row; only an approval card with 'always allow' creates one."),
+    ("project.clone", "Clones over the network; a local bare repository is the double it needs."),
+    ("project.clone.cancel", "Needs a clone already running."),
+    ("project.clone.status", "Needs a clone job; the local bare repository covers it too."),
+    ("project.scaffold", "Creates folders, runs git and can publish a repository; needs a temp folder and network."),
+    ("project.scaffold.login", "Asks the owner's GitHub CLI who is signed in; it reads the owner's own account."),
+    ("quota.refresh", "Starts a provider poll: network and the coding agents' own sign-ins."),
+    ("runtime.install.plan", "Fetches the publisher's install manifest from the network."),
+    ("runtime.install", "Downloads and runs a coding-agent build; needs an install double (a local archive and a fake publisher)."),
+    ("runtime.install.status", "Needs an install in progress."),
+    ("runtime.install.cancel", "Needs an install in progress."),
+    ("runtime.install.remove", "Deletes Retinue's own copy of a coding agent; a temp managed root is the double."),
+    ("runtime.updates.check", "Asks the publishers for newer releases; network."),
+    ("runtime.updates.installAll", "Downloads and runs every waiting update; network and an install double."),
+    ("runtime.refresh", "Rescans this computer for coding agents; it spawns real CLI discovery. A fake PATH is the double."),
+    ("runtime.auth.clear", "Clears a sign-in failure and rescans; same fake PATH."),
+    ("task.image", "Serves an image attached to a task; the fixture creates no image attachment. A task created with an image is the double."),
+    ("terminal.open", "Starts a real shell (PTY) as the owner; terminal.rs tests drive a PTY, this suite does not."),
+    ("terminal.write", "Types into a real shell; same."),
+    ("terminal.resize", "Resizes a real shell; same."),
+    ("terminal.close", "Ends a real shell; same."),
+    ("tool.detail", "Needs a stored tool row; the fixture's adapter writes none. A turn with a tool step is the double."),
+    ("worktree.removeAbandoned", "Needs an abandoned worktree and its deletion card; the card path is covered by the project, employee and skill deletions."),
+];
+
+#[test]
+fn phase4_every_allowed_row_outside_employees_settings_and_conversations_is_covered() {
+    let target: std::collections::HashSet<&str> = crate::agent_actions::rows().iter()
+        .filter(|row| row.allowed() && PHASE4_AREAS.contains(&crate::agent_actions::area_of(&row.method)))
+        .map(|row| row.method.as_str())
+        .collect();
+    let exercised: std::collections::HashSet<&str> = PHASE4_EXERCISED.iter().copied().collect();
+    let documented: std::collections::HashSet<&str> = PHASE4_DOCUMENTED.iter().map(|(method, _)| *method).collect();
+    assert!(target.len() > 180, "only {} allowed phase-4 rows", target.len());
+    assert!(exercised.is_disjoint(&documented), "a row is both exercised and documented");
+    let missing: Vec<&&str> = target.iter().filter(|method| !exercised.contains(**method) && !documented.contains(**method)).collect();
+    assert!(missing.is_empty(), "allowed phase-4 rows with no test and no reason: {missing:?}");
+    for method in exercised.iter().chain(documented.iter()) {
+        assert!(target.contains(method), "{method} is not an allowed phase-4 row");
+    }
+    for (method, why) in PHASE4_DOCUMENTED {
+        assert!(!why.trim().is_empty(), "{method} has no reason");
+        assert!(crate::agent_actions::row(method).is_none_or(|row| row.allowed()), "{method} is excluded, not documented");
+    }
+    assert!(exercised.len() >= 110, "only {} rows exercised", exercised.len());
+    assert!(documented.len() >= 50, "only {} rows documented", documented.len());
+}

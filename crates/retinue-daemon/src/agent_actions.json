@@ -1155,9 +1155,8 @@
     },
     {
       "method": "backup.import",
-      "status": "allowed",
-      "level": "owner",
-      "why": "Restores a backup onto this computer."
+      "status": "excluded",
+      "why": "A backup restore overwrites bots, memory, skills, automations and settings on this computer. It needs the owner-confirmed card that a permanent deletion has, and that card path does not exist yet."
     },
     {
       "method": "diagnostics.preview",
