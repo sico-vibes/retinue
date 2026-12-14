@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ceoChoice, whatRetinueDid, type CeoHealth } from './FailureCard'
 
-const health = (healthy: boolean, reasons: string[], alternative: CeoHealth['alternative']): CeoHealth => ({ ceo: { name: 'Rio', provider: 'Codex', healthy, reasons }, alternative })
+const health = (healthy: boolean, reasons: string[], alternative: CeoHealth['alternative']): CeoHealth => ({ ceo: { name: 'Rio', provider: 'codex', healthy, reasons }, alternative })
 
 describe('the failure card', () => {
   it('asks the CEO as today when the CEO is healthy or the daemon cannot say', () => {

@@ -1,5 +1,12 @@
 # Lessons: Daemon, storage and providers
 
+## 2026-12-14 · Daemon · Troubleshooting a failed turn: rustfmt, capacity refusals and a missing model lock
+
+- **`rustfmt` follows `mod` declarations.** Passing `crates/retinue-daemon/src/main.rs` or `retinue-storage/src/lib.rs` to `rustfmt` formats every module in the crate (it rewrote 170 files in lane H1; fixed by reverting and re-applying). Format leaf files only, as with `cargo fmt --all`.
+- **A capacity refusal recorded as `provider_unavailable` poisons reachability checks.** The troubleshoot fallback saved any prompt-admission failure that way, so a concurrency `conflict` made the CEO look unreachable and blocked the owner's retry. Non-provider codes now save class `other`.
+- **`session_brief` has no `modelLock`;** use `session_execution_row` when you need a conversation's model.
+- **A new read RPC is not automatically remote.** Lane H1 proposed `viewer` for `troubleshoot.health` and `turn.errorDetails`; the Director made both `never`, beside `manager.troubleshoot`, because one only serves a desktop action and the other carries a provider's free-text line and the machine's versions. A remote row needs a remote screen that uses it.
+
 ## 2026-12-14 · Daemon · A finished step, an agent error and an empty turn must never read as success
 
 - **A finished tool row cannot be reopened.** `Storage::upsert_tool_in_turn` now keeps an existing terminal state (and its `completedAt`, `detail.output`) when the incoming state is non-terminal, and `turn_events` emits the *stored* `tool["state"]` from both `ToolStarted` and `ToolUpdated`. ACP sends `tool_call_update` for anything that is not `completed | failed`, so a late `in_progress` used to flip a completed row to a spinner after the answer arrived. Tests: `a_late_tool_update_does_not_reopen_a_finished_step`; ADE #1 (Monocode #391).

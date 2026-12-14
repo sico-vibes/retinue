@@ -8,8 +8,9 @@
 //! outcome code, a duration, a provider family and an error class; the storage
 //! table has no column for anything else. `event_name_allowed` is the fixed
 //! allowlist (MCP tool names from the catalog, RPC methods the daemon really
-//! dispatches, and the Settings screen ids), and `ERROR_CLASSES` is the fixed
-//! error-code list. An unknown name or class is dropped, never stored.
+//! dispatches, the Settings screen ids, and the one `turn.failed` event), and
+//! `ERROR_CLASSES` is the fixed error-code list. An unknown name or class is
+//! dropped, never stored.
 //!
 //! The real endpoint and the public anon key are the only egress. A release
 //! build supplies the key with `RETINUE_TELEMETRY_ANON_KEY`; without it the
@@ -208,6 +209,11 @@ fn screen_allowed(screen: &str) -> bool {
 
 #[cfg(test)]
 fn event_name_allowed(name: &str) -> bool {
+    // 14 December 2026: one content-free event for a failed turn, and nothing
+    // else outside the three families below.
+    if name == "turn.failed" {
+        return true;
+    }
     if let Some(tool) = name.strip_prefix("mcp.") {
         return !tool.is_empty() && mcp_tool_allowed(tool);
     }
@@ -298,6 +304,34 @@ pub(crate) fn record_screen(st: &AppState, screen: &str) {
         return;
     }
     let _ = st.db.telemetry_enqueue(&format!("screen.{screen}"), "ok", 0, None, None);
+}
+
+/// 14 December 2026, self-healing row 9: one failed turn, content-free. The
+/// event is `turn.failed` with `error`, the conversation's provider, the turn's
+/// failure class (only when it is one of the fixed codes) and how long the turn
+/// ran. Nothing else: no detail, no step, no ids. Returns whether the event was
+/// queued, so the turn row can record it (`telemetryReported`) and the window
+/// shows "Issue reported" only when something really is waiting to send.
+pub(crate) fn record_turn_failure(st: &AppState, session_id: &str, turn_id: &str, failure_class: &str) -> bool {
+    if !enabled(st) || !configured() {
+        return false;
+    }
+    // A single failure-finalisation path can pass the same turn twice (a late
+    // terminal event after the channel ended); the marker is the guard.
+    if st.db.turn_data(turn_id).ok().is_some_and(|data| data["telemetryReported"] == true) {
+        return false;
+    }
+    let provider = session_provider(st, Some(session_id));
+    let error_class = error_class_allowed(failure_class).then_some(failure_class);
+    let duration = st.db.turn_started_at(turn_id).ok().flatten()
+        .and_then(|at| DateTime::parse_from_rfc3339(&at).ok())
+        .map(|at| (Utc::now() - at.with_timezone(&Utc)).num_milliseconds().clamp(0, 86_400_000))
+        .unwrap_or(0);
+    if st.db.telemetry_enqueue("turn.failed", "error", duration, provider.as_deref(), error_class).is_err() {
+        return false;
+    }
+    let _ = st.db.merge_turn_data(turn_id, &json!({"telemetryReported": true}));
+    true
 }
 
 struct Batch {
