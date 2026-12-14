@@ -1,7 +1,7 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "37383633",
+  "revision": "a155f1ec",
   "documentCount": 577,
   "assets": [
     {
@@ -10399,7 +10399,7 @@
       "title": "Retinue daemon IPC contract (v1)",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "ba9832a264a721a0af44959f685af670f3ee1dee1a6fb6568641cc3d6663b50b",
+      "sha256": "691fda6977ae331ae41088766510481c750e860c3a2f4e3eb5061231b08fee9c",
       "headings": [
         {
           "id": "update-commands",
@@ -10564,6 +10564,11 @@
         {
           "id": "wave-14-retinue-mcp",
           "text": "Wave 14: Retinue MCP",
+          "level": 2
+        },
+        {
+          "id": "turn-outcomes-that-used-to-look-like-success-14-december-2026",
+          "text": "Turn outcomes that used to look like success (14 December 2026)",
           "level": 2
         },
         {
