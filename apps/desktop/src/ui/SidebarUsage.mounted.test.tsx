@@ -41,11 +41,12 @@ describe('Detailed Usage popover', () => {
     ] } }]} refreshing={false} onRefresh={() => undefined} onOpenDetails={() => undefined} />))
     const line = () => host!.querySelector('.sidebar-usage') as HTMLButtonElement
     const value = () => line().querySelector('.sidebar-usage-value')!
-    const fill = () => (line().querySelector('.quota-meter b') as HTMLElement).style.width
+    // The ring (13 December 2026): an arc's dash offset is the share left empty, so it fills with what is shown.
+    const fill = () => (line().querySelector('.usage-ring-value') as SVGPathElement).style.strokeDashoffset
     const startsUsed = localStorage.getItem('retinue.usage.showUsed') === '1'
     const expectReading = (used: boolean) => {
       expect(value().textContent).toBe(used ? '82%' : '18%')
-      expect(fill()).toBe(used ? '82%' : '18%')
+      expect(fill()).toBe(used ? '18' : '82')
       expect(line().getAttribute('aria-label')).toContain(used ? '82% used' : '18% left')
       expect(value().className).toContain('tone-')
     }

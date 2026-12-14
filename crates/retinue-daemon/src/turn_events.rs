@@ -133,6 +133,7 @@ pub(crate) fn after_provider_failure(st: &AppState, sid: &str, turn: &str, detai
         let sid = sid.to_owned();
         tokio::spawn(async move {
             crate::queue::after_turn(&state,&sid,"turn.error").await;
+            crate::queue::drain_slot_waiters(&state).await;
             team::drain_queued_deliveries(&state,Some(&sid)).await;
         });
     } else {

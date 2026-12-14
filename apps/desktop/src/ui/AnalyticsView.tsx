@@ -1,5 +1,6 @@
 import { FlairBanner } from './FlairBanner'
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { Pager, usePaged } from './Pager'
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import type { Agent, Session } from '../types'
 import type { AnalyticsBucket, AnalyticsErrorRow, AnalyticsMetric, AnalyticsRangeDays, UsageAnalytics } from '../analyticsTypes'
 import { agentColorHex } from './agentColor'
@@ -82,7 +83,9 @@ export function AnalyticsView({ agentId = null, sessions, agents, quotas = [], a
   const [data, setData] = useState<UsageAnalytics | null>(null)
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null)
   const projects = useMemo(() => analyticsProjectChoices(sessions), [sessions])
-  const projectPath = projects.find((option) => option.key === projectChoice)?.path ?? ''
+  const chosenProject = projects.find((option) => option.key === projectChoice)
+  const projectPath = chosenProject?.path ?? ''
+  const projectId = chosenProject?.projectId ?? ''
 
   useEffect(() => {
     if (!projectChoice) return
@@ -97,7 +100,7 @@ export function AnalyticsView({ agentId = null, sessions, agents, quotas = [], a
   useEffect(() => {
     if (!connected) return
     let active = true
-    const request = buildAnalyticsRequest({ days, bucket, now, timeZone, projectPath, agentId })
+    const request = buildAnalyticsRequest({ days, bucket, now, timeZone, projectPath, projectId, agentId })
     setPhase('loading')
     setLoadError(null)
     setData(null)
@@ -120,7 +123,7 @@ export function AnalyticsView({ agentId = null, sessions, agents, quotas = [], a
       setLoadError(analyticsErrorText(reason))
     })
     return () => { active = false }
-  }, [connected, days, bucket, projectPath, agentId, now, timeZone, retry])
+  }, [connected, days, bucket, projectPath, projectId, agentId, now, timeZone, retry])
 
   const clock = updatedAt && data ? formatUpdatedClock(updatedAt, data.range.tz) : null
   const refreshLabel = clock && data ? `Refresh. Updated ${clock}, times in ${data.range.tz}` : 'Refresh usage and provider quotas'
@@ -128,7 +131,7 @@ export function AnalyticsView({ agentId = null, sessions, agents, quotas = [], a
     {panel !== 'limits' && <div className="analytics-switch" role="group" aria-label="Date range">
       {RANGES.map((value) => <button key={value} type="button" aria-pressed={days === value} onClick={() => setDays(value)}>{value} days</button>)}
     </div>}
-    {panel !== 'limits' && <Select ariaLabel="Project" variant="muted" value={projectPath ? projectChoice : ''} onChange={setProjectChoice} options={[{ value: '', label: 'All projects' }, ...projects.map((option) => ({ value: option.key, label: option.label }))]} />}
+    {panel !== 'limits' && <Select ariaLabel="Project" variant="muted" value={projectPath || projectId ? projectChoice : ''} onChange={setProjectChoice} options={[{ value: '', label: 'All projects' }, ...projects.map((option) => ({ value: option.key, label: option.label }))]} />}
     {phase === 'ready' && <button type="button" className="analytics-icon-button" aria-label={refreshLabel} title={refreshLabel} onClick={() => { setRetry((value) => value + 1); onRefreshQuota?.() }}><RefreshCw size={14} /></button>}
   </div>
   return <Frame embedded={embedded} onBack={onBack} actions={controls}>
@@ -173,7 +176,7 @@ function UsageLimitsPanel({ quotas, accounts, onTurnOn, onRefreshQuota, now }: {
       <h3 id="analytics-limits-heading">Plan limits</h3>
       <p>Every coding agent and account, refreshed every five minutes.</p>
     </div>
-    <div className="analytics-limits-grid">{rows.map((row) => <ProviderLimits key={row.key} row={row} onTurnOn={onTurnOn} onRefreshQuota={onRefreshQuota} now={now} />)}</div>
+    <div className="analytics-limits-grid">{rows.map((row) => <ProviderLimits key={row.key} row={row} onTurnOn={onTurnOn} onRefreshQuota={onRefreshQuota} now={now} ring />)}</div>
   </section>
 }
 
@@ -223,6 +226,7 @@ function UsageChart({ bars, summary, metric }: { bars: readonly ChartBarModel[];
   const rects = chartRects(bars, CHART_WIDTH, CHART_HEIGHT, scale.top || undefined)
   const [hover, setHover] = useState<number | null>(null)
   const tickLabel = (value: number) => metric === 'time' ? (value === 0 ? '0' : formatRunTime(value)) : COMPACT.format(value)
+  const barClip = useId()
   const shown = hover === null ? null : rects[hover]
   const every = Math.max(1, Math.ceil(bars.length / 8))
   const pointAt = (event: MouseEvent<HTMLDivElement>) => {
@@ -234,7 +238,8 @@ function UsageChart({ bars, summary, metric }: { bars: readonly ChartBarModel[];
     <div className="analytics-plot-area" onMouseMove={pointAt} onMouseLeave={() => setHover(null)}>
       <svg className="analytics-chart" viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`} role="group" aria-label={summary}>
         {scale.ticks.map((tick) => { const y = Math.round(chartY(tick, scale.top, CHART_HEIGHT)) + 0.5; return <line key={tick} className={tick === 0 ? 'analytics-baseline' : 'analytics-rule'} x1="0" y1={y} x2={CHART_WIDTH} y2={y} vectorEffect="non-scaling-stroke" /> })}
-        {rects.map((rect, index) => <rect key={rect.bucketStart} x={rect.x} y={rect.y} width={rect.width} height={rect.height} rx="3" className={`${rect.gap ? 'analytics-gap' : rect.value === 0 ? 'analytics-zero' : 'analytics-bar'}${hover === index ? ' is-hover' : ''}`} tabIndex={0} focusable="true" role="img" aria-label={rect.name} data-value={rect.value === null ? 'null' : String(rect.value)} data-gap={rect.gap ? 'true' : 'false'} data-bucket-start={rect.bucketStart} onFocus={() => setHover(index)} onBlur={() => setHover(null)} />)}
+        {/* Rounded at the top only (owner, 13 December 2026): each bar runs 3 units past the baseline and the clip cuts it flat there. */}<clipPath id={barClip}><rect x="0" y="0" width={CHART_WIDTH} height={chartY(0, scale.top, CHART_HEIGHT)} /></clipPath>
+        <g clipPath={`url(#${barClip})`}>{rects.map((rect, index) => <rect key={rect.bucketStart} x={rect.x} y={rect.y} width={rect.width} height={rect.height + (rect.height > 0 ? 3 : 0)} rx="3" className={`${rect.gap ? 'analytics-gap' : rect.value === 0 ? 'analytics-zero' : 'analytics-bar'}${hover === index ? ' is-hover' : ''}`} tabIndex={0} focusable="true" role="img" aria-label={rect.name} data-value={rect.value === null ? 'null' : String(rect.value)} data-gap={rect.gap ? 'true' : 'false'} data-bucket-start={rect.bucketStart} onFocus={() => setHover(index)} onBlur={() => setHover(null)} />)}</g>
       </svg>
       {shown && <div className="analytics-tip" role="status" style={{ left: `${(shown.x + shown.width / 2) / CHART_WIDTH * 100}%` }}><span>{shown.label}</span><b>{shown.gap ? 'No data' : shown.exact}</b></div>}
     </div>
@@ -318,6 +323,7 @@ function ErrorsPanel({ data, agents, leaderboard }: { data: UsageAnalytics; agen
   const offenders = rankOffenders(data.errors, leaderboard, agents)
   const [offenderKey, setOffenderKey] = useState<string | null>(null)
   const turns = offenderKey === null ? data.errors : data.errors.filter((error) => analyticsAgentKey(error.agentId, agents) === offenderKey)
+  const pagedTurns = usePaged(turns, 12)
   const peak = offenders.reduce((max, offender) => Math.max(max, offender.count), 0)
   const total = mix.reduce((sum, segment) => sum + segment.count, 0)
   const noun = useEntityNoun()
@@ -349,8 +355,9 @@ function ErrorsPanel({ data, agents, leaderboard }: { data: UsageAnalytics; agen
     <div className="analytics-drill" data-analytics-turns="true">
       <h3>Failed turns</h3>
       {turns.length === 0 ? <p className="blob-muted" role="status">No failed turns for this {noun}.</p> : <ul className="analytics-errors">
-        {turns.map((error) => <ErrorTurn key={error.turnId} error={error} agents={agents} timeZone={data.range.tz} />)}
+        {pagedTurns.rows.map((error) => <ErrorTurn key={error.turnId} error={error} agents={agents} timeZone={data.range.tz} />)}
       </ul>}
+      <Pager paged={pagedTurns} label="Failed turn pages" />
     </div>
   </div>
 }

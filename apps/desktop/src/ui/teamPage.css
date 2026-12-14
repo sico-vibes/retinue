@@ -141,7 +141,8 @@
 .hire-brain { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .hire-brain label { min-width: 0; display: grid; gap: 6px; color: var(--text-2); font-size: var(--fs-xs); }
 .hire-brain .select-trigger { width: 100%; }
-.hire-loading { height: 34px; display: flex; align-items: center; padding: 0 10px; color: var(--text-3); border: 1px solid var(--line); border-radius: var(--corner)); font-size: var(--fs-sm); }
+.hire-loading { height: 34px; display: flex; align-items: stretch; }
+.hire-loading-pill, .hire-loading-pill .skeleton-block { width: 100%; height: 34px; }
 .hire-rows { display: grid; gap: 2px; }
 .hire-row { min-height: 44px; display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: var(--corner)); }
 .hire-row:hover { background: var(--surface-hover); }

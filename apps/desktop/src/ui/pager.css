@@ -1,0 +1,8 @@
+/* Pager: a quiet row under a long list. */
+.pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0 2px; color: var(--text-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.pager-controls { display: inline-flex; align-items: center; gap: 6px; }
+.pager-page { min-width: 84px; text-align: center; color: var(--text-2); }
+.pager-button { width: 28px; height: 28px; display: grid; place-items: center; padding: 0; color: var(--text-1); border: 1px solid var(--line); border-radius: var(--corner); background: var(--surface-1, transparent); cursor: pointer; }
+.pager-button:hover:not(:disabled) { background: var(--surface-selected); }
+.pager-button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.pager-button:disabled { opacity: .4; cursor: default; }

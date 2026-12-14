@@ -105,7 +105,9 @@ describe('coding agent updates header control and popover', () => {
     expect(document.querySelector('[data-cli-update="codex"]')?.textContent).toContain('0.130.0→0.133.1')
     expect(document.querySelector('[data-cli-update-one="claude"]')?.textContent).toBe('Update')
     expect(document.querySelector('[data-cli-update-one="codex"]')?.textContent).toBe('Update')
-    expect(document.querySelector('[data-cli-updates-settings]')?.textContent).toBe('Settings → Agents')
+    // Owner, 13 December 2026: one settings icon, not two "Settings →" links.
+    expect(document.querySelector('[data-cli-updates-settings]')?.getAttribute('aria-label')).toBe('Agent settings')
+    expect(document.querySelector('[data-cli-updates-app-settings]')).toBeNull()
 
     // Singular count when only one agent is behind.
     view.unmount()
@@ -221,27 +223,36 @@ describe('coding agent updates header control and popover', () => {
     expect(document.querySelector('[data-cli-update="claude"] .cli-updates-line')?.textContent).toBe('Downloading 2.1.52 · 38%')
   })
 
-  it("says each row's own reason, names what the button will update, and links to Settings → Agents", async () => {
+  it("says each row's own reason, counts a new-host row in Update all, and opens agent settings from the icon", async () => {
     const onOpenAgents = vi.fn()
-    const grok: CliUpdate = { provider: 'grok', displayName: 'Grok Build', installedVersion: '1.0.92', latestVersion: '1.0.100', mode: 'adopt', canUpdate: true, blocked: 'needs_consent' }
+    const grok: CliUpdate = { provider: 'grok', displayName: 'Grok Build', installedVersion: '1.0.92', latestVersion: '1.0.100', mode: 'adopt', canUpdate: true, blocked: 'needs_consent', consentHost: 'x.ai' }
     const opencode: CliUpdate = { provider: 'opencode', displayName: 'OpenCode', installedVersion: '2.2.1', latestVersion: '2.2.9', mode: 'adopt', canUpdate: false, blocked: 'unsupported', reason: 'This install belongs to a system-wide package manager; Retinue will not raise an admin prompt.' }
     list = [claude, grok, opencode]
     await openPopover(onOpenAgents)
-    expect(document.querySelector('[data-cli-update="grok"]')?.textContent).toContain('Needs your OK once: Review')
+    expect(document.querySelector('[data-cli-update-one="grok"]')?.textContent).toBe('Update')
     expect(document.querySelector('[data-cli-update="opencode"]')?.textContent).toContain('system-wide package manager')
-    expect(document.querySelector('[data-cli-updates-all]')?.textContent).toBe('Update Claude Code')
-    expect(document.querySelector('[data-cli-updates-review]')).not.toBeNull()
+    expect(document.querySelector('[data-cli-updates-all]')?.textContent).toBe('Update 2 agents')
+    expect(document.querySelector('[data-cli-updates-review]')).toBeNull()
 
     await act(async () => { document.querySelector<HTMLButtonElement>('[data-cli-updates-settings]')!.click() })
     expect(onOpenAgents).toHaveBeenCalledTimes(1)
     expect(document.querySelector('[data-cli-updates-popover]')).toBeNull()
   })
 
-  it("makes Review the main action when nothing can run without the owner's OK", async () => {
-    list = [{ ...claude, blocked: 'needs_consent' }]
-    await openPopover()
-    expect(document.querySelector('[data-cli-updates-all]')).toBeNull()
-    expect(document.querySelector('[data-cli-updates-review]')?.className).toContain('primary-button')
+  it('asks once in place for a new download host, then starts that install and Update all for the rest', async () => {
+    const grok: CliUpdate = { provider: 'grok', displayName: 'Grok Build', installedVersion: '1.0.92', latestVersion: '1.0.100', mode: 'adopt', canUpdate: true, blocked: 'needs_consent', consentHost: 'x.ai' }
+    list = [claude, grok]
+    const { view } = await openPopover()
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-cli-updates-all]')!.click() })
+    const consent = document.querySelector('[data-cli-updates-consent]')
+    expect(consent?.textContent).toContain('Grok Build')
+    expect(consent?.textContent).toContain('x.ai')
+    expect(h.rpc).not.toHaveBeenCalledWith('runtime.install', expect.anything())
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-cli-updates-allow]')!.click() })
+    await view.settle()
+    expect(h.rpc).toHaveBeenCalledWith('runtime.install', { provider: 'grok', confirm: true, version: '1.0.100' })
+    expect(h.rpc).toHaveBeenCalledWith('runtime.updates.installAll', { confirm: true })
+    expect(document.querySelector('[data-cli-updates-all]')?.textContent).toBe('Updating…')
   })
 
   it('stays dismissed for the same versions and returns for a newer one', async () => {
@@ -274,7 +285,9 @@ describe('update button words', () => {
   it('never shows a bare number', () => {
     const row = (displayName: string, blocked: string | null = null, canUpdate = true) => ({ displayName, blocked, canUpdate })
     expect(updateButtonLabel([row('Claude Code'), row('Codex')])).toBe('Update all')
-    expect(updateButtonLabel([row('Claude Code'), row('Codex', 'needs_consent')])).toBe('Update Claude Code')
+    // A row waiting only for the owner's OK for its host is asked for in place, so Update all covers it (13 December 2026).
+    expect(updateButtonLabel([row('Claude Code'), row('Codex', 'needs_consent')])).toBe('Update all')
+    expect(updateButtonLabel([row('Claude Code'), row('Codex', 'running_turn')])).toBe('Update Claude Code')
     expect(updateButtonLabel([row('Claude Code'), row('Codex'), row('Grok Build', 'unsupported', false)])).toBe('Update 2 agents')
   })
 })

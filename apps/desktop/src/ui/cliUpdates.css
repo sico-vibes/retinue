@@ -150,6 +150,16 @@
 .cli-updates-settings-link:hover { color: var(--text-1); background: var(--surface-hover); }
 .cli-updates-settings-link:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .cli-updates-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+/* One settings icon instead of two "Settings →" links, and the first-update OK asked in place (owner, 13 December 2026). */
+.cli-updates-gear { width: 28px; height: 28px; display: grid; place-items: center; padding: 0; color: var(--text-2); border: 0; border-radius: var(--corner); background: transparent; cursor: pointer; }
+.cli-updates-gear:hover { color: var(--text-1); background: var(--surface-hover); }
+.cli-updates-gear:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.cli-updates-consent { margin: 2px 0 8px; padding: 10px; display: grid; gap: 8px; border: 1px solid var(--line); border-radius: var(--corner); background: var(--surface-subtle); font-size: var(--fs-xs); color: var(--text-2); }
+.cli-updates-consent p { margin: 0; line-height: 1.45; }
+.cli-updates-consent ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.cli-updates-consent li { display: flex; align-items: center; gap: 6px; color: var(--text-1); }
+.cli-updates-consent code { margin-left: auto; padding: 1px 6px; border-radius: var(--corner); background: var(--line); color: var(--text-2); font: var(--fs-xs) var(--font-mono); }
+.cli-updates-consent-actions { display: flex; justify-content: flex-end; gap: 6px; }
 
 /* Haze look (Zephium-style): flat raised trigger, floating popover with top shine, readable over the printed sky. */
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .cli-updates-trigger,

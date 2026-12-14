@@ -12,6 +12,8 @@ import { OwnerComputerSettings } from './OwnerComputer'
 import { addressProblem, parseRoutines, scheduleText, sizeText, spanSince, stateWord, tidyAddress, useComputer, type ComputerRoutine, type ComputerStatus } from './computer'
 import './blobPage.css'
 import './computer.css'
+import { LoadingBlock } from './Skeleton'
+import { SettingsSkeleton } from './SettingsSkeleton'
 
 const reason = (error: unknown, fallback: string) => error instanceof Error && error.message ? error.message : fallback
 
@@ -160,7 +162,9 @@ export function ComputerPage({ connected }: { connected: boolean }) {
 
   const intro = <p className="settings-intro">A computer on your own server that employees can use for browser work, long jobs and routines. It keeps running when this PC is off.</p>
   if (!connected) return <>{intro}<p className="settings-row-note computer-plain">Available in the desktop app.</p></>
-  if (!status) return <>{intro}<p className="settings-row-note computer-plain" role="status">{failed ? 'The computer settings could not be read.' : 'Reading…'}</p><OwnerComputerSettings /></>
+  // Owner, 13 December 2026: the page showed its last group first while it read, then that group jumped to the bottom and
+  // looked gone. Until the status is read, only a skeleton of the page shows, so nothing moves when it arrives.
+  if (!status) return <>{intro}{failed ? <p className="settings-row-note computer-plain" role="alert">The computer settings could not be read.</p> : <SettingsSkeleton label="Loading the computer" />}</>
 
   if (!linked) return <>
     {intro}
@@ -187,7 +191,7 @@ export function ComputerPage({ connected }: { connected: boolean }) {
       <SettingsRow label="From your phone" detail="Never. A paired device cannot see or control the computer." />
     </SettingsGroup>
     {reachable && status.state !== 'missing' && <SettingsGroup title="Routines">
-      {routines === null && <p className="settings-row-note computer-plain" role="status">Reading…</p>}
+      {routines === null && <LoadingBlock label="Loading routines…" lines={2} />}
       {routines?.length === 0 && <p className="settings-row-note computer-plain">No routines yet. Ask an employee to set one up, or add one in Harbor. They run only while the computer is awake.</p>}
       {!!routines?.length && <ul className="computer-routines">
         {routines.map((routine) => <RoutineRow key={routine.id} routine={routine} awake={awake} running={running === routine.id} result={results[routine.id] ?? null} onRun={() => void runRoutine(routine)} />)}

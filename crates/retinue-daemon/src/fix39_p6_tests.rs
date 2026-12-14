@@ -929,3 +929,32 @@ async fn a_task_that_runs_past_its_time_limit_is_closed_as_timed_out(){
     assert_eq!(dispatch(&st,"task.runs",json!({"taskId":task["id"]})).await.unwrap()["runs"][0]["errorCode"],"timeout");
 }
 }
+
+/// Edge-case runs of 13 December 2026: a send refused by the global limit waits
+/// in its own conversation's queue. That conversation is idle, so no turn of its
+/// own ends to drain it; a slot opening anywhere must start it, oldest first, and
+/// a paused conversation's message must still wait for the owner.
+#[tokio::test]
+async fn row_a_free_slot_starts_an_idle_conversations_waiting_message() {
+    let (mut st, _) = state();
+    let adapter = Arc::new(P6Adapter::default());
+    install(&mut st, &adapter);
+    dispatch(&st, "settings.set", json!({"key":"concurrency.botsAtOnce","value":1})).await.unwrap();
+    let (agent, _) = st.db.agent_create(&json!({"name":"Waiter","runtimeId":"rt-test"})).unwrap();
+    let agent_id = agent["id"].as_str().unwrap().to_owned();
+    live_session(&st, &adapter, "slot-first", Some(&agent_id)).await;
+    live_session(&st, &adapter, "slot-paused", Some(&agent_id)).await;
+    // The one slot is held by another conversation's turn.
+    st.active_turns.lock().await.insert("slot-holder".into(), "turn-holder".into());
+    crate::queue::add(&st, json!({"sessionId":"slot-paused","text":"held by the owner"})).await.unwrap();
+    crate::queue::add(&st, json!({"sessionId":"slot-first","text":"waiting for a slot"})).await.unwrap();
+    st.queue.mark_startup_paused(vec!["slot-paused".to_owned()]);
+    crate::queue::drain_slot_waiters(&st).await;
+    assert!(adapter.texts().is_empty(), "nothing starts while the only slot is taken");
+    // The holder's turn ends somewhere else: the slot is free.
+    st.active_turns.lock().await.remove("slot-holder");
+    crate::queue::drain_slot_waiters(&st).await;
+    let adapter_ref = adapter.clone();
+    assert!(wait_until(move || adapter_ref.texts_for("slot-first").first().is_some_and(|text| text.starts_with("waiting for a slot"))).await, "the waiting message started: {:?}", adapter.texts());
+    assert!(adapter.texts_for("slot-paused").is_empty(), "a paused conversation's message still waits");
+}

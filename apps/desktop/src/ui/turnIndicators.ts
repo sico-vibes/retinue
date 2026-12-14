@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { Session } from '../types'
 import { doingNowStep, type DoingKind } from './doingNow'
 import { THINKING_LOADER_IDS, type ThinkingLoaderId } from './kits/amicro/thinking-loaders/ids'
-import type { ThinkingLoaderMode } from './thinkingPrefs'
+import { thinkingLoaderPool, type ThinkingLoaderMode } from './thinkingPrefs'
 
 type IndicatorSession = Pick<Session, 'state' | 'turns' | 'messages' | 'tools'>
 
@@ -74,7 +74,9 @@ export function reasoningIndicatorFor(session: IndicatorSession | null | undefin
 export function thinkingLoaderForTurn(turnId: string): ThinkingLoaderId {
   let hash = 2166136261
   for (let index = 0; index < turnId.length; index += 1) { hash ^= turnId.charCodeAt(index); hash = Math.imul(hash, 16777619) }
-  return THINKING_LOADER_IDS[(hash >>> 0) % THINKING_LOADER_IDS.length]!
+  // Only the loaders the owner keeps in the pool (Settings › Appearance › Loaders).
+  const choices = thinkingLoaderPool().length ? thinkingLoaderPool() : THINKING_LOADER_IDS
+  return choices[(hash >>> 0) % choices.length]!
 }
 
 let forcedLoader: ThinkingLoaderId | null = null
