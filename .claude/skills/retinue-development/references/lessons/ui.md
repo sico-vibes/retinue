@@ -4,6 +4,12 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-14 · UI · The failure card asks before it offers the CEO, and survives an older daemon
+
+- **What:** a failed turn's card (`ui/FailureCard.tsx`) now shows the failure code and step, "What Retinue did" (from the turn's `retryDecision`, `attempt`, `recoveryHandled`, `delivery`), Copy error details (`turn.errorDetails`), "Issue reported" when telemetry sent it, and an Ask the CEO button routed by `troubleshoot.health`: on a healthy agent when the CEO's own is failing, or opening the CEO's conversation with the facts in its message box when none is ready.
+- **Rule:** every new daemon answer is checked for shape before use (`answer?.ceo`), and an error or a missing method leaves today's behaviour (plain "Ask the CEO", Copy hidden). The card's effects key on whether the button exists (`!!onTroubleshoot`), never on the callback, because App passes a new function on each render.
+- **Gotcha:** `App.agent.mounted.test.tsx`'s first test runs near its 5 s limit under machine load and then times out, and every test after it fails too. Rerun it alone (it takes about 2–3 s) before blaming the change; a slow run is not a hang.
+- **Reducer:** `types.ts` keeps `step`, `attempt` and `retryDecision` from a live `turn.error`, each only when it has the right type.
 ## 2026-12-14 · UI · A mock is built inside the shipping shell, never a lookalike
 
 - **What:** the first groups mock drew its own Slack-style sidebar (workspace header, `#` channel tree, direct messages). The owner: "the side bar in the mock drifted so much from what makes retinue sidebar what it is right now this is not realistic of what will be implemented when it ships."

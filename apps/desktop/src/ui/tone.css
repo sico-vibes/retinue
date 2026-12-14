@@ -38,3 +38,12 @@
 
 /* Approval pills: filled, no outline. */
 .approval-pill.approval-pill-bypass { gap: 4px; color: var(--tone-ink); border: 0; background: linear-gradient(to left, color-mix(in srgb, var(--tone) 30%, transparent), color-mix(in srgb, var(--tone) 12%, transparent)); }
+
+/* The failure card's added parts (14 December 2026): the failure code and step, what Retinue did, the troubleshooter
+   hint and the telemetry mark. */
+.turn-error-card .turn-error-code { color: var(--text-3); font: var(--fs-2xs)/1.4 var(--font-mono); }
+.turn-error-did summary { color: var(--text-3); font-size: var(--fs-xs); cursor: pointer; }
+.turn-error-did ul { margin: 6px 0 0; padding-left: 18px; color: var(--text-2); font-size: var(--fs-xs); line-height: 1.6; }
+.turn-error-card .turn-error-hint { color: var(--text-3); font-size: var(--fs-xs); }
+.turn-error-reported { display: inline-flex; align-items: center; gap: 4px; color: var(--text-3); }
+.turn-error-card .tone-note-actions .secondary-button svg { margin-right: 4px; }

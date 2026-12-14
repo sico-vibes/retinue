@@ -1168,6 +1168,37 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     const plan = { ok: true, sessionId: session.id, provider, currentModel, nextModel: model, modelChanged, hasHistory, continuity, busy: session.state !== 'idle', contextAtRisk: continuity === 'recap', locked: false, reason } satisfies ModelChangePlan & { ok: boolean; sessionId: string; provider: string; currentModel: string | null; nextModel: string; hasHistory: boolean }
     return plan as T
   }
+  // 14 December 2026: the failure card asks whether the CEO can read this failure. `?ceo=failing` puts the CEO on the
+  // failing agent (OpenCode is offered instead); `?ceo=stuck` leaves no healthy agent, so the card opens the CEO's own
+  // conversation with the facts. The details block is the daemon's §3.6 shape; `reported` follows `?preset=telemetry`.
+  if (method === 'troubleshoot.health') {
+    const mode = flags().get('ceo')
+    const manager = agents.find((agent) => agent.systemRole === 'manager' && !agent.archived)
+    const healthy = mode !== 'failing' && mode !== 'stuck'
+    return { ceo: { agentId: manager?.id, name: manager?.name ?? 'Rio', provider: 'Codex', model: 'gpt-5.5', healthy, reasons: mode === 'failing' ? ['same_provider'] : mode === 'stuck' ? ['signed_out'] : [] }, alternative: mode === 'failing' ? { runtimeId: 'runtime-opencode', provider: 'opencode', label: 'OpenCode' } : null } as T
+  }
+  if (method === 'turn.errorDetails') {
+    const original = sessions.find((item) => item.id === params.sessionId)
+    const turn = (original?.turns ?? []).find((item) => item.id === params.turnId) as Record<string, unknown> | undefined
+    const at = typeof turn?.completedAt === 'string' ? turn.completedAt : new Date().toISOString()
+    const text = [
+      'Retinue error details (facts only, no message text)',
+      'app:        Retinue 0.2.0-beta.25 · Windows 11 26100',
+      'agent:      codex 0.159.3 (authenticated, online, protocol ok)',
+      'model:      gpt-5.5',
+      `failure:    ${String(turn?.failureClass ?? 'provider_error')} at ${at}`,
+      `step:       ${String(turn?.step ?? 'turn/start')}`,
+      `shown:      ${String(turn?.failureMessage ?? 'The coding agent stopped unexpectedly.')}`,
+      'detail:     provider process exited with code 1',
+      `delivery:   ${String(turn?.delivery ?? 'acknowledged')}`,
+      'retry:      decline (max_attempts) · hint: overloaded',
+      'quota:      codex primary 64% used, resets 21:40Z',
+      'ledger:     1 failure in a row',
+      'doctor:     every check ok',
+      'last 10:    provider_error ×3 · timeout ×1',
+    ].join('\n')
+    return { text, reported: fixtureTelemetry.enabled } as T
+  }
   if (method === 'manager.troubleshoot') {
     const original = sessions.find((item) => item.id === params.sessionId)
     const manager = agents.find((agent) => agent.systemRole === 'manager' && !agent.archived)
@@ -1175,8 +1206,8 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     if (!manager) throw rpcError('conflict', 'There is no CEO yet. Set up a CEO first, then ask them to troubleshoot.')
     if (!original) throw rpcError('not_found', 'That conversation is no longer available.')
     const session: Session = {
-      id: `preview-troubleshoot-${sessions.length}`, runtimeId: manager.runtimeId, agentId: manager.id,
-      title: `Troubleshoot: ${original.title}`, state: 'idle', updatedAt: new Date().toISOString(),
+      id: `preview-troubleshoot-${sessions.length}`, runtimeId: typeof params.runtimeId === 'string' ? params.runtimeId : manager.runtimeId, agentId: typeof params.runtimeId === 'string' ? null : manager.id,
+      title: typeof params.runtimeId === 'string' ? `Troubleshoot (OpenCode): ${original.title}` : `Troubleshoot: ${original.title}`, state: 'idle', updatedAt: new Date().toISOString(),
       messages: [
         { id: 'm-troubleshoot-request', role: 'user', content: `Troubleshoot the failed turn in "${original.title}".`, createdAt: new Date().toISOString() },
         { id: 'm-troubleshoot', role: 'assistant', content: 'The coding agent stopped before completing the turn. Check its sign-in and retry the message.', createdAt: new Date().toISOString() },

@@ -7,7 +7,7 @@ import { IconRegion } from './icons/IconRegion'
 import { ICON_PACK_KEY, ICON_PACK_NAV_KEY } from './icons/iconPackIds'
 import { hydrateIconPack } from './icons/iconPackState'
 import { agentForProvider } from './ProfessionalSidebar'
-import { ArrowLeft, KeyRound, Users, LayoutList, ArrowDown, Download, UserPlus, Stethoscope, Cable, Clock, Split, SquareTerminal, ListChecks, ListPlus, ArrowUp, ArrowUpRight, ChevronDown, CircleAlert, ClipboardCopy, Code2, FileDown, FileCode2, FileText, FolderOpen, FolderInput, FolderPlus, Hash, Import, Gauge, GitPullRequest, LoaderCircle, MoreHorizontal, PanelLeft, PanelLeftClose, PanelRight, Paperclip, Plus, RefreshCw, RotateCw, Settings2, ShieldAlert, Square, SquarePen, Terminal, X, BriefcaseBusiness } from 'lucide-react'
+import { ArrowLeft, Users, LayoutList, ArrowDown, Download, UserPlus, Stethoscope, Cable, Clock, Split, SquareTerminal, ListChecks, ListPlus, ArrowUp, ArrowUpRight, ChevronDown, CircleAlert, ClipboardCopy, Code2, FileDown, FileCode2, FileText, FolderOpen, FolderInput, FolderPlus, Hash, Import, Gauge, GitPullRequest, LoaderCircle, MoreHorizontal, PanelLeft, PanelLeftClose, PanelRight, Paperclip, Plus, RefreshCw, RotateCw, Settings2, ShieldAlert, Square, SquarePen, Terminal, X, BriefcaseBusiness } from 'lucide-react'
 import { outsideSender } from './messageOrigin'
 import { agentLook, SHAPE_LABELS, type BlobLook } from '../blob/look'
 import { MAX_COMPANION_PEERS } from '../blob/companionLayout'
@@ -35,8 +35,8 @@ import { proposalSiblings } from './proposalGroups'
 import { TeamSidebar } from './TeamSidebar'
 import { RuntimeProblemMarker } from './RuntimeProblemMarker'
 import { AutoRetryNotice, ContextResetDivider, NoticeRunDivider, CreatedBotChip, HandoffDialog, DelegationChip, MentionPicker, MiniBlob, PlanCard, ProjectPicker, QuestionCard, ReplyChip, SideConversationHeader, UpdateChip, UsageLimitNotice, mentionMatches } from './TeamMessages'
-import { SignInHelp } from './SignInHelp'
-import { TONE_ICON } from './ToneNote'
+import { FailureCard } from './FailureCard'
+import { setDraft as setStoredDraft } from './draftStore'
 import { ProposalCard } from './ProposalCard'
 import { HireNoticeChip } from './ProposalNoticeChip'
 import { ManagerSetupCard } from './ManagerSetupCard'
@@ -2284,14 +2284,31 @@ export function App() {
   const renameConversation = async (session: Session, title: string) => {
     try { await rpc('session.rename', { sessionId: session.id, title }); await refresh() } catch (reason) { setError(messageOf(reason)) }
   }
-  /** "Ask the CEO to troubleshoot" on a failed turn: the daemon opens a CEO conversation with the facts of the failure (owner, 9 November 2026). */
-  const askCeoToTroubleshoot = async (sessionId: string, turnId: string | null) => {
+  /** "Ask the CEO" on a failed turn: the daemon opens a CEO conversation with the facts of the failure (owner, 9 November 2026).
+   * When the CEO's own coding agent is the one failing, the card routes it to a healthy agent (`runtimeId`), or, with
+   * none ready, opens the CEO's own conversation with the facts in its message box (owner, 14 December 2026). */
+  const askCeoToTroubleshoot = async (sessionId: string, turnId: string | null, choice: { runtimeId?: string; fallback?: boolean } = {}) => {
+    const ceo = managerOf(agents)
+    const openWithFacts = async () => {
+      if (!ceo) return
+      const failing = sessions.find((item) => item.id === sessionId)
+      let facts = ''
+      try { if (turnId) facts = (await rpc<{ text?: string }>('turn.errorDetails', { sessionId, turnId }))?.text ?? '' } catch { facts = '' }
+      const own = sessions.filter((item) => item.agentId === ceo.id && !item.archived).sort((a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')))[0]
+      if (!own) { leavePages(); selectAgent(ceo); return }
+      setStoredDraft(own.id, `A turn failed in "${failing?.title ?? 'a conversation'}". What should I do?${facts ? `\n\n\`\`\`\n${facts}\n\`\`\`` : ''}`)
+      leavePages(); selectAgent(ceo); selectConversation(own)
+    }
+    if (choice.fallback) { await openWithFacts(); return }
     try {
-      const result = await rpc<{ sessionId?: string }>('manager.troubleshoot', { sessionId, ...(turnId ? { turnId } : {}) })
-      const ceo = managerOf(agents)
-      const opened = result.sessionId ? sessions.find((item) => item.id === result.sessionId) ?? ({ id: result.sessionId, runtimeId: ceo?.runtimeId ?? '', agentId: ceo?.id ?? null } as Session) : null
+      const result = await rpc<{ sessionId?: string }>('manager.troubleshoot', { sessionId, ...(turnId ? { turnId } : {}), ...(choice.runtimeId ? { runtimeId: choice.runtimeId } : {}) })
+      const opened = result.sessionId ? sessions.find((item) => item.id === result.sessionId) ?? ({ id: result.sessionId, runtimeId: choice.runtimeId ?? ceo?.runtimeId ?? '', agentId: choice.runtimeId ? null : ceo?.id ?? null } as Session) : null
       if (ceo && opened) { leavePages(); selectAgent(ceo); selectConversation(opened) }
-    } catch (reason) { setError(messageOf(reason)) }
+    } catch (reason) {
+      // A daemon that refuses because the CEO cannot read this still lets the owner ask it by hand.
+      if (/refus|unhealthy|no healthy|same provider/i.test(messageOf(reason))) { await openWithFacts(); return }
+      setError(messageOf(reason))
+    }
   }
   /** Clicking an employee or conversation in the sidebar leaves any page (settings, tasks, usage, an employee's page) for that chat (owner, 9 November 2026). */
   // Professional mode: a new chat on another machine, started there by its own daemon and opened as a tab here.
@@ -3815,7 +3832,7 @@ ${fileReferenceText(sentFile)}` : typed
                   ? (activityDetails || sideSession || !item.items.every((entry) => isMakingImage(entry)) ? <ActivitySummaryLine group={item} reasoningSession={item === liveGroupItem && connection === 'connected' ? shownSession : null} live={item === liveGroupItem && selectedSession?.state === 'working' ? { label: `${agentName} is working`, step: doingNowStep(selectedSession) } : null} thought={showThinking && item.turnId ? thoughts.get(item.turnId) ?? null : null} onDiff={(path, content) => setDiffViewer({ path, content })} /> : <ImageMakingCards group={item} />)
                   : item.kind === 'message'
                     ? (team && experiments.search && !team.props.id ? <div id={`conversation-message-${encodeURIComponent(item.id)}`}>{team}</div> : team) ?? <MessageItem id={`conversation-message-${encodeURIComponent(item.id)}`} message={item.value!} accent={accent} agentName={agentName} avatar={activeSelectedAgent ? <BlobCanvas decorative color={accent} size={36} look={agentLook(activeSelectedAgent)} label={agentName} /> : undefined} showAvatar={!isUserMessage(item.value) && (index === 0 || isPreviousItemNonMessageOrUser(groupedConversationItems, index))} mood={index === lastAgentIndex ? selectedMood : 'idle'} agents={agents} onOpenReference={openSideConversation} sourceSessionId={selectedSession?.id ?? ''} sourceMessages={sessionMessages} onJumpToMessage={jumpToMessage} onContextMenu={item.value?.role === 'user' && !sideSession ? (event) => openUserMessageMenu(event, item.value!) : undefined} onToggleReaction={experiments.messageActions && !sideSession && item.value?.id ? (emoji) => { void toggleMessageReaction(selectedSession.id, String(item.value!.id), emoji).catch(() => setError('Could not save your reaction. Try again.')) } : undefined} onTroubleshoot={managerOf(agents) && activeSelectedAgent && activeSelectedAgent.systemRole !== 'manager' ? (turnId) => void askCeoToTroubleshoot(selectedSession.id, turnId) : undefined} />
-                    : <ActivityItem item={item} onDiff={(path, content) => setDiffViewer({ path, content })} runtime={selectedRuntime} onSignedIn={() => void refresh()} onRetry={item === lastStop && !shownNoticeRuns.recovered.has(item.id) ? retryLastStop : undefined} onTroubleshoot={item.activityKind === 'turn' && item.activity?.state !== 'cancelled' && !shownNoticeRuns.recovered.has(item.id) && managerOf(agents) && activeSelectedAgent && activeSelectedAgent.systemRole !== 'manager' ? () => void askCeoToTroubleshoot(selectedSession.id, typeof item.activity?.id === 'string' ? item.activity.id : null) : undefined} />
+                    : <ActivityItem item={item} onDiff={(path, content) => setDiffViewer({ path, content })} runtime={selectedRuntime} onSignedIn={() => void refresh()} onRetry={item === lastStop && !shownNoticeRuns.recovered.has(item.id) ? retryLastStop : undefined} onTroubleshoot={item.activityKind === 'turn' && item.activity?.state !== 'cancelled' && !shownNoticeRuns.recovered.has(item.id) && managerOf(agents) && activeSelectedAgent ? (choice) => void askCeoToTroubleshoot(selectedSession.id, typeof item.activity?.id === 'string' ? item.activity.id : null, choice) : undefined} sessionId={selectedSession.id} ceoConversation={activeSelectedAgent?.systemRole === 'manager'} />
                 const message = item.kind === 'message' ? item.value : undefined
                 const text = originalMessageText(message?.content ?? message?.text)
                 const messageMeta = message?.meta && typeof message.meta === 'object' ? message.meta as Record<string, unknown> : {}
@@ -4346,7 +4363,7 @@ function mergeHydratedSession(snapshot: Snapshot, id: string, fullSession: Sessi
   return { ...snapshot, sessions: [...sessions.filter((session) => session.id !== id), merged] }
 }
 
-function ActivityItem({ item, onDiff, runtime, onSignedIn, onRetry, onTroubleshoot }: { item: ConversationItem; onDiff?: (path: string, content: string) => void; runtime?: Runtime | null; onSignedIn?: () => void; onRetry?: () => void; onTroubleshoot?: () => void }) {
+function ActivityItem({ item, onDiff, runtime, onSignedIn, onRetry, onTroubleshoot, sessionId, ceoConversation }: { item: ConversationItem; onDiff?: (path: string, content: string) => void; runtime?: Runtime | null; onSignedIn?: () => void; onRetry?: () => void; onTroubleshoot?: (choice: { runtimeId?: string; fallback?: boolean }) => void; sessionId?: string | null; ceoConversation?: boolean }) {
   const activity = item.activity ?? {}
   const [previewing, setPreviewing] = useState(false)
   const previewPath = item.activityKind === 'file' && typeof activity.path === 'string' && isPreviewablePath(activity.path) ? activity.path : null
@@ -4359,21 +4376,7 @@ function ActivityItem({ item, onDiff, runtime, onSignedIn, onRetry, onTroublesho
   const time = typeof timeValue === 'string' ? new Date(timeValue) : null
   // Owner, 15 November 2026: a failed turn is a filled card with the status colour washing in from the right and its icon on the left.
   if (item.activityKind === 'turn' && friendly) {
-    const tone = friendly.tone === 'failure' ? 'danger' : friendly.tone === 'info' ? 'info' : 'warning'
-    const Icon = friendly.action?.kind === 'sign-in' ? KeyRound : TONE_ICON[tone]
-    return <article id={`conversation-message-${encodeURIComponent(item.id)}`} tabIndex={-1} className="turn-error-card tone-wash" data-tone={tone} role="group" aria-label={friendly.title}>
-      <span className="tone-icon" aria-hidden="true"><Icon size={16} /></span>
-      <div className="turn-error-main">
-        <div className="turn-error-head"><strong>{friendly.title}</strong><span className="turn-error-meta"><b>{tone === 'danger' ? 'Failed' : tone === 'info' ? 'Note' : 'Needs you'}</b>{time && !Number.isNaN(time.valueOf()) && <time>{time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>}</span></div>
-        {friendly.reason !== friendly.title && <p>{friendly.reason}</p>}
-        {friendly.action?.kind === 'sign-in' && runtime && <SignInHelp provider={runtime.provider} runtimeId={runtime.id} onChecked={onSignedIn} />}
-        {activity.delivery === 'unknown' && <p className="activity-delivery-note">Retinue could not confirm the employee received this message, so it may have reached it. It will not be sent again on its own; check the conversation before sending it again.</p>}
-        {(onRetry && friendly.action?.kind === 'retry' || onTroubleshoot) && <div className="tone-note-actions">
-          {onRetry && friendly.action?.kind === 'retry' && <button type="button" className="secondary-button small" onClick={onRetry}>Retry</button>}
-          {onTroubleshoot && <button type="button" className="secondary-button small" onClick={onTroubleshoot}>Ask the CEO to troubleshoot</button>}
-        </div>}
-      </div>
-    </article>
+    return <FailureCard id={item.id} activity={activity} friendly={friendly} time={time} runtime={runtime} sessionId={sessionId} turnId={typeof activity.id === 'string' ? activity.id : null} onSignedIn={onSignedIn} onRetry={onRetry} onTroubleshoot={onTroubleshoot} providerLabel={runtime?.displayName ?? runtime?.provider ?? null} ceoConversation={ceoConversation} />
   }
   return <article className={`activity-card timeline-activity ${failed ? 'error' : ''}`}>
     <div className="activity-heading">{file ? <FileText size={15} /> : <Terminal size={15} />}<strong>{title}</strong><span>{labelize(activity.state ?? activity.status, file ? 'Reported' : 'Activity')}</span>{time && !Number.isNaN(time.valueOf()) && <time>{time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>}</div>
