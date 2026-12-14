@@ -4,6 +4,13 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-14 · UI · Status notes fold; a conversation reads as prompts and replies
+
+- **What:** the owner found retries, reconnects, empty-turn notes and error cards between a prompt and its reply cluttered the chat: "the thing that the end user cares about the most is the prompt sent and the final response".
+- **Rule (owner, 14 December 2026):** one status note alone stays. Two or more in a row fold into one thin divider ("1 error, recovered · 3 status updates · Show"). An error the agent recovered from (a reply came after it) folds even alone, and once opened it offers no Retry or Ask the CEO. The newest stop, the latest usage limit and a retry still waiting in the queue (its Cancel) stay in view while the owner may act on them. A context reset never folds: it is already a divider, and lost context is news. Rows are keyed `message:<id>`, so a kept message id needs that prefix.
+- **How:** `ui/noticeGroups.ts` (`noticeRuns`, `describeRun`) decides from the conversation rows; App.tsx renders `NoticeRunDivider` (TeamMessages.tsx, `.notice-run` in team.css) at the run's first row. A notice also breaks the reply grouping, so the reply after it shows the bot's name.
+- **Avoid:** a new status notice kind from the daemon belongs in `STATUS_NOTICE_KINDS` (or `STATUS_USER_KINDS` for a message Retinue sends for the owner); a notice that is content (a delegation, a hire, a pull request, a picture) belongs in `CONTENT_NOTICE_KINDS` and never folds. Scenes `notice-run` and `notice-run-open-error`.
+
 ## 2026-12-14 · UI · The preview pretends to be the desktop app, so a browser-only path never runs there
 
 - **What:** the HTML conversation export downloads the file when there is no save dialog (Retinue Web), but in the preview clicking "Export as a web page…" did nothing visible, and no download was caught.

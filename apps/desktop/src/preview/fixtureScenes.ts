@@ -247,6 +247,22 @@ const SCENES: Record<string, () => Scene> = {
     { id: 's-file-2', turnId: 'scene-turn', sequence: 91, path: 'docs/effort-picker.md', createdAt: ago(5), detail: { path: 'docs/effort-picker.md', change: 'add', diff: '+# Effort picker options\n+- PostHog ReasoningLevelDropdown (MIT)' } },
     { id: 's-file-3', turnId: 'scene-turn', sequence: 92, path: 'src/old.ts', createdAt: ago(5), detail: { path: 'src/old.ts', change: 'delete', diff: '-export const old = true' } },
   ] }),
+  // Owner, 14 December 2026: status notes and a recovered error fold into one divider; the reply stays in view.
+  'notice-run': () => ({ title: 'A noisy turn, folded', state: 'completed', messages: [
+    user('Update the changelog for the release.'),
+    notice('The provider is overloaded. Retrying in 10 seconds.', { kind: 'auto_retry', status: 'scheduled' }),
+    user('Continue.', { meta: { kind: 'auto_retry' } }),
+    say('error', 'The connection to the coding agent dropped.\nconnection reset', { kind: 'error' }),
+    notice('Reconnected to the coding agent and resumed the conversation.', { kind: 'resume' }),
+    bot('Updated CHANGELOG.md with the 14 fixes and 6 features, grouped by area.'),
+  ] }),
+  'notice-run-open-error': () => ({ title: 'A noisy turn that still needs you', state: 'error', messages: [
+    user('Update the changelog for the release.'),
+    notice('The provider is overloaded. Retrying in 10 seconds.', { kind: 'auto_retry', status: 'scheduled' }),
+    user('Continue.', { meta: { kind: 'auto_retry' } }),
+    notice('Reconnected to the coding agent and resumed the conversation.', { kind: 'resume' }),
+    say('error', 'The turn could not be completed.\noperation timed out', { kind: 'error' }),
+  ] }),
   'turn-failed-before-reply': () => ({ title: 'Failed before replying', state: 'error', messages: [user('Run the tests.'), say('error', 'The turn could not be completed.\noperation timed out', { kind: 'error' })] }),
   'turn-failed': () => ({ title: 'Failed after replying', state: 'error', messages: [user('Run the tests.'), bot('Starting now.')], session: { turns: [{ id: 'scene-turn', state: 'error', failureClass: 'process_exited', failureMessage: 'The coding agent stopped unexpectedly.', completedAt: ago(5) }] } }),
   'turn-stalled': () => ({ title: 'Stopped after going silent', state: 'error', messages: [user('Run the tests.'), bot('Starting now.')], session: { turns: [{ id: 'scene-turn', state: 'error', failureClass: 'timeout', failureMessage: 'The provider stopped making progress before the turn completed.', completedAt: ago(5) }] } }),

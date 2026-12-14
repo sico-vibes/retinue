@@ -135,6 +135,15 @@ export function ContextResetDivider({ id, text, lost }: { id?: string; text: str
   return <div id={id} className={`context-divider${lost ? ' lost' : ''}`} role="separator" aria-label={text}><span>{text}</span></div>
 }
 
+/** Owner, 14 December 2026: status notes and recovered errors folded into one thin divider that opens to show them. */
+export function NoticeRunDivider({ label, open, errors, onToggle }: { label: string; open: boolean; errors: boolean; onToggle: () => void }) {
+  return <div className={`context-divider notice-run${errors ? ' has-errors' : ''}`} role="separator" aria-label={label}>
+    <button type="button" className="notice-run-toggle" aria-expanded={open} onClick={onToggle}>
+      <span>{label}</span><span className="notice-run-action">{open ? 'Hide' : 'Show'}<ChevronDown size={12} aria-hidden="true" /></span>
+    </button>
+  </div>
+}
+
 /** The daemon's automatic-retry decision: scheduled (cancellable), declined or cancelled. */
 export function AutoRetryNotice({ id, text, status, onCancel }: { id?: string; text: string; status: string; onCancel?: () => void }) {
   return <div id={id} className={`team-chip-row auto-retry ${status}`} role="status">
