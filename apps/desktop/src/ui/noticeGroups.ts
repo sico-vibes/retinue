@@ -9,7 +9,7 @@ export type NoticeRun = { id: string; ids: string[]; notes: number; errors: numb
 export type NoticeRuns = { byStart: Map<string, NoticeRun>; member: Map<string, NoticeRun>; recovered: Set<string> }
 
 /** Notice kinds that report on the conversation rather than carry its content. */
-const STATUS_NOTICE_KINDS = new Set(['auto_retry', 'auto_resend', 'auto_continue', 'watchdog_continuation', 'empty_turn', 'context_reset', 'usage_limit', 'quota_reset', 'overloaded', 'error', 'permission_expired', 'queue_late', 'queue_stale_discarded', 'background_work', 'reconnect', 'resume', 'provider_restart'])
+const STATUS_NOTICE_KINDS = new Set(['auto_retry', 'auto_resend', 'auto_continue', 'watchdog_continuation', 'empty_turn', 'usage_limit', 'quota_reset', 'overloaded', 'error', 'permission_expired', 'queue_late', 'queue_stale_discarded', 'background_work', 'reconnect', 'resume', 'provider_restart'])
 /** Retinue's own messages sent on the owner's behalf, shown as chips. */
 const STATUS_USER_KINDS = new Set(['auto_retry', 'auto_resend', 'auto_continue', 'watchdog_continuation', 'empty_turn_continuation'])
 /** Notices that are content in their own right: work handed out, a bot hired, a pull request, a picture. */

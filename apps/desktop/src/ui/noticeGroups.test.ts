@@ -13,7 +13,7 @@ describe('noticeRuns', () => {
   })
 
   it('folds two or more status items in a row into one run', () => {
-    const runs = noticeRuns([user('u'), note('n1'), note('n2', 'context_reset'), user('c', 'auto_retry'), reply('r')])
+    const runs = noticeRuns([user('u'), note('n1'), note('n2', 'resume'), user('c', 'auto_retry'), reply('r')])
     expect([...runs.byStart.keys()]).toEqual(['n1'])
     expect(runs.byStart.get('n1')!.ids).toEqual(['n1', 'n2', 'c'])
     expect(describeRun(runs.byStart.get('n1')!)).toBe('3 status updates')

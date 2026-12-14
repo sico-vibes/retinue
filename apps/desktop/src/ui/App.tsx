@@ -3427,7 +3427,12 @@ ${fileReferenceText(sentFile)}` : typed
   const latestLimitId = [...(selectedSession?.messages ?? [])].reverse().find((message) => message.role === 'notice' && (message.meta as { kind?: unknown } | undefined)?.kind === 'usage_limit')?.id ?? null
   // Status notes and errors the agent recovered from fold into one divider; the newest stop and the latest usage
   // limit stay in view while the owner may still act on them.
-  const shownNoticeRuns = noticeRuns(groupedConversationItems, transcriptStart, new Set([lastStop?.id, selectedSession?.state === 'limited' ? latestLimitId : undefined].filter((id): id is string => typeof id === 'string')))
+  // A retry still waiting in the queue keeps its Cancel in view.
+  const pendingRetryIds = (selectedSession?.messages ?? []).filter((message) => {
+    const meta = message.meta as { kind?: unknown; itemId?: unknown } | undefined
+    return message.role === 'notice' && meta?.kind === 'auto_retry' && typeof meta.itemId === 'string' && !!promptQueue?.items.some((entry) => entry.kind === 'retry' && entry.id === meta.itemId)
+  }).map((message) => `message:${String(message.id)}`)
+  const shownNoticeRuns = noticeRuns(groupedConversationItems, transcriptStart, new Set([lastStop?.id, selectedSession?.state === 'limited' && latestLimitId ? `message:${String(latestLimitId)}` : undefined, ...pendingRetryIds].filter((id): id is string => typeof id === 'string')))
   const toggleNoticeRun = (id: string) => setOpenNoticeRuns((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next })
   const handoffChoices = agents.filter((item) => !item.archived && !item.hidden && item.id !== activeSelectedAgent?.id).length
   const lastTurnWasPlan = planOn && !sessionBusy && (selectedSession?.messages ?? []).some((message) => message.role === 'assistant' || message.role === 'plan')
