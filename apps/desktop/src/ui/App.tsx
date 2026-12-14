@@ -1,3 +1,4 @@
+import { describeRun, noticeRuns } from './noticeGroups'
 import { SHOW_THINKING_SETTING, thoughtsByTurn, type TurnThought } from './thinking'
 import { Fragment, lazy, Suspense, useCallback, useContext, useMemo, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import { ProfessionalTabs } from './ProfessionalTabs'
@@ -33,7 +34,7 @@ import { announceMembersChanged } from './projectMembers'
 import { proposalSiblings } from './proposalGroups'
 import { TeamSidebar } from './TeamSidebar'
 import { RuntimeProblemMarker } from './RuntimeProblemMarker'
-import { AutoRetryNotice, ContextResetDivider, CreatedBotChip, HandoffDialog, DelegationChip, MentionPicker, MiniBlob, PlanCard, ProjectPicker, QuestionCard, ReplyChip, SideConversationHeader, UpdateChip, UsageLimitNotice, mentionMatches } from './TeamMessages'
+import { AutoRetryNotice, ContextResetDivider, NoticeRunDivider, CreatedBotChip, HandoffDialog, DelegationChip, MentionPicker, MiniBlob, PlanCard, ProjectPicker, QuestionCard, ReplyChip, SideConversationHeader, UpdateChip, UsageLimitNotice, mentionMatches } from './TeamMessages'
 import { SignInHelp } from './SignInHelp'
 import { TONE_ICON } from './ToneNote'
 import { ProposalCard } from './ProposalCard'
@@ -281,6 +282,8 @@ export function App() {
   usageTipDismissalsRef.current = usageTipDismissals
   /** Off by default: each turn's commands, tools and edits as one expandable line. */
   const [activityDetails, setActivityDetails] = useState(false)
+  // Owner, 14 December 2026: folded runs of status notes the owner opened, by the run's first row.
+  const [openNoticeRuns, setOpenNoticeRuns] = useState<ReadonlySet<string>>(() => new Set())
   const [busyMode, setBusyMode] = useState<BusySendMode>('steer')
   const [sendShortcut, setSendShortcut] = useState<SendShortcut>('enter')
   const [shortcutBindings, setShortcutBindings] = useState<ShortcutBindings>({})
@@ -3422,6 +3425,15 @@ ${fileReferenceText(sentFile)}` : typed
   const planOn = selectedSession?.modelLock?.planMode === true
   const latestPlanId = [...(selectedSession?.messages ?? [])].reverse().find((message) => message.role === 'plan')?.id ?? null
   const latestLimitId = [...(selectedSession?.messages ?? [])].reverse().find((message) => message.role === 'notice' && (message.meta as { kind?: unknown } | undefined)?.kind === 'usage_limit')?.id ?? null
+  // Status notes and errors the agent recovered from fold into one divider; the newest stop and the latest usage
+  // limit stay in view while the owner may still act on them.
+  // A retry still waiting in the queue keeps its Cancel in view.
+  const pendingRetryIds = (selectedSession?.messages ?? []).filter((message) => {
+    const meta = message.meta as { kind?: unknown; itemId?: unknown } | undefined
+    return message.role === 'notice' && meta?.kind === 'auto_retry' && typeof meta.itemId === 'string' && !!promptQueue?.items.some((entry) => entry.kind === 'retry' && entry.id === meta.itemId)
+  }).map((message) => `message:${String(message.id)}`)
+  const shownNoticeRuns = noticeRuns(groupedConversationItems, transcriptStart, new Set([lastStop?.id, selectedSession?.state === 'limited' && latestLimitId ? `message:${String(latestLimitId)}` : undefined, ...pendingRetryIds].filter((id): id is string => typeof id === 'string')))
+  const toggleNoticeRun = (id: string) => setOpenNoticeRuns((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next })
   const handoffChoices = agents.filter((item) => !item.archived && !item.hidden && item.id !== activeSelectedAgent?.id).length
   const lastTurnWasPlan = planOn && !sessionBusy && (selectedSession?.messages ?? []).some((message) => message.role === 'assistant' || message.role === 'plan')
   const mentionCandidates = mention ? mentionMatches(agents.filter((agent) => agent.id !== activeSelectedAgent?.id && !agent.hidden), mention.query) : []
@@ -3783,6 +3795,9 @@ ${fileReferenceText(sentFile)}` : typed
               {transcriptStart > 0 && <button type="button" className="link-btn transcript-load-earlier" onClick={loadEarlierRows}>Show earlier messages</button>}
               {groupedConversationItems.length === 0 && visiblePendingSends.length === 0 && !waitingDelegation && !sideSession ? <div className="session-first-state"><BlobCanvas color={accent || '#e6e9ee'} size={112} mood={selectedMood} effectOverscanTop={118} look={activeSelectedAgent ? agentLook(activeSelectedAgent) : null} label={activeSelectedAgent?.name ?? agentName} /><h2>{runtimeReady ? 'Ready when you are.' : 'This employee needs attention.'}</h2><HazeSkyClock /><p>{runtimeReady ? currentProjectName ? <>Ask {agentName} to explore <code>{currentProjectName}</code> or make a change.</> : <>Ask {agentName} a question or make a change.</> : selectedRuntime?.status === 'error' ? 'Open Settings → Coding agents. Update or repair this CLI, then choose Scan again.' : 'Open Settings → Coding agents and scan again before starting a conversation.'}</p>{runtimeReady && selectedSession && projectOfSession(selectedSession, projects)?.id && <ProjectSuggestions projectId={projectOfSession(selectedSession, projects)!.id} onPick={(prompt) => { setComposer(prompt); requestAnimationFrame(() => { const box = composerRef.current; if (box) { box.focus(); box.setSelectionRange(box.value.length, box.value.length) } }) }} />}</div> : groupedConversationItems.map((item, index) => {
                 if (index < transcriptStart) return null
+                const noticeRun = shownNoticeRuns.member.get(item.id)
+                const noticeRunDivider = noticeRun && noticeRun.id === item.id ? <NoticeRunDivider key={`run-${item.id}`} label={describeRun(noticeRun)} errors={noticeRun.errors > 0} open={openNoticeRuns.has(noticeRun.id)} onToggle={() => toggleNoticeRun(noticeRun.id)} /> : null
+                if (noticeRun && !openNoticeRuns.has(noticeRun.id)) return noticeRunDivider
                 // Owner, 14 November 2026: images made one after another sit side by side in one strip that scrolls.
                 const imageOf = (entry: (typeof groupedConversationItems)[number] | undefined) => entry?.kind === 'message' && String(entry.value?.role ?? '') === 'notice' ? generatedImageMeta(entry.value?.meta) : null
                 if (imageOf(item) && imageOf(groupedConversationItems[index - 1])) return null
@@ -3800,7 +3815,7 @@ ${fileReferenceText(sentFile)}` : typed
                   ? (activityDetails || sideSession || !item.items.every((entry) => isMakingImage(entry)) ? <ActivitySummaryLine group={item} reasoningSession={item === liveGroupItem && connection === 'connected' ? shownSession : null} live={item === liveGroupItem && selectedSession?.state === 'working' ? { label: `${agentName} is working`, step: doingNowStep(selectedSession) } : null} thought={showThinking && item.turnId ? thoughts.get(item.turnId) ?? null : null} onDiff={(path, content) => setDiffViewer({ path, content })} /> : <ImageMakingCards group={item} />)
                   : item.kind === 'message'
                     ? (team && experiments.search && !team.props.id ? <div id={`conversation-message-${encodeURIComponent(item.id)}`}>{team}</div> : team) ?? <MessageItem id={`conversation-message-${encodeURIComponent(item.id)}`} message={item.value!} accent={accent} agentName={agentName} avatar={activeSelectedAgent ? <BlobCanvas decorative color={accent} size={36} look={agentLook(activeSelectedAgent)} label={agentName} /> : undefined} showAvatar={!isUserMessage(item.value) && (index === 0 || isPreviousItemNonMessageOrUser(groupedConversationItems, index))} mood={index === lastAgentIndex ? selectedMood : 'idle'} agents={agents} onOpenReference={openSideConversation} sourceSessionId={selectedSession?.id ?? ''} sourceMessages={sessionMessages} onJumpToMessage={jumpToMessage} onContextMenu={item.value?.role === 'user' && !sideSession ? (event) => openUserMessageMenu(event, item.value!) : undefined} onToggleReaction={experiments.messageActions && !sideSession && item.value?.id ? (emoji) => { void toggleMessageReaction(selectedSession.id, String(item.value!.id), emoji).catch(() => setError('Could not save your reaction. Try again.')) } : undefined} onTroubleshoot={managerOf(agents) && activeSelectedAgent && activeSelectedAgent.systemRole !== 'manager' ? (turnId) => void askCeoToTroubleshoot(selectedSession.id, turnId) : undefined} />
-                    : <ActivityItem item={item} onDiff={(path, content) => setDiffViewer({ path, content })} runtime={selectedRuntime} onSignedIn={() => void refresh()} onRetry={item === lastStop ? retryLastStop : undefined} onTroubleshoot={item.activityKind === 'turn' && item.activity?.state !== 'cancelled' && managerOf(agents) && activeSelectedAgent && activeSelectedAgent.systemRole !== 'manager' ? () => void askCeoToTroubleshoot(selectedSession.id, typeof item.activity?.id === 'string' ? item.activity.id : null) : undefined} />
+                    : <ActivityItem item={item} onDiff={(path, content) => setDiffViewer({ path, content })} runtime={selectedRuntime} onSignedIn={() => void refresh()} onRetry={item === lastStop && !shownNoticeRuns.recovered.has(item.id) ? retryLastStop : undefined} onTroubleshoot={item.activityKind === 'turn' && item.activity?.state !== 'cancelled' && !shownNoticeRuns.recovered.has(item.id) && managerOf(agents) && activeSelectedAgent && activeSelectedAgent.systemRole !== 'manager' ? () => void askCeoToTroubleshoot(selectedSession.id, typeof item.activity?.id === 'string' ? item.activity.id : null) : undefined} />
                 const message = item.kind === 'message' ? item.value : undefined
                 const text = originalMessageText(message?.content ?? message?.text)
                 const messageMeta = message?.meta && typeof message.meta === 'object' ? message.meta as Record<string, unknown> : {}
@@ -3810,6 +3825,7 @@ ${fileReferenceText(sentFile)}` : typed
                 const groupStart = !!message && !userMessage && (index === 0 || isPreviousItemNonMessageOrUser(groupedConversationItems, index))
                 const files = experiments.changeReview && !sideSession && message ? filesUnderReply(selectedSession, message) : []
                 return <Fragment key={item.id}>
+                  {noticeRunDivider}
                   {actions && message ? <div className={`message-action-shell${userMessage ? ' user' : ''}${groupStart ? ' group-start' : ''}`} onKeyDown={(event) => {
                     if (!userMessage || !(event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey))) return
                     event.preventDefault()
@@ -4250,7 +4266,8 @@ function isUserMessage(message: Record<string, unknown> | undefined) {
 
 function isPreviousItemNonMessageOrUser(items: GroupedConversationItem[], index: number) {
   const previous = items[index - 1]
-  return previous?.kind !== 'message' || isUserMessage(previous.value)
+  // A notice (shown, or folded into a divider) breaks the run, so the reply after it names who is speaking.
+  return previous?.kind !== 'message' || isUserMessage(previous.value) || previous.value?.role === 'notice'
 }
 
 function focusSidebarSession(sessionId: string) {
