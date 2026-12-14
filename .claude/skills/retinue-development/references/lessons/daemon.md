@@ -1,5 +1,12 @@
 # Lessons: Daemon, storage and providers
 
+## 2026-12-14 · Daemon · Groups: a wave cap needs an order the session map cannot give
+
+- **Risk:** `@everyone` turns queued through `team::drain_queued_deliveries` would start in `HashMap` order and only when the global limit freed, not at the group's wave cap of 4.
+- **Fix:** queued group turns stay in the durable `team_queue` (meta `kind: "group_turn"`), but `groups::drain` owns them: `AppState.groups` keeps a per-group `VecDeque` of `(sessionId, triggerMessageId)` rebuilt at boot from `group_turn_queue_rows()` (rowid order), `drain_queued_deliveries` stops at a `group_turn` front, and `groups::drain` enforces `active_group_turns() < 4` plus the global limit, after every turn end and from `queue::due_tick`.
+- **Never Full access in a group:** `new_session_in` pins `approvalMode: "auto"` in the lock, `exec_options_for_session` re-clamps `link.kind == "group"` on every prompt, and `proposals::full_access_applies` rejects group sessions so merge and hire offers stay cards. Test: `groups_tests::a_group_turn_runs_at_auto_even_when_the_bot_is_bypass_and_offers_stay_cards`.
+- **Loop breaker:** `groups::after_turn` only writes `group_messages` and emits `group.message`; it never dispatches. A member's reply that mentions others starts nothing (`named_mention_wakes_only_the_named_member_and_a_reply_never_wakes_another`).
+
 ## 2026-12-14 · Daemon · Troubleshooting a failed turn: rustfmt, capacity refusals and a missing model lock
 
 - **`rustfmt` follows `mod` declarations.** Passing `crates/retinue-daemon/src/main.rs` or `retinue-storage/src/lib.rs` to `rustfmt` formats every module in the crate (it rewrote 170 files in lane H1; fixed by reverting and re-applying). Format leaf files only, as with `cargo fmt --all`.

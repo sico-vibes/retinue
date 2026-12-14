@@ -1224,6 +1224,56 @@
       "why": "Deletes a comparison record."
     },
     {
+      "method": "group.list",
+      "status": "excluded",
+      "why": "Groups start desktop-only: a bot cannot read group threads or start group turns until the group tools are designed."
+    },
+    {
+      "method": "group.get",
+      "status": "excluded",
+      "why": "Groups start desktop-only: a bot cannot read group threads or start group turns until the group tools are designed."
+    },
+    {
+      "method": "group.messages",
+      "status": "excluded",
+      "why": "Groups start desktop-only: a bot cannot read group threads or start group turns until the group tools are designed."
+    },
+    {
+      "method": "group.send",
+      "status": "excluded",
+      "why": "Groups start desktop-only: a bot cannot send into a group thread, which would be a new loop surface until the group tools are designed."
+    },
+    {
+      "method": "group.create",
+      "status": "excluded",
+      "why": "Creating groups and changing their membership, lead or archive state is the owner's at the desktop."
+    },
+    {
+      "method": "group.members.add",
+      "status": "excluded",
+      "why": "Creating groups and changing their membership, lead or archive state is the owner's at the desktop."
+    },
+    {
+      "method": "group.members.remove",
+      "status": "excluded",
+      "why": "Creating groups and changing their membership, lead or archive state is the owner's at the desktop."
+    },
+    {
+      "method": "group.setLead",
+      "status": "excluded",
+      "why": "Creating groups and changing their membership, lead or archive state is the owner's at the desktop."
+    },
+    {
+      "method": "group.rename",
+      "status": "excluded",
+      "why": "Creating groups and changing their membership, lead or archive state is the owner's at the desktop."
+    },
+    {
+      "method": "group.archive",
+      "status": "excluded",
+      "why": "Creating groups and changing their membership, lead or archive state is the owner's at the desktop."
+    },
+    {
       "method": "stash.add",
       "status": "allowed",
       "level": "owner",

@@ -665,6 +665,9 @@ pub async fn due_tick(st: &AppState) {
         drain_next(st, &session_id, false).await;
     }
     drain_slot_waiters(st).await;
+    // 14 December 2026: a freed slot or a stopped turn also lets a group's
+    // waiting wave turn start, in its roster order.
+    crate::groups::drain(st).await;
 }
 
 pub async fn due_loop(st: AppState) {

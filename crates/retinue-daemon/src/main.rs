@@ -56,6 +56,10 @@ mod diagnostics;
 #[cfg(test)]
 mod test_env;
 mod fanout;
+// 14 December 2026: groups of employees (channels), their members and thread.
+mod groups;
+#[cfg(test)]
+mod groups_tests;
 mod issue_report;
 mod troubleshoot;
 mod stash;
@@ -295,6 +299,8 @@ struct AppState {
     stopping: Arc<tokio::sync::Notify>,
     team: Arc<team::Team>,
     queue: Arc<queue::Queue>,
+    /// 14 December 2026: the ordered `@everyone` wave queues of each group.
+    groups: Arc<groups::Groups>,
     automations: Arc<automations::Automations>,
     /// Wave 13: Claude Code sessions started outside Retinue, and their hook token.
     outside: Arc<outside::Outside>,
@@ -948,6 +954,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         stopping: Arc::new(tokio::sync::Notify::new()),
         team: Arc::new(team::Team::default()),
         queue: Arc::new(queue::Queue::default()),
+        groups: Arc::new(groups::Groups::default()),
         automations: Arc::new(automations::Automations::default()), outside: Arc::new(outside::Outside::default()),
         external: Arc::new(external::External::default()),
         memory: Arc::new(memory::Memory::default()),
@@ -1113,6 +1120,9 @@ async fn settle_previous_process(st: &AppState) {
     // that was still waiting for a busy teammate. This runs before the drain
     // that starts after the ready line, which dedupes against what is waiting.
     st.team.restore_persisted_queue(st).await;
+    // 14 December 2026: the same durable queue carries waiting group turns; their
+    // per-group wave order is rebuilt beside it, so a restart keeps the order.
+    groups::restore(st);
     // FIX47: a lane that was live when the daemon stopped gets its turn's own
     // outcome or an honest `interrupted`, and waiting briefs go back in the queue
     // (they are drained once below, after the team address exists).
@@ -1162,7 +1172,10 @@ async fn resume_after_ready(st: AppState, delete_waits: tokio::sync::mpsc::Unbou
     // FIX47: the deliveries a restart restored have a team address now, so one
     // drain can start them (the same fast path every turn ending uses).
     let restored_queue = st.clone();
-    tokio::spawn(async move { team::drain_queued_deliveries(&restored_queue, None).await; });
+    tokio::spawn(async move {
+        team::drain_queued_deliveries(&restored_queue, None).await;
+        groups::drain(&restored_queue).await;
+    });
     let resumed = st.clone();
     let resume_queues = st.queue.take_resume_after_start();
     tokio::spawn(async move {

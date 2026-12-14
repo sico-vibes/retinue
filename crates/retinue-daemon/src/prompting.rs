@@ -182,7 +182,17 @@ pub(crate) fn sanitize_prompt_meta(value: &Value, origin: PromptOrigin) -> Optio
     match origin {
         PromptOrigin::User => None,
         PromptOrigin::Mcp => (kind == "mcp").then(|| json!({"origin": external::origin(object.get("client").and_then(Value::as_str))})),
-        PromptOrigin::Team => matches!(kind, "blob_message" | "blob_reply" | "blob_update").then(|| Value::Object(object.clone())),
+        PromptOrigin::Team => match kind {
+            "blob_message" | "blob_reply" | "blob_update" => Some(Value::Object(object.clone())),
+            // 14 December 2026: a group member turn, the only way a group's woken
+            // prompt enters the prompt path; it carries ids only, never the text.
+            "group_turn" => {
+                let group_id = object.get("groupId")?.as_str().filter(|id| !id.is_empty() && id.len() <= 128)?;
+                let trigger = object.get("triggerMessageId")?.as_str().filter(|id| !id.is_empty() && id.len() <= 128)?;
+                Some(json!({"kind": "group_turn", "groupId": group_id, "triggerMessageId": trigger}))
+            }
+            _ => None,
+        },
         PromptOrigin::Queue => {
             if kind == "auto_resend" {
                 let resend_of = object.get("resendOf")?.as_str()?.to_owned();

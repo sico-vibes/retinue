@@ -1403,3 +1403,120 @@ folders per read and remembers each folder's answer for five minutes.
 Settings page are the Director's lane; this is the contract they use. An older
 window ignores the new fields and methods. `session.settle.import` is expected
 once after the upgrade, before the window relies on daemon choices.
+
+## Groups (14 December 2026)
+
+**What it is.** Owner-owned channels of AI employees, each in one fixed project.
+A group is its own record with a roster and a thread, not a conversation. Every
+member's work runs in its own ordinary conversation, linked with
+`link: {kind: "group", groupId}` and stamped with the group's project, so it
+keeps the existing queue, limits, approvals, usage, Stop and task copies. Only
+the member's final reply is posted back to the thread.
+
+**Storage** (`crates/retinue-storage/src/groups.rs`, additive schema created on
+every open by `ensure_groups_schema`):
+
+- table `groups` (`id`, `name`, `name_key`, `project_id`, `lead_agent_id`,
+  `preset`, `archived`, `created_at`, `updated_at`); the name is unique per
+  project, case-insensitively; `project_id` never changes after creation.
+- table `group_members` (`group_id`, `agent_id`, `added_at`, `last_seen_seq`);
+  ordered by insertion (roster order).
+- table `group_messages` (`seq` autoincrement, `id`, `group_id`, `author_kind` in
+  `owner|agent|system`, `agent_id`, `text`, `mentions_json`, `created_at`,
+  `member_session_id`, `turn_id`).
+- Deleting a project archives its groups (`archived: 1`) and emits
+  `group.changed {groupId, action: "projectArchived"}`; history and member
+  conversations stay. Archiving or purging an employee clears a group it leads;
+  a purge removes its memberships and clears its `agent_id` on thread rows.
+
+**RPCs** (all desktop-origin calls; `tiers.json` rows: `group.list`, `group.get`,
+`group.messages` are `read`/`viewer`; `group.send` is `chat`/`chat`; `group.create`,
+`group.members.add`, `group.members.remove`, `group.setLead`, `group.rename`,
+`group.archive` are `never`. All are `excluded` in `agent_actions.json` for
+agents.) Every result and event is free of host paths and secrets.
+
+- `group.create {name (1-80 chars), projectId, memberIds: string[], leadId: id|null, preset?}` ->
+  `{group}`. `projectId` must be a project with an existing folder on this
+  computer; `memberIds` are existing, non-archived employees; `leadId` when non-null
+  is one of them; `preset` is a short lowercase id. A duplicate name in the same
+  project is `conflict`. Posts the first system message (`Created …`).
+- `group.list {includeArchived?}` -> `{groups: [GroupSummary]}` where each row is
+  `{id, name, projectId, projectName, preset, leadAgentId, archived, createdAt,
+  members: [{agentId, name, role, archived, lead, addedAt}]}`.
+- `group.get {groupId}` -> `{group: GroupSummary plus members with conversationId:
+  string|null, state}`. `state` is the member conversation's live state
+  (`idle`, `starting`, `working`, `waiting_permission`, `limited`, `completed`,
+  `error`, `queued` when a group turn waits for a slot). `conversationId` is
+  null until the member is first woken. `not_found` for an unknown group.
+- `group.messages {groupId, before?: messageId, limit? (default 50, max 200)}` ->
+  `{messages: [Message], hasMore}`. `messages` are chronological (oldest first)
+  within the page; `before` is the message id the page precedes, and an id from
+  another group is `invalid_argument`. `Message` is `{seq, id, groupId,
+  authorKind, agentId, agentName, text, mentions, createdAt, memberSessionId,
+  turnId}`; `mentions` is `[{kind: "agent", agentId, name}]` and/or
+  `{kind: "everyone"}`.
+- `group.send {groupId, text (1-100000 chars)}` -> `{message: Message,
+  systemMessages: [Message], woken: [{agentId, name, conversationId, state:
+  "started"|"queued"|"unavailable", error}]}`. Stored text is trimmed. An archived
+  group, a missing project folder, a message with no mention and no active lead
+  (or an archived lead) are refused with a clear `conflict` message. `@everyone`
+  from a paired remote device (dispatch origin `Remote`) is refused with
+  `forbidden_remote`.
+- `group.members.add {groupId, agentId}` -> `{group}`. Idempotent for a current
+  member; posts a system line when added; an archived group or employee is
+  `conflict`.
+- `group.members.remove {groupId, agentId, mode?: "stop"|"finish"}` -> `{group}`.
+  Removing the lead clears `leadAgentId`. Queued, not-yet-started group turns for
+  the member never start; `stop` also cancels the member's active group turn,
+  `finish` (the default) lets it finish.
+- `group.setLead {groupId, agentId}` -> `{group}`; the agent must be a current
+  non-archived member.
+- `group.rename {groupId, name}` -> `{group}`; unique per project; posts a system
+  line.
+- `group.archive {groupId}` -> `{group}` with `archived: true`. Idempotent;
+  history and member conversations stay; further sends and management changes are
+  refused.
+
+**Routing** in `group.send`: `@Name` matches current members case-insensitively
+at a word boundary, longest name first (an `@` inside an email-like token is
+ignored); named members wake in parallel and the lead does not run unless named.
+`@everyone` (reserved) wakes every non-archived member once, in roster order, at
+most 4 at a time (queued turns wait in order in the durable team queue); named
+mentions in the same message are not double-dispatched. A message with no mention
+goes to the lead. A member replying exactly `(pass)` posts nothing. An unknown
+name posts `No employee is named X.`; a hired non-member posts `X is not in this
+group.`; an archived member is skipped with a system line. None of these guesses a
+recipient, and none auto-adds a member.
+
+**Member turns.** Each member has one conversation per group (created lazily on
+first wake, titled `<group> · <member>`, lazy, `link: {kind: "group", groupId}`
+plus `link.worktree` when another task is already busy in that git repo), stamped
+with the group's project. Group member conversations are owner-read-only for
+typed prompts and steering like side conversations (the owner reads them, stops
+them and answers their cards); their turns enter through the same prompt
+admission, global "bots working at once" limit, usage limits, approval cards,
+usage events, Stop and merge-card path. A woken turn receives the triggering
+message plus that member's unseen group messages (tracked per member by
+`last_seen_seq`), capped at 12 messages and 4,000 characters each, never the
+whole thread. When the turn completes, only its final reply is posted to
+`group_messages` (`authorKind: "agent"`, `memberSessionId`, `turnId`; capped at
+64,000 characters), so steps, tool rows and thinking stay in the member's
+conversation. A member's reply never wakes another member: only `group.send` (and
+any future checked lead hand-off or council scheduler) starts turns. A group
+member cannot start sub-bots or message employees privately (`message_blob`).
+
+**Never Full access.** Every turn in a group session runs at `Auto`, even when
+the bot, its project or the conversation lock says `bypass`; `full_access_applies`
+is false for a group session, so merge and hire offers always stay cards.
+
+**Events** (both `allow` in `tiers.json`; content-free): `group.changed {groupId,
+action}` where `action` is `created`, `renamed`, `archived`, `memberAdded`,
+`memberRemoved`, `leadChanged`, `leadCleared` or `projectArchived`;
+`group.message {groupId, messageId, authorKind, agentId, createdAt}`. Thread text
+is never in an event; clients read it through the paged `group.messages` (and
+remote redaction applies to `group.list`, `group.get` and `group.messages`).
+
+**Who is affected.** The window's groups UI (the Director's lane) reads the
+shapes above; `remoteTiers.parity.test.ts` and the Rust policy tests cover the
+new method and event rows; a phone may list groups, read a thread and send a
+plain message, never `@everyone` or any management call.
