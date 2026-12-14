@@ -1,0 +1,59 @@
+{
+  "format": "retinue-theme",
+  "version": 1,
+  "id": "ember",
+  "name": "Ember",
+  "author": "Retinue",
+  "description": "Charcoal warmed by an orange glow; warnings and work glow brighter.",
+  "base": "haze",
+  "tokens": {
+    "dark": {
+      "surface-app": "#120d0b",
+      "surface-sidebar": "#18110e",
+      "surface-panel": "#18110e",
+      "surface-raised": "#221814",
+      "surface-overlay": "#271b16",
+      "surface-input": "#1f1612",
+      "surface-hover": "#ffd8c00d",
+      "surface-selected": "#2c1f19",
+      "surface-selected-strong": "#37271f",
+      "surface-subtle": "#ffd8c006",
+      "line": "#ffd8c014",
+      "line-soft": "#ffd8c014",
+      "line-strong": "#ffd8c026",
+      "text-1": "#f6e8e0",
+      "text-2": "#bba496",
+      "text-3": "#9e897c",
+      "accent": "#ff8a4c",
+      "status-success": "#7fd69a",
+      "status-danger": "#ff6b5b",
+      "status-danger-text": "#ff6b5b",
+      "status-working": "#ffb547"
+    },
+    "light": {
+      "surface-app": "#fbf4ef",
+      "surface-sidebar": "#f4e9e1",
+      "surface-panel": "#f4e9e1",
+      "surface-raised": "#ffffff",
+      "surface-overlay": "#ffffff",
+      "surface-input": "#ffffff",
+      "surface-hover": "#4a1e0a0d",
+      "surface-selected": "#efdcd0",
+      "surface-selected-strong": "#e6cbbb",
+      "surface-subtle": "#4a1e0a06",
+      "line": "#4a1e0a17",
+      "line-soft": "#4a1e0a17",
+      "line-strong": "#4a1e0a2e",
+      "text-1": "#2b1810",
+      "text-2": "#5e4336",
+      "text-3": "#735648",
+      "accent": "#d4581f"
+    }
+  },
+  "defaults": {
+    "corners": 12,
+    "font": "manrope",
+    "monoFont": "jetbrains-mono",
+    "motion": "default"
+  }
+}

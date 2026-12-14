@@ -318,3 +318,22 @@
 .update-dialog-percent { color: var(--text-2); font-variant-numeric: tabular-nums; }
 .update-bar.update-dialog-bar { width: 100%; height: 6px; }
 .blob-dialog-actions .primary-button svg { margin-right: 6px; vertical-align: -2px; }
+
+/* The page header under an installed theme (owner, 14 December 2026): part of the page, not a card. The head row takes
+   the grey the header starts with, so one background runs from the top of the sheet, behind the close button, and fades
+   into the page; the page title stays for screen readers only. */
+.settings-sheet { --settings-hero-top: color-mix(in oklab, var(--text-1) 6%, var(--surface-panel)); }
+.settings-sheet.has-hero .settings-page-head { background: var(--settings-hero-top); }
+.settings-sheet.has-hero .settings-page-head h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.settings-sheet.has-hero .settings-page-head { justify-content: flex-end; }
+.settings-sheet.has-hero .settings-content { padding-top: 0; }
+.settings-hero { position: relative; margin: 0 -32px 20px; padding: 4px 32px 40px; overflow: hidden; background: linear-gradient(to bottom, var(--settings-hero-top), transparent); }
+.settings-hero h3 { position: relative; max-width: 60%; margin: 0 0 6px; color: var(--text-1); font-size: var(--fs-2xl, 22px); font-weight: 600; letter-spacing: -.01em; line-height: 1.2; }
+.settings-hero p { position: relative; max-width: 58%; margin: 0; color: var(--text-2); font-size: var(--fs-sm); line-height: 1.5; }
+.settings-hero-mark { position: absolute; top: -18px; right: 28px; color: var(--text-1); opacity: .07; transform: rotate(-8deg); pointer-events: none; }
+.settings-hero[data-tone="blue"] .settings-hero-mark { color: #6aa4ff; opacity: .12; }
+.settings-hero[data-tone="violet"] .settings-hero-mark { color: #a98bff; opacity: .12; }
+.settings-hero[data-tone="green"] .settings-hero-mark { color: #5fcf97; opacity: .12; }
+.settings-hero[data-tone="amber"] .settings-hero-mark { color: #f0b45a; opacity: .12; }
+.settings-content > .settings-hero:not(.keeps-intro) + .settings-intro, .settings-content > .settings-hero:not(.keeps-intro) + * > .settings-intro:first-child { display: none; }
+@media (max-width: 760px) { .settings-hero { margin: 0 -18px 16px; padding: 4px 18px 32px; } .settings-hero h3, .settings-hero p { max-width: none; } .settings-hero-mark { right: 12px; } }

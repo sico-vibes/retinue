@@ -1,0 +1,56 @@
+{
+  "format": "retinue-theme",
+  "version": 1,
+  "id": "lilac",
+  "name": "Lilac",
+  "author": "Retinue",
+  "description": "Soft violet on Haze's glass, rounder corners and a friendly face.",
+  "base": "haze",
+  "tokens": {
+    "dark": {
+      "surface-app": "#121019",
+      "surface-sidebar": "#17141f",
+      "surface-panel": "#17141f",
+      "surface-raised": "#1f1b2b",
+      "surface-overlay": "#241f31",
+      "surface-input": "#1c1827",
+      "surface-hover": "#e8deff0d",
+      "surface-selected": "#29233a",
+      "surface-selected-strong": "#332b48",
+      "surface-subtle": "#e8deff06",
+      "line": "#e8deff14",
+      "line-soft": "#e8deff14",
+      "line-strong": "#e8deff26",
+      "text-1": "#efeaf8",
+      "text-2": "#aea6c2",
+      "text-3": "#9289a8",
+      "accent": "#b69cff"
+    },
+    "light": {
+      "surface-app": "#f7f5fc",
+      "surface-sidebar": "#efebf8",
+      "surface-panel": "#efebf8",
+      "surface-raised": "#ffffff",
+      "surface-overlay": "#ffffff",
+      "surface-input": "#ffffff",
+      "surface-hover": "#2a1a5a0c",
+      "surface-selected": "#e6dff6",
+      "surface-selected-strong": "#d9cff0",
+      "surface-subtle": "#2a1a5a06",
+      "line": "#2a1a5a17",
+      "line-soft": "#2a1a5a17",
+      "line-strong": "#2a1a5a2e",
+      "text-1": "#1e1530",
+      "text-2": "#4c4366",
+      "text-3": "#625879",
+      "accent": "#7c5cff"
+    }
+  },
+  "defaults": {
+    "corners": 16,
+    "font": "outfit",
+    "monoFont": "dm-mono",
+    "motion": "default",
+    "iconPack": "kubai-color"
+  }
+}

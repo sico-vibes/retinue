@@ -1,6 +1,6 @@
 // Settings > Appearance > Themes (owner, 10 December 2026): install a theme from a file or from the featured list,
 // apply it, take it off, remove it. The theme market will list more here; today the featured list is one theme.
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Check, Trash2, Upload } from 'lucide-react'
 import { rpc } from '../tauri'
 import { setThemeStyle } from '../blob/retinue'
@@ -47,27 +47,73 @@ export async function applyThemeWithDefaults(pack: ThemePack) {
   await setActiveThemePack(pack.id)
 }
 
-function ThemeCard({ pack, installed, active, onError }: { pack: ThemePack; installed: boolean; active: boolean; onError: (message: string | null) => void }) {
+/** The colours a card draws its little window in, for the mode the window is in now. A value that names a kit's own
+ * variable (the Library theme) can't be read outside the kit, so the card falls back to a neutral page for it. */
+function previewColours(pack: ThemePack, mode: 'dark' | 'light'): CSSProperties {
+  const tokens = { ...pack.tokens.both, ...pack.tokens[mode] } as Record<string, string | undefined>
+  const pick = (key: string, fallback: string) => { const value = tokens[key]; return value && !value.includes('var(') ? value : fallback }
+  const dark = mode === 'dark'
+  return {
+    '--tc-app': pick('surface-app', dark ? '#0e0e0e' : '#f5f5f5'),
+    '--tc-sidebar': pick('surface-sidebar', dark ? '#151515' : '#eeeeee'),
+    '--tc-raised': pick('surface-raised', dark ? '#1d1d1d' : '#ffffff'),
+    '--tc-line': pick('line', dark ? '#ffffff14' : '#00000014'),
+    '--tc-text': pick('text-1', dark ? '#f4f4f4' : '#191919'),
+    '--tc-text-2': pick('text-3', dark ? '#959595' : '#595959'),
+    '--tc-accent': pick('accent', dark ? '#f4f4f4' : '#191919'),
+    '--tc-corner': `${Math.min(pack.defaults?.corners ?? 10, 14) / 2}px`,
+  } as CSSProperties
+}
+
+const KIT_TAG: Record<string, string> = { uilibrary: 'Components', workspace: 'Changes the layout' }
+
+function ThemeCard({ pack, installed, active, mode, onError }: { pack: ThemePack; installed: boolean; active: boolean; mode: 'dark' | 'light'; onError: (message: string | null) => void }) {
   const [busy, setBusy] = useState(false)
   const run = (work: () => Promise<unknown>) => { setBusy(true); onError(null); void work().catch((error: unknown) => onError(error instanceof Error ? error.message : String(error))).finally(() => setBusy(false)) }
-  return <div className={`theme-pack-card${active ? ' is-active' : ''}`} data-theme-pack={pack.id}>
-    <div className="theme-pack-swatch" aria-hidden="true"><span /><span /><span /></div>
-    <div className="theme-pack-copy">
-      <strong>{pack.name}{pack.experimental && <ExperimentalTag />}</strong>
-      {pack.description && <small>{pack.description}</small>}
-      {pack.author && <small className="theme-pack-author">{pack.author}</small>}
+  const apply = () => run(async () => { if (!installed) await installThemePack(pack); await applyThemeWithDefaults(pack) })
+  return <article className={`theme-card${active ? ' is-active' : ''}`} data-theme-pack={pack.id} aria-label={pack.name}>
+    <button type="button" className="theme-card-preview" style={previewColours(pack, mode)} disabled={busy || active} onClick={apply} aria-label={active ? `${pack.name} is applied` : `Apply ${pack.name}`}>
+      <span className="tc-window" aria-hidden="true">
+        {pack.kit === 'workspace'
+          ? <span className="tc-sidebar is-places"><i /><i /><i /><i /><b /><i className="tc-face" /><i className="tc-face" /></span>
+          : <span className="tc-sidebar"><i className="tc-face" /><i className="tc-face" /><i className="tc-face" /></span>}
+        <span className="tc-main"><i className="tc-bubble" /><i className="tc-line" /><i className="tc-line is-short" /><i className="tc-composer"><i className="tc-send" /></i></span>
+      </span>
+      {active && <span className="theme-card-check" aria-hidden="true"><Check size={12} /></span>}
+    </button>
+    <div className="theme-card-body">
+      <div className="theme-card-title">
+        <strong>{pack.name}</strong>
+        {pack.experimental && <ExperimentalTag />}
+        {pack.kit && <span className="theme-pack-tag">{KIT_TAG[pack.kit] ?? pack.kit}</span>}
+      </div>
+      {pack.description && <p className="theme-card-description" title={pack.description}>{pack.description}</p>}
+      <div className="theme-card-actions">
+        {active
+          ? <button type="button" className="secondary-button small" disabled={busy} onClick={() => run(() => setActiveThemePack(''))}>Turn off</button>
+          : <button type="button" className="primary-button small" disabled={busy} onClick={apply}>{installed ? 'Apply' : 'Install and apply'}</button>}
+        {pack.author && <small className="theme-card-author" title={pack.author}>{pack.author}</small>}
+        {installed && <button type="button" className="icon-button small theme-card-remove" aria-label={`Remove ${pack.name}`} title="Remove" disabled={busy} onClick={() => run(() => removeThemePack(pack.id))}><Trash2 size={14} aria-hidden="true" /></button>}
+      </div>
     </div>
-    <div className="theme-pack-actions">
-      {!installed && <button type="button" className="secondary-button small" disabled={busy} onClick={() => run(() => installThemePack(pack))}>Install</button>}
-      {installed && !active && <button type="button" className="primary-button small" disabled={busy} onClick={() => run(() => applyThemeWithDefaults(pack))}>Apply</button>}
-      {active && <button type="button" className="secondary-button small" disabled={busy} onClick={() => run(() => setActiveThemePack(''))}><Check size={13} aria-hidden="true" />Applied · Turn off</button>}
-      {installed && <button type="button" className="icon-button" aria-label={`Remove ${pack.name}`} title="Remove" disabled={busy} onClick={() => run(() => removeThemePack(pack.id))}><Trash2 size={14} aria-hidden="true" /></button>}
-    </div>
-  </div>
+  </article>
+}
+
+/** The window's colour mode now, for the cards' previews. */
+function useColourMode(): 'dark' | 'light' {
+  const read = () => (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark') as 'dark' | 'light'
+  const [mode, setMode] = useState(read)
+  useEffect(() => {
+    const observer = new MutationObserver(() => setMode(read()))
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+    return () => observer.disconnect()
+  }, [])
+  return mode
 }
 
 export function ThemePackSettings() {
   const { installed, active } = useThemePacks()
+  const mode = useColourMode()
   const [error, setError] = useState<string | null>(null)
   const file = useRef<HTMLInputElement>(null)
   const featured = FEATURED_THEMES.filter((pack) => !installed.some((item) => item.id === pack.id))
@@ -78,14 +124,19 @@ export function ThemePackSettings() {
     if (chosen.size > 600 * 1024) { setError('That file is too large to be a theme.'); return }
     try { await installThemePack(await chosen.text()) } catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)) }
   }
+  // Owner, 14 December 2026: "I don't like how the theming section look." A gallery: each theme drawn as a little window
+  // in its own colours, installed ones first, the rest ready to install and apply in one click.
   return <SettingsGroup title="Themes" action={<>
     <input ref={file} type="file" accept=".json,application/json" hidden onChange={(event) => void onFile(event.currentTarget)} />
     <button type="button" className="ghost-button small" onClick={() => file.current?.click()}><Upload size={13} aria-hidden="true" />Install from file</button>
   </>}>
-    <div className="settings-row stacked theme-pack-list">
-      <p className="theme-pack-intro">A theme changes colours, corners, fonts and motion, and can switch on a component kit built into Retinue. Themes are data: they never run code or load anything from the internet.</p>
-      {installed.map((pack) => <ThemeCard key={pack.id} pack={pack} installed active={pack.id === active} onError={setError} />)}
-      {featured.map((pack) => <ThemeCard key={pack.id} pack={pack} installed={false} active={false} onError={setError} />)}
+    <div className="settings-row stacked theme-gallery-wrap">
+      <p className="theme-pack-intro">A theme sets colours, corners, fonts and motion on top of Haze or Stone, and can switch on a part built into Retinue. Themes are data: they never run code or load anything from the internet.</p>
+      {active && <div className="theme-gallery-current"><span>Applied</span><strong>{installed.find((pack) => pack.id === active)?.name}</strong><button type="button" className="ghost-button small" onClick={() => void setActiveThemePack('').catch((failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure)))}>Back to {document.documentElement.dataset.style === 'stone' ? 'Stone' : 'Haze'}</button></div>}
+      <div className="theme-gallery" role="list">
+        {[...installed.map((pack) => ({ pack, installed: true })), ...featured.map((pack) => ({ pack, installed: false }))].map(({ pack, installed: isInstalled }) =>
+          <div role="listitem" key={pack.id}><ThemeCard pack={pack} installed={isInstalled} active={pack.id === active} mode={mode} onError={setError} /></div>)}
+      </div>
       {error && <p className="theme-pack-error" role="alert">{error}</p>}
       <p className="theme-pack-soon">The theme market is coming. Until then, install a <code>.json</code> theme file.</p>
     </div>

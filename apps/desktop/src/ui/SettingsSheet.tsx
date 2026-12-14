@@ -67,7 +67,8 @@ import { FOLLOW_UP_SETTING } from './sessionSuggestions'
 import { BlobCanvas } from '../blob/BlobCanvas'
 import { agentLook } from '../blob/look'
 import { ProfileSettings } from './ProfileSettings'
-import { SettingsPageBanner } from './pageBanners'
+import { hasSettingsHero, SettingsPageBanner } from './pageBanners'
+import { useThemePacks } from './themePacks'
 
 /** The two largest settings screens load when their tab opens; their group keeps its height while it does. */
 const VaultPage = lazy(() => import('./VaultPage').then((module) => ({ default: module.VaultPage })))
@@ -201,6 +202,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
   speechModel?: string
   onSpeechModelChange?: (modelId: string) => void
 }) {
+  const { active: activeThemePackId } = useThemePacks()
   const { ref: dialogRef, close } = useDialogAccessibility(onClose)
   const platform = usePlatform()
   const style = useThemeStyle()
@@ -690,7 +692,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
   }
 
   return <div className="sheet-backdrop settings-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) close() }}>
-    <section ref={dialogRef} className="settings-sheet" role="dialog" aria-modal="true" aria-label="Settings" tabIndex={-1}>
+    <section ref={dialogRef} className={`settings-sheet${!loading && hasSettingsHero(page, !!activeThemePackId) ? ' has-hero' : ''}`} role="dialog" aria-modal="true" aria-label="Settings" tabIndex={-1}>
       <IconRegion value="nav"><header className="settings-page-head">
         <h2 id="settings-title">{tab.label}{tab.experimental && <ExperimentalTag />}</h2>
         <button type="button" className="icon-button" data-dialog-initial-focus aria-label="Close settings" onClick={close}><X size={17} aria-hidden="true" /></button>
@@ -711,7 +713,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
           {formError && <div className="settings-banner error" role="alert"><ShieldAlert size={15} /><span>{formError}</span></div>}
           {notice && <div className="settings-banner" role="status"><Check size={14} /><span>{notice}</span></div>}
           {loading && <SettingsSkeleton />}
-          {!loading && <SettingsPageBanner page={page} />}
+          {!loading && <SettingsPageBanner page={page} icon={tab.icon} themeActive={!!activeThemePackId} />}
 
           {!loading && page === 'General' && <>
             <ProfileSettings />

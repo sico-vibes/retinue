@@ -10,6 +10,13 @@ import { FONT_CATALOGUE } from './fonts'
 import { CORNER_MAX } from './corners'
 import { isIconPack, type IconPack } from './icons/iconPackIds'
 import libraryPack from './themePacks/library.retinue-theme.json'
+import midnightPack from './themePacks/midnight.retinue-theme.json'
+import paperPack from './themePacks/paper.retinue-theme.json'
+import emberPack from './themePacks/ember.retinue-theme.json'
+import forestPack from './themePacks/forest.retinue-theme.json'
+import graphitePack from './themePacks/graphite.retinue-theme.json'
+import lilacPack from './themePacks/lilac.retinue-theme.json'
+import workspacePack from './themePacks/workspace.retinue-theme.json'
 import './kits/uilibrary/kit.css'
 
 /** Retinue's own tokens a theme may set. Anything else in a package is refused, so a theme can't break layout. */
@@ -21,7 +28,8 @@ export const THEME_TOKENS = [
   'status-working', 'status-working-text', 'status-danger', 'status-danger-text', 'status-success', 'danger-ink', 'scroll-thumb',
   'tree-line', 'font-ui', 'font-mono', 'font-heading', 'corner', 'shadow-pop',
 ] as const
-export const THEME_KITS = ['uilibrary'] as const
+// `workspace` (14 December 2026) changes the shell: a list of places at the top of the sidebar (kits/workspace).
+export const THEME_KITS = ['uilibrary', 'workspace'] as const
 export const MOTION_CHOICES = ['reduced', 'slow', 'default', 'fast'] as const
 export type ThemeKit = typeof THEME_KITS[number]
 export type MotionChoice = typeof MOTION_CHOICES[number]
@@ -107,7 +115,7 @@ export function parseThemePack(input: unknown): { ok: true; pack: ThemePack } | 
 }
 
 /** Themes offered to install before the market exists. Each is the same data a downloaded file would be. */
-export const FEATURED_THEMES: readonly ThemePack[] = [libraryPack as ThemePack]
+export const FEATURED_THEMES: readonly ThemePack[] = [midnightPack, paperPack, emberPack, forestPack, graphitePack, lilacPack, workspacePack, libraryPack] as ThemePack[]
 
 type State = { installed: ThemePack[]; active: string }
 const CACHE = 'retinue.themePacks'

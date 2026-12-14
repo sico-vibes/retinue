@@ -1,0 +1,57 @@
+{
+  "format": "retinue-theme",
+  "version": 1,
+  "id": "workspace",
+  "name": "Workspace",
+  "author": "Retinue",
+  "description": "A different shell: the sidebar opens with a list of places (New, Search, Tasks, Library, Scheduled, Hire), then your team.",
+  "experimental": true,
+  "base": "stone",
+  "kit": "workspace",
+  "tokens": {
+    "dark": {
+      "surface-app": "#161616",
+      "surface-sidebar": "#1c1c1b",
+      "surface-panel": "#1c1c1b",
+      "surface-raised": "#242423",
+      "surface-overlay": "#282827",
+      "surface-input": "#222221",
+      "surface-hover": "#ffffff0d",
+      "surface-selected": "#2b2b2a",
+      "surface-selected-strong": "#343433",
+      "surface-subtle": "#ffffff06",
+      "line": "#ffffff12",
+      "line-soft": "#ffffff12",
+      "line-strong": "#ffffff22",
+      "text-1": "#ededec",
+      "text-2": "#a8a7a4",
+      "text-3": "#8f8e8b",
+      "accent": "#d97757"
+    },
+    "light": {
+      "surface-app": "#faf9f7",
+      "surface-sidebar": "#f3f2ee",
+      "surface-panel": "#f3f2ee",
+      "surface-raised": "#ffffff",
+      "surface-overlay": "#ffffff",
+      "surface-input": "#ffffff",
+      "surface-hover": "#2a20100b",
+      "surface-selected": "#e9e7e1",
+      "surface-selected-strong": "#dedbd3",
+      "surface-subtle": "#2a201005",
+      "line": "#2a201014",
+      "line-soft": "#2a201014",
+      "line-strong": "#2a20102b",
+      "text-1": "#1f1e1b",
+      "text-2": "#4f4d47",
+      "text-3": "#66645d",
+      "accent": "#c2643f"
+    }
+  },
+  "defaults": {
+    "corners": 10,
+    "font": "inter",
+    "monoFont": "jetbrains-mono",
+    "motion": "default"
+  }
+}
