@@ -635,6 +635,17 @@
       "why": "Hides or restores a conversation."
     },
     {
+      "method": "session.settle",
+      "status": "allowed",
+      "level": "operator",
+      "why": "Settles one or many conversations, or moves them back to active."
+    },
+    {
+      "method": "session.settle.import",
+      "status": "excluded",
+      "why": "The window's one-time move of its own saved settle choices into the daemon; desktop only, nothing an agent has."
+    },
+    {
       "method": "message.reaction.toggle",
       "status": "allowed",
       "level": "chat",
