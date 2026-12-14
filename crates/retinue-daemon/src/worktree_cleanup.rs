@@ -351,14 +351,25 @@ async fn remove(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
             && !parse_worktrees(&git(&entry.repo, &["worktree", "list", "--porcelain"]).unwrap_or_default())
                 .iter().any(|(path, _, _)| key(path) == key(&entry.path))
     } else {
-        let mut args = vec!["worktree".to_owned(), "remove".to_owned()];
-        if force { args.push("--force".to_owned()); }
-        args.push(entry.path.to_string_lossy().into_owned());
-        let finished = run_git(entry.repo.clone(), args).await;
-        // On Windows git deletes the files and then fails on the empty folder itself while a process,
-        // such as the coding agent, still has it as its working folder. The copy is gone by then, and
-        // git's record is only cleared by a prune. A folder with anything left in it isn't removed.
-        finished || (crate::worktree::is_empty_or_missing(&entry.path) && run_git(entry.repo.clone(), vec!["worktree".into(), "prune".into()]).await)
+        // Retinue deletes the copy itself, without following a link, so a junction
+        // inside it is unlinked as a link: git before 2.54 follows one and deletes
+        // what it points at, and git 2.55 leaves it behind so the copy is stuck
+        // (T3 Code #21099). Git is then asked only for its own record, and only
+        // once the folder is gone or empty: a failed delete must never have git
+        // walk the tree instead.
+        let path = entry.path.clone();
+        let cleared = tokio::task::spawn_blocking(move || crate::worktree::clear_copy(&path)).await.unwrap_or(false);
+        if cleared {
+            let mut args = vec!["worktree".to_owned(), "remove".to_owned(), "--force".to_owned(), "--force".to_owned()];
+            args.push(entry.path.to_string_lossy().into_owned());
+            let finished = run_git(entry.repo.clone(), args).await;
+            // On Windows git can still fail on the empty folder itself while a
+            // process, such as the coding agent, has it as its working folder; a
+            // prune takes the record then, as it does for any missing copy.
+            finished || run_git(entry.repo.clone(), vec!["worktree".into(), "prune".into()]).await
+        } else {
+            false
+        }
     };
     // The emptied folder holds nothing, so it's only tidied here and never blocks the rest.
     let folder_left = removed && entry.reason != "folder_missing" && !tidy_empty_folder(&entry.path).await;
@@ -544,6 +555,38 @@ mod tests {
         assert_eq!(reply["branchDeleted"], true, "{reply}");
         assert!(!git_ok(&repo, &["rev-parse", "--verify", "--quiet", "refs/heads/retinue/cwd"]));
         assert!(items(&st).await.is_empty());
+        cleanup(&repo, &family);
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_junction_inside_the_copy_is_unlinked_and_the_folder_outside_survives() {
+        // The copy holds a pnpm-style `node_modules` junction to a folder outside
+        // it. `git worktree remove` used to walk it: git before 2.54 deletes the
+        // folder it points at, and git 2.55 leaves the junction behind and fails
+        // the removal, so the copy was stuck (T3 Code #21099).
+        let Some((repo, family)) = repo("junction") else { return };
+        let copy = worktree(&repo, &family, "junction");
+        let outside = std::env::temp_dir().join(format!("retinue-p3-outside-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("precious.txt"), "keep me\n").unwrap();
+        let link = copy.join("node_modules");
+        // mklink takes native separators only.
+        let native = |path: &Path| path.to_string_lossy().replace('/', "\\");
+        let made = Command::new("cmd").args(["/c", "mklink", "/J"]).arg(native(&link)).arg(native(&outside)).output().unwrap();
+        assert!(made.status.success(), "mklink /J: {}", String::from_utf8_lossy(&made.stderr));
+        let (st, _) = state();
+        let project = project(&st, &repo);
+        conversation(&st, &project, "junction-session", &copy, &copy, &repo);
+        dispatch(&st, "session.delete", json!({"sessionId":"junction-session"})).await.unwrap();
+        let id = items(&st).await[0]["id"].as_str().unwrap().to_owned();
+        // The untracked junction is uncommitted work, so the owner confirmed with force.
+        let reply = dispatch(&st, "worktree.removeAbandoned", json!({"id":id,"deleteBranch":true,"force":true,"confirm":true})).await.unwrap();
+        assert_eq!(reply["removed"], true, "{reply}");
+        assert!(!copy.exists(), "the copy is gone");
+        assert!(outside.join("precious.txt").is_file(), "the folder outside the copy survives, with its file");
+        assert!(items(&st).await.is_empty(), "nothing is left to list");
+        std::fs::remove_dir_all(&outside).ok();
         cleanup(&repo, &family);
     }
 
