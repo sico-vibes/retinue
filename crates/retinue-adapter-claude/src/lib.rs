@@ -25,6 +25,11 @@ use tokio::{
 use uuid::Uuid;
 
 const STDERR_TAIL_LIMIT: usize = 8 * 1024;
+/// How long an idle conversation's Claude Code process is kept before it is
+/// released. A CLI nobody is talking to holds about 140 MB; native resume
+/// (`--resume`) costs about a second on the next message, which is what T3 Code
+/// chose on 23 November 2026 (its #41174).
+const CLAUDE_IDLE_RELEASE: StdDuration = StdDuration::from_secs(2 * 60);
 /// 12 December 2026: a cold Claude on a loaded machine may take far longer
 /// than 8 s to answer its resume probe. T3 Code gives Claude's boot five
 /// minutes; two minutes keeps the conversation's context instead of falling
@@ -304,6 +309,19 @@ struct Conn {
     api_retry_connection_failure: AtomicBool,
     /// Set by `mark_stale`: the next prompt restarts the process and resumes.
     stale: AtomicBool,
+    /// Serialises the prompt's process check and write against the idle
+    /// release, so a released process is never written into mid-prompt.
+    process_gate: Mutex<()>,
+    /// One idle release is scheduled at a time.
+    idle_release_pending: AtomicBool,
+    /// Bumped at every prompt start, so an idle release scheduled for an
+    /// earlier turn returns without touching a later turn's process.
+    prompt_epoch: AtomicU64,
+    /// Set when the provider started work that outlives the turn: a `tool_use`
+    /// with `input.run_in_background: true` (a Bash dev server or watcher, an
+    /// Agent/Task child). Such a process is never released while idle; a fresh
+    /// Conn after a restart starts clear (14 December 2026).
+    background_started: AtomicBool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -530,15 +548,69 @@ fn record_api_retry(conn: &Conn, event: &Value) {
     }
 }
 
+/// Releases one idle conversation's Claude process after `after` with no turn
+/// running: a CLI nobody is talking to holds about 140 MB, and native resume
+/// costs about a second on the next message (T3 Code #41174, 23 November 2026).
+/// The connection stays installed with its provider id, so the next prompt takes
+/// the existing `process_exited` path and starts the CLI again with `--resume`.
+/// The turn epoch (`prompt_epoch`, bumped at every prompt start) makes a
+/// release scheduled before a later turn return without touching its process.
+/// A process that started background work is never released while it may still
+/// be running that work (a dev server or watcher would die with the CLI).
+fn schedule_idle_release(
+    sessions: Arc<Mutex<HashMap<String, Arc<Conn>>>>,
+    conn: Arc<Conn>,
+    after: StdDuration,
+) {
+    if conn.background_started.load(Ordering::Acquire) { return; }
+    if conn.idle_release_pending.swap(true, Ordering::AcqRel) { return; }
+    let epoch = conn.prompt_epoch.load(Ordering::Acquire);
+    tokio::spawn(async move {
+        tokio::time::sleep(after).await;
+        let _gate = conn.process_gate.lock().await;
+        if !conn.idle_release_pending.swap(false, Ordering::AcqRel)
+            || conn.closed.load(Ordering::Acquire)
+            || conn.active_turn.load(Ordering::Acquire)
+            || conn.prompt_epoch.load(Ordering::Acquire) != epoch
+            || conn.background_started.load(Ordering::Acquire)
+        {
+            return;
+        }
+        // A replacement connection owns the conversation now; this one is not ours to close.
+        if !sessions.lock().await.get(&conn.local_session_id).is_some_and(|installed| Arc::ptr_eq(installed, &conn)) {
+            return;
+        }
+        conn.closed.store(true, Ordering::Release);
+        cancel_context_usage(&conn).await;
+        conn.stdin.lock().await.close(&mut *conn.child.lock().await, &conn.process_tree).await;
+    });
+}
+
 #[derive(Default)]
 pub struct ClaudeAdapter {
-    sessions: Mutex<HashMap<String, Arc<Conn>>>,
+    sessions: Arc<Mutex<HashMap<String, Arc<Conn>>>>,
     // (claude, codex) instruction-hash pair tracked per session; naming the tuple would not add meaning.
     #[allow(clippy::type_complexity)]
     instruction_hash_context: Mutex<HashMap<String,(Option<String>,Option<String>)>>,
     private_tmp_override: Option<PathBuf>,
     system_root_override: Option<PathBuf>,
+    /// 0 means [`CLAUDE_IDLE_RELEASE`]; tests set a short one.
+    idle_release_ms: AtomicU64,
 }
+/// Whether one stream-json line starts provider work that outlives its turn:
+/// an assistant `tool_use` whose input carries `run_in_background: true` (a Bash
+/// dev server or watcher, or an Agent/Task child). Such a process must not be
+/// released while idle: the CLI owns the work, so closing it kills it.
+fn starts_background_work(v: &Value) -> bool {
+    v["type"].as_str() == Some("assistant")
+        && v["message"]["content"].as_array().is_some_and(|content| {
+            content.iter().any(|block| {
+                block["type"].as_str() == Some("tool_use")
+                    && block["input"]["run_in_background"].as_bool() == Some(true)
+            })
+        })
+}
+
 async fn parse_line(
     tx: &EventSender,
     v: &Value,
@@ -796,9 +868,18 @@ fn replayed_task_notification_result(value: &Value) -> bool {
         && value["origin"]["kind"].as_str() == Some("task-notification")
 }
 impl ClaudeAdapter {
-    pub fn with_private_tmp_dir(path:PathBuf)->Self{Self{sessions:Mutex::new(HashMap::new()),instruction_hash_context:Mutex::new(HashMap::new()),private_tmp_override:Some(path),system_root_override:None}}
+    pub fn with_private_tmp_dir(path:PathBuf)->Self{Self{sessions:Arc::new(Mutex::new(HashMap::new())),instruction_hash_context:Mutex::new(HashMap::new()),private_tmp_override:Some(path),system_root_override:None,idle_release_ms:AtomicU64::new(0)}}
     /// Test seam: use a fake `System32/icacls.exe` while keeping the same ACL arguments.
-    pub fn with_test_acl_executable(path:PathBuf,system_root:PathBuf)->Self{Self{sessions:Mutex::new(HashMap::new()),instruction_hash_context:Mutex::new(HashMap::new()),private_tmp_override:Some(path),system_root_override:Some(system_root)}}
+    pub fn with_test_acl_executable(path:PathBuf,system_root:PathBuf)->Self{Self{sessions:Arc::new(Mutex::new(HashMap::new())),instruction_hash_context:Mutex::new(HashMap::new()),private_tmp_override:Some(path),system_root_override:Some(system_root),idle_release_ms:AtomicU64::new(0)}}
+    /// Test seam: release an idle process after `timeout` instead of [`CLAUDE_IDLE_RELEASE`].
+    pub fn with_idle_release(self, timeout: StdDuration) -> Self {
+        self.idle_release_ms.store(timeout.as_millis().max(1) as u64, Ordering::Relaxed);
+        self
+    }
+    fn idle_release(&self) -> StdDuration {
+        let millis = self.idle_release_ms.load(Ordering::Relaxed);
+        if millis == 0 { CLAUDE_IDLE_RELEASE } else { StdDuration::from_millis(millis) }
+    }
     fn create_instruction_file(&self,text:&str)->std::io::Result<PrivateInstructionFile>{write_private_instruction_file_at_dir(self.private_tmp_override.as_deref(),text,self.system_root_override.as_deref())}
     // Launch inputs for the persistent claude child; a parameter struct would only relocate them.
     #[allow(clippy::too_many_arguments)]
@@ -904,8 +985,14 @@ impl ClaudeAdapter {
             api_retry_http_status_seen: AtomicBool::new(false),
             api_retry_connection_failure: AtomicBool::new(false),
             stale: AtomicBool::new(false),
+            process_gate: Mutex::new(()),
+            idle_release_pending: AtomicBool::new(false),
+            prompt_epoch: AtomicU64::new(0),
+            background_started: AtomicBool::new(false),
         });
         let reader = conn.clone();
+        let idle_sessions = Arc::clone(&self.sessions);
+        let idle_release = self.idle_release();
         let (resume_ready_tx, resume_ready_rx) = tokio::sync::oneshot::channel();
         let check_resume = provider_session_id.is_some();
         // Claude emits `system/init` only once a turn's input arrives, so a
@@ -921,6 +1008,9 @@ impl ClaudeAdapter {
             let mut resume_ready_tx = Some(resume_ready_tx);
             while let Ok(Some(line)) = lines.next_line().await {
                 if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                    // A background Bash or Agent/Task call is work the process
+                    // owns after the turn: never release it while idle.
+                    if starts_background_work(&v) { reader.background_started.store(true, Ordering::Release); }
                     // Positive evidence the provider took the prompt: the first
                     // turn-bearing stream event after the stdin write, never the
                     // long-lived process's `system/init`.
@@ -968,6 +1058,9 @@ impl ClaudeAdapter {
                     }
                         if v["type"].as_str() == Some("result") && !replayed_task_notification_result(&v) {
                             reader.active_turn.store(false, Ordering::SeqCst);
+                            // A conversation nobody is talking to releases its
+                            // CLI after two minutes; the next prompt resumes it.
+                            schedule_idle_release(Arc::clone(&idle_sessions), reader.clone(), idle_release);
                             if !v["is_error"].as_bool().unwrap_or(false) {
                                 let mut outcomes = std::collections::BTreeMap::new();
                                 let usage = &v["usage"];
@@ -1263,6 +1356,12 @@ impl AgentAdapter for ClaudeAdapter {
         // restarts here even when no option changed, resuming the conversation.
         if c.stale.swap(false, Ordering::SeqCst) && changed_fields.is_empty() { changed_fields.push("provider process"); }
         let options_changed = !changed_fields.is_empty();
+        // Hold the process gate from the liveness check through the write: an
+        // idle release waking at this moment must not close the CLI under the
+        // prompt. The guard belongs to this connection (a restart installs a new
+        // one, whose own first result schedules its release later).
+        let gate_owner = c.clone();
+        let _process_gate = gate_owner.process_gate.lock().await;
         // T3 (10 December 2026): a Claude process that died between turns (a
         // crash, an OOM kill, a dead pipe) is replaced before the prompt, in the
         // shape Codex and the ACP adapters already use inside `prompt`. Writing
@@ -1314,6 +1413,7 @@ impl AgentAdapter for ClaudeAdapter {
         c.context_window.lock().await.used = None;
         *c.active_turn_id.lock().await = Some(q.turn_id.clone());
         c.context_revision.fetch_add(1, Ordering::AcqRel);
+        c.prompt_epoch.fetch_add(1, Ordering::AcqRel);
         c.active_turn.store(true, Ordering::SeqCst);
         if let Err(error) = c.stdin.lock().await.write(&bytes).await {
             c.active_turn.store(false, Ordering::SeqCst);

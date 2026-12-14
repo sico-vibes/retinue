@@ -4,7 +4,7 @@
 //! own output; see `docs/evidence/wire-fixtures.md`.
 use retinue_adapter_acp::AcpAdapter;
 use retinue_agent_core::{
-    AgentAdapter, AgentEvent, EvidenceKind, ExecOptions, NewSessionRequest, PromptRequest,
+    AdapterError, AgentAdapter, AgentEvent, EvidenceKind, ExecOptions, NewSessionRequest, PromptRequest,
     RuntimeSpec,
 };
 use serde_json::Value;
@@ -242,6 +242,84 @@ async fn acp_permission_request_roundtrips() {
     prompt.await.unwrap().unwrap();
     let events: Vec<AgentEvent> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
     assert!(events.iter().any(|event| matches!(event, AgentEvent::TurnCompleted)));
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    adapter.close_session(&handle).await.unwrap();
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// ACP v2 reports a failure that ends foreground work as an idle `state_update`
+/// with `stopReason:"error"` and `error.message`, and the prompt's own answer
+/// still says `end_turn`. The turn must fail with that message, never complete
+/// empty (T3 Code #14487, 30 September 2026).
+#[tokio::test]
+async fn acp_error_report_before_end_turn_fails_the_turn_with_its_message() {
+    let root = workspace();
+    let adapter = AcpAdapter::default();
+    let (tx, mut rx) = mpsc::channel(64);
+    let handle = adapter
+        .new_session(
+            &runtime("provider-error-notice.ndjson", &[]),
+            NewSessionRequest { session_id: "wire-error-notice".into(), project_path: root.clone(), exec_options: ExecOptions::default() },
+            tx,
+        )
+        .await
+        .unwrap();
+    let error = adapter
+        .prompt(
+            &handle,
+            PromptRequest { attachments: Vec::new(), turn_id: "turn-error-notice".into(), text: "hello".into(), exec_options: ExecOptions::default() },
+        )
+        .await
+        .unwrap_err();
+    let mut events = Vec::new();
+    loop {
+        let event = next_event(&mut rx).await;
+        let done = matches!(event, AgentEvent::Error { .. });
+        events.push(event);
+        if done { break; }
+        assert!(events.len() < 16, "the turn reports a terminal error: {events:?}");
+    }
+    assert!(matches!(&error, AdapterError::TurnErrorReported(message) if message.contains("model overloaded")), "the prompt reports the event stream owns the failure: {error:?}");
+    assert!(events.iter().any(|event| matches!(event, AgentEvent::Error { message } if message.contains("model overloaded"))), "{events:?}");
+    assert!(!events.iter().any(|event| matches!(event, AgentEvent::TurnCompleted)), "a reported error never completes the turn: {events:?}");
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    adapter.close_session(&handle).await.unwrap();
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// An error response to `session/prompt` is the same failure: the turn ends
+/// failed with the provider's message, never completed with no text.
+#[tokio::test]
+async fn acp_prompt_error_response_fails_the_turn_with_its_message() {
+    let root = workspace();
+    let adapter = AcpAdapter::default();
+    let (tx, mut rx) = mpsc::channel(64);
+    let handle = adapter
+        .new_session(
+            &runtime("prompt-error-response.ndjson", &[]),
+            NewSessionRequest { session_id: "wire-prompt-error".into(), project_path: root.clone(), exec_options: ExecOptions::default() },
+            tx,
+        )
+        .await
+        .unwrap();
+    let error = adapter
+        .prompt(
+            &handle,
+            PromptRequest { attachments: Vec::new(), turn_id: "turn-prompt-error".into(), text: "hello".into(), exec_options: ExecOptions::default() },
+        )
+        .await
+        .unwrap_err();
+    let mut events = Vec::new();
+    loop {
+        let event = next_event(&mut rx).await;
+        let done = matches!(event, AgentEvent::Error { .. });
+        events.push(event);
+        if done { break; }
+        assert!(events.len() < 16, "the turn reports a terminal error: {events:?}");
+    }
+    assert!(matches!(&error, AdapterError::TurnErrorReported(_)), "{error:?}");
+    assert!(events.iter().any(|event| matches!(event, AgentEvent::Error { message } if message.contains("provider failed"))), "{events:?}");
+    assert!(!events.iter().any(|event| matches!(event, AgentEvent::TurnCompleted)), "an error response never completes the turn: {events:?}");
     tokio::time::sleep(Duration::from_millis(250)).await;
     adapter.close_session(&handle).await.unwrap();
     let _ = std::fs::remove_dir_all(root);

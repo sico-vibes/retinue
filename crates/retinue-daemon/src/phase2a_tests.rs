@@ -373,6 +373,10 @@ pub(crate) struct TeamAdapter {
     prompts: StdMutex<Vec<String>>,
     new_sessions: StdMutex<Vec<String>>,
 }
+impl TeamAdapter {
+    /// The prompt text each turn received, in order.
+    pub(crate) fn prompts(&self) -> Vec<String> { self.prompts.lock().unwrap().clone() }
+}
 #[async_trait::async_trait]
 impl AgentAdapter for TeamAdapter {
     async fn probe(&self, _: &RuntimeSpec) -> Result<retinue_agent_core::ProbeResult, retinue_agent_core::AdapterError> { Err(retinue_agent_core::AdapterError::Unsupported("test".into())) }

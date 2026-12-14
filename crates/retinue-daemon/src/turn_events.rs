@@ -641,7 +641,7 @@ pub(crate) async fn forward_events_with_clock<F>(
                 }
                 (
                     "tool.changed",
-                    json!({"sessionId":sid,"turnId":turn,"id":tool_call_id,"kind":tool["kind"],"title":tool["title"],"state":state,"startedAt":tool["startedAt"],"completedAt":tool["completedAt"],"parentToolCallId":tool["parentToolCallId"],"detail":tool["detail"]}),
+                    json!({"sessionId":sid,"turnId":turn,"id":tool_call_id,"kind":tool["kind"],"title":tool["title"],"state":tool["state"],"startedAt":tool["startedAt"],"completedAt":tool["completedAt"],"parentToolCallId":tool["parentToolCallId"],"detail":tool["detail"]}),
                 )
             }
             AgentEvent::ToolUpdated { tool_call_id, raw } => {
@@ -650,9 +650,11 @@ pub(crate) async fn forward_events_with_clock<F>(
                     .db
                     .upsert_tool_in_turn(&sid, turn.as_deref(), &tool_call_id, "other", "Activity", state, &raw, None)
                     .unwrap_or(Value::Null);
+                // The stored row's state, not this update's: a late or repeated
+                // update never reopens a step that already finished.
                 (
                     "tool.changed",
-                    json!({"sessionId":sid,"turnId":turn,"id":tool_call_id,"kind":tool["kind"],"title":tool["title"],"state":state,"startedAt":tool["startedAt"],"completedAt":tool["completedAt"],"parentToolCallId":tool["parentToolCallId"],"detail":tool["detail"]}),
+                    json!({"sessionId":sid,"turnId":turn,"id":tool_call_id,"kind":tool["kind"],"title":tool["title"],"state":tool["state"],"startedAt":tool["startedAt"],"completedAt":tool["completedAt"],"parentToolCallId":tool["parentToolCallId"],"detail":tool["detail"]}),
                 )
             }
             AgentEvent::ToolCompleted { tool_call_id, raw, parent_tool_call_id } => {
@@ -686,6 +688,12 @@ pub(crate) async fn forward_events_with_clock<F>(
                 // The task list is the turn's own, replaced whole on every
                 // update. It is stored on the turn so a reopened conversation
                 // shows it, and never becomes message text or a tool row.
+                // An update with no entries keeps the last list: a provider can
+                // send an empty `plan` at the start of a turn (or while work
+                // continues), and that must not empty the card the owner is
+                // reading (Zed #66765). Only `update_todos` with an empty list
+                // explicitly clears it, on its own path below.
+                if items.is_empty() { continue; }
                 let updated_at = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
                 let items: Vec<Value> = items
                     .iter()
@@ -939,6 +947,11 @@ pub(crate) async fn forward_events_with_clock<F>(
                     // 28 November 2026: the first reply may replace the rule
                     // title with one a model writes; it runs off this loop.
                     crate::model_title::after_turn(&st, &sid, t).await;
+                    // 14 December 2026: a turn that produced nothing gets one
+                    // bounded continuation, off this loop so the completion
+                    // event above reaches the window first.
+                    let (empty_st, empty_sid, empty_turn) = (st.clone(), sid.clone(), t.to_owned());
+                    tokio::spawn(crate::empty_turn::after_turn_task(empty_st, empty_sid, empty_turn));
                 }
                 (
                     "turn.completed",
@@ -1534,6 +1547,85 @@ mod permission_and_watchdog_tests {
         assert_eq!(turn_data["retryDecision"]["decision"].as_str(), Some("retry"));
         assert!(st.db.queue_pending_retry("s-b16").unwrap().is_some());
 
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    /// 14 December 2026 (ADE #1, Monocode #391): a `tool_call_update` with a
+    /// non-terminal status that arrives after the step finished must not turn
+    /// its row back into a spinner or drop its completion time.
+    #[tokio::test]
+    async fn a_late_tool_update_does_not_reopen_a_finished_step() {
+        let project = temp_project_dir("b17");
+        let (st, _) = crate::phase2a_tests::state();
+        let bot = st.db.agent_create(&json!({"name":"ToolBot","runtimeId":"rt-test","approvalMode":"ask"})).unwrap().0;
+        let adapter = Arc::new(TurnEventTestAdapter::default());
+        setup_working_session(&st, "s-b17", bot["id"].as_str().unwrap(), &project, adapter.clone(), ApprovalMode::Ask).await;
+        let mut observed = st.events.subscribe();
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        let task = tokio::spawn(forward_events(st.clone(), "s-b17".into(), "claude".into(), "rt-test".into(), rx));
+
+        tx.send(AgentEvent::ToolStarted { tool_call_id: "tool-1".into(), kind: "execute".into(), title: "Run tests".into(), raw: json!({"command":"cargo test"}), parent_tool_call_id: None }).await.unwrap();
+        let started = observed_event(&mut observed, "tool.changed", "s-b17").await;
+        assert_eq!(started.payload["state"], "running");
+        tx.send(AgentEvent::ToolCompleted { tool_call_id: "tool-1".into(), raw: json!({"status":"completed","output":"all passed"}), parent_tool_call_id: None }).await.unwrap();
+        let finished = observed_event(&mut observed, "tool.changed", "s-b17").await;
+        assert_eq!(finished.payload["state"], "completed");
+        let completed_at = finished.payload["completedAt"].clone();
+        assert!(!completed_at.is_null(), "a finished step keeps its completion time");
+
+        // The provider's late progress update, exactly the shape ACP emits for
+        // anything that is not completed or failed.
+        tx.send(AgentEvent::ToolUpdated { tool_call_id: "tool-1".into(), raw: json!({"status":"in_progress","outputDelta":"still here"}) }).await.unwrap();
+        let late = observed_event(&mut observed, "tool.changed", "s-b17").await;
+        assert_eq!(late.payload["state"], "completed", "a finished step never reads as running again: {}", late.payload);
+        assert_eq!(late.payload["completedAt"], completed_at, "the original completion time stands");
+        assert_eq!(late.payload["detail"]["output"], "all passed", "a late update does not replace the finished output");
+
+        let tool = st.db.session_detail("s-b17").unwrap()["tools"].as_array().unwrap().iter().find(|tool| tool["id"] == "tool-1").cloned().unwrap();
+        assert_eq!(tool["state"], "completed", "the stored row is terminal too: {tool}");
+        assert_eq!(tool["completedAt"], completed_at);
+
+        st.active_turns.lock().await.remove("s-b17");
+        drop(tx);
+        task.await.unwrap();
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    /// 14 December 2026 (ADE #10, Zed #66765): a provider's empty `plan`
+    /// update keeps the list the owner is reading. Only `update_todos` with an
+    /// empty list explicitly clears it.
+    #[tokio::test]
+    async fn an_empty_plan_update_keeps_the_plan_card() {
+        let project = temp_project_dir("b18");
+        let (st, _) = crate::phase2a_tests::state();
+        let bot = st.db.agent_create(&json!({"name":"PlanBot","runtimeId":"rt-test","approvalMode":"ask"})).unwrap().0;
+        let adapter = Arc::new(TurnEventTestAdapter::default());
+        setup_working_session(&st, "s-b18", bot["id"].as_str().unwrap(), &project, adapter.clone(), ApprovalMode::Ask).await;
+        let mut observed = st.events.subscribe();
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        let task = tokio::spawn(forward_events(st.clone(), "s-b18".into(), "claude".into(), "rt-test".into(), rx));
+
+        tx.send(AgentEvent::PlanUpdated { items: vec![
+            retinue_agent_core::PlanItem { text: "Read the parser".into(), status: retinue_agent_core::PlanItemStatus::Completed },
+            retinue_agent_core::PlanItem { text: "Fix the floats".into(), status: retinue_agent_core::PlanItemStatus::InProgress },
+        ]}).await.unwrap();
+        let plan = observed_event(&mut observed, "session.plan", "s-b18").await;
+        assert_eq!(plan.payload["items"].as_array().unwrap().len(), 2);
+        // A provider that starts a new turn with `entries: []` must not wipe the card.
+        tx.send(AgentEvent::PlanUpdated { items: Vec::new() }).await.unwrap();
+        tx.send(AgentEvent::AssistantMessage { text: "Still working.".into() }).await.unwrap();
+        observed_event(&mut observed, "message.completed", "s-b18").await;
+        while let Ok(event) = observed.try_recv() {
+            assert!(!(event.event_type == "session.plan" && event.payload["sessionId"] == "s-b18"), "an empty update must not emit or clear the plan: {:?}", event.payload);
+        }
+        let stored = st.db.session_plan("s-b18").unwrap().expect("the conversation keeps its plan");
+        assert_eq!(stored["items"].as_array().unwrap().len(), 2, "the last plan stands: {stored}");
+        let turn = st.db.turn_data("turn-s-b18").unwrap();
+        assert_eq!(turn["plan"]["items"].as_array().unwrap().len(), 2, "the turn keeps it too: {turn}");
+
+        st.active_turns.lock().await.remove("s-b18");
+        drop(tx);
+        task.await.unwrap();
         let _ = std::fs::remove_dir_all(&project);
     }
 }

@@ -150,6 +150,11 @@ fn main() {
                 eprintln!("HTTP 429 rate limit exceeded; retry after 30 seconds");
                 return;
             }
+            if args.iter().any(|arg| arg == "--fake-background-bash") {
+                // A turn that starts work outliving it: the adapter must keep
+                // this process alive while idle so the work is not killed.
+                emit(json!({"type":"assistant","message":{"model":"claude-sonnet-test","content":[{"type":"tool_use","id":"bg-1","name":"Bash","input":{"command":"start the dev server","run_in_background":true}}]}}));
+            }
             let fail = args.iter().any(|arg| arg == "--fake-error");
             if task_notification_replay {
                 emit(json!({"type":"system","subtype":"task_notification","task_id":"task-1","status":"completed","summary":"Background shell command didn't finish before the previous session ended"}));
