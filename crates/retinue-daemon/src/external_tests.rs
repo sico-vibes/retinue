@@ -2200,6 +2200,7 @@ fn setting_values(spec: &crate::setting_catalog::Spec) -> (Value, Value) {
         "experimental.usageTipDismissals" => (json!([]), json!([{"provider": "codex", "windowKey": "five-hour", "resetAt": null, "threshold": 90}])),
         "hints.seen" => (json!([]), json!(["companion.drag"])),
         "models.hidden" => (json!("{}"), json!("{\"codex\":[\"test-model\"]}")),
+        "notifications.mutedProjects" => (json!({}), json!({"project-1": "always", "project-2": "2026-12-15T08:00:00Z"})),
         "onboarding.tour" => (json!({"version":0,"done":false,"step":0}), json!({"version":1,"done":true,"step":3})),
         "projects.folder" | "projects.devices.folder" => (json!(temp_dir("setting-folder").to_string_lossy()), json!("")),
         "runtimes.disabled" => (json!([]), json!(["grok"])),

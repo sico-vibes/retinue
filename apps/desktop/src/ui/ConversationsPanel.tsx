@@ -2,6 +2,7 @@
 // selected bot, grouped by the project each one works in (Phase 1A: bots work
 // in every project), newest first, with bot-to-bot conversations branching
 // under the conversation that started them.
+import { describeMute, type MuteChoice } from './projectMute'
 import { useQueueWaiting, waitingLabel } from './queueOverview'
 import { Collapse } from './Collapse'
 import { Marquee } from './Marquee'
@@ -76,6 +77,9 @@ export type ProjectActions = {
   onSetProjectIcon?: (project: Project, icon: ProjectIconChoice | null) => void
   onChangeProjectFolder: (project: Project) => void
   onDeleteProject: (project: Project) => void
+  /** Per-project notification mute: the stored end (`"always"` or an ISO time) while a mute is on, else undefined. */
+  projectMute?: (project: Project) => string | undefined
+  onMuteProject?: (project: Project, choice: MuteChoice | null) => void
 }
 
 export function ConversationsPanel({ agent, agents, projects = [], sessions, selectedSessionId, sideSessionId, approvalSessionIds, navigationRef, canCreate, onSelect, onOpenSide, onNew, projectActions, onRename, onArchive, onSnooze, onDelete }: {
@@ -177,13 +181,22 @@ export function ConversationsPanel({ agent, agents, projects = [], sessions, sel
     { label: 'No project', icon: <FolderOpen size={15} />, checked: !fallback, onSelect: () => onNew(null) },
     ...(projectActions ? ['separator', { label: 'New project…', icon: <FolderPlus size={15} />, onSelect: () => void Promise.resolve(projectActions.onCreateProject()).then((project) => { if (project?.id) onNew(project.id) }) }, ...(projectActions.onImportProject ? [{ label: 'Use an existing folder…', icon: <FolderOpen size={15} />, onSelect: () => void Promise.resolve(projectActions.onImportProject?.()).then((project) => { if (project?.id) onNew(project.id) }) }] : [])] as MenuItem[] : []),
   ]
+  // The heading's menu puts "New conversation here" first, so these start at Rename.
   const projectItems = (project: Project): MenuItem[] => projectActions ? [
-    { label: 'New conversation here', icon: <Plus size={15} />, disabled: !canCreate || !project.path, onSelect: () => onNew(project.id) },
-    'separator',
     { label: 'Rename project', icon: <Pencil size={15} />, onSelect: () => projectActions.onRenameProject(project) },
     { label: 'Change folder…', icon: <FolderOpen size={15} />, onSelect: () => projectActions.onChangeProjectFolder(project) },
     ...(projectActions.onSetProjectIcon ? [{ label: 'Change icon…', icon: <Smile size={15} />, onSelect: () => setIconTarget({ projectId: project.id, x: lastTrigger.current?.getBoundingClientRect().left ?? 80, y: (lastTrigger.current?.getBoundingClientRect().bottom ?? 80) + 4 }) }] : []),
     ...(projectActions.onOpenProjectSettings ? [{ label: 'Project settings…', icon: <SlidersHorizontal size={15} />, onSelect: () => projectActions.onOpenProjectSettings?.(project) }] : []),
+    ...(projectActions.onMuteProject ? (() => {
+      const until = projectActions.projectMute?.(project)
+      return until
+        ? [{ label: `Turn notifications back on (muted ${describeMute(until)})`, icon: <BellRing size={15} />, onSelect: () => projectActions.onMuteProject?.(project, null) }] as MenuItem[]
+        : [
+          { label: 'Mute notifications for 1 hour', icon: <BellOff size={15} />, onSelect: () => projectActions.onMuteProject?.(project, 'hour') },
+          { label: 'Mute notifications until tomorrow morning', icon: <BellOff size={15} />, onSelect: () => projectActions.onMuteProject?.(project, 'morning') },
+          { label: 'Mute notifications until I turn them back on', icon: <BellOff size={15} />, onSelect: () => projectActions.onMuteProject?.(project, 'always') },
+        ] as MenuItem[]
+    })() : []),
     // FIX39 item 21: the CEO matches jobs to a project's tags; they moved here with the project headings.
     { label: 'Tags…', icon: <Tag size={15} />, onSelect: () => setTagTarget({ kind: 'project', id: project.id, name: project.name, tags: [...(project.tags ?? [])] }) },
     'separator',
@@ -277,6 +290,7 @@ export function ConversationsPanel({ agent, agents, projects = [], sessions, sel
               {/* A project with a conversation at work says so on its icon (owner, 29 November 2026). */}
               <span className={`project-icon-wrap${nodes.some((node) => ['working', 'starting', 'cancelling'].includes(String(node.session.state))) ? ' working' : ''}`} title={nodes.some((node) => ['working', 'starting', 'cancelling'].includes(String(node.session.state))) ? 'A conversation here is working' : undefined}><ProjectIcon project={project} size={13} /></span>
               <span className="convo-project-name" title={project?.path ?? undefined}>{name}</span>
+              {project && projectActions?.projectMute?.(project) && <BellOff size={12} className="convo-project-muted" aria-label={`Notifications muted ${describeMute(projectActions.projectMute(project)!)}`} role="img" />}
             </button>
             {project?.tags && project.tags.length > 0 && <span className="project-tags" title={project.tags.join(', ')}>{project.tags.map((tag) => <span key={tag} className="project-tag">{tag}</span>)}</span>}
             {/* One slot on the right, as on Professional's device rows (owner, 29 November 2026): the count at rest, the ⋯ menu on
