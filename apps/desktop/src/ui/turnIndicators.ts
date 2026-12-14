@@ -10,17 +10,19 @@ type IndicatorSession = Pick<Session, 'state' | 'turns' | 'messages' | 'tools'>
 export type TurnActivity = 'thinking' | 'waiting' | 'working' | 'starting' | DoingKind
 
 /** The loader each real state wears when the setting follows the agent. */
+// The dynamic loader (owner, 14 December 2026: "similar to Claude Code for the desktop app … changes based on what it's
+// doing"): one mark per thing the agent can be doing, chosen so its motion reads as that action.
 export const THINKING_LOADER_BY_ACTIVITY: Record<TurnActivity, ThinkingLoaderId> = {
-  thinking: 'pulse',
-  waiting: 'breathe',
-  working: 'sweep',
-  starting: 'pulsate',
-  command: 'bars',
-  read: 'lines',
-  edit: 'bounce',
-  search: 'ring',
-  web: 'wave',
-  tool: 'grid',
+  thinking: 'liquid',
+  waiting: 'floating-diamonds',
+  working: 'diamond-grid',
+  starting: 'popping',
+  command: 'bouncing-square',
+  read: 'flip-square',
+  edit: 'shape-shift',
+  search: 'grid',
+  web: 'triple',
+  tool: 'spinning-squares',
 }
 
 function activeTurn(session: IndicatorSession | null | undefined) {
@@ -44,6 +46,15 @@ function streamingThought(session: IndicatorSession, turnId: string) {
 function elapsedSeconds(recordedAt: unknown, now: number): number | null {
   const start = typeof recordedAt === 'string' ? Date.parse(recordedAt) : NaN
   return Number.isFinite(start) && Number.isFinite(now) && now >= start ? Math.floor((now - start) / 1000) : null
+}
+
+/** What the open turn is doing now, for the working line's loader: thinking, a tool step, or just working. */
+export function turnActivityFor(session: IndicatorSession | null | undefined): TurnActivity | null {
+  const turn = activeTurn(session)
+  if (!session || !turn) return null
+  if (session.state === 'waiting_permission') return 'waiting'
+  if (streamingThought(session, turn.id)) return 'thinking'
+  return doingNowStep(session)?.kind ?? 'working'
 }
 
 /** The composer shows elapsed turn time, including while a request is waiting for the owner. */
