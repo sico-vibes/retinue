@@ -2510,8 +2510,9 @@ fn validate_setting_value(k:&str,v:&Value)->Result<(),StorageError>{
     if k=="appearance.thinkingLoaders" && !v.as_str().is_some_and(|s| ["follow","random","off"].contains(&s)){return Err(StorageError::InvalidAgent)}
     if k=="appearance.thinkingLoaderPool" && !v.as_array().is_some_and(|ids| !ids.is_empty() && ids.len()<=10 && ids.iter().all(|id| id.as_str().is_some_and(|s| ["pulse","wave","bounce","bars","lines","ring","grid","sweep","breathe","pulsate"].contains(&s)))){return Err(StorageError::InvalidAgent)}
     if matches!(k,"appearance.iconPack"|"appearance.iconPackNav") && !v.as_str().is_some_and(|s| {
-        ["lucide","kubai-color","kubai-line","phosphor","tabler"].contains(&s) || (k=="appearance.iconPackNav" && s.is_empty())
+        ["lucide","kubai-color","kubai-line","phosphor","tabler","iconoir","hugeicons"].contains(&s) || (k=="appearance.iconPackNav" && s.is_empty())
     }) { return Err(StorageError::InvalidAgent) }
+    if k=="appearance.iconColor" && !v.as_str().is_some_and(|s| ["accent","ink","multi"].contains(&s)){return Err(StorageError::InvalidAgent)}
     if k=="appearance.headingFont" && !v.as_str().is_some_and(valid_font_setting){return Err(StorageError::InvalidAgent)}
     if k=="hints.seen" && !valid_hints_seen(v){return Err(StorageError::InvalidAgent)}
     if k=="onboarding.tour" && !valid_tour_state(v){return Err(StorageError::InvalidAgent)}
@@ -9534,7 +9535,7 @@ mod theme_pack_tests {
     #[test]
     fn appearance_icon_packs_use_known_ids_and_allow_navigation_to_inherit() {
         for key in ["appearance.iconPack", "appearance.iconPackNav"] {
-            for id in ["lucide", "kubai-color", "kubai-line", "phosphor", "tabler"] {
+            for id in ["lucide", "kubai-color", "kubai-line", "phosphor", "tabler", "iconoir", "hugeicons"] {
                 assert!(validate_setting_value(key, &json!(id)).is_ok(), "{key}: {id}");
             }
             for invalid in [json!("custom"), json!(12), json!(null)] {
@@ -9543,6 +9544,16 @@ mod theme_pack_tests {
         }
         assert!(validate_setting_value("appearance.iconPackNav", &json!("")).is_ok());
         assert!(validate_setting_value("appearance.iconPack", &json!("")).is_err());
+    }
+
+    #[test]
+    fn appearance_icon_colour_accepts_the_three_choices_and_refuses_another() {
+        for choice in ["accent", "ink", "multi"] {
+            assert!(validate_setting_value("appearance.iconColor", &json!(choice)).is_ok(), "{choice}");
+        }
+        for invalid in [json!("custom"), json!("Accent"), json!(""), json!(1), json!(null)] {
+            assert!(validate_setting_value("appearance.iconColor", &invalid).is_err(), "{invalid}");
+        }
     }
 
     #[test]

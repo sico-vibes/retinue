@@ -1,12 +1,14 @@
 import { useId, useState } from 'react'
-import { Bell, FolderOpen, Heart, Lock, Search, Settings } from 'lucide-react'
+import { Bell, CircleCheck, FolderOpen, Search, Settings, Trash2 } from 'lucide-react'
 import { SettingsGroup, SettingsRow } from '../SettingsParts'
 import { IconPreviewContext } from './IconRegion'
-import { ICON_PACK_KEY, ICON_PACK_NAV_KEY, ICON_PACKS, type IconPack, type IconPackKey } from './iconPackIds'
-import { hydrateIconPack, useIconPreferences } from './iconPackState'
+import { ICON_COLOR_KEY, ICON_COLORS, ICON_PACK_KEY, ICON_PACK_NAV_KEY, ICON_PACKS, type IconColor, type IconPack, type IconPackKey } from './iconPackIds'
+import { hydrateIconColor, hydrateIconPack, useIconPreferences } from './iconPackState'
+import { SegmentedControl } from '../SegmentedControl'
 import './iconPackSettings.css'
 
-const samples = [Search, FolderOpen, Bell, Heart, Lock, Settings]
+// Samples span the multicolour tones (search, folder, bell, check, trash, settings), so the Kubai colour choice shows.
+const samples = [Search, FolderOpen, Bell, CircleCheck, Trash2, Settings]
 
 function PackPicker({ label, value, onChange }: { label: string; value: IconPack; onChange: (id: IconPack) => void }) {
   const group = useId()
@@ -27,8 +29,8 @@ function PackPicker({ label, value, onChange }: { label: string; value: IconPack
   </fieldset>
 }
 
-export function IconPackSettings({ save }: { save: (key: IconPackKey, value: IconPack | '') => Promise<void> }) {
-  const { content, nav } = useIconPreferences()
+export function IconPackSettings({ save }: { save: (key: IconPackKey | typeof ICON_COLOR_KEY, value: IconPack | IconColor | '') => Promise<void> }) {
+  const { content, nav, color } = useIconPreferences()
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
   const navId = useId()
@@ -56,6 +58,13 @@ export function IconPackSettings({ save }: { save: (key: IconPackKey, value: Ico
     <div id={navId} className={nav ? 'settings-row stacked' : undefined} aria-busy={saving} hidden={!nav}>
       {nav && <PackPicker label="Navigation icons" value={nav} onChange={(id) => void pick(ICON_PACK_NAV_KEY, id)} />}
     </div>
+    {(content === 'kubai-color' || nav === 'kubai-color') && <SettingsRow label="Kubai colour" hint="Accent inks every icon in the accent colour; Multicolour gives each icon its own colour by what it means (files blue, danger red, git orange); Text colour keeps them plain.">
+      <SegmentedControl label="Kubai colour" value={color} options={ICON_COLORS.map(({ id, label }) => ({ value: id, label }))} onChange={(value) => {
+        if (saving) return
+        setSaving(true); setFailed(false)
+        void save(ICON_COLOR_KEY, value).then(() => hydrateIconColor(value)).catch(() => setFailed(true)).finally(() => setSaving(false))
+      }} />
+    </SettingsRow>}
     {failed && <div className="settings-row icon-pack-error" role="alert">Could not save the icon pack. Try again.</div>}
   </SettingsGroup>
 }

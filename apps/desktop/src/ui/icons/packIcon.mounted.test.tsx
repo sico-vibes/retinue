@@ -7,7 +7,7 @@ import { expect, it, vi } from 'vitest'
 import { IconRegion } from './IconRegion'
 import { ICON_PACK_KEY, ICON_PACK_NAV_KEY } from './iconPackIds'
 import { hydrateIconPack } from './iconPackState'
-import { packIcon } from './packIcon'
+import { iconTone, packIcon } from './packIcon'
 
 vi.mock('../motionPrefs', () => ({ useMotion: () => 'reduced' }))
 
@@ -48,4 +48,39 @@ it('applies the navigation override and preserves SVG props and the Lucide fallb
     hydrateIconPack(ICON_PACK_NAV_KEY, undefined)
     vi.unstubAllGlobals()
   }
+})
+
+it('borrows from Kubai line where Kubai colour draws nothing, and draws the two new packs', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    hydrateIconPack(ICON_PACK_KEY, 'kubai-color')
+    await act(async () => root.render(<><X aria-label="Close" /><Bell aria-label="Bell" /></>))
+    await act(async () => vi.dynamicImportSettled())
+    // Kubai colour has no plain x (14 December 2026); its sibling Kubai line does, so the close button stays in family.
+    expect(host.querySelector('svg[aria-label="Close"]')?.getAttribute('data-icon-pack')).toBe('kubai-line')
+    expect(host.querySelector('svg[aria-label="Bell"]')?.getAttribute('data-icon-pack')).toBe('kubai-color')
+    for (const pack of ['iconoir', 'hugeicons'] as const) {
+      await act(async () => hydrateIconPack(ICON_PACK_KEY, pack))
+      await act(async () => vi.dynamicImportSettled())
+      expect(host.querySelector('svg[aria-label="Bell"]')?.getAttribute('data-icon-pack'), pack).toBe(pack)
+    }
+  } finally {
+    await act(async () => root.unmount())
+    hydrateIconPack(ICON_PACK_KEY, undefined)
+    vi.unstubAllGlobals()
+  }
+  // The Hugeicons and Iconoir maps import by name from each package's index, which a test loads whole (thousands of
+  // icons); the production build keeps only the icons the map names.
+}, 30_000)
+
+it('inks each icon by what it means in Multicolour', () => {
+  expect(iconTone('Trash2')).toBe(iconTone('CircleX'))
+  expect(iconTone('FileText')).toBe(iconTone('FolderOpen'))
+  expect(iconTone('CircleCheck')).not.toBe(iconTone('Trash2'))
+  expect(iconTone('GitBranch')).not.toBe(iconTone('FileText'))
+  // An unknown name still gets a colour, the same one every time.
+  expect(iconTone('Hourglass')).toMatch(/^#[0-9a-f]{6}$/)
+  expect(iconTone('Hourglass')).toBe(iconTone('Hourglass'))
 })

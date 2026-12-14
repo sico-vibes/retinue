@@ -1,7 +1,7 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "cd380392",
+  "revision": "92a0222a",
   "documentCount": 583,
   "assets": [
     {
@@ -6883,7 +6883,7 @@
       "title": "Icon pack notices",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "078f09b5f0a678929f4686c9de602f7c232022d0a51179b05d51cf0e4bf99c4f",
+      "sha256": "6db9f90d2d9f8dda93e895d4963dc2875fab3023cc589359c45e246fa93b5365",
       "headings": [
         {
           "id": "lucide",
@@ -6908,6 +6908,16 @@
         {
           "id": "feather",
           "text": "Feather",
+          "level": 2
+        },
+        {
+          "id": "iconoir-iconoir-react-7122",
+          "text": "Iconoir (iconoir-react 7.12.2)",
+          "level": 2
+        },
+        {
+          "id": "hugeicons-hugeiconscore-free-icons-450-hugeiconsreact-1111",
+          "text": "Hugeicons (@hugeicons/core-free-icons 4.5.0, @hugeicons/react 1.1.11)",
           "level": 2
         }
       ]
@@ -17256,7 +17266,7 @@
       "title": "Plan: everything in Retinue, native to agents (MCP full control)",
       "section": "Plans & briefs",
       "status": "Plan",
-      "sha256": "279b01dbdf8c2fbe31138ee8b1d60f73ccdbebb70a0797fa5002088ce093a9e1",
+      "sha256": "e2de2579b793739f93de45d6349932c4217c93331c09aaa825323efc53ad1448",
       "headings": [
         {
           "id": "the-goal-in-the-owners-words",

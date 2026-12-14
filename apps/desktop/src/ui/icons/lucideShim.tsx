@@ -15,7 +15,6 @@ import { ArrowLeftRight as LucideArrowLeftRight } from 'lucide-react-original'
 import { ArrowRight as LucideArrowRight } from 'lucide-react-original'
 import { ArrowRightLeft as LucideArrowRightLeft } from 'lucide-react-original'
 import { ArrowUp as LucideArrowUp } from 'lucide-react-original'
-import { ArrowUpCircle as LucideArrowUpCircle } from 'lucide-react-original'
 import { ArrowUpRight as LucideArrowUpRight } from 'lucide-react-original'
 import { AtSign as LucideAtSign } from 'lucide-react-original'
 import { BadgeCheck as LucideBadgeCheck } from 'lucide-react-original'
@@ -109,6 +108,7 @@ import { Folder as LucideFolder } from 'lucide-react-original'
 import { FolderClosed as LucideFolderClosed } from 'lucide-react-original'
 import { FolderGit2 as LucideFolderGit2 } from 'lucide-react-original'
 import { FolderInput as LucideFolderInput } from 'lucide-react-original'
+import { FolderKanban as LucideFolderKanban } from 'lucide-react-original'
 import { FolderOpen as LucideFolderOpen } from 'lucide-react-original'
 import { FolderPen as LucideFolderPen } from 'lucide-react-original'
 import { FolderPlus as LucideFolderPlus } from 'lucide-react-original'
@@ -127,12 +127,14 @@ import { GripVertical as LucideGripVertical } from 'lucide-react-original'
 import { Hammer as LucideHammer } from 'lucide-react-original'
 import { Hand as LucideHand } from 'lucide-react-original'
 import { Hash as LucideHash } from 'lucide-react-original'
+import { Heading as LucideHeading } from 'lucide-react-original'
 import { Heart as LucideHeart } from 'lucide-react-original'
 import { HeartPulse as LucideHeartPulse } from 'lucide-react-original'
 import { HelpCircle as LucideHelpCircle } from 'lucide-react-original'
 import { History as LucideHistory } from 'lucide-react-original'
 import { Hourglass as LucideHourglass } from 'lucide-react-original'
 import { House as LucideHouse } from 'lucide-react-original'
+import { IdCard as LucideIdCard } from 'lucide-react-original'
 import { Image as LucideImage } from 'lucide-react-original'
 import { ImageIcon as LucideImageIcon } from 'lucide-react-original'
 import { ImageOff as LucideImageOff } from 'lucide-react-original'
@@ -171,12 +173,14 @@ import { Megaphone as LucideMegaphone } from 'lucide-react-original'
 import { MessageCircle as LucideMessageCircle } from 'lucide-react-original'
 import { MessageSquare as LucideMessageSquare } from 'lucide-react-original'
 import { MessageSquarePlus as LucideMessageSquarePlus } from 'lucide-react-original'
+import { MessageSquareReply as LucideMessageSquareReply } from 'lucide-react-original'
 import { MessagesSquare as LucideMessagesSquare } from 'lucide-react-original'
 import { Mic as LucideMic } from 'lucide-react-original'
 import { Microscope as LucideMicroscope } from 'lucide-react-original'
 import { Minimize2 as LucideMinimize2 } from 'lucide-react-original'
 import { Minus as LucideMinus } from 'lucide-react-original'
 import { Monitor as LucideMonitor } from 'lucide-react-original'
+import { MonitorPlay as LucideMonitorPlay } from 'lucide-react-original'
 import { MonitorSmartphone as LucideMonitorSmartphone } from 'lucide-react-original'
 import { Moon as LucideMoon } from 'lucide-react-original'
 import { MoreHorizontal as LucideMoreHorizontal } from 'lucide-react-original'
@@ -217,6 +221,7 @@ import { RotateCcw as LucideRotateCcw } from 'lucide-react-original'
 import { RotateCw as LucideRotateCw } from 'lucide-react-original'
 import { Route as LucideRoute } from 'lucide-react-original'
 import { Scale as LucideScale } from 'lucide-react-original'
+import { ScrollText as LucideScrollText } from 'lucide-react-original'
 import { Search as LucideSearch } from 'lucide-react-original'
 import { Send as LucideSend } from 'lucide-react-original'
 import { SendHorizontal as LucideSendHorizontal } from 'lucide-react-original'
@@ -249,11 +254,13 @@ import { Sun as LucideSun } from 'lucide-react-original'
 import { Table2 as LucideTable2 } from 'lucide-react-original'
 import { Tablet as LucideTablet } from 'lucide-react-original'
 import { Tag as LucideTag } from 'lucide-react-original'
+import { Tags as LucideTags } from 'lucide-react-original'
 import { Target as LucideTarget } from 'lucide-react-original'
 import { Telescope as LucideTelescope } from 'lucide-react-original'
 import { Terminal as LucideTerminal } from 'lucide-react-original'
 import { ThumbsDown as LucideThumbsDown } from 'lucide-react-original'
 import { ThumbsUp as LucideThumbsUp } from 'lucide-react-original'
+import { Ticket as LucideTicket } from 'lucide-react-original'
 import { Timer as LucideTimer } from 'lucide-react-original'
 import { Trash2 as LucideTrash2 } from 'lucide-react-original'
 import { TrendingDown as LucideTrendingDown } from 'lucide-react-original'
@@ -295,7 +302,6 @@ export const ArrowLeftRight = /* @__PURE__ */ packIcon('ArrowLeftRight', LucideA
 export const ArrowRight = /* @__PURE__ */ packIcon('ArrowRight', LucideArrowRight)
 export const ArrowRightLeft = /* @__PURE__ */ packIcon('ArrowRightLeft', LucideArrowRightLeft)
 export const ArrowUp = /* @__PURE__ */ packIcon('ArrowUp', LucideArrowUp)
-export const ArrowUpCircle = /* @__PURE__ */ packIcon('ArrowUpCircle', LucideArrowUpCircle)
 export const ArrowUpRight = /* @__PURE__ */ packIcon('ArrowUpRight', LucideArrowUpRight)
 export const AtSign = /* @__PURE__ */ packIcon('AtSign', LucideAtSign)
 export const BadgeCheck = /* @__PURE__ */ packIcon('BadgeCheck', LucideBadgeCheck)
@@ -389,6 +395,7 @@ export const Folder = /* @__PURE__ */ packIcon('Folder', LucideFolder)
 export const FolderClosed = /* @__PURE__ */ packIcon('FolderClosed', LucideFolderClosed)
 export const FolderGit2 = /* @__PURE__ */ packIcon('FolderGit2', LucideFolderGit2)
 export const FolderInput = /* @__PURE__ */ packIcon('FolderInput', LucideFolderInput)
+export const FolderKanban = /* @__PURE__ */ packIcon('FolderKanban', LucideFolderKanban)
 export const FolderOpen = /* @__PURE__ */ packIcon('FolderOpen', LucideFolderOpen)
 export const FolderPen = /* @__PURE__ */ packIcon('FolderPen', LucideFolderPen)
 export const FolderPlus = /* @__PURE__ */ packIcon('FolderPlus', LucideFolderPlus)
@@ -407,12 +414,14 @@ export const GripVertical = /* @__PURE__ */ packIcon('GripVertical', LucideGripV
 export const Hammer = /* @__PURE__ */ packIcon('Hammer', LucideHammer)
 export const Hand = /* @__PURE__ */ packIcon('Hand', LucideHand)
 export const Hash = /* @__PURE__ */ packIcon('Hash', LucideHash)
+export const Heading = /* @__PURE__ */ packIcon('Heading', LucideHeading)
 export const Heart = /* @__PURE__ */ packIcon('Heart', LucideHeart)
 export const HeartPulse = /* @__PURE__ */ packIcon('HeartPulse', LucideHeartPulse)
 export const HelpCircle = /* @__PURE__ */ packIcon('HelpCircle', LucideHelpCircle)
 export const History = /* @__PURE__ */ packIcon('History', LucideHistory)
 export const Hourglass = /* @__PURE__ */ packIcon('Hourglass', LucideHourglass)
 export const House = /* @__PURE__ */ packIcon('House', LucideHouse)
+export const IdCard = /* @__PURE__ */ packIcon('IdCard', LucideIdCard)
 export const Image = /* @__PURE__ */ packIcon('Image', LucideImage)
 export const ImageIcon = /* @__PURE__ */ packIcon('ImageIcon', LucideImageIcon)
 export const ImageOff = /* @__PURE__ */ packIcon('ImageOff', LucideImageOff)
@@ -451,12 +460,14 @@ export const Megaphone = /* @__PURE__ */ packIcon('Megaphone', LucideMegaphone)
 export const MessageCircle = /* @__PURE__ */ packIcon('MessageCircle', LucideMessageCircle)
 export const MessageSquare = /* @__PURE__ */ packIcon('MessageSquare', LucideMessageSquare)
 export const MessageSquarePlus = /* @__PURE__ */ packIcon('MessageSquarePlus', LucideMessageSquarePlus)
+export const MessageSquareReply = /* @__PURE__ */ packIcon('MessageSquareReply', LucideMessageSquareReply)
 export const MessagesSquare = /* @__PURE__ */ packIcon('MessagesSquare', LucideMessagesSquare)
 export const Mic = /* @__PURE__ */ packIcon('Mic', LucideMic)
 export const Microscope = /* @__PURE__ */ packIcon('Microscope', LucideMicroscope)
 export const Minimize2 = /* @__PURE__ */ packIcon('Minimize2', LucideMinimize2)
 export const Minus = /* @__PURE__ */ packIcon('Minus', LucideMinus)
 export const Monitor = /* @__PURE__ */ packIcon('Monitor', LucideMonitor)
+export const MonitorPlay = /* @__PURE__ */ packIcon('MonitorPlay', LucideMonitorPlay)
 export const MonitorSmartphone = /* @__PURE__ */ packIcon('MonitorSmartphone', LucideMonitorSmartphone)
 export const Moon = /* @__PURE__ */ packIcon('Moon', LucideMoon)
 export const MoreHorizontal = /* @__PURE__ */ packIcon('MoreHorizontal', LucideMoreHorizontal)
@@ -497,6 +508,7 @@ export const RotateCcw = /* @__PURE__ */ packIcon('RotateCcw', LucideRotateCcw)
 export const RotateCw = /* @__PURE__ */ packIcon('RotateCw', LucideRotateCw)
 export const Route = /* @__PURE__ */ packIcon('Route', LucideRoute)
 export const Scale = /* @__PURE__ */ packIcon('Scale', LucideScale)
+export const ScrollText = /* @__PURE__ */ packIcon('ScrollText', LucideScrollText)
 export const Search = /* @__PURE__ */ packIcon('Search', LucideSearch)
 export const Send = /* @__PURE__ */ packIcon('Send', LucideSend)
 export const SendHorizontal = /* @__PURE__ */ packIcon('SendHorizontal', LucideSendHorizontal)
@@ -529,11 +541,13 @@ export const Sun = /* @__PURE__ */ packIcon('Sun', LucideSun)
 export const Table2 = /* @__PURE__ */ packIcon('Table2', LucideTable2)
 export const Tablet = /* @__PURE__ */ packIcon('Tablet', LucideTablet)
 export const Tag = /* @__PURE__ */ packIcon('Tag', LucideTag)
+export const Tags = /* @__PURE__ */ packIcon('Tags', LucideTags)
 export const Target = /* @__PURE__ */ packIcon('Target', LucideTarget)
 export const Telescope = /* @__PURE__ */ packIcon('Telescope', LucideTelescope)
 export const Terminal = /* @__PURE__ */ packIcon('Terminal', LucideTerminal)
 export const ThumbsDown = /* @__PURE__ */ packIcon('ThumbsDown', LucideThumbsDown)
 export const ThumbsUp = /* @__PURE__ */ packIcon('ThumbsUp', LucideThumbsUp)
+export const Ticket = /* @__PURE__ */ packIcon('Ticket', LucideTicket)
 export const Timer = /* @__PURE__ */ packIcon('Timer', LucideTimer)
 export const Trash2 = /* @__PURE__ */ packIcon('Trash2', LucideTrash2)
 export const TrendingDown = /* @__PURE__ */ packIcon('TrendingDown', LucideTrendingDown)

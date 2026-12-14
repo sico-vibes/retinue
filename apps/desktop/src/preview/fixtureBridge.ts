@@ -78,6 +78,8 @@ const contentIcons = initialIconFlags.get('icons')
 const navigationIcons = initialIconFlags.get('icons-nav')
 if (isIconPack(contentIcons)) fixtureSettings[ICON_PACK_KEY] = contentIcons
 if (isIconPack(navigationIcons)) fixtureSettings[ICON_PACK_NAV_KEY] = navigationIcons
+// ?icon-color=multi|ink|accent sets how Kubai colour icons are inked (14 December 2026).
+if (['accent', 'multi', 'ink'].includes(String(initialIconFlags.get('icon-color')))) fixtureSettings['appearance.iconColor'] = initialIconFlags.get('icon-color')
 const daemonListeners = new Set<(event: DaemonEvent) => void>()
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
 const flags = () => new URLSearchParams(location.search)
