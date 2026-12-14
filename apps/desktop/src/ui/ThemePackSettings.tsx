@@ -158,11 +158,11 @@ export function MotionSettings() {
 const THINKING_OPTIONS: readonly { value: ThinkingLoaderMode; label: string }[] = [
   { value: 'follow', label: 'Follows the agent' }, { value: 'random', label: 'Random each prompt' }, { value: 'off', label: 'Off' },
 ]
-/** The ten thinking loaders, only drawn under an installed theme (owner, 11 December 2026). */
+/** The fourteen thinking loaders, beside a working turn in every look (owner, 14 December 2026). */
 export function ThinkingLoaderSettings() {
   const mode = useThinkingLoaders()
   return <SettingsGroup title="Thinking indicator">
-    <SettingsRow label="Loader" hint="Under an installed theme, the mark beside a working turn. Follows the agent changes with what it is doing; Random each prompt keeps one mark for the whole turn.">
+    <SettingsRow label="Loader" hint="The mark beside a working turn. Follows the agent changes with what it is doing; Random each prompt keeps one mark for the whole turn.">
       <SegmentedControl label="Thinking indicator" value={mode} options={THINKING_OPTIONS} onChange={(value) => setThinkingLoaders(value)} />
     </SettingsRow>
     {mode !== 'off' && <LoaderGallery random={mode === 'random'} />}
@@ -183,7 +183,7 @@ const FOLLOWS = Object.fromEntries(Object.entries(THINKING_LOADER_BY_ACTIVITY).m
 function LoaderGallery({ random }: { random: boolean }) {
   const pool = useThinkingLoaderPool()
   return <div className="loader-gallery-wrap">
-    <p className="settings-row-note">{random ? `Random each prompt picks from the ${pool.length === THINKING_LOADER_IDS.length ? 'ten' : pool.length} you keep lit. Click one to add or remove it.` : 'Each loader stands for what the agent is doing. Choose Random each prompt to pick which ones it uses.'}</p>
+    <p className="settings-row-note">{random ? `Random each prompt picks from the ${pool.length === THINKING_LOADER_IDS.length ? 'fourteen' : pool.length} you keep lit. Click one to add or remove it.` : 'Each loader stands for what the agent is doing. Choose Random each prompt to pick which ones it uses.'}</p>
     <ul className={`loader-gallery${random ? ' is-pool' : ''}`} aria-label="Loaders">
       {THINKING_LOADER_IDS.map((id) => {
         const kept = pool.includes(id)

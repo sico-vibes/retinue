@@ -77,9 +77,9 @@ describe('thinking loaders', () => {
   })
 
   it('follows the real state, seeds per turn, or draws nothing when off', () => {
-    expect(thinkingLoaderFor('follow', 'command', 'current')).toBe('bars')
-    expect(thinkingLoaderFor('follow', 'read', 'current')).toBe('lines')
-    expect(thinkingLoaderFor('follow', 'waiting', 'current')).toBe('breathe')
+    expect(thinkingLoaderFor('follow', 'command', 'current')).toBe('bouncing-square')
+    expect(thinkingLoaderFor('follow', 'read', 'current')).toBe('flip-square')
+    expect(thinkingLoaderFor('follow', 'waiting', 'current')).toBe('floating-diamonds')
     expect(thinkingLoaderFor('random', 'working', 'current')).toBe(thinkingLoaderForTurn('current'))
     expect(thinkingLoaderFor('random', 'working', null)).toBeNull()
     expect(thinkingLoaderFor('off', 'command', 'current')).toBeNull()

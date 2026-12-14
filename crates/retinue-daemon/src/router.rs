@@ -159,6 +159,9 @@ async fn dispatch_inner(st: &AppState, method: &str, p: Value) -> Result<Value, 
         "backup.export" | "backup.preview" | "backup.import" => backup::rpc(st, method, &p).await,
         "diagnostics.preview" | "diagnostics.export" | "diagnostics.issueDraft" | "diagnostics.issuePost" => diagnostics::rpc(st, method, &p).await,
         "fanout.start" | "fanout.get" | "fanout.list" | "fanout.pick" | "fanout.delete" => fanout::rpc(st, method, &p).await,
+        // 14 December 2026: groups of employees. A phone may read and send a plain
+        // message; every management call is `never` in tiers.json.
+        "group.create" | "group.list" | "group.get" | "group.messages" | "group.send" | "group.members.add" | "group.members.remove" | "group.setLead" | "group.rename" | "group.archive" => groups::rpc(st, method, &p).await,
         "stash.add" | "stash.list" | "stash.update" | "stash.image" | "stash.restore" | "stash.delete" => stash::rpc(st, method, &p).await,
         "project.scaffold" | "project.scaffold.status" | "project.scaffold.login" => scaffold::rpc(st, method, &p).await,
         // Phase 8: a conversation's or a bot's sub-bots, status read from the ledger.

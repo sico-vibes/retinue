@@ -158,6 +158,9 @@ pub async fn spawn_tool(st: &AppState, session_id: &str, args: &Value) -> Result
     if kind == "side" {
         return Err("Sub-bots can't be started from a conversation another bot handed you. Do the work yourself, or report back what you need.".into());
     }
+    if kind == "group" {
+        return Err("Group members work in the group and cannot start sub-bots. Do the work yourself, or report what you found in the group.".into());
+    }
     let parent_id = session["agentId"].as_str().ok_or("Only a bot's conversation can start sub-bots.")?.to_owned();
     let parent = st.db.agent_get(&parent_id).map_err(|_| "Your bot is no longer available.")?;
     if parent["archived"] == true { return Err("This bot is archived.".into()); }

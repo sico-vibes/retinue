@@ -205,6 +205,8 @@ describe('remote event policy parity with the daemon', () => {
       // Wave 13: assignments reach the phone, with their workspace reduced and worktree removed.
       'delegation.updated',
       'events.replay.complete',
+      'group.changed',
+      'group.message',
       'message.completed',
       'message.delta',
       'permission.requested',

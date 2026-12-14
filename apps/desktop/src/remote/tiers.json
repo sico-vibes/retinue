@@ -1472,6 +1472,76 @@
       "params": null
     },
     {
+      "method": "group.list",
+      "class": "read",
+      "minTier": "viewer",
+      "why": "Lists the groups on this computer so a paired device can open one.",
+      "params": null
+    },
+    {
+      "method": "group.get",
+      "class": "read",
+      "minTier": "viewer",
+      "why": "Reads one group and its members so a device can show the group thread.",
+      "params": null
+    },
+    {
+      "method": "group.messages",
+      "class": "read",
+      "minTier": "viewer",
+      "why": "Reads a page of one group's thread.",
+      "params": null
+    },
+    {
+      "method": "group.send",
+      "class": "chat",
+      "minTier": "chat",
+      "why": "Sends a plain message into a group thread from a paired device; @everyone is refused from a device.",
+      "params": null
+    },
+    {
+      "method": "group.create",
+      "class": "never",
+      "minTier": null,
+      "why": "Creating a group is the owner's, at the desktop.",
+      "params": null
+    },
+    {
+      "method": "group.members.add",
+      "class": "never",
+      "minTier": null,
+      "why": "Changing who is in a group is the owner's, at the desktop.",
+      "params": null
+    },
+    {
+      "method": "group.members.remove",
+      "class": "never",
+      "minTier": null,
+      "why": "Changing who is in a group is the owner's, at the desktop.",
+      "params": null
+    },
+    {
+      "method": "group.setLead",
+      "class": "never",
+      "minTier": null,
+      "why": "Choosing a group's lead is the owner's, at the desktop.",
+      "params": null
+    },
+    {
+      "method": "group.rename",
+      "class": "never",
+      "minTier": null,
+      "why": "Renaming a group is the owner's, at the desktop.",
+      "params": null
+    },
+    {
+      "method": "group.archive",
+      "class": "never",
+      "minTier": null,
+      "why": "Archiving a group is the owner's, at the desktop.",
+      "params": null
+    },
+    {
       "method": "stash.add",
       "class": "never",
       "minTier": null,
@@ -2402,6 +2472,8 @@
     "connector.oauth.changed": "drop",
     "message.delta": "allow",
     "message.completed": "allow",
+    "group.changed": "allow",
+    "group.message": "allow",
     "session.changed": "allow",
     "session.deleted": "allow",
     "skills.changed": "allow",

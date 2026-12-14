@@ -1,106 +1,146 @@
-/* Ten thinking loaders, ported from Amicro (MIT; see LICENSE.md): registry/ui/loading/*.tsx.
-   Each mark is drawn at Amicro's own size, gaps and timing (its Tailwind classes, in px), then the
-   whole drawing is scaled as one piece to the slot. Drawing at 14px directly (the first port, 11
-   December 2026) rounded 2-3px dots to square pixels and broke the ring; the owner asked for the
-   library's own loaders (13 December 2026). `--dm-tl-size` (unitless px, default 14) sets the slot;
-   `--dm-tl-n` is a mark's native box, its largest side including its motion. Ink is currentColor,
-   Amicro's dark-mode white. Under reduced motion every mark holds a lit pose. */
+/* Fourteen thinking loaders (owner's picks, 14 December 2026), thirteen ported from Amicro (MIT; see LICENSE.md):
+   registry/ui/loading/*.tsx. Each mark is drawn at Amicro's own size, gaps and timing (its Tailwind classes, in px),
+   then the whole drawing is scaled as one piece to the slot. `--dm-tl-size` (unitless px, default 14) sets the slot;
+   `--dm-tl-n` is a mark's native box. Ink is currentColor. Every infinite animation moves only transform or opacity:
+   where Amicro animates `gap` (Morph Ring) or `border-radius` (Morphing Shape, Shape Shift), the mark is redrawn with
+   translate and a square-to-circle cross-fade; Liquid Dots' SVG goo filter becomes a bridge that stretches between the
+   dots. Under reduced motion every mark holds a lit pose. */
 .dm-tl { --dm-tl-size: 14; position: relative; width: calc(var(--dm-tl-size) * 1px); height: calc(var(--dm-tl-size) * 1px); flex: none; display: inline-block; color: currentColor; vertical-align: middle; }
 .dm-tl-art { position: absolute; left: 50%; top: 50%; display: flex; align-items: center; transform: translate(-50%, -50%) scale(calc(var(--dm-tl-size) / var(--dm-tl-n, 48))); transform-origin: center; }
 .dm-tl-art i { display: block; flex: none; background: currentColor; border-radius: 9999px; animation-iteration-count: infinite; animation-timing-function: ease-in-out; }
+/* The absolute marks: a fixed box, pieces placed inside it. */
+.dm-tl-liquid .dm-tl-art, .dm-tl-triple .dm-tl-art, .dm-tl-morph-ring .dm-tl-art, .dm-tl-diamond-grid .dm-tl-art, .dm-tl-bouncing-square .dm-tl-art, .dm-tl-morphing-shape .dm-tl-art, .dm-tl-spinning-squares .dm-tl-art, .dm-tl-shape-shift .dm-tl-art { display: block; width: calc(var(--dm-tl-n) * 1px); height: calc(var(--dm-tl-n) * 1px); }
+.dm-tl-liquid i, .dm-tl-triple i, .dm-tl-morph-ring i, .dm-tl-diamond-grid i, .dm-tl-bouncing-square i, .dm-tl-morphing-shape i, .dm-tl-spinning-squares i, .dm-tl-shape-shift i { position: absolute; }
 
-/* Pulse Dots: flex space-x-1.5; w-2.5 h-2.5; opacity [.2, 1, .2], 1.4s, delay i * .2. */
-.dm-tl-pulse { --dm-tl-n: 42; }
-.dm-tl-pulse .dm-tl-art { gap: 6px; }
-.dm-tl-pulse i { width: 10px; height: 10px; animation-name: dm-tl-pulse; animation-duration: 1.4s; }
-@keyframes dm-tl-pulse { 0%, 100% { opacity: .2; } 50% { opacity: 1; } }
+/* Liquid Dots: w-16 h-8; two w-6 h-6 dots, x [-16, 16, -16], 2s. They pass through each other; the goo filter that
+   joins them is a bridge that stretches (scaleX) and shows only while they are close. */
+.dm-tl-liquid { --dm-tl-n: 64; }
+.dm-tl-liquid i { top: 20px; left: 20px; width: 24px; height: 24px; animation-duration: 2s; }
+.dm-tl-liquid i:nth-child(1) { animation-name: dm-tl-liquid-a; }
+.dm-tl-liquid i:nth-child(2) { animation-name: dm-tl-liquid-b; }
+.dm-tl-liquid i:nth-child(3) { top: 26px; left: 16px; width: 32px; height: 12px; border-radius: 9999px; transform: scaleX(0); opacity: 0; animation-name: dm-tl-liquid-bridge; animation-duration: 1s; animation-delay: -.5s; }
+@keyframes dm-tl-liquid-a { 0%, 100% { transform: translateX(-16px); } 50% { transform: translateX(16px); } }
+@keyframes dm-tl-liquid-b { 0%, 100% { transform: translateX(16px); } 50% { transform: translateX(-16px); } }
+@keyframes dm-tl-liquid-bridge { 0%, 100% { transform: scaleX(1); opacity: 1; } 50% { transform: scaleX(.3); opacity: 0; } }
 
-/* Wave Dots: flex space-x-1.5 h-6; w-2 h-2; y [4, -4, 4], 1s, delay i * .15. */
-.dm-tl-wave { --dm-tl-n: 64; }
-.dm-tl-wave .dm-tl-art { gap: 6px; height: 24px; }
-.dm-tl-wave i { width: 8px; height: 8px; animation-name: dm-tl-wave; animation-duration: 1s; }
-@keyframes dm-tl-wave { 0%, 100% { transform: translateY(4px); } 50% { transform: translateY(-4px); } }
+/* Popping Dots (Retinue's own; not on amicro.dev): three w-2.5 dots that pop in, hold and shrink, .15s apart. */
+.dm-tl-popping { --dm-tl-n: 42; }
+.dm-tl-popping .dm-tl-art { gap: 6px; }
+.dm-tl-popping i { width: 10px; height: 10px; animation: dm-tl-pop 1.2s cubic-bezier(.34, 1.56, .64, 1) infinite; }
+.dm-tl-popping i:nth-child(2) { animation-delay: .15s; }
+.dm-tl-popping i:nth-child(3) { animation-delay: .3s; }
+@keyframes dm-tl-pop { 0%, 100% { transform: scale(.25); opacity: .3; } 30% { transform: scale(1.15); opacity: 1; } 45%, 75% { transform: scale(1); opacity: 1; } }
 
-/* Bounce Dots: flex space-x-1.5; w-2.5 h-2.5; y [0, -8, 0], .6s, delay i * .1. */
-.dm-tl-bounce { --dm-tl-n: 42; }
-.dm-tl-bounce .dm-tl-art { gap: 6px; height: 26px; align-items: flex-end; padding-bottom: 8px; box-sizing: border-box; }
-.dm-tl-bounce i { width: 10px; height: 10px; animation-name: dm-tl-bounce; animation-duration: .6s; }
-@keyframes dm-tl-bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-8px); } }
-
-/* Bar Cascade: flex space-x-1 items-center h-8; w-1.5 rounded-full; height [8, 24, 8]px, 1s, delay i * .1. */
-.dm-tl-bars { --dm-tl-n: 46; }
-.dm-tl-bars .dm-tl-art { gap: 4px; height: 32px; }
-.dm-tl-bars i { width: 6px; height: 24px; transform: scaleY(.3333); animation-name: dm-tl-bar; animation-duration: 1s; }
-/* scaleY, not height: animating height re-lays out the line every frame (Retinue, 14 December 2026). */
-@keyframes dm-tl-bar { 0%, 100% { transform: scaleY(.3333); } 50% { transform: none; } }
-
-/* Bouncing Lines: flex-col space-y-1.5 w-8; h-1.5 origin-left; scaleX [.3, 1, .3], 1s, delay i * .2. */
-.dm-tl-lines { --dm-tl-n: 32; }
-.dm-tl-lines .dm-tl-art { flex-direction: column; align-items: stretch; gap: 6px; width: 32px; }
-.dm-tl-lines i { width: 100%; height: 6px; transform-origin: left center; animation-name: dm-tl-line; animation-duration: 1s; }
-@keyframes dm-tl-line { 0%, 100% { transform: scaleX(.3); } 50% { transform: scaleX(1); } }
-
-/* Dots Ring: relative w-12 h-12; eight w-2 h-2 dots at the top, origin 4px 24px, rotate i * 45;
-   scale [1, .5, 1] and opacity [1, .3, 1], 1.5s, delay i * .15. */
-.dm-tl-ring { --dm-tl-n: 48; }
-.dm-tl-ring .dm-tl-art { display: block; width: 48px; height: 48px; }
-.dm-tl-ring i { position: absolute; top: 0; left: 50%; width: 8px; height: 8px; margin-left: -4px; transform-origin: 4px 24px; transform: rotate(var(--r)); animation-name: dm-tl-ring; animation-duration: 1.5s; }
-.dm-tl-ring i:nth-child(1) { --r: 0deg; }
-.dm-tl-ring i:nth-child(2) { --r: 45deg; animation-delay: .15s; }
-.dm-tl-ring i:nth-child(3) { --r: 90deg; animation-delay: .3s; }
-.dm-tl-ring i:nth-child(4) { --r: 135deg; animation-delay: .45s; }
-.dm-tl-ring i:nth-child(5) { --r: 180deg; animation-delay: .6s; }
-.dm-tl-ring i:nth-child(6) { --r: 225deg; animation-delay: .75s; }
-.dm-tl-ring i:nth-child(7) { --r: 270deg; animation-delay: .9s; }
-.dm-tl-ring i:nth-child(8) { --r: 315deg; animation-delay: 1.05s; }
-@keyframes dm-tl-ring { 0%, 100% { transform: rotate(var(--r)) scale(1); opacity: 1; } 50% { transform: rotate(var(--r)) scale(.5); opacity: .3; } }
-
-/* Grid Dots: grid-cols-3 gap-1.5; w-2.5 h-2.5; scale [1, .5, 1] and opacity [1, .3, 1], 1.5s,
-   delay (column + row) * .2. */
+/* Grid Dots: grid-cols-3 gap-1.5; w-2.5 dots; scale [1, .5, 1] and opacity [1, .3, 1], 1.5s, delay (row + col) * .2. */
 .dm-tl-grid { --dm-tl-n: 42; }
 .dm-tl-grid .dm-tl-art { display: grid; grid-template-columns: repeat(3, 10px); gap: 6px; }
-.dm-tl-grid i { width: 10px; height: 10px; animation-name: dm-tl-grid; animation-duration: 1.5s; }
+.dm-tl-grid i { width: 10px; height: 10px; animation-name: dm-tl-shrink; animation-duration: 1.5s; }
 .dm-tl-grid i:nth-child(2), .dm-tl-grid i:nth-child(4) { animation-delay: .2s; }
 .dm-tl-grid i:nth-child(3), .dm-tl-grid i:nth-child(5), .dm-tl-grid i:nth-child(7) { animation-delay: .4s; }
 .dm-tl-grid i:nth-child(6), .dm-tl-grid i:nth-child(8) { animation-delay: .6s; }
 .dm-tl-grid i:nth-child(9) { animation-delay: .8s; }
-@keyframes dm-tl-grid { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(.5); opacity: .3; } }
+@keyframes dm-tl-shrink { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(.5); opacity: .3; } }
 
-/* Ring Sweep: w-10 h-10, a 3px track (zinc-800 on dark) with a bright top arc; rotate 360, 1s linear. */
-.dm-tl-sweep { --dm-tl-n: 40; }
-.dm-tl-sweep i { width: 40px; height: 40px; box-sizing: border-box; background: none; border: 3px solid color-mix(in srgb, currentColor 18%, transparent); border-top-color: currentColor; animation: dm-tl-spin 1s linear infinite; }
-@keyframes dm-tl-spin { to { transform: rotate(360deg); } }
+/* Triple Dot Spinner: w-10 h-10 turning 360deg in 2s linear; three w-2 dots at 120deg, origin 4px 20px. Each dot turns
+   about the centre itself, so the mark keeps its one transform for scaling. */
+.dm-tl-triple { --dm-tl-n: 40; }
+.dm-tl-triple i { top: 0; left: 16px; width: 8px; height: 8px; transform-origin: 4px 20px; animation: dm-tl-orbit 2s linear infinite; }
+.dm-tl-triple i:nth-child(2) { --dm-tl-a: 120deg; }
+.dm-tl-triple i:nth-child(3) { --dm-tl-a: 240deg; }
+@keyframes dm-tl-orbit { from { transform: rotate(var(--dm-tl-a, 0deg)); } to { transform: rotate(calc(var(--dm-tl-a, 0deg) + 360deg)); } }
 
-/* Breathe Ring: w-10 h-10 border (zinc-700 on dark); scale [.8, 1.1, .8] and border-width [6, 2, 6], 3s. */
-.dm-tl-breathe { --dm-tl-n: 44; }
-.dm-tl-breathe i { width: 40px; height: 40px; box-sizing: border-box; background: none; border: 4px solid color-mix(in srgb, currentColor 55%, transparent); animation: dm-tl-breathe 3s ease-in-out infinite; }
-/* The border no longer thins (an animated border-width repaints every frame); the ring fades as it grows instead. */
-@keyframes dm-tl-breathe { 0%, 100% { transform: scale(.8); opacity: 1; } 50% { transform: scale(1.1); opacity: .55; } }
+/* Morph Dot Ring: w-6 h-6 grid gap-1 of four dots; rotate to 180 and gap 4 -> 0 -> 4, 2s. The gap is a translate of
+   2px toward the centre, and each dot turns about the ring's centre. */
+.dm-tl-morph-ring { --dm-tl-n: 28; }
+.dm-tl-morph-ring i { width: 10px; height: 10px; animation: dm-tl-morph 2s ease-in-out infinite; }
+.dm-tl-morph-ring i:nth-child(1) { top: 2px; left: 2px; transform-origin: 12px 12px; --dm-tl-x: 2px; --dm-tl-y: 2px; }
+.dm-tl-morph-ring i:nth-child(2) { top: 2px; left: 16px; transform-origin: -2px 12px; --dm-tl-x: -2px; --dm-tl-y: 2px; }
+.dm-tl-morph-ring i:nth-child(3) { top: 16px; left: 2px; transform-origin: 12px -2px; --dm-tl-x: 2px; --dm-tl-y: -2px; }
+.dm-tl-morph-ring i:nth-child(4) { top: 16px; left: 16px; transform-origin: -2px -2px; --dm-tl-x: -2px; --dm-tl-y: -2px; }
+@keyframes dm-tl-morph { 0% { transform: rotate(0deg) translate(0, 0); } 50% { transform: rotate(90deg) translate(var(--dm-tl-x), var(--dm-tl-y)); } 100% { transform: rotate(180deg) translate(0, 0); } }
 
-/* Pulsating Dots: flex space-x-2; w-3 h-3; scale [1, 1.5, 1] and opacity [.5, 1, .5], 1.2s, delay i * .2. */
-.dm-tl-pulsate { --dm-tl-n: 58; }
-.dm-tl-pulsate .dm-tl-art { gap: 8px; }
-.dm-tl-pulsate i { width: 12px; height: 12px; animation-name: dm-tl-pulsate; animation-duration: 1.2s; }
-@keyframes dm-tl-pulsate { 0%, 100% { transform: scale(1); opacity: .5; } 50% { transform: scale(1.5); opacity: 1; } }
+/* Diamond Grid: a 2x2 grid of w-3 rounded-sm tiles, gap-2, turned 45deg; scale and opacity as Grid Dots, delay i * .2.
+   The tiles are placed where the turned grid puts them, each turned itself: Retinue's own mark in four tiles. */
+.dm-tl-diamond-grid { --dm-tl-n: 46; }
+.dm-tl-diamond-grid i { width: 12px; height: 12px; border-radius: 17%; transform: rotate(45deg); animation: dm-tl-diamond 1.5s ease-in-out infinite; }
+.dm-tl-diamond-grid i:nth-child(1) { left: 17px; top: 2.9px; }
+.dm-tl-diamond-grid i:nth-child(2) { left: 31.1px; top: 17px; animation-delay: .2s; }
+.dm-tl-diamond-grid i:nth-child(3) { left: 2.9px; top: 17px; animation-delay: .4s; }
+.dm-tl-diamond-grid i:nth-child(4) { left: 17px; top: 31.1px; animation-delay: .6s; }
+@keyframes dm-tl-diamond { 0%, 100% { transform: rotate(45deg) scale(1); opacity: 1; } 50% { transform: rotate(45deg) scale(.5); opacity: .3; } }
 
-/* The delays Amicro gives by index (i * step), for the row marks. */
-.dm-tl-pulse i:nth-child(2), .dm-tl-lines i:nth-child(2), .dm-tl-pulsate i:nth-child(2) { animation-delay: .2s; }
-.dm-tl-pulse i:nth-child(3), .dm-tl-lines i:nth-child(3), .dm-tl-pulsate i:nth-child(3) { animation-delay: .4s; }
-.dm-tl-bounce i:nth-child(2), .dm-tl-bars i:nth-child(2) { animation-delay: .1s; }
-.dm-tl-bounce i:nth-child(3), .dm-tl-bars i:nth-child(3) { animation-delay: .2s; }
-.dm-tl-bars i:nth-child(4) { animation-delay: .3s; }
-.dm-tl-bars i:nth-child(5) { animation-delay: .4s; }
-.dm-tl-wave i:nth-child(2) { animation-delay: .15s; }
-.dm-tl-wave i:nth-child(3) { animation-delay: .3s; }
-.dm-tl-wave i:nth-child(4) { animation-delay: .45s; }
-.dm-tl-wave i:nth-child(5) { animation-delay: .6s; }
+/* Bouncing Square: a w-6 square, origin-bottom; y [0, -24, 0], scaleY [.8, 1.1, .8], scaleX [1.2, .9, 1.2], .6s, over a
+   32x4 shadow. The shadow's blur is a radial gradient (no filter), and it narrows as the square rises. */
+.dm-tl-bouncing-square { --dm-tl-n: 48; }
+.dm-tl-bouncing-square i:nth-child(1) { left: 12px; top: 20px; width: 24px; height: 24px; border-radius: 17%; transform-origin: center bottom; animation: dm-tl-hop .6s ease-in-out infinite; }
+.dm-tl-bouncing-square i:nth-child(2) { left: 8px; top: 43px; width: 32px; height: 5px; background: radial-gradient(closest-side, currentColor, transparent); opacity: .45; animation: dm-tl-hop-shadow .6s ease-in-out infinite; }
+@keyframes dm-tl-hop { 0%, 100% { transform: translateY(0) scale(1.2, .8); } 50% { transform: translateY(-20px) scale(.9, 1.1); } }
+@keyframes dm-tl-hop-shadow { 0%, 100% { transform: scaleX(1); opacity: .45; } 50% { transform: scaleX(.55); opacity: .18; } }
 
-/* Reduced motion: no movement; dots stay lit, bars hold half height, the sweep shows a longer arc. */
+/* Floating Diamonds: three w-3 rounded-sm squares turned 45deg, gap-2.5; y [0, -10, 0], 1s, delay i * .2. */
+.dm-tl-floating-diamonds { --dm-tl-n: 60; }
+.dm-tl-floating-diamonds .dm-tl-art { gap: 10px; height: 34px; padding-top: 10px; box-sizing: border-box; }
+.dm-tl-floating-diamonds i { width: 12px; height: 12px; border-radius: 17%; transform: rotate(45deg); animation: dm-tl-float 1s ease-in-out infinite; }
+.dm-tl-floating-diamonds i:nth-child(2) { animation-delay: .2s; }
+.dm-tl-floating-diamonds i:nth-child(3) { animation-delay: .4s; }
+@keyframes dm-tl-float { 0%, 100% { transform: translateY(0) rotate(45deg); } 50% { transform: translateY(-10px) rotate(45deg); } }
+
+/* Flip Square: a w-8 rounded-md square; rotateX [0, 180, 180, 0] and rotateY [0, 0, 180, 180], 2s. */
+.dm-tl-flip-square { --dm-tl-n: 40; }
+.dm-tl-flip-square i { width: 32px; height: 32px; border-radius: 19%; animation: dm-tl-flip 2s ease-in-out infinite; }
+@keyframes dm-tl-flip { 0%, 100% { transform: perspective(120px) rotateX(0) rotateY(0); } 33% { transform: perspective(120px) rotateX(180deg) rotateY(0); } 66% { transform: perspective(120px) rotateX(180deg) rotateY(180deg); } }
+
+/* Morphing Shape: a w-10 square; border-radius 10% -> 50% -> 10%, rotate 0 -> 90 -> 180, scale 1 -> .8 -> 1, 2s. The
+   radius is a cross-fade between a square and a circle that turn and shrink together. */
+.dm-tl-morphing-shape { --dm-tl-n: 52; }
+.dm-tl-morphing-shape i { left: 6px; top: 6px; width: 40px; height: 40px; animation-duration: 2s; }
+.dm-tl-morphing-shape i:nth-child(1) { border-radius: 10%; animation-name: dm-tl-shape-square; }
+.dm-tl-morphing-shape i:nth-child(2) { opacity: 0; animation-name: dm-tl-shape-circle; }
+@keyframes dm-tl-shape-square { 0% { transform: rotate(0) scale(1); opacity: 1; } 50% { transform: rotate(90deg) scale(.8); opacity: 0; } 100% { transform: rotate(180deg) scale(1); opacity: 1; } }
+@keyframes dm-tl-shape-circle { 0% { transform: rotate(0) scale(1); opacity: 0; } 50% { transform: rotate(90deg) scale(.8); opacity: 1; } 100% { transform: rotate(180deg) scale(1); opacity: 0; } }
+
+/* Spinning Squares: w-10 h-10, two w-4 squares in opposite corners trading places round the box, 2s. */
+.dm-tl-spinning-squares { --dm-tl-n: 40; }
+.dm-tl-spinning-squares i { width: 16px; height: 16px; border-radius: 19%; animation-duration: 2s; }
+.dm-tl-spinning-squares i:nth-child(1) { left: 0; top: 0; animation-name: dm-tl-trade-a; }
+.dm-tl-spinning-squares i:nth-child(2) { left: 24px; top: 24px; opacity: .45; animation-name: dm-tl-trade-b; }
+@keyframes dm-tl-trade-a { 0%, 100% { transform: translate(0, 0); } 25% { transform: translate(24px, 0); } 50% { transform: translate(24px, 24px); } 75% { transform: translate(0, 24px); } }
+@keyframes dm-tl-trade-b { 0%, 100% { transform: translate(0, 0); } 25% { transform: translate(-24px, 0); } 50% { transform: translate(-24px, -24px); } 75% { transform: translate(0, -24px); } }
+
+/* Square Grid: a 2x2 grid of w-4 rounded-sm squares, gap-1.5; scale and opacity as Grid Dots, delay i * .2. */
+.dm-tl-square-grid { --dm-tl-n: 40; }
+.dm-tl-square-grid .dm-tl-art { display: grid; grid-template-columns: repeat(2, 16px); gap: 6px; }
+.dm-tl-square-grid i { width: 16px; height: 16px; border-radius: 19%; animation-name: dm-tl-shrink; animation-duration: 1.5s; }
+.dm-tl-square-grid i:nth-child(2) { animation-delay: .2s; }
+.dm-tl-square-grid i:nth-child(3) { animation-delay: .4s; }
+.dm-tl-square-grid i:nth-child(4) { animation-delay: .6s; }
+
+/* Diamond Rotate Spring: a w-8 rounded-sm square from 45deg in 90deg steps, 2s, each step a spring that overshoots. */
+.dm-tl-diamond-spin { --dm-tl-n: 48; }
+.dm-tl-diamond-spin i { width: 32px; height: 32px; border-radius: 9%; transform: rotate(45deg); animation: dm-tl-spring 2s cubic-bezier(.34, 1.56, .64, 1) infinite; }
+@keyframes dm-tl-spring { 0% { transform: rotate(45deg); } 25% { transform: rotate(135deg); } 50% { transform: rotate(225deg); } 75% { transform: rotate(315deg); } 100% { transform: rotate(405deg); } }
+
+/* Shape Shift Grid: w-8 h-8, a 2x2 grid gap-1 of tiles; border-radius 10% -> 50% -> 10% and scale 1 -> .8 -> 1, 1.5s,
+   delay i * .1. Each tile is a square and a circle cross-fading. */
+.dm-tl-shape-shift { --dm-tl-n: 36; }
+.dm-tl-shape-shift i { width: 14px; height: 14px; animation-duration: 1.5s; }
+.dm-tl-shape-shift i:nth-child(odd) { border-radius: 14%; animation-name: dm-tl-shift-square; }
+.dm-tl-shape-shift i:nth-child(even) { opacity: 0; animation-name: dm-tl-shift-circle; }
+.dm-tl-shape-shift i:nth-child(1), .dm-tl-shape-shift i:nth-child(2) { left: 2px; top: 2px; }
+.dm-tl-shape-shift i:nth-child(3), .dm-tl-shape-shift i:nth-child(4) { left: 20px; top: 2px; animation-delay: .1s; }
+.dm-tl-shape-shift i:nth-child(5), .dm-tl-shape-shift i:nth-child(6) { left: 2px; top: 20px; animation-delay: .2s; }
+.dm-tl-shape-shift i:nth-child(7), .dm-tl-shape-shift i:nth-child(8) { left: 20px; top: 20px; animation-delay: .3s; }
+@keyframes dm-tl-shift-square { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(.8); opacity: 0; } }
+@keyframes dm-tl-shift-circle { 0%, 100% { transform: scale(1); opacity: 0; } 50% { transform: scale(.8); opacity: 1; } }
+
+/* A change of mark, when the activity changes: the new one rises in (the key on the mark restarts it). */
+.dm-tl.is-swapping .dm-tl-art { animation: dm-tl-swap-in 220ms cubic-bezier(.2, .8, .2, 1) both; }
+@keyframes dm-tl-swap-in { from { opacity: 0; transform: translate(-50%, -30%) scale(calc(var(--dm-tl-size) / var(--dm-tl-n, 48) * .6)); } to { opacity: 1; transform: translate(-50%, -50%) scale(calc(var(--dm-tl-size) / var(--dm-tl-n, 48))); } }
+
+/* Reduced motion: no movement; every mark holds a lit pose (the bridge and cross-fade circles stay hidden). */
 @media (prefers-reduced-motion: reduce) {
-  .dm-tl-art i { animation: none !important; opacity: .85; }
-  .dm-tl-sweep i { border-right-color: currentColor; }
-  .dm-tl-bars i { height: 16px; }
+  .dm-tl-art i { animation: none !important; }
+  .dm-tl.is-swapping .dm-tl-art { animation: none; }
 }
-:root[data-motion="reduced"] .dm-tl-art i { animation: none !important; transition: none !important; opacity: .85; }
-:root[data-motion="reduced"] .dm-tl-sweep i { border-right-color: currentColor; }
-:root[data-motion="reduced"] .dm-tl-bars i { height: 16px; }
+:root[data-motion="reduced"] .dm-tl-art i { animation: none !important; transition: none !important; }
+:root[data-motion="reduced"] .dm-tl.is-swapping .dm-tl-art { animation: none; }

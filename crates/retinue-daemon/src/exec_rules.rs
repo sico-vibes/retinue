@@ -64,7 +64,10 @@ pub(crate) fn claude_workflows_enabled(settings: &Value) -> bool { settings["cla
 /// It keeps the unattended rails (never bypass, unclassified permissions denied, questions dismissed).
 /// A teammate's side conversation is read-only for the owner, except a sub-bot's
 /// (Phase 8): the owner can read it, message it and stop it.
-pub(crate) fn is_read_only_side(link: &Value) -> bool { link["kind"] == "side" && link["subbot"] != true }
+/// A group member's own conversation is the same kind of private work record as
+/// a side conversation: the owner can read it, stop it and answer its cards, but
+/// cannot type into it; only the group's own dispatch starts its turns.
+pub(crate) fn is_read_only_side(link: &Value) -> bool { link["kind"] == "group" || (link["kind"] == "side" && link["subbot"] != true) }
 pub(crate) fn is_unattended(link: &Value) -> bool { link["kind"] == "automation" || (link["kind"] == "task" && link["unattended"] == true) }
 pub(crate) fn global_concurrency_limit(st: &AppState) -> i64 {
     st.db.settings().ok().and_then(|settings| settings["concurrency.botsAtOnce"].as_i64()).unwrap_or(4).clamp(1, 16)
@@ -111,6 +114,12 @@ pub(crate) fn exec_options_for_session(st:&AppState,session:&Value)->Result<Exec
         options.approval_mode = ApprovalMode::Auto;
         options.plan_mode = session["link"]["approvalMode"].as_str() == Some("plan");
         options.enable_workflows = false;
+    }
+    // 14 December 2026: a turn in a group never runs in Full access, even when the
+    // bot, its project or the conversation lock says `bypass` or a default says so.
+    // Group turns always run at Auto; the owner's own switch is per conversation.
+    if session["link"]["kind"] == "group" {
+        options.approval_mode = ApprovalMode::Auto;
     }
     if let Some(session_id) = session["id"].as_str() {
         let folder = session["projectPath"].as_str().filter(|path| !path.is_empty()).map(PathBuf::from);

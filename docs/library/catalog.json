@@ -1,7 +1,7 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "f637d0f5",
+  "revision": "92a0222a",
   "documentCount": 583,
   "assets": [
     {
@@ -4241,7 +4241,7 @@
       "title": "Amicro loaders",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "68d36aa3ec3ad6ede71c1e88d9d83a7f0963013d1b2d4a71da60b68322c9a385",
+      "sha256": "5f856fe90c9b2aba70ae99377cfa35da375f5ce3a16456d3525fec31ad8645aa",
       "headings": []
     },
     {
@@ -10784,7 +10784,7 @@
       "title": "Retinue daemon IPC contract (v1)",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "2cd51336fa6c6e6af75fb85b7112b4bd55345687ca876d2c426a4f467a7b91b2",
+      "sha256": "04dc3dacca1987077a4af64582b01407750132d4fb35d73dc04ee6789e75774e",
       "headings": [
         {
           "id": "update-commands",
@@ -11094,6 +11094,11 @@
         {
           "id": "queue-staleness-settled-conversations-and-worktree-projects-14-december-2026",
           "text": "Queue staleness, settled conversations and worktree projects (14 December 2026)",
+          "level": 2
+        },
+        {
+          "id": "groups-14-december-2026",
+          "text": "Groups (14 December 2026)",
           "level": 2
         }
       ]

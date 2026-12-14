@@ -340,9 +340,12 @@ pub(crate) async fn create_call_card(st: &AppState, session_id: &str, agent_id: 
 /// an action: the conversation's effective mode is `bypass`, the conversation is
 /// not archived and is not unattended, and the card is not a merge offer (that
 /// stays the owner's review).
-fn full_access_applies(st: &AppState, session: &Value, kind: &str) -> bool {
+pub(crate) fn full_access_applies(st: &AppState, session: &Value, kind: &str) -> bool {
     if kind == "merge" { return false; }
-    session["archived"] != true
+    // 14 December 2026: a group member's conversation is never Full access, so
+    // its proposals (a hire, a change, a merge) always stay cards.
+    session["link"]["kind"] != "group"
+        && session["archived"] != true
         && !crate::is_unattended(&session["link"])
         && crate::approval_mode_for_session(st, session) == retinue_agent_core::ApprovalMode::Bypass
 }
@@ -1145,8 +1148,21 @@ pub(crate) async fn after_task_turn(st: &AppState, session_id: &str, outcome: &s
     let offered = st.db.proposals_pending().unwrap_or_default().iter()
         .any(|proposal| proposal["kind"] == "merge" && proposal["payload"]["worktree"] == worktree["path"]);
     if offered { return; }
-    let Some(origin) = link["originSessionId"].as_str().filter(|origin| st.db.session_exists(origin).unwrap_or(false)) else { return };
-    let Ok(manager) = manager_of_session(st, origin) else { return };
+    // 14 December 2026: a group member's task copy offers its merge as a card in
+    // the member's own conversation (the group runs its members at Auto, so the
+    // card is never applied automatically).
+    let (origin, manager) = match link["originSessionId"].as_str().filter(|origin| st.db.session_exists(origin).unwrap_or(false)) {
+        Some(origin) => {
+            let Ok(manager) = manager_of_session(st, origin) else { return };
+            (origin.to_owned(), manager)
+        }
+        None if link["kind"] == "group" => {
+            let Some(agent) = row["agentId"].as_str().and_then(|id| st.db.agent_get(id).ok()) else { return };
+            (session_id.to_owned(), agent)
+        }
+        None => return,
+    };
+    let origin = origin.as_str();
     let bot_name = row["agentId"].as_str().and_then(|id| st.db.agent_get(id).ok())
         .and_then(|agent| agent["name"].as_str().map(str::to_owned)).unwrap_or_else(|| "the bot".into());
     let task_title = row["title"].as_str().unwrap_or("the task").to_owned();

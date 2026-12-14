@@ -228,6 +228,75 @@ impl Team {
     pub(crate) async fn queued_texts(&self, session_id: &str) -> Vec<String> {
         self.queued.lock().await.get(session_id).map(|queue| queue.iter().map(|item| item.text.clone()).collect()).unwrap_or_default()
     }
+    /// Queues one group member turn behind a busy conversation or the wave cap,
+    /// in the same durable team queue (14 December 2026). Returns whether it was
+    /// newly queued.
+    pub(crate) async fn queue_group_turn(&self, st: &AppState, session_id: &str, text: String, meta: Value, depth: u32) -> bool {
+        self.push_queued(st, session_id, text, meta, depth, false).await.0
+    }
+    /// Whether this trigger's group turn is still waiting for the session.
+    pub(crate) async fn has_group_turn(&self, session_id: &str, trigger_id: &str) -> bool {
+        self.queued
+            .lock()
+            .await
+            .get(session_id)
+            .is_some_and(|queue| queue.iter().any(|item| item.meta["kind"] == "group_turn" && item.meta["triggerMessageId"] == trigger_id))
+    }
+    /// Whether any group turn is waiting for the session (for the `queued` state
+    /// shown on a member of a group).
+    pub(crate) async fn has_queued_group_turn(&self, session_id: &str) -> bool {
+        self.queued
+            .lock()
+            .await
+            .get(session_id)
+            .is_some_and(|queue| queue.iter().any(|item| item.meta["kind"] == "group_turn"))
+    }
+    /// Takes one waiting group turn out of the durable queue, returning its
+    /// prompt, meta and depth.
+    pub(crate) async fn take_group_turn(&self, st: &AppState, session_id: &str, trigger_id: &str) -> Option<(String, Value, u32)> {
+        let mut queues = self.queued.lock().await;
+        let queue = queues.get_mut(session_id)?;
+        let at = queue
+            .iter()
+            .position(|item| item.meta["kind"] == "group_turn" && item.meta["triggerMessageId"] == trigger_id)?;
+        let item = queue.remove(at)?;
+        let _ = st.db.team_queue_remove(&item.id);
+        Some((item.text, item.meta, item.depth))
+    }
+    /// Puts a group turn back at the front of its session's queue after a
+    /// transient refusal, with no notice.
+    pub(crate) async fn requeue_group_turn_front(&self, st: &AppState, session_id: &str, text: String, meta: Value, depth: u32) -> bool {
+        self.push_queued(st, session_id, text, meta, depth, true).await.0
+    }
+    /// Drops every queued group turn of one session (a removed member).
+    pub(crate) async fn cancel_queued_group_turns(&self, st: &AppState, session_id: &str) -> usize {
+        self.retain_queued(st, session_id, |item| item.meta["kind"] != "group_turn").await
+    }
+}
+
+/// What trying to start one group member turn did (14 December 2026).
+pub(crate) enum GroupPrompt {
+    Started,
+    /// The session is busy or the global limit is full: queue it and try later.
+    Retry,
+    Failed(String),
+}
+
+/// Starts one woken group member turn through the same prompt path as a teammate
+/// delivery: depth 1 (so owner-computer and nested delegation stay shut), the
+/// allowlisted `group_turn` meta, the existing queue, limits and approvals.
+pub(crate) async fn start_group_prompt(st: &AppState, session_id: &str, text: String, meta: Value, depth: u32) -> GroupPrompt {
+    if session_busy(st, session_id).await {
+        return GroupPrompt::Retry;
+    }
+    st.team.depth.lock().unwrap().insert(session_id.to_owned(), depth);
+    match crate::session_prompt_for_team(st, json!({"sessionId": session_id, "text": text, "meta": meta})).await {
+        Ok(_) => GroupPrompt::Started,
+        Err(error) => {
+            st.team.depth.lock().unwrap().remove(session_id);
+            if error.1.code == "conflict" { GroupPrompt::Retry } else { GroupPrompt::Failed(error.1.message) }
+        }
+    }
 }
 
 fn agent_name(agent: &Value) -> String { agent["name"].as_str().unwrap_or("A teammate").to_owned() }
@@ -716,6 +785,20 @@ pub fn runtime_instructions_in(st: &AppState, agent: &Value, link: &Value, works
         lines.push(String::new());
         lines.push("This conversation is a scheduled run that nobody is watching live. If the check found nothing worth the user's attention, reply exactly `(pass)`. Say `(pass)` only when the check actually ran: a failed or partial read means you do not know, so say what you could not check instead.".into());
     }
+    // 14 December 2026: a group member's own conversation. Only the final reply
+    // is posted to the group thread; steps, thinking and questions stay here.
+    if link["kind"] == "group" {
+        let group_name = link["groupId"]
+            .as_str()
+            .and_then(|id| st.db.group_get(id).ok())
+            .and_then(|group| group["name"].as_str().map(str::to_owned))
+            .unwrap_or_else(|| "the group".into());
+        lines.push(String::new());
+        lines.push(format!(
+            "This is your own conversation for the group \"{group_name}\". Messages here come from the user and other employees of the group, and your final reply each turn is posted to the group thread; your steps, tool calls, thinking and questions stay in this conversation. Mentioning another employee does not start their turn. If you have nothing to add, reply exactly `(pass)` and nothing is posted."
+        ));
+        lines.push("Work inside this group: do not start sub-bots or message other employees privately from here. Turns in a group run at Auto; Full access is never used here.".into());
+    }
     // 13 November 2026: an employee who works on the owner's computer is told so
     // here, beside the rest of its context, not left to find the tools itself.
     if let Some(workplace) = crate::computer::workplace_instructions(st, agent) {
@@ -960,7 +1043,9 @@ async fn mcp_rpc_inner(st: &AppState, session_id: &str, method: &str, params: &V
                 // The archived guard stays: an archived Manager conversation
                 // cannot message either.
                 "message_blob" => {
-                    if is_manager && session.as_ref().is_some_and(|row| row["archived"] == true) {
+                    if session.as_ref().is_some_and(|row| row["link"]["kind"] == "group") {
+                        Err("Group members cannot message other employees privately. Answer in the group; your final reply is posted there.".into())
+                    } else if is_manager && session.as_ref().is_some_and(|row| row["archived"] == true) {
                         Err("This conversation is archived.".into())
                     } else {
                         message_blob(st, session_id, args).await
@@ -1228,7 +1313,7 @@ fn delegation_dedupe_key(origin_turn: Option<&str>, origin: &str, from: &str, ta
 /// Why this teammate's runtime cannot start a turn right now, as a sentence the
 /// Manager can act on. This is the lookup `new_session` uses, and nothing else is
 /// re-checked here: approval rules are untouched.
-async fn unavailable_runtime(st: &AppState, target: &Value) -> Option<String> {
+pub(crate) async fn unavailable_runtime(st: &AppState, target: &Value) -> Option<String> {
     let name = agent_name(target);
     let runtime_id = target["runtimeId"].as_str().unwrap_or("");
     let runtimes = st.runtimes.read().await;
@@ -1743,6 +1828,14 @@ pub(crate) async fn drain_queued_deliveries(st: &AppState, preferred: Option<&st
         // waited: those are dropped silently, never delivered, and the next item
         // is tried instead.
         loop {
+            // 14 December 2026: group member turns wait in the same durable queue
+            // but are started in their wave's order by `groups::drain`, never here.
+            {
+                let queues = st.team.queued.lock().await;
+                if queues.get(&sid).and_then(VecDeque::front).is_some_and(|next| next.meta["kind"] == "group_turn") {
+                    break;
+                }
+            }
             let next = st.team.queued.lock().await.get_mut(&sid).and_then(VecDeque::pop_front);
             let Some(next) = next else { break };
             // The durable row goes the moment the delivery leaves the queue, so a
@@ -1864,6 +1957,13 @@ pub fn after_turn(st: &AppState, session_id: &str, turn: Option<String>, outcome
                 }
             }
         }
+        // 14 December 2026: a group member's finished turn posts its final reply to
+        // the group thread. This never starts another member's turn.
+        if let Ok(row) = st.db.session_brief(&session_id) {
+            if row["link"]["kind"] == "group" {
+                crate::groups::after_turn(&st, &session_id, turn.as_deref(), &outcome).await;
+            }
+        }
         // FIX39 P10: a task that ran in its own worktree offers a merge when its
         // turn finishes; a task with nothing to merge keeps its copy for the next message.
         crate::proposals::after_task_turn(&st, &session_id, &outcome).await;
@@ -1879,6 +1979,8 @@ pub fn after_turn(st: &AppState, session_id: &str, turn: Option<String>, outcome
         // FIX39 item 18: drain this session first, then any other session whose
         // delivery was refused by the global limit while this turn held a slot.
         drain_queued_deliveries(&st, Some(&session_id)).await;
+        // 14 December 2026: a finished group turn may have freed a wave slot.
+        crate::groups::drain(&st).await;
     });
 }
 
