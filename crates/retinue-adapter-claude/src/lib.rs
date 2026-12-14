@@ -651,6 +651,8 @@ async fn parse_line(
         }
         "result" if resume_rejected_result(v) => {
         }
+        "result" if replayed_task_notification_result(v) => {
+        }
         "result" if v["is_error"].as_bool().unwrap_or(false) => {
             let terminal_reason = v["terminal_reason"].as_str().unwrap_or("");
             let error_text = v["result"].as_str().unwrap_or("").to_ascii_lowercase();
@@ -781,6 +783,17 @@ fn resume_rejected_result(value: &Value) -> bool {
                 })
             })
         })
+}
+
+/// A resumed session replays a background task from the previous one: Claude
+/// prints `task_notification`, then `init`, then an empty `result` with
+/// `num_turns: 0` and `origin.kind: "task-notification"`, and only then the real
+/// turn. That result ends no turn; a task that really finishes starts a turn
+/// with `num_turns` of at least 1 (Monocode #532, #1301).
+fn replayed_task_notification_result(value: &Value) -> bool {
+    value["type"].as_str() == Some("result")
+        && value["num_turns"].as_u64() == Some(0)
+        && value["origin"]["kind"].as_str() == Some("task-notification")
 }
 impl ClaudeAdapter {
     pub fn with_private_tmp_dir(path:PathBuf)->Self{Self{sessions:Mutex::new(HashMap::new()),instruction_hash_context:Mutex::new(HashMap::new()),private_tmp_override:Some(path),system_root_override:None}}
@@ -953,7 +966,7 @@ impl ClaudeAdapter {
                             }
                         }
                     }
-                        if v["type"].as_str() == Some("result") {
+                        if v["type"].as_str() == Some("result") && !replayed_task_notification_result(&v) {
                             reader.active_turn.store(false, Ordering::SeqCst);
                             if !v["is_error"].as_bool().unwrap_or(false) {
                                 let mut outcomes = std::collections::BTreeMap::new();
@@ -991,7 +1004,7 @@ impl ClaudeAdapter {
                         let _ = reader.events.send(AgentEvent::ContextReset).await;
                         let _ = reader.events.send(AgentEvent::ContextChanged { reason: ContextChangeReason::Compaction, context_lost: false }).await;
                         schedule_context_usage(reader.clone()).await;
-                    } else if v["type"].as_str() == Some("result") { schedule_context_usage(reader.clone()).await; }
+                    } else if v["type"].as_str() == Some("result") && !replayed_task_notification_result(&v) { schedule_context_usage(reader.clone()).await; }
                 } else {
                     // T4 (10 December 2026): a line that is not JSON is kept,
                     // bounded, as the only evidence a CLI printed its failure
@@ -1493,6 +1506,18 @@ impl AgentAdapter for ClaudeAdapter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 13 December 2026 (ADE watch item 3, Monocode #532 and #1301).
+    #[test]
+    fn a_replayed_task_notification_result_ends_no_turn() {
+        let replayed = json!({"type":"result","subtype":"success","is_error":false,"num_turns":0,"origin":{"kind":"task-notification"},"result":"","usage":{"input_tokens":999,"output_tokens":999}});
+        assert!(replayed_task_notification_result(&replayed), "the replayed notification's empty result");
+        assert!(!replayed_task_notification_result(&json!({"type":"result","num_turns":1,"origin":{"kind":"task-notification"}})),
+            "a background task that really finishes starts a turn of its own");
+        assert!(!replayed_task_notification_result(&json!({"type":"result","num_turns":0,"origin":{"kind":"user"}})),
+            "an ordinary empty result still ends the turn");
+        assert!(!replayed_task_notification_result(&json!({"type":"result","num_turns":0})));
+    }
 
     #[tokio::test]
     async fn activity_titles_include_the_tool_target() {

@@ -24,6 +24,16 @@ Owner decisions of 11 December 2026 (live session, after Grey's report on how T3
 - **Usage follows the account.** A bot on a named account reads that account's folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, OpenCode's XDG folders), so its bars are its own account's.
 - **One switch.** All of it stays behind `usage.readCliSignIns`, off by default. No credential is stored, logged, backed up or returned, and none leaves for any host but its provider's own.
 
+# Amendment (13 December 2026): everything in Retinue, native to agents
+
+Owner decision of 13 December 2026 (live session): "approve the plan as written", for `docs/plans/mcp-full-control-plan.md`, with "keep the vault and computer rules". The owner's goal: "everything in the app … should be native to other agents … which in return will allow the CEO or any employee inside Retinue to have full control over the application to do whatever I ask for." It amends the MCP's reach (the 39 tools of `crates/retinue-daemon/src/external.rs`) for this path only. The rows are `docs/remote/THREAT_MODEL.md` section 32.
+
+- **Every daemon method is an agent action or an excluded one, by name.** `crates/retinue-daemon/src/agent_actions.json` holds one row per method: allowed at a level, or excluded with its reason. A parity test fails the build when a method has no row. Agents reach the allowed rows through two tools, `retinue_actions` (search the catalog) and `retinue_call` (run one action through `dispatch()`, the window's own path). The 39 existing tools stay.
+- **A fourth level, owner.** Above viewer, chat and operator: app settings and toggles, runtime installs and updates, chat apps, Remote, backups and accounts. It is off until the owner turns it on in Settings, after a confirmation that says what it means.
+- **Excluded, whatever the level:** vault values and vault item writes (16 November rules stand), every `owner_*` and `computer_*` grant and the `experimental.ownerComputer` switch (14 November rules stand), any change to an agent's own reach (MCP tiers, Full access, rotate, enable or disable), secret values (names and attaching an existing secret are allowed), and daemon shutdown or restart.
+- **Permanent deletion asks.** Archiving runs directly. Purging an employee, deleting a conversation or project for good, or deleting a backup posts a card naming what goes, even at owner level, unless the owner turns on "Allow permanent deletion without asking" under Full access (off by default).
+- **Every call is recorded, content-free:** client, action, outcome and duration in the external activity list. No parameter values and no message text.
+
 # Amendment (10 December 2026): installable themes and a modular look
 
 Owner decisions of 10 December 2026 (live session). The owner's words: "add the functionalities of installing themes and have that as the first theme that we are able to install … a theme market that will be coming up soon", "it's only experiment, so it's not official yet", and "control from the settings the corner width overall … animations … reduced … speed up … slow them down … the icon pack … colored icons … mixed … fonts combinations … font size … spacing". It amends the 27 October "only Haze and Stone remain" and the 29 November "one corner size" rules for this path only.

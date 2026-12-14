@@ -1,8 +1,8 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "881353a9",
-  "documentCount": 569,
+  "revision": "563e4caf",
+  "documentCount": 572,
   "assets": [
     {
       "source": "scripts/docs-library.mjs",
@@ -4097,6 +4097,126 @@
           "id": "63-what-i-could-not-verify",
           "text": "6.3 What I could not verify",
           "level": 3
+        }
+      ]
+    },
+    {
+      "id": "project/research/ade-watch/2026-12-13",
+      "source": "docs/research/ade-watch/2026-12-13.md",
+      "title": "ADE watch, 13 December 2026",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "8ca2d5e9b5ad77194bcff775c91faa1ad0abf7c93ac2d78af915a96742c35160",
+      "headings": [
+        {
+          "id": "top-10-likely-the-same-bug-in-retinue-or-a-clear-win",
+          "text": "Top 10: likely the same bug in Retinue, or a clear win",
+          "level": 2
+        },
+        {
+          "id": "1-sleep-is-never-detected-on-windows-confirmed-from-the-code-and-microsofts-documentation",
+          "text": "1. Sleep is never detected on Windows (confirmed from the code and Microsoft's documentation)",
+          "level": 3
+        },
+        {
+          "id": "2-on-windows-a-running-turn-is-ended-as-silent-after-the-laptop-sleeps-likely",
+          "text": "2. On Windows, a running turn is ended as \"silent\" after the laptop sleeps (likely)",
+          "level": 3
+        },
+        {
+          "id": "3-a-claude-turn-after-stop-or-a-resume-ends-at-once-with-no-reply-likely",
+          "text": "3. A Claude turn after Stop or a resume ends at once with no reply (likely)",
+          "level": 3
+        },
+        {
+          "id": "4-let-claude-refresh-its-own-expired-login-and-retry-once-instead-of-showing-sign-in-clear-win",
+          "text": "4. Let Claude refresh its own expired login and retry once, instead of showing \"Sign in\" (clear win)",
+          "level": 3
+        },
+        {
+          "id": "5-a-codex-stream-retry-can-leave-a-cut-off-copy-of-the-answer-likely-how-the-window-merges-text-is-not-checked",
+          "text": "5. A Codex stream retry can leave a cut-off copy of the answer (likely; how the window merges text is not checked)",
+          "level": 3
+        },
+        {
+          "id": "6-grok-forgets-a-session-inside-a-live-process-and-every-later-message-fails-guess",
+          "text": "6. Grok forgets a session inside a live process, and every later message fails (guess)",
+          "level": 3
+        },
+        {
+          "id": "7-a-utf-8-byte-order-mark-in-a-clis-json-file-breaks-retinues-readers-likely-easy",
+          "text": "7. A UTF-8 byte-order mark in a CLI's JSON file breaks Retinue's readers (likely; easy)",
+          "level": 3
+        },
+        {
+          "id": "8-on-windows-a-crashed-agent-can-look-alive-while-a-grandchild-holds-its-output-pipe-guess",
+          "text": "8. On Windows, a crashed agent can look alive while a grandchild holds its output pipe (guess)",
+          "level": 3
+        },
+        {
+          "id": "9-call-taskkill-by-its-system32-path-clear-win-easy",
+          "text": "9. Call taskkill by its System32 path (clear win; easy)",
+          "level": 3
+        },
+        {
+          "id": "10-an-acp-provider-that-dies-before-the-prompt-starts-queue-the-message-again-instead-of-failing-it-not-fully-checked",
+          "text": "10. An ACP provider that dies before the prompt starts: queue the message again instead of failing it (not fully checked)",
+          "level": 3
+        },
+        {
+          "id": "per-project-what-else-was-reviewed",
+          "text": "Per project: what else was reviewed",
+          "level": 2
+        },
+        {
+          "id": "openbot-nightly-labsopenbot-v084-to-v089-1000-merged-prs-since-14-oct-read-by-title",
+          "text": "OpenBot (nightly-labs/openbot, v0.84 to v0.89, 1,000 merged PRs since 14 Oct, read by title)",
+          "level": 3
+        },
+        {
+          "id": "openbot-copilotkitopenbot",
+          "text": "OpenBot (CopilotKit/OpenBot)",
+          "level": 3
+        },
+        {
+          "id": "synara-emanuele-web04synara-v168-to-v220-572-merged-prs",
+          "text": "Synara (Emanuele-web04/synara, v1.6.8 to v2.2.0, 572 merged PRs)",
+          "level": 3
+        },
+        {
+          "id": "monocode-hardbeat920monocode",
+          "text": "Monocode (hardbeat920/monocode)",
+          "level": 3
+        },
+        {
+          "id": "orca-stablyaiorca-v1430x-1000-merged-prs-cover-only-about-2-days-so-keyword-searches-covered-the-60-days",
+          "text": "Orca (stablyai/orca, v1.4.30x; 1,000 merged PRs cover only about 2 days, so keyword searches covered the 60 days)",
+          "level": 3
+        },
+        {
+          "id": "opencode-sstopencode-now-anomalycoopencode-v250-and-v251-desktop-process-daemon-061",
+          "text": "OpenCode (sst/opencode, now anomalyco/opencode; v2.5.0 and v2.5.1, desktop, process-daemon 0.6.1)",
+          "level": 3
+        },
+        {
+          "id": "zed-agent-panel-and-acp-zed-industrieszed-945-merged-prs",
+          "text": "Zed agent panel and ACP (zed-industries/zed, 945 merged PRs)",
+          "level": 3
+        },
+        {
+          "id": "vibe-kanban-bloopaivibe-kanban-v0146-to-v0148",
+          "text": "Vibe Kanban (BloopAI/vibe-kanban, v0.1.46 to v0.1.48)",
+          "level": 3
+        },
+        {
+          "id": "others-named-in-the-brief",
+          "text": "Others named in the brief",
+          "level": 3
+        },
+        {
+          "id": "sources-and-limits",
+          "text": "Sources and limits",
+          "level": 2
         }
       ]
     },
@@ -9945,7 +10065,7 @@
       "title": "Retinue collaboration instructions",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "901146aa82c1b0961e1c09f6a247d14f9b78bb2501c1736d64774d73bf0001a8",
+      "sha256": "1b08220789fc267852f1ed444901c899ef3f55bad9b60a51ddadb11e5b107b10",
       "headings": []
     },
     {
@@ -11769,6 +11889,81 @@
         {
           "id": "sources-with-the-dates-i-used-them",
           "text": "Sources, with the dates I used them",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/research/t3code-watch/2026-12-13",
+      "source": "docs/research/t3code-watch/2026-12-13.md",
+      "title": "T3 Code watch, 13 December 2026",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "fe1ea4195ca0bd123e3dd99810f3d9fc7a94b56a15a4f94a8100a3a21cbd8296",
+      "headings": [
+        {
+          "id": "top-10-worth-adopting",
+          "text": "Top 10 worth adopting",
+          "level": 2
+        },
+        {
+          "id": "1-antigravity-sub-agent-tracking-stops-working-past-256-inbox-messages",
+          "text": "1. Antigravity sub-agent tracking stops working past 256 inbox messages",
+          "level": 3
+        },
+        {
+          "id": "2-free-idle-agent-processes-after-2-minutes-when-the-cli-can-resume-natively",
+          "text": "2. Free idle agent processes after 2 minutes when the CLI can resume natively",
+          "level": 3
+        },
+        {
+          "id": "3-acp-turns-that-end-badly-no-tool-left-running-no-stopped-thread-brought-back-to-life",
+          "text": "3. ACP turns that end badly: no tool left \"running\", no stopped thread brought back to life",
+          "level": 3
+        },
+        {
+          "id": "4-claude-turns-that-hang-watchdogs-and-one-fresh-session-retry",
+          "text": "4. Claude turns that hang: watchdogs and one fresh-session retry",
+          "level": 3
+        },
+        {
+          "id": "5-a-shared-codex-app-server-that-dies-or-loops",
+          "text": "5. A shared Codex app-server that dies or loops",
+          "level": 3
+        },
+        {
+          "id": "6-windows-process-lifecycle-no-orphan-shells-and-no-killing-the-agents-dev-server",
+          "text": "6. Windows process lifecycle: no orphan shells, and no killing the agent's dev server",
+          "level": 3
+        },
+        {
+          "id": "7-keep-awake-that-counts-the-right-work",
+          "text": "7. Keep-awake that counts the right work",
+          "level": 3
+        },
+        {
+          "id": "8-messages-sent-while-the-agent-is-busy-steer-in-dont-queue-or-fail",
+          "text": "8. Messages sent while the agent is busy: steer in, don't queue or fail",
+          "level": 3
+        },
+        {
+          "id": "9-reconnects-replace-a-silent-socket-fast-fix-the-clock-after-sleep-keep-rows-on-resync",
+          "text": "9. Reconnects: replace a silent socket fast, fix the clock after sleep, keep rows on resync",
+          "level": 3
+        },
+        {
+          "id": "10-acp-approval-cards-that-name-the-command-and-the-files",
+          "text": "10. ACP approval cards that name the command and the files",
+          "level": 3
+        },
+        {
+          "id": "everything-else-reviewed",
+          "text": "Everything else reviewed",
+          "level": 2
+        },
+        {
+          "id": "sources-and-limits",
+          "text": "Sources and limits",
           "level": 2
         }
       ]
@@ -15817,6 +16012,86 @@
           "id": "p-15-vitest-suite-bottlenecks-85-duplicate-tauri-mocks-unmocked-1544-icon-lucide-import-mounts",
           "text": "P-15. Vitest suite bottlenecks (85 duplicate tauri mocks, unmocked 1,544-icon lucide import, <StrictMode><App /> mounts)",
           "level": 3
+        }
+      ]
+    },
+    {
+      "id": "project/plans/mcp-full-control-plan",
+      "source": "docs/plans/mcp-full-control-plan.md",
+      "title": "Plan: everything in Retinue, native to agents (MCP full control)",
+      "section": "Plans & briefs",
+      "status": "Plan",
+      "sha256": "6db7d584ca0843a7ee61ab898dacf75fc3411e2dac2ae713bbe1bf563c71e77b",
+      "headings": [
+        {
+          "id": "the-goal-in-the-owners-words",
+          "text": "The goal, in the owner's words",
+          "level": 2
+        },
+        {
+          "id": "where-it-stands",
+          "text": "Where it stands",
+          "level": 2
+        },
+        {
+          "id": "design",
+          "text": "Design",
+          "level": 2
+        },
+        {
+          "id": "1-two-generic-tools-not-300-new-ones",
+          "text": "1. Two generic tools, not 300 new ones",
+          "level": 3
+        },
+        {
+          "id": "2-one-action-table-and-a-gate-that-keeps-it-complete",
+          "text": "2. One action table, and a gate that keeps it complete",
+          "level": 3
+        },
+        {
+          "id": "3-levels",
+          "text": "3. Levels",
+          "level": 3
+        },
+        {
+          "id": "4-what-stays-excluded",
+          "text": "4. What stays excluded",
+          "level": 3
+        },
+        {
+          "id": "5-destructive-actions",
+          "text": "5. Destructive actions",
+          "level": 3
+        },
+        {
+          "id": "6-every-call-is-recorded-content-free",
+          "text": "6. Every call is recorded, content-free",
+          "level": 3
+        },
+        {
+          "id": "phases",
+          "text": "Phases",
+          "level": 2
+        },
+        {
+          "id": "robustness-and-speed-testing-phase-7",
+          "text": "Robustness and speed testing (phase 7)",
+          "level": 2
+        },
+        {
+          "id": "open-defects-folded-into-this-work",
+          "text": "Open defects folded into this work",
+          "level": 2
+        },
+        {
+          "id": "decisions-for-the-owner",
+          "text": "Decisions for the owner",
+          "level": 2
+        },
+        {
+          "id": "appendix-the-338-daemon-methods-by-area",
+          "text": "Appendix: the 338 daemon methods by area",
+          "level": 2
         }
       ]
     },
@@ -31387,7 +31662,7 @@
       "title": "Remote mode: threat model",
       "section": "Remote specifications",
       "status": "Remote specification",
-      "sha256": "41a065d1e18e8eeba02f7bfcc03c9ae224a3c573abaa1948381fe704d5baf872",
+      "sha256": "4148e496154619667325656d2c7e84ae906c49af6fe70a79b92221a59f658579",
       "headings": [
         {
           "id": "1-the-core-fact",
@@ -31572,6 +31847,11 @@
         {
           "id": "31-outbound-task-list-webhook-8-december-2026",
           "text": "31. Outbound task-list webhook (8 December 2026)",
+          "level": 2
+        },
+        {
+          "id": "32-everything-in-retinue-native-to-agents-13-december-2026",
+          "text": "32. Everything in Retinue, native to agents (13 December 2026)",
           "level": 2
         }
       ]

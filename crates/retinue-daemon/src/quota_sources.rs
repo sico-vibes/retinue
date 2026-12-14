@@ -105,7 +105,7 @@ struct ClaudeOAuthAccount {
 }
 
 fn parse_claude_access_token(raw: &str) -> Option<String> {
-    let value: ClaudeCredentialsFile = serde_json::from_str(raw).ok()?;
+    let value: ClaudeCredentialsFile = serde_json::from_slice(retinue_runtime::strip_utf8_bom(raw.as_bytes())).ok()?;
     let mut token = value.oauth?.access_token?;
     if token.trim().is_empty() {
         token.zeroize();
@@ -166,7 +166,7 @@ fn claude_organization_id(environment: &[(String, String)]) -> Result<String, So
         return Err(SourceFailure::Protocol);
     }
     let raw = fs::read_to_string(path).map_err(|_| SourceFailure::NoCredentials)?;
-    let config: ClaudeConfigFile = serde_json::from_str(&raw).map_err(|_| SourceFailure::Protocol)?;
+    let config: ClaudeConfigFile = serde_json::from_slice(retinue_runtime::strip_utf8_bom(raw.as_bytes())).map_err(|_| SourceFailure::Protocol)?;
     config
         .oauth_account
         .and_then(|account| account.organization_uuid)
@@ -258,7 +258,7 @@ fn key_from_auth_file(path: &Path) -> Option<String> {
         return None;
     }
     let mut raw = fs::read(path).ok()?;
-    let file = serde_json::from_slice::<OpenCodeAuthFile>(&raw);
+    let file = serde_json::from_slice::<OpenCodeAuthFile>(retinue_runtime::strip_utf8_bom(&raw));
     raw.zeroize();
     let file = file.ok()?;
     parsed_opencode_key(file.go?, &["api"])
@@ -776,6 +776,28 @@ mod tests {
             claude_account_config_path(Path::new("C:/Users/u"), Some(Path::new("D:/claude-config"))),
             Path::new("D:/claude-config/.claude.json")
         );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// 13 December 2026 (ADE watch item 7, Orca #60372): the usage bar's three
+    /// credential readers accept a file PowerShell saved with a UTF-8 BOM.
+    #[test]
+    fn credentials_and_auth_files_are_read_through_a_byte_order_mark() {
+        let dir = temp_dir("bom-credentials");
+        let credentials = dir.join(".credentials.json");
+        fs::write(&credentials, b"\xef\xbb\xbf{\"claudeAiOauth\":{\"accessToken\":\"bom-token\"}}").unwrap();
+        assert_eq!(read_claude_access_token_at(&credentials).unwrap(), "bom-token");
+        let account = dir.join("account");
+        fs::create_dir_all(&account).unwrap();
+        fs::write(account.join(".claude.json"), b"\xef\xbb\xbf{\"oauthAccount\":{\"organizationUuid\":\"org-bom\"}}").unwrap();
+        let environment = vec![
+            ("USERPROFILE".into(), dir.to_string_lossy().into_owned()),
+            ("CLAUDE_CONFIG_DIR".into(), account.to_string_lossy().into_owned()),
+        ];
+        assert_eq!(claude_organization_id(&environment).unwrap(), "org-bom");
+        let auth = dir.join("auth.json");
+        fs::write(&auth, b"\xef\xbb\xbf{\"opencode-go\":{\"type\":\"api\",\"key\":\"bom-key\"}}").unwrap();
+        assert_eq!(key_from_auth_file(&auth).as_deref(), Some("bom-key"));
         let _ = fs::remove_dir_all(dir);
     }
 

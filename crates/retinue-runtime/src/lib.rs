@@ -22,6 +22,14 @@ use tokio::{
     time::{timeout, Duration},
 };
 
+/// Strips a leading UTF-8 byte-order mark from a file's bytes. PowerShell 5's
+/// `-Encoding UTF8` and some Windows editors write one; `serde_json` rejects
+/// it, so every reader of a CLI's JSON file goes through this first
+/// (external_clients.rs, outside.rs and quota_sources.rs in the daemon too).
+pub fn strip_utf8_bom(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)
+}
+
 // Phase 5: who is signed in, read from the CLIs' own account output.
 mod account;
 pub use account::{from_claude_status, from_codex_account_read, from_opencode_auth_list, read as read_account, AccountInfo};
@@ -962,7 +970,7 @@ fn auth_file_gateways(path: &Path) -> Option<BTreeMap<String, AuthState>> {
         return None;
     }
     let raw = std::fs::read(path).ok()?;
-    let presence = serde_json::from_slice::<OpenCodeAuthPresence>(&raw).ok()?;
+    let presence = serde_json::from_slice::<OpenCodeAuthPresence>(strip_utf8_bom(&raw)).ok()?;
     let mut states = BTreeMap::new();
     if presence.zen.is_some() {
         states.insert("opencode".into(), AuthState::Authenticated);
@@ -1666,6 +1674,28 @@ mod tests {
             opencode_data_dir(&[("XDG_DATA_HOME".to_string(), "D:/data".to_string())]),
             Some(PathBuf::from("D:/data/opencode"))
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    /// 13 December 2026 (ADE watch item 7, Orca #60372): PowerShell 5's
+    /// `-Encoding UTF8` writes a BOM, and `serde_json` rejects it.
+    #[test]
+    fn a_byte_order_mark_is_stripped_before_json_is_parsed() {
+        assert_eq!(strip_utf8_bom(b"\xef\xbb\xbf{}"), b"{}");
+        assert_eq!(strip_utf8_bom(b"{}"), b"{}", "a file without one is unchanged");
+        assert_eq!(strip_utf8_bom(b""), b"");
+        assert!(serde_json::from_slice::<serde_json::Value>(b"\xef\xbb\xbf{}").is_err(),
+            "serde_json rejects exactly the mark the helper strips");
+        let dir = opencode_temp_dir("opencode-v1-bom");
+        let data_dir = dir.join(".local").join("share").join("opencode");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        std::fs::write(
+            data_dir.join("auth.json"),
+            b"\xef\xbb\xbf{\"opencode-go\":{\"type\":\"api\",\"key\":\"fixture-secret\"}}",
+        )
+        .unwrap();
+        let environment = vec![("USERPROFILE".to_string(), dir.to_string_lossy().into_owned())];
+        let states = opencode_stored_gateways(&environment).expect("a BOM-prefixed auth.json is readable");
+        assert!(matches!(states.get("opencode-go"), Some(AuthState::Authenticated)));
         let _ = std::fs::remove_dir_all(dir);
     }
     #[test]

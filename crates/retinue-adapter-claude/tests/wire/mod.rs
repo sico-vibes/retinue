@@ -5,7 +5,7 @@
 use retinue_adapter_claude::ClaudeAdapter;
 use retinue_agent_core::{
     AgentAdapter, AgentEvent, ContextChangeReason, ExecOptions, NewSessionRequest, PromptRequest,
-    RecoveryHintKind, RuntimeSpec,
+    RecoveryHintKind, ResumeSessionRequest, RuntimeSpec,
 };
 use serde_json::Value;
 use std::{
@@ -103,6 +103,34 @@ async fn open(name: &str, extra: &[&str], session_id: &str) -> Session {
     Session { root, adapter, rx, handle }
 }
 
+/// Opens a resumed session, the shape a prompt after Stop or a stale process
+/// uses; `provider_session_id` replays the provider's stored conversation.
+async fn resume(name: &str, extra: &[&str], session_id: &str) -> Session {
+    let root = std::env::temp_dir().join(format!("retinue-claude-wire-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    let adapter = ClaudeAdapter::with_private_tmp_dir(root.join("private"));
+    let (tx, mut rx) = mpsc::channel(64);
+    let handle = adapter
+        .resume_session(
+            &runtime(name, extra),
+            ResumeSessionRequest {
+                session_id: session_id.into(),
+                provider_session_id: "00000000-0000-4000-8000-000000000000".into(),
+                project_path: root.clone(),
+                exec_options: ExecOptions::default(),
+            },
+            tx,
+        )
+        .await
+        .unwrap();
+    loop {
+        if matches!(next_event(&mut rx).await, AgentEvent::SessionStarted { .. }) {
+            break;
+        }
+    }
+    Session { root, adapter, rx, handle }
+}
+
 async fn next_event(rx: &mut mpsc::Receiver<AgentEvent>) -> AgentEvent {
     tokio::time::timeout(Duration::from_secs(20), rx.recv())
         .await
@@ -148,6 +176,36 @@ async fn claude_simple_turn_replays_a_text_result() {
         "reported usage reaches the adapter: {seen:?}"
     );
     assert!(seen.iter().any(|event| matches!(event, AgentEvent::TurnCompleted)));
+    session.finish().await;
+}
+
+/// 13 December 2026 (ADE watch item 3; Monocode #532, #1301): a resumed session
+/// replays a background task's notification as an empty `result` with
+/// `num_turns: 0` and `origin.kind: "task-notification"`. That must not be the
+/// end of the user's turn; the real reply and its result come after it.
+#[tokio::test]
+async fn claude_a_replayed_task_notification_result_does_not_end_the_resumed_turn() {
+    let mut session = resume(
+        "resumed-task-notification.ndjson",
+        &["--fake-task-notification-replay"],
+        "wire-task-notification",
+    )
+    .await;
+    prompt(&mut session, "turn-task-notification", "hello").await;
+    let seen = collect_until_terminal(&mut session.rx).await;
+    let reply = seen.iter().position(|event| {
+        matches!(event, AgentEvent::AssistantMessage { text } if text == "fake reply after the replay")
+    });
+    let completed = seen.iter().position(|event| matches!(event, AgentEvent::TurnCompleted));
+    assert!(
+        matches!((reply, completed), (Some(reply), Some(completed)) if reply < completed),
+        "the replay must not end the turn before the real reply: {seen:?}"
+    );
+    assert!(
+        !seen.iter().any(|event| matches!(event, AgentEvent::UsageReport { report, .. } if report.reported_cost_decimal.as_deref() == Some("9.99"))),
+        "the replayed result's numbers are never reported: {seen:?}"
+    );
+    assert_eq!(seen.iter().filter(|event| matches!(event, AgentEvent::TurnCompleted)).count(), 1);
     session.finish().await;
 }
 
