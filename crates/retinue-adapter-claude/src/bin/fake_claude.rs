@@ -25,6 +25,9 @@ fn main() {
     // Test seam for a Claude process that dies while idle (reliability T3):
     // after a completed turn's result, the process exits.
     let exit_after_turn = args.iter().any(|arg| arg == "--fake-exit-after-turn");
+    // A resumed session's replay of a background task (Monocode #532, #1301):
+    // `task_notification`, then `init`, then an empty `result`, then the turn.
+    let task_notification_replay = args.iter().any(|arg| arg == "--fake-task-notification-replay");
     // A process that stays alive but never answers the free liveness probe
     // (reliability item 4): it still reads stdin, so the pipe is healthy.
     let heartbeat_silent = args.iter().any(|arg| arg == "--fake-heartbeat-silent");
@@ -148,6 +151,12 @@ fn main() {
                 return;
             }
             let fail = args.iter().any(|arg| arg == "--fake-error");
+            if task_notification_replay {
+                emit(json!({"type":"system","subtype":"task_notification","task_id":"task-1","status":"completed","summary":"Background shell command didn't finish before the previous session ended"}));
+                emit(json!({"type":"system","subtype":"init","session_id":session_id.clone(),"model":model.clone().unwrap_or_else(||"init-only-echo".into())}));
+                emit(json!({"type":"result","subtype":"success","is_error":false,"num_turns":0,"origin":{"kind":"task-notification"},"result":"","session_id":session_id.clone(),"total_cost_usd":9.99,"usage":{"input_tokens":999,"output_tokens":999},"modelUsage":{}}));
+                emit(json!({"type":"assistant","message":{"model":"claude-sonnet-test","content":[{"type":"text","text":"fake reply after the replay"}]}}));
+            }
             let model_usage = if args.iter().any(|arg| arg == "--fake-no-model-usage") { json!({}) } else { model.as_ref().map(|model| json!({model:{"inputTokens":7}})).unwrap_or_else(|| json!({})) };
             emit(json!({"type":"result","is_error":fail,"session_id":session_id,
                 "result":if fail {"fake provider error"} else {"fake response"},

@@ -405,6 +405,19 @@ async fn run_probe(st: &AppState, runtime: &Value, probe: &Probe) -> Result<Serv
     match probe_runtime(st, runtime, probe).await {
         Ok(value) => {
             let previous = st.catalog.usable_value(&probe.key).or_else(|| st.catalog.load_persisted(st, &probe.key));
+            // A read that came back with no effort levels at all (OpenCode 2 falls back to its plain model list when
+            // the ACP walk misses its budget, as it does on a loaded machine) never replaces a catalog that had them:
+            // the owner saw "This model does not report selectable effort levels" for DeepSeek on 13 December 2026
+            // while OpenCode itself reported low, high and max. The good one stays, marked stale so a later probe
+            // tries again.
+            if !effort_levels_known(&value) {
+                if let Some(kept) = previous.as_ref().filter(|previous| effort_levels_known(&previous.value)) {
+                    if let Ok(mut entries) = st.catalog.entries.lock() {
+                        if let Some(entry) = entries.get_mut(&probe.key) { entry.stale = true; }
+                    }
+                    return Ok(Served { stale: true, ..kept.clone() });
+                }
+            }
             let cached_at = st.catalog.insert(&probe.key, value.clone(), false);
             st.catalog.clear_failure(&probe.key);
             if persistable_catalog(&value) {
@@ -454,6 +467,11 @@ async fn probe_runtime(st: &AppState, runtime: &Value, probe: &Probe) -> Result<
         "source": catalog.source,
         "validated": catalog.validated,
     }))
+}
+
+/// Whether any model in a catalog lists its effort levels.
+fn effort_levels_known(value: &Value) -> bool {
+    value["models"].as_array().is_some_and(|models| models.iter().any(|model| model["supportedThinking"].as_array().is_some_and(|levels| !levels.is_empty())))
 }
 
 fn persistable_catalog(value: &Value) -> bool {

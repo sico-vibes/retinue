@@ -570,3 +570,14 @@ This is a new egress: task progress and turn states leave the computer for a hos
 | W3 | **The address being used to reach a service never meant for it** | Only the owner at the computer sets it (`never` for every paired device, phone, browser, machine link and bot); `https://` is required, userinfo is refused, redirects are not followed, and there is no third-party relay | The owner can point it at any https host, including one on their own network; nothing else can change it |
 | W4 | **A retry loop or an unbounded queue during an outage** | 64 events in memory, then the oldest drop and `dropped` counts them; 3 attempts with fixed waits (200 ms, 800 ms) and a 5 s timeout; any other `4xx` is final; nothing is written to disk | Events that happened while the receiver was away are not replayed; the receiver reads the current list with `get_plan` |
 
+## 32. Everything in Retinue, native to agents (13 December 2026)
+
+The owner's decision of 13 December 2026 (`AGENTS.md`, plan `docs/plans/mcp-full-control-plan.md`): agents connected to the Retinue MCP, the CEO and in-app bots included, may call any daemon method marked allowed in `crates/retinue-daemon/src/agent_actions.json`, at the level the owner gave that client. This widens the reach of a model that reads untrusted content (web pages, repositories, issues), so a prompt injection could now change settings or remove data.
+
+| # | Abuse | Mitigation | Residual risk |
+|---|---|---|---|
+| A1 | **An agent changes the owner's settings** (turns on Remote, changes a project folder, installs a runtime) because a page or file told it to | The owner level is off by default and set per client; every call is in the activity list with client and action; settings go through the window's own validation; the controls that guard reach (MCP tiers, Full access, owner computer, vault) are excluded rows, so an agent cannot widen itself | An agent at owner level can do anything the window can, apart from the excluded rows. The owner chose that reach |
+| A2 | **An agent deletes the owner's data** | Archiving is reversible; permanent deletion posts a card naming what goes unless the owner opted out under Full access; backups are not deleted without that card | With the opt-out on, a misled agent can purge. It is off by default |
+| A3 | **A secret or vault value reaches a model** | Vault values, vault writes and secret values are excluded rows, refused with their reason; results are redacted as for Remote | None known beyond today's vault path |
+| A4 | **A new daemon method is reachable by accident** | The parity test fails the build until the method has a row, allowed or excluded, with a level or a reason | A row written carelessly; it is reviewed with the change |
+

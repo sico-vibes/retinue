@@ -9,7 +9,11 @@ import { SegmentedControl } from './SegmentedControl'
 import { FEATURED_THEMES, installThemePack, removeThemePack, setActiveThemePack, useThemePacks, type ThemePack } from './themePacks'
 import { setCorners } from './corners'
 import { setMotion, useMotion } from './motionPrefs'
-import { setThinkingLoaders, useThinkingLoaders, type ThinkingLoaderMode } from './thinkingPrefs'
+import { setThinkingLoaders, toggleThinkingLoaderInPool, useThinkingLoaderPool, useThinkingLoaders, type ThinkingLoaderMode } from './thinkingPrefs'
+import { ThinkingLoader } from './kits/amicro/thinking-loaders/ThinkingLoaders'
+import { THINKING_LOADER_IDS, THINKING_LOADER_LABELS } from './kits/amicro/thinking-loaders/ids'
+import { THINKING_LOADER_BY_ACTIVITY, type TurnActivity } from './turnIndicators'
+import './thinkingLoaderSettings.css'
 import { applyFonts, applyHeadingFont } from './fonts'
 import type { MotionChoice } from './themePacks'
 import { ICON_PACK_KEY, ICON_PACK_NAV_KEY } from './icons/iconPackIds'
@@ -110,5 +114,33 @@ export function ThinkingLoaderSettings() {
     <SettingsRow label="Loader" hint="Under an installed theme, the mark beside a working turn. Follows the agent changes with what it is doing; Random each prompt keeps one mark for the whole turn.">
       <SegmentedControl label="Thinking indicator" value={mode} options={THINKING_OPTIONS} onChange={(value) => setThinkingLoaders(value)} />
     </SettingsRow>
+    {mode !== 'off' && <LoaderGallery random={mode === 'random'} />}
   </SettingsGroup>
+}
+
+const ACTIVITY_WORDS: Record<TurnActivity, string> = {
+  thinking: 'Thinking', waiting: 'Waiting for you', working: 'Working', starting: 'Starting', command: 'Running a command',
+  read: 'Reading files', edit: 'Editing', search: 'Searching', web: 'On the web', tool: 'Using a tool',
+}
+const FOLLOWS = Object.fromEntries(Object.entries(THINKING_LOADER_BY_ACTIVITY).map(([activity, id]) => [id, ACTIVITY_WORDS[activity as TurnActivity]]))
+
+/**
+ * Every loader, moving, so each can be seen before it is chosen (owner, 13 December 2026: "add a Loaders section to
+ * preview the loader animations … choose which loaders the randomizer cycles through"). On Random each prompt a tile
+ * is a switch for whether that loader is in the pool; the last one cannot be taken out.
+ */
+function LoaderGallery({ random }: { random: boolean }) {
+  const pool = useThinkingLoaderPool()
+  return <div className="loader-gallery-wrap">
+    <p className="settings-row-note">{random ? `Random each prompt picks from the ${pool.length === THINKING_LOADER_IDS.length ? 'ten' : pool.length} you keep lit. Click one to add or remove it.` : 'Each loader stands for what the agent is doing. Choose Random each prompt to pick which ones it uses.'}</p>
+    <ul className={`loader-gallery${random ? ' is-pool' : ''}`} aria-label="Loaders">
+      {THINKING_LOADER_IDS.map((id) => {
+        const kept = pool.includes(id)
+        const body = <><span className="loader-gallery-mark"><ThinkingLoader id={id} /></span><span className="loader-gallery-name">{THINKING_LOADER_LABELS[id]}</span><span className="loader-gallery-meta">{FOLLOWS[id] ?? ''}</span></>
+        return <li key={id}>{random
+          ? <button type="button" className={`loader-gallery-tile${kept ? ' is-kept' : ''}`} aria-pressed={kept} disabled={kept && pool.length === 1} title={kept && pool.length === 1 ? 'The randomizer needs at least one' : undefined} onClick={() => toggleThinkingLoaderInPool(id)}>{body}</button>
+          : <div className="loader-gallery-tile is-kept">{body}</div>}</li>
+      })}
+    </ul>
+  </div>
 }

@@ -1,0 +1,11 @@
+{"header":{"cliVersion":"2.1.286","provider":"claude","scenario":"resumed-task-notification.ndjson","synthesised":true}}
+{"dir":"out","msg":{"model":"init-only-echo","session_id":"<masked>","subtype":"init","type":"system"},"t":1}
+{"dir":"in","msg":{"request":{"subtype":"get_context_usage"},"request_id":"<masked>","type":"control_request"},"t":1}
+{"dir":"in","msg":{"request":{"subtype":"get_context_usage"},"request_id":"<masked>","type":"control_request"},"t":4}
+{"dir":"in","msg":{"message":{"content":"hello","role":"user"},"type":"user"},"t":5}
+{"dir":"out","msg":{"status":"completed","subtype":"task_notification","summary":"Background shell command didn't finish before the previous session ended","task_id":"task-1","type":"system"},"t":5}
+{"dir":"out","msg":{"model":"init-only-echo","session_id":"<masked>","subtype":"init","type":"system"},"t":5}
+{"dir":"out","msg":{"is_error":false,"modelUsage":{},"num_turns":0,"origin":{"kind":"task-notification"},"result":"","session_id":"<masked>","subtype":"success","total_cost_usd":9.99,"type":"result","usage":{"input_tokens":999,"output_tokens":999}},"t":5}
+{"dir":"out","msg":{"message":{"content":[{"text":"fake reply after the replay","type":"text"}],"model":"claude-sonnet-test"},"type":"assistant"},"t":6}
+{"dir":"out","msg":{"is_error":false,"modelUsage":{},"result":"fake response","session_id":"<masked>","total_cost_usd":0.012,"type":"result","usage":{"cache_creation_input_tokens":1,"cache_read_input_tokens":2,"input_tokens":7,"output_tokens":4,"output_tokens_details":{"thinking_tokens":3}}},"t":6}
+{"dir":"in","msg":{"request":{"subtype":"get_context_usage"},"request_id":"<masked>","type":"control_request"},"t":7}

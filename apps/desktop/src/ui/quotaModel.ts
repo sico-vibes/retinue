@@ -310,3 +310,11 @@ export function updatedAgo(fetchedAt: string | null, now = Date.now()) {
 export function quotaTone(percent: number) {
   return percent >= 90 ? 'critical' : percent >= 70 ? 'warning' : 'normal'
 }
+
+/** The two windows worth showing for a provider: the 5-hour session and the weekly limit when it reports them, else its first two. */
+export function stackedWindows(row: QuotaProviderRow): QuotaWindowRow[] {
+  const session = row.windows.find((item) => item.short === '5h')
+  const weekly = row.windows.find((item) => item.short === 'wk')
+  const picked = [session, weekly].filter((item): item is QuotaWindowRow => !!item)
+  return picked.length ? picked : row.windows.slice(0, 2)
+}

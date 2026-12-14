@@ -179,7 +179,7 @@ import { ensureDaemon, selectBackupExportPath, writeBackupExport, fetchSnapshot,
 import { hydrateCorners } from './corners'
 import { hydrateActiveThemePack, hydrateThemePacks } from './themePacks'
 import { hydrateMotion } from './motionPrefs'
-import { hydrateThinkingLoaders } from './thinkingPrefs'
+import { hydrateThinkingLoaderPool, hydrateThinkingLoaders } from './thinkingPrefs'
 import { formatBytes, messageOf } from './appText'
 
 // Screens opened from a menu load on first use, keeping them out of the start-up bundle;
@@ -370,6 +370,7 @@ export function App() {
     else if (key === 'appearance.themePack') hydrateActiveThemePack(value)
     else if (key === 'appearance.motion') hydrateMotion(value)
     else if (key === 'appearance.thinkingLoaders') hydrateThinkingLoaders(value)
+    else if (key === 'appearance.thinkingLoaderPool') hydrateThinkingLoaderPool(value)
     else if (key === ICON_PACK_KEY || key === ICON_PACK_NAV_KEY) hydrateIconPack(key, value)
     else if (key === 'appearance.headingFont') { try { localStorage.setItem('retinue.headingFont', typeof value === 'string' ? value : '') } catch {}; void applyHeadingFont(typeof value === 'string' ? value : '') }
     else if (key === 'appearance.theme' || key === 'appearance.textSize') {
@@ -696,7 +697,7 @@ export function App() {
     void rpc<Record<string, unknown>>('settings.get').then((result) => {
       const values = result.settings && typeof result.settings === 'object' ? result.settings as Record<string, unknown> : result
       if (!active) return
-      for (const key of [SHOW_THINKING_SETTING, 'appearance.style', 'appearance.accent', 'appearance.density', 'appearance.corners', 'appearance.themes', 'appearance.themePack', 'appearance.motion', 'appearance.thinkingLoaders', ICON_PACK_KEY, ICON_PACK_NAV_KEY, 'appearance.headingFont', 'appearance.font', 'appearance.monoFont', 'appearance.theme', 'appearance.textSize', 'hints.seen', 'onboarding.tour', 'claude.enableWorkflows', 'automations.paused', 'power.keepAwake', 'speech.engine', 'speech.cloud.consent', 'composer.sendShortcut', 'shortcuts.bindings', 'experimental.retinue', 'experimental.usageBar', 'experimental.usageTips', 'experimental.usageTipDismissals', 'experimental.activityDetails', 'experimental.runtimeLogos', ...EXPERIMENTS.map(({ name }) => `experimental.${name}`), 'companion.pinnedBlobs', 'speech.enabled', 'speech.model', FOLLOW_UP_SETTING, BUSY_SEND_SETTING, 'exec_gate.codex.steer']) applyWindowSetting(key, values[key])
+      for (const key of [SHOW_THINKING_SETTING, 'appearance.style', 'appearance.accent', 'appearance.density', 'appearance.corners', 'appearance.themes', 'appearance.themePack', 'appearance.motion', 'appearance.thinkingLoaders', 'appearance.thinkingLoaderPool', ICON_PACK_KEY, ICON_PACK_NAV_KEY, 'appearance.headingFont', 'appearance.font', 'appearance.monoFont', 'appearance.theme', 'appearance.textSize', 'hints.seen', 'onboarding.tour', 'claude.enableWorkflows', 'automations.paused', 'power.keepAwake', 'speech.engine', 'speech.cloud.consent', 'composer.sendShortcut', 'shortcuts.bindings', 'experimental.retinue', 'experimental.usageBar', 'experimental.usageTips', 'experimental.usageTipDismissals', 'experimental.activityDetails', 'experimental.runtimeLogos', ...EXPERIMENTS.map(({ name }) => `experimental.${name}`), 'companion.pinnedBlobs', 'speech.enabled', 'speech.model', FOLLOW_UP_SETTING, BUSY_SEND_SETTING, 'exec_gate.codex.steer']) applyWindowSetting(key, values[key])
       if (modelVisibilityRevision.current === visibilityRevision) applyHiddenModels(values[HIDDEN_MODELS_SETTING])
       setWindowSettingsLoaded(true)
     }).catch(() => undefined)
@@ -3798,7 +3799,7 @@ ${fileReferenceText(sentFile)}` : typed
           {sideSession?.link?.subbot === true ? <SubbotComposer sessionId={sideSession.id} name={agents.find((agent) => agent.id === sideSession.agentId)?.name ?? 'this helper'} onClose={closeSideConversation} /> : sideSession ? <div className="side-close"><button type="button" className="secondary-button" onClick={closeSideConversation}>Close chat</button></div> : selectedSession?.imported?.readOnly ? <ImportedBar session={selectedSession} agents={agents} providerOf={(agent) => runtimes.find((runtime) => runtime.id === agent.runtimeId)?.provider ?? null} onContinued={(result, agent) => continueImported(result, agent)} /> : selectedSession?.link?.movedTo ? <Suspense fallback={<div className="moved-bar" aria-busy="true" />}><MovedBar sessionId={selectedSession.id} movedTo={selectedSession.link.movedTo} machines={machines} onMoved={() => { void refresh(); void reloadMachines() }} /></Suspense> : <div className="composer-wrap">
             {ownerGrants.filter((grant) => grant.sessionId === selectedSession?.id).map((grant) => <OwnerComputerBar key={grant.sessionId} grant={grant} name={agents.find((agent) => agent.id === grant.agentId)?.name ?? agentName} />)}
             {/* Issue #14: always mounted and never moved; showing or hiding is opacity only, and a click jumps straight to the latest message. */}
-            <button type="button" className={`jump-latest${farFromBottom ? ' is-shown' : ''}`} aria-hidden={!farFromBottom} tabIndex={farFromBottom ? 0 : -1} aria-label="Back to the latest message" title="Back to the latest message" onClick={() => { const node = messageListRef.current; if (!node) return; stickToBottom.current = true; node.scrollTop = node.scrollHeight; setFarFromBottom(false) }}><ArrowDown size={15} aria-hidden="true" /></button>
+            <button type="button" className={`jump-latest${farFromBottom ? ' is-shown' : ''}`} aria-hidden={!farFromBottom} tabIndex={farFromBottom ? 0 : -1} title="Back to the latest message" onClick={() => { const node = messageListRef.current; if (!node) return; stickToBottom.current = true; node.scrollTop = node.scrollHeight; setFarFromBottom(false) }}><span>Jump to latest</span><ArrowDown size={14} aria-hidden="true" /></button>
             {planPinned && latestPlan && <PinnedPlan plan={latestPlan.plan} />}
             {usageTip && <UsageTip tip={usageTip} onDismiss={() => dismissUsageTip(usageTip)} onViewUsage={() => showUsage()} />}
             <div data-tour="composer" className={`composer-box ${composerDropActive ? 'drop-active' : ''}`} onDragOver={(event) => { if (!imagesSupported || !Array.from(event.dataTransfer.items).some((item) => item.kind === 'file')) return; event.preventDefault(); setComposerDropActive(true) }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setComposerDropActive(false) }} onDrop={(event) => { setComposerDropActive(false); if (!imagesSupported) return; const files = Array.from(event.dataTransfer.files); if (!files.length) return; event.preventDefault(); addAttachments(files) }}>

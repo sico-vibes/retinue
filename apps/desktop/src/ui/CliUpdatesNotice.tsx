@@ -11,7 +11,7 @@
 // `runtime.install.*`); the shell owns the app update. This only shows what they report.
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, ChevronDown, RotateCw, TriangleAlert, X } from 'lucide-react'
+import { Check, ChevronDown, RotateCw, Settings, TriangleAlert, X } from 'lucide-react'
 import { listenForDaemonEvents, rpc } from '../tauri'
 import { useDialogAccessibility } from './dialogFocus'
 import { useUpdatePhase, UpdateBar, useCompactUpdateBadge, type UpdateOutcome, UPDATED_NOTICE_MS } from './updatePhase'
@@ -32,6 +32,8 @@ export interface CliUpdate {
   blocked: null | 'running_turn' | 'needs_consent' | 'no_source' | 'unsupported' | string
   /** Why a blocked row cannot update here, in the daemon's own sentence. */
   reason?: string | null
+  /** The download host a first update from would be allowed for, when that OK is all that is missing. */
+  consentHost?: string | null
 }
 
 interface CliUpdatesReply { checkedAt: string | null; updates: CliUpdate[] }
@@ -68,7 +70,7 @@ function writeDismissed(value: string) { try { localStorage.setItem(CLI_UPDATES_
 
 export function blockedReason(update: Pick<CliUpdate, 'blocked' | 'displayName'> & { reason?: string | null }): string | null {
   if (update.blocked === 'running_turn') return update.reason || 'Waits for its current turn'
-  if (update.blocked === 'needs_consent') return update.reason || 'Needs your OK once: Review'
+  if (update.blocked === 'needs_consent') return update.reason || 'First update from this source asks once'
   // The daemon's own sentence says why (a system-wide copy, a WinGet copy, an installer it cannot name).
   if (update.blocked === 'unsupported') return update.reason || 'Retinue cannot update this copy'
   if (update.blocked === 'no_source') return update.reason || 'Update it from its own site'
@@ -79,9 +81,15 @@ export function blockedReason(update: Pick<CliUpdate, 'blocked' | 'displayName'>
 /** Whether "Update all" will run it now: an update the daemon will skip is not counted. */
 export const installable = (update: Pick<CliUpdate, 'canUpdate' | 'blocked'>) => update.canUpdate && !update.blocked
 
+/** Ready but for the owner's one-time OK for its download host, which Update all now asks for in place (owner, 13 December 2026). */
+export const needsHostOk = (update: Pick<CliUpdate, 'canUpdate' | 'blocked'>) => update.canUpdate && update.blocked === 'needs_consent'
+
+/** Anything Update all can start: ready now, or ready once the owner allows its host. */
+export const runnable = (update: Pick<CliUpdate, 'canUpdate' | 'blocked'>) => installable(update) || needsHostOk(update)
+
 /** The main button's words: never a bare number (owner, 4 December 2026: "don't know why it shows that number 1"). */
 export function updateButtonLabel(updates: readonly Pick<CliUpdate, 'canUpdate' | 'blocked' | 'displayName'>[]): string {
-  const ready = updates.filter(installable)
+  const ready = updates.filter(runnable)
   if (ready.length === 0 || ready.length === updates.length) return 'Update all'
   if (ready.length === 1) return `Update ${ready[0].displayName}`
   return `Update ${ready.length} agents`
@@ -153,6 +161,7 @@ function CliUpdatesPopover({
   onDismiss,
   onUpdateOne,
   onUpdateAll,
+  onUpdateWithOk,
   onOpenAgents,
   onOpenUpdates,
   onAppAsk,
@@ -171,6 +180,7 @@ function CliUpdatesPopover({
   onDismiss: () => void
   onUpdateOne: (update: CliUpdate) => void
   onUpdateAll: () => void
+  onUpdateWithOk: (rows: CliUpdate[]) => void
   onOpenAgents: () => void
   onOpenUpdates?: () => void
   onAppAsk: () => void
@@ -191,7 +201,13 @@ function CliUpdatesPopover({
   }, [ref, triggerRef, close])
 
   const ready = updates.filter(installable)
-  const needsOk = updates.some((update) => update.blocked === 'needs_consent')
+  const waitingOk = updates.filter(needsHostOk)
+  // The one-time OK for new download hosts, asked in place: which rows it covers while it is open.
+  const [asking, setAsking] = useState<CliUpdate[] | null>(null)
+  const start = (rows: CliUpdate[]) => {
+    if (rows.some(needsHostOk)) { setAsking(rows); return }
+    if (rows.length === 1) onUpdateOne(rows[0]); else onUpdateAll()
+  }
   const openAgents = () => { onClose(); onOpenAgents() }
   const appVisible = appEnabled && (appPhase.phase === 'downloading' || appPhase.phase === 'ready' || appPhase.phase === 'installing' || appPhase.phase === 'error')
   const canDismiss = updates.length > 0 && !running && !appVisible
@@ -234,8 +250,8 @@ function CliUpdatesPopover({
           const run = runs[update.provider]
           const percent = run?.phase === 'downloading' && run.bytesTotal ? Math.min(100, Math.floor(((run.bytesDone ?? 0) / run.bytesTotal) * 100)) : null
           const active = !!run && isActivePhase(run.phase)
-          const canRunOne = installable(update)
-          const reason = !run ? blockedReason(update) : null
+          const canRunOne = runnable(update)
+          const reason = !run && !needsHostOk(update) ? blockedReason(update) : null
           return <li key={update.provider} data-cli-update={update.provider}>
             <div className="cli-updates-row-main">
               <ProviderLogo provider={update.provider} size={15} />
@@ -249,14 +265,12 @@ function CliUpdatesPopover({
                   : run?.phase === 'done'
                     ? <span className="cli-updates-run is-done"><Check size={12} aria-hidden="true" />{update.latestVersion}</span>
                     : run?.phase === 'failed'
-                      ? <span className="cli-updates-row-failed"><span className="cli-updates-run is-failed"><TriangleAlert size={12} aria-hidden="true" />Failed</span>{canRunOne && <button type="button" className="ghost-button small cli-updates-row-btn" data-cli-update-one={update.provider} aria-label={`Retry updating ${update.displayName}`} disabled={running} onClick={() => onUpdateOne(update)}>Retry</button>}</span>
+                      ? <span className="cli-updates-row-failed"><span className="cli-updates-run is-failed"><TriangleAlert size={12} aria-hidden="true" />Failed</span>{canRunOne && <button type="button" className="ghost-button small cli-updates-row-btn" data-cli-update-one={update.provider} aria-label={`Retry updating ${update.displayName}`} disabled={running} onClick={() => start([update])}>Retry</button>}</span>
                       : run?.phase === 'skipped'
                         ? <span className="cli-updates-run" title={skippedSentence(run.reason ?? '')}>{skippedWords(run.reason)}</span>
                         : canRunOne
-                          ? <button type="button" className="secondary-button small cli-updates-row-btn" data-cli-update-one={update.provider} aria-label={`Update ${update.displayName}`} disabled={running} onClick={() => onUpdateOne(update)}>Update</button>
-                          : update.blocked === 'needs_consent'
-                            ? <button type="button" className="ghost-button small cli-updates-row-btn" data-cli-updates-review-row={update.provider} onClick={openAgents}>Review</button>
-                            : null}
+                          ? <button type="button" className="secondary-button small cli-updates-row-btn" data-cli-update-one={update.provider} aria-label={`Update ${update.displayName}`} disabled={running || asking !== null} onClick={() => start([update])}>Update</button>
+                          : null}
               </div>
             </div>
             {reason && <small className="cli-updates-note" title={update.reason ?? undefined}>{reason}</small>}
@@ -266,17 +280,18 @@ function CliUpdatesPopover({
         })}
       </ul>
       {finish && <p className="cli-updates-finish-line" role="status">{finish}</p>}
-      <footer className="cli-updates-footer">
-        <div className="cli-updates-links">
-          {updates.length > 0 && <button type="button" className="cli-updates-settings-link" data-cli-updates-settings onClick={openAgents}>Settings → Agents</button>}
-          {onOpenUpdates && <button type="button" className="cli-updates-settings-link" data-cli-updates-app-settings onClick={() => { onClose(); onOpenUpdates() }}>Settings → Updates</button>}
+      {asking && <div className="cli-updates-consent" role="group" aria-label="Allow new download sources" data-cli-updates-consent>
+        <p>First update from {asking.filter(needsHostOk).length === 1 ? 'this source' : 'these sources'}. Retinue downloads each agent's own installer from:</p>
+        <ul>{asking.filter(needsHostOk).map((update) => <li key={update.provider}><ProviderLogo provider={update.provider} size={13} /><span>{update.displayName}</span><code>{update.consentHost ?? 'its publisher'}</code></li>)}</ul>
+        <div className="cli-updates-consent-actions">
+          <button type="button" className="ghost-button small" onClick={() => setAsking(null)}>Cancel</button>
+          <button type="button" className="primary-button small" data-cli-updates-allow data-dialog-initial-focus="" onClick={() => { const rows = asking; setAsking(null); onUpdateWithOk(rows) }}>Allow and update</button>
         </div>
+      </div>}
+      <footer className="cli-updates-footer">
+        <button type="button" className="cli-updates-gear" data-cli-updates-settings aria-label={updates.length > 0 ? 'Agent settings' : 'Update settings'} title={updates.length > 0 ? 'Agent settings' : 'Update settings'} onClick={updates.length > 0 || !onOpenUpdates ? openAgents : () => { onClose(); onOpenUpdates() }}><Settings size={14} aria-hidden="true" /></button>
         <div className="cli-updates-actions">
-          {updates.length > 0 && <>
-            {/* Nothing runs yet, but one asks for the owner's OK: Review is the main action then. */}
-            {needsOk && !running && <button type="button" className={ready.length === 0 ? 'primary-button small' : 'ghost-button small'} data-cli-updates-review data-dialog-initial-focus={ready.length === 0 ? '' : undefined} onClick={openAgents}>Review</button>}
-            {(ready.length > 0 || running || !needsOk) && <button type="button" className="primary-button small" data-cli-updates-all data-dialog-initial-focus={ready.length > 0 ? '' : undefined} disabled={running || ready.length === 0} onClick={onUpdateAll}>{running ? 'Updating…' : updateButtonLabel(updates)}</button>}
-          </>}
+          {updates.length > 0 && <button type="button" className="primary-button small" data-cli-updates-all data-dialog-initial-focus={ready.length + waitingOk.length > 0 && !asking ? '' : undefined} disabled={running || asking !== null || ready.length + waitingOk.length === 0} onClick={() => start(updates.filter(runnable))}>{running ? 'Updating…' : updateButtonLabel(updates)}</button>}
         </div>
       </footer>
     </section>
@@ -385,6 +400,39 @@ export function UpdatePill({ onOpenAgents, onOpenUpdates, appEnabled = true, aff
     setFinish(null)
     setFinishFailed(false)
     setRuns((current) => ({ ...current, [update.provider]: { phase: 'queued' } }))
+    await startOne(update)
+  }
+
+  // The owner allowed the new hosts in the popover: each of those starts with its own confirmed install
+  // (which records the host), one after another, and the rows that were ready already go through Update all.
+  const updateWithOk = async (rows: CliUpdate[]) => {
+    if (runningRef.current) return
+    const allowed = rows.filter(needsHostOk)
+    const ready = rows.filter(installable)
+    if (allowed.length + ready.length === 0) return
+    runningRef.current = true
+    namesRef.current = Object.fromEntries(updates.map((update) => [update.provider, update.displayName]))
+    batchRef.current = new Set([...allowed, ...ready].map((update) => update.provider))
+    setRunning(true)
+    setFinish(null)
+    setFinishFailed(false)
+    setRuns(Object.fromEntries([...allowed, ...ready].map((update) => [update.provider, { phase: 'queued' } as RowRun])))
+    for (const update of allowed) await startOne(update)
+    if (ready.length === 0) return
+    try {
+      const reply = await rpc<InstallAllReply>('runtime.updates.installAll', { confirm: true })
+      setRuns((current) => {
+        const next = { ...current }
+        for (const skip of reply?.skipped ?? []) if (ready.some((update) => update.provider === skip.provider)) next[skip.provider] = { phase: 'skipped', reason: skip.reason }
+        return next
+      })
+    } catch (reason) {
+      const detail = reason instanceof Error && reason.message ? reason.message : 'The update could not be started. Try again.'
+      setRuns((current) => ({ ...current, ...Object.fromEntries(ready.map((update) => [update.provider, { phase: 'failed', reason: detail } as RowRun])) }))
+    }
+  }
+
+  const startOne = async (update: CliUpdate) => {
     try {
       const planned = await rpc<InstallPlanReply>('runtime.install.plan', { provider: update.provider })
       const plan = planned?.plan
@@ -518,6 +566,7 @@ export function UpdatePill({ onOpenAgents, onOpenUpdates, appEnabled = true, aff
       onDismiss={() => { writeDismissed(key); setDismissed(key); setOpen(false); setFinish(null) }}
       onUpdateOne={(update) => void updateOne(update)}
       onUpdateAll={() => void updateAll()}
+      onUpdateWithOk={(rows) => void updateWithOk(rows)}
       onOpenAgents={onOpenAgents}
       onOpenUpdates={onOpenUpdates}
       onAppAsk={() => { setOpen(false); setAppAsking(true) }}

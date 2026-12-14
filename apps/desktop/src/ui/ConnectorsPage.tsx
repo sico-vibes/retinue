@@ -14,6 +14,7 @@ import './connectors.css'
 import { EmptyState } from './EmptyState'
 import { ServiceLogo } from './ServiceLogo'
 import { reasonText } from './errorCopy'
+import { LoadingBlock } from './Skeleton'
 
 export type Connector = { id: string; name: string; url: string; auth: 'none' | 'token' | 'oauth'; enabled: boolean; status: 'ok' | 'error' | 'unchecked'; detail: string | null; toolCount: number | null; unattended: 'off' | 'readOnly'; lastCheckedAt: string | null }
 export type ConnectorTool = { name: string; title: string | null; description: string; readOnly: boolean | null; rule: 'ask' | 'allow' | 'deny' }
@@ -83,7 +84,7 @@ function ToolList({ connector }: { connector: Connector }) {
     setTools((list) => (list ?? []).map((item) => item.name === tool.name ? { ...item, rule } : item))
     void rpc('connector.tool.rule', { id: connector.id, tool: tool.name, rule }).catch((reason) => { setProblem(reasonText(reason, 'That rule could not be saved.')); setTools((list) => (list ?? []).map((item) => item.name === tool.name ? tool : item)) })
   }
-  if (tools === null) return <p className="connector-tools-note">Loading tools…</p>
+  if (tools === null) return <LoadingBlock label="Loading tools…" lines={2} variant="text" />
   return <div className="connector-tools">
     {problem && <p className="new-project-error" role="alert">{problem}</p>}
     {!tools.length && !problem && <p className="connector-tools-note">This server offers no tools.</p>}
@@ -176,7 +177,7 @@ export function ConnectorsPage() {
     <p className="settings-intro">Connect apps your employees can use, like Linear, Notion or GitHub. Retinue calls them for the employee and keeps the tokens, and you choose which tools need your approval.</p>
     {problem && <p className="new-project-error" role="alert">{problem}</p>}
     <SettingsGroup title="Connected" action={!adding && <button type="button" className="secondary-button small connector-add" onClick={() => setAdding({ preset: null })}><Plus size={13} aria-hidden="true" />Add a server</button>}>
-      {state === null && <p className="settings-empty">Loading…</p>}
+      {state === null && <LoadingBlock label="Loading connectors…" lines={3} />}
       {state !== null && !state.connectors.length && !adding && <EmptyState icon={Plug}>Nothing connected yet. Pick an app below or add any MCP server.</EmptyState>}
       {state?.connectors.map((connector) => <ConnectorRow key={connector.id} connector={connector} busy={busy} run={run} signIn={signIns[connector.id] ?? null} />)}
       {adding && <AddForm key={adding.preset?.id ?? 'custom'} preset={adding.preset} busy={busy} onCancel={() => setAdding(null)} onAdd={(body) => {

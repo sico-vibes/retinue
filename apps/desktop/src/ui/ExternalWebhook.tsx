@@ -75,7 +75,7 @@ export function ExternalWebhook({ connected }: { connected: boolean }) {
   return <>
     <SettingsGroup title="Send task lists to a dashboard">
       <SettingsRow label="Send task-list changes" hint="Retinue posts each employee's task list when it changes, and when a turn starts or ends, to the address below. Never message text, tool output, paths or thinking.">
-        <button type="button" className={`toggle ${status.enabled ? 'on' : ''}`} role="switch" aria-label="Send task-list changes to a dashboard" aria-checked={status.enabled} disabled={!connected || busy || (!status.enabled && !ready)} title={!status.enabled && !ready ? 'Add the https address and the token first.' : undefined} onClick={() => status.enabled ? void apply('external.webhook.set', { enabled: false }, 'Off. Nothing more is sent.') : setConsent(true)} />
+        <button type="button" className={`toggle ${status.enabled ? 'on' : ''}`} role="switch" aria-label="Send task-list changes to a dashboard" aria-checked={status.enabled} disabled={!connected || busy || (!status.enabled && !ready)} title={!status.enabled && !ready ? 'Add the https address and the token first.' : undefined} onClick={() => status.enabled ? void apply('external.webhook.set', { enabled: false }, 'Off. Nothing more is sent.') : setConsent(true)}><i aria-hidden="true" /></button>
       </SettingsRow>
       <SettingsRow stacked label="Address" hint="An https address your dashboard listens on.">
         <input className="text-input" type="url" inputMode="url" spellCheck={false} autoComplete="off" placeholder="https://dashboard.example.com/retinue" value={url} disabled={busy} onChange={(event) => setUrl(event.target.value)} aria-label="Webhook address" />

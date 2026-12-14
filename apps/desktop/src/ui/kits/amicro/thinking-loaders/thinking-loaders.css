@@ -1,96 +1,106 @@
-/* Ten thinking loaders, adapted from Amicro (MIT; see LICENSE.md). Each mark is drawn at 14px so it
-   fits the status pill's 14px slot and sits on the 24px chip's line. Ink is currentColor, so the
-   wrapper's text colour wins; every animation stops under reduced motion and holds a lit pose. */
-.dm-tl { width: 14px; height: 14px; flex: none; display: inline-grid; place-items: center; color: currentColor; vertical-align: middle; }
-.dm-tl i { display: block; background: currentColor; border-radius: 50%; animation-iteration-count: infinite; animation-timing-function: ease-in-out; }
+/* Ten thinking loaders, ported from Amicro (MIT; see LICENSE.md): registry/ui/loading/*.tsx.
+   Each mark is drawn at Amicro's own size, gaps and timing (its Tailwind classes, in px), then the
+   whole drawing is scaled as one piece to the slot. Drawing at 14px directly (the first port, 11
+   December 2026) rounded 2-3px dots to square pixels and broke the ring; the owner asked for the
+   library's own loaders (13 December 2026). `--dm-tl-size` (unitless px, default 14) sets the slot;
+   `--dm-tl-n` is a mark's native box, its largest side including its motion. Ink is currentColor,
+   Amicro's dark-mode white. Under reduced motion every mark holds a lit pose. */
+.dm-tl { --dm-tl-size: 14; position: relative; width: calc(var(--dm-tl-size) * 1px); height: calc(var(--dm-tl-size) * 1px); flex: none; display: inline-block; color: currentColor; vertical-align: middle; }
+.dm-tl-art { position: absolute; left: 50%; top: 50%; display: flex; align-items: center; transform: translate(-50%, -50%) scale(calc(var(--dm-tl-size) / var(--dm-tl-n, 48))); transform-origin: center; }
+.dm-tl-art i { display: block; flex: none; background: currentColor; border-radius: 9999px; animation-iteration-count: infinite; animation-timing-function: ease-in-out; }
 
-/* Pulse dots: three dots take turns brightening. */
-.dm-tl-pulse { grid-auto-flow: column; gap: 1.5px; }
-.dm-tl-pulse i { width: 3px; height: 3px; animation-name: dm-tl-pulse; animation-duration: 1.4s; }
-.dm-tl-pulse i:nth-child(2) { animation-delay: .2s; }
-.dm-tl-pulse i:nth-child(3) { animation-delay: .4s; }
-@keyframes dm-tl-pulse { 0%, 100% { opacity: .2; } 40%, 60% { opacity: 1; } }
+/* Pulse Dots: flex space-x-1.5; w-2.5 h-2.5; opacity [.2, 1, .2], 1.4s, delay i * .2. */
+.dm-tl-pulse { --dm-tl-n: 42; }
+.dm-tl-pulse .dm-tl-art { gap: 6px; }
+.dm-tl-pulse i { width: 10px; height: 10px; animation-name: dm-tl-pulse; animation-duration: 1.4s; }
+@keyframes dm-tl-pulse { 0%, 100% { opacity: .2; } 50% { opacity: 1; } }
 
-/* Wave dots: five dots rise and fall in a run. */
-.dm-tl-wave { grid-auto-flow: column; gap: 1px; }
-.dm-tl-wave i { width: 2px; height: 2px; animation-name: dm-tl-wave; animation-duration: 1s; }
+/* Wave Dots: flex space-x-1.5 h-6; w-2 h-2; y [4, -4, 4], 1s, delay i * .15. */
+.dm-tl-wave { --dm-tl-n: 64; }
+.dm-tl-wave .dm-tl-art { gap: 6px; height: 24px; }
+.dm-tl-wave i { width: 8px; height: 8px; animation-name: dm-tl-wave; animation-duration: 1s; }
+@keyframes dm-tl-wave { 0%, 100% { transform: translateY(4px); } 50% { transform: translateY(-4px); } }
+
+/* Bounce Dots: flex space-x-1.5; w-2.5 h-2.5; y [0, -8, 0], .6s, delay i * .1. */
+.dm-tl-bounce { --dm-tl-n: 42; }
+.dm-tl-bounce .dm-tl-art { gap: 6px; height: 26px; align-items: flex-end; padding-bottom: 8px; box-sizing: border-box; }
+.dm-tl-bounce i { width: 10px; height: 10px; animation-name: dm-tl-bounce; animation-duration: .6s; }
+@keyframes dm-tl-bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-8px); } }
+
+/* Bar Cascade: flex space-x-1 items-center h-8; w-1.5 rounded-full; height [8, 24, 8]px, 1s, delay i * .1. */
+.dm-tl-bars { --dm-tl-n: 46; }
+.dm-tl-bars .dm-tl-art { gap: 4px; height: 32px; }
+.dm-tl-bars i { width: 6px; height: 24px; transform: scaleY(.3333); animation-name: dm-tl-bar; animation-duration: 1s; }
+/* scaleY, not height: animating height re-lays out the line every frame (Retinue, 14 December 2026). */
+@keyframes dm-tl-bar { 0%, 100% { transform: scaleY(.3333); } 50% { transform: none; } }
+
+/* Bouncing Lines: flex-col space-y-1.5 w-8; h-1.5 origin-left; scaleX [.3, 1, .3], 1s, delay i * .2. */
+.dm-tl-lines { --dm-tl-n: 32; }
+.dm-tl-lines .dm-tl-art { flex-direction: column; align-items: stretch; gap: 6px; width: 32px; }
+.dm-tl-lines i { width: 100%; height: 6px; transform-origin: left center; animation-name: dm-tl-line; animation-duration: 1s; }
+@keyframes dm-tl-line { 0%, 100% { transform: scaleX(.3); } 50% { transform: scaleX(1); } }
+
+/* Dots Ring: relative w-12 h-12; eight w-2 h-2 dots at the top, origin 4px 24px, rotate i * 45;
+   scale [1, .5, 1] and opacity [1, .3, 1], 1.5s, delay i * .15. */
+.dm-tl-ring { --dm-tl-n: 48; }
+.dm-tl-ring .dm-tl-art { display: block; width: 48px; height: 48px; }
+.dm-tl-ring i { position: absolute; top: 0; left: 50%; width: 8px; height: 8px; margin-left: -4px; transform-origin: 4px 24px; transform: rotate(var(--r)); animation-name: dm-tl-ring; animation-duration: 1.5s; }
+.dm-tl-ring i:nth-child(1) { --r: 0deg; }
+.dm-tl-ring i:nth-child(2) { --r: 45deg; animation-delay: .15s; }
+.dm-tl-ring i:nth-child(3) { --r: 90deg; animation-delay: .3s; }
+.dm-tl-ring i:nth-child(4) { --r: 135deg; animation-delay: .45s; }
+.dm-tl-ring i:nth-child(5) { --r: 180deg; animation-delay: .6s; }
+.dm-tl-ring i:nth-child(6) { --r: 225deg; animation-delay: .75s; }
+.dm-tl-ring i:nth-child(7) { --r: 270deg; animation-delay: .9s; }
+.dm-tl-ring i:nth-child(8) { --r: 315deg; animation-delay: 1.05s; }
+@keyframes dm-tl-ring { 0%, 100% { transform: rotate(var(--r)) scale(1); opacity: 1; } 50% { transform: rotate(var(--r)) scale(.5); opacity: .3; } }
+
+/* Grid Dots: grid-cols-3 gap-1.5; w-2.5 h-2.5; scale [1, .5, 1] and opacity [1, .3, 1], 1.5s,
+   delay (column + row) * .2. */
+.dm-tl-grid { --dm-tl-n: 42; }
+.dm-tl-grid .dm-tl-art { display: grid; grid-template-columns: repeat(3, 10px); gap: 6px; }
+.dm-tl-grid i { width: 10px; height: 10px; animation-name: dm-tl-grid; animation-duration: 1.5s; }
+.dm-tl-grid i:nth-child(2), .dm-tl-grid i:nth-child(4) { animation-delay: .2s; }
+.dm-tl-grid i:nth-child(3), .dm-tl-grid i:nth-child(5), .dm-tl-grid i:nth-child(7) { animation-delay: .4s; }
+.dm-tl-grid i:nth-child(6), .dm-tl-grid i:nth-child(8) { animation-delay: .6s; }
+.dm-tl-grid i:nth-child(9) { animation-delay: .8s; }
+@keyframes dm-tl-grid { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(.5); opacity: .3; } }
+
+/* Ring Sweep: w-10 h-10, a 3px track (zinc-800 on dark) with a bright top arc; rotate 360, 1s linear. */
+.dm-tl-sweep { --dm-tl-n: 40; }
+.dm-tl-sweep i { width: 40px; height: 40px; box-sizing: border-box; background: none; border: 3px solid color-mix(in srgb, currentColor 18%, transparent); border-top-color: currentColor; animation: dm-tl-spin 1s linear infinite; }
+@keyframes dm-tl-spin { to { transform: rotate(360deg); } }
+
+/* Breathe Ring: w-10 h-10 border (zinc-700 on dark); scale [.8, 1.1, .8] and border-width [6, 2, 6], 3s. */
+.dm-tl-breathe { --dm-tl-n: 44; }
+.dm-tl-breathe i { width: 40px; height: 40px; box-sizing: border-box; background: none; border: 4px solid color-mix(in srgb, currentColor 55%, transparent); animation: dm-tl-breathe 3s ease-in-out infinite; }
+/* The border no longer thins (an animated border-width repaints every frame); the ring fades as it grows instead. */
+@keyframes dm-tl-breathe { 0%, 100% { transform: scale(.8); opacity: 1; } 50% { transform: scale(1.1); opacity: .55; } }
+
+/* Pulsating Dots: flex space-x-2; w-3 h-3; scale [1, 1.5, 1] and opacity [.5, 1, .5], 1.2s, delay i * .2. */
+.dm-tl-pulsate { --dm-tl-n: 58; }
+.dm-tl-pulsate .dm-tl-art { gap: 8px; }
+.dm-tl-pulsate i { width: 12px; height: 12px; animation-name: dm-tl-pulsate; animation-duration: 1.2s; }
+@keyframes dm-tl-pulsate { 0%, 100% { transform: scale(1); opacity: .5; } 50% { transform: scale(1.5); opacity: 1; } }
+
+/* The delays Amicro gives by index (i * step), for the row marks. */
+.dm-tl-pulse i:nth-child(2), .dm-tl-lines i:nth-child(2), .dm-tl-pulsate i:nth-child(2) { animation-delay: .2s; }
+.dm-tl-pulse i:nth-child(3), .dm-tl-lines i:nth-child(3), .dm-tl-pulsate i:nth-child(3) { animation-delay: .4s; }
+.dm-tl-bounce i:nth-child(2), .dm-tl-bars i:nth-child(2) { animation-delay: .1s; }
+.dm-tl-bounce i:nth-child(3), .dm-tl-bars i:nth-child(3) { animation-delay: .2s; }
+.dm-tl-bars i:nth-child(4) { animation-delay: .3s; }
+.dm-tl-bars i:nth-child(5) { animation-delay: .4s; }
 .dm-tl-wave i:nth-child(2) { animation-delay: .15s; }
 .dm-tl-wave i:nth-child(3) { animation-delay: .3s; }
 .dm-tl-wave i:nth-child(4) { animation-delay: .45s; }
 .dm-tl-wave i:nth-child(5) { animation-delay: .6s; }
-@keyframes dm-tl-wave { 0%, 100% { transform: translateY(2px); opacity: .5; } 50% { transform: translateY(-2px); opacity: 1; } }
 
-/* Bounce dots: three dots hop, the next starting as the last lands. The first marks the noun's beat. */
-.dm-tl-bounce { grid-auto-flow: column; gap: 1.5px; }
-.dm-tl-bounce i { width: 3px; height: 3px; animation-name: dm-tl-bounce; animation-duration: .6s; }
-.dm-tl-bounce i:nth-child(2) { animation-delay: .1s; }
-.dm-tl-bounce i:nth-child(3) { animation-delay: .2s; }
-@keyframes dm-tl-bounce { 0%, 100% { transform: translateY(0); opacity: .55; } 50% { transform: translateY(-3px); opacity: 1; } }
-
-/* Bar cascade: five thin bars grow and shrink in a run, as a tool's steps would. */
-.dm-tl-bars { grid-auto-flow: column; align-items: center; gap: 1px; }
-.dm-tl-bars i { width: 1.5px; height: 8px; transform-origin: center; animation-name: dm-tl-bar; animation-duration: 1s; }
-.dm-tl-bars i:nth-child(2) { animation-delay: .1s; }
-.dm-tl-bars i:nth-child(3) { animation-delay: .2s; }
-.dm-tl-bars i:nth-child(4) { animation-delay: .3s; }
-.dm-tl-bars i:nth-child(5) { animation-delay: .4s; }
-/* scaleY, not height: height re-lays out the line every frame. */
-@keyframes dm-tl-bar { 0%, 100% { transform: scaleY(.375); opacity: .5; } 50% { transform: none; opacity: 1; } }
-
-/* Bouncing lines: three lines stretch from their left edge, one after another. Reading, not writing. */
-.dm-tl-lines { grid-template-rows: repeat(3, 1.5px); align-content: center; gap: 1.5px; }
-.dm-tl-lines i { width: 12px; height: 1.5px; transform-origin: left center; animation-name: dm-tl-line; animation-duration: 1s; }
-.dm-tl-lines i:nth-child(2) { animation-delay: .2s; }
-.dm-tl-lines i:nth-child(3) { animation-delay: .4s; }
-@keyframes dm-tl-line { 0%, 100% { transform: scaleX(.3); opacity: .45; } 50% { transform: scaleX(1); opacity: 1; } }
-
-/* Dots ring: eight dots round a circle light in turn. Searching needs no spinning arrow. */
-.dm-tl-ring { position: relative; }
-.dm-tl-ring i { position: absolute; width: 2px; height: 2px; left: 6px; top: 6px; animation-name: dm-tl-ring; animation-duration: 1.5s; }
-.dm-tl-ring i:nth-child(1) { transform: rotate(0deg) translateY(-5px); animation-delay: 0s; }
-.dm-tl-ring i:nth-child(2) { transform: rotate(45deg) translateY(-5px); animation-delay: .15s; }
-.dm-tl-ring i:nth-child(3) { transform: rotate(90deg) translateY(-5px); animation-delay: .3s; }
-.dm-tl-ring i:nth-child(4) { transform: rotate(135deg) translateY(-5px); animation-delay: .45s; }
-.dm-tl-ring i:nth-child(5) { transform: rotate(180deg) translateY(-5px); animation-delay: .6s; }
-.dm-tl-ring i:nth-child(6) { transform: rotate(225deg) translateY(-5px); animation-delay: .75s; }
-.dm-tl-ring i:nth-child(7) { transform: rotate(270deg) translateY(-5px); animation-delay: .9s; }
-.dm-tl-ring i:nth-child(8) { transform: rotate(315deg) translateY(-5px); animation-delay: 1.05s; }
-@keyframes dm-tl-ring { 0%, 100% { opacity: .2; } 40%, 60% { opacity: 1; } }
-
-/* Grid dots: a 3 by 3 grid breathes from a corner, for a tool that works through steps. */
-.dm-tl-grid { grid-template-columns: repeat(3, 2.5px); gap: 1px; }
-.dm-tl-grid i { width: 2.5px; height: 2.5px; animation-name: dm-tl-grid; animation-duration: 1.5s; }
-.dm-tl-grid i:nth-child(1) { animation-delay: 0s; }
-.dm-tl-grid i:nth-child(2) { animation-delay: .1s; }
-.dm-tl-grid i:nth-child(3) { animation-delay: .2s; }
-.dm-tl-grid i:nth-child(4) { animation-delay: .1s; }
-.dm-tl-grid i:nth-child(5) { animation-delay: .2s; }
-.dm-tl-grid i:nth-child(6) { animation-delay: .3s; }
-.dm-tl-grid i:nth-child(7) { animation-delay: .2s; }
-.dm-tl-grid i:nth-child(8) { animation-delay: .3s; }
-.dm-tl-grid i:nth-child(9) { animation-delay: .4s; }
-@keyframes dm-tl-grid { 0%, 100% { transform: scale(1); opacity: .35; } 50% { transform: scale(.55); opacity: 1; } }
-
-/* Ring sweep: one ring with a single lit arc. The calmest "still working" mark. */
-.dm-tl-sweep i { width: 12px; height: 12px; border: 1.5px solid currentColor; border-top-color: transparent; background: none; animation: dm-tl-spin 1s linear infinite; }
-@keyframes dm-tl-spin { to { transform: rotate(360deg); } }
-
-/* Breathe ring: a ring swells and settles. For waiting on the owner, where nothing is being computed. */
-.dm-tl-breathe i { width: 10px; height: 10px; border: 2px solid currentColor; background: none; animation: dm-tl-breathe 3s ease-in-out infinite; }
-@keyframes dm-tl-breathe { 0%, 100% { transform: scale(.82); opacity: .55; } 50% { transform: scale(1.1); opacity: 1; } }
-
-/* Pulsating dots: three dots swell together, a quiet "warming up". */
-.dm-tl-pulsate { grid-auto-flow: column; gap: 1.5px; }
-.dm-tl-pulsate i { width: 3px; height: 3px; animation-name: dm-tl-pulsate; animation-duration: 1.2s; }
-.dm-tl-pulsate i:nth-child(2) { animation-delay: .2s; }
-.dm-tl-pulsate i:nth-child(3) { animation-delay: .4s; }
-@keyframes dm-tl-pulsate { 0%, 100% { transform: scale(1); opacity: .5; } 50% { transform: scale(1.45); opacity: 1; } }
-
-/* Reduced motion: no movement; every dot stays lit and the rings keep a full outline. */
+/* Reduced motion: no movement; dots stay lit, bars hold half height, the sweep shows a longer arc. */
 @media (prefers-reduced-motion: reduce) {
-  .dm-tl i { animation: none !important; opacity: .85; }
-  .dm-tl-sweep i, .dm-tl-breathe i { border-top-color: currentColor; }
+  .dm-tl-art i { animation: none !important; opacity: .85; }
+  .dm-tl-sweep i { border-right-color: currentColor; }
+  .dm-tl-bars i { height: 16px; }
 }
-:root[data-motion="reduced"] .dm-tl i { animation: none !important; transition: none !important; opacity: .85; }
-:root[data-motion="reduced"] .dm-tl-sweep i,
-:root[data-motion="reduced"] .dm-tl-breathe i { border-top-color: currentColor; }
+:root[data-motion="reduced"] .dm-tl-art i { animation: none !important; transition: none !important; opacity: .85; }
+:root[data-motion="reduced"] .dm-tl-sweep i { border-right-color: currentColor; }
+:root[data-motion="reduced"] .dm-tl-bars i { height: 16px; }

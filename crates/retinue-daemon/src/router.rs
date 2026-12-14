@@ -961,6 +961,7 @@ async fn dispatch_inner(st: &AppState, method: &str, p: Value) -> Result<Value, 
         }),
         "usage.analytics" => {
             if p.get("projectPath").is_some_and(|value| !value.is_null() && !value.is_string())
+                || p.get("projectId").is_some_and(|value| !value.is_null() && !value.is_string())
                 || p.get("agentId").is_some_and(|value| !value.is_null() && !value.is_string())
             {
                 return Err(derr("invalid_argument", "projectPath and agentId must be strings", StatusCode::BAD_REQUEST));

@@ -72,7 +72,7 @@ import { SettingsPageBanner } from './pageBanners'
 /** The two largest settings screens load when their tab opens; their group keeps its height while it does. */
 const VaultPage = lazy(() => import('./VaultPage').then((module) => ({ default: module.VaultPage })))
 const SkillsPage = lazy(() => import('./SkillsPage').then((module) => ({ default: module.SkillsPage })))
-const settingsPageFallback = <div className="settings-loading" style={{ minHeight: 160 }} aria-busy="true" />
+const settingsPageFallback = <SettingsSkeleton />
 
 export type SettingsPageId = 'General' | 'Appearance' | 'Chat' | 'Speech' | 'Keyboard' | 'Companion' | 'Agents' | 'Accounts' | 'Providers' | 'Manager' | 'Approvals' | 'Memory' | 'Skills' | 'Remote' | 'Machines' | 'Connections' | 'Computer' | 'Secrets' | 'Connectors' | 'Vault' | 'Channels' | 'Web' | 'Updates' | 'Backup' | 'Health' | 'Telemetry' | 'About'
 
@@ -833,7 +833,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
           {!loading && page === 'Appearance' && <>
             <AppearancePage />
             {style !== 'haze' && <SettingsGroup title="Employee list">
-              <SettingsRow label="Coding agent logos" hint={`The logo of the coding agent each ${noun} runs on, beside its name.`}>{pageSwitch('Coding agent logos', runtimeLogos, 'experimental.runtimeLogos', (next) => onRuntimeLogosChange?.(next))}</SettingsRow>
+              <SettingsRow label="Coding agent logos" hint={`The logo of the coding agent each ${noun} runs on, beside its name. A photo that already shows the logo in its corner keeps just that one.`}>{pageSwitch('Coding agent logos', runtimeLogos, 'experimental.runtimeLogos', (next) => onRuntimeLogosChange?.(next))}</SettingsRow>
               {featureRow('sidebarModel')}
             </SettingsGroup>}
           </>}

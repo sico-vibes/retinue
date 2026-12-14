@@ -147,8 +147,9 @@
    The chosen one carries the same ring, set off by a gap, that marks a chosen avatar. */
 .look-card-picker { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 4px 0 6px; }
 .look-card-choice { min-width: 0; display: grid; gap: 8px; justify-items: center; padding: 0; color: var(--text-2); border: 0; background: transparent; font: inherit; font-size: var(--fs-xs); cursor: pointer; }
-.look-card-frame { width: 100%; display: block; padding: 4px; border: 2px solid transparent; border-radius: var(--corner); transition: border-color 120ms ease; }
-.look-card-frame .look-swatch { width: 100%; height: 84px; display: block; }
+/* The ring wraps the swatch at its own radius plus the gap, as the accent ring does (owner, 13 December 2026). */
+.look-card-frame { --swatch-radius: var(--corner); --ring-gap: 6px; width: 100%; display: block; padding: 4px; border: 2px solid transparent; border-radius: calc(var(--swatch-radius) + var(--ring-gap)); transition: border-color 120ms ease; }
+.look-card-frame .look-swatch { width: 100%; height: 84px; display: block; border-radius: var(--swatch-radius); clip-path: inset(0 round var(--swatch-radius)); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .14); }
 .look-card-choice:hover .look-card-frame { border-color: var(--line-strong); }
 .look-card-choice[aria-checked="true"] .look-card-frame { border-color: var(--text-1); }
 .look-card-choice[aria-checked="true"] { color: var(--text-1); }

@@ -1819,6 +1819,8 @@ pub fn after_turn(st: &AppState, session_id: &str, turn: Option<String>, outcome
         // The durable user queue drains before Team deliveries, so a queued
         // prompt is sent first and any pending team delivery follows it.
         crate::queue::after_turn(&st, &session_id, &outcome).await;
+        // The finished turn freed a slot: other conversations waiting for one go next.
+        crate::queue::drain_slot_waiters(&st).await;
         // FIX39 item 18: drain this session first, then any other session whose
         // delivery was refused by the global limit while this turn held a slot.
         drain_queued_deliveries(&st, Some(&session_id)).await;

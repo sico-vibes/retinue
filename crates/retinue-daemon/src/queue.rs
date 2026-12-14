@@ -641,6 +641,22 @@ pub async fn after_turn(st: &AppState, session_id: &str, outcome: &str) {
     }
 }
 
+/// A slot may have opened: start the oldest waiting message of each idle, unpaused
+/// conversation while the global limit has room. A message sent at the limit
+/// waits in its own conversation's queue, and that conversation may have no turn
+/// of its own whose end would drain it (edge-case runs of 13 December 2026: six
+/// sends stayed queued for 16 to 30 minutes with slots free). Runs when any turn
+/// ends and once a second, so a slot freed by Stop or a timeout is used too.
+pub async fn drain_slot_waiters(st: &AppState) {
+    let limit = crate::global_concurrency_limit(st).max(0) as usize;
+    if st.active_turns.lock().await.len() >= limit { return; }
+    let sessions = match st.db.queue_slot_waiters() { Ok(sessions) => sessions, Err(_) => return };
+    for session_id in sessions {
+        if st.active_turns.lock().await.len() >= limit { break; }
+        if st.queue.is_paused(&session_id) || crate::team::session_busy(st, &session_id).await { continue; }
+        drain_next(st, &session_id, true).await;
+    }
+}
 /// Send one due scheduled item per idle session. Plain prompts are not touched.
 pub async fn due_tick(st: &AppState) {
     let sessions = match st.db.queue_due_sessions(&now_utc()) { Ok(sessions) => sessions, Err(_) => return };
@@ -648,6 +664,7 @@ pub async fn due_tick(st: &AppState) {
         if crate::team::session_busy(st, &session_id).await { continue; }
         drain_next(st, &session_id, false).await;
     }
+    drain_slot_waiters(st).await;
 }
 
 pub async fn due_loop(st: AppState) {
