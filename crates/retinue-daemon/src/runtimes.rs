@@ -59,7 +59,7 @@ pub(crate) fn stamp_runtime_state(runtime: &mut Value, disabled: &[String]) {
 /// again. One fixed sentence, never the PATH itself.
 pub(crate) fn refresh_user_path() {
     if retinue_runtime::refresh_user_path() {
-        tracing::info!("the coding-agent search path changed since start and was read again");
+        tracing::info!("the coding-agent search list changed since start and was read again");
     }
 }
 
