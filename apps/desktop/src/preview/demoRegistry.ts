@@ -229,6 +229,9 @@ export const demoEntries: readonly DemoEntry[] = [
   demo('project-mute-menu', 'Conversation', 'Project menu: mute notifications for an hour, until tomorrow morning, or until turned back on', conversation, [tap('button[aria-label="Board options"]')]),
   demo('project-muted', 'Conversation', 'A muted project: the bell-off mark on its heading and "Turn notifications back on" in its menu', conversation + '&project-muted', [tap('button[aria-label="Board options"]')]),
   fail(demo('project-mute-error', 'Conversation', 'Muting a project when the setting cannot be saved: the mute is undone and the error says so', conversation, [tap('button[aria-label="Board options"]'), click('Mute notifications for 1 hour')]), 'settings.set'),
+  demo('conversation-export-menu', 'Conversation', 'More options: copy or export the conversation as Markdown, or export it as a self-contained web page', conversation, [tap('button[aria-label="More options"]')]),
+  // The desktop app opens a save dialog (simulated here); Retinue Web, with no dialog, downloads conversation.html.
+  demo('conversation-export-html', 'Conversation', 'Export as a web page: one self-contained HTML file with the messages, code blocks and each step by kind and state', conversation, [tap('button[aria-label="More options"]'), click('Export as a web page…')]),
   demo('message-edit-last', 'Conversation', 'Edit and resend: your last message goes back in the composer', conversation, [tap('button[aria-label="Edit and resend"]')]),
   demo('message-edit-last-working', 'Conversation', 'Stop and edit: the reply in progress stops, then your last message is back to edit', '/?no-intro&clean&scene=working', [tap('button[aria-label="Stop and edit"]')]),
   fail(demo('message-edit-last-stop-fails', 'Conversation', 'Stop and edit when the stop fails: the message stays and the error says why', '/?no-intro&clean&scene=working', [tap('button[aria-label="Stop and edit"]')]), 'session.cancel'),
@@ -440,6 +443,7 @@ export const demoEntries: readonly DemoEntry[] = [
   { id: 'app-update-outcome-updated', area: 'Updates', label: 'Updated to the new version, after the restart', url: '/?no-intro&clean&update-outcome=updated&agent-updates=none' },
   { id: 'app-update-outcome-incomplete', area: 'Updates', label: 'The update did not finish, after the restart', url: '/?no-intro&clean&update-outcome=incomplete&agent-updates=none' },
   // Merge card and auto-merge (3 December 2026).
+  demo('proposal-hire-card', 'Conversation', 'Hire cards: what each candidate runs on (the CEO\'s coding agent and model for a preset, its own for an employee), its first task, and Hire all', '/?no-intro&clean&scene=proposal-hire'),
   demo('merge-card', 'Conversation', 'Merge a finished task: branch to base, files with +/−, Show more', '/?no-intro&clean&scene=proposal-merge'),
   demo('merge-auto-confirm', 'Conversation', 'Turning on auto-merge asks for confirmation and says what it means', '/?no-intro&clean&scene=proposal-merge', [{ click: '[data-auto-merge]' }]),
   demo('merge-auto-on', 'Conversation', 'Merge card with auto-merge on for this repository', '/?no-intro&clean&scene=proposal-merge&automerge=on'),

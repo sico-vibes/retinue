@@ -71,7 +71,8 @@ pub fn tool_schemas() -> Vec<Value> {
             "candidates":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","properties":{
                 "preset":{"type":"string","description":"A preset employee id from list_presets."},
                 "bot":{"type":"string","description":"An existing employee's name or id, instead of a preset."},
-                "reason":{"type":"string","description":"One line on why this project needs them."}
+                "reason":{"type":"string","description":"One line on why this project needs them."},
+                "firstTask":{"type":"string","description":"Optional: the first thing they will do once hired, in a few words (shown on the card)."}
             },"required":["reason"],"additionalProperties":false},"description":"1 to 8 candidates; each has a preset or a bot, and a reason."}
         },"required":["project","candidates"],"additionalProperties":false}}),
     ];
@@ -484,10 +485,12 @@ pub async fn propose_hires(st: &AppState, session_id: &str, args: &Value) -> Res
     for (index, candidate) in candidates.iter().enumerate() {
         let number = index + 1;
         let entry = candidate.as_object().ok_or_else(|| format!("Candidate {number} must be an object."))?;
-        reject_unknown(entry, &["preset", "bot", "reason"], "the candidate").map_err(|error| format!("Candidate {number}: {error}"))?;
+        reject_unknown(entry, &["preset", "bot", "reason", "firstTask"], "the candidate").map_err(|error| format!("Candidate {number}: {error}"))?;
         let preset_id = optional_str(entry, "preset", 40)?;
         let wanted_bot = optional_str(entry, "bot", 80)?;
         let reason = required_str(entry, "reason", 400)?;
+        // 14 December 2026: what the employee will do first, shown on the card so the owner decides with it.
+        let first_task = optional_str(entry, "firstTask", 200)?;
         if preset_id.is_empty() == wanted_bot.is_empty() {
             return Err(format!("Candidate {number} needs a preset or a bot, not both."));
         }
@@ -496,6 +499,7 @@ pub async fn propose_hires(st: &AppState, session_id: &str, args: &Value) -> Res
         payload.insert("projectName".into(), json!(project_name));
         payload.insert("reason".into(), json!(reason));
         payload.insert("groupId".into(), json!(group_id));
+        if !first_task.is_empty() { payload.insert("firstTask".into(), json!(first_task)); }
         let (nickname, role, portrait, photo) = if !preset_id.is_empty() {
             let preset = crate::presets::find(&preset_id).ok_or_else(|| format!("There is no preset employee called {preset_id}. Use list_presets for the ids."))?;
             let existing = st.db.agent_with_preset(&preset_id).map_err(|error| error.to_string())?;
@@ -633,7 +637,7 @@ fn invalid(message: String) -> DispatchError {
 /// whole contract, and the owner may add a runtime and model in `edits`.
 async fn apply_hire(st: &AppState, payload: &Value) -> Result<(Value, String), DispatchError> {
     let map = payload.as_object().ok_or_else(|| invalid("The hiring proposal is empty.".into()))?;
-    reject_unknown(map, &["projectId", "projectName", "presetId", "agentId", "nickname", "role", "portrait", "photo", "reason", "groupId", "runtimeId", "model"], "the hiring proposal").map_err(invalid)?;
+    reject_unknown(map, &["projectId", "projectName", "presetId", "agentId", "nickname", "role", "portrait", "photo", "reason", "groupId", "runtimeId", "model", "firstTask"], "the hiring proposal").map_err(invalid)?;
     let project_id = required_str(map, "projectId", 80).map_err(invalid)?;
     let preset_id = optional_str(map, "presetId", 40).map_err(invalid)?;
     let agent_id = optional_str(map, "agentId", 80).map_err(invalid)?;

@@ -1696,20 +1696,23 @@ fn take_selected_path(
 fn write_markdown_export(state: &AppState, selection_token: &str, text: &str) -> Result<(), String> {
     let path = take_selected_path(state, selection_token, SelectedFilePurpose::Export)?;
     fs::write(path, text.as_bytes())
-        .map_err(|_| "The Markdown file could not be saved.".to_string())
+        .map_err(|_| "The file could not be saved.".to_string())
 }
 
 #[tauri::command]
 async fn select_markdown_export_path(
     app: AppHandle,
     state: State<'_, AppState>,
+    format: Option<String>,
 ) -> Result<Option<String>, String> {
     use tauri_plugin_dialog::DialogExt;
+    // 14 December 2026: the same picker saves the self-contained HTML export.
+    let (file_name, filter, extension) = if format.as_deref() == Some("html") { ("conversation.html", "Web page", "html") } else { ("conversation.md", "Markdown", "md") };
     let (tx, rx) = std::sync::mpsc::channel();
     app.dialog()
         .file()
-        .set_file_name("conversation.md")
-        .add_filter("Markdown", &["md"])
+        .set_file_name(file_name)
+        .add_filter(filter, &[extension])
         .save_file(move |path| { let _ = tx.send(path); });
     let Some(selected) = await_file_dialog(rx).await else {
         return Ok(None);

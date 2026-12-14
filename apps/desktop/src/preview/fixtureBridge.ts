@@ -3141,8 +3141,9 @@ export async function readClipboardImage() {
   if (!response.ok) throw new Error('The preview image is unavailable.')
   return new Uint8Array(await response.arrayBuffer())
 }
-export async function selectMarkdownExportPath() { return 'preview-markdown-token' }
-export async function writeMarkdownExport(_selectionToken: string, _text: string) {}
+export async function selectMarkdownExportPath(_format: 'markdown' | 'html' = 'markdown') { return 'preview-markdown-token' }
+/** The preview has no file system: the last export is kept on `window.__retinueLastExport` so it can be opened and checked. */
+export async function writeMarkdownExport(_selectionToken: string, text: string) { (window as unknown as { __retinueLastExport?: string }).__retinueLastExport = text }
 export async function selectBlobExportPath(_name: string) { return 'preview-blob-export-token' }
 export async function selectBlobImportPath() { return 'preview-blob-import-token' }
 export async function readBlobImport(_selectionToken: string) {
