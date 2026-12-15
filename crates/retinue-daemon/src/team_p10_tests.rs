@@ -595,3 +595,53 @@ async fn p10_auto_merge_is_off_by_default() {
     std::fs::remove_dir_all(&repo).ok();
     std::fs::remove_dir_all(family_of(&worktree.repo)).ok();
 }
+
+// 15 December 2026 (Wolfie's 0.3.0 audit, #82): a group member's task copy always
+// raises the merge card, even with auto-merge on for the repository, because a
+// group runs its members at Auto and its work stays the owner's to land.
+#[tokio::test]
+async fn p10_auto_merge_never_applies_to_group_work_and_the_card_is_raised() {
+    let Some(repo) = make_repo() else { return };
+    let (st, _, worker) = fixture().await;
+    let worktree = side_with_change(&st, &repo, &worker, "p10-group-side");
+    st.db.set_session_link("p10-group-side", &json!({"kind":"group","groupId":"g-p10","worktree":worktree.to_json()})).unwrap();
+    turn_on_auto_merge(&st, &repo).await;
+    crate::proposals::after_task_turn(&st, "p10-group-side", "turn.completed").await;
+    assert!(!repo.join("feature.txt").exists(), "group work is never merged automatically");
+    assert!(worktree.path.exists(), "the copy is kept for the card");
+    let proposal = st.db.proposals_pending().unwrap().into_iter().find(|proposal| proposal["kind"] == "merge").expect("the merge card");
+    assert_eq!(proposal["payload"]["conversation"], "p10-group-side");
+    let card = st.db.permission_get(proposal["id"].as_str().unwrap()).unwrap();
+    assert!(card["detail"].as_str().unwrap_or("").contains("branch retinue/add-login"), "{}", card["detail"]);
+    // Landing it is the owner's click on the card; this test pins that the card
+    // exists even with auto-merge on.
+    std::fs::remove_dir_all(&repo).ok();
+    std::fs::remove_dir_all(family_of(&worktree.repo)).ok();
+}
+
+// 15 December 2026: a group member's task copy raises its merge card in the
+// member's own conversation, and the owner's approval at the desktop lands it.
+// The group runs at Auto, so nothing is applied without that click.
+#[tokio::test]
+async fn p10_a_group_members_merge_card_merges_when_the_owner_approves_it() {
+    let Some(repo) = make_repo() else { return };
+    let (st, _, worker) = fixture().await;
+    let worktree = side_with_change(&st, &repo, &worker, "p10-group-card");
+    st.db.set_session_link("p10-group-card", &json!({"kind":"group","groupId":"g-p10-card","worktree":worktree.to_json()})).unwrap();
+    let proposal = offer_merge(&st, "p10-group-card").await;
+    assert_eq!(proposal["payload"]["conversation"], "p10-group-card", "the card names the member's own conversation");
+    assert!(!repo.join("feature.txt").exists(), "nothing merges before the owner decides");
+    let decided = crate::proposals::decide(&st, &json!({"id":proposal["id"],"decision":"approve"})).await.unwrap();
+    assert_eq!(decided["decision"], "approved", "{decided}");
+    assert_eq!(std::fs::read_to_string(repo.join("feature.txt")).unwrap(), "one\ntwo\n", "the group member's own copy is merged");
+    assert!(!worktree.path.exists(), "the copy is removed as an approved merge removes it");
+    let member = st.db.session_detail("p10-group-card").unwrap();
+    assert!(member["link"].get("worktree").is_none(), "the copy's record is cleared");
+    assert!(member["messages"].as_array().unwrap().iter().any(|message| message["role"] == "notice" && message["content"].as_str().unwrap_or("").starts_with("Approved: merged retinue/add-login")), "{member}");
+    // Only the member's own copy may be merged from its conversation, and only a
+    // group conversation may take this path at all.
+    assert!(crate::proposals::merge_manager(&st, "p10-group-card", &json!({"conversation":"someone-else"})).is_err(), "a card naming another conversation is refused");
+    assert!(crate::proposals::merge_manager(&st, "p10-worker", &proposal["payload"]).is_err(), "a plain bot's conversation still needs the CEO");
+    std::fs::remove_dir_all(&repo).ok();
+    std::fs::remove_dir_all(family_of(&worktree.repo)).ok();
+}

@@ -1078,9 +1078,9 @@ async fn mcp_rpc_inner(st: &AppState, session_id: &str, method: &str, params: &V
                 // 15 December 2026: groups. Reads and a bot's own post need no
                 // proposal; the CEO's management writes are cards (or apply at
                 // once under Full access).
-                "list_groups" => crate::groups::team_list_groups(st, args).await,
-                "read_group" => crate::groups::team_read_group(st, args).await,
-                "read_group_messages" => crate::groups::team_read_group_messages(st, args).await,
+                "list_groups" => crate::groups::team_list_groups(st, session_id, is_manager, args).await,
+                "read_group" => crate::groups::team_read_group(st, session_id, is_manager, args).await,
+                "read_group_messages" => crate::groups::team_read_group_messages(st, session_id, is_manager, args).await,
                 "send_to_group" => crate::groups::team_send_to_group(st, session_id, args).await,
                 "create_group" if is_manager => crate::groups::team_create_group(st, session_id, args).await,
                 "add_group_member" if is_manager => crate::groups::team_add_group_member(st, session_id, args).await,

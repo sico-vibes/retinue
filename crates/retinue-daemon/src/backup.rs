@@ -42,7 +42,7 @@ const MAX_SKILL_TOTAL_BYTES: u64 = 50 * 1024 * 1024;
 
 /// The exact settings keys a backup may carry. `experimental.*` boolean flags
 /// are allowed in addition to this list (see `exportable_setting`).
-const SETTING_ALLOWLIST: [&str; 51] = [
+const SETTING_ALLOWLIST: [&str; 53] = [
     "appearance.style",
     "appearance.accent",
     "appearance.density",
@@ -50,6 +50,11 @@ const SETTING_ALLOWLIST: [&str; 51] = [
     "appearance.themes",
     "appearance.themePack",
     "appearance.motion",
+    // 15 December 2026: the thinking loader style and the loaders "Random each
+    // prompt" draws from. A look preference like motion, so it travels; an
+    // imported pool naming a retired loader is cleaned by `validate_setting`.
+    "appearance.thinkingLoaders",
+    "appearance.thinkingLoaderPool",
     "appearance.iconPack",
     "appearance.iconPackNav",
     "appearance.iconColor",
@@ -1106,6 +1111,11 @@ mod tests {
         assert!(exportable_setting("experimental.memory", &json!(true)));
         assert!(exportable_setting("models.hidden", &json!("{\"codex\":[\"gpt-5.5\"]}")), "a model preference travels");
         assert!(exportable_setting("appearance.iconColor", &json!("ink")), "the icon colour travels");
+        // 15 December 2026: the thinking loader style and its pool travel with the
+        // look; an imported pool naming a retired loader is cleaned, not refused.
+        assert!(exportable_setting("appearance.thinkingLoaders", &json!("random")));
+        assert!(exportable_setting("appearance.thinkingLoaderPool", &json!(["pulse", "liquid"])));
+        assert_eq!(crate::validate_setting("appearance.thinkingLoaderPool", &json!(["pulse", "liquid"])).unwrap(), json!(["liquid"]));
         assert!(!exportable_setting("exec_gate.codex.model", &json!(true)));
         assert!(!exportable_setting("internal.foo", &json!(1)));
         assert!(!exportable_setting("remote.token", &json!("x")));

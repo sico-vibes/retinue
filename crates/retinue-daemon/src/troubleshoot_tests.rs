@@ -107,7 +107,11 @@ async fn troubleshoot_keeps_the_report_when_send_is_refused_and_reuses_the_conve
     *st.runtimes.write().await = vec![json!({"id":"rt-test","provider":"codex","status":"online","authState":"authenticated","version":"0.1.0"})];
     let folder = std::env::current_dir().unwrap();
     let (project, _) = st.db.project_create("Troubleshoot fixture", Some(&folder.to_string_lossy())).unwrap();
-    st.db.create_session_for_agent("source-failed", "rt-test", "codex", &folder.to_string_lossy(), "Source", None).unwrap();
+    // 15 December 2026: a conversation on the CEO's own provider with no model
+    // named is now `same_provider` (its model is the provider's default), so this
+    // test's source conversation sits on another provider to keep the CEO healthy
+    // and exercise the capacity refusal it is about.
+    st.db.create_session_for_agent("source-failed", "rt-test", "claude", &folder.to_string_lossy(), "Source", None).unwrap();
     st.db.merge_session_data("source-failed", &json!({"projectId": project["id"]})).unwrap();
     st.db.create_turn("source-turn", "source-failed").unwrap();
     st.db.update_turn_outcome("source-turn", "error", Some("provider_error")).unwrap();
@@ -164,6 +168,49 @@ async fn health_flags_the_ceo_on_the_failing_provider_and_names_the_healthiest_a
     // With no healthy runtime left, nothing is offered.
     runtimes(&st, vec![json!({"id":"rt-test","provider":"codex","status":"online","authState":"authenticated","version":"0.178.2","displayName":"Codex"})]).await;
     assert!(troubleshoot::alternative(&st, "codex", "rt-other", "0.178.2").await.is_none());
+}
+
+#[tokio::test]
+async fn health_flags_the_same_provider_when_the_failing_model_is_the_providers_default() {
+    let (st, _events) = state();
+    runtimes(&st, vec![
+        json!({"id":"rt-test","provider":"codex","status":"online","authState":"authenticated","version":"0.178.2","displayName":"Codex"}),
+        json!({"id":"rt-grok","provider":"grok","status":"online","authState":"authenticated","version":"0.4.2","displayName":"Grok Build"}),
+    ]).await;
+    // Ada chose no model and the conversation locked none: the provider picks,
+    // and nothing records which model it picked.
+    let ada = st.db.agent_create(&json!({"name":"Ada","runtimeId":"rt-test"})).unwrap().0["id"].as_str().unwrap().to_owned();
+    st.db.create_session_for_agent("d-src", "rt-test", "codex", ".", "Fix", Some(&ada)).unwrap();
+    st.db.create_turn("d-turn", "d-src").unwrap();
+    st.db.update_turn_outcome("d-turn", "error", Some("provider_error")).unwrap();
+    dispatch(&st, "manager.ensure", json!({"runtimeId":"rt-test"})).await.unwrap();
+    let boss = st.db.manager_agent().unwrap().unwrap();
+    let session = st.db.session_detail("d-src").unwrap();
+    let ceo = troubleshoot::health(&st, &boss, &session).await;
+    assert_eq!(ceo["model"], "default");
+    assert_eq!(ceo["reasons"], json!(["same_provider"]), "a missing model is the provider's default, so the provider still matches: {ceo}");
+    // The window's own health call keeps the same answer and still offers only
+    // another provider's agent.
+    let answer = dispatch(&st, "troubleshoot.health", json!({"sessionId":"d-src"})).await.unwrap();
+    assert_eq!(answer["ceo"]["reasons"], json!(["same_provider"]), "{answer}");
+    assert_eq!(answer["alternative"]["runtimeId"], "rt-grok", "{answer}");
+}
+
+#[tokio::test]
+async fn health_never_falls_back_to_an_unknown_provider_for_the_alternative() {
+    let (st, _events) = state();
+    runtimes(&st, vec![
+        json!({"id":"rt-test","provider":"codex","status":"online","authState":"authenticated","version":"0.178.2","displayName":"Codex"}),
+        json!({"id":"rt-grok","provider":"grok","status":"online","authState":"authenticated","version":"0.4.2","displayName":"Grok Build"}),
+    ]).await;
+    // An unknown failing provider offers nobody, even with a healthy agent on
+    // another provider available: a fallback word would pair with every runtime
+    // and could hand back the failing provider's own agent.
+    assert_eq!(troubleshoot::alternative_for(&st, None, "rt-test", "0.178.2").await, None);
+    // A known one still offers the healthiest different provider.
+    let offered = troubleshoot::alternative_for(&st, Some("codex"), "rt-test", "0.178.2").await.expect("grok is offered");
+    assert_eq!(offered["runtimeId"], "rt-grok");
+    assert_eq!(offered["provider"], "grok");
 }
 
 #[tokio::test]
@@ -336,6 +383,11 @@ async fn the_error_details_block_is_facts_only_capped_and_cleaned() {
         assert!(text.lines().any(|row| row.starts_with(line)), "{line} in {text}");
     }
     assert!(text.lines().any(|row| row.starts_with("failure:") && row.contains("provider_error at")), "{text}");
+    // 15 December 2026: the app line names this build's own OS, not "Windows" on
+    // every build. `machines::platform_label` is the same word the machine link
+    // and the issue report use.
+    let app = text.lines().find(|row| row.starts_with("app:")).expect("the app line");
+    assert_eq!(app, format!("app:          Retinue {} · {} {}", env!("CARGO_PKG_VERSION"), crate::machines::platform_label(), crate::diagnostics::os_version()));
     assert!(text.lines().any(|row| row.starts_with("delivery:") && row.contains("acknowledged")), "{text}");
     assert!(text.lines().any(|row| row.starts_with("retry:") && row.contains("decline (max_attempts) · hint: overloaded")), "{text}");
     assert!(!text.contains("C:\\Users\\me") && !text.contains("notes.txt"), "a path never survives: {text}");

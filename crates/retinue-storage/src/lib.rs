@@ -2476,6 +2476,37 @@ pub fn valid_font_setting(value:&str)->bool{
         && value.chars().all(|c| c.is_alphanumeric() || matches!(c,' ' | '-' | '.' | '&' | '\'' | '(' | ')' | '+' | ',' | ':'))
 }
 
+/// The fourteen thinking loaders this build draws (owner, 14 December 2026).
+/// The window's own list is `apps/desktop/src/ui/kits/amicro/thinking-loaders/ids.ts`;
+/// the two must name the same ids, and the ten loaders before them are retired.
+pub const THINKING_LOADER_IDS: [&str; 14] = [
+    "liquid", "popping", "grid", "triple", "morph-ring", "diamond-grid", "bouncing-square", "floating-diamonds",
+    "flip-square", "morphing-shape", "spinning-squares", "square-grid", "diamond-spin", "shape-shift",
+];
+
+/// A stored `appearance.thinkingLoaderPool`: an array of 1 to 14 entries, each an
+/// id this build draws. A pool naming a retired loader is cleaned by
+/// [`clean_thinking_loader_pool`] before it is stored, never refused whole.
+fn valid_thinking_loader_pool(v:&Value)->bool{
+    v.as_array().is_some_and(|ids| (1..=THINKING_LOADER_IDS.len()).contains(&ids.len()) && ids.iter().all(|id| id.as_str().is_some_and(|s| THINKING_LOADER_IDS.contains(&s))))
+}
+
+/// The pool reduced to the ids this build draws, in the window's own order: a
+/// retired id is dropped silently, as a retired look becomes Haze. A pool left
+/// with nothing becomes every loader, which is the window's own reading of an
+/// empty pool. `None` when the value is not an array at all, so a caller can
+/// refuse that rather than guess.
+pub fn clean_thinking_loader_pool(v:&Value)->Option<Value>{
+    let ids = v.as_array()?;
+    let mut kept: Vec<Value> = THINKING_LOADER_IDS
+        .iter()
+        .filter(|id| ids.iter().any(|entry| entry.as_str() == Some(**id)))
+        .map(|id| json!(id))
+        .collect();
+    if kept.is_empty() { kept = THINKING_LOADER_IDS.iter().map(|id| json!(id)).collect(); }
+    Some(Value::Array(kept))
+}
+
 /// The value validation a setting must pass before it is written. Shared by
 /// `settings.set` and the backup importer, so a restored value is held to
 /// exactly the same rules as one the user typed.
@@ -2507,9 +2538,11 @@ fn validate_setting_value(k:&str,v:&Value)->Result<(),StorageError>{
     if k=="appearance.themes" && !valid_theme_packs(v){return Err(StorageError::InvalidAgent)}
     if k=="appearance.themePack" && !v.as_str().is_some_and(|s| s.is_empty() || valid_theme_id(s)){return Err(StorageError::InvalidAgent)}
     if k=="appearance.motion" && !v.as_str().is_some_and(|s| ["reduced","slow","default","fast"].contains(&s)){return Err(StorageError::InvalidAgent)}
-    // The thinking loaders (owner, 11 and 13 December 2026): the mode, and which of the ten "Random each prompt" uses.
+    // The thinking loaders (owner, 11, 13 and 14 December 2026): the mode, and which of the fourteen
+    // "Random each prompt" uses. The daemon's `validate_setting` cleans a pool that still names one of
+    // the ten retired loaders, and `Storage::open` cleans an old stored row, rather than refusing whole.
     if k=="appearance.thinkingLoaders" && !v.as_str().is_some_and(|s| ["follow","random","off"].contains(&s)){return Err(StorageError::InvalidAgent)}
-    if k=="appearance.thinkingLoaderPool" && !v.as_array().is_some_and(|ids| !ids.is_empty() && ids.len()<=10 && ids.iter().all(|id| id.as_str().is_some_and(|s| ["pulse","wave","bounce","bars","lines","ring","grid","sweep","breathe","pulsate"].contains(&s)))){return Err(StorageError::InvalidAgent)}
+    if k=="appearance.thinkingLoaderPool" && !valid_thinking_loader_pool(v){return Err(StorageError::InvalidAgent)}
     if matches!(k,"appearance.iconPack"|"appearance.iconPackNav") && !v.as_str().is_some_and(|s| {
         ["lucide","kubai-color","kubai-line","phosphor","tabler","iconoir","hugeicons"].contains(&s) || (k=="appearance.iconPackNav" && s.is_empty())
     }) { return Err(StorageError::InvalidAgent) }
@@ -3130,6 +3163,25 @@ impl Storage {
           // Retired art: the 2D, flat and dot robots become the 3D robot; pixel icons become the logo in the bot colour.
           c.execute("UPDATE agents SET look=json_set(look,'$.art','robot') WHERE json_valid(look) AND json_extract(look,'$.art') IN ('robot-pop','robot-flat','robot-dot')", [])?;
           c.execute("UPDATE agents SET look=json_set(look,'$.icon','logo-tint') WHERE json_valid(look) AND json_extract(look,'$.icon') LIKE 'px-%'", [])?;
+        }
+        self.normalize_thinking_loader_pool()
+    }
+    /// `appearance.thinkingLoaderPool` written before 14 December 2026 may name
+    /// one of the ten retired loaders. The known ids stay in the window's order;
+    /// a pool with none left becomes every loader, which is how the window reads
+    /// an empty pool too.
+    fn normalize_thinking_loader_pool(self) -> Result<Self, StorageError> {
+        {
+            let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+            let stored: Option<String> = c.query_row("SELECT value FROM settings WHERE key='appearance.thinkingLoaderPool'", [], |r| r.get(0)).optional()?;
+            if let Some(raw) = stored {
+                let parsed = serde_json::from_str::<Value>(&raw).ok();
+                if let Some(cleaned) = parsed.as_ref().and_then(clean_thinking_loader_pool) {
+                    if parsed.as_ref() != Some(&cleaned) {
+                        c.execute("UPDATE settings SET value=?1 WHERE key='appearance.thinkingLoaderPool'", [cleaned.to_string()])?;
+                    }
+                }
+            }
         }
         Ok(self)
     }
@@ -10872,6 +10924,41 @@ mod tests {
         for glass in ["solid", "balanced", "clear"] { assert!(validate_setting_value("appearance.glass", &json!(glass)).is_ok()); }
         for key in ["appearance.font", "appearance.monoFont", "appearance.headingFont"] { for font in ["", "space-grotesk", "jersey-10", "Segoe UI", "Noto Sans JP", "Cascadia Mono"] { assert!(validate_setting_value(key, &json!(font)).is_ok(), "{key}: {font}"); } }
         for (key, value) in [("appearance.style", json!("unknown")), ("appearance.wallpaper", json!("nope")), ("appearance.glass", json!("opaque")), ("appearance.font", json!("Font!Name")), ("appearance.monoFont", json!("_bad")), ("appearance.font", json!("Bad\"Font")), ("appearance.font", json!("x".repeat(81)))] { assert!(validate_setting_value(key, &value).is_err(), "{key}: {value}"); }
+    }
+    /// 15 December 2026 (#80): the pool of thinking loaders moved from the ten
+    /// loaders before 14 December to the fourteen the window draws. A stored pool
+    /// that names a retired id is cleaned, never refused whole.
+    #[test]
+    fn the_thinking_loader_pool_accepts_the_fourteen_and_drops_retired_ids() {
+        // Every current id is accepted, alone and all together; so is a subset.
+        for id in THINKING_LOADER_IDS { assert!(validate_setting_value("appearance.thinkingLoaderPool", &json!([id])).is_ok(), "{id}"); }
+        assert!(validate_setting_value("appearance.thinkingLoaderPool", &json!(THINKING_LOADER_IDS)).is_ok());
+        assert!(validate_setting_value("appearance.thinkingLoaderPool", &json!(["liquid", "shape-shift"])).is_ok());
+        // The ten retired ids, an empty pool and a pool longer than fourteen are refused.
+        for retired in ["pulse", "wave", "bounce", "bars", "lines", "ring", "sweep", "breathe", "pulsate"] {
+            assert!(validate_setting_value("appearance.thinkingLoaderPool", &json!([retired])).is_err(), "{retired} is retired");
+        }
+        assert!(validate_setting_value("appearance.thinkingLoaderPool", &json!([])).is_err());
+        assert!(validate_setting_value("appearance.thinkingLoaderPool", &json!(vec!["liquid"; 15])).is_err());
+        assert!(validate_setting_value("appearance.thinkingLoaderPool", &json!("liquid")).is_err());
+
+        // A retired id is dropped; the rest keep the window's order.
+        assert_eq!(clean_thinking_loader_pool(&json!(["shape-shift", "pulse", "liquid", "grid"])), Some(json!(["liquid", "grid", "shape-shift"])));
+        // Nothing known left (or an empty pool) means every loader.
+        assert_eq!(clean_thinking_loader_pool(&json!(["pulse", "wave"])), Some(json!(THINKING_LOADER_IDS)));
+        assert_eq!(clean_thinking_loader_pool(&json!([])), Some(json!(THINKING_LOADER_IDS)));
+        // Not a list at all is refused by the caller, not guessed at.
+        assert_eq!(clean_thinking_loader_pool(&json!("liquid")), None);
+
+        // A pool written before the change is rewritten at open; one with no known
+        // id left becomes every loader, as the window reads an empty pool.
+        let db = Storage::open_in_memory().unwrap();
+        db.conn.lock().unwrap().execute_batch("INSERT INTO settings(key,value) VALUES('appearance.thinkingLoaderPool','[\"pulse\",\"liquid\",\"wave\"]'),('other.key','1')").unwrap();
+        let db = db.normalize_thinking_loader_pool().unwrap();
+        assert_eq!(db.settings().unwrap()["appearance.thinkingLoaderPool"], json!(["liquid"]));
+        db.conn.lock().unwrap().execute_batch("UPDATE settings SET value='[\"pulse\",\"wave\"]' WHERE key='appearance.thinkingLoaderPool'").unwrap();
+        let db = db.normalize_thinking_loader_pool().unwrap();
+        assert_eq!(db.settings().unwrap()["appearance.thinkingLoaderPool"], json!(THINKING_LOADER_IDS), "an all-retired pool becomes every loader");
     }
     /// Phase 1, Lane B: the storage validator holds the new keys to the same rule
     /// the daemon does, because a backup restore goes through it.

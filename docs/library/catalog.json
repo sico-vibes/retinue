@@ -1,7 +1,7 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "c98d7ce2",
+  "revision": "b77c2ecb",
   "documentCount": 584,
   "assets": [
     {
@@ -7453,7 +7453,7 @@
       "title": "Invariants",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "5f7ce7d2405ab3f8f6b927408d87650d9810bfc7c1e8e661aee9af7466751915",
+      "sha256": "fe0c59a06bfd2642fb57d280827349cf1e50274e4922bbc1682d3148931a7310",
       "headings": [
         {
           "id": "safety-and-privacy",
@@ -17361,7 +17361,7 @@
       "title": "Plan: everything in Retinue, native to agents (MCP full control)",
       "section": "Plans & briefs",
       "status": "Plan",
-      "sha256": "e2de2579b793739f93de45d6349932c4217c93331c09aaa825323efc53ad1448",
+      "sha256": "a207dbf8708d29cce5f91deb0ee0c0960c342449b0f4a5572568bd7b64815fe1",
       "headings": [
         {
           "id": "the-goal-in-the-owners-words",

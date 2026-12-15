@@ -134,6 +134,7 @@ Every setting the window writes, how it writes it, and the agent path. All rows 
 | `appearance.motion` | Appearance | Motion speed | same |
 | `appearance.iconPack` / `.iconPackNav` / `.iconColor` | Appearance | Icon packs (window / navigation) and icon colour (`accent`, `ink`, `multi`) | same |
 | `appearance.thinkingLoaders` | Appearance | Thinking loader style | same |
+| `appearance.thinkingLoaderPool` | Appearance | Which of the fourteen thinking loaders "Random each prompt" draws from (a retired id is dropped) | same |
 | `appearance.themes` / `.themePack` | Appearance | Installed themes and the applied one | same |
 | `models.hidden` | Agents | Model visibility | same |
 | `experimental.runtimeLogos` | Appearance | Coding agent logos | same |

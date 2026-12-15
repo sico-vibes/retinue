@@ -46,11 +46,16 @@ pub struct Groups {
     /// waits for the right turns. Memory only: after a restart a wait falls back
     /// to the group's current members.
     wakes: StdMutex<HashMap<String, Vec<Value>>>,
-    drain: Mutex<()>,
+    /// One admission lock per daemon: `send`, `send_as_bot` and `drain` count a
+    /// group's active turns and start its new ones under it, so two admissions
+    /// can never both see the same free wave slot. (15 December 2026.)
+    pub(crate) drain: Mutex<()>,
 }
 
 impl Groups {
-    fn remember_wake(&self, message_id: &str, woken: &[Value]) {
+    /// Records the members one trigger woke, so `wait_for_group` and
+    /// `settle_check` read that send's own rows rather than the roster.
+    pub(crate) fn remember_wake(&self, message_id: &str, woken: &[Value]) {
         let mut wakes = self.wakes.lock().unwrap_or_else(|poison| poison.into_inner());
         if wakes.len() >= 512 {
             wakes.clear();
@@ -502,7 +507,9 @@ pub(crate) fn restore(st: &AppState) {
 
 /// Starts waiting group turns in order while each group has fewer than
 /// `GROUP_WAVE_LIMIT` turns working and the global limit has room. Called after
-/// every turn ends and once a second.
+/// every turn ends and once a second. It holds the group admission lock for the
+/// whole pass, the same lock `send` and `send_as_bot` take, so a start here and a
+/// start there can never both see the same free wave slot.
 pub(crate) async fn drain(st: &AppState) {
     let _guard = st.groups.drain.lock().await;
     loop {
@@ -524,13 +531,24 @@ pub(crate) async fn drain(st: &AppState) {
                 }
                 continue;
             }
+            // Every start makes the active count grow, so the global limit is
+            // re-read before each group, exactly as the outer loop reads it.
+            if st.active_turns.lock().await.len() >= global_limit {
+                return;
+            }
+            // The group's own wave decides who may start; the queue is cleaned
+            // either way, so an archived member's waiting turn never lingers.
+            let can_start = active_group_turns(st, &group_id).await < GROUP_WAVE_LIMIT;
+            // The first waiting member whose conversation is free starts: a busy
+            // member at the front of the queue waits where it is and no longer
+            // holds the group, while everyone else keeps their order behind it.
+            let mut index = 0usize;
+            let mut chosen: Option<(usize, WaveItem)> = None;
             loop {
-                let front = st.groups.waves.lock().unwrap_or_else(|poison| poison.into_inner()).get(&group_id).and_then(|queue| queue.front().cloned());
-                let Some(item) = front else { break };
+                let item = st.groups.waves.lock().unwrap_or_else(|poison| poison.into_inner()).get(&group_id).and_then(|queue| queue.get(index).cloned());
+                let Some(item) = item else { break };
                 if !st.team.has_group_turn(&item.session_id, &item.trigger_id).await {
-                    if let Some(queue) = st.groups.waves.lock().unwrap_or_else(|poison| poison.into_inner()).get_mut(&group_id) {
-                        queue.pop_front();
-                    }
+                    remove_wave_item(st, &group_id, index);
                     continue;
                 }
                 // Archiving an employee (or purging one) skips and drops their
@@ -540,25 +558,17 @@ pub(crate) async fn drain(st: &AppState) {
                 });
                 if !still_active {
                     let _ = st.team.take_group_turn(st, &item.session_id, &item.trigger_id).await;
-                    if let Some(queue) = st.groups.waves.lock().unwrap_or_else(|poison| poison.into_inner()).get_mut(&group_id) {
-                        queue.pop_front();
-                    }
+                    remove_wave_item(st, &group_id, index);
                     continue;
                 }
-                break;
+                if can_start && chosen.is_none() && !crate::team::session_busy(st, &item.session_id).await {
+                    chosen = Some((index, item.clone()));
+                }
+                index += 1;
             }
-            let front = st.groups.waves.lock().unwrap_or_else(|poison| poison.into_inner()).get(&group_id).and_then(|queue| queue.front().cloned());
-            let Some(item) = front else { continue };
-            if active_group_turns(st, &group_id).await >= GROUP_WAVE_LIMIT {
-                continue;
-            }
-            if st.active_turns.lock().await.len() >= global_limit || crate::team::session_busy(st, &item.session_id).await {
-                continue;
-            }
+            let Some((index, item)) = chosen else { continue };
             let taken = st.team.take_group_turn(st, &item.session_id, &item.trigger_id).await;
-            if let Some(queue) = st.groups.waves.lock().unwrap_or_else(|poison| poison.into_inner()).get_mut(&group_id) {
-                queue.pop_front();
-            }
+            remove_wave_item(st, &group_id, index);
             let Some((text, meta, depth)) = taken else { continue };
             match crate::team::start_group_prompt(st, &item.session_id, text.clone(), meta.clone(), depth).await {
                 crate::team::GroupPrompt::Started => {
@@ -588,6 +598,20 @@ pub(crate) async fn drain(st: &AppState) {
         }
         if !progressed {
             return;
+        }
+    }
+}
+
+/// Takes one waiting wave item out by position, dropping the group's queue once
+/// it is empty.
+fn remove_wave_item(st: &AppState, group_id: &str, index: usize) {
+    let mut waves = st.groups.waves.lock().unwrap_or_else(|poison| poison.into_inner());
+    if let Some(queue) = waves.get_mut(group_id) {
+        if index < queue.len() {
+            queue.remove(index);
+        }
+        if queue.is_empty() {
+            waves.remove(group_id);
         }
     }
 }
@@ -1049,20 +1073,24 @@ async fn send(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
         }
     }
 
-    let (everyone, targets): (bool, Vec<String>) = match route {
-        Route::Everyone => (true, members.iter().filter(|member| !member.archived).map(|member| member.agent_id.clone()).collect()),
-        Route::Mentions(ids) => (false, ids),
-        Route::Lead(id) => (false, vec![id]),
-        Route::None => (false, Vec::new()),
+    let targets: Vec<String> = match route {
+        Route::Everyone => members.iter().filter(|member| !member.archived).map(|member| member.agent_id.clone()).collect(),
+        Route::Mentions(ids) => ids,
+        Route::Lead(id) => vec![id],
+        Route::None => Vec::new(),
     };
 
-    // The @everyone wave cap holds across sends: turns already working in this
-    // group count toward the 4-at-once limit, so a second send queues instead
-    // of starting four more.
-    let wave_base = if everyone { active_group_turns(st, group_id).await } else { 0 };
+    // The wave cap holds across sends: turns already working in this group count
+    // toward the 4-at-once limit whether the send names @everyone or a list of
+    // members, so an explicit "@A @B @C @D @E" queues the fifth and a second send
+    // queues instead of starting four more. The count and the starts run under the
+    // same per-group admission lock `drain` holds, so two concurrent sends can
+    // never both see a free wave.
+    let _admission = st.groups.drain.lock().await;
+    let wave_base = active_group_turns(st, group_id).await;
     let woken = wake_members(
         st, &group, &project_folder, &members, &owner_message, &trigger_id, trigger_seq,
-        targets, 1, everyone, wave_base, &mut system_messages,
+        targets, 1, true, wave_base, &mut system_messages,
     ).await;
     st.groups.remember_wake(&trigger_id, &woken);
     Ok(json!({"message": owner_message, "systemMessages": system_messages, "woken": woken}))
@@ -1142,6 +1170,9 @@ pub(crate) async fn send_as_bot(st: &AppState, session_id: &str, p: &Value) -> R
             system_messages.push(notice);
         }
     }
+    // A bot's post admits its turns under the same per-group lock `send` and
+    // `drain` use, so the 4-at-once cap holds however many posts arrive at once.
+    let _admission = st.groups.drain.lock().await;
     let wave_base = active_group_turns(st, group_id).await;
     let woken = wake_members(
         st, &group, &project_folder, &members, &message, &trigger_id, trigger_seq,
@@ -1307,11 +1338,19 @@ pub(crate) async fn settle_check(st: &AppState, group_id: &str, message_id: Opti
             st.db.group_member_session(group_id, &agent_id).ok().flatten().and_then(|session| session["id"].as_str().map(str::to_owned))
         });
         let mut row = json!({"agentId": agent_id, "name": name, "conversationId": session});
+        // A wake that failed after its conversation was made never ran: the
+        // sentence that says why is the row's answer, not the session's own state.
+        if let Some(error) = error {
+            row["state"] = json!("unavailable");
+            row["status"] = json!("unavailable");
+            row["error"] = json!(error);
+            rows.push(row);
+            continue;
+        }
         match session {
             None => {
                 row["state"] = json!("unavailable");
-                row["status"] = json!(if error.is_some() { "unavailable" } else { "idle" });
-                if let Some(error) = error { row["error"] = json!(error); }
+                row["status"] = json!("idle");
             }
             Some(sid) => {
                 let busy = crate::team::session_busy(st, &sid).await;
@@ -1340,8 +1379,8 @@ pub(crate) async fn settle_check(st: &AppState, group_id: &str, message_id: Opti
 
 pub(crate) fn read_tool_schemas() -> Vec<Value> {
     vec![
-        json!({"name":"list_groups","description":"List groups: name, id, project, lead, members and whether archived.","inputSchema":{"type":"object","properties":{"includeArchived":{"type":"boolean","description":"Include archived groups."}},"additionalProperties":false}}),
-        json!({"name":"read_group","description":"Read one group: its project, lead, members and each member's conversation state.","inputSchema":{"type":"object","properties":{"group":{"type":"string","description":"The group's id or exact name."}},"required":["group"],"additionalProperties":false}}),
+        json!({"name":"list_groups","description":"List your groups (the CEO: all): name, id, project, lead, members, archived.","inputSchema":{"type":"object","properties":{"includeArchived":{"type":"boolean","description":"Include archived groups."}},"additionalProperties":false}}),
+        json!({"name":"read_group","description":"Read one of your groups (the CEO: any): project, lead, members and each member's state.","inputSchema":{"type":"object","properties":{"group":{"type":"string","description":"The group's id or exact name."}},"required":["group"],"additionalProperties":false}}),
         json!({"name":"read_group_messages","description":"Read one page of a group's thread, oldest first: id, author, time, text and mentions.","inputSchema":{"type":"object","properties":{"group":{"type":"string","description":"The group's id or exact name."},"before":{"type":"string","description":"Return the page before this message id."},"limit":{"type":"integer","minimum":1,"maximum":200,"description":"How many messages (default 50)."}},"required":["group"],"additionalProperties":false}}),
         json!({"name":"send_to_group","description":"Post in a group you belong to, as yourself. Only members you name explicitly are woken; @everyone is refused.","inputSchema":{"type":"object","properties":{"group":{"type":"string","description":"The group's id or exact name."},"text":{"type":"string","description":"The message, up to 100,000 characters. Name members like @Ada to wake them."}},"required":["group","text"],"additionalProperties":false}}),
     ]
@@ -1358,13 +1397,38 @@ pub(crate) fn manager_tool_schemas() -> Vec<Value> {
     ]
 }
 
-pub(crate) async fn team_list_groups(st: &AppState, args: &Value) -> Result<String, String> {
+/// The employee a conversation belongs to, when it has one. A CEO side
+/// conversation carries the Manager's id; a conversation that belongs to no
+/// employee (an automation, a troubleshooting run) is nobody's membership.
+fn session_agent_id(st: &AppState, session_id: &str) -> Option<String> {
+    st.db
+        .session_brief(session_id)
+        .ok()
+        .and_then(|row| row["agentId"].as_str().filter(|id| !id.is_empty()).map(str::to_owned))
+}
+
+/// Whether this conversation's own employee is on the group's roster.
+fn session_is_member(st: &AppState, session_id: &str, group: &Value) -> bool {
+    let Some(agent_id) = session_agent_id(st, session_id) else { return false };
+    members_of(group).iter().any(|member| member.agent_id == agent_id)
+}
+
+/// The refusal a non-CEO bot gets for a group it does not belong to. It names no
+/// member and no message: the thread stays private to its members and the CEO.
+const READ_REFUSAL: &str = "Only a member of this group can read it.";
+
+pub(crate) async fn team_list_groups(st: &AppState, session_id: &str, is_manager: bool, args: &Value) -> Result<String, String> {
     let include_archived = match args.get("includeArchived") {
         None | Some(Value::Null) => false,
         Some(value) => value.as_bool().ok_or("includeArchived must be true or false.")?,
     };
     let listed = rpc(st, "group.list", &json!({"includeArchived": include_archived})).await.map_err(|error| error.1.message)?;
-    let groups = listed["groups"].as_array().cloned().unwrap_or_default();
+    let mut groups = listed["groups"].as_array().cloned().unwrap_or_default();
+    // An ordinary bot sees the groups it is a member of; the CEO sees every one.
+    if !is_manager {
+        let agent_id = session_agent_id(st, session_id);
+        groups.retain(|group| agent_id.as_deref().is_some_and(|id| group["members"].as_array().is_some_and(|members| members.iter().any(|member| member["agentId"] == id))));
+    }
     if groups.is_empty() {
         return Ok(if include_archived { "No groups yet.".to_owned() } else { "No open groups. Pass includeArchived: true to see archived ones.".to_owned() });
     }
@@ -1391,11 +1455,16 @@ pub(crate) async fn team_list_groups(st: &AppState, args: &Value) -> Result<Stri
     Ok(lines.join("\n"))
 }
 
-pub(crate) async fn team_read_group(st: &AppState, args: &Value) -> Result<String, String> {
+pub(crate) async fn team_read_group(st: &AppState, session_id: &str, is_manager: bool, args: &Value) -> Result<String, String> {
     let wanted = group_arg(args)?;
     let group_id = resolve_group_id(st, &wanted)?;
     let detail = rpc(st, "group.get", &json!({"groupId": group_id})).await.map_err(|error| error.1.message)?;
     let group = &detail["group"];
+    // A bot that is not on the roster learns nothing of the group; the CEO reads
+    // any group, as the owner's own window does.
+    if !is_manager && !session_is_member(st, session_id, group) {
+        return Err(READ_REFUSAL.to_owned());
+    }
     let name = group["name"].as_str().unwrap_or("Group");
     let id = group["id"].as_str().unwrap_or("");
     let project = group["projectName"].as_str().filter(|project| !project.is_empty()).unwrap_or("none");
@@ -1430,9 +1499,15 @@ pub(crate) async fn team_read_group(st: &AppState, args: &Value) -> Result<Strin
     Ok(lines.join("\n"))
 }
 
-pub(crate) async fn team_read_group_messages(st: &AppState, args: &Value) -> Result<String, String> {
+pub(crate) async fn team_read_group_messages(st: &AppState, session_id: &str, is_manager: bool, args: &Value) -> Result<String, String> {
     let wanted = group_arg(args)?;
     let group_id = resolve_group_id(st, &wanted)?;
+    if !is_manager {
+        let group = st.db.group_get(&group_id).map_err(|error| error.to_string())?;
+        if !session_is_member(st, session_id, &group) {
+            return Err(READ_REFUSAL.to_owned());
+        }
+    }
     let mut params = json!({"groupId": group_id});
     if let Some(before) = args.get("before").and_then(Value::as_str).filter(|before| !before.is_empty()) {
         params["before"] = json!(before);
@@ -1526,6 +1601,10 @@ async fn propose_group_action(st: &AppState, session_id: &str, action: &str, arg
                 let id = resolve_agent_id(st, wanted)?;
                 if !member_ids.contains(&id) { member_ids.push(id); }
             }
+            // The card is refused here rather than raised to fail after approval.
+            if member_ids.len() > MAX_MEMBERS {
+                return Err(format!("A group can have at most {MAX_MEMBERS} members."));
+            }
             let lead_id = match optional_arg(args, &["lead", "leadId"], "lead")? {
                 Some(wanted) => {
                     let id = resolve_agent_id(st, &wanted)?;
@@ -1561,6 +1640,10 @@ async fn propose_group_action(st: &AppState, session_id: &str, action: &str, arg
             if group["members"].as_array().is_some_and(|members| members.iter().any(|member| member["agentId"] == agent_id.as_str())) {
                 return Ok(format!("{agent_name} is already in the group \"{group_name}\"."));
             }
+            // A full group is refused before a card exists, so no card can only fail.
+            if group["members"].as_array().is_some_and(|members| members.len() >= MAX_MEMBERS) {
+                return Err(format!("A group can have at most {MAX_MEMBERS} members."));
+            }
             let payload = json!({"action":"add_member","groupId":group_id,"groupName":group_name,"agentId":agent_id,"agentName":agent_name});
             (payload, format!("Add {agent_name} to the group \"{group_name}\""), None, true)
         }
@@ -1571,17 +1654,23 @@ async fn propose_group_action(st: &AppState, session_id: &str, action: &str, arg
             let group = load_group(st, &group_id).await.map_err(|error| error.1.message)?;
             ensure_open(&group).map_err(|error| error.1.message)?;
             let agent_wanted = required_arg(args, &["agent", "agentId"], "agent")?;
-            let agent_id = resolve_agent_id(st, &agent_wanted)?;
             let mode = match args.get("mode") {
                 None | Some(Value::Null) => "finish",
                 Some(Value::String(mode)) if mode == "stop" || mode == "finish" => mode.as_str(),
                 Some(_) => return Err("mode must be \"stop\" or \"finish\".".to_owned()),
             };
             let group_name = group["name"].as_str().unwrap_or("the group").to_owned();
-            let agent_name = bot_name(st, &agent_id).unwrap_or_else(|| agent_wanted.to_owned());
-            if !group["members"].as_array().is_some_and(|members| members.iter().any(|member| member["agentId"] == agent_id.as_str())) {
-                return Err(format!("{agent_name} is not in the group \"{group_name}\"."));
-            }
+            // Resolved against the group's own roster, which keeps its archived
+            // members: an employee archived since joining can still be removed.
+            let wanted = agent_wanted.trim().trim_start_matches('@').trim();
+            let lower = wanted.to_lowercase();
+            let Some(member) = members_of(&group).into_iter().find(|member| {
+                member.agent_id == wanted || member.name.trim().to_lowercase() == lower
+            }) else {
+                return Err(format!("{wanted} is not in the group \"{group_name}\"."));
+            };
+            let agent_id = member.agent_id;
+            let agent_name = if member.name.trim().is_empty() { bot_name(st, &agent_id).unwrap_or_else(|| wanted.to_owned()) } else { member.name };
             let payload = json!({"action":"remove_member","groupId":group_id,"groupName":group_name,"agentId":agent_id,"agentName":agent_name,"mode":mode});
             let detail = Some(if mode == "stop" { "Stops their running turn.".to_owned() } else { "Lets their current turn finish.".to_owned() });
             (payload, format!("Remove {agent_name} from the group \"{group_name}\""), detail, true)
