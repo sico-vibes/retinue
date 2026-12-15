@@ -69,10 +69,11 @@ export function useGroupThread(groupId: string | null, connected: boolean) {
       setHasMore(!!result.hasMore)
     } catch (reason) { if (current.current === groupId) setError(rpcFailure(reason).message) }
   }, [groupId])
+  // `before` is a message id, never a `seq`: the daemon refuses a number (Grey's groups edge cases, 15 December 2026).
   const loadOlder = useCallback(async () => {
     const first = messages[0]
     if (!groupId || !first) return
-    const result = await rpc<{ messages?: GroupMessage[]; hasMore?: boolean }>('group.messages', { groupId, before: first.seq, limit: 100 })
+    const result = await rpc<{ messages?: GroupMessage[]; hasMore?: boolean }>('group.messages', { groupId, before: first.id, limit: 100 })
     if (current.current !== groupId) return
     setMessages((existing) => [...(result.messages ?? []), ...existing])
     setHasMore(!!result.hasMore)

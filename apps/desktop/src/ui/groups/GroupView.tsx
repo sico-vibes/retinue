@@ -33,7 +33,10 @@ function stateLabel(state: string | null | undefined) {
 }
 
 function audienceLabel(audience: Audience, nameOf: (id: string) => string) {
-  if (audience.kind === 'everyone') return <><Megaphone size={12} />Sends to {audience.ids.length} employees, at most 4 at once</>
+  if (audience.kind === 'everyone') {
+    const extra = [...(audience.outsiders ?? []).map((id) => `${nameOf(id)} not in this group`), ...(audience.unknown?.length ? [`no employee named ${audience.unknown.join(', ')}`] : [])]
+    return <><Megaphone size={12} />Sends to {audience.ids.length} employees, at most 4 at once{extra.length ? ` · ${extra.join(' · ')}` : ''}</>
+  }
   if (audience.kind === 'nolead') return <><Star size={12} />No lead: mention someone, or choose a lead</>
   if (audience.kind === 'lead') return <><Star size={12} />Goes to {nameOf(audience.ids[0]!)}, the lead</>
   const parts: string[] = []

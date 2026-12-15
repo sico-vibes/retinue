@@ -44,34 +44,54 @@ export interface GroupWoken { agentId: string; name: string; conversationId?: st
 export interface GroupSendResult { message: GroupMessage; systemMessages?: GroupMessage[]; woken?: GroupWoken[] }
 
 export type Audience =
-  | { kind: 'everyone'; ids: string[] }
+  | { kind: 'everyone'; ids: string[]; outsiders?: string[]; unknown?: string[] }
   | { kind: 'mention'; ids: string[]; outsiders: string[]; unknown: string[] }
   | { kind: 'lead'; ids: string[] }
   | { kind: 'nolead'; ids: [] }
 
-const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+/** A letter or digit in any script, as Rust's `char::is_alphanumeric`. */
+const alnum = (char: string | undefined) => !!char && /[\p{L}\p{N}]/u.test(char)
+const wordChar = (char: string | undefined) => alnum(char) || char === '_'
+const startsWithIgnoreCase = (rest: string[], word: string[]) => rest.length >= word.length && word.every((char, index) => rest[index]!.toLowerCase() === char.toLowerCase())
 
 /**
- * Who a message goes to, as the daemon decides it: `@everyone` wakes every member who is not archived; an `@Name` of a
- * member (case-insensitive, whole word, longest name first, never inside an email address) wakes that member; with no
- * mention, the lead answers. `hired` are every employee's names, so a name of someone outside the group can be told apart
- * from a name nobody has.
+ * Who a message goes to, by the same rule as the daemon's `groups::parse_mentions` (crates/retinue-daemon/src/groups.rs),
+ * so the chip under the composer never promises what the daemon will not do:
+ * - an `@` right after a letter, digit, `.`, `_`, `%`, `+` or `-` is not a mention (emails, `me+@x`);
+ * - `@everyone` is reserved and must not run on into a letter, digit or `_`;
+ * - every hired name is tried longest first, case-insensitively, and must end at a character that is not a letter, digit
+ *   or `_`; a member is woken, anyone else hired is "not in this group";
+ * - any other `@token` (letters, digits, `_`, `-`) is an unknown name, listed once whatever its case.
+ * `@everyone` wakes every member who is not archived; named members are woken; with no mention at all the lead answers;
+ * a message that names only outsiders or unknown names wakes nobody. Groups edge cases: docs/research/groups-2026-12-14/edge-cases.md.
  */
 export function audienceFor(text: string, group: GroupSummary, hired: { id: string; name: string }[]): Audience {
   const active = group.members.filter((member) => !member.archived)
-  if (/(^|[^\w@.])@everyone\b/i.test(text)) return { kind: 'everyone', ids: active.map((member) => member.agentId) }
-  const people = [...hired].sort((a, b) => b.name.length - a.name.length)
+  const isMember = (id: string) => active.some((member) => member.agentId === id)
+  const names = hired.filter((person) => person.name.trim()).map((person) => ({ id: person.id, chars: [...person.name.trim()] })).sort((a, b) => b.chars.length - a.chars.length)
+  const chars = [...text]
   const ids: string[] = []
   const outsiders: string[] = []
-  let rest = text
-  for (const person of people) {
-    const pattern = new RegExp(`(^|[^\\w@.])@${escape(person.name)}(?![\\w])`, 'i')
-    if (!pattern.test(rest)) continue
-    rest = rest.replace(new RegExp(`@${escape(person.name)}`, 'ig'), ' ')
-    if (active.some((member) => member.agentId === person.id)) { if (!ids.includes(person.id)) ids.push(person.id) }
-    else if (!outsiders.includes(person.id)) outsiders.push(person.id)
+  const unknown: string[] = []
+  let everyone = false
+  const add = (list: string[], value: string) => { if (!list.includes(value)) list.push(value) }
+  let i = 0
+  while (i < chars.length) {
+    if (chars[i] !== '@') { i += 1; continue }
+    const before = chars[i - 1]
+    if (i > 0 && (alnum(before) || '._%+-'.includes(before!))) { i += 1; continue }
+    const rest = chars.slice(i + 1)
+    if (startsWithIgnoreCase(rest, [...'everyone']) && !wordChar(rest[8])) { everyone = true; i += 9; continue }
+    const named = names.find((person) => startsWithIgnoreCase(rest, person.chars) && !wordChar(rest[person.chars.length]))
+    if (named) { add(isMember(named.id) ? ids : outsiders, named.id); i += 1 + named.chars.length; continue }
+    let end = 0
+    while (end < rest.length && (wordChar(rest[end]) || rest[end] === '-')) end += 1
+    if (end === 0) { i += 1; continue }
+    const token = rest.slice(0, end).join('')
+    if (!unknown.some((name) => name.toLowerCase() === token.toLowerCase())) unknown.push(token)
+    i += 1 + end
   }
-  const unknown = [...rest.matchAll(/(?:^|[^\w@.])@([A-Za-z][\w-]*)/g)].map((match) => match[1]!).filter((name) => name.toLowerCase() !== 'everyone')
+  if (everyone) return { kind: 'everyone', ids: active.map((member) => member.agentId), ...(outsiders.length ? { outsiders } : {}), ...(unknown.length ? { unknown } : {}) }
   if (ids.length || outsiders.length || unknown.length) return { kind: 'mention', ids, outsiders, unknown }
   const lead = active.find((member) => member.agentId === group.leadAgentId)
   return lead ? { kind: 'lead', ids: [lead.agentId] } : { kind: 'nolead', ids: [] }

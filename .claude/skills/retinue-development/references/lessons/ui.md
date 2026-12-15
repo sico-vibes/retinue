@@ -4,6 +4,13 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-15 · UI · The window's mention rule is the daemon's, character for character
+
+- **Symptom:** Grey's edge cases (`docs/research/groups-2026-12-14/edge-cases.md`) found the composer's audience chip promising what `group.send` would not do: `me+@Ada` named Ada, `@Ada @AdaX` hid the unknown `AdaX`, `@José` became `Jos`, `@everyone @Fifi` dropped "not in this group", and "Show earlier messages" sent `before: seq` where the daemon takes a message id.
+- **Root cause:** `audienceFor` used regexes (`\b`, `\w`, `replace`) where the daemon scans characters with Rust's `is_alphanumeric`; the preview fixture accepted the wrong cursor type, so nothing showed it.
+- **Fix:** `audienceFor` (`ui/groups/groupTypes.ts`) is now a scanner that copies `groups::parse_mentions` step by step: the characters that cancel an `@` before it, `\p{L}\p{N}` for letters and digits, every hired name longest first, the token rule and the case-insensitive dedupe. `loadOlder` sends `messages[0].id`; `fixtureGroups.ts` refuses a non-string cursor as the daemon does.
+- **Rule:** when the window predicts a daemon decision, port the daemon's algorithm rather than approximating it, and make the preview fixture refuse what the daemon refuses. A change to `parse_mentions` changes `audienceFor` and `groupTypes.test.ts` in the same PR.
+
 ## 2026-12-14 · UI · Groups window: a page below `src/ui` needs every build's tauri alias
 
 - **Symptom:** the group page said "The local Retinue daemon is available only in the desktop app." in the preview. **Root cause:** `ui/groups/useGroups.ts` imports `../../tauri`, and the preview, web and remote builds swapped the module only for the exact specifier `../tauri` (`vite.preview.config.ts`, `vite.web.config.ts`, `vite.remote.config.ts`). **Fix:** the aliases match `^(\.\.\/)+tauri$`. A Vite config change needs the preview server restarted.

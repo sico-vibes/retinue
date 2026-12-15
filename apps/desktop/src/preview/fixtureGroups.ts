@@ -72,7 +72,11 @@ export function handleFixtureGroupRpc(method: string, params: Record<string, unk
     case 'group.get': return { group: detail(need()) }
     case 'group.messages': {
       const thread = threads.get(need().id) ?? []
-      const before = typeof params.before === 'number' ? params.before : Infinity
+      // As the daemon: `before` is a message id; anything else is refused.
+      if (params.before != null && typeof params.before !== 'string') throw fail('invalid_argument', 'before must be a message id or null.')
+      const cursor = typeof params.before === 'string' ? thread.find((message) => message.id === params.before) : undefined
+      if (typeof params.before === 'string' && params.before && !cursor) throw fail('invalid_argument', 'That message is not in this group.')
+      const before = cursor ? cursor.seq : Infinity
       const limit = Math.min(200, typeof params.limit === 'number' ? params.limit : 50)
       const older = thread.filter((message) => message.seq < before)
       return { messages: older.slice(-limit), hasMore: older.length > limit }
