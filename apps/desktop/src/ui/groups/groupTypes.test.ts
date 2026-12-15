@@ -97,4 +97,8 @@ describe('audienceFor edge cases agree with the daemon mention parser', () => {
   it('keeps the outsiders and unknown names next to @everyone, so the chip can name them', () => {
     expect(audienceFor('@everyone @Fifi @Nobody', group, hired)).toEqual({ kind: 'everyone', ids: ['mira', 'ada', 'wu'], outsiders: ['fifi'], unknown: ['Nobody'] })
   })
+  it('gives a tie between names of the same length to the member, as the daemon does', () => {
+    const { group: tieGroup } = withMembers([member('mira', 'Mira'), member('ada', 'Ada')])
+    expect(audienceFor('@ada hi', tieGroup, [{ id: 'ada-2', name: 'ADA' }, { id: 'mira', name: 'Mira' }, { id: 'ada', name: 'Ada' }])).toEqual({ kind: 'mention', ids: ['ada'], outsiders: [], unknown: [] })
+  })
 })

@@ -42,7 +42,25 @@ const MAX_MEMBERS: usize = 50;
 #[derive(Default)]
 pub struct Groups {
     waves: StdMutex<HashMap<String, VecDeque<WaveItem>>>,
+    /// The members each send woke, by its trigger message id, so `wait_for_group`
+    /// waits for the right turns. Memory only: after a restart a wait falls back
+    /// to the group's current members.
+    wakes: StdMutex<HashMap<String, Vec<Value>>>,
     drain: Mutex<()>,
+}
+
+impl Groups {
+    fn remember_wake(&self, message_id: &str, woken: &[Value]) {
+        let mut wakes = self.wakes.lock().unwrap_or_else(|poison| poison.into_inner());
+        if wakes.len() >= 512 {
+            wakes.clear();
+        }
+        wakes.insert(message_id.to_owned(), woken.to_vec());
+    }
+
+    pub(crate) fn wake_record(&self, message_id: &str) -> Option<Vec<Value>> {
+        self.wakes.lock().unwrap_or_else(|poison| poison.into_inner()).get(message_id).cloned()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -256,19 +274,58 @@ fn starts_with_ignore_case(rest: &[char], word: &str) -> bool {
     rest.iter().zip(&word_chars).all(|(a, b)| a.to_lowercase().eq(b.to_lowercase()))
 }
 
-/// Parse `@Name` and `@everyone` from one message. Names match case-insensitively
-/// at a word boundary, longest name first; `@everyone` is reserved; an `@` inside
-/// an email-like token is ignored. Member names win; any other `@token` is looked
-/// up against every employee so the caller can say "not in this group" or "no
-/// employee is named that" instead of guessing.
+/// Parse `@Name` and `@everyone` from one message. The exact rule (mirrored by
+/// the window's `audienceFor`):
+///
+/// - Every `@` is examined left to right. An `@` is ignored (not a mention) when
+///   it is preceded by a Unicode alphanumeric character or one of `. _ % + -`
+///   (so `me@ada.dev`, `user.name@x`, `me+@Ada`, `me%@Ada`, `me-@Ada` and
+///   `é@Grey` are not mentions).
+/// - `@everyone` is reserved, matched case-insensitively, and only when the next
+///   character is absent, not Unicode alphanumeric and not `_` (`@everyone` and
+///   `@everyone.` match; `@everyoneish`, `@everyoneé`, `@everyone_` do not).
+/// - Every hired employee's trimmed name is a candidate, current members and
+///   non-members alike, sorted longest first by character count (an equal-length
+///   tie goes to a member). A name matches char by char case-insensitively with
+///   Unicode `to_lowercase()`, and only at a boundary: the character after the
+///   name is absent, not Unicode alphanumeric and not `_`. Names may contain
+///   spaces, so `@Ada Bee` matches a hired "Ada Bee" before a member "Ada".
+///   A matched current member goes into `agents` by employee id; a matched hired
+///   non-member goes into `strangers` by id with its display name. Repeated
+///   mentions of the same employee deduplicate by id, keeping first position.
+/// - When no known name matches at an `@`, the unknown token is the run after
+///   `@` while characters are Unicode alphanumeric, `_` or `-`. An empty run
+///   (such as `@,`) is ignored; otherwise the first spelling is kept in
+///   `unknown`, deduplicated case-insensitively through `to_lowercase()`.
+/// - `@everyone` and named mentions in one message are all collected; a match
+///   advances past the consumed name or token.
 pub(crate) fn parse_mentions(text: &str, members: &[MemberInfo], all_agents: &[Value]) -> ParsedMentions {
+    struct MentionName {
+        agent_id: String,
+        display: String,
+        chars: Vec<char>,
+        member: bool,
+    }
     let chars: Vec<char> = text.chars().collect();
-    let mut named: Vec<(&str, Vec<char>)> = members
-        .iter()
-        .filter(|member| !member.name.trim().is_empty())
-        .map(|member| (member.agent_id.as_str(), member.name.trim().chars().collect()))
-        .collect();
-    named.sort_by(|a, b| b.1.len().cmp(&a.1.len()));
+    let mut named: Vec<MentionName> = Vec::new();
+    let add_candidate = |id: &str, name: &str, member: bool, named: &mut Vec<MentionName>| {
+        let trimmed = name.trim();
+        if id.is_empty() || trimmed.is_empty() { return; }
+        if let Some(existing) = named.iter_mut().find(|entry| entry.agent_id == id) {
+            if member { existing.member = true; }
+            return;
+        }
+        named.push(MentionName { agent_id: id.to_owned(), display: trimmed.to_owned(), chars: trimmed.chars().collect(), member });
+    };
+    for member in members {
+        add_candidate(&member.agent_id, &member.name, true, &mut named);
+    }
+    for agent in all_agents {
+        let Some(id) = agent["id"].as_str() else { continue };
+        let member = members.iter().any(|member| member.agent_id == id);
+        add_candidate(id, agent["name"].as_str().unwrap_or(""), member, &mut named);
+    }
+    named.sort_by(|a, b| b.chars.len().cmp(&a.chars.len()).then_with(|| b.member.cmp(&a.member)));
     let mut parsed = ParsedMentions::default();
     let mut i = 0usize;
     while i < chars.len() {
@@ -287,20 +344,24 @@ pub(crate) fn parse_mentions(text: &str, members: &[MemberInfo], all_agents: &[V
             continue;
         }
         let mut matched = false;
-        for (agent_id, name_chars) in &named {
-            if rest.len() < name_chars.len() {
+        for entry in &named {
+            if rest.len() < entry.chars.len() {
                 continue;
             }
-            if !rest.iter().zip(name_chars).all(|(a, b)| a.to_lowercase().eq(b.to_lowercase())) {
+            if !rest.iter().zip(&entry.chars).all(|(a, b)| a.to_lowercase().eq(b.to_lowercase())) {
                 continue;
             }
-            if rest.get(name_chars.len()).is_some_and(|c| c.is_alphanumeric() || *c == '_') {
+            if rest.get(entry.chars.len()).is_some_and(|c| c.is_alphanumeric() || *c == '_') {
                 continue;
             }
-            if !parsed.agents.iter().any(|id| id == agent_id) {
-                parsed.agents.push((*agent_id).to_owned());
+            if entry.member {
+                if !parsed.agents.iter().any(|id| id == &entry.agent_id) {
+                    parsed.agents.push(entry.agent_id.clone());
+                }
+            } else if !parsed.strangers.iter().any(|(known, _)| known == &entry.agent_id) {
+                parsed.strangers.push((entry.agent_id.clone(), entry.display.clone()));
             }
-            i += 1 + name_chars.len();
+            i += 1 + entry.chars.len();
             matched = true;
             break;
         }
@@ -317,25 +378,8 @@ pub(crate) fn parse_mentions(text: &str, members: &[MemberInfo], all_agents: &[V
         }
         let token: String = rest[..end].iter().collect();
         let token_lower = token.to_lowercase();
-        let agent = all_agents
-            .iter()
-            .find(|agent| agent["name"].as_str().map(str::to_lowercase).as_deref() == Some(token_lower.as_str()));
-        match agent {
-            Some(agent) => {
-                let id = agent["id"].as_str().unwrap_or("").to_owned();
-                if let Some(member) = members.iter().find(|member| member.agent_id == id) {
-                    if !parsed.agents.iter().any(|known| known == &member.agent_id) {
-                        parsed.agents.push(member.agent_id.clone());
-                    }
-                } else if !parsed.strangers.iter().any(|(known, _)| known == &id) {
-                    parsed.strangers.push((id, agent_label(agent)));
-                }
-            }
-            None => {
-                if !parsed.unknown.iter().any(|name| name.to_lowercase() == token_lower) {
-                    parsed.unknown.push(token);
-                }
-            }
+        if !parsed.unknown.iter().any(|name| name.to_lowercase() == token_lower) {
+            parsed.unknown.push(token);
         }
         i += 1 + end;
     }
@@ -417,8 +461,8 @@ async fn ensure_member_conversation(st: &AppState, group: &Value, project_folder
     }
 }
 
-async fn queue_wave_turn(st: &AppState, group_id: &str, session_id: &str, trigger_id: &str, text: String, meta: Value) -> bool {
-    let queued = st.team.queue_group_turn(st, session_id, text, meta, 1).await;
+async fn queue_wave_turn(st: &AppState, group_id: &str, session_id: &str, trigger_id: &str, text: String, meta: Value, depth: u32) -> bool {
+    let queued = st.team.queue_group_turn(st, session_id, text, meta, depth).await;
     let mut waves = st.groups.waves.lock().unwrap_or_else(|poison| poison.into_inner());
     let queue = waves.entry(group_id.to_owned()).or_default();
     if !queue.iter().any(|item| item.session_id == session_id && item.trigger_id == trigger_id) {
@@ -469,10 +513,33 @@ pub(crate) async fn drain(st: &AppState) {
         let group_ids: Vec<String> = st.groups.waves.lock().unwrap_or_else(|poison| poison.into_inner()).keys().cloned().collect();
         let mut progressed = false;
         for group_id in group_ids {
+            // Deleting a project archives its groups: drop every queued turn of
+            // an archived (or vanished) group so none can start, now or after a
+            // restart.
+            let group_archived = st.db.group_get(&group_id).map(|group| group["archived"] == true).unwrap_or(true);
+            if group_archived {
+                let dropped = st.groups.waves.lock().unwrap_or_else(|poison| poison.into_inner()).remove(&group_id).unwrap_or_default();
+                for item in dropped {
+                    let _ = st.team.take_group_turn(st, &item.session_id, &item.trigger_id).await;
+                }
+                continue;
+            }
             loop {
                 let front = st.groups.waves.lock().unwrap_or_else(|poison| poison.into_inner()).get(&group_id).and_then(|queue| queue.front().cloned());
                 let Some(item) = front else { break };
                 if !st.team.has_group_turn(&item.session_id, &item.trigger_id).await {
+                    if let Some(queue) = st.groups.waves.lock().unwrap_or_else(|poison| poison.into_inner()).get_mut(&group_id) {
+                        queue.pop_front();
+                    }
+                    continue;
+                }
+                // Archiving an employee (or purging one) skips and drops their
+                // queued wave turn so the next active member can start.
+                let still_active = st.db.session_brief(&item.session_id).ok().is_some_and(|row| {
+                    row["agentId"].as_str().and_then(|id| st.db.agent_get(id).ok()).is_some_and(|agent| agent["archived"] != true)
+                });
+                if !still_active {
+                    let _ = st.team.take_group_turn(st, &item.session_id, &item.trigger_id).await;
                     if let Some(queue) = st.groups.waves.lock().unwrap_or_else(|poison| poison.into_inner()).get_mut(&group_id) {
                         queue.pop_front();
                     }
@@ -659,6 +726,10 @@ async fn members_add(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
     if agent["archived"] == true {
         return Err(derr("conflict", &format!("{} is archived.", agent_label(&agent)), StatusCode::CONFLICT));
     }
+    let current = members_of(&group);
+    if !current.iter().any(|member| member.agent_id == agent_id) && current.len() >= MAX_MEMBERS {
+        return Err(invalid("A group can have at most 50 members."));
+    }
     let (updated, added) = st.db.group_member_add(group_id, agent_id).map_err(storage_error)?;
     if added {
         emit_changed(st, group_id, "memberAdded").await;
@@ -766,8 +837,7 @@ enum WokenState {
     Unavailable(String),
 }
 
-async fn send(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
-    let group_id = required_id(p, "groupId")?;
+fn message_text(p: &Value) -> Result<&str, DispatchError> {
     let raw = p["text"].as_str().ok_or_else(|| invalid("Write a message first."))?;
     let text = raw.trim();
     if text.is_empty() {
@@ -779,6 +849,122 @@ async fn send(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
     if text.contains('\0') {
         return Err(invalid("The message contains an invalid character."));
     }
+    Ok(text)
+}
+
+/// Starts or queues the turns of the chosen targets and returns their `woken`
+/// rows. `depth` is the hop depth each started turn runs at (owner sends start
+/// at 1; a bot's post is one deeper). `wave_cap` queues a target once the wave
+/// cap (4 turns working at once in this group) is reached.
+#[allow(clippy::too_many_arguments)]
+async fn wake_members(
+    st: &AppState,
+    group: &Value,
+    project_folder: &Path,
+    members: &[MemberInfo],
+    trigger_message: &Value,
+    trigger_id: &str,
+    trigger_seq: i64,
+    targets: Vec<String>,
+    depth: u32,
+    wave_cap: bool,
+    wave_base: usize,
+    system_messages: &mut Vec<Value>,
+) -> Vec<Value> {
+    let group_id = group["id"].as_str().unwrap_or("");
+    let mut woken = Vec::new();
+    let mut started_count = 0usize;
+    for agent_id in targets {
+        let Some(member) = members.iter().find(|member| member.agent_id == agent_id) else { continue };
+        let agent = match st.db.agent_get(&agent_id) {
+            Ok(agent) => agent,
+            Err(_) => {
+                let reason = "This employee no longer exists.".to_owned();
+                if let Some(message) = add_system_message(st, group_id, &format!("{} could not start: {reason}", member.name)).await {
+                    system_messages.push(message);
+                }
+                woken.push(json!({"agentId": agent_id, "name": member.name, "conversationId": Value::Null, "state": "unavailable", "error": reason}));
+                continue;
+            }
+        };
+        let mut unavailable: Option<String> = None;
+        if crate::bot_is_locked(&agent) {
+            unavailable = Some(format!("{} is locked, so it cannot start new work.", agent_label(&agent)));
+        }
+        if unavailable.is_none() {
+            unavailable = crate::team::unavailable_runtime(st, &agent).await;
+        }
+        if let Some(reason) = unavailable {
+            if let Some(message) = add_system_message(st, group_id, &reason).await {
+                system_messages.push(message);
+            }
+            woken.push(json!({"agentId": agent_id, "name": member.name, "conversationId": Value::Null, "state": "unavailable", "error": reason}));
+            continue;
+        }
+        let session_id = match ensure_member_conversation(st, group, project_folder, &agent).await {
+            Ok(session_id) => session_id,
+            Err(reason) => {
+                let notice = format!("{} could not start: {reason}", agent_label(&agent));
+                if let Some(message) = add_system_message(st, group_id, &notice).await {
+                    system_messages.push(message);
+                }
+                woken.push(json!({"agentId": agent_id, "name": member.name, "conversationId": Value::Null, "state": "unavailable", "error": reason}));
+                continue;
+            }
+        };
+        let last_seen = st.db.group_member_seen(group_id, &agent_id).unwrap_or(0);
+        let mut window = st.db.group_messages_since(group_id, last_seen, trigger_seq, GROUP_WINDOW_MESSAGES).unwrap_or_default();
+        if !window.iter().any(|message| message["id"].as_str() == Some(trigger_id)) {
+            window.push(trigger_message.clone());
+            if window.len() > GROUP_WINDOW_MESSAGES {
+                window.remove(0);
+            }
+        }
+        let prompt = compose_group_prompt(group["name"].as_str().unwrap_or("the group"), &window, trigger_id);
+        let meta = json!({"kind": "group_turn", "groupId": group_id, "triggerMessageId": trigger_id});
+        let outcome = if wave_cap && wave_base + started_count >= GROUP_WAVE_LIMIT {
+            queue_wave_turn(st, group_id, &session_id, trigger_id, prompt, meta, depth).await;
+            WokenState::Queued
+        } else {
+            match crate::team::start_group_prompt(st, &session_id, prompt.clone(), meta.clone(), depth).await {
+                crate::team::GroupPrompt::Started => {
+                    started_count += 1;
+                    WokenState::Started
+                }
+                crate::team::GroupPrompt::Retry => {
+                    queue_wave_turn(st, group_id, &session_id, trigger_id, prompt, meta, depth).await;
+                    WokenState::Queued
+                }
+                crate::team::GroupPrompt::Failed(reason) => WokenState::Unavailable(reason),
+            }
+        };
+        match outcome {
+            WokenState::Started => {
+                let _ = st.db.group_member_mark_seen(group_id, &agent_id, trigger_seq);
+                woken.push(json!({"agentId": agent_id, "name": member.name, "conversationId": session_id, "state": "started", "error": Value::Null}));
+            }
+            WokenState::Queued => {
+                let _ = st.db.group_member_mark_seen(group_id, &agent_id, trigger_seq);
+                woken.push(json!({"agentId": agent_id, "name": member.name, "conversationId": session_id, "state": "queued", "error": Value::Null}));
+            }
+            WokenState::Unavailable(reason) => {
+                let notice = format!("{} could not start: {reason}", agent_label(&agent));
+                if let Some(message) = add_system_message(st, group_id, &notice).await {
+                    system_messages.push(message);
+                }
+                woken.push(json!({"agentId": agent_id, "name": member.name, "conversationId": session_id, "state": "unavailable", "error": reason}));
+            }
+        }
+    }
+    woken
+}
+
+async fn send(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
+    if matches!(crate::router::current_caller(), crate::router::DispatchCaller::Agent { .. }) {
+        return Err(derr("forbidden", "Bots post to a group with the send_to_group tool.", StatusCode::FORBIDDEN));
+    }
+    let group_id = required_id(p, "groupId")?;
+    let text = message_text(p)?;
     let group = load_group(st, group_id).await?;
     ensure_open(&group)?;
     let (_, project_folder) = group_project_folder(st, &group)?;
@@ -870,89 +1056,686 @@ async fn send(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
         Route::None => (false, Vec::new()),
     };
 
-    let mut woken = Vec::new();
-    let mut started_count = 0usize;
-    for agent_id in targets {
-        let Some(member) = members.iter().find(|member| member.agent_id == agent_id) else { continue };
-        let agent = match st.db.agent_get(&agent_id) {
-            Ok(agent) => agent,
-            Err(_) => {
-                let reason = "This employee no longer exists.".to_owned();
-                if let Some(message) = add_system_message(st, group_id, &format!("{} could not start: {reason}", member.name)).await {
-                    system_messages.push(message);
-                }
-                woken.push(json!({"agentId": agent_id, "name": member.name, "conversationId": Value::Null, "state": "unavailable", "error": reason}));
-                continue;
-            }
-        };
-        let mut unavailable: Option<String> = None;
-        if crate::bot_is_locked(&agent) {
-            unavailable = Some(format!("{} is locked, so it cannot start new work.", agent_label(&agent)));
-        }
-        if unavailable.is_none() {
-            unavailable = crate::team::unavailable_runtime(st, &agent).await;
-        }
-        if let Some(reason) = unavailable {
-            if let Some(message) = add_system_message(st, group_id, &reason).await {
-                system_messages.push(message);
-            }
-            woken.push(json!({"agentId": agent_id, "name": member.name, "conversationId": Value::Null, "state": "unavailable", "error": reason}));
+    // The @everyone wave cap holds across sends: turns already working in this
+    // group count toward the 4-at-once limit, so a second send queues instead
+    // of starting four more.
+    let wave_base = if everyone { active_group_turns(st, group_id).await } else { 0 };
+    let woken = wake_members(
+        st, &group, &project_folder, &members, &owner_message, &trigger_id, trigger_seq,
+        targets, 1, everyone, wave_base, &mut system_messages,
+    ).await;
+    st.groups.remember_wake(&trigger_id, &woken);
+    Ok(json!({"message": owner_message, "systemMessages": system_messages, "woken": woken}))
+}
+
+/// A bot's own post to a group (`send_to_group`): `authorKind: "agent"` with
+/// the bot's id. Safer routing chosen 15 December 2026 so a post can never loop
+/// or fan out: only a current, non-archived member may post; `@everyone` is
+/// refused; only members named explicitly are woken (never the lead fallback
+/// and never the author); each wake runs one hop deeper, capped by the
+/// delegation hop limit; the 4-at-a-time wave cap counts the group's working
+/// turns. A member's final reply still wakes nobody.
+pub(crate) async fn send_as_bot(st: &AppState, session_id: &str, p: &Value) -> Result<Value, DispatchError> {
+    let agent_id = st
+        .db
+        .session_detail(session_id)
+        .ok()
+        .and_then(|row| row["agentId"].as_str().filter(|id| !id.is_empty()).map(str::to_owned))
+        .ok_or_else(|| derr("forbidden", "Only a bot can post to a group.", StatusCode::FORBIDDEN))?;
+    let group_id = required_id(p, "groupId")?;
+    let text = message_text(p)?;
+    let group = load_group(st, group_id).await?;
+    ensure_open(&group)?;
+    let (_, project_folder) = group_project_folder(st, &group)?;
+    let members = members_of(&group);
+    let Some(author) = members.iter().find(|member| member.agent_id == agent_id) else {
+        return Err(derr("forbidden", "Only a member of this group can post in it.", StatusCode::FORBIDDEN));
+    };
+    if author.archived {
+        return Err(derr("forbidden", "This member is archived and cannot post.", StatusCode::FORBIDDEN));
+    }
+    let all_agents = st.db.agent_list(true, None).map_err(storage_error)?;
+    let parsed = parse_mentions(text, &members, &all_agents);
+    if parsed.everyone {
+        return Err(derr(
+            "forbidden",
+            "A bot's post cannot mention @everyone; mention the members by name. The owner can use @everyone.",
+            StatusCode::FORBIDDEN,
+        ));
+    }
+    let mut archived_mentions: Vec<String> = Vec::new();
+    let mut targets: Vec<String> = Vec::new();
+    for named in &parsed.agents {
+        if named == &agent_id {
             continue;
         }
-        let session_id = match ensure_member_conversation(st, &group, &project_folder, &agent).await {
-            Ok(session_id) => session_id,
-            Err(reason) => {
-                let notice = format!("{} could not start: {reason}", agent_label(&agent));
-                if let Some(message) = add_system_message(st, group_id, &notice).await {
-                    system_messages.push(message);
-                }
-                woken.push(json!({"agentId": agent_id, "name": member.name, "conversationId": Value::Null, "state": "unavailable", "error": reason}));
-                continue;
-            }
-        };
-        let last_seen = st.db.group_member_seen(group_id, &agent_id).unwrap_or(0);
-        let mut window = st.db.group_messages_since(group_id, last_seen, trigger_seq, GROUP_WINDOW_MESSAGES).unwrap_or_default();
-        if !window.iter().any(|message| message["id"].as_str() == Some(trigger_id.as_str())) {
-            window.push(owner_message.clone());
-            if window.len() > GROUP_WINDOW_MESSAGES {
-                window.remove(0);
-            }
-        }
-        let prompt = compose_group_prompt(group["name"].as_str().unwrap_or("the group"), &window, &trigger_id);
-        let meta = json!({"kind": "group_turn", "groupId": group_id, "triggerMessageId": trigger_id});
-        let outcome = if everyone && started_count >= GROUP_WAVE_LIMIT {
-            queue_wave_turn(st, group_id, &session_id, &trigger_id, prompt, meta).await;
-            WokenState::Queued
-        } else {
-            match crate::team::start_group_prompt(st, &session_id, prompt.clone(), meta.clone(), 1).await {
-                crate::team::GroupPrompt::Started => {
-                    started_count += 1;
-                    WokenState::Started
-                }
-                crate::team::GroupPrompt::Retry => {
-                    queue_wave_turn(st, group_id, &session_id, &trigger_id, prompt, meta).await;
-                    WokenState::Queued
-                }
-                crate::team::GroupPrompt::Failed(reason) => WokenState::Unavailable(reason),
-            }
-        };
-        match outcome {
-            WokenState::Started => {
-                let _ = st.db.group_member_mark_seen(group_id, &agent_id, trigger_seq);
-                woken.push(json!({"agentId": agent_id, "name": member.name, "conversationId": session_id, "state": "started", "error": Value::Null}));
-            }
-            WokenState::Queued => {
-                let _ = st.db.group_member_mark_seen(group_id, &agent_id, trigger_seq);
-                woken.push(json!({"agentId": agent_id, "name": member.name, "conversationId": session_id, "state": "queued", "error": Value::Null}));
-            }
-            WokenState::Unavailable(reason) => {
-                let notice = format!("{} could not start: {reason}", agent_label(&agent));
-                if let Some(message) = add_system_message(st, group_id, &notice).await {
-                    system_messages.push(message);
-                }
-                woken.push(json!({"agentId": agent_id, "name": member.name, "conversationId": session_id, "state": "unavailable", "error": reason}));
-            }
+        let Some(member) = members.iter().find(|member| &member.agent_id == named) else { continue };
+        if member.archived {
+            archived_mentions.push(member.name.clone());
+        } else if !targets.contains(&member.agent_id) {
+            targets.push(member.agent_id.clone());
         }
     }
-    Ok(json!({"message": owner_message, "systemMessages": system_messages, "woken": woken}))
+    let depth = st.team.depth_of(session_id) + 1;
+    if !targets.is_empty() && depth > crate::team::MAX_DEPTH {
+        return Err(derr("conflict", &crate::team::depth_error(), StatusCode::CONFLICT));
+    }
+    let mentions = mentions_value(&parsed, &members);
+    let message = st.db.group_message_add(group_id, "agent", Some(&agent_id), text, &mentions, None, None).map_err(storage_error)?;
+    emit_message(st, &message).await;
+    let trigger_id = message["id"].as_str().unwrap_or("").to_owned();
+    let trigger_seq = message["seq"].as_i64().unwrap_or(0);
+
+    let mut system_messages = Vec::new();
+    for token in &parsed.unknown {
+        if let Some(notice) = add_system_message(st, group_id, &format!("No employee is named {}.", capitalize(token))).await {
+            system_messages.push(notice);
+        }
+    }
+    for (_, name) in &parsed.strangers {
+        if let Some(notice) = add_system_message(st, group_id, &format!("{name} is not in this group.")).await {
+            system_messages.push(notice);
+        }
+    }
+    for name in &archived_mentions {
+        if let Some(notice) = add_system_message(st, group_id, &format!("{name} is archived and can't reply.")).await {
+            system_messages.push(notice);
+        }
+    }
+    let wave_base = active_group_turns(st, group_id).await;
+    let woken = wake_members(
+        st, &group, &project_folder, &members, &message, &trigger_id, trigger_seq,
+        targets, depth, true, wave_base, &mut system_messages,
+    ).await;
+    st.groups.remember_wake(&trigger_id, &woken);
+    Ok(json!({"message": message, "systemMessages": system_messages, "woken": woken}))
+}
+
+// ---------------------------------------------------------------------------
+// MCP helpers: group lookup, waiting, the bots' tools and the CEO's cards
+
+fn clip(text: &str, max: usize) -> String {
+    if text.chars().count() <= max { text.to_owned() } else { format!("{} … [cut]", text.chars().take(max).collect::<String>()) }
+}
+
+fn bot_name(st: &AppState, agent_id: &str) -> Option<String> {
+    st.db.agent_get(agent_id).ok().and_then(|agent| agent["name"].as_str().filter(|name| !name.trim().is_empty()).map(str::to_owned))
+}
+
+/// A group by id or exact name (case-insensitive); an ambiguous name lists ids.
+pub(crate) fn resolve_group_id(st: &AppState, wanted: &str) -> Result<String, String> {
+    let wanted = wanted.trim();
+    if wanted.is_empty() { return Err("Which group? Pass its id or exact name.".to_owned()); }
+    let groups = st.db.group_list(true).map_err(|error| error.to_string())?;
+    if groups.iter().any(|group| group["id"].as_str() == Some(wanted)) { return Ok(wanted.to_owned()); }
+    let lower = wanted.to_lowercase();
+    let matches: Vec<&Value> = groups.iter().filter(|group| group["name"].as_str().map(str::trim).map(str::to_lowercase).as_deref() == Some(lower.as_str())).collect();
+    match matches.as_slice() {
+        [only] => Ok(only["id"].as_str().unwrap_or("").to_owned()),
+        [] => Err(format!("No group is called {wanted}. Use list_groups to see the groups.")),
+        many => {
+            let rows: Vec<String> = many.iter().map(|group| format!(
+                "{} (id {}, project {})",
+                group["name"].as_str().unwrap_or("Group"),
+                group["id"].as_str().unwrap_or(""),
+                group["projectName"].as_str().unwrap_or("none"),
+            )).collect();
+            Err(format!("More than one group is called {wanted}: {}. Use its id.", rows.join(", ")))
+        }
+    }
+}
+
+/// An employee by id or name (case-insensitive, a leading `@` allowed); archived
+/// employees are refused with their own sentence.
+fn resolve_agent_id(st: &AppState, wanted: &str) -> Result<String, String> {
+    let wanted = wanted.trim().trim_start_matches('@').trim();
+    if wanted.is_empty() { return Err("Which employee? Pass their name or id.".to_owned()); }
+    let agents = st.db.agent_list(true, None).map_err(|error| error.to_string())?;
+    let lower = wanted.to_lowercase();
+    let found = agents.iter().find(|agent| {
+        agent["id"].as_str() == Some(wanted)
+            || agent["name"].as_str().map(str::trim).map(str::to_lowercase).as_deref() == Some(lower.as_str())
+    });
+    let Some(agent) = found else { return Err(format!("No employee is called {wanted}.")); };
+    if agent["archived"] == true { return Err(format!("{} is archived.", agent_label(agent))); }
+    Ok(agent["id"].as_str().unwrap_or("").to_owned())
+}
+
+fn group_arg(args: &Value) -> Result<String, String> {
+    args.get("group")
+        .or_else(|| args.get("groupId"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| "group is required (its id or exact name).".to_owned())
+}
+
+/// The first of `keys` present as a non-empty trimmed string. Present but not a
+/// string (or null) is refused when a non-string is given; null and blank are
+/// absent.
+fn optional_arg(args: &Value, keys: &[&str], what: &str) -> Result<Option<String>, String> {
+    for key in keys {
+        match args.get(*key) {
+            None | Some(Value::Null) => {}
+            Some(Value::String(text)) => {
+                let text = text.trim();
+                if !text.is_empty() { return Ok(Some(text.to_owned())); }
+            }
+            Some(_) => return Err(format!("{what} must be a string.")),
+        }
+    }
+    Ok(None)
+}
+
+fn required_arg(args: &Value, keys: &[&str], what: &str) -> Result<String, String> {
+    optional_arg(args, keys, what)?.ok_or_else(|| format!("{what} is required."))
+}
+
+fn reject_unknown_args(args: &Value, allowed: &[&str], context: &str) -> Result<(), String> {
+    let Some(map) = args.as_object() else { return Err(format!("{context} must be an object.")); };
+    if let Some(key) = map.keys().find(|key| !allowed.contains(&key.as_str())) {
+        return Err(format!("{context} has an unsupported field: {key}."));
+    }
+    Ok(())
+}
+
+/// The outcome of one woken member for `wait_for_group`: a reply after the
+/// trigger (the member's own message from its group conversation), or `passed`,
+/// `stopped` or `failed` from its newest turn.
+fn member_outcome(st: &AppState, group_id: &str, session_id: &str, after_seq: Option<i64>) -> (&'static str, Option<String>) {
+    if let Some(after_seq) = after_seq {
+        let mut best: Option<(i64, String)> = None;
+        let mut before: Option<String> = None;
+        for _ in 0..50 {
+            let Ok((page, has_more)) = st.db.group_messages_page(group_id, before.as_deref(), 200) else { break };
+            let Some(oldest) = page.first().and_then(|message| message["seq"].as_i64()) else { break };
+            for message in &page {
+                let seq = message["seq"].as_i64().unwrap_or(0);
+                if seq <= after_seq { continue; }
+                if message["authorKind"] == "agent" && message["memberSessionId"].as_str() == Some(session_id) {
+                    let text = message["text"].as_str().unwrap_or("").to_owned();
+                    if best.as_ref().is_none_or(|(best_seq, _)| seq < *best_seq) { best = Some((seq, text)); }
+                }
+            }
+            if !has_more || oldest <= after_seq { break; }
+            before = page.first().and_then(|message| message["id"].as_str()).map(str::to_owned);
+        }
+        if let Some((_, reply)) = best { return ("replied", Some(reply)); }
+        let turn = st.db.session_detail(session_id).ok().and_then(|detail| detail["turns"].as_array().and_then(|turns| turns.last().cloned()));
+        return match turn.as_ref().and_then(|turn| turn["state"].as_str()) {
+            Some("completed") => ("passed", None),
+            Some("error") => ("failed", None),
+            _ => ("stopped", None),
+        };
+    }
+    ("idle", None)
+}
+
+/// One read of a wait: whether every member woken by `message_id` (or every
+/// current member when it is None) has settled, with each member's state.
+pub(crate) async fn settle_check(st: &AppState, group_id: &str, message_id: Option<&str>) -> Result<Value, DispatchError> {
+    let group = load_group(st, group_id).await?;
+    let trigger_seq = match message_id {
+        Some(id) => {
+            let message = st.db.group_message_get(group_id, id).map_err(storage_error)?
+                .ok_or_else(|| invalid("That message is not in this group."))?;
+            message["seq"].as_i64()
+        }
+        None => None,
+    };
+    let members = members_of(&group);
+    let wake_rows = message_id.and_then(|id| st.groups.wake_record(id));
+    let sources: Vec<(String, String, Option<String>, Option<String>)> = match wake_rows {
+        Some(rows) => rows.iter().map(|row| (
+            row["agentId"].as_str().unwrap_or("").to_owned(),
+            row["name"].as_str().unwrap_or("").to_owned(),
+            row["conversationId"].as_str().filter(|id| !id.is_empty()).map(str::to_owned),
+            row["error"].as_str().filter(|error| !error.is_empty()).map(str::to_owned),
+        )).collect(),
+        None => members.iter().map(|member| (
+            member.agent_id.clone(),
+            member.name.clone(),
+            st.db.group_member_session(group_id, &member.agent_id).ok().flatten().and_then(|session| session["id"].as_str().map(str::to_owned)),
+            None,
+        )).collect(),
+    };
+    let mut rows = Vec::new();
+    let mut all_settled = true;
+    for (agent_id, name, conversation, error) in sources {
+        let session = conversation.or_else(|| {
+            st.db.group_member_session(group_id, &agent_id).ok().flatten().and_then(|session| session["id"].as_str().map(str::to_owned))
+        });
+        let mut row = json!({"agentId": agent_id, "name": name, "conversationId": session});
+        match session {
+            None => {
+                row["state"] = json!("unavailable");
+                row["status"] = json!(if error.is_some() { "unavailable" } else { "idle" });
+                if let Some(error) = error { row["error"] = json!(error); }
+            }
+            Some(sid) => {
+                let busy = crate::team::session_busy(st, &sid).await;
+                let queued = match message_id {
+                    Some(mid) => st.team.has_group_turn(&sid, mid).await,
+                    None => st.team.has_queued_group_turn(&sid).await,
+                };
+                let state = st.db.session_state(&sid).ok().flatten().unwrap_or_else(|| "idle".to_owned());
+                if busy || queued { all_settled = false; }
+                row["state"] = json!(if queued && !busy { "queued".to_owned() } else { state });
+                row["busy"] = json!(busy);
+                row["queued"] = json!(queued);
+                if !busy && !queued {
+                    let (status, reply) = member_outcome(st, group_id, &sid, trigger_seq);
+                    row["status"] = json!(status);
+                    if let Some(reply) = reply { row["reply"] = json!(crate::external::cap(&reply, 60_000)); }
+                } else {
+                    row["status"] = json!(if busy { "working" } else { "queued" });
+                }
+            }
+        }
+        rows.push(row);
+    }
+    Ok(json!({"done": all_settled, "groupId": group_id, "messageId": message_id, "members": rows}))
+}
+
+pub(crate) fn read_tool_schemas() -> Vec<Value> {
+    vec![
+        json!({"name":"list_groups","description":"List groups: name, id, project, lead, members and whether archived.","inputSchema":{"type":"object","properties":{"includeArchived":{"type":"boolean","description":"Include archived groups."}},"additionalProperties":false}}),
+        json!({"name":"read_group","description":"Read one group: its project, lead, members and each member's conversation state.","inputSchema":{"type":"object","properties":{"group":{"type":"string","description":"The group's id or exact name."}},"required":["group"],"additionalProperties":false}}),
+        json!({"name":"read_group_messages","description":"Read one page of a group's thread, oldest first: id, author, time, text and mentions.","inputSchema":{"type":"object","properties":{"group":{"type":"string","description":"The group's id or exact name."},"before":{"type":"string","description":"Return the page before this message id."},"limit":{"type":"integer","minimum":1,"maximum":200,"description":"How many messages (default 50)."}},"required":["group"],"additionalProperties":false}}),
+        json!({"name":"send_to_group","description":"Post in a group you belong to, as yourself. Only members you name explicitly are woken; @everyone is refused.","inputSchema":{"type":"object","properties":{"group":{"type":"string","description":"The group's id or exact name."},"text":{"type":"string","description":"The message, up to 100,000 characters. Name members like @Ada to wake them."}},"required":["group","text"],"additionalProperties":false}}),
+    ]
+}
+
+pub(crate) fn manager_tool_schemas() -> Vec<Value> {
+    vec![
+        json!({"name":"create_group","description":"Propose creating a group. Without Full access it waits for the owner; a group with no project folder chosen always stays a card.","inputSchema":{"type":"object","properties":{"name":{"type":"string","description":"The group name, 1 to 80 characters."},"project":{"type":"string","description":"Project id, exact name or unique tag (optional; the owner chooses if left out)."},"members":{"type":"array","items":{"type":"string"},"description":"Employee names or ids."},"lead":{"type":"string","description":"One member's name or id (optional)."},"preset":{"type":"string","description":"A short preset id (optional)."}},"required":["name"],"additionalProperties":false}}),
+        json!({"name":"add_group_member","description":"Propose adding an employee to a group; the owner approves.","inputSchema":{"type":"object","properties":{"group":{"type":"string","description":"The group's id or exact name."},"agent":{"type":"string","description":"The employee's name or id."}},"required":["group","agent"],"additionalProperties":false}}),
+        json!({"name":"remove_group_member","description":"Propose removing an employee from a group; the owner approves.","inputSchema":{"type":"object","properties":{"group":{"type":"string","description":"The group's id or exact name."},"agent":{"type":"string","description":"The employee's name or id."},"mode":{"type":"string","enum":["stop","finish"],"description":"stop cancels their turn; finish (default) lets it end."}},"required":["group","agent"],"additionalProperties":false}}),
+        json!({"name":"set_group_lead","description":"Propose making one member the group's lead; the owner approves.","inputSchema":{"type":"object","properties":{"group":{"type":"string","description":"The group's id or exact name."},"agent":{"type":"string","description":"A member's name or id."}},"required":["group","agent"],"additionalProperties":false}}),
+        json!({"name":"rename_group","description":"Propose renaming a group; the owner approves.","inputSchema":{"type":"object","properties":{"group":{"type":"string","description":"The group's id or exact name."},"name":{"type":"string","description":"The new name, 1 to 80 characters."}},"required":["group","name"],"additionalProperties":false}}),
+        json!({"name":"archive_group","description":"Propose archiving a group; the owner approves. History stays readable.","inputSchema":{"type":"object","properties":{"group":{"type":"string","description":"The group's id or exact name."}},"required":["group"],"additionalProperties":false}}),
+    ]
+}
+
+pub(crate) async fn team_list_groups(st: &AppState, args: &Value) -> Result<String, String> {
+    let include_archived = match args.get("includeArchived") {
+        None | Some(Value::Null) => false,
+        Some(value) => value.as_bool().ok_or("includeArchived must be true or false.")?,
+    };
+    let listed = rpc(st, "group.list", &json!({"includeArchived": include_archived})).await.map_err(|error| error.1.message)?;
+    let groups = listed["groups"].as_array().cloned().unwrap_or_default();
+    if groups.is_empty() {
+        return Ok(if include_archived { "No groups yet.".to_owned() } else { "No open groups. Pass includeArchived: true to see archived ones.".to_owned() });
+    }
+    let mut lines = vec![format!("{} group{}:", groups.len(), if groups.len() == 1 { "" } else { "s" })];
+    for group in &groups {
+        let name = group["name"].as_str().unwrap_or("Group");
+        let id = group["id"].as_str().unwrap_or("");
+        let project = group["projectName"].as_str().filter(|project| !project.is_empty()).unwrap_or("none");
+        let lead_id = group["leadAgentId"].as_str().unwrap_or("");
+        let members = group["members"].as_array().cloned().unwrap_or_default();
+        let lead = members.iter().find(|member| member["agentId"] == lead_id).and_then(|member| member["name"].as_str())
+            .or_else(|| (!lead_id.is_empty()).then_some(lead_id))
+            .unwrap_or("none");
+        let names: Vec<String> = members.iter().map(|member| {
+            let name = member["name"].as_str().filter(|name| !name.trim().is_empty()).unwrap_or("(unnamed)");
+            if member["archived"] == true { format!("{name} (archived)") } else { name.to_owned() }
+        }).collect();
+        lines.push(format!(
+            "- {name} (id {id}) · project: {project} · lead: {lead} · {} · members: {}",
+            if group["archived"] == true { "archived" } else { "open" },
+            if names.is_empty() { "none".to_owned() } else { names.join(", ") },
+        ));
+    }
+    Ok(lines.join("\n"))
+}
+
+pub(crate) async fn team_read_group(st: &AppState, args: &Value) -> Result<String, String> {
+    let wanted = group_arg(args)?;
+    let group_id = resolve_group_id(st, &wanted)?;
+    let detail = rpc(st, "group.get", &json!({"groupId": group_id})).await.map_err(|error| error.1.message)?;
+    let group = &detail["group"];
+    let name = group["name"].as_str().unwrap_or("Group");
+    let id = group["id"].as_str().unwrap_or("");
+    let project = group["projectName"].as_str().filter(|project| !project.is_empty()).unwrap_or("none");
+    let project_id = group["projectId"].as_str().unwrap_or("");
+    let members = group["members"].as_array().cloned().unwrap_or_default();
+    let lead_id = group["leadAgentId"].as_str().unwrap_or("");
+    let lead = members.iter().find(|member| member["agentId"] == lead_id).and_then(|member| member["name"].as_str())
+        .or_else(|| (!lead_id.is_empty()).then_some(lead_id))
+        .unwrap_or("none");
+    let mut lines = vec![format!(
+        "Group \"{name}\" (id {id}) · project: {project} ({project_id}) · lead: {lead}{}",
+        if group["archived"] == true { " · archived" } else { "" },
+    )];
+    if members.is_empty() {
+        lines.push("No members.".to_owned());
+    } else {
+        lines.push("Members:".to_owned());
+        for member in &members {
+            let member_name = member["name"].as_str().filter(|name| !name.trim().is_empty()).unwrap_or("(unnamed)");
+            let member_id = member["agentId"].as_str().unwrap_or("");
+            let mut line = format!("- {member_name} (id {member_id})");
+            if let Some(role) = member["role"].as_str().filter(|role| !role.trim().is_empty()) { line.push_str(&format!(" · {role}")); }
+            if member["lead"] == true { line.push_str(" · lead"); }
+            if member["archived"] == true { line.push_str(" · archived"); }
+            line.push_str(&format!(" · state: {}", member["state"].as_str().unwrap_or("idle")));
+            if let Some(conversation) = member["conversationId"].as_str().filter(|id| !id.is_empty()) {
+                line.push_str(&format!(" · conversation: {conversation}"));
+            }
+            lines.push(line);
+        }
+    }
+    Ok(lines.join("\n"))
+}
+
+pub(crate) async fn team_read_group_messages(st: &AppState, args: &Value) -> Result<String, String> {
+    let wanted = group_arg(args)?;
+    let group_id = resolve_group_id(st, &wanted)?;
+    let mut params = json!({"groupId": group_id});
+    if let Some(before) = args.get("before").and_then(Value::as_str).filter(|before| !before.is_empty()) {
+        params["before"] = json!(before);
+    }
+    if let Some(limit) = args.get("limit").filter(|limit| !limit.is_null()) {
+        params["limit"] = limit.clone();
+    }
+    let page = rpc(st, "group.messages", &params).await.map_err(|error| error.1.message)?;
+    let group = st.db.group_get(&group_id).map_err(|error| error.to_string())?;
+    let group_name = group["name"].as_str().unwrap_or("Group");
+    let messages = page["messages"].as_array().cloned().unwrap_or_default();
+    let has_more = page["hasMore"] == true;
+    let mut lines = vec![format!("Group \"{group_name}\" messages (oldest first; hasMore: {has_more}):")];
+    if messages.is_empty() { lines.push("No messages.".to_owned()); }
+    for message in &messages {
+        let author = match message["authorKind"].as_str() {
+            Some("owner") => "Owner".to_owned(),
+            Some("agent") => message["agentName"].as_str().filter(|name| !name.trim().is_empty()).map(str::to_owned)
+                .unwrap_or_else(|| format!("Agent {}", message["agentId"].as_str().unwrap_or(""))),
+            _ => "System".to_owned(),
+        };
+        let text = clip(message["text"].as_str().unwrap_or(""), 20_000);
+        let mentions: Vec<String> = message["mentions"].as_array().cloned().unwrap_or_default().iter().filter_map(|mention| match mention["kind"].as_str() {
+            Some("everyone") => Some("@everyone".to_owned()),
+            Some("agent") => mention["name"].as_str().filter(|name| !name.is_empty()).map(|name| format!("@{name}")),
+            _ => None,
+        }).collect();
+        let mut line = format!(
+            "[seq {} · id {} · {}] {author}: {text}",
+            message["seq"], message["id"].as_str().unwrap_or(""), message["createdAt"].as_str().unwrap_or(""),
+        );
+        if !mentions.is_empty() { line.push_str(&format!(" (mentions: {})", mentions.join(", "))); }
+        lines.push(line);
+    }
+    Ok(lines.join("\n"))
+}
+
+pub(crate) async fn team_send_to_group(st: &AppState, session_id: &str, args: &Value) -> Result<String, String> {
+    let wanted = group_arg(args)?;
+    let group_id = resolve_group_id(st, &wanted)?;
+    let text = args.get("text").and_then(Value::as_str).ok_or("text is required.")?;
+    let result = send_as_bot(st, session_id, &json!({"groupId": group_id, "text": text})).await.map_err(|error| error.1.message)?;
+    let group = st.db.group_get(&group_id).ok();
+    let group_name = group.as_ref().and_then(|group| group["name"].as_str()).unwrap_or("the group").to_owned();
+    let author_id = st.db.session_detail(session_id).ok().and_then(|row| row["agentId"].as_str().map(str::to_owned));
+    let author = author_id.as_deref().and_then(|id| bot_name(st, id)).unwrap_or_else(|| "you".to_owned());
+    let message_id = result["message"]["id"].as_str().unwrap_or("");
+    let woken = result["woken"].as_array().cloned().unwrap_or_default();
+    let mut lines = vec![format!("Posted in group \"{group_name}\" as {author} (message {message_id}).")];
+    if woken.is_empty() {
+        lines.push("No member was named, so no one was woken. Mention a member by name to wake them.".to_owned());
+    } else {
+        lines.push("Woken:".to_owned());
+        for row in &woken {
+            let name = row["name"].as_str().unwrap_or("A member");
+            let state = row["state"].as_str().unwrap_or("queued");
+            let mut line = format!("- {name}: {state}");
+            if let Some(error) = row["error"].as_str().filter(|error| !error.is_empty()) { line.push_str(&format!(" ({error})")); }
+            lines.push(line);
+        }
+    }
+    for notice in result["systemMessages"].as_array().cloned().unwrap_or_default() {
+        if let Some(text) = notice["text"].as_str().filter(|text| !text.is_empty()) { lines.push(format!("Note: {text}")); }
+    }
+    Ok(lines.join("\n"))
+}
+
+async fn propose_group_action(st: &AppState, session_id: &str, action: &str, args: &Value) -> Result<String, String> {
+    let manager = crate::proposals::manager_of_session(st, session_id)?;
+    let (payload, title, detail, allow_full_access) = match action {
+        "create" => {
+            reject_unknown_args(args, &["name", "project", "projectId", "members", "memberIds", "lead", "leadId", "preset"], "create_group")?;
+            let name = valid_group_name(args.get("name")).map_err(|error| error.1.message)?;
+            let (project_id, project_name, folder_ready) = match optional_arg(args, &["project", "projectId"], "project")? {
+                Some(wanted) => {
+                    let project = crate::team::project_named(st, &wanted)?;
+                    let id = project["id"].as_str().unwrap_or("").to_owned();
+                    let folder_ready = project["path"].as_str().filter(|path| !path.is_empty()).is_some_and(|path| Path::new(path).is_dir());
+                    (Some(id), project["name"].as_str().filter(|name| !name.is_empty()).map(str::to_owned), folder_ready)
+                }
+                None => (None, None, false),
+            };
+            let member_values = match args.get("members").or_else(|| args.get("memberIds")) {
+                None | Some(Value::Null) => Vec::new(),
+                Some(Value::Array(items)) => items.clone(),
+                Some(_) => return Err("members must be a list of employee names or ids.".to_owned()),
+            };
+            let mut member_ids: Vec<String> = Vec::new();
+            for value in member_values {
+                let wanted = value.as_str().map(str::trim).filter(|value| !value.is_empty()).ok_or("Each member must be an employee name or id.")?;
+                let id = resolve_agent_id(st, wanted)?;
+                if !member_ids.contains(&id) { member_ids.push(id); }
+            }
+            let lead_id = match optional_arg(args, &["lead", "leadId"], "lead")? {
+                Some(wanted) => {
+                    let id = resolve_agent_id(st, &wanted)?;
+                    if !member_ids.contains(&id) { return Err("The lead must be a member of the group.".to_owned()); }
+                    Some(id)
+                }
+                None => None,
+            };
+            let preset = optional_preset(args.get("preset")).map_err(|error| error.1.message)?;
+            let member_names: Vec<String> = member_ids.iter().filter_map(|id| bot_name(st, id)).collect();
+            let mut payload = json!({"action":"create","name":name,"memberIds":member_ids,"preset":preset});
+            if let Some(project_id) = &project_id { payload["projectId"] = json!(project_id); }
+            if let Some(project_name) = &project_name { payload["projectName"] = json!(project_name); }
+            if let Some(lead_id) = &lead_id { payload["leadId"] = json!(lead_id); }
+            let detail = match (&project_name, member_names.is_empty()) {
+                (Some(project), false) => Some(format!("In {project} · {}", member_names.join(", "))),
+                (Some(project), true) => Some(format!("In {project}")),
+                (None, false) => Some(member_names.join(", ")),
+                (None, true) => None,
+            };
+            (payload, format!("Create the group \"{name}\""), detail, folder_ready)
+        }
+        "add_member" => {
+            reject_unknown_args(args, &["group", "groupId", "agent", "agentId"], "add_group_member")?;
+            let group_wanted = required_arg(args, &["group", "groupId"], "group")?;
+            let group_id = resolve_group_id(st, &group_wanted)?;
+            let group = load_group(st, &group_id).await.map_err(|error| error.1.message)?;
+            ensure_open(&group).map_err(|error| error.1.message)?;
+            let agent_wanted = required_arg(args, &["agent", "agentId"], "agent")?;
+            let agent_id = resolve_agent_id(st, &agent_wanted)?;
+            let group_name = group["name"].as_str().unwrap_or("the group").to_owned();
+            let agent_name = bot_name(st, &agent_id).unwrap_or_else(|| agent_wanted.to_owned());
+            if group["members"].as_array().is_some_and(|members| members.iter().any(|member| member["agentId"] == agent_id.as_str())) {
+                return Ok(format!("{agent_name} is already in the group \"{group_name}\"."));
+            }
+            let payload = json!({"action":"add_member","groupId":group_id,"groupName":group_name,"agentId":agent_id,"agentName":agent_name});
+            (payload, format!("Add {agent_name} to the group \"{group_name}\""), None, true)
+        }
+        "remove_member" => {
+            reject_unknown_args(args, &["group", "groupId", "agent", "agentId", "mode"], "remove_group_member")?;
+            let group_wanted = required_arg(args, &["group", "groupId"], "group")?;
+            let group_id = resolve_group_id(st, &group_wanted)?;
+            let group = load_group(st, &group_id).await.map_err(|error| error.1.message)?;
+            ensure_open(&group).map_err(|error| error.1.message)?;
+            let agent_wanted = required_arg(args, &["agent", "agentId"], "agent")?;
+            let agent_id = resolve_agent_id(st, &agent_wanted)?;
+            let mode = match args.get("mode") {
+                None | Some(Value::Null) => "finish",
+                Some(Value::String(mode)) if mode == "stop" || mode == "finish" => mode.as_str(),
+                Some(_) => return Err("mode must be \"stop\" or \"finish\".".to_owned()),
+            };
+            let group_name = group["name"].as_str().unwrap_or("the group").to_owned();
+            let agent_name = bot_name(st, &agent_id).unwrap_or_else(|| agent_wanted.to_owned());
+            if !group["members"].as_array().is_some_and(|members| members.iter().any(|member| member["agentId"] == agent_id.as_str())) {
+                return Err(format!("{agent_name} is not in the group \"{group_name}\"."));
+            }
+            let payload = json!({"action":"remove_member","groupId":group_id,"groupName":group_name,"agentId":agent_id,"agentName":agent_name,"mode":mode});
+            let detail = Some(if mode == "stop" { "Stops their running turn.".to_owned() } else { "Lets their current turn finish.".to_owned() });
+            (payload, format!("Remove {agent_name} from the group \"{group_name}\""), detail, true)
+        }
+        "set_lead" => {
+            reject_unknown_args(args, &["group", "groupId", "agent", "agentId"], "set_group_lead")?;
+            let group_wanted = required_arg(args, &["group", "groupId"], "group")?;
+            let group_id = resolve_group_id(st, &group_wanted)?;
+            let group = load_group(st, &group_id).await.map_err(|error| error.1.message)?;
+            ensure_open(&group).map_err(|error| error.1.message)?;
+            let agent_wanted = required_arg(args, &["agent", "agentId"], "agent")?;
+            let agent_id = resolve_agent_id(st, &agent_wanted)?;
+            let group_name = group["name"].as_str().unwrap_or("the group").to_owned();
+            let agent_name = bot_name(st, &agent_id).unwrap_or_else(|| agent_wanted.to_owned());
+            let Some(member) = members_of(&group).into_iter().find(|member| member.agent_id == agent_id) else {
+                return Err("The lead must be a member of the group.".to_owned());
+            };
+            if member.archived { return Err(format!("{agent_name} is archived.")); }
+            if group["leadAgentId"].as_str() == Some(agent_id.as_str()) {
+                return Ok(format!("{agent_name} is already the lead of the group \"{group_name}\"."));
+            }
+            let payload = json!({"action":"set_lead","groupId":group_id,"groupName":group_name,"agentId":agent_id,"agentName":agent_name});
+            (payload, format!("Make {agent_name} the lead of the group \"{group_name}\""), None, true)
+        }
+        "rename" => {
+            reject_unknown_args(args, &["group", "groupId", "name"], "rename_group")?;
+            let group_wanted = required_arg(args, &["group", "groupId"], "group")?;
+            let group_id = resolve_group_id(st, &group_wanted)?;
+            let group = load_group(st, &group_id).await.map_err(|error| error.1.message)?;
+            ensure_open(&group).map_err(|error| error.1.message)?;
+            let name = valid_group_name(args.get("name")).map_err(|error| error.1.message)?;
+            let old_name = group["name"].as_str().unwrap_or("the group").to_owned();
+            if old_name == name { return Ok(format!("The group is already called \"{name}\".")); }
+            let payload = json!({"action":"rename","groupId":group_id,"groupName":old_name,"name":name});
+            (payload, format!("Rename the group \"{old_name}\" to \"{name}\""), None, true)
+        }
+        "archive" => {
+            reject_unknown_args(args, &["group", "groupId"], "archive_group")?;
+            let group_wanted = required_arg(args, &["group", "groupId"], "group")?;
+            let group_id = resolve_group_id(st, &group_wanted)?;
+            let group = load_group(st, &group_id).await.map_err(|error| error.1.message)?;
+            let group_name = group["name"].as_str().unwrap_or("the group").to_owned();
+            if group["archived"] == true { return Ok(format!("The group \"{group_name}\" is already archived.")); }
+            let payload = json!({"action":"archive","groupId":group_id,"groupName":group_name});
+            (payload, format!("Archive the group \"{group_name}\""), None, true)
+        }
+        _ => return Err("Unknown group action.".to_owned()),
+    };
+    let recorded = crate::proposals::create_proposal_with(st, session_id, &manager, "group", payload, title, detail, allow_full_access).await?;
+    Ok(recorded.text())
+}
+
+pub(crate) async fn team_create_group(st: &AppState, session_id: &str, args: &Value) -> Result<String, String> {
+    propose_group_action(st, session_id, "create", args).await
+}
+pub(crate) async fn team_add_group_member(st: &AppState, session_id: &str, args: &Value) -> Result<String, String> {
+    propose_group_action(st, session_id, "add_member", args).await
+}
+pub(crate) async fn team_remove_group_member(st: &AppState, session_id: &str, args: &Value) -> Result<String, String> {
+    propose_group_action(st, session_id, "remove_member", args).await
+}
+pub(crate) async fn team_set_group_lead(st: &AppState, session_id: &str, args: &Value) -> Result<String, String> {
+    propose_group_action(st, session_id, "set_lead", args).await
+}
+pub(crate) async fn team_rename_group(st: &AppState, session_id: &str, args: &Value) -> Result<String, String> {
+    propose_group_action(st, session_id, "rename", args).await
+}
+pub(crate) async fn team_archive_group(st: &AppState, session_id: &str, args: &Value) -> Result<String, String> {
+    propose_group_action(st, session_id, "archive", args).await
+}
+
+pub(crate) fn describe_proposal(payload: &Value) -> String {
+    let name = payload["name"].as_str().unwrap_or("a group");
+    let group = payload["groupName"].as_str().unwrap_or("a group");
+    let agent = payload["agentName"].as_str().unwrap_or("an employee");
+    match payload["action"].as_str().unwrap_or("") {
+        "create" => format!("create group \"{name}\""),
+        "add_member" => format!("add {agent} to the group \"{group}\""),
+        "remove_member" => format!("remove {agent} from the group \"{group}\""),
+        "set_lead" => format!("make {agent} the lead of the group \"{group}\""),
+        "rename" => format!("rename the group \"{group}\" to \"{name}\""),
+        "archive" => format!("archive the group \"{group}\""),
+        _ => "change a group".to_owned(),
+    }
+}
+
+/// Applies an approved CEO group proposal through the same handlers the window
+/// uses. A create with no chosen project folder refuses and leaves the card
+/// pending, like a new project without a folder.
+pub(crate) async fn apply_proposal(st: &AppState, payload: &Value) -> Result<(Value, String), DispatchError> {
+    match payload["action"].as_str().unwrap_or("") {
+        "create" => {
+            let name = valid_group_name(payload.get("name"))?;
+            let project_ref = payload["projectId"].as_str().filter(|value| !value.is_empty())
+                .or_else(|| payload["project"].as_str().filter(|value| !value.is_empty()))
+                .ok_or_else(|| invalid("Choose a project with a folder for the new group."))?;
+            let project = crate::team::project_named(st, project_ref).map_err(|message| invalid(&message))?;
+            let project_id = project["id"].as_str().unwrap_or("").to_owned();
+            if project["path"].as_str().map(PathBuf::from).filter(|path| path.is_dir()).is_none() {
+                return Err(invalid("Choose a project with a folder for the new group."));
+            }
+            let member_ids = match payload.get("memberIds") {
+                None | Some(Value::Null) => Vec::new(),
+                Some(Value::Array(items)) => items.iter()
+                    .map(|item| item.as_str().filter(|id| !id.is_empty()).map(str::to_owned).ok_or_else(|| invalid("memberIds must be a list of employee ids.")))
+                    .collect::<Result<Vec<_>, _>>()?,
+                Some(_) => return Err(invalid("memberIds must be a list of employee ids.")),
+            };
+            let mut params = json!({"name": name, "projectId": project_id, "memberIds": member_ids, "leadId": Value::Null});
+            if let Some(lead) = payload["leadId"].as_str().filter(|id| !id.is_empty()) { params["leadId"] = json!(lead); }
+            if let Some(preset) = payload.get("preset").filter(|preset| preset.is_string()) { params["preset"] = preset.clone(); }
+            let result = rpc(st, "group.create", &params).await?;
+            let group_name = result["group"]["name"].as_str().unwrap_or(&name).to_owned();
+            Ok((result, format!("created group {group_name}")))
+        }
+        "add_member" => {
+            let group_id = payload["groupId"].as_str().filter(|id| !id.is_empty()).ok_or_else(|| invalid("The proposal names no group."))?;
+            let agent_id = payload["agentId"].as_str().filter(|id| !id.is_empty()).ok_or_else(|| invalid("The proposal names no employee."))?;
+            let result = rpc(st, "group.members.add", &json!({"groupId": group_id, "agentId": agent_id})).await?;
+            let group = payload["groupName"].as_str().unwrap_or("the group");
+            let agent = payload["agentName"].as_str().unwrap_or("the employee");
+            Ok((result, format!("added {agent} to the group {group}")))
+        }
+        "remove_member" => {
+            let group_id = payload["groupId"].as_str().filter(|id| !id.is_empty()).ok_or_else(|| invalid("The proposal names no group."))?;
+            let agent_id = payload["agentId"].as_str().filter(|id| !id.is_empty()).ok_or_else(|| invalid("The proposal names no employee."))?;
+            let mode = payload["mode"].as_str().unwrap_or("finish");
+            if !matches!(mode, "stop" | "finish") { return Err(invalid("mode must be \"stop\" or \"finish\".")); }
+            let result = rpc(st, "group.members.remove", &json!({"groupId": group_id, "agentId": agent_id, "mode": mode})).await?;
+            let group = payload["groupName"].as_str().unwrap_or("the group");
+            let agent = payload["agentName"].as_str().unwrap_or("the employee");
+            Ok((result, format!("removed {agent} from the group {group}")))
+        }
+        "set_lead" => {
+            let group_id = payload["groupId"].as_str().filter(|id| !id.is_empty()).ok_or_else(|| invalid("The proposal names no group."))?;
+            let agent_id = payload["agentId"].as_str().filter(|id| !id.is_empty()).ok_or_else(|| invalid("The proposal names no employee."))?;
+            let result = rpc(st, "group.setLead", &json!({"groupId": group_id, "agentId": agent_id})).await?;
+            let group = payload["groupName"].as_str().unwrap_or("the group");
+            let agent = payload["agentName"].as_str().unwrap_or("the employee");
+            Ok((result, format!("made {agent} the lead of the group {group}")))
+        }
+        "rename" => {
+            let group_id = payload["groupId"].as_str().filter(|id| !id.is_empty()).ok_or_else(|| invalid("The proposal names no group."))?;
+            let name = valid_group_name(payload.get("name"))?;
+            let result = rpc(st, "group.rename", &json!({"groupId": group_id, "name": name})).await?;
+            let old = payload["groupName"].as_str().unwrap_or("the group");
+            Ok((result, format!("renamed the group {old} to {name}")))
+        }
+        "archive" => {
+            let group_id = payload["groupId"].as_str().filter(|id| !id.is_empty()).ok_or_else(|| invalid("The proposal names no group."))?;
+            let result = rpc(st, "group.archive", &json!({"groupId": group_id})).await?;
+            let group = payload["groupName"].as_str().unwrap_or("the group");
+            Ok((result, format!("archived the group {group}")))
+        }
+        _ => Err(invalid("That group proposal action is not supported.")),
+    }
 }

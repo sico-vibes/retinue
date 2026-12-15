@@ -301,15 +301,16 @@ async fn external_tiers_filter_tools() {
     let st = &c.st;
     let viewer = tool_names(st).await;
     assert!(viewer.contains(&"get_status".to_owned()) && viewer.contains(&"wait_for_turn".to_owned()));
-    for hidden in ["send_message", "steer", "stop_turn", "create_bot", "answer_approval"] { assert!(!viewer.contains(&hidden.to_owned()), "a viewer sees {hidden}"); }
+    for shown in ["list_groups", "read_group", "read_group_messages", "wait_for_group"] { assert!(viewer.contains(&shown.to_owned()), "a viewer lacks {shown}"); }
+    for hidden in ["send_message", "steer", "stop_turn", "create_bot", "answer_approval", "send_to_group", "create_group", "add_group_member"] { assert!(!viewer.contains(&hidden.to_owned()), "a viewer sees {hidden}"); }
     let (refused, message) = tool(st, "send_message", json!({"botId": c.agent, "text": "hi"})).await;
     assert!(refused, "a refused call is an error result");
     assert!(message.as_str().unwrap().contains("needs the Chat level in Retinue › Settings › Connections"), "{message}");
 
     rpc(st, "external.setTier", &json!({"tier": "chat"})).await.unwrap();
     let chat = tool_names(st).await;
-    for shown in ["send_message", "steer", "stop_turn"] { assert!(chat.contains(&shown.to_owned()), "chat lacks {shown}"); }
-    for hidden in ["create_bot", "answer_approval"] { assert!(!chat.contains(&hidden.to_owned()), "chat sees {hidden}"); }
+    for shown in ["send_message", "steer", "stop_turn", "send_to_group"] { assert!(chat.contains(&shown.to_owned()), "chat lacks {shown}"); }
+    for hidden in ["create_bot", "answer_approval", "create_group", "add_group_member"] { assert!(!chat.contains(&hidden.to_owned()), "chat sees {hidden}"); }
     let listed = route(st, "ext.tools.list", &json!({})).await.unwrap();
     let send = listed["tools"].as_array().unwrap().iter().find(|tool| tool["name"] == "send_message").unwrap().clone();
     assert!(send["inputSchema"]["properties"].get("worktree").is_none(), "worktree is an Operator option");
@@ -322,7 +323,7 @@ async fn external_tiers_filter_tools() {
 
     rpc(st, "external.setTier", &json!({"tier": "operator"})).await.unwrap();
     let operator = tool_names(st).await;
-    for shown in ["create_bot", "answer_approval", "send_message"] { assert!(operator.contains(&shown.to_owned())); }
+    for shown in ["create_bot", "answer_approval", "send_message", "create_group", "add_group_member", "remove_group_member", "set_group_lead", "rename_group", "archive_group"] { assert!(operator.contains(&shown.to_owned()), "operator lacks {shown}"); }
     let listed = route(st, "ext.tools.list", &json!({})).await.unwrap();
     let send = listed["tools"].as_array().unwrap().iter().find(|tool| tool["name"] == "send_message").unwrap().clone();
     assert!(send["inputSchema"]["properties"].get("worktree").is_some());
@@ -2932,11 +2933,46 @@ async fn phase4_a_bot_comparison_lifecycle_works_through_retinue_call() {
     let _ = std::fs::remove_dir_all(&c.dir);
 }
 
+/// 15 December 2026: every group method runs through `retinue_call` at the
+/// operator level, through the window's own handlers.
+#[tokio::test]
+async fn retinue_call_manages_groups_through_the_action_table() {
+    let c = fixture("operator", false).await;
+    let st = &c.st;
+    let folder = temp_dir("group-action-project");
+    let project = crate::dispatch(st, "project.create", json!({"name": "Team", "path": folder.to_string_lossy()})).await.unwrap()["project"]["id"].as_str().unwrap().to_owned();
+    let second = make_test_bot(st, "Second").await;
+    let third = make_test_bot(st, "Third").await;
+    let (error, created) = tool(st, "retinue_call", json!({"action": "group.create", "params": {"name": "Council", "projectId": project, "memberIds": [c.agent, second], "leadId": c.agent}})).await;
+    assert!(!error, "{created}");
+    let group_id = created["group"]["id"].as_str().unwrap().to_owned();
+    let (error, listed) = tool(st, "retinue_call", json!({"action": "group.list"})).await;
+    assert!(!error && listed["groups"].as_array().unwrap().iter().any(|group| group["id"] == group_id.as_str()), "{listed}");
+    let (error, read) = tool(st, "retinue_call", json!({"action": "group.get", "params": {"groupId": group_id}})).await;
+    assert!(!error && read["group"]["members"].as_array().unwrap().len() == 2, "{read}");
+    let (error, page) = tool(st, "retinue_call", json!({"action": "group.messages", "params": {"groupId": group_id}})).await;
+    assert!(!error && page["messages"].as_array().unwrap().len() == 1, "{page}");
+    let (error, sent) = tool(st, "retinue_call", json!({"action": "group.send", "params": {"groupId": group_id, "text": "@Scout hello"}})).await;
+    assert!(!error && sent["message"]["authorKind"] == "owner", "{sent}");
+    let (error, added) = tool(st, "retinue_call", json!({"action": "group.members.add", "params": {"groupId": group_id, "agentId": third}})).await;
+    assert!(!error && added["group"]["members"].as_array().unwrap().len() == 3, "{added}");
+    let (error, led) = tool(st, "retinue_call", json!({"action": "group.setLead", "params": {"groupId": group_id, "agentId": second}})).await;
+    assert!(!error && led["group"]["leadAgentId"] == second.as_str(), "{led}");
+    let (error, renamed) = tool(st, "retinue_call", json!({"action": "group.rename", "params": {"groupId": group_id, "name": "Council Two"}})).await;
+    assert!(!error && renamed["group"]["name"] == "Council Two", "{renamed}");
+    let (error, removed) = tool(st, "retinue_call", json!({"action": "group.members.remove", "params": {"groupId": group_id, "agentId": third}})).await;
+    assert!(!error && removed["group"]["members"].as_array().unwrap().len() == 2, "{removed}");
+    let (error, archived) = tool(st, "retinue_call", json!({"action": "group.archive", "params": {"groupId": group_id}})).await;
+    assert!(!error && archived["group"]["archived"] == true, "{archived}");
+    let _ = std::fs::remove_dir_all(&folder);
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
 /// The areas phase 4 covers: everything outside employees, settings and
 /// conversations.
-const PHASE4_AREAS: [&str; 37] = [
+const PHASE4_AREAS: [&str; 38] = [
     "app", "account", "automation", "backup", "channel", "connector", "delegation", "diagnostics", "doctor", "events", "exec",
-    "fanout", "import", "machine", "media", "memory", "message", "model", "orchestrator", "outside", "permission", "permissions",
+    "fanout", "group", "import", "machine", "media", "memory", "message", "model", "orchestrator", "outside", "permission", "permissions",
     "preset", "preview", "project", "proposal", "quota", "reach", "runtime", "search", "skills", "subbot", "task", "terminal",
     "tool", "usage", "worktree",
 ];
@@ -2954,6 +2990,8 @@ const PHASE4_EXERCISED: &[&str] = &[
     "diagnostics.preview", "diagnostics.export", "diagnostics.issueDraft",
     "doctor.run", "events.replay", "exec.snapshot.*",
     "fanout.start", "fanout.get", "fanout.list", "fanout.pick", "fanout.delete",
+    "group.list", "group.get", "group.messages", "group.send",
+    "group.create", "group.members.add", "group.members.remove", "group.setLead", "group.rename", "group.archive",
     "machine.list", "machine.info", "machine.*",
     "media.preview",
     "memory.list", "memory.get", "memory.create", "memory.update", "memory.approve", "memory.delete", "memory.restore",

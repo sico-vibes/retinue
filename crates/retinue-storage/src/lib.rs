@@ -1097,7 +1097,7 @@ fn ensure_proposal_schema(c: &Connection) -> Result<(), StorageError> {
             id TEXT PRIMARY KEY NOT NULL,
             session_id TEXT NOT NULL,
             agent_id TEXT,
-            kind TEXT NOT NULL CHECK(kind IN ('project','bot','task','playbook','profile','permission','merge','hire','agent_call')),
+            kind TEXT NOT NULL CHECK(kind IN ('project','bot','task','playbook','profile','permission','merge','hire','agent_call','group')),
             payload TEXT NOT NULL CHECK(json_valid(payload)),
             status TEXT NOT NULL CHECK(status IN ('pending','approved','rejected','expired')),
             result TEXT CHECK(result IS NULL OR json_valid(result)),
@@ -1110,11 +1110,12 @@ fn ensure_proposal_schema(c: &Connection) -> Result<(), StorageError> {
     // with `permission` (a Manager-proposed side-conversation mode) and FIX39 P10
     // with `merge` (a finished task's worktree offered for merge). Phase 9 widens
     // it with `hire` (the CEO proposing an employee for a project), and 13
-    // December 2026 with `agent_call` (a `retinue_call` deletion card). SQLite
+    // December 2026 with `agent_call` (a `retinue_call` deletion card), and 15
+    // December 2026 with `group` (the CEO's group management card). SQLite
     // bakes a CHECK into the table definition, so an older database is rebuilt
     // (rows copied verbatim) instead of silently refusing the new kind.
     let ddl: String = c.query_row("SELECT sql FROM sqlite_master WHERE type='table' AND name='proposals'", [], |r| r.get(0))?;
-    if !ddl.contains("'profile'") || !ddl.contains("'permission'") || !ddl.contains("'merge'") || !ddl.contains("'hire'") || !ddl.contains("'agent_call'") {
+    if !ddl.contains("'profile'") || !ddl.contains("'permission'") || !ddl.contains("'merge'") || !ddl.contains("'hire'") || !ddl.contains("'agent_call'") || !ddl.contains("'group'") {
         c.execute_batch(
             "BEGIN IMMEDIATE;
              ALTER TABLE proposals RENAME TO proposals_pre_profile;
@@ -1122,7 +1123,7 @@ fn ensure_proposal_schema(c: &Connection) -> Result<(), StorageError> {
                  id TEXT PRIMARY KEY NOT NULL,
                  session_id TEXT NOT NULL,
                  agent_id TEXT,
-                 kind TEXT NOT NULL CHECK(kind IN ('project','bot','task','playbook','profile','permission','merge','hire','agent_call')),
+                 kind TEXT NOT NULL CHECK(kind IN ('project','bot','task','playbook','profile','permission','merge','hire','agent_call','group')),
                  payload TEXT NOT NULL CHECK(json_valid(payload)),
                  status TEXT NOT NULL CHECK(status IN ('pending','approved','rejected','expired')),
                  result TEXT CHECK(result IS NULL OR json_valid(result)),
@@ -4063,8 +4064,9 @@ impl Storage {
         let agent_id = record["agentId"].as_str();
         let payload = &record["payload"];
         // 13 December 2026: `agent_call` is the card a `retinue_call` deletion
-        // posts; approving it runs the action through dispatch.
-        if !["project", "bot", "task", "playbook", "profile", "permission", "merge", "hire", "agent_call"].contains(&kind) { return Err(StorageError::InvalidAgent); }
+        // posts; approving it runs the action through dispatch. 15 December 2026:
+        // `group` is the CEO's group management card.
+        if !["project", "bot", "task", "playbook", "profile", "permission", "merge", "hire", "agent_call", "group"].contains(&kind) { return Err(StorageError::InvalidAgent); }
         let mut c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1)", [session], |r| r.get(0))?;
@@ -4497,7 +4499,30 @@ impl Storage {
         tx.execute("DELETE FROM project_members WHERE agent_id=?1", [id])?;
         // 14 December 2026: a purged bot leaves every group's roster; a group it
         // led has no lead until the owner chooses one, and its thread rows keep
-        // their text with the author id cleared.
+        // their text with the author id cleared. 15 December 2026: each group
+        // it touched is announced (leadCleared when it led, else memberRemoved)
+        // so an open group page refreshes, as archiving an employee already does.
+        let led_groups: Vec<String> = {
+            let mut q = tx.prepare("SELECT id FROM \"groups\" WHERE lead_agent_id=?1 ORDER BY created_at,id")?;
+            let rows = q.query_map([id], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+            rows
+        };
+        let member_groups: Vec<String> = {
+            let mut q = tx.prepare(
+                "SELECT DISTINCT g.id FROM group_members m JOIN \"groups\" g ON g.id=m.group_id
+                 WHERE m.agent_id=?1 ORDER BY g.created_at,g.id",
+            )?;
+            let rows = q.query_map([id], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+            rows
+        };
+        let mut group_events = Vec::new();
+        for group_id in &led_groups {
+            group_events.push(push_team_event(&tx, "group.changed", &json!({"groupId": group_id, "action": "leadCleared"}))?);
+        }
+        for group_id in &member_groups {
+            if led_groups.contains(group_id) { continue; }
+            group_events.push(push_team_event(&tx, "group.changed", &json!({"groupId": group_id, "action": "memberRemoved"}))?);
+        }
         tx.execute("DELETE FROM group_members WHERE agent_id=?1", [id])?;
         tx.execute("UPDATE \"groups\" SET lead_agent_id=NULL WHERE lead_agent_id=?1", [id])?;
         tx.execute("UPDATE group_messages SET agent_id=NULL WHERE agent_id=?1", [id])?;
@@ -4506,8 +4531,10 @@ impl Storage {
         default_agents::tombstone_on_purge(&tx, id, &Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true))?;
         tx.execute("DELETE FROM agents WHERE id=?1", [id])?;
         let event = push_agent_event(&tx, "deleted", &agent)?;
+        let mut events = vec![event];
+        events.extend(group_events);
         tx.commit()?;
-        Ok((sessions, vec![event]))
+        Ok((sessions, events))
     }
 
     pub fn agent_reorder(&self,runtime:&str,ids:&[String])->Result<(Vec<Value>,Vec<Value>),StorageError>{

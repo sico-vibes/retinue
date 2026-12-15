@@ -652,9 +652,9 @@ The Retinue MCP lets a Claude Code session the owner started outside Retinue see
 
 **Tools by level.** A tool above the current level is missing from `tools/list` and refused in `tools/call` (`isError`: "This tool needs the Operator level in Retinue › Settings › Connections.").
 
-- `viewer`: `get_status`, `list_bots`, `list_runtimes`, `list_projects`, `list_conversations`, `read_conversation`, `wait_for_turn`, `wait_for_any`, `continue_when_done`, `turn_metrics`, `worktree_status`, `list_approvals`. Results hold allowlisted fields only: never environment values, instructions, profiles, the capability or the token. Unknown metrics are left out, never 0, and no cost is reported.
-- `chat`: `send_message` (a bot or a conversation; busy conversations queue the message; new conversations only in the bot's own folder or a registered project), `steer`, `stop_turn`.
-- `operator`: `send_message` with `worktree: true` (a new conversation in its own linked git worktree, as delegations use; refused outside a git repository) and with any `projectPath`, `create_bot` (through the same catalog validation as `agent.create`; permission mode `ask` or `auto`, never `bypass`) and `answer_approval` (`allow` or `deny`).
+- `viewer`: `get_status`, `list_bots`, `list_runtimes`, `list_projects`, `list_conversations`, `read_conversation`, `wait_for_turn`, `wait_for_any`, `continue_when_done`, `turn_metrics`, `worktree_status`, `list_approvals`, and (15 December 2026) `list_groups`, `read_group`, `read_group_messages`, `wait_for_group`. Results hold allowlisted fields only: never environment values, instructions, profiles, the capability or the token. Unknown metrics are left out, never 0, and no cost is reported.
+- `chat`: `send_message` (a bot or a conversation; busy conversations queue the message; new conversations only in the bot's own folder or a registered project), `steer`, `stop_turn`, and `send_to_group` (posts as the owner, with the window's routing).
+- `operator`: `send_message` with `worktree: true` (a new conversation in its own linked git worktree, as delegations use; refused outside a git repository) and with any `projectPath`, `create_bot` (through the same catalog validation as `agent.create`; permission mode `ask` or `auto`, never `bypass`), `answer_approval` (`allow` or `deny`), and (15 December 2026) `create_group`, `add_group_member`, `remove_group_member`, `set_group_lead`, `rename_group`, `archive_group`.
 - `owner` (13 December 2026): app settings and toggles, runtime installs and updates, chat channels, Remote, backups, accounts, diagnostics, starting/listing/writing to/resizing/closing a terminal (not `terminal.state`, which returns the screen) and the prompt stash. It is off until the owner chooses it, and `external.setTier` is the only path that grants it.
 
 **The generic action tools (13 December 2026).** `crates/retinue-daemon/src/agent_actions.json` has one row per method in `apps/desktop/src/remote/tiers.json` (338 rows): `allowed` at a level, or `excluded` with the reason. A parity test fails when a method has no row, a row names no method, an allowed row has no level, or an excluded row has no reason. `retinue_actions {query?, area?}` (a Viewer tool) lists the allowed rows at or below the caller's level — method, one-line purpose, level, `confirm: "deletion"` and a parameter hint where one is known — capped at 120 rows and 24,000 characters with `truncated` and `matched` saying what was cut. `retinue_call {action, params}` (a Viewer-floor tool) refuses an unknown or excluded action with the row's own `why`, refuses one above the caller's level, refuses `settings.set` on `mcp.*`, `experimental.ownerComputer` or `permissions.default_mode`, refuses `"bypass"` wherever it appears as a string in `params` (any depth up to 8) unless the owner's Full-access switch is on, refuses any credential field in `params` (a key ending in `token`, `password` or `secret`, or `apiKey`/`credential`, case and separators ignored; a name such as `secretName` is not a value), and otherwise calls the same `dispatch()` the window uses. A `confirm: "deletion"` row (`agent.purge`, `session.delete`, `project.delete`, `skills.delete`, `skills.learned.forget`, `worktree.removeAbandoned`) does not run: it posts a `kind: "agent_call"` proposal card, in the CEO's newest conversation (or another ordinary conversation that the action will not remove), whose approval runs the action once with `confirm: true`. The card is skipped only when `mcp.allowDeletionWithoutAsking` is on **and** that conversation's effective mode is `bypass`. Every call writes one content-free line — client, action, `ok`/`refused`/`error`, duration — and one `mcp_usage` row; no parameter and no result text is recorded.
@@ -1427,13 +1427,17 @@ every open by `ensure_groups_schema`):
 - Deleting a project archives its groups (`archived: 1`) and emits
   `group.changed {groupId, action: "projectArchived"}`; history and member
   conversations stay. Archiving or purging an employee clears a group it leads;
-  a purge removes its memberships and clears its `agent_id` on thread rows.
+  a purge removes its memberships and clears its `agent_id` on thread rows, and
+  emits `group.changed` for every group it touched (`leadCleared` for a group it
+  led, `memberRemoved` otherwise), the same way archiving does for a lead.
 
 **RPCs** (all desktop-origin calls; `tiers.json` rows: `group.list`, `group.get`,
 `group.messages` are `read`/`viewer`; `group.send` is `chat`/`chat`; `group.create`,
 `group.members.add`, `group.members.remove`, `group.setLead`, `group.rename`,
-`group.archive` are `never`. All are `excluded` in `agent_actions.json` for
-agents.) Every result and event is free of host paths and secrets.
+`group.archive` are `never`, so no paired device can manage groups. In
+`agent_actions.json` the three reads are `viewer`, `group.send` is `chat`, and
+the six management methods are `operator`.) Every result and event is free of
+host paths and secrets.
 
 - `group.create {name (1-80 chars), projectId, memberIds: string[], leadId: id|null, preset?}` ->
   `{group}`. `projectId` must be a project with an existing folder on this
@@ -1464,7 +1468,9 @@ agents.) Every result and event is free of host paths and secrets.
   `forbidden_remote`.
 - `group.members.add {groupId, agentId}` -> `{group}`. Idempotent for a current
   member; posts a system line when added; an archived group or employee is
-  `conflict`.
+  `conflict`; adding a new member to a group that already has 50 is
+  `invalid_argument` ("A group can have at most 50 members."), the same cap
+  `group.create` enforces (storage enforces it too).
 - `group.members.remove {groupId, agentId, mode?: "stop"|"finish"}` -> `{group}`.
   Removing the lead clears `leadAgentId`. Queued, not-yet-started group turns for
   the member never start; `stop` also cancels the member's active group turn,
@@ -1477,16 +1483,28 @@ agents.) Every result and event is free of host paths and secrets.
   history and member conversations stay; further sends and management changes are
   refused.
 
-**Routing** in `group.send`: `@Name` matches current members case-insensitively
-at a word boundary, longest name first (an `@` inside an email-like token is
-ignored); named members wake in parallel and the lead does not run unless named.
-`@everyone` (reserved) wakes every non-archived member once, in roster order, at
-most 4 at a time (queued turns wait in order in the durable team queue); named
-mentions in the same message are not double-dispatched. A message with no mention
-goes to the lead. A member replying exactly `(pass)` posts nothing. An unknown
-name posts `No employee is named X.`; a hired non-member posts `X is not in this
-group.`; an archived member is skipped with a system line. None of these guesses a
-recipient, and none auto-adds a member.
+**Routing** in `group.send`: an `@` preceded by a Unicode alphanumeric character
+or `. _ % + -` is ignored (emails are not mentions). `@everyone` is reserved,
+case-insensitive, and needs the next character absent/not Unicode alphanumeric/not
+`_`. Every hired employee's trimmed name — member or not — is a candidate,
+longest first by character count (a member wins an equal-length tie), matched
+char by char case-insensitively (Unicode `to_lowercase()`) at the same boundary
+(`not alphanumeric and not _`); names may contain spaces, so `@Ada Bee` matches a
+hired "Ada Bee" before a member "Ada". A matched member goes to `agents`
+(deduped by id); a hired non-member goes to `strangers` and posts `X is not in
+this group.` When no name matches, the unknown token is the run of Unicode
+alphanumerics, `_` and `-` after `@`; an empty run is ignored; `unknown` keeps
+the first spelling, deduped case-insensitively, and posts `No employee is named
+X.`. Named members wake in parallel and the lead does not run unless named.
+`@everyone` wakes every non-archived member once, in roster order, at most 4
+group turns working at a time: turns already working in the group count toward
+that cap across sends (a second `@everyone` queues while 4 work), queued turns
+wait in order in the durable team queue, and queued turns of an archived member
+or archived group are skipped and dropped (`drain`). Named mentions in the same
+message are not double-dispatched. A message with no mention goes to the lead. A
+member replying exactly `(pass)` posts nothing. An archived member is skipped
+with a system line. None of these guesses a recipient, and none auto-adds a
+member.
 
 **Member turns.** Each member has one conversation per group (created lazily on
 first wake, titled `<group> · <member>`, lazy, `link: {kind: "group", groupId}`
@@ -1516,7 +1534,59 @@ action}` where `action` is `created`, `renamed`, `archived`, `memberAdded`,
 is never in an event; clients read it through the paged `group.messages` (and
 remote redaction applies to `group.list`, `group.get` and `group.messages`).
 
+**MCP tools (15 December 2026).** Groups are reachable through both MCP
+surfaces, with the same rules on the in-app side:
+
+- **In-app bots (`team.rs`, the `retinue` team bridge).** Every bot has
+  `list_groups {includeArchived?}`, `read_group {group}` (members, conversation
+  ids and live states), `read_group_messages {group, before?, limit?}` (paged,
+  oldest first) and `send_to_group {group, text}`; reads need no card. `group` is
+  a group id or exact name (an ambiguous name asks for the id). `send_to_group`
+  posts as the bot, never the owner: `authorKind: "agent"` with the bot's id and
+  no member session or turn id. Safer routing was chosen so a post can never loop
+  or fan out: only a current, non-archived member may post; `@everyone` is
+  refused; only members named explicitly are woken (never the lead fallback and
+  never the author); each wake runs one hop deeper, capped by the 6-hop
+  delegation limit; and a bot's post counts toward the group's 4-at-once wave
+  cap (rest queued in order). A member's final reply still never wakes anyone.
+  The CEO also has `create_group`, `add_group_member`, `remove_group_member`,
+  `set_group_lead`, `rename_group` and `archive_group`; ordinary bots are not
+  offered them (refused with the CEO's name). Each is a proposal of kind
+  `group` (`payload.action`: `create`, `add_member`, `remove_member`,
+  `set_lead`, `rename` or `archive`) and without Full access posts an approval
+  card. With Full access on the CEO's conversation a ready action applies at
+  once through the window's handler and posts `Done (Full access): …`. A
+  `create_group` with no project named, or with a project that has no folder on
+  this computer, always stays a card even under Full access; approving it with
+  an edited `projectId` (or `project`) creates the group. Unknown employees,
+  unknown groups, archived groups and a lead who is not a member are refused
+  before a card exists. The proposal card renders through the window's generic
+  proposal fallback until the window adds a group card.
+- **External Retinue MCP (`external.rs`).** Viewer: `list_groups`,
+  `read_group`, `read_group_messages` (the `group.*` shapes above) and
+  `wait_for_group {groupId, messageId?, timeoutSecs?}`. Chat: `send_to_group
+  {groupId, text}` posts as the owner through the window's routing and returns
+  `{message, systemMessages, woken}`. Operator: `create_group {name, projectId,
+  memberIds?, leadId?, preset?}`, `add_group_member {groupId, agentId}`,
+  `remove_group_member {groupId, agentId, mode?}`, `set_group_lead {groupId,
+  agentId}`, `rename_group {groupId, name}` and `archive_group {groupId}`, each
+  through the same handler the window uses. `wait_for_group` returns when every
+  member woken by the named message has replied, passed (`(pass)`) or stopped
+  (cancelled, unavailable or failed), or on timeout: `{done, timedOut, groupId,
+  messageId, members: [{agentId, name, conversationId, state, busy, queued,
+  status, reply?}]}`. `status` is `replied`, `passed`, `stopped`, `failed`,
+  `unavailable`, `working` or `queued`. Without `messageId` it waits until no
+  member turn in the group is working or queued. The send's wake set is kept in
+  memory by trigger message id; after a restart a wait falls back to the group's
+  current members.
+- **Action table.** `retinue_call` reaches the ten `group.*` rows at the same
+  levels (`group.list`, `group.get`, `group.messages` viewer; `group.send` chat;
+  the management writes operator). Through `retinue_call` or the external
+  tools, `group.send` posts as the owner; an in-app bot's `group.send` call is
+  refused with "Bots post to a group with the send_to_group tool."
+
 **Who is affected.** The window's groups UI (the Director's lane) reads the
 shapes above; `remoteTiers.parity.test.ts` and the Rust policy tests cover the
-new method and event rows; a phone may list groups, read a thread and send a
-plain message, never `@everyone` or any management call.
+method and event rows; a phone may list groups, read a thread and send a plain
+message, never `@everyone` or any management call. The external MCP's group
+tools and `retinue_call` share the same handlers, so the window updates live.

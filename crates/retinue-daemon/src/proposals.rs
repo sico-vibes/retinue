@@ -638,6 +638,7 @@ pub(crate) fn describe(kind: &str, payload: &Value) -> String {
         "merge" => format!("merge {} into {}", payload["branch"].as_str().unwrap_or("a task branch"), payload["baseBranch"].as_str().unwrap_or("its branch")),
         "playbook" => "change the CEO's playbook".to_owned(),
         "agent_call" => format!("run {}", payload["action"].as_str().unwrap_or("an action")),
+        "group" => crate::groups::describe_proposal(payload),
         "profile" => match payload["op"].as_str().unwrap_or("set") {
             "forget" => format!("forget what the CEO knows ({})", payload["key"].as_str().unwrap_or("a preference")),
             _ => format!("change what the CEO knows ({})", payload["key"].as_str().unwrap_or("a preference")),
@@ -700,6 +701,8 @@ async fn apply(st: &AppState, session_id: &str, agent_id: Option<&str>, kind: &s
         "permission" => apply_permission(st, agent_id, payload).await,
         "hire" => apply_hire(st, payload).await,
         "merge" => apply_merge(st, session_id, payload).await,
+        // 15 December 2026: the CEO's group management card.
+        "group" => crate::groups::apply_proposal(st, payload).await,
         "playbook" => apply_playbook(st, payload),
         "profile" => apply_profile(st, payload),
         // 13 December 2026: an approved `retinue_call` deletion card. The action

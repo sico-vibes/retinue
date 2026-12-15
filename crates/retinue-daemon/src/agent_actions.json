@@ -1225,53 +1225,63 @@
     },
     {
       "method": "group.list",
-      "status": "excluded",
-      "why": "Groups start desktop-only: a bot cannot read group threads or start group turns until the group tools are designed."
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Lists the groups on this computer: name, project, lead and members."
     },
     {
       "method": "group.get",
-      "status": "excluded",
-      "why": "Groups start desktop-only: a bot cannot read group threads or start group turns until the group tools are designed."
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Reads one group, its members and each member's live state."
     },
     {
       "method": "group.messages",
-      "status": "excluded",
-      "why": "Groups start desktop-only: a bot cannot read group threads or start group turns until the group tools are designed."
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Reads a page of one group's thread."
     },
     {
       "method": "group.send",
-      "status": "excluded",
-      "why": "Groups start desktop-only: a bot cannot send into a group thread, which would be a new loop surface until the group tools are designed."
+      "status": "allowed",
+      "level": "chat",
+      "why": "Sends a message into a group thread as the owner (a bot tool posts as the bot); @everyone is refused from a paired device."
     },
     {
       "method": "group.create",
-      "status": "excluded",
-      "why": "Creating groups and changing their membership, lead or archive state is the owner's at the desktop."
+      "status": "allowed",
+      "level": "operator",
+      "why": "Creates a group in a project with its initial members and lead."
     },
     {
       "method": "group.members.add",
-      "status": "excluded",
-      "why": "Creating groups and changing their membership, lead or archive state is the owner's at the desktop."
+      "status": "allowed",
+      "level": "operator",
+      "why": "Adds an employee to a group."
     },
     {
       "method": "group.members.remove",
-      "status": "excluded",
-      "why": "Creating groups and changing their membership, lead or archive state is the owner's at the desktop."
+      "status": "allowed",
+      "level": "operator",
+      "why": "Removes an employee from a group."
     },
     {
       "method": "group.setLead",
-      "status": "excluded",
-      "why": "Creating groups and changing their membership, lead or archive state is the owner's at the desktop."
+      "status": "allowed",
+      "level": "operator",
+      "why": "Makes one member a group's lead."
     },
     {
       "method": "group.rename",
-      "status": "excluded",
-      "why": "Creating groups and changing their membership, lead or archive state is the owner's at the desktop."
+      "status": "allowed",
+      "level": "operator",
+      "why": "Renames a group."
     },
     {
       "method": "group.archive",
-      "status": "excluded",
-      "why": "Creating groups and changing their membership, lead or archive state is the owner's at the desktop."
+      "status": "allowed",
+      "level": "operator",
+      "why": "Archives a group; history and member conversations stay."
     },
     {
       "method": "stash.add",

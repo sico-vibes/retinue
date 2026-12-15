@@ -632,6 +632,18 @@ fn catalog() -> Vec<(Tier, Value)> {
         entry(Viewer, "list_projects", "The distinct project folders bots work in, which bots have conversations in each (or default to it), and whether each is a git repository.", schema(json!({}), &[])),
         entry(Viewer, "ui_guide", "The guide to answering with an interactive view in an ```openui block: the components, their syntax and examples.", schema(json!({}), &[])),
         entry(Viewer, "list_presets", "The preset employees the owner can hire into a project: department, id, nickname, portrait, role, tags, description and whether each is already hired.", schema(json!({}), &[])),
+        // 15 December 2026: groups, through the same levels as the other tools.
+        entry(Viewer, "list_groups", "The groups on this computer: id, name, project, lead, members and whether archived.", schema(json!({"includeArchived": {"type": "boolean", "description": "Include archived groups."}}), &[])),
+        entry(Viewer, "read_group", "One group with its project, lead and members, and each member's conversation id and live state.", schema(json!({"groupId": id("From list_groups.")}), &["groupId"])),
+        entry(Viewer, "read_group_messages", "One page of a group's thread, oldest first: id, author, text, time and mentions; hasMore says whether older messages exist.", schema(json!({"groupId": id("From list_groups."), "before": id("Return the page before this message id."), "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "How many messages (default 50)."}}), &["groupId"])),
+        entry(Viewer, "wait_for_group", "Waits until every member woken by a group message has replied, passed or stopped (up to timeoutSecs, 3600 at most), and returns each member's status and reply. Pass messageId from send_to_group; without it, waits until no member turn is working or queued.", schema(json!({"groupId": id("From list_groups."), "messageId": id("The message from send_to_group (optional)."), "timeoutSecs": {"type": "integer", "minimum": 1, "maximum": 3600, "description": "How long to wait (default 120)."}}), &["groupId"])),
+        entry(Chat, "send_to_group", "Sends a message into a group thread as the owner, through the same routing as the window; returns the stored message and the members woken, queued or unavailable, plus any system messages. Use wait_for_group for their replies.", schema(json!({"groupId": id("From list_groups."), "text": id("The message, up to 100,000 characters. Name members like @Ada, or @everyone to wake every member.")}), &["groupId", "text"])),
+        entry(Operator, "create_group", "Creates a group in a project with its initial members and lead, returning the group. The project must have a folder on this computer.", schema(json!({"name": id("The group name, 1 to 80 characters, unique in the project."), "projectId": id("From list_projects."), "memberIds": {"type": "array", "items": {"type": "string"}, "description": "Employee ids from list_bots (optional)."}, "leadId": id("One member's id to lead the group (optional)."), "preset": id("A short preset id (optional).")}), &["name", "projectId"])),
+        entry(Operator, "add_group_member", "Adds an employee to a group; adding a current member changes nothing. Returns the group.", schema(json!({"groupId": id("From list_groups."), "agentId": id("From list_bots.")}), &["groupId", "agentId"])),
+        entry(Operator, "remove_group_member", "Removes an employee from a group. Removing the lead clears the lead; mode stop also cancels their running group turn. Returns the group.", schema(json!({"groupId": id("From list_groups."), "agentId": id("From list_bots."), "mode": {"type": "string", "enum": ["stop", "finish"], "description": "stop cancels their turn; finish (default) lets it end."}}), &["groupId", "agentId"])),
+        entry(Operator, "set_group_lead", "Makes one current, non-archived member the group's lead. Returns the group.", schema(json!({"groupId": id("From list_groups."), "agentId": id("A current member, from read_group.")}), &["groupId", "agentId"])),
+        entry(Operator, "rename_group", "Renames a group; names are unique per project. Returns the group.", schema(json!({"groupId": id("From list_groups."), "name": id("The new name, 1 to 80 characters.")}), &["groupId", "name"])),
+        entry(Operator, "archive_group", "Archives a group; history and member conversations stay, and further sends and changes are refused. Idempotent; returns the group.", schema(json!({"groupId": id("From list_groups.")}), &["groupId"])),
         entry(Viewer, "list_conversations", "Conversations, newest first: id, bot, title, project, state, last update and its separate git copy when it has one.", schema(json!({"botId": id("Only this bot's conversations."), "projectId": id("Only conversations in this project (from list_projects)."), "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "How many to return (default 20)."}}), &[])),
         entry(Viewer, "read_conversation", "One page of a conversation's messages: id, role, text, time and kind. Tool steps are one line each and images are paths only; a generated image names its mediaId and status instead. Without a cursor you get the newest messages; afterMessageId gives the messages after that one and beforeMessageId the ones before it. The reply says whether it was truncated and which id to pass next, firstId going back and lastId going forward.", schema(json!({"sessionId": id("The conversation."), "afterMessageId": id("Only messages after this one."), "beforeMessageId": id("Only messages before this one. Use firstId from a truncated reply to read the page before it."), "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "How many to return (default 50)."}}), &["sessionId"])),
         entry(Viewer, "wait_for_turn", "Waits for the conversation's running turn to finish (up to timeoutSecs, 3600 at most), then returns the reply and the turn's metrics, or the error when the turn failed, with its failureClass and, when a start-up step timed out, that step. It returns early when an approval or a question is waiting, and it names any steps the turn left running as backgroundWork.", schema(json!({"sessionId": id("The conversation."), "timeoutSecs": {"type": "integer", "minimum": 1, "maximum": 3600, "description": "How long to wait (default 120)."}}), &["sessionId"])),
@@ -777,6 +789,21 @@ async fn call_tool_inner(st: &AppState, tier: Tier, name: &str, args: &Value) ->
         "list_projects" => list_projects(st).await,
         "ui_guide" => Ok(json!(crate::team::OPENUI_GUIDE)),
         "list_presets" => crate::presets::list(st),
+        "list_groups" => group_rpc(st, "group.list", args).await,
+        "read_group" => group_rpc(st, "group.get", args).await,
+        "read_group_messages" => group_rpc(st, "group.messages", args).await,
+        "wait_for_group" => wait_for_group(st, args).await,
+        "send_to_group" => group_rpc(st, "group.send", args).await,
+        "create_group" => {
+            let mut params = args.clone();
+            if params.get("memberIds").is_none_or(Value::is_null) { params["memberIds"] = json!([]); }
+            group_rpc(st, "group.create", &params).await
+        }
+        "add_group_member" => group_rpc(st, "group.members.add", args).await,
+        "remove_group_member" => group_rpc(st, "group.members.remove", args).await,
+        "set_group_lead" => group_rpc(st, "group.setLead", args).await,
+        "rename_group" => group_rpc(st, "group.rename", args).await,
+        "archive_group" => group_rpc(st, "group.archive", args).await,
         "list_conversations" => list_conversations(st, args),
         "read_conversation" => read_conversation(st, args),
         "wait_for_turn" => wait_for_turn(st, args).await,
@@ -2366,6 +2393,50 @@ fn hide_credential_settings(settings: &mut Value) {
     if let Some(object) = settings.as_object_mut() {
         for value in object.values_mut() {
             if crate::setting_catalog::looks_like_credential(value) { *value = json!("[hidden]"); }
+        }
+    }
+}
+
+/// Group tools go through the window's own handlers under the external MCP
+/// origin. `send_to_group` is called as the owner: the caller is the outside
+/// client, not an in-app bot, so the stored author is `owner`.
+async fn group_rpc(st: &AppState, method: &str, args: &Value) -> ToolResult {
+    let params = if args.is_object() { args.clone() } else { json!({}) };
+    crate::router::dispatch_as(crate::router::DispatchOrigin::ExternalMcp, st, method, params).await.map_err(fail)
+}
+
+/// Waits until every member woken by one group message has replied, passed or
+/// stopped (or every member is quiet when no message is named). It is woken by
+/// `AppState::emit`; the 5-second step is only a safety net.
+async fn wait_for_group(st: &AppState, args: &Value) -> ToolResult {
+    let group_id = text_arg(args, "groupId").ok_or("groupId is required.")?;
+    st.db.group_get(group_id).map_err(|_| "That group was not found.".to_owned())?;
+    let message_id = text_arg(args, "messageId");
+    if let Some(id) = message_id {
+        if st.db.group_message_get(group_id, id).map_err(|error| error.to_string())?.is_none() {
+            return Err("That message is not in this group.".to_owned());
+        }
+    }
+    let secs = args.get("timeoutSecs").and_then(Value::as_u64).unwrap_or(120).clamp(1, MAX_WAIT_SECS);
+    let deadline = Instant::now() + Duration::from_secs(secs);
+    loop {
+        let notified = st.external.changed_notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        let mut check = crate::groups::settle_check(st, group_id, message_id).await.map_err(fail)?;
+        if check["done"] == true {
+            check["timedOut"] = json!(false);
+            return Ok(check);
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            check["done"] = json!(false);
+            check["timedOut"] = json!(true);
+            return Ok(check);
+        }
+        tokio::select! {
+            _ = notified => {}
+            _ = tokio::time::sleep(WAIT_STEP.min(left)) => {}
         }
     }
 }

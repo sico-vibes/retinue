@@ -1,8 +1,8 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "0471b7f2",
-  "documentCount": 583,
+  "revision": "b8b1567c",
+  "documentCount": 584,
   "assets": [
     {
       "source": "scripts/docs-library.mjs",
@@ -6463,6 +6463,101 @@
       ]
     },
     {
+      "id": "project/research/groups-2026-12-14/edge-cases",
+      "source": "docs/research/groups-2026-12-14/edge-cases.md",
+      "title": "Groups and group-membership edge cases (15 December 2026)",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "8c4185dba40756b6f126e238e9c6a206109b70a08dbe6df67bcb740cb5ac730f",
+      "headings": [
+        {
+          "id": "1-creating-a-group",
+          "text": "1. Creating a group",
+          "level": 2
+        },
+        {
+          "id": "2-adding-and-removing-members-the-invites",
+          "text": "2. Adding and removing members (the \"invites\")",
+          "level": 2
+        },
+        {
+          "id": "3-lead-changes",
+          "text": "3. Lead changes",
+          "level": 2
+        },
+        {
+          "id": "4-mentions",
+          "text": "4. Mentions",
+          "level": 2
+        },
+        {
+          "id": "5-everyone-waves-stop-and-restart",
+          "text": "5. @everyone waves, Stop, and restart",
+          "level": 2
+        },
+        {
+          "id": "6-archiving-a-project-or-an-employee-while-a-group-turn-runs",
+          "text": "6. Archiving a project or an employee while a group turn runs",
+          "level": 2
+        },
+        {
+          "id": "7-removing-a-member-mid-turn",
+          "text": "7. Removing a member mid-turn",
+          "level": 2
+        },
+        {
+          "id": "8-rename-collisions-per-project",
+          "text": "8. Rename collisions per project",
+          "level": 2
+        },
+        {
+          "id": "9-paging-groupmessages-with-before",
+          "text": "9. Paging group.messages with before",
+          "level": 2
+        },
+        {
+          "id": "10-very-long-messages-and-the-12-message-4000-character-context-window",
+          "text": "10. Very long messages and the 12-message × 4,000-character context window",
+          "level": 2
+        },
+        {
+          "id": "11-loop-breaker",
+          "text": "11. Loop breaker",
+          "level": 2
+        },
+        {
+          "id": "12-remote-tier-rows",
+          "text": "12. Remote tier rows",
+          "level": 2
+        },
+        {
+          "id": "13-full-access-never-applying",
+          "text": "13. Full access never applying",
+          "level": 2
+        },
+        {
+          "id": "14-concurrent-sends",
+          "text": "14. Concurrent sends",
+          "level": 2
+        },
+        {
+          "id": "15-bugs-and-observations-found",
+          "text": "15. Bugs and observations found",
+          "level": 2
+        },
+        {
+          "id": "bugs-tests-marked-ignored-expected-fail",
+          "text": "Bugs (tests marked ignored / expected-fail)",
+          "level": 3
+        },
+        {
+          "id": "tests-added-names",
+          "text": "Tests added (names)",
+          "level": 3
+        }
+      ]
+    },
+    {
       "id": "project/research/groups-2026-12-14/README",
       "source": "docs/research/groups-2026-12-14/README.md",
       "title": "Groups and workspaces: research and plan (14 December 2026)",
@@ -7358,7 +7453,7 @@
       "title": "Invariants",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "ab4ee56110ec1133ee2a5192344958f41eab5924723d3bcb5c96790f026cc59a",
+      "sha256": "5f7ce7d2405ab3f8f6b927408d87650d9810bfc7c1e8e661aee9af7466751915",
       "headings": [
         {
           "id": "safety-and-privacy",
@@ -10784,7 +10879,7 @@
       "title": "Retinue daemon IPC contract (v1)",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "04dc3dacca1987077a4af64582b01407750132d4fb35d73dc04ee6789e75774e",
+      "sha256": "a83eb08097653c78a5514a70eec0d442f4a607e087a33f26391a0efe7479c435",
       "headings": [
         {
           "id": "update-commands",
@@ -13609,7 +13704,7 @@
       "title": "The prompt layers",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "8e754710ef2fe9636a6a91f931265dd4915eca7538848266ebf6e5e9a22fc5fc",
+      "sha256": "f31761386d11c576e74123ec1c77b07e626144f36e72479af0c88e1ed614980a",
       "headings": [
         {
           "id": "the-layers",
