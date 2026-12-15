@@ -1,8 +1,8 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "b77c2ecb",
-  "documentCount": 584,
+  "revision": "7e837eaf",
+  "documentCount": 585,
   "assets": [
     {
       "source": "scripts/docs-library.mjs",
@@ -32832,6 +32832,46 @@
         {
           "id": "installation",
           "text": "Installation",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/releases/0.3.0",
+      "source": "docs/releases/0.3.0.md",
+      "title": "Retinue 0.3.0",
+      "section": "Release notes",
+      "status": "Release note",
+      "sha256": "76dfb276c0aa51c43a5c3b5a3b9676dcaef341247b45179725a9005f283dc1cd",
+      "headings": [
+        {
+          "id": "groups-talk-to-several-employees-at-once",
+          "text": "Groups: talk to several employees at once",
+          "level": 2
+        },
+        {
+          "id": "when-a-turn-fails",
+          "text": "When a turn fails",
+          "level": 2
+        },
+        {
+          "id": "themes",
+          "text": "Themes",
+          "level": 2
+        },
+        {
+          "id": "icons",
+          "text": "Icons",
+          "level": 2
+        },
+        {
+          "id": "the-thinking-loader-follows-the-work",
+          "text": "The thinking loader follows the work",
+          "level": 2
+        },
+        {
+          "id": "smaller-changes",
+          "text": "Smaller changes",
           "level": 2
         }
       ]
