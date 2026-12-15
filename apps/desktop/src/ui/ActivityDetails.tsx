@@ -3,7 +3,7 @@
 // (command and output, tool input and result, search query, file and diff).
 // Shown only when Settings → Chat → "Agent activity" is on.
 import { lastSentence, thoughtLabel, type TurnThought } from './thinking'
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Children, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Brain, ChevronDown, ChevronRight, FileText, Globe, Image as ImageIcon, ShieldAlert, Terminal, Wrench, Bot, FilePen, SquareTerminal } from 'lucide-react'
 import type { JsonRecord, Session } from '../types'
 import { activityCategory, activityClauses, activityInput, activitySummary, activityToolName, subagentOutput, type ActivityGroup, type ConversationItem } from './conversation'
@@ -13,6 +13,7 @@ import { rpc } from '../tauri'
 import { TAIL_LINES, lastLine, maskSecrets, outputStreaming, tailOf, useActivityProvider } from './liveOutput'
 import './ActivityDetails.css'
 import { WorkingMark } from './WorkingMark'
+import type { TurnActivity } from './turnIndicators'
 import type { DoingKind } from './doingNow'
 import { useThemePacks } from './themePacks'
 import { reasoningIndicatorFor, useIndicatorClock } from './turnIndicators'
@@ -295,7 +296,7 @@ function ThoughtDisclosure({ thought }: { thought: TurnThought }) {
 }
 
 /** "Ran 3 commands · used 2 tools", collapsed, under the reply it belongs to. */
-export function ActivitySummaryLine({ group, onDiff, thought, live, reasoningSession }: { group: ActivityGroup; onDiff?: (path: string, content: string) => void; /** The newest thought of this turn, when the owner shows thinking. */ thought?: TurnThought | null; /** The turn is running and this is its newest group: the line is also the working line (owner, 3 December 2026), so the conversation shows one row, not two. */ live?: { label: string; step: { kind: DoingKind; label: string } | null } | null; reasoningSession?: Session | null }) {
+export function ActivitySummaryLine({ group, onDiff, thought, live, reasoningSession }: { group: ActivityGroup; onDiff?: (path: string, content: string) => void; /** The newest thought of this turn, when the owner shows thinking. */ thought?: TurnThought | null; /** The turn is running and this is its newest group: the line is also the working line (owner, 3 December 2026), so the conversation shows one row, not two. */ live?: { label: string; step: { kind: DoingKind; label: string } | null; activity?: TurnActivity | null } | null; reasoningSession?: Session | null }) {
   const [open, setOpen] = useState(false)
   const thinking = thought ? lastSentence(thought.text) : null
   // A settled turn's thinking is its own line, "Thought for N s", not a clause (owner, 13 December 2026, after chatcn).
@@ -308,7 +309,7 @@ export function ActivitySummaryLine({ group, onDiff, thought, live, reasoningSes
         under it (owner, 13 December 2026: "should have not showed under the loader but in the same area where thought are"). */}
     {thinking && group.runningTitle && <p className="activity-thinking is-live" title={thought!.text.slice(0, 300)}>{reasoningSession ? <ReasoningIndicator session={reasoningSession} turnId={group.turnId} /> : <Brain size={12} aria-hidden="true" />}<span>{thinking}</span></p>}
     <button type="button" className="activity-summary-toggle" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-      {live ? <WorkingMark label={live.label} step={live.step} turnId={group.turnId} /> : group.runningTitle && <WorkingMark label="" timer={false} compact />}
+      {live ? <WorkingMark label={live.label} step={live.step} activity={live.activity ?? null} turnId={group.turnId} /> : group.runningTitle && <WorkingMark label="" timer={false} compact />}
       <span className="activity-summary-clauses" title={summary}>
         {[
           ...(!live && group.runningTitle ? [<span key="working">Working</span>] : []),
@@ -345,6 +346,8 @@ export const STEP_ROWS_SHOWN = 5
 function CappedSteps({ className, label, children }: { className: string; label: string; children: ReactNode }) {
   const list = useRef<HTMLOListElement>(null)
   const [cap, setCap] = useState<number | null>(null)
+  // Measured again when rows are added or removed; a row that opens or a width change is the ResizeObserver's to catch.
+  const rowCount = Children.count(children)
   useEffect(() => {
     const element = list.current
     if (!element) return
@@ -362,7 +365,7 @@ function CappedSteps({ className, label, children }: { className: string; label:
     observer.observe(element)
     for (const row of Array.from(element.children).slice(0, STEP_ROWS_SHOWN + 1)) observer.observe(row)
     return () => observer.disconnect()
-  })
+  }, [rowCount])
   return <ol ref={list} className={`${className}${cap !== null ? ' is-capped' : ''}`} aria-label={label} tabIndex={cap !== null ? 0 : undefined} style={cap !== null ? { maxHeight: cap } : undefined}>{children}</ol>
 }
 

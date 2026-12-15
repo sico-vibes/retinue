@@ -68,6 +68,23 @@ export function whatRetinueDid(activity: JsonRecord): string[] {
   return lines
 }
 
+type ErrorDetails = { text?: string; reported?: boolean }
+/** One `turn.errorDetails` per failed turn: the daemon runs its health checks to build the text, so a conversation with
+ *  several failed turns must not run them for every card on every open, nor again on Copy (Wolfie's 0.3.0 audit). A
+ *  failed request is not kept, so the next open tries again. */
+const errorDetailsCache = new Map<string, Promise<ErrorDetails>>()
+function errorDetails(sessionId: string, turnId: string): Promise<ErrorDetails> {
+  const key = `${sessionId}\u0000${turnId}`
+  let pending = errorDetailsCache.get(key)
+  if (!pending) {
+    pending = rpc<ErrorDetails>('turn.errorDetails', { sessionId, turnId })
+    pending.catch(() => errorDetailsCache.delete(key))
+    errorDetailsCache.set(key, pending)
+    if (errorDetailsCache.size > 64) errorDetailsCache.delete(errorDetailsCache.keys().next().value as string)
+  }
+  return pending
+}
+
 export function FailureCard({ id, activity, friendly, time, runtime, sessionId, turnId, onSignedIn, onRetry, onTroubleshoot, providerLabel, ceoConversation }: {
   id: string
   activity: JsonRecord
@@ -95,9 +112,12 @@ export function FailureCard({ id, activity, friendly, time, runtime, sessionId, 
   const code = typeof activity.failureClass === 'string' ? activity.failureClass : null
 
   useEffect(() => {
+    setReported(false)
+    setCanCopy(true)
+    setCopy('idle')
     if (!sessionId || !turnId) return
     let live = true
-    rpc<{ text?: string; reported?: boolean }>('turn.errorDetails', { sessionId, turnId })
+    errorDetails(sessionId, turnId)
       .then((details) => { if (live) setReported(details?.reported === true) })
       .catch(() => { if (live) setCanCopy(false) })
     return () => { live = false }
@@ -116,7 +136,7 @@ export function FailureCard({ id, activity, friendly, time, runtime, sessionId, 
   const copyDetails = async () => {
     if (!sessionId || !turnId) return
     try {
-      const details = await rpc<{ text?: string; reported?: boolean }>('turn.errorDetails', { sessionId, turnId })
+      const details = await errorDetails(sessionId, turnId)
       if (typeof details?.text !== 'string' || !details.text) throw new Error('empty')
       await navigator.clipboard.writeText(details.text)
       setCopy('copied')

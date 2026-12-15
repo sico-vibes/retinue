@@ -1,15 +1,17 @@
 // A group's page (owner, 14 December 2026; built from the preview mock, /groups-mock.html). The thread holds the owner's
 // messages, each member's final reply and the daemon's system lines. Steps and thinking stay in each member's own
 // conversation, opened from "See how X worked". The daemon decides who answers; the composer only shows who will.
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { createPortal } from 'react-dom'
 import { Archive, AtSign, BookOpen, Check, FolderGit2, Hash, Megaphone, MoreHorizontal, Pencil, Plus, Star, UserPlus, X } from 'lucide-react'
 import { BlobCanvas } from '../../blob/BlobCanvas'
 import { agentLook } from '../../blob/look'
 import { agentColorHex } from '../agentColor'
 import { SafeMarkdown } from '../SafeMarkdown'
+import { useDialogAccessibility } from '../dialogFocus'
 import { rpcFailure } from '../../executionContract'
 import type { Agent, Project } from '../../types'
-import { audienceFor, memberBusy, type Audience, type GroupMember, type GroupMessage, type GroupSummary } from './groupTypes'
+import { audienceFor, memberBusy, mentionRanges, type Audience, type GroupMember, type GroupMessage, type GroupSummary } from './groupTypes'
 import { useGroupThread } from './useGroups'
 import './groups.css'
 
@@ -43,13 +45,23 @@ function audienceLabel(audience: Audience, nameOf: (id: string) => string) {
   if (audience.ids.length) parts.push(`Sends to ${audience.ids.map(nameOf).join(' and ')}`)
   if (audience.outsiders.length) parts.push(`${audience.outsiders.map(nameOf).join(', ')} not in this group`)
   if (audience.unknown.length) parts.push(`no employee named ${audience.unknown.join(', ')}`)
+  if (audience.archived?.length) parts.push(`${audience.archived.map(nameOf).join(', ')} ${audience.archived.length === 1 ? 'is' : 'are'} archived and can't reply`)
   return <><AtSign size={12} />{parts.join(' · ')}</>
 }
 
 function withMentions(text: string, names: string[]) {
-  if (!names.length) return text
-  const pattern = new RegExp(`(@(?:everyone|${names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')}))(?![\\w])`, 'gi')
-  return text.split(pattern).map((part, index) => index % 2 === 1 ? <span key={index} className="group-mention">{part}</span> : part)
+  const ranges = mentionRanges(text, names)
+  if (!ranges.length) return text
+  const chars = [...text]
+  const parts: ReactNode[] = []
+  let at = 0
+  for (const [start, end] of ranges) {
+    if (start > at) parts.push(chars.slice(at, start).join(''))
+    parts.push(<span key={start} className="group-mention">{chars.slice(start, end).join('')}</span>)
+    at = end
+  }
+  if (at < chars.length) parts.push(chars.slice(at).join(''))
+  return parts
 }
 
 export function GroupView({ groupId, agents, projects, connected, onOpenSession, onOpenLink, onClosed, onError }: {
@@ -68,13 +80,23 @@ export function GroupView({ groupId, agents, projects, connected, onOpenSession,
   const [sending, setSending] = useState(false)
   const [membersOpen, setMembersOpen] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
+  const menuRef = useRef<HTMLDivElement>(null)
+  // The options menu closes on Escape and on a click outside it, not only when the pointer leaves (Wolfie's 0.3.0 audit).
+  useEffect(() => {
+    if (!menuOpen) return
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setMenuOpen(false) }
+    const onDown = (event: MouseEvent) => { const wrap = menuRef.current?.parentElement; if (wrap && !wrap.contains(event.target as Node)) setMenuOpen(false) }
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('mousedown', onDown)
+    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('mousedown', onDown) }
+  }, [menuOpen])
   const [renaming, setRenaming] = useState<string | null>(null)
   const [confirmArchive, setConfirmArchive] = useState(false)
   const [mentionIndex, setMentionIndex] = useState(0)
   const listRef = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
   const inputRef = useRef<HTMLTextAreaElement>(null)
-  const hired = useMemo(() => agents.filter((agent) => !agent.archived).map((agent) => ({ id: agent.id, name: agent.name })), [agents])
+  const hired = useMemo(() => agents.map((agent) => ({ id: agent.id, name: agent.name })), [agents])
   const agentOf = (id: string | null | undefined) => agents.find((agent) => agent.id === id)
   const nameOf = (id: string) => group?.members.find((member) => member.agentId === id)?.name ?? agentOf(id)?.name ?? 'Someone'
   useEffect(() => { pinned.current = true; setComposer(''); setMembersOpen(false); setRenaming(null) }, [groupId])
@@ -108,7 +130,7 @@ export function GroupView({ groupId, agents, projects, connected, onOpenSession,
     finally { setSending(false) }
   }
   const act = async (method: string, params: Record<string, unknown>) => {
-    try { await call(method, params) } catch (reason) { onError(rpcFailure(reason).message) }
+    try { await call(method, params); return true } catch (reason) { onError(rpcFailure(reason).message); return false }
   }
 
   return <section className="group-pane" aria-label={`Group ${group.name}`}>
@@ -125,7 +147,7 @@ export function GroupView({ groupId, agents, projects, connected, onOpenSession,
         <button type="button" className="group-members-button" onClick={() => setMembersOpen(true)} aria-label={`${group.members.length} members`}><Faces members={group.members} agents={agents} /><span>{group.members.length}</span></button>
         {!group.archived && <div className="group-menu-wrap">
           <button type="button" className="icon-button" aria-label="Group options" aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}><MoreHorizontal size={16} /></button>
-          {menuOpen && <div className="menu-surface group-menu" role="menu" onMouseLeave={() => setMenuOpen(false)}>
+          {menuOpen && <div ref={menuRef} className="menu-surface group-menu" role="menu" onMouseLeave={() => setMenuOpen(false)}>
             <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); setRenaming(group.name) }}><Pencil size={14} />Rename</button>
             <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); setMembersOpen(true) }}><UserPlus size={14} />Members and lead</button>
             <button type="button" role="menuitem" className="danger" onClick={() => { setMenuOpen(false); setConfirmArchive(true) }}><Archive size={14} />Archive group</button>
@@ -136,7 +158,7 @@ export function GroupView({ groupId, agents, projects, connected, onOpenSession,
     {confirmArchive && <div className="group-banner" role="alertdialog" aria-label="Archive this group">
       <Archive size={14} aria-hidden="true" /><span>Archive {group.name}? Its thread and each member's conversation stay; nobody can send to it any more.</span>
       <button type="button" className="group-button" onClick={() => setConfirmArchive(false)}>Cancel</button>
-      <button type="button" className="group-button danger" onClick={() => { setConfirmArchive(false); void act('group.archive', {}).then(onClosed) }}>Archive</button>
+      <button type="button" className="group-button danger" onClick={() => { setConfirmArchive(false); void act('group.archive', {}).then((ok) => { if (ok) onClosed() }) }}>Archive</button>
     </div>}
     {!group.archived && !group.leadAgentId && <div className="group-banner"><Star size={14} aria-hidden="true" /><span>This group has no lead. A message with no @mention needs a lead to pick it up.</span><button type="button" className="group-link" onClick={() => setMembersOpen(true)}>Choose a lead</button></div>}
 
@@ -203,10 +225,10 @@ function ThreadMessage({ message, group, agent, names, onOpenSession, onOpenLink
 function MembersSheet({ group, agents, onClose, onLead, onRemove, onAdd }: { group: GroupSummary; agents: Agent[]; onClose: () => void; onLead: (id: string) => void; onRemove: (id: string) => void; onAdd: (id: string) => void }) {
   const members = group.members.filter((member) => !member.archived)
   const others = agents.filter((agent) => !agent.archived && !group.members.some((member) => member.agentId === agent.id && !member.archived))
-  useEffect(() => { const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose() }; window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey) }, [onClose])
-  return <div className="group-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
-    <div className="group-dialog" role="dialog" aria-modal="true" aria-label={`Members of ${group.name}`}>
-      <header className="group-dialog-head"><h2>Members of #{group.name}</h2><button type="button" className="icon-button" onClick={onClose} aria-label="Close"><X size={15} /></button></header>
+  const { ref, close } = useDialogAccessibility(onClose)
+  return createPortal(<div className="group-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) close() }}>
+    <div ref={ref as RefObject<HTMLDivElement>} tabIndex={-1} className="group-dialog" role="dialog" aria-modal="true" aria-label={`Members of ${group.name}`}>
+      <header className="group-dialog-head"><h2>Members of #{group.name}</h2><button type="button" className="icon-button" onClick={close} aria-label="Close"><X size={15} /></button></header>
       <div className="group-member-picker">{members.map((member) => { const agent = agents.find((item) => item.id === member.agentId); return <div key={member.agentId} className="group-pick-row on">
         <div className="group-pick-main static"><Face agent={agent} size={24} /><b>{member.name}</b><span>{member.role || agent?.description || ''}</span></div>
         <button type="button" className={`group-lead-pick${member.lead ? ' on' : ''}`} onClick={() => onLead(member.agentId)} aria-pressed={member.lead}><Star size={12} aria-hidden="true" />{member.lead ? 'Lead' : 'Make lead'}</button>
@@ -216,5 +238,5 @@ function MembersSheet({ group, agents, onClose, onLead, onRemove, onAdd }: { gro
       <p className="group-note">The lead answers a message that mentions nobody. A new member reads the last 12 messages to catch up.</p>
       <footer className="group-dialog-foot"><button type="button" className="group-button primary" onClick={onClose}><Check size={14} aria-hidden="true" />Done</button></footer>
     </div>
-  </div>
+  </div>, document.body)
 }

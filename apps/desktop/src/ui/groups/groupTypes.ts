@@ -45,7 +45,7 @@ export interface GroupSendResult { message: GroupMessage; systemMessages?: Group
 
 export type Audience =
   | { kind: 'everyone'; ids: string[]; outsiders?: string[]; unknown?: string[] }
-  | { kind: 'mention'; ids: string[]; outsiders: string[]; unknown: string[] }
+  | { kind: 'mention'; ids: string[]; outsiders: string[]; unknown: string[]; archived?: string[] }
   | { kind: 'lead'; ids: string[] }
   | { kind: 'nolead'; ids: [] }
 
@@ -59,7 +59,7 @@ const startsWithIgnoreCase = (rest: string[], word: string[]) => rest.length >= 
  * so the chip under the composer never promises what the daemon will not do:
  * - an `@` right after a letter, digit, `.`, `_`, `%`, `+` or `-` is not a mention (emails, `me+@x`);
  * - `@everyone` is reserved and must not run on into a letter, digit or `_`;
- * - every hired name is tried longest first (a member wins a tie), case-insensitively, and must end at a character that is not a letter, digit
+ * - every hired name, archived ones included, is tried longest first (a member wins a tie), case-insensitively, and must end at a character that is not a letter, digit
  *   or `_`; a member is woken, anyone else hired is "not in this group";
  * - any other `@token` (letters, digits, `_`, `-`) is an unknown name, listed once whatever its case.
  * `@everyone` wakes every member who is not archived; named members are woken; with no mention at all the lead answers;
@@ -68,11 +68,13 @@ const startsWithIgnoreCase = (rest: string[], word: string[]) => rest.length >= 
 export function audienceFor(text: string, group: GroupSummary, hired: { id: string; name: string }[]): Audience {
   const active = group.members.filter((member) => !member.archived)
   const isMember = (id: string) => active.some((member) => member.agentId === id)
+  const isArchivedMember = (id: string) => group.members.some((member) => member.agentId === id && member.archived)
   const names = hired.filter((person) => person.name.trim()).map((person) => ({ id: person.id, chars: [...person.name.trim()] })).sort((a, b) => b.chars.length - a.chars.length || Number(isMember(b.id)) - Number(isMember(a.id)))
   const chars = [...text]
   const ids: string[] = []
   const outsiders: string[] = []
   const unknown: string[] = []
+  const archived: string[] = []
   let everyone = false
   const add = (list: string[], value: string) => { if (!list.includes(value)) list.push(value) }
   let i = 0
@@ -83,7 +85,7 @@ export function audienceFor(text: string, group: GroupSummary, hired: { id: stri
     const rest = chars.slice(i + 1)
     if (startsWithIgnoreCase(rest, [...'everyone']) && !wordChar(rest[8])) { everyone = true; i += 9; continue }
     const named = names.find((person) => startsWithIgnoreCase(rest, person.chars) && !wordChar(rest[person.chars.length]))
-    if (named) { add(isMember(named.id) ? ids : outsiders, named.id); i += 1 + named.chars.length; continue }
+    if (named) { add(isMember(named.id) ? ids : isArchivedMember(named.id) ? archived : outsiders, named.id); i += 1 + named.chars.length; continue }
     let end = 0
     while (end < rest.length && (wordChar(rest[end]) || rest[end] === '-')) end += 1
     if (end === 0) { i += 1; continue }
@@ -92,10 +94,30 @@ export function audienceFor(text: string, group: GroupSummary, hired: { id: stri
     i += 1 + end
   }
   if (everyone) return { kind: 'everyone', ids: active.map((member) => member.agentId), ...(outsiders.length ? { outsiders } : {}), ...(unknown.length ? { unknown } : {}) }
-  if (ids.length || outsiders.length || unknown.length) return { kind: 'mention', ids, outsiders, unknown }
+  if (ids.length || outsiders.length || unknown.length || archived.length) return { kind: 'mention', ids, outsiders, unknown, ...(archived.length ? { archived } : {}) }
   const lead = active.find((member) => member.agentId === group.leadAgentId)
   return lead ? { kind: 'lead', ids: [lead.agentId] } : { kind: 'nolead', ids: [] }
 }
 
 /** A member is busy while its group conversation runs or waits for a slot. */
 export const memberBusy = (member: GroupMember) => ['starting', 'working', 'waiting_permission', 'cancelling', 'queued'].includes(member.state ?? '')
+
+/** Where `@everyone` and the given names are mentioned in a message, by the same boundaries as `audienceFor`, so a
+ *  bubble never highlights `@Ada` inside `user@Ada.com` or only the first word of `@Ada Lovelace`. */
+export function mentionRanges(text: string, names: string[]): [number, number][] {
+  const candidates = names.filter((name) => name.trim()).map((name) => [...name.trim()]).sort((a, b) => b.length - a.length)
+  const chars = [...text]
+  const ranges: [number, number][] = []
+  let i = 0
+  while (i < chars.length) {
+    if (chars[i] !== '@') { i += 1; continue }
+    const before = chars[i - 1]
+    if (i > 0 && (alnum(before) || '._%+-'.includes(before!))) { i += 1; continue }
+    const rest = chars.slice(i + 1)
+    const word = startsWithIgnoreCase(rest, [...'everyone']) && !wordChar(rest[8]) ? 8 : candidates.find((name) => startsWithIgnoreCase(rest, name) && !wordChar(rest[name.length]))?.length
+    if (word === undefined) { i += 1; continue }
+    ranges.push([i, i + 1 + word])
+    i += 1 + word
+  }
+  return ranges
+}

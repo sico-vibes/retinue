@@ -41,5 +41,5 @@ export function ProStatusIcon({ tone, label }: { tone: ProTone; label: string })
 }
 
 export function ProBadge({ tone, label }: { tone: ProTone; label: string }) {
-  return <span className={`pro-badge ${tone}`}><Icon tone={tone} />{label}{tone === 'working' && <span className="pro-dots" aria-hidden="true"><i /><i /><i /></span>}</span>
+  return <span className={`pro-badge ${tone}`}>{tone === 'bad' ? <span className="pro-status-glyph pro-bad-glyph"><Icon tone={tone} /></span> : <Icon tone={tone} />}{label}{tone === 'working' && <span className="pro-dots" aria-hidden="true"><i /><i /><i /></span>}</span>
 }

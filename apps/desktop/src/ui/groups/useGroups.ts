@@ -65,18 +65,27 @@ export function useGroupThread(groupId: string | null, connected: boolean) {
     try {
       const result = await rpc<{ messages?: GroupMessage[]; hasMore?: boolean }>('group.messages', { groupId, limit: 100 })
       if (current.current !== groupId) return
-      setMessages(result.messages ?? [])
-      setHasMore(!!result.hasMore)
+      // Merged by id, not replaced: a new message must not drop the older pages the owner opened (Wolfie's 0.3.0 audit).
+      setMessages((existing) => {
+        const newest = result.messages ?? []
+        if (!existing.length) return newest
+        const byId = new Map(existing.map((item) => [item.id, item]))
+        for (const item of newest) byId.set(item.id, item)
+        return [...byId.values()].sort((a, b) => a.seq - b.seq)
+      })
+      setHasMore((had) => had || !!result.hasMore)
     } catch (reason) { if (current.current === groupId) setError(rpcFailure(reason).message) }
   }, [groupId])
   // `before` is a message id, never a `seq`: the daemon refuses a number (Grey's groups edge cases, 15 December 2026).
   const loadOlder = useCallback(async () => {
     const first = messages[0]
     if (!groupId || !first) return
-    const result = await rpc<{ messages?: GroupMessage[]; hasMore?: boolean }>('group.messages', { groupId, before: first.id, limit: 100 })
-    if (current.current !== groupId) return
-    setMessages((existing) => [...(result.messages ?? []), ...existing])
-    setHasMore(!!result.hasMore)
+    try {
+      const result = await rpc<{ messages?: GroupMessage[]; hasMore?: boolean }>('group.messages', { groupId, before: first.id, limit: 100 })
+      if (current.current !== groupId) return
+      setMessages((existing) => { const seen = new Set(existing.map((item) => item.id)); return [...(result.messages ?? []).filter((item) => !seen.has(item.id)), ...existing] })
+      setHasMore(!!result.hasMore)
+    } catch (reason) { if (current.current === groupId) setError(rpcFailure(reason).message) }
   }, [groupId, messages])
   useEffect(() => {
     setGroup(null); setMessages([]); setHasMore(false); setError(null)
