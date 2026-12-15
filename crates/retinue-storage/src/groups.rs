@@ -63,6 +63,8 @@ pub(super) fn ensure_groups_schema(c: &Connection) -> Result<(), StorageError> {
 pub(super) const MAX_GROUP_NAME_CHARS: usize = 80;
 /// Longest stored message text, in characters.
 pub(super) const MAX_GROUP_MESSAGE_CHARS: usize = 200_000;
+/// Most members one group may hold (daemon `groups::MAX_MEMBERS`).
+const MAX_GROUP_MEMBERS: i64 = 50;
 
 fn now() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
@@ -278,13 +280,23 @@ impl Storage {
         Ok(group)
     }
 
-    /// Adds one member; adding an existing member changes nothing.
+    /// Adds one member; adding an existing member changes nothing. A group holds
+    /// at most 50 members, the same cap `group.create` enforces.
     pub fn group_member_add(&self, group_id: &str, agent_id: &str) -> Result<(Value, bool), StorageError> {
         if group_id.is_empty() || agent_id.is_empty() { return Err(StorageError::InvalidAgent); }
         let mut c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if !tx.query_row("SELECT EXISTS(SELECT 1 FROM \"groups\" WHERE id=?1)", [group_id], |r| r.get::<_, bool>(0))? {
             return Err(StorageError::AgentNotFound);
+        }
+        let already: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM group_members WHERE group_id=?1 AND agent_id=?2)",
+            params![group_id, agent_id],
+            |r| r.get(0),
+        )?;
+        if !already {
+            let count: i64 = tx.query_row("SELECT COUNT(*) FROM group_members WHERE group_id=?1", [group_id], |r| r.get(0))?;
+            if count >= MAX_GROUP_MEMBERS { return Err(StorageError::InvalidAgent); }
         }
         let added = tx.execute(
             "INSERT OR IGNORE INTO group_members(group_id,agent_id,added_at,last_seen_seq) VALUES(?1,?2,?3,0)",
@@ -593,6 +605,26 @@ mod tests {
     }
 
     #[test]
+    fn purging_a_member_announces_each_group_it_touched() {
+        let (db, project, ada) = setup();
+        let grey = db.agent_create(&json!({"name": "Grey", "runtimeId": "rt-test"})).unwrap().0["id"].as_str().unwrap().to_owned();
+        let other = db.project_create("Website", None).unwrap().0["id"].as_str().unwrap().to_owned();
+        db.group_create("g-member", "Design", &project, None, Some(&ada), &[ada.clone(), grey.clone()]).unwrap();
+        db.group_create("g-lead", "Launch", &other, None, Some(&grey), &[ada.clone(), grey.clone()]).unwrap();
+        let (_sessions, events) = db.agent_purge(&grey).unwrap();
+        let changed: Vec<(&str, &str)> = events.iter().filter(|event| event["type"] == "group.changed").filter_map(|event| Some((event["payload"]["groupId"].as_str()?, event["payload"]["action"].as_str()?))).collect();
+        assert!(changed.contains(&("g-lead", "leadCleared")), "a purged lead announces leadCleared: {events:?}");
+        assert!(changed.contains(&("g-member", "memberRemoved")), "a purged member announces memberRemoved: {events:?}");
+        assert_eq!(changed.len(), 2, "one event per group touched: {events:?}");
+        // Purge the remaining member: now Design clears its lead and Launch loses a member.
+        let (_sessions, events) = db.agent_purge(&ada).unwrap();
+        let changed: Vec<(&str, &str)> = events.iter().filter(|event| event["type"] == "group.changed").filter_map(|event| Some((event["payload"]["groupId"].as_str()?, event["payload"]["action"].as_str()?))).collect();
+        assert!(changed.contains(&("g-member", "leadCleared")), "{events:?}");
+        assert!(changed.contains(&("g-lead", "memberRemoved")), "{events:?}");
+        assert_eq!(changed.len(), 2);
+    }
+
+    #[test]
     fn deleting_a_project_archives_its_groups_and_keeps_the_thread() {
         let (db, project, ada) = setup();
         let other = db.project_create("Website", None).unwrap().0["id"].as_str().unwrap().to_owned();
@@ -606,5 +638,132 @@ mod tests {
         assert_eq!(archived["projectName"], Value::Null);
         assert_eq!(db.group_get("g-b").unwrap()["archived"], false);
         assert_eq!(db.group_messages_page("g-a", None, 10).unwrap().0[0]["text"], "Keep me");
+    }
+
+    #[test]
+    fn group_create_validates_names_presets_members_and_duplicate_projects() {
+        let (db, project, ada) = setup();
+        let other = db.project_create("Website", None).unwrap().0["id"].as_str().unwrap().to_owned();
+        assert!(db.group_create("g-80", &"g".repeat(80), &project, Some("design-2"), Some(&ada), std::slice::from_ref(&ada)).is_ok());
+        assert!(matches!(db.group_create("g-81", &"g".repeat(81), &project, None, None, &[]), Err(StorageError::InvalidAgent)));
+        assert!(matches!(db.group_create("g-blank", "   ", &project, None, None, &[]), Err(StorageError::InvalidAgent)));
+        assert!(matches!(db.group_create("g-nul", "a\0b", &project, None, None, &[]), Err(StorageError::InvalidAgent)));
+        assert!(matches!(db.group_create("g-preset", "Bad preset", &project, Some("Design"), None, &[]), Err(StorageError::InvalidAgent)));
+        assert!(matches!(db.group_create("g-longpreset", "Long preset", &project, Some(&"a".repeat(41)), None, &[]), Err(StorageError::InvalidAgent)));
+        assert!(matches!(db.group_create("g-dupmember", "Dup member", &project, None, None, &[ada.clone(), ada.clone()]), Err(StorageError::InvalidAgent)));
+        assert!(matches!(db.group_create("g-badlead", "Bad lead", &project, None, Some("not-member"), std::slice::from_ref(&ada)), Err(StorageError::InvalidAgent)));
+        assert!(matches!(db.group_create("g-noproject", "No project", "missing", None, None, &[]), Err(StorageError::AgentNotFound)));
+        assert!(matches!(db.group_create("", "No id", &project, None, None, &[]), Err(StorageError::InvalidAgent)));
+        let empty_lead = db.group_create("g-empty-lead", "Empty lead", &project, None, Some(""), &[]).unwrap();
+        assert!(empty_lead["leadAgentId"].is_null());
+        assert!(matches!(db.group_create("g-dup", "EMPTY LEAD", &project, None, None, &[]), Err(StorageError::AgentConflict)));
+        assert!(db.group_create("g-other", "empty lead", &other, None, None, &[]).is_ok(), "another project may reuse the name");
+        db.group_archive("g-empty-lead").unwrap();
+        assert!(matches!(db.group_create("g-after-archive", "empty lead", &project, None, None, &[]), Err(StorageError::AgentConflict)), "an archived group still reserves its name");
+    }
+
+    #[test]
+    fn group_rename_collisions_are_per_project_and_case_insensitive() {
+        let (db, project, ada) = setup();
+        let other = db.project_create("Website", None).unwrap().0["id"].as_str().unwrap().to_owned();
+        db.group_create("g-a", "Design", &project, None, Some(&ada), std::slice::from_ref(&ada)).unwrap();
+        db.group_create("g-b", "Launch", &project, None, None, &[]).unwrap();
+        db.group_create("g-c", "Design", &other, None, None, &[]).unwrap();
+        assert!(matches!(db.group_rename("g-b", "design"), Err(StorageError::AgentConflict)));
+        assert!(matches!(db.group_rename("g-b", "  DESIGN  "), Err(StorageError::AgentConflict)));
+        assert_eq!(db.group_rename("g-a", "Design").unwrap()["name"], "Design", "the same name is allowed");
+        assert_eq!(db.group_rename("g-a", "DESIGN").unwrap()["name"], "DESIGN", "a case change is the same group");
+        assert_eq!(db.group_rename("g-c", "Launch").unwrap()["name"], "Launch", "another project may reuse the name");
+        assert!(matches!(db.group_rename("missing", "Whatever"), Err(StorageError::AgentNotFound)));
+        assert!(matches!(db.group_rename("g-a", ""), Err(StorageError::InvalidAgent)));
+        assert!(matches!(db.group_rename("g-a", "a\0b"), Err(StorageError::InvalidAgent)));
+        assert!(matches!(db.group_rename("g-a", &"n".repeat(81)), Err(StorageError::InvalidAgent)));
+    }
+
+    #[test]
+    fn group_membership_and_lead_edges() {
+        let (db, project, ada) = setup();
+        let grey = db.agent_create(&json!({"name": "Grey", "runtimeId": "rt-test"})).unwrap().0["id"].as_str().unwrap().to_owned();
+        let mira = db.agent_create(&json!({"name": "Mira", "runtimeId": "rt-test"})).unwrap().0["id"].as_str().unwrap().to_owned();
+        db.group_create("g-1", "Design", &project, None, Some(&ada), &[ada.clone(), grey.clone()]).unwrap();
+        assert!(matches!(db.group_member_add("missing", &ada), Err(StorageError::AgentNotFound)));
+        assert!(matches!(db.group_member_add("g-1", ""), Err(StorageError::InvalidAgent)));
+        assert!(matches!(db.group_member_add("", &ada), Err(StorageError::InvalidAgent)));
+        let (unchanged, added) = db.group_member_add("g-1", &grey).unwrap();
+        assert!(!added && unchanged["members"].as_array().unwrap().len() == 2);
+        let (grown, added) = db.group_member_add("g-1", &mira).unwrap();
+        assert!(added && grown["members"].as_array().unwrap().len() == 3);
+        assert!(matches!(db.group_member_remove("missing", &ada), Err(StorageError::AgentNotFound)));
+        assert!(matches!(db.group_member_remove("g-1", ""), Err(StorageError::InvalidAgent)));
+        let (same, removed) = db.group_member_remove("g-1", "not-a-member").unwrap();
+        assert!(!removed && same["members"].as_array().unwrap().len() == 3);
+        assert!(matches!(db.group_set_lead("missing", Some(&ada)), Err(StorageError::AgentNotFound)));
+        assert!(matches!(db.group_set_lead("g-1", Some("not-a-member")), Err(StorageError::InvalidAgent)));
+        assert!(matches!(db.group_set_lead("g-1", Some("")), Err(StorageError::InvalidAgent)));
+        assert_eq!(db.group_set_lead("g-1", Some(&mira)).unwrap()["leadAgentId"], mira.as_str());
+        assert!(db.group_set_lead("g-1", None).unwrap()["leadAgentId"].is_null(), "the lead can be cleared");
+        assert_eq!(db.group_set_lead("g-1", Some(&ada)).unwrap()["leadAgentId"], ada.as_str());
+        let (cleared, removed) = db.group_member_remove("g-1", &ada).unwrap();
+        assert!(removed && cleared["leadAgentId"].is_null(), "removing the lead clears it");
+        assert!(matches!(db.group_archive("missing"), Err(StorageError::AgentNotFound)));
+        assert_eq!(db.group_archive("g-1").unwrap()["archived"], true);
+        assert_eq!(db.group_archive("g-1").unwrap()["archived"], true, "archive is idempotent");
+    }
+
+    #[test]
+    fn group_message_bounds_and_paging_edges() {
+        let (db, project, ada) = setup();
+        db.group_create("g-a", "Design", &project, None, Some(&ada), std::slice::from_ref(&ada)).unwrap();
+        db.group_create("g-b", "Other", &project, None, None, &[]).unwrap();
+        assert!(matches!(db.group_message_add("missing", "owner", None, "hi", &json!([]), None, None), Err(StorageError::AgentNotFound)));
+        assert!(matches!(db.group_message_add("g-a", "bot", None, "hi", &json!([]), None, None), Err(StorageError::InvalidAgent)));
+        assert!(matches!(db.group_message_add("g-a", "owner", None, "hi", &json!({}), None, None), Err(StorageError::InvalidAgent)));
+        assert!(matches!(db.group_message_add("g-a", "owner", None, "   ", &json!([]), None, None), Err(StorageError::InvalidAgent)));
+        assert!(matches!(db.group_message_add("g-a", "owner", None, "a\0b", &json!([]), None, None), Err(StorageError::InvalidAgent)));
+        let long = db.group_message_add("g-a", "owner", None, &"x".repeat(200_000), &json!([]), None, None).unwrap();
+        assert_eq!(long["text"].as_str().unwrap().chars().count(), 200_000);
+        assert!(matches!(db.group_message_add("g-a", "owner", None, &"x".repeat(200_001), &json!([]), None, None), Err(StorageError::InvalidAgent)));
+        let second = db.group_message_add("g-a", "owner", None, "second", &json!([]), None, None).unwrap();
+        let other = db.group_message_add("g-b", "owner", None, "other", &json!([]), None, None).unwrap();
+        assert!(matches!(db.group_messages_page("missing", None, 10), Err(StorageError::AgentNotFound)));
+        assert!(matches!(db.group_messages_page("g-a", None, 0), Err(StorageError::InvalidAgent)));
+        assert!(matches!(db.group_messages_page("g-a", None, 1_001), Err(StorageError::InvalidAgent)));
+        assert!(matches!(db.group_messages_page("g-a", Some(other["id"].as_str().unwrap()), 10), Err(StorageError::MessageCursorNotFound)));
+        assert!(matches!(db.group_messages_page("g-a", Some("nope"), 10), Err(StorageError::MessageCursorNotFound)));
+        let (latest, more) = db.group_messages_page("g-a", None, 10).unwrap();
+        assert_eq!(latest.len(), 2);
+        assert!(!more);
+        let (empty, more) = db.group_messages_page("g-a", Some(latest[0]["id"].as_str().unwrap()), 10).unwrap();
+        assert!(empty.is_empty() && !more);
+        let (newest, more) = db.group_messages_page("g-a", Some(""), 1).unwrap();
+        assert_eq!(newest.len(), 1);
+        assert_eq!(newest[0]["id"], second["id"]);
+        assert!(more, "the longer earlier message is still older than the newest page");
+        assert!(matches!(db.group_messages_since("g-a", 0, 10, 0), Err(StorageError::InvalidAgent)));
+        let since = db.group_messages_since("g-a", 0, second["seq"].as_i64().unwrap(), 1).unwrap();
+        assert_eq!(since.len(), 1);
+        assert_eq!(since[0]["id"], second["id"], "the newest message in the unseen window");
+        let reply = db.group_message_add("g-a", "agent", Some(&ada), "done", &json!([]), Some("sess-1"), Some("turn-1")).unwrap();
+        assert!(db.group_reply_exists("g-a", "sess-1", "turn-1").unwrap());
+        assert!(!db.group_reply_exists("g-a", "sess-1", "turn-2").unwrap());
+        assert!(db.group_message_get("g-a", reply["id"].as_str().unwrap()).unwrap().is_some());
+        assert!(db.group_message_get("g-b", reply["id"].as_str().unwrap()).unwrap().is_none());
+    }
+
+    #[test]
+    fn group_turn_queue_rows_keep_order_and_skip_other_kinds() {
+        let (db, project, ada) = setup();
+        db.group_create("g-1", "Design", &project, None, Some(&ada), std::slice::from_ref(&ada)).unwrap();
+        db.create_session_for_agent("s1", "rt-test", "codex", ".", "One", Some(&ada)).unwrap();
+        db.create_session_for_agent("s2", "rt-test", "codex", ".", "Two", Some(&ada)).unwrap();
+        db.team_queue_add("s1", "first", &json!({"kind": "group_turn", "groupId": "g-1", "triggerMessageId": "m1"}), 1, false).unwrap();
+        db.team_queue_add("s1", "other", &json!({"kind": "blob_message"}), 0, false).unwrap();
+        db.team_queue_add("s2", "second", &json!({"kind": "group_turn", "groupId": "g-1", "triggerMessageId": "m2"}), 1, false).unwrap();
+        let rows = db.group_turn_queue_rows().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["sessionId"], "s1");
+        assert_eq!(rows[0]["meta"]["triggerMessageId"], "m1");
+        assert_eq!(rows[1]["sessionId"], "s2");
+        assert_eq!(rows[1]["meta"]["triggerMessageId"], "m2");
     }
 }

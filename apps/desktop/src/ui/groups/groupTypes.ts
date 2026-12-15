@@ -59,7 +59,7 @@ const startsWithIgnoreCase = (rest: string[], word: string[]) => rest.length >= 
  * so the chip under the composer never promises what the daemon will not do:
  * - an `@` right after a letter, digit, `.`, `_`, `%`, `+` or `-` is not a mention (emails, `me+@x`);
  * - `@everyone` is reserved and must not run on into a letter, digit or `_`;
- * - every hired name is tried longest first, case-insensitively, and must end at a character that is not a letter, digit
+ * - every hired name is tried longest first (a member wins a tie), case-insensitively, and must end at a character that is not a letter, digit
  *   or `_`; a member is woken, anyone else hired is "not in this group";
  * - any other `@token` (letters, digits, `_`, `-`) is an unknown name, listed once whatever its case.
  * `@everyone` wakes every member who is not archived; named members are woken; with no mention at all the lead answers;
@@ -68,7 +68,7 @@ const startsWithIgnoreCase = (rest: string[], word: string[]) => rest.length >= 
 export function audienceFor(text: string, group: GroupSummary, hired: { id: string; name: string }[]): Audience {
   const active = group.members.filter((member) => !member.archived)
   const isMember = (id: string) => active.some((member) => member.agentId === id)
-  const names = hired.filter((person) => person.name.trim()).map((person) => ({ id: person.id, chars: [...person.name.trim()] })).sort((a, b) => b.chars.length - a.chars.length)
+  const names = hired.filter((person) => person.name.trim()).map((person) => ({ id: person.id, chars: [...person.name.trim()] })).sort((a, b) => b.chars.length - a.chars.length || Number(isMember(b.id)) - Number(isMember(a.id)))
   const chars = [...text]
   const ids: string[] = []
   const outsiders: string[] = []

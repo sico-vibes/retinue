@@ -20,7 +20,7 @@ use tokio::sync::Mutex;
 use uuid::Uuid;
 
 /// Longest chain of blob-to-blob hops one user request may start.
-const MAX_DEPTH: u32 = 6;
+pub(crate) const MAX_DEPTH: u32 = 6;
 pub const SERVER_NAME: &str = "retinue";
 
 /// The lines every brief is written with, in one place so `message_blob`,
@@ -934,6 +934,9 @@ fn tools(is_automation: bool, memory_enabled: bool, ask_user: bool, is_manager: 
     list.push(ui_guide);
     // Section D: the two connector meta-tools.
     list.extend(crate::connectors::tool_schemas());
+    // 15 December 2026: groups. Every bot may read them and post to its own
+    // groups; the CEO's management tools are in the manager block below.
+    list.extend(crate::groups::read_tool_schemas());
     // Phase 8: a sub-bot is never offered the fleet tools.
     if subbots { list.extend(crate::subbots::tool_schemas(noun)); }
     if is_manager {
@@ -942,6 +945,7 @@ fn tools(is_automation: bool, memory_enabled: bool, ask_user: bool, is_manager: 
         list.extend(manager_tool_schemas());
         list.extend(crate::proposals::tool_schemas());
         list.extend(crate::knowledge::tool_schemas());
+        list.extend(crate::groups::manager_tool_schemas());
         list.push(crate::troubleshoot::tool_schema());
         // The board draft tool: creates only, never assigns or dispatches.
         list.push(json!({"name":"create_task","description":format!("Create an unassigned task on the user's task board. It is a draft: it has no bot, does not run and cannot be scheduled. The user decides which {noun} gets it by dragging it in Retinue. Use it when the user asks for work to be tracked on the board; use message_blob for ordinary delegation."),"inputSchema":{"type":"object","properties":{"title":{"type":"string","description":"A short title, 1 to 120 characters."},"brief":{"type":"string","description":BRIEF_LINES},"doneGoal":{"type":"string","description":"What must be true for the task to count as done."},"reportBack":{"type":"string","description":"What the bot should report when it stops."},"projectId":{"type":"string","description":"The project this task belongs to (optional)."},"parentTaskId":{"type":"string","description":"The parent task, when this is a follow-up (optional)."},"images":{"description":"Images the user attached in this conversation that the task needs: a list of their numbers (1 is the first image the user sent here, 2 the next, and so on) or the word all. Optional.","anyOf":[{"type":"array","items":{"type":"integer","minimum":1},"maxItems":8},{"type":"string","enum":["all"]}]}},"required":["title","brief","doneGoal","reportBack"],"additionalProperties":false}}));
@@ -1071,7 +1075,20 @@ async fn mcp_rpc_inner(st: &AppState, session_id: &str, method: &str, params: &V
                 "forget_about_user" if is_manager => crate::knowledge::tool_forget(st, session_id, args).await,
                 "recall_about_user" if is_manager => crate::knowledge::tool_recall(st, args),
                 "update_playbook" if is_manager => crate::knowledge::tool_update_playbook(st, session_id, args).await,
-                "read_blob" | "read_project" | "read_conversation" | "get_conversation_permission" | "open_conversation" | "start_conversation" | "list_projects" | "update_blob" | "update_project" | "propose_project" | "propose_bot" | "list_presets" | "propose_hires" | "assign_task" | "create_task" | "project_status" | "set_conversation_permission" | "remember_about_user" | "forget_about_user" | "recall_about_user" | "update_playbook" => Err(non_manager_refusal(st, name)),
+                // 15 December 2026: groups. Reads and a bot's own post need no
+                // proposal; the CEO's management writes are cards (or apply at
+                // once under Full access).
+                "list_groups" => crate::groups::team_list_groups(st, args).await,
+                "read_group" => crate::groups::team_read_group(st, args).await,
+                "read_group_messages" => crate::groups::team_read_group_messages(st, args).await,
+                "send_to_group" => crate::groups::team_send_to_group(st, session_id, args).await,
+                "create_group" if is_manager => crate::groups::team_create_group(st, session_id, args).await,
+                "add_group_member" if is_manager => crate::groups::team_add_group_member(st, session_id, args).await,
+                "remove_group_member" if is_manager => crate::groups::team_remove_group_member(st, session_id, args).await,
+                "set_group_lead" if is_manager => crate::groups::team_set_group_lead(st, session_id, args).await,
+                "rename_group" if is_manager => crate::groups::team_rename_group(st, session_id, args).await,
+                "archive_group" if is_manager => crate::groups::team_archive_group(st, session_id, args).await,
+                "read_blob" | "read_project" | "read_conversation" | "get_conversation_permission" | "open_conversation" | "start_conversation" | "list_projects" | "update_blob" | "update_project" | "propose_project" | "propose_bot" | "list_presets" | "propose_hires" | "assign_task" | "create_task" | "project_status" | "set_conversation_permission" | "remember_about_user" | "forget_about_user" | "recall_about_user" | "update_playbook" | "create_group" | "add_group_member" | "remove_group_member" | "set_group_lead" | "rename_group" | "archive_group" => Err(non_manager_refusal(st, name)),
                 "schedule_task" => crate::automations::schedule_task_tool(st, session_id, args).await,
                 "list_my_schedules" => crate::automations::list_my_schedules_tool(st, session_id).await,
                 "check_back" => crate::tasks::check_back_tool(st, session_id, args).await,

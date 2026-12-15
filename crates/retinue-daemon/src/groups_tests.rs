@@ -2,7 +2,6 @@
 //! never-Full-access rule and the storage-backed RPC shapes.
 
 use super::*;
-use crate::phase2a_tests::state;
 use retinue_agent_core::{AgentEvent, NewSessionRequest, PromptRequest, ResumeSessionRequest, RuntimeSpec, SessionHandle, SteerOutcome, SteerRequest};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -105,7 +104,13 @@ impl Drop for Fixture {
 }
 
 async fn fixture() -> Fixture {
-    let (mut st, events) = state();
+    fixture_with(Storage::open_in_memory().unwrap()).await
+}
+
+/// A fixture over a given database, so a restart test can open the same file
+/// in a second state with an empty in-memory team/groups scheduler.
+async fn fixture_with(db: Storage) -> Fixture {
+    let (mut st, events) = crate::phase2a_tests::state_with(db);
     let runtime = json!({"id": "rt-test", "provider": "codex", "status": "online", "executablePath": "unused-test-runtime", "launchArgs": []});
     st.db.upsert_runtime(&runtime).unwrap();
     *st.runtimes.write().await = vec![runtime];
@@ -652,4 +657,1159 @@ async fn removing_a_member_stops_or_lets_finish_and_clears_a_lead() {
     // Removing somebody no longer in the group changes nothing.
     let again = dispatch(st, "group.members.remove", json!({"groupId": group_id, "agentId": grey})).await.unwrap()["group"].clone();
     assert!(again["members"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn a_longer_non_member_name_beats_a_shorter_member_prefix() {
+    let members = vec![groups::MemberInfo { agent_id: "ada".into(), name: "Ada".into(), archived: false }];
+    let all = vec![json!({"id": "ada", "name": "Ada"}), json!({"id": "ada-b", "name": "Ada Bee"})];
+    let parsed = groups::parse_mentions("@Ada Bee look", &members, &all);
+    assert!(parsed.agents.is_empty(), "Ada must not be woken as a prefix of a longer hired name: {parsed:?}");
+    assert_eq!(parsed.strangers, vec![("ada-b".to_owned(), "Ada Bee".to_owned())]);
+    // The same holds when the shorter name is not a member at all.
+    let only_mira = vec![groups::MemberInfo { agent_id: "mira".into(), name: "Mira".into(), archived: false }];
+    let all = vec![json!({"id": "mira", "name": "Mira"}), json!({"id": "ada", "name": "Ada"}), json!({"id": "ada-b", "name": "Ada Bee"})];
+    let parsed = groups::parse_mentions("@Ada Bee look", &only_mira, &all);
+    assert_eq!(parsed.strangers, vec![("ada-b".to_owned(), "Ada Bee".to_owned())], "the longer hired name wins: {parsed:?}");
+}
+
+#[test]
+fn mention_parser_edges_punctuation_prefixes_spaces_unicode_and_duplicates() {
+    let members = vec![
+        groups::MemberInfo { agent_id: "ann".into(), name: "Ann".into(), archived: false },
+        groups::MemberInfo { agent_id: "anna".into(), name: "Anna".into(), archived: false },
+        groups::MemberInfo { agent_id: "ada".into(), name: "Ada".into(), archived: false },
+        groups::MemberInfo { agent_id: "ada-l".into(), name: "Ada Lovelace".into(), archived: false },
+        groups::MemberInfo { agent_id: "zoe".into(), name: "Zoë".into(), archived: false },
+        groups::MemberInfo { agent_id: "jose".into(), name: "José".into(), archived: false },
+        groups::MemberInfo { agent_id: "grey".into(), name: "Grey".into(), archived: false },
+    ];
+    let all = vec![
+        json!({"id": "ann", "name": "Ann"}),
+        json!({"id": "anna", "name": "Anna"}),
+        json!({"id": "ada", "name": "Ada"}),
+        json!({"id": "ada-l", "name": "Ada Lovelace"}),
+        json!({"id": "zoe", "name": "Zoë"}),
+        json!({"id": "jose", "name": "José"}),
+        json!({"id": "grey", "name": "Grey"}),
+        json!({"id": "nova", "name": "Nova"}),
+    ];
+    // Punctuation, prefixes and names with spaces.
+    let parsed = groups::parse_mentions("@Ann, @Anna!", &members, &all);
+    assert_eq!(parsed.agents, vec!["ann".to_owned(), "anna".to_owned()]);
+    let parsed = groups::parse_mentions("@Annabelle", &members, &all);
+    assert!(parsed.agents.is_empty() && parsed.unknown == vec!["Annabelle".to_owned()], "{parsed:?}");
+    let parsed = groups::parse_mentions("@Ada Lovelace!", &members, &all);
+    assert_eq!(parsed.agents, vec!["ada-l".to_owned()]);
+    let parsed = groups::parse_mentions("@Ada @Ada Lovelace", &members, &all);
+    assert_eq!(parsed.agents, vec!["ada".to_owned(), "ada-l".to_owned()]);
+    let parsed = groups::parse_mentions("@Grey.", &members, &all);
+    assert_eq!(parsed.agents, vec!["grey".to_owned()]);
+    let parsed = groups::parse_mentions("@Grey_", &members, &all);
+    assert!(parsed.agents.is_empty() && parsed.unknown == vec!["Grey_".to_owned()], "{parsed:?}");
+    // Case-insensitive, deferred, and unknown names deduplicated case-insensitively.
+    let parsed = groups::parse_mentions("@Grey @grey @Nobody @nobody", &members, &all);
+    assert_eq!(parsed.agents, vec!["grey".to_owned()]);
+    assert_eq!(parsed.unknown, vec!["Nobody".to_owned()]);
+    // Unicode names match case-insensitively; unicode letters bound the token.
+    let parsed = groups::parse_mentions("@zoë and @José", &members, &all);
+    assert_eq!(parsed.agents, vec!["zoe".to_owned(), "jose".to_owned()]);
+    let parsed = groups::parse_mentions("@Zoëé", &members, &all);
+    assert!(parsed.agents.is_empty() && parsed.unknown == vec!["Zoëé".to_owned()], "{parsed:?}");
+    // An @ glued to a word or punctuation used in email local parts is ignored.
+    for text in ["me+@Grey", "me%@Grey", "me-@Grey", "é@Grey", "user+tag@Grey.com", "user.name@Grey.com"] {
+        let parsed = groups::parse_mentions(text, &members, &all);
+        assert!(parsed.agents.is_empty() && parsed.unknown.is_empty() && parsed.strangers.is_empty(), "{text}: {parsed:?}");
+    }
+    // @everyone with names, and its word-boundary edges.
+    let parsed = groups::parse_mentions("@everyone @Grey", &members, &all);
+    assert!(parsed.everyone);
+    assert_eq!(parsed.agents, vec!["grey".to_owned()]);
+    for text in ["@everyoneé", "@everyone_"] {
+        let parsed = groups::parse_mentions(text, &members, &all);
+        assert!(!parsed.everyone, "{text}: {parsed:?}");
+        assert!(parsed.agents.is_empty(), "{text}: {parsed:?}");
+        assert_eq!(parsed.unknown.len(), 1, "{text}: {parsed:?}");
+    }
+    let parsed = groups::parse_mentions("@everyone.", &members, &all);
+    assert!(parsed.everyone);
+}
+
+#[tokio::test]
+async fn group_create_validates_bounds_presets_members_and_leads() {
+    let f = fixture().await;
+    let st = &f.st;
+    let project_id = project(st, "Retinue", &f);
+    let other_project = project(st, "Website", &f);
+    let ada = agent(st, "Ada", "ask");
+    let grey = agent(st, "Grey", "ask");
+    let old = agent(st, "Old", "ask");
+    st.db.agent_archive(&old).unwrap();
+
+    let created = |name: String, preset: Value, members: Value, lead: Value| {
+        let project_id = project_id.clone();
+        async move { dispatch(st, "group.create", json!({"name": name, "projectId": project_id, "preset": preset, "memberIds": members, "leadId": lead})).await }
+    };
+    let eighty = created("g".repeat(80), Value::Null, json!([]), Value::Null).await.unwrap()["group"].clone();
+    assert_eq!(eighty["name"], "g".repeat(80));
+    assert_eq!(created("g".repeat(81), Value::Null, json!([]), Value::Null).await.unwrap_err().1.code, "invalid_argument");
+    assert_eq!(created("bad\u{0000}name".into(), Value::Null, json!([]), Value::Null).await.unwrap_err().1.code, "invalid_argument");
+    assert_eq!(created("   ".into(), Value::Null, json!([]), Value::Null).await.unwrap_err().1.code, "invalid_argument");
+    assert_eq!(dispatch(st, "group.create", json!({"name": 7, "projectId": project_id, "memberIds": []})).await.unwrap_err().1.code, "invalid_argument");
+    // Presets: blank is none, an invalid id is refused.
+    let blank_preset = created("Blank preset".into(), json!("  "), json!([]), Value::Null).await.unwrap()["group"].clone();
+    assert!(blank_preset["preset"].is_null());
+    assert_eq!(created("Good preset".into(), json!("launch-2"), json!([]), Value::Null).await.unwrap()["group"]["preset"], "launch-2");
+    for bad in [json!("Design"), json!("a".repeat(41)), json!(7)] {
+        assert_eq!(created("Bad preset".into(), bad.clone(), json!([]), Value::Null).await.unwrap_err().1.code, "invalid_argument", "preset {bad}");
+    }
+    // Members: deduplicated, bounded, existing and unarchived.
+    let dupes = created("Dupes".into(), Value::Null, json!([ada, ada]), json!("")).await.unwrap()["group"].clone();
+    assert_eq!(dupes["members"].as_array().unwrap().len(), 1);
+    assert!(dupes["leadAgentId"].is_null(), "an empty lead id is no lead");
+    let fifty_one = json!(vec![ada.clone(); 51]);
+    assert_eq!(created("Too many".into(), Value::Null, fifty_one, Value::Null).await.unwrap_err().1.code, "invalid_argument");
+    assert_eq!(created("Not a list".into(), Value::Null, json!("ada"), Value::Null).await.unwrap_err().1.code, "invalid_argument");
+    assert_eq!(created("Missing member".into(), Value::Null, json!(["missing"]), Value::Null).await.unwrap_err().1.code, "not_found");
+    let archived = created("Archived member".into(), Value::Null, json!([old]), Value::Null).await.unwrap_err();
+    assert_eq!(archived.1.code, "conflict");
+    assert!(archived.1.message.contains("Old is archived."), "{}", archived.1.message);
+    // Leads: member, non-member, non-string, and zero-member groups.
+    let bad_lead = created("Bad lead".into(), Value::Null, json!([ada]), json!("missing")).await.unwrap_err();
+    assert_eq!(bad_lead.1.code, "invalid_argument");
+    assert_eq!(created("Wrong lead type".into(), Value::Null, json!([ada]), json!(7)).await.unwrap_err().1.code, "invalid_argument");
+    let empty = created("Empty group".into(), Value::Null, json!([]), Value::Null).await.unwrap()["group"].clone();
+    assert!(empty["members"].as_array().unwrap().is_empty());
+    assert!(empty["leadAgentId"].is_null());
+    // Duplicate names are case-insensitive per project only.
+    assert_eq!(dispatch(st, "group.create", json!({"name": "  Dupes  ", "projectId": project_id, "memberIds": [ada], "leadId": null})).await.unwrap_err().1.code, "conflict");
+    let other = dispatch(st, "group.create", json!({"name": "dupes", "projectId": other_project, "memberIds": [ada], "leadId": null})).await.unwrap();
+    assert_eq!(other["group"]["name"], "dupes");
+    assert_eq!(dispatch(st, "group.create", json!({"name": "Grey lead", "projectId": project_id, "memberIds": [ada, grey], "leadId": grey})).await.unwrap()["group"]["leadAgentId"], grey.as_str());
+}
+
+#[tokio::test]
+async fn membership_lead_and_archive_edges_are_enforced() {
+    let f = fixture().await;
+    let st = &f.st;
+    let project_id = project(st, "Retinue", &f);
+    let ada = agent(st, "Ada", "ask");
+    let grey = agent(st, "Grey", "ask");
+    let mira = agent(st, "Mira", "ask");
+    let old = agent(st, "Old", "ask");
+    let group = create_group(st, &project_id, "Design", &[ada.clone(), grey.clone()], Some(&ada)).await;
+    let group_id = group["id"].as_str().unwrap().to_owned();
+    let before = messages(st, &group_id).await.len();
+    dispatch(st, "group.members.add", json!({"groupId": group_id, "agentId": grey})).await.unwrap();
+    assert_eq!(messages(st, &group_id).await.len(), before, "adding an existing member posts no system line");
+    dispatch(st, "group.setLead", json!({"groupId": group_id, "agentId": ada})).await.unwrap();
+    assert_eq!(messages(st, &group_id).await.len(), before, "setting the same lead posts no system line");
+    dispatch(st, "group.members.add", json!({"groupId": group_id, "agentId": mira})).await.unwrap();
+    assert_eq!(dispatch(st, "group.members.add", json!({"groupId": group_id, "agentId": "missing"})).await.unwrap_err().1.code, "not_found");
+    st.db.agent_archive(&old).unwrap();
+    let archived_add = dispatch(st, "group.members.add", json!({"groupId": group_id, "agentId": old})).await.unwrap_err();
+    assert_eq!(archived_add.1.code, "conflict");
+    assert!(archived_add.1.message.contains("Old is archived."), "{}", archived_add.1.message);
+    assert_eq!(dispatch(st, "group.setLead", json!({"groupId": group_id, "agentId": "missing"})).await.unwrap_err().1.code, "invalid_argument");
+    st.db.agent_archive(&mira).unwrap();
+    let archived_lead = dispatch(st, "group.setLead", json!({"groupId": group_id, "agentId": mira})).await.unwrap_err();
+    assert_eq!(archived_lead.1.code, "conflict");
+    assert!(archived_lead.1.message.contains("Mira is archived."), "{}", archived_lead.1.message);
+    // Removing an archived member works; removing someone absent changes nothing.
+    let before = messages(st, &group_id).await.len();
+    dispatch(st, "group.members.remove", json!({"groupId": group_id, "agentId": "missing"})).await.unwrap();
+    assert_eq!(messages(st, &group_id).await.len(), before, "removing a non-member posts no line");
+    st.db.agent_archive(&grey).unwrap();
+    let removed = dispatch(st, "group.members.remove", json!({"groupId": group_id, "agentId": grey})).await.unwrap()["group"].clone();
+    assert!(removed["members"].as_array().unwrap().iter().all(|member| member["agentId"] != grey.as_str()));
+    let thread = messages(st, &group_id).await;
+    assert!(thread.iter().any(|message| message["text"] == "Grey was removed from the group."));
+    let before = thread.len();
+    dispatch(st, "group.members.remove", json!({"groupId": group_id, "agentId": grey})).await.unwrap();
+    assert_eq!(messages(st, &group_id).await.len(), before, "removing twice posts one line");
+    // Archive: idempotent, readable, and refuses every management change.
+    let archived = dispatch(st, "group.archive", json!({"groupId": group_id})).await.unwrap()["group"].clone();
+    assert_eq!(archived["archived"], true);
+    let again = dispatch(st, "group.archive", json!({"groupId": group_id})).await.unwrap()["group"].clone();
+    assert_eq!(again["archived"], true);
+    assert!(!messages(st, &group_id).await.is_empty(), "an archived group's thread stays readable");
+    for (method, params) in [
+        ("group.members.add", json!({"groupId": group_id, "agentId": ada})),
+        ("group.members.remove", json!({"groupId": group_id, "agentId": ada})),
+        ("group.setLead", json!({"groupId": group_id, "agentId": ada})),
+        ("group.rename", json!({"groupId": group_id, "name": "Again"})),
+    ] {
+        let error = dispatch(st, method, params).await.unwrap_err();
+        assert_eq!(error.1.code, "conflict", "{method}: {}", error.1.message);
+        assert!(error.1.message.contains("archived"), "{method}: {}", error.1.message);
+    }
+}
+
+#[tokio::test]
+async fn adding_a_51st_member_is_refused() {
+    let f = fixture().await;
+    let st = &f.st;
+    let project_id = project(st, "Retinue", &f);
+    let mut ids = Vec::new();
+    for index in 0..50 {
+        ids.push(agent(st, &format!("Member {index}"), "ask"));
+    }
+    let group = create_group(st, &project_id, "Fifty", &ids, Some(&ids[0])).await;
+    let group_id = group["id"].as_str().unwrap().to_owned();
+    let extra = agent(st, "Extra", "ask");
+    let error = dispatch(st, "group.members.add", json!({"groupId": group_id, "agentId": extra})).await.unwrap_err();
+    assert_eq!(error.1.code, "invalid_argument");
+    assert!(error.1.message.contains("at most 50 members"), "{}", error.1.message);
+}
+
+#[tokio::test]
+async fn everyone_with_mixed_mentions_archived_and_unavailable_members() {
+    let f = fixture().await;
+    let st = &f.st;
+    let project_id = project(st, "Retinue", &f);
+    let names = ["Ada", "Grey", "Mira", "Wu", "Fifi", "Rio"];
+    let mut ids = Vec::new();
+    for name in names {
+        ids.push(agent(st, name, "ask"));
+    }
+    let old = agent(st, "Old", "ask");
+    let mut all = ids.clone();
+    all.push(old.clone());
+    let group = create_group(st, &project_id, "Design", &all, Some(&ids[0])).await;
+    let group_id = group["id"].as_str().unwrap().to_owned();
+    st.db.agent_archive(&old).unwrap();
+    st.db.agent_set_locked(&ids[5], true).unwrap();
+    f.adapter.hold(true);
+
+    let sent = dispatch(st, "group.send", json!({"groupId": group_id, "text": "@everyone @Ada @Missing status?"})).await.unwrap();
+    let woken = sent["woken"].as_array().unwrap();
+    assert_eq!(woken.len(), 6, "the archived member is not woken: {sent}");
+    let states: Vec<&str> = woken.iter().map(|row| row["state"].as_str().unwrap()).collect();
+    assert_eq!(states, vec!["started", "started", "started", "started", "queued", "unavailable"]);
+    assert!(woken[5]["error"].as_str().unwrap().contains("is locked"), "{}", woken[5]["error"]);
+    let mentions = sent["message"]["mentions"].as_array().unwrap();
+    assert_eq!(mentions.len(), 2, "{mentions:?}");
+    assert_eq!(mentions[0], json!({"kind": "everyone"}));
+    assert_eq!(mentions[1]["kind"], "agent");
+    assert_eq!(mentions[1]["agentId"], ids[0].as_str());
+    let notices: Vec<String> = sent["systemMessages"].as_array().unwrap().iter().filter_map(|message| message["text"].as_str().map(str::to_owned)).collect();
+    assert!(notices.iter().any(|text| text == "Old is archived and can't reply."), "{notices:?}");
+    assert!(notices.iter().any(|text| text == "No employee is named Missing."), "{notices:?}");
+    assert!(notices.iter().any(|text| text.contains("is locked")), "{notices:?}");
+    wait_until(|| f.adapter.prompts().len() == 4).await;
+    let detail = dispatch(st, "group.get", json!({"groupId": group_id})).await.unwrap();
+    let sessions: Vec<String> = ids.iter().map(|id| conversation_of(&detail, id).unwrap_or_default()).collect();
+    assert_eq!(sessions[5], "", "an unavailable member never gets a conversation or a turn");
+    assert_eq!(f.adapter.prompts_for(&sessions[0]).len(), 1, "a member named beside @everyone runs once");
+    f.adapter.finish(&sessions[0], "Done.").await;
+    wait_until(|| f.adapter.prompts().len() == 5).await;
+    let prompts = f.adapter.prompts();
+    assert_eq!(prompts[4].0, sessions[4], "the queued member starts after one finishes");
+    f.adapter.finish(&sessions[4], "Done too.").await;
+    for index in [1, 2, 3] {
+        f.adapter.finish(&sessions[index], "Done.").await;
+    }
+    wait_until(|| messages_sync(st, &group_id).iter().filter(|message| message["authorKind"] == "agent").count() == 5).await;
+    assert!(f.adapter.prompts().iter().all(|(session, _)| session != &sessions[5]));
+}
+
+#[tokio::test]
+async fn stopping_one_member_during_a_wave_starts_the_next_in_order() {
+    let f = fixture().await;
+    let st = &f.st;
+    let project_id = project(st, "Retinue", &f);
+    let names = ["Ada", "Grey", "Mira", "Wu", "Fifi", "Rio"];
+    let mut ids = Vec::new();
+    for name in names {
+        ids.push(agent(st, name, "ask"));
+    }
+    let group = create_group(st, &project_id, "Design", &ids, Some(&ids[0])).await;
+    let group_id = group["id"].as_str().unwrap().to_owned();
+    f.adapter.hold(true);
+    dispatch(st, "group.send", json!({"groupId": group_id, "text": "@everyone hold on"})).await.unwrap();
+    wait_until(|| f.adapter.prompts().len() == 4).await;
+    let detail = dispatch(st, "group.get", json!({"groupId": group_id})).await.unwrap();
+    let sessions: Vec<String> = ids.iter().map(|id| conversation_of(&detail, id).unwrap()).collect();
+    dispatch(st, "session.cancel", json!({"sessionId": sessions[0]})).await.unwrap();
+    wait_until(|| f.adapter.cancels.lock().unwrap().iter().any(|session| session == &sessions[0])).await;
+    wait_idle(st, &sessions[0]).await;
+    wait_until(|| f.adapter.prompts().len() == 5).await;
+    assert_eq!(f.adapter.prompts()[4].0, sessions[4], "the fifth member takes the freed slot");
+    assert!(messages_sync(st, &group_id).iter().all(|message| message["authorKind"] != "agent"), "a stopped turn posts no reply");
+    for session in &sessions[1..=4] {
+        f.adapter.finish(session, "Done.").await;
+    }
+    wait_until(|| f.adapter.prompts().len() == 6).await;
+    assert_eq!(f.adapter.prompts()[5].0, sessions[5]);
+    f.adapter.finish(&sessions[5], "Done.").await;
+    wait_until(|| messages_sync(st, &group_id).iter().filter(|message| message["authorKind"] == "agent").count() == 5).await;
+    assert!(messages_sync(st, &group_id).iter().all(|message| message["agentId"] != ids[0].as_str()));
+}
+
+#[tokio::test]
+async fn removing_queued_members_cancels_their_turns_and_re_adding_reuses_the_conversation() {
+    let f = fixture().await;
+    let st = &f.st;
+    let project_id = project(st, "Retinue", &f);
+    let names = ["Ada", "Grey", "Mira", "Wu", "Fifi", "Rio"];
+    let mut ids = Vec::new();
+    for name in names {
+        ids.push(agent(st, name, "ask"));
+    }
+    let group = create_group(st, &project_id, "Design", &ids, Some(&ids[0])).await;
+    let group_id = group["id"].as_str().unwrap().to_owned();
+    f.adapter.hold(true);
+    dispatch(st, "group.send", json!({"groupId": group_id, "text": "@everyone hold on"})).await.unwrap();
+    wait_until(|| f.adapter.prompts().len() == 4).await;
+    let detail = dispatch(st, "group.get", json!({"groupId": group_id})).await.unwrap();
+    let sessions: Vec<String> = ids.iter().map(|id| conversation_of(&detail, id).unwrap()).collect();
+    assert_eq!(dispatch(st, "group.members.remove", json!({"groupId": group_id, "agentId": ids[4]})).await.unwrap()["group"]["members"].as_array().unwrap().len(), 5);
+    assert_eq!(dispatch(st, "group.members.remove", json!({"groupId": group_id, "agentId": ids[5], "mode": "stop"})).await.unwrap()["group"]["members"].as_array().unwrap().len(), 4);
+    assert!(st.db.group_turn_queue_rows().unwrap().is_empty(), "cancelled queued turns leave the durable queue");
+    f.adapter.finish(&sessions[0], "Done.").await;
+    wait_idle(st, &sessions[0]).await;
+    groups::drain(st).await;
+    let prompts = f.adapter.prompts();
+    assert_eq!(prompts.len(), 4, "removed queued members never start: {prompts:?}");
+    assert!(prompts.iter().all(|(session, _)| session != &sessions[4] && session != &sessions[5]));
+    let again = dispatch(st, "group.members.add", json!({"groupId": group_id, "agentId": ids[4]})).await.unwrap()["group"].clone();
+    assert_eq!(conversation_of(&json!({"group": again}), &ids[4]), Some(sessions[4].clone()), "re-adding reuses the member's group conversation");
+    assert!(messages_sync(st, &group_id).iter().any(|message| message["text"] == "Fifi was removed from the group."));
+    assert!(messages_sync(st, &group_id).iter().any(|message| message["text"] == "Fifi joined the group."));
+}
+
+#[tokio::test]
+async fn archiving_a_member_while_their_group_turn_runs_clears_the_lead_and_keeps_the_reply() {
+    let mut f = fixture().await;
+    let st = &f.st;
+    let project_id = project(st, "Retinue", &f);
+    let ada = agent(st, "Ada", "ask");
+    let grey = agent(st, "Grey", "ask");
+    let group = create_group(st, &project_id, "Design", &[ada.clone(), grey.clone()], Some(&ada)).await;
+    let group_id = group["id"].as_str().unwrap().to_owned();
+    f.adapter.hold(true);
+    dispatch(st, "group.send", json!({"groupId": group_id, "text": "@everyone hold on"})).await.unwrap();
+    wait_until(|| f.adapter.prompts().len() == 2).await;
+    let detail = dispatch(st, "group.get", json!({"groupId": group_id})).await.unwrap();
+    let ada_session = conversation_of(&detail, &ada).unwrap();
+    let grey_session = conversation_of(&detail, &grey).unwrap();
+    while f.events.try_recv().is_ok() {}
+    let archived = dispatch(st, "agent.delete", json!({"agentId": ada})).await.unwrap()["agent"].clone();
+    assert_eq!(archived["archived"], true);
+    let mut saw_lead_cleared = false;
+    while let Ok(event) = f.events.try_recv() {
+        if event.event_type == "group.changed" && event.payload["action"] == "leadCleared" {
+            saw_lead_cleared = true;
+        }
+    }
+    assert!(saw_lead_cleared, "archiving the lead emits group.changed leadCleared");
+    let after = dispatch(st, "group.get", json!({"groupId": group_id})).await.unwrap();
+    assert!(after["group"]["leadAgentId"].is_null());
+    assert_eq!(after["group"]["members"][0]["archived"], true, "the archived member stays on the roster");
+    let refused = dispatch(st, "group.send", json!({"groupId": group_id, "text": "who leads now?"})).await.unwrap_err();
+    assert_eq!(refused.1.code, "conflict");
+    assert!(refused.1.message.contains("no lead"), "{}", refused.1.message);
+    let sent = dispatch(st, "group.send", json!({"groupId": group_id, "text": "@Ada are you there?"})).await.unwrap();
+    assert!(sent["woken"].as_array().unwrap().is_empty(), "an archived member is never woken: {sent}");
+    assert!(sent["systemMessages"].as_array().unwrap().iter().any(|message| message["text"] == "Ada is archived and can't reply."));
+    f.adapter.finish(&ada_session, "Finished after archive.").await;
+    f.adapter.finish(&grey_session, "Finished too.").await;
+    wait_until(|| messages_sync(st, &group_id).iter().any(|message| message["text"] == "Finished after archive.")).await;
+    let reply = messages_sync(st, &group_id).into_iter().find(|message| message["text"] == "Finished after archive.").unwrap();
+    assert_eq!(reply["agentId"], ada.as_str());
+    assert_eq!(reply["agentName"], "Ada");
+}
+
+#[tokio::test]
+async fn archiving_a_project_while_a_group_turn_runs_archives_the_group_and_keeps_the_reply() {
+    let f = fixture().await;
+    let st = &f.st;
+    let project_id = project(st, "Retinue", &f);
+    let ada = agent(st, "Ada", "ask");
+    let grey = agent(st, "Grey", "ask");
+    let group = create_group(st, &project_id, "Design", &[ada.clone(), grey.clone()], Some(&ada)).await;
+    let group_id = group["id"].as_str().unwrap().to_owned();
+    f.adapter.hold(true);
+    dispatch(st, "group.send", json!({"groupId": group_id, "text": "@everyone hold on"})).await.unwrap();
+    wait_until(|| f.adapter.prompts().len() == 2).await;
+    let detail = dispatch(st, "group.get", json!({"groupId": group_id})).await.unwrap();
+    let ada_session = conversation_of(&detail, &ada).unwrap();
+    let grey_session = conversation_of(&detail, &grey).unwrap();
+    dispatch(st, "project.delete", json!({"projectId": project_id})).await.unwrap();
+    assert_eq!(dispatch(st, "group.get", json!({"groupId": group_id})).await.unwrap()["group"]["archived"], true);
+    f.adapter.finish(&ada_session, "Landed after archive.").await;
+    f.adapter.finish(&grey_session, "Landed too.").await;
+    wait_until(|| messages_sync(st, &group_id).iter().any(|message| message["text"] == "Landed after archive.")).await;
+    let page = dispatch(st, "group.messages", json!({"groupId": group_id})).await.unwrap();
+    assert!(page["messages"].as_array().unwrap().iter().any(|message| message["text"] == "Landed after archive."));
+    assert_eq!(dispatch(st, "group.send", json!({"groupId": group_id, "text": "hi"})).await.unwrap_err().1.code, "conflict");
+}
+
+#[tokio::test]
+async fn archiving_a_member_with_a_queued_wave_turn_skips_them() {
+    let f = fixture().await;
+    let st = &f.st;
+    let project_id = project(st, "Retinue", &f);
+    let names = ["Ada", "Grey", "Mira", "Wu", "Fifi", "Rio"];
+    let mut ids = Vec::new();
+    for name in names {
+        ids.push(agent(st, name, "ask"));
+    }
+    let group = create_group(st, &project_id, "Design", &ids, Some(&ids[0])).await;
+    let group_id = group["id"].as_str().unwrap().to_owned();
+    f.adapter.hold(true);
+    dispatch(st, "group.send", json!({"groupId": group_id, "text": "@everyone hold on"})).await.unwrap();
+    wait_until(|| f.adapter.prompts().len() == 4).await;
+    let detail = dispatch(st, "group.get", json!({"groupId": group_id})).await.unwrap();
+    let sessions: Vec<String> = ids.iter().map(|id| conversation_of(&detail, id).unwrap()).collect();
+    dispatch(st, "agent.delete", json!({"agentId": ids[4]})).await.unwrap();
+    f.adapter.finish(&sessions[0], "Done.").await;
+    wait_idle(st, &sessions[0]).await;
+    groups::drain(st).await;
+    let prompts = f.adapter.prompts();
+    assert!(prompts.iter().all(|(session, _)| session != &sessions[4]), "the archived member's queued turn started: {prompts:?}");
+    assert!(prompts.iter().any(|(session, _)| session == &sessions[5]), "the next active member should take the freed slot: {prompts:?}");
+}
+
+#[tokio::test]
+async fn archiving_a_project_with_a_queued_wave_starts_no_more_turns() {
+    let f = fixture().await;
+    let st = &f.st;
+    let project_id = project(st, "Retinue", &f);
+    let names = ["Ada", "Grey", "Mira", "Wu", "Fifi", "Rio"];
+    let mut ids = Vec::new();
+    for name in names {
+        ids.push(agent(st, name, "ask"));
+    }
+    let group = create_group(st, &project_id, "Design", &ids, Some(&ids[0])).await;
+    let group_id = group["id"].as_str().unwrap().to_owned();
+    f.adapter.hold(true);
+    dispatch(st, "group.send", json!({"groupId": group_id, "text": "@everyone hold on"})).await.unwrap();
+    wait_until(|| f.adapter.prompts().len() == 4).await;
+    let detail = dispatch(st, "group.get", json!({"groupId": group_id})).await.unwrap();
+    let sessions: Vec<String> = ids.iter().map(|id| conversation_of(&detail, id).unwrap()).collect();
+    dispatch(st, "project.delete", json!({"projectId": project_id})).await.unwrap();
+    f.adapter.finish(&sessions[0], "Done.").await;
+    wait_idle(st, &sessions[0]).await;
+    groups::drain(st).await;
+    assert_eq!(f.adapter.prompts().len(), 4, "no queued turn starts after the project is archived: {:?}", f.adapter.prompts());
+}
+
+#[tokio::test]
+async fn rename_collisions_are_scoped_per_project_and_idempotent() {
+    let f = fixture().await;
+    let st = &f.st;
+    let project_id = project(st, "Retinue", &f);
+    let other_project = project(st, "Website", &f);
+    let ada = agent(st, "Ada", "ask");
+    let design = create_group(st, &project_id, "Design", std::slice::from_ref(&ada), Some(&ada)).await;
+    let launch = create_group(st, &project_id, "Launch", std::slice::from_ref(&ada), Some(&ada)).await;
+    let other = create_group(st, &other_project, "Design", std::slice::from_ref(&ada), Some(&ada)).await;
+    let design_id = design["id"].as_str().unwrap().to_owned();
+    let launch_id = launch["id"].as_str().unwrap().to_owned();
+    let other_id = other["id"].as_str().unwrap().to_owned();
+    let conflict = dispatch(st, "group.rename", json!({"groupId": launch_id, "name": "design"})).await.unwrap_err();
+    assert_eq!(conflict.1.code, "conflict");
+    assert!(conflict.1.message.contains("design"), "{}", conflict.1.message);
+    assert_eq!(dispatch(st, "group.rename", json!({"groupId": launch_id, "name": "  DESIGN  "})).await.unwrap_err().1.code, "conflict");
+    let renamed = dispatch(st, "group.rename", json!({"groupId": design_id, "name": "DESIGN"})).await.unwrap()["group"].clone();
+    assert_eq!(renamed["name"], "DESIGN");
+    let thread = messages(st, &design_id).await;
+    assert!(thread.iter().any(|message| message["text"] == "Renamed from Design to DESIGN."));
+    let before = thread.len();
+    dispatch(st, "group.rename", json!({"groupId": design_id, "name": "DESIGN"})).await.unwrap();
+    assert_eq!(messages(st, &design_id).await.len(), before, "renaming to the same name posts no line");
+    assert_eq!(dispatch(st, "group.rename", json!({"groupId": launch_id, "name": "design"})).await.unwrap_err().1.code, "conflict", "still blocked by the renamed group");
+    let moved = dispatch(st, "group.rename", json!({"groupId": other_id, "name": "Launch"})).await.unwrap()["group"].clone();
+    assert_eq!(moved["name"], "Launch", "another project may reuse the name");
+    assert_eq!(dispatch(st, "group.rename", json!({"groupId": design_id, "name": "x".repeat(81)})).await.unwrap_err().1.code, "invalid_argument");
+}
+
+#[tokio::test]
+async fn message_paging_edges_validate_before_and_limit() {
+    let f = fixture().await;
+    let st = &f.st;
+    let project_id = project(st, "Retinue", &f);
+    let ada = agent(st, "Ada", "ask");
+    let group = create_group(st, &project_id, "Design", std::slice::from_ref(&ada), Some(&ada)).await;
+    let group_id = group["id"].as_str().unwrap().to_owned();
+    let other = create_group(st, &project_id, "Other", std::slice::from_ref(&ada), Some(&ada)).await;
+    let other_id = other["id"].as_str().unwrap().to_owned();
+    let other_message = st.db.group_message_add(&other_id, "owner", None, "elsewhere", &json!([]), None, None).unwrap();
+    for text in ["one", "two", "three"] {
+        st.db.group_message_add(&group_id, "owner", None, text, &json!([]), None, None).unwrap();
+    }
+    let page = dispatch(st, "group.messages", json!({"groupId": group_id, "limit": 2})).await.unwrap();
+    assert_eq!(page["messages"].as_array().unwrap().len(), 2);
+    assert_eq!(page["messages"][0]["text"], "two");
+    assert_eq!(page["messages"][1]["text"], "three");
+    assert_eq!(page["hasMore"], true);
+    let first_id = page["messages"][0]["id"].as_str().unwrap().to_owned();
+    let older = dispatch(st, "group.messages", json!({"groupId": group_id, "before": first_id, "limit": 10})).await.unwrap();
+    assert_eq!(older["messages"].as_array().unwrap().len(), 2, "the creation line and one");
+    assert_eq!(older["hasMore"], false);
+    // A cursor from another group is invalid, not an empty page.
+    let foreign = dispatch(st, "group.messages", json!({"groupId": group_id, "before": other_message["id"]})).await.unwrap_err();
+    assert_eq!(foreign.1.code, "invalid_argument");
+    assert_eq!(foreign.1.message, "That message is not in this group.");
+    // The UI layer in the window sends `first.seq` (a number); the daemon contract is a message id string.
+    let numeric = dispatch(st, "group.messages", json!({"groupId": group_id, "before": 1})).await.unwrap_err();
+    assert_eq!(numeric.1.code, "invalid_argument");
+    assert_eq!(numeric.1.message, "before must be a message id or null.");
+    for bad in [json!(0), json!(-1), json!("ten")] {
+        assert_eq!(dispatch(st, "group.messages", json!({"groupId": group_id, "limit": bad})).await.unwrap_err().1.code, "invalid_argument");
+    }
+    // Limits above 200 are clamped to 200.
+    for index in 0..205 {
+        st.db.group_message_add(&group_id, "owner", None, &format!("bulk-{index}"), &json!([]), None, None).unwrap();
+    }
+    let capped = dispatch(st, "group.messages", json!({"groupId": group_id, "limit": 500})).await.unwrap();
+    assert_eq!(capped["messages"].as_array().unwrap().len(), 200);
+    assert_eq!(capped["hasMore"], true);
+    // An empty `before` string is treated as no cursor by the daemon's match arm.
+    let empty_cursor = dispatch(st, "group.messages", json!({"groupId": group_id, "before": ""})).await.unwrap();
+    assert_eq!(empty_cursor["messages"].as_array().unwrap().last().unwrap()["text"], "bulk-204");
+}
+
+#[tokio::test]
+async fn long_messages_clip_replies_and_the_context_window() {
+    let f = fixture().await;
+    let st = &f.st;
+    let project_id = project(st, "Retinue", &f);
+    let ada = agent(st, "Ada", "ask");
+    let group = create_group(st, &project_id, "Design", std::slice::from_ref(&ada), Some(&ada)).await;
+    let group_id = group["id"].as_str().unwrap().to_owned();
+    for (text, code) in [(format!("{}x", "a".repeat(100_000)), "invalid_argument"), ("bad\u{0000}text".to_owned(), "invalid_argument"), ("   ".to_owned(), "invalid_argument")] {
+        let error = dispatch(st, "group.send", json!({"groupId": group_id, "text": text})).await.unwrap_err();
+        assert_eq!(error.1.code, code);
+    }
+    f.adapter.hold(true);
+    let trigger = format!("@Ada {}", "y".repeat(10_000));
+    dispatch(st, "group.send", json!({"groupId": group_id, "text": trigger.clone()})).await.unwrap();
+    wait_until(|| f.adapter.prompts().len() == 1).await;
+    let detail = dispatch(st, "group.get", json!({"groupId": group_id})).await.unwrap();
+    let ada_session = conversation_of(&detail, &ada).unwrap();
+    let prompt = f.adapter.prompts_for(&ada_session)[0].clone();
+    assert!(prompt.contains(&format!("@Ada {}", "y".repeat(3_995))), "the trigger keeps its first 4000 characters");
+    assert!(!prompt.contains(&"y".repeat(3_996)), "the trigger is clipped to 4000 characters");
+    let stored = messages_sync(st, &group_id).into_iter().find(|message| message["authorKind"] == "owner").unwrap();
+    assert_eq!(stored["text"].as_str().unwrap().chars().count(), trigger.chars().count(), "the thread stores the whole owner message");
+    f.adapter.finish(&ada_session, "ok").await;
+    wait_until(|| messages_sync(st, &group_id).iter().filter(|message| message["authorKind"] == "agent").count() == 1).await;
+    wait_idle(st, &ada_session).await;
+    f.adapter.hold(false);
+    let hundred_thousand = "z".repeat(100_000);
+    let sent = dispatch(st, "group.send", json!({"groupId": group_id, "text": hundred_thousand})).await.unwrap();
+    assert_eq!(sent["message"]["text"].as_str().unwrap().chars().count(), 100_000);
+    wait_until(|| messages_sync(st, &group_id).iter().filter(|message| message["authorKind"] == "agent").count() == 2).await;
+    wait_idle(st, &ada_session).await;
+    f.adapter.set_reply(&ada_session, &"R".repeat(70_000));
+    dispatch(st, "group.send", json!({"groupId": group_id, "text": "@Ada long reply"})).await.unwrap();
+    wait_until(|| messages_sync(st, &group_id).iter().filter(|message| message["authorKind"] == "agent").count() == 3).await;
+    wait_idle(st, &ada_session).await;
+    let reply = messages_sync(st, &group_id).into_iter().rfind(|message| message["authorKind"] == "agent").unwrap();
+    assert_eq!(reply["text"].as_str().unwrap().chars().count(), 64_000, "the thread keeps at most 64000 characters of a reply");
+    assert!(reply["text"].as_str().unwrap().chars().all(|c| c == 'R'));
+    let full = st.db.turn_reply(&ada_session, reply["turnId"].as_str().unwrap()).unwrap().unwrap();
+    assert_eq!(full.chars().count(), 70_000, "the member's own conversation keeps the full reply");
+    f.adapter.set_reply(&ada_session, "  (pass)  ");
+    let before = messages_sync(st, &group_id).len();
+    dispatch(st, "group.send", json!({"groupId": group_id, "text": "@Ada anything?"})).await.unwrap();
+    wait_until(|| f.adapter.prompts_for(&ada_session).len() == 4).await;
+    wait_idle(st, &ada_session).await;
+    tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+    assert_eq!(messages_sync(st, &group_id).len(), before + 1, "a whitespace-padded (pass) posts nothing; only the owner message is added");
+}
+
+#[tokio::test]
+async fn loop_breaker_ignores_everyone_replies_and_blocks_member_side_channels() {
+    let f = fixture().await;
+    let st = &f.st;
+    let project_id = project(st, "Retinue", &f);
+    let ada = agent(st, "Ada", "ask");
+    let grey = agent(st, "Grey", "ask");
+    let group = create_group(st, &project_id, "Design", &[ada.clone(), grey.clone()], Some(&ada)).await;
+    let group_id = group["id"].as_str().unwrap().to_owned();
+    dispatch(st, "group.send", json!({"groupId": group_id, "text": "@Ada first"})).await.unwrap();
+    wait_until(|| messages_sync(st, &group_id).iter().filter(|message| message["authorKind"] == "agent").count() == 1).await;
+    let detail = dispatch(st, "group.get", json!({"groupId": group_id})).await.unwrap();
+    let ada_session = conversation_of(&detail, &ada).unwrap();
+    f.adapter.set_reply(&ada_session, "@everyone @Grey look at this");
+    dispatch(st, "group.send", json!({"groupId": group_id, "text": "@Ada second"})).await.unwrap();
+    wait_until(|| messages_sync(st, &group_id).iter().filter(|message| message["authorKind"] == "agent").count() == 2).await;
+    tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+    let prompts = f.adapter.prompts();
+    assert_eq!(prompts.len(), 2, "a member's @everyone reply wakes nobody: {prompts:?}");
+    assert!(prompts.iter().all(|(session, _)| session == &ada_session));
+    assert!(conversation_of(&dispatch(st, "group.get", json!({"groupId": group_id})).await.unwrap(), &grey).is_none());
+    // A group member has neither private messages nor sub-bots.
+    let token = st.team.token_for_test(&ada_session);
+    let granted = st.team.grant(&token).unwrap();
+    assert_eq!(granted, ada_session);
+    let message = crate::team::mcp_rpc(st, &granted, "mcp.tools.call", &json!({"name": "message_blob", "arguments": {"blob": "Grey", "message": "hi"}})).await.unwrap();
+    assert_eq!(message["isError"], true, "{message}");
+    assert!(message["content"][0]["text"].as_str().unwrap().contains("Group members cannot message other employees privately"), "{message}");
+    let subbots = crate::team::mcp_rpc(st, &granted, "mcp.tools.call", &json!({"name": "spawn_subbots", "arguments": {"bots": []}})).await.unwrap();
+    assert_eq!(subbots["isError"], true, "{subbots}");
+    assert!(subbots["content"][0]["text"].as_str().unwrap().contains("cannot start sub-bots"), "{subbots}");
+}
+
+#[test]
+fn remote_tiers_and_group_events_are_pinned_and_content_free() {
+    use crate::remote::policy::{authorize, rule_for, Decision, DenialCode, MethodClass, RedactOptions, RemoteCall, Tier};
+    for method in ["group.list", "group.get", "group.messages"] {
+        let rule = rule_for(method).expect("a tiers.json row");
+        assert_eq!(rule.class, MethodClass::Read, "{method}");
+        assert_eq!(rule.min_tier, Some(Tier::Viewer), "{method}");
+    }
+    assert_eq!(rule_for("group.send").map(|rule| (rule.class, rule.min_tier)), Some((MethodClass::Chat, Some(Tier::Chat))));
+    for method in ["group.create", "group.members.add", "group.members.remove", "group.setLead", "group.rename", "group.archive"] {
+        let rule = rule_for(method).expect("a tiers.json row");
+        assert_eq!(rule.class, MethodClass::Never, "{method}");
+        assert_eq!(rule.min_tier, None, "{method}");
+    }
+    let call = |tier, method: &str| RemoteCall { tier, approvals_from_remote: false, method: method.to_owned(), params: json!({}), quiet_hours: false };
+    assert_eq!(authorize(&call(Tier::Viewer, "group.list")), Decision::Allowed);
+    assert_eq!(authorize(&call(Tier::Viewer, "group.get")), Decision::Allowed);
+    assert_eq!(authorize(&call(Tier::Viewer, "group.messages")), Decision::Allowed);
+    assert_eq!(authorize(&call(Tier::Chat, "group.send")), Decision::Allowed);
+    assert!(matches!(authorize(&call(Tier::Viewer, "group.send")), Decision::Denied { code: DenialCode::TierRequired, .. }));
+    for method in ["group.create", "group.members.add", "group.members.remove", "group.setLead", "group.rename", "group.archive"] {
+        assert!(matches!(authorize(&call(Tier::Chat, method)), Decision::Denied { code: DenialCode::ForbiddenRemote, .. }), "{method}");
+    }
+    let changed = json!({"type": "group.changed", "payload": {"groupId": "g", "action": "memberAdded"}});
+    let posted = json!({"type": "group.message", "payload": {"groupId": "g", "messageId": "m", "authorKind": "agent", "agentId": "a", "createdAt": "t"}});
+    for event in [&changed, &posted] {
+        let redacted = crate::remote::policy::redact_event(event, &RedactOptions::default()).expect("allowed event");
+        assert!(redacted["payload"].get("text").is_none(), "group events stay content-free: {redacted}");
+        assert!(crate::remote::policy::redact_event_for(event, "phone").is_some());
+    }
+}
+
+#[tokio::test]
+async fn full_access_never_applies_to_a_group_session_from_any_source() {
+    let f = fixture().await;
+    let st = &f.st;
+    let project_id = project(st, "Retinue", &f);
+    let ceo = agent(st, "Rio", "bypass");
+    let group = create_group(st, &project_id, "Design", std::slice::from_ref(&ceo), Some(&ceo)).await;
+    let group_id = group["id"].as_str().unwrap().to_owned();
+    dispatch(st, "settings.set", json!({"key": "permissions.default_mode", "value": "bypass", "confirm": true})).await.unwrap();
+    dispatch(st, "project.update", json!({"projectId": project_id, "overrides": {"approvalMode": "bypass"}, "confirm": true})).await.unwrap();
+    assert_eq!(st.db.default_approval_mode().unwrap(), "bypass");
+    assert_eq!(st.db.project_get(&project_id).unwrap()["overrides"]["approvalMode"], "bypass");
+    dispatch(st, "group.send", json!({"groupId": group_id, "text": "@Rio ship it"})).await.unwrap();
+    wait_until(|| messages_sync(st, &group_id).iter().any(|message| message["authorKind"] == "agent")).await;
+    let detail = dispatch(st, "group.get", json!({"groupId": group_id})).await.unwrap();
+    let session_id = conversation_of(&detail, &ceo).unwrap();
+    let session = st.db.session_detail(&session_id).unwrap();
+    assert_eq!(session["modelLock"]["approvalMode"], "auto");
+    assert_eq!(crate::exec_options_for_session(st, &session).unwrap().approval_mode, retinue_agent_core::ApprovalMode::Auto);
+    assert_eq!(crate::approval_mode_for_session(st, &session), retinue_agent_core::ApprovalMode::Auto);
+    let preflight = f.adapter.preflight.lock().unwrap().clone();
+    assert!(!preflight.is_empty() && preflight.iter().all(|options| options.approval_mode == retinue_agent_core::ApprovalMode::Auto));
+    for kind in ["project", "bot", "task", "hire", "merge", "profile", "playbook"] {
+        assert!(!crate::proposals::full_access_applies(st, &session, kind), "{kind} must never act under Full access in a group");
+    }
+}
+
+#[tokio::test]
+async fn concurrent_sends_store_both_messages_and_run_each_member_once() {
+    let f = fixture().await;
+    let st = &f.st;
+    let project_id = project(st, "Retinue", &f);
+    let ada = agent(st, "Ada", "ask");
+    let grey = agent(st, "Grey", "ask");
+    let group = create_group(st, &project_id, "Design", &[ada.clone(), grey.clone()], Some(&ada)).await;
+    let group_id = group["id"].as_str().unwrap().to_owned();
+    let (first, second) = tokio::join!(
+        dispatch(st, "group.send", json!({"groupId": group_id, "text": "@Ada first"})),
+        dispatch(st, "group.send", json!({"groupId": group_id, "text": "@Grey second"})),
+    );
+    first.unwrap();
+    second.unwrap();
+    wait_until(|| messages_sync(st, &group_id).iter().filter(|message| message["authorKind"] == "agent").count() == 2).await;
+    let thread = messages(st, &group_id).await;
+    let owners: Vec<&Value> = thread.iter().filter(|message| message["authorKind"] == "owner").collect();
+    assert_eq!(owners.len(), 2);
+    assert_ne!(owners[0]["seq"], owners[1]["seq"]);
+    assert_eq!(f.adapter.prompts().len(), 2);
+    assert_eq!(thread.iter().filter(|message| message["agentId"] == ada.as_str()).count(), 1);
+    assert_eq!(thread.iter().filter(|message| message["agentId"] == grey.as_str()).count(), 1);
+    // Two concurrent messages to the same member: one runs, the other queues, both finish.
+    let detail = dispatch(st, "group.get", json!({"groupId": group_id})).await.unwrap();
+    let ada_session = conversation_of(&detail, &ada).unwrap();
+    let (third, fourth) = tokio::join!(
+        dispatch(st, "group.send", json!({"groupId": group_id, "text": "@Ada third"})),
+        dispatch(st, "group.send", json!({"groupId": group_id, "text": "@Ada fourth"})),
+    );
+    third.unwrap();
+    fourth.unwrap();
+    wait_until(|| messages_sync(st, &group_id).iter().filter(|message| message["authorKind"] == "agent").count() == 4).await;
+    let thread = messages(st, &group_id).await;
+    assert_eq!(thread.iter().filter(|message| message["authorKind"] == "owner").count(), 4);
+    assert_eq!(f.adapter.prompts_for(&ada_session).len(), 3, "the first Ada message and both concurrent ones each ran once");
+    assert_eq!(f.adapter.prompts().len(), 4, "Grey's turn plus three Ada turns: no duplicate dispatch");
+}
+
+#[tokio::test]
+async fn a_second_send_while_a_wave_runs_never_starts_more_than_four_group_turns() {
+    let f = fixture().await;
+    let st = &f.st;
+    st.db.set_setting("concurrency.botsAtOnce", &json!(16)).unwrap();
+    let project_id = project(st, "Retinue", &f);
+    let mut ids = Vec::new();
+    for index in 0..8 {
+        ids.push(agent(st, &format!("Member {index}"), "ask"));
+    }
+    let group = create_group(st, &project_id, "Design", &ids, Some(&ids[0])).await;
+    let group_id = group["id"].as_str().unwrap().to_owned();
+    f.adapter.hold(true);
+    let first = dispatch(st, "group.send", json!({"groupId": group_id, "text": "@everyone first"})).await.unwrap();
+    let first_started = first["woken"].as_array().unwrap().iter().filter(|item| item["state"] == "started").count();
+    assert_eq!(first_started, 4);
+    let second = dispatch(st, "group.send", json!({"groupId": group_id, "text": "@everyone second"})).await.unwrap();
+    let second_started = second["woken"].as_array().unwrap().iter().filter(|item| item["state"] == "started").count();
+    assert_eq!(second_started, 0, "no more turns may start while the group already has four working: {second}");
+    assert!(second["woken"].as_array().unwrap().iter().all(|item| item["state"] == "queued"), "{second}");
+}
+
+#[tokio::test]
+async fn queued_wave_turns_restore_in_order_after_a_restart() {
+    let root = temp_dir("group-restart");
+    let db_path = root.join("retinue.db");
+    let f1 = fixture_with(Storage::open(&db_path).unwrap()).await;
+    f1.dirs.lock().unwrap().push(root.clone());
+    let st = &f1.st;
+    let project_id = project(st, "Retinue", &f1);
+    let names = ["Ada", "Grey", "Mira", "Wu", "Fifi", "Rio"];
+    let mut ids = Vec::new();
+    for name in names {
+        ids.push(agent(st, name, "ask"));
+    }
+    let group = create_group(st, &project_id, "Design", &ids, Some(&ids[0])).await;
+    let group_id = group["id"].as_str().unwrap().to_owned();
+    f1.adapter.hold(true);
+    let sent = dispatch(st, "group.send", json!({"groupId": group_id, "text": "@everyone after restart?"})).await.unwrap();
+    let woken = sent["woken"].as_array().unwrap();
+    assert_eq!(woken.iter().filter(|item| item["state"] == "started").count(), 4);
+    assert_eq!(woken.iter().filter(|item| item["state"] == "queued").count(), 2);
+    let first_active = woken[0]["conversationId"].as_str().unwrap().to_owned();
+    let queued: Vec<String> = woken[4..].iter().map(|item| item["conversationId"].as_str().unwrap().to_owned()).collect();
+    wait_until(|| f1.adapter.prompts().len() == 4).await;
+    assert_eq!(st.db.group_turn_queue_rows().unwrap().len(), 2);
+    // A second state on the same database stands in for a daemon restart: empty
+    // in-memory scheduler, then the boot steps in main.rs order.
+    let f2 = fixture_with(Storage::open(&db_path).unwrap()).await;
+    f2.st.db.recover_restart_state().unwrap();
+    f2.st.team.restore_persisted_queue(&f2.st).await;
+    groups::restore(&f2.st);
+    groups::drain(&f2.st).await;
+    wait_until(|| f2.adapter.prompts().len() == 2).await;
+    let prompts = f2.adapter.prompts();
+    assert_eq!(prompts[0].0, queued[0], "the first waiting member starts first after restart: {prompts:?}");
+    assert_eq!(prompts[1].0, queued[1]);
+    assert!(prompts.iter().all(|(session, _)| session != &first_active), "interrupted active turns are not auto-resumed");
+    assert!(prompts[0].1.contains("after restart?") && prompts[1].1.contains("after restart?"));
+    assert!(f2.st.db.group_turn_queue_rows().unwrap().is_empty(), "started turns leave the durable queue");
+}
+
+// ---------------------------------------------------------------------------
+// 15 December 2026: groups through the bots' MCP tools and the external MCP
+
+async fn team_tool(st: &AppState, session: &str, name: &str, args: Value) -> (bool, String) {
+    let reply = crate::team::mcp_rpc(st, session, "mcp.tools.call", &json!({"name": name, "arguments": args})).await.unwrap();
+    (reply["isError"] == true, reply["content"][0]["text"].as_str().unwrap_or("").to_owned())
+}
+
+fn team_tool_names(listed: &Value) -> Vec<String> {
+    listed["tools"].as_array().cloned().unwrap_or_default().iter().filter_map(|tool| tool["name"].as_str().map(str::to_owned)).collect()
+}
+
+async fn bot_session(st: &AppState, name: &str, agent_id: &str) -> String {
+    let id = format!("sess-{}", Uuid::new_v4());
+    st.db.create_session_for_agent(&id, "rt-test", "codex", ".", name, Some(agent_id)).unwrap();
+    id
+}
+
+fn proposal_id_from(text: &str) -> String {
+    let start = text.find("(proposal ").expect("a proposal id in the waiting sentence") + "(proposal ".len();
+    let end = text[start..].find(')').expect("the closing parenthesis") + start;
+    text[start..end].to_owned()
+}
+
+fn group_cards(st: &AppState) -> Vec<Value> {
+    st.db.proposals_pending().unwrap_or_default().into_iter().filter(|row| row["kind"] == "group").collect()
+}
+
+async fn enable_external(st: &AppState, tier: &str) {
+    *st.team.address.lock().unwrap() = Some("127.0.0.1:1".to_owned());
+    crate::external::rpc(st, "external.enable", &json!({"tier": tier, "confirm": true})).await.unwrap();
+}
+
+async fn external_call(st: &AppState, tier: &str, name: &str, args: Value) -> (bool, Value) {
+    crate::external::rpc(st, "external.setTier", &json!({"tier": tier})).await.unwrap();
+    let reply = crate::external::route(st, "ext.tools.call", &json!({"name": name, "arguments": args})).await.unwrap();
+    let text = reply["content"][0]["text"].as_str().unwrap_or("").to_owned();
+    (reply["isError"] == true, serde_json::from_str(&text).unwrap_or(Value::String(text)))
+}
+
+#[tokio::test]
+async fn team_mcp_group_reads_and_bot_posts_with_safe_routing() {
+    let f = fixture().await;
+    let st = &f.st;
+    let project_id = project(st, "Retinue", &f);
+    let ceo = dispatch(st, "manager.ensure", json!({"name": "Boss", "runtimeId": "rt-test", "approvalMode": "auto"})).await.unwrap()["manager"].clone();
+    let ceo_id = ceo["id"].as_str().unwrap().to_owned();
+    let boss = bot_session(st, "Boss", &ceo_id).await;
+    let ada = agent(st, "Ada", "ask");
+    let grey = agent(st, "Grey", "ask");
+    let nova = agent(st, "Nova", "ask");
+    let ada_session = bot_session(st, "Ada", &ada).await;
+    let nova_session = bot_session(st, "Nova", &nova).await;
+    let group = create_group(st, &project_id, "Design", &[ada.clone(), grey.clone()], Some(&ada)).await;
+    let group_id = group["id"].as_str().unwrap().to_owned();
+
+    // Tool list: every bot may read groups and post to its own; management is the CEO's.
+    let boss_names = team_tool_names(&crate::team::mcp_rpc(st, &boss, "mcp.tools.list", &json!({})).await.unwrap());
+    for name in ["list_groups", "read_group", "read_group_messages", "send_to_group", "create_group", "add_group_member", "remove_group_member", "set_group_lead", "rename_group", "archive_group"] {
+        assert!(boss_names.contains(&name.to_owned()), "the CEO's tool list lacks {name}");
+    }
+    let ada_names = team_tool_names(&crate::team::mcp_rpc(st, &ada_session, "mcp.tools.list", &json!({})).await.unwrap());
+    for name in ["list_groups", "read_group", "read_group_messages", "send_to_group"] {
+        assert!(ada_names.contains(&name.to_owned()), "an ordinary bot's tool list lacks {name}");
+    }
+    for name in ["create_group", "add_group_member", "remove_group_member", "set_group_lead", "rename_group", "archive_group"] {
+        assert!(!ada_names.contains(&name.to_owned()), "an ordinary bot is not offered {name}");
+    }
+
+    // Reads need no card and show the members and their states.
+    let (error, listed) = team_tool(st, &ada_session, "list_groups", json!({})).await;
+    assert!(!error && listed.contains("Design") && listed.contains(&group_id) && listed.contains("Ada"), "{listed}");
+    let (error, read) = team_tool(st, &ada_session, "read_group", json!({"group": "Design"})).await;
+    assert!(!error && read.contains("Ada") && read.contains("Grey") && read.contains("state: idle"), "{read}");
+    let (error, page) = team_tool(st, &ada_session, "read_group_messages", json!({"group": "Design"})).await;
+    assert!(!error && page.contains("Created Design") && page.contains("hasMore: false"), "{page}");
+    st.db.group_message_add(&group_id, "owner", None, "first note", &json!([]), None, None).unwrap();
+    st.db.group_message_add(&group_id, "owner", None, "second note", &json!([]), None, None).unwrap();
+    let (_, newest) = team_tool(st, &ada_session, "read_group_messages", json!({"group": group_id, "limit": 2})).await;
+    assert!(newest.contains("hasMore: true") && newest.contains("second note") && !newest.contains("Created Design"), "{newest}");
+    let newest_page = st.db.group_messages_page(&group_id, None, 2).unwrap().0;
+    let before = newest_page[0]["id"].as_str().unwrap().to_owned();
+    let (_, older) = team_tool(st, &ada_session, "read_group_messages", json!({"group": group_id, "before": before, "limit": 5})).await;
+    assert!(older.contains("Created Design") && older.contains("hasMore: false"), "{older}");
+
+    // A member bot posts as itself (`authorKind: agent`) and wakes only the member it names.
+    let prompts_before = f.adapter.prompts().len();
+    let (error, posted) = team_tool(st, &ada_session, "send_to_group", json!({"group": "Design", "text": "@Grey please check"})).await;
+    assert!(!error, "{posted}");
+    assert!(posted.contains("Posted in group \"Design\" as Ada") && posted.contains("Grey: started"), "{posted}");
+    assert!(!posted.contains("- Ada:"), "the author never wakes itself: {posted}");
+    let thread = messages(st, &group_id).await;
+    let bot_post = thread.iter().rfind(|message| message["text"] == "@Grey please check").expect("the stored bot post");
+    assert_eq!(bot_post["authorKind"], "agent");
+    assert_eq!(bot_post["agentId"], ada.as_str());
+    assert_eq!(bot_post["memberSessionId"], Value::Null);
+    wait_until(|| messages_sync(st, &group_id).iter().any(|message| message["authorKind"] == "agent" && message["memberSessionId"].as_str().is_some())).await;
+    assert_eq!(f.adapter.prompts().len(), prompts_before + 1, "only the named member started a turn");
+    let detail = dispatch(st, "group.get", json!({"groupId": group_id})).await.unwrap();
+    let grey_session = conversation_of(&detail, &grey).expect("Grey's member conversation");
+    assert!(conversation_of(&detail, &ada).is_none(), "the author was not woken into a member conversation");
+
+    // The loop breaker with a bot author: Grey's reply names Ada and wakes nobody.
+    f.adapter.set_reply(&grey_session, "@Ada over to you");
+    dispatch(st, "group.send", json!({"groupId": group_id, "text": "@Grey one more thing"})).await.unwrap();
+    wait_until(|| messages_sync(st, &group_id).iter().filter(|message| message["authorKind"] == "agent").count() >= 2).await;
+    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+    let detail = dispatch(st, "group.get", json!({"groupId": group_id})).await.unwrap();
+    assert!(conversation_of(&detail, &ada).is_none(), "a reply mentioning Ada never wakes her");
+    assert_eq!(f.adapter.prompts().len(), prompts_before + 2, "only Grey's two turns started");
+
+    // A bot's post with no mention wakes nobody, not even the lead.
+    let (error, quiet) = team_tool(st, &ada_session, "send_to_group", json!({"group": group_id, "text": "just a note"})).await;
+    assert!(!error && quiet.contains("No member was named"), "{quiet}");
+    assert_eq!(f.adapter.prompts().len(), prompts_before + 2, "no mention woke nobody");
+
+    // @everyone from a bot is refused and stores nothing; a non-member cannot post.
+    let stored = messages_sync(st, &group_id).len();
+    let (error, refused) = team_tool(st, &ada_session, "send_to_group", json!({"group": group_id, "text": "@everyone status?"})).await;
+    assert!(error && refused.contains("@everyone"), "{refused}");
+    assert_eq!(messages_sync(st, &group_id).len(), stored, "the refused @everyone post was not stored");
+    let (error, refused) = team_tool(st, &nova_session, "send_to_group", json!({"group": group_id, "text": "@Grey hi"})).await;
+    assert!(error && refused.contains("Only a member of this group"), "{refused}");
+    let (error, refused) = team_tool(st, &ada_session, "rename_group", json!({"group": group_id, "name": "X"})).await;
+    assert!(error && refused.contains("Only the CEO"), "{refused}");
+
+    // An archived group refuses a bot's post.
+    dispatch(st, "group.archive", json!({"groupId": group_id})).await.unwrap();
+    let (error, refused) = team_tool(st, &ada_session, "send_to_group", json!({"group": group_id, "text": "@Grey hello"})).await;
+    assert!(error && refused.contains("archived"), "{refused}");
+}
+
+#[tokio::test]
+async fn team_mcp_group_writes_are_cards_and_full_access_applies_except_without_a_folder() {
+    let f = fixture().await;
+    let st = &f.st;
+    let project_id = project(st, "Retinue", &f);
+    let folderless = st.db.project_create("No folder", None).unwrap().0["id"].as_str().unwrap().to_owned();
+    let ceo = dispatch(st, "manager.ensure", json!({"name": "Boss", "runtimeId": "rt-test", "approvalMode": "auto"})).await.unwrap()["manager"].clone();
+    let ceo_id = ceo["id"].as_str().unwrap().to_owned();
+    let boss = bot_session(st, "Boss", &ceo_id).await;
+    let ada = agent(st, "Ada", "ask");
+    let grey = agent(st, "Grey", "ask");
+    let nova = agent(st, "Nova", "ask");
+    let group = create_group(st, &project_id, "Design", &[ada.clone(), grey.clone()], Some(&ada)).await;
+    let group_id = group["id"].as_str().unwrap().to_owned();
+
+    // Unknown employees are refused before any card exists.
+    let (error, refused) = team_tool(st, &boss, "create_group", json!({"name": "Bad", "project": "Retinue", "members": ["Nobody"]})).await;
+    assert!(error && refused.contains("No employee is called Nobody"), "{refused}");
+    assert!(group_cards(st).is_empty(), "a refused request posts no card");
+    let (error, refused) = team_tool(st, &boss, "add_group_member", json!({"group": group_id, "agent": "Nobody"})).await;
+    assert!(error && refused.contains("No employee is called Nobody"), "{refused}");
+    let (error, refused) = team_tool(st, &boss, "set_group_lead", json!({"group": group_id, "agent": nova})).await;
+    assert!(error && refused.contains("must be a member"), "{refused}");
+    let (error, refused) = team_tool(st, &boss, "set_group_lead", json!({"group": group_id, "agent": "Nobody"})).await;
+    assert!(error, "{refused}");
+
+    // Without Full access every management write is a card the owner approves.
+    let (error, waiting) = team_tool(st, &boss, "create_group", json!({"name": "Council", "project": "Retinue", "members": ["Ada", "Grey"], "lead": "Ada", "preset": "design"})).await;
+    assert!(!error && waiting.contains("Waiting for the user's approval"), "{waiting}");
+    let card = group_cards(st).into_iter().find(|row| row["payload"]["name"] == "Council").expect("the create card");
+    assert_eq!(card["payload"]["action"], "create");
+    assert!(st.db.group_list(true).unwrap().iter().all(|row| row["name"] != "Council"), "nothing is created before approval");
+    let id = card["id"].as_str().unwrap().to_owned();
+    dispatch(st, "proposal.decide", json!({"id": id, "decision": "approve"})).await.unwrap();
+    let council = st.db.group_list(false).unwrap().into_iter().find(|row| row["name"] == "Council").expect("the approved group");
+    let council_id = council["id"].as_str().unwrap().to_owned();
+    let boss_messages = st.db.session_detail(&boss).unwrap()["messages"].as_array().cloned().unwrap_or_default();
+    assert!(boss_messages.iter().any(|message| message["content"] == "Approved: created group Council"), "{boss_messages:?}");
+
+    let (_, waiting) = team_tool(st, &boss, "add_group_member", json!({"group": "Council", "agent": "Nova"})).await;
+    assert!(waiting.contains("Waiting for the user's approval"), "{waiting}");
+    dispatch(st, "proposal.decide", json!({"id": proposal_id_from(&waiting), "decision": "approve"})).await.unwrap();
+    assert!(st.db.group_get(&council_id).unwrap()["members"].as_array().unwrap().iter().any(|member| member["agentId"] == nova.as_str()));
+
+    let (_, waiting) = team_tool(st, &boss, "set_group_lead", json!({"group": "Council", "agent": "Grey"})).await;
+    assert!(waiting.contains("Waiting for the user's approval"), "{waiting}");
+    dispatch(st, "proposal.decide", json!({"id": proposal_id_from(&waiting), "decision": "approve"})).await.unwrap();
+    assert_eq!(st.db.group_get(&council_id).unwrap()["leadAgentId"], grey.as_str());
+
+    let (_, waiting) = team_tool(st, &boss, "rename_group", json!({"group": "Council", "name": "Council Two"})).await;
+    assert!(waiting.contains("Waiting for the user's approval"), "{waiting}");
+    dispatch(st, "proposal.decide", json!({"id": proposal_id_from(&waiting), "decision": "approve"})).await.unwrap();
+    assert_eq!(st.db.group_get(&council_id).unwrap()["name"], "Council Two");
+
+    let (_, waiting) = team_tool(st, &boss, "remove_group_member", json!({"group": "Council Two", "agent": "Grey", "mode": "finish"})).await;
+    assert!(waiting.contains("Waiting for the user's approval"), "{waiting}");
+    dispatch(st, "proposal.decide", json!({"id": proposal_id_from(&waiting), "decision": "approve"})).await.unwrap();
+    let updated = st.db.group_get(&council_id).unwrap();
+    assert!(updated["members"].as_array().unwrap().iter().all(|member| member["agentId"] != grey.as_str()));
+    assert!(updated["leadAgentId"].is_null(), "removing the lead clears it");
+
+    let (_, waiting) = team_tool(st, &boss, "archive_group", json!({"group": "Council Two"})).await;
+    assert!(waiting.contains("Waiting for the user's approval"), "{waiting}");
+    dispatch(st, "proposal.decide", json!({"id": proposal_id_from(&waiting), "decision": "approve"})).await.unwrap();
+    assert_eq!(st.db.group_get(&council_id).unwrap()["archived"], true);
+    let (error, refused) = team_tool(st, &boss, "rename_group", json!({"group": "Council Two", "name": "Again"})).await;
+    assert!(error && refused.contains("archived"), "{refused}");
+
+    // Full access on the CEO's conversation applies a ready group at once, with
+    // the note, but a group with no project folder chosen stays a card.
+    st.db.agent_update(&ceo_id, &json!({"approvalMode": "bypass"})).unwrap();
+    let (error, applied) = team_tool(st, &boss, "create_group", json!({"name": "Fast", "project": "Retinue", "members": ["Ada"], "lead": "Ada"})).await;
+    assert!(!error && applied.contains("Done (Full access): created group Fast"), "{applied}");
+    assert!(group_cards(st).is_empty(), "Full access leaves no card");
+    let fast = st.db.group_list(false).unwrap().into_iter().find(|row| row["name"] == "Fast").expect("the applied group");
+    let fast_id = fast["id"].as_str().unwrap().to_owned();
+    let boss_messages = st.db.session_detail(&boss).unwrap()["messages"].as_array().cloned().unwrap_or_default();
+    assert!(boss_messages.iter().any(|message| message["content"] == "Done (Full access): created group Fast"), "{boss_messages:?}");
+
+    let (error, renamed) = team_tool(st, &boss, "rename_group", json!({"group": "Fast", "name": "Faster"})).await;
+    assert!(!error && renamed.contains("Done (Full access): renamed the group Fast to Faster"), "{renamed}");
+    assert_eq!(st.db.group_get(&fast_id).unwrap()["name"], "Faster");
+
+    let (error, archived) = team_tool(st, &boss, "archive_group", json!({"group": "Faster"})).await;
+    assert!(!error && archived.contains("Done (Full access): archived the group Faster"), "{archived}");
+    assert_eq!(st.db.group_get(&fast_id).unwrap()["archived"], true);
+
+    // No project named, or a project with no folder: still a card under Full access.
+    let (error, waiting) = team_tool(st, &boss, "create_group", json!({"name": "Waiting", "members": ["Ada"]})).await;
+    assert!(!error && waiting.contains("Waiting for the user's approval"), "{waiting}");
+    assert!(st.db.group_list(true).unwrap().iter().all(|row| row["name"] != "Waiting"));
+    let (error, waiting_folderless) = team_tool(st, &boss, "create_group", json!({"name": "Folderless", "project": "No folder", "members": ["Ada"]})).await;
+    assert!(!error && waiting_folderless.contains("Waiting for the user's approval"), "{waiting_folderless}");
+    assert!(st.db.group_list(true).unwrap().iter().all(|row| row["name"] != "Folderless"));
+    // The owner picks the project on the card; approving then creates it.
+    let card = group_cards(st).into_iter().find(|row| row["payload"]["name"] == "Folderless").expect("the folderless card");
+    dispatch(st, "proposal.decide", json!({"id": card["id"], "decision": "approve", "edits": {"projectId": project_id}})).await.unwrap();
+    let created = st.db.group_list(false).unwrap().into_iter().find(|row| row["name"] == "Folderless").expect("the group created after the owner chose a project");
+    assert_eq!(created["projectId"], project_id.as_str());
+    assert!(st.db.group_list(true).unwrap().iter().all(|row| row["projectId"] != folderless.as_str()), "the folderless project still has no group");
+}
+
+#[tokio::test]
+async fn a_bot_post_counts_toward_the_wave_cap_and_stops_at_the_hop_limit() {
+    let f = fixture().await;
+    let st = &f.st;
+    let project_id = project(st, "Retinue", &f);
+    let names = ["Ada", "Grey", "Mira", "Wu", "Fifi", "Rio"];
+    let mut ids = Vec::new();
+    for name in names { ids.push(agent(st, name, "ask")); }
+    let a_session = bot_session(st, "Ada", &ids[0]).await;
+    let group = create_group(st, &project_id, "Design", &ids, Some(&ids[0])).await;
+    let group_id = group["id"].as_str().unwrap().to_owned();
+    f.adapter.hold(true);
+    let (error, posted) = team_tool(st, &a_session, "send_to_group", json!({"group": group_id, "text": "@Grey @Mira @Wu @Fifi @Rio look"})).await;
+    assert!(!error, "{posted}");
+    let thread = messages_sync(st, &group_id);
+    let message_id = thread.iter().rfind(|message| message["authorKind"] == "agent").unwrap()["id"].as_str().unwrap().to_owned();
+    let woken = st.groups.wake_record(&message_id).expect("the wake record");
+    let states: Vec<&str> = woken.iter().map(|row| row["state"].as_str().unwrap()).collect();
+    assert_eq!(states, vec!["started", "started", "started", "started", "queued"], "a bot's post counts toward the 4-at-once wave cap: {woken:?}");
+    wait_until(|| f.adapter.prompts().len() == 4).await;
+    let detail = dispatch(st, "group.get", json!({"groupId": group_id})).await.unwrap();
+    let sessions: Vec<String> = ids.iter().skip(1).map(|id| conversation_of(&detail, id).unwrap()).collect();
+    assert_eq!(state_of_member(&detail, &ids[5]), "queued");
+    // Finishing one started turn lets the queued member start.
+    f.adapter.finish(&sessions[0], "Done.").await;
+    wait_until(|| f.adapter.prompts().len() == 5).await;
+    for session in &sessions[1..] { f.adapter.finish(session, "Done.").await; }
+    wait_until(|| messages_sync(st, &group_id).iter().filter(|message| message["authorKind"] == "agent" && message["memberSessionId"].as_str().is_some()).count() >= 5).await;
+    f.adapter.hold(false);
+
+    // A turn already at the delegation hop limit cannot wake another member.
+    let detail = dispatch(st, "group.get", json!({"groupId": group_id})).await.unwrap();
+    let ada_group_session = conversation_of(&detail, &ids[0]).unwrap_or_else(|| {
+        // Ada was the author and never woken; give her a member session by a named owner send.
+        String::new()
+    });
+    let ada_group = if ada_group_session.is_empty() {
+        let _ = dispatch(st, "group.send", json!({"groupId": group_id, "text": "@Ada wake"})).await.unwrap();
+        let detail = wait_until_detail_has_member(st, &group_id, &ids[0]).await;
+        let session = conversation_of(&detail, &ids[0]).unwrap();
+        wait_until(|| messages_sync(st, &group_id).iter().any(|message| message["authorKind"] == "agent" && message["agentId"] == ids[0].as_str())).await;
+        wait_idle(st, &session).await;
+        session
+    } else { ada_group_session };
+    let before = messages_sync(st, &group_id).len();
+    st.team.set_depth(&ada_group, crate::team::MAX_DEPTH);
+    let (error, refused) = team_tool(st, &ada_group, "send_to_group", json!({"group": group_id, "text": "@Grey again"})).await;
+    st.team.set_depth(&ada_group, 0);
+    assert!(error && refused.contains("already passed between too many"), "{refused}");
+    assert_eq!(messages_sync(st, &group_id).len(), before, "the refused post was not stored");
+}
+
+fn state_of_member(detail: &Value, agent_id: &str) -> String {
+    detail["group"]["members"].as_array().cloned().unwrap_or_default().iter()
+        .find(|member| member["agentId"] == agent_id)
+        .and_then(|member| member["state"].as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+async fn wait_until_detail_has_member(st: &AppState, group_id: &str, agent_id: &str) -> Value {
+    for _ in 0..400 {
+        if let Ok(detail) = dispatch(st, "group.get", json!({"groupId": group_id})).await {
+            if conversation_of(&detail, agent_id).is_some() { return detail; }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("member {agent_id} never got a conversation");
+}
+
+#[tokio::test]
+async fn external_mcp_group_tools_respect_levels_and_wait_for_members() {
+    let f = fixture().await;
+    let st = &f.st;
+    let project_id = project(st, "Retinue", &f);
+    let ada = agent(st, "Ada", "ask");
+    let grey = agent(st, "Grey", "ask");
+    let mira = agent(st, "Mira", "ask");
+    enable_external(st, "viewer").await;
+
+    // Viewer sees the reads only; send needs Chat and management needs Operator.
+    let listed = crate::external::route(st, "ext.tools.list", &json!({})).await.unwrap();
+    let names: Vec<String> = listed["tools"].as_array().unwrap().iter().filter_map(|tool| tool["name"].as_str().map(str::to_owned)).collect();
+    for name in ["list_groups", "read_group", "read_group_messages", "wait_for_group"] { assert!(names.contains(&name.to_owned()), "a viewer lacks {name}"); }
+    for name in ["send_to_group", "create_group", "add_group_member"] { assert!(!names.contains(&name.to_owned()), "a viewer sees {name}"); }
+    let (error, refused) = external_call(st, "viewer", "send_to_group", json!({"groupId": "x", "text": "hi"})).await;
+    assert!(error && refused.as_str().unwrap_or("").contains("needs the Chat level"), "{refused}");
+    let (error, refused) = external_call(st, "viewer", "create_group", json!({"name": "X", "projectId": project_id})).await;
+    assert!(error && refused.as_str().unwrap_or("").contains("needs the Operator level"), "{refused}");
+
+    // Operator: create, add, lead, rename and remove through the external MCP.
+    let (error, created) = external_call(st, "operator", "create_group", json!({"name": "Design", "projectId": project_id, "memberIds": [ada, grey], "leadId": ada})).await;
+    assert!(!error, "{created}");
+    let group_id = created["group"]["id"].as_str().expect("the created group id").to_owned();
+    let (error, added) = external_call(st, "operator", "add_group_member", json!({"groupId": group_id, "agentId": mira})).await;
+    assert!(!error && added["group"]["members"].as_array().unwrap().len() == 3, "{added}");
+    let (error, led) = external_call(st, "operator", "set_group_lead", json!({"groupId": group_id, "agentId": grey})).await;
+    assert!(!error && led["group"]["leadAgentId"] == grey.as_str(), "{led}");
+    let (error, renamed) = external_call(st, "operator", "rename_group", json!({"groupId": group_id, "name": "Design team"})).await;
+    assert!(!error && renamed["group"]["name"] == "Design team", "{renamed}");
+    let (error, removed) = external_call(st, "operator", "remove_group_member", json!({"groupId": group_id, "agentId": mira})).await;
+    assert!(!error && removed["group"]["members"].as_array().unwrap().len() == 2, "{removed}");
+    let (error, refused) = external_call(st, "operator", "add_group_member", json!({"groupId": group_id, "agentId": "missing"})).await;
+    assert!(error && refused.as_str().unwrap_or("").contains("no longer exists"), "{refused}");
+
+    // Reads at Viewer see the group and its members' states.
+    let (error, listed) = external_call(st, "viewer", "list_groups", json!({})).await;
+    assert!(!error && listed["groups"].as_array().unwrap().iter().any(|group| group["id"] == group_id.as_str()), "{listed}");
+    let (error, read) = external_call(st, "viewer", "read_group", json!({"groupId": group_id})).await;
+    assert!(!error && read["group"]["members"].as_array().unwrap().len() == 2, "{read}");
+    let (error, page) = external_call(st, "viewer", "read_group_messages", json!({"groupId": group_id})).await;
+    assert!(!error && page["messages"].as_array().unwrap().iter().any(|message| message["text"].as_str().unwrap_or("").contains("Created Design")), "{page}");
+
+    // send_to_group posts as the owner; wait_for_group returns the reply.
+    let (error, sent) = external_call(st, "chat", "send_to_group", json!({"groupId": group_id, "text": "@Grey please check"})).await;
+    assert!(!error, "{sent}");
+    assert_eq!(sent["message"]["authorKind"], "owner");
+    assert_eq!(sent["message"]["agentId"], Value::Null);
+    assert_eq!(sent["woken"][0]["agentId"], grey.as_str());
+    let message_id = sent["message"]["id"].as_str().unwrap().to_owned();
+    let (error, waited) = external_call(st, "viewer", "wait_for_group", json!({"groupId": group_id, "messageId": message_id, "timeoutSecs": 10})).await;
+    assert!(!error && waited["done"] == true && waited["timedOut"] == false, "{waited}");
+    let grey_row = waited["members"].as_array().unwrap().iter().find(|row| row["agentId"] == grey.as_str()).expect("Grey's wait row");
+    assert_eq!(grey_row["status"], "replied", "{grey_row}");
+    assert!(grey_row["reply"].as_str().unwrap_or("").starts_with("handled:"), "{grey_row}");
+    let (_, detail) = external_call(st, "viewer", "read_group", json!({"groupId": group_id})).await;
+    let grey_session = detail["group"]["members"].as_array().unwrap().iter().find(|member| member["agentId"] == grey.as_str()).unwrap()["conversationId"].as_str().unwrap().to_owned();
+
+    // A reply of (pass) is reported as passed, with no reply text.
+    f.adapter.set_reply(&grey_session, "(pass)");
+    let (error, held) = external_call(st, "chat", "send_to_group", json!({"groupId": group_id, "text": "@Grey anything to add?"})).await;
+    assert!(!error, "{held}");
+    let held_id = held["message"]["id"].as_str().unwrap().to_owned();
+    let (error, passed) = external_call(st, "viewer", "wait_for_group", json!({"groupId": group_id, "messageId": held_id, "timeoutSecs": 10})).await;
+    assert!(!error && passed["done"] == true, "{passed}");
+    let grey_row = passed["members"].as_array().unwrap().iter().find(|row| row["agentId"] == grey.as_str()).unwrap();
+    assert_eq!(grey_row["status"], "passed", "{grey_row}");
+    assert!(grey_row.get("reply").is_none(), "a pass has no reply: {grey_row}");
+
+    // A stopped turn is reported as stopped.
+    f.adapter.hold(true);
+    let (error, running) = external_call(st, "chat", "send_to_group", json!({"groupId": group_id, "text": "@Grey long task"})).await;
+    assert!(!error, "{running}");
+    let running_id = running["message"]["id"].as_str().unwrap().to_owned();
+    wait_until(|| f.adapter.prompts_for(&grey_session).len() >= 3).await;
+    let (error, stopped_group) = external_call(st, "operator", "remove_group_member", json!({"groupId": group_id, "agentId": grey, "mode": "stop"})).await;
+    assert!(!error, "{stopped_group}");
+    let (error, stopped) = external_call(st, "viewer", "wait_for_group", json!({"groupId": group_id, "messageId": running_id, "timeoutSecs": 10})).await;
+    assert!(!error && stopped["done"] == true, "{stopped}");
+    let grey_row = stopped["members"].as_array().unwrap().iter().find(|row| row["agentId"] == grey.as_str()).unwrap();
+    assert_eq!(grey_row["status"], "stopped", "{grey_row}");
+    f.adapter.hold(false);
+
+    // A group with no lead refuses an unaddressed message from the MCP.
+    let (error, no_lead) = external_call(st, "operator", "create_group", json!({"name": "NoLead", "projectId": project_id, "memberIds": [ada]})).await;
+    assert!(!error, "{no_lead}");
+    let no_lead_id = no_lead["group"]["id"].as_str().unwrap().to_owned();
+    let (error, refused) = external_call(st, "chat", "send_to_group", json!({"groupId": no_lead_id, "text": "anyone there?"})).await;
+    assert!(error && refused.as_str().unwrap_or("").contains("no lead"), "{refused}");
+
+    // Archiving refuses further sends through the MCP.
+    let (error, archived) = external_call(st, "operator", "archive_group", json!({"groupId": no_lead_id})).await;
+    assert!(!error && archived["group"]["archived"] == true, "{archived}");
+    let (error, refused) = external_call(st, "chat", "send_to_group", json!({"groupId": no_lead_id, "text": "@Ada hi"})).await;
+    assert!(error && refused.as_str().unwrap_or("").contains("archived"), "{refused}");
 }
