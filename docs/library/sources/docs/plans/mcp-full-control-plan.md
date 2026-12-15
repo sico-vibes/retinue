@@ -132,7 +132,7 @@ Every setting the window writes, how it writes it, and the agent path. All rows 
 | `appearance.density` | Appearance | Density | same |
 | `appearance.corners` | Appearance | Corner size | same |
 | `appearance.motion` | Appearance | Motion speed | same |
-| `appearance.iconPack` / `.iconPackNav` | Appearance | Icon packs (window / navigation) | same |
+| `appearance.iconPack` / `.iconPackNav` / `.iconColor` | Appearance | Icon packs (window / navigation) and icon colour (`accent`, `ink`, `multi`) | same |
 | `appearance.thinkingLoaders` | Appearance | Thinking loader style | same |
 | `appearance.themes` / `.themePack` | Appearance | Installed themes and the applied one | same |
 | `models.hidden` | Agents | Model visibility | same |

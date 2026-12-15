@@ -83,9 +83,10 @@ pub(crate) fn guard(key: &str) -> Option<Guard> {
 }
 
 const TRANSCRIPTION_ENGINES: &[&str] = &["local", "automatic", "cloud"];
-const ICON_PACKS: &[&str] = &["lucide", "kubai-color", "kubai-line", "phosphor", "tabler"];
+const ICON_PACKS: &[&str] = &["lucide", "kubai-color", "kubai-line", "phosphor", "tabler", "iconoir", "hugeicons"];
 /// The navigation pack may be empty, which follows the window's pack.
-const ICON_PACKS_NAV: &[&str] = &["", "lucide", "kubai-color", "kubai-line", "phosphor", "tabler"];
+const ICON_PACKS_NAV: &[&str] = &["", "lucide", "kubai-color", "kubai-line", "phosphor", "tabler", "iconoir", "hugeicons"];
+const ICON_COLORS: &[&str] = &["accent", "ink", "multi"];
 const MOTION: &[&str] = &["reduced", "slow", "default", "fast"];
 const THEMES: &[&str] = &["system", "light", "dark"];
 const LOOKS: &[&str] = &["haze", "stone"];
@@ -109,7 +110,8 @@ static SPECS: &[Spec] = &[
     Spec { key: "appearance.font", page: "Appearance", description: "The interface font: a bundled font id, an installed family name, or empty.", kind: Kind::Text { max: 80, allow_empty: true } },
     Spec { key: "appearance.glass", page: "Appearance", description: "The retired glass level: solid, balanced or clear.", kind: Kind::Choice(GLASS) },
     Spec { key: "appearance.headingFont", page: "Appearance", description: "The heading font paired with the interface font.", kind: Kind::Text { max: 80, allow_empty: true } },
-    Spec { key: "appearance.iconPack", page: "Appearance", description: "The icon pack for the window: lucide, kubai-color, kubai-line, phosphor or tabler.", kind: Kind::Choice(ICON_PACKS) },
+    Spec { key: "appearance.iconColor", page: "Appearance", description: "How coloured icons are inked: accent (the accent colour), ink (the text colour) or multi (each icon its own colour by meaning).", kind: Kind::Choice(ICON_COLORS) },
+    Spec { key: "appearance.iconPack", page: "Appearance", description: "The icon pack for the window: lucide, kubai-color, kubai-line, phosphor, tabler, iconoir or hugeicons.", kind: Kind::Choice(ICON_PACKS) },
     Spec { key: "appearance.iconPackNav", page: "Appearance", description: "The icon pack for the sidebar and navigation, or empty to follow the window's pack.", kind: Kind::Choice(ICON_PACKS_NAV) },
     Spec { key: "appearance.monoFont", page: "Appearance", description: "The code font: a bundled font id, an installed family name, or empty.", kind: Kind::Text { max: 80, allow_empty: true } },
     Spec { key: "appearance.motion", page: "Appearance", description: "The window's motion speed: reduced, slow, default or fast. Reduced also follows the system's setting.", kind: Kind::Choice(MOTION) },
@@ -254,6 +256,26 @@ mod tests {
         assert_eq!(guard("experimental.ownerComputer"), Some(Guard::OwnerComputer));
         assert_eq!(guard("ownerComputer.denyList"), Some(Guard::OwnerComputer));
         assert_eq!(guard("appearance.motion"), None);
+    }
+
+    #[test]
+    fn appearance_icon_settings_offer_the_new_packs_and_colours() {
+        let icon_color = specs().iter().find(|spec| spec.key == "appearance.iconColor").expect("appearance.iconColor is in the catalogue");
+        assert_eq!(icon_color.page, "Appearance");
+        match icon_color.kind {
+            Kind::Choice(choices) => assert_eq!(choices, &["accent", "ink", "multi"]),
+            _ => panic!("appearance.iconColor must be a choice"),
+        }
+        for key in ["appearance.iconPack", "appearance.iconPackNav"] {
+            let spec = specs().iter().find(|spec| spec.key == key).unwrap();
+            match spec.kind {
+                Kind::Choice(choices) => {
+                    assert!(choices.contains(&"iconoir"), "{key} offers iconoir");
+                    assert!(choices.contains(&"hugeicons"), "{key} offers hugeicons");
+                }
+                _ => panic!("{key} must be a choice"),
+            }
+        }
     }
 
     #[test]

@@ -551,7 +551,8 @@
 @media (max-width: 700px) { .conversation-layout { width: calc(100% - 14px); gap: 4px; } .conversation-outline { flex-basis: 20px; width: 20px; } .conversation-outline-track { width: 20px; } .conversation-outline-tick { width: 15px; } .conversation-outline-preview { left: 26px; width: min(230px, 62vw); } }
 
 /* Agent activity (experimental): one quiet line under the reply, opening into steps. */
-.activity-summary { width: min(100%, 620px); margin: 2px 0 6px; }
+/* The work line runs the width of the message column, so "Ran 8 commands · used 9 tools · searched the web" fits before it ends in an ellipsis (owner, 14 December 2026). */
+.activity-summary { width: 100%; margin: 2px 0 6px; }
 .activity-summary-toggle { height: 26px; padding: 0 8px 0 4px; display: inline-flex; align-items: center; gap: 6px; color: var(--text-3); border: 0; border-radius: var(--corner); background: transparent; font-size: var(--fs-xs); cursor: pointer; transition: color 120ms ease, background 120ms ease; }
 .activity-summary-toggle:hover, .activity-summary.open .activity-summary-toggle { color: var(--text-1); background: var(--surface-hover); }
 .activity-summary-toggle .typing { transform: scale(.8); }

@@ -92,31 +92,159 @@ const kubaiNames = {
   TriangleAlert: 'triangle-alert', Trash2: 'trash-2',
 }
 
+// Meanings (owner, 14 December 2026: "icons need to be covering the entirety … dynamically change based on the icon
+// pack"). Each Lucide base word lists other names the same picture goes by in other vocabularies; a pack takes the first
+// one it draws. Names are compared squashed (lowercase, no dashes), so one table serves kebab, Pascal and Icon-prefixed packs.
+const meanings = {
+  Accessibility: ['accessible', 'person', 'personarmsspread'], Activity: ['pulse', 'heartbeat', 'chartline'],
+  Archive: ['archivebox', 'box'], ArchiveRestore: ['archiverestore', 'archive', 'archivebox'],
+  ArrowDownUp: ['arrowsdownup', 'arrowssort', 'sortvertical', 'arrowupdown', 'arrowdataTransfervertical'],
+  ArrowLeftRight: ['arrowsleftright', 'arrowsexchange', 'dataTransferhorizontal'], ArrowRightLeft: ['arrowsleftright', 'arrowsexchange', 'arrowleftright'],
+  AtSign: ['at', 'mail'], BadgeCheck: ['sealcheck', 'rosettediscountcheck', 'badgecheck', 'checkmarkbadge01', 'verifiedbadge', 'circlecheck'],
+  Ban: ['prohibit', 'forbid', 'cancel', 'block'], BarChart: ['chartbar', 'graphup', 'barchart', 'chartcolumn', 'stats'],
+  BarChart3: ['chartbar', 'statsreport', 'barchart'], ChartColumn: ['chartbar', 'statsreport', 'chartcolumn', 'chartbar'],
+  BellRing: ['bellringing', 'bellnotification', 'notification01', 'bell'], Blocks: ['cube', 'squaresfour', 'apps', 'puzzle'],
+  BookmarkPlus: ['bookmarksimple', 'bookmarkplus', 'bookmarkadd01', 'bookmark'], BookOpen: ['book2', 'openbook', 'bookopen01', 'book'],
+  Braces: ['bracketscurly', 'braces', 'codebrackets', 'curlybrackets'], BriefcaseBusiness: ['briefcase', 'suitcase', 'briefcase01'],
+  Cable: ['plugs', 'plugconnected', 'cable', 'electricplugs'], CalendarClock: ['calendardots', 'calendartime', 'calendar'],
+  CaseSensitive: ['textaa', 'lettercase', 'text', 'textfont'], Check: ['check', 'checkmark', 'tick01'], CheckCheck: ['checks', 'doublecheck', 'tickdouble01'],
+  CheckSquare: ['squarecheck', 'checksquare', 'checkbox', 'checkmarksquare01'], ChevronsUpDown: ['caretupdown', 'selector', 'navarrowsupdown', 'sorting01'],
+  CircleDollarSign: ['currencycircledollar', 'coin', 'dollarcircle'], CircleDashed: ['circledashed', 'circle'], CircleDot: ['radiobutton', 'circledot', 'circle'],
+  CircleMinus: ['minuscircle', 'circleminus', 'removecircle'], ClipboardCheck: ['clipboardcheck', 'clipboardtext', 'clipboard'],
+  ClipboardCopy: ['clipboardcopy', 'copy', 'copy01', 'clipboard'], ClipboardList: ['clipboardlist', 'clipboardtext', 'clipboard'],
+  Columns3: ['columns', 'columns3', 'layoutcolumns', 'layout3column'], Container: ['package', 'container', 'box'],
+  CornerUpLeft: ['arrowbenduplefT', 'cornerupleft', 'arrowbackup', 'undo'], DollarSign: ['currencydollar', 'dollar', 'dollar01'],
+  Droplet: ['drop', 'droplet', 'droplet'], Dumbbell: ['barbell', 'gym', 'dumbbell01'], Ellipsis: ['dotsthree', 'dots', 'morehoriz', 'morehorizontal'],
+  EyeOff: ['eyeslash', 'eyeoff', 'eyeclosed', 'viewoff'], FileArchive: ['filezip', 'filearchive', 'zip'], FileAudio: ['filemusic', 'fileaudio', 'musicnote'],
+  FileCode: ['filecode', 'code'], FileCode2: ['filecode', 'code'], FileCog: ['filesettings', 'filecog', 'file'], FileDiff: ['gitdiff', 'filediff', 'file'],
+  FileDown: ['filedownload', 'filearrowdown', 'download'], FileImage: ['fileimage', 'photo', 'image'], FileJson: ['filejs', 'json', 'braces', 'filecode'],
+  FilePen: ['filepencil', 'notepencil', 'fileedit', 'edit'], FilePenLine: ['filepencil', 'notepencil', 'fileedit', 'edit'], FilePlus: ['fileplus', 'fileadd'], FilePlus2: ['fileplus', 'fileadd'],
+  FileSpreadsheet: ['filexls', 'filespreadsheet', 'table'], FileTerminal: ['terminal', 'terminalwindow', 'commandline'], FileUp: ['fileupload', 'filearrowup', 'upload'],
+  FileVideo: ['filevideo', 'video', 'videocamera'], FlaskConical: ['flask', 'testtube', 'labs', 'flask'], Flower2: ['flower', 'flowerlotus', 'flower'],
+  FolderClosed: ['folder', 'foldersimple'], FolderGit2: ['folder', 'gitbranch'], FolderInput: ['folderimport', 'folderplus', 'folder'],
+  FolderKanban: ['layoutkanban', 'kanban', 'folder'], FolderPen: ['folderedit', 'folder'], Gamepad2: ['gamecontroller', 'devicegamepad', 'gamepad', 'gamecontroller01'],
+  GitCommitHorizontal: ['gitcommit', 'commit'], GitCompare: ['gitdiff', 'gitcompare', 'gitcompare'], Github: ['githublogo', 'brandgithub', 'github'],
+  GraduationCap: ['graduationcap', 'school', 'mortarboard'], GripVertical: ['dotssixvertical', 'gripvertical', 'drag', 'dragdropvertical'],
+  Hand: ['handstop', 'hand', 'handpalm'], Heading: ['texth', 'heading', 'textheader'], HeartPulse: ['heartbeat', 'heartpulse', 'heart'],
+  History: ['clockcounterclockwise', 'history', 'clockrotateright'], IdCard: ['identificationcard', 'id', 'idcard', 'user'],
+  Image: ['image', 'photo', 'mediaimage'], ImageIcon: ['image', 'photo', 'mediaimage'], ImageOff: ['imagebroken', 'photooff', 'mediaimagexmark', 'imagenotfound'],
+  ImagePlus: ['photoplus', 'mediaimageplus', 'imageadd', 'image'], ImageUp: ['photoup', 'mediaimageupload', 'imageupload', 'image'],
+  Import: ['downloadsimple', 'fileimport', 'import', 'download'], Info: ['info', 'infocircle', 'informationcircle', 'info'],
+  KanbanSquare: ['kanban', 'layoutkanban'], SquareKanban: ['kanban', 'layoutkanban'], KeyRound: ['key', 'keyround', 'key01'],
+  Languages: ['translate', 'language', 'languageskill'], Laptop: ['laptop', 'devicelaptop'], LayoutGrid: ['squaresfour', 'layoutgrid', 'viewgrid', 'gridview'],
+  LayoutList: ['list', 'listdetails', 'viewlist', 'layoutlist'], Layers: ['stack', 'stack2', 'layers', 'layers01'], Lightbulb: ['lightbulb', 'bulb', 'lightbulb'],
+  ListFilter: ['funnel', 'filter', 'listfilter'], ListPlus: ['playlistadd', 'listplus', 'listadd', 'addsquare'], ListTodo: ['listchecks', 'listcheck', 'tasks', 'checklist'],
+  ListTree: ['treestructure', 'listtree', 'hierarchy', 'treeview'], LoaderCircle: ['circlenotch', 'loader2', 'loader', 'loading03'], LockKeyhole: ['lockkey', 'lock', 'lockkeyhole'],
+  LogIn: ['signin', 'login', 'login01'], Mail: ['envelope', 'mail', 'mail01'], MailOpen: ['envelopeopen', 'mailopened', 'mailopen', 'mailopen01'],
+  Maximize2: ['arrowsout', 'maximize', 'expand', 'maximize01'], Minimize2: ['arrowsin', 'minimize', 'collapse', 'minimize01'],
+  Megaphone: ['megaphone', 'speakerphone', 'megaphone01'], MessageSquarePlus: ['chatcircleplus', 'messageplus', 'chataddd', 'chatadd01', 'chat'],
+  MessageSquareReply: ['arrowbenduplefT', 'messagereply', 'chatreply', 'reply'], MessagesSquare: ['chatscircle', 'messages', 'chatlines', 'bubblechat'],
+  Mic: ['microphone', 'mic'], Minus: ['minus', 'remove01'], Monitor: ['monitor', 'devicedesktop', 'computer'], MonitorPlay: ['devicetv', 'monitorplay', 'tv', 'computer'],
+  MonitorSmartphone: ['devices', 'monitorsmartphone', 'laptopphonesync'], MousePointer2: ['cursor', 'pointer', 'cursor01'], MousePointerClick: ['cursorclick', 'click', 'cursorpointer01'],
+  Music: ['musicnote', 'music', 'musicnote01'], Music2: ['musicnote', 'music', 'musicnote01'], Newspaper: ['newspaper', 'news', 'journal'],
+  PanelLeft: ['sidebarsimple', 'layoutsidebar', 'sidebarleft', 'sidebar'], PanelLeftClose: ['sidebar', 'layoutsidebarleftcollapse', 'sidebarcollapse', 'sidebarleft'],
+  PanelRight: ['sidebarsimple', 'layoutsidebarright', 'sidebarright', 'sidebar'], PanelsTopLeft: ['layout', 'layoutdashboard', 'dashboardsquare01', 'layoutleft'],
+  PartyPopper: ['confetti', 'party', 'partypopper'], Pause: ['pause', 'playerpause', 'pause'], PawPrint: ['pawprint', 'paw', 'pawprint'],
+  Pen: ['pen', 'pencil', 'pencilsimple'], PenLine: ['pencilline', 'pencil', 'editpencil', 'pencil'], PenTool: ['pennib', 'pentool', 'vectorbezier', 'designsimple'],
+  Pin: ['pushpin', 'pin', 'pin02'], PinOff: ['pushpinslash', 'pinnedoff', 'pinoff', 'unpin'], Plane: ['airplane', 'plane', 'airplane01'],
+  Play: ['play', 'playerplay', 'playsolid'], Plus: ['plus', 'add01', 'add'], Popcorn: ['popcorn', 'film', 'movie'], Quote: ['quotes', 'quote', 'quotedown'],
+  RefreshCw: ['arrowsclockwise', 'refresh', 'refreshdouble', 'refresh'], Regex: ['asterisk', 'regex', 'code'], Route: ['path', 'route', 'route01'],
+  Scale: ['scales', 'scale', 'balancescale'], ScrollText: ['scroll', 'script', 'scrolltext', 'page'], Send: ['paperplanetilt', 'send', 'sendmail', 'sent'],
+  SendHorizontal: ['paperplaneright', 'send', 'sent'], Server: ['harddrives', 'server', 'database', 'server'], Settings2: ['sliders', 'adjustmentshorizontal', 'slidershorizontal', 'settings'],
+  ShoppingBasket: ['basket', 'shoppingbasket', 'shoppingbag', 'shoppingbasket01'], Signal: ['cellsignalfull', 'antennabars5', 'antennasignal', 'signalfull02', 'signal'],
+  SignalHigh: ['cellsignalhigh', 'antennabars4', 'antennasignal', 'signal'], SignalLow: ['cellsignallow', 'antennabars2', 'antennasignal', 'signal'],
+  SignalMedium: ['cellsignalmedium', 'antennabars3', 'antennasignal', 'signal'], SignalZero: ['cellsignalnone', 'antennabars1', 'antennaoff', 'signal'],
+  Siren: ['siren', 'urgent', 'alarm', 'alert'], SlidersHorizontal: ['slidershorizontal', 'adjustmentshorizontal', 'filterlist', 'sliders'],
+  Smile: ['smiley', 'moodsmile', 'emojismile', 'smile'], SmilePlus: ['smiley', 'moodplus', 'emojiadd', 'smile'], Split: ['arrowssplit', 'split', 'gitfork', 'arrowsplit'],
+  SquarePen: ['notepencil', 'edit', 'editpencil', 'pen'], SquareTerminal: ['terminalwindow', 'terminal2', 'terminal', 'commandline'],
+  Table2: ['table', 'table2', 'table01'], Tablet: ['devicetablet', 'tablet', 'ipad'], Tags: ['tag', 'tags', 'label'], Telescope: ['binoculars', 'telescope', 'search'],
+  ThumbsDown: ['thumbsdown', 'thumbdown', 'thumbsdown'], ThumbsUp: ['thumbsup', 'thumbup', 'thumbsup'], Timer: ['timer', 'clockhour4', 'stopwatch', 'timer01'],
+  Trash2: ['trash', 'delete02', 'bin', 'trash'], TrendingDown: ['trenddown', 'trendingdown', 'graphdown', 'chartdown'], TrendingUp: ['trendup', 'trendingup', 'graphup', 'chartup'],
+  Type: ['textt', 'typography', 'text', 'textfont'], Undo2: ['arrowuupleft', 'arrowbackup', 'undo', 'undo02'], Unplug: ['plugsconnected', 'plugoff', 'plugsocket', 'plug'],
+  Upload: ['uploadsimple', 'upload', 'upload01'], UserCog: ['usergear', 'usercog', 'usersettings01', 'user'], Vault: ['vault', 'safe', 'lock'],
+  Volume2: ['speakerhigh', 'volume', 'soundhigh', 'volumehigh'], VolumeX: ['speakerx', 'volumeoff', 'soundoff', 'volumemute01'], Wand2: ['magicwand', 'wand', 'magicwand01', 'sparkles'],
+  Webhook: ['webhookslogo', 'webhook', 'link'], Wifi: ['wifihigh', 'wifi'], WifiOff: ['wifislash', 'wifioff', 'wifidisconnected01'], Wrench: ['wrench', 'tool', 'wrench01'],
+  X: ['x', 'xmark', 'cancel01'], Zap: ['lightning', 'bolt', 'flash', 'zap'], Search: ['magnifyingglass', 'search', 'search01'], Settings: ['gear', 'settings', 'settings01'],
+  Bell: ['bell', 'notification01'], Folder: ['folder', 'folder01'], FolderOpen: ['folderopen', 'folder02', 'folder'], Heart: ['heart', 'favourite'], Lock: ['lock', 'lockkey', 'squarelock01'],
+}
+// Iconoir's own words, and base words a longer name falls back to (FileCog -> File -> page).
+Object.assign(meanings, {
+  AlertCircle: ['warningcircle', 'circlealert', 'alertcircle'], CircleAlert: ['warningcircle', 'circlealert', 'alertcircle'], AlertTriangle: ['warningtriangle', 'trianglealert', 'alerttriangle'],
+  TriangleAlert: ['warningtriangle', 'trianglealert', 'alerttriangle'], ChevronDown: ['navarrowdown', 'caretdown', 'chevrondown'], ChevronUp: ['navarrowup', 'caretup', 'chevronup'],
+  ChevronLeft: ['navarrowleft', 'caretleft', 'chevronleft'], ChevronRight: ['navarrowright', 'caretright', 'chevronright'], File: ['file', 'page', 'document'], FileText: ['filetext', 'page', 'document'],
+  FileLock: ['filelock', 'booklock', 'page'], ExternalLink: ['externallink', 'opennewwindow', 'arrowsquareout', 'linksquare01'], House: ['house', 'home', 'home01'], Users: ['users', 'group', 'usergroup'],
+  Sparkles: ['sparkles', 'sparks', 'sparkle', 'aimagic'], Sun: ['sun', 'sunlight', 'sun01'], Moon: ['moon', 'halfmoon', 'moon02'], Flame: ['flame', 'fireflame', 'fire'], Hash: ['hash', 'hashtag', 'numbersign'],
+  Pencil: ['pencil', 'editpencil', 'pencilsimple', 'pencil'], Smartphone: ['smartphone', 'smartphonedevice', 'devicemobile', 'smartphone01'], Briefcase: ['briefcase', 'suitcase', 'briefcase01'],
+  Bot: ['bot', 'robot', 'robotic'], Gauge: ['gauge', 'dashboardspeed', 'dashboard', 'dashboardspeed01'], MousePointer: ['cursor', 'cursorpointer', 'pointer'], Paperclip: ['paperclip', 'attachment', 'attachment01'],
+  Notebook: ['notebook', 'journal', 'notes'], RotateCcw: ['rotateccw', 'arrowcounterclockwise', 'undo', 'rotate'], RotateCw: ['rotatecw', 'arrowclockwise', 'redo', 'rotateclockwise'],
+  ChartLine: ['chartline', 'statsreport', 'chartlineup', 'chart'], Keyboard: ['keyboard', 'keyboard01'], Columns3: ['columns', 'columns3', 'layout3column', 'table'], Tag: ['tag', 'label', 'tag01'],
+  RefreshCw: ['arrowsclockwise', 'refresh', 'refreshdouble', 'rotatecw', 'repeat'], PartyPopper: ['confetti', 'party', 'partypopper', 'sparkles', 'sparks'], Ticket: ['ticket', 'coupon', 'ticket01'],
+  Target: ['target', 'crosshair', 'aim'], Video: ['video', 'videocamera', 'video01'], Layers: ['stack', 'stack2', 'layers', 'layers01', 'bookstack'], Smile: ['smiley', 'moodsmile', 'emoji', 'smile'],
+  Stethoscope: ['stethoscope', 'healthcare', 'heartbeat'], Flag: ['flag', 'flag01'], Anchor: ['anchor', 'ship'], Radio: ['radio', 'radio01', 'signal'], Plug: ['plug', 'plugtypea', 'plug01'],
+  Bot: ['bot', 'robot', 'robotic', 'cpu'], ChevronsUpDown: ['caretupdown', 'selector', 'navarrowsupdown', 'sorting01', 'sort'], PanelLeft: ['sidebarsimple', 'layoutsidebar', 'sidebarleft', 'sidebar', 'sidebarcollapse'],
+  PanelRight: ['sidebarsimple', 'layoutsidebarright', 'sidebarright', 'sidebar', 'sidebarexpand'], Flag: ['flag', 'flag01', 'triangleflag'], KanbanSquare: ['kanban', 'layoutkanban', 'kanbanboard'],
+  ClipboardList: ['clipboardlist', 'clipboardtext', 'clipboardcheck', 'clipboard'], Hand: ['handstop', 'hand', 'handpalm', 'draghandgesture'], PenTool: ['pennib', 'pentool', 'vectorbezier', 'designpencil'],
+  Route: ['path', 'route', 'route01', 'mapsarrow', 'map'], Tablet: ['devicetablet', 'tablet', 'ipad', 'pentablet'], Cable: ['plugs', 'plugconnected', 'cable', 'electricplugs', 'cabletag'], Unplug: ['plugsconnected', 'plugoff', 'plugsocket', 'plug', 'evplugxmark'],
+  Columns3: ['columns', 'columns3', 'layout3column', 'viewcolumns3', 'table'],
+  LayoutGrid: ['squaresfour', 'layoutgrid', 'viewgrid', 'gridview', 'layoutdashboard', 'grid'], CaseSensitive: ['textaa', 'lettercase', 'textsize', 'type', 'text'], Github: ['githublogo', 'brandgithub', 'github', 'gitbranch'],
+})
+// Prefixes that only frame a picture (a square pen is a pen), dropped before the rest when nothing else matches.
+const FRAMES = ['Square', 'Circle', 'Badge']
+const squash = (word) => word.replaceAll('-', '').replaceAll('_', '').toLowerCase()
+const camel = (name) => name.match(/[A-Z][a-z]*|\d+/g) ?? [name]
+
+/** Every name to try for one Lucide icon, best first: the pack's own pick, the name, its meanings, then shorter forms. */
+function candidates(pack, name, canonical) {
+  const out = [pack.names?.[name], pack.names?.[canonical], pack.alt?.[name], pack.alt?.[canonical], name, canonical, ...(meanings[name] ?? []), ...(meanings[canonical] ?? [])]
+  const bare = name.replace(/\d+$/, '')
+  const tokens = camel(bare)
+  const forms = [bare]
+  if (FRAMES.includes(tokens[0]) && tokens.length > 1) forms.push(tokens.slice(1).join(''))
+  for (let end = tokens.length - 1; end >= 1; end--) forms.push(tokens.slice(0, end).join(''))
+  for (const form of forms) out.push(form, ...(meanings[form] ?? []))
+  return out.filter(Boolean)
+}
+
 const packs = [
-  { file: 'kubaiColor', prefix: 'kubai-icons-react/icons/', disk: 'kubai-icons-react/dist/icons', ext: '.js', names: kubaiNames, alt: tablerNames },
-  { file: 'kubaiLine', prefix: 'kubai-icons-react/line/icons/', disk: 'kubai-icons-react/dist/line/icons', ext: '.js', names: kubaiNames, alt: tablerNames },
-  { file: 'phosphor', prefix: '@phosphor-icons/react/dist/csr/', disk: '@phosphor-icons/react/dist/csr', ext: '.es.js', names: phosphorNames },
-  { file: 'tabler', prefix: '@tabler/icons-react/icons/', disk: '@tabler/icons-react/dist/esm/icons', ext: '.mjs', names: tablerNames },
+  { file: 'kubaiColor', prefix: 'kubai-icons-react/icons/', disk: 'kubai-icons-react/dist/icons', ext: '.js', names: kubaiNames, alt: tablerNames, style: 'default' },
+  { file: 'kubaiLine', prefix: 'kubai-icons-react/line/icons/', disk: 'kubai-icons-react/dist/line/icons', ext: '.js', names: kubaiNames, alt: tablerNames, style: 'default' },
+  { file: 'phosphor', prefix: '@phosphor-icons/react/dist/csr/', disk: '@phosphor-icons/react/dist/csr', ext: '.es.js', names: phosphorNames, style: 'phosphor' },
+  { file: 'tabler', prefix: '@tabler/icons-react/icons/', disk: '@tabler/icons-react/dist/esm/icons', ext: '.mjs', names: tablerNames, style: 'default', strip: 'Icon' },
+  // 14 December 2026: two more MIT packs. Neither allows a per-icon import path, so the map imports by name from the
+  // package and the bundler keeps only those (the map is its own lazy chunk).
+  { file: 'iconoir', from: 'iconoir-react/regular', disk: 'iconoir-react/dist/esm/regular', ext: '.mjs', style: 'named', skip: ['index'] },
+  { file: 'hugeicons', from: '@hugeicons/core-free-icons', disk: '@hugeicons/core-free-icons/dist/esm', ext: '.js', style: 'named', suffix: 'Icon' },
 ]
 const nodeModules = dirname(dirname(require.resolve('lucide-react/package.json')))
 for (const pack of packs) {
   const directory = join(nodeModules, pack.disk)
-  const glyphs = new Set(readdirSync(directory).filter((file) => file.endsWith(pack.ext)).map((file) => file.slice(0, -pack.ext.length)))
-  const tablerFiles = new Map([...glyphs].filter((glyph) => glyph.startsWith('Icon')).map((glyph) => [glyph.slice(4).toLowerCase(), glyph]))
+  const files = readdirSync(directory).filter((file) => file.endsWith(pack.ext) && !pack.skip?.includes(file.slice(0, -pack.ext.length))).map((file) => file.slice(0, -pack.ext.length))
+  // Squashed name -> the glyph's own name. Tabler drops its `Icon` prefix; Hugeicons drops its `Icon` suffix and lets a
+  // bare word stand for its lowest-numbered drawing (search -> Search01Icon).
+  const keyed = new Map()
+  for (const glyph of files.sort()) {
+    let word = glyph
+    if (pack.strip && word.startsWith(pack.strip)) word = word.slice(pack.strip.length)
+    if (pack.suffix && word.endsWith(pack.suffix)) word = word.slice(0, -pack.suffix.length)
+    const key = squash(word)
+    if (!keyed.has(key)) keyed.set(key, glyph)
+    const bare = key.replace(/0*\d+$/, '')
+    if (pack.suffix && bare !== key && !keyed.has(bare)) keyed.set(bare, glyph)
+  }
   const mapped = used.flatMap((name) => {
     const canonical = original[name].displayName
-    const candidate = [pack.names[name], pack.names[canonical], pack.alt?.[name], pack.alt?.[canonical], name, canonical]
-      .filter(Boolean)
-      .map((word) => pack.file === 'tabler' ? tablerFiles.get(word.replaceAll('-', '').toLowerCase()) : pack.file === 'phosphor' ? word : kebab(word))
-      .find((word) => glyphs.has(word))
-    return candidate ? [[name, candidate]] : []
+    const glyph = candidates(pack, name, canonical).map((word) => keyed.get(squash(word))).find(Boolean)
+    return glyph ? [[name, glyph]] : []
   })
   const imports = new Map()
   for (const [, glyph] of mapped) if (!imports.has(glyph)) imports.set(glyph, `Glyph${imports.size}`)
-  emit(`${pack.file}.generated.ts`, [
-    ...[...imports].map(([glyph, local]) => pack.file === 'phosphor'
+  const importLines = pack.style === 'named'
+    ? [`import { ${[...imports].map(([glyph, local]) => `${glyph} as ${local}`).join(', ')} } from '${pack.from}'`]
+    : [...imports].map(([glyph, local]) => pack.style === 'phosphor'
       ? `import { ${glyph}Icon as ${local} } from '${pack.prefix}${glyph}'`
-      : `import ${local} from '${pack.prefix}${glyph}'`),
+      : `import ${local} from '${pack.prefix}${glyph}'`)
+  emit(`${pack.file}.generated.ts`, [
+    ...importLines,
     '',
     'export default {',
     ...mapped.map(([name, glyph]) => `  ${name}: ${imports.get(glyph)},`),
@@ -124,4 +252,5 @@ for (const pack of packs) {
     '',
   ].join('\n'))
   console.log(`${pack.file}: ${mapped.length}/${used.length} icon names`)
+  if (process.argv.includes('--missing')) console.log('  missing:', used.filter((name) => !mapped.some(([mappedName]) => mappedName === name)).join(' '))
 }

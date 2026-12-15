@@ -4,8 +4,8 @@ import { Fragment, lazy, Suspense, useCallback, useContext, useMemo, useEffect, 
 import { ProfessionalTabs } from './ProfessionalTabs'
 import { currentWorkMode, localRemoteSidebar, setWorkMode, useWorkMode } from './workMode'
 import { IconRegion } from './icons/IconRegion'
-import { ICON_PACK_KEY, ICON_PACK_NAV_KEY } from './icons/iconPackIds'
-import { hydrateIconPack } from './icons/iconPackState'
+import { ICON_COLOR_KEY, ICON_PACK_KEY, ICON_PACK_NAV_KEY } from './icons/iconPackIds'
+import { hydrateIconColor, hydrateIconPack } from './icons/iconPackState'
 import { agentForProvider } from './ProfessionalSidebar'
 import { ArrowLeft, Users, LayoutList, ArrowDown, Download, UserPlus, Stethoscope, Cable, Clock, Split, SquareTerminal, ListChecks, ListPlus, ArrowUp, ArrowUpRight, ChevronDown, CircleAlert, ClipboardCopy, Code2, FileDown, FileCode2, FileText, FolderOpen, FolderInput, FolderPlus, Hash, Import, Gauge, GitPullRequest, LoaderCircle, MoreHorizontal, PanelLeft, PanelLeftClose, PanelRight, Paperclip, Plus, RefreshCw, RotateCw, Settings2, ShieldAlert, Square, SquarePen, Terminal, X, BriefcaseBusiness } from 'lucide-react'
 import { outsideSender } from './messageOrigin'
@@ -383,6 +383,7 @@ export function App() {
     else if (key === 'appearance.thinkingLoaders') hydrateThinkingLoaders(value)
     else if (key === 'appearance.thinkingLoaderPool') hydrateThinkingLoaderPool(value)
     else if (key === ICON_PACK_KEY || key === ICON_PACK_NAV_KEY) hydrateIconPack(key, value)
+    else if (key === ICON_COLOR_KEY) hydrateIconColor(value)
     else if (key === 'appearance.headingFont') { try { localStorage.setItem('retinue.headingFont', typeof value === 'string' ? value : '') } catch {}; void applyHeadingFont(typeof value === 'string' ? value : '') }
     else if (key === 'appearance.theme' || key === 'appearance.textSize') {
       try {
@@ -715,7 +716,7 @@ export function App() {
     void rpc<Record<string, unknown>>('settings.get').then((result) => {
       const values = result.settings && typeof result.settings === 'object' ? result.settings as Record<string, unknown> : result
       if (!active) return
-      for (const key of [SHOW_THINKING_SETTING, 'appearance.style', 'appearance.accent', 'appearance.density', 'appearance.corners', 'appearance.themes', 'appearance.themePack', 'appearance.motion', 'appearance.thinkingLoaders', 'appearance.thinkingLoaderPool', ICON_PACK_KEY, ICON_PACK_NAV_KEY, 'appearance.headingFont', 'appearance.font', 'appearance.monoFont', 'appearance.theme', 'appearance.textSize', 'hints.seen', 'onboarding.tour', 'claude.enableWorkflows', 'automations.paused', 'power.keepAwake', 'speech.engine', 'speech.cloud.consent', 'composer.sendShortcut', 'shortcuts.bindings', 'experimental.retinue', 'experimental.usageBar', 'experimental.usageTips', 'experimental.usageTipDismissals', 'experimental.activityDetails', 'experimental.runtimeLogos', ...EXPERIMENTS.map(({ name }) => `experimental.${name}`), 'companion.pinnedBlobs', 'speech.enabled', 'speech.model', FOLLOW_UP_SETTING, BUSY_SEND_SETTING, 'exec_gate.codex.steer']) applyWindowSetting(key, values[key])
+      for (const key of [SHOW_THINKING_SETTING, 'appearance.style', 'appearance.accent', 'appearance.density', 'appearance.corners', 'appearance.themes', 'appearance.themePack', 'appearance.motion', 'appearance.thinkingLoaders', 'appearance.thinkingLoaderPool', ICON_PACK_KEY, ICON_PACK_NAV_KEY, ICON_COLOR_KEY, 'appearance.headingFont', 'appearance.font', 'appearance.monoFont', 'appearance.theme', 'appearance.textSize', 'hints.seen', 'onboarding.tour', 'claude.enableWorkflows', 'automations.paused', 'power.keepAwake', 'speech.engine', 'speech.cloud.consent', 'composer.sendShortcut', 'shortcuts.bindings', 'experimental.retinue', 'experimental.usageBar', 'experimental.usageTips', 'experimental.usageTipDismissals', 'experimental.activityDetails', 'experimental.runtimeLogos', ...EXPERIMENTS.map(({ name }) => `experimental.${name}`), 'companion.pinnedBlobs', 'speech.enabled', 'speech.model', FOLLOW_UP_SETTING, BUSY_SEND_SETTING, 'exec_gate.codex.steer']) applyWindowSetting(key, values[key])
       if (modelVisibilityRevision.current === visibilityRevision) applyHiddenModels(values[HIDDEN_MODELS_SETTING])
       setWindowSettingsLoaded(true)
     }).catch(() => undefined)
