@@ -1,8 +1,11 @@
 // The sidebar's Groups section and the "New group" dialog (owner, 14 December 2026). A group works in one project, has
 // members you've hired and, usually, a lead who answers a message that mentions nobody.
-import { useEffect, useState } from 'react'
+import { useState, type RefObject } from 'react'
+import { createPortal } from 'react-dom'
 import { Check, Plus, Star, Users, X } from 'lucide-react'
 import { rpcFailure } from '../../executionContract'
+import { Select } from '../Select'
+import { useDialogAccessibility } from '../dialogFocus'
 import type { Agent, Project } from '../../types'
 import { Face } from './GroupView'
 import { memberBusy, type GroupSummary } from './groupTypes'
@@ -38,7 +41,8 @@ export function CreateGroupDialog({ agents, projects, initialProjectId, onClose,
   const [lead, setLead] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  useEffect(() => { const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose() }; window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey) }, [onClose])
+  // Focus moves in and is trapped, Escape closes and focus returns where it was (Wolfie's 0.3.0 audit).
+  const { ref, close } = useDialogAccessibility(onClose, () => !saving)
   const toggle = (id: string) => setMembers((current) => {
     const next = current.includes(id) ? current.filter((item) => item !== id) : [...current, id]
     setLead((value) => value && next.includes(value) ? value : next[0] ?? null)
@@ -50,13 +54,13 @@ export function CreateGroupDialog({ agents, projects, initialProjectId, onClose,
     catch (reason) { setError(rpcFailure(reason).message) }
     finally { setSaving(false) }
   }
-  return <div className="group-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
-    <div className="group-dialog" role="dialog" aria-modal="true" aria-label="New group">
-      <header className="group-dialog-head"><h2>New group</h2><button type="button" className="icon-button" onClick={onClose} aria-label="Close"><X size={15} /></button></header>
+  return createPortal(<div className="group-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) close() }}>
+    <div ref={ref as RefObject<HTMLDivElement>} tabIndex={-1} className="group-dialog" role="dialog" aria-modal="true" aria-label="New group">
+      <header className="group-dialog-head"><h2>New group</h2><button type="button" className="icon-button" onClick={close} aria-label="Close"><X size={15} /></button></header>
       <p className="group-note">Talk to several employees in one thread. @Name asks one, @everyone asks all (4 at a time), and a message that mentions nobody goes to the lead. Each member works in its own conversation, at Auto.</p>
       <div className="group-form-grid">
         <label className="group-field"><span>Name</span><input autoFocus value={name} maxLength={80} placeholder="Design" onChange={(event) => setName(event.target.value)} /></label>
-        <label className="group-field"><span>Project</span><select value={projectId} onChange={(event) => setProjectId(event.target.value)}>{withFolder.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</select><small>The group works only in this project's folder.</small></label>
+        <div className="group-field"><span>Project</span><Select variant="field" align="left" ariaLabel="Project" value={projectId} searchable={8} options={withFolder.map((project) => ({ value: project.id, label: project.name }))} onChange={setProjectId} /><small>The group works only in this project's folder.</small></div>
       </div>
       <div className="group-field"><span>Members</span>
         <div className="group-member-picker">{hired.map((agent) => {
@@ -71,7 +75,7 @@ export function CreateGroupDialog({ agents, projects, initialProjectId, onClose,
       </div>
       {withFolder.length === 0 && <p className="group-note warn">A group needs a project with a folder. Add one in Projects first.</p>}
       {error && <p className="group-note warn" role="alert">{error}</p>}
-      <footer className="group-dialog-foot"><button type="button" className="group-button" onClick={onClose}>Cancel</button><button type="button" className="group-button primary" disabled={saving || !name.trim() || !projectId || members.length === 0} onClick={() => void submit()}><Users size={14} aria-hidden="true" />{saving ? 'Creating…' : 'Create group'}</button></footer>
+      <footer className="group-dialog-foot"><button type="button" className="group-button" onClick={close}>Cancel</button><button type="button" className="group-button primary" disabled={saving || !name.trim() || !projectId || members.length === 0} onClick={() => void submit()}><Users size={14} aria-hidden="true" />{saving ? 'Creating…' : 'Create group'}</button></footer>
     </div>
-  </div>
+  </div>, document.body)
 }

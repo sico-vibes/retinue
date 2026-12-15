@@ -4,6 +4,27 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-15 · UI · Wolfie's 0.3.0 audit: every page opener leaves the group page, and a new card kind needs its renderer
+
+- **Symptoms (frontend half of the audit):**
+  - Team, Usage, Schedules and New task left the group page on screen (`groupOpenId` is the first branch of the main pane).
+  - "Ask the CEO on another agent" opened the CEO's ordinary chat: the troubleshooting conversation has no `agentId`, and `selectedSession` matched on `agentId` only.
+  - The CEO's group cards rendered "Do something" with an empty body, and a folderless create could not be approved.
+  - Also: the Workspace kit hid the `+` menu (the only way to import or switch mode); a badge's failed cross floated off its dot; the timer sheen ignored Motion › Reduced; `CappedSteps` rebuilt its ResizeObserver on every render; the work line's loader never got the turn's activity; every FailureCard ran `turn.errorDetails` (with the daemon's health checks) on mount and again on Copy; a group's new message dropped older pages; Archive closed the page even when it failed.
+- **Fix:**
+  - Openers clear `groupOpenId` (and the team and employee pages).
+  - `selectedSession` accepts a `troubleshoot` link whose `ceoAgentId` is the shown CEO.
+  - `ProposalCard` has a `group` branch, with a project picker that gates Approve.
+  - `fixtureScenes` `proposal-group` and the `proposal-group-cards` demo.
+  - `errorDetails` is cached per turn.
+  - `useGroups` merges messages by id.
+  - `mentionRanges` highlights mentions by the daemon's boundaries.
+  - Both group dialogs use `useDialogAccessibility` and a portal, with the shared `Select`.
+- **Rule:**
+  - A new main-pane branch means every page opener clears it: search for each `setTeamPage(` and `setAnalyticsOpen(true)` caller.
+  - A new daemon `proposal.kind` ships with its `ProposalCard` branch, a scene and a demo in the same PR.
+  - A kit that hides sidebar controls must keep every action reachable.
+
 ## 2026-12-15 · UI · The window's mention rule is the daemon's, character for character
 
 - **Symptom:** Grey's edge cases (`docs/research/groups-2026-12-14/edge-cases.md`) found the composer's audience chip promising what `group.send` would not do: `me+@Ada` named Ada, `@Ada @AdaX` hid the unknown `AdaX`, `@José` became `Jos`, `@everyone @Fifi` dropped "not in this group", and "Show earlier messages" sent `before: seq` where the daemon takes a message id.

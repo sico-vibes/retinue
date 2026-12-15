@@ -258,7 +258,9 @@ export interface SessionLink extends JsonRecord {
   /** Phase 4: another machine runs this conversation now. */
   movedTo?: { machineId: string; name: string; at?: string } | null
   /** Absent on a bot's own conversation that only has `movedTo`. */
-  kind?: 'side' | 'automation'
+  kind?: 'side' | 'automation' | 'troubleshoot'
+  /** On a troubleshooting conversation on another coding agent: the CEO it answers for. */
+  ceoAgentId?: string
   /** Present on side conversations. */
   peerAgentId?: string
   automationId?: string

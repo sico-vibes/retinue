@@ -166,6 +166,8 @@
 .pro-status.working .pro-status-glyph { animation: pro-spin 1.6s linear infinite; }
 /* No ring or glow (design rules): the icon itself breathes, a slow fade with a slight beat. */
 .pro-status.bad .pro-status-glyph { position: relative; }
+/* A badge's failed mark: the same positioned box, so the cross sits on the dot and not on the nearest positioned parent. */
+.pro-bad-glyph { position: relative; display: inline-grid; place-items: center; width: 13px; height: 13px; flex: none; }
 .pro-status-cross { position: absolute; inset: 0; display: grid; place-items: center; animation: pro-cross-fade 2.4s ease-in-out infinite; }
 @keyframes pro-cross-fade { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
 /* Needs you: the bell rings (after animated Lucide icons), a few swings from its top, then rests; the clapper lags behind. */
@@ -187,6 +189,9 @@
 @keyframes pro-sheen-window { 0% { transform: translateX(-100%); } 70%, 100% { transform: translateX(250%); } }
 @keyframes pro-sheen-copy { 0% { transform: translateX(40%); } 70%, 100% { transform: translateX(-100%); } }
 @media (prefers-reduced-motion: reduce) { .pro-timer-sheen { display: none; } .pro-status-cross { animation: none; } }
+/* Settings › Appearance › Motion › Reduced, too: motionPrefs.css would otherwise end the sheen parked over the digits. */
+:root[data-motion="reduced"] .pro-timer-sheen { display: none; }
+:root[data-motion="reduced"] .pro-status-cross { animation: none; }
 @media (prefers-reduced-motion: reduce) { .pro-status-glyph, .pro-status svg, .pro-status svg * { animation: none !important; } }
 .pro-row-foot { gap: 4px; }
 .pro-row-foot .pro-row-project { margin-right: 4px; }

@@ -4,7 +4,7 @@
 import { lazy, Suspense, useState } from 'react'
 import { BlobCanvas } from '../blob/BlobCanvas'
 import type { BlobLook } from '../blob/look'
-import { BookOpen, Bot, Bug, FolderPlus, GitMerge, ListChecks, Pencil, ShieldCheck, UserCog, UserPlus } from 'lucide-react'
+import { Archive, BookOpen, Bot, Bug, FolderPlus, GitMerge, ListChecks, Pencil, ShieldCheck, Star, UserCog, UserMinus, UserPlus, Users } from 'lucide-react'
 import { agentColorHex } from './agentColor'
 import { announceMembersChanged } from './projectMembers'
 import { asPhoto } from '../blob/photos'
@@ -39,6 +39,16 @@ const KIND_LABEL: Record<string, { title: string; Icon: typeof Bot }> = {
 }
 
 const text = (value: unknown) => typeof value === 'string' ? value : ''
+
+/** The CEO's group cards (15 December 2026): one title per action, as `groups::describe_proposal` words them. */
+const GROUP_TITLE: Record<string, { title: string; Icon: typeof Bot }> = {
+  create: { title: 'Create a group', Icon: Users },
+  add_member: { title: 'Add someone to a group', Icon: UserPlus },
+  remove_member: { title: 'Remove someone from a group', Icon: UserMinus },
+  set_lead: { title: 'Change a group\'s lead', Icon: Star },
+  rename: { title: 'Rename a group', Icon: Pencil },
+  archive: { title: 'Archive a group', Icon: Archive },
+}
 
 /** The same words for a bot's permission in the create and update cards. */
 const permissionLabel = (value: unknown) => text(value) === 'auto' ? 'Auto' : 'Ask first'
@@ -124,7 +134,14 @@ export function ProposalCard({ request, managerName = 'The CEO', projects, runti
   const hireRuntime = hiring ? runtimes.find((item) => item.id === (text(draft.runtimeId) || hireSource?.runtimeId)) : undefined
   const hireModel = hiring ? text(draft.model) || hireSource?.model || '' : ''
   const taskGroup = assigning ? siblings.filter((item) => item.proposal?.kind === 'task') : []
-  const { title, Icon } = updating
+  const grouping = kind === 'group'
+  const groupAction = grouping ? text(draft.action) : ''
+  // A new group needs a project with a folder; the card asks for one when the CEO named none (groups.rs refuses otherwise).
+  const groupProjects = grouping && groupAction === 'create' ? projects.filter((project) => typeof project.path === 'string' && project.path) : []
+  const groupProject = groupProjects.find((project) => project.id === text(draft.projectId))
+  const needsGroupProject = grouping && groupAction === 'create' && !groupProject
+  const agentName = (id: string) => agents.find((agent) => agent.id === id)?.name ?? 'An employee'
+  const { title, Icon } = grouping ? GROUP_TITLE[groupAction] ?? { title: 'Change a group', Icon: Users } : updating
     ? { title: kind === 'bot' ? 'Update an employee' : 'Update a project', Icon: Pencil }
     : opening ? { title: 'Open a conversation', Icon: ListChecks }
     : issue ? { title: 'Open a GitHub issue', Icon: Bug }
@@ -209,7 +226,7 @@ export function ProposalCard({ request, managerName = 'The CEO', projects, runti
       <span className="proposal-icon" aria-hidden="true"><Icon size={15} /></span>
       <div><small>{managerName} proposes</small><strong>{title}</strong></div>
       {merging && <MergeBranches draft={draft} />}
-      {kind !== 'playbook' && !opening && !merging && !hiring && <button type="button" className="ghost-button small" aria-pressed={editing} onClick={() => setEditing((value) => !value)}><Pencil size={12} aria-hidden="true" />{editing ? 'Done editing' : 'Edit'}</button>}
+      {kind !== 'playbook' && !opening && !merging && !hiring && (!grouping || groupAction === 'create' || groupAction === 'rename') && <button type="button" className="ghost-button small" aria-pressed={editing} onClick={() => setEditing((value) => !value)}><Pencil size={12} aria-hidden="true" />{editing ? 'Done editing' : 'Edit'}</button>}
     </header>
     <div className="proposal-body">
       {hiring && <div className="proposal-hire">
@@ -224,6 +241,20 @@ export function ProposalCard({ request, managerName = 'The CEO', projects, runti
       </div>}
       {hiring && hireGroup.length > 0 && <p className="proposal-hint">{hireGroup.length} more {hireGroup.length === 1 ? 'candidate is' : 'candidates are'} waiting after this one.</p>}
       {assigning && taskGroup.length > 0 && <p className="proposal-hint">{taskGroup.length} more {taskGroup.length === 1 ? 'task is' : 'tasks are'} waiting after this one.</p>}
+      {grouping && <>
+        {(groupAction === 'create' || groupAction === 'rename') && field('name', groupAction === 'rename' ? 'New name' : 'Name', { max: 80 })}
+        {groupAction !== 'create' && <div className="proposal-field"><FieldLabel>Group</FieldLabel><p className="proposal-value">{text(draft.groupName) || '—'}</p></div>}
+        {text(draft.agentName) && <div className="proposal-field"><FieldLabel>Employee</FieldLabel><p className="proposal-value">{text(draft.agentName)}{groupAction === 'remove_member' ? (text(draft.mode) === 'stop' ? ' · their running group turn stops' : ' · a running group turn finishes first') : ''}</p></div>}
+        {groupAction === 'create' && <>
+          <div className="proposal-field"><FieldLabel>Project</FieldLabel>
+            {groupProjects.length
+              ? <Select ariaLabel="Project" variant="field" align="left" value={groupProject?.id ?? ''} placeholder="Choose a project" onChange={(value) => setDraft((current) => ({ ...current, projectId: value, projectName: projects.find((project) => project.id === value)?.name ?? '' }))} options={groupProjects.map((project) => ({ value: project.id, label: project.name }))} />
+              : <p className="proposal-value">No project has a folder yet. Add one in Projects first.</p>}
+          </div>
+          <div className="proposal-field"><FieldLabel>Members</FieldLabel><p className="proposal-value">{(Array.isArray(draft.memberIds) ? draft.memberIds : []).map((id) => agentName(String(id)) + (String(id) === text(draft.leadId) ? ' (lead)' : '')).join(', ') || 'Nobody yet'}</p></div>
+        </>}
+        {groupAction === 'archive' && <p className="proposal-hint">The thread and every member's own conversation stay; nobody can post in it again.</p>}
+      </>}
       {kind === 'project' && !updating && <>
         {field('name', 'Name', { max: 80 })}
         {field('description', 'What it is for', { multiline: true, max: 500 })}
@@ -327,12 +358,13 @@ export function ProposalCard({ request, managerName = 'The CEO', projects, runti
     <footer className="proposal-actions">
       {decisionError && <p className="proposal-error" role="alert">{decisionError}</p>}
       {needsFolder && <small className="proposal-hint">Choose where the new folder goes, then approve.</small>}
+      {needsGroupProject && <small className="proposal-hint">Choose the project the group works in, then approve.</small>}
       {merging && <AutoMergeSwitch repo={text(draft.repo)} />}
       {merging && <button type="button" className="ghost-button small" disabled={busy} onClick={() => void decide('reject', true)}>Discard</button>}
       <button type="button" className="ghost-button small" disabled={busy} onClick={() => void decide('reject')}>{merging ? 'Keep branch' : hiring ? 'Skip' : 'Reject'}</button>
       {hiring && hireGroup.length > 0 && <button type="button" className="secondary-button small" disabled={busy} onClick={() => void hireAll()}>Hire all {hireGroup.length + 1}</button>}
       {assigning && taskGroup.length > 0 && groupId && <button type="button" className="secondary-button small" disabled={busy} onClick={() => void approveAllTasks()}>Approve all {taskGroup.length + 1}</button>}
-      <button type="button" className="primary-button small" disabled={busy || needsFolder} onClick={() => void decide('approve')}>{merging ? 'Merge' : hiring ? 'Hire' : 'Approve'}</button>
+      <button type="button" className="primary-button small" disabled={busy || needsFolder || needsGroupProject} onClick={() => void decide('approve')}>{merging ? 'Merge' : hiring ? 'Hire' : 'Approve'}</button>
     </footer>
   </section>
 }

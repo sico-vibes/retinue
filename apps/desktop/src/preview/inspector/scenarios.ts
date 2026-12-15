@@ -129,6 +129,7 @@ export const GROUPS: Group[] = [
     scene('notice-run-open-error', 'Status notes folded, the open error in view', 'status updates'),
     scene('empty-turn', 'A turn with no reply, continued once', 'Asked it to continue once'),
     scene('empty-turn-unanswered', 'A turn with no reply, still unanswered', 'without a reply again'),
+    scene('proposal-group', 'Group cards', 'Create a group', 'The CEO\'s group cards: a new group asks for its project before Approve; add, remove and archive name the group and the employee.'),
     scene('proposal-hire', 'Hire employees', 'Runs on', 'Two candidates from one call: each says what it runs on, one has a first task, and Hire all takes both.'),
     scene('proposal-merge', 'Merge a finished task', 'retinue/effort-picker'),
     scene('proposal-update', 'Update an employee', 'Lead designer'),

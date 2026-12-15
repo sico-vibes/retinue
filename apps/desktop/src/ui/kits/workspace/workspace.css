@@ -14,8 +14,9 @@
 .workspace-place:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 @media (prefers-reduced-motion: reduce) { .workspace-place, .workspace-place > svg, .workspace-place > kbd { transition: none; } }
 
-/* What the list replaces: the icon buttons at the top (the needs-you bell stays), the sidebar's own Search and the
-   "Hire an employee" link under the team. */
-:root[data-kit="workspace"] .sidebar-create-actions > :not(.needs-bell) { display: none; }
+/* What the list replaces: the Tasks button at the top (the needs-you bell and the + menu stay: the menu is the only way to
+   import conversations, create your own employee or switch mode), the sidebar's own Search and the "Hire an employee"
+   link under the team. */
+:root[data-kit="workspace"] .sidebar-create-actions > :not(.needs-bell):not(.more-menu-wrap) { display: none; }
 :root[data-kit="workspace"] .team-sidebar > .sidebar-search { display: none; }
 :root[data-kit="workspace"] .team-sidebar .team-hidden-toggle[data-place="hire"] { display: none; }

@@ -806,7 +806,7 @@ export function App() {
   // the first message, so no daemon session and no row exist before then.
   const draftEligible = !!activeSelectedAgent && connection === 'connected' && runtimeUsable(selectedRuntime)
   const selectedSession = sideSession ?? (activeSelectedAgent
-    ? sessions.find((session) => session.id === selectedSessionId && session.agentId === activeSelectedAgent.id && !isSideSession(session) && !session.archived) ?? mainSessionFor(sessions, activeSelectedAgent.id) ?? (draftEligible ? draftSessionFor(activeSelectedAgent) : null)
+    ? sessions.find((session) => session.id === selectedSessionId && (session.agentId === activeSelectedAgent.id || (session.link?.kind === 'troubleshoot' && session.link.ceoAgentId === activeSelectedAgent.id)) && !isSideSession(session) && !session.archived) ?? mainSessionFor(sessions, activeSelectedAgent.id) ?? (draftEligible ? draftSessionFor(activeSelectedAgent) : null)
     : !hasActiveBlobs && !companion ? null
     : sessions.find((session) => session.id === selectedSessionId && (!selectedRuntime || session.runtimeId === selectedRuntime.id))
       ?? sessions.find((session) => session.id === activeSessionId && (!selectedRuntime || session.runtimeId === selectedRuntime.id))
@@ -2317,7 +2317,10 @@ export function App() {
     if (choice.fallback) { await openWithFacts(); return }
     try {
       const result = await rpc<{ sessionId?: string }>('manager.troubleshoot', { sessionId, ...(turnId ? { turnId } : {}), ...(choice.runtimeId ? { runtimeId: choice.runtimeId } : {}) })
-      const opened = result.sessionId ? sessions.find((item) => item.id === result.sessionId) ?? ({ id: result.sessionId, runtimeId: choice.runtimeId ?? ceo?.runtimeId ?? '', agentId: choice.runtimeId ? null : ceo?.id ?? null } as Session) : null
+      // A conversation on another coding agent is new and has no agentId: load it first, then show it in the CEO's view
+      // (selectedSession accepts a `troubleshoot` link there; Wolfie's 0.3.0 audit).
+      if (result.sessionId && !sessions.some((item) => item.id === result.sessionId)) await refresh()
+      const opened = result.sessionId ? ({ id: result.sessionId, runtimeId: choice.runtimeId ?? ceo?.runtimeId ?? '', agentId: choice.runtimeId ? null : ceo?.id ?? null } as Session) : null
       if (ceo && opened) { leavePages(); selectAgent(ceo); selectConversation(opened) }
     } catch (reason) {
       // A daemon that refuses because the CEO cannot read this still lets the owner ask it by hand. The desktop shell
@@ -3063,11 +3066,11 @@ ${fileReferenceText(sentFile)}` : typed
     try { await scanRuntimes() } catch { /* Scan status carries the safe error. */ }
   }, [scanRuntimes])
 
-  const showUsage = () => { setTeamPage(null); setSchedulesOpen(false); setTasksOpen(false); setCompareOpen(false); setAnalyticsOpen(true) }
-  const openTeam = (tab: TeamTab = 'team', projectId: string | null = null) => { setSchedulesOpen(false); setTasksOpen(false); setCompareOpen(false); setAnalyticsOpen(false); setBlobPage(null); setTeamPage({ tab, projectId }) }
+  const showUsage = () => { setGroupOpenId(null); setTeamPage(null); setSchedulesOpen(false); setTasksOpen(false); setCompareOpen(false); setAnalyticsOpen(true) }
+  const openTeam = (tab: TeamTab = 'team', projectId: string | null = null) => { setGroupOpenId(null); setSchedulesOpen(false); setTasksOpen(false); setCompareOpen(false); setAnalyticsOpen(false); setBlobPage(null); setTeamPage({ tab, projectId }) }
   // The Workspace kit's list of places (owner, 14 December 2026): each place is an action the window already has.
   const openWorkspacePlace = (place: WorkspacePlace) => {
-    const closePages = () => { setGroupOpenId(null); setSchedulesOpen(false); setTasksOpen(false); setCompareOpen(false); setAnalyticsOpen(false) }
+    const closePages = () => { setGroupOpenId(null); setTeamPage(null); setBlobPage(null); setSchedulesOpen(false); setTasksOpen(false); setCompareOpen(false); setAnalyticsOpen(false) }
     if (place === 'new') { const agent = activeSelectedAgent ?? managerOf(agents); if (agent) { closePages(); void createConversation(agent) } return }
     if (place === 'search') { openQuickSwitcher(); return }
     if (place === 'tasks') { const next = !tasksOpen; closePages(); setTasksOpen(next); return }
@@ -3699,7 +3702,7 @@ ${fileReferenceText(sentFile)}` : typed
                   {/* Professional mode (owner, 28 November 2026): no hiring words. A chat starts on a coding agent's default agent. */}
                   {runtimes.filter((runtime) => runtimeUsable(runtime)).map((runtime) => { const agent = agentForProvider(agents, runtime.id); return <button key={runtime.id} className="menu-item" role="menuitem" disabled={!agent} onClick={() => { setPlusMenuOpen(false); if (agent) { leavePages(); newSession(agent.id) } }}><RuntimeMark provider={runtime.provider} size={15} />New chat with {runtime.displayName ?? providerBrand(runtime.provider).name}</button> })}
                   <button className="menu-item" role="menuitem" onClick={() => { setPlusMenuOpen(false); void openNewProject() }}><FolderPlus size={15} />New project…</button>
-                  <button className="menu-item" role="menuitem" onClick={() => { setPlusMenuOpen(false); setTasksOpen(true); setSchedulesOpen(false) }}><ListPlus size={15} />New task…</button>
+                  <button className="menu-item" role="menuitem" onClick={() => { setPlusMenuOpen(false); setGroupOpenId(null); setTeamPage(null); setTasksOpen(true); setSchedulesOpen(false) }}><ListPlus size={15} />New task…</button>
                   <button className="menu-item" role="menuitem" onClick={() => { setPlusMenuOpen(false); setImportOpen(true) }}><Download size={15} />Import conversations…</button>
                   <span className="menu-separator" role="separator" />
                   <button className="menu-item" role="menuitem" onClick={() => { setPlusMenuOpen(false); setWorkMode('employees') }}><Users size={15} />Switch to Employees mode</button>
@@ -3765,8 +3768,8 @@ ${fileReferenceText(sentFile)}` : typed
           onShortcuts={experiments.shortcuts ? () => setShortcutsOpen(true) : undefined}
           usageActive={analyticsOpen}
           triggerRef={usageLinkRef}
-          onUsage={() => { setSchedulesOpen(false); setTasksOpen(false); setCompareOpen(false); setAnalyticsOpen(true) }}
-          onSchedules={() => { setAnalyticsOpen(false); setTasksOpen(false); setCompareOpen(false); setSchedulesAgentId(null); setSchedulesOpen(true) }}
+          onUsage={() => { setGroupOpenId(null); setTeamPage(null); setSchedulesOpen(false); setTasksOpen(false); setCompareOpen(false); setAnalyticsOpen(true) }}
+          onSchedules={() => { setGroupOpenId(null); setTeamPage(null); setAnalyticsOpen(false); setTasksOpen(false); setCompareOpen(false); setSchedulesAgentId(null); setSchedulesOpen(true) }}
           onRemote={() => { setSettingsInitialPage('Remote'); setSettingsFocus(null); setSettingsSheet(true) }}
           onBackup={() => { setSettingsInitialPage('Backup'); setSettingsFocus(null); setSettingsSheet(true) }}
           onArchivedBots={() => setArchivedBotsOpen(true)}
@@ -3857,7 +3860,7 @@ ${fileReferenceText(sentFile)}` : typed
 ` : ''}Check on ${row.name}'s work on "${row.topic}" and tell me where it stands.`); requestAnimationFrame(() => composerRef.current?.focus()) }} rows={buildDelegationRows(delegationRun, delegationLedger.records, sessions, agents, delegationApprovals, newestLegacyBySide, Date.now(), delegationQuestions)} onOpen={openSideConversation} /></div>
                 const team = item.kind === 'message' ? teamItem(item.value!, item.id) : null
                 const content = item.kind === 'activity-group'
-                  ? (activityDetails || sideSession || !item.items.every((entry) => isMakingImage(entry)) ? <ActivitySummaryLine group={item} reasoningSession={item === liveGroupItem && connection === 'connected' ? shownSession : null} live={item === liveGroupItem && selectedSession?.state === 'working' ? { label: `${agentName} is working`, step: doingNowStep(selectedSession) } : null} thought={showThinking && item.turnId ? thoughts.get(item.turnId) ?? null : null} onDiff={(path, content) => setDiffViewer({ path, content })} /> : <ImageMakingCards group={item} />)
+                  ? (activityDetails || sideSession || !item.items.every((entry) => isMakingImage(entry)) ? <ActivitySummaryLine group={item} reasoningSession={item === liveGroupItem && connection === 'connected' ? shownSession : null} live={item === liveGroupItem && selectedSession?.state === 'working' ? { label: `${agentName} is working`, step: doingNowStep(selectedSession), activity: turnActivityFor(selectedSession) } : null} thought={showThinking && item.turnId ? thoughts.get(item.turnId) ?? null : null} onDiff={(path, content) => setDiffViewer({ path, content })} /> : <ImageMakingCards group={item} />)
                   : item.kind === 'message'
                     ? (team && experiments.search && !team.props.id ? <div id={`conversation-message-${encodeURIComponent(item.id)}`}>{team}</div> : team) ?? <MessageItem id={`conversation-message-${encodeURIComponent(item.id)}`} message={item.value!} accent={accent} agentName={agentName} avatar={activeSelectedAgent ? <BlobCanvas decorative color={accent} size={36} look={agentLook(activeSelectedAgent)} label={agentName} /> : undefined} showAvatar={!isUserMessage(item.value) && (index === 0 || isPreviousItemNonMessageOrUser(groupedConversationItems, index))} mood={index === lastAgentIndex ? selectedMood : 'idle'} agents={agents} onOpenReference={openSideConversation} sourceSessionId={selectedSession?.id ?? ''} sourceMessages={sessionMessages} onJumpToMessage={jumpToMessage} onContextMenu={item.value?.role === 'user' && !sideSession ? (event) => openUserMessageMenu(event, item.value!) : undefined} onToggleReaction={experiments.messageActions && !sideSession && item.value?.id ? (emoji) => { void toggleMessageReaction(selectedSession.id, String(item.value!.id), emoji).catch(() => setError('Could not save your reaction. Try again.')) } : undefined} onTroubleshoot={managerOf(agents) && activeSelectedAgent && activeSelectedAgent.systemRole !== 'manager' ? (turnId) => void askCeoToTroubleshoot(selectedSession.id, turnId) : undefined} />
                     : <ActivityItem item={item} onDiff={(path, content) => setDiffViewer({ path, content })} runtime={selectedRuntime} onSignedIn={() => void refresh()} onRetry={item === lastStop && !shownNoticeRuns.recovered.has(item.id) ? retryLastStop : undefined} onTroubleshoot={item.activityKind === 'turn' && item.activity?.state !== 'cancelled' && !shownNoticeRuns.recovered.has(item.id) && managerOf(agents) && activeSelectedAgent ? (choice) => void askCeoToTroubleshoot(selectedSession.id, typeof item.activity?.id === 'string' ? item.activity.id : null, choice) : undefined} sessionId={selectedSession.id} ceoConversation={activeSelectedAgent?.systemRole === 'manager'} />
@@ -3897,9 +3900,9 @@ ${fileReferenceText(sentFile)}` : typed
                 : <ApprovalCard permission={activePermission} step={approvalStep} focusOnMount={approvalFocusOnMount} onReply={(choice, options) => answerPermission(activePermission, choice, options)} />)}
               {!sideSession && lastTurnWasPlan && !latestPlanId && <div className="plan-ready-bar" role="status"><span>Plan mode is on. Approve the plan to let {agentName} start building.</span><button type="button" className="primary-button small" onClick={() => void approvePlan()}>Approve &amp; build</button></div>}
               {latestPlan && !planPinned && <TurnPlan plan={latestPlan.plan} stopped={(!turnLive && latestPlan.live) || latestPlan.earlier} earlier={latestPlan.earlier} />}
-              {selectedSession.state === 'starting' && <div className="working-indicator starting"><WorkingMark label={`Starting ${agentName}…`} timer={false} activity="starting" /></div>}
+              {selectedSession.state === 'starting' && <div className="working-indicator starting"><WorkingMark label={`Starting ${agentName}…`} timer={false} activity="starting" turnId={typeof selectedSession.turns?.at(-1)?.id === "string" ? String(selectedSession.turns.at(-1)!.id) : null} /></div>}
               {selectedSession.state === 'working' && !liveGroupItem && <div className="working-indicator"><WorkingMark label={`${agentName} is working`} step={doingNowStep(selectedSession)} activity={turnActivityFor(selectedSession)} turnId={typeof selectedSession.turns?.at(-1)?.id === "string" ? String(selectedSession.turns.at(-1)!.id) : null} /></div>}
-              {waitingDelegation && selectedSession.state !== 'working' && <div className="working-indicator waiting"><WorkingMark label={`Waiting for a free working slot for ${sideAgent?.name ?? agentName}…`} timer={false} activity="waiting" /></div>}
+              {waitingDelegation && selectedSession.state !== 'working' && <div className="working-indicator waiting"><WorkingMark label={`Waiting for a free working slot for ${sideAgent?.name ?? agentName}…`} timer={false} activity="waiting" turnId={typeof selectedSession.turns?.at(-1)?.id === "string" ? String(selectedSession.turns.at(-1)!.id) : null} /></div>}
               </div>
             </div>
           </section>
