@@ -856,7 +856,8 @@ describe('blob roster and editor', () => {
     const view = startApp()
     await view.settle()
     const groups = [...view.host.querySelectorAll('.team-group')].map((group) => group.getAttribute('aria-label'))
-    expect(groups).toEqual(['CEO', 'Employees'])
+    // Groups (14 December 2026) sit under the employees, with an offer to start one when there are none.
+    expect(groups).toEqual(['CEO', 'Employees', 'Groups'])
     // An old team leader is an ordinary bot now.
     const formerLeader = view.host.querySelector('.team-row[data-agent-id="agent-claude"]')!
     expect(formerLeader.getAttribute('aria-label')).toBe('Claude, CTO')

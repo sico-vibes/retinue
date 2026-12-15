@@ -125,7 +125,7 @@ export default defineConfig({
   },
   resolve: {
     alias: [
-      { find: /^\.\.\/tauri$/, replacement: remote('remoteTauri.ts') },
+      { find: /^(\.\.\/)+tauri$/, replacement: remote('remoteTauri.ts') },
       { find: /^\.\.\/desktopIntegrations$/, replacement: remote('remoteDesktopIntegrations.ts') },
       { find: /^\.\/PdfViewer$/, replacement: remote('remotePdfViewer.tsx') },
       // 1 December 2026: the preset profile pictures are 674 kB of the phone

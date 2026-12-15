@@ -189,7 +189,7 @@ export type TeamSidebarActions = {
   onOpenRuntimeSettings: () => void
 }
 
-export function TeamSidebar({ agents, projects, sessions, runtimes, runtimeLogos = false, sidebarModel = false, botLock = false, connected, now, pinnedIds, unreadSessionIds, approvalSessionIds, selectedAgentId, onOpenSearch, actions, banner, machines, proDevices, navigationRef, onOpenSubbot, selectedSessionId, onOpenConversation, onStartInProject, canCreate = true, onOpenTeam, teamOpen = false, onHire, onAskCeo, remoteCount = 0 }: {
+export function TeamSidebar({ agents, projects, sessions, runtimes, runtimeLogos = false, sidebarModel = false, botLock = false, connected, now, pinnedIds, unreadSessionIds, approvalSessionIds, selectedAgentId, onOpenSearch, actions, banner, machines, groupsSection, proDevices, navigationRef, onOpenSubbot, selectedSessionId, onOpenConversation, onStartInProject, canCreate = true, onOpenTeam, teamOpen = false, onHire, onAskCeo, remoteCount = 0 }: {
   /** Local | Remote sidebar: how many linked devices the Remote side lists. */
   remoteCount?: number
   /** Opens the Team page: the hiring list (or who works where). */
@@ -209,6 +209,8 @@ export function TeamSidebar({ agents, projects, sessions, runtimes, runtimeLogos
   selectedSessionId?: string | null
   /** Phase 4: other machines' bots, under their names. */
   machines?: ReactNode
+  /** Groups (14 December 2026): the Groups section, under the employees. */
+  groupsSection?: ReactNode
   /** Professional mode: the same machines as data, so the sidebar can draw them as chat rows. */
   proDevices?: ProDevices
   /** A card shown between the search box and the bots (Manager setup). */
@@ -487,6 +489,7 @@ export function TeamSidebar({ agents, projects, sessions, runtimes, runtimeLogos
       </section>}
       {!remoteView && agents.filter((agent) => !agent.archived).length === 0 && <EmptyState icon={Users}>No {nouns} yet. Create one to start chatting.</EmptyState>}
       {!projectsView && !remoteView && <button type="button" className="team-hidden-toggle" data-place="hire" aria-pressed={teamOpen} onClick={() => onOpenTeam ? onOpenTeam('hire') : actions.onCreate(null)}><Plus size={13} aria-hidden="true" />Hire an employee</button>}
+      {!projectsView && !remoteView && groupsSection}
       </div>
       {placeSwitch ? remoteView && (machines ?? <EmptyState icon={MonitorSmartphone} title="No other devices">Pair a computer in Settings, Machines, or a phone in Settings, Remote.</EmptyState>) : machines}
       {hiddenCount > 0 && !remoteView && <button type="button" className="team-hidden-toggle" onClick={() => setShowHidden((value) => !value)}>{showHidden ? <EyeOff size={13} /> : <Eye size={13} />}{showHidden ? `Hide hidden ${nouns}` : `Show ${hiddenCount} hidden ${noun}${hiddenCount === 1 ? '' : 's'}`}</button>}
