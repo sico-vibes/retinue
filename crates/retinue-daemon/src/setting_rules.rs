@@ -54,6 +54,14 @@ pub(crate) fn validate_setting(k: &str, value: &Value) -> Result<Value, Dispatch
     // 10 December 2026: an installed font is stored as its family name, so a bundled id and a family both pass.
     if matches!(k, "appearance.font" | "appearance.monoFont" | "appearance.headingFont") && !value.as_str().is_some_and(retinue_storage::valid_font_setting) { return Err(derr("invalid_argument", "appearance.font, appearance.monoFont and appearance.headingFont must be empty, a bundled font id, or an installed font family name (maximum 80 characters)", StatusCode::BAD_REQUEST)); }
     if k == "appearance.accent" && !value.as_str().is_some_and(|v| v.is_empty() || is_accent_hex(v)) { return Err(derr("invalid_argument", "appearance.accent must be empty or a #rrggbb hex colour", StatusCode::BAD_REQUEST)); }
+    // 15 December 2026: the pool of loaders "Random each prompt" draws from. The
+    // ten loaders before 14 December are retired, and a pool that still names one
+    // drops it rather than refusing the owner's whole choice; a pool with nothing
+    // known left means every loader, as the window reads it. The window's
+    // `ids.ts` and storage's `THINKING_LOADER_IDS` hold the same fourteen ids.
+    if k == "appearance.thinkingLoaderPool" {
+        return retinue_storage::clean_thinking_loader_pool(value).ok_or_else(|| derr("invalid_argument", "appearance.thinkingLoaderPool must be a list of thinking loader ids", StatusCode::BAD_REQUEST));
+    }
     if k == "diagnostics.logLevel" && !value.as_str().is_some_and(|v| ["info", "debug"].contains(&v)) { return Err(derr("invalid_argument", "diagnostics.logLevel must be info or debug", StatusCode::BAD_REQUEST)); }
     let mut stored = value.clone();
     if k == "appearance.accent" { stored = json!(value.as_str().unwrap_or("").to_ascii_lowercase()); }
@@ -214,6 +222,32 @@ mod tests {
         validate_setting("notifications.mutedProjects", &json!({})).unwrap();
         for bad in [json!(["project-a"]), json!({"project-a": "soon"}), json!({"project-a": 3}), json!({"": "always"}), json!(true)] {
             assert!(validate_setting("notifications.mutedProjects", &bad).is_err(), "{bad} should be refused");
+        }
+    }
+
+    #[test]
+    fn the_thinking_loader_pool_drops_retired_ids_rather_than_refusing_the_choice() {
+        // The fourteen current ids pass through unchanged, in the window's order.
+        assert_eq!(
+            validate_setting("appearance.thinkingLoaderPool", &json!(["shape-shift", "grid", "liquid"])).unwrap(),
+            json!(["liquid", "grid", "shape-shift"]),
+        );
+        // A pool saved before 14 December keeps what this build draws; `breathe`
+        // and `pulse` are two of the ten retired loaders.
+        assert_eq!(
+            validate_setting("appearance.thinkingLoaderPool", &json!(["pulse", "morph-ring", "breathe"])).unwrap(),
+            json!(["morph-ring"]),
+            "a retired id is dropped, not refused whole",
+        );
+        // A pool with nothing known left means every loader, as the window reads it.
+        assert_eq!(
+            validate_setting("appearance.thinkingLoaderPool", &json!(["pulse", "engine-room"])).unwrap(),
+            json!(retinue_storage::THINKING_LOADER_IDS),
+        );
+        // A value that is not a list at all is refused, because it cannot be cleaned.
+        for bad in [json!("liquid"), json!(7), json!(null)] {
+            let refused = validate_setting("appearance.thinkingLoaderPool", &bad).unwrap_err();
+            assert_eq!(refused.1.code, "invalid_argument", "{bad}");
         }
     }
 

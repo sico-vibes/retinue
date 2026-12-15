@@ -146,18 +146,32 @@ fn runtime_row<'a>(runtimes: &'a [Value], id: Option<&str>) -> Option<&'a Value>
 }
 
 /// The provider and model a conversation ran on, the same key the model ledger
-/// uses, so the report's ledger line and the health check cannot disagree.
-fn session_key(st: &AppState, session: &Value) -> Option<(String, String)> {
-    let id = session["id"].as_str()?;
-    crate::model_health::session_key(st, id).or_else(|| {
-        let provider = session["provider"].as_str().map(str::to_owned)?;
-        let model = session["contextModel"]
-            .as_str()
-            .filter(|model| !model.is_empty())
-            .map(str::to_owned)
-            .or_else(|| session["modelLock"]["model"].as_str().map(str::to_owned))?;
-        Some((provider, model))
-    })
+/// uses, so the report's ledger line and the health check cannot disagree. A
+/// conversation on the provider's default model has no model to name: it is
+/// `default`, which matches the same provider the way the CEO's own default does.
+/// The provider is taken from the conversation, or from the runtime row when the
+/// stored conversation names none, so a missing model never hides the provider.
+async fn session_key(st: &AppState, session: &Value) -> Option<(String, String)> {
+    if let Some(id) = session["id"].as_str().filter(|id| !id.is_empty()) {
+        if let Some(key) = crate::model_health::session_key(st, id) {
+            return Some(key);
+        }
+    }
+    let provider = match session["provider"].as_str().map(str::trim).filter(|provider| !provider.is_empty()) {
+        Some(provider) => provider.to_owned(),
+        None => {
+            let runtime_id = session["runtimeId"].as_str()?;
+            let runtimes = st.runtimes.read().await;
+            runtimes.iter().find(|row| row["id"].as_str() == Some(runtime_id))?["provider"].as_str().map(str::to_owned)?
+        }
+    };
+    let model = session["contextModel"]
+        .as_str()
+        .filter(|model| !model.is_empty())
+        .map(str::to_owned)
+        .or_else(|| session["modelLock"]["model"].as_str().map(str::to_owned))
+        .unwrap_or_else(|| "default".into());
+    Some((provider, model))
 }
 
 fn model_label(session: &Value, agent: &Value) -> String {
@@ -236,10 +250,14 @@ pub(crate) async fn health(st: &AppState, manager: &Value, failing_session: &Val
                 .and_then(|row| row["modelLock"]["model"].as_str().map(str::to_owned))
         })
         .unwrap_or_else(|| "default".into());
-    let failing = session_key(st, failing_session);
+    let failing = session_key(st, failing_session).await;
     let mut reasons: Vec<&'static str> = Vec::new();
     if let Some((failing_provider, failing_model)) = &failing {
-        if *failing_provider == provider && (ceo_model == "default" || *failing_model == ceo_model)
+        // A missing model is the provider's default: which model the provider
+        // picked is unknown, so it may be the CEO's, and the CEO is not offered
+        // as the troubleshooter for its own failure.
+        if *failing_provider == provider
+            && (ceo_model == "default" || failing_model == "default" || *failing_model == ceo_model)
         {
             reasons.push("same_provider");
         }
@@ -277,6 +295,14 @@ pub(crate) async fn health(st: &AppState, manager: &Value, failing_session: &Val
         "healthy": reasons.is_empty(),
         "reasons": reasons,
     })
+}
+
+/// The alternative a health answer may offer. With no known failing provider
+/// there is no agent: an "unknown" fallback would share no provider with any
+/// runtime, so `alternative` could recommend the very provider that failed.
+pub(crate) async fn alternative_for(st: &AppState, failing_provider: Option<&str>, ceo_runtime_id: &str, ceo_version: &str) -> Option<Value> {
+    let failing_provider = failing_provider?;
+    alternative(st, failing_provider, ceo_runtime_id, ceo_version).await
 }
 
 /// §3.2: the healthiest other coding agent, from `st.runtimes` where the agent
@@ -402,12 +428,7 @@ fn remediation(reason: &str) -> &'static str {
 /// carries the report in `data.report` so the window can open the CEO's own
 /// conversation with it pre-filled (§3.2 option 3). Nothing is created here.
 async fn ceo_refusal(st: &AppState, session: &Value, turn: &Value, ceo: &Value) -> DispatchError {
-    let failing_key = session_key(st, session);
-    let failing_provider = session["provider"]
-        .as_str()
-        .map(str::to_owned)
-        .or_else(|| failing_key.as_ref().map(|(provider, _)| provider.clone()))
-        .unwrap_or_else(|| "unknown".into());
+    let failing_provider = session_key(st, session).await.map(|(provider, _)| provider);
     let ceo_runtime = st.runtimes.read().await.clone();
     let ceo_runtime_id = ceo["agentId"]
         .as_str()
@@ -417,7 +438,7 @@ async fn ceo_refusal(st: &AppState, session: &Value, turn: &Value, ceo: &Value) 
     let ceo_version = runtime_row(&ceo_runtime, Some(&ceo_runtime_id))
         .and_then(|row| row["version"].as_str())
         .unwrap_or("");
-    let alternative = alternative(st, &failing_provider, &ceo_runtime_id, ceo_version).await;
+    let alternative = alternative_for(st, failing_provider.as_deref(), &ceo_runtime_id, ceo_version).await;
     let reasons: Vec<&str> = ceo["reasons"]
         .as_array()
         .map(|rows| rows.iter().filter_map(Value::as_str).collect())
@@ -947,8 +968,9 @@ pub(crate) async fn error_block(st: &AppState, session: &Value, turn: &Value) ->
         &mut lines,
         "app",
         format!(
-            "Retinue {} · Windows {}",
+            "Retinue {} · {} {}",
             env!("CARGO_PKG_VERSION"),
+            crate::machines::platform_label(),
             crate::diagnostics::os_version()
         ),
     );
@@ -1051,17 +1073,15 @@ pub(crate) async fn health_rpc(st: &AppState, p: &Value) -> Result<Value, Dispat
         pick_turn(&session, Some(wanted))?;
     }
     let ceo = health(st, &manager, &session).await;
-    let failing = session_key(st, &session);
-    let failing_provider = failing
-        .as_ref()
-        .map(|(provider, _)| provider.clone())
-        .unwrap_or_else(|| "unknown".into());
+    let failing_provider = session_key(st, &session).await.map(|(provider, _)| provider);
     let ceo_runtime = st.runtimes.read().await.clone();
     let ceo_runtime_id = manager["runtimeId"].as_str().unwrap_or("");
     let ceo_version = runtime_row(&ceo_runtime, Some(ceo_runtime_id))
         .and_then(|row| row["version"].as_str())
         .unwrap_or("");
-    let alternative = alternative(st, &failing_provider, ceo_runtime_id, ceo_version).await;
+    // Never fall back to "unknown": `alternative` would then see no provider in
+    // common with it and could recommend the very provider that failed.
+    let alternative = alternative_for(st, failing_provider.as_deref(), ceo_runtime_id, ceo_version).await;
     Ok(json!({"ceo": ceo, "alternative": alternative}))
 }
 

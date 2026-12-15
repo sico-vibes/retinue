@@ -69,7 +69,9 @@ fn one_line(text: &str) -> String {
 async fn body(st: &AppState) -> String {
     let mut lines: Vec<String> = vec!["## What happened".into(), String::new(), String::new(), "## Version".into(), String::new()];
     lines.push(format!("- Retinue {}", env!("CARGO_PKG_VERSION")));
-    lines.push(format!("- Windows {}", crate::diagnostics::os_version()));
+    // 15 December 2026: the real OS, not "Windows" on every build (the same nit
+    // `troubleshoot::error_block` had).
+    lines.push(format!("- {} {}", crate::machines::platform_label(), crate::diagnostics::os_version()));
     lines.push(String::new());
     lines.push("## Coding agents".into());
     lines.push(String::new());

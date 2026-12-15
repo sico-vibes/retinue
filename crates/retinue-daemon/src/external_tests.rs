@@ -2203,6 +2203,9 @@ fn setting_values(spec: &crate::setting_catalog::Spec) -> (Value, Value) {
         "appearance.themePack" => (json!(""), json!("test-theme")),
         "appearance.themes" => (json!([]), json!([{"format": "retinue-theme", "version": 1, "id": "test-theme", "name": "Test", "tokens": {}}])),
         "appearance.thinkingLoaders" => (json!("follow"), json!("off")),
+        // 15 December 2026: the pool is stored in the window's order, and a
+        // retired or unknown id is dropped rather than refused.
+        "appearance.thinkingLoaderPool" => (json!(["grid", "liquid"]), json!(["shape-shift"])),
         "companion.pinnedBlobs" => (json!([]), json!(["bot-1"])),
         "companion.positions" => (json!({}), json!({"Display":{"x":10,"y":20}})),
         "editorArgs" => (json!([]), json!(["{file}"])),
@@ -2238,6 +2241,7 @@ fn expected_stored(key: &str, value: &Value) -> Value {
             json!(parsed.to_string())
         }
         "profile.about" => json!(value.as_str().unwrap_or("").trim()),
+        "appearance.thinkingLoaderPool" => retinue_storage::clean_thinking_loader_pool(value).unwrap_or_else(|| value.clone()),
         _ => value.clone(),
     }
 }

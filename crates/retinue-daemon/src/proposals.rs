@@ -1005,8 +1005,32 @@ async fn merge_task_copy(st: &AppState, payload: &Value) -> Result<MergedTask, M
 /// checkout (fast-forward or a merge commit, never forced), then remove the copy
 /// and branch. A dirty or mis-branched main checkout, or a conflict, leaves the
 /// proposal pending so the owner can fix it and approve again.
+/// The Manager for an approved merge, or the group member whose own copy this is.
+/// A group runs its members at Auto, so the card is always decided by the owner
+/// at the desktop, exactly as a CEO task's merge is; every other merge still
+/// needs a CEO conversation. The group copy must be the conversation's own: the
+/// card names the same conversation it was raised from, and only a live group
+/// conversation may use it.
+pub(crate) fn merge_manager(st: &AppState, session_id: &str, payload: &Value) -> Result<Value, String> {
+    match manager_of_session(st, session_id) {
+        Ok(manager) => Ok(manager),
+        Err(refusal) => {
+            let row = st.db.session_brief(session_id).ok();
+            let own_copy = payload["conversation"].as_str() == Some(session_id);
+            let group_conversation = row.as_ref().is_some_and(|row| row["link"]["kind"] == "group" && row["archived"] != true);
+            if !own_copy || !group_conversation {
+                return Err(refusal);
+            }
+            let Some(agent_id) = row.as_ref().and_then(|row| row["agentId"].as_str().filter(|id| !id.is_empty())) else {
+                return Err(refusal);
+            };
+            st.db.agent_get(agent_id).map_err(|_| "Your bot is no longer available.".to_owned())
+        }
+    }
+}
+
 async fn apply_merge(st: &AppState, session_id: &str, payload: &Value) -> Result<(Value, String), DispatchError> {
-    manager_of_session(st, session_id).map_err(invalid)?;
+    merge_manager(st, session_id, payload).map_err(invalid)?;
     let payload = validate_merge(payload).map_err(invalid)?;
     let repo = PathBuf::from(payload["repo"].as_str().unwrap_or(""));
     let worktree = PathBuf::from(payload["worktree"].as_str().unwrap_or(""));
@@ -1179,7 +1203,9 @@ pub(crate) async fn after_task_turn(st: &AppState, session_id: &str, outcome: &s
     // on, the merge an approved card runs is tried at once, so a clean task
     // finishes without a card. Nothing is pushed. On any failure the card below
     // still offers the merge, with the detail saying why it could not.
-    let auto_merge_error = if auto_merge_on(st, &repo) {
+    // A group member's task copy always raises the card: a group runs its members
+    // at Auto, and the group's work stays the owner's to land.
+    let auto_merge_error = if link["kind"] != "group" && auto_merge_on(st, &repo) {
         match merge_task_copy(st, &payload).await {
             Ok(merged) => {
                 let (gone, merged_repo, merged_worktree) = (merged.gone, merged.repo, merged.worktree);

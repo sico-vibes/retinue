@@ -94,6 +94,8 @@ const TEXT_SIZES: &[&str] = &["small", "default", "large", "larger"];
 const DENSITIES: &[&str] = &["compact", "default", "roomy"];
 const SEND_SHORTCUTS: &[&str] = &["enter", "ctrl+enter", "shift+enter"];
 const BUSY_SEND: &[&str] = &["steer", "queue"];
+/// The thinking loader modes (owner, 11 December 2026): follow, random or off.
+const THINKING_LOADER_MODES: &[&str] = &["follow", "random", "off"];
 const START_POSITIONS: &[&str] = &["launch", "last"];
 const WALLPAPERS: &[&str] = &["lake", "dusk", "bloom", "sand", "custom"];
 const GLASS: &[&str] = &["solid", "balanced", "clear"];
@@ -120,7 +122,8 @@ static SPECS: &[Spec] = &[
     Spec { key: "appearance.theme", page: "Appearance", description: "Light, dark, or follow the system.", kind: Kind::Choice(THEMES) },
     Spec { key: "appearance.themePack", page: "Appearance", description: "The id of the installed theme that is applied, or empty for the look alone.", kind: Kind::Text { max: 40, allow_empty: true } },
     Spec { key: "appearance.themes", page: "Appearance", description: "The installed `retinue-theme` packages, as data (12 at most, 512 KB in all).", kind: Kind::List },
-    Spec { key: "appearance.thinkingLoaders", page: "Appearance", description: "The thinking loader style.", kind: Kind::Text { max: 20, allow_empty: true } },
+    Spec { key: "appearance.thinkingLoaderPool", page: "Appearance", description: "Which of the fourteen thinking loaders \"Random each prompt\" draws from, in the window's order; a retired id is dropped.", kind: Kind::List },
+    Spec { key: "appearance.thinkingLoaders", page: "Appearance", description: "The thinking loader style: follow the agent, a random one each prompt, or off.", kind: Kind::Choice(THINKING_LOADER_MODES) },
     Spec { key: "appearance.wallpaper", page: "Appearance", description: "The retired Haze wallpaper: lake, dusk, bloom, sand or custom.", kind: Kind::Choice(WALLPAPERS) },
     // General
     Spec { key: "concurrency.botsAtOnce", page: "General", description: "How many employee conversations run at once.", kind: Kind::Int { min: 1, max: 16 } },
@@ -276,6 +279,19 @@ mod tests {
                 _ => panic!("{key} must be a choice"),
             }
         }
+    }
+
+    #[test]
+    fn the_thinking_loader_settings_name_their_choices() {
+        // 15 December 2026: an agent can find the mode and the pool, and the mode
+        // is one of the three the window offers rather than free text.
+        let loaders = specs().iter().find(|spec| spec.key == "appearance.thinkingLoaders").expect("appearance.thinkingLoaders is in the catalogue");
+        match loaders.kind {
+            Kind::Choice(choices) => assert_eq!(choices, &["follow", "random", "off"]),
+            _ => panic!("appearance.thinkingLoaders must be a choice"),
+        }
+        let pool = specs().iter().find(|spec| spec.key == "appearance.thinkingLoaderPool").expect("appearance.thinkingLoaderPool is in the catalogue");
+        assert_eq!(pool.kind.label(), "array");
     }
 
     #[test]
