@@ -60,7 +60,7 @@ export default defineConfig({
   resolve: {
     alias: [
       ...lucideAliases,
-      { find: /^\.\.\/tauri$/, replacement: web('webTauri.ts') },
+      { find: /^(\.\.\/)+tauri$/, replacement: web('webTauri.ts') },
       { find: /^\.\/tauri$/, replacement: web('webTauri.ts') },
       { find: /^\.\.\/desktopIntegrations$/, replacement: web('webDesktopIntegrations.ts') },
       { find: /^\.\/desktopIntegrations$/, replacement: web('webDesktopIntegrations.ts') },

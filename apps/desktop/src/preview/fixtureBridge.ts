@@ -18,6 +18,7 @@ import { SESSION_PAGE_LIMIT } from '../ui/sessionPaging'
 // value below is a visual fixture, not product data.
 import { DEPARTMENTS, PRESETS } from '../team/presets'
 import { handleFixtureTaskRpc } from './fixtureTasks'
+import { handleFixtureGroupRpc } from './fixtureGroups'
 import { EXPERIMENTS } from '../ui/experiments'
 import type { HealthCheck } from '../ui/HealthPage'
 import { recordUnknownRpc } from './demoDiagnostics'
@@ -1969,6 +1970,7 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     return { reactions: message.reactions, selected } as T
   }
   if (typeof method === 'string' && method.startsWith('task.')) return handleFixtureTaskRpc(method, params, notifyFixtureDaemon, rpcError) as T
+  if (typeof method === 'string' && method.startsWith('group.')) return handleFixtureGroupRpc(method, params, notifyFixtureDaemon, rpcError, { agents: () => agents, projects: () => projects, sessionOf: (agentId) => sessions.find((session) => session.agentId === agentId)?.id ?? null }) as T
   if (typeof method === 'string' && method.startsWith('automation.')) {
     const find = () => fixtureAutomations.find((item) => item.id === params.id)
     const publish = (item: Record<string, unknown>) => notifyFixtureDaemon('automation.changed', { automation: { ...item } })

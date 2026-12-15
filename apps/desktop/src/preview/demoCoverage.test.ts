@@ -151,7 +151,7 @@ describe('preview demo coverage', () => {
 
   const paths = [...productionSources('ui'), ...productionSources('remote'), 'tauri.ts']
   const fixtureMethods = new Set<string>()
-  const fixturePaths = ['preview/fixtureBridge.ts', 'preview/fixtureTasks.ts', 'preview/remoteFixture.ts', 'preview/fixtureSuggestions.ts']
+  const fixturePaths = ['preview/fixtureBridge.ts', 'preview/fixtureTasks.ts', 'preview/fixtureGroups.ts', 'preview/remoteFixture.ts', 'preview/fixtureSuggestions.ts']
   const methodName = /^[a-z][\w-]*(?:\.[a-z][\w-]*)+$/i
   const knownUiMethods = new Set<string>()
 

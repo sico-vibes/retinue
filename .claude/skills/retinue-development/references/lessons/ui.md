@@ -4,6 +4,13 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-14 · UI · Groups window: a page below `src/ui` needs every build's tauri alias
+
+- **Symptom:** the group page said "The local Retinue daemon is available only in the desktop app." in the preview. **Root cause:** `ui/groups/useGroups.ts` imports `../../tauri`, and the preview, web and remote builds swapped the module only for the exact specifier `../tauri` (`vite.preview.config.ts`, `vite.web.config.ts`, `vite.remote.config.ts`). **Fix:** the aliases match `^(\.\.\/)+tauri$`. A Vite config change needs the preview server restarted.
+- **A page inside the main pane is not a second `conversation-pane`.** The app already wraps the page slot in one (a flex column); a nested `.conversation-pane` did not stretch, so the composer sat under the last message. The page root is its own class with `flex: 1`.
+- **Leaving a page is two paths:** `leavePages()`/`closePages()` for the sidebar's places, and `selectAgent`/`selectConversation` for an employee or a conversation. A new page state (`groupOpenId`) is cleared in all four, not in an effect on `selectedSessionId` (the preview's `?open=` would be undone by the first selection).
+- **Demo coverage reads fixture files by name:** a new fixture module goes into `fixturePaths` in `preview/demoCoverage.test.ts`, or every `group.*` call counts as missing.
+
 ## 2026-12-14 · UI · Every icon in every pack: meanings, shorter forms and a sibling pack
 
 - **Symptom:** in Phosphor, Tabler or Kubai many icons stayed Lucide (the owner: "some icons are missing"). **Root cause:** `ui/icons/generate.mjs` matched a Lucide name only to a hand-written synonym or the same name, so Phosphor drew 165 of 286 and Tabler 177. The committed maps were also stale on main (`--check` failed), because new icon imports had landed without regenerating.
