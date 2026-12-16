@@ -56,6 +56,7 @@ function seed(context: Context) {
   const design = make(context, 'Design', project, members, lead, 70)
   post(design.id, { authorKind: 'owner', text: 'The conversation list feels crowded. What would you change first?', createdAt: iso(60) })
   if (lead) post(design.id, { authorKind: 'agent', agentId: lead, agentName: design.members[0]!.name, text: REPLIES[0]!, memberSessionId: context.sessionOf(lead), createdAt: iso(59) })
+  if (flags.has('group-failed') && members[1]) post(design.id, { authorKind: 'system', text: `${design.members[1]!.name}'s turn failed: The provider stopped making progress before the turn completed.`, memberSessionId: context.sessionOf(members[1]), turnId: 'turn-failed', createdAt: iso(58) })
   make(context, 'Release', project, members.slice(-2), members.at(-1)!, 300)
 }
 

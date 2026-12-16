@@ -347,6 +347,8 @@ export const demoEntries: readonly DemoEntry[] = [
   demo('side-conversation-dismiss', 'Conversations', 'A failed side conversation: Dismiss from its menu (issue #16)', '/?no-intro&clean&idle&session=session-team-leader&agent=agent-codex&side-failed', [tap('.convo-row[data-session-id="session-team-leader"] .convo-twisty'), { contextmenu: '.convo-row[data-session-id="session-team-side-failed"]' }]),
   demo('side-conversation-clear-finished', 'Conversations', 'Clear finished side conversations from the parent (issue #16)', '/?no-intro&clean&idle&session=session-team-leader&agent=agent-codex&side-failed', [tap('.convo-row[data-session-id="session-team-leader"] .convo-action')]),
   demo('group-thread', 'Groups', 'A group thread: send @everyone and watch members answer', '/?no-intro&clean&open=group'),
+  demo('group-turn-failed', 'Groups', "A member's turn failed: the thread says so, with Open conversation", '/?no-intro&clean&group-failed&open=group'),
+  demo('group-turn-card', 'Groups', "A member's conversation shows what the group asked, with Open group", '/?no-intro&clean&scene=group-turn'),
   demo('group-no-lead', 'Groups', 'A group with no lead asks you to choose one', '/?no-intro&clean&group-no-lead&open=group'),
   demo('group-new', 'Groups', 'New group: name, project, members and lead', '/?no-intro&clean&open=new-group'),
   demo('groups-empty', 'Groups', 'No groups yet: the sidebar offers to start one', '/?no-intro&clean&groups=none'),

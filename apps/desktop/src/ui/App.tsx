@@ -188,6 +188,7 @@ import { hydrateMotion } from './motionPrefs'
 import { hydrateThinkingLoaderPool, hydrateThinkingLoaders } from './thinkingPrefs'
 import { formatBytes, messageOf } from './appText'
 import { GroupView } from './groups/GroupView'
+import { GroupTurnCard } from './groups/GroupTurnCard'
 import { CreateGroupDialog, GroupsSection } from './groups/GroupsSection'
 import { useGroups } from './groups/useGroups'
 
@@ -2475,6 +2476,9 @@ export function App() {
       const name = created?.name ?? (typeof (message.meta as { name?: unknown }).name === 'string' ? String((message.meta as { name?: unknown }).name) : 'Teammate')
       const detail = [created?.role?.trim(), created?.projectId ? projects.find((project) => project.id === created.projectId)?.name : null].filter(Boolean).join(' · ')
       return <CreatedBotChip key={key} agent={created} name={name} detail={detail || undefined} onOpen={created && !created.archived ? () => openBlobConversation(created.id) : undefined} />
+    }
+    if (role === 'user' && meta?.kind === 'group_turn') {
+      return <GroupTurnCard key={key} id={`conversation-message-${encodeURIComponent(key)}`} meta={message.meta as Record<string, unknown>} prompt={text} onOpenLink={(url) => void openSafeLink(url)} onOpenGroup={(groupId) => { leavePages(); setGroupOpenId(groupId) }} />
     }
     if (role === 'user' && meta?.kind === 'blob_message') {
       const from = agents.find((agent) => agent.id === meta.fromAgentId)

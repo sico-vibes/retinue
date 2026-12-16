@@ -501,8 +501,9 @@ pub(crate) fn answer_started(st: &AppState, delegation_id: &str, turn_id: &str, 
 /// Whether this failed turn is about to be retried automatically. The retry hook
 /// records its decision in the turn's data, possibly after this hook has run, so
 /// while automatic retry is on an undecided turn is waited for (bounded) rather
-/// than reported failed too early.
-async fn retry_scheduled(st: &AppState, turn: Option<&str>) -> bool {
+/// than reported failed too early. Shared by the group failure notice, which also
+/// waits for a retry instead of posting the failure early.
+pub(crate) async fn retry_scheduled(st: &AppState, turn: Option<&str>) -> bool {
     let Some(turn) = turn else { return false };
     let decision = |data: &Value| data["retryDecision"]["decision"].as_str().map(str::to_owned);
     let mut current = decision(&st.db.turn_data(turn).unwrap_or(Value::Null));

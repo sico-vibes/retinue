@@ -3,6 +3,9 @@
 /* Faces */
 .group-face { display: inline-grid; place-items: center; flex: none; overflow: hidden; border-radius: 999px; background: var(--surface-raised); }
 .group-face.ring { box-shadow: 0 0 0 2px var(--surface-app); }
+/* No coding-agent logo on a face inside Groups (owner, 16 December 2026): the faces are small and stacked, and the
+   corner logo was clipped by the round face. */
+.group-face .profile-photo-badge { display: none; }
 .group-face.empty { background: var(--surface-hover); }
 .group-faces { display: inline-flex; align-items: center; }
 .group-faces-item { position: relative; display: inline-flex; margin-left: -6px; }
@@ -57,6 +60,8 @@
 .group-owner { display: flex; justify-content: flex-end; }
 .group-owner-bubble { max-width: 75%; padding: 9px 13px; border-radius: var(--corner); background: var(--surface-selected); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .group-mention { padding: 0 3px; border-radius: calc(var(--corner) * .4); background: color-mix(in srgb, var(--accent, #7a6cf0) 22%, transparent); color: var(--text-1); font-weight: 600; }
+.group-failure { align-self: center; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; max-width: 80%; padding: 7px 12px; border: 1px solid color-mix(in srgb, var(--status-danger, #e5484d) 40%, var(--line)); border-radius: var(--corner); color: var(--text-1); font-size: var(--fs-xs); }
+.group-failure > svg { flex: none; color: var(--status-danger, #e5484d); }
 .group-system { align-self: center; max-width: 80%; color: var(--text-3); font-size: var(--fs-xs); text-align: center; }
 .group-reply { display: flex; align-items: flex-start; gap: 10px; }
 .group-reply-body { flex: 1; min-width: 0; }
@@ -124,3 +129,11 @@
 .group-add-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 4px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--text-1); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
 .group-add-chip:hover { background: var(--surface-hover); }
 @media (max-width: 760px) { .group-form-grid { grid-template-columns: 1fr; } }
+
+/* A group turn in the member's own conversation: the question asked, not the composed prompt. */
+.group-turn-card { align-self: flex-end; display: grid; gap: 6px; max-width: min(560px, 90%); padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--corner); background: var(--surface-raised); }
+.group-turn-card header { display: flex; align-items: center; gap: 6px; color: var(--text-3); font-size: var(--fs-xs); }
+.group-turn-card header .group-link { margin-left: auto; padding-left: 12px; }
+.group-turn-text { color: var(--text-1); line-height: 1.55; overflow-wrap: anywhere; }
+.group-turn-text .safe-markdown > :first-child { margin-top: 0; }
+.group-turn-text .safe-markdown > :last-child { margin-bottom: 0; }

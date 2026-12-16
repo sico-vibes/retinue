@@ -4,6 +4,13 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-16 · CSS · A stray bracket drops the whole declaration, silently
+
+- **Symptom:** the sidebar Local/Remote switch (and cards on Team, Skills, Machines, OpenUI) had square corners.
+- **Cause:** `border-radius: var(--corner));` in 40 places across 12 stylesheets. The browser discards the declaration; nothing warns.
+- **Fix:** removed the extra bracket; `ui/cssParens.test.ts` fails on any declaration whose brackets do not pair.
+- **Avoid:** after a search-and-replace over CSS values, run that test.
+
 ## 2026-12-15 · UI · Wolfie's 0.3.0 audit: every page opener leaves the group page, and a new card kind needs its renderer
 
 - **Symptoms (frontend half of the audit):**

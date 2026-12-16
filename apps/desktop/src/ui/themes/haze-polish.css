@@ -33,10 +33,10 @@
 }
 
 /* Other machines in Haze: no outlines, plates like the rest of the shell. */
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .machine-pane { background: var(--z-page); border-radius: var(--corner)); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .machine-pane :is(.machine-view-list, .machine-transcript, .machine-owner-bar) { border: 0; background: var(--z-surface); border-radius: var(--corner)); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .machine-pane .machine-composer { border: 0; background: var(--z-surface); border-radius: var(--corner)); box-shadow: var(--z-shine-top); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .machine-message.user > div { background: color-mix(in srgb, var(--text-1) 8%, transparent); border-radius: var(--corner)); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .machine-pane { background: var(--z-page); border-radius: var(--corner); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .machine-pane :is(.machine-view-list, .machine-transcript, .machine-owner-bar) { border: 0; background: var(--z-surface); border-radius: var(--corner); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .machine-pane .machine-composer { border: 0; background: var(--z-surface); border-radius: var(--corner); box-shadow: var(--z-shine-top); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .machine-message.user > div { background: color-mix(in srgb, var(--text-1) 8%, transparent); border-radius: var(--corner); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .machine-bot-row { border-radius: var(--corner); }
 
 /* Usage in Haze (23 November 2026): provider cards, two-line limit rows with full-width bars, bars that grow in. */

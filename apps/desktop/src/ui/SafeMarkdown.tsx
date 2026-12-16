@@ -220,13 +220,13 @@ function SafeLink({ url, text, onOpenLink }: { url: string; text: string; onOpen
 }
 
 export function SafeMarkdown({ text, onOpenLink }: { text: string; onOpenLink: (url: string) => void }) {
-  const inline = (value: string, keyPrefix: string) => tokenizeInlineMarkdown(value).map((token, index) => {
+  const inline = (value: string, keyPrefix: string): ReactNode => tokenizeInlineMarkdown(value).map((token, index) => {
     const key = `${keyPrefix}-${index}`
     if (token.kind === 'code') return <code key={key}>{token.text}</code>
-    if (token.kind === 'mark') return <mark key={key} className="reply-mark">{token.text}</mark>
+    if (token.kind === 'mark') return <mark key={key} className="reply-mark">{inline(token.text, key)}</mark>
     if (token.kind === 'icon') return <ReplyIcon key={key} name={token.text} />
-    if (token.kind === 'strong') return <strong key={key}>{token.text}</strong>
-    if (token.kind === 'em') return <em key={key}>{token.text}</em>
+    if (token.kind === 'strong') return <strong key={key}>{inline(token.text, key)}</strong>
+    if (token.kind === 'em') return <em key={key}>{inline(token.text, key)}</em>
     if (token.kind === 'link') return <SafeLink key={key} url={token.url!} text={token.text} onOpenLink={onOpenLink} />
     if (token.kind === 'file') return <FileLink key={key} path={token.url!} text={token.text} />
     return <span key={key}>{token.text}</span>
@@ -249,13 +249,13 @@ export function SafeMarkdown({ text, onOpenLink }: { text: string; onOpenLink: (
 }
 
 /** Inline-only Markdown for mixed text such as a chat message with @mentions. */
-export function SafeMarkdownInline({ text, onOpenLink }: { text: string; onOpenLink: (url: string) => void }) {
+export function SafeMarkdownInline({ text, onOpenLink }: { text: string; onOpenLink: (url: string) => void }): ReactNode {
   return <>{tokenizeInlineMarkdown(text).map((token, index) => {
     if (token.kind === 'code') return <code key={index}>{token.text}</code>
-    if (token.kind === 'mark') return <mark key={index} className="reply-mark">{token.text}</mark>
+    if (token.kind === 'mark') return <mark key={index} className="reply-mark"><SafeMarkdownInline text={token.text} onOpenLink={onOpenLink} /></mark>
     if (token.kind === 'icon') return <ReplyIcon key={index} name={token.text} />
-    if (token.kind === 'strong') return <strong key={index}>{token.text}</strong>
-    if (token.kind === 'em') return <em key={index}>{token.text}</em>
+    if (token.kind === 'strong') return <strong key={index}><SafeMarkdownInline text={token.text} onOpenLink={onOpenLink} /></strong>
+    if (token.kind === 'em') return <em key={index}><SafeMarkdownInline text={token.text} onOpenLink={onOpenLink} /></em>
     if (token.kind === 'link') return <SafeLink key={index} url={token.url!} text={token.text} onOpenLink={onOpenLink} />
     if (token.kind === 'file') return <FileLink key={index} path={token.url!} text={token.text} />
     return <span key={index}>{token.text}</span>

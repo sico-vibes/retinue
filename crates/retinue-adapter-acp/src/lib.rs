@@ -840,6 +840,7 @@ impl AcpAdapter {
     /// acquired process is released and the caller's old connection is left
     /// untouched. `options` is the configuration the new process was started
     /// with, not necessarily the old connection's.
+    #[allow(clippy::too_many_arguments)]
     async fn establish_session(
         &self,
         session_id: &str,
@@ -848,6 +849,7 @@ impl AcpAdapter {
         process_key: String,
         prior_id: String,
         options: &ExecOptions,
+        try_load: bool,
     ) -> Result<Arc<Conn>, AdapterError> {
         let launches = old.antigravity.lock().await.clone();
         let emitted = old.antigravity_emitted.lock().unwrap().clone();
@@ -893,7 +895,7 @@ impl AcpAdapter {
         });
         let setup = async {
             let can_load = Self::ensure_initialized(&new).await?;
-            let result = if can_load {
+            let result = if can_load && try_load {
                 // Register the provider id first: `session/load` replays the
                 // conversation's user messages as updates while it answers.
                 *new.session_id.lock().await = Some(prior_id.clone());
@@ -952,7 +954,186 @@ impl AcpAdapter {
         let prior_id = old.session_id.lock().await.clone().ok_or_else(|| AdapterError::Process("ACP session has no provider session id".into()))?;
         let options = old.base_options.clone();
         let process = self.acquire_process(&old.process_key, &old.runtime, &old.cwd, &options).await?;
-        self.establish_session(session_id, old, process, old.process_key.clone(), prior_id, &options).await
+        self.establish_session(session_id, old, process, old.process_key.clone(), prior_id, &options, true).await
+    }
+
+    /// One `session/prompt` attempt.
+    async fn prompt_once(&self, handle: &SessionHandle, req: PromptRequest) -> Result<(), AdapterError> {
+        let mut c = self
+            .sessions
+            .lock()
+            .await
+            .get(&handle.session_id)
+            .cloned()
+            .ok_or_else(|| AdapterError::Process("ACP session missing".into()))?;
+        if c.stale.swap(false, Ordering::AcqRel) && !c.detached.load(Ordering::Acquire) {
+            // A stale connection is detached here even if no close preceded it,
+            // so the next prompt below re-establishes it on a fresh process.
+            let _ = self.detach_route(&c, None, true).await;
+        }
+        if c.detached.load(Ordering::Acquire) || !c.process.alive.load(Ordering::Acquire) {
+            c = self.resume_after_crash(&handle.session_id, &c).await?;
+        }
+        // A changed instruction text or environment needs a process started
+        // with the new configuration. Reconnect before options are applied so
+        // the turn runs on the right process instead of failing.
+        if Self::needs_reconnect(&c, &req.exec_options) {
+            c = self.reconnect(&handle.session_id, &c, &req.exec_options).await?;
+        }
+        let provider_id = c.session_id.lock().await.clone().ok_or_else(|| AdapterError::Process("ACP session missing provider id".into()))?;
+        if !req.attachments.is_empty() && !c.process.image_prompts.load(Ordering::Acquire) {
+            return Err(AdapterError::Unsupported("This coding agent did not advertise image support.".into()));
+        }
+        let mut prompt = image_prompt_content(&req).await?;
+        Self::apply_options(&c, &provider_id, &req.exec_options, Some(&req.turn_id)).await?;
+        let preamble = c.instructions_preamble.lock().await.take();
+        if let Some(instructions) = preamble.as_deref() {
+            prompt[0] = json!({"type":"text","text":exec::with_instructions(instructions, &req.text)});
+        }
+        *c.usage.lock().await = exec::UsageSnap::default();
+        {
+            let _lifecycle = c.turn_lifecycle.lock().await;
+            c.turn_completed.store(false, Ordering::SeqCst);
+            c.cancelled_turn.store(false, Ordering::Release);
+            *c.active_turn_id.lock().await = Some(req.turn_id.clone());
+            *c.turn_error.lock().await = None;
+        }
+        // A Stop left over from between turns must not end this one.
+        c.stop_requested.store(false, Ordering::Release);
+        c.process.active_turns.lock().await.insert(provider_id.clone());
+        c.prompt_ack_pending.store(true, Ordering::SeqCst);
+        let result = match Self::request(
+            &c,
+            "session/prompt",
+            json!({"sessionId": provider_id, "prompt": prompt}),
+        )
+        .await
+        {
+            Ok(result) => result,
+            Err(error) => {
+                let value = serde_json::from_str::<Value>(&error.to_string().replace("provider protocol error: ", "")).unwrap_or_else(|_| json!({"message":error.to_string()}));
+                // A refused prompt keeps the instructions for the next one.
+                if let Some(instructions) = preamble.clone() { *c.instructions_preamble.lock().await = Some(instructions); }
+                c.process.active_turns.lock().await.remove(&provider_id);
+                let (was_cancelled, had_active_turn) = {
+                    let _lifecycle = c.turn_lifecycle.lock().await;
+                    (c.cancelled_turn.swap(false, Ordering::AcqRel), c.active_turn_id.lock().await.take().is_some())
+                };
+                if was_cancelled { return Ok(()); }
+                // Refused for a session it no longer has, with nothing streamed:
+                // the message never ran, so sending it again cannot repeat work.
+                if c.prompt_ack_pending.load(Ordering::SeqCst) && resume_rejected_evidence(&Self::rpc_error_message(&c, &error)) {
+                    return Err(AdapterError::ResumeRejected);
+                }
+                // The agent already reported this failure itself (an idle
+                // `state_update` with `stopReason:"error"`); its `Error` is on
+                // the stream, so this response adds no second terminal event.
+                if let Some(message) = c.turn_error.lock().await.take() {
+                    return Err(AdapterError::TurnErrorReported(message));
+                }
+                let temporary = matches!(&error, AdapterError::Protocol(raw) if c.runtime.provider == "opencode" && opencode_startup_fault(raw));
+                // Retinue is giving this turn up. If the agent is still running it (the request failed on
+                // our side, not because it answered), tell it to stop so nothing carries on unseen.
+                // A "busy" refusal is about the previous turn, which must keep running.
+                if !matches!(error, AdapterError::Process(_)) && !is_busy_reason(&Self::rpc_error_message(&c, &error)) { Self::stop_provider_turn(&c, &provider_id).await; }
+                if had_active_turn {
+                    // The hint and the terminal event share one ordered stream,
+                    // and the hint is only sent when an Error actually follows
+                    // it, so a cancelled turn never leaves a stale hint behind.
+                    if let Some(kind) = retinue_agent_core::recovery::provider_recovery(&value)
+                        .filter(|_| !temporary) {
+                        let _ = c.events.send(AgentEvent::RecoveryHint { kind, retry_after_secs: retinue_agent_core::recovery::provider_retry_after(&value, chrono::Utc::now().timestamp()).map(|secs| secs.max(0) as u64) }).await;
+                    }
+                    Self::emit_turn_evidence(&c, &req.turn_id, &req.exec_options, None).await;
+                    // TurnErrorReported keeps Result failure for callers while
+                    // making that stream the daemon's only terminal owner.
+                    let message = match &error {
+                        AdapterError::Protocol(raw) if temporary => rpc_error_text(raw, true).unwrap_or_else(|| "OpenCode prompt failed".to_owned()),
+                        _ => failed_prompt_message(&Self::rpc_error_message(&c, &error)),
+                    };
+                    let _ = c.events.send(AgentEvent::Error { message }).await;
+                    return Err(failed_prompt_terminal(true));
+                }
+                // No active turn: no Error was queued, so the event stream has
+                // no terminal owner and the daemon must finalize the turn.
+                return Err(failed_prompt_terminal(false));
+            }
+        };
+        let was_cancelled = {
+            let _lifecycle = c.turn_lifecycle.lock().await;
+            if c.cancelled_turn.swap(false, Ordering::AcqRel) {
+                true
+            } else {
+                c.turn_completed.store(true, Ordering::Release);
+                false
+            }
+        };
+        if was_cancelled {
+            c.process.active_turns.lock().await.remove(&provider_id);
+            c.active_turn_id.lock().await.take();
+            return Ok(());
+        }
+        // A failure the agent reported during the turn (an idle `state_update`
+        // with `stopReason:"error"`) already reached the daemon as `Error`.
+        // The prompt's own `end_turn` must not override it with `TurnCompleted`.
+        if let Some(message) = c.turn_error.lock().await.take() {
+            c.process.active_turns.lock().await.remove(&provider_id);
+            c.active_turn_id.lock().await.take();
+            return Err(AdapterError::TurnErrorReported(message));
+        }
+        let stop = result["stopReason"].as_str().map(str::to_owned);
+        // Antigravity's own sub-agents outlive `session/prompt` and the prompt
+        // returns while they still work. The turn stays open until they settle
+        // and the parent's follow-up reply ends, or until Stop, the daemon's own
+        // silence limit or the 30-minute cap. Their steps are emitted meanwhile.
+        let held = if stop.as_deref() == Some("end_turn") && c.runtime.provider == "antigravity" {
+            self.hold_for_antigravity_children(&c).await
+        } else {
+            false
+        };
+        // Turn lifecycle events stay ahead of usage/evidence so existing
+        // callers that take the next event still observe completion.
+        if held || stop.as_deref() == Some("cancelled") {
+            let _ = c.events.send(AgentEvent::TurnCancelled).await;
+        } else if stop.as_deref() == Some("end_turn") {
+            let _ = c.events.send(AgentEvent::TurnCompleted).await;
+        } else {
+            if let Some(kind) = retinue_agent_core::recovery::provider_recovery(&result) {
+                let _ = c.events.send(AgentEvent::RecoveryHint { kind, retry_after_secs: retinue_agent_core::recovery::provider_retry_after(&result, chrono::Utc::now().timestamp()).map(|secs| secs.max(0) as u64) }).await;
+            }
+            let _ = c
+                .events
+                .send(AgentEvent::Error {
+                    message: result["error"]["message"].as_str()
+                        .map(|message| message.split_whitespace().collect::<Vec<_>>().join(" "))
+                        .filter(|message| !message.is_empty())
+                        .unwrap_or_else(|| "OpenCode turn failed".into()),
+                })
+                .await;
+        }
+        Self::emit_turn_evidence(&c, &req.turn_id, &req.exec_options, Some(&result)).await;
+        c.process.active_turns.lock().await.remove(&provider_id);
+        c.active_turn_id.lock().await.take();
+        Ok(())
+    }
+
+
+    /// The agent refused a prompt because it no longer has the session, so the
+    /// message never ran. Opens the session again (`session/load`, or a new one
+    /// when `try_load` is false or the load is refused too). True when the same
+    /// provider session came back with its history.
+    async fn reopen_lost_session(&self, session_id: &str, try_load: bool) -> Result<bool, AdapterError> {
+        let old = self.sessions.lock().await.get(session_id).cloned().ok_or_else(|| AdapterError::Process("ACP session missing".into()))?;
+        let prior_id = old.session_id.lock().await.clone().ok_or_else(|| AdapterError::Process("ACP session has no provider session id".into()))?;
+        let options = old.base_options.clone();
+        let process = self.acquire_process(&old.process_key, &old.runtime, &old.cwd, &options).await?;
+        // Instructions that travel inside the prompt are still owed to it.
+        let preamble = old.instructions_preamble.lock().await.clone();
+        old.process.routes.lock().await.remove(&prior_id);
+        let new = self.establish_session(session_id, &old, process, old.process_key.clone(), prior_id.clone(), &options, try_load).await?;
+        *new.instructions_preamble.lock().await = preamble;
+        let resumed = new.session_id.lock().await.as_deref() == Some(prior_id.as_str()) && new.history_loaded.load(Ordering::Acquire);
+        Ok(resumed)
     }
 
     /// Re-establishes the session on a process started with `options`, for when
@@ -976,7 +1157,7 @@ impl AcpAdapter {
         let prior_id = old.session_id.lock().await.clone().ok_or_else(|| AdapterError::Process("ACP session has no provider session id".into()))?;
         let key = Self::process_key(&old.runtime, &old.cwd, options);
         let process = self.acquire_process(&key, &old.runtime, &old.cwd, options).await?;
-        let new = self.establish_session(session_id, old, process, key, prior_id.clone(), options).await?;
+        let new = self.establish_session(session_id, old, process, key, prior_id.clone(), options, true).await?;
         self.detach_route(old, Some(&prior_id), true).await;
         Ok(new)
     }
@@ -1990,159 +2171,22 @@ impl AgentAdapter for AcpAdapter {
     }
 
     async fn prompt(&self, handle: &SessionHandle, req: PromptRequest) -> Result<(), AdapterError> {
-        let mut c = self
-            .sessions
-            .lock()
-            .await
-            .get(&handle.session_id)
-            .cloned()
-            .ok_or_else(|| AdapterError::Process("ACP session missing".into()))?;
-        if c.stale.swap(false, Ordering::AcqRel) && !c.detached.load(Ordering::Acquire) {
-            // A stale connection is detached here even if no close preceded it,
-            // so the next prompt below re-establishes it on a fresh process.
-            let _ = self.detach_route(&c, None, true).await;
+        match self.prompt_once(handle, req.clone()).await {
+            Err(AdapterError::ResumeRejected) => {}
+            other => return other,
         }
-        if c.detached.load(Ordering::Acquire) || !c.process.alive.load(Ordering::Acquire) {
-            c = self.resume_after_crash(&handle.session_id, &c).await?;
-        }
-        // A changed instruction text or environment needs a process started
-        // with the new configuration. Reconnect before options are applied so
-        // the turn runs on the right process instead of failing.
-        if Self::needs_reconnect(&c, &req.exec_options) {
-            c = self.reconnect(&handle.session_id, &c, &req.exec_options).await?;
-        }
-        let provider_id = c.session_id.lock().await.clone().ok_or_else(|| AdapterError::Process("ACP session missing provider id".into()))?;
-        if !req.attachments.is_empty() && !c.process.image_prompts.load(Ordering::Acquire) {
-            return Err(AdapterError::Unsupported("This coding agent did not advertise image support.".into()));
-        }
-        let mut prompt = image_prompt_content(&req).await?;
-        Self::apply_options(&c, &provider_id, &req.exec_options, Some(&req.turn_id)).await?;
-        let preamble = c.instructions_preamble.lock().await.take();
-        if let Some(instructions) = preamble.as_deref() {
-            prompt[0] = json!({"type":"text","text":exec::with_instructions(instructions, &req.text)});
-        }
-        *c.usage.lock().await = exec::UsageSnap::default();
-        {
-            let _lifecycle = c.turn_lifecycle.lock().await;
-            c.turn_completed.store(false, Ordering::SeqCst);
-            c.cancelled_turn.store(false, Ordering::Release);
-            *c.active_turn_id.lock().await = Some(req.turn_id.clone());
-            *c.turn_error.lock().await = None;
-        }
-        // A Stop left over from between turns must not end this one.
-        c.stop_requested.store(false, Ordering::Release);
-        c.process.active_turns.lock().await.insert(provider_id.clone());
-        c.prompt_ack_pending.store(true, Ordering::SeqCst);
-        let result = match Self::request(
-            &c,
-            "session/prompt",
-            json!({"sessionId": provider_id, "prompt": prompt}),
-        )
-        .await
-        {
-            Ok(result) => result,
-            Err(error) => {
-                let value = serde_json::from_str::<Value>(&error.to_string().replace("provider protocol error: ", "")).unwrap_or_else(|_| json!({"message":error.to_string()}));
-                // A refused prompt keeps the instructions for the next one.
-                if let Some(instructions) = preamble.clone() { *c.instructions_preamble.lock().await = Some(instructions); }
-                c.process.active_turns.lock().await.remove(&provider_id);
-                let (was_cancelled, had_active_turn) = {
-                    let _lifecycle = c.turn_lifecycle.lock().await;
-                    (c.cancelled_turn.swap(false, Ordering::AcqRel), c.active_turn_id.lock().await.take().is_some())
-                };
-                if was_cancelled { return Ok(()); }
-                // The agent already reported this failure itself (an idle
-                // `state_update` with `stopReason:"error"`); its `Error` is on
-                // the stream, so this response adds no second terminal event.
-                if let Some(message) = c.turn_error.lock().await.take() {
-                    return Err(AdapterError::TurnErrorReported(message));
-                }
-                let temporary = matches!(&error, AdapterError::Protocol(raw) if c.runtime.provider == "opencode" && opencode_startup_fault(raw));
-                // Retinue is giving this turn up. If the agent is still running it (the request failed on
-                // our side, not because it answered), tell it to stop so nothing carries on unseen.
-                // A "busy" refusal is about the previous turn, which must keep running.
-                if !matches!(error, AdapterError::Process(_)) && !is_busy_reason(&Self::rpc_error_message(&c, &error)) { Self::stop_provider_turn(&c, &provider_id).await; }
-                if had_active_turn {
-                    // The hint and the terminal event share one ordered stream,
-                    // and the hint is only sent when an Error actually follows
-                    // it, so a cancelled turn never leaves a stale hint behind.
-                    if let Some(kind) = retinue_agent_core::recovery::provider_recovery(&value)
-                        .filter(|_| !temporary) {
-                        let _ = c.events.send(AgentEvent::RecoveryHint { kind, retry_after_secs: retinue_agent_core::recovery::provider_retry_after(&value, chrono::Utc::now().timestamp()).map(|secs| secs.max(0) as u64) }).await;
-                    }
-                    Self::emit_turn_evidence(&c, &req.turn_id, &req.exec_options, None).await;
-                    // TurnErrorReported keeps Result failure for callers while
-                    // making that stream the daemon's only terminal owner.
-                    let message = match &error {
-                        AdapterError::Protocol(raw) if temporary => rpc_error_text(raw, true).unwrap_or_else(|| "OpenCode prompt failed".to_owned()),
-                        _ => failed_prompt_message(&Self::rpc_error_message(&c, &error)),
-                    };
-                    let _ = c.events.send(AgentEvent::Error { message }).await;
-                    return Err(failed_prompt_terminal(true));
-                }
-                // No active turn: no Error was queued, so the event stream has
-                // no terminal owner and the daemon must finalize the turn.
-                return Err(failed_prompt_terminal(false));
+        if self.reopen_lost_session(&handle.session_id, true).await? {
+            match self.prompt_once(handle, req).await {
+                Err(AdapterError::ResumeRejected) => {}
+                other => return other,
             }
-        };
-        let was_cancelled = {
-            let _lifecycle = c.turn_lifecycle.lock().await;
-            if c.cancelled_turn.swap(false, Ordering::AcqRel) {
-                true
-            } else {
-                c.turn_completed.store(true, Ordering::Release);
-                false
-            }
-        };
-        if was_cancelled {
-            c.process.active_turns.lock().await.remove(&provider_id);
-            c.active_turn_id.lock().await.take();
-            return Ok(());
+            // It loaded and still refused the prompt: only a new session is left.
+            self.reopen_lost_session(&handle.session_id, false).await?;
         }
-        // A failure the agent reported during the turn (an idle `state_update`
-        // with `stopReason:"error"`) already reached the daemon as `Error`.
-        // The prompt's own `end_turn` must not override it with `TurnCompleted`.
-        if let Some(message) = c.turn_error.lock().await.take() {
-            c.process.active_turns.lock().await.remove(&provider_id);
-            c.active_turn_id.lock().await.take();
-            return Err(AdapterError::TurnErrorReported(message));
-        }
-        let stop = result["stopReason"].as_str().map(str::to_owned);
-        // Antigravity's own sub-agents outlive `session/prompt` and the prompt
-        // returns while they still work. The turn stays open until they settle
-        // and the parent's follow-up reply ends, or until Stop, the daemon's own
-        // silence limit or the 30-minute cap. Their steps are emitted meanwhile.
-        let held = if stop.as_deref() == Some("end_turn") && c.runtime.provider == "antigravity" {
-            self.hold_for_antigravity_children(&c).await
-        } else {
-            false
-        };
-        // Turn lifecycle events stay ahead of usage/evidence so existing
-        // callers that take the next event still observe completion.
-        if held || stop.as_deref() == Some("cancelled") {
-            let _ = c.events.send(AgentEvent::TurnCancelled).await;
-        } else if stop.as_deref() == Some("end_turn") {
-            let _ = c.events.send(AgentEvent::TurnCompleted).await;
-        } else {
-            if let Some(kind) = retinue_agent_core::recovery::provider_recovery(&result) {
-                let _ = c.events.send(AgentEvent::RecoveryHint { kind, retry_after_secs: retinue_agent_core::recovery::provider_retry_after(&result, chrono::Utc::now().timestamp()).map(|secs| secs.max(0) as u64) }).await;
-            }
-            let _ = c
-                .events
-                .send(AgentEvent::Error {
-                    message: result["error"]["message"].as_str()
-                        .map(|message| message.split_whitespace().collect::<Vec<_>>().join(" "))
-                        .filter(|message| !message.is_empty())
-                        .unwrap_or_else(|| "OpenCode turn failed".into()),
-                })
-                .await;
-        }
-        Self::emit_turn_evidence(&c, &req.turn_id, &req.exec_options, Some(&result)).await;
-        c.process.active_turns.lock().await.remove(&provider_id);
-        c.active_turn_id.lock().await.take();
-        Ok(())
+        // A new session is ready and holds no history. The daemon owns the
+        // record of the conversation, so it sends the message again with a recap.
+        Err(AdapterError::ResumeRejected)
     }
-
     /// Mid-turn steering through OpenCode's interim `_session/steering`
     /// extension: its `initialize` response advertises
     /// `_meta.steering.supported`, and the text joins the running turn at its
