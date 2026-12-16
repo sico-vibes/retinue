@@ -127,3 +127,11 @@
 .group-add-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 4px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--text-1); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
 .group-add-chip:hover { background: var(--surface-hover); }
 @media (max-width: 760px) { .group-form-grid { grid-template-columns: 1fr; } }
+
+/* A group turn in the member's own conversation: the question asked, not the composed prompt. */
+.group-turn-card { align-self: flex-end; display: grid; gap: 6px; max-width: min(560px, 90%); padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--corner); background: var(--surface-raised); }
+.group-turn-card header { display: flex; align-items: center; gap: 6px; color: var(--text-3); font-size: var(--fs-xs); }
+.group-turn-card header .group-link { margin-left: auto; padding-left: 12px; }
+.group-turn-text { color: var(--text-1); line-height: 1.55; overflow-wrap: anywhere; }
+.group-turn-text .safe-markdown > :first-child { margin-top: 0; }
+.group-turn-text .safe-markdown > :last-child { margin-bottom: 0; }

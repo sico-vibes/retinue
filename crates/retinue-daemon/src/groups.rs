@@ -26,14 +26,23 @@ use uuid::Uuid;
 pub(crate) const GROUP_WAVE_LIMIT: usize = 4;
 /// The most messages one member turn is sent from the thread.
 pub(crate) const GROUP_WINDOW_MESSAGES: usize = 12;
-/// The most characters kept from each message in that window.
+/// The most characters kept from the message being answered.
 pub(crate) const GROUP_WINDOW_MESSAGE_CHARS: usize = 4_000;
+/// The most characters kept from every other message in the window; the rest is
+/// clipped with a marker pointing at `read_group_messages`.
+pub(crate) const GROUP_WINDOW_CLIP_CHARS: usize = 800;
+/// The most characters the window spends on messages other than the trigger,
+/// counting the rendered lines. Oldest messages are dropped first.
+pub(crate) const GROUP_WINDOW_TOTAL_CHARS: usize = 6_000;
+/// How many recent unseen messages are fetched before the member's own replies
+/// are filtered out and the window is cut to its limits.
+const GROUP_WINDOW_FETCH: usize = 64;
 /// Longest message an owner may send into a group.
 const MAX_TEXT_CHARS: usize = 100_000;
 /// Longest reply copied from a member conversation into the thread; the full
 /// reply stays in the member's own conversation.
 const MAX_REPLY_CHARS: usize = 64_000;
-const MAX_GROUP_NAME_CHARS: usize = 80;
+pub(crate) const MAX_GROUP_NAME_CHARS: usize = 80;
 const MAX_MEMBERS: usize = 50;
 
 /// Per-daemon group scheduler state. The queued prompts themselves live in the
@@ -411,22 +420,94 @@ fn capitalize(token: &str) -> String {
     }
 }
 
-/// The prompt one woken member receives: only the triggering message and that
-/// member's unseen group messages, capped at 12 messages of 4,000 characters.
-pub(crate) fn compose_group_prompt(group_name: &str, messages: &[Value], trigger_id: &str) -> String {
+fn message_author(message: &Value) -> String {
+    match message["authorKind"].as_str() {
+        Some("owner") => "Owner".to_owned(),
+        Some("agent") => message["agentName"].as_str().filter(|name| !name.is_empty()).map(str::to_owned).unwrap_or_else(|| "Former member".to_owned()),
+        _ => "System".to_owned(),
+    }
+}
+
+/// A message's time as HH:MM in the machine's local time, instead of a full ISO
+/// stamp; an unparseable stamp is kept as-is.
+fn short_time(stamp: &str) -> String {
+    chrono::DateTime::parse_from_rfc3339(stamp)
+        .map(|at| at.with_timezone(&chrono::Local).format("%H:%M").to_string())
+        .unwrap_or_else(|_| stamp.to_owned())
+}
+
+/// Whether this message is one of the waking member's own earlier replies; its
+/// own conversation already holds those, so the window leaves them out.
+fn is_own_reply(message: &Value, member_agent_id: &str, member_session_id: &str) -> bool {
+    if message["authorKind"] != "agent" {
+        return false;
+    }
+    (!member_agent_id.is_empty() && message["agentId"].as_str() == Some(member_agent_id))
+        || (!member_session_id.is_empty() && message["memberSessionId"].as_str() == Some(member_session_id))
+}
+
+fn clip_window_message(text: &str) -> String {
+    if text.chars().count() <= GROUP_WINDOW_CLIP_CHARS {
+        return text.to_owned();
+    }
+    let kept: String = text.chars().take(GROUP_WINDOW_CLIP_CHARS).collect();
+    format!("{kept} … [clipped; call read_group_messages for the full text]")
+}
+
+/// The prompt one woken member receives: the triggering message kept up to
+/// 4,000 characters and that member's unseen messages from others, each clipped
+/// to about 800 characters, with the rest of the window held to 6,000
+/// characters (oldest dropped first and counted). The member's own earlier
+/// replies are left out because its conversation already holds them.
+pub(crate) fn compose_group_prompt(group_name: &str, messages: &[Value], trigger_id: &str, member_agent_id: &str, member_session_id: &str) -> String {
+    struct Rendered {
+        trigger: bool,
+        line: String,
+    }
+    let mut rendered: Vec<Rendered> = Vec::new();
+    for message in messages {
+        let is_trigger = message["id"].as_str() == Some(trigger_id);
+        if !is_trigger && is_own_reply(message, member_agent_id, member_session_id) {
+            continue;
+        }
+        let author = message_author(message);
+        let raw = message["text"].as_str().unwrap_or("");
+        let text = if is_trigger {
+            raw.chars().take(GROUP_WINDOW_MESSAGE_CHARS).collect::<String>()
+        } else {
+            clip_window_message(raw)
+        };
+        let marker = if is_trigger { " (answer this)" } else { "" };
+        rendered.push(Rendered {
+            trigger: is_trigger,
+            line: format!("[{}] {}{}: {}", short_time(message["createdAt"].as_str().unwrap_or("")), author, marker, text),
+        });
+    }
+    let mut total: usize = rendered.iter().filter(|entry| !entry.trigger).map(|entry| entry.line.chars().count()).sum();
+    let mut kept = vec![true; rendered.len()];
+    let mut dropped = 0usize;
+    for (index, entry) in rendered.iter().enumerate() {
+        if total <= GROUP_WINDOW_TOTAL_CHARS {
+            break;
+        }
+        if entry.trigger {
+            continue;
+        }
+        total -= entry.line.chars().count();
+        kept[index] = false;
+        dropped += 1;
+    }
     let mut lines = vec![format!(
         "Group \"{group_name}\". These are the recent messages you have not seen (oldest first; the message to answer is marked):"
     )];
-    for message in messages {
-        let author = match message["authorKind"].as_str() {
-            Some("owner") => "Owner".to_owned(),
-            Some("agent") => message["agentName"].as_str().filter(|name| !name.is_empty()).map(str::to_owned).unwrap_or_else(|| "Former member".to_owned()),
-            _ => "System".to_owned(),
-        };
-        let text: String = message["text"].as_str().unwrap_or("").chars().take(GROUP_WINDOW_MESSAGE_CHARS).collect();
-        let marker = if message["id"].as_str() == Some(trigger_id) { " (answer this)" } else { "" };
-        lines.push(format!("[{}] {}{}: {}", message["createdAt"].as_str().unwrap_or(""), author, marker, text));
+    if dropped > 0 {
+        lines.push(format!(
+            "({dropped} older message{} left out; call read_group_messages to read {}.)",
+            if dropped == 1 { "" } else { "s" },
+            if dropped == 1 { "it" } else { "them" },
+        ));
     }
+    lines.extend(rendered.into_iter().zip(kept).filter(|(_, keep)| *keep).map(|(entry, _)| entry.line));
     lines.push("Your final reply is posted to the group thread; your steps and thinking stay in this conversation. If you have nothing to add, reply exactly (pass).".to_owned());
     lines.join("\n")
 }
@@ -937,15 +1018,26 @@ async fn wake_members(
             }
         };
         let last_seen = st.db.group_member_seen(group_id, &agent_id).unwrap_or(0);
-        let mut window = st.db.group_messages_since(group_id, last_seen, trigger_seq, GROUP_WINDOW_MESSAGES).unwrap_or_default();
+        let mut window = st.db.group_messages_since(group_id, last_seen, trigger_seq, GROUP_WINDOW_FETCH).unwrap_or_default();
+        window.retain(|message| !is_own_reply(message, &agent_id, &session_id));
         if !window.iter().any(|message| message["id"].as_str() == Some(trigger_id)) {
             window.push(trigger_message.clone());
-            if window.len() > GROUP_WINDOW_MESSAGES {
-                window.remove(0);
-            }
         }
-        let prompt = compose_group_prompt(group["name"].as_str().unwrap_or("the group"), &window, trigger_id);
-        let meta = json!({"kind": "group_turn", "groupId": group_id, "triggerMessageId": trigger_id});
+        if window.len() > GROUP_WINDOW_MESSAGES {
+            let excess = window.len() - GROUP_WINDOW_MESSAGES;
+            window.drain(..excess);
+        }
+        let group_name = group["name"].as_str().unwrap_or("the group");
+        let prompt = compose_group_prompt(group_name, &window, trigger_id, &agent_id, &session_id);
+        let trigger_text: String = trigger_message["text"].as_str().unwrap_or("").chars().take(GROUP_WINDOW_MESSAGE_CHARS).collect();
+        let meta = json!({
+            "kind": "group_turn",
+            "groupId": group_id,
+            "groupName": group_name,
+            "triggerMessageId": trigger_id,
+            "authorName": message_author(trigger_message),
+            "triggerText": trigger_text,
+        });
         let outcome = if wave_cap && wave_base + started_count >= GROUP_WAVE_LIMIT {
             queue_wave_turn(st, group_id, &session_id, trigger_id, prompt, meta, depth).await;
             WokenState::Queued
