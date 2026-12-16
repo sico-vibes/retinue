@@ -1,5 +1,12 @@
 # Lessons: Daemon, storage and providers
 
+## 2026-12-16 · ACP · A live agent can forget a session; a refused prompt never ran
+
+- **Symptom:** after a stalled turn, the next message failed with `Invalid params: session not found: ses_…`, delivery `unknown`, retry declined.
+- **Cause:** the adapter reopened a session only when the process had died or the connection was detached. OpenCode 2.4.2 was alive and no longer had the session.
+- **Fix:** `retinue-adapter-acp` `prompt` treats that refusal (nothing streamed) as never delivered: load again and resend; if only `session/new` works it returns `ResumeRejected` and `prompting.rs` resends once with the recap. Fake peer: `--forget-session N`.
+- **Avoid:** an explicit refusal is proof of non-delivery; do not file it under `unknown`.
+
 ## 2026-12-15 · Daemon · A changed id set, a default model on the failing provider, and group reads that are a member's
 
 - **A UI setting whose id set changes updates `validate_setting_value` in the same PR** (Wolfie's 0.3.0 audit, #80; the rule is Wolfie's). `appearance.thinkingLoaderPool` still accepted the ten loaders retired on 14 December, so every write from the window (which offers the fourteen in `apps/desktop/src/ui/kits/amicro/thinking-loaders/ids.ts`) was refused and the choice silently did not save. The list now lives once as `retinue_storage::THINKING_LOADER_IDS` (storage `lib.rs`), mirrored by the daemon's `setting_rules.rs` refusal, `setting_catalog.rs` and the window's `ids.ts`. A stored or imported pool **drops** a retired id (`clean_thinking_loader_pool`) rather than refusing the whole value, `Storage::open` rewrites an old row (`normalize_thinking_loader_pool`), and a pool with nothing known left becomes every loader, as the window reads an empty one. When a setting's choices change: grep the retired ids, update both validators in the same change, and remember `validate_setting_value` is shared by `settings.set` and backup import, so both refuse together. Tests: storage `the_thinking_loader_pool_accepts_the_fourteen_and_drops_retired_ids`; `setting_rules.rs` `the_thinking_loader_pool_drops_retired_ids_rather_than_refusing_the_choice`; `external_tests::every_daemon_setting_round_trips_through_retinue_call` (its `setting_values` needs a row for any new `Kind`).
