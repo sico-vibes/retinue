@@ -124,7 +124,7 @@
 .machine-step { display: flex; align-items: baseline; gap: 6px; margin: 2px 0; color: var(--text-3); font-size: var(--fs-xs); }
 .machine-step code { overflow: hidden; max-width: 100%; color: var(--text-2); text-overflow: ellipsis; white-space: nowrap; }
 .machine-step[data-state="failed"] { color: var(--danger-ink); }
-.machine-approval { display: grid; gap: 8px; margin: 8px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--corner)); background: var(--surface-raised); }
+.machine-approval { display: grid; gap: 8px; margin: 8px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--corner); background: var(--surface-raised); }
 .machine-approval-actions { display: flex; gap: 8px; justify-content: flex-end; }
 .machine-live-mark { display: inline-flex; align-items: center; gap: 4px; color: var(--text-3); font-size: var(--fs-2xs); }
 .machine-live-mark i { width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); }
@@ -135,7 +135,7 @@
 .machine-remote-tabs { display: flex; gap: 6px; }
 .machine-remote-tabs button { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--line); border-radius: var(--corner); background: transparent; color: var(--text-3); font-size: var(--fs-xs); cursor: pointer; }
 .machine-remote-tabs button.active { border-color: var(--accent); color: var(--text-1); }
-.machine-browse { display: grid; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: var(--corner)); }
+.machine-browse { display: grid; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: var(--corner); }
 .machine-browse-path { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .machine-browse-path code { overflow: hidden; min-width: 0; color: var(--text-2); font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
 .machine-browse-list { display: grid; max-height: 220px; margin: 0; padding: 0; overflow: auto; list-style: none; }
