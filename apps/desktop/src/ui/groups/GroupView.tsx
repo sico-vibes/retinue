@@ -3,7 +3,7 @@
 // conversation, opened from "See how X worked". The daemon decides who answers; the composer only shows who will.
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import { Archive, AtSign, BookOpen, Check, FolderGit2, Hash, Megaphone, MoreHorizontal, Pencil, Plus, Star, UserPlus, X } from 'lucide-react'
+import { AlertTriangle, Archive, AtSign, BookOpen, Check, FolderGit2, Hash, Megaphone, MoreHorizontal, Pencil, Plus, Star, UserPlus, X } from 'lucide-react'
 import { BlobCanvas } from '../../blob/BlobCanvas'
 import { agentLook } from '../../blob/look'
 import { agentColorHex } from '../agentColor'
@@ -209,6 +209,8 @@ export function GroupView({ groupId, agents, projects, connected, onOpenSession,
 
 function ThreadMessage({ message, group, agent, names, onOpenSession, onOpenLink }: { message: GroupMessage; group: GroupSummary; agent: Agent | undefined; names: string[]; onOpenSession: (sessionId: string) => void; onOpenLink: (url: string) => void }) {
   if (message.authorKind === 'owner') return <div className="group-owner"><div className="group-owner-bubble">{withMentions(message.text, names)}</div></div>
+  // A system line that names a conversation or a turn is a member's failed turn (16 December 2026).
+  if (message.authorKind === 'system' && (message.memberSessionId || message.turnId)) return <div className="group-failure" role="status"><AlertTriangle size={14} aria-hidden="true" /><span>{message.text}</span>{message.memberSessionId && <button type="button" className="group-link small" onClick={() => onOpenSession(message.memberSessionId!)}>Open conversation</button>}</div>
   if (message.authorKind === 'system') return <div className="group-system">{message.text}</div>
   const name = message.agentName ?? agent?.name ?? 'A former member'
   const lead = !!message.agentId && message.agentId === group.leadAgentId

@@ -175,6 +175,67 @@ async fn add_system_message(st: &AppState, group_id: &str, text: &str) -> Option
     }
 }
 
+/// Longest reason a failure notice carries.
+const MAX_FAILURE_REASON_CHARS: usize = 240;
+
+/// The sentence a failed member turn posts: `<Name>'s turn failed: <reason>.`,
+/// one line, with the reason capped and one closing full stop.
+pub(crate) fn failure_notice_text(name: &str, reason: &str) -> String {
+    let name = name.trim();
+    let name = if name.is_empty() { "A member" } else { name };
+    let mut reason: String = reason.split_whitespace().collect::<Vec<_>>().join(" ");
+    if reason.chars().count() > MAX_FAILURE_REASON_CHARS {
+        reason = format!("{}…", reason.chars().take(MAX_FAILURE_REASON_CHARS - 1).collect::<String>().trim_end());
+    }
+    let reason = reason.trim_end();
+    if reason.is_empty() {
+        return format!("{name}'s turn failed: The turn could not be completed.");
+    }
+    if reason.ends_with(['.', '!', '?', '…']) {
+        format!("{name}'s turn failed: {reason}")
+    } else {
+        format!("{name}'s turn failed: {reason}.")
+    }
+}
+
+/// Posts one failure notice as a system message. `session_id` links it to the
+/// member's conversation when one exists; `turn_id` names the failed turn (null
+/// for a start failure that never produced a turn). Both are what tells the
+/// window this system line is a turn failure it can open and mark as failed.
+async fn add_failure_notice(
+    st: &AppState,
+    group_id: &str,
+    name: &str,
+    reason: &str,
+    session_id: Option<&str>,
+    turn_id: Option<&str>,
+) -> Option<Value> {
+    let text = failure_notice_text(name, reason);
+    match st.db.group_message_add(group_id, "system", None, &text, &json!([]), session_id, turn_id) {
+        Ok(message) => {
+            emit_message(st, &message).await;
+            Some(message)
+        }
+        Err(_) => None,
+    }
+}
+
+/// The display name of the member behind one conversation, falling back to the
+/// roster and then `A member` (for a purged employee).
+fn member_name(st: &AppState, group_id: &str, agent_id: Option<&str>) -> String {
+    agent_id
+        .and_then(|id| st.db.agent_get(id).ok())
+        .map(|agent| agent_label(&agent))
+        .filter(|name| !name.trim().is_empty())
+        .or_else(|| {
+            let id = agent_id?;
+            let group = st.db.group_get(group_id).ok()?;
+            members_of(&group).into_iter().find(|member| member.agent_id == id).map(|member| member.name)
+        })
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| "A member".to_owned())
+}
+
 fn agent_label(agent: &Value) -> String {
     agent["name"].as_str().filter(|name| !name.trim().is_empty()).unwrap_or("A member").to_owned()
 }
@@ -661,16 +722,11 @@ pub(crate) async fn drain(st: &AppState) {
                     break;
                 }
                 crate::team::GroupPrompt::Failed(message) => {
-                    let name = st
-                        .db
-                        .session_brief(&item.session_id)
-                        .ok()
-                        .and_then(|row| row["agentId"].as_str().and_then(|id| st.db.agent_get(id).ok()))
-                        .map(|agent| agent_label(&agent))
-                        .unwrap_or_else(|| "A member".to_owned());
+                    let agent_id = st.db.session_brief(&item.session_id).ok().and_then(|row| row["agentId"].as_str().map(str::to_owned));
+                    let name = member_name(st, &group_id, agent_id.as_deref());
                     if let Ok(group) = st.db.group_get(&group_id) {
                         if group["archived"] != true {
-                            let _ = add_system_message(st, &group_id, &format!("{name} could not start: {message}")).await;
+                            let _ = add_failure_notice(st, &group_id, &name, &message, Some(&item.session_id), None).await;
                         }
                     }
                     progressed = true;
@@ -700,9 +756,13 @@ fn remove_wave_item(st: &AppState, group_id: &str, index: usize) {
 /// Called from `team::after_turn` for every finished turn in the daemon. A group
 /// member's completed turn posts its final reply to the group thread (unless it
 /// replied exactly `(pass)`) and stops there: writing to the thread never starts
-/// another member's turn.
+/// another member's turn. A failed turn (`turn.error`) posts one system failure
+/// notice instead (no reply text; the public failure sentence only), linked to
+/// the member's conversation and the failed turn; a stopped turn
+/// (`turn.cancelled`) posts nothing, and a turn whose automatic retry is
+/// scheduled waits for the retry's own end instead of reporting failure early.
 pub(crate) async fn after_turn(st: &AppState, session_id: &str, turn: Option<&str>, outcome: &str) {
-    if outcome != "turn.completed" {
+    if outcome == "turn.cancelled" {
         return;
     }
     let Some(turn_id) = turn.filter(|id| !id.is_empty()) else { return };
@@ -712,18 +772,44 @@ pub(crate) async fn after_turn(st: &AppState, session_id: &str, turn: Option<&st
         return;
     }
     let Some(group_id) = link["groupId"].as_str().filter(|id| !id.is_empty()) else { return };
-    let Ok(Some(reply)) = st.db.turn_reply(session_id, turn_id) else { return };
-    let trimmed = reply.trim();
-    if trimmed.is_empty() || trimmed == "(pass)" {
+    if outcome == "turn.completed" {
+        let Ok(Some(reply)) = st.db.turn_reply(session_id, turn_id) else { return };
+        let trimmed = reply.trim();
+        if trimmed.is_empty() || trimmed == "(pass)" {
+            return;
+        }
+        if st.db.group_reply_exists(group_id, session_id, turn_id).unwrap_or(false) {
+            return;
+        }
+        let text: String = reply.chars().take(MAX_REPLY_CHARS).collect();
+        let agent_id = row["agentId"].as_str();
+        let Ok(message) = st.db.group_message_add(group_id, "agent", agent_id, &text, &json!([]), Some(session_id), Some(turn_id)) else { return };
+        emit_message(st, &message).await;
+        return;
+    }
+    if outcome != "turn.error" {
         return;
     }
     if st.db.group_reply_exists(group_id, session_id, turn_id).unwrap_or(false) {
         return;
     }
-    let text: String = reply.chars().take(MAX_REPLY_CHARS).collect();
-    let agent_id = row["agentId"].as_str();
-    let Ok(message) = st.db.group_message_add(group_id, "agent", agent_id, &text, &json!([]), Some(session_id), Some(turn_id)) else { return };
-    emit_message(st, &message).await;
+    // The retry decision is recorded by the same terminal path, and its order
+    // differs between call sites: wait (bounded) for it before deciding.
+    if crate::delegations::retry_scheduled(st, Some(turn_id)).await {
+        return;
+    }
+    if st.db.group_reply_exists(group_id, session_id, turn_id).unwrap_or(false) {
+        return;
+    }
+    let name = member_name(st, group_id, row["agentId"].as_str());
+    let reason = st
+        .db
+        .turn_failure_class(turn_id)
+        .ok()
+        .flatten()
+        .map(|class| crate::failure_public_message(&class).to_owned())
+        .unwrap_or_else(|| crate::failure_public_message("other").to_owned());
+    let _ = add_failure_notice(st, group_id, &name, &reason, Some(session_id), Some(turn_id)).await;
 }
 
 pub(crate) async fn rpc(st: &AppState, method: &str, p: &Value) -> Result<Value, DispatchError> {
@@ -985,7 +1071,7 @@ async fn wake_members(
             Ok(agent) => agent,
             Err(_) => {
                 let reason = "This employee no longer exists.".to_owned();
-                if let Some(message) = add_system_message(st, group_id, &format!("{} could not start: {reason}", member.name)).await {
+                if let Some(message) = add_failure_notice(st, group_id, &member.name, &reason, None, None).await {
                     system_messages.push(message);
                 }
                 woken.push(json!({"agentId": agent_id, "name": member.name, "conversationId": Value::Null, "state": "unavailable", "error": reason}));
@@ -1000,7 +1086,7 @@ async fn wake_members(
             unavailable = crate::team::unavailable_runtime(st, &agent).await;
         }
         if let Some(reason) = unavailable {
-            if let Some(message) = add_system_message(st, group_id, &reason).await {
+            if let Some(message) = add_failure_notice(st, group_id, &agent_label(&agent), &reason, None, None).await {
                 system_messages.push(message);
             }
             woken.push(json!({"agentId": agent_id, "name": member.name, "conversationId": Value::Null, "state": "unavailable", "error": reason}));
@@ -1009,8 +1095,7 @@ async fn wake_members(
         let session_id = match ensure_member_conversation(st, group, project_folder, &agent).await {
             Ok(session_id) => session_id,
             Err(reason) => {
-                let notice = format!("{} could not start: {reason}", agent_label(&agent));
-                if let Some(message) = add_system_message(st, group_id, &notice).await {
+                if let Some(message) = add_failure_notice(st, group_id, &agent_label(&agent), &reason, None, None).await {
                     system_messages.push(message);
                 }
                 woken.push(json!({"agentId": agent_id, "name": member.name, "conversationId": Value::Null, "state": "unavailable", "error": reason}));
@@ -1064,8 +1149,7 @@ async fn wake_members(
                 woken.push(json!({"agentId": agent_id, "name": member.name, "conversationId": session_id, "state": "queued", "error": Value::Null}));
             }
             WokenState::Unavailable(reason) => {
-                let notice = format!("{} could not start: {reason}", agent_label(&agent));
-                if let Some(message) = add_system_message(st, group_id, &notice).await {
+                if let Some(message) = add_failure_notice(st, group_id, &agent_label(&agent), &reason, Some(&session_id), None).await {
                     system_messages.push(message);
                 }
                 woken.push(json!({"agentId": agent_id, "name": member.name, "conversationId": session_id, "state": "unavailable", "error": reason}));

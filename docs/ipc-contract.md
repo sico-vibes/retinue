@@ -1411,7 +1411,8 @@ A group is its own record with a roster and a thread, not a conversation. Every
 member's work runs in its own ordinary conversation, linked with
 `link: {kind: "group", groupId}` and stamped with the group's project, so it
 keeps the existing queue, limits, approvals, usage, Stop and task copies. Only
-the member's final reply is posted back to the thread.
+the member's final reply (or, when its turn fails, one system failure notice) is
+posted back to the thread.
 
 **Storage** (`crates/retinue-storage/src/groups.rs`, additive schema created on
 every open by `ensure_groups_schema`):
@@ -1519,9 +1520,43 @@ message plus that member's unseen group messages (tracked per member by
 whole thread. When the turn completes, only its final reply is posted to
 `group_messages` (`authorKind: "agent"`, `memberSessionId`, `turnId`; capped at
 64,000 characters), so steps, tool rows and thinking stay in the member's
-conversation. A member's reply never wakes another member: only `group.send` (and
-any future checked lead hand-off or council scheduler) starts turns. A group
-member cannot start sub-bots or message employees privately (`message_blob`).
+conversation. When a member's turn fails (`turn.error`: provider error, timeout,
+stalled start, context exhaustion, activation failure), one system notice is
+posted to `group_messages` instead (see **Failure notices** below). A stopped
+turn (`turn.cancelled`) posts nothing. A member's reply never wakes another
+member: only `group.send` (and any future checked lead hand-off or council
+scheduler) starts turns. A group member cannot start sub-bots or message
+employees privately (`message_blob`).
+
+**Failure notices (16 December 2026).** One `group_messages` row per failed
+member turn: `authorKind: "system"`, `agentId: null`, `agentName: null`,
+`mentions: []`, `text: "<Name>'s turn failed: <short public reason>."` (reason on
+one line, capped at 240 characters; one closing full stop), `memberSessionId`
+the member's group conversation id (for a start failure before a conversation
+exists it is null; a queued start failure carries the conversation id),
+`turnId` the failed turn id (null for a start failure before any turn started).
+The reason is the public failure sentence for the turn's failure class
+(`failure_public_message`: provider error, timeout/stopped progress, context
+full, sign-in expired, agent could not start, stopped unexpectedly, permission
+denied, unsupported settings, other), never provider output; for a start
+rejection it is the daemon's own refusal sentence. Once per turn, guaranteed by
+`group_reply_exists(groupId, memberSessionId, turnId)`, which the reply path
+also uses, so a duplicate turn end posts nothing twice. Not posted for a turn
+the owner stopped (`turn.cancelled`), and not while an automatic retry is
+scheduled (`retryDecision.decision == "retry"`): the retry's own turn posts the
+notice when it finally fails (also when a usage-limit failure is recorded).
+Queued and start failures (`GroupPrompt::Failed` in `wake_members` and `drain`,
+plus a member who cannot get a conversation, is archived/missing, locked or has
+an unusable runtime) post the same sentence with `memberSessionId` when a
+conversation exists and `turnId: null`; a pre-conversation failure has both
+null. The structural marker for the window is `authorKind == "system"` with a
+non-null `memberSessionId` or `turnId` (plain system lines always have both
+null); the reply link to the member's conversation uses `memberSessionId` and
+`turnId`. `group.message` stays content-free. `settle_check`/`wait_for_group`
+ignores system notices when looking for a reply (`authorKind == "agent"` only)
+and still reports a failed member turn as `status: "failed"` from the turn row;
+a start-failure notice does not change a member's `unavailable` row (the wake
+record still carries its error).
 
 **Never Full access.** Every turn in a group session runs at `Auto`, even when
 the bot, its project or the conversation lock says `bypass`; `full_access_applies`
