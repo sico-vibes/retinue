@@ -524,7 +524,7 @@ async fn everyone_wakes_every_member_once_at_most_four_at_a_time_and_queues_the_
 }
 
 #[tokio::test]
-async fn a_member_sees_only_the_trigger_and_unseen_messages_capped_at_twelve_and_four_thousand_chars() {
+async fn a_member_sees_only_the_trigger_and_unseen_messages_with_compact_clipping_and_no_own_replies() {
     let f = fixture().await;
     let st = &f.st;
     let project_id = project(st, "Retinue", &f);
@@ -538,15 +538,15 @@ async fn a_member_sees_only_the_trigger_and_unseen_messages_capped_at_twelve_and
     st.db.group_message_add(&other_id, "owner", None, "other-group-secret", &json!([]), None, None).unwrap();
 
     // Seed fifteen earlier messages straight into the thread, one of them long;
-    // the window may only carry the last twelve, each clipped to 4,000 characters.
+    // the window may only carry the last twelve, other messages clipped to about
+    // 800 characters with a marker pointing at read_group_messages.
     let long_text = "x".repeat(5_000);
     for index in 1..=15 {
         let text = if index == 14 { long_text.clone() } else { format!("old-{index}") };
         st.db.group_message_add(&group_id, "owner", None, &text, &json!([]), None, None).unwrap();
     }
     let sent = dispatch(st, "group.send", json!({"groupId": group_id, "text": "@Ada the trigger"})).await.unwrap();
-    let trigger_seq = sent["message"]["seq"].as_i64().unwrap();
-    let _ = trigger_seq;
+    let _ = sent;
     wait_until(|| f.adapter.prompts().len() == 1).await;
     let detail = dispatch(st, "group.get", json!({"groupId": group_id})).await.unwrap();
     let ada_session = conversation_of(&detail, &ada).unwrap();
@@ -556,22 +556,142 @@ async fn a_member_sees_only_the_trigger_and_unseen_messages_capped_at_twelve_and
     assert!(prompt.contains("old-15") && prompt.contains("old-5"), "the newest messages are included: {prompt}");
     assert!(!prompt.contains("old-4") && !prompt.contains("old-1\n"), "only the last twelve messages are sent: {prompt}");
     assert!(!prompt.contains("other-group-secret"), "another group's text never enters the prompt");
-    assert!(prompt.contains(&"x".repeat(4_000)), "a long message keeps its first 4000 characters");
-    assert!(!prompt.contains(&"x".repeat(4_001)), "each message is clipped to 4000 characters");
+    assert!(prompt.contains(&"x".repeat(800)), "a long non-trigger message keeps its first 800 characters");
+    assert!(!prompt.contains(&"x".repeat(801)), "other messages are clipped to about 800 characters");
+    assert!(prompt.contains("clipped") && prompt.contains("read_group_messages"), "the clip marker points at the full text: {prompt}");
     let message_lines = prompt.lines().filter(|line| line.starts_with('[')).count();
     assert_eq!(message_lines, 12, "the window holds the triggering message plus the unseen messages, capped at 12: {prompt}");
+    assert!(!prompt.contains("2026-12-16T"), "times are short HH:MM stamps, not ISO: {prompt}");
     wait_until(|| messages_sync(st, &group_id).iter().any(|message| message["authorKind"] == "agent")).await;
 
-    // Next turn: only messages after the previous trigger are unseen.
+    // Next turn: only messages after the previous trigger are unseen; the member's
+    // own earlier reply is left out because its conversation already holds it.
     dispatch(st, "group.send", json!({"groupId": group_id, "text": "@Ada second trigger"})).await.unwrap();
     wait_until(|| f.adapter.prompts_for(&ada_session).len() == 2).await;
     let second = f.adapter.prompts_for(&ada_session)[1].clone();
     assert!(second.contains("second trigger"));
-    assert!(second.contains("handled:"), "the member's own earlier reply is unseen history for the next turn: {second}");
+    assert!(!second.contains("handled:"), "the member's own earlier reply is not repeated in the window: {second}");
     assert!(!second.contains("old-15"), "messages the member already saw are not resent: {second}");
     assert!(!second.contains("first trigger"), "the previous trigger was already seen");
     let message_lines = second.lines().filter(|line| line.starts_with('[')).count();
-    assert_eq!(message_lines, 2, "one earlier reply plus the new trigger: {second}");
+    assert_eq!(message_lines, 1, "only the new trigger remains: {second}");
+}
+
+#[test]
+fn compose_group_prompt_leaves_out_own_replies_clips_others_and_shortens_times() {
+    let stamp = "2026-12-16T09:05:00.000Z";
+    let messages = vec![
+        json!({"id": "m1", "authorKind": "agent", "agentId": "ada", "agentName": "Ada", "memberSessionId": "s-ada", "text": "own earlier reply", "createdAt": stamp}),
+        json!({"id": "m2", "authorKind": "owner", "text": "hello", "createdAt": stamp}),
+        json!({"id": "m3", "authorKind": "agent", "agentId": "grey", "agentName": "Grey", "memberSessionId": "s-grey", "text": "g".repeat(1000), "createdAt": stamp}),
+        json!({"id": "m4", "authorKind": "owner", "text": "trigger", "createdAt": stamp}),
+    ];
+    let prompt = groups::compose_group_prompt("Design", &messages, "m4", "ada", "s-ada");
+    assert!(!prompt.contains("own earlier reply"), "the member's own earlier replies are left out: {prompt}");
+    assert!(prompt.contains(&"g".repeat(800)), "another message keeps its first 800 characters");
+    assert!(!prompt.contains(&"g".repeat(801)), "another message is clipped at 800 characters");
+    assert!(prompt.contains("clipped") && prompt.contains("read_group_messages"), "the clip marker points at the full text: {prompt}");
+    assert!(prompt.contains("Owner (answer this): trigger"));
+    let local = chrono::DateTime::parse_from_rfc3339(stamp).unwrap().with_timezone(&chrono::Local).format("%H:%M").to_string();
+    assert!(prompt.contains(&format!("[{local}] Owner: hello")), "times are HH:MM in local time: {prompt}");
+    assert!(!prompt.contains("2026-12-16T") && !prompt.contains(".000Z"), "no ISO stamp remains: {prompt}");
+    assert_eq!(prompt.lines().filter(|line| line.starts_with('[')).count(), 3, "own reply excluded, two others plus trigger: {prompt}");
+}
+
+#[test]
+fn compose_group_prompt_caps_the_window_at_six_thousand_chars_and_drops_oldest_first() {
+    let stamp = "2026-12-16T09:05:00.000Z";
+    let mut messages: Vec<Value> = (0..10)
+        .map(|index| {
+            let text = format!("msg-{index:02}-{}", "a".repeat(793));
+            assert_eq!(text.chars().count(), 800);
+            json!({"id": format!("m{index}"), "authorKind": "owner", "text": text, "createdAt": stamp})
+        })
+        .collect();
+    let long_trigger = "T".repeat(4_500);
+    messages.push(json!({"id": "trigger", "authorKind": "owner", "text": long_trigger, "createdAt": stamp}));
+    let prompt = groups::compose_group_prompt("Design", &messages, "trigger", "ada", "s-ada");
+    for dropped in 0..3 {
+        assert!(!prompt.contains(&format!("msg-{dropped:02}-")), "the oldest messages are dropped first: {prompt}");
+    }
+    for kept in 3..10 {
+        assert!(prompt.contains(&format!("msg-{kept:02}-")), "the newest messages stay: {prompt}");
+    }
+    assert!(prompt.contains("(3 older messages left out; call read_group_messages to read them.)"), "{prompt}");
+    assert!(prompt.contains(&"T".repeat(4_000)), "the trigger keeps its first 4000 characters");
+    assert!(!prompt.contains(&"T".repeat(4_001)), "the trigger is still capped at 4000 characters");
+    assert!(!prompt.contains("older messages left out; call read_group_messages to read it."), "plural wording for three");
+    let window_chars: usize = prompt.lines().filter(|line| line.starts_with('[') && !line.contains("(answer this)")).map(|line| line.chars().count()).sum();
+    assert!(window_chars <= 6_000, "non-trigger window fits 6,000 characters: {window_chars}");
+    assert_eq!(prompt.lines().filter(|line| line.starts_with('[')).count(), 8, "seven kept messages plus the trigger: {prompt}");
+}
+
+#[test]
+fn group_turn_meta_is_allowlisted_bounded_and_keeps_old_rows() {
+    let meta = crate::sanitize_prompt_meta(
+        &json!({
+            "kind": "group_turn", "groupId": "g", "triggerMessageId": "m",
+            "groupName": "x".repeat(200), "authorName": "Ada", "triggerText": "t".repeat(5_000),
+            "unexpected": "dropped",
+        }),
+        crate::PromptOrigin::Team,
+    )
+    .expect("group_turn meta is allowed for team prompts");
+    assert_eq!(meta["kind"], "group_turn");
+    assert_eq!(meta["groupId"], "g");
+    assert_eq!(meta["triggerMessageId"], "m");
+    assert_eq!(meta["groupName"].as_str().unwrap().chars().count(), groups::MAX_GROUP_NAME_CHARS);
+    assert_eq!(meta["authorName"], "Ada");
+    assert_eq!(meta["triggerText"].as_str().unwrap().chars().count(), groups::GROUP_WINDOW_MESSAGE_CHARS);
+    assert!(meta.get("unexpected").is_none(), "unknown fields are never kept: {meta}");
+    let legacy = crate::sanitize_prompt_meta(&json!({"kind": "group_turn", "groupId": "g", "triggerMessageId": "m"}), crate::PromptOrigin::Team).unwrap();
+    assert_eq!(legacy, json!({"kind": "group_turn", "groupId": "g", "triggerMessageId": "m"}), "a pre-change queued row still keeps its ids");
+    assert!(crate::sanitize_prompt_meta(&json!({"kind": "group_turn", "groupName": "x"}), crate::PromptOrigin::Team).is_none(), "ids are still required");
+}
+
+#[tokio::test]
+async fn a_bot_post_group_turn_meta_names_the_bot_author() {
+    let f = fixture().await;
+    let st = &f.st;
+    let project_id = project(st, "Retinue", &f);
+    let ada = agent(st, "Ada", "ask");
+    let grey = agent(st, "Grey", "ask");
+    let ada_session = bot_session(st, "Ada", &ada).await;
+    let group = create_group(st, &project_id, "Design", &[ada.clone(), grey.clone()], Some(&ada)).await;
+    let group_id = group["id"].as_str().unwrap().to_owned();
+    groups::send_as_bot(st, &ada_session, &json!({"groupId": group_id, "text": "@Grey please check"})).await.unwrap();
+    wait_until(|| f.adapter.prompts().len() == 1).await;
+    let detail = dispatch(st, "group.get", json!({"groupId": group_id})).await.unwrap();
+    let grey_session = conversation_of(&detail, &grey).unwrap();
+    let turn = dispatch(st, "session.get", json!({"sessionId": grey_session})).await.unwrap();
+    let user = turn["messages"].as_array().unwrap().iter().find(|message| message["role"] == "user").unwrap();
+    assert_eq!(user["meta"]["authorName"], "Ada", "a bot's post names the bot as the trigger author: {}", user["meta"]);
+    assert_eq!(user["meta"]["triggerText"], "@Grey please check");
+    assert_eq!(user["meta"]["groupName"], "Design");
+}
+
+#[tokio::test]
+async fn a_group_turn_stores_its_card_meta_on_the_user_message_and_session_get_returns_it() {
+    let f = fixture().await;
+    let st = &f.st;
+    let project_id = project(st, "Retinue", &f);
+    let ada = agent(st, "Ada", "ask");
+    let group = create_group(st, &project_id, "Design", std::slice::from_ref(&ada), Some(&ada)).await;
+    let group_id = group["id"].as_str().unwrap().to_owned();
+    let sent = dispatch(st, "group.send", json!({"groupId": group_id, "text": "@Ada please check the spacing"})).await.unwrap();
+    let trigger_id = sent["message"]["id"].as_str().unwrap().to_owned();
+    wait_until(|| f.adapter.prompts().len() == 1).await;
+    let detail = dispatch(st, "group.get", json!({"groupId": group_id})).await.unwrap();
+    let ada_session = conversation_of(&detail, &ada).unwrap();
+    let session = dispatch(st, "session.get", json!({"sessionId": ada_session})).await.unwrap();
+    let user = session["messages"].as_array().unwrap().iter().find(|message| message["role"] == "user").expect("the group turn's user message");
+    let meta = &user["meta"];
+    assert_eq!(meta["kind"], "group_turn");
+    assert_eq!(meta["groupId"], group_id.as_str());
+    assert_eq!(meta["groupName"], "Design");
+    assert_eq!(meta["triggerMessageId"], trigger_id.as_str());
+    assert_eq!(meta["authorName"], "Owner");
+    assert_eq!(meta["triggerText"], "@Ada please check the spacing");
 }
 
 #[tokio::test]
@@ -1208,6 +1328,9 @@ async fn long_messages_clip_replies_and_the_context_window() {
     assert!(!prompt.contains(&"y".repeat(3_996)), "the trigger is clipped to 4000 characters");
     let stored = messages_sync(st, &group_id).into_iter().find(|message| message["authorKind"] == "owner").unwrap();
     assert_eq!(stored["text"].as_str().unwrap().chars().count(), trigger.chars().count(), "the thread stores the whole owner message");
+    let session = dispatch(st, "session.get", json!({"sessionId": ada_session})).await.unwrap();
+    let user = session["messages"].as_array().unwrap().iter().find(|message| message["role"] == "user").unwrap();
+    assert_eq!(user["meta"]["triggerText"].as_str().unwrap().chars().count(), 4_000, "the turn's card meta keeps the trigger text capped at 4000 characters");
     f.adapter.finish(&ada_session, "ok").await;
     wait_until(|| messages_sync(st, &group_id).iter().filter(|message| message["authorKind"] == "agent").count() == 1).await;
     wait_idle(st, &ada_session).await;
@@ -1426,6 +1549,18 @@ async fn queued_wave_turns_restore_in_order_after_a_restart() {
     assert!(prompts.iter().all(|(session, _)| session != &first_active), "interrupted active turns are not auto-resumed");
     assert!(prompts[0].1.contains("after restart?") && prompts[1].1.contains("after restart?"));
     assert!(f2.st.db.group_turn_queue_rows().unwrap().is_empty(), "started turns leave the durable queue");
+    // The restored queued turns carry the full card meta into their user message.
+    for (session, _) in &prompts {
+        let restored = dispatch(&f2.st, "session.get", json!({"sessionId": session})).await.unwrap();
+        let user = restored["messages"].as_array().unwrap().iter().find(|message| message["role"] == "user").expect("the restored group turn's user message");
+        let meta = &user["meta"];
+        assert_eq!(meta["kind"], "group_turn");
+        assert_eq!(meta["groupId"], group_id.as_str());
+        assert_eq!(meta["groupName"], "Design");
+        assert_eq!(meta["authorName"], "Owner");
+        assert_eq!(meta["triggerText"], "@everyone after restart?");
+        assert!(meta["triggerMessageId"].as_str().is_some_and(|id| !id.is_empty()));
+    }
 }
 
 // ---------------------------------------------------------------------------

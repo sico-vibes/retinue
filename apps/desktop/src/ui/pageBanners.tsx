@@ -52,7 +52,7 @@ export function SettingsPageBanner({ page, icon: Icon, themeActive }: { page: st
   const banner = PAGE_BANNERS[page]
   if (!banner || !themeActive) return null
   return <section className={`settings-hero${banner.keepIntro ? ' keeps-intro' : ''}`} data-flair={`settings-${page.toLowerCase()}`} data-tone={banner.tone} aria-labelledby={`settings-hero-${page}`}>
-    {Icon && <span className="settings-hero-mark" aria-hidden="true"><Icon size={132} strokeWidth={1.1} aria-hidden /></span>}
+    {Icon && <span className="settings-hero-mark" aria-hidden="true"><Icon size={176} strokeWidth={1.1} aria-hidden /></span>}
     <h3 id={`settings-hero-${page}`}>{banner.title}</h3>
     <p>{banner.description}</p>
   </section>
