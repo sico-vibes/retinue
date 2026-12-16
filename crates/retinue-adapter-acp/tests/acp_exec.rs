@@ -1524,3 +1524,43 @@ async fn session_load_history_answers_the_delivery_check() {
     assert_eq!(adapter.last_user_message_recorded(&handle, "Please fix the failing test").await.unwrap(), None);
     adapter.close_session(&handle).await.unwrap();
 }
+
+#[tokio::test]
+async fn a_prompt_refused_for_a_lost_session_is_loaded_and_sent_again() {
+    let temp = Temp::new();
+    let adapter = AcpAdapter::default();
+    let args = vec!["--record".into(), temp.record().to_string_lossy().into(), "--forget-session".into(), "1".into()];
+    let (handle, mut events) = open_session(&adapter, args, options(None, None, None)).await;
+    adapter
+        .prompt(&handle, PromptRequest { attachments: Vec::new(), turn_id: "turn-1".into(), text: "one".into(), exec_options: options(None, None, None) })
+        .await
+        .expect("the same turn completes after the session is loaded again");
+
+    let mut seen = Vec::new();
+    while let Ok(event) = events.try_recv() { seen.push(event); }
+    assert!(seen.iter().any(|event| matches!(event, AgentEvent::TurnCompleted)));
+    assert!(!seen.iter().any(|event| matches!(event, AgentEvent::Error { .. })), "no failure reaches the conversation: {}", events_text(&seen));
+    let trace = rpc_trace(&read_record(&temp.record()));
+    assert_eq!(trace.iter().filter(|call| *call == "session/prompt").count(), 2, "{trace:?}");
+    assert_eq!(trace.iter().filter(|call| *call == "session/load").count(), 1, "{trace:?}");
+    adapter.close_session(&handle).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_lost_session_that_cannot_be_loaded_is_replaced_and_handed_back_to_the_daemon() {
+    let temp = Temp::new();
+    let adapter = AcpAdapter::default();
+    let args = vec!["--record".into(), temp.record().to_string_lossy().into(), "--forget-session".into(), "1".into(), "--reject-load".into()];
+    let (handle, mut events) = open_session(&adapter, args, options(None, None, None)).await;
+    let request = |turn: &str| PromptRequest { attachments: Vec::new(), turn_id: turn.into(), text: "one".into(), exec_options: options(None, None, None) };
+    let refused = adapter.prompt(&handle, request("turn-1")).await;
+    assert!(matches!(refused, Err(retinue_agent_core::AdapterError::ResumeRejected)), "{refused:?}");
+    adapter.prompt(&handle, request("turn-1")).await.expect("the new session takes the message");
+
+    let mut seen = Vec::new();
+    while let Ok(event) = events.try_recv() { seen.push(event); }
+    assert!(seen.iter().any(|event| matches!(event, AgentEvent::SessionStarted { .. })));
+    assert!(!seen.iter().any(|event| matches!(event, AgentEvent::Error { .. })), "{}", events_text(&seen));
+    assert!(rpc_trace(&read_record(&temp.record())).contains(&"session/new".to_owned()));
+    adapter.close_session(&handle).await.unwrap();
+}

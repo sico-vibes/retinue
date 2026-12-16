@@ -63,6 +63,7 @@ struct Flags {
     reject_effort: Option<String>,
     stale_effort: u32,
     reject_load: bool,
+    forget_session: usize,
     fail_load: Option<String>,
     usage: String,
     permission: bool,
@@ -88,6 +89,7 @@ impl Flags {
         let mut reject_effort = None;
         let mut stale_effort = 0u32;
         let mut reject_load = false;
+        let mut forget_session = 0;
         let mut fail_load = None;
         let mut usage = "sequence".to_owned();
         let mut permission = false;
@@ -112,6 +114,7 @@ impl Flags {
                 "--reject-effort" => reject_effort = next.map(str::to_owned),
                 "--stale-effort" => stale_effort = next.and_then(|value| value.parse().ok()).unwrap_or(0),
                 "--reject-load" => reject_load = true,
+                "--forget-session" => forget_session = next.and_then(|value| value.parse().ok()).unwrap_or(1),
                 "--fail-load" => fail_load = next.map(str::to_owned),
                 "--usage" => usage = next.unwrap_or("sequence").to_owned(),
                 "--permission-request" => permission = true,
@@ -140,6 +143,7 @@ impl Flags {
             reject_effort,
             stale_effort,
             reject_load,
+            forget_session,
             fail_load,
             usage,
             permission,
@@ -432,6 +436,11 @@ fn acp_main(_args: &[String], flags: &Flags) {
                     respond(&mut stdout, &id, json!({"configOptions": session.options()}));
                 }
                 write_record(flags, &rpc, Some(&session));
+            }
+            // `--forget-session N` refuses the first N prompts the way OpenCode
+            // does once it has lost the session.
+            "session/prompt" if rpc.iter().filter(|entry| entry["method"] == "session/prompt").count() <= flags.forget_session => {
+                error(&mut stdout, &id, -32602, "Invalid params: session not found: ses_lost");
             }
             "session/prompt" => handle_prompt(&mut stdout, flags, &mut session, &id),
             // A CLI without the extension answers "method not found", which is
