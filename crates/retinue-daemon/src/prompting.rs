@@ -185,11 +185,25 @@ pub(crate) fn sanitize_prompt_meta(value: &Value, origin: PromptOrigin) -> Optio
         PromptOrigin::Team => match kind {
             "blob_message" | "blob_reply" | "blob_update" => Some(Value::Object(object.clone())),
             // 14 December 2026: a group member turn, the only way a group's woken
-            // prompt enters the prompt path; it carries ids only, never the text.
+            // prompt enters the prompt path. 16 December 2026: it also carries the
+            // bounded card fields the window draws a group turn with (group name,
+            // trigger author and trigger text); every field is optional so a row
+            // queued before this change still keeps its ids after a restart.
             "group_turn" => {
                 let group_id = object.get("groupId")?.as_str().filter(|id| !id.is_empty() && id.len() <= 128)?;
                 let trigger = object.get("triggerMessageId")?.as_str().filter(|id| !id.is_empty() && id.len() <= 128)?;
-                Some(json!({"kind": "group_turn", "groupId": group_id, "triggerMessageId": trigger}))
+                let mut meta = json!({"kind": "group_turn", "groupId": group_id, "triggerMessageId": trigger});
+                for (key, max) in [
+                    ("groupName", crate::groups::MAX_GROUP_NAME_CHARS),
+                    ("authorName", 200),
+                    ("triggerText", crate::groups::GROUP_WINDOW_MESSAGE_CHARS),
+                ] {
+                    if let Some(value) = object.get(key).and_then(Value::as_str) {
+                        let bounded: String = value.chars().take(max).collect();
+                        meta[key] = json!(bounded);
+                    }
+                }
+                Some(meta)
             }
             _ => None,
         },
