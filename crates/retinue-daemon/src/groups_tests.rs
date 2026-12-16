@@ -37,6 +37,16 @@ impl GroupAdapter {
         let _ = sender.send(AgentEvent::AssistantMessage { text: text.to_owned() }).await;
         let _ = sender.send(AgentEvent::TurnCompleted).await;
     }
+    async fn fail(&self, session_id: &str, message: &str) {
+        let sender = self.events.lock().unwrap().get(session_id).cloned().expect("a provider session for the conversation");
+        let _ = sender.send(AgentEvent::Error { message: message.to_owned() }).await;
+    }
+    async fn overloaded_and_fail(&self, session_id: &str, message: &str) {
+        let sender = self.events.lock().unwrap().get(session_id).cloned().expect("a provider session for the conversation");
+        let _ = sender.send(AgentEvent::PromptAccepted).await;
+        let _ = sender.send(AgentEvent::RecoveryHint { kind: retinue_agent_core::RecoveryHintKind::Overloaded, retry_after_secs: None }).await;
+        let _ = sender.send(AgentEvent::Error { message: message.to_owned() }).await;
+    }
 }
 
 #[async_trait::async_trait]
@@ -936,6 +946,10 @@ async fn stopping_one_member_during_a_wave_starts_the_next_in_order() {
     wait_until(|| f.adapter.prompts().len() == 5).await;
     assert_eq!(f.adapter.prompts()[4].0, sessions[4], "the fifth member takes the freed slot");
     assert!(messages_sync(st, &group_id).iter().all(|message| message["authorKind"] != "agent"), "a stopped turn posts no reply");
+    assert!(
+        messages_sync(st, &group_id).iter().all(|message| message["memberSessionId"].as_str() != Some(sessions[0].as_str())),
+        "a stopped turn posts no failure notice"
+    );
     for session in &sessions[1..=4] {
         f.adapter.finish(session, "Done.").await;
     }
@@ -2055,4 +2069,149 @@ async fn a_removal_card_allows_an_archived_member_and_a_full_group_raises_no_car
     assert!(error && refused.contains("at most 50 members"), "{refused}");
     assert!(group_cards(st).is_empty(), "no create card is raised for 51 members");
     assert_eq!(st.db.group_get(&full_id).unwrap()["members"].as_array().unwrap().len(), 50);
+}
+
+// ---------------------------------------------------------------------------
+// 16 December 2026: failed group turns show in the thread as one system notice.
+
+#[test]
+fn failure_notice_text_is_one_line_with_one_full_stop_and_a_capped_reason() {
+    assert_eq!(
+        groups::failure_notice_text("Ada", "The provider reported a turn error."),
+        "Ada's turn failed: The provider reported a turn error."
+    );
+    assert_eq!(
+        groups::failure_notice_text("Ada", "  no period\n and   eol  "),
+        "Ada's turn failed: no period and eol."
+    );
+    assert_eq!(
+        groups::failure_notice_text("", "  "),
+        "A member's turn failed: The turn could not be completed."
+    );
+    let long = groups::failure_notice_text("Ada", &"x".repeat(400));
+    assert_eq!(long.chars().count(), "Ada's turn failed: ".chars().count() + 240);
+    assert!(long.ends_with('…'), "{long}");
+}
+
+#[tokio::test]
+async fn a_failed_group_turn_posts_one_content_free_failure_notice_and_wait_reports_failed() {
+    let f = fixture().await;
+    let st = &f.st;
+    let project_id = project(st, "Retinue", &f);
+    let ada = agent(st, "Ada", "ask");
+    let group = create_group(st, &project_id, "Design", std::slice::from_ref(&ada), Some(&ada)).await;
+    let group_id = group["id"].as_str().unwrap().to_owned();
+    f.adapter.hold(true);
+    let sent = dispatch(st, "group.send", json!({"groupId": group_id, "text": "@Ada please work"})).await.unwrap();
+    let trigger_id = sent["message"]["id"].as_str().unwrap().to_owned();
+    wait_until(|| f.adapter.prompts().len() == 1).await;
+    let detail = dispatch(st, "group.get", json!({"groupId": group_id})).await.unwrap();
+    let ada_session = conversation_of(&detail, &ada).unwrap();
+    let turn_id = st.active_turns.lock().await.get(&ada_session).cloned().expect("the running turn");
+    f.adapter.fail(&ada_session, "private provider output that must never reach the group thread").await;
+    wait_until(|| messages_sync(st, &group_id).iter().any(|message| message["turnId"] == turn_id.as_str())).await;
+
+    let thread = messages_sync(st, &group_id);
+    let notices: Vec<&Value> = thread.iter().filter(|message| message["memberSessionId"] == ada_session.as_str()).collect();
+    assert_eq!(notices.len(), 1, "one notice for the failed turn: {thread:?}");
+    let notice = notices[0];
+    assert_eq!(notice["authorKind"], "system");
+    assert_eq!(notice["agentId"], Value::Null);
+    assert_eq!(notice["turnId"], turn_id.as_str());
+    assert_eq!(notice["memberSessionId"], ada_session.as_str());
+    assert_eq!(notice["text"], "Ada's turn failed: The provider reported a turn error.");
+    assert!(!notice["text"].as_str().unwrap().contains("private provider output"), "no provider output in the thread");
+    assert_eq!(notice["mentions"], json!([]));
+
+    // A duplicate turn-end callback posts nothing twice.
+    groups::after_turn(st, &ada_session, Some(&turn_id), "turn.error").await;
+    assert_eq!(
+        messages_sync(st, &group_id).iter().filter(|message| message["memberSessionId"] == ada_session.as_str()).count(),
+        1,
+        "once per turn"
+    );
+
+    // settle_check / wait_for_group still reads the member as failed, with no reply.
+    let settled = groups::settle_check(st, &group_id, Some(&trigger_id)).await.unwrap();
+    assert_eq!(settled["done"], true, "{settled}");
+    let row = settled["members"].as_array().unwrap().iter().find(|row| row["agentId"] == ada.as_str()).expect("Ada's row").clone();
+    assert_eq!(row["status"], "failed", "{row}");
+    assert_eq!(row["conversationId"], ada_session.as_str(), "{row}");
+    assert!(row.get("reply").is_none(), "a failure notice is not a reply: {row}");
+}
+
+#[tokio::test]
+async fn a_group_turn_with_an_automatic_retry_posts_its_failure_only_when_the_retry_fails() {
+    let f = fixture().await;
+    let st = &f.st;
+    st.db.set_setting("experimental.autoRetry", &json!(true)).unwrap();
+    let project_id = project(st, "Retinue", &f);
+    let ada = agent(st, "Ada", "ask");
+    let group = create_group(st, &project_id, "Design", std::slice::from_ref(&ada), Some(&ada)).await;
+    let group_id = group["id"].as_str().unwrap().to_owned();
+    f.adapter.hold(true);
+    dispatch(st, "group.send", json!({"groupId": group_id, "text": "@Ada retry please"})).await.unwrap();
+    wait_until(|| f.adapter.prompts().len() == 1).await;
+    let detail = dispatch(st, "group.get", json!({"groupId": group_id})).await.unwrap();
+    let ada_session = conversation_of(&detail, &ada).unwrap();
+    let first_turn = st.active_turns.lock().await.get(&ada_session).cloned().expect("the first turn");
+    f.adapter.overloaded_and_fail(&ada_session, "overloaded").await;
+    wait_until(|| st.db.queue_pending_retry(&ada_session).ok().flatten().is_some()).await;
+    assert_eq!(st.db.turn_data(&first_turn).unwrap()["retryDecision"]["decision"], "retry");
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    assert!(
+        messages_sync(st, &group_id).iter().all(|message| message["memberSessionId"].as_str() != Some(ada_session.as_str())),
+        "no failure notice while the retry is scheduled"
+    );
+
+    // Fire the retry immediately, hold it open, then fail it with no further retry.
+    let item = st.db.queue_pending_retry(&ada_session).unwrap().unwrap();
+    st.db.queue_set_retry_due(item["id"].as_str().unwrap(), "2000-01-01T00:00:00.000Z").unwrap();
+    crate::queue::due_tick(st).await;
+    wait_until(|| f.adapter.prompts_for(&ada_session).len() == 2).await;
+    let retry_turn = st.active_turns.lock().await.get(&ada_session).cloned().expect("the retry turn");
+    assert_ne!(retry_turn, first_turn);
+    f.adapter.fail(&ada_session, "still failing").await;
+    wait_until(|| messages_sync(st, &group_id).iter().any(|message| message["turnId"] == retry_turn.as_str())).await;
+    let thread = messages_sync(st, &group_id);
+    let notices: Vec<&Value> = thread.iter().filter(|message| message["memberSessionId"] == ada_session.as_str()).collect();
+    assert_eq!(notices.len(), 1, "only the final failed turn posts a notice: {thread:?}");
+    assert_eq!(notices[0]["authorKind"], "system");
+    assert_eq!(notices[0]["turnId"], retry_turn.as_str());
+    assert_eq!(notices[0]["text"], "Ada's turn failed: The provider reported a turn error.");
+    assert!(thread.iter().all(|message| message["turnId"] != first_turn.as_str()), "the retried turn posted nothing: {thread:?}");
+}
+
+#[tokio::test]
+async fn a_queued_group_turn_that_cannot_start_posts_a_linked_failure_notice() {
+    let f = fixture().await;
+    let st = &f.st;
+    st.db.set_setting("concurrency.botsAtOnce", &json!(16)).unwrap();
+    let project_id = project(st, "Retinue", &f);
+    let names = ["A", "B", "C", "D", "E"];
+    let mut ids = Vec::new();
+    for name in names {
+        ids.push(agent(st, name, "ask"));
+    }
+    let group = create_group(st, &project_id, "Design", &ids, Some(&ids[0])).await;
+    let group_id = group["id"].as_str().unwrap().to_owned();
+    f.adapter.hold(true);
+    let sent = dispatch(st, "group.send", json!({"groupId": group_id, "text": "@everyone go"})).await.unwrap();
+    assert_eq!(sent["woken"][4]["state"], "queued");
+    wait_until(|| f.adapter.prompts().len() == 4).await;
+    let detail = dispatch(st, "group.get", json!({"groupId": group_id})).await.unwrap();
+    let a_session = conversation_of(&detail, &ids[0]).unwrap();
+    let e_session = conversation_of(&detail, &ids[4]).unwrap();
+    // E's queued turn cannot start once its conversation is archived; draining
+    // the slot A frees posts the failure notice linked to E's conversation.
+    st.db.session_archive(&e_session, true).unwrap();
+    f.adapter.finish(&a_session, "Done.").await;
+    wait_until(|| messages_sync(st, &group_id).iter().any(|message| message["memberSessionId"] == e_session.as_str())).await;
+    let thread = messages_sync(st, &group_id);
+    let notice = thread.iter().find(|message| message["memberSessionId"] == e_session.as_str()).unwrap();
+    assert_eq!(notice["authorKind"], "system");
+    assert_eq!(notice["agentId"], Value::Null);
+    assert_eq!(notice["turnId"], Value::Null, "a start failure has no turn id");
+    assert_eq!(notice["text"], "E's turn failed: Conversation is archived.");
+    assert!(f.adapter.prompts().iter().all(|(session, _)| session != &e_session), "the archived conversation never ran");
 }
