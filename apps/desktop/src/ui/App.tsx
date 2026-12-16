@@ -2300,9 +2300,9 @@ export function App() {
     try { await rpc('session.rename', { sessionId: session.id, title }); await refresh() } catch (reason) { setError(messageOf(reason)) }
   }
   /** "Ask the CEO" on a failed turn: the daemon opens a CEO conversation with the facts of the failure (owner, 9 November 2026).
-   * When the CEO's own coding agent is the one failing, the card routes it to a healthy agent (`runtimeId`), or, with
-   * none ready, opens the CEO's own conversation with the facts in its message box (owner, 14 December 2026). */
-  const askCeoToTroubleshoot = async (sessionId: string, turnId: string | null, choice: { runtimeId?: string; fallback?: boolean } = {}) => {
+   * The daemon picks a working model for that one conversation when the CEO's own is failing (owner, 16 December 2026);
+   * with none ready, the CEO's own conversation opens with the facts in its message box (owner, 14 December 2026). */
+  const askCeoToTroubleshoot = async (sessionId: string, turnId: string | null, choice: { fallback?: boolean } = {}) => {
     const ceo = managerOf(agents)
     const openWithFacts = async () => {
       if (!ceo) return
@@ -2316,11 +2316,10 @@ export function App() {
     }
     if (choice.fallback) { await openWithFacts(); return }
     try {
-      const result = await rpc<{ sessionId?: string }>('manager.troubleshoot', { sessionId, ...(turnId ? { turnId } : {}), ...(choice.runtimeId ? { runtimeId: choice.runtimeId } : {}) })
-      // A conversation on another coding agent is new and has no agentId: load it first, then show it in the CEO's view
-      // (selectedSession accepts a `troubleshoot` link there; Wolfie's 0.3.0 audit).
+      const result = await rpc<{ sessionId?: string; runtimeId?: string }>('manager.troubleshoot', { sessionId, ...(turnId ? { turnId } : {}) })
+      // A new conversation is loaded before it is shown, so the CEO's view finds it.
       if (result.sessionId && !sessions.some((item) => item.id === result.sessionId)) await refresh()
-      const opened = result.sessionId ? ({ id: result.sessionId, runtimeId: choice.runtimeId ?? ceo?.runtimeId ?? '', agentId: choice.runtimeId ? null : ceo?.id ?? null } as Session) : null
+      const opened = result.sessionId ? ({ id: result.sessionId, runtimeId: result.runtimeId ?? ceo?.runtimeId ?? '', agentId: ceo?.id ?? null } as Session) : null
       if (ceo && opened) { leavePages(); selectAgent(ceo); selectConversation(opened) }
     } catch (reason) {
       // A daemon that refuses because the CEO cannot read this still lets the owner ask it by hand. The desktop shell
@@ -3377,7 +3376,8 @@ ${fileReferenceText(sentFile)}` : typed
     defaultsAsked.current = true
     void rpc<{ agents?: unknown[] }>('agent.ensureDefaults', {}).then((result) => { if (result?.agents?.length) void refresh() }).catch(() => undefined)
   }, [waitingProfessional, connection, runtimes, refresh])
-  const thoughts = useMemo(() => showThinking ? thoughtsByTurn(selectedSession) : new Map<string, TurnThought>(), [showThinking, selectedSession])
+  // A troubleshooting conversation is there to be watched, so its thinking shows whatever the setting says.
+  const thoughts = useMemo(() => showThinking || selectedSession?.link?.kind === 'troubleshoot' ? thoughtsByTurn(selectedSession) : new Map<string, TurnThought>(), [showThinking, selectedSession])
   const waitingLine = activeDelegations.length && selectedSession ? {
     count: activeDelegations.length,
     noun: waitingProfessional ? (activeDelegations.length === 1 ? 'subagent' : 'subagents') : (activeDelegations.length === 1 ? 'teammate' : 'teammates'),

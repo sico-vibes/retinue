@@ -799,6 +799,13 @@ pub fn runtime_instructions_in(st: &AppState, agent: &Value, link: &Value, works
         ));
         lines.push("Work inside this group: do not start sub-bots or message other employees privately from here. Turns in a group run at Auto; Full access is never used here.".into());
     }
+    // 16 December 2026: a troubleshooting conversation is the CEO's own, with the
+    // diagnostic instructions hidden in its system prompt and never in the
+    // visible message (which carries only the facts block).
+    if link["kind"] == "troubleshoot" {
+        lines.push(String::new());
+        lines.push(crate::troubleshoot::DIAGNOSTIC_INSTRUCTIONS.into());
+    }
     // 13 November 2026: an employee who works on the owner's computer is told so
     // here, beside the rest of its context, not left to find the tools itself.
     if let Some(workplace) = crate::computer::workplace_instructions(st, agent) {
@@ -1924,10 +1931,11 @@ pub fn after_turn(st: &AppState, session_id: &str, turn: Option<String>, outcome
         // Only the link and the bot are read here, so the turn end must not load the whole conversation.
         if let Ok(row) = st.db.session_brief(&session_id) {
             let link = row["link"].clone();
-            // 14 December 2026: a troubleshooting conversation on another coding
-            // agent owns no bot, so its finding is posted into the CEO's own
-            // conversation as a note rather than relayed as a side reply.
-            if link["kind"] == "troubleshoot" {
+            // 16 December 2026: a new troubleshooting conversation is the CEO's
+            // own and answers the owner there, so nothing is relayed. Only an
+            // old link (14 December, with a `ceoSessionId`) still posts its
+            // finding into the CEO's separate conversation as a note.
+            if link["kind"] == "troubleshoot" && link["ceoSessionId"].as_str().is_some_and(|id| !id.is_empty()) {
                 crate::troubleshoot::relay_finding(&st, &session_id, &link, &outcome, turn.as_deref(), detail.as_deref()).await;
             }
             if link["kind"] == "side" {

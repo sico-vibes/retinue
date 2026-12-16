@@ -1209,7 +1209,7 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     if (!manager) throw rpcError('conflict', 'There is no CEO yet. Set up a CEO first, then ask them to troubleshoot.')
     if (!original) throw rpcError('not_found', 'That conversation is no longer available.')
     const session: Session = {
-      id: `preview-troubleshoot-${sessions.length}`, runtimeId: typeof params.runtimeId === 'string' ? params.runtimeId : manager.runtimeId, agentId: typeof params.runtimeId === 'string' ? null : manager.id,
+      id: `preview-troubleshoot-${sessions.length}`, runtimeId: typeof params.runtimeId === 'string' ? params.runtimeId : manager.runtimeId, agentId: manager.id,
       title: typeof params.runtimeId === 'string' ? `Troubleshoot (OpenCode): ${original.title}` : `Troubleshoot: ${original.title}`, state: 'idle', updatedAt: new Date().toISOString(),
       messages: [
         { id: 'm-troubleshoot-request', role: 'user', content: `Troubleshoot the failed turn in "${original.title}".`, createdAt: new Date().toISOString() },

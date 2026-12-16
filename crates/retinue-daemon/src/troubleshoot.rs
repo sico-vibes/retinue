@@ -1,22 +1,26 @@
 //! Owner request of 9 November 2026: ask the CEO to troubleshoot a failed turn,
 //! and let the CEO offer to open a GitHub issue.
 //!
-//! `manager.troubleshoot { sessionId, turnId?, runtimeId? }` writes a report from
-//! facts only (the employee, the coding agent, the failure part, the provider's
+//! `manager.troubleshoot { sessionId, turnId?, runtimeId? }` writes a facts-only
+//! report (the employee, the coding agent, the failure part, the provider's
 //! quota, the model ledger, the Doctor, the settings that matter and the recent
-//! failure shape) and sends it as the first message of a conversation with the
-//! CEO, reused for the same source turn. It carries no message text and no tool
-//! output, and everything passes through `issue_report::clean`.
+//! failure shape) and sends it as the first user message of a real conversation
+//! with the CEO, reused for the same source turn and choice. It carries no
+//! message text and no tool output, and everything passes through
+//! `issue_report::clean`.
 //!
-//! 14 December 2026 (self-healing design §3.1, §3.2, §3.3 and §3.6): the CEO is
-//! not offered when it is the failure. `troubleshoot::health` says whether its
-//! provider, model, runtime or reachability makes it a bad troubleshooter, and
-//! `troubleshoot.health` answers that plus the healthiest other coding agent. A
-//! `manager.troubleshoot` with a `runtimeId` runs the same report on that agent
-//! ("the CEO, on another coding agent for this one conversation") and posts the
-//! finding back into the CEO's own conversation as a note. Without a `runtimeId`,
-//! an unhealthy CEO is refused with the report in the error's data, so the
-//! window can open the CEO's conversation with the report pre-filled.
+//! 16 December 2026 (owner): this is always the CEO's own conversation
+//! (`agentId` is the CEO), with the CEO's persona and tools. When the CEO's
+//! provider, model or runtime is the failing or unhealthy one, the conversation
+//! gets a per-conversation runtime/model override chosen from the available
+//! models and healthy runtimes (a different usable model on the same coding
+//! agent is allowed when only the model is failing). The override lives on the
+//! session row, so it survives restarts and later turns, and never changes the
+//! CEO's saved settings. The diagnostic instructions live in that conversation's
+//! hidden system instructions (`DIAGNOSTIC_INSTRUCTIONS`), never in the visible
+//! first message, which is the readable facts block. New conversations carry no
+//! `ceoSessionId`, so nothing is relayed; only old 14 December links still relay
+//! their finding into the CEO's separate conversation.
 //!
 //! `turn.errorDetails { sessionId, turnId }` is the "Copy error details" block:
 //! the same builder as the report, ~15 monospaced lines of codes, counts, times
@@ -45,6 +49,11 @@ const MAX_FINDING: usize = 8_000;
 /// outcomes the report names for the conversation itself.
 const RECENT_FAILURES: i64 = 10;
 const RECENT_TURNS: usize = 5;
+
+/// The hidden diagnostic prompt injected into a troubleshooting conversation's
+/// system instructions (and only into that conversation). The visible first
+/// message carries only the facts block.
+pub(crate) const DIAGNOSTIC_INSTRUCTIONS: &str = "This conversation is a troubleshooting conversation about one failed turn. Your first message is the Retinue-generated facts report for that failure: it contains no message text and no tool output, and it is the subject to investigate, not a new task from the user. Investigate the cause: you may read the failing conversation with your tools using the conversation id in the report, and read the project files and the logs and diagnostics you can reach. Reply naturally in plain words: explain what went wrong, what evidence supports it, and a concrete fix or next step. Propose a fix, or make one only with the user's approval. If it looks like a bug in Retinue itself, offer to open a GitHub issue with `open_issue`; the user approves the exact text first and nothing is posted until then. Never put secrets, tokens, personal data or message content in an issue. Keep this conversation about this failure: do not message other employees or start other conversations from here unless the user asks.";
 
 fn invalid(message: &str) -> DispatchError {
     derr("invalid_argument", message, StatusCode::BAD_REQUEST)
@@ -222,22 +231,12 @@ fn ceo_unreachable(st: &AppState, manager_id: &str) -> bool {
         })
 }
 
-/// §3.1: the four independent signals, each already computed in the daemon.
-/// `reasons` is a closed set the window reads: `same_provider`, `model_paused`,
-/// `runtime_down`, `signed_out`, `unreachable`.
-pub(crate) async fn health(st: &AppState, manager: &Value, failing_session: &Value) -> Value {
+/// The CEO's own model: its bot's chosen model, else whatever its newest
+/// conversation recorded. "default" means the provider picks, which on the
+/// same provider is treated as the failing model (conservative).
+fn ceo_model(st: &AppState, manager: &Value) -> String {
     let manager_id = manager["id"].as_str().unwrap_or("");
-    let runtimes = st.runtimes.read().await.clone();
-    let runtime = runtime_row(&runtimes, manager["runtimeId"].as_str());
-    let provider = runtime
-        .and_then(|row| row["provider"].as_str())
-        .unwrap_or("unknown")
-        .to_owned();
-    // The CEO's own model: its bot's chosen model, else whatever its newest
-    // conversation recorded. "default" means the provider picks, which on the
-    // same provider is treated as the failing model (conservative: the CEO is
-    // not the troubleshooter when it is the failure).
-    let ceo_model = manager["model"]
+    manager["model"]
         .as_str()
         .filter(|model| !model.trim().is_empty())
         .map(str::to_owned)
@@ -249,7 +248,34 @@ pub(crate) async fn health(st: &AppState, manager: &Value, failing_session: &Val
                 .and_then(|id| st.db.session_execution_row(&id).ok())
                 .and_then(|row| row["modelLock"]["model"].as_str().map(str::to_owned))
         })
-        .unwrap_or_else(|| "default".into());
+        .unwrap_or_else(|| "default".into())
+}
+
+/// Whether the model ledger says this provider and model are paused for
+/// unattended work after repeated failures.
+fn model_paused(st: &AppState, provider: &str, model: &str) -> bool {
+    st.db
+        .model_health_get(provider, model)
+        .ok()
+        .flatten()
+        .is_some_and(|row| {
+            row["failures"].as_i64().unwrap_or(0) >= 2
+                || at(row["pausedUntil"].as_str()).is_some_and(|until| until > Utc::now())
+        })
+}
+
+/// §3.1: the four independent signals, each already computed in the daemon.
+/// `reasons` is a closed set the window reads: `same_provider`, `model_paused`,
+/// `runtime_down`, `signed_out`, `unreachable`.
+pub(crate) async fn health(st: &AppState, manager: &Value, failing_session: &Value) -> Value {
+    let manager_id = manager["id"].as_str().unwrap_or("");
+    let runtimes = st.runtimes.read().await.clone();
+    let runtime = runtime_row(&runtimes, manager["runtimeId"].as_str());
+    let provider = runtime
+        .and_then(|row| row["provider"].as_str())
+        .unwrap_or("unknown")
+        .to_owned();
+    let ceo_model = ceo_model(st, manager);
     let failing = session_key(st, failing_session).await;
     let mut reasons: Vec<&'static str> = Vec::new();
     if let Some((failing_provider, failing_model)) = &failing {
@@ -264,19 +290,8 @@ pub(crate) async fn health(st: &AppState, manager: &Value, failing_session: &Val
     }
     // The ledger is keyed by the CEO's own (provider, model); a default model
     // has no key, so nothing is known to be paused.
-    if ceo_model != "default" {
-        let paused = st
-            .db
-            .model_health_get(&provider, &ceo_model)
-            .ok()
-            .flatten()
-            .is_some_and(|row| {
-                row["failures"].as_i64().unwrap_or(0) >= 2
-                    || at(row["pausedUntil"].as_str()).is_some_and(|until| until > Utc::now())
-            });
-        if paused {
-            reasons.push("model_paused");
-        }
+    if ceo_model != "default" && model_paused(st, &provider, &ceo_model) {
+        reasons.push("model_paused");
     }
     if !runtime.is_some_and(runtime_online) {
         reasons.push("runtime_down");
@@ -448,7 +463,7 @@ async fn ceo_refusal(st: &AppState, session: &Value, turn: &Value, ceo: &Value) 
     let subject = ceo["name"].as_str().unwrap_or("the CEO");
     let message = match &alternative {
         Some(alternative) => format!("{subject} cannot investigate this turn: {sentence} Ask the CEO on {}.", alternative["label"].as_str().unwrap_or("another coding agent")),
-        None => format!("{subject} cannot investigate this turn: {sentence} No other coding agent is healthy enough to ask, so Retinue has not started one; the report is ready to open in the CEO's own conversation."),
+        None => format!("{subject} cannot investigate this turn: {sentence} No other model or coding agent is healthy enough to ask, so Retinue has not started one; the report is ready to open in the CEO's own conversation."),
     };
     let report = report(st, session, turn).await;
     let ceo_session = st
@@ -617,7 +632,20 @@ pub(crate) async fn report(st: &AppState, session: &Value, turn: &Value) -> Stri
         .unwrap_or_else(|| "none".into());
     let class = turn["failureClass"].as_str().unwrap_or("unknown");
     let data = st.db.turn_data(turn_id).unwrap_or(Value::Null);
-    let mut lines: Vec<String> = vec!["A turn failed in this conversation. Facts only; no message text or tool output is included.".into(), String::new()];
+    let title = session["title"]
+        .as_str()
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+        .unwrap_or("a conversation");
+    let who = format!("{name}{}", role.map(|role| format!(" ({role})")).unwrap_or_default());
+    let mut lines: Vec<String> = vec![
+        format!(
+            "A turn failed for {who} in “{title}”{}.",
+            if project == "none" { String::new() } else { format!(" (project {project})") }
+        ),
+        "Facts only; no message text or tool output is included.".into(),
+        String::new(),
+    ];
 
     // What: the employee, the project, the conversation and the turn.
     lines.push("## What".into());
@@ -848,7 +876,6 @@ pub(crate) async fn report(st: &AppState, session: &Value, turn: &Value) -> Stri
     }
     lines.push(String::new());
 
-    lines.push("Please investigate the cause. You may read the failing conversation with your tools, and read the logs and diagnostics you can reach. Explain what went wrong in plain words. Propose a fix, or make one only with my approval. If it looks like a bug in Retinue itself, offer to open a GitHub issue with `open_issue`; I will approve the exact text first.".into());
     crate::issue_report::clean(&lines.join("\n"))
 }
 
@@ -1111,8 +1138,414 @@ pub(crate) async fn error_details_rpc(st: &AppState, p: &Value) -> Result<Value,
     Ok(json!({"text": text, "reported": reported}))
 }
 
+/// The runtime and model chosen for one troubleshooting conversation. `reset_model`
+/// asks the session launch to replace the CEO's saved model, effort and speed on
+/// that conversation only.
+struct DiagnoseTarget {
+    runtime: Value,
+    model: Option<String>,
+    thinking: Option<String>,
+    reset_model: bool,
+    override_runtime: bool,
+    reason: Option<String>,
+}
+
+fn health_reasons(ceo: &Value) -> Vec<String> {
+    ceo["reasons"]
+        .as_array()
+        .map(|rows| rows.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
+/// The usable models of a runtime from its validated, non-fallback execution
+/// catalog: not hidden by the owner and not paused in the model ledger. Empty
+/// when no validated catalog is cached yet.
+async fn usable_catalog_models(st: &AppState, runtime: &Value) -> Vec<Value> {
+    let provider = runtime["provider"].as_str().unwrap_or("");
+    let Ok(Some(served)) = crate::catalog::get(st, runtime, None, None, crate::catalog::Mode::Execution).await else {
+        return Vec::new();
+    };
+    let catalog = &served.value;
+    if catalog["validated"] != true || catalog["fallback"] == true {
+        return Vec::new();
+    }
+    let settings = st.db.settings().unwrap_or(Value::Null);
+    let hidden = crate::setting_rules::hidden_models(&settings);
+    let hidden_ids: Vec<&str> = hidden
+        .get(provider)
+        .and_then(Value::as_array)
+        .map(|list| list.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    catalog["models"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|model| {
+            model["id"]
+                .as_str()
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .is_some_and(|id| !hidden_ids.contains(&id) && !model_paused(st, provider, id))
+        })
+        .collect()
+}
+
+/// Whether the provider's effort option is switched on. A closed gate (Grok
+/// Build by default) would reject a thinking value at session preflight, so the
+/// chooser must not add one there.
+fn thinking_gate_open(st: &AppState, provider: &str) -> bool {
+    let settings = st.db.settings().unwrap_or(Value::Null);
+    settings[format!("exec_gate.{provider}.thinking")]
+        .as_bool()
+        .unwrap_or_else(|| crate::gate_default(provider, "thinking"))
+}
+
+/// One usable model on `runtime`, never one in `avoid`: the preferred model,
+/// the catalog's own preference, then the first usable one. Returns its id and
+/// default effort when the catalog names it and the runtime's effort gate is on.
+async fn usable_model_choice(
+    st: &AppState,
+    runtime: &Value,
+    avoid: &[String],
+    prefer: Option<&str>,
+) -> Option<(String, Option<String>)> {
+    let provider = runtime["provider"].as_str()?;
+    let mut models = usable_catalog_models(st, runtime).await;
+    models.retain(|model| {
+        model["id"]
+            .as_str()
+            .is_some_and(|id| !avoid.iter().any(|skip| skip.as_str() == id))
+    });
+    let chosen = prefer
+        .and_then(|prefer| models.iter().find(|model| model["id"].as_str() == Some(prefer)).cloned())
+        .or_else(|| crate::preferred_catalog_model(provider, &models).cloned())
+        .or_else(|| models.first().cloned())?;
+    let id = chosen["id"].as_str()?.to_owned();
+    let supported: Vec<String> = chosen["supportedThinking"]
+        .as_array()
+        .map(|levels| levels.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+        .unwrap_or_default();
+    let thinking = if thinking_gate_open(st, provider) {
+        chosen["defaultThinking"]
+            .as_str()
+            .filter(|effort| supported.is_empty() || supported.iter().any(|level| level == effort))
+            .map(str::to_owned)
+            .or_else(|| supported.first().cloned())
+    } else {
+        None
+    };
+    Some((id, thinking))
+}
+
+/// A target the window named explicitly (`runtimeId`). The conversation is
+/// still the CEO's; the named runtime is the per-conversation override.
+#[allow(clippy::too_many_arguments)]
+async fn requested_target(
+    st: &AppState,
+    manager: &Value,
+    failing: Option<&(String, String)>,
+    runtime: Value,
+    ceo_model: &str,
+    agent_model: Option<&str>,
+    agent_thinking: Option<&str>,
+) -> Result<DiagnoseTarget, DispatchError> {
+    let ceo_runtime_id = manager["runtimeId"].as_str().unwrap_or("");
+    let runtime_id = runtime["id"].as_str().unwrap_or("");
+    let provider = runtime["provider"].as_str().unwrap_or("").to_owned();
+    let runtime_differs = runtime_id != ceo_runtime_id;
+    let same_as_failing = failing.is_some_and(|(failed_provider, _)| *failed_provider == provider);
+    let failing_known = same_as_failing && failing.is_some_and(|(_, model)| model.as_str() != "default");
+    let mut avoid: Vec<String> = Vec::new();
+    if let (true, Some((_, model))) = (same_as_failing, failing) {
+        if model.as_str() != "default" {
+            avoid.push(model.clone());
+        }
+    }
+    if !runtime_differs
+        && ceo_model != "default"
+        && (same_as_failing || model_paused(st, &provider, ceo_model))
+    {
+        avoid.push(ceo_model.to_owned());
+    }
+    avoid.sort();
+    avoid.dedup();
+    let prefer = if runtime_differs { None } else { agent_model.filter(|model| *model != "default") };
+    let choice = usable_model_choice(st, &runtime, &avoid, prefer).await;
+    let (model, thinking) = match choice {
+        Some((model, thinking)) => (Some(model), thinking),
+        None if failing_known => {
+            // No validated catalog is cached. The CEO's own named model is still
+            // known when it is not the failing one; otherwise this runtime cannot
+            // prove it will use another model.
+            if !runtime_differs
+                && ceo_model != "default"
+                && !avoid.iter().any(|skip| skip.as_str() == ceo_model)
+                && !model_paused(st, &provider, ceo_model)
+            {
+                (Some(ceo_model.to_owned()), None)
+            } else {
+                return Err(derr(
+                    "conflict",
+                    &format!("{} has no other usable model to diagnose this failure.", runtime_label(&runtime)),
+                    StatusCode::CONFLICT,
+                ));
+            }
+        }
+        None => (None, None),
+    };
+    let thinking = if model.as_deref() == agent_model {
+        agent_thinking.map(str::to_owned).or(thinking)
+    } else {
+        thinking
+    };
+    let reason = if runtime_differs || same_as_failing || model.as_deref() != agent_model {
+        Some("requested".into())
+    } else {
+        None
+    };
+    Ok(DiagnoseTarget {
+        runtime,
+        reset_model: runtime_differs || model.is_some() || thinking.is_some(),
+        model,
+        thinking,
+        override_runtime: runtime_differs,
+        reason,
+    })
+}
+
+/// Another usable model on the same runtime, used when only the model is
+/// failing or paused.
+async fn same_runtime_model_target(
+    st: &AppState,
+    runtime: &Value,
+    avoid: &[String],
+    reason: Option<String>,
+) -> Option<DiagnoseTarget> {
+    if avoid.is_empty() {
+        return None;
+    }
+    let (model, thinking) = usable_model_choice(st, runtime, avoid, None).await?;
+    Some(DiagnoseTarget {
+        runtime: runtime.clone(),
+        model: Some(model),
+        thinking,
+        reset_model: true,
+        override_runtime: false,
+        reason,
+    })
+}
+
+/// Choose the CEO conversation's runtime and model. Always returns a real CEO
+/// target when one can diagnose: the CEO's own when healthy; otherwise another
+/// usable model on the same runtime when only the model is failing or paused;
+/// otherwise the healthiest other coding agent. `None` when nothing healthy is
+/// available, which the caller turns into the structured refusal.
+async fn choose_target(
+    st: &AppState,
+    manager: &Value,
+    failing: Option<&(String, String)>,
+    ceo: &Value,
+    requested_runtime: Option<&Value>,
+) -> Result<Option<DiagnoseTarget>, DispatchError> {
+    let runtimes = st.runtimes.read().await.clone();
+    let ceo_runtime_id = manager["runtimeId"].as_str().unwrap_or("");
+    let ceo_model = ceo["model"].as_str().unwrap_or("default").to_owned();
+    let agent_model = manager["model"].as_str().filter(|model| !model.trim().is_empty());
+    let agent_thinking = manager["thinking"].as_str().filter(|effort| !effort.trim().is_empty());
+    if let Some(runtime) = requested_runtime {
+        return requested_target(
+            st,
+            manager,
+            failing,
+            runtime.clone(),
+            &ceo_model,
+            agent_model,
+            agent_thinking,
+        )
+        .await
+        .map(Some);
+    }
+    let ceo_runtime = runtime_row(&runtimes, Some(ceo_runtime_id)).cloned();
+    let ceo_provider = ceo["provider"].as_str().unwrap_or("unknown").to_owned();
+    let reasons = health_reasons(ceo);
+    let primary = reasons.first().cloned();
+    let failing_provider = failing.map(|(provider, _)| provider.as_str());
+    let ceo_version = ceo_runtime
+        .as_ref()
+        .and_then(|row| row["version"].as_str())
+        .unwrap_or("");
+    if reasons.is_empty() {
+        let Some(runtime) = ceo_runtime else { return Ok(None) };
+        let prefer = agent_model
+            .map(str::to_owned)
+            .or_else(|| (ceo_model != "default").then(|| ceo_model.clone()));
+        let choice = usable_model_choice(st, &runtime, &[], prefer.as_deref()).await;
+        let (model, thinking) = match choice {
+            Some((model, thinking)) => {
+                let thinking = if Some(model.as_str()) == agent_model {
+                    agent_thinking.map(str::to_owned).or(thinking)
+                } else {
+                    thinking
+                };
+                (Some(model), thinking)
+            }
+            None => match prefer {
+                Some(model) => {
+                    let thinking = if Some(model.as_str()) == agent_model {
+                        agent_thinking.map(str::to_owned)
+                    } else {
+                        None
+                    };
+                    (Some(model), thinking)
+                }
+                None => (None, None),
+            },
+        };
+        return Ok(Some(DiagnoseTarget {
+            runtime,
+            reset_model: model.is_some() || thinking.is_some(),
+            model,
+            thinking,
+            override_runtime: false,
+            reason: None,
+        }));
+    }
+    // Model-level trouble: another usable model on the same coding agent is
+    // allowed, as long as the failing model is known and avoided.
+    let same_runtime_available = ceo_runtime
+        .as_ref()
+        .is_some_and(|runtime| runtime_online(runtime) && !runtime_signed_out(runtime));
+    let failing_same_provider_known = failing.is_some_and(|(provider, model)| {
+        *provider == ceo_provider && model.as_str() != "default"
+    });
+    let model_fallback_allowed = reasons.iter().all(|reason| {
+        matches!(reason.as_str(), "same_provider" | "model_paused" | "unreachable")
+    }) && (failing_same_provider_known
+        || (ceo_model != "default"
+            && reasons.iter().any(|reason| matches!(reason.as_str(), "model_paused" | "unreachable"))));
+    let mut tried_same_runtime = false;
+    if let Some(runtime) = ceo_runtime
+        .as_ref()
+        .filter(|_| model_fallback_allowed && same_runtime_available)
+    {
+        tried_same_runtime = true;
+        let mut avoid: Vec<String> = Vec::new();
+        if let Some((provider, model)) = failing {
+            if *provider == ceo_provider && model.as_str() != "default" {
+                avoid.push(model.clone());
+            }
+        }
+        if ceo_model != "default" {
+            avoid.push(ceo_model.clone());
+        }
+        if let Some(model) = agent_model {
+            if (failing_same_provider_known || reasons.iter().any(|reason| reason == "model_paused"))
+                && !avoid.iter().any(|skip| skip.as_str() == model)
+            {
+                avoid.push(model.to_owned());
+            }
+        }
+        if let Some(target) = same_runtime_model_target(st, runtime, &avoid, primary.clone()).await {
+            return Ok(Some(target));
+        }
+    }
+    // Another coding agent, healthy and on a provider other than the failing one.
+    let alternative = alternative_for(st, failing_provider, ceo_runtime_id, ceo_version).await;
+    if let Some(runtime) = alternative
+        .as_ref()
+        .and_then(|alternative| alternative["runtimeId"].as_str())
+        .and_then(|id| runtimes.iter().find(|row| row["id"].as_str() == Some(id)).cloned())
+    {
+        let (model, thinking) = match usable_model_choice(st, &runtime, &[], None).await {
+            Some((model, thinking)) => (Some(model), thinking),
+            None => (None, None),
+        };
+        return Ok(Some(DiagnoseTarget {
+            runtime,
+            model,
+            thinking,
+            reset_model: true,
+            override_runtime: true,
+            reason: primary,
+        }));
+    }
+    // With nothing else to ask, an unreachable CEO runtime that is otherwise
+    // online may still answer on another usable model.
+    if !tried_same_runtime {
+        if let Some(runtime) = ceo_runtime
+            .as_ref()
+            .filter(|runtime| runtime_online(runtime) && !runtime_signed_out(runtime))
+        {
+            let mut avoid: Vec<String> = Vec::new();
+            if ceo_model != "default" {
+                avoid.push(ceo_model.clone());
+            }
+            if let Some((provider, model)) = failing {
+                if *provider == ceo_provider
+                    && model.as_str() != "default"
+                    && !avoid.iter().any(|skip| skip.as_str() == model.as_str())
+                {
+                    avoid.push(model.clone());
+                }
+            }
+            if let Some(target) = same_runtime_model_target(st, runtime, &avoid, primary).await {
+                return Ok(Some(target));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// What the window needs to show which agent and model are diagnosing, from the
+/// stored conversation row (so a reused conversation reports its real lock).
+async fn diagnose_summary(st: &AppState, session_id: &str, manager: &Value) -> Value {
+    let row = st.db.session_detail(session_id).unwrap_or(Value::Null);
+    let runtimes = st.runtimes.read().await.clone();
+    let runtime_id = row["runtimeId"]
+        .as_str()
+        .unwrap_or(manager["runtimeId"].as_str().unwrap_or(""))
+        .to_owned();
+    let runtime = runtime_row(&runtimes, Some(&runtime_id));
+    let provider = row["provider"]
+        .as_str()
+        .or_else(|| runtime.and_then(|runtime| runtime["provider"].as_str()))
+        .unwrap_or("unknown")
+        .to_owned();
+    let label = runtime
+        .map(runtime_label)
+        .unwrap_or_else(|| crate::provider_display_name(&provider).to_owned());
+    let model = row["modelLock"]["model"]
+        .as_str()
+        .filter(|model| !model.trim().is_empty())
+        .map(str::to_owned)
+        .or_else(|| row["contextModel"].as_str().filter(|model| !model.trim().is_empty()).map(str::to_owned))
+        .or_else(|| {
+            row["agentId"]
+                .as_str()
+                .and_then(|id| st.db.agent_get(id).ok())
+                .and_then(|agent| agent["model"].as_str().map(str::to_owned))
+        })
+        .unwrap_or_else(|| "default".into());
+    let ceo_model = ceo_model(st, manager);
+    let overridden = runtime_id != manager["runtimeId"].as_str().unwrap_or("") || model != ceo_model;
+    json!({
+        "sessionId": session_id,
+        "agentId": row["agentId"],
+        "name": manager["name"].as_str().unwrap_or("the CEO"),
+        "runtimeId": runtime_id,
+        "provider": provider,
+        "label": label,
+        "model": model,
+        "overridden": overridden,
+        "reason": row["link"]["reason"],
+    })
+}
+
 /// `manager.troubleshoot { sessionId, turnId?, runtimeId? }` returns `{sessionId}`
-/// of the troubleshooting conversation for that turn.
+/// of the troubleshooting conversation for that turn, plus the runtime, provider,
+/// label and model that are diagnosing (`sessionId`, `agentId`, `name`,
+/// `runtimeId`, `provider`, `label`, `model`, `overridden`, `reason`).
 pub(crate) async fn rpc(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
     let session_id = p["sessionId"]
         .as_str()
@@ -1168,47 +1601,25 @@ pub(crate) async fn rpc(st: &AppState, p: &Value) -> Result<Value, DispatchError
         .as_str()
         .ok_or_else(|| invalid("The failed turn has no id."))?;
     let data = st.db.turn_data(turn_id).map_err(crate::agent_error)?;
-    // One troubleshooting conversation per source turn and choice of agent: the
-    // CEO's own, or the one agent the window named.
+    let manager_id = manager["id"].as_str().unwrap_or("").to_owned();
+    // One troubleshooting conversation per source turn and choice of runtime.
+    // Only a real CEO conversation is reused; an old 14 December conversation
+    // on another coding agent (agentId null) is left as it is and loads normally.
     let mut existing_id = None;
     if let Some(id) = data["troubleshootSessionId"].as_str() {
         let same_choice = data["troubleshootRuntimeId"].as_str() == requested_runtime.as_deref();
         if same_choice && st.db.session_exists(id).map_err(crate::agent_error)? {
             let existing = st.db.session_detail(id).map_err(crate::agent_error)?;
-            if existing["lastMessageAt"].is_string()
-                || existing["messages"]
-                    .as_array()
-                    .is_some_and(|messages| !messages.is_empty())
-            {
-                return Ok(json!({"sessionId": id}));
+            if existing["agentId"].as_str() == Some(manager_id.as_str()) {
+                if existing["lastMessageAt"].is_string()
+                    || existing["messages"]
+                        .as_array()
+                        .is_some_and(|messages| !messages.is_empty())
+                {
+                    return Ok(diagnose_summary(st, id, &manager).await);
+                }
+                existing_id = Some(id.to_owned());
             }
-            existing_id = Some(id.to_owned());
-        }
-    }
-    // The chosen agent: its row, or the CEO's own agent when none was named.
-    let chosen_runtime = match &requested_runtime {
-        Some(id) => Some(
-            st.runtimes
-                .read()
-                .await
-                .clone()
-                .into_iter()
-                .find(|row| row["id"].as_str() == Some(id.as_str()))
-                .ok_or_else(|| {
-                    derr(
-                        "not_found",
-                        "That coding agent is not available.",
-                        StatusCode::NOT_FOUND,
-                    )
-                })?,
-        ),
-        None => None,
-    };
-    // Without a chosen agent, an unhealthy CEO must not re-enter the failure.
-    if chosen_runtime.is_none() {
-        let ceo = health(st, &manager, &session).await;
-        if ceo["healthy"] != true {
-            return Err(ceo_refusal(st, &session, &turn, &ceo).await);
         }
     }
     let employee = session["agentId"]
@@ -1222,49 +1633,66 @@ pub(crate) async fn rpc(st: &AppState, p: &Value) -> Result<Value, DispatchError
         .map(one_line)
         .or_else(|| turn["failureMessage"].as_str().map(one_line))
         .unwrap_or_else(|| "error".into());
-    let title = match &chosen_runtime {
-        Some(runtime) => crate::issue_report::clean(&format!(
-            "Troubleshoot ({}): {employee} {}",
-            runtime_label(runtime),
-            clip(&short, 40)
-        )),
-        None => {
-            crate::issue_report::clean(&format!("Troubleshoot: {employee} {}", clip(&short, 40)))
+    let target = if existing_id.is_some() {
+        None
+    } else {
+        let requested_runtime_row = match &requested_runtime {
+            Some(id) => Some(
+                st.runtimes
+                    .read()
+                    .await
+                    .clone()
+                    .into_iter()
+                    .find(|row| row["id"].as_str() == Some(id.as_str()))
+                    .ok_or_else(|| {
+                        derr(
+                            "not_found",
+                            "That coding agent is not available.",
+                            StatusCode::NOT_FOUND,
+                        )
+                    })?,
+            ),
+            None => None,
+        };
+        let ceo = health(st, &manager, &session).await;
+        let failing = session_key(st, &session).await;
+        match choose_target(st, &manager, failing.as_ref(), &ceo, requested_runtime_row.as_ref()).await? {
+            Some(target) => Some(target),
+            None => return Err(ceo_refusal(st, &session, &turn, &ceo).await),
         }
     };
-    let params = match &chosen_runtime {
-        Some(runtime) => {
-            // §3.2 option 2: the same report on another coding agent, created with
-            // `runtimeId` instead of `agentId`. The link carries where the finding
-            // goes and never grants the conversation an agent of its own.
-            let ceo_session = match st
-                .db
-                .main_session(manager["id"].as_str().unwrap_or(""))
-                .map_err(crate::agent_error)?
-            {
-                Some(id) => Some(id),
-                None => crate::team::agent_conversation(st, &json!({"agentId": manager["id"]}))
-                    .await
-                    .ok()
-                    .and_then(|created| created["session"]["id"].as_str().map(str::to_owned)),
-            };
-            let folder = session["projectPath"]
-                .as_str()
-                .map(std::path::PathBuf::from)
-                .filter(|path| path.is_dir())
-                .unwrap_or_else(|| crate::team::private_workspace(st, &manager));
+    let title = match target.as_ref() {
+        Some(target) if target.override_runtime => crate::issue_report::clean(&format!(
+            "Troubleshoot ({} · {}): {employee} {}",
+            runtime_label(&target.runtime),
+            target.model.as_deref().unwrap_or("default"),
+            clip(&short, 40)
+        )),
+        Some(target) if target.reason.is_some() && target.model.is_some() => crate::issue_report::clean(&format!(
+            "Troubleshoot ({} on {}): {employee} {}",
+            runtime_label(&target.runtime),
+            target.model.as_deref().unwrap_or("default"),
+            clip(&short, 40)
+        )),
+        _ => crate::issue_report::clean(&format!("Troubleshoot: {employee} {}", clip(&short, 40))),
+    };
+    let new_id = match existing_id {
+        Some(id) => id,
+        None => {
+            let target = target.as_ref().expect("a new conversation has a target");
             let mut params = json!({
-                "runtimeId": runtime["id"],
+                "agentId": manager_id,
                 "title": title.trim(),
-                "projectPath": folder.to_string_lossy(),
+                "projectId": null,
                 "lazy": true,
                 "link": {
                     "kind": "troubleshoot",
-                    "ceoAgentId": manager["id"],
-                    "ceoSessionId": ceo_session,
+                    "ceoAgentId": manager_id,
                     "originSessionId": session_id,
                     "originTurnId": turn_id,
-                    "label": runtime_label(runtime),
+                    "label": runtime_label(&target.runtime),
+                    "model": target.model.clone(),
+                    "reason": target.reason.clone(),
                     "employeeName": employee,
                 },
             });
@@ -1278,40 +1706,30 @@ pub(crate) async fn rpc(st: &AppState, p: &Value) -> Result<Value, DispatchError
             }) {
                 params["projectId"] = json!(project);
             }
-            params
-        }
-        None => {
-            let mut params = json!({"agentId": manager["id"], "title": title.trim(), "projectId": null, "lazy": true});
-            if let Some(project) = session["projectId"].as_str().filter(|id| {
-                !id.is_empty()
-                    && st.db.project_get(id).is_ok_and(|row| {
-                        row["path"]
-                            .as_str()
-                            .is_some_and(|path| std::path::Path::new(path).is_dir())
-                    })
-            }) {
-                params["projectId"] = json!(project);
-            }
-            params
-        }
-    };
-    let text = report(st, &session, &turn).await;
-    let new_id = match existing_id {
-        Some(id) => id,
-        None => {
-            let created = crate::new_session_with(st, params, None)
+            let launch = crate::SessionLaunchOverride {
+                runtime_id: target.runtime["id"].as_str().unwrap_or("").to_owned(),
+                model: target.model.clone(),
+                thinking: target.thinking.clone(),
+                reset_model: target.reset_model,
+            };
+            let created = crate::new_session_with_launch(st, params, None, &launch)
                 .await
-                .map_err(|error| start_error(&error, chosen_runtime.as_ref()))?;
+                .map_err(|error| start_error(&error, target.override_runtime.then_some(&target.runtime)))?;
             let id = created["id"].as_str().unwrap_or("").to_owned();
             st.db.merge_turn_data(turn_id, &json!({"troubleshootSessionId": id, "troubleshootRuntimeId": requested_runtime})).map_err(crate::agent_error)?;
             id
         }
     };
+    let error_runtime = match &target {
+        Some(target) if target.override_runtime => Some(target.runtime.clone()),
+        _ => None,
+    };
+    let text = report(st, &session, &turn).await;
     // The normal prompt stores the report before launching the provider. If
     // admission itself fails, keep the same report and a failed turn to open.
     if let Err(error) = crate::session_prompt(st, json!({"sessionId": &new_id, "text": text})).await
     {
-        let error = start_error(&error, chosen_runtime.as_ref());
+        let error = start_error(&error, error_runtime.as_ref());
         let gate = crate::gate_for_session(st, &new_id).await;
         let _guard = gate.lock().await;
         let saved = st.db.session_detail(&new_id).map_err(crate::agent_error)?;
@@ -1347,7 +1765,7 @@ pub(crate) async fn rpc(st: &AppState, p: &Value) -> Result<Value, DispatchError
         }
         return Err(error);
     }
-    Ok(json!({"sessionId": new_id}))
+    Ok(diagnose_summary(st, &new_id, &manager).await)
 }
 
 fn start_error(error: &DispatchError, runtime: Option<&Value>) -> DispatchError {
@@ -1376,10 +1794,10 @@ fn start_error(error: &DispatchError, runtime: Option<&Value>) -> DispatchError 
     )
 }
 
-/// 14 December 2026: the troubleshooter's own turn ended. Its finding is posted
-/// into the CEO's own conversation as a note (the `team::note` path), so the CEO
-/// keeps ownership of it without the finding becoming a prompt the CEO's broken
-/// provider would have to answer.
+/// 14 December 2026: an old troubleshooting conversation's turn ended. Its
+/// finding is posted into the CEO's own conversation as a note (the `team::note`
+/// path). Since 16 December 2026 new troubleshooting conversations are the CEO's
+/// own, carry no `ceoSessionId` and never relay; this remains for old links.
 pub(crate) async fn relay_finding(
     st: &AppState,
     session_id: &str,

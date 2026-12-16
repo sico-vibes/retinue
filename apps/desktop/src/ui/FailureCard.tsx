@@ -21,13 +21,15 @@ export type CeoHealth = {
   alternative: { runtimeId: string; provider?: string; label: string } | null
 }
 
-/** How the "Ask the CEO" button reads, from the health answer. `null` health means the daemon could not say. */
-export function ceoChoice(health: CeoHealth | null, failingProviderLabel: string | null): { label: string; runtimeId?: string; hint?: string; fallback?: boolean } {
+/** How the "Ask the CEO" button reads, from the health answer. `null` health means the daemon could not say. The daemon
+ *  chooses what the CEO runs on for this one conversation (16 December 2026), so the button never names a coding agent. */
+export function ceoChoice(health: CeoHealth | null, failingProviderLabel: string | null): { label: string; hint?: string; fallback?: boolean } {
   if (!health || health.ceo.healthy) return { label: 'Ask the CEO' }
   const name = health.ceo.name || 'The CEO'
   // The daemon sends the provider's id (`codex`); the sentence names the coding agent (`Codex`).
   const why = ceoReason(health.ceo.reasons, health.ceo.provider ? providerBrand(health.ceo.provider).name : failingProviderLabel)
-  if (health.alternative) return { label: `Ask the CEO on ${health.alternative.label}`, runtimeId: health.alternative.runtimeId, hint: `${name} ${why}, so ${health.alternative.label} will read this instead. ${name} gets the answer.` }
+  // A paused model may have a working sibling on the same coding agent, which only the daemon can see.
+  if (health.alternative || health.ceo.reasons.includes('model_paused')) return { label: 'Ask the CEO', hint: `${name} ${why}, so this one conversation runs on a model that works. ${name}'s settings stay as they are.` }
   return { label: "Open the CEO's conversation", fallback: true, hint: `${name} ${why}, and no other coding agent is ready. The facts are put in ${name}'s message box for you to send when it's back.` }
 }
 
@@ -95,10 +97,10 @@ export function FailureCard({ id, activity, friendly, time, runtime, sessionId, 
   turnId?: string | null
   onSignedIn?: () => void
   onRetry?: () => void
-  /** Ask the CEO; `runtimeId` routes it to a different coding agent, `fallback` opens the CEO's own conversation. */
-  onTroubleshoot?: (choice: { runtimeId?: string; fallback?: boolean }) => void
+  /** Ask the CEO; `fallback` opens the CEO's own conversation with the facts in its message box. */
+  onTroubleshoot?: (choice: { fallback?: boolean }) => void
   providerLabel?: string | null
-  /** The failing conversation is the CEO's own: asking the CEO only makes sense on a different, healthy agent. */
+  /** The failing conversation is the CEO's own: asking the CEO only makes sense on a different, working model. */
   ceoConversation?: boolean
 }) {
   const tone = friendly.tone === 'failure' ? 'danger' : friendly.tone === 'info' ? 'info' : 'warning'
@@ -147,7 +149,7 @@ export function FailureCard({ id, activity, friendly, time, runtime, sessionId, 
   }
   const choice = ceoChoice(health, providerLabel ?? null)
   // In the CEO's own conversation, the button appears only once the daemon names a different agent to ask.
-  const offerCeo = !!onTroubleshoot && (!ceoConversation || (!!health && !health.ceo.healthy && !!choice.runtimeId))
+  const offerCeo = !!onTroubleshoot && (!ceoConversation || (!!health && !health.ceo.healthy && !choice.fallback))
 
   return <article id={`conversation-message-${encodeURIComponent(id)}`} tabIndex={-1} className="turn-error-card tone-wash" data-tone={tone} role="group" aria-label={friendly.title}>
     <span className="tone-icon" aria-hidden="true"><Icon size={16} /></span>
@@ -173,7 +175,7 @@ export function FailureCard({ id, activity, friendly, time, runtime, sessionId, 
         {canCopy && sessionId && turnId && <button type="button" className="secondary-button small copy-details" onClick={() => void copyDetails()} aria-live="polite">
           {copy === 'copied' ? <><Check size={13} aria-hidden="true" />Copied</> : copy === 'failed' ? "Couldn't copy" : <><Copy size={13} aria-hidden="true" />Copy error details</>}
         </button>}
-        {offerCeo && <button type="button" className="secondary-button small" title={choice.hint} onClick={() => onTroubleshoot?.({ runtimeId: choice.runtimeId, fallback: choice.fallback })}>{choice.label}</button>}
+        {offerCeo && <button type="button" className="secondary-button small" title={choice.hint} onClick={() => onTroubleshoot?.({ fallback: choice.fallback })}>{choice.label}</button>}
       </div>
       {offerCeo && choice.hint && <p className="turn-error-hint">{choice.hint}</p>}
     </div>
