@@ -285,12 +285,41 @@ async fn troubleshoot_health_answers_the_window_shape_and_only_reads() {
 }
 
 #[tokio::test]
-async fn an_unhealthy_ceo_is_refused_with_the_structured_reason_and_the_report() {
+async fn an_unhealthy_ceo_runs_on_a_healthy_agent_for_that_conversation_only() {
     let (st, _events) = state();
     runtimes(&st, vec![
         json!({"id":"rt-test","provider":"codex","status":"online","authState":"authenticated","version":"0.178.2","displayName":"Codex"}),
         json!({"id":"rt-grok","provider":"grok","status":"online","authState":"authenticated","version":"0.4.2","displayName":"Grok Build"}),
     ]).await;
+    let ada = st.db.agent_create(&json!({"name":"Ada","runtimeId":"rt-test","model":"gpt-6-luna"})).unwrap().0["id"].as_str().unwrap().to_owned();
+    st.db.create_session_for_agent("h-src", "rt-test", "codex", ".", "Fix", Some(&ada)).unwrap();
+    st.db.create_turn("h-turn", "h-src").unwrap();
+    st.db.update_turn_outcome("h-turn", "error", Some("provider_error")).unwrap();
+    let boss = dispatch(&st, "manager.ensure", json!({"runtimeId":"rt-test"})).await.unwrap()["manager"].clone();
+    let boss_id = boss["id"].as_str().unwrap().to_owned();
+    // 16 December 2026: the conversation is always the CEO's own; when the
+    // CEO's provider is the failure, only this conversation moves to the
+    // healthiest other coding agent.
+    let created = dispatch(&st, "manager.troubleshoot", json!({"sessionId":"h-src"})).await.unwrap();
+    let id = created["sessionId"].as_str().unwrap().to_owned();
+    assert_eq!(created["agentId"], boss_id);
+    assert_eq!(created["runtimeId"], "rt-grok");
+    assert_eq!(created["provider"], "grok");
+    assert_eq!(created["label"], "Grok Build");
+    assert_eq!(created["model"], "default");
+    assert_eq!(created["overridden"], true);
+    assert_eq!(created["reason"], "same_provider");
+    let row = st.db.session_detail(&id).unwrap();
+    assert_eq!(row["agentId"], boss_id, "a real CEO conversation");
+    assert_eq!(row["runtimeId"], "rt-grok");
+    assert_eq!(row["link"]["kind"], "troubleshoot");
+    assert_eq!(row["link"]["ceoAgentId"], boss_id);
+    assert!(row["link"]["ceoSessionId"].is_null(), "new links do not relay");
+    assert_eq!(st.db.agent_get(&boss_id).unwrap()["runtimeId"], "rt-test", "the CEO's own settings did not change");
+    // With no other model or coding agent on a healthy runtime, the refusal keeps
+    // its structured reason and the report, and creates nothing.
+    let (st, _events) = state();
+    runtimes(&st, vec![json!({"id":"rt-test","provider":"codex","status":"online","authState":"authenticated","version":"0.178.2","displayName":"Codex"})]).await;
     let ada = st.db.agent_create(&json!({"name":"Ada","runtimeId":"rt-test","model":"gpt-6-luna"})).unwrap().0["id"].as_str().unwrap().to_owned();
     st.db.create_session_for_agent("h-src", "rt-test", "codex", ".", "Fix", Some(&ada)).unwrap();
     st.db.create_turn("h-turn", "h-src").unwrap();
@@ -309,18 +338,12 @@ async fn an_unhealthy_ceo_is_refused_with_the_structured_reason_and_the_report()
     let report = data["report"].as_str().unwrap_or("");
     assert!(report.contains("## Attempt") && report.contains("Failure class: provider_error"), "{data}");
     assert_eq!(data["reasons"], json!(["same_provider"]));
-    assert_eq!(data["alternative"]["runtimeId"], "rt-grok");
+    assert!(data["alternative"].is_null(), "{data}");
     assert_eq!(st.db.session_list(true).unwrap().len(), before, "a refusal creates nothing");
-    // With no healthy alternative either, the sentence says so, and the report is still there.
-    runtimes(&st, vec![json!({"id":"rt-test","provider":"codex","status":"online","authState":"authenticated","version":"0.178.2","displayName":"Codex"})]).await;
-    let refused = dispatch(&st, "manager.troubleshoot", json!({"sessionId":"h-src","turnId":"h-turn"})).await.unwrap_err();
-    assert_eq!(refused.1.code, "conflict");
-    assert!(refused.1.message.contains("No other coding agent"), "{}", refused.1.message);
-    assert!(refused.1.data.as_ref().unwrap()["report"].as_str().unwrap().contains("Retinue version:"));
 }
 
 #[tokio::test]
-async fn troubleshooting_on_another_agent_names_it_and_reports_the_finding_to_the_ceo() {
+async fn troubleshooting_on_another_agent_is_still_the_ceos_own_conversation() {
     let (st, _events) = state();
     runtimes(&st, vec![
         json!({"id":"rt-test","provider":"codex","status":"online","authState":"authenticated","version":"0.178.2","displayName":"Codex"}),
@@ -333,27 +356,49 @@ async fn troubleshooting_on_another_agent_names_it_and_reports_the_finding_to_th
     let boss = dispatch(&st, "manager.ensure", json!({"runtimeId":"rt-test"})).await.unwrap()["manager"].clone();
     let boss_id = boss["id"].as_str().unwrap().to_owned();
     st.db.create_session_for_agent("ceo-home", "rt-test", "codex", ".", "CEO", Some(&boss_id)).unwrap();
-    // The CEO's own provider is the failure, so only a named agent may go.
-    assert_eq!(dispatch(&st, "manager.troubleshoot", json!({"sessionId":"h-src"})).await.unwrap_err().1.code, "conflict");
     let created = dispatch(&st, "manager.troubleshoot", json!({"sessionId":"h-src","runtimeId":"rt-grok"})).await.unwrap();
     let side = created["sessionId"].as_str().unwrap().to_owned();
     let row = st.db.session_detail(&side).unwrap();
     assert_eq!(row["runtimeId"], "rt-grok");
-    assert!(row["title"].as_str().unwrap().starts_with("Troubleshoot (Grok Build): "), "{}", row["title"]);
+    assert!(row["title"].as_str().unwrap().starts_with("Troubleshoot (Grok Build"), "{}", row["title"]);
     assert_eq!(row["link"]["kind"], "troubleshoot");
-    assert_eq!(row["link"]["ceoSessionId"], "ceo-home");
-    assert_eq!(row["agentId"], Value::Null, "the conversation belongs to no bot");
+    assert_eq!(row["link"]["ceoAgentId"], boss_id);
+    assert!(row["link"]["ceoSessionId"].is_null(), "new links do not relay");
+    assert_eq!(row["agentId"], boss_id, "the conversation is the CEO's own");
     let data = st.db.turn_data("h-turn").unwrap();
     assert_eq!(data["troubleshootSessionId"], side);
     assert_eq!(data["troubleshootRuntimeId"], "rt-grok");
-    // The same turn and agent reuse their conversation.
+    assert_eq!(created["agentId"], boss_id);
+    assert_eq!(created["runtimeId"], "rt-grok");
+    assert_eq!(created["provider"], "grok");
+    assert_eq!(created["label"], "Grok Build");
+    assert_eq!(created["overridden"], true);
+    // The same turn and choice reuse their conversation.
     let again = dispatch(&st, "manager.troubleshoot", json!({"sessionId":"h-src","runtimeId":"rt-grok"})).await.unwrap();
     assert_eq!(again["sessionId"], side);
-    // Its final answer is posted into the CEO's own conversation as a note.
-    st.db.create_turn("side-turn", &side).unwrap();
-    st.db.append_message(&side, "side-turn", "assistant", "The Codex quota was exhausted; the next reset fixes it.").unwrap();
-    let link = row["link"].clone();
-    troubleshoot::relay_finding(&st, &side, &link, "turn.completed", Some("side-turn"), None).await;
+    // An unknown runtime is refused before anything is created.
+    assert_eq!(dispatch(&st, "manager.troubleshoot", json!({"sessionId":"h-src","runtimeId":"rt-nope"})).await.unwrap_err().1.code, "not_found");
+}
+
+#[tokio::test]
+async fn an_old_troubleshooting_link_still_loads_and_relays_its_finding() {
+    let (st, _events) = state();
+    let boss = dispatch(&st, "manager.ensure", json!({"runtimeId":"rt-test"})).await.unwrap()["manager"].clone();
+    let boss_id = boss["id"].as_str().unwrap().to_owned();
+    st.db.create_session_for_agent("ceo-home", "rt-test", "codex", ".", "CEO", Some(&boss_id)).unwrap();
+    // A 14 December link: a separate conversation with no bot, answering for the CEO.
+    st.db.create_session("old-side", "rt-test", "codex", ".", "Old troubleshoot").unwrap();
+    let link = json!({
+        "kind":"troubleshoot", "ceoAgentId": boss_id, "ceoSessionId": "ceo-home",
+        "originSessionId":"h-src", "originTurnId":"h-turn",
+        "label":"Grok Build", "employeeName":"Ada",
+    });
+    st.db.set_session_link("old-side", &link).unwrap();
+    let loaded = st.db.session_detail("old-side").unwrap();
+    assert_eq!(loaded["link"]["ceoSessionId"], "ceo-home");
+    st.db.create_turn("old-turn", "old-side").unwrap();
+    st.db.append_message("old-side", "old-turn", "assistant", "The Codex quota was exhausted; the next reset fixes it.").unwrap();
+    troubleshoot::relay_finding(&st, "old-side", &link, "turn.completed", Some("old-turn"), None).await;
     let ceo = st.db.session_detail("ceo-home").unwrap();
     let note = ceo["messages"].as_array().unwrap().iter()
         .find(|message| message["role"] == "notice" && message["meta"]["outcome"] == "completed")
@@ -361,8 +406,6 @@ async fn troubleshooting_on_another_agent_names_it_and_reports_the_finding_to_th
     assert_eq!(note["meta"]["kind"], "troubleshoot");
     assert!(note["content"].as_str().unwrap().contains("Troubleshooting on Grok Build finished for Ada"));
     assert!(note["content"].as_str().unwrap().contains("quota was exhausted"));
-    // An unknown runtime is refused before anything is created.
-    assert_eq!(dispatch(&st, "manager.troubleshoot", json!({"sessionId":"h-src","runtimeId":"rt-nope"})).await.unwrap_err().1.code, "not_found");
 }
 
 #[tokio::test]
@@ -409,4 +452,156 @@ async fn the_error_details_block_is_facts_only_capped_and_cleaned() {
     assert_eq!(dispatch(&st, "turn.errorDetails", json!({"sessionId":"e-src","turnId":"e-ok"})).await.unwrap_err().1.code, "not_found");
     assert_eq!(dispatch(&st, "turn.errorDetails", json!({"sessionId":"e-src"})).await.unwrap_err().1.code, "invalid_argument");
     assert_eq!(dispatch(&st, "turn.errorDetails", json!({"sessionId":"missing","turnId":"e-turn"})).await.unwrap_err().1.code, "not_found");
+}
+
+fn seed_catalog(st: &AppState, runtime: &Value, models: &[(&str, &str)]) {
+    let provider = runtime["provider"].as_str().unwrap_or("");
+    let make = |id: &str, effort: &str| retinue_agent_core::ModelInfo {
+        id: id.into(),
+        display_name: id.into(),
+        provider_id: None,
+        supported_thinking: vec![effort.into()],
+        default_thinking: Some(effort.into()),
+        service_tiers: Vec::new(),
+        default_service_tier: None,
+        variants: None,
+        host_dependent: false,
+        is_default: Some(false),
+        group: None,
+        availability: None,
+        release_date: None,
+        context_window: None,
+    };
+    let catalog = retinue_agent_core::ModelCatalog {
+        models: models.iter().map(|(id, effort)| make(id, effort)).collect(),
+        fetched_at: "2026-12-16T00:00:00Z".into(),
+        expires_at: "2026-12-16T00:01:00Z".into(),
+        fallback: false,
+        source: "fake_test_catalog".into(),
+        validated: true,
+    };
+    let mut value = serde_json::to_value(&catalog).unwrap();
+    value["runtimeId"] = json!(runtime["id"]);
+    value["provider"] = json!(provider);
+    value["displayName"] = json!(crate::provider_display_name(provider));
+    crate::catalog::seed(st, runtime, value);
+}
+
+#[tokio::test]
+async fn troubleshoot_model_only_failure_uses_another_model_and_keeps_diagnostics_hidden() {
+    let (st, _events) = state();
+    let rows = vec![json!({"id":"rt-test","provider":"codex","status":"online","authState":"authenticated","version":"0.178.2","displayName":"Codex"})];
+    runtimes(&st, rows.clone()).await;
+    let ada = st.db.agent_create(&json!({"name":"Ada","role":"Backend engineer","runtimeId":"rt-test","model":"alpha"})).unwrap().0["id"].as_str().unwrap().to_owned();
+    st.db.create_session_for_agent("m-src", "rt-test", "codex", ".", "Fix it", Some(&ada)).unwrap();
+    st.db.create_turn("m-turn", "m-src").unwrap();
+    st.db.update_turn_outcome("m-turn", "error", Some("provider_error")).unwrap();
+    let boss = dispatch(&st, "manager.ensure", json!({"runtimeId":"rt-test"})).await.unwrap()["manager"].clone();
+    let boss_id = boss["id"].as_str().unwrap().to_owned();
+    st.db.agent_update(&boss_id, &json!({"model":"alpha","thinking":"low"})).unwrap();
+    st.db.create_session_for_agent("ceo-home", "rt-test", "codex", ".", "CEO", Some(&boss_id)).unwrap();
+    seed_catalog(&st, &rows[0], &[("alpha", "low"), ("beta", "high")]);
+    let created = dispatch(&st, "manager.troubleshoot", json!({"sessionId":"m-src"})).await.unwrap();
+    let id = created["sessionId"].as_str().unwrap().to_owned();
+    assert_eq!(created["agentId"], boss_id);
+    assert_eq!(created["runtimeId"], "rt-test");
+    assert_eq!(created["provider"], "codex");
+    assert_eq!(created["label"], "Codex");
+    assert_eq!(created["model"], "beta");
+    assert_eq!(created["overridden"], true);
+    assert_eq!(created["reason"], "same_provider");
+    let row = st.db.session_detail(&id).unwrap();
+    assert_eq!(row["agentId"], boss_id, "the conversation is a real CEO conversation");
+    assert_eq!(row["runtimeId"], "rt-test");
+    assert_eq!(row["modelLock"]["model"], "beta");
+    assert_eq!(row["modelLock"]["thinking"], "high");
+    assert_eq!(row["link"]["kind"], "troubleshoot");
+    assert_eq!(row["link"]["reason"], "same_provider");
+    assert!(row["link"]["ceoSessionId"].is_null());
+    let boss_now = st.db.agent_get(&boss_id).unwrap();
+    assert_eq!(boss_now["model"], "alpha", "the CEO's saved model is not changed");
+    assert_eq!(boss_now["runtimeId"], "rt-test");
+    // The visible first message is the readable facts block only; the diagnostic
+    // instructions are in the hidden system prompt of this conversation alone.
+    let message = row["messages"][0]["content"].as_str().unwrap_or("");
+    assert!(message.starts_with("A turn failed for Ada (Backend engineer) in “Fix it”"), "{message}");
+    assert!(message.contains("Facts only; no message text or tool output is included."), "{message}");
+    assert!(message.contains("Conversation id: m-src") && message.contains("Turn id: m-turn"), "{message}");
+    assert!(!message.contains(troubleshoot::DIAGNOSTIC_INSTRUCTIONS), "instructions are not in the visible message");
+    assert!(!message.contains("Please investigate the cause"), "the old prompt paragraph is gone from the message: {message}");
+    let opts = exec_options_for_session(&st, &row).unwrap();
+    assert_eq!(opts.model.as_deref(), Some("beta"));
+    assert_eq!(opts.thinking.as_deref(), Some("high"));
+    assert!(opts.instructions.as_deref().unwrap_or("").contains(troubleshoot::DIAGNOSTIC_INSTRUCTIONS), "hidden diagnostic instructions in this conversation");
+    let ceo_home = st.db.session_detail("ceo-home").unwrap();
+    let ceo_opts = exec_options_for_session(&st, &ceo_home).unwrap();
+    assert!(!ceo_opts.instructions.as_deref().unwrap_or("").contains(troubleshoot::DIAGNOSTIC_INSTRUCTIONS), "a normal CEO conversation does not get them");
+}
+
+#[tokio::test]
+async fn troubleshoot_runtime_override_survives_restart_and_does_not_widen_approval() {
+    let dir = std::env::temp_dir().join(format!("retinue-troubleshoot-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("state.sqlite");
+    let rows = vec![
+        json!({"id":"rt-test","provider":"codex","status":"online","authState":"authenticated","version":"0.178.2","displayName":"Codex"}),
+        json!({"id":"rt-agy","provider":"antigravity","status":"online","authState":"authenticated","version":"1.5.14","displayName":"Antigravity"}),
+    ];
+    let (st, _events) = state_with(Storage::open(&path).unwrap());
+    runtimes(&st, rows.clone()).await;
+    let ada = st.db.agent_create(&json!({"name":"Ada","runtimeId":"rt-test","model":"alpha"})).unwrap().0["id"].as_str().unwrap().to_owned();
+    st.db.create_session_for_agent_with_model_lock("o-src", "rt-test", "codex", ".", "Fix it", Some(&ada), Some(&json!({"model":"alpha","thinking":"low","approvalMode":"bypass"}))).unwrap();
+    st.db.create_turn("o-turn", "o-src").unwrap();
+    st.db.update_turn_outcome("o-turn", "error", Some("provider_error")).unwrap();
+    let boss = dispatch(&st, "manager.ensure", json!({"runtimeId":"rt-test"})).await.unwrap()["manager"].clone();
+    let boss_id = boss["id"].as_str().unwrap().to_owned();
+    st.db.agent_update(&boss_id, &json!({"model":"alpha","thinking":"low","serviceTier":"priority","approvalMode":"ask"})).unwrap();
+    st.db.create_session_for_agent("ceo-home", "rt-test", "codex", ".", "CEO", Some(&boss_id)).unwrap();
+    seed_catalog(&st, &rows[0], &[("alpha", "low")]);
+    seed_catalog(&st, &rows[1], &[("gamma", "medium")]);
+    let created = dispatch(&st, "manager.troubleshoot", json!({"sessionId":"o-src"})).await.unwrap();
+    let id = created["sessionId"].as_str().unwrap().to_owned();
+    assert_eq!(created["agentId"], boss_id);
+    assert_eq!(created["runtimeId"], "rt-agy");
+    assert_eq!(created["provider"], "antigravity");
+    assert_eq!(created["label"], "Antigravity");
+    assert_eq!(created["model"], "gamma");
+    assert_eq!(created["overridden"], true);
+    assert_eq!(created["reason"], "same_provider");
+    let row = st.db.session_detail(&id).unwrap();
+    assert_eq!(row["agentId"], boss_id);
+    assert_eq!(row["runtimeId"], "rt-agy");
+    assert_eq!(row["provider"], "antigravity");
+    assert_eq!(row["modelLock"]["model"], "gamma");
+    assert_eq!(row["modelLock"]["thinking"], "medium");
+    assert!(row["modelLock"].get("approvalMode").is_none(), "no approval pin is copied from the failed conversation: {}", row["modelLock"]);
+    assert_eq!(row["link"]["kind"], "troubleshoot");
+    assert!(row["link"]["ceoSessionId"].is_null());
+    let boss_now = st.db.agent_get(&boss_id).unwrap();
+    assert_eq!(boss_now["runtimeId"], "rt-test");
+    assert_eq!(boss_now["model"], "alpha");
+    assert_eq!(boss_now["serviceTier"], "priority");
+    let opts = exec_options_for_session(&st, &row).unwrap();
+    assert_eq!(opts.model.as_deref(), Some("gamma"));
+    assert_eq!(opts.service_tier, None, "the CEO's Codex speed does not leak into the other agent");
+    assert_eq!(opts.approval_mode, ApprovalMode::Ask, "the failed conversation's bypass is not inherited");
+    assert!(opts.instructions.as_deref().unwrap_or("").contains(troubleshoot::DIAGNOSTIC_INSTRUCTIONS));
+    drop(st);
+    // A restarted daemon reads the same row and keeps the runtime and model.
+    let (restarted, _events) = state_with(Storage::open(&path).unwrap());
+    runtimes(&restarted, rows).await;
+    let reopened = restarted.db.session_detail(&id).unwrap();
+    assert_eq!(reopened["agentId"], boss_id);
+    assert_eq!(reopened["runtimeId"], "rt-agy");
+    assert_eq!(reopened["modelLock"]["model"], "gamma");
+    assert!(reopened["link"]["ceoSessionId"].is_null());
+    let later = exec_options_for_session(&restarted, &reopened).unwrap();
+    assert_eq!(later.model.as_deref(), Some("gamma"));
+    assert_eq!(later.service_tier, None);
+    assert_eq!(later.approval_mode, ApprovalMode::Ask);
+    assert!(later.instructions.as_deref().unwrap_or("").contains(troubleshoot::DIAGNOSTIC_INSTRUCTIONS), "later turns keep the diagnostic prompt");
+    let boss_restarted = restarted.db.agent_get(&boss_id).unwrap();
+    assert_eq!(boss_restarted["runtimeId"], "rt-test");
+    assert_eq!(boss_restarted["model"], "alpha");
+    let _ = std::fs::remove_dir_all(dir);
 }

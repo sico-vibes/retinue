@@ -146,7 +146,22 @@ pub(crate) async fn new_session(st: &AppState, p: Value) -> Result<Value, Dispat
 /// B2 (14 November 2026): a conversation the Retinue MCP started carries where it
 /// came from (`{kind:"mcp", client}`). The origin is passed in code, never read
 /// from a request, so no caller can stamp one on a conversation of its own.
-pub(crate) async fn new_session_from_mcp(st: &AppState, p: Value, origin: Value) -> Result<Value, DispatchError> { new_session_in(st, p, None, Some(&origin)).await }
+pub(crate) async fn new_session_from_mcp(st: &AppState, p: Value, origin: Value) -> Result<Value, DispatchError> { new_session_in(st, p, None, Some(&origin), None).await }
+
+/// A per-conversation launch override for one conversation only (16 December
+/// 2026, troubleshooting): the bot keeps its persona, tools, instructions and
+/// saved settings, while this conversation runs on another coding agent or
+/// model. The chosen runtime and pinned model are stored on the session row, so
+/// later turns and restarts keep using them without changing the bot.
+pub(crate) struct SessionLaunchOverride {
+    pub runtime_id: String,
+    pub model: Option<String>,
+    pub thinking: Option<String>,
+    /// Replace the bot's saved model, effort and speed on this conversation with
+    /// `model` and `thinking`; a different model or runtime also clears the old
+    /// speed. Only `session.model.update` and this override write a lock.
+    pub reset_model: bool,
+}
 
 /// Phase 8: the access a sub-bot's conversation is pinned to at launch, the
 /// parent conversation's own. It is passed in code and never read from a request,
@@ -154,15 +169,28 @@ pub(crate) async fn new_session_from_mcp(st: &AppState, p: Value, origin: Value)
 pub(crate) struct ModePin { pub mode: String, pub plan: bool }
 
 pub(crate) async fn new_session_with(st: &AppState, p: Value, pin: Option<&ModePin>) -> Result<Value, DispatchError> {
-    new_session_in(st, p, pin, None).await
+    new_session_in(st, p, pin, None, None).await
+}
+
+/// The one internal creation path for a conversation with a per-conversation
+/// launch override; `session.new` never reaches this override.
+pub(crate) async fn new_session_with_launch(st: &AppState, p: Value, pin: Option<&ModePin>, launch: &SessionLaunchOverride) -> Result<Value, DispatchError> {
+    new_session_in(st, p, pin, None, Some(launch)).await
 }
 
 /// The one conversation-creation path. `origin` is set only by the MCP paths.
-pub(crate) async fn new_session_in(st: &AppState, p: Value, pin: Option<&ModePin>, origin: Option<&Value>) -> Result<Value, DispatchError> {
+pub(crate) async fn new_session_in(st: &AppState, p: Value, pin: Option<&ModePin>, origin: Option<&Value>, launch: Option<&SessionLaunchOverride>) -> Result<Value, DispatchError> {
     let agent_supplied=p.get("agentId").is_some(); let runtime_supplied=p.get("runtimeId").is_some();
     if agent_supplied==runtime_supplied{return Err(derr("invalid_argument","exactly one of agentId or runtimeId is required",StatusCode::BAD_REQUEST));}
+    if launch.is_some() && p.get("agentId").is_none_or(Value::is_null){return Err(derr("invalid_argument","a launch override needs an agentId",StatusCode::BAD_REQUEST));}
     let agent_id=if agent_supplied{Some(p["agentId"].as_str().ok_or_else(||derr("invalid_argument","agentId must be a string",StatusCode::BAD_REQUEST))?.to_owned())}else{None};
-    let runtime_id = if let Some(agent_id)=agent_id.as_deref(){let agent=st.db.agent_get(agent_id).map_err(agent_error)?;if agent["archived"]==true{return Err(derr("conflict","archived agents cannot start sessions",StatusCode::CONFLICT));}agent["runtimeId"].as_str().unwrap_or("").to_owned()}else{p["runtimeId"].as_str().ok_or_else(||derr("invalid_argument","runtimeId must be a string",StatusCode::BAD_REQUEST))?.to_owned()};
+    let runtime_id = if let Some(agent_id)=agent_id.as_deref(){
+        let agent=st.db.agent_get(agent_id).map_err(agent_error)?;
+        if agent["archived"]==true{return Err(derr("conflict","archived agents cannot start sessions",StatusCode::CONFLICT));}
+        match launch { Some(launch)=>launch.runtime_id.clone(), None=>agent["runtimeId"].as_str().unwrap_or("").to_owned() }
+    }else{
+        p["runtimeId"].as_str().ok_or_else(||derr("invalid_argument","runtimeId must be a string",StatusCode::BAD_REQUEST))?.to_owned()
+    };
     // Phase 1A: a conversation may name its project. Its folder replaces
     // `projectPath`; a missing project or one without a folder is refused.
     let explicit_project = match p.get("projectId") {
@@ -239,12 +267,25 @@ pub(crate) async fn new_session_in(st: &AppState, p: Value, pin: Option<&ModePin
         other => other,
     };
     let options_session=json!({"agentId":agent_id,"provider":provider,"projectId":project_id});
-    let base_options=exec_options_for_session(st,&options_session)?;
+    let mut base_options=exec_options_for_session(st,&options_session)?;
+    let mut clear_service_tier=false;
+    if let Some(launch)=launch.filter(|launch| launch.reset_model) {
+        let own_runtime = agent_id.as_deref().and_then(|id| st.db.agent_get(id).ok()).and_then(|agent| agent["runtimeId"].as_str().map(str::to_owned));
+        clear_service_tier = own_runtime.as_deref() != Some(runtime_id.as_str()) || launch.model != base_options.model;
+        base_options.model = launch.model.clone();
+        base_options.thinking = launch.thinking.clone();
+        if clear_service_tier { base_options.service_tier = None; }
+    }
     let (mut exec_options,mut model_lock)=resolve_session_model_lock(st,&runtime,base_options).await;
     secrets::add_to_environment(st,agent_id.as_deref(),&mut exec_options.env)?;
+    // 16 December 2026: a troubleshooting conversation keeps the model and
+    // workflow choice chosen for it, never the source project's model override.
+    if launch.is_some_and(|launch| launch.reset_model && clear_service_tier) {
+        if let Some(map)=model_lock.as_object_mut() { map.insert("serviceTier".to_owned(), Value::Null); }
+    }
     // Phase 1: the project's model for this bot's provider, when that provider's catalog offers it.
     // An explicit `model` in the call wins, and unattended work keeps the bot's own model.
-    if agent_id.is_some() && !is_unattended(&p["link"]) && p.get("model").is_none_or(Value::is_null) {
+    if agent_id.is_some() && launch.is_none() && !is_unattended(&p["link"]) && p.get("model").is_none_or(Value::is_null) {
         if let Some(offered) = project_model_override(st, &runtime, &provider, project_id.as_deref()).await {
             let model = offered["id"].as_str().unwrap_or("").to_owned();
             let supported = offered["supportedThinking"].as_array().cloned().unwrap_or_default();
@@ -297,17 +338,31 @@ pub(crate) async fn new_session_in(st: &AppState, p: Value, pin: Option<&ModePin
         .filter(|s| !s.trim().is_empty())
         .unwrap_or("New chat")
         .to_owned();
-    st.db
-        .create_session_for_agent_with_model_lock(
-            &id,
-            &runtime_id,
-            &provider,
-            &project.to_string_lossy(),
-            &title,
-            agent_id.as_deref(),
-            Some(&model_lock),
-        )
-        .map_err(agent_error)?;
+    if launch.is_some() {
+        st.db
+            .create_session_for_agent_on_runtime(
+                &id,
+                &runtime_id,
+                &provider,
+                &project.to_string_lossy(),
+                &title,
+                agent_id.as_deref(),
+                Some(&model_lock),
+            )
+            .map_err(agent_error)?;
+    } else {
+        st.db
+            .create_session_for_agent_with_model_lock(
+                &id,
+                &runtime_id,
+                &provider,
+                &project.to_string_lossy(),
+                &title,
+                agent_id.as_deref(),
+                Some(&model_lock),
+            )
+            .map_err(agent_error)?;
+    }
     if p["link"].is_object() { st.db.set_session_link(&id, &p["link"]).map_err(agent_error)?; }
     // Stamp the conversation's project. A null stamp is left absent and inferred later.
     // Explicit null stamps nothing (a null stamp reads back as no project).

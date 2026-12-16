@@ -114,7 +114,7 @@ export const demoEntries: readonly DemoEntry[] = [
   // 14 December 2026: the failure card. What Retinue did, Copy error details, and Ask the CEO on a healthy agent.
   demo('failure-card', 'Errors and recovery', 'A failed turn: what happened, what Retinue did, Copy error details', '/?no-intro&clean&scene=turn-failed-recovery'),
   demo('failure-card-copied', 'Errors and recovery', 'Copy error details, copied', '/?no-intro&clean&scene=turn-failed-recovery', [tap('.turn-error-card .copy-details')]),
-  demo('failure-card-ceo-failing', 'Errors and recovery', 'The CEO runs on the failing agent: Ask the CEO on OpenCode', '/?no-intro&clean&scene=turn-failed-recovery&ceo=failing'),
+  demo('failure-card-ceo-failing', 'Errors and recovery', 'The CEO runs on the failing agent: the hint says this conversation runs on a working model', '/?no-intro&clean&scene=turn-failed-recovery&ceo=failing'),
   demo('failure-card-ceo-stuck', 'Errors and recovery', "No healthy agent: open the CEO's conversation with the facts", '/?no-intro&clean&scene=turn-failed-recovery&ceo=stuck'),
   demo('failure-card-reported', 'Errors and recovery', 'Telemetry on: Issue reported', '/?no-intro&clean&scene=turn-failed-recovery&preset=telemetry'),
   demo('showcase', 'Showcase', 'Showcase: everything at once (switch modes from the + menu)', '/?no-intro&clean&busy&settled&scene=team'),

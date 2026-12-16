@@ -9,10 +9,10 @@ describe('the failure card', () => {
     expect(ceoChoice(health(true, [], null), 'Codex')).toEqual({ label: 'Ask the CEO' })
   })
 
-  it('routes to a healthy agent, and says why, when the CEO runs on the failing one', () => {
+  it('says why the conversation runs elsewhere when the CEO runs on the failing agent, and leaves the choice to the daemon', () => {
     const choice = ceoChoice(health(false, ['same_provider'], { runtimeId: 'runtime-opencode', label: 'OpenCode' }), 'Codex')
-    expect(choice.label).toBe('Ask the CEO on OpenCode')
-    expect(choice.runtimeId).toBe('runtime-opencode')
+    expect(choice.label).toBe('Ask the CEO')
+    expect(choice).not.toHaveProperty('runtimeId')
     expect(choice.hint).toContain('Rio runs on Codex, which is failing')
     expect(choice.fallback).toBeUndefined()
   })
@@ -21,7 +21,10 @@ describe('the failure card', () => {
     const choice = ceoChoice(health(false, ['signed_out'], null), 'Codex')
     expect(choice).toMatchObject({ label: "Open the CEO's conversation", fallback: true })
     expect(choice.hint).toContain('is signed out of Codex')
-    expect(choice.runtimeId).toBeUndefined()
+  })
+
+  it('lets the daemon look for another model when only the model is paused', () => {
+    expect(ceoChoice(health(false, ['model_paused'], null), 'Codex').fallback).toBeUndefined()
   })
 
   it('says what Retinue did from the turn row, and nothing when the row says nothing', () => {

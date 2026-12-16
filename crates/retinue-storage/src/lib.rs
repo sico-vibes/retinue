@@ -4704,6 +4704,37 @@ impl Storage {
         agent_id: Option<&str>,
         model_lock: Option<&Value>,
     ) -> Result<(), StorageError> {
+        self.create_session_row(id, runtime_id, provider, project, title, agent_id, model_lock, false)
+    }
+    /// 16 December 2026: a per-conversation runtime override. The bot keeps the
+    /// conversation (its persona, tools and saved settings), while this one row
+    /// runs on another coding agent; the daemon's troubleshooting launch is the
+    /// only caller. The ordinary creation path still refuses a runtime mismatch.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_session_for_agent_on_runtime(
+        &self,
+        id: &str,
+        runtime_id: &str,
+        provider: &str,
+        project: &str,
+        title: &str,
+        agent_id: Option<&str>,
+        model_lock: Option<&Value>,
+    ) -> Result<(), StorageError> {
+        self.create_session_row(id, runtime_id, provider, project, title, agent_id, model_lock, true)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn create_session_row(
+        &self,
+        id: &str,
+        runtime_id: &str,
+        provider: &str,
+        project: &str,
+        title: &str,
+        agent_id: Option<&str>,
+        model_lock: Option<&Value>,
+        allow_runtime_override: bool,
+    ) -> Result<(), StorageError> {
         if model_lock.is_some_and(|lock| {
             !lock.is_object()
                 || !["model", "thinking"].iter().all(|key| lock.get(*key).is_some_and(|value| value.is_null() || value.as_str().is_some()))
@@ -4714,7 +4745,7 @@ impl Storage {
             let row:Option<(String,bool)>=tx.query_row("SELECT runtime_id,archived FROM agents WHERE id=?1",[agent_id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
             let (agent_runtime,archived)=row.ok_or(StorageError::AgentNotFound)?;
             if archived {return Err(StorageError::AgentConflict)}
-            if agent_runtime!=runtime_id {return Err(StorageError::InvalidAgent)}
+            if !allow_runtime_override && agent_runtime!=runtime_id {return Err(StorageError::InvalidAgent)}
         }
         let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis,true);
         tx.execute("INSERT INTO sessions(id,runtime_id,provider,project_path,title,state,created_at,updated_at,agent_id,model_lock_json) VALUES(?1,?2,?3,?4,?5,'starting',?6,?6,?7,?8)",params![id,runtime_id,provider,project,title,now,agent_id,model_lock.map(Value::to_string)])?;tx.commit()?;
@@ -11873,6 +11904,11 @@ mod tests {
         for id in ["legacy","unassigned"]{assert!(db.session_detail(id).unwrap()["agentId"].is_null());assert!(db.sessions().unwrap().iter().find(|s|s["id"]==id).unwrap()["agentId"].is_null());}
         db.agent_archive(&second_id).unwrap();assert!(matches!(db.create_session_for_agent("archived","rt","codex",".","archived",Some(&second_id)),Err(StorageError::AgentConflict)));
         assert!(matches!(db.create_session_for_agent("mismatch","other","claude",".","mismatch",Some(agent_id)),Err(StorageError::InvalidAgent)));
+        db.create_session_for_agent_on_runtime("override","other","claude",".","override",Some(agent_id),None).unwrap();
+        let overridden=db.session_detail("override").unwrap();
+        assert_eq!(overridden["runtimeId"],"other");
+        assert_eq!(overridden["provider"],"claude");
+        assert_eq!(overridden["agentId"],agent_id);
         assert!(matches!(db.create_session_for_agent("unknown","rt","codex",".","unknown",Some(&Uuid::new_v4().to_string())),Err(StorageError::AgentNotFound)));
         let canonical="123e4567-e89b-12d3-a456-426614174000";let forms=[format!("urn:uuid:{canonical}"),format!("{{{canonical}}}"),canonical.to_ascii_uppercase(),canonical.replace("-","")];for form in forms{assert!(matches!(db.agent_get(&form),Err(StorageError::InvalidAgent)),"accepted noncanonical UUID {form}");}
         db.agent_archive(&second_id).unwrap();let count=||{let c=db.conn.lock().unwrap();c.query_row("SELECT count(*) FROM app_events WHERE event_type='agent.changed'",[],|r|r.get::<_,i64>(0)).unwrap()};let before=count();
