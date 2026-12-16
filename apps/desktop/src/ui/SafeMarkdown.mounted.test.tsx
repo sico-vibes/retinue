@@ -27,6 +27,15 @@ describe('SafeMarkdown mounted', () => {
     expect(host.querySelector('th')?.textContent).not.toContain('Column 1')
   })
 
+  it('draws formatting written inside other formatting, so no asterisks are left on screen', () => {
+    host = document.createElement('div'); document.body.append(host); root = createRoot(host)
+    act(() => root.render(<><SafeMarkdown text="I am running on ==**Gemini 4 Neon**== and **`cargo`**." onOpenLink={vi.fn()} /><SafeMarkdownInline text="*see ==this==*" onOpenLink={vi.fn()} /></>))
+    expect(host.querySelector('mark strong')?.textContent).toBe('Gemini 4 Neon')
+    expect(host.querySelector('strong code')?.textContent).toBe('cargo')
+    expect(host.querySelector('em mark')?.textContent).toBe('this')
+    expect(host.textContent).not.toMatch(/\*|==|`/)
+  })
+
   it('renders active content as elements but keeps HTML injection literal', () => {
     host = document.createElement('div'); document.body.append(host); root = createRoot(host)
     act(() => root.render(<SafeMarkdown text={'# title\n\n<script>alert(1)</script>\n<img src=x onerror=alert(1)>'} onOpenLink={vi.fn()} />))

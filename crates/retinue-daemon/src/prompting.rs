@@ -893,7 +893,19 @@ pub(crate) async fn run_turn(state: AppState, driver: TurnDriver) {
             )
         }
     };
-    if let Err(e) = active.adapter.prompt(&active.handle, PromptRequest { attachments, turn_id: turn.clone(), text: prompt_text, exec_options }).await {
+    let request = PromptRequest { attachments, turn_id: turn.clone(), text: prompt_text, exec_options };
+    let mut outcome = active.adapter.prompt(&active.handle, request.clone()).await;
+    // The agent had lost its session and could not load it: nothing ran, and a
+    // new session is open. Send the same message once more, with the recap.
+    if matches!(outcome, Err(retinue_agent_core::AdapterError::ResumeRejected)) {
+        let mut request = request;
+        if crate::knowledge::announce_context_loss(st, &sid).await {
+            if let Some(recap) = crate::knowledge::recap_for_prompt(st, &sid) { request.text.push_str(&recap); }
+        }
+        st.emit("session.context.reset", json!({"sessionId":sid})).await;
+        outcome = active.adapter.prompt(&active.handle, request).await;
+    }
+    if let Err(e) = outcome {
         if matches!(e, retinue_agent_core::AdapterError::TurnErrorReported(_)) {
             return; // The ordered event stream owns this terminal transition.
         }
