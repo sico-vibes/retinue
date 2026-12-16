@@ -1,7 +1,7 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "b7f527fc",
+  "revision": "e5d2bc56",
   "documentCount": 585,
   "assets": [
     {
@@ -10879,7 +10879,7 @@
       "title": "Retinue daemon IPC contract (v1)",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "a83eb08097653c78a5514a70eec0d442f4a607e087a33f26391a0efe7479c435",
+      "sha256": "4a82e17e4224dde4ed05012b4f46553f31c5797b81c096ecbff9b6923ccd7ce6",
       "headings": [
         {
           "id": "update-commands",
