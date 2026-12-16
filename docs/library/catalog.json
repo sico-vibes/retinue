@@ -1,8 +1,8 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "46ac9726",
-  "documentCount": 585,
+  "revision": "8cd0f000",
+  "documentCount": 586,
   "assets": [
     {
       "source": "scripts/docs-library.mjs",
@@ -32872,6 +32872,36 @@
         {
           "id": "smaller-changes",
           "text": "Smaller changes",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/releases/0.3.1",
+      "source": "docs/releases/0.3.1.md",
+      "title": "Retinue 0.3.1",
+      "section": "Release notes",
+      "status": "Release note",
+      "sha256": "ce5685c760bd7e368eb0d049bba21872813e795d9f503c3731484ac181d2271f",
+      "headings": [
+        {
+          "id": "groups",
+          "text": "Groups",
+          "level": 2
+        },
+        {
+          "id": "ask-the-ceo",
+          "text": "Ask the CEO",
+          "level": 2
+        },
+        {
+          "id": "recovery",
+          "text": "Recovery",
+          "level": 2
+        },
+        {
+          "id": "smaller-fixes",
+          "text": "Smaller fixes",
           "level": 2
         }
       ]
