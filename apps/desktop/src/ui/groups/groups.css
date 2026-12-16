@@ -3,6 +3,9 @@
 /* Faces */
 .group-face { display: inline-grid; place-items: center; flex: none; overflow: hidden; border-radius: 999px; background: var(--surface-raised); }
 .group-face.ring { box-shadow: 0 0 0 2px var(--surface-app); }
+/* No coding-agent logo on a face inside Groups (owner, 16 December 2026): the faces are small and stacked, and the
+   corner logo was clipped by the round face. */
+.group-face .profile-photo-badge { display: none; }
 .group-face.empty { background: var(--surface-hover); }
 .group-faces { display: inline-flex; align-items: center; }
 .group-faces-item { position: relative; display: inline-flex; margin-left: -6px; }
