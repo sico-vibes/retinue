@@ -709,7 +709,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
           {group.tabs.filter((item) => platform.companion || item.label !== 'Companion').map((item) => <button type="button" className={tab === item ? 'selected' : ''} key={item.label} aria-current={tab === item ? 'page' : undefined} onClick={() => switchPage(item.pages[0]!.id)}><item.icon size={15} aria-hidden="true" />{item.label}{item.experimental && <ExperimentalTag />}</button>)}
         </div>)}
       </nav></IconRegion>
-        <div className="settings-content" data-settings-page={page}>
+        <div className="settings-content" data-settings-page={page} onScroll={(event) => event.currentTarget.closest('.settings-sheet')?.toggleAttribute('data-scrolled', event.currentTarget.scrollTop > 2)}>
           {formError && <div className="settings-banner error" role="alert"><ShieldAlert size={15} /><span>{formError}</span></div>}
           {notice && <div className="settings-banner" role="status"><Check size={14} /><span>{notice}</span></div>}
           {loading && <SettingsSkeleton />}
