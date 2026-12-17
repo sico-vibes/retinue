@@ -41,6 +41,25 @@ Versions read from this worktree: root `package.json`, `package-lock.json`, `app
 The in-app update is now a **quiet** install, so nothing on screen reports a failure; the update marker and Retinue's own dialog carry it (`docs/operations/updater.md`). Before publishing, run `npm run installer:smoke` on a built installer: **the installer still installs, updates over itself and uninstalls**, and the owner's desktop shortcut, install location and start-with-Windows value are untouched. It needs an interactive desktop and a Retinue that is not running, so it is never CI. Then one real update on the release machine: install the previous beta, click update, confirm the window closes and reopens on the new version, and confirm `%LOCALAPPDATA%\Retinue\update-in-progress.json` is gone afterwards.
 
 
+Status: **done for 0.3.1**, installer smoke test owed. The [v0.3.1](https://github.com/sico-vibes/retinue/releases/tag/v0.3.1) release (not a prerelease) was published on 17 December 2026 from `main` at `93cd2695` (release PR #98).
+
+- **Contents:**
+  - #90: square corners restored (a stray bracket in 40 CSS declarations).
+  - #91: bold inside highlighted text.
+  - #92: no agent logo on group avatars.
+  - #93: Settings header icon.
+  - #94: smaller group prompts, shown as a short card.
+  - #95: a coding agent that lost its session is reopened and the message resent.
+  - #96: a failed member turn shows in the group.
+  - #97: Ask the CEO opens a real CEO conversation on a working model.
+- **Runs:** CI run 49933334813 on `93cd2695` passed; Release build run 49935761977 passed. The Vercel check fails on every PR ("Account is blocked"); it is not part of the gates.
+- **Same path as 0.3.0:** installer not Authenticode signed (`NotSigned`); installer `.sig` (436 bytes) made locally in a child process; AppImage archive packed by `-DryRun`, placeholder `.sig` deleted, real run signed it (448 bytes). The Linux bundle download dropped once and was retried; its digests matched `SHA256SUMS.txt`.
+- **Digests:** installer SHA-256 `bfbf3731109f950b46ca48370fb8ddae71bdc28e3ef23d06694b0c75e9a5fad9` (43,637,659 bytes); AppImage `6b82acc9…`; updater archive `f88a3d56…`; deb `6ad6071a…`; rpm `5d99abe3…`; `SHA256SUMS.txt` `0fb40b32…`.
+- **Verified:** every GitHub digest equals the local file; the release's and `channel-beta`'s `latest.json` are identical, offer 0.3.1, and carry signatures equal to the `.sig` files.
+- **Not checked yet:** `npm run installer:smoke` and one real in-app update from 0.3.0.
+- **Local gates:** the settings and mute UI tests need `--testTimeout=60000` and a 12-hour clock on this machine; the daemon tests need `TEMP=C:\tmp`. CI is clean.
+- **Cleanup:** `C:\tmp\b031` and `C:\tmp\rel031` removed; the lane worktrees of PRs 94, 96 and 97 are left for the owner.
+
 Status: **done for 0.3.0**, installer smoke test owed. The [v0.3.0](https://github.com/sico-vibes/retinue/releases/tag/v0.3.0) release (not a prerelease) was published on 15 December 2026 from `main` at `e9d9327c` (release PR #88).
 
 - **Contents:**
