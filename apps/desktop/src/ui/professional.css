@@ -92,7 +92,7 @@
    so a row has room for its logo, title, status, project icon and time (owner, 25 November 2026). */
 :root[data-mode="professional"] .app-shell { --pro-w: var(--pro-user-w, clamp(340px, 29vw, 420px)); --convos-w: 0px; grid-template-columns: var(--pro-w) 0 minmax(0, 1fr) 0; }
 :root[data-mode="professional"] .app-shell.inspector-open { grid-template-columns: var(--pro-w) 0 minmax(0, 1fr) 320px; }
-:root[data-mode="professional"] .app-shell.doc-open { grid-template-columns: var(--pro-w) 0 minmax(320px, 1fr) clamp(380px, 46vw, 860px); }
+:root[data-mode="professional"] .app-shell.doc-open { --doc-left-w: var(--pro-w); grid-template-columns: var(--pro-w) 0 minmax(var(--doc-chat-min, 320px), 1fr) var(--doc-w); transition: none; }
 :root[data-mode="professional"] .app-shell.doc-open.doc-expanded { grid-template-columns: var(--pro-w) 0 0 minmax(0, 1fr); }
 :root[data-mode="professional"] .app-shell > .conversation-pane { grid-column: 3; grid-row: 1; }
 :root[data-mode="professional"] .app-shell > .conversations-panel { grid-column: 2; grid-row: 1; width: 0; min-width: 0; padding: 0; overflow: hidden; visibility: hidden; border: 0; }
@@ -125,7 +125,7 @@
 /* Haze sets its own shell columns with a heavier selector, so Professional mode repeats the tracks at the same weight. */
 :root[data-mode="professional"][data-style="haze"]:not(.companion-surface):not(.dictation-surface) .app-shell { --convos-w: 0px; grid-template-columns: var(--pro-w) 0 minmax(0, 1fr) 0; }
 :root[data-mode="professional"][data-style="haze"]:not(.companion-surface):not(.dictation-surface) .app-shell.inspector-open { grid-template-columns: var(--pro-w) 0 minmax(0, 1fr) 300px; }
-:root[data-mode="professional"][data-style="haze"]:not(.companion-surface):not(.dictation-surface) .app-shell.doc-open { grid-template-columns: var(--pro-w) 0 minmax(320px, 1fr) clamp(380px, 46vw, 860px); }
+:root[data-mode="professional"][data-style="haze"]:not(.companion-surface):not(.dictation-surface) .app-shell.doc-open { --doc-left-w: var(--pro-w); grid-template-columns: var(--pro-w) 0 minmax(var(--doc-chat-min, 320px), 1fr) var(--doc-w); transition: none; }
 :root[data-mode="professional"][data-style="haze"]:not(.companion-surface):not(.dictation-surface) .app-shell.doc-open.doc-expanded { grid-template-columns: var(--pro-w) 0 0 minmax(0, 1fr); }
 
 /* The settled shelf: every settled chat, from every device, docked at the bottom of the list above the foot. */

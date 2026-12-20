@@ -3691,7 +3691,7 @@ ${fileReferenceText(sentFile)}` : typed
     <ModelVisibilityContext.Provider value={modelVisibility}>
     {!companion && <AppWallpaper />}
     <RuntimesContext.Provider value={runtimes}><PhotoOwnersContext.Provider value={photoOwnerMap}><ProjectsContext.Provider value={projects}>
-    <main className={`app-shell ${detailsVisible ? 'inspector-open' : ''} ${docVisible ? `doc-open${docExpanded ? ' doc-expanded' : ''}` : ''} ${(convosOpen && activeSelectedAgent && !groupOpenId && !schedulesOpen && !tasksOpen && !compareOpen) || (viewedMachine && viewedMachineBot) ? 'convos-open' : ''} ${viewedMachine && viewedMachineBot ? 'remote-open' : ''} ${reducedLaunchFade ? 'reduced-launch-fade' : ''}`} style={{ ...(accent ? { '--agent-accent': accent } : {}), ...(reducedLaunchFade ? { '--launch-fade-duration': '180ms' } : {}) } as React.CSSProperties}>
+    <main className={`app-shell ${detailsVisible && !docVisible ? 'inspector-open' : ''} ${docVisible ? `doc-open${docExpanded ? ' doc-expanded' : ''}` : ''} ${(convosOpen && activeSelectedAgent && !groupOpenId && !schedulesOpen && !tasksOpen && !compareOpen) || (viewedMachine && viewedMachineBot) ? 'convos-open' : ''} ${viewedMachine && viewedMachineBot ? 'remote-open' : ''} ${reducedLaunchFade ? 'reduced-launch-fade' : ''}`} style={{ ...(accent ? { '--agent-accent': accent } : {}), ...(reducedLaunchFade ? { '--launch-fade-duration': '180ms' } : {}) } as React.CSSProperties}>
       <IconRegion value="nav"><aside className="sidebar" aria-label="Agents">
         {professional && <ProSidebarResize />}
         <div className="sidebar-top">

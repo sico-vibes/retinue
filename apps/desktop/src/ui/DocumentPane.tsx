@@ -5,9 +5,12 @@ import { formatSize, useFilePreview, useMediaScope } from './mediaScope'
 import { LazyMediaPreview as MediaPreview } from './LazyMedia'
 import { SafeMarkdown, parseMarkdownBlocks } from './SafeMarkdown'
 import { closeDocument, registerDocumentPanel, type OpenDocument } from './documentStore'
+import { DocumentPaneResize } from './DocumentPaneResize'
 import './documentPane.css'
 
 const markdownFile = /\.(md|markdown)$/i
+/** Below this pane width, the outline starts collapsed so the document body stays readable. */
+export const OUTLINE_MIN_PANE_WIDTH = 620
 
 /** Plain heading text for the outline: inline Markdown marks removed. */
 function headingLabel(text: string) {
@@ -28,7 +31,9 @@ export function DocumentPane({ doc, expanded, onToggleExpanded, onOpenLink }: { 
   const state = useFilePreview(doc.sessionId, doc.path)
   const isMarkdown = markdownFile.test(doc.path)
   const [source, setSource] = useState(false)
-  const [outlineOpen, setOutlineOpen] = useState(true)
+  const [outlineChoice, setOutlineChoice] = useState<boolean | null>(null)
+  const [paneWidth, setPaneWidth] = useState<number | null>(null)
+  const paneRef = useRef<HTMLElement>(null)
   const body = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
 
@@ -36,6 +41,16 @@ export function DocumentPane({ doc, expanded, onToggleExpanded, onOpenLink }: { 
   useEffect(() => { if (scope && scope.sessionId !== doc.sessionId) closeDocument() }, [scope, doc.sessionId])
   useEffect(() => { setSource(false); body.current?.scrollTo({ top: 0 }) }, [doc.path])
   useEffect(() => { closeRef.current?.focus({ preventScroll: true }) }, [doc.path])
+  useEffect(() => {
+    const node = paneRef.current
+    if (!node) return
+    const update = (next: number) => { if (next > 0) setPaneWidth(Math.round(next)) }
+    update(node.getBoundingClientRect().width)
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver((entries) => { const entry = entries[0]; if (entry) update(entry.contentRect.width) })
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
 
   const reply = state.phase === 'done' ? state.reply : null
   const text = reply?.status === 'ok' && reply.kind === 'text' ? reply.text ?? '' : null
@@ -43,6 +58,8 @@ export function DocumentPane({ doc, expanded, onToggleExpanded, onOpenLink }: { 
     ? parseMarkdownBlocks(text).filter((block) => block.kind === 'heading').map((block) => ({ level: block.level ?? 1, label: headingLabel(block.text ?? '') }))
     : [], [text, isMarkdown])
   const rendered = text != null && isMarkdown && !source
+  const narrowPane = paneWidth !== null && paneWidth < OUTLINE_MIN_PANE_WIDTH
+  const outlineOpen = outlineChoice ?? !narrowPane
   const showOutline = rendered && outlineOpen && headings.length > 1
 
   const jump = (index: number) => {
@@ -54,7 +71,8 @@ export function DocumentPane({ doc, expanded, onToggleExpanded, onOpenLink }: { 
   const reveal = () => void revealInExplorer(reply?.relativePath ?? doc.path, scope?.projectPath ?? null).catch(() => undefined)
   const name = doc.path.split(/[\\/]/).pop() || doc.path
 
-  return <aside className="document-pane" aria-label={`Document: ${name}`} onKeyDown={(event) => { if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); closeDocument() } }}>
+  return <aside ref={paneRef} className="document-pane" aria-label={`Document: ${name}`} onKeyDown={(event) => { if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); closeDocument() } }}>
+    <DocumentPaneResize expanded={expanded} measuredWidth={paneWidth} />
     <header className="document-tabs">
       <div className="document-tab" title={doc.path}><FileText size={13} aria-hidden="true" /><span>{name}</span><button ref={closeRef} type="button" className="document-icon" aria-label={`Close ${name}`} onClick={closeDocument}><X size={13} aria-hidden="true" /></button></div>
       <span className="document-tabs-fill" />
@@ -66,7 +84,7 @@ export function DocumentPane({ doc, expanded, onToggleExpanded, onOpenLink }: { 
       {reply?.status === 'ok' && <small>{formatSize(reply.size)}{reply.truncated ? ' · first 256 KB' : ''}</small>}
       <span className="document-bar-actions">
         {text != null && isMarkdown && <button type="button" className={`document-icon${source ? ' active' : ''}`} aria-pressed={source} aria-label={source ? 'Show formatted' : 'Show source'} title={source ? 'Show formatted' : 'Show source'} onClick={() => setSource((value) => !value)}>{source ? <Eye size={14} aria-hidden="true" /> : <Code2 size={14} aria-hidden="true" />}</button>}
-        {rendered && headings.length > 1 && <button type="button" className={`document-icon${outlineOpen ? ' active' : ''}`} aria-pressed={outlineOpen} aria-label="Outline" title="Outline" onClick={() => setOutlineOpen((value) => !value)}><ListTree size={14} aria-hidden="true" /></button>}
+        {rendered && headings.length > 1 && <button type="button" className={`document-icon${outlineOpen ? ' active' : ''}`} aria-pressed={outlineOpen} aria-label="Outline" title="Outline" onClick={() => setOutlineChoice((choice) => !(choice ?? !narrowPane))}><ListTree size={14} aria-hidden="true" /></button>}
         <button type="button" className="document-icon" aria-label="Show in folder" title="Show in folder" onClick={reveal}><FolderOpen size={14} aria-hidden="true" /></button>
       </span>
     </div>
