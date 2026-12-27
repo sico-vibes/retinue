@@ -761,7 +761,8 @@ impl Place {
                 let here = |name: &str| folders.iter().any(|folder| folder.join(name).is_file());
                 if git_folder(text) || secret_name(text, Some(&here)) { return Err(AutoStop::Secret); }
                 // `"/api/users"` is an address; `"/etc/hosts"` is a file of this computer.
-                let real = !text.starts_with('/') || text.split('/').nth(1).is_some_and(|first| !first.is_empty() && Path::new("/").join(first).exists());
+                const UNIX_ROOTS: &[&str] = &["etc", "var", "usr", "tmp", "home", "root", "proc", "sys", "opt", "bin", "sbin", "dev", "Users", "Library", "System", "private"];
+                let real = !text.starts_with('/') || text.split('/').nth(1).is_some_and(|first| !first.is_empty() && (UNIX_ROOTS.contains(&first) || Path::new("/").join(first).exists()));
                 if real && (text.starts_with(['/', '~']) || text.starts_with("../")) && text.len() > 1 && self.piece(text, folders, false, false).is_err() { return Err(AutoStop::Outside); }
             }
         }

@@ -14,7 +14,7 @@ const HELPER = 'ui/reducedMotion.ts'
 const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
   const path = join(dir, entry.name)
   if (entry.isDirectory()) return files(path)
-  return /\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name) ? [relative(src, path)] : []
+  return /\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name) ? [relative(src, path).replaceAll('\\', '/')] : []
 })
 const holding = (pattern: RegExp) => files(src).filter((path) => path !== HELPER && !path.startsWith('preview') && pattern.test(readFileSync(join(src, path), 'utf8')))
 

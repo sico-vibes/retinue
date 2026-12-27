@@ -410,7 +410,7 @@ async fn repeats_messages(r: &RuntimeSpec) -> bool {
 }
 
 /// How long the CLI may take to print its help.
-const HELP_LIMIT: StdDuration = StdDuration::from_secs(5);
+const HELP_LIMIT: StdDuration = StdDuration::from_secs(15);
 
 #[derive(Debug, Clone, Default)]
 struct ClaudeContextWindow {
