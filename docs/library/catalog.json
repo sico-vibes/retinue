@@ -1,8 +1,8 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "b005558c",
-  "documentCount": 588,
+  "revision": "b02bfcb7",
+  "documentCount": 589,
   "assets": [
     {
       "source": "scripts/docs-library.mjs",
@@ -32987,6 +32987,36 @@
         {
           "id": "smaller-fixes",
           "text": "Smaller fixes",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/releases/0.4.0",
+      "source": "docs/releases/0.4.0.md",
+      "title": "Retinue 0.4.0",
+      "section": "Release notes",
+      "status": "Release note",
+      "sha256": "4606bc898c2e7a9cd245716e3e5a503564c246d92e5c03f8ab7d203a7e9b3908",
+      "headings": [
+        {
+          "id": "appearance-and-layouts",
+          "text": "Appearance and layouts",
+          "level": 2
+        },
+        {
+          "id": "groups-task-board-and-team",
+          "text": "Groups, Task board and Team",
+          "level": 2
+        },
+        {
+          "id": "conversations-reviews-and-recovery",
+          "text": "Conversations, reviews and recovery",
+          "level": 2
+        },
+        {
+          "id": "security-auto-approve-and-linux-fixes",
+          "text": "Security, Auto-approve and Linux fixes",
           "level": 2
         }
       ]
