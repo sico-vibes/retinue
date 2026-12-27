@@ -1,7 +1,7 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "ea78f980",
+  "revision": "b005558c",
   "documentCount": 588,
   "assets": [
     {
@@ -4580,11 +4580,16 @@
       "title": "Changelog",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "8c01174eb3a713b15b90a59242acd736d183f9c0948a7baeaf5c3b2171dca34b",
+      "sha256": "82e00590aa7d618b3d59486d527e62593a4162b59aa1ddf35648aa589327d77f",
       "headings": [
         {
           "id": "unreleased",
           "text": "Unreleased",
+          "level": 2
+        },
+        {
+          "id": "040---2026-12-27",
+          "text": "0.4.0 - 2026-12-27",
           "level": 2
         },
         {
