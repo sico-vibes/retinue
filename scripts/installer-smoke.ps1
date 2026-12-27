@@ -182,7 +182,7 @@ try {
     $code = Invoke-Installer (Join-Path $installDir 'uninstall.exe') @('/S')
     Assert-True ($code -eq 0) "The silent uninstall exited with $code."
     $deadline = (Get-Date).AddSeconds(60)
-    while ((Test-Path (Join-Path $installDir "$productName.exe")) -and (Get-Date) -lt $deadline) {
+    while (((Test-Path (Join-Path $installDir "$productName.exe")) -or ($null -ne (Get-InstallLocation))) -and (Get-Date) -lt $deadline) {
         Start-Sleep -Milliseconds 250
     }
     Assert-True (-not (Test-Path (Join-Path $installDir "$productName.exe"))) 'The uninstaller left the app executable in place.'
