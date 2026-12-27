@@ -401,7 +401,11 @@ async fn repeats_messages(r: &RuntimeSpec) -> bool {
     let asked = (r.executable.clone(), r.args.clone(), modified);
     if let Some(known) = KNOWN.lock().unwrap_or_else(|poison| poison.into_inner()).as_ref().and_then(|known| known.get(&asked).copied()) { return known; }
     let mut command = Command::new(&r.executable);
-    prepare_command(&mut command);
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
     command.args(&r.args).arg("--help").env("RETINUE_MANAGED", "1").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
     let Ok(Ok(help)) = tokio::time::timeout(HELP_LIMIT, command.output()).await else { return false };
     let repeats = String::from_utf8_lossy(&help.stdout).contains("--replay-user-messages");
@@ -410,7 +414,7 @@ async fn repeats_messages(r: &RuntimeSpec) -> bool {
 }
 
 /// How long the CLI may take to print its help.
-const HELP_LIMIT: StdDuration = StdDuration::from_secs(15);
+const HELP_LIMIT: StdDuration = StdDuration::from_secs(5);
 
 #[derive(Debug, Clone, Default)]
 struct ClaudeContextWindow {
