@@ -50,10 +50,22 @@ export function unwrapMarkdown(text: string): string {
   return out.join('\n')
 }
 
+/**
+ * What a reader needs from a note file (22 December 2026): not its title, and not the "What this is" and "Status" lines
+ * our own docs begin with, which said "unreleased" to people already running the release.
+ */
+export function releaseBody(text: string): string {
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/)
+  let at = 0
+  while (at < lines.length && /^\s*(?:#\s.*|>.*)?$/.test(lines[at]!)) at += 1
+  const section = lines.findIndex((line) => /^##\s/.test(line))
+  return lines.slice(at).filter((line, index) => (section >= 0 && index + at >= section) || !/^\s*\**(?:Status|What this is):/i.test(line)).join('\n').trim()
+}
+
 /** Release notes keyed by version, newest first, without the note's own title line. */
 export function releaseNotes(source: Record<string, string> = NOTES): ReleaseNote[] {
   return Object.entries(source)
-    .map(([path, text]) => ({ version: path.split('/').pop()!.replace(/\.md$/, ''), text: unwrapMarkdown(text.replace(/^#\s[^\n]*\n+/, '').trim()) }))
+    .map(([path, text]) => ({ version: path.split('/').pop()!.replace(/\.md$/, ''), text: unwrapMarkdown(releaseBody(text)) }))
     .filter((note) => /^\d+\.\d+\.\d+/.test(note.version))
     .sort((a, b) => compareVersions(b.version, a.version))
 }

@@ -74,6 +74,7 @@ mod subbots;
 mod subbots_tests;
 mod queue;
 mod retry;
+mod spent_accounts;
 // 4 December 2026: a delivery that was never acknowledged is resolved from the
 // provider's own record, and a process left behind by a sleep is replaced.
 mod delivery;
@@ -96,6 +97,8 @@ mod outside;
 mod external;
 mod external_webhook;
 mod agent_actions;
+mod approval_card;
+mod auto_approve;
 mod setting_catalog;
 // Durable task board (expansion-v2 slice 1A): owner dispatch, queue and runs.
 mod tasks;
@@ -119,6 +122,8 @@ mod commands;
 // Wave 12, part F: the Doctor's read-only checks and their safe fixes.
 mod doctor;
 // FIX39 P10: linked git worktrees so parallel code tasks in one repo cannot clash.
+// 22 December 2026: the agent tools' search by words.
+mod word_search;
 mod worktree;
 mod worktree_cleanup;
 mod project_clone;
@@ -268,7 +273,7 @@ struct AppState {
     #[allow(clippy::type_complexity)]
     discovery: Arc<Mutex<Option<(Instant, Vec<Value>)>>>,
     adapters: Arc<Adapters>,
-    sessions: Arc<Mutex<HashMap<String, ActiveSession>>>,
+    sessions: Arc<Mutex<Handles>>,
     active_turns: Arc<Mutex<HashMap<String, String>>>,
     /// P-03 (10 December 2026): one wake for an idle event forwarder when a turn
     /// is admitted to `active_turns`, so it can sleep on its channel instead of
@@ -296,6 +301,10 @@ struct AppState {
     session_gates: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
     deleted_sessions: Arc<Mutex<HashSet<String>>>,
     quota_poll_gate: Arc<Mutex<QuotaPollGate>>,
+    /// Accounts whose provider said they are used up, and until when.
+    spent: Arc<spent_accounts::SpentAccounts>,
+    /// What each conversation's process runs in the background now.
+    background: Arc<background_work::Live>,
     stopping: Arc<tokio::sync::Notify>,
     team: Arc<team::Team>,
     queue: Arc<queue::Queue>,
@@ -416,6 +425,50 @@ struct ActiveSession {
     runtime: RuntimeSpec,
     adapter: Arc<dyn AgentAdapter>,
     launch_approval_mode: ApprovalMode,
+}
+/// The open provider handles, one per conversation. Every handle that is opened
+/// gets a number of its own (24 December 2026): the listener that serves it keeps
+/// the number, so a listener left behind by a replaced handle can tell that the
+/// one open now is not its own. A conversation id cannot say that, and neither can
+/// the provider session id, which a resume keeps.
+#[derive(Default)]
+struct Handles {
+    open: HashMap<String, ActiveSession>,
+    numbers: HashMap<String, u64>,
+    last: u64,
+}
+impl Handles {
+    /// Opens a handle and returns its number, for the listener that will serve it.
+    fn insert(&mut self, sid: String, active: ActiveSession) -> u64 {
+        self.last += 1;
+        self.numbers.insert(sid.clone(), self.last);
+        self.open.insert(sid, active);
+        self.last
+    }
+    fn remove(&mut self, sid: &str) -> Option<ActiveSession> {
+        self.numbers.remove(sid);
+        self.open.remove(sid)
+    }
+    fn get_mut(&mut self, sid: &str) -> Option<&mut ActiveSession> {
+        self.open.get_mut(sid)
+    }
+    /// Every open handle, taken out to be closed. The numbering goes on.
+    fn take(&mut self) -> HashMap<String, ActiveSession> {
+        self.numbers.clear();
+        std::mem::take(&mut self.open)
+    }
+    /// The number of the handle open now, if there is one.
+    fn number(&self, sid: &str) -> Option<u64> {
+        self.numbers.get(sid).copied()
+    }
+    /// Whether the handle open now is the one numbered `own`.
+    fn is_open(&self, sid: &str, own: Option<u64>) -> bool {
+        own.is_some() && self.number(sid) == own
+    }
+}
+impl std::ops::Deref for Handles {
+    type Target = HashMap<String, ActiveSession>;
+    fn deref(&self) -> &Self::Target { &self.open }
 }
 /// Who is asking for a provider activation. A turn may activate a session that
 /// is still `starting`; a warm-up refuses anything busy; the RPC keeps its
@@ -609,7 +662,11 @@ async fn main_rpc(
         st.first_request.note();
     }
     let id = req.id.clone();
-    match dispatch(&st, req.method.as_str(), req.params).await {
+    // In a task of its own: the window stops waiting after a minute and drops the
+    // request, which cut whatever it had asked for off in the middle (25 December 2026).
+    let work = tokio::spawn(async move { dispatch(&st, req.method.as_str(), req.params).await });
+    let answer = work.await.unwrap_or_else(|_| Err(derr("internal", "Retinue could not finish that. Try again.", StatusCode::INTERNAL_SERVER_ERROR)));
+    match answer {
         Ok(v) => (
             StatusCode::OK,
             Json(RpcResponse {
@@ -674,6 +731,22 @@ fn locked_bot_error() -> DispatchError {
     derr("conflict", "This bot is locked. Unlock it to change its settings.", StatusCode::CONFLICT)
 }
 
+/// How often every event socket says it is alive. A page cannot see a WebSocket ping,
+/// so this is an event; a client that has seen one and then hears nothing for three
+/// times as long opens a new socket (23 December 2026).
+pub(crate) const HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(15);
+
+pub(crate) fn heartbeat_timer() -> tokio::time::Interval {
+    let mut timer = tokio::time::interval_at(tokio::time::Instant::now() + HEARTBEAT, HEARTBEAT);
+    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    timer
+}
+
+/// Live only, and it repeats the last sequence, so it never moves a cursor.
+pub(crate) fn heartbeat_event(after: u64) -> Value {
+    json!({"v":1,"eventId":"heartbeat","sequence":after,"timestamp":Utc::now().to_rfc3339(),"type":"daemon.heartbeat","live":true,"payload":{}})
+}
+
 async fn ws_client(mut socket: WebSocket, st: AppState) {
     let mut live = st.events.subscribe();
     let Some(Ok(Message::Text(first))) = socket.next().await else {
@@ -727,8 +800,10 @@ async fn ws_client(mut socket: WebSocket, st: AppState) {
     // channel. They are live only: sending one never moves `after`, and a lagged
     // receiver is asked to resync instead of having its socket closed.
     let mut frames = st.terminal.subscribe();
+    let mut heartbeat = heartbeat_timer();
     loop {
         tokio::select! {
+            _ = heartbeat.tick() => if socket.send(Message::Text(heartbeat_event(after).to_string().into())).await.is_err() { break },
             item=live.recv()=>match item{
                 Ok(e)if e.sequence>after=>{if socket.send(Message::Text(serde_json::to_string(&e).unwrap_or_default().into())).await.is_err(){break}after=e.sequence},
                 Ok(_)=>{},
@@ -939,7 +1014,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         catalog: Arc::new(catalog::CatalogCache::default()),
         discovery: Arc::new(Mutex::new(None)),
         adapters,
-        sessions: Arc::new(Mutex::new(HashMap::new())),
+        sessions: Arc::new(Mutex::new(Handles::default())),
         active_turns: Arc::new(Mutex::new(HashMap::new())),
         turn_admitted: Arc::new(tokio::sync::Notify::new()),
         session_cancelled: Arc::new(tokio::sync::Notify::new()),
@@ -951,6 +1026,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         session_gates: Arc::new(Mutex::new(HashMap::new())),
         deleted_sessions: Arc::new(Mutex::new(HashSet::new())),
         quota_poll_gate: Arc::new(Mutex::new(QuotaPollGate::default())),
+        spent: Arc::new(spent_accounts::SpentAccounts::default()),
+        background: Arc::new(background_work::Live::default()),
         stopping: Arc::new(tokio::sync::Notify::new()),
         team: Arc::new(team::Team::default()),
         queue: Arc::new(queue::Queue::default()),
@@ -1088,14 +1165,14 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let after_ready = st.clone();
     tokio::spawn(async move { resume_after_ready(after_ready, delete_waits).await; });
     let shutdown = st.stopping.clone();
-    tokio::select! {r=axum::serve(listener,app.into_make_service_with_connect_info::<SocketAddr>()).with_graceful_shutdown(async move{shutdown.notified().await}).into_future()=>r?,_=tokio::signal::ctrl_c()=>{},_= &mut parent_gone=>{}}
+    tokio::select! {r=axum::serve(listener,app.into_make_service_with_connect_info::<SocketAddr>()).with_graceful_shutdown(async move{shutdown.notified().await}).into_future()=>r?,_=stop_signal()=>{},_= &mut parent_gone=>{}}
     // Remove Retinue's own UPnP mapping before the process exits, so no router
     // is left forwarding the port after Remote has stopped.
     remote::shutdown(&st).await;
     console::shutdown(&st);
     // Lane B (28 November 2026): no shell outlives the daemon.
     terminal::shutdown(&st).await;
-    let sessions = std::mem::take(&mut *st.sessions.lock().await);
+    let sessions = st.sessions.lock().await.take();
     for (_, s) in sessions {
         let _ = s.adapter.close_session(&s.handle).await;
     }
@@ -1103,6 +1180,21 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     st.adapters.codex.shutdown().await;
     st.adapters.claude.shutdown().await;
     Ok(())
+}
+
+/// Resolves when the system asks this process to stop: Ctrl+C, and on Unix also a
+/// terminate (systemd, `docker stop`, a log-out) or a closed terminal. Each takes the
+/// same way out as Quit, so agents, shells and the router mapping are not left behind.
+async fn stop_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        if let (Ok(mut terminate), Ok(mut hangup)) = (signal(SignalKind::terminate()), signal(SignalKind::hangup())) {
+            tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = terminate.recv() => {}, _ = hangup.recv() => {} }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
 }
 
 /// 20 November 2026: settle what the previous process left behind, before the
@@ -1129,6 +1221,8 @@ async fn settle_previous_process(st: &AppState) {
     delegations::startup(st).await;
     // Drop automatic retries that missed their window while the daemon was down.
     retry::reconcile_restart(st).await;
+    // Now that it is known what resumes by itself, the group threads say what does not.
+    groups::reconcile_restart(st).await;
 }
 
 /// Finish a scheduled conversation deletion when its 8-second Undo deadline
@@ -1263,6 +1357,9 @@ async fn resume_after_ready(st: AppState, delete_waits: tokio::sync::mpsc::Unbou
 const WORKER_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 fn main() {
+    // First, so the shell probe below and everything started later get the owner's
+    // environment and not the AppImage's (23 December 2026).
+    retinue_process::appimage::restore_process_environment();
     // 28 November 2026 (Linux port): a GUI- or systemd-started daemon inherits
     // its launcher's PATH, which usually lacks `~/.local/bin`, `~/.bun/bin` and
     // version-manager folders where npm and bun put the coding-agent CLIs. Read
@@ -1440,6 +1537,14 @@ mod fix39_p5_tests;
 /// (item 20), the delegated task's project (item 19.4) and tags (item 21).
 #[cfg(test)]
 mod fix39_p6_tests;
+
+/// 24 December 2026: a listener serves one provider handle and leaves the next one alone.
+#[cfg(test)]
+mod turn_listener_tests;
+
+/// 25 December 2026: stopping a turn and closing a conversation, whoever asks.
+#[cfg(test)]
+mod stop_and_close_tests;
 
 /// 14 December 2026: the size gate on the MCP tool list (`t3code.md` item 10).
 #[cfg(test)]

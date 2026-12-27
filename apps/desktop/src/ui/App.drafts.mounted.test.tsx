@@ -348,6 +348,21 @@ describe('FIX45 drafts', () => {
     expect(stored().drafts['session-coco'].h).toBeUndefined()
   })
 
+  it('keeps what is already in the box when Edit brings a refused message back', async () => {
+    const original = h.rpc.getMockImplementation()!
+    h.rpc.mockImplementation(async (method: string, params: Record<string, unknown> = {}) => {
+      if (method === 'session.prompt') throw new Error('The coding agent did not answer.')
+      return original(method, params)
+    })
+    const view = startApp()
+    await view.settle()
+    await typeInto(composerOf(view.host, 'Coco'), 'please retry me')
+    await send(view)
+    await typeInto(composerOf(view.host, 'Coco'), 'the next thing')
+    await click([...view.host.querySelectorAll('.message-pending-note.failed .queue-link')].find((node) => node.textContent === 'Edit'))
+    expect(composerOf(view.host, 'Coco')?.value).toBe('please retry me\n\nthe next thing')
+  })
+
   it('puts a refused queued message back in its own box', async () => {
     const busy = baseSessions().map((item) => item.id === 'session-coco' ? { ...item, state: 'working' } : item)
     configure(snapshot({ sessions: busy }))

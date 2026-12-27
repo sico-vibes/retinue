@@ -2,12 +2,13 @@
 
 > **What this is:** the rules for writing and maintaining Retinue documents: tone, layout, naming, links and how to mark what is verified.
 > **Status:** current. Applies to every document written from October 2026 on. Historical records were brought under the front block but keep their own body layout (see [Historical records](#historical-records)).
-> **Last updated:** 2026-10-22
+> **Last updated:** 2026-12-24
 
 ## Tone
 
 - Plain, direct and specific. Short sentences. Active voice.
-- British-neutral English: "behaviour", "organise" and "licence" are fine; do not mix spellings within one document.
+- British English: "behaviour", "organise" and "licence". Do not mix spellings within one document.
+- No em or en dashes. Use a comma, a colon, parentheses or a hyphen instead.
 - Sentence-case headings. One level-one heading per document, equal to the title.
 - No marketing words ("seamless", "powerful", "robust"). No emoji. No exclamation marks.
 - Say what is unknown. Use "unknown" or "not verified" rather than a guess, and never present an unverified result as a success.
@@ -19,13 +20,16 @@ Use the current names in new text:
 | Use | Meaning |
 | --- | --- |
 | Retinue | The desktop app and the product. |
-| bot | One agent character in Retinue. Use "bot" for the character itself, whatever it looks like. |
-| Stone | The quiet, monochrome look; its automatic bot art is Glossy blob. A bot's art style is chosen separately: Automatic, 3D robot, 2D robot, Glossy or Hand-painted. |
-| look | A visual style the user picks: Retinue (the Frost look) or Stone. Pop, Dot and Legacy were retired on 21 October 2026 (see AGENTS.md). |
-| task | A record on the Tasks board: a title, a brief and a done goal. It is not a conversation. A task with no bot is a draft. |
-| companion | The floating window that shows bot state. |
-| daemon | The local `retinued` process that owns sessions, permissions and usage. |
-| Manager | The permanent, global bot that plans and proposes work. |
+| employee | One agent character in Retinue. Use "employee" in new text. Professional mode calls it an agent. The code still says bot in many places, so cite code names as they are. |
+| CEO | The permanent employee that plans and proposes work. Professional mode calls it the orchestrator. |
+| Haze | One of the two looks, and the default: frosted glass on Windows, flat on Linux. |
+| Stone | The other look: quiet and monochrome. |
+| look | A visual style the user picks: Haze or Stone. Frost, Pop, Dot and Legacy are retired, and their stored values map to Haze (see AGENTS.md). |
+| art | How an employee's face is drawn. Employees show their profile photo, or a silhouette until one is chosen. See the reference page on the employee art system. |
+| task | A record on the Tasks board: a brief, a done-when line and a report-back line. It is not a conversation. A task with no employee is a draft. |
+| companion | The floating window that shows employee state. |
+| daemon | The local `retinued` process that owns sessions, permissions and the task board. |
+| Manager | The code name for the CEO. Use it only when you cite code, such as `manager.get`. |
 | lane | One delegated work stream in the delivery process. |
 | Director | The orchestrating Claude session in the delivery process. |
 
@@ -93,13 +97,13 @@ Write these as plain words in the sentence ("not verified in a native window"). 
 ## Dates and versions
 
 - Dates are written as `19 October 2026` in prose and `2026-10-19` in front blocks and tables.
-- Versions are written as `v0.1.0-beta.35`. Say "the current release" only when the document is dated.
+- Versions are written as `0.3.1` in prose and as the tag `v0.3.1` in code font. Say "the current release" only when the document is dated.
 
 ## Files and naming
 
-- Lowercase kebab-case for every file under `docs/` except `docs/README.md` and `docs/STYLE.md`.
-- Root files keep their upper-case names (`AGENTS.md`, `README.md`, `docs/design/design-system.md`, `docs/design/product.md`, `docs/operations/session-handoff.md`, `docs/legal/third-party-notices.md`).
-- Folders by purpose: `reference/`, `guides/`, `design/`, `plans/`, `operations/`, `audits/`, `history/` (FIX waves in `history/fix-NN/`), `evidence/`, `releases/`, `remote/`, `library/` (the lane's work logs).
+- New files under `docs/` use lowercase kebab-case. Files that already exist with other names (for example the upper-case files in `docs/remote/`, and the generated `docs/DOCUMENTATION.html`) keep their names, because renaming them would break links and code references.
+- Root files keep their names: `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`, `AGENTS.md`, `PRIVACY.md` and `LICENSE`.
+- Folders by purpose: `reference/`, `guides/`, `design/`, `plans/`, `operations/`, `audits/`, `history/` (FIX waves in `history/fix-NN/`), `evidence/`, `releases/`, `remote/`, `legal/`, `research/`, `reports/`, `fixtures/`, and `library/` (the documentation library: `content/`, `assets/` and `sources/`, built by `scripts/docs-library.mjs`).
 - A FIX wave file is `history/fix-NN/<topic>-<kind>.md`, for example `history/fix-39/p1-report.md`. The kind is one of `spec`, `brief`, `report`, `audit`, `research`, `decisions` or `follow-up`.
 
 ## Protected paths

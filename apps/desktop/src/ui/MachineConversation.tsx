@@ -26,6 +26,8 @@ import { sessionIsBusy } from './teamSelectors'
 import './machines.css'
 import { LoadingBlock } from './Skeleton'
 import { reasonText } from './errorCopy'
+import { waitingThere } from './waitingThere'
+import { holdDraft, releaseDraft, restoreDraft, useDraft } from './draftStore'
 import { everyWhileVisible } from './visiblePoll'
 
 const POLL_MS = 3000
@@ -172,25 +174,29 @@ function useBotLabel(bot: MachineBot): string {
 function MachineComposer({ machine, bot, sessionId, busy, onSent }: { machine: Machine; bot: MachineBot; sessionId: string; busy: boolean; onSent: () => void }) {
   const label = useBotLabel(bot)
   const professional = useWorkMode() === 'professional'
-  const [text, setText] = useState('')
+  // Kept with the other unsent messages, per machine and conversation: this box is drawn only while the conversation is
+  // on screen, and its words used to go with it (24 December 2026).
+  const draftKey = `machine:${machine.id}:${sessionId}`
+  const [text, setText] = useDraft(draftKey)
   const [sending, setSending] = useState<'send' | 'stop' | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const ready = text.trim().length > 0 && !sending
   const send = async () => {
     if (!ready) return
     setSending('send'); setProblem(null)
+    const heldId = holdDraft(draftKey, text.trim())
     try {
       await rpc(busy ? 'machine.steer' : 'machine.prompt', { machineId: machine.id, sessionId, text: text.trim() })
-      setText('')
+      releaseDraft(draftKey, heldId)
       onSent()
-    } catch (reason) { setProblem(reasonText(reason, `${machine.name} didn't take that message.`)) } finally { setSending(null) }
+    } catch (reason) { restoreDraft(draftKey, heldId); setProblem(reasonText(reason, `${machine.name} didn't take that message.`)) } finally { setSending(null) }
   }
   const stop = async () => {
     setSending('stop'); setProblem(null)
     try { await rpc('machine.cancel', { machineId: machine.id, sessionId }); onSent() } catch (reason) { setProblem(reasonText(reason, `${machine.name} didn't stop it.`)) } finally { setSending(null) }
   }
   if (professional) return <div className="composer-wrap pro-remote-composer"><form className="composer-box" onSubmit={(event) => { event.preventDefault(); void send() }}>
-    <textarea value={text} rows={1} aria-label={`Message ${label} on ${machine.name}`} placeholder={busy ? `Add to what ${label} is doing` : `Message ${label}`} onChange={(event) => setText(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() } }} />
+    <textarea dir="auto" value={text} rows={1} aria-label={`Message ${label} on ${machine.name}`} placeholder={busy ? `Add to what ${label} is doing` : `Message ${label}`} onChange={(event) => setText(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() } }} />
     {problem && <p className="machine-composer-problem" role="alert">{problem}</p>}
     <div className="composer-control-strip">
       <div className="composer-controls-start"><span className="composer-pill pro-remote-pill" title={`Runs on ${machine.name}, with its own coding agent and files`}><WhereIcon where={{ kind: whereKindOf(machine), name: machine.name }} size={13} /><span>{machine.name}</span></span></div>
@@ -201,7 +207,7 @@ function MachineComposer({ machine, bot, sessionId, busy, onSent }: { machine: M
     </div>
   </form></div>
   return <form className="machine-composer" onSubmit={(event) => { event.preventDefault(); void send() }}>
-    <textarea value={text} rows={2} aria-label={`Message ${label} on ${machine.name}`} placeholder={busy ? `Add to what ${label} is doing` : `Message ${label}`} onChange={(event) => setText(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() } }} />
+    <textarea dir="auto" value={text} rows={2} aria-label={`Message ${label} on ${machine.name}`} placeholder={busy ? `Add to what ${label} is doing` : `Message ${label}`} onChange={(event) => setText(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() } }} />
     {problem && <p className="machine-composer-problem" role="alert">{problem}</p>}
     <div className="machine-composer-foot">
       <span><Laptop size={12} aria-hidden="true" />Runs on {machine.name}, with its own coding agent and files.</span>
@@ -224,6 +230,8 @@ export function MachineConversation({ machine, bot, initialSessionId, selfId, on
   const [reread, setReread] = useState(0)
   const [listTick, setListTick] = useState(0)
   const [approvals, setApprovals] = useState<PermissionRequest[]>([])
+  /** What waits there and cannot be answered from here, in words, or null. */
+  const [elsewhere, setElsewhere] = useState<string | null>(null)
   const [answering, setAnswering] = useState<string | null>(null)
   const [starting, setStarting] = useState(false)
   const chat = canChat(machine)
@@ -262,19 +270,23 @@ export function MachineConversation({ machine, bot, initialSessionId, selfId, on
     return () => { live = false; stop() }
   }, [machine.id, bot.id, machine.name, machine.live, reread])
 
+  // Only another conversation empties the view. A re-read replaces it when its answer arrives: clearing it first took the
+  // message box away on every change there, with the words and the keyboard in it (24 December 2026).
+  useEffect(() => { setSession(null); setElsewhere(null); pinned.current = true }, [machine.id, selected])
   useEffect(() => {
-    if (!selected) { setSession(null); return }
+    if (!selected) return
     let live = true
-    setSession(null)
-    pinned.current = true
     const load = () => {
       void rpc<{ session?: Session }>('machine.conversation', { machineId: machine.id, sessionId: selected }).then((reply) => {
         if (live) { setSession(reply?.session ?? null); setFailure(null) }
       }).catch((reason) => { if (live) setFailure(reasonText(reason, `${machine.name} can't be reached right now.`)) })
       // Approvals waiting there, so they can be answered here. An older machine has no such read.
       void rpc<{ permissions?: PermissionRequest[] }>('machine.permissions', { machineId: machine.id, sessionId: selected }).then((reply) => {
-        if (live) setApprovals(Array.isArray(reply?.permissions) ? reply.permissions.filter((card) => card && typeof card.id === 'string' && card.kind !== 'question' && card.kind !== 'proposal') : [])
-      }).catch(() => { if (live) setApprovals([]) })
+        if (!live) return
+        const cards = Array.isArray(reply?.permissions) ? reply.permissions.filter((card) => card && typeof card.id === 'string') : []
+        setApprovals(cards.filter((card) => card.kind !== 'question' && card.kind !== 'proposal'))
+        setElsewhere(waitingThere(cards))
+      }).catch(() => { if (live) { setApprovals([]); setElsewhere(null) } })
     }
     load()
     const stop = everyWhileVisible(load, machine.live ? LIVE_POLL_MS : POLL_MS)
@@ -368,7 +380,8 @@ export function MachineConversation({ machine, bot, initialSessionId, selfId, on
                 <button type="button" className="primary-button small" disabled={!!answering || !canTakeOver(machine)} onClick={() => void answer(card, true)}>{answering === card.id ? 'Sending…' : 'Allow'}</button>
               </div>
             </section>)}
-            {waitingForYou && !approvals.length && <p className="pro-remote-note" role="status">{botLabel} is waiting for an approval. Answer it on {machine.name}.</p>}
+            {elsewhere && <p className="pro-remote-note" role="status">{botLabel} has {elsewhere} waiting on {machine.name}. Answer there.</p>}
+            {waitingForYou && !elsewhere && !approvals.length && <p className="pro-remote-note" role="status">{botLabel} is waiting for an approval. Answer it on {machine.name}.</p>}
           </div></div>
         </section>
       </div>}
@@ -407,7 +420,8 @@ export function MachineConversation({ machine, bot, initialSessionId, selfId, on
               </div>
               {!canTakeOver(machine) && <small>Answering needs the Operator level for this machine on {machine.name}.</small>}
             </section>)}
-            {waitingForYou && !approvals.length && <p className="machine-message notice" role="status">{botLabel} is waiting for an approval. Answer it on {machine.name}.</p>}
+            {elsewhere && <p className="machine-message notice" role="status">{botLabel} has {elsewhere} waiting on {machine.name}. Answer there.</p>}
+            {waitingForYou && !elsewhere && !approvals.length && <p className="machine-message notice" role="status">{botLabel} is waiting for an approval. Answer it on {machine.name}.</p>}
           </div>
           {failure && <p className="new-project-error" role="alert">{failure}</p>}
           {selected && chat && !movedAway && session && <MachineComposer machine={machine} bot={bot} sessionId={selected} busy={busy} onSent={() => { pinned.current = true; setReread((value) => value + 1) }} />}

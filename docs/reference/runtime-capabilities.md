@@ -6,6 +6,8 @@
 
 Original status line, kept as written: evidence record of CLI builds observed 2 to 13 October 2026 (Claude Code 2.1.286, Codex 0.159.3, OpenCode 1.18.34 and 1.18.35). OpenCode 2.0.28 observations (14 October 2026) are in the OpenCode section, labelled as such.
 
+> **The Codex schema files** cited here as `docs/qa-schema/codex-0.159.3/` left the repository on 26 December 2026. They are in its history (`git show 1ac9636c:docs/qa-schema/codex-0.159.3/v2/ThreadStartParams.json`), and `codex app-server generate-json-schema --out <folder>` writes today's.
+
 ## Shared provider processes
 
 Codex app-server and ACP keep one lazily started process per process key. Each key is a SHA-256 fingerprint of the runtime id, executable and launch arguments, project working directory, the allowlisted per-session environment overrides, provider config where applicable, and a fingerprint of the daemon's inherited environment. The inherited environment is fingerprinted in memory; its values are never logged. Different working directories or effective environment values get separate children.

@@ -459,6 +459,12 @@ describe('redactEventForRemote', () => {
     expect(safe.payload.path).toBe('src/a.ts')
   })
 
+  it('sends what an approval would run whole: a command that starts with / is not a path', () => {
+    const card = { command: "/bin/bash -lc 'rm -r build/out'", detail: '/etc/hosts · Asks to write anywhere in /srv/shop' }
+    const safe = redactEventForRemote({ type: 'permission.requested', payload: { sessionId: 's', ...card, path: '/srv/shop/src/a.rs' } }) as Record<string, any>
+    expect(safe.payload).toEqual({ sessionId: 's', ...card, path: 'src/a.rs' })
+  })
+
   it('sends agent.changed through the agent policy', () => {
     const safe = redactEventForRemote({
       type: 'agent.changed',

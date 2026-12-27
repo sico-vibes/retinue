@@ -26,7 +26,7 @@
 | `docs/remote/*.md` (9 files) | reference and specs (Remote) | Remote mode | current or superseded, see phase 3 | 2026-10-16 to 2026-10-18 |
 | `docs/evidence/*.md` (13 files) | evidence | dictation, runtime capabilities, OpenCode, Codex | dated records | 2026-10-08 to 2026-10-15 |
 
-Also protected: `docs/qa-schema/`, `docs/fixtures/` (data, byte-identical).
+Also protected: `docs/fixtures/` (data, byte-identical). `docs/qa-schema/` was too, until the owner removed it on 26 December 2026.
 
 ## Moved or kept (full map)
 

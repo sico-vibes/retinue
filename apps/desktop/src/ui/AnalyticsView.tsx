@@ -1,6 +1,6 @@
 import { FlairBanner } from './FlairBanner'
 import { Pager, usePaged } from './Pager'
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import type { Agent, Session } from '../types'
 import type { AnalyticsBucket, AnalyticsErrorRow, AnalyticsMetric, AnalyticsRangeDays, UsageAnalytics } from '../analyticsTypes'
 import { agentColorHex } from './agentColor'
@@ -39,18 +39,21 @@ import {
 import { analyticsProjectChoices } from './rosterSelectors'
 import './analytics.css'
 import { Select } from './Select'
-import { ArrowLeft, RefreshCw } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
 import { BlobCanvas } from '../blob/BlobCanvas'
 import { agentLook } from '../blob/look'
 import { QUOTA_PROVIDERS, quotaProviderName, quotaRows, type QuotaAccount, type QuotaProviderRow } from './quotaModel'
 import { ProviderLimits } from './QuotaBar'
+import { bySoonest } from './limitForecast'
+import { usePageFrame } from './pageFrame'
+import { Button, LoadError, Page, Segments } from './parts'
 import { entityNoun, useEntityNoun } from './vocabulary'
 import { themeStyle } from '../blob/retinue'
 
 const RANGES: AnalyticsRangeDays[] = [7, 30, 90]
-const PANELS = ['overview', 'errors', 'limits'] as const
+const PANELS = ['overview', 'errors'] as const
 
-export function AnalyticsView({ agentId = null, sessions, agents, quotas = [], accounts = [], connected, embedded = false, onBack, onRefreshQuota, onTurnOnUsage, now, timeZone }: {
+export function AnalyticsView({ agentId = null, sessions, agents, quotas = [], accounts = [], connected, embedded = false, onBack, onRefreshQuota, onTurnOnUsage, onOpenSession, now, timeZone }: {
   agentId?: string | null
   sessions: readonly Session[]
   agents: readonly Agent[]
@@ -58,6 +61,8 @@ export function AnalyticsView({ agentId = null, sessions, agents, quotas = [], a
   accounts?: readonly QuotaAccount[]
   connected: boolean
   embedded?: boolean
+  /** Opens the conversation a failed turn belongs to. */
+  onOpenSession?: (sessionId: string) => void
   onBack?: () => void
   onRefreshQuota?: () => void
   /** Opens the setting that lets Retinue read a provider's usage. */
@@ -77,6 +82,9 @@ export function AnalyticsView({ agentId = null, sessions, agents, quotas = [], a
   const [projectChoice, setProjectChoice] = useState(initial.projectKey)
   const [metric, setMetric] = useState<AnalyticsMetric>(initial.metric)
   const [panel, setPanel] = useState<AnalyticsViewPrefs['panel']>(initial.panel)
+  // Coming back to Activity keeps the list that was open under its chart.
+  const [lastList, setLastList] = useState<'overview' | 'errors'>(initial.panel === 'errors' ? 'errors' : 'overview')
+  const choosePanel = (next: AnalyticsViewPrefs['panel']) => { setPanel(next); if (next !== 'limits') setLastList(next) }
   const [retry, setRetry] = useState(0)
   const [phase, setPhase] = useState<'loading' | 'ready' | 'error'>('loading')
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -127,27 +135,20 @@ export function AnalyticsView({ agentId = null, sessions, agents, quotas = [], a
 
   const clock = updatedAt && data ? formatUpdatedClock(updatedAt, data.range.tz) : null
   const refreshLabel = clock && data ? `Refresh. Updated ${clock}, times in ${data.range.tz}` : 'Refresh usage and provider quotas'
+  const views = <Segments label="Usage view" as="tabs" value={panel === 'limits' ? 'limits' : 'activity'} onChange={(next) => choosePanel(next === 'limits' ? 'limits' : lastList)} options={[{ value: 'limits', label: 'Limits' }, { value: 'activity', label: 'Activity' }]} />
   const controls = connected && <div className="analytics-controls">
-    {panel !== 'limits' && <div className="analytics-switch" role="group" aria-label="Date range">
-      {RANGES.map((value) => <button key={value} type="button" aria-pressed={days === value} onClick={() => setDays(value)}>{value} days</button>)}
-    </div>}
+    {panel !== 'limits' && <Segments label="Date range" value={String(days)} onChange={(value) => setDays(Number(value) as AnalyticsRangeDays)} options={RANGES.map((value) => ({ value: String(value), label: `${value} days` }))} />}
     {panel !== 'limits' && <Select ariaLabel="Project" variant="muted" value={projectPath || projectId ? projectChoice : ''} onChange={setProjectChoice} options={[{ value: '', label: 'All projects' }, ...projects.map((option) => ({ value: option.key, label: option.label }))]} />}
-    {phase === 'ready' && <button type="button" className="analytics-icon-button" aria-label={refreshLabel} title={refreshLabel} onClick={() => { setRetry((value) => value + 1); onRefreshQuota?.() }}><RefreshCw size={14} /></button>}
+    {views}
+    {(phase === 'ready' || panel === 'limits') && <button type="button" className="icon-button analytics-icon-button" aria-label={refreshLabel} title={refreshLabel} onClick={() => { setRetry((value) => value + 1); onRefreshQuota?.() }}><RefreshCw size={14} aria-hidden="true" /></button>}
   </div>
   return <Frame embedded={embedded} onBack={onBack} actions={controls}>
-    {!connected ? <p className="blob-muted analytics-status" role="status">Connect to the local runtime to load usage.</p> : <>
-      {phase === 'loading' && <AnalyticsSkeleton />}
-      {phase === 'error' && (panel === 'limits'
-        ? <AnalyticsTabs panel={panel} onPanel={setPanel}><UsageLimitsPanel quotas={quotas} accounts={accounts} onTurnOn={onTurnOnUsage} onRefreshQuota={onRefreshQuota} now={Date.now()} /></AnalyticsTabs>
-        : <AnalyticsTabs panel={panel} onPanel={setPanel}>
-          <div className="blob-card" role="alert" data-analytics-error={panel}>
-            <h3>Usage analytics unavailable</h3>
-            <p className="blob-muted">{loadError}</p>
-            <button type="button" className="secondary-button" onClick={() => setRetry((value) => value + 1)}>Try again</button>
-          </div>
-        </AnalyticsTabs>)}
-      {data && phase === 'ready' && <AnalyticsBody data={data} agents={agents} quotas={quotas} accounts={accounts} metric={metric} bucket={bucket} panel={panel} onMetric={setMetric} onBucket={setBucket} onPanel={setPanel} onTurnOnUsage={onTurnOnUsage} onRefreshQuota={onRefreshQuota} />}
-    </>}
+    {!connected ? <p className="blob-muted analytics-status" role="status">Connect to the local runtime to load usage.</p>
+      // Limits are their own reading: they never wait for, or fail with, the activity numbers.
+      : panel === 'limits' ? <UsageLimitsPanel quotas={quotas} accounts={accounts} onTurnOn={onTurnOnUsage} onRefreshQuota={onRefreshQuota} now={Date.now()} />
+      : phase === 'loading' ? <AnalyticsSkeleton />
+      : phase === 'error' || !data ? <div data-analytics-error={panel}><LoadError title="Usage could not be loaded" detail={loadError} onRetry={() => setRetry((value) => value + 1)} /></div>
+      : <AnalyticsBody openTurn={(id) => onOpenSession && id && sessions.some((session) => session.id === id && !session.archived) ? () => onOpenSession(id) : undefined} data={data} agents={agents} metric={metric} bucket={bucket} panel={panel} onMetric={setMetric} onBucket={setBucket} onPanel={choosePanel} />}
   </Frame>
 }
 
@@ -171,34 +172,34 @@ function UsageLimitsPanel({ quotas, accounts, onTurnOn, onRefreshQuota, now }: {
     const own = parsed.filter((row) => row.provider === provider)
     return own.length ? own : [{ key: `${provider}:`, provider, accountId: '', accountLabel: null, name: quotaProviderName(provider), windows: [], status: 'Unavailable', stale: false, readOff: false, signedOut: false, fetchedAt: null, resetCredits: null }]
   })
+  const at = now ?? Date.now()
+  rows.sort(bySoonest(at))
   return <section className="analytics-limits" aria-labelledby="analytics-limits-heading">
     <div className="analytics-limits-head">
-      <h3 id="analytics-limits-heading">Plan limits</h3>
-      <p>Every coding agent and account, refreshed every five minutes.</p>
+      <h2 id="analytics-limits-heading">Plan limits</h2>
+      <p>What each coding agent reports, checked every five minutes.</p>
     </div>
-    <div className="analytics-limits-grid">{rows.map((row) => <ProviderLimits key={row.key} row={row} onTurnOn={onTurnOn} onRefreshQuota={onRefreshQuota} now={now} ring />)}</div>
+    <div className="analytics-limits-grid">{rows.map((row) => <ProviderLimits key={row.key} row={row} onTurnOn={onTurnOn} onRefreshQuota={onRefreshQuota} now={at} />)}</div>
   </section>
 }
 
 function Frame({ embedded, onBack, actions, children }: { embedded: boolean; onBack?: () => void; actions?: ReactNode; children: ReactNode }) {
-  const backRef = useRef<HTMLButtonElement>(null)
-  // Focus lands here for the keyboard without drawing a ring on arrival.
-  useEffect(() => { if (!embedded) backRef.current?.focus({ focusVisible: false } as FocusOptions) }, [embedded])
   if (embedded) return <div className="analytics-embedded" data-analytics-root="embedded">{actions}{children}</div>
-  return <div className="analytics-page" data-analytics-root="page">
-    <header className="blob-page-header">
-      <button ref={backRef} type="button" className="analytics-icon-button" aria-label="Back" title="Back" onClick={onBack}><ArrowLeft size={16} /></button>
-      <strong className="blob-page-heading">Usage</strong>
-      {actions}
-    </header>
-    <div className="analytics-scroll"><div className="analytics-column"><FlairBanner id="usage-overview" tone="blue" drawing="bars" eyebrow="Usage" title="Every turn, counted where it ran" description="Tokens, time and limits for each coding agent, as the agents report them." />{children}</div></div>
+  return <PageFrame onBack={onBack} actions={actions}>{children}</PageFrame>
+}
+function PageFrame({ onBack, actions, children }: { onBack?: () => void; actions?: ReactNode; children: ReactNode }) {
+  const frame = usePageFrame(onBack)
+  return <div {...frame} className="analytics-page" data-analytics-root="page">
+    <div className="analytics-scroll"><Page title="Usage" className="analytics-column" actions={actions}>
+      <FlairBanner id="usage-overview" tone="blue" drawing="bars" eyebrow="Usage" title="Every turn, counted where it ran" description="Tokens, time and limits for each coding agent, as the agents report them." />{children}
+    </Page></div>
   </div>
 }
 
 function moveTab(event: KeyboardEvent<HTMLButtonElement>, current: AnalyticsViewPrefs['panel'], onPanel: (panel: AnalyticsViewPrefs['panel']) => void) {
   if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
   event.preventDefault()
-  const index = PANELS.indexOf(current)
+  const index = PANELS.indexOf(current === 'errors' ? 'errors' : 'overview')
   const next = event.key === 'Home' ? 0 : event.key === 'End' ? PANELS.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : PANELS.length - 1)) % PANELS.length
   const target = PANELS[next] ?? 'overview'
   onPanel(target)
@@ -208,12 +209,11 @@ function moveTab(event: KeyboardEvent<HTMLButtonElement>, current: AnalyticsView
 function AnalyticsTabs({ panel, onPanel, children }: { panel: AnalyticsViewPrefs['panel']; onPanel: (panel: AnalyticsViewPrefs['panel']) => void; children: ReactNode }) {
   const noun = useEntityNoun()
   return <>
-    <div className="blob-tabs" role="tablist" aria-label="Analytics sections">
+    <div className="blob-tabs" role="tablist" aria-label="Lists under the chart">
       <button type="button" id="analytics-tab-overview" role="tab" aria-selected={panel === 'overview'} aria-controls="analytics-panel-overview" tabIndex={panel === 'overview' ? 0 : -1} onClick={() => onPanel('overview')} onKeyDown={(event) => moveTab(event, panel, onPanel)}>{`By ${noun}`}</button>
       <button type="button" id="analytics-tab-errors" role="tab" aria-selected={panel === 'errors'} aria-controls="analytics-panel-errors" tabIndex={panel === 'errors' ? 0 : -1} onClick={() => onPanel('errors')} onKeyDown={(event) => moveTab(event, panel, onPanel)}>Failures</button>
-      <button type="button" id="analytics-tab-limits" role="tab" aria-selected={panel === 'limits'} aria-controls="analytics-panel-limits" tabIndex={panel === 'limits' ? 0 : -1} onClick={() => onPanel('limits')} onKeyDown={(event) => moveTab(event, panel, onPanel)}>Limits</button>
     </div>
-    <div id={panel === 'overview' ? 'analytics-panel-overview' : panel === 'errors' ? 'analytics-panel-errors' : 'analytics-panel-limits'} role="tabpanel" aria-labelledby={panel === 'overview' ? 'analytics-tab-overview' : panel === 'errors' ? 'analytics-tab-errors' : 'analytics-tab-limits'}>
+    <div id={panel === 'overview' ? 'analytics-panel-overview' : 'analytics-panel-errors'} role="tabpanel" aria-labelledby={panel === 'overview' ? 'analytics-tab-overview' : 'analytics-tab-errors'}>
       {children}
     </div>
   </>
@@ -251,19 +251,17 @@ const CHART_WIDTH = 960
 const CHART_HEIGHT = 180
 const COMPACT = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
 
-function AnalyticsBody({ data, agents, quotas, accounts, metric, bucket, panel, onMetric, onBucket, onPanel, onTurnOnUsage, onRefreshQuota }: {
+function AnalyticsBody({ data, agents, metric, bucket, panel, openTurn, onMetric, onBucket, onPanel }: {
   data: UsageAnalytics
   agents: readonly Agent[]
-  quotas: Record<string, unknown>[]
-  accounts: readonly QuotaAccount[]
   metric: AnalyticsMetric
   bucket: AnalyticsBucket
   panel: AnalyticsViewPrefs['panel']
+  /** What opens a failed turn's conversation; undefined when it is gone. */
+  openTurn: (sessionId: string | null | undefined) => (() => void) | undefined
   onMetric: (metric: AnalyticsMetric) => void
   onBucket: (bucket: AnalyticsBucket) => void
   onPanel: (panel: AnalyticsViewPrefs['panel']) => void
-  onTurnOnUsage?: () => void
-  onRefreshQuota?: () => void
 }) {
   const nouns = useEntityNoun({ plural: true })
   const bars = chartBars(data.series, metric, data.range.bucket, data.range.tz)
@@ -280,7 +278,6 @@ function AnalyticsBody({ data, agents, quotas, accounts, metric, bucket, panel, 
   const metricEmpty = bars.length > 0 && bars.every((bar) => bar.gap)
   const tile = (id: AnalyticsMetric, card: string, label: string, figure: string, detail?: string) => <button type="button" className="analytics-card" data-analytics-card={card} aria-pressed={metric === id} onClick={() => onMetric(id)}><span className="analytics-card-label">{label}</span><strong data-figure>{figure}</strong>{detail && <small>{detail}</small>}</button>
   const tokens = data.totals.tokens
-  if (panel === 'limits') return <AnalyticsTabs panel={panel} onPanel={onPanel}><UsageLimitsPanel quotas={quotas} accounts={accounts} onTurnOn={onTurnOnUsage} onRefreshQuota={onRefreshQuota} now={Date.now()} /></AnalyticsTabs>
   return <>
     <section className="analytics-activity" aria-label="Activity">
       <div className="analytics-cards" role="group" aria-label="Chart metric">
@@ -293,12 +290,9 @@ function AnalyticsBody({ data, agents, quotas, accounts, metric, bucket, panel, 
           {metric === 'tokens' && !metricEmpty
             ? <p className="analytics-breakdown" data-analytics-breakdown>Input {formatExactNumber(tokens.input)} · Output {formatExactNumber(tokens.output)} · Cache read {formatExactNumber(tokens.cacheRead)} · Cache write {formatExactNumber(tokens.cacheWrite)} · Reasoning {formatExactNumber(tokens.reasoning)}</p>
             : <span />}
-          <div className="analytics-switch" role="group" aria-label="Bucket size">
-            <button type="button" aria-pressed={bucket === 'day'} onClick={() => onBucket('day')}>Daily</button>
-            <button type="button" aria-pressed={bucket === 'week'} onClick={() => onBucket('week')}>Weekly</button>
-          </div>
+          <Segments label="Bucket size" value={bucket} onChange={onBucket} options={[{ value: 'day', label: 'Daily' }, { value: 'week', label: 'Weekly' }]} />
         </div>
-        <p role="img" className="sr-only">{summary}</p>
+        <p className="sr-only" data-chart-summary>{summary}</p>
         {metricEmpty && <p className="blob-muted" role="status" data-analytics-empty="metric">No {metricNoun} data in this range.</p>}
         {bars.length === 0 ? <p className="blob-muted" role="status" data-analytics-empty="chart">No buckets in this range.</p> : !metricEmpty && <UsageChart bars={bars} summary={summary} metric={metric} />}
       </div>
@@ -312,12 +306,12 @@ function AnalyticsBody({ data, agents, quotas, accounts, metric, bucket, panel, 
         const detail = `${tokenText} tokens · ${formatExactNumber(row.runs)} runs · ${formatExactNumber(row.failedRuns)} failed`
         const missing = unreportedRunsNote(row.unreportedRuns)
         return <div className="analytics-leader-row" key={row.key} data-agent-id={row.agentId ?? (row.kind === 'other' ? 'other' : 'null')} data-leader-kind={row.kind} role="group" aria-label={`${row.name}. ${detail}${missing ? `. ${missing}` : ''}`}><span className="analytics-leader-identity">{agent && <BlobCanvas color={color} size={20} mood="idle" mini decorative label={agent.name} look={agentLook(agent)} />}<strong>{row.name}</strong></span><div className="analytics-leader-track" role="img" aria-label={`${row.name} bar, ${tokenText} tokens`} data-fraction={fraction === null ? 'null' : String(fraction)}>{fraction !== null && <div className="analytics-leader-fill" style={{ width: `${fraction * 100}%` }} />}</div><span className="analytics-leader-detail">{detail}</span>{missing && <p className="analytics-leader-note" role="note">{missing}</p>}</div>
-      })}</div> : <ErrorsPanel data={data} agents={agents} leaderboard={leaderboard} />}
+      })}</div> : <ErrorsPanel data={data} agents={agents} leaderboard={leaderboard} openTurn={openTurn} />}
     </AnalyticsTabs>
   </>
 }
 
-function ErrorsPanel({ data, agents, leaderboard }: { data: UsageAnalytics; agents: readonly Agent[]; leaderboard: readonly LeaderboardViewRow[] }) {
+function ErrorsPanel({ data, agents, leaderboard, openTurn }: { data: UsageAnalytics; agents: readonly Agent[]; leaderboard: readonly LeaderboardViewRow[]; openTurn: (sessionId: string | null | undefined) => (() => void) | undefined }) {
   const mix = failureMix(data.errors)
   const summary = failureMixSummary(mix)
   const offenders = rankOffenders(data.errors, leaderboard, agents)
@@ -334,7 +328,7 @@ function ErrorsPanel({ data, agents, leaderboard }: { data: UsageAnalytics; agen
       <h3>Failure classes</h3>
       <p className="sr-only">{summary}</p>
       <div className="analytics-mix" role="img" aria-label={summary} data-analytics-mix="true">
-        {mix.filter((segment) => segment.count > 0).map((segment) => <span key={segment.id} data-class={segment.id} role="img" aria-label={`${segment.label} ${formatExactNumber(segment.count)}`} style={{ width: `${total > 0 ? (segment.count / total) * 100 : 0}%` }} />)}
+        {mix.filter((segment) => segment.count > 0).map((segment) => <span key={segment.id} data-class={segment.id} title={`${segment.label} ${formatExactNumber(segment.count)}`} style={{ width: `${total > 0 ? (segment.count / total) * 100 : 0}%` }} />)}
       </div>
       <ul className="analytics-mix-legend">
         {mix.map((segment) => <li key={segment.id} data-class={segment.id}>{segment.label} {formatExactNumber(segment.count)}</li>)}
@@ -355,7 +349,7 @@ function ErrorsPanel({ data, agents, leaderboard }: { data: UsageAnalytics; agen
     <div className="analytics-drill" data-analytics-turns="true">
       <h3>Failed turns</h3>
       {turns.length === 0 ? <p className="blob-muted" role="status">No failed turns for this {noun}.</p> : <ul className="analytics-errors">
-        {pagedTurns.rows.map((error) => <ErrorTurn key={error.turnId} error={error} agents={agents} timeZone={data.range.tz} />)}
+        {pagedTurns.rows.map((error) => <ErrorTurn key={error.turnId} error={error} agents={agents} timeZone={data.range.tz} onOpen={openTurn(error.sessionId)} />)}
       </ul>}
       <Pager paged={pagedTurns} label="Failed turn pages" />
     </div>
@@ -369,12 +363,13 @@ function errorAgentName(agentId: string | null, agents: readonly Agent[]): strin
   return agents.find((agent) => agent.id === key)?.name?.trim() || entityNoun(themeStyle())
 }
 
-function ErrorTurn({ error, agents, timeZone }: { error: AnalyticsErrorRow; agents: readonly Agent[]; timeZone: string }) {
+function ErrorTurn({ error, agents, timeZone, onOpen }: { error: AnalyticsErrorRow; agents: readonly Agent[]; timeZone: string; onOpen?: () => void }) {
   const classLabel = error.failureClass ? failureClassLabel(error.failureClass) : null
   return <li>
     <time dateTime={error.at}>{formatInstant(error.at, timeZone)}</time>
     <small>{errorAgentName(error.agentId, agents)}</small>
     {classLabel && <small data-failure-class={normalizeFailureClass(error.failureClass)}>{classLabel}</small>}
+    {onOpen && <Button size="s" tone="quiet" onClick={onOpen}>Open conversation</Button>}
     <p>{error.message}</p>
   </li>
 }

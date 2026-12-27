@@ -506,8 +506,11 @@ pub(crate) fn answer_started(st: &AppState, delegation_id: &str, turn_id: &str, 
 pub(crate) async fn retry_scheduled(st: &AppState, turn: Option<&str>) -> bool {
     let Some(turn) = turn else { return false };
     let decision = |data: &Value| data["retryDecision"]["decision"].as_str().map(str::to_owned);
-    let mut current = decision(&st.db.turn_data(turn).unwrap_or(Value::Null));
-    if current.as_deref() != Some("retry") && crate::experiments::on(&st.db.settings().unwrap_or(Value::Null), "autoRetry") {
+    let data = st.db.turn_data(turn).unwrap_or(Value::Null);
+    let mut current = decision(&data);
+    // A usage limit is always decided, whether or not automatic retries are on.
+    let decides = data["hint"]["kind"] == "rateLimited" || crate::experiments::on(&st.db.settings().unwrap_or(Value::Null), "autoRetry");
+    if current.as_deref().is_none_or(|decision| decision == "deciding") && decides {
         for _ in 0..RETRY_DECISION_WAIT_STEPS {
             tokio::time::sleep(std::time::Duration::from_millis(RETRY_DECISION_WAIT_MS)).await;
             current = decision(&st.db.turn_data(turn).unwrap_or(Value::Null));
@@ -879,6 +882,19 @@ async fn offer_wake(st: &AppState, row: &Value) {
     st.team.restore_queued(st, origin, text, meta, row["deliveryDepth"].as_u64().unwrap_or(0) as u32).await;
 }
 
+/// A conversation came back from the archive: the replies it could not take meanwhile
+/// are offered to it, once each.
+pub(crate) fn unarchived(st: &AppState, origin: &str) {
+    let (st, origin) = (st.clone(), origin.to_owned());
+    tokio::spawn(async move {
+        st.team.restore_queue_rows(&st, Some(&origin)).await;
+        for row in st.db.delegation_pending_replies().unwrap_or_default() {
+            if row["originSessionId"].as_str() == Some(origin.as_str()) { offer_reply(&st, &row).await; }
+        }
+        crate::team::drain_queued_deliveries(&st, Some(&origin)).await;
+    });
+}
+
 /// Queue one assignment's reply for the Manager, composed exactly as the live path
 /// composes it (`reply_text`; a completion's text is read from the side turn again,
 /// never stored on the row). The offer is a queued delivery, because this runs
@@ -887,7 +903,8 @@ async fn offer_wake(st: &AppState, row: &Value) {
 /// which is what keeps a reply that never left the queue from being lost.
 async fn offer_reply(st: &AppState, row: &Value) {
     let (Some(id), Some(origin), Some(side)) = (row["id"].as_str(), row["originSessionId"].as_str(), row["sideSessionId"].as_str()) else { return };
-    if !st.db.session_exists(origin).unwrap_or(false) { return; }
+    // An archived conversation takes nothing; [`unarchived`] offers what it is owed.
+    if !st.db.session_brief(origin).is_ok_and(|session| session["archived"] != true) { return; }
     let kind = match row["status"].as_str() {
         Some(status @ ("completed" | "cancelled" | "failed")) => status,
         // Anything else is not a reply.
@@ -997,10 +1014,9 @@ async fn cancel_group(st: &AppState, p: &Value) -> Result<Value, DispatchError> 
     }
     st.db.session_detail(origin).map_err(|_| derr("not_found", "Conversation not found.", StatusCode::NOT_FOUND))?;
     let rows = st.db.delegation_list_for_origin(origin).map_err(storage_error)?;
-    let mut out = Vec::new();
-    for row in rows.iter().filter(|row| group_member(row, origin, turn, &ids)) {
-        out.push(if is_terminal(row) { row.clone() } else { cancel_row(st, row).await });
-    }
+    // Together: an employee that never answers its stop takes seconds to settle, and one
+    // after another ten of them took longer than the window waits.
+    let out = futures_util::future::join_all(rows.iter().filter(|row| group_member(row, origin, turn, &ids)).map(|row| Box::pin(cancel_row(st, row)))).await;
     Ok(json!({"delegations": out}))
 }
 
@@ -1144,6 +1160,9 @@ pub(crate) async fn cancel_turn_group(st: &AppState, origin: &str, turn: &str) -
             if !matches!(row["status"].as_str(), Some("queued" | "running")) { continue; }
             let side = row["sideSessionId"].as_str().unwrap_or("").to_owned();
             let side_turn = row["sideTurnId"].as_str().unwrap_or("").to_owned();
+            // The owner stopped the work this reply would go to. Settled first, so the
+            // cancelled outcome never starts a new turn for the Manager.
+            if claim_reply(st, &row) { settle_reply(st, &row, true); }
             cancel_row_flow(st, &row, CancelFlow::Quiet).await;
             cancelled += 1;
             if !side.is_empty() && !side_turn.is_empty() { pending.push((side, side_turn)); }

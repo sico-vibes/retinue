@@ -7,7 +7,7 @@ order: 2
 
 # Hire your first employee
 
-An employee is a named coding agent with a role, a personality and its own rules. Retinue comes with a team of ready-made roles, such as a backend engineer, a frontend engineer, a code reviewer and a release manager. You can hire one of them, or make your own.
+An employee is a named coding agent with a role, a personality and its own rules. Retinue comes with starting templates: a code reviewer, a test writer, a documentation writer, a refactoring helper, a bug hunter and a researcher. Start from one of them, or from a blank employee.
 
 ![The team page with the hire dialog open](/docs/docs-hire-dark.webp)
 

@@ -492,6 +492,18 @@ describe('companion drag and usage labels', () => {
 })
 
 describe('side conversations across windows', () => {
+  // 24 December 2026 (C3-02): the companion moved its own selection to the request and told every window, so the main
+  // window's message box moved too, mid-sentence, whatever that window had decided for itself.
+  it('shows a request from another conversation without telling the main window to open it', async () => {
+    const codexSession = session({ id: 'session-codex', runtimeId: 'runtime-codex', agentId: 'agent-codex', title: 'Release', state: 'waiting_permission' })
+    configure(snapshot({ sessions: [claudeSession, codexSession], permissions: [{ id: 'perm-elsewhere', sessionId: 'session-codex', runtimeId: 'runtime-codex', status: 'pending', title: 'Publish the release', command: 'npm publish', choices: ['allow_once', 'deny'] }] }))
+    const view = startApp('?companion=1')
+    await view.settle()
+    await view.settle()
+    expect(view.host.textContent).toContain('Publish the release')
+    expect(h.setActiveSession.mock.calls.map(([id]) => id)).not.toContain('session-codex')
+  })
+
   it('closes a side conversation for good while the companion is open', async () => {
     const main = session({
       id: 'session-claude', runtimeId: 'runtime-claude', agentId: 'agent-claude', title: 'Claude',

@@ -1,48 +1,41 @@
 // Plan limits in two places, one set of parts: the Usage panel the sidebar's
 // usage line opens, and the Usage page's Limits view. Values come only from
-// daemon quota snapshots; unknown windows stay unknown. The window model and
-// the hatched refill follow T3 Code's Usage -> Limits page
-// (UsageLimitsPooled.tsx:418-459), rebuilt in Retinue's own parts.
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+// daemon quota snapshots; unknown windows stay unknown. The forecast
+// sentence is worked out in limitForecast.ts from the same reported numbers.
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowRight, Check, RefreshCw, RotateCw, Ticket, X } from 'lucide-react'
+import { ArrowRight, Check, RefreshCw, Ticket, X } from 'lucide-react'
+import { useDialogAccessibility } from './dialogFocus'
 import { rpc } from '../tauri'
 import { messageOf } from './appText'
 import { ProviderLogo } from './providerBrand'
-import { quotaTone, resetIn, stackedWindows, updatedAgo, windowElapsedPercent, type QuotaProviderRow, type QuotaWindowRow, type QuotaResetOption } from './quotaModel'
-import { UsageRing } from './UsageRing'
+import { limitForecast } from './limitForecast'
+import { quotaTone, updatedAgo, type QuotaProviderRow, type QuotaWindowRow, type QuotaResetOption } from './quotaModel'
 import { useUsageDisplay } from './usageDisplay'
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
 const creditExpiry = (value: string) => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(value))
 
-/** A thin bar of how much is shown. `pace` marks the window's elapsed time; the hatched part is the refill. */
-export function LimitMeter({ percent, fill = null, pace = null, refill = 0, stale = false }: { /** Used percentage: the tone and the hatch's ceiling. */ percent: number; /** What the bar fills with; the sidebar and old callers fill with used. */ fill?: number | null; pace?: number | null; refill?: number; stale?: boolean }) {
+/** A thin bar of how much is shown; its colour follows how much is used. */
+export function LimitMeter({ percent, fill = null }: { /** Used percentage: the tone. */ percent: number; /** What the bar fills with; used when not given. */ fill?: number | null }) {
   const used = Math.max(0, Math.min(100, percent))
   const shown = Math.max(0, Math.min(100, fill ?? used))
-  const hatch = stale ? 0 : Math.min(100 - used, Math.max(0, refill))
-  return <i className={`quota-meter tone-${quotaTone(used)}`} aria-hidden="true">
-    <b style={{ width: `${shown}%` }} />
-    {hatch > 0 && <span className="quota-refill" style={{ width: `${hatch}%` }} />}
-    {pace !== null && <u style={{ left: `${pace}%` }} />}
-  </i>
+  return <i className={`quota-meter tone-${quotaTone(used)}`} aria-hidden="true"><b style={{ width: `${shown}%` }} /></i>
 }
 
-/** One limit on one row: its name, the big percentage (a toggle for the whole panel), the meter, pace and reset chip. */
+/** One limit: its name, how much is left (a toggle for the whole panel), the bar, and one sentence on how long it lasts. */
 export function LimitRow({ window, stale = false, now }: { window: QuotaWindowRow; stale?: boolean; now?: number }) {
   const [showUsed, setShowUsed] = useUsageDisplay()
-  // A stale reading's reset has usually passed, so neither it nor the pace is shown.
-  const reset = stale ? null : resetIn(window.resetsAt, now)
-  const pace = stale ? null : windowElapsedPercent(window, now)
+  // A stale reading's reset has usually passed, so nothing is said about it.
+  const forecast = stale ? null : limitForecast(window, now)
   const shown = showUsed ? window.usedPercent : window.remainingPercent
   return <div className="limit-row" data-kind={window.kind}>
     <span className="limit-name" title={window.label}>{window.label}</span>
     <button type="button" className={`limit-value${showUsed ? ' used' : ''}`} onClick={() => setShowUsed(!showUsed)} aria-pressed={showUsed} aria-label={`${shown}% ${showUsed ? 'used' : 'left'}. Show percent ${showUsed ? 'left' : 'used'}`} title={`Show percent ${showUsed ? 'left' : 'used'}`}>
       <b>{shown}%</b><small> {showUsed ? 'used' : 'left'}</small>
     </button>
-    <LimitMeter percent={window.usedPercent} fill={shown} pace={pace} refill={window.refillPercent} stale={stale} />
-    <span className="limit-pace">{pace === null ? '' : `${pace}% through`}</span>
-    <span className="limit-reset" title={reset ? `Resets in ${reset}` : undefined}>{reset ? <><RotateCw size={11} aria-hidden="true" />{reset}</> : ''}</span>
+    <LimitMeter percent={window.usedPercent} fill={shown} />
+    {forecast && (forecast.warning || forecast.text) && <span className="limit-forecast">{forecast.warning ? <><b>{forecast.warning}</b>{forecast.text && (forecast.warning === 'Used up' ? ` ${forecast.text}` : `, ${forecast.text}`)}</> : forecast.text}</span>}
   </div>
 }
 
@@ -67,6 +60,13 @@ function outcomeText(decision: string, reply: Record<string, unknown>) {
   return reply.status === 'spent' ? 'Reset applied.' : 'Nothing was spent.'
 }
 
+function ResetDialog({ busy, onClose, children }: { busy: boolean; onClose: () => void; children: ReactNode }) {
+  const { ref, close } = useDialogAccessibility(onClose, () => !busy)
+  return <div className="sheet-backdrop usage-reset-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) close() }}>
+    <section ref={ref} className="blob-dialog usage-reset-dialog" role="dialog" aria-modal="true" aria-labelledby="usage-reset-title" aria-busy={busy || undefined} tabIndex={-1}>{children}</section>
+  </div>
+}
+
 /**
  * Reset credits: the count, a "Use a reset" action, the daemon's owner card, and
  * only then Approve or Deny. The card is the spend's gate, never a direct call.
@@ -77,18 +77,9 @@ export function ResetCredits({ row, onRefreshQuota }: { row: QuotaProviderRow; o
   const [card, setCard] = useState<ResetCard | null>(null)
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState<string | null>(null)
-  const dialog = useRef<HTMLElement>(null)
   const credits = row.resetCredits
   const options = credits?.options.filter((option) => option.availableCount > 0) ?? []
   const close = () => { if (busy) return; setOpen(false); setCard(null) }
-
-  useEffect(() => {
-    if (!open) return
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') close() }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  })
-  useEffect(() => { if (open) dialog.current?.focus() }, [open])
 
   if (!credits || credits.availableCount === 0) {
     return status ? <p className="usage-credit-status" role="status">{status}</p> : null
@@ -141,14 +132,13 @@ export function ResetCredits({ row, onRefreshQuota }: { row: QuotaProviderRow; o
       <button type="button" className="usage-credit-use" onClick={begin}>Use a reset</button>
     </div>
     {status && <p className="usage-credit-status" role="status">{status}</p>}
-    {open && createPortal(<div className="sheet-backdrop usage-reset-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) close() }}>
-      <section ref={dialog} className="blob-dialog usage-reset-dialog" role="dialog" aria-modal="true" aria-labelledby="usage-reset-title" aria-busy={busy || undefined} tabIndex={-1} data-dialog-initial-focus>
+    {open && createPortal(<ResetDialog busy={busy} onClose={close}>
         <header className="usage-reset-head">
           <h2 id="usage-reset-title">{card ? card.title : 'Use a reset credit?'}</h2>
           <button type="button" className="icon-button" aria-label="Close" onClick={close} disabled={busy}><X size={16} /></button>
         </header>
         {!card && <>
-          <p className="usage-reset-lead">{options.length ? 'Choose which reset to spend. It applies to this account and cannot be undone.' : `Spend one ${row.name} reset on this account. It cannot be undone.`}</p>
+          <p className="usage-reset-lead">{options.length ? 'Choose which reset to use. It applies to this account and cannot be undone.' : `Use one ${row.name} reset on this account. It cannot be undone.`}</p>
           {options.length > 0 && <div className="usage-reset-options" role="radiogroup" aria-label="Reset credit">
             {options.map((option) => <button key={option.creditId} type="button" role="radio" aria-checked={choice?.creditId === option.creditId} className={`usage-reset-option${choice?.creditId === option.creditId ? ' chosen' : ''}`} onClick={() => setChoice(option)}>
               <span className="usage-reset-option-label">{choice?.creditId === option.creditId && <Check size={13} aria-hidden="true" />}{option.label}</span>
@@ -157,7 +147,7 @@ export function ResetCredits({ row, onRefreshQuota }: { row: QuotaProviderRow; o
               {option.expiresAt && <small>Expires {creditExpiry(option.expiresAt)}</small>}
             </button>)}
           </div>}
-          <p className="usage-reset-warning">This changes your account. Retinue only spends a credit after you approve its card.</p>
+          <p className="usage-reset-warning">This changes your account. Retinue only uses a credit after you approve its card.</p>
           <div className="blob-dialog-actions">
             <button type="button" className="secondary-button" onClick={close} disabled={busy}>Cancel</button>
             <button type="button" className="primary-button" onClick={() => void request()} disabled={busy || (options.length > 0 && !choice)}>{busy ? 'Asking…' : 'Continue'}</button>
@@ -168,22 +158,18 @@ export function ResetCredits({ row, onRefreshQuota }: { row: QuotaProviderRow; o
           <p className="usage-reset-warning">This changes your account and cannot be undone.</p>
           <div className="blob-dialog-actions">
             <button type="button" className="secondary-button" onClick={() => void decide('deny')} disabled={busy}>Deny</button>
-            <button type="button" className="primary-button" onClick={() => void decide('approve')} disabled={busy}>{busy ? 'Spending…' : 'Approve and spend'}</button>
+            <button type="button" className="primary-button" onClick={() => void decide('approve')} disabled={busy}>{busy ? 'Using it…' : 'Approve and use'}</button>
           </div>
         </>}
         {status && <p className="usage-credit-status" role="status">{status}</p>}
-      </section>
-    </div>, document.body)}
+    </ResetDialog>, document.body)}
   </>
 }
 
 /** A provider's (and account's) name, its limits, and the reason when it has none. */
-export function ProviderLimits({ row, onTurnOn, onRefreshQuota, now, ring = false }: { row: QuotaProviderRow; onTurnOn?: () => void; onRefreshQuota?: () => void; now?: number; /** The Usage page: the split ring beside the rows (owner, 13 December 2026). */ ring?: boolean }) {
+export function ProviderLimits({ row, onTurnOn, onRefreshQuota, now }: { row: QuotaProviderRow; onTurnOn?: () => void; onRefreshQuota?: () => void; now?: number }) {
   const empty = !row.windows.length
-  const [showUsed] = useUsageDisplay()
-  const fill = (window: QuotaWindowRow) => showUsed ? window.usedPercent : window.remainingPercent
-  const ringWindows = stackedWindows(row)
-  return <section className={`usage-provider${empty ? ' empty' : ''}${ring && !empty ? ' has-ring' : ''}`} data-provider={row.provider} data-account={row.accountId || undefined}>
+  return <section className={`usage-provider${empty ? ' empty' : ''}`} data-provider={row.provider} data-account={row.accountId || undefined}>
     <header>
       <ProviderLogo provider={row.provider} size={16} />
       <span className="usage-provider-title">
@@ -196,12 +182,7 @@ export function ProviderLimits({ row, onTurnOn, onRefreshQuota, now, ring = fals
     </header>
     {row.readOff && <p className="usage-off">Usage reading is off. Turn it on in Settings.</p>}
     {!row.readOff && empty && <p className="usage-off">{row.signedOut ? 'Signed out. Sign in with this coding agent in Settings.' : row.status === 'Unavailable' || !row.status ? 'Usage is unavailable. Retinue will try again.' : 'No limits were reported.'}</p>}
-    {ring && !empty
-      ? <div className="usage-provider-body">
-        <UsageRing provider={row.provider} windows={ringWindows} fill={fill} size={76} label={`${row.name}: ${ringWindows.map((window) => `${window.label} ${fill(window)}% ${showUsed ? 'used' : 'left'}`).join(', ')}`} />
-        <div className="usage-provider-rows">{row.windows.map((window) => <LimitRow key={window.key} window={window} stale={row.stale} now={now} />)}</div>
-      </div>
-      : row.windows.map((window) => <LimitRow key={window.key} window={window} stale={row.stale} now={now} />)}
+    {!empty && <div className="usage-provider-rows">{row.windows.map((window) => <LimitRow key={window.key} window={window} stale={row.stale} now={now} />)}</div>}
     {!row.readOff && <ResetCredits row={row} onRefreshQuota={onRefreshQuota} />}
   </section>
 }

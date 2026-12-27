@@ -24,7 +24,13 @@ export interface GroupSummary {
   archived: boolean
   createdAt: string
   members: GroupMember[]
+  /** `group.list` only: when a member last wrote in the thread. */
+  lastReplyAt?: string | null
 }
+
+/** Where one asked member stands with a message (23 December 2026). `seenAt` is when its turn was given the message. */
+export interface GroupReceipt { messageId: string; agentId: string; state: 'queued' | 'working' | 'replied' | 'passed' | 'failed' | 'stopped' | 'interrupted'; turnId?: string | null; seenAt?: string | null }
+export interface GroupReaction { authorKind: 'owner' | 'agent'; agentId?: string | null; emoji: string }
 
 export interface GroupMessage {
   seq: number
@@ -38,6 +44,8 @@ export interface GroupMessage {
   createdAt: string
   memberSessionId?: string | null
   turnId?: string | null
+  receipts?: GroupReceipt[]
+  reactions?: GroupReaction[]
 }
 
 export interface GroupWoken { agentId: string; name: string; conversationId?: string | null; state: 'started' | 'queued' | 'unavailable'; error?: string | null }
@@ -120,4 +128,68 @@ export function mentionRanges(text: string, names: string[]): [number, number][]
     i += 1 + word
   }
   return ranges
+}
+
+/** The owner's message a member's failed turn was answering, readdressed to that member alone; null when it cannot be
+ *  told (another member asked, or the message is on an earlier page). Other names stay, without their @, so nobody else wakes. */
+export function retryText(failure: GroupMessage, messages: readonly GroupMessage[], group: GroupSummary, hired: { id: string; name: string }[]): string | null {
+  const member = group.members.find((item) => !item.archived && !!item.conversationId && item.conversationId === failure.memberSessionId)
+  if (!member) return null
+  const before = messages.filter((item) => item.seq < failure.seq && item.authorKind !== 'system').reverse()
+  const asked = before.find((item) => (audienceFor(item.text, group, hired).ids as string[]).includes(member.agentId) && (item.authorKind === 'owner' || mentionRanges(item.text, [member.name]).length > 0))
+  if (!asked || asked.authorKind !== 'owner') return null
+  const ranges = mentionRanges(asked.text, hired.map((person) => person.name))
+  const starts = new Set(ranges.map(([start]) => start))
+  const chars = [...asked.text]
+  let from = 0
+  for (const [start, end] of ranges) { if (chars.slice(from, start).join('').trim()) break; from = end }
+  return `@${member.name} ${chars.flatMap((char, index) => index < from || starts.has(index) ? [] : [char]).join('').trim()}`
+}
+
+const list = (names: string[]) => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
+const waiting = (receipt: GroupReceipt) => receipt.state === 'queued' || receipt.state === 'working'
+
+/** Who has seen a message, in words, and what happened to those who will not answer it. An answer, a failure and a
+ *  reaction each show in the thread by themselves, so they are not said again here. */
+export function receiptLine(message: Pick<GroupMessage, 'receipts' | 'reactions'>, nameOf: (id: string) => string): { open: boolean; seen: string; notes: string[] } {
+  const receipts = message.receipts ?? []
+  const seen = receipts.filter((receipt) => receipt.seenAt)
+  const names = (state: GroupReceipt['state']) => receipts.filter((receipt) => receipt.state === state && !message.reactions?.some((reaction) => reaction.agentId === receipt.agentId)).map((receipt) => nameOf(receipt.agentId))
+  const passed = names('passed'), stopped = names('stopped')
+  return {
+    open: receipts.some(waiting),
+    seen: !receipts.length ? '' : !seen.length ? 'Not seen yet' : seen.length < receipts.length ? `Seen by ${seen.length} of ${receipts.length}` : seen.length > 2 ? 'Seen by everyone asked' : `Seen by ${list(seen.map((receipt) => nameOf(receipt.agentId)))}`,
+    notes: [...(passed.length ? [`${list(passed)} had nothing to add`] : []), ...(stopped.length ? [`${list(stopped)} ${stopped.length === 1 ? 'was' : 'were'} stopped`] : [])],
+  }
+}
+
+/** One pill for each different reaction, in the order they arrived. */
+export function reactionPills(reactions: readonly GroupReaction[] | undefined, nameOf: (id: string) => string): { emoji: string; mine: boolean; names: string[] }[] {
+  const pills: { emoji: string; mine: boolean; names: string[] }[] = []
+  for (const reaction of reactions ?? []) {
+    let pill = pills.find((item) => item.emoji === reaction.emoji)
+    if (!pill) { pill = { emoji: reaction.emoji, mine: false, names: [] }; pills.push(pill) }
+    if (reaction.authorKind === 'owner') { pill.mine = true; pill.names.unshift('You') } else pill.names.push(nameOf(reaction.agentId ?? ''))
+  }
+  return pills
+}
+
+/** "Mira is working", "Wu is next": what each member with something to do is at, in the order the slots free up. A
+ *  member held by its usage limit or a retry shows only while the group waits for it (`asked`). */
+export function presenceOf(members: readonly GroupMember[], asked: ReadonlySet<string> = new Set()): { member: GroupMember; text: string; needsYou: boolean; working: boolean }[] {
+  const busy = members.filter(memberBusy)
+  const running = busy.filter((member) => member.state !== 'queued'), queued = busy.filter((member) => member.state === 'queued')
+  const held = members.filter((member) => asked.has(member.agentId) && ['limited', 'retrying'].includes(member.state ?? ''))
+  const words: Record<string, string> = { starting: 'is starting', working: 'is working', waiting_permission: 'needs you', cancelling: 'is stopping', limited: 'is waiting for its usage limit', retrying: 'will try again by itself' }
+  return [
+    ...running.map((member) => ({ member, text: words[member.state!]!, needsYou: member.state === 'waiting_permission', working: member.state === 'working' || member.state === 'starting' })),
+    ...queued.map((member, index) => ({ member, text: index === 0 ? 'is next' : 'is waiting', needsYou: false, working: false })),
+    ...held.map((member) => ({ member, text: words[member.state!]!, needsYou: false, working: false })),
+  ]
+}
+
+/** A working line's words after a name: "is running npm test", or "is working: 3 files left" when they are not a doing word. */
+export function doingAfterName(label: string, name: string): string {
+  if (label === `${name} is working`) return 'is working'
+  return /^\p{L}+ing\b/u.test(label) ? `is ${label[0]!.toLowerCase()}${label.slice(1)}` : `is working: ${label}`
 }

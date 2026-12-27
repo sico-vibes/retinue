@@ -12,8 +12,8 @@ Most problems have a simple fix. Start with the one that matches what you see.
 ## A coding agent is not listed
 
 1. Check that it is installed and that you have signed in to it once.
-2. Choose **Scan for agents** in Retinue.
-3. If it still does not appear, turn it on under Settings, then Coding agents, then Providers.
+2. Choose **Scan again** in Retinue.
+3. If it still does not appear, turn it on under **Settings › Coding agents**.
 
 ## A conversation stopped
 

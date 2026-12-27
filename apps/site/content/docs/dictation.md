@@ -11,7 +11,7 @@ Dictation turns your speech into text in the message box and in the companion. Y
 
 ## Turn dictation on
 
-1. Open Settings, then Chat, then Dictation.
+1. Open **Settings › Dictation**.
 2. Turn on **Dictation**.
 3. If the speech model is not downloaded yet, download it from the same page. It is needed once.
 

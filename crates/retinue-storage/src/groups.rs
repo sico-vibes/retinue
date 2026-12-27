@@ -54,8 +54,71 @@ pub(super) fn ensure_groups_schema(c: &Connection) -> Result<(), StorageError> {
             turn_id TEXT
         );
         CREATE INDEX IF NOT EXISTS idx_group_messages_group_seq ON group_messages(group_id, seq);
-        CREATE INDEX IF NOT EXISTS idx_group_messages_turn ON group_messages(member_session_id, turn_id);",
+        CREATE INDEX IF NOT EXISTS idx_group_messages_turn ON group_messages(member_session_id, turn_id);
+        CREATE TABLE IF NOT EXISTS group_receipts(
+            message_id TEXT NOT NULL,
+            agent_id TEXT NOT NULL,
+            group_id TEXT NOT NULL,
+            state TEXT NOT NULL CHECK(state IN ('queued','working','replied','passed','failed','stopped','interrupted')),
+            turn_id TEXT,
+            seen_at TEXT,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY(message_id, agent_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_group_receipts_member ON group_receipts(group_id, agent_id, state);
+        CREATE TABLE IF NOT EXISTS group_reactions(
+            message_id TEXT NOT NULL,
+            group_id TEXT NOT NULL,
+            author_kind TEXT NOT NULL CHECK(author_kind IN ('owner','agent')),
+            author_id TEXT NOT NULL DEFAULT '',
+            emoji TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY(message_id, author_kind, author_id, emoji)
+        );",
     )?;
+    // 23 December 2026: the key that makes an owner's send safe to repeat.
+    let has_client_id: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('group_messages') WHERE name='client_message_id')", [], |r| r.get(0))?;
+    if !has_client_id { c.execute("ALTER TABLE group_messages ADD COLUMN client_message_id TEXT", [])?; }
+    c.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_group_messages_client ON group_messages(group_id, client_message_id) WHERE client_message_id IS NOT NULL", [])?;
+    Ok(())
+}
+
+/// The reactions a group message can carry. Checked here rather than by the
+/// table, so adding one later needs no migration.
+pub const GROUP_REACTIONS: [&str; 8] = ["👍", "👎", "❤️", "😂", "🎉", "😮", "👀", "✅"];
+/// Most different reactions one person may leave on one message.
+const MAX_REACTIONS_PER_AUTHOR: i64 = 3;
+
+fn receipt_row(r: &Row<'_>) -> rusqlite::Result<Value> {
+    Ok(json!({
+        "groupId": r.get::<_, String>(0)?, "messageId": r.get::<_, String>(1)?, "agentId": r.get::<_, String>(2)?,
+        "state": r.get::<_, String>(3)?, "turnId": r.get::<_, Option<String>>(4)?,
+        "seenAt": r.get::<_, Option<String>>(5)?, "updatedAt": r.get::<_, String>(6)?,
+    }))
+}
+
+const RECEIPT_SQL: &str = "SELECT r.group_id,r.message_id,r.agent_id,r.state,r.turn_id,r.seen_at,r.updated_at FROM group_receipts r";
+
+/// Adds each message's receipts and reactions to a page, in two queries.
+fn attach_activity(c: &Connection, messages: &mut [Value]) -> Result<(), StorageError> {
+    if messages.is_empty() { return Ok(()); }
+    let ids = json!(messages.iter().map(|message| message["id"].clone()).collect::<Vec<_>>()).to_string();
+    let mut q = c.prepare(&format!("{RECEIPT_SQL} WHERE r.message_id IN (SELECT value FROM json_each(?1)) ORDER BY r.rowid"))?;
+    let receipts = q.query_map([&ids], receipt_row)?.collect::<Result<Vec<_>, _>>()?;
+    let mut q = c.prepare(
+        "SELECT message_id,author_kind,author_id,emoji FROM group_reactions
+         WHERE message_id IN (SELECT value FROM json_each(?1)) ORDER BY created_at,rowid",
+    )?;
+    let reactions = q.query_map([&ids], |r| Ok((r.get::<_, String>(0)?, json!({
+        "authorKind": r.get::<_, String>(1)?,
+        "agentId": Some(r.get::<_, String>(2)?).filter(|id| !id.is_empty()),
+        "emoji": r.get::<_, String>(3)?,
+    }))))?.collect::<Result<Vec<_>, _>>()?;
+    for message in messages {
+        let id = message["id"].as_str().unwrap_or("").to_owned();
+        message["receipts"] = json!(receipts.iter().filter(|row| row["messageId"] == id.as_str()).collect::<Vec<_>>());
+        message["reactions"] = json!(reactions.iter().filter(|(of, _)| *of == id).map(|(_, row)| row).collect::<Vec<_>>());
+    }
     Ok(())
 }
 
@@ -341,6 +404,36 @@ impl Storage {
         member_session_id: Option<&str>,
         turn_id: Option<&str>,
     ) -> Result<Value, StorageError> {
+        self.group_message_insert(group_id, author_kind, agent_id, text, mentions, member_session_id, turn_id, None)
+    }
+
+    /// Adds the owner's message. `client_id` is the key of this send: a second
+    /// one with the same key is refused with `AgentConflict`, never stored twice.
+    pub fn group_owner_message_add(&self, group_id: &str, text: &str, mentions: &Value, client_id: Option<&str>) -> Result<Value, StorageError> {
+        self.group_message_insert(group_id, "owner", None, text, mentions, None, None, client_id).map_err(|error| match error {
+            StorageError::Sql(rusqlite::Error::SqliteFailure(code, _)) if code.code == rusqlite::ErrorCode::ConstraintViolation => StorageError::AgentConflict,
+            other => other,
+        })
+    }
+
+    /// The message an earlier send with this key stored.
+    pub fn group_message_by_client_id(&self, group_id: &str, client_id: &str) -> Result<Option<Value>, StorageError> {
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        c.query_row(&format!("{MESSAGE_SQL} WHERE m.group_id=?1 AND m.client_message_id=?2"), params![group_id, client_id], message_row).optional().map_err(Into::into)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn group_message_insert(
+        &self,
+        group_id: &str,
+        author_kind: &str,
+        agent_id: Option<&str>,
+        text: &str,
+        mentions: &Value,
+        member_session_id: Option<&str>,
+        turn_id: Option<&str>,
+        client_id: Option<&str>,
+    ) -> Result<Value, StorageError> {
         if !matches!(author_kind, "owner" | "agent" | "system") { return Err(StorageError::InvalidAgent); }
         if !mentions.is_array() { return Err(StorageError::InvalidAgent); }
         if text.trim().is_empty() || text.chars().count() > MAX_GROUP_MESSAGE_CHARS || text.contains('\0') {
@@ -354,9 +447,9 @@ impl Storage {
         if !exists { return Err(StorageError::AgentNotFound); }
         let id = Uuid::new_v4().to_string();
         c.execute(
-            "INSERT INTO group_messages(id,group_id,author_kind,agent_id,text,mentions_json,created_at,member_session_id,turn_id)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-            params![id, group_id, author_kind, agent_id, text, mentions.to_string(), now(), member_session_id, turn_id],
+            "INSERT INTO group_messages(id,group_id,author_kind,agent_id,text,mentions_json,created_at,member_session_id,turn_id,client_message_id)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            params![id, group_id, author_kind, agent_id, text, mentions.to_string(), now(), member_session_id, turn_id, client_id],
         )?;
         let seq = c.last_insert_rowid();
         let message = c.query_row(&format!("{MESSAGE_SQL} WHERE m.seq=?1"), [seq], message_row)?;
@@ -393,6 +486,7 @@ impl Storage {
         let has_more = rows.len() > limit;
         if has_more { rows.truncate(limit); }
         rows.reverse();
+        attach_activity(&c, &mut rows)?;
         Ok((rows, has_more))
     }
 
@@ -407,6 +501,154 @@ impl Storage {
         let mut rows = q.query_map(params![group_id, after_seq, up_to_seq, limit as i64], message_row)?.collect::<Result<Vec<_>, _>>()?;
         rows.reverse();
         Ok(rows)
+    }
+
+    /// How many messages after `after_seq` this member has not been shown, its
+    /// own replies left out, so a window that is cut can say by how much.
+    pub fn group_unseen_count(&self, group_id: &str, after_seq: i64, agent_id: &str, session_id: &str) -> Result<usize, StorageError> {
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        let count: i64 = c.query_row(
+            "SELECT COUNT(*) FROM group_messages WHERE group_id=?1 AND seq>?2
+               AND NOT (author_kind='agent' AND (agent_id IS ?3 OR member_session_id IS ?4))",
+            params![group_id, after_seq, agent_id, session_id],
+            |r| r.get(0),
+        )?;
+        Ok(usize::try_from(count).unwrap_or(0))
+    }
+
+    /// Records where a member stands with each of these messages and returns the
+    /// receipts. `working` is the moment the member is shown them.
+    pub fn group_receipts_put(&self, group_id: &str, message_ids: &[String], agent_id: &str, state: &str, turn_id: Option<&str>) -> Result<Vec<Value>, StorageError> {
+        let mut c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let at = now();
+        let mut rows = Vec::with_capacity(message_ids.len());
+        for message_id in message_ids {
+            tx.execute(
+                "INSERT INTO group_receipts(message_id,agent_id,group_id,state,turn_id,seen_at,updated_at)
+                 VALUES(?1,?2,?3,?4,?5,CASE WHEN ?4='working' THEN ?6 END,?6)
+                 ON CONFLICT(message_id,agent_id) DO UPDATE SET state=excluded.state,turn_id=excluded.turn_id,
+                   seen_at=COALESCE(group_receipts.seen_at,excluded.seen_at),updated_at=excluded.updated_at",
+                params![message_id, agent_id, group_id, state, turn_id, at],
+            )?;
+            rows.push(tx.query_row(&format!("{RECEIPT_SQL} WHERE r.message_id=?1 AND r.agent_id=?2"), params![message_id, agent_id], receipt_row)?);
+        }
+        tx.commit()?;
+        Ok(rows)
+    }
+
+    /// Ends the messages one member's turn answered, oldest first, and returns
+    /// their receipts. A turn ends the messages it was started for and those an
+    /// earlier attempt of the same work left open, but never those of `active`,
+    /// a newer turn already running in the same conversation.
+    pub fn group_receipts_settle(&self, group_id: &str, agent_id: &str, turn_id: &str, active: Option<&str>, state: &str) -> Result<Vec<Value>, StorageError> {
+        self.group_receipts_move(
+            "r.group_id=?1 AND r.agent_id=?2 AND r.state='working' AND (r.turn_id IS ?3 OR ?4 IS NULL OR r.turn_id IS NOT ?4)",
+            params![group_id, agent_id, turn_id, active],
+            state,
+            Some(turn_id),
+        )
+    }
+
+    /// Reopens the outcome of an earlier turn with that of the turn that
+    /// continued it: the one named, or else whatever was interrupted.
+    pub fn group_receipts_continue(&self, group_id: &str, agent_id: &str, earlier: Option<&str>, turn_id: &str, state: &str) -> Result<Vec<Value>, StorageError> {
+        self.group_receipts_move(
+            "r.group_id=?1 AND r.agent_id=?2 AND CASE WHEN ?3 IS NULL THEN r.state='interrupted' ELSE r.turn_id=?3 AND r.state IN ('passed','failed','interrupted') END",
+            params![group_id, agent_id, earlier],
+            state,
+            Some(turn_id),
+        )
+    }
+
+    /// Drops messages that were still waiting for a member (every member with
+    /// `None`), because their turn will never start.
+    pub fn group_receipts_drop_queued(&self, group_id: &str, agent_id: Option<&str>, state: &str) -> Result<Vec<Value>, StorageError> {
+        self.group_receipts_move("r.group_id=?1 AND r.state='queued' AND (?2 IS NULL OR r.agent_id=?2)", params![group_id, agent_id], state, None)
+    }
+
+    fn group_receipts_move(&self, filter: &str, values: &[&dyn rusqlite::ToSql], state: &str, turn_id: Option<&str>) -> Result<Vec<Value>, StorageError> {
+        let mut c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut rows = {
+            let mut q = tx.prepare(&format!("{RECEIPT_SQL} LEFT JOIN group_messages m ON m.id=r.message_id WHERE {filter} ORDER BY m.seq"))?;
+            let found = q.query_map(values, receipt_row)?.collect::<Result<Vec<_>, _>>()?;
+            found
+        };
+        let at = now();
+        for row in &mut rows {
+            tx.execute(
+                "UPDATE group_receipts SET state=?3,turn_id=COALESCE(?4,turn_id),updated_at=?5 WHERE message_id=?1 AND agent_id=?2",
+                params![row["messageId"].as_str(), row["agentId"].as_str(), state, turn_id, at],
+            )?;
+            row["state"] = json!(state);
+            row["updatedAt"] = json!(at);
+            if let Some(turn_id) = turn_id { row["turnId"] = json!(turn_id); }
+        }
+        tx.commit()?;
+        Ok(rows)
+    }
+
+    /// The receipts of one message, in the order its members were asked.
+    pub fn group_receipts_of(&self, message_id: &str) -> Result<Vec<Value>, StorageError> {
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        let mut q = c.prepare(&format!("{RECEIPT_SQL} WHERE r.message_id=?1 ORDER BY r.rowid"))?;
+        let rows = q.query_map([message_id], receipt_row)?.collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Every message a member has not finished with, for the check at start.
+    pub fn group_receipts_open(&self) -> Result<Vec<Value>, StorageError> {
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        let mut q = c.prepare(&format!("{RECEIPT_SQL} WHERE r.state IN ('queued','working') ORDER BY r.rowid"))?;
+        let rows = q.query_map([], receipt_row)?.collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// When a member last wrote in each group, by group id, so a window opened
+    /// later knows which threads hold something new.
+    pub fn group_last_replies(&self) -> Result<std::collections::HashMap<String, String>, StorageError> {
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        let mut q = c.prepare("SELECT g.id,(SELECT m.created_at FROM group_messages m WHERE m.group_id=g.id AND m.author_kind='agent' ORDER BY m.seq DESC LIMIT 1) FROM \"groups\" g")?;
+        let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)))?.collect::<Result<Vec<_>, _>>()?;
+        Ok(rows.into_iter().filter_map(|(id, at)| Some((id, at?))).collect())
+    }
+
+    /// The reply one member's turn posted.
+    pub fn group_turn_reply(&self, group_id: &str, turn_id: &str) -> Result<Option<String>, StorageError> {
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        c.query_row("SELECT text FROM group_messages WHERE group_id=?1 AND turn_id=?2 AND author_kind='agent'", params![group_id, turn_id], |r| r.get(0)).optional().map_err(Into::into)
+    }
+
+    /// Sets or clears one reaction and says whether anything changed. Setting it
+    /// twice is the same as once, so a repeated request does no harm.
+    pub fn group_reaction_set(&self, group_id: &str, message_id: &str, author: Option<&str>, emoji: &str, on: bool) -> Result<bool, StorageError> {
+        if !GROUP_REACTIONS.contains(&emoji) || author == Some("") { return Err(StorageError::InvalidAgent); }
+        let (kind, author) = author.map_or(("owner", ""), |id| ("agent", id));
+        let mut c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let of: Option<String> = tx.query_row("SELECT author_kind FROM group_messages WHERE id=?1 AND group_id=?2", params![message_id, group_id], |r| r.get(0)).optional()?;
+        match of.as_deref() {
+            None => return Err(StorageError::MessageCursorNotFound),
+            Some("system") => return Err(StorageError::InvalidAgent),
+            Some(_) => {}
+        }
+        let changed = if on {
+            let others: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM group_reactions WHERE message_id=?1 AND author_kind=?2 AND author_id=?3 AND emoji<>?4",
+                params![message_id, kind, author, emoji],
+                |r| r.get(0),
+            )?;
+            if others >= MAX_REACTIONS_PER_AUTHOR { return Err(StorageError::AgentConflict); }
+            tx.execute(
+                "INSERT OR IGNORE INTO group_reactions(message_id,group_id,author_kind,author_id,emoji,created_at) VALUES(?1,?2,?3,?4,?5,?6)",
+                params![message_id, group_id, kind, author, emoji, now()],
+            )?
+        } else {
+            tx.execute("DELETE FROM group_reactions WHERE message_id=?1 AND author_kind=?2 AND author_id=?3 AND emoji=?4", params![message_id, kind, author, emoji])?
+        };
+        tx.commit()?;
+        Ok(changed > 0)
     }
 
     /// The message with this id in the group, if it exists.
@@ -765,5 +1007,80 @@ mod tests {
         assert_eq!(rows[0]["meta"]["triggerMessageId"], "m1");
         assert_eq!(rows[1]["sessionId"], "s2");
         assert_eq!(rows[1]["meta"]["triggerMessageId"], "m2");
+    }
+
+    #[test]
+    fn receipts_follow_the_turn_that_answers_and_never_a_newer_one() {
+        let (db, project, ada) = setup();
+        db.group_create("g-1", "Design", &project, None, Some(&ada), std::slice::from_ref(&ada)).unwrap();
+        let ask = |text: &str| db.group_message_add("g-1", "owner", None, text, &json!([]), None, None).unwrap()["id"].as_str().unwrap().to_owned();
+        let (first, second) = (ask("one"), ask("two"));
+        let state_of = |id: &str| db.group_receipts_of(id).unwrap().first().map(|row| (row["state"].as_str().unwrap().to_owned(), row["turnId"].as_str().map(str::to_owned)));
+
+        let waiting = db.group_receipts_put("g-1", &[first.clone(), second.clone()], &ada, "queued", None).unwrap();
+        assert!(waiting.iter().all(|row| row["state"] == "queued" && row["seenAt"].is_null()));
+        let started = db.group_receipts_put("g-1", std::slice::from_ref(&first), &ada, "working", Some("t1")).unwrap();
+        assert!(started[0]["seenAt"].is_string(), "starting the turn is when the member sees the message");
+
+        // The retry t2 ends what t1 left open; the message still waiting stays.
+        let ended = db.group_receipts_settle("g-1", &ada, "t2", None, "replied").unwrap();
+        assert_eq!(ended.len(), 1);
+        assert_eq!(state_of(&first), Some(("replied".into(), Some("t2".into()))));
+        assert_eq!(state_of(&second), Some(("queued".into(), None)));
+
+        // A late report of t2 does not end the newer turn t3.
+        db.group_receipts_put("g-1", std::slice::from_ref(&second), &ada, "working", Some("t3")).unwrap();
+        assert!(db.group_receipts_settle("g-1", &ada, "t2", Some("t3"), "failed").unwrap().is_empty());
+        assert_eq!(state_of(&second), Some(("working".into(), Some("t3".into()))));
+        db.group_receipts_settle("g-1", &ada, "t3", None, "interrupted").unwrap();
+        assert!(db.group_receipts_open().unwrap().is_empty());
+        // Whatever continues an interrupted turn gives the message its answer.
+        assert_eq!(db.group_receipts_continue("g-1", &ada, None, "t4", "replied").unwrap().len(), 1);
+        assert_eq!(state_of(&second), Some(("replied".into(), Some("t4".into()))));
+        // A named earlier turn is reopened, and an answered message never is.
+        assert!(db.group_receipts_continue("g-1", &ada, Some("t4"), "t5", "passed").unwrap().is_empty());
+
+        let (page, _) = db.group_messages_page("g-1", None, 10).unwrap();
+        assert_eq!(page[0]["receipts"][0]["state"], "replied");
+        assert_eq!(page[0]["receipts"][0]["agentId"], ada.as_str());
+        assert_eq!(page[0]["reactions"], json!([]));
+    }
+
+    #[test]
+    fn reactions_are_set_once_limited_and_never_on_a_system_line() {
+        let (db, project, ada) = setup();
+        db.group_create("g-1", "Design", &project, None, Some(&ada), std::slice::from_ref(&ada)).unwrap();
+        db.group_create("g-2", "Other", &project, None, Some(&ada), std::slice::from_ref(&ada)).unwrap();
+        let id = db.group_message_add("g-1", "owner", None, "hello", &json!([]), None, None).unwrap()["id"].as_str().unwrap().to_owned();
+        let system = db.group_message_add("g-1", "system", None, "note", &json!([]), None, None).unwrap()["id"].as_str().unwrap().to_owned();
+        assert!(db.group_reaction_set("g-1", &id, None, "👍", true).unwrap());
+        assert!(!db.group_reaction_set("g-1", &id, None, "👍", true).unwrap(), "a repeated request changes nothing");
+        assert!(db.group_reaction_set("g-1", &id, Some(&ada), "👍", true).unwrap(), "each person has their own");
+        for emoji in ["🎉", "✅"] { db.group_reaction_set("g-1", &id, None, emoji, true).unwrap(); }
+        assert!(matches!(db.group_reaction_set("g-1", &id, None, "👀", true), Err(StorageError::AgentConflict)), "three from one person");
+        assert!(matches!(db.group_reaction_set("g-1", &id, None, "🔥", true), Err(StorageError::InvalidAgent)));
+        assert!(matches!(db.group_reaction_set("g-1", &system, None, "👍", true), Err(StorageError::InvalidAgent)));
+        assert!(matches!(db.group_reaction_set("g-2", &id, None, "👍", true), Err(StorageError::MessageCursorNotFound)), "only through its own group");
+        assert!(db.group_reaction_set("g-1", &id, None, "👍", false).unwrap());
+        let (page, _) = db.group_messages_page("g-1", None, 10).unwrap();
+        let left: Vec<(&str, bool)> = page[0]["reactions"].as_array().unwrap().iter().map(|row| (row["emoji"].as_str().unwrap(), row["authorKind"] == "owner")).collect();
+        assert_eq!(left, vec![("👍", false), ("🎉", true), ("✅", true)]);
+    }
+
+    #[test]
+    fn a_repeated_owner_send_is_stored_once_and_the_schema_step_repeats_safely() {
+        let (db, project, ada) = setup();
+        db.group_create("g-1", "Design", &project, None, Some(&ada), std::slice::from_ref(&ada)).unwrap();
+        ensure_groups_schema(&db.conn.lock().unwrap()).unwrap();
+        let sent = db.group_owner_message_add("g-1", "hello", &json!([]), Some("m-12345678")).unwrap();
+        assert!(matches!(db.group_owner_message_add("g-1", "hello", &json!([]), Some("m-12345678")), Err(StorageError::AgentConflict)));
+        assert_eq!(db.group_message_by_client_id("g-1", "m-12345678").unwrap().unwrap()["id"], sent["id"]);
+        for _ in 0..2 { db.group_owner_message_add("g-1", "no key", &json!([]), None).unwrap(); }
+        assert_eq!(db.group_messages_page("g-1", None, 10).unwrap().0.len(), 3);
+        assert_eq!(db.group_unseen_count("g-1", sent["seq"].as_i64().unwrap(), &ada, "s-ada").unwrap(), 2);
+        assert!(db.group_last_replies().unwrap().is_empty(), "the owner's own messages are not news");
+        db.group_message_add("g-1", "agent", Some(&ada), "mine", &json!([]), Some("s-ada"), Some("t")).unwrap();
+        assert_eq!(db.group_unseen_count("g-1", sent["seq"].as_i64().unwrap(), &ada, "s-ada").unwrap(), 2, "its own reply is not news to it");
+        assert!(db.group_last_replies().unwrap().contains_key("g-1"));
     }
 }

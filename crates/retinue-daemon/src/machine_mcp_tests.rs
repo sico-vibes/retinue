@@ -86,6 +86,16 @@ fn card_on(host: &AppState, session: &str, id: &str) {
         .unwrap();
 }
 
+/// A linked computer that is away, enough for its tools to be listed.
+fn link_away(me: &AppState) {
+    me.db
+        .machine_link_upsert(&json!({
+            "id": "away-link", "name": "Home PC", "url": "https://127.0.0.1:9", "auth": "code",
+            "fingerprint": "AA:BB:CC", "tier": "chat", "pairedAt": "2026-11-17T00:00:00.000Z", "state": "offline"
+        }))
+        .unwrap();
+}
+
 // ---------------------------------------------------------------------------
 // The level each tool needs
 
@@ -93,10 +103,13 @@ fn card_on(host: &AppState, session: &str, id: &str) {
 async fn the_machine_tools_appear_at_the_level_that_may_call_them() {
     let (me, dir) = local("mcp-levels");
     mcp_on(&me, "viewer").await;
+    // 22 December 2026 (C-53): with no computer linked none of them is listed,
+    // though each still answers. One link, and they are.
+    assert!(!mcp_names(&me).await.iter().any(|name| name.contains("machine")), "nothing is linked yet");
+    link_away(&me);
     let viewer = mcp_names(&me).await;
     for name in [
-        "list_machines", "machine_conversations", "read_machine_conversation", "wait_on_machine",
-        "machine_approvals", "machine_folders", "machine_clone_status", "diagnose_machines",
+        "list_machines", "machine_approvals", "machine_folders", "machine_clone_status", "diagnose_machines",
     ] {
         assert!(viewer.contains(&name.to_owned()), "{name} reads, so Viewer offers it");
     }
@@ -120,8 +133,11 @@ async fn the_machine_tools_appear_at_the_level_that_may_call_them() {
 
     crate::external::rpc(&me, "external.setTier", &json!({"tier": "chat"})).await.unwrap();
     let chat = mcp_names(&me).await;
-    for name in ["start_on_machine", "message_on_machine", "steer_on_machine", "stop_on_machine"] {
-        assert!(chat.contains(&name.to_owned()), "{name} at Chat");
+    // What `machineId` on the ordinary tools replaced is not listed a second time.
+    for name in ["start_on_machine", "message_on_machine", "steer_on_machine", "stop_on_machine", "wait_on_machine", "machine_conversations", "read_machine_conversation"] {
+        assert!(!chat.contains(&name.to_owned()), "{name} is an older name");
+        let (error, message) = mcp(&me, name, json!({"machineId": "nobody", "sessionId": "s", "botId": "b", "text": "hi"})).await;
+        assert!(error && !message.as_str().unwrap().contains("no tool called"), "{name} still answers: {message}");
     }
     for name in ["answer_machine_approval", "machine_add_project", "machine_clone", "machine_devices", "machine_remote_status"] {
         assert!(!chat.contains(&name.to_owned()), "{name} still needs Operator");
@@ -133,13 +149,13 @@ async fn the_machine_tools_appear_at_the_level_that_may_call_them() {
     crate::external::rpc(&me, "external.setTier", &json!({"tier": "operator"})).await.unwrap();
     let operator = mcp_names(&me).await;
     for name in [
-        "list_machines", "machine_conversations", "read_machine_conversation", "start_on_machine",
-        "message_on_machine", "steer_on_machine", "stop_on_machine", "wait_on_machine", "machine_approvals",
+        "list_machines", "machine_approvals",
         "answer_machine_approval", "machine_folders", "machine_add_project", "machine_clone",
         "machine_clone_status", "machine_devices", "machine_remote_status", "diagnose_machines",
     ] {
         assert!(operator.contains(&name.to_owned()), "{name} at Operator");
     }
+    assert!(me.db.machine_link_delete("away-link").unwrap());
     // With no machine linked, the two lists answer plainly rather than failing.
     let (error, listed) = mcp(&me, "list_machines", json!({})).await;
     assert!(!error);
@@ -404,6 +420,46 @@ async fn answer_machine_approval_maps_the_card_word_and_needs_the_operator_level
     let (error, message) = mcp(&me, "answer_machine_approval", json!({"machineId": machine, "permissionId": "card-1", "choice": "yes"})).await;
     assert!(error);
     assert_eq!(message, json!("choice must be allow_once or deny."));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// 24 December 2026: `retinue_call` refused an agent a standing approval and the
+/// owner's questions on this machine, and passed both on to a linked one.
+#[tokio::test]
+async fn an_agent_can_neither_remember_an_approval_nor_answer_a_question_on_a_linked_machine() {
+    let (other, bot, me, dir) = live_link("mcp-far-cards", "operator").await;
+    live_session_on(&other.st, "s-perm", &bot).await;
+    other.st.db.update_session_state("s-perm", "waiting_permission").unwrap();
+    card_on(&other.st, "s-perm", "card-1");
+    other.st.db.insert_question("question-1", "s-perm", "mcp:ask", "Which colour?", &json!([{"id": "q1", "header": "Colour", "question": "Which colour?", "options": []}]), None).unwrap();
+    dispatch(&other.st, "remote.security.set", json!({"approvalsFromRemote": true})).await.unwrap();
+    mcp_on(&me, "operator").await;
+    let machine = host_id(&other);
+    let status = |id: &str| other.st.db.permission_status(id).unwrap();
+    // A card that computer's own window would offer to remember.
+    other.st.db.insert_permission("card-2", "s-perm", "req-2", "Run the build", Some("npm run build"), &["allow".to_string(), "deny".to_string()], &json!({}),
+        &json!({"kind": "shell", "matchKey": "shell:npm run build", "rememberable": true, "rememberLabel": "npm run build", "projectId": null, "projectName": null})).unwrap();
+
+    let mut answers = Vec::new();
+    for params in [
+        json!({"permissionId": "question-1", "choice": "answer", "answers": {"q1": ["Blue"]}}),
+        json!({"permissionId": "card-2", "choice": "allow", "remember": true}),
+        json!({"permissionId": "card-1", "choice": "allow", "rememberScope": "bot"}),
+        json!({"permissionId": "gone", "choice": "allow"}),
+    ] {
+        let mut params = params;
+        params["machineId"] = json!(machine);
+        let (error, answer) = mcp(&me, "retinue_call", json!({"action": "machine.permission.reply", "params": params})).await;
+        answers.push((error, answer.to_string()));
+    }
+    for ((error, answer), sentence) in answers.iter().zip(["a question for the owner", "Standing approvals", "Standing approvals", "not waiting"]) {
+        assert!(*error && answer.contains(sentence), "{answers:?}");
+    }
+    assert_eq!(["card-1", "card-2", "question-1"].map(|id| status(id).unwrap()), ["pending", "pending", "pending"]);
+
+    let (error, answered) = mcp(&me, "retinue_call", json!({"action": "machine.permission.reply", "params": {"machineId": machine, "permissionId": "card-1", "choice": "allow"}})).await;
+    assert!(!error, "{answered}");
+    assert_eq!(status("card-1").as_deref(), Some("resolved"), "one card, once, is still answered");
     let _ = std::fs::remove_dir_all(dir);
 }
 

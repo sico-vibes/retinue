@@ -36,6 +36,10 @@ fn main() {
             _ => {}
         }
     }
+    if mode == "cannot-start" {
+        eprintln!("reading config.toml\ninvalid value for `model`\n{{\"level\":\"info\"}}");
+        std::process::exit(1);
+    }
     let crash_enabled = matches!(mode.as_str(), "crash" | "crash-reject" | "crash-mixed")
         && pidfile.as_ref().is_some_and(|path| !std::path::Path::new(path).exists());
     if let Some(path) = pidfile.as_ref() {
@@ -216,6 +220,39 @@ fn main() {
                     Vec::new()
                 } else if mode == "cancel-timeout" && input_text == "hold-a" {
                     vec![json!({"jsonrpc":"2.0","method":"turn/started","params":{"threadId":thread_id,"turn":{"id":tid}}})]
+                } else if mode == "unanswerable" {
+                    // Before the answer to turn/start, with that call's own id.
+                    out_line!(json!({"jsonrpc":"2.0","id":id,"method":"currentTime/read","params":{"threadId":thread_id}}));
+                    let secret = json!([{"id":"q","header":"Key","question":"Which key?","isSecret":true}]);
+                    vec![
+                        json!({"jsonrpc":"2.0","method":"turn/started","params":{"threadId":thread_id,"turn":{"id":tid}}}),
+                        json!({"jsonrpc":"2.0","id":911,"method":"item/tool/call","params":{"threadId":thread_id,"turnId":tid,"callId":"c","tool":"t","arguments":{}}}),
+                        json!({"jsonrpc":"2.0","id":912,"method":"item/tool/requestUserInput","params":{"threadId":thread_id,"turnId":tid,"itemId":"i","questions":secret}}),
+                        json!({"jsonrpc":"2.0","id":913,"method":"item/commandExecution/requestApproval","params":{"threadId":"another-thread","turnId":"t","itemId":"i","command":"make"}}),
+                        json!({"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":thread_id,"turn":{"id":tid,"status":"completed"}}}),
+                    ]
+                } else if mode == "approvals" {
+                    let ask = |id: u32, method: &str, extra: Value| {
+                        let mut params = json!({"threadId":thread_id,"turnId":tid,"itemId":"item-1","startedAtMs":0});
+                        for (key, value) in extra.as_object().unwrap() { params[key] = value.clone(); }
+                        json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})
+                    };
+                    let access = json!({"cwd":"/work","permissions":{"network":{"enabled":true},"fileSystem":{"write":["/opt/cache"]}}});
+                    vec![
+                        json!({"jsonrpc":"2.0","method":"turn/started","params":{"threadId":thread_id,"turn":{"id":tid}}}),
+                        ask(901, "item/permissions/requestApproval", access.clone()),
+                        ask(902, "item/permissions/requestApproval", access),
+                        ask(903, "item/commandExecution/requestApproval", json!({"command":"make"})),
+                    ]
+                } else if mode == "background-command" {
+                    let command = |id: &str, process: &str, status: &str| json!({"threadId":thread_id,"turnId":tid,"item":{"type":"commandExecution","id":id,"processId":process,"command":"npm run dev","commandActions":[],"cwd":".","status":status}});
+                    vec![
+                        json!({"jsonrpc":"2.0","method":"turn/started","params":{"threadId":thread_id,"turn":{"id":tid}}}),
+                        json!({"jsonrpc":"2.0","method":"item/started","params":command("cmd-done","p-done","inProgress")}),
+                        json!({"jsonrpc":"2.0","method":"item/completed","params":command("cmd-done","p-done","completed")}),
+                        json!({"jsonrpc":"2.0","method":"item/commandExecution/terminalInteraction","params":{"threadId":thread_id,"turnId":tid,"itemId":"cmd-earlier","processId":"p-earlier-turn","stdin":""}}),
+                        json!({"jsonrpc":"2.0","method":"item/started","params":command("cmd-live","p-live","inProgress")}),
+                    ]
                 } else if mode == "replay" {
                     vec![
                         json!({"jsonrpc":"2.0","method":"turn/started","params":{"threadId":thread_id,"turn":{"id":tid}}}),
@@ -264,6 +301,12 @@ fn main() {
                 };
                 (result, notes)
             }
+            "thread/backgroundTerminals/list" if mode == "background-command" => {
+                // Two pages: the reader has to follow the cursor to find its own.
+                let page = if params["cursor"].is_null() { json!({"data":[{"processId":"p-earlier-turn"}],"nextCursor":"2"}) } else { json!({"data":[{"processId":"p-live","command":"npm run dev"}],"nextCursor":null}) };
+                (page, vec![])
+            }
+            "thread/backgroundTerminals/terminate" => (json!({"terminated":params["processId"] != "p-gone"}), vec![]),
             "turn/interrupt" => {
                 let thread_id = params["threadId"].as_str().unwrap_or("thread-1");
                 if mode == "cancel-timeout" && thread_id == "thread-1" { continue; }

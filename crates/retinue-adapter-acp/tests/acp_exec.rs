@@ -1564,3 +1564,29 @@ async fn a_lost_session_that_cannot_be_loaded_is_replaced_and_handed_back_to_the
     assert!(rpc_trace(&read_record(&temp.record())).contains(&"session/new".to_owned()));
     adapter.close_session(&handle).await.unwrap();
 }
+
+/// 25 December 2026: Retinue stopped reading an agent's error output after 8 KiB, which
+/// closed the pipe, and an agent that logs more ended on its next line.
+#[tokio::test]
+async fn an_agent_that_logs_a_lot_keeps_running() {
+    let temp = Temp::new();
+    let adapter = AcpAdapter::default();
+    let args = vec!["--record".into(), temp.record().to_string_lossy().into(), "--noisy".into()];
+    let (handle, mut events) = open_session(&adapter, args, options(None, None, None)).await;
+    adapter
+        .prompt(&handle, PromptRequest { attachments: Vec::new(), turn_id: "turn-1".into(), text: "one".into(), exec_options: options(None, None, None) })
+        .await
+        .expect("the turn runs");
+    let mut seen = Vec::new();
+    while let Ok(event) = events.try_recv() { seen.push(event); }
+    assert!(seen.iter().any(|event| matches!(event, AgentEvent::TurnCompleted)), "{}", events_text(&seen));
+    adapter.close_session(&handle).await.unwrap();
+}
+
+#[tokio::test]
+async fn an_agent_that_cannot_start_says_why() {
+    let (events, _keep) = mpsc::channel(8);
+    let request = NewSessionRequest { session_id: "s".into(), project_path: std::env::temp_dir(), exec_options: options(None, None, None) };
+    let error = AcpAdapter::default().new_session(&runtime(vec!["--fail-saying".into(), "config.json: unexpected end of file".into()]), request, events).await.unwrap_err();
+    assert_eq!(error.to_string(), "provider process unavailable: ACP process exited: config.json: unexpected end of file");
+}

@@ -1,8 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { ArrowUpRight } from 'lucide-react'
+import type { ContextCategory } from '../types'
 import { quotaRows, quotaTone, resetIn } from './quotaModel'
 
-export function ContextWindowIndicator({ used, size, contextModel, contextEstimated = false, model, isNewConversation = false, quota, onOpenUsage }: {
+export function ContextWindowIndicator({ used, size, contextModel, contextEstimated = false, model, isNewConversation = false, quota, onOpenUsage, categories }: {
+  /** What fills the window, when the coding agent says. */
+  categories?: readonly ContextCategory[] | null
   used?: number | null
   size?: number | null
   contextModel?: string | null
@@ -54,6 +57,7 @@ export function ContextWindowIndicator({ used, size, contextModel, contextEstima
         ? `${contextCompactCount(size)} capacity · usage unavailable`
         : 'Context usage unavailable'
   const provider = quota ? quotaRows([quota])[0] ?? null : null
+  const parts = percentage === null ? null : contextParts(categories, used!, size!)
 
   useEffect(() => {
     if (!open) return
@@ -97,7 +101,12 @@ export function ContextWindowIndicator({ used, size, contextModel, contextEstima
     {open && <div id={detailsId} className="context-window-popover" role="status" aria-live="polite">
       <div className="context-popover-row"><strong>{contextEstimated ? 'Estimated context' : 'Context window'}</strong><span className="context-popover-value">{percentage !== null ? `${contextCompactCount(used!)} / ${contextCompactCount(size!)} (${percentage}%)` : compactDetail}</span></div>
       <span className="sr-only">{compactDetail}</span>
-      <i className={`context-popover-bar tone-${tone}`} aria-hidden="true"><b style={{ width: `${clampedPercent ?? 0}%` }} /></i>
+      {parts
+        ? <>
+          <i className="context-popover-bar context-parts-bar" aria-hidden="true">{parts.map((part) => <b key={part.name} data-part={part.slot} style={{ width: `${(part.tokens / size!) * 100}%` }} />)}</i>
+          <ul className="context-parts" aria-label="What fills the window">{parts.map((part) => <li key={part.name}><i data-part={part.slot} aria-hidden="true" /><span>{part.name}</span><span>{contextCompactCount(part.tokens)}</span></li>)}</ul>
+        </>
+        : <i className={`context-popover-bar tone-${tone}`} aria-hidden="true"><b style={{ width: `${clampedPercent ?? 0}%` }} /></i>}
       {percentage === null ? <span className="context-popover-note">{percentDetail}</span> : <>{highUsage && <span className="context-popover-note">Consider starting a new conversation</span>}<span className="sr-only">{percentDetail}</span></>}
       {provider && provider.windows.length > 0 && <div className="context-popover-section">
         <span className="context-popover-section-title">Plan usage limits · {provider.name}{provider.stale && <em> · last reading</em>}</span>
@@ -112,6 +121,27 @@ export function ContextWindowIndicator({ used, size, contextModel, contextEstima
       {onOpenUsage && <button type="button" className="context-popover-link" onClick={() => { setPinned(false); setHovered(false); onOpenUsage() }}>See usage details<ArrowUpRight size={12} aria-hidden="true" /></button>}
     </div>}
   </div>
+}
+
+const PARTS_SHOWN = 5
+export type ContextPart = { name: string; tokens: number; slot: string }
+/**
+ * The parts to draw, in the coding agent's own order so a part keeps its colour from one reading to the next: the
+ * largest few, the small ones as "Other", then what is kept back for compaction. Null when there are none, or when they
+ * do not add up to the use shown above them (a list from an older measurement).
+ */
+export function contextParts(categories: readonly ContextCategory[] | null | undefined, used: number, size: number): ContextPart[] | null {
+  const taken = (categories ?? []).filter((part) => part.kind === 'used' && part.tokens > 0)
+  const total = taken.reduce((sum, part) => sum + part.tokens, 0)
+  if (!taken.length || Math.abs(total - used) > size * .02) return null
+  const room = taken.length > PARTS_SHOWN ? PARTS_SHOWN - 1 : PARTS_SHOWN
+  const large = new Set([...taken].sort((a, b) => b.tokens - a.tokens).slice(0, room))
+  const parts: ContextPart[] = taken.filter((part) => large.has(part)).map((part, index) => ({ name: part.name, tokens: part.tokens, slot: String(index + 1) }))
+  const rest = taken.filter((part) => !large.has(part)).reduce((sum, part) => sum + part.tokens, 0)
+  if (rest) parts.push({ name: 'Other', tokens: rest, slot: 'other' })
+  const kept = (categories ?? []).filter((part) => part.kind === 'buffer').reduce((sum, part) => sum + part.tokens, 0)
+  if (kept) parts.push({ name: 'Kept for compaction', tokens: kept, slot: 'buffer' })
+  return parts
 }
 
 function contextTokenCount(value: number) {

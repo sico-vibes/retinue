@@ -22,9 +22,9 @@ beforeEach(() => {
 })
 afterEach(() => { if (root) act(() => root!.unmount()); host?.remove(); root = null; host = null })
 
-async function mount(request: PermissionRequest) {
+async function mount(request: PermissionRequest, more: { onReviewChanges?: (sessionId: string) => void } = {}) {
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
-  await act(async () => { root!.render(<ProposalCard request={request} managerName="Max" projects={[{ id: 'p1', name: 'Yummy' } as never]} />) })
+  await act(async () => { root!.render(<ProposalCard request={request} managerName="Max" projects={[{ id: 'p1', name: 'Yummy' } as never]} {...more} />) })
 }
 
 /** Mounts the card with a given project list, replacing any previous mount. */
@@ -200,6 +200,33 @@ describe('merge card (P10)', () => {
     await act(async () => { button('Merge').click() })
     await flush()
     expect(h.rpc).toHaveBeenCalledWith('proposal.decide', { id: 'prop-1', decision: 'approve' })
+  })
+
+  it('opens the changes before the decision, where there is a conversation to read them from', async () => {
+    const request = merge(), onReviewChanges = vi.fn()
+    ;(request.proposal as unknown as { payload: Record<string, unknown> }).payload.conversation = 'side-1'
+    await mount(request, { onReviewChanges })
+    await act(async () => { button('Review changes').click() })
+    expect(onReviewChanges).toHaveBeenCalledWith('side-1')
+    expect(h.rpc).not.toHaveBeenCalledWith('proposal.decide', expect.anything())
+  })
+
+  it('asks the employee to resolve a conflict instead of stopping there', async () => {
+    const request = merge()
+    ;(request.proposal as unknown as { payload: Record<string, unknown> }).payload.conversation = 'side-1'
+    await mount(request)
+    h.rpc.mockRejectedValueOnce(new Error('Another task may still be working in the project folder.'))
+    await act(async () => { button('Merge').click() })
+    await flush()
+    expect(button('Ask Builder to resolve it')).toBeUndefined()
+    h.rpc.mockRejectedValueOnce(new Error('The changes could not be merged cleanly. The branch and its separate copy are untouched.'))
+    await act(async () => { button('Merge').click() })
+    await flush()
+    await act(async () => { button('Ask Builder to resolve it').click() })
+    await flush()
+    expect(h.rpc).toHaveBeenLastCalledWith('session.prompt', { sessionId: 'side-1', text: expect.stringContaining('merge main into your branch') })
+    expect(host!.querySelector('[role="status"]')?.textContent).toContain('Builder is resolving the conflict')
+    expect(button('Merge').disabled).toBe(false)
   })
 
   it('keeps a long merge short: five files, per-file counts, the rest behind Show more', async () => {

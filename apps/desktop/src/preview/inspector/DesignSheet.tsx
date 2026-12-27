@@ -3,22 +3,28 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import ReactDOM from 'react-dom/client'
 import { ArrowUp, Check, Plus, Settings, Trash2 } from 'lucide-react'
+// The app's own stylesheets, in the order main.tsx loads them (DesignSheet.test.ts compares the two).
+import '../../ui/fonts/system/system.css'
 import '../../ui/theme.css'
 import '../../ui/styles.css'
 import '../../ui/approval.css'
 import '../../ui/accent.css'
 import '../../ui/shell.css'
 import '../../ui/density.css'
+import '../../ui/headingFont.css'
 import '../../ui/skeleton.css'
 import '../../ui/composer.css'
 import '../../ui/usage.css'
 import '../../ui/team.css'
 import '../../ui/blobPage.css'
+import '../../ui/mediaPreview.css'
 import '../../ui/companion.css'
 import '../../ui/settings.css'
 import '../../ui/polish.css'
 import '../../ui/themes/haze.css'
-import { SegmentedControl } from '../../ui/SegmentedControl'
+import '../../ui/themes/haze-zephium.css'
+import '../../ui/themes/haze-polish.css'
+import { Button, Segments, Switch } from '../../ui/parts'
 import { Select } from '../../ui/Select'
 import { StatusDot, type BotStatus } from '../../ui/StatusDot'
 import { Skeleton } from '../../ui/Skeleton'
@@ -39,6 +45,8 @@ import { ProviderLogo, providerBrand } from '../../ui/providerBrand'
 import { ProviderLimits } from '../../ui/QuotaBar'
 
 const params = new URLSearchParams(location.search)
+/** With no look or theme in the address the sheet shows all four side by side. */
+const one = params.has('theme') || params.has('style')
 const theme = params.get('theme') === 'light' ? 'light' : 'dark'
 const style = params.get('style') === 'stone' ? 'stone' : 'haze'
 document.documentElement.dataset.theme = theme
@@ -104,13 +112,13 @@ function Sheet() {
       <Row label="Primary"><button type="button" className="primary-button">Primary</button><button type="button" className="primary-button small">Small</button><button type="button" className="primary-button" disabled>Disabled</button><button type="button" className="primary-button"><Check size={14} aria-hidden="true" />With icon</button></Row>
       <Row label="Secondary"><button type="button" className="secondary-button">Secondary</button><button type="button" className="secondary-button small">Small</button><button type="button" className="secondary-button" disabled>Disabled</button></Row>
       <Row label="Ghost"><button type="button" className="ghost-button">Ghost</button><button type="button" className="ghost-button small">Small</button><button type="button" className="ghost-button" disabled>Disabled</button></Row>
-      <Row label="Danger"><button type="button" className="danger-button">Delete</button><button type="button" className="danger-button" disabled>Disabled</button></Row>
+      <Row label="Danger"><Button tone="danger">Delete</Button><Button tone="danger" disabled>Disabled</Button><Button tone="danger" busy>Delete</Button></Row>
       <Row label="Icon"><button type="button" className="icon-button" aria-label="Settings"><Settings size={15} aria-hidden="true" /></button><button type="button" className="icon-button quiet" aria-label="Add"><Plus size={15} aria-hidden="true" /></button><button type="button" className="icon-button tiny" aria-label="Delete"><Trash2 size={13} aria-hidden="true" /></button><button type="button" className="icon-button" disabled aria-label="Send"><ArrowUp size={15} aria-hidden="true" /></button></Row>
       <Row label="Text field"><input className="text-input" placeholder="A placeholder" aria-label="Empty field" /><input className="text-input" defaultValue="Some text" aria-label="Filled field" /><input className="text-input" defaultValue="Disabled" disabled aria-label="Disabled field" /></Row>
       <Row label="Long field"><textarea className="text-input" rows={3} defaultValue={'Several lines\nof text'} aria-label="Long field" style={{ width: 320 }} /></Row>
       <Row label="Dropdown"><Select ariaLabel="Model" value={option} onChange={setOption} options={[{ value: 'sol', label: 'GPT-6.1-Sol' }, { value: 'luna', label: 'GPT-6-Luna' }, { value: 'off', label: 'Unavailable', disabled: true }]} /><Select ariaLabel="Model, field" variant="field" value={option} onChange={setOption} options={[{ value: 'sol', label: 'GPT-6.1-Sol' }, { value: 'luna', label: 'GPT-6-Luna' }]} /></Row>
-      <Row label="Segments"><SegmentedControl label="Segments" value={segment} onChange={setSegment} options={[{ value: 'one', label: 'One' }, { value: 'two', label: 'Two' }, { value: 'three', label: 'Three' }]} /></Row>
-      <Row label="Switch"><button type="button" className={`toggle ${on ? 'on' : ''}`} role="switch" aria-label="A switch" aria-checked={on} onClick={() => setOn((value) => !value)}><i /></button></Row>
+      <Row label="Segments"><Segments label="Segments" value={segment} onChange={setSegment} options={[{ value: 'one', label: 'One' }, { value: 'two', label: 'Two' }, { value: 'three', label: 'Three' }]} /></Row>
+      <Row label="Switch"><Switch label="A switch" checked={on} onSave={setOn} /><Switch label="A switch that cannot save" checked={false} onSave={() => false} /></Row>
       <Row label="Slider"><SoundVolumeSlider value={volume} onChange={setVolume} onCommit={setVolume} onPlaySample={() => undefined} /></Row>
       <Row label="Tooltip"><Tip text="A tooltip, on hover or focus"><button type="button" className="secondary-button small">Hover me</button></Tip><HelpTip text="A help bubble that explains a setting." /></Row>
       <Row label="Menu"><div className="menu-surface" role="menu" style={{ position: 'static', width: 200 }}><button type="button" className="menu-item" role="menuitem">A menu item</button><button type="button" className="menu-item" role="menuitem"><Plus size={15} aria-hidden="true" />With an icon</button><button type="button" className="menu-item" role="menuitem" disabled>Disabled</button></div></Row>
@@ -157,4 +165,11 @@ function Sheet() {
   </main>
 }
 
-ReactDOM.createRoot(document.getElementById('root')!).render(<Sheet />)
+const FOUR = [['haze', 'dark'], ['haze', 'light'], ['stone', 'dark'], ['stone', 'light']] as const
+function AllFour() {
+  return <main style={{ height: '100vh', display: 'grid', gridTemplateColumns: '1fr 1fr', gridAutoRows: 'minmax(0, 1fr)', gap: 8, padding: 8, boxSizing: 'border-box' }}>
+    {FOUR.map(([look, shade]) => <iframe key={`${look}-${shade}`} title={`${look}, ${shade}`} src={`?style=${look}&theme=${shade}${location.hash}`} style={{ width: '100%', height: '100%', border: 0, borderRadius: 8 }} />)}
+  </main>
+}
+
+ReactDOM.createRoot(document.getElementById('root')!).render(one ? <Sheet /> : <AllFour />)

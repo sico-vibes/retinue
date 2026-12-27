@@ -149,7 +149,7 @@ In this order:
 
 1. **Origin.** The request is checked against the active method's origin set (§2.1, §13).
    - A **safe method** (`GET`, `HEAD`) may omit `Origin`: a browser does not send it on a
-     same-origin `GET`/`HEAD` (Fetch standard — only CORS requests and non-`GET`/`HEAD`
+     same-origin `GET`/`HEAD` (Fetch standard, only CORS requests and non-`GET`/`HEAD`
      same-origin requests carry it). When `Origin` is present it must equal an accepted origin.
      When `Sec-Fetch-Site` is present it must be `same-origin` or `none`; `cross-site` or
      `same-site` is refused.
@@ -328,7 +328,8 @@ and resumes. No partial in-memory state is trusted across the gap.
 `redactSnapshotForRemote(snapshot)` (`docs/history/fix-18/remote-tiers-spec.md:50-55`):
 
 - `customEnv` is replaced by `{}`: values and key names are both removed (the code and its test do exactly this).
-- An `instructions` string of any length is replaced by `{ "hasInstructions": true }`.
+- An `instructions` string of any length is replaced by `{ "hasInstructions": true }`, except inside a proposal's `payload`: the phone decides a proposal as it stands, so it reads all of it.
+- A card's `change` (the text of a waiting edit) is removed for a device below `operator`.
 - Absolute filesystem paths in `projectPath` fields are reduced to their last two segments.
 - Any key whose name matches `/token|secret|password|credential|capability/i` is removed.
 - **Tool steps (FIX39 P2).** A tool entry's `title` becomes `"Tool"`, and its `label`, `pattern`,
@@ -357,12 +358,12 @@ method is denied with reason "not on the remote allowlist".
 Three tiers, each including everything below it
 (`apps/desktop/src/remote/remoteContract.ts:9-10`):
 
-- **viewer** — read-only. State, transcripts, usage and status.
-- **chat** — viewer plus sending prompts and controlling turns.
-- **operator** — chat plus approving permission requests, and only while
+- **viewer**, read-only. State, transcripts, usage and status.
+- **chat**, viewer plus sending prompts and controlling turns.
+- **operator**, chat plus approving permission requests, and only while
   `approvalsFromRemote` is on (`apps/desktop/src/remote/remoteContract.ts:60-66`).
 
-**never remote** — always denied, at every tier: settings writes, blob and project lifecycle,
+**never remote**, always denied, at every tier: settings writes, blob and project lifecycle,
 runtime profile writes, session deletion, daemon shutdown, hooks, and the retired
 `pricing.*`, `subscription.*` and `budget.*` families
 (`docs/history/fix-18/remote-tiers-spec.md:33-39`).
@@ -407,50 +408,50 @@ runtime profile writes, session deletion, daemon shutdown, hooks, and the retire
 | `session.resume` | chat | chat | Resumes a resumable conversation. |
 | `session.close` | chat | chat | Closes a managed adapter process. |
 | `permission.reply` | approve | operator | Answers a pending approval; only when the host allows approvals from remote. |
-| `settings.set` | never | — | A remote device must not change the host's preferences. |
-| `agent.create` | never | — | A remote device must not create blobs. |
-| `agent.update` | never | — | A remote device must not edit blobs. |
-| `agent.delete` | never | — | A remote device must not archive blobs. |
-| `agent.restore` | never | — | A remote device must not restore blobs. |
-| `agent.reorder` | never | — | A remote device must not reorder bots. |
-| `agent.ensureDefaults` | never | — | Making the default bot for each coding agent is a desktop action: a phone or another machine must not create bots. |
-| `agent.team.update` | never | — | A remote device must not change blob teams. |
-| `project.create` | never | — | A remote device must not create projects. |
-| `project.update` | never | — | A remote device must not edit projects. |
-| `project.delete` | never | — | A remote device must not delete projects. |
-| `runtime.profile.save` | never | — | A remote device must not save runtime profiles. |
-| `runtime.profile.delete` | never | — | A remote device must not delete runtime profiles. |
-| `runtime.refresh` | never | — | A remote device must not trigger a coding agent scan on the host. |
-| `session.new` | never | — | A remote client picks an existing blob and project through a higher-level call, not a session with an arbitrary path. |
-| `session.delete` | never | — | A remote device must not permanently delete a conversation. |
-| `session.delete.*` | never | — | A remote device must not schedule or cancel a conversation deletion. |
-| `file.revert` | never | — | A remote device must not revert files in the host's project. |
-| `automation.create` | never | — | A remote device must not create scheduled automations. |
-| `automation.update` | never | — | A remote device must not edit scheduled automations. |
-| `automation.pause` | never | — | A remote device must not pause a scheduled automation. |
-| `automation.resume` | never | — | A remote device must not resume a scheduled automation. |
-| `automation.delete` | never | — | A remote device must not delete a scheduled automation. |
-| `automation.run_now` | never | — | A remote device must not start an unattended run on the host. |
-| `memory.create` | never | — | A remote device must not write memory records. |
-| `memory.update` | never | — | A remote device must not edit memory records. |
-| `memory.approve` | never | — | A remote device must not approve agent-written memory. |
-| `memory.delete` | never | — | A remote device must not delete memory records. |
-| `memory.restore` | never | — | A remote device must not restore memory records. |
-| `daemon.shutdown` | never | — | A remote device must not stop the host daemon. |
-| `hook.event` | never | — | Hook events come from local coding agents, not from a paired device. |
-| `mcp.*` | never | — | The MCP bridge is the local agent tool surface, not a remote device surface. |
-| `session.handoff.draft` | never | — | A remote device must not draft a handoff between conversations. |
-| `session.model.update` | never | — | A remote device must not change a conversation's model, effort or approval mode. |
-| `pricing.*` | never | — | Monetary valuation controls are retired and never remote. |
-| `subscription.*` | never | — | Subscription controls are retired and never remote. |
-| `budget.*` | never | — | Budget controls are retired and never remote. |
-| `quota.refresh` | never | — | A remote device must not trigger a provider quota poll on the host; it only needs to read quota.list. |
-| `task.create` | never | — | Board tasks are owner-only in this slice (`apps/desktop/src/remote/tiers.json`, 22 October 2026). |
-| `task.list`, `task.get`, `task.runs` | never | — | The task board is not on the remote surface yet; the remote task list is not built. |
-| `task.update`, `task.reorder`, `task.unassign`, `task.cancel` | never | — | Only the desktop owner edits or reorders the board. |
-| `task.dispatch` | never | — | Dispatching starts provider work; only the owner at the computer may drop a task on a bot. |
-| `task.stop`, `task.review` | never | — | Only the desktop owner stops a running task and reviews its evidence. |
-| `agent.purge` | never | — | Permanent bot deletion is owner-only and requires confirmation on the desktop. |
+| `settings.set` | never | n/a | A remote device must not change the host's preferences. |
+| `agent.create` | never | n/a | A remote device must not create blobs. |
+| `agent.update` | never | n/a | A remote device must not edit blobs. |
+| `agent.delete` | never | n/a | A remote device must not archive blobs. |
+| `agent.restore` | never | n/a | A remote device must not restore blobs. |
+| `agent.reorder` | never | n/a | A remote device must not reorder employees. |
+| `agent.ensureDefaults` | never | n/a | Making the default employee for each coding agent is a desktop action: a phone or another machine must not create employees. |
+| `agent.team.update` | never | n/a | A remote device must not change blob teams. |
+| `project.create` | never | n/a | A remote device must not create projects. |
+| `project.update` | never | n/a | A remote device must not edit projects. |
+| `project.delete` | never | n/a | A remote device must not delete projects. |
+| `runtime.profile.save` | never | n/a | A remote device must not save runtime profiles. |
+| `runtime.profile.delete` | never | n/a | A remote device must not delete runtime profiles. |
+| `runtime.refresh` | never | n/a | A remote device must not trigger a coding agent scan on the host. |
+| `session.new` | never | n/a | A remote client picks an existing blob and project through a higher-level call, not a session with an arbitrary path. |
+| `session.delete` | never | n/a | A remote device must not permanently delete a conversation. |
+| `session.delete.*` | never | n/a | A remote device must not schedule or cancel a conversation deletion. |
+| `file.revert` | never | n/a | A remote device must not revert files in the host's project. |
+| `automation.create` | never | n/a | A remote device must not create scheduled automations. |
+| `automation.update` | never | n/a | A remote device must not edit scheduled automations. |
+| `automation.pause` | never | n/a | A remote device must not pause a scheduled automation. |
+| `automation.resume` | never | n/a | A remote device must not resume a scheduled automation. |
+| `automation.delete` | never | n/a | A remote device must not delete a scheduled automation. |
+| `automation.run_now` | never | n/a | A remote device must not start an unattended run on the host. |
+| `memory.create` | never | n/a | A remote device must not write memory records. |
+| `memory.update` | never | n/a | A remote device must not edit memory records. |
+| `memory.approve` | never | n/a | A remote device must not approve agent-written memory. |
+| `memory.delete` | never | n/a | A remote device must not delete memory records. |
+| `memory.restore` | never | n/a | A remote device must not restore memory records. |
+| `daemon.shutdown` | never | n/a | A remote device must not stop the host daemon. |
+| `hook.event` | never | n/a | Hook events come from local coding agents, not from a paired device. |
+| `mcp.*` | never | n/a | The MCP bridge is the local agent tool surface, not a remote device surface. |
+| `session.handoff.draft` | never | n/a | A remote device must not draft a handoff between conversations. |
+| `session.model.update` | never | n/a | A remote device must not change a conversation's model, effort or approval mode. |
+| `pricing.*` | never | n/a | Monetary valuation controls are retired and never remote. |
+| `subscription.*` | never | n/a | Subscription controls are retired and never remote. |
+| `budget.*` | never | n/a | Budget controls are retired and never remote. |
+| `quota.refresh` | never | n/a | A remote device must not trigger a provider quota poll on the host; it only needs to read quota.list. |
+| `task.create` | never | n/a | Board tasks are owner-only in this slice (`apps/desktop/src/remote/tiers.json`, 22 October 2026). |
+| `task.list`, `task.get`, `task.runs` | never | n/a | The task board is not on the remote surface yet; the remote task list is not built. |
+| `task.update`, `task.reorder`, `task.unassign`, `task.cancel` | never | n/a | Only the desktop owner edits or reorders the board. |
+| `task.dispatch` | never | n/a | Dispatching starts provider work; only the owner at the computer may drop a task on an employee. |
+| `task.stop`, `task.review` | never | n/a | Only the desktop owner stops a running task and reviews its evidence. |
+| `agent.purge` | never | n/a | Permanent employee deletion is owner-only and requires confirmation on the desktop. |
 
 The Director fills the table above from FIX18's `renderTierTableMarkdown()`. Do not hand-edit
 it; regenerate it so it cannot drift from `METHOD_RULES`.
@@ -487,7 +488,7 @@ no relay there is no `host_offline` reply: an unreachable address is the signal,
 shows its last-seen time.
 
 **Push (P3).** A push notification may contain nothing but a signal to check in. It never
-carries message text, bot names, file paths or counts. The client fetches state over the
+carries message text, employee names, file paths or counts. The client fetches state over the
 tailnet after the signal. The host-side activity log already follows this rule: an activity
 summary is one short sentence and never message content
 (`apps/desktop/src/remote/remoteContract.ts:70-78`).

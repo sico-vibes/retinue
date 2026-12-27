@@ -4,6 +4,8 @@
    was 0 and its spinners stepped. The wrapper puts designme in its studio style, and its corners then follow Retinue's
    modular corner (Settings > Appearance > Corners) and the installed theme's tile, never a fixed designme size. */
 :root .dm-retinue[data-style="studio"] {
+  /* The owner's fonts, or designme's own Inter would show in the question card and the status pill (24 December 2026). */
+  --dm-sans: var(--font-ui); --dm-mono: var(--font-mono);
   --dm-rk: 1; --dm-rk-s: 1; --dm-rk-m: 1; --dm-rk-l: 1;
   --dm-r-card: calc(var(--corner) * 1.6); --dm-r-lg: calc(var(--corner) * 1.6); --dm-r-box: calc(var(--corner) * 1.6); --dm-r-box-sq: calc(var(--corner) * 1.6);
   --dm-r-in: var(--corner); --dm-r-field: var(--corner); --dm-r-field-sq: var(--corner);

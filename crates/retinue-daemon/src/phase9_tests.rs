@@ -21,7 +21,8 @@ async fn hiring_a_preset_makes_one_employee_and_reuses_it_everywhere() {
     assert_eq!(agent["look"], json!({"shape":"circle","icon":"char-ada-lovelace","photo":"photo-17"}));
     assert_eq!(agent["tags"], json!(["backend","api","server","database"]));
     assert_eq!(agent["color"], "violet");
-    assert_eq!(agent["approvalMode"], "ask");
+    // Owner, 26 December 2026: a ready-made employee starts on Auto-approve.
+    assert_eq!(agent["approvalMode"], "auto");
     assert!(agent["instructions"].as_str().unwrap().contains('\n'), "the instruction lines are joined");
     assert_eq!(agent["runtimeId"], "rt-test", "with no CEO, the first available coding agent");
     assert_eq!(st.db.project_members(&one).unwrap(), vec![hired["member"].clone()]);

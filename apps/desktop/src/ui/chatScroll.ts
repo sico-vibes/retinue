@@ -5,25 +5,24 @@
 /** How far from the bottom still counts as "at the bottom". */
 export const CHAT_STICK_THRESHOLD = 48
 
-export interface ScrollMetrics {
-  scrollTop: number
-  scrollHeight: number
-  clientHeight: number
-}
-
 export type ScrollSource = Pick<HTMLElement, 'scrollTop' | 'scrollHeight' | 'clientHeight'>
 
-export function metricsOf(source: ScrollSource | null | undefined): ScrollMetrics | null {
-  if (!source) return null
-  const { scrollTop, scrollHeight, clientHeight } = source
-  if (!Number.isFinite(scrollTop) || !Number.isFinite(scrollHeight) || !Number.isFinite(clientHeight)) return null
-  return { scrollTop, scrollHeight, clientHeight }
-}
+export const gapBelow = (node: ScrollSource) => node.scrollHeight - node.scrollTop - node.clientHeight
 
-/** True when the view is close enough to the bottom to follow new content. */
-export function isNearBottom(metrics: ScrollMetrics | null, threshold = CHAT_STICK_THRESHOLD): boolean {
-  if (!metrics) return true
-  return metrics.scrollHeight - metrics.scrollTop - metrics.clientHeight <= threshold
+/**
+ * Whether a growing conversation keeps showing its newest line. Any scroll up stops it: it used to take 72 pixels in
+ * the main window, so a small one during a reply was pulled straight back down (23 December 2026). Scrolling down to
+ * near the end starts it again.
+ *
+ * `gliding` is the moment after a send, while the view moves down to the new message by itself. Only a step up counts
+ * then, because that can only be the reader's: it was ignored, and pulled back down (25 December 2026).
+ */
+export function followsBottom(following: boolean, previousTop: number, node: ScrollSource, gliding = false): boolean {
+  const gap = gapBelow(node)
+  if (gap <= 1) return true
+  if (gliding && node.scrollTop >= previousTop - 1) return following
+  if (node.scrollTop < previousTop - 1 || gap > CHAT_STICK_THRESHOLD) return false
+  return node.scrollTop > previousTop + 1 || following
 }
 
 /**

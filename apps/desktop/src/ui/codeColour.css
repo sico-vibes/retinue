@@ -1,0 +1,20 @@
+/* Code colours, one set for every place that shows code (22 December 2026): five quiet hues mixed toward the text colour, so
+   they follow the theme and stay readable in both. Green, red and amber are left to what they mean elsewhere. */
+:root {
+  --code-comment: var(--text-3);
+  --code-string: color-mix(in srgb, var(--meter-cyan) 60%, var(--text-1));
+  --code-keyword: color-mix(in srgb, var(--meter-violet) 70%, var(--text-1));
+  --code-number: color-mix(in srgb, var(--md-heading, var(--meter-claude)) 72%, var(--text-1));
+  --code-name: color-mix(in srgb, var(--meter-blue) 62%, var(--text-1));
+}
+.code-comment { color: var(--code-comment); }
+.code-string { color: var(--code-string); }
+.code-keyword { color: var(--code-keyword); }
+.code-number { color: var(--code-number); }
+.code-name { color: var(--code-name); }
+/* A diff: the row carries the colour, the text stays readable. */
+.code-rows { width: max-content; min-width: 100%; display: block; }
+.code-row { margin: 0 -12px; padding: 0 12px; display: block; }
+.code-row.added { background: color-mix(in srgb, var(--status-success) 10%, transparent); }
+.code-row.removed { background: color-mix(in srgb, var(--status-danger) 10%, transparent); }
+.code-row:is(.meta, .hunk) { color: var(--text-3); }

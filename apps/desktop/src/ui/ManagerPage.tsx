@@ -7,7 +7,8 @@ import { AtSign, BadgeCheck, BriefcaseBusiness, Clock, Hash, Languages, Lock, Lo
 import type { Agent, ManagerFact, PlaybookVersion } from '../types'
 import { listenForDaemonEvents, rpc } from '../tauri'
 import { rpcFailure } from '../executionContract'
-import { SettingsGroup, SettingsRow } from './SettingsParts'
+import { Button, LoadError, toast } from './parts'
+import { RowMenu, SettingsGroup, SettingsRow } from './SettingsParts'
 import { Select } from './Select'
 import { PlaybookDiff } from './PlaybookDiff'
 import { SafeMarkdown } from './SafeMarkdown'
@@ -80,6 +81,7 @@ export function ManagerPage({ manager, connected = true, onOpenManager, agents =
   const [facts, setFacts] = useState<ManagerFact[] | null>(null)
   const [versions, setVersions] = useState<PlaybookVersion[]>([])
   const [problem, setProblem] = useState<string | null>(null)
+  const [loadFailed, setLoadFailed] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [editingFact, setEditingFact] = useState<FactDraft | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
@@ -94,11 +96,8 @@ export function ManagerPage({ manager, connected = true, onOpenManager, agents =
       ])
       setFacts(Array.isArray(profile?.facts) ? profile.facts : [])
       setVersions(Array.isArray(history?.versions) ? history.versions : [])
-      setProblem(null)
-    } catch (reason) {
-      setFacts((current) => current ?? [])
-      setProblem(rpcFailure(reason).message)
-    }
+      setLoadFailed(null)
+    } catch (reason) { setLoadFailed(rpcFailure(reason).message) }
   }, [])
 
   useEffect(() => { void load() }, [load])
@@ -122,47 +121,51 @@ export function ManagerPage({ manager, connected = true, onOpenManager, agents =
   const toggleLock = (fact: ManagerFact) => act(() => rpc('manager.profile.set', { id: fact.id, category: fact.category, key: fact.key, value: fact.value, locked: !fact.locked }))
   const deleteFact = (fact: ManagerFact) => act(async () => { await rpc('manager.profile.delete', { id: fact.id }); setConfirmDelete(null) })
   const current = versions[0] ?? null
-  const savePlaybook = (text: string) => act(async () => { await rpc('manager.playbook.set', { text }); setEditingPlaybook(null) })
-  const restore = (version: number) => act(async () => { await rpc('manager.playbook.revert', { version }); setComparing(null) })
+  const savePlaybook = (text: string) => act(async () => { await rpc('manager.playbook.set', { text }); setEditingPlaybook(null); toast('Playbook saved') })
+  const restore = (version: number) => act(async () => { await rpc('manager.playbook.revert', { version }); setComparing(null); toast(`Version ${version} restored`) })
 
   const groups = groupFacts(facts ?? [])
   return <>
-    {problem && <p className="settings-banner error" role="alert">{problem}</p>}
+    {loadFailed !== null && <LoadError title={`What the ${boss} knows did not load`} detail={`It is safe. ${loadFailed}`} onRetry={() => void load()} />}
+    {problem && <p className="settings-row-problem" role="alert">{problem}</p>}
 
     <SettingsGroup title="Profile">
       {manager
-        ? <SettingsRow label={<span className="manager-identity"><BriefcaseBusiness size={14} aria-hidden="true" />{manager.name}</span>} hint={`${manager.model ? `${manager.model}. ` : ''}Name, look, model and personality are on its page. Changing the model keeps everything below.`}>
-          <button type="button" className="secondary-button small" onClick={() => onOpenManager(manager.id)}>Open</button>
+        ? <SettingsRow settingKey="manager.profile" label={<span className="manager-identity"><BriefcaseBusiness size={14} aria-hidden="true" />{manager.name}</span>} hint={`${manager.model ? `${manager.model}. ` : ''}Name, look, model and personality are on its page. Changing the model keeps everything below.`}>
+          <Button size="s" onClick={() => onOpenManager(manager.id)}>Open</Button>
         </SettingsRow>
-        : <SettingsRow label="No Manager yet" hint="Set one up from the card at the top of the sidebar. It plans the work with you and asks before it creates anything." />}
+        : <SettingsRow settingKey="manager.profile" label={`No ${boss} yet`} hint="Set one up from the card at the top of the sidebar. It plans the work with you and asks before it creates anything." />}
     </SettingsGroup>
 
-    <DelegationPause connected={connected} />
+    <div data-setting="delegation.paused"><DelegationPause connected={connected} /></div>
 
-    <ScheduleOverview agents={agents} connected={connected} onOpenSession={onOpenSession} />
+    <div data-setting="manager.schedules"><ScheduleOverview agents={agents} connected={connected} onOpenSession={onOpenSession} /></div>
 
-    <SettingsGroup title="What it knows about you" action={<button type="button" className="ghost-button small" disabled={busy || !connected || editingFact !== null} onClick={() => setEditingFact({ category: 'workflow', key: '', value: '', locked: true })}><Plus size={13} aria-hidden="true" />Add</button>}>
+    <SettingsGroup title="What it knows about you" action={<Button size="s" icon={<Plus size={14} aria-hidden="true" />} disabled={!connected || editingFact !== null} onClick={() => setEditingFact({ category: 'workflow', key: '', value: '', locked: true })}>Add</Button>}>
       {editingFact && !editingFact.id && <FactForm draft={editingFact} busy={busy} onSave={(draft) => void saveFact(draft)} onCancel={() => setEditingFact(null)} />}
-      {facts === null && <LoadingBlock label="Loading…" lines={3} variant="text" />}
+      {facts === null && loadFailed === null && <LoadingBlock label="Loading…" lines={3} variant="text" />}
       {facts !== null && facts.length === 0 && !editingFact && <EmptyState icon={BookOpen}>Nothing yet. The {boss} notes what it learns as you work together, and you can add things yourself. Lock what matters, and it will ask before changing it.</EmptyState>}
       {groups.map((group) => <div key={group.id} className="manager-fact-group">
         <h4>{group.label}</h4>
-        <ul className="manager-facts">
+        <ul className="manager-facts" data-setting="manager.facts">
           {group.facts.map((fact) => <li key={fact.id} className={fact.locked ? 'locked' : ''}>
             {editingFact?.id === fact.id
               ? <FactForm draft={editingFact} busy={busy} onSave={(draft) => void saveFact(draft)} onCancel={() => setEditingFact(null)} />
               : <>
                 <span className="manager-fact-copy">
-                  <strong className="manager-fact-key"><FactIcon name={fact.key} />{fact.key}</strong>
-                  <span>{fact.value}</span>
-                  <small>{SOURCE_WORD[fact.source] ?? fact.source}{fact.updatedAt ? ` · ${when(fact.updatedAt)}` : ''}</small>
+                  <span className="manager-fact-line"><strong className="manager-fact-key"><FactIcon name={fact.key} />{fact.key}</strong><span>{fact.value}</span></span>
+                  <small>{SOURCE_WORD[fact.source] ?? fact.source}{fact.updatedAt ? ` · ${when(fact.updatedAt)}` : ''}{fact.locked ? ' · Locked' : ''}</small>
                 </span>
                 <span className="manager-fact-actions">
-                  <button type="button" className="icon-button" aria-pressed={fact.locked} aria-label={fact.locked ? `Unlock ${fact.key}` : `Lock ${fact.key}`} title={fact.locked ? `Locked: the ${boss} asks before changing it` : 'Lock it'} disabled={busy} onClick={() => void toggleLock(fact)}>{fact.locked ? <Lock size={14} /> : <LockOpen size={14} />}</button>
-                  <button type="button" className="icon-button" aria-label={`Edit ${fact.key}`} title="Edit" disabled={busy} onClick={() => setEditingFact({ id: fact.id, category: fact.category, key: fact.key, value: fact.value, locked: fact.locked })}><Pencil size={14} /></button>
                   {confirmDelete === fact.id
-                    ? <button type="button" className="ghost-button small danger" disabled={busy} onClick={() => void deleteFact(fact)} onBlur={() => setConfirmDelete(null)} autoFocus>Delete?</button>
-                    : <button type="button" className="icon-button" aria-label={`Delete ${fact.key}`} title="Delete" disabled={busy} onClick={() => setConfirmDelete(fact.id)}><Trash2 size={14} /></button>}
+                    ? <Button size="s" tone="danger" busy={busy} onClick={() => void deleteFact(fact)} onBlur={() => setConfirmDelete(null)} autoFocus>Delete?</Button>
+                    : <>
+                      <button type="button" className="icon-button" aria-label={`Edit ${fact.key}`} title="Edit" disabled={busy} onClick={() => setEditingFact({ id: fact.id, category: fact.category, key: fact.key, value: fact.value, locked: fact.locked })}><Pencil size={14} aria-hidden="true" /></button>
+                      <RowMenu label={`More for ${fact.key}`}>{(close) => <>
+                        <button type="button" role="menuitem" className="menu-item" aria-label={fact.locked ? `Unlock ${fact.key}` : `Lock ${fact.key}`} disabled={busy} onClick={() => { close(); void toggleLock(fact) }}>{fact.locked ? <LockOpen size={14} aria-hidden="true" /> : <Lock size={14} aria-hidden="true" />}{fact.locked ? `Let the ${boss} change it` : `Ask me before the ${boss} changes it`}</button>
+                        <button type="button" role="menuitem" className="menu-item danger" aria-label={`Delete ${fact.key}`} disabled={busy} onClick={() => { close(); setConfirmDelete(fact.id) }}><Trash2 size={14} aria-hidden="true" />Delete…</button>
+                      </>}</RowMenu>
+                    </>}
                 </span>
               </>}
           </li>)}
@@ -170,7 +173,7 @@ export function ManagerPage({ manager, connected = true, onOpenManager, agents =
       </div>)}
     </SettingsGroup>
 
-    <SettingsGroup title="Playbook" action={editingPlaybook === null && current ? <button type="button" className="ghost-button small" disabled={busy || !connected} onClick={() => setEditingPlaybook(current.text)}><Pencil size={13} aria-hidden="true" />Edit</button> : undefined}>
+    <SettingsGroup title="Playbook" action={editingPlaybook === null && current ? <Button size="s" icon={<Pencil size={14} aria-hidden="true" />} disabled={busy || !connected} onClick={() => setEditingPlaybook(current.text)}>Edit</Button> : undefined}>
       <p className="manager-playbook-intro">How the {boss} interviews you, plans a team and works with you. It can propose changes, which you approve in the chat.</p>
       {editingPlaybook !== null
         ? <form className="manager-playbook-form" onSubmit={(event) => { event.preventDefault(); if (editingPlaybook.trim()) void savePlaybook(editingPlaybook) }}>
@@ -182,7 +185,7 @@ export function ManagerPage({ manager, connected = true, onOpenManager, agents =
             <button className="primary-button small" disabled={busy || !editingPlaybook.trim() || editingPlaybook === current?.text}>Save playbook</button>
           </div>
         </form>
-        : current ? <div className="manager-playbook"><SafeMarkdown text={unwrapMarkdown(current.text)} onOpenLink={(url) => void openSafeLink(url)} /></div> : <LoadingBlock label="Loading the playbook…" lines={4} variant="text" />}
+        : current ? <div className="manager-playbook" data-setting="manager.playbook"><SafeMarkdown text={unwrapMarkdown(current.text)} onOpenLink={(url) => void openSafeLink(url)} /></div> : <LoadingBlock label="Loading the playbook…" lines={4} variant="text" />}
       {versions.length > 1 && <div className="manager-history">
         <h4>History</h4>
         <ol>
@@ -193,7 +196,7 @@ export function ManagerPage({ manager, connected = true, onOpenManager, agents =
               <div className="manager-history-row">
                 <span><strong>Version {version.version}</strong>{index === 0 && <em>Current</em>}<small>{version.author === 'manager' ? `Proposed by the ${boss}` : AUTHOR_WORD[version.author] ?? version.author}{version.createdAt ? ` · ${when(version.createdAt)}` : ''}</small></span>
                 {previous && <button type="button" className="ghost-button small" aria-expanded={open} onClick={() => setComparing(open ? null : version.version)}>{open ? 'Hide changes' : 'Changes'}</button>}
-                {index > 0 && <button type="button" className="ghost-button small" disabled={busy || !connected} onClick={() => void restore(version.version)}><RotateCcw size={12} aria-hidden="true" />Restore</button>}
+                {index > 0 && <button type="button" className="ghost-button small" disabled={busy || !connected} onClick={() => void restore(version.version)}><RotateCcw size={14} aria-hidden="true" />Restore</button>}
               </div>
               {open && previous && <PlaybookDiff before={previous.text} after={version.text} label={`Changes in version ${version.version}`} />}
             </li>

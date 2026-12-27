@@ -1,0 +1,26 @@
+/* What a reply's Markdown needs beyond shell.css: real nested lists, tasks, strike-through and code blocks (22 December 2026).
+   `div.` lifts each rule just above shell.css, whichever stylesheet loads first. */
+div.safe-markdown :is(ul, ol) { padding: 0; padding-inline-start: 24px; }
+div.safe-markdown :is(ul, ol) :is(ul, ol) { margin: 4px 0; white-space: normal; }
+div.safe-markdown li { white-space: pre-wrap; }
+div.safe-markdown ul ul { list-style-type: circle; }
+div.safe-markdown ul ul ul { list-style-type: square; }
+div.safe-markdown li.task { list-style: none; position: relative; }
+div.safe-markdown li.task > .plan-mark { position: absolute; top: .3em; inset-inline-start: -22px; width: 15px; height: 15px; margin: 0; }
+/* These marks are text, not news: they do not draw themselves. */
+div.safe-markdown li.task .plan-mark-glyph { animation: none; stroke-dashoffset: 0; }
+div.safe-markdown del { color: var(--text-3); text-decoration-thickness: 1px; }
+div.safe-markdown blockquote { padding: 0; padding-inline-start: 12px; border-left: 0; border-inline-start: 1px solid var(--line-strong); }
+
+div.message-code { position: relative; margin: 12px 0; border-radius: var(--r-2); }
+.message-code > .message-code-header { height: 32px; padding: 0 4px 0 12px; font-size: var(--fs-xs); }
+.message-code-tools { display: inline-flex; gap: 4px; }
+.message-code > .message-code-header button { height: 24px; padding: 0 8px; font-size: var(--fs-xs); border-radius: var(--r-2); cursor: pointer; transition: color var(--t-fast) var(--ease-out), background-color var(--t-fast) var(--ease-out); }
+.message-code > .message-code-header button:is(:hover, [aria-pressed="true"]) { color: var(--text-1); background: var(--surface-hover); }
+.message-code > .message-code-header button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+/* One frame: Haze gives every pre in the conversation a frame of its own. */
+div.message-code > pre { color: var(--text-1); font-size: var(--fs-sm); line-height: 1.55; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; }
+.message-code[data-wrap] > pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.message-code[data-wrap] .code-rows { width: auto; }
+/* More to the right: the code fades out instead of being cut. */
+.message-code[data-more]::after { content: ""; position: absolute; top: 33px; right: 0; bottom: 12px; width: 24px; background: linear-gradient(to right, transparent, var(--surface-app)); pointer-events: none; }

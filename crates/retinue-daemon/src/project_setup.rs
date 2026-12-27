@@ -257,11 +257,18 @@ fn last_line(bytes: &[u8]) -> Option<String> {
         .filter(|line| !line.is_empty())
 }
 
-/// `cmd /d /s /c <script>` in `dir`: no stdin, no window, killed when dropped or when the time is up.
-/// `retinue_process::prepare_command` is the no-window, paused-until-the-tree-attaches pair, and the
-/// tree is stopped all at once: `taskkill /T` stops one process at a time, and a `cmd` whose `ping`
-/// had just died could run the script's next step before its own turn came.
-async fn run(st: &AppState, sid: &str, turn: &str, script: &str, dir: &Path) -> (&'static str, Option<String>) {
+/// What a finished command wrote. A program that detached itself can hold the pipe
+/// open for as long as it lives, so this waits a moment and then goes without.
+async fn read_rest(mut reader: tokio::task::JoinHandle<Vec<u8>>) -> Vec<u8> {
+    match tokio::time::timeout(std::time::Duration::from_secs(2), &mut reader).await {
+        Ok(read) => read.unwrap_or_default(),
+        Err(_) => { reader.abort(); Vec::new() }
+    }
+}
+
+/// The owner's own command text in a shell, in `dir`: no stdin, no window, none of the daemon's own
+/// settings, and paused until its process tree is attached.
+pub(crate) fn shell_command(script: &str, dir: &Path) -> tokio::process::Command {
     let mut command = if cfg!(windows) { tokio::process::Command::new("cmd") } else { tokio::process::Command::new("sh") };
     #[cfg(windows)]
     { command.raw_arg(format!("/d /s /c \"{script}\"")); }
@@ -274,6 +281,15 @@ async fn run(st: &AppState, sid: &str, turn: &str, script: &str, dir: &Path) -> 
         if upper.starts_with("RETINUE_") || upper.starts_with("RETINUE_") { command.env_remove(&name); }
     }
     retinue_process::prepare_command(&mut command);
+    command
+}
+
+/// `cmd /d /s /c <script>` in `dir`: no stdin, no window, killed when dropped or when the time is up.
+/// `retinue_process::prepare_command` is the no-window, paused-until-the-tree-attaches pair, and the
+/// tree is stopped all at once: `taskkill /T` stops one process at a time, and a `cmd` whose `ping`
+/// had just died could run the script's next step before its own turn came.
+async fn run(st: &AppState, sid: &str, turn: &str, script: &str, dir: &Path) -> (&'static str, Option<String>) {
+    let mut command = shell_command(script, dir);
     let Ok(mut child) = command.spawn() else { return ("failed", Some("The script could not be started.".to_owned())) };
     let Ok(tree) = retinue_process::ProcessTree::attach(&mut child) else { return ("failed", Some("The script could not be started.".to_owned())) };
     // Read the output on the side, so the child stays ours: it must be alive when its tree is killed.
@@ -289,7 +305,9 @@ async fn run(st: &AppState, sid: &str, turn: &str, script: &str, dir: &Path) -> 
         status = child.wait() => match status {
             Ok(status) if status.success() => ("done", None),
             Ok(status) => {
-                let (stdout, stderr) = (stdout.await.unwrap_or_default(), stderr.await.unwrap_or_default());
+                // Whatever it left running holds the output open, and serves nothing now.
+                let _ = tree.terminate();
+                let (stdout, stderr) = tokio::join!(read_rest(stdout), read_rest(stderr));
                 let detail = last_line(&stderr).or_else(|| last_line(&stdout))
                     .unwrap_or_else(|| format!("It exited with code {}.", status.code().map_or_else(|| "unknown".to_owned(), |code| code.to_string())));
                 ("failed", Some(detail))
@@ -330,7 +348,9 @@ async fn submodules_update(st: &AppState, sid: &str, turn: &str, dir: &Path) -> 
         status = child.wait() => match status {
             Ok(status) if status.success() => ("done", None),
             Ok(status) => {
-                let (stdout, stderr) = (stdout.await.unwrap_or_default(), stderr.await.unwrap_or_default());
+                // Whatever it left running holds the output open, and serves nothing now.
+                let _ = tree.terminate();
+                let (stdout, stderr) = tokio::join!(read_rest(stdout), read_rest(stderr));
                 let detail = last_line(&stderr).or_else(|| last_line(&stdout))
                     .unwrap_or_else(|| format!("git exited with code {}.", status.code().map_or_else(|| "unknown".to_owned(), |code| code.to_string())));
                 ("failed", Some(detail))

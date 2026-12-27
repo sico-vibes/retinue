@@ -160,7 +160,8 @@ fn safe_task_event(task: &Value) -> Value {
         "id": task["id"], "projectId": task["projectId"], "parentTaskId": task["parentTaskId"], "rootTaskId": task["rootTaskId"],
         "assigneeAgentId": task["assigneeAgentId"], "state": task["state"], "queuePosition": task["queuePosition"], "version": task["version"],
         "updatedAt": task["updatedAt"], "assignedAt": task["assignedAt"], "startedAt": task["startedAt"], "completedAt": task["completedAt"],
-        "nextCheckAt": task["nextCheckAt"],
+        "nextCheckAt": task["nextCheckAt"], "latestRun": task["latestRun"],
+        "scheduleState": task["scheduleState"], "scheduleNextAt": task["scheduleNextAt"], "scheduleLastAt": task["scheduleLastAt"], "scheduleLastOutcome": task["scheduleLastOutcome"],
     })
 }
 
@@ -173,11 +174,21 @@ fn run_event(run: &Value) -> Value {
 }
 
 async fn emit_task(st: &AppState, task: &Value) {
-    st.emit("task.changed", json!({"task": safe_task_event(task)})).await;
+    let task = crate::spent_accounts::with_hold(st, task.clone());
+    let mut event = safe_task_event(&task);
+    // Absent unless the task waits for a usage limit.
+    for field in ["heldReason", "heldUntil"] { if let Some(value) = task.get(field) { event[field] = value.clone(); } }
+    st.emit("task.changed", json!({"task": event})).await;
 }
 
 async fn emit_run(st: &AppState, run: &Value) {
     st.emit("task.run.changed", json!({"taskId": run["taskId"], "run": run_event(run)})).await;
+}
+
+/// The places in one bot's line, after one of its tasks left it or moved.
+async fn emit_line(st: &AppState, agent_id: Option<&str>) {
+    let Some(agent_id) = agent_id.filter(|id| !id.is_empty()) else { return };
+    for task in st.db.task_queued(Some(agent_id)).unwrap_or_default() { emit_task(st, &task).await; }
 }
 
 async fn emit_run_finished(st: &AppState, run: &Value) {
@@ -305,6 +316,9 @@ async fn queue_reason(st: &AppState, agent_id: &str, settings: &Value) -> Option
     if settings["task.globalPaused"] == true {
         return Some("global_pause");
     }
+    if crate::spent_accounts::held_until(st, agent_id).is_some() {
+        return Some("usage_limit");
+    }
     let (bot_busy, live) = live_turns(st, agent_id).await;
     if bot_busy {
         return Some("bot_busy");
@@ -337,9 +351,9 @@ pub async fn rpc(st: &AppState, method: &str, p: &Value) -> Result<Value, Dispat
             let task_list = st.db
                 .task_list(p["state"].as_str(), p["projectId"].as_str(), p["assigneeAgentId"].as_str(), p["parentTaskId"].as_str())
                 .map_err(storage_error)?;
-            Ok(json!({"tasks": task_list}))
+            Ok(json!({"tasks": task_list.into_iter().map(|task| crate::spent_accounts::with_hold(st, task)).collect::<Vec<_>>()}))
         }
-        "task.get" => Ok(json!({"task": st.db.task_get(required_str(p, "taskId")?).map_err(storage_error)?})),
+        "task.get" => Ok(json!({"task": crate::spent_accounts::with_hold(st, st.db.task_get(required_str(p, "taskId")?).map_err(storage_error)?)})),
         "task.update" => {
             check_policy(&p["supervisionPolicy"])?;
             let id = required_str(p, "taskId")?;
@@ -364,6 +378,7 @@ pub async fn rpc(st: &AppState, method: &str, p: &Value) -> Result<Value, Dispat
             check_custody(&before, "task.unassign", "unassign")?;
             let task = st.db.task_unassign(id, required_version(p)?).map_err(storage_error)?;
             emit_task(st, &task).await;
+            emit_line(st, before["assigneeAgentId"].as_str()).await;
             advance_queue(st).await;
             Ok(json!({"task": task}))
         }
@@ -371,6 +386,7 @@ pub async fn rpc(st: &AppState, method: &str, p: &Value) -> Result<Value, Dispat
             let before = optional_id(p, "beforeTaskId")?;
             let task = st.db.task_reorder(required_str(p, "taskId")?, before, required_version(p)?).map_err(storage_error)?;
             emit_task(st, &task).await;
+            emit_line(st, task["assigneeAgentId"].as_str()).await;
             Ok(json!({"task": task}))
         }
         "task.cancel" => {
@@ -379,6 +395,7 @@ pub async fn rpc(st: &AppState, method: &str, p: &Value) -> Result<Value, Dispat
             check_custody(&before, "task.cancel", "cancel")?;
             let task = st.db.task_cancel_pending(id, required_version(p)?).map_err(storage_error)?;
             emit_task(st, &task).await;
+            emit_line(st, task["assigneeAgentId"].as_str()).await;
             advance_queue(st).await;
             Ok(json!({"task": task}))
         }
@@ -386,13 +403,20 @@ pub async fn rpc(st: &AppState, method: &str, p: &Value) -> Result<Value, Dispat
             let id = required_str(p, "taskId")?;
             let before = st.db.task_get(id).map_err(storage_error)?;
             check_custody(&before, "task.stop", "stop")?;
-            let task = st.db.task_request_stop(id, required_version(p)?).map_err(storage_error)?;
+            let mut task = st.db.task_request_stop(id, required_version(p)?).map_err(storage_error)?;
             emit_task(st, &task).await;
             // The cancellation is durable even if the turn is already gone.
             if let Ok(Some(run)) = st.db.task_run_latest(task["id"].as_str().unwrap_or("")) {
                 emit_run(st, &run).await;
-                if let Some(session_id) = run["sessionId"].as_str() {
-                    let _ = Box::pin(crate::dispatch(st, "session.cancel", json!({"sessionId": session_id}))).await;
+                let turn_live = match run["sessionId"].as_str() { Some(session_id) => stand_down(st, session_id).await, None => false };
+                // Nothing is running (a usage limit, an answered-later question, a
+                // restart), so no turn end will close the run: it is closed here.
+                if !turn_live {
+                    if let Ok((closed, run)) = st.db.task_run_finish(run["id"].as_str().unwrap_or(""), "cancelled", Some("cancelled"), None) {
+                        emit_outcome(st, &closed, &run).await;
+                        task = closed;
+                        advance_queue(st).await;
+                    }
                 }
             }
             Ok(json!({"task": task, "stopRequested": true}))
@@ -477,23 +501,30 @@ async fn dispatch(st: &AppState, p: &Value, scheduled: bool) -> Result<Value, Di
     if via.is_some() && agent["systemRole"].as_str() != Some("manager") {
         return Err(derr("invalid_argument", "Only the orchestrator takes a task meant for a coding agent.", StatusCode::BAD_REQUEST));
     }
-    if let Some(provider) = &via {
-        st.db.set_setting(&via_key(task_id), &json!(provider)).map_err(|e| derr("internal", &e.to_string(), StatusCode::INTERNAL_SERVER_ERROR))?;
+    // The choice belongs to this start: an earlier one never routes a later attempt. A schedule or a
+    // planned check carries none of its own and keeps what the owner chose.
+    let routed = st.db.settings().is_ok_and(|settings| settings[via_key(task_id)].is_string());
+    if via.is_some() || (routed && !scheduled) {
+        st.db.set_setting(&via_key(task_id), &json!(via)).map_err(|e| derr("internal", &e.to_string(), StatusCode::INTERNAL_SERVER_ERROR))?;
     }
     let settings = st.db.settings().unwrap_or(Value::Null);
     let reason = queue_reason(st, agent_id, &settings).await;
     let queued = reason.is_some();
     let assigned_by = current_caller().key();
+    let earlier = if task["state"] == "needs_you" { st.db.task_run_latest(task_id).ok().flatten() } else { None };
     let (task, run, replayed) = st.db.task_dispatch_claim(task_id, agent_id, expected, key, queued, reason, Some(&assigned_by)).map_err(storage_error)?;
     if !replayed {
         emit_task(st, &task).await;
         emit_run(st, &run).await;
+        // The attempt this one replaces must not go on beside it once its limit
+        // ends or its question is answered.
+        if let Some(session_id) = earlier.as_ref().and_then(|run| run["sessionId"].as_str()) { stand_down(st, session_id).await; }
     }
     let (task, run) = if queued || replayed { (task, run) } else { start_claimed(st, &task, &run).await? };
     // A replay reports the reason the claim recorded, not a fresh guess.
     let claimed_reason = run["events"].as_array().and_then(|events| events.iter().find(|event| event["type"] == "dispatch_claimed")).and_then(|event| event["details"]["reason"].as_str()).map(str::to_owned);
     Ok(json!({
-        "task": task,
+        "task": crate::spent_accounts::with_hold(st, task.clone()),
         "run": run,
         "disposition": if run["state"] == "queued" { "queued" } else { "started" },
         "queuePosition": task["queuePosition"],
@@ -519,18 +550,32 @@ async fn start_claimed(st: &AppState, task: &Value, run: &Value) -> Result<(Valu
     // but only this run: the task's own flag is left alone, so a later manual
     // drop keeps asking.
     let from_check = st.db.task_take_check_pending(&task_id).unwrap_or(false);
+    // The task's own project comes first: its folder, or a plain refusal when that folder is gone.
+    // A project without a folder has nothing to open, so the bot's own folder is used as before.
+    let project = task["projectId"].as_str().and_then(|id| st.db.project_get(id).ok()).filter(|project| project["path"].as_str().is_some_and(|path| !path.is_empty()));
     let workspace = crate::team::workspace_for(st, &agent);
     let mut link = json!({"kind":"task","taskId":task_id,"runId":run_id,"rootTaskId":task["rootTaskId"],"parentTaskId":task["parentTaskId"]});
     // A run a schedule started has nobody at the keyboard: it keeps the unattended rails (never bypass).
     if task["unattended"] == true || from_check { link["unattended"] = json!(true); link["approvalMode"] = json!("auto"); }
-    let created = Box::pin(new_session(st, json!({
+    let folder = project.as_ref().and_then(|project| project["path"].as_str()).map_or(workspace, PathBuf::from);
+    let title = format!("Task: {}", task["title"].as_str().unwrap_or("Task"));
+    let placing = st.team.placing.lock().await;
+    // The attempt before this one may have left its work in a copy of its own: go on there.
+    let copy = crate::proposals::take_over_copy(st, &earlier_sessions(st, &task_id, &run_id)).await;
+    let kept = copy.is_some();
+    let path = match copy {
+        Some(worktree) => { let path = PathBuf::from(worktree["path"].as_str().unwrap_or("")); link["worktree"] = worktree; path }
+        None => crate::team::place(st, "", &folder, &title, &agent, &mut link).await,
+    };
+    let mut params = json!({
         "agentId": agent_id,
-        "projectPath": workspace.to_string_lossy(),
-        "title": format!("Task: {}", task["title"].as_str().unwrap_or("Task")),
+        "projectPath": path.to_string_lossy(),
+        "title": title,
         "lazy": true,
-        "link": link,
-    })))
-    .await;
+        "link": link.clone(),
+    });
+    if let Some(project) = &project { params["projectId"] = project["id"].clone(); }
+    let created = Box::pin(new_session(st, params)).await;
     let session_id = match created {
         Ok(session) => session["id"].as_str().unwrap_or("").to_owned(),
         Err(error) => {
@@ -539,10 +584,21 @@ async fn start_claimed(st: &AppState, task: &Value, run: &Value) -> Result<(Valu
             return Err(error);
         }
     };
+    let _placed = st.team.placed(&session_id);
+    drop(placing);
     let (task, run) = st.db.task_run_bind_session(&run_id, &session_id).map_err(storage_error)?;
     emit_task(st, &task).await;
     emit_run(st, &run).await;
+    if kept {
+        crate::team::note(st, &session_id, "Going on in the separate copy the last attempt worked in, with what it left there.", json!({"kind":"worktree","direction":"isolated","branch":link["worktree"]["branch"]})).await;
+    } else {
+        crate::team::note_place(st, &session_id, &link).await;
+    }
     let mut text = task_prompt(&task);
+    if let Some(before) = last_attempt(st, &task_id, run["attempt"].as_i64().unwrap_or(1)) {
+        text.push_str("\n\n");
+        text.push_str(&before);
+    }
     let via = st.db.settings().ok().and_then(|settings| settings[via_key(&task_id)].as_str().map(str::to_owned));
     if let Some(provider) = via {
         text.push_str("\n\n");
@@ -565,13 +621,24 @@ async fn start_claimed(st: &AppState, task: &Value, run: &Value) -> Result<(Valu
 
 /// Start queued work whose bot and slot are free. The queue claim is atomic, so
 /// after-turn, the periodic tick and a restart can all call this safely.
-pub async fn advance_queue(st: &AppState) {
+///
+/// The future is boxed because a turn's own end path calls this: starting the
+/// next task sends a prompt, whose type would otherwise contain itself.
+pub fn advance_queue(st: &AppState) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
+    Box::pin(advance_queue_now(st))
+}
+
+async fn advance_queue_now(st: &AppState) {
     let settings = st.db.settings().unwrap_or(Value::Null);
     if settings["task.globalPaused"] == true {
         return;
     }
     let queued = st.db.task_queued(None).unwrap_or_default();
+    crate::spent_accounts::keep_queued(st, &queued);
     for task in queued {
+        let task = crate::spent_accounts::with_hold(st, task);
+        if crate::spent_accounts::hold_changed(st, &task) { emit_task(st, &task).await; }
+        if task["heldUntil"].is_string() { continue; }
         let task_id = task["id"].as_str().unwrap_or("");
         let agent_id = task["assigneeAgentId"].as_str().unwrap_or("");
         let Some(run) = st.db.task_run_latest(task_id).ok().flatten().filter(|run| run["state"] == "queued") else { continue };
@@ -581,6 +648,7 @@ pub async fn advance_queue(st: &AppState) {
             continue;
         }
         let Some((task, run)) = st.db.task_run_claim_queued(run["id"].as_str().unwrap_or("")).ok().flatten() else { continue };
+        emit_line(st, Some(agent_id)).await;
         match start_claimed(st, &task, &run).await {
             Ok((task, run)) => emit_outcome(st, &task, &run).await,
             // A failed start already stored and announced its own outcome.
@@ -718,8 +786,19 @@ pub async fn startup(st: &AppState) {
     advance_queue(st).await;
 }
 
+/// The record a finished turn leaves for the owner's review.
+fn turn_ended(run_id: &str) -> Value {
+    let at = stamp();
+    json!({
+        "status": "awaiting_review",
+        "summary": "The provider turn ended; the done goal still needs the owner's review.",
+        "evidence": [{"source":"turn","id":run_id,"at":at,"summary":"The provider reported the turn ended."}],
+        "at": at, "reviewer": "pending", "round": 0,
+    })
+}
+
 /// Turn-end hook, called once per turn from `team::after_turn`.
-pub async fn after_turn(st: &AppState, session_id: &str, outcome: &str) {
+pub async fn after_turn(st: &AppState, session_id: &str, turn: Option<&str>, outcome: &str) {
     let Ok(session) = st.db.session_detail(session_id) else { return };
     if session["link"]["kind"] != "task" {
         return;
@@ -730,20 +809,25 @@ pub async fn after_turn(st: &AppState, session_id: &str, outcome: &str) {
     if run["id"].as_str() != Some(run_id) {
         return;
     }
+    match outcome {
+        // The turn ended on a question for the owner: that is not a result to review.
+        "turn.completed" if waits_for_answer(st, session_id) => {
+            hold(st, run_id, "question_pending").await;
+            return;
+        }
+        // Teammates are still working on what it handed out, or its next message
+        // is already in line: the turn that follows ends the run. The time limit bounds the wait.
+        "turn.completed" if work_still_out(st, session_id) => return,
+        // A retry or the end of a usage limit continues it; `paused` hears when nothing will.
+        "turn.error" if crate::delegations::retry_scheduled(st, turn).await || st.db.session_state(session_id).ok().flatten().as_deref() == Some("limited") => return,
+        _ => {}
+    }
     let (state, code) = match outcome {
         "turn.completed" => ("awaiting_review", None),
         "turn.cancelled" => ("cancelled", Some("cancelled")),
         _ => ("failed", Some("provider_error")),
     };
-    let decision = (state == "awaiting_review").then(|| {
-        let at = stamp();
-        json!({
-            "status": "awaiting_review",
-            "summary": "The provider turn ended; the done goal still needs the owner's review.",
-            "evidence": [{"source":"turn","id":run_id,"at":at,"summary":"The provider reported the turn ended."}],
-            "at": at, "reviewer": "pending", "round": 0,
-        })
-    });
+    let decision = (state == "awaiting_review").then(|| turn_ended(run_id));
     if let Ok((task, run)) = st.db.task_run_finish(run_id, state, code, decision.as_ref()) {
         emit_outcome(st, &task, &run).await;
     }
@@ -768,6 +852,107 @@ pub async fn permission_pending(st: &AppState, session_id: &str) {
     }
 }
 
+/// Marks a run as waiting, with the reason the board shows, and frees its slot.
+async fn hold(st: &AppState, run_id: &str, code: &str) {
+    if let Ok((task, run)) = st.db.task_run_finish(run_id, "needs_you", Some(code), None) {
+        emit_task(st, &task).await;
+        emit_run(st, &run).await;
+        advance_queue(st).await;
+    }
+}
+
+/// Whether something already under way will start this conversation's next turn.
+fn work_still_out(st: &AppState, session_id: &str) -> bool {
+    st.db.queue_has_queued(session_id).unwrap_or(false)
+        || st.db.delegation_list_for_origin(session_id).unwrap_or_default().iter().any(|row| matches!(row["status"].as_str(), Some("queued" | "running")))
+}
+
+/// A turn is starting in this conversation. When it belongs to a task that was
+/// waiting, ready for review or cut off by a restart, the task is working again,
+/// so its result is not lost and the board does not call it finished.
+pub async fn turn_started(st: &AppState, session_id: &str) {
+    let Ok(Some(run_id)) = st.db.task_run_waiting_for_session(session_id) else { return };
+    if let Ok(Some((task, run))) = st.db.task_run_resume(&run_id) {
+        emit_task(st, &task).await;
+        emit_run(st, &run).await;
+    }
+}
+
+/// A usage limit or a dropped retry ended this conversation's turn outside the
+/// ordinary turn-end path. `usage_limit` goes on by itself; `limit_stopped` and
+/// `gave_up` wait for the owner; `retry_cancelled` is a failed attempt.
+pub async fn paused(st: &AppState, session_id: &str, code: &str) {
+    let Ok(Some(run)) = st.db.task_run_for_session(session_id) else { return };
+    let run_id = run["id"].as_str().unwrap_or("");
+    let stopped = run["cancelRequestedAt"].is_string();
+    if !stopped && code != "retry_cancelled" { return hold(st, run_id, code).await; }
+    let (state, code) = if stopped { ("cancelled", "cancelled") } else { ("failed", "provider_error") };
+    if let Ok((task, run)) = st.db.task_run_finish(run_id, state, Some(code), None) {
+        emit_outcome(st, &task, &run).await;
+        advance_queue(st).await;
+    }
+}
+
+/// Stops a task's conversation for good: its turn, a retry in line and the
+/// automatic start after a usage limit. Says whether a turn was live, because
+/// only then a turn end follows.
+async fn stand_down(st: &AppState, session_id: &str) -> bool {
+    let turn_live = st.active_turns.lock().await.contains_key(session_id);
+    let _ = Box::pin(crate::dispatch(st, "session.cancel", json!({"sessionId": session_id}))).await;
+    if !turn_live {
+        let _ = st.db.watchdog_clear_pending(session_id);
+        if st.db.session_state(session_id).ok().flatten().as_deref() == Some("limited") {
+            let _ = st.db.session_limit_auto_resume(session_id, false);
+            if let Ok(summary) = st.db.session_event_summary(session_id) { st.emit("session.changed", summary).await; }
+        }
+    }
+    turn_live
+}
+
+/// Whether the conversation has a card the work itself waits for. An offer to merge what it
+/// did is not one: that comes with the result.
+fn waits_for_answer(st: &AppState, session_id: &str) -> bool {
+    let cards = st.db.permissions_pending(session_id).unwrap_or_default();
+    if cards.is_empty() { return false; }
+    let offers: Vec<Value> = st.db.proposals_pending().unwrap_or_default().into_iter().filter(|row| row["kind"] == "merge").map(|row| row["id"].clone()).collect();
+    cards.iter().any(|card| !offers.contains(&card["id"]))
+}
+
+/// The conversations of a task's earlier attempts, newest first.
+fn earlier_sessions(st: &AppState, task_id: &str, run_id: &str) -> Vec<String> {
+    st.db.task_runs_list(task_id).unwrap_or_default().iter().rev()
+        .filter(|run| run["id"] != run_id)
+        .filter_map(|run| run["sessionId"].as_str().map(str::to_owned)).collect()
+}
+
+/// What the attempt before this one left behind, for the next one to build on:
+/// how it ended, the owner's own note and its last reply.
+fn last_attempt(st: &AppState, task_id: &str, attempt: i64) -> Option<String> {
+    const REPLY_CHARS: usize = 4_000;
+    let runs = st.db.task_runs_list(task_id).ok()?;
+    let before = runs.iter().rev().find(|run| run["attempt"].as_i64().is_some_and(|number| number < attempt) && run["sessionId"].is_string())?;
+    let who = before["assigneeAgentName"].as_str().filter(|name| !name.is_empty()).unwrap_or("Another employee");
+    let how = match (before["state"].as_str(), before["errorCode"].as_str()) {
+        (_, Some("timeout")) => "ran out of time",
+        (Some("cancelled"), Some("superseded")) => "was still waiting when this one was started",
+        (Some("cancelled"), _) => "was stopped",
+        (Some("failed"), Some(_)) => "failed",
+        (Some("ambiguous"), _) => "was cut off when Retinue closed",
+        _ if before["decision"]["reviewer"] == "owner" => "was not accepted",
+        _ => "has ended",
+    };
+    let mut text = format!("This is attempt {attempt}. The attempt before it, by {who}, {how}. Check what it left behind before you start again.");
+    if before["decision"]["reviewer"] == "owner" {
+        if let Some(note) = before["decision"]["summary"].as_str().filter(|note| !note.is_empty()) { text.push_str(&format!("\n\nThe owner's note on it:\n{note}")); }
+    }
+    if let Some(reply) = st.db.last_reply(before["sessionId"].as_str()?).ok().flatten().filter(|reply| !reply.trim().is_empty()) {
+        let cut: String = reply.trim().chars().take(REPLY_CHARS).collect();
+        let more = if reply.trim().chars().count() > REPLY_CHARS { "\n[cut here]" } else { "" };
+        text.push_str(&format!("\n\nIts last reply:\n{cut}{more}"));
+    }
+    Some(text)
+}
+
 /// The approval was answered: the run continues until its turn ends.
 pub async fn permission_resolved(st: &AppState, session_id: &str) {
     let Ok(session) = st.db.session_detail(session_id) else { return };
@@ -775,7 +960,17 @@ pub async fn permission_resolved(st: &AppState, session_id: &str) {
         return;
     }
     let Ok(Some(run)) = st.db.task_run_for_session(session_id) else { return };
-    if run["state"] != "needs_you" {
+    if run["state"] != "needs_you" || waits_for_answer(st, session_id) {
+        return;
+    }
+    if !st.active_turns.lock().await.contains_key(session_id) {
+        // No turn to carry on. An answer in line starts one, which resumes the
+        // run; a question that ran out leaves what the turn wrote, to review.
+        if run["errorCode"] == "question_pending" && !st.db.queue_has_queued(session_id).unwrap_or(false) {
+            if let Ok((task, run)) = st.db.task_run_finish(run["id"].as_str().unwrap_or(""), "awaiting_review", None, Some(&turn_ended(run["id"].as_str().unwrap_or("")))) {
+                emit_outcome(st, &task, &run).await;
+            }
+        }
         return;
     }
     if let Ok(Some((task, run))) = st.db.task_run_resume(run["id"].as_str().unwrap_or("")) {

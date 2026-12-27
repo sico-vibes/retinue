@@ -1,8 +1,8 @@
 # Architecture
 
 > **What this is:** the process and module structure of Retinue: desktop shell, daemon, adapters, provider CLIs, overlay windows and the Remote gateway.
-> **Status:** current for the tree at v0.1.0-beta.35 (checked 19 October 2026); the task board added on `main` on 22 October 2026 is described in its own reference page. Line numbers may move.
-> **Last updated:** 2026-10-22
+> **Status:** written for v0.1.0-beta.35 (19 October 2026). On 24 December 2026 the budget, Native and Manager terms were corrected; the process list and line numbers were not re-checked, and the task board is in its own reference page.
+> **Last updated:** 2026-12-24
 
 ## Purpose
 

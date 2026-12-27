@@ -221,9 +221,11 @@ pub(crate) fn reached_from(peer: Option<SocketAddr>) -> String {
 }
 
 /// The bucket key for a request: the Tailscale login when present, else the
-/// source IP.
-fn source_key(headers: &HeaderMap, connect: Option<&Extension<ConnectInfo<SocketAddr>>>) -> String {
-    if let Some(login) = headers.get("tailscale-user-login").and_then(|value| value.to_str().ok()) {
+/// source IP. Only the Tailscale listener's login header counts: the public one
+/// reports a peer address, and there the header is whatever the caller typed.
+pub(super) fn source_key(headers: &HeaderMap, connect: Option<&Extension<ConnectInfo<SocketAddr>>>) -> String {
+    let login = if connect.is_none() { headers.get("tailscale-user-login") } else { None };
+    if let Some(login) = login.and_then(|value| value.to_str().ok()) {
         return format!("ts:{login}");
     }
     source_ip(connect)
@@ -931,7 +933,7 @@ async fn rpc_post(State(state): State<WebState>, headers: HeaderMap, body: Bytes
                 )
                 .await;
             }
-            let redacted = policy::redact_result(&method, &result, &RedactOptions::for_kind(&device.kind));
+            let redacted = policy::redact_result(&method, &result, &RedactOptions::for_device(&device.kind, device.tier));
             json_response(StatusCode::OK, remote_ok(&id, redacted))
         }
         Err((status, error)) => json_response(status, remote_error(&id, &error.code, &error.message)),
@@ -1051,6 +1053,7 @@ async fn events_loop(mut socket: WebSocket, state: WebState, device: DeviceAuth,
         device_id: device.id.clone(),
         socket_id,
     };
+    let reads = RedactOptions::for_device(&device.kind, device.tier);
     // The live subscription is registered before replay, so a client may see a
     // duplicate sequence and must discard it (PROTOCOL §6). Lane W (28 November
     // 2026): the daemon's terminal frames live on their own channel, which this
@@ -1082,7 +1085,7 @@ async fn events_loop(mut socket: WebSocket, state: WebState, device: DeviceAuth,
             if sequence <= after {
                 continue;
             }
-            if let Some(redacted) = policy::redact_event_for(&event, &device.kind) {
+            if let Some(redacted) = policy::redact_event_to(&event, &device.kind, &reads) {
                 if !send_json(&mut socket, redacted).await {
                     return;
                 }
@@ -1104,12 +1107,14 @@ async fn events_loop(mut socket: WebSocket, state: WebState, device: DeviceAuth,
     if !send_json(&mut socket, complete).await {
         return;
     }
+    let mut heartbeat = crate::heartbeat_timer();
     loop {
         tokio::select! {
+            _ = heartbeat.tick() => if !send_json(&mut socket, crate::heartbeat_event(after)).await { break },
             item = live.recv() => match item {
                 Ok(event) if event.sequence > after => {
                     let value = serde_json::to_value(&event).unwrap_or(Value::Null);
-                    if let Some(redacted) = policy::redact_event_for(&value, &device.kind) {
+                    if let Some(redacted) = policy::redact_event_to(&value, &device.kind, &reads) {
                         if !send_json(&mut socket, redacted).await {
                             break;
                         }

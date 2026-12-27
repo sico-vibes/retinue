@@ -220,7 +220,8 @@ describe('transcript scroll on send', () => {
     expect(metrics.getScrollTop()).toBe(1600)
     expect(view.host.querySelector('.jump-latest.is-shown')).toBeNull()
 
-    // Streamed assistant output follows while stuck to the bottom.
+    // The send's own scroll takes 260 ms and nothing cuts it short (A-38); then streamed output follows while stuck to the bottom.
+    await act(async () => { await vi.advanceTimersByTimeAsync(320) })
     metrics.setScrollHeight(1900)
     await act(async () => {
       emitDaemonEvent({ sequence: 21, type: 'message.delta', payload: { sessionId: 'session-1', turnId: 't2', messageId: 'm4', role: 'assistant', delta: 'Streaming reply…' } })

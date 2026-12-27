@@ -1,6 +1,3 @@
-// Motion equations ported from the reference selectors. Provider labels and the
-// catalog's dynamic range remain owned by Retinue.
-export const CLAUDE_SPRING = { stiffness: 920, damping: 40, maxFrameSeconds: 0.032 } as const
 export const OUTLINE_SPRING = { stiffness: 845, damping: 58.5, maxStep: 1 / 120, sigma: 1.12 } as const
 export const CODEX_SNAP_DURATION = 380
 export const OUTLINE_CARD_Y_SPRING = { stiffness: 430, damping: 41, maxFrameSeconds: 0.032 } as const

@@ -80,6 +80,8 @@ pub enum UpdatePhase {
     Downloading,
     Ready,
     Installing,
+    /// Only where the system does not start the new version itself (Linux, 26 December 2026).
+    Installed,
     Error,
 }
 
@@ -146,6 +148,14 @@ impl UpdateStateEvent {
         Self {
             phase: UpdatePhase::Installing,
             version,
+            ..Self::default()
+        }
+    }
+
+    fn installed(version: String) -> Self {
+        Self {
+            phase: UpdatePhase::Installed,
+            version: Some(version),
             ..Self::default()
         }
     }
@@ -244,6 +254,10 @@ pub(crate) struct PhaseSink {
 impl PhaseSink {
     pub(crate) fn publish(&self, event: UpdateStateEvent) {
         if let Ok(mut current) = self.state.lock() {
+            // The new version is in place and this one only waits to be quit.
+            if current.phase == UpdatePhase::Installed {
+                return;
+            }
             *current = event.clone();
         }
         if let Ok(mut sink) = self.emit.lock() {
@@ -513,7 +527,11 @@ async fn perform_check(
         .endpoints(vec![endpoint])
         .map_err(|error| map_updater_error(&error))?
         .version_comparator(|current, release| is_newer_version(&current, &release.version))
-        .configure_client(|client| client.timeout(Duration::from_secs(45)))
+        // `timeout` covers the check. The plugin gives the client below to the
+        // download as well, so a total limit there made every download that took
+        // longer than 45 seconds fail: it stops only when no data arrives.
+        .timeout(Duration::from_secs(45))
+        .configure_client(|client| client.connect_timeout(Duration::from_secs(30)).read_timeout(Duration::from_secs(60)))
         // The plugin runs the installer and then calls `std::process::exit`, which
         // runs no destructor: the daemon is stopped here instead of being left to
         // its parent watchdog, and before the installer's own process check.
@@ -669,7 +687,12 @@ where
     sink.publish(UpdateStateEvent::installing(Some(info.version.clone())));
     before_install(from, &info.version);
     match source.install(bytes).await {
-        Ok(()) => Ok(()),
+        // On Windows the installer has ended this process by now. Elsewhere the file was
+        // replaced and the old version is still running, so the window says what to do.
+        Ok(()) => {
+            sink.publish(UpdateStateEvent::installed(info.version));
+            Ok(())
+        }
         Err(failure) => {
             sink.publish(UpdateStateEvent::error(install_message(failure.code())));
             Err(failure.code())
@@ -703,6 +726,9 @@ async fn run_cycle(app: &AppHandle, channel: UpdateChannel) -> Option<CycleOutco
     let Ok(_guard) = service.operation.try_lock() else {
         return None;
     };
+    if service.snapshot().phase == UpdatePhase::Installed {
+        return None;
+    }
     let generation = service.generation();
     let sink = service.phase(app_emitter(app));
     let check = plugin_check(app, channel);
@@ -841,6 +867,14 @@ pub async fn updates_check(app: AppHandle) -> CheckResult {
         };
     };
     let guard = Arc::clone(&service.operation).lock_owned().await;
+    if service.snapshot().phase == UpdatePhase::Installed {
+        return CheckResult {
+            status: "available",
+            update: service.available(),
+            checked_at,
+            error: None,
+        };
+    }
     let generation = service.generation();
     let sink = service.phase(app_emitter(&app));
     match perform_check(&app, preferences.channel).await {
@@ -1313,7 +1347,7 @@ mod tests {
 
     #[test]
     fn installing_uses_the_staged_bytes_only_when_the_command_runs() {
-        let (sink, _seen, service) = harness();
+        let (sink, seen, service) = harness();
         let (source, installs) = FakeSource::new("0.1.0-beta.32", Ok(vec![9, 9, 9]));
         tauri::async_runtime::block_on(run_background_cycle(check_with(source), &sink, &service));
         assert_eq!(installs.load(Ordering::SeqCst), 0);
@@ -1321,8 +1355,14 @@ mod tests {
         tauri::async_runtime::block_on(install_staged(&sink, &service, "0.1.0-beta.31", |_, _| {}))
             .unwrap();
         assert_eq!(installs.load(Ordering::SeqCst), 1);
-        assert_eq!(service.snapshot().phase, UpdatePhase::Installing);
         assert!(!service.has_staged());
+        // Coming back at all means that nothing reopens Retinue (Linux, 26 December 2026): the
+        // window says so, and no later check takes the sentence away.
+        let phases: Vec<UpdatePhase> = seen.lock().unwrap().iter().map(|event| event.phase).collect();
+        assert_eq!(phases[phases.len() - 2..], [UpdatePhase::Installing, UpdatePhase::Installed]);
+        assert_eq!(service.snapshot().version.as_deref(), Some("0.1.0-beta.32"));
+        sink.publish(UpdateStateEvent::checking());
+        assert_eq!(service.snapshot().phase, UpdatePhase::Installed);
 
         // A second install has nothing staged and must not touch the installer.
         assert_eq!(

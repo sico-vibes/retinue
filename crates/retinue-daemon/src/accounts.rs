@@ -461,6 +461,7 @@ mod tests {
         let bot = new_bot(&st, "Rae", Some(&id)).await;
         let options = crate::exec_options_for_session(&st, &json!({"agentId": bot["id"], "provider": "codex"})).unwrap();
         assert_eq!(options.env.get("CODEX_HOME"), Some(&dir.join("accounts").join(&id).display().to_string()));
+        assert!(options.spawn_env().is_ok(), "and the adapter starts a process with it");
     }
 
     /// Two bots on different accounts never share a provider process: the

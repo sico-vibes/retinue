@@ -9,7 +9,7 @@
 //! holds a host and a path only — never a user, a password or a token — and it is the one project
 //! field that crosses to another machine.
 
-use super::{params, project_rows, push_team_event, validate_lanes, validate_project_icon, Connection, SecondsFormat, Storage, StorageError, TransactionBehavior, Utc};
+use super::{params, project_rows, push_team_event, validate_lanes, validate_project_icon, Connection, OptionalExtension, SecondsFormat, Storage, StorageError, TransactionBehavior, Utc};
 use serde_json::{json, Value};
 
 /// Additive and idempotent, like every other `ensure_*` schema.
@@ -59,6 +59,29 @@ impl Storage {
         )?;
         tx.commit()?;
         Ok(())
+    }
+    /// Copy the conversation text of `source` into the new conversation `target`, in order and under new
+    /// ids: everything up to `until`, which is itself copied only when it is the agent's. Attached files
+    /// stay with the original, which deletes them when it goes; how many were left is returned.
+    pub fn session_copy_messages(&self, source: &str, target: &str, until: Option<&str>) -> Result<(usize, usize), StorageError> {
+        let mut c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let last: i64 = match until {
+            None => i64::MAX,
+            Some(id) => {
+                let (role, sequence): (String, i64) = tx.query_row("SELECT role,sequence FROM messages WHERE session_id=?1 AND id=?2", params![source, id], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .optional()?.ok_or(StorageError::AgentNotFound)?;
+                if role == "user" { sequence - 1 } else { sequence }
+            }
+        };
+        const COPIED: &str = "session_id=?1 AND sequence<=?2 AND role IN ('user','assistant') AND trim(content)<>''";
+        let files: i64 = tx.query_row(&format!("SELECT COALESCE(SUM(json_array_length(data,'$.attachments')),0) FROM messages WHERE {COPIED}"), params![source, last], |r| r.get(0))?;
+        let copied = tx.execute(
+            &format!("INSERT INTO messages(id,session_id,turn_id,sequence,role,content,created_at,data) SELECT ?3||':'||sequence,?3,NULL,row_number() OVER (ORDER BY sequence),role,content,created_at,'{{}}' FROM messages WHERE {COPIED}"),
+            params![source, last, target],
+        )?;
+        tx.commit()?;
+        Ok((copied, usize::try_from(files).unwrap_or(0)))
     }
     /// Insert the messages that came with an imported conversation, in one transaction: a message id
     /// that is already here is skipped, the rest take the next sequence numbers in the order given and

@@ -242,12 +242,12 @@ describe('General settings mounted controls', () => {
     host = document.createElement('div'); document.body.append(host); root = createRoot(host)
     await act(async () => root.render(<SettingsSheet snapshot={null} initialPage="Appearance" onClose={vi.fn()} onRefresh={vi.fn()} onError={vi.fn()} onOpenAgent={vi.fn()} />))
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
-    expect([...host.querySelectorAll('.appearance-page .density-control button')].map((button) => button.textContent)).toContain('Light')
+    expect([...host.querySelectorAll('[role="radiogroup"][aria-label="Dark or light"] button')].map((button) => button.textContent)).toContain('Light')
     expect(host.textContent).toContain('Interface font')
     expect(host.textContent).toContain('Code font')
     expect([...host.querySelectorAll('[role="radiogroup"][aria-label="Text size"] [role="radio"]')].map((button) => button.textContent)).toEqual(['Small','Default','Large','Larger'])
     expect([...host.querySelectorAll('[role="radiogroup"][aria-label="Density"] [role="radio"]')].map((button) => button.textContent)).toEqual(['Compact','Default','Roomy'])
-    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.appearance-page .density-control button')].find((button) => button.textContent === 'Light')?.click(); await Promise.resolve() })
+    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('[role="radiogroup"][aria-label="Dark or light"] button')].find((button) => button.textContent === 'Light')?.click(); await Promise.resolve() })
     expect(mocks.rpc).toHaveBeenCalledWith('settings.set', { key: 'appearance.theme', value: 'light' })
     expect(document.documentElement.dataset.theme).toBe('light')
     // Companion placement and the hotkey live on Companion.
@@ -360,21 +360,22 @@ describe('Agents scan feedback', () => {
     expect(host.querySelector('.runtime-recovery-guidance')?.textContent).toContain('Update or repair this CLI, then choose Scan again above.')
   })
 
-  it('leaves coding agents switched off in Providers out of the Agents list, and says where they are', async () => {
+  it('lists a coding agent that is switched off with the ones not in use, on the same page', async () => {
+    // Providers is part of Coding agents now (B-25, 22 December 2026), so there is no other page to be sent to.
     mocks.invoke.mockResolvedValue(false)
-    mocks.rpc.mockImplementation(async (method: string) => method === 'settings.get' ? { settings: { 'runtimes.disabled': ['antigravity', 'grok'] } } : method === 'provider.list' ? { providers: [] } : {})
+    const row = (provider: string, displayName: string, enabled: boolean, main = false) => ({ provider, displayName, main, enabled, found: true, version: null })
+    mocks.rpc.mockImplementation(async (method: string) => method === 'settings.get' ? { settings: { 'runtimes.disabled': ['antigravity', 'grok'] } } : method === 'provider.list' ? { providers: [row('codex', 'Codex', true, true), row('antigravity', 'Antigravity', false), row('grok', 'Grok Build', false)] } : {})
     host = document.createElement('div'); document.body.append(host); root = createRoot(host)
     const runtimes = [{ id: 'rt-codex', provider: 'codex' }, { id: 'rt-agy', provider: 'antigravity' }, { id: 'rt-grok', provider: 'grok' }]
     await act(async () => root.render(<SettingsSheet snapshot={{ runtimes }} scanStatus={EMPTY_DISCOVERY_STATUS} initialPage="Agents" onClose={vi.fn()} onRefresh={vi.fn()} onError={vi.fn()} onOpenAgent={vi.fn()} />))
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
-    const rows = [...host.querySelectorAll('.runtime-entry-head strong')].map((node) => node.textContent)
-    expect(rows).toEqual(['Codex'])
-    const note = [...host.querySelectorAll('.provider-note')].find((node) => node.textContent?.startsWith('Turned off in Providers'))
-    expect(note?.textContent).toContain('Antigravity')
-    expect(note?.textContent).toContain('Grok')
-    await act(async () => { [...note!.querySelectorAll('button')].find((button) => button.textContent === 'Open Providers')!.click() })
+    expect([...host.querySelectorAll('.runtime-entry-head strong')].map((node) => node.textContent)).toEqual(['Codex'])
+    const off = (name: string) => host.querySelector(`[aria-label="Use ${name}"]`)
+    expect(off('Antigravity')?.getAttribute('aria-checked')).toBe('false')
+    expect(off('Grok Build')?.getAttribute('aria-checked')).toBe('false')
+    // An old link to Providers lands here too.
+    await act(async () => root.render(<SettingsSheet key="again" snapshot={{ runtimes }} scanStatus={EMPTY_DISCOVERY_STATUS} initialPage="Providers" onClose={vi.fn()} onRefresh={vi.fn()} onError={vi.fn()} onOpenAgent={vi.fn()} />))
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
-    expect(host.querySelector('.runtime-entry-head')).toBeNull()
-    expect(host.textContent).toContain('These three are always available.')
+    expect(host.querySelector('.settings-sheet h2')?.textContent).toBe('Coding agents')
   })
 })

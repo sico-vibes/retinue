@@ -12,7 +12,7 @@
   min-width: 0;
   color: var(--text-1);
   border: 1px solid var(--line-strong);
-  border-radius: var(--corner);
+  border-radius: var(--r-2);
   background: var(--surface-raised);
   font-size: var(--fs-xs);
   font-weight: 500;
@@ -20,7 +20,7 @@
   cursor: pointer;
 }
 .update-pill { padding-left: 6px; }
-.update-pill-count { min-width: 16px; height: 16px; padding: 0 4px; display: inline-grid; place-items: center; border-radius: var(--corner); background: var(--surface-selected, var(--surface-hover)); color: var(--text-1); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
+.update-pill-count { min-width: 16px; height: 16px; padding: 0 4px; display: inline-grid; place-items: center; border-radius: var(--r-1); background: var(--surface-selected, var(--surface-hover)); color: var(--text-1); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
 .update-pill-marks { gap: 2px; }
 .update-pill-app-mark { width: 15px; height: 15px; display: inline-grid; place-items: center; }
 /* Do not set `display` on these images: `.theme-on-dark`/`.theme-on-light` own it,
@@ -29,10 +29,7 @@
 .update-pill-app-mark img { width: 15px; height: 15px; }
 .update-pill-check { color: var(--status-ok, var(--status-success)); }
 .update-pill .cli-updates-trigger-label { text-overflow: clip; }
-/* A small, slow tilt of the first mark while something is available. Off with reduced motion. */
-.update-pill[data-update-pill="available"] .update-pill-marks > :first-child { animation: update-pill-tilt 6s ease-in-out infinite; transform-origin: 50% 60%; }
-@keyframes update-pill-tilt { 0%, 82%, 100% { transform: rotate(0); } 87% { transform: rotate(-7deg); } 92% { transform: rotate(5deg); } }
-.update-app { display: grid; gap: 7px; padding: 0 0 9px; border-bottom: 1px solid var(--line-soft, var(--line)); }
+.update-app { display: grid; gap: 8px; padding: 0 0 9px; border-bottom: 1px solid var(--line-soft, var(--line)); }
 .update-app-main { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 8px; }
 .update-app-mark { width: 22px; height: 22px; display: grid; place-items: center; }
 /* Same rule as the pill's tile: the theme classes decide which image is shown. */
@@ -41,7 +38,7 @@
 .update-app-copy strong { color: var(--text-1); font-weight: 500; }
 .update-app-version { color: var(--text-2); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
 .update-app-action { height: 26px; }
-.update-app-state { display: inline-flex; align-items: center; gap: 5px; color: var(--text-2); }
+.update-app-state { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); }
 .update-app-progress { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; color: var(--text-2); }
 .update-app-progress .update-app-bar { width: 100%; }
 .update-app-note { color: var(--text-2); font-size: var(--fs-2xs); }
@@ -52,15 +49,15 @@
 .cli-updates-trigger:hover { background: var(--surface-hover); }
 .cli-updates-trigger.is-open { background: var(--surface-selected, var(--surface-hover)); }
 .cli-updates-trigger:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-.cli-updates-trigger.is-compact { padding: 0 7px; gap: 5px; }
+.cli-updates-trigger.is-compact { padding: 0 7px; gap: 6px; }
 
-.cli-updates-logos { display: inline-flex; align-items: center; gap: 3px; flex: 0 0 auto; }
+.cli-updates-logos { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
 .cli-updates-trigger-label { overflow: hidden; text-overflow: ellipsis; }
 .cli-updates-trigger-bar { width: 42px; }
 .cli-updates-trigger.is-compact .cli-updates-trigger-bar { width: 32px; }
 .cli-updates-trigger-percent { min-width: 3ch; color: var(--text-2); font-variant-numeric: tabular-nums; text-align: right; }
 .cli-updates-trigger-alert { flex: 0 0 auto; color: var(--status-danger-text); }
-.cli-updates-chevron { flex: 0 0 auto; color: var(--text-3); transition: transform 140ms ease; }
+.cli-updates-chevron { flex: 0 0 auto; color: var(--text-3); transition: transform var(--t-fast) var(--ease-out); }
 .cli-updates-trigger.is-open .cli-updates-chevron { transform: rotate(180deg); color: var(--text-1); }
 
 /* Finished summary chip after all agent rows leave the list. */
@@ -74,7 +71,7 @@
   min-width: 0;
   color: var(--text-2);
   border: 1px solid var(--line-strong);
-  border-radius: var(--corner);
+  border-radius: var(--r-2);
   background: var(--surface-raised);
   font-size: var(--fs-xs);
   white-space: nowrap;
@@ -82,7 +79,7 @@
 .cli-updates-finished.is-compact { max-width: 190px; }
 .cli-updates-finished > svg { flex: 0 0 auto; color: var(--status-ok, var(--status-success)); }
 .cli-updates-finished.is-failed > svg { color: var(--status-danger-text); }
-.cli-updates-finish-close { width: 18px; height: 18px; flex: 0 0 auto; display: grid; place-items: center; padding: 0; color: var(--text-3); border: 0; border-radius: var(--corner); background: transparent; cursor: pointer; }
+.cli-updates-finish-close { width: 18px; height: 18px; flex: 0 0 auto; display: grid; place-items: center; padding: 0; color: var(--text-3); border: 0; border-radius: var(--r-1); background: transparent; cursor: pointer; }
 .cli-updates-finish-close:hover { color: var(--text-1); background: var(--surface-hover); }
 .cli-updates-finish-close:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
@@ -102,7 +99,7 @@
   display: grid;
   gap: 10px;
   border: 1px solid var(--line-strong);
-  border-radius: var(--corner);
+  border-radius: var(--r-3);
   background: var(--surface-raised);
   box-shadow: var(--shadow-pop);
   color: var(--text-1);
@@ -112,12 +109,12 @@
 
 .cli-updates-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .cli-updates-head strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); font-weight: 600; }
-.cli-updates-close { width: 24px; height: 24px; flex: 0 0 auto; display: grid; place-items: center; padding: 0; color: var(--text-3); border: 0; border-radius: var(--corner); background: transparent; cursor: pointer; }
+.cli-updates-close { width: 24px; height: 24px; flex: 0 0 auto; display: grid; place-items: center; padding: 0; color: var(--text-3); border: 0; border-radius: var(--r-2); background: transparent; cursor: pointer; }
 .cli-updates-close:hover { color: var(--text-1); background: var(--surface-hover); }
 .cli-updates-close:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
 .cli-updates-list { margin: 0; padding: 0; display: grid; gap: 8px; list-style: none; }
-.cli-updates-list li { display: grid; gap: 3px; }
+.cli-updates-list li { display: grid; gap: 4px; }
 .cli-updates-list li + li { padding-top: 8px; border-top: 1px solid var(--line-soft, var(--line)); }
 
 .cli-updates-row-main { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 8px; min-height: 26px; }
@@ -130,7 +127,7 @@
 .cli-updates-row-failed { display: inline-flex; align-items: center; gap: 6px; }
 .cli-updates-row-btn { height: 24px; padding: 0 9px; font-size: var(--fs-xs); }
 
-.cli-updates-run { display: inline-flex; align-items: center; gap: 5px; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cli-updates-run { display: inline-flex; align-items: center; gap: 6px; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cli-updates-run .update-bar { width: 48px; }
 .cli-updates-run small { min-width: 3ch; text-align: right; }
 .cli-updates-run.is-done { color: var(--text-1); }
@@ -145,20 +142,19 @@
 .cli-updates-finish-line { margin: 0; color: var(--text-2); line-height: 1.45; }
 
 .cli-updates-footer { padding-top: 8px; border-top: 1px solid var(--line-soft, var(--line)); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.cli-updates-links { min-width: 0; display: flex; align-items: center; gap: 2px; }
-.cli-updates-settings-link { padding: 4px 6px; margin-left: -6px; border: 0; border-radius: var(--corner); background: transparent; color: var(--text-2); font-size: var(--fs-xs); white-space: nowrap; cursor: pointer; }
+.cli-updates-settings-link { padding: 4px 6px; margin-left: -6px; border: 0; border-radius: var(--r-2); background: transparent; color: var(--text-2); font-size: var(--fs-xs); white-space: nowrap; cursor: pointer; }
 .cli-updates-settings-link:hover { color: var(--text-1); background: var(--surface-hover); }
 .cli-updates-settings-link:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .cli-updates-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
 /* One settings icon instead of two "Settings →" links, and the first-update OK asked in place (owner, 13 December 2026). */
-.cli-updates-gear { width: 28px; height: 28px; display: grid; place-items: center; padding: 0; color: var(--text-2); border: 0; border-radius: var(--corner); background: transparent; cursor: pointer; }
+.cli-updates-gear { width: 28px; height: 28px; display: grid; place-items: center; padding: 0; color: var(--text-2); border: 0; border-radius: var(--r-2); background: transparent; cursor: pointer; }
 .cli-updates-gear:hover { color: var(--text-1); background: var(--surface-hover); }
 .cli-updates-gear:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-.cli-updates-consent { margin: 2px 0 8px; padding: 10px; display: grid; gap: 8px; border: 1px solid var(--line); border-radius: var(--corner); background: var(--surface-subtle); font-size: var(--fs-xs); color: var(--text-2); }
+.cli-updates-consent { margin: 2px 0 8px; padding: 10px; display: grid; gap: 8px; border: 1px solid var(--line); border-radius: var(--r-3); background: var(--surface-subtle); font-size: var(--fs-xs); color: var(--text-2); }
 .cli-updates-consent p { margin: 0; line-height: 1.45; }
 .cli-updates-consent ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
 .cli-updates-consent li { display: flex; align-items: center; gap: 6px; color: var(--text-1); }
-.cli-updates-consent code { margin-left: auto; padding: 1px 6px; border-radius: var(--corner); background: var(--line); color: var(--text-2); font: var(--fs-xs) var(--font-mono); }
+.cli-updates-consent code { margin-left: auto; padding: 1px 6px; border-radius: var(--r-2); background: var(--line); color: var(--text-2); font: var(--fs-xs) var(--font-mono); }
 .cli-updates-consent-actions { display: flex; justify-content: flex-end; gap: 6px; }
 
 /* Haze look (Zephium-style): flat raised trigger, floating popover with top shine, readable over the printed sky. */
@@ -217,3 +213,11 @@
   .update-pill[data-update-pill="available"] .update-pill-marks > :first-child { animation: none; }
   :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .cli-updates-popover { animation: none; }
 }
+
+/* The same control at the sidebar's foot, beside the profile: one icon, a dot while there is something to install. */
+.profile-anchor:has(> .update-foot) { display: flex; align-items: center; gap: var(--s-1); }
+.profile-anchor:has(> .update-foot) > .profile-button { width: auto; min-width: 0; flex: 1 1 auto; }
+.update-foot { position: relative; width: 28px; height: 28px; flex: 0 0 auto; color: var(--text-2); }
+.update-foot-dot { position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--text-1); box-shadow: 0 0 0 2px var(--surface-sidebar); }
+.update-foot.is-failed { color: var(--status-danger-text); }
+.update-foot.is-failed .update-foot-dot { background: var(--status-danger); }

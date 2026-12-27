@@ -277,7 +277,7 @@ pub(crate) async fn new_session_in(st: &AppState, p: Value, pin: Option<&ModePin
         if clear_service_tier { base_options.service_tier = None; }
     }
     let (mut exec_options,mut model_lock)=resolve_session_model_lock(st,&runtime,base_options).await;
-    secrets::add_to_environment(st,agent_id.as_deref(),&mut exec_options.env)?;
+    secrets::add_to_options(st,agent_id.as_deref(),&mut exec_options)?;
     // 16 December 2026: a troubleshooting conversation keeps the model and
     // workflow choice chosen for it, never the source project's model override.
     if launch.is_some_and(|launch| launch.reset_model && clear_service_tier) {
@@ -425,14 +425,14 @@ pub(crate) async fn new_session_in(st: &AppState, p: Value, pin: Option<&ModePin
         adapter,
         launch_approval_mode: startup_options.approval_mode,
     };
-    st.sessions.lock().await.insert(id.clone(), active);
+    let handle_number = st.sessions.lock().await.insert(id.clone(), active);
     if startup_options.approval_mode==ApprovalMode::Bypass && matches!(provider.as_str(),"claude"|"codex") { st.emit("permission.bypass_active",json!({"sessionId":id,"agentId":agent_id,"providerMode":provider_mode(&provider)})).await; }
     let state = st.clone();
     let stream_id = id.clone();
     let event_provider = provider.clone();
     let event_runtime = runtime_id.clone();
     tokio::spawn(async move {
-        forward_events(state, stream_id, event_provider, event_runtime, rx).await
+        serve_handle(state, stream_id, handle_number, event_provider, event_runtime, rx).await
     });
     if let Ok(session_event) = st.db.session_event_summary(&id) {
         st.emit("session.changed", session_event).await;
@@ -578,7 +578,7 @@ pub(crate) async fn resume_inner(st: &AppState, sid: &str, allow_states: &[&str]
         )
     })?;
     let mut base_options = exec_options_for_session(st, &row)?;
-    secrets::add_to_environment(st, row["agentId"].as_str(), &mut base_options.env)?;
+    secrets::add_to_options(st, row["agentId"].as_str(), &mut base_options)?;
     let (exec_options, model_lock, migrate_lock) = if row["modelLock"].is_object() {
         let current_lock = row["modelLock"].clone();
         let catalog = catalog::get(st, &rt, None, None, catalog::Mode::Execution).await.ok().flatten().map(|served| served.value);
@@ -633,6 +633,7 @@ pub(crate) async fn resume_inner(st: &AppState, sid: &str, allow_states: &[&str]
     let (handle, rx, resume_fallback) = match resume_result {
         Ok(result) => result,
         Err(retinue_agent_core::AdapterError::ContextExhausted) => {
+            let _ = st.db.set_session_context_spent(&sid);
             st.emit("session.context_exhausted", json!({"sessionId": sid,"canRetireSession": true,"message": "Context window is full. Start a new conversation."})).await;
             return Err(derr("provider_error", "Context window is full. Start a new conversation.", StatusCode::BAD_GATEWAY));
         }
@@ -646,23 +647,24 @@ pub(crate) async fn resume_inner(st: &AppState, sid: &str, allow_states: &[&str]
         }
     };
     let current_gate = gate_for_session(st, &sid).await;
-    let installed = {
+    let handle_number = {
         let _guard = current_gate.lock().await;
         let installed = session_gate_is_current(st, &sid, &gate).await
             && !session_is_deleted(st, &sid).await
             && st.db.session_detail(&sid).is_ok_and(|session| session["archived"] != true && session["modelLock"] == model_lock)
             && !st.sessions.lock().await.contains_key(&sid);
+        let mut handle_number = None;
         if installed {
             // Only a context that has run a prompt is offered for `--resume`;
             // the first delivered prompt turns this on (see `note_prompt_delivered`).
             let had_turns = st.db.session_had_provider_turns(&sid).unwrap_or(false);
             st.db.set_session_provider_id(&sid, &handle.provider_session_id, handle.capabilities.resume && had_turns).map_err(agent_error)?;
-            st.sessions.lock().await.insert(sid.clone(), ActiveSession {
+            handle_number = Some(st.sessions.lock().await.insert(sid.clone(), ActiveSession {
                 handle: handle.clone(),
                 runtime: spec.clone(),
                 adapter: adapter.clone(),
                 launch_approval_mode: startup_options.approval_mode,
-            });
+            }));
             // Resume makes a conversation idle again, but it must not overwrite
             // a state a concurrent first send has already claimed (`starting`)
             // or a live turn (`working`).
@@ -672,9 +674,9 @@ pub(crate) async fn resume_inner(st: &AppState, sid: &str, allow_states: &[&str]
             }
             if let Ok(summary) = st.db.session_event_summary(&sid) { st.emit("session.changed", summary).await; }
         }
-        installed
+        handle_number
     };
-    if !installed {
+    let Some(handle_number) = handle_number else {
         let _ = adapter.close_session(&handle).await;
         if session_is_deleted(st, &sid).await || !st.db.session_exists(&sid).unwrap_or(false) {
             return Err(derr("not_found", "session not found", StatusCode::NOT_FOUND));
@@ -684,7 +686,7 @@ pub(crate) async fn resume_inner(st: &AppState, sid: &str, allow_states: &[&str]
             "session became active while resume was starting",
             StatusCode::CONFLICT,
         ));
-    }
+    };
     if startup_options.approval_mode==ApprovalMode::Bypass&&matches!(provider.as_str(),"claude"|"codex"){st.emit("permission.bypass_active",json!({"sessionId":sid,"agentId":row["agentId"],"providerMode":provider_mode(&provider)})).await;}
     // A resume that fell back to a brand-new provider session lost the earlier
     // context. The adapter cannot announce this itself on this path, so the
@@ -705,9 +707,10 @@ pub(crate) async fn resume_inner(st: &AppState, sid: &str, allow_states: &[&str]
     let provider_for_events = provider.clone();
     let runtime_for_events = runtime.clone();
     tokio::spawn(async move {
-        forward_events(
+        serve_handle(
             state,
             sid_for_events,
+            handle_number,
             provider_for_events,
             runtime_for_events,
             rx,
@@ -734,6 +737,25 @@ pub(crate) async fn activation_lock_for(st: &AppState, id: &str) -> Arc<Mutex<()
     locks.entry(id.to_owned()).or_insert_with(|| Arc::new(Mutex::new(()))).clone()
 }
 
+/// A provider session that can only fail again is closed before the next message, which
+/// then starts a fresh one with the recap. Everything the person sees stays as it is.
+async fn retire_spent_context(st: &AppState, sid: &str) {
+    let spent = || st.db.session_context_spent(sid).unwrap_or(false);
+    if !spent() { return; }
+    let lock = activation_lock_for(st, sid).await;
+    let _guard = lock.lock().await;
+    if !spent() { return; }
+    let gate = gate_for_session(st, sid).await;
+    let old = {
+        let _guard = gate.lock().await;
+        st.sessions.lock().await.remove(sid)
+    };
+    remove_session_gate(st, sid, &gate).await;
+    // The mark goes last: whoever still sees it waits for the lock above.
+    let _ = st.db.retire_spent_context(sid);
+    if let Some(old) = old { let _ = old.adapter.close_session(&old.handle).await; }
+}
+
 /// Activate a conversation's provider process once. Concurrent callers wait on
 /// a per-session activation lock, so a warm-up and a first send cannot resume
 /// the same conversation twice.
@@ -742,9 +764,12 @@ pub(crate) async fn activate_session(st: &AppState, sid: &str, owner: Owner) -> 
     machines::refuse_if_moved_id(st, sid)?;
     let already_active = || derr("conflict", "session is already active", StatusCode::CONFLICT);
     let is_rpc = matches!(owner, Owner::Rpc);
+    retire_spent_context(st, sid).await;
     // Opening a conversation warms it; that never continues interrupted work
     // on its own (owner, 9 November 2026). Only an explicit resume does.
     if st.sessions.lock().await.contains_key(sid) {
+        // Opening the conversation may have warmed it already; Continue still counts.
+        if is_rpc && retry::continue_on_activation(st, sid).await { return Ok(json!({"sessionId":sid,"resumed":true})); }
         return if is_rpc { Err(already_active()) } else { Ok(Value::Null) };
     }
     // A turn may activate a session that is already `starting`; the reservation
@@ -807,9 +832,13 @@ pub(crate) async fn finish_activation_failure(st: &AppState, sid: &str, turn: &s
 pub(crate) async fn finish_turn_cancelled(st: &AppState, sid: &str, turn: &str) {
     st.starting_cancels.lock().await.remove(turn);
     let _ = st.db.update_turn_outcome(turn, "cancelled", Some("cancelled"));
-    let _ = st.db.update_session_state(sid, "idle");
-    st.active_turns.lock().await.remove(sid);
-    crate::turn_events::close_stale_steps(st, sid).await;
+    // Only this turn's own reservation, and the conversation's state only when no
+    // other turn runs in it (24 December 2026).
+    if !crate::turn_events::another_turn_runs(st, sid, turn).await {
+        let _ = st.db.update_session_state(sid, "idle");
+        crate::turn_events::release_turn(st, sid, turn).await;
+        crate::turn_events::close_stale_steps(st, sid).await;
+    }
     if let Ok(summary) = st.db.session_event_summary(sid) { st.emit("session.changed", summary).await; }
     finish_turn_delivery(st, turn, false).await;
     st.emit("turn.cancelled", json!({"sessionId":sid,"turnId":turn,"state":"cancelled"})).await;
@@ -924,12 +953,21 @@ pub(crate) enum CancelTarget {
     Active(Box<ActiveSession>),
 }
 
+/// Records a stop for a turn whose message the agent has not confirmed, so the turn driver
+/// acts on it whatever the agent says now. `false` when the agent already has the message.
+async fn note_early_stop(st: &AppState, turn: &str) -> bool {
+    if st.accepted_turns.lock().await.contains(turn) { return false; }
+    st.starting_cancels.lock().await.insert(turn.to_owned());
+    true
+}
+
 pub(crate) async fn cancel_session_turn_matched(st: &AppState, id: &str, expected: Option<&str>, cascade: bool) -> Result<Value, DispatchError> {
     let gate = gate_for_session(st, id).await;
     // A checked assignment stop must keep turn admission excluded until the
     // provider has received the interrupt. Otherwise a completed turn can be
     // replaced between the ID check and a provider's session-scoped cancel.
     if let Some(expected_turn) = expected {
+        let mut early = false;
         let stop = {
             let _guard = gate.lock().await;
             if session_is_deleted(st, id).await { return Err(derr("not_found", "active session not found", StatusCode::NOT_FOUND)); }
@@ -943,12 +981,15 @@ pub(crate) async fn cancel_session_turn_matched(st: &AppState, id: &str, expecte
             if let Ok(summary) = st.db.session_event_summary(id) { st.emit("session.changed", summary).await; }
             if let Some(active) = active {
                 arm_cancel_watchdog(st, id, expected_turn);
+                early = note_early_stop(st, expected_turn).await;
                 Some(tokio::time::timeout(std::time::Duration::from_secs(6), active.adapter.cancel(&active.handle)).await)
             } else {
                 st.starting_cancels.lock().await.insert(expected_turn.to_owned());
                 None
             }
         };
+        // Refused because it has nothing to stop yet: the turn driver asks again once it has.
+        let stop = if early && matches!(stop, Some(Ok(Err(_)))) { None } else { stop };
         match stop {
             None | Some(Ok(Ok(()))) => {
                 retry::cancel_pending(st, id, retry::DeclineReason::Cancelled, false).await;
@@ -970,6 +1011,7 @@ pub(crate) async fn cancel_session_turn_matched(st: &AppState, id: &str, expecte
             }
         }
     }
+    let mut early = false;
     let (target, live_turn) = {
         let _guard = gate.lock().await;
         if session_is_deleted(st, id).await { return Err(derr("not_found", "active session not found", StatusCode::NOT_FOUND)); }
@@ -999,7 +1041,10 @@ pub(crate) async fn cancel_session_turn_matched(st: &AppState, id: &str, expecte
                 st.db.update_session_state(id, "cancelling").map_err(|e| derr("internal", &e.to_string(), StatusCode::INTERNAL_SERVER_ERROR))?;
                 st.session_cancelled.notify_waiters();
                 if let Ok(summary) = st.db.session_event_summary(id) { st.emit("session.changed", summary).await; }
-                if let Some(turn) = live.as_deref() { arm_cancel_watchdog(st, id, turn); }
+                if let Some(turn) = live.as_deref() {
+                    arm_cancel_watchdog(st, id, turn);
+                    early = note_early_stop(st, turn).await;
+                }
                 (CancelTarget::Active(Box::new(active)), live)
             }
             None => {
@@ -1044,6 +1089,8 @@ pub(crate) async fn cancel_session_turn_matched(st: &AppState, id: &str, expecte
     }
     match cancelled {
         Ok(Ok(())) => {}
+        // It has nothing to stop yet, so the turn driver asks again once it has.
+        Ok(Err(_)) if early => {}
         Ok(Err(e)) => {
             let _ = restore_cancel_state(st, id, &gate).await;
             return Err(derr("unsupported",&e.to_string(),StatusCode::BAD_REQUEST));
@@ -1065,6 +1112,16 @@ pub(crate) async fn cancel_session_turn_matched(st: &AppState, id: &str, expecte
 /// Close a conversation's adapter process and release its turn. Shared by the
 /// `session.close` RPC and warm-up eviction.
 pub(crate) async fn close_session(st: &AppState, id: &str) -> Result<Value, DispatchError> {
+    close_session_unless(st, id, false).await
+}
+
+/// The same for a clean-up that must never end work: a turn that began since the caller
+/// looked keeps the conversation open, and the answer is `closed: false`.
+pub(crate) async fn close_if_idle(st: &AppState, id: &str) -> Result<Value, DispatchError> {
+    close_session_unless(st, id, true).await
+}
+
+async fn close_session_unless(st: &AppState, id: &str, keep_working: bool) -> Result<Value, DispatchError> {
     st.warm_lru.lock().await.retain(|warmed| warmed != id);
     let gate = gate_for_session(st, id).await;
     let (active, active_turn) = {
@@ -1072,30 +1129,43 @@ pub(crate) async fn close_session(st: &AppState, id: &str) -> Result<Value, Disp
         if session_is_deleted(st, id).await { return Ok(json!({"closed":true})); }
         let state = st.db.session_state(id).map_err(|e| derr("internal", &e.to_string(), StatusCode::INTERNAL_SERVER_ERROR))?;
         if state.as_deref() == Some("starting") { return Err(derr("conflict", "session is starting", StatusCode::CONFLICT)); }
+        if keep_working && st.active_turns.lock().await.contains_key(id) { return Ok(json!({"closed":false})); }
         let active_turn = st.active_turns.lock().await.remove(id);
         if let Some(turn) = active_turn.as_deref() {
             st.denied_turns.lock().await.remove(turn);
             let _ = st.db.update_turn_outcome(turn, "cancelled", Some("cancelled"));
         }
         let active = st.sessions.lock().await.remove(id);
-        let _ = st.db.update_session_state(id, "closed");
+        // A usage limit outlives the process: written over with `closed`, the
+        // conversation was never picked up when its window opened (24 December 2026).
+        if state.as_deref() != Some("limited") { let _ = st.db.update_session_state(id, "closed"); }
         if let Ok(summary) = st.db.session_event_summary(id) { st.emit("session.changed", summary).await; }
         remove_session_gate(st, id, &gate).await;
         (active, active_turn)
     };
+    let mut closed = Ok(());
     if let Some(session) = active {
         if active_turn.is_some() { let _ = session.adapter.cancel(&session.handle).await; }
-        let closed = session.adapter.close_session(&session.handle).await;
+        closed = session.adapter.close_session(&session.handle).await;
         // Retirement, a manual close and the idle sweep all pass here. Late rows
         // the provider wrote after its turn ended are closed with the handle, so
         // a closed conversation cannot keep a step in "Running now"
         // (11 December 2026). The rows are closed even when the provider close
         // itself failed.
         crate::turn_events::close_stale_steps(st, id).await;
-        closed.map_err(|e| derr("provider_error", &e.to_string(), StatusCode::BAD_GATEWAY))?;
+        crate::background_work::refresh(st, id).await;
     } else {
         crate::turn_events::close_stale_steps(st, id).await;
     }
+    // A turn this ended says so, like every other end: an assignment, a task or a group
+    // waiting for it stayed "running" for good (25 December 2026).
+    if let Some(turn) = active_turn {
+        crate::turn_events::expire_native_cards(st, id).await;
+        finish_turn_delivery(st, &turn, false).await;
+        st.emit("turn.cancelled", json!({"sessionId":id,"turnId":turn,"state":"cancelled"})).await;
+        team::after_turn(st, id, Some(turn), "turn.cancelled", None);
+    }
+    closed.map_err(|e| derr("provider_error", &e.to_string(), StatusCode::BAD_GATEWAY))?;
     Ok(json!({"closed":true}))
 }
 
@@ -1106,6 +1176,16 @@ pub(crate) async fn close_session(st: &AppState, id: &str) -> Result<Value, Disp
 /// conversation. The row keeps its provider session id, so the next prompt
 /// resumes it (`close_session` writes `closed`, which admission accepts).
 pub(crate) const SESSION_IDLE_LIMIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
+/// How long background work keeps an otherwise idle process (23 December 2026, the
+/// limit T3 Code uses). A forgotten dev server must not hold memory for days.
+pub(crate) const BACKGROUND_WORK_LIMIT: std::time::Duration = std::time::Duration::from_secs(4 * 60 * 60);
+
+/// Whether closing this conversation's process would end work it still owes.
+pub(crate) async fn holds_background_work(st: &AppState, id: &str) -> bool {
+    let Some(active) = st.sessions.lock().await.get(id).cloned() else { return false };
+    active.adapter.holds_background_work(&active.handle.session_id).await
+}
 
 /// How often the idle sweep runs. This one is a clock, not a poll of a writer:
 /// nothing tells the daemon that an idle period has elapsed.
@@ -1123,12 +1203,19 @@ pub(crate) async fn retire_idle_sessions(st: &AppState, limit: std::time::Durati
 /// row is certainly older, instead of racing the millisecond clock.
 pub(crate) async fn retire_idle_sessions_before(st: &AppState, cutoff: &str) {
     let Ok(ids) = st.db.session_ids_idle_before(cutoff) else { return };
+    let held_cutoff = (Utc::now() - chrono::Duration::from_std(BACKGROUND_WORK_LIMIT).unwrap_or_default()).to_rfc3339_opts(SecondsFormat::Millis, true);
+    let past_limit = st.db.session_ids_idle_before(&held_cutoff).unwrap_or_default();
     for id in ids {
         // A conversation with no live handle is already what this leaves behind.
         if !st.sessions.lock().await.contains_key(&id) { continue; }
         if st.active_turns.lock().await.contains_key(&id) { continue; }
         if team::session_busy(st, &id).await { continue; }
-        let _ = close_session(st, &id).await;
+        let held = holds_background_work(st, &id).await;
+        if held && !past_limit.contains(&id) { continue; }
+        let closed = close_if_idle(st, &id).await;
+        if held && !matches!(&closed, Ok(answer) if answer["closed"] == false) {
+            team::note(st, &id, "Work this employee left running in the background was stopped after four hours without a message. Ask for it again if you still need it.", json!({"kind":"background_released"})).await;
+        }
     }
 }
 
@@ -1138,7 +1225,10 @@ pub(crate) async fn idle_sweep_loop(st: AppState) {
     interval.tick().await;
     loop {
         tokio::select! {
-            _ = interval.tick() => retire_idle_sessions(&st, SESSION_IDLE_LIMIT).await,
+            _ = interval.tick() => {
+                retire_idle_sessions(&st, SESSION_IDLE_LIMIT).await;
+                crate::background_work::refresh_listed(&st).await;
+            }
             _ = st.stopping.notified() => break,
         }
     }
@@ -1231,7 +1321,7 @@ pub(crate) async fn session_warm(st: &AppState, p: Value) -> Result<Value, Dispa
     };
     if let Some(oldest) = evicted {
         if !team::session_busy(st, &oldest).await {
-            let _ = close_session(st, &oldest).await;
+            let _ = close_if_idle(st, &oldest).await;
         }
     }
     let state = st.clone();
@@ -1465,7 +1555,9 @@ pub(crate) async fn update_session_model(st: &AppState, p: Value) -> Result<Valu
     if let Some(active) = active_to_close { let _ = active.adapter.close_session(&active.handle).await; }
     st.emit("session.changed", updated.clone()).await;
     // A model or effort change invalidates a pending automatic retry.
-    retry::cancel_pending(st, sid, retry::DeclineReason::Superseded, false).await;
+    if retry::cancel_pending(st, sid, retry::DeclineReason::Superseded, false).await {
+        retry::work_stopped(st, sid, "retry_cancelled", "Its automatic retry was cancelled by a settings change.");
+    }
     Ok(json!({"session":updated,"modelChanged":model_changed,"contextKept":model_changed && keeps_session}))
 }
 

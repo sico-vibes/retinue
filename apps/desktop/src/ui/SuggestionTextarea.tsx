@@ -16,6 +16,7 @@ export function SuggestionTextarea({ suggestion, dismissSuggestion, onAcceptSugg
   }, [props.value, suggestion, dismissSuggestion])
 
   return <textarea
+    dir="auto"
     {...props}
     placeholder={ghost ?? props.placeholder}
     aria-description={ghost ? `Suggested next message: ${ghost} Press Tab or Right Arrow to insert, or Escape to dismiss.` : props['aria-description']}

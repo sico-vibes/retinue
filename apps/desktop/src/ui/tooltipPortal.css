@@ -15,7 +15,7 @@
   opacity: 0;
   visibility: hidden;
   transform: none;
-  transition: opacity 120ms ease, visibility 0s linear 120ms;
+  transition: opacity var(--t-fast) var(--ease-out), visibility var(--t-instant) linear 120ms;
 }
 
 /* Never wider than the window (the companion window is small). The Tip bubble
@@ -35,7 +35,7 @@
 .help-tip-bubble.tip-portal[data-open="true"] {
   opacity: 1;
   visibility: visible;
-  transition: opacity 120ms ease;
+  transition: opacity var(--t-fast) var(--ease-out);
 }
 
 @media (prefers-reduced-motion: reduce) {

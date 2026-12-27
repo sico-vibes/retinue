@@ -1,0 +1,87 @@
+name: Bug report
+description: Something in Retinue does not work as described in the documentation.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for taking the time to report a bug. Please do not include passwords, API keys, or private conversation text. For a security problem, do not use this form: see SECURITY.md.
+  - type: input
+    id: version
+    attributes:
+      label: Retinue version
+      description: Shown under Settings › About.
+      placeholder: "0.3.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows (installer)
+        - Linux (AppImage)
+        - Linux (deb)
+        - Linux (rpm)
+        - Run from source (npm run desktop:dev)
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Operating system and version
+      placeholder: "Windows 11 24H2, or Ubuntu 24.04"
+    validations:
+      required: true
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Coding agent involved
+      description: Choose the one the problem happened in, or "None".
+      options:
+        - Claude Code
+        - Codex
+        - OpenCode
+        - Antigravity
+        - Grok Build
+        - None or not sure
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Numbered steps, starting from a fresh start of Retinue if you can.
+      placeholder: |
+        1. Open ...
+        2. Choose ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead
+      description: Include the exact message shown, if there was one.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics (optional)
+      description: |
+        Settings › Health check › Export diagnostics saves a file. Read what it contains before you attach it. It can include file paths and log lines. Attach it only if you are comfortable sharing those, or describe the problem without it.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you submit
+      options:
+        - label: I searched the existing issues for this problem.
+          required: true
+        - label: I removed passwords, API keys and private text from what I pasted.
+          required: true

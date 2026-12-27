@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Keys } from './Keys'
-import { X } from 'lucide-react'
+import { Search, X } from 'lucide-react'
 import { BlobCanvas } from '../blob/BlobCanvas'
 import { agentLook } from '../blob/look'
 import type { Agent } from '../types'
 import { rpc } from '../tauri'
 import { agentColorHex } from './agentColor'
+import { CommandKeys, CommandTabs, type CommandTabsProps } from './CommandSurface'
 import { useDialogAccessibility } from './dialogFocus'
 import { friendlyErrorText } from './errorCopy'
 import { shortcutRows } from './experiments'
@@ -21,10 +22,10 @@ export function highlightMatch(text: string, query: string): ReactNode {
   const end = index + query.trim().length
   return <>{text.slice(0, index)}<mark>{text.slice(index, end)}</mark>{text.slice(end)}</>
 }
-export function MessageSearch({ agents, currentSessionId = null, onChoose, onClose }: { agents: Agent[]; currentSessionId?: string | null; onChoose: (result: MessageSearchResult) => void; onClose: () => void }) {
+export function MessageSearch({ agents, currentSessionId = null, initialQuery = '', tabs, onChoose, onClose }: { agents: Agent[]; initialQuery?: string; tabs?: CommandTabsProps; currentSessionId?: string | null; onChoose: (result: MessageSearchResult) => void; onClose: () => void }) {
   const Noun = useEntityNoun({ capital: true })
   const { ref, close } = useDialogAccessibility(onClose)
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(initialQuery)
   const [results, setResults] = useState<MessageSearchResult[]>([])
   const [truncated, setTruncated] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -42,22 +43,26 @@ export function MessageSearch({ agents, currentSessionId = null, onChoose, onClo
     }, 150)
     return () => { active = false; window.clearTimeout(timer) }
   }, [query, scopeId])
-  return <div className="sheet-backdrop quick-switcher-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) close() }}><section className="quick-switcher" ref={ref} role="dialog" aria-modal="true" aria-label="Search messages">
-    <label className="quick-switcher-search"><input data-dialog-initial-focus aria-label="Search message text" aria-controls="message-search-results" aria-activedescendant={results.length ? `message-search-${activeIndex}` : undefined} value={query} maxLength={200} placeholder={scopeId ? 'Search this conversation' : 'Search all conversations'} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && results.length) { e.preventDefault(); setActiveIndex((activeIndex + (e.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length) } if (e.key === 'Enter' && results[activeIndex]) { e.preventDefault(); onChoose(results[activeIndex]); close() } }} /><button type="button" className="icon-button" aria-label="Close search" onClick={close}><X size={16} /></button></label>
+  return <div className="sheet-backdrop quick-switcher-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) close() }}><section className="quick-switcher command-surface" ref={ref} role="dialog" aria-modal="true" aria-label="Search messages">
+    <label className="quick-switcher-search"><Search size={17} aria-hidden="true" /><input data-dialog-initial-focus aria-label="Search message text" aria-controls="message-search-results" aria-activedescendant={results.length ? `message-search-${activeIndex}` : undefined} value={query} maxLength={200} placeholder={scopeId ? 'Search this conversation' : 'Search all conversations'} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && results.length) { e.preventDefault(); setActiveIndex((activeIndex + (e.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length) } if (e.key === 'Enter' && results[activeIndex]) { e.preventDefault(); onChoose(results[activeIndex]); close() } }} /></label>
+    <CommandTabs at="messages" query={query} tabs={tabs} />
     {currentSessionId && <div className="message-search-scope" role="radiogroup" aria-label="Where to search">
       <button type="button" role="radio" aria-checked={!here} className={!here ? 'active' : ''} onClick={() => setHere(false)}>All conversations</button>
       <button type="button" role="radio" aria-checked={here} className={here ? 'active' : ''} onClick={() => setHere(true)}>This conversation</button>
     </div>}
     <div id="message-search-results" className="quick-switcher-results" role="listbox" aria-label="Matching messages">{results.map((result, i) => {
       const agent = agents.find((a) => a.id === result.blobId) ?? result.blob
-      return <button type="button" role="option" aria-selected={activeIndex === i} id={`message-search-${i}`} key={result.messageId} className={`menu-item message-search-result ${activeIndex === i ? 'active' : ''}`} onMouseMove={() => setActiveIndex(i)} onClick={() => { onChoose(result); close() }}>{agent && <BlobCanvas decorative color={agentColorHex(agent.color)} size={28} mood="idle" look={agentLook(agent)} label={agent.name} />}<span className="quick-switcher-copy"><strong>{agent?.name ?? Noun} · {result.title}</strong><small>{highlightMatch(result.snippet, query)}</small><time dateTime={result.createdAt}>{new Date(result.createdAt).toLocaleString()} · {result.role}</time></span></button>
-    })}</div><p className="quick-switcher-empty" role="status">{error ?? (loading ? 'Searching…' : !query.trim() ? 'Search saved message text.' : !results.length ? 'No matching messages.' : truncated ? `The ${results.length} newest matches. Add words to narrow it.` : `${results.length} matching messages`)}</p>
+      return <button type="button" role="option" aria-selected={activeIndex === i} id={`message-search-${i}`} key={result.messageId} className={`menu-item quick-switcher-item message-search-result ${activeIndex === i ? 'active' : ''}`} onMouseMove={() => setActiveIndex(i)} onClick={() => { onChoose(result); close() }}>{agent && <BlobCanvas decorative color={agentColorHex(agent.color)} size={28} mood="idle" look={agentLook(agent)} label={agent.name} />}<span className="quick-switcher-copy"><strong>{agent?.name ?? Noun} · {result.title}</strong><small>{highlightMatch(result.snippet, query)}</small><time dateTime={result.createdAt}>{new Date(result.createdAt).toLocaleString()} · {result.role}</time></span></button>
+    })}</div>{!results.length && <p className="quick-switcher-empty" role={error ? 'alert' : 'status'}>{error ?? (loading ? 'Searching…' : !query.trim() ? 'Search saved message text.' : `Nothing found for "${query.trim()}".`)}</p>}
+    <CommandKeys>{results.length ? truncated ? `The ${results.length} newest matches. Add words to narrow it.` : `${results.length} ${results.length === 1 ? 'message' : 'messages'}` : null}</CommandKeys>
   </section></div>
 }
 
+const SHORTCUT_GROUPS = ['Go to', 'Write', 'Answer', 'Window'] as const
 export function ShortcutSheet({ speechEnabled, bindings, sendShortcut, onClose }: { speechEnabled: boolean; bindings?: ShortcutBindings; sendShortcut?: SendShortcut; onClose: () => void }) {
   const { ref, close } = useDialogAccessibility(onClose)
-  return <div className="sheet-backdrop quick-switcher-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) close() }}><section ref={ref} className="quick-switcher shortcut-sheet" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts"><header><h2>Keyboard shortcuts</h2><button type="button" className="icon-button" data-dialog-initial-focus aria-label="Close keyboard shortcuts" onClick={close}><X size={16} /></button></header><dl>{shortcutRows(speechEnabled, bindings, sendShortcut).map(([keys, label]) => <div key={keys}><dt><Keys keys={keys} /></dt><dd>{label}</dd></div>)}</dl></section></div>
+  const rows = shortcutRows(speechEnabled, bindings, sendShortcut)
+  return <div className="sheet-backdrop quick-switcher-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) close() }}><section ref={ref} className="quick-switcher shortcut-sheet" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts"><header><h2>Keyboard shortcuts</h2><button type="button" className="icon-button" data-dialog-initial-focus aria-label="Close keyboard shortcuts" onClick={close}><X size={16} /></button></header><div className="shortcut-groups">{SHORTCUT_GROUPS.map((group) => <section key={group}><h3>{group}</h3><dl>{rows.filter((row) => row[2] === group).map(([keys, label]) => <div key={label}><dt><Keys keys={keys} /></dt><dd>{label}</dd></div>)}</dl></section>)}</div></section></div>
 }
 
 export type UndoToast = { id: string; text: string; deadline: number; undo: () => Promise<void> }
@@ -89,7 +94,7 @@ export function UndoToasts({ toasts, onRemove, onError }: { toasts: UndoToast[];
     }, Math.max(0, Math.min(...active.map(effectiveDeadline)) - Date.now()))
     return () => window.clearTimeout(timer)
   }, [toasts, paused, onRemove])
-  return <div className="undo-toasts" aria-label="Recent actions">{toasts.map((toast) => <div className="undo-toast" role="status" key={toast.id} tabIndex={0}
+  return <div className="undo-toasts" role="region" aria-label="Recent actions">{toasts.map((toast) => <div className="undo-toast" role="status" key={toast.id} tabIndex={0}
     onMouseEnter={() => pause(toast.id)} onMouseLeave={() => resume(toast.id)}
     onFocus={() => pause(toast.id)} onBlur={() => resume(toast.id)}
     onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); dismiss(toast.id) } }}>

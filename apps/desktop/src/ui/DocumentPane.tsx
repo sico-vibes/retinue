@@ -6,6 +6,7 @@ import { LazyMediaPreview as MediaPreview } from './LazyMedia'
 import { SafeMarkdown, parseMarkdownBlocks } from './SafeMarkdown'
 import { closeDocument, registerDocumentPanel, type OpenDocument } from './documentStore'
 import './documentPane.css'
+import { scrollMotion } from './reducedMotion'
 
 const markdownFile = /\.(md|markdown)$/i
 
@@ -49,7 +50,7 @@ export function DocumentPane({ doc, expanded, onToggleExpanded, onOpenLink }: { 
     const scroller = body.current
     const target = scroller?.querySelectorAll<HTMLElement>('.safe-markdown > h2, .safe-markdown > h3, .safe-markdown > h4, .safe-markdown > h5')[index]
     // Scroll only the document; scrollIntoView would also shift the window's own layout.
-    if (scroller && target) scroller.scrollTo({ top: scroller.scrollTop + target.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 12, behavior: 'smooth' })
+    if (scroller && target) scroller.scrollTo({ top: scroller.scrollTop + target.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 12, behavior: scrollMotion() })
   }
   const reveal = () => void revealInExplorer(reply?.relativePath ?? doc.path, scope?.projectPath ?? null).catch(() => undefined)
   const name = doc.path.split(/[\\/]/).pop() || doc.path

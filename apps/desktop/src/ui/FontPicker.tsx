@@ -4,6 +4,7 @@ import { cssFontFamily, FONT_CATALOGUE } from './fonts'
 import { fontList, searchFonts, type FontListEntry } from './fontList'
 import { loadSystemFonts, type SystemFontResult } from './systemFonts'
 import { SettingsRow } from './SettingsParts'
+import type { SettingKey } from './settingsIndex'
 import './appearancePage.css'
 
 const PAGE = 80
@@ -13,6 +14,7 @@ type SystemState = { status: 'idle' | 'loading' | 'ready' | 'unavailable'; famil
 
 export type FontPickerProps = {
   kind: 'ui' | 'mono' | 'heading'
+  settingKey?: SettingKey
   label: string
   hint?: ReactNode
   value: string
@@ -32,7 +34,7 @@ export type FontPickerProps = {
  * Arrow keys, Enter, Escape and typing all work from the search field; closing
  * returns focus to the row's trigger.
  */
-export function FontPicker({ kind, label, hint, value, open, onOpenChange, onPick, defaultDetail, load = loadSystemFonts }: FontPickerProps) {
+export function FontPicker({ kind, settingKey, label, hint, value, open, onOpenChange, onPick, defaultDetail, load = loadSystemFonts }: FontPickerProps) {
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
   const [limit, setLimit] = useState(PAGE)
@@ -121,11 +123,11 @@ export function FontPicker({ kind, label, hint, value, open, onOpenChange, onPic
     if (event.key === 'Enter') { event.preventDefault(); choose(options[active]); }
   }
 
-  const current = value ? FONT_CATALOGUE.find((font) => font.id === value)?.label ?? value : 'default'
+  const current = value ? FONT_CATALOGUE.find((font) => font.id === value)?.label ?? value : 'Default'
   const noun = label.replace(/ font$/i, '').toLocaleLowerCase()
   const empty = !bundled.length && !installed.length && Boolean(query.trim()) && system.status !== 'loading'
   return <>
-    <SettingsRow label={label} hint={hint} detail={value ? undefined : defaultDetail}>
+    <SettingsRow settingKey={settingKey} label={label} hint={hint} detail={value ? undefined : defaultDetail}>
       <button ref={trigger} type="button" className="font-toggle" aria-expanded={open} aria-haspopup="listbox" aria-controls={open ? listId : undefined} aria-label={`${label}: ${current}`} onClick={() => open ? close(true) : onOpenChange(true)}>
         <span className="font-toggle-label">{current}</span><ChevronDown size={14} aria-hidden="true" />
       </button>
@@ -147,7 +149,7 @@ export function FontPicker({ kind, label, hint, value, open, onOpenChange, onPic
               {index === 1 + bundled.length && shownInstalled.length > 0 && <div className="font-group-label" role="presentation">Installed fonts</div>}
               <button id={optionId(index)} data-font-index={index} type="button" role="option" tabIndex={-1} aria-selected={selected} className={`font-row${index === active ? ' active' : ''}${selected ? ' selected' : ''}`} onMouseDown={(event) => event.preventDefault()} onMouseMove={() => setActive(index)} onClick={() => choose(option)}>
                 <span className="font-row-check" aria-hidden="true">{selected && <Check size={14} />}</span>
-                <span className="font-row-name" style={entry && !entry.symbol ? { fontFamily: `${cssFontFamily(entry.family)}, var(--font-ui)` } : undefined}>{option.isDefault ? 'default' : entry?.label}</span>
+                <span className="font-row-name" style={entry && !entry.symbol ? { fontFamily: `${cssFontFamily(entry.family)}, var(--font-ui)` } : undefined}>{option.isDefault ? 'Default' : entry?.label}</span>
                 {entry?.symbol && <span className="font-row-sample" aria-hidden="true" style={{ fontFamily: cssFontFamily(entry.family) }}>ABC</span>}
                 {option.isDefault && <span className="font-row-detail">{defaultDetail}</span>}
               </button>

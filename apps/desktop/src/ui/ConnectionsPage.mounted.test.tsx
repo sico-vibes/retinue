@@ -11,6 +11,10 @@ vi.mock('../tauri', () => ({
   listenForDaemonEvents: async () => () => undefined,
 }))
 
+// "Access reset" is a passing note now, not a line that pushes the page (B-15).
+const toast = vi.fn()
+vi.mock('./parts', async (original) => ({ ...await original<typeof import('./parts')>(), toast: (...args: unknown[]) => toast(...args) }))
+
 const { ConnectionsPage, normalizeExternalStatus, normalizeExternalUsage, usedAgo } = await import('./ConnectionsPage')
 const { clientLabel, outsideSender } = await import('./messageOrigin')
 
@@ -61,6 +65,8 @@ describe('Retinue MCP settings', () => {
     })
     const view = await mount(<ConnectionsPage connected />)
     expect(view.textContent).toContain('5 calls in the last 30 days')
+    // The figures wait behind the one line (C-10 puts the list of calls first).
+    await act(async () => { [...view.querySelectorAll<HTMLButtonElement>('.settings-fold-head')].find((head) => head.textContent?.includes('5 calls'))!.click() })
     expect(view.textContent).toContain('wait_for_turn')
     expect(view.textContent).toContain('This summary is never uploaded')
   })
@@ -114,7 +120,7 @@ describe('Retinue MCP settings', () => {
     const reset = [...view.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Reset access')!
     await act(async () => { reset.click() }); await settle()
     expect(rpc).toHaveBeenCalledWith('external.rotate', {})
-    expect(view.textContent).toContain('Access reset')
+    expect(toast.mock.calls.flat().join(' ')).toContain('Access reset')
     await act(async () => { view.querySelector<HTMLButtonElement>('[role="switch"]')!.click() }); await settle()
     expect(rpc).toHaveBeenCalledWith('external.disable', {})
     expect(view.querySelector('[role="switch"]')!.getAttribute('aria-checked')).toBe('false')

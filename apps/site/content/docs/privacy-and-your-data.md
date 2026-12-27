@@ -13,7 +13,7 @@ Retinue is built to keep your work on your computer. This page explains what it 
 
 - Your employees, projects and conversations are stored locally.
 - Your coding agents keep their own sign-ins. Retinue does not copy them.
-- Backups are files you create and keep yourself, from Settings, then System, then Backup.
+- Backups are files you create and keep yourself, from **Settings › Backup**.
 
 ## What Retinue never writes down
 

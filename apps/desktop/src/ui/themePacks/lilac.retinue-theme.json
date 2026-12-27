@@ -23,7 +23,7 @@
       "line-strong": "#e8deff26",
       "text-1": "#efeaf8",
       "text-2": "#aea6c2",
-      "text-3": "#9289a8",
+      "text-3": "#9b93b0",
       "accent": "#b69cff"
     },
     "light": {
@@ -42,8 +42,8 @@
       "line-strong": "#2a1a5a2e",
       "text-1": "#1e1530",
       "text-2": "#4c4366",
-      "text-3": "#625879",
-      "accent": "#7c5cff"
+      "text-3": "#605677",
+      "accent": "#6842ff"
     }
   },
   "defaults": {

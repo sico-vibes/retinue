@@ -133,3 +133,27 @@ async fn an_agent_without_a_retinue_mode_gets_the_instructions_in_its_first_mess
     assert_eq!(seen[1], "fixture prompt:second", "the instructions go once per session");
     adapter.close_session(&handle).await.unwrap();
 }
+
+/// 25 December 2026 (R1-10): the owner was told "OpenCode process exited unexpectedly" when
+/// Grok Build or Antigravity crashed, with no exit code.
+#[tokio::test]
+async fn a_crash_names_its_own_agent_and_exit_code() {
+    for (provider, name) in [("grok", "Grok Build"), ("opencode", "OpenCode")] {
+        let (adapter, handle, mut events) = open(provider, "crash", &format!("crash-named-{provider}")).await;
+        let turn = prompt(&adapter, &handle, "crash");
+        let message = loop {
+            match tokio::time::timeout(EVENT_TIMEOUT, events.recv()).await.expect("the crash is reported") {
+                Some(AgentEvent::Error { message }) => break message,
+                Some(_) => {}
+                None => panic!("the stream closed without an error"),
+            }
+        };
+        assert_eq!(message, format!("{name} process exited unexpectedly (exit code 23)"));
+        assert_eq!(retinue_agent_core::recovery::provider_recovery(&serde_json::json!({"message":message})), Some(retinue_agent_core::RecoveryHintKind::Overloaded), "the crash is still tried again");
+        // The stream owns the ending. A second answer without the crash in it could be read
+        // first and end the turn with no retry.
+        let answer = turn.await.expect("the prompt call returns");
+        assert!(matches!(&answer, Err(retinue_agent_core::AdapterError::TurnErrorReported(reported)) if *reported == message), "{answer:?}");
+        let _ = adapter.close_session(&handle).await;
+    }
+}

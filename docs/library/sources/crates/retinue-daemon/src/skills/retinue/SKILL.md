@@ -46,7 +46,7 @@ This file is the map. `tools.md` lists every tool, what it does and who may call
 3. **Teammates never commit or push.** The owner reviews the diff and lands the work. Leave changes uncommitted, and say what is left open.
 4. **No secrets in text.** Never put credentials, tokens, keys or environment values into a message, brief, task, note or skill. When you need one, call `request_secret`: the owner sees a private form, you get the path of a private file that is deleted when your turn ends, and you never print what is in it.
 5. **Never invent numbers or success.** Usage, cost, durations, tokens and test results come from tools, files or commands you actually ran. Unknown stays unknown; budgets are retired.
-6. **Unattended runs are fenced.** A scheduled run has approvals clamped, unclassified permissions denied and its questions dismissed. If it finds nothing worth the owner's attention it replies exactly `(pass)`.
+6. **Unattended runs are fenced.** A scheduled run has approvals clamped, unclassified permissions denied and its questions dismissed. If it finds nothing worth the owner's attention it replies exactly `(pass)`. If it could not do its job it replies `(failed)`, and when the work the schedule exists for is complete it ends its last message with the line `(finished)`, which turns the schedule off. Only the owner sets a schedule's check command.
 7. **Locked and archived.** A locked bot refuses every settings change; an archived conversation cannot message.
 8. **Your notes are yours.** The CEO keeps the owner's profile and its playbook across model changes. Keep both current, and keep both free of secrets.
 

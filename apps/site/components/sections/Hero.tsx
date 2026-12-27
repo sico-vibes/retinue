@@ -5,7 +5,6 @@ import ShinyText from '@/components/bits/ShinyText'
 import { WhenVisible } from '@/components/motion'
 import { useTheme } from '@/components/theme'
 import { Art, Button, Container, DownloadButton, Frame, Reveal } from '@/components/ui'
-import { site } from '@/content/site'
 
 export function Hero() {
   const theme = useTheme()
@@ -17,7 +16,7 @@ export function Hero() {
       <Reveal>
         <a href="/changelog/" className="eyebrow inline-flex items-center gap-2 rounded-full border border-line bg-bg/60 px-3 py-1.5 backdrop-blur transition hover:border-line-strong">
           <i className="size-1.5 rounded-full bg-ok" />
-          <ShinyText text={`New in ${site.version}: work on your other machines`} speed={3} color={theme === 'dark' ? '#8b8b94' : '#6b6b73'} shineColor={theme === 'dark' ? '#ffffff' : '#0b0b0c'} />
+          <ShinyText text="New: work on your other machines" speed={3} color={theme === 'dark' ? '#8b8b94' : '#6b6b73'} shineColor={theme === 'dark' ? '#ffffff' : '#0b0b0c'} />
         </a>
       </Reveal>
       <h1 className="display mx-auto mt-6 max-w-[920px] text-[clamp(48px,6.6vw,100px)] text-ink">

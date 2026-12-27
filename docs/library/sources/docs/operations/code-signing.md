@@ -2,7 +2,7 @@
 
 > **What this is:** How Retinue's Windows installer gets an Authenticode signature for free through SignPath Foundation, what the owner sets up once, and how a signed release is made.
 > **Status:** current. The workflow and policy are in place; the SignPath application and setup are the owner's to do.
-> **Last updated:** 2026-11-19
+> **Last updated:** 2026-12-26
 
 The other free channels, winget and the Microsoft Store, are in [distribution.md](distribution.md).
 
@@ -16,7 +16,7 @@ The certificate is issued to **SignPath Foundation**, so Windows shows that name
 
 - **The MIT [LICENSE](../../LICENSE)**, since SignPath requires an OSI licence.
 - **A "Code signing policy" section in the [README](../../README.md)** with SignPath's required sentence, the team roles and the privacy link.
-- **The website footer** carries the same sentence and links: `apps/website/components/ui/Footer.tsx`, `apps/website/content/site.ts`.
+- **The same sentence in the website's footer**, on every page of `apps/site`, with links to SignPath and to the policy (`components/sections/Footer.tsx`; the addresses are `signing` in `content/site.ts`). It shows once the site is published again.
 - **[PRIVACY.md](../../PRIVACY.md)**, which lists everything the app connects to.
 - **[`.github/workflows/release.yml`](../../.github/workflows/release.yml)** (run by hand: Actions, Release build, Run workflow), on a GitHub-hosted runner:
   1. Builds the daemon, the hook and the app, without bundling.

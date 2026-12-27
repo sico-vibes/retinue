@@ -1,39 +1,41 @@
 # Backup, updates and troubleshooting
 
 > **What this is:** move Retinue to another computer, keep it updated, and get out of the common failures without losing work.
-> **Status:** current for the content as written for v0.1.0-beta.35; not re-checked for `main` on 22 October 2026 (the task board is covered in the tasks guide)
-> **Last updated:** 2026-10-22
+> **Status:** current for 0.3.1 and `main` on 24 December 2026. The update timings were checked against `apps/desktop/src-tauri/src/updates.rs` on this date. The backup steps are from the 22 October 2026 text and were not re-run in this pass.
+> **Last updated:** 2026-12-24
 
 ## Before you start
 
 Backups are local files you choose. They are not uploaded anywhere. Updates come from the Retinue release page; the app checks, downloads and installs them, but never without your confirmation. Diagnostics are a local file you choose to save.
 
-Neither a backup nor a diagnostics export contains coding-agent passwords or sign-ins. A backup can contain bot instructions, memory and settings, so treat it as private.
+Neither a backup nor a diagnostics export contains coding-agent passwords or sign-ins. A backup can contain employee instructions, memory and settings, so treat it as private.
 
 ## Back up
 
 1. Open **Settings › Backup**.
-2. Choose what to include: bots are always included; memory notes, skills, automations and app settings are optional.
+2. Choose what to include: employees are always included; memory notes, skills, automations and app settings are optional.
 3. Choose a file path in the save dialog.
 4. Save. Retinue writes the file in one go, so a failed save does not leave half a backup.
 
-Coding-agent sign-ins and environment values are not included. Full access is restored as Ask first; only one leader flag is kept; a bot whose coding agent is not installed is skipped with a warning.
+Coding-agent sign-ins and environment values are not included. Full access is restored as Ask first; only one leader flag is kept; an employee whose coding agent is not installed is skipped with a warning.
 
 ### Restore
 
 1. Choose **Restore a backup** and select the file.
 2. Retinue checks the file and shows a preview: what it will restore, what clashes and what it will skip.
-3. Resolve clashes. A bot that already exists can be renamed, replaced or skipped; a skill can be replaced or skipped; identical notes and settings are detected.
+3. Resolve clashes. An employee that already exists can be renamed, replaced or skipped; a skill can be replaced or skipped; identical notes and settings are detected.
 4. Import. Retinue applies the selected parts and tells you what it imported.
 
 A damaged or edited file is refused with "The backup file is damaged or was edited." A backup from a newer Retinue may be refused as unsupported.
 
 ## Update
 
-Retinue checks about 15 seconds after start and then every 6 hours when automatic checks are on. **Check now** works regardless. A found update shows a badge and a banner; it never installs itself.
+Retinue first checks about 30 seconds after start, then every four hours, when automatic checks are on (`apps/desktop/src-tauri/src/updates.rs`, `FIRST_CHECK_DELAY` and `CHECK_INTERVAL`). **Check now** works regardless. A found update shows a badge and a banner; it never installs itself.
 
 - **Channel:** beta is the default while only betas exist; stable offers finished releases only.
-- **Install:** the download shows progress, then the installer runs with a progress bar and relaunches Retinue. If a turn is running or waiting for approval, Retinue warns first and requires confirmation, because running turns end when the app closes.
+- **Install on Windows:** the download shows progress, then the installer runs with a progress bar and relaunches Retinue. If a turn is running or waiting for approval, Retinue warns first and requires confirmation, because running turns end when the app closes.
+- **Install on Linux:** Retinue puts the new version in place and goes on running. When it says "Installed. Quit and open Retinue again.", do that; closing the window to the tray is not enough.
+- **Coding agents:** when Retinue keeps its own copy of a coding agent, a new version is started once before it replaces the old one. If it does not start, it is removed and the version you have stays. No earlier version is kept.
 - **Verification:** Retinue checks the update's signature before installing it. That is separate from Windows publisher signing, so a first manual install may still show SmartScreen.
 - **No downgrade:** Retinue never offers an older version.
 
@@ -49,7 +51,7 @@ Before restarting, export diagnostics if you need to report the problem. Retinue
 
 ### A coding agent is missing or signed out
 
-Open Settings › Agents. The card names the program, its version and whether it looks signed in. Install the tool, confirm it runs in a new terminal, then **Scan again**. A tool installed after Retinue started is not found until the scan runs.
+Open Settings › Coding agents. The card names the program, its version and whether it looks signed in. Install the tool, confirm it runs in a new terminal, then **Scan again**. A tool installed after Retinue started is not found until the scan runs.
 
 ### Turns fail immediately
 
@@ -61,13 +63,13 @@ Check the network and the release channel. A signature failure is not retried by
 
 ### Export diagnostics
 
-Settings › General has **Export diagnostics**. The preview lists what the file will contain; the export saves it through a normal save dialog. It includes the logs and app state needed to diagnose a problem, and never coding-agent passwords or sign-ins. Diagnostics are never available to a remote device.
+**Settings › Health check**, under **Support**, has **Export diagnostics**. The preview lists what the file will contain; the export saves it through a normal save dialog. It includes the logs and app state needed to diagnose a problem, and never coding-agent passwords or sign-ins. Diagnostics are never available to a remote device.
 
 Support may ask for more detailed logs; that is a separate troubleshooting step and is not needed for normal use.
 
 ### A backup will not import
 
-Check that the file is the single backup Retinue wrote, not a renamed archive. A damage check failure means the file changed after export. A newer format needs a newer Retinue. If a bot's coding agent is not installed, the preview warns and skips that bot rather than failing the whole import.
+Check that the file is the single backup Retinue wrote, not a renamed archive. A damage check failure means the file changed after export. A newer format needs a newer Retinue. If an employee's coding agent is not installed, the preview warns and skips that employee rather than failing the whole import.
 
 ## Check the result
 
@@ -75,7 +77,7 @@ Check that the file is the single backup Retinue wrote, not a renamed archive. A
 - The restore preview lists what will change before anything is applied.
 - The app shows the version it is running in Settings › Updates.
 - Diagnostics export produces a file and leaves Retinue running.
-- After a restore, the bots, notes and settings you selected are present, and no coding-agent sign-in was copied.
+- After a restore, the employees, notes and settings you selected are present, and no coding-agent sign-in was copied.
 
 ## If you are still stuck
 

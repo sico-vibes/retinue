@@ -8,6 +8,11 @@ export type ApprovalMode = 'ask' | 'accept_edits' | 'auto' | 'bypass'
 
 export type JsonRecord = Record<string, unknown>
 
+export interface ContextCategory { name: string; kind: 'used' | 'buffer' | 'free'; tokens: number }
+
+/** What a conversation still runs beside its turns, as its coding agent reports it. */
+export interface BackgroundWork { id: string; kind: 'command' | 'agent' | 'workflow' | 'other'; title: string; startedAt: string }
+
 export interface Snapshot extends JsonRecord {
   snapshotVersion?: number
   sequence?: number
@@ -27,6 +32,8 @@ export interface Snapshot extends JsonRecord {
   deletedSessionIds?: string[]
   /** Queued prompts per session, kept current by `queue.changed` and `session.queue.list`. */
   queues?: Record<string, PromptQueueState>
+  /** Background work per conversation, kept current by `session.background.changed`. */
+  background?: Record<string, BackgroundWork[]>
   /** Scheduled automations, kept current by `automation.*` events. */
   automations?: Automation[]
   /** Remote-mode host status. Populated by the web preview fixture today; the daemon will own it later. */
@@ -131,13 +138,17 @@ export interface Automation extends JsonRecord {
   nextRunAt?: string | null
   lastRunAt?: string | null
   consecutiveFailures?: number
-  pauseReason?: 'user' | 'auto_failures' | 'needs_approval' | null
+  pauseReason?: 'user' | 'auto_failures' | 'needs_approval' | 'ended' | 'finished' | null
   running?: boolean
   lastRun?: AutomationRun | null
   /** Skip a run when the project has not changed since the last good one (wave 2). */
   skipUnchanged?: boolean
   /** Stop a run and ask once its reported cost reaches this many dollars ("2.50"); null is off. A check-in, not a budget. */
   spendCheckUsd?: string | null
+  /** When a repeating schedule switches itself off. */
+  endsAt?: string | null
+  /** The owner's command that decides whether a run has any work. */
+  checkCommand?: string | null
   authorisedBy?: 'owner' | 'bot' | null
   authorisedMessageId?: string | null
   approvedAt?: string | null
@@ -382,6 +393,8 @@ export interface Session extends JsonRecord {
   model?: string
   modelLock?: SessionModelLock | null
   link?: SessionLink | null
+  /** A restart cut its work off and nothing has continued it yet (23 December 2026). */
+  interrupted?: boolean
   /** When its usage limit resets, while it is waiting for one. */
   limitedUntil?: string | null
   /** Whether this conversation continues on its own when its usage limit resets. Present only when the daemon keeps it per conversation. */
@@ -405,6 +418,8 @@ export interface Session extends JsonRecord {
   /** Model identity associated with the last provider-reported context measurement. */
   contextModel?: string | null
   contextEstimated?: boolean
+  /** What fills the window, by the provider's own names; belongs to the measurement it came with (Claude Code only today). */
+  contextCategories?: ContextCategory[] | null
   files?: JsonRecord[]
   usage?: JsonRecord[]
   /** Wave 13: a lazy snapshot sent only the last messages; `session.get` loads the rest. */
@@ -422,6 +437,8 @@ export interface PermissionRequest extends JsonRecord {
   description?: string
   tool?: string
   command?: string
+  /** The lines a waiting edit takes away and adds, for a paired phone. */
+  change?: string | null
   choices?: string[]
   kind?: 'question' | 'proposal' | string | null
   questions?: UserQuestion[] | null
@@ -485,14 +502,6 @@ export const labelize = (value: unknown, fallback = 'Unknown') => {
   return value.replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
 }
 
-export const providerColor = (provider = '') => {
-  const normalized = provider.toLowerCase()
-  if (normalized.includes('claude')) return '#f38c6f'
-  if (normalized.includes('codex')) return '#82aaff'
-  if (normalized.includes('opencode')) return '#bf9cff'
-  return '#89d6b3'
-}
-
 export function eventSessionId(event: DaemonEvent) {
   const payload = event.payload ?? {}
   return typeof payload.sessionId === 'string' ? payload.sessionId : undefined
@@ -548,7 +557,9 @@ export function applyEvent(snapshot: Snapshot, event: DaemonEvent): Snapshot {
     const row = quota.snapshot && typeof quota.snapshot === 'object'
       ? { ...quota, provider }
       : { provider, runtimeId: quota.runtimeId, snapshot: quota, fetchedAt: quota.fetchedAt, lastAttemptAt: quota.fetchedAt, failureCount: 0, retryAfter: null, lastError: null }
-    const quotas = [...(snapshot.quotas ?? []).filter((item) => item.provider !== provider), row]
+    // One event per account: another account of the same coding agent keeps its own row.
+    const accountOf = (item: object) => { const id = (item as { accountId?: unknown }).accountId; return typeof id === 'string' ? id : '' }
+    const quotas = [...(snapshot.quotas ?? []).filter((item) => item.provider !== provider || accountOf(item) !== accountOf(row)), row]
     return { ...snapshot, sequence, quotas }
   }
 
@@ -575,13 +586,19 @@ export function applyEvent(snapshot: Snapshot, event: DaemonEvent): Snapshot {
     return {
       ...snapshot,
       sequence,
-      sessions: sessions.map((session) => session.id === sessionId ? { ...session, contextUsed, contextSize, contextModel, contextEstimated } : session),
+      sessions: sessions.map((session) => session.id === sessionId ? { ...session, contextUsed, contextSize, contextModel, contextEstimated, contextCategories: Array.isArray(payload.contextCategories) ? payload.contextCategories as ContextCategory[] : null } : session),
     }
+  }
+
+  if (event.type === 'session.background.changed') {
+    if (!sessionId || !Array.isArray(payload.tasks)) return { ...snapshot, sequence }
+    const { [sessionId]: _before, ...others } = snapshot.background ?? {}
+    return { ...snapshot, sequence, background: payload.tasks.length ? { ...others, [sessionId]: payload.tasks as BackgroundWork[] } : others }
   }
 
   if (event.type === 'session.context.reset') {
     if (!sessionId) return { ...snapshot, sequence }
-    return { ...snapshot, sequence, sessions: (snapshot.sessions ?? []).map((session) => session.id === sessionId ? { ...session, contextUsed:null, contextSize:null, contextModel:null, contextEstimated:false } : session) }
+    return { ...snapshot, sequence, sessions: (snapshot.sessions ?? []).map((session) => session.id === sessionId ? { ...session, contextUsed:null, contextSize:null, contextModel:null, contextEstimated:false, contextCategories:null } : session) }
   }
 
   if (event.type === 'session.deleted') {
@@ -821,6 +838,9 @@ export interface BoardTask extends JsonRecord {
   maxRuntimeSecs?: number | null
   state: TaskState
   queuePosition?: number | null
+  /** In line because its account is used up, and until when; absent on every other task. */
+  heldReason?: 'usage_limit' | null
+  heldUntil?: string | null
   version: number
   createdAt: string
   updatedAt: string
@@ -837,6 +857,8 @@ export interface BoardTask extends JsonRecord {
   scheduleNextAt?: string | null
   scheduleLastAt?: string | null
   scheduleLastOutcome?: TaskScheduleOutcome | null
+  /** The newest attempt: where its conversation is and, as a code, why it stands where it does. */
+  latestRun?: { id: string; attempt: number; state: string; errorCode?: string | null; sessionId?: string | null; cancelRequestedAt?: string | null } | null
   /** The run started without the owner present (a schedule), so it kept the unattended rails. */
   unattended?: boolean
   /**
@@ -854,10 +876,12 @@ export interface BoardTaskRun extends JsonRecord {
   assigneeAgentId?: string | null
   assigneeAgentName?: string | null
   state: TaskState | string
+  errorCode?: string | null
+  decision?: { reviewer?: string; summary?: string } | null
   startedAt?: string | null
   endedAt?: string | null
 }
-export interface TaskDispatchResult { task: BoardTask; run?: BoardTaskRun | null; disposition: 'started' | 'queued'; queuePosition?: number | null; reason?: 'bot_busy' | 'global_limit' | 'global_pause' | null; replayed?: boolean }
+export interface TaskDispatchResult { task: BoardTask; run?: BoardTaskRun | null; disposition: 'started' | 'queued'; queuePosition?: number | null; reason?: 'bot_busy' | 'global_limit' | 'global_pause' | 'usage_limit' | null; replayed?: boolean }
 
 /**
  * Importing conversations from other coding agents (Phase 10, 14 November 2026).
@@ -951,5 +975,5 @@ export interface ImportSuggestion {
 export type WindowBackdrop = { effect: 'acrylic' | 'blur' | 'none'; active: boolean; transparencyOff: boolean; reason?: string }
 
 /** The daemon supervisor in the native shell (wave 12, part E): whether the daemon runs, is restarting or was given up on. */
-export type DaemonSupervisor = { state: 'running' | 'restarting' | 'gave_up'; attempt: number; nextRetryMs: number | null; lastExitCode: number | null }
+export type DaemonSupervisor = { state: 'running' | 'restarting' | 'gave_up'; attempt: number; nextRetryMs: number | null; lastExitCode: number | null; /** What the service said when it could not start. */ reason?: string }
 

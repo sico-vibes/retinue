@@ -1,8 +1,8 @@
 # IPC and events
 
 > **What this is:** the daemon contract in one place: transport, envelopes, method families, the event vocabulary, error codes and the rules a client must follow.
-> **Status:** current; a summary of `docs/ipc-contract.md` (updated 18 October 2026), checked on 19 October 2026, and the task rows added on 22 October 2026. That file remains the full contract.
-> **Last updated:** 2026-10-22
+> **Status:** a summary of `docs/ipc-contract.md` (updated 18 October 2026), checked on 19 October 2026, with the task rows added on 22 October 2026. That file remains the full contract. The family labels were corrected on 24 December 2026.
+> **Last updated:** 2026-12-24
 
 ## Purpose
 
@@ -50,7 +50,7 @@ The daemon registers the live subscription before replaying persisted events, wh
 | --- | --- |
 | App and daemon | `app.snapshot`, `events.replay`, `daemon.health`, `daemon.shutdown` |
 | Runtimes | `runtime.list`, `runtime.refresh`, `runtime.capabilities`, `runtime.models`, `runtime.profile.list/save/delete` |
-| Bots | `agent.list/get/create/update/delete/restore/reorder/purge`, `agent.lock.set`, `agent.team.update`, `agent.conversation` |
+| Employees | `agent.list/get/create/update/delete/restore/reorder/purge`, `agent.lock.set`, `agent.team.update`, `agent.conversation` |
 | Tasks (22 October 2026) | `task.create/list/get/update/dispatch/unassign/reorder/cancel/stop/review/runs`; see [task board](task-board.md) |
 | Sessions | `session.list/get/new/rename/archive/delete/resume/prompt/cancel/close`, `session.steer`, `session.handoff.draft`, `session.delete.schedule/cancel`, `session.model.update`, `session.permissions.set` |
 | Queue and retry | `session.queue.add/list/update/reorder/delete/send_now/resume`, `turn.retry.cancel` |
@@ -61,7 +61,7 @@ The daemon registers the live subscription before replaying persisted events, wh
 | Automations | `automation.create/list/get/update/pause/resume/delete/run_now/runs/preview` |
 | Memory | `memory.list/get/create/update/approve/delete/restore` |
 | Skills | `skills.list/get/scan/import/delete/toggle/forAgent` |
-| Manager | `manager.get`, `manager.ensure`, `manager.profile.*`, `manager.playbook.*`, `proposal.decide` |
+| Manager (the CEO) | `manager.get`, `manager.ensure`, `manager.profile.*`, `manager.playbook.*`, `proposal.decide` |
 | Files and search | `file.revert`, `message.reaction.toggle`, `search.messages` |
 | Settings | `settings.get`, `settings.set` |
 | Diagnostics | `diagnostics.preview`, `diagnostics.export` |
@@ -91,12 +91,12 @@ Rules:
 | Code | Meaning |
 | --- | --- |
 | `invalid_argument` | A parameter is malformed or outside its allowed range. |
-| `not_found` | The session, bot, memory note, snapshot, runtime or automation does not exist. |
+| `not_found` | The session, employee, memory note, snapshot, runtime or automation does not exist. |
 | `unauthorized` | The capability or a remote device credential is missing or wrong. |
 | `unsupported` | The method is retired, the provider cannot do it, or a gate is closed. |
 | `provider_unavailable` | The provider cannot be reached. |
 | `provider_error` | The provider answered with an error or a malformed catalog. |
-| `conflict` | The request clashes with current state (queue full, locked bot, running task). |
+| `conflict` | The request clashes with current state (queue full, locked employee, running task). |
 | `replay_gap` | Retention does not cover the requested cursor. |
 | `internal` | A daemon fault. The message is safe but does not expose internals. |
 

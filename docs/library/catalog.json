@@ -1,12 +1,12 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "93cd2695",
-  "documentCount": 586,
+  "revision": "ea78f980",
+  "documentCount": 588,
   "assets": [
     {
       "source": "scripts/docs-library.mjs",
-      "sha256": "5e6cce5b8d594e4922c33d28f598e73956e531337573a5d5dd5b9dddeae3ddb7"
+      "sha256": "f7948e5ea944e6b87ef752c8f89e3b45c7358a2c14ae297939fe3a3dd969d3dc"
     },
     {
       "source": "docs/library/assets/diagrams/approval-flow.svg",
@@ -232,7 +232,7 @@
       "title": "The five-minute path",
       "section": "Quickstart",
       "status": "Guide",
-      "sha256": "ec40bd596983b7b161e693a2dd20fa24fe7af13679db66e3ea258ca624c3260d",
+      "sha256": "0161c95051cd2f01970d02aa5dfb5792c5b82f07a425fbd38ccf5e22a322db98",
       "headings": [
         {
           "id": "before-you-start",
@@ -250,13 +250,13 @@
           "level": 3
         },
         {
-          "id": "2-choose-a-look-and-a-name",
-          "text": "2. Choose a look and a name",
+          "id": "2-finish-the-first-run-steps",
+          "text": "2. Finish the first-run steps",
           "level": 3
         },
         {
-          "id": "3-create-your-first-bot",
-          "text": "3. Create your first bot",
+          "id": "3-hire-your-first-employee",
+          "text": "3. Hire your first employee",
           "level": 3
         },
         {
@@ -287,11 +287,16 @@
       "title": "What Retinue is",
       "section": "Quickstart",
       "status": "Guide",
-      "sha256": "66df6ccc9f61767df9aa0101d7b6c4c564a464aedf7507283fff0649663428c6",
+      "sha256": "cd39761ae878344d30ba20a83f183a92a5dec26daa5fb017e31b6a522da4c19a",
       "headings": [
         {
-          "id": "the-pieces",
-          "text": "The pieces",
+          "id": "the-parts",
+          "text": "The parts",
+          "level": 2
+        },
+        {
+          "id": "words-the-app-uses",
+          "text": "Words the app uses",
           "level": 2
         },
         {
@@ -305,13 +310,8 @@
           "level": 2
         },
         {
-          "id": "remote-access-is-optional",
-          "text": "Remote access is optional",
-          "level": 2
-        },
-        {
-          "id": "about-the-screenshots",
-          "text": "About the screenshots",
+          "id": "remote-access-and-other-machines-are-optional",
+          "text": "Remote access and other machines are optional",
           "level": 2
         },
         {
@@ -327,7 +327,7 @@
       "title": "Glossary",
       "section": "Quickstart",
       "status": "Guide",
-      "sha256": "5658c7555b22fb35446d8a45af30e1f3654d3c5ef71bfe496832a8a8ac4d098f",
+      "sha256": "53316a5e665d8d50d08c5b80472c7c44d7fcc9108882da9b9633b09979895191",
       "headings": []
     },
     {
@@ -336,7 +336,7 @@
       "title": "Looks and appearance",
       "section": "Working with Retinue",
       "status": "Guide",
-      "sha256": "b22bc78a6c07648b24eb3cac61d20935b4ee265c8dcc51a587a92a0413ad61c3",
+      "sha256": "b276cdcd62f7031f4d57bc0ea65d4bc22f1194ab6fa1ec8c6fcc9dcc55c40df9",
       "headings": [
         {
           "id": "before-you-start",
@@ -349,8 +349,8 @@
           "level": 2
         },
         {
-          "id": "retinue-frost",
-          "text": "Retinue (Frost)",
+          "id": "haze",
+          "text": "Haze",
           "level": 3
         },
         {
@@ -359,8 +359,13 @@
           "level": 3
         },
         {
-          "id": "look-options-wallpaper-and-glass",
-          "text": "Look options: wallpaper and glass",
+          "id": "window-layout-classic-or-desk",
+          "text": "Window layout: Classic or Desk",
+          "level": 2
+        },
+        {
+          "id": "themes-and-haze-options",
+          "text": "Themes and Haze options",
           "level": 2
         },
         {
@@ -374,8 +379,8 @@
           "level": 2
         },
         {
-          "id": "orbs-not-screenshots",
-          "text": "Orbs, not screenshots",
+          "id": "choosing-a-look",
+          "text": "Choosing a look",
           "level": 2
         },
         {
@@ -393,10 +398,10 @@
     {
       "id": "guides/bots",
       "source": "docs/library/content/guides/bots.md",
-      "title": "Bots",
+      "title": "Employees",
       "section": "Working with Retinue",
       "status": "Guide",
-      "sha256": "6b005ec812b691d95f62eb973a6e0ab746e11efe661ca550e85f7d35b40fb0f4",
+      "sha256": "9a1f9b8678845d6ef6ff0d280dfced7ef6d7b48a353203b6da776e4430bdd313",
       "headings": [
         {
           "id": "before-you-start",
@@ -404,49 +409,44 @@
           "level": 2
         },
         {
-          "id": "steps",
-          "text": "Steps",
+          "id": "hire-an-employee",
+          "text": "Hire an employee",
           "level": 2
         },
         {
-          "id": "create-a-bot",
-          "text": "Create a bot",
+          "id": "edit-an-employee",
+          "text": "Edit an employee",
+          "level": 2
+        },
+        {
+          "id": "models-and-effort",
+          "text": "Models and effort",
           "level": 3
         },
         {
-          "id": "edit-a-bot",
-          "text": "Edit a bot",
-          "level": 3
+          "id": "look-colour-and-photo",
+          "text": "Look: colour and photo",
+          "level": 2
         },
         {
-          "id": "choose-the-model-and-effort",
-          "text": "Choose the model and effort",
-          "level": 3
+          "id": "approval-mode",
+          "text": "Approval mode",
+          "level": 2
         },
         {
-          "id": "choose-an-art-style",
-          "text": "Choose an art style",
-          "level": 3
-        },
-        {
-          "id": "set-the-approval-mode",
-          "text": "Set the approval mode",
-          "level": 3
-        },
-        {
-          "id": "lock-a-bot",
-          "text": "Lock a bot",
-          "level": 3
+          "id": "lock-an-employee",
+          "text": "Lock an employee",
+          "level": 2
         },
         {
           "id": "archive-and-restore",
           "text": "Archive and restore",
-          "level": 3
+          "level": 2
         },
         {
-          "id": "delete-a-bot-permanently",
-          "text": "Delete a bot permanently",
-          "level": 3
+          "id": "delete-an-employee-permanently",
+          "text": "Delete an employee permanently",
+          "level": 2
         },
         {
           "id": "check-the-result",
@@ -466,7 +466,7 @@
       "title": "Conversations and approvals",
       "section": "Working with Retinue",
       "status": "Guide",
-      "sha256": "445723942050156ae8d81388c86ed2e302f357822bbb27df3325baffa1738fc1",
+      "sha256": "b467b03cb9f543d88084fca08b0d774b71096436ccdf47e7af4f057b5268658b",
       "headings": [
         {
           "id": "before-you-start",
@@ -474,49 +474,59 @@
           "level": 2
         },
         {
-          "id": "steps",
-          "text": "Steps",
+          "id": "send-a-prompt",
+          "text": "Send a prompt",
           "level": 2
         },
         {
-          "id": "send-a-prompt",
-          "text": "Send a prompt",
-          "level": 3
-        },
-        {
-          "id": "send-while-a-bot-is-working",
-          "text": "Send while a bot is working",
+          "id": "send-while-an-employee-is-working",
+          "text": "Send while an employee is working",
           "level": 3
         },
         {
           "id": "read-a-turn",
           "text": "Read a turn",
-          "level": 3
+          "level": 2
         },
         {
-          "id": "use-plan-mode",
-          "text": "Use plan mode",
+          "id": "plan-mode",
+          "text": "Plan mode",
           "level": 3
         },
         {
           "id": "answer-an-approval",
           "text": "Answer an approval",
-          "level": 3
+          "level": 2
         },
         {
           "id": "choose-how-often-you-are-asked",
           "text": "Choose how often you are asked",
+          "level": 2
+        },
+        {
+          "id": "what-auto-approve-still-asks-about",
+          "text": "What Auto-approve still asks about",
           "level": 3
         },
         {
           "id": "handle-a-usage-limit",
           "text": "Handle a usage limit",
-          "level": 3
+          "level": 2
+        },
+        {
+          "id": "review-the-changes",
+          "text": "Review the changes",
+          "level": 2
+        },
+        {
+          "id": "use-the-terminal",
+          "text": "Use the terminal",
+          "level": 2
         },
         {
           "id": "search-archive-and-delete",
           "text": "Search, archive and delete",
-          "level": 3
+          "level": 2
         },
         {
           "id": "check-the-result",
@@ -533,10 +543,10 @@
     {
       "id": "guides/team-and-manager",
       "source": "docs/library/content/guides/team-and-manager.md",
-      "title": "Team and Manager",
+      "title": "The CEO and the team",
       "section": "Working with Retinue",
       "status": "Guide",
-      "sha256": "f1a3cf8d95699362c7bdb8820011d7cb54b5b124f3ebc7786c02184fe6b0ee44",
+      "sha256": "8adb2cde71bec7ec26fd2abf760bd66c41b26c5fa429706b49f5b2cb9852075a",
       "headings": [
         {
           "id": "before-you-start",
@@ -549,19 +559,24 @@
           "level": 2
         },
         {
-          "id": "work-with-the-manager",
-          "text": "Work with the Manager",
+          "id": "the-ceos-proposals",
+          "text": "The CEO's proposals",
           "level": 2
         },
         {
-          "id": "what-the-manager-knows",
-          "text": "What the Manager knows",
+          "id": "what-the-ceo-knows",
+          "text": "What the CEO knows",
           "level": 3
         },
         {
-          "id": "talk-to-the-team",
-          "text": "Talk to the team",
-          "level": 3
+          "id": "groups",
+          "text": "Groups",
+          "level": 2
+        },
+        {
+          "id": "side-conversations",
+          "text": "Side conversations",
+          "level": 2
         },
         {
           "id": "merge-proposals",
@@ -586,7 +601,7 @@
       "title": "Companion and dictation",
       "section": "Working with Retinue",
       "status": "Guide",
-      "sha256": "3f357e004b1f105898080891fff1b82c3bc879a1b1788626e3fb44e99ad13d80",
+      "sha256": "7db42d453f35a247157132e5c3168e75b1786c02bc9f94b0f02818b0337e4f4d",
       "headings": [
         {
           "id": "before-you-start",
@@ -668,10 +683,10 @@
     {
       "id": "guides/automations-memory-and-skills",
       "source": "docs/library/content/guides/automations-memory-and-skills.md",
-      "title": "Automations, memory and skills",
+      "title": "Schedules, memory and skills",
       "section": "Working with Retinue",
       "status": "Guide",
-      "sha256": "87a306ada36c6c97e2c4fba61475233012deae803ba7eb457ad0927a90bcaba3",
+      "sha256": "24c092afd32192f62f581a14c188652b240febb94cd8265059241cb423342308",
       "headings": [
         {
           "id": "before-you-start",
@@ -679,13 +694,13 @@
           "level": 2
         },
         {
-          "id": "automations",
-          "text": "Automations",
+          "id": "schedules",
+          "text": "Schedules",
           "level": 2
         },
         {
-          "id": "what-an-automation-is",
-          "text": "What an automation is",
+          "id": "what-a-schedule-is",
+          "text": "What a schedule is",
           "level": 3
         },
         {
@@ -714,8 +729,8 @@
           "level": 3
         },
         {
-          "id": "what-a-bot-sees",
-          "text": "What a bot sees",
+          "id": "what-an-employee-sees",
+          "text": "What an employee sees",
           "level": 3
         },
         {
@@ -726,11 +741,6 @@
         {
           "id": "what-a-skill-is",
           "text": "What a skill is",
-          "level": 3
-        },
-        {
-          "id": "built-in-skills",
-          "text": "Built-in skills",
           "level": 3
         },
         {
@@ -756,7 +766,7 @@
       "title": "Remote access",
       "section": "Working with Retinue",
       "status": "Guide",
-      "sha256": "fb479e8dc782b6c1734043c063b92cc4f0a6109fe5a03eeff5b529986e3aaf2e",
+      "sha256": "5b2f79b7329b9223cd9cff41070c62b27a3b3bd50184f864405bea632b942536",
       "headings": [
         {
           "id": "before-you-start",
@@ -769,8 +779,8 @@
           "level": 2
         },
         {
-          "id": "native",
-          "text": "Native",
+          "id": "direct",
+          "text": "Direct",
           "level": 2
         },
         {
@@ -801,7 +811,7 @@
       "title": "Backup, updates and troubleshooting",
       "section": "Working with Retinue",
       "status": "Guide",
-      "sha256": "616ae491f8858ab846fcefe583f5db654ce1add11e08d9b1982b59b57239865d",
+      "sha256": "e06f5eb54ed5a0caf9a87219ae58ac73e6f08cfa11cd2888fd7e602685454e68",
       "headings": [
         {
           "id": "before-you-start",
@@ -876,7 +886,7 @@
       "title": "Architecture",
       "section": "Architecture & internals",
       "status": "Reference",
-      "sha256": "ec0687a97b3b14a0b0173abb34278c1164e04b6bc284757c4810e2ec151d8a8b",
+      "sha256": "f45ac483e792252e3cd26b506ef6afb8f02349c29ffb4eb37b43c83a9ea363ca",
       "headings": [
         {
           "id": "purpose",
@@ -941,7 +951,7 @@
       "title": "Daemon and storage",
       "section": "Architecture & internals",
       "status": "Reference",
-      "sha256": "d458c846b4966dd2c1648376ecd7b0fc02e02b735e15e0fe7188a7280bada758",
+      "sha256": "4f28d9de6d2e4a8dffa87b8f1bb26eac5dd7618300b8f443cab1be5bc034aace",
       "headings": [
         {
           "id": "purpose",
@@ -1021,7 +1031,7 @@
       "title": "IPC and events",
       "section": "Architecture & internals",
       "status": "Reference",
-      "sha256": "0a8835e3c93be5aae2f6ee17bf2f8ea235a7ed6205e8534cda09b47f2ae08995",
+      "sha256": "bb152b98a8cc297054dd9593461fac65177be284bd0821279b00cc53a4590b92",
       "headings": [
         {
           "id": "purpose",
@@ -1076,7 +1086,7 @@
       "title": "Runtimes and adapters",
       "section": "Architecture & internals",
       "status": "Reference",
-      "sha256": "1a21f1be7196dda3158182a9b248bb02f12f1027583178e05e07253fe45f08eb",
+      "sha256": "55d04d9f77bda1c4056bc60e4619655843b54f8089e8a9382511c94818449d9a",
       "headings": [
         {
           "id": "purpose",
@@ -1126,7 +1136,7 @@
       "title": "Sessions and turns",
       "section": "Architecture & internals",
       "status": "Reference",
-      "sha256": "becd9a4d2ecbcfa47ff95dbd21278144edf5e391ba5cc08a286995ec77649eea",
+      "sha256": "1b881f46cc9f7588d4d834138e2d914fc5e9ad13886c586d27583e8fc8fababa",
       "headings": [
         {
           "id": "purpose",
@@ -1236,7 +1246,7 @@
       "title": "Approvals and permissions",
       "section": "Permissions & appearance",
       "status": "Reference",
-      "sha256": "48e3b7ac82a2e5380f6f7eaf9c415e11be848c0e7fcb9fb6f2e675c3f01a8bc3",
+      "sha256": "57ddf41770b9810e8896f74e1d3eb83430d36600635a6f7c88fb29eb499c67dc",
       "headings": [
         {
           "id": "purpose",
@@ -1254,8 +1264,18 @@
           "level": 2
         },
         {
-          "id": "the-auto-classifier",
-          "text": "The auto classifier",
+          "id": "what-auto-decides",
+          "text": "What auto decides",
+          "level": 2
+        },
+        {
+          "id": "what-the-owner-level-gives-an-agent",
+          "text": "What the owner level gives an agent",
+          "level": 2
+        },
+        {
+          "id": "the-narrow-classifier",
+          "text": "The narrow classifier",
           "level": 2
         },
         {
@@ -1291,7 +1311,7 @@
       "title": "Settings",
       "section": "Permissions & appearance",
       "status": "Reference",
-      "sha256": "11981b1eace6be5c0b76aa77713ab83514f1fcd8d657bd5613309d98e1ee1d99",
+      "sha256": "07ed53b9263e3cc2ad826ed14dd464954b1ebb49b14272aa416db9624355e2ac",
       "headings": [
         {
           "id": "purpose",
@@ -1386,7 +1406,7 @@
       "title": "Theme system",
       "section": "Permissions & appearance",
       "status": "Reference",
-      "sha256": "34c473ea688052e5da9fefd876f8cac458dcb807ea98b4c2777d7fbecfb308eb",
+      "sha256": "bd5b65ce10de604d23a01a273181786adf4ed8911f3830eac247cdcc275832ca",
       "headings": [
         {
           "id": "supported-looks",
@@ -1423,10 +1443,10 @@
     {
       "id": "reference/bot-art-system",
       "source": "docs/library/content/reference/bot-art-system.md",
-      "title": "Bot art system",
+      "title": "Employee art system",
       "section": "Permissions & appearance",
       "status": "Reference",
-      "sha256": "496892e0ec840e9e8165d38b0fd5f9976b3e6f50c5e3dfc6a724203dfd4c6f8c",
+      "sha256": "2d36f2c5bb57b30eed440d1d0615dbd7f47a1f7849da920950ee328288bc7065",
       "headings": [
         {
           "id": "purpose",
@@ -1434,23 +1454,18 @@
           "level": 2
         },
         {
-          "id": "how-the-art-is-resolved",
-          "text": "How the art is resolved",
+          "id": "the-dispatch",
+          "text": "The dispatch",
           "level": 2
         },
         {
-          "id": "the-four-offered-arts",
-          "text": "The four offered arts",
+          "id": "the-three-arts",
+          "text": "The three arts",
           "level": 2
         },
         {
           "id": "the-look-model",
           "text": "The look model",
-          "level": 2
-        },
-        {
-          "id": "the-shiny-blobs-eight-shapes",
-          "text": "The shiny blob's eight shapes",
           "level": 2
         },
         {
@@ -1481,7 +1496,7 @@
       "title": "Remote gateway",
       "section": "Remote, release & delivery",
       "status": "Reference",
-      "sha256": "528a09fa4e2da70654c8b47b0a973edc2ebc64b9cf2c1edf5c8687060079b789",
+      "sha256": "d7399c3315a874e47f580a7dc2f845583c4e539cbb2f3fbf57e71219fdb2d13e",
       "headings": [
         {
           "id": "purpose",
@@ -1499,8 +1514,8 @@
           "level": 3
         },
         {
-          "id": "native",
-          "text": "Native",
+          "id": "native-the-direct-method-in-the-app",
+          "text": "Native (the Direct method in the app)",
           "level": 3
         },
         {
@@ -1566,7 +1581,7 @@
       "title": "Release and updates",
       "section": "Remote, release & delivery",
       "status": "Reference",
-      "sha256": "c8725628a8935811e034ed8cb137e6f790a46b5fd5114f8aee3445eb9dce9199",
+      "sha256": "2c342f57e5667ebad7dab6a16efcf86c5f30ac344e816a32895a69065afd53e2",
       "headings": [
         {
           "id": "purpose",
@@ -1631,7 +1646,7 @@
       "title": "Development and testing",
       "section": "Remote, release & delivery",
       "status": "Reference",
-      "sha256": "f04ce5400f0f6169b39ed84f5e77b7008345e5806f05d1746199acb64d6f5d2c",
+      "sha256": "7bcfadddef918cf8dac61532f4e9273dc8cd1808d3dc4a563c22252753334aaf",
       "headings": [
         {
           "id": "purpose",
@@ -4290,7 +4305,7 @@
       "title": "Approval modes contract: ask, auto-approve and bypass",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "e45913f72a58c0fe1ca3ea27d21dfa3344120945a96d887ade582ecd07094ad4",
+      "sha256": "4e25f3fdbec5668e1cdec538b0dd9428bdbfbcaffc24039e50f5ca8dbb83e9f1",
       "headings": [
         {
           "id": "modes",
@@ -4308,8 +4323,8 @@
           "level": 2
         },
         {
-          "id": "auto-classifier-daemon-side-conservative-v1",
-          "text": "auto classifier (daemon-side, conservative v1)",
+          "id": "auto-classifier-daemon-side-conservative-v1-since-26-december-2026-the-narrow-rule-only",
+          "text": "auto classifier (daemon-side, conservative v1; since 26 December 2026 the narrow rule only)",
           "level": 2
         },
         {
@@ -4325,6 +4340,11 @@
         {
           "id": "full-access-on-the-ceo-conversation-owner-decision-30-november-2026",
           "text": "Full access on the CEO conversation (owner decision, 30 November 2026)",
+          "level": 2
+        },
+        {
+          "id": "auto-approve-runs-all-but-a-short-list-owner-decision-26-december-2026",
+          "text": "Auto-approve runs all but a short list (owner decision, 26 December 2026)",
           "level": 2
         }
       ]
@@ -4551,6 +4571,66 @@
           "id": "proposed-skill-update-not-applied-because-this-run-was-research-only",
           "text": "Proposed skill update (not applied, because this run was research-only)",
           "level": 2
+        }
+      ]
+    },
+    {
+      "id": "repository/CHANGELOG",
+      "source": "CHANGELOG.md",
+      "title": "Changelog",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "8c01174eb3a713b15b90a59242acd736d183f9c0948a7baeaf5c3b2171dca34b",
+      "headings": [
+        {
+          "id": "unreleased",
+          "text": "Unreleased",
+          "level": 2
+        },
+        {
+          "id": "added",
+          "text": "Added",
+          "level": 3
+        },
+        {
+          "id": "changed",
+          "text": "Changed",
+          "level": 3
+        },
+        {
+          "id": "fixed",
+          "text": "Fixed",
+          "level": 3
+        },
+        {
+          "id": "security",
+          "text": "Security",
+          "level": 3
+        },
+        {
+          "id": "031---2026-12-16",
+          "text": "0.3.1 - 2026-12-16",
+          "level": 2
+        },
+        {
+          "id": "030---2026-12-15",
+          "text": "0.3.0 - 2026-12-15",
+          "level": 2
+        },
+        {
+          "id": "beta-releases",
+          "text": "Beta releases",
+          "level": 2
+        },
+        {
+          "id": "020-betas",
+          "text": "0.2.0 betas",
+          "level": 3
+        },
+        {
+          "id": "010-betas",
+          "text": "0.1.0 betas",
+          "level": 3
         }
       ]
     },
@@ -4979,6 +5059,51 @@
       "headings": []
     },
     {
+      "id": "repository/CONTRIBUTING",
+      "source": "CONTRIBUTING.md",
+      "title": "Contributing to Retinue",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "6551c76217d8ff03b58f5c786b2e8599814bd9fb7181f743f626d59b7e04a4e5",
+      "headings": [
+        {
+          "id": "before-you-start",
+          "text": "Before you start",
+          "level": 2
+        },
+        {
+          "id": "set-up",
+          "text": "Set up",
+          "level": 2
+        },
+        {
+          "id": "run-the-checks",
+          "text": "Run the checks",
+          "level": 2
+        },
+        {
+          "id": "documentation-and-the-changelog",
+          "text": "Documentation and the changelog",
+          "level": 2
+        },
+        {
+          "id": "commits",
+          "text": "Commits",
+          "level": 2
+        },
+        {
+          "id": "pull-requests",
+          "text": "Pull requests",
+          "level": 2
+        },
+        {
+          "id": "reporting-bugs-and-asking-for-features",
+          "text": "Reporting bugs and asking for features",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "project/research/deep-dive-2026-12-14/README",
       "source": "docs/research/deep-dive-2026-12-14/README.md",
       "title": "Deep dive, 14 December 2026: T3 Code, the other agent desktops, and agent workplaces built around employees",
@@ -5224,7 +5349,7 @@
       "title": "designme.dev components",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "72fed4984fc88cd3c6d4101a55874b738d8441495a1b9a3a45d3e5d9b3b960e0",
+      "sha256": "0e02d3e64965ed20a273247fe8e1ada87fc5743b59c38e5d0b3f902f58113fa2",
       "headings": []
     },
     {
@@ -5233,7 +5358,7 @@
       "title": "Documentation style guide",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "03d8e23ebba4f9ebcd78ee06b6bf54e40a6e853531c976b7d8dc8150abab0063",
+      "sha256": "81b98259fb3e164e3966c762c5fe20af0e89db68befd61b183132f0bf64ebdf0",
       "headings": [
         {
           "id": "tone",
@@ -7453,7 +7578,7 @@
       "title": "Invariants",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "fe0c59a06bfd2642fb57d280827349cf1e50274e4922bbc1682d3148931a7310",
+      "sha256": "85f6106cbbb9bfa257fccadc3f22afcd51544ac34743a326d0f2f644b2f1ce24",
       "headings": [
         {
           "id": "safety-and-privacy",
@@ -7652,7 +7777,7 @@
       "title": "Live development review, 20 October 2026",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "9b707c9add9ea6d3b33906c53fe8ab80aa48a33f5adf8c730454aea3ea860fa8",
+      "sha256": "f4be5069f8722217d07ebfe54f53e3d015912f8e2fdd79187d2f9cbcf203c8a7",
       "headings": [
         {
           "id": "result",
@@ -8067,86 +8192,6 @@
         {
           "id": "open-questions-for-the-owner",
           "text": "Open questions for the owner",
-          "level": 2
-        }
-      ]
-    },
-    {
-      "id": "project/research/rust-native-ui-port",
-      "source": "docs/research/rust-native-ui-port.md",
-      "title": "Moving the Retinue UI to native Rust: is it worth it?",
-      "section": "Project documentation",
-      "status": "Project reference",
-      "sha256": "cfff639e818acde4b3c7a6c03c28b53926c896fca1bcac6d94f8131207db919c",
-      "headings": [
-        {
-          "id": "summary",
-          "text": "Summary",
-          "level": 2
-        },
-        {
-          "id": "1-feature-inventory-what-a-native-stack-must-match",
-          "text": "1. Feature inventory: what a native stack must match",
-          "level": 2
-        },
-        {
-          "id": "2-framework-comparison",
-          "text": "2. Framework comparison",
-          "level": 2
-        },
-        {
-          "id": "3-performance-what-is-measured-and-what-is-assumed",
-          "text": "3. Performance: what is measured and what is assumed",
-          "level": 2
-        },
-        {
-          "id": "memory-cited-external",
-          "text": "Memory (cited, external)",
-          "level": 3
-        },
-        {
-          "id": "speed-measured-ours",
-          "text": "Speed (measured, ours)",
-          "level": 3
-        },
-        {
-          "id": "cheaper-fixes-inside-the-current-stack",
-          "text": "Cheaper fixes inside the current stack",
-          "level": 3
-        },
-        {
-          "id": "4-effort-phasing-and-recommendation",
-          "text": "4. Effort, phasing and recommendation",
-          "level": 2
-        },
-        {
-          "id": "rough-effort-for-a-full-gpui-port",
-          "text": "Rough effort for a full GPUI port",
-          "level": 3
-        },
-        {
-          "id": "staffing-owner-decision-8-november-2026",
-          "text": "Staffing (owner decision, 8 November 2026)",
-          "level": 3
-        },
-        {
-          "id": "phases",
-          "text": "Phases",
-          "level": 3
-        },
-        {
-          "id": "recommendation",
-          "text": "Recommendation",
-          "level": 3
-        },
-        {
-          "id": "5-risks",
-          "text": "5. Risks",
-          "level": 2
-        },
-        {
-          "id": "sources",
-          "text": "Sources",
           "level": 2
         }
       ]
@@ -10150,7 +10195,7 @@
       "title": "Phase 5 contract: cost and usage analytics (daemon RPC + UI)",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "d2c0419352fd17eefe38f14b5df48aa227a755747fa1de9607c6694a551d6b25",
+      "sha256": "d1f26601238ecefc7a55bb799e242a2e46c39c931687206d3b718c73b8ac3d7c",
       "headings": [
         {
           "id": "definitions",
@@ -10570,7 +10615,7 @@
       "title": "Privacy",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "89865d11deaa961eca98524b6cf6f09fb7dffe17f54d4f7e198f1f4d15f08b08",
+      "sha256": "f291a3c99a668ceba91905f7cff0159b65784b308ed9de872fcec74505a3c832",
       "headings": [
         {
           "id": "when-retinue-itself-goes-online",
@@ -10635,6 +10680,46 @@
         {
           "id": "still-open",
           "text": "Still open",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "repository/.github/pull_request_template",
+      "source": ".github/pull_request_template.md",
+      "title": "pull_request_template",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "345de39bc562afbd26d314b9022721f22fc62b090753658d3f0fd26732ac34b0",
+      "headings": [
+        {
+          "id": "what-this-changes",
+          "text": "What this changes",
+          "level": 2
+        },
+        {
+          "id": "related-issue",
+          "text": "Related issue",
+          "level": 2
+        },
+        {
+          "id": "how-it-was-checked",
+          "text": "How it was checked",
+          "level": 2
+        },
+        {
+          "id": "screenshots-or-recordings",
+          "text": "Screenshots or recordings",
+          "level": 2
+        },
+        {
+          "id": "areas-touched",
+          "text": "Areas touched",
+          "level": 2
+        },
+        {
+          "id": "documentation-and-changelog",
+          "text": "Documentation and changelog",
           "level": 2
         }
       ]
@@ -10795,7 +10880,7 @@
       "title": "Retinue",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "7b6a2b9a97c84e123bf449d68409cac95189852bf3ca86b6fa2c2c1122ef391a",
+      "sha256": "c9ee1783aadf3646d0859f9cb26d3d386b69f9904ba585ab6d89982fad3bf853",
       "headings": [
         {
           "id": "documentation",
@@ -10803,8 +10888,8 @@
           "level": 2
         },
         {
-          "id": "continue-this-project",
-          "text": "Continue this project",
+          "id": "project-files",
+          "text": "Project files",
           "level": 2
         },
         {
@@ -10825,6 +10910,11 @@
         {
           "id": "code-signing-policy",
           "text": "Code signing policy",
+          "level": 2
+        },
+        {
+          "id": "privacy",
+          "text": "Privacy",
           "level": 2
         },
         {
@@ -10870,7 +10960,7 @@
       "title": "Retinue collaboration instructions",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "1b08220789fc267852f1ed444901c899ef3f55bad9b60a51ddadb11e5b107b10",
+      "sha256": "316d05c4803f0da23633076c957b935d7c4b86d785b8f5e6f3a2e18d3511095e",
       "headings": []
     },
     {
@@ -10879,7 +10969,7 @@
       "title": "Retinue daemon IPC contract (v1)",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "e93f317719ff5ea3921ae9495bebc11d420873f73117e053722696133e0b105f",
+      "sha256": "8bb7d76f4b5adef86963b33521d850aa5833729feb75c55074861fc1bec8bc44",
       "headings": [
         {
           "id": "update-commands",
@@ -10997,8 +11087,8 @@
           "level": 3
         },
         {
-          "id": "the-console-of-a-host-with-no-window-17-november-2026-setting-the-host-up-1920-november-2026",
-          "text": "The console of a host with no window (17 November 2026; setting the host up, 19–20 November 2026)",
+          "id": "the-console-of-a-host-with-no-window-17-november-2026-setting-the-host-up-19-to-20-november-2026",
+          "text": "The console of a host with no window (17 November 2026; setting the host up, 19 to 20 November 2026)",
           "level": 3
         },
         {
@@ -11137,6 +11227,11 @@
           "level": 2
         },
         {
+          "id": "what-an-approval-card-says-25-december-2026",
+          "text": "What an approval card says (25 December 2026)",
+          "level": 3
+        },
+        {
           "id": "server-preview-11-november-2026",
           "text": "Server preview (11 November 2026)",
           "level": 3
@@ -11153,7 +11248,7 @@
         },
         {
           "id": "section-c-pi-as-a-coding-agent-and-the-keys-retinue-holds-for-it-16-november-2026-retired-3-december-2026",
-          "text": "Section C: Pi as a coding agent, and the keys Retinue holds for it (16 November 2026) — retired 3 December 2026",
+          "text": "Section C: Pi as a coding agent, and the keys Retinue holds for it (16 November 2026), retired 3 December 2026",
           "level": 2
         },
         {
@@ -11182,8 +11277,8 @@
           "level": 2
         },
         {
-          "id": "default-bots-28-november-2026",
-          "text": "Default bots (28 November 2026)",
+          "id": "default-employees-28-november-2026",
+          "text": "Default employees (28 November 2026)",
           "level": 2
         },
         {
@@ -11204,7 +11299,7 @@
       "title": "Retinue documentation",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "91435a36a7ab55c83decee8fc5d839dc359ffff002ef4e94cdd039785a9ce60e",
+      "sha256": "0cd429b443f30060254384b4e100309d409113f5c28673f1cb2168f18f309410",
       "headings": [
         {
           "id": "start-here",
@@ -11924,7 +12019,7 @@
       "title": "Retinue site",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "27423912b091b5c10185f3d9d786e8ae2b81231e00684b6b34417c7f1de50fb4",
+      "sha256": "154fcdbdb8d90c56d4ec16a1944a7b27902c43e8acc0e1f6c8e8dae318c48103",
       "headings": [
         {
           "id": "run-and-build",
@@ -12064,52 +12159,12 @@
       ]
     },
     {
-      "id": "repository/apps/website/README",
-      "source": "apps/website/README.md",
-      "title": "Retinue website",
-      "section": "Project documentation",
-      "status": "Project reference",
-      "sha256": "1f9bd98705250359967782364bafdab2f3b24ca7ed6d8bd0c79ecc4cea2dee12",
-      "headings": [
-        {
-          "id": "run-and-build",
-          "text": "Run and build",
-          "level": 2
-        },
-        {
-          "id": "before-going-live",
-          "text": "Before going live",
-          "level": 2
-        },
-        {
-          "id": "layout",
-          "text": "Layout",
-          "level": 2
-        },
-        {
-          "id": "adding-things",
-          "text": "Adding things",
-          "level": 2
-        },
-        {
-          "id": "images",
-          "text": "Images",
-          "level": 2
-        },
-        {
-          "id": "conventions",
-          "text": "Conventions",
-          "level": 2
-        }
-      ]
-    },
-    {
       "id": "repository/crates/retinue-daemon/src/skills/retinue/SKILL",
       "source": "crates/retinue-daemon/src/skills/retinue/SKILL.md",
       "title": "Retinue, from the inside",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "6e1dc5b7fa5b83125fdf7eaa7ff7e00e3dc3bc53b951ff3f0d1dd5a8c0747096",
+      "sha256": "bf60d072ae504f86d0a41aca7869b59843c92874423c9da52c5535217ef8e260",
       "headings": [
         {
           "id": "name-retinue-description-how-retinue-works-from-the-inside-the-words-employees-projects-conversations-the-ceo-which-tool-does-what-and-who-may-call-it-how-conversation-ids-work-and-the-rules-every-bot-follows-read-it-before-you-delegate-hire-schedule-or-open-work-in-another-project",
@@ -12189,7 +12244,7 @@
       "title": "Runtime capabilities of the installed CLIs",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "265ad9ba31d8044bc29bc215e7ec0e587ab9cc35213ada628bd1a93249f6f489",
+      "sha256": "e4327db3ca5b060332f68f4d951e7d3620eccff2dcb8c94884cafa7b30d2c01d",
       "headings": [
         {
           "id": "shared-provider-processes",
@@ -12449,6 +12504,41 @@
         {
           "id": "8-open-items-in-the-order-they-would-bite",
           "text": "8. Open items, in the order they would bite",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "repository/SECURITY",
+      "source": "SECURITY.md",
+      "title": "Security policy",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "3d29a1e51ff9fb4b58026c8c911ccd5c7a44ae2eb9e7cd49fc7010e5afe44fe3",
+      "headings": [
+        {
+          "id": "report-a-vulnerability-privately",
+          "text": "Report a vulnerability privately",
+          "level": 2
+        },
+        {
+          "id": "what-is-in-scope",
+          "text": "What is in scope",
+          "level": 2
+        },
+        {
+          "id": "what-is-out-of-scope",
+          "text": "What is out of scope",
+          "level": 2
+        },
+        {
+          "id": "after-a-report",
+          "text": "After a report",
+          "level": 2
+        },
+        {
+          "id": "supported-versions",
+          "text": "Supported versions",
           "level": 2
         }
       ]
@@ -13274,7 +13364,7 @@
       "title": "Task board",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "761a87764e594dea29ff235a5a3cfc579a1953821f1f2f5faaacfc10eb19c66f",
+      "sha256": "a09aca62a6e6b5f3edf831e9c3dbc0d6bb0ff88f26200f23dc9078d1078e4f55",
       "headings": [
         {
           "id": "purpose",
@@ -13344,7 +13434,7 @@
       "title": "Tasks",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "102b6b7cface7c1e1eb45a209162e813351ef9539d56c4639db39dd1475f022f",
+      "sha256": "9a59f77cbc8df7fb58f026da555006796ee13803adac9b863912d5d0fd318f35",
       "headings": [
         {
           "id": "before-you-start",
@@ -13367,8 +13457,8 @@
           "level": 3
         },
         {
-          "id": "images-and-the-manager",
-          "text": "Images and the Manager",
+          "id": "images-and-the-ceo",
+          "text": "Images and the CEO",
           "level": 3
         },
         {
@@ -13704,7 +13794,7 @@
       "title": "The prompt layers",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "f31761386d11c576e74123ec1c77b07e626144f36e72479af0c88e1ed614980a",
+      "sha256": "f116c05b8aedbfd3c8af78c85d52f383e1049668eac0445129622bca412e4c06",
       "headings": [
         {
           "id": "the-layers",
@@ -13824,7 +13914,7 @@
       "title": "Thinking loaders: Claude's animation, Amicro's licence, and two prototypes",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "30922a50086ca84b5d98cacd0f8242814206077d898aefd8b00283b2a389d551",
+      "sha256": "b0f32945d120e272785c2d77f181616fa04f31ab4ccdac20e7903f9fdf6629aa",
       "headings": [
         {
           "id": "1-what-the-owner-asked",
@@ -15292,7 +15382,7 @@
       "title": "Retinue Components",
       "section": "Design & product",
       "status": "Design rule",
-      "sha256": "a7ac031e6ecf46a86da6a55abb29551bebf5a5a15128b1d7ee3a797cff1d559f",
+      "sha256": "1f4089e9e7a3c627639cb6d569f68bdc01628fc849e8990890c2f533cab2050a",
       "headings": [
         {
           "id": "the-test-for-anything-new",
@@ -15357,7 +15447,7 @@
       "title": "Retinue Design System",
       "section": "Design & product",
       "status": "Design rule",
-      "sha256": "2031db74a065fd1225120f8a04330b7588a1c1a74ac3e6b0e5853463c59323d2",
+      "sha256": "217795c0fee2c9ff980841842aa73aff82fa5a3b7c79d3901ae235510ea3adcd",
       "headings": [
         {
           "id": "scene-and-register",
@@ -15385,11 +15475,6 @@
           "level": 2
         },
         {
-          "id": "character-moods",
-          "text": "Character moods",
-          "level": 2
-        },
-        {
           "id": "companion",
           "text": "Companion",
           "level": 2
@@ -15400,18 +15485,13 @@
           "level": 2
         },
         {
-          "id": "fix40-looks-and-bot-art-19-october-2026",
-          "text": "FIX40 looks and bot art (19 October 2026)",
+          "id": "fix40-looks-and-employee-art-19-october-2026",
+          "text": "FIX40 looks and employee art (19 October 2026)",
           "level": 2
         },
         {
           "id": "looks-and-families",
           "text": "Looks and families",
-          "level": 3
-        },
-        {
-          "id": "frost-retired-27-october-2026-kept-for-history",
-          "text": "Frost (retired 27 October 2026; kept for history)",
           "level": 3
         },
         {
@@ -15422,16 +15502,6 @@
         {
           "id": "settings-appearance",
           "text": "Settings > Appearance",
-          "level": 3
-        },
-        {
-          "id": "bot-art",
-          "text": "Bot art",
-          "level": 3
-        },
-        {
-          "id": "look-orbs",
-          "text": "Look orbs",
           "level": 3
         },
         {
@@ -15462,7 +15532,7 @@
       "title": "Retinue Product",
       "section": "Design & product",
       "status": "Design rule",
-      "sha256": "30a2c188e4532744b60f4cc17ae64ca264b69c4443e21f5401671f3fa49a495a",
+      "sha256": "90f88f4a9ff92f92c2b2d4d6fabb9d1739503924967fd22b8464689c5ad581ef",
       "headings": [
         {
           "id": "register",
@@ -15602,7 +15672,7 @@
       "title": "Auto-update and release contract",
       "section": "Operations",
       "status": "Operations",
-      "sha256": "14898ff5c43610d52d66a33d6fe1fcbc790f2b393b94691d8c78f279567c3f69",
+      "sha256": "55236bba89461393db53e6eb1e625c5a151a6bd9e5a0da1fe1a6ce384916ba60",
       "headings": [
         {
           "id": "decisions",
@@ -15671,7 +15741,7 @@
       "title": "Code signing (SignPath Foundation)",
       "section": "Operations",
       "status": "Operations",
-      "sha256": "c54151b56305f40ff8bab6745eb7c6557b7ef53735f457f7b18967e6e6436876",
+      "sha256": "5a89649842ec5f132a22e16ca60fff5e93620b2399b93de39598bd9bc12402fa",
       "headings": [
         {
           "id": "why",
@@ -15886,7 +15956,7 @@
       "title": "Release checklist",
       "section": "Operations",
       "status": "Operations",
-      "sha256": "6ba2c093395ab55b6057dbfc9c72cbecc573fbe8abe26fc1e8d963175aa77181",
+      "sha256": "06322b8ad081f6348d35031057c9d9f2067656b08d83eb6ca2f65c47beaabac3",
       "headings": [
         {
           "id": "release-command",
@@ -15961,7 +16031,7 @@
       "title": "Retinue on a Linux host: install, start, update, stop",
       "section": "Operations",
       "status": "Operations",
-      "sha256": "8add4bcbbb82e58dfb99336e4102b28b0fc74db9a8e61896a848ea1b2815116b",
+      "sha256": "f2c884b4ca7349e1ff1a81cc0901dffa810106f42eb2bfa52413857790fbc08b",
       "headings": [
         {
           "id": "1-what-you-need-on-the-host",
@@ -16021,7 +16091,7 @@
       "title": "Retinue on Linux",
       "section": "Operations",
       "status": "Operations",
-      "sha256": "375de0946105776cd49c8b4d80a3886ca4e63acb683df6e1b9f107e475e8ce1c",
+      "sha256": "fd3d5c6476f6a43d69a53fd8ed69750ae50857109787e980d1fccc1a7e38c59d",
       "headings": [
         {
           "id": "install",
@@ -16031,6 +16101,11 @@
         {
           "id": "build-it-locally",
           "text": "Build it locally",
+          "level": 2
+        },
+        {
+          "id": "develop-on-linux",
+          "text": "Develop on Linux",
           "level": 2
         },
         {
@@ -17361,7 +17436,7 @@
       "title": "Plan: everything in Retinue, native to agents (MCP full control)",
       "section": "Plans & briefs",
       "status": "Plan",
-      "sha256": "a207dbf8708d29cce5f91deb0ee0c0960c342449b0f4a5572568bd7b64815fe1",
+      "sha256": "f7f3fe3b9d8b978674b7d4a8f56b6e20f8030120d04f86dc7e642f2007d61f40",
       "headings": [
         {
           "id": "the-goal-in-the-owners-words",
@@ -17421,6 +17496,11 @@
         {
           "id": "phase-4-inventory-14-december-2026",
           "text": "Phase 4 inventory (14 December 2026)",
+          "level": 2
+        },
+        {
+          "id": "agent-tools-22-december-2026",
+          "text": "Agent tools (22 December 2026)",
           "level": 2
         },
         {
@@ -32352,7 +32432,7 @@
       "title": "Retinue 0.2.0-beta.19",
       "section": "Release notes",
       "status": "Release note",
-      "sha256": "1c23ca27991af8cd4a2c1f76874ae861a1a5409809d32a29ab3141dec1ce3507",
+      "sha256": "48453d58f4e600c441abcdad8cb8242f9489762bc459f81bf9fbb23923e1c11f",
       "headings": [
         {
           "id": "conversation-titles-for-every-coding-agent",
@@ -32432,7 +32512,7 @@
       "title": "Retinue 0.2.0-beta.20",
       "section": "Release notes",
       "status": "Release note",
-      "sha256": "cdd496720d0b74975cc490c5735a26a51ac1404215617f2e1206ec1541d69458",
+      "sha256": "c55fda6b179a7597d627fa90bafb957e1afdc62112a37bacc51fce6767b14c06",
       "headings": [
         {
           "id": "a-replys-paragraphs-stay-apart",
@@ -32447,7 +32527,7 @@
       "title": "Retinue 0.2.0-beta.21",
       "section": "Release notes",
       "status": "Release note",
-      "sha256": "6ae7fbd551b4e74561192c4503609a43d5d9b06f5f37e4f8dd184850d5215a85",
+      "sha256": "c4e09d4fdfa2ab3c210ebe9065b520de411199de86afc54f3f776100aa38fb58",
       "headings": [
         {
           "id": "a-new-installer",
@@ -32482,7 +32562,7 @@
       "title": "Retinue 0.2.0-beta.22",
       "section": "Release notes",
       "status": "Release note",
-      "sha256": "d6bdf1199662ce49142cdf2dbab3b30d95325bec98179a495378f89edc0c2341",
+      "sha256": "2c94aa6ebc978e7f8bab5d8347867b402889e85bf87080d6b0c47c885e9be0da",
       "headings": [
         {
           "id": "sign-in-to-every-coding-agent-inside-the-app",
@@ -32542,7 +32622,7 @@
       "title": "Retinue 0.2.0-beta.23",
       "section": "Release notes",
       "status": "Release note",
-      "sha256": "79d66767f8e5356f4f36f070b0f78cbe5305875fb25b070d8b7f47d4882727b3",
+      "sha256": "f686d5e8746102e2e6eef2e3e60aca22a7060f7cbc2f1a6ab580b2767df100f7",
       "headings": [
         {
           "id": "a-reopened-conversation-no-longer-repeats-itself",
@@ -32557,7 +32637,7 @@
       "title": "Retinue 0.2.0-beta.24",
       "section": "Release notes",
       "status": "Release note",
-      "sha256": "14b8de2da0529bd151a8f71d797df94a5579fd512dbe03b001c6e57d28dd3f1b",
+      "sha256": "dae6467b97f2ead69493ea769786da27cead4bcf4b6dad18f01cce6273d940bf",
       "headings": [
         {
           "id": "smoother-animation",
@@ -32602,7 +32682,7 @@
       "title": "Retinue 0.2.0-beta.25",
       "section": "Release notes",
       "status": "Release note",
-      "sha256": "5fba1a8e044d31617c41fd8968bd387dc9a9d4d750e18a28280bc3401b060671",
+      "sha256": "2126f5d8e9d55dbe3edf4554b77fd912ec5bd42e35e3f7cf6c43fc35aa96310b",
       "headings": [
         {
           "id": "a-quieter-conversation",
@@ -32842,7 +32922,7 @@
       "title": "Retinue 0.3.0",
       "section": "Release notes",
       "status": "Release note",
-      "sha256": "76dfb276c0aa51c43a5c3b5a3b9676dcaef341247b45179725a9005f283dc1cd",
+      "sha256": "f06f4e0a98546261eee6dbbd66885ad8946d7f87e286ccba282f7f99d2355e40",
       "headings": [
         {
           "id": "groups-talk-to-several-employees-at-once",
@@ -32882,7 +32962,7 @@
       "title": "Retinue 0.3.1",
       "section": "Release notes",
       "status": "Release note",
-      "sha256": "ce5685c760bd7e368eb0d049bba21872813e795d9f503c3731484ac181d2271f",
+      "sha256": "df67eca6ca3cf6ce00f2829663ed19acf728ae925b2d7b56e073f0e3636fcb6c",
       "headings": [
         {
           "id": "groups",
@@ -33082,7 +33162,7 @@
       "title": "Remote mode: product specification",
       "section": "Remote specifications",
       "status": "Remote specification",
-      "sha256": "854acf06ce39aa2f81dc8d2353588687dc8759d0a5a677e06cba975b5dfdd9d1",
+      "sha256": "54ac099da0b0b7046833bdc658fee6985e2137d36ebdc42515950d198ac3420a",
       "headings": [
         {
           "id": "1-what-it-is",
@@ -33187,7 +33267,7 @@
       "title": "Remote mode: threat model",
       "section": "Remote specifications",
       "status": "Remote specification",
-      "sha256": "4148e496154619667325656d2c7e84ae906c49af6fe70a79b92221a59f658579",
+      "sha256": "4f2b72d22cf5b11bff68ce87392707840223df636baa260d2f5ffdf276e268bb",
       "headings": [
         {
           "id": "1-the-core-fact",
@@ -33275,8 +33355,8 @@
           "level": 3
         },
         {
-          "id": "15-task-board-and-bot-deletion-22-october-2026",
-          "text": "15. Task board and bot deletion (22 October 2026)",
+          "id": "15-task-board-and-employee-deletion-22-october-2026",
+          "text": "15. Task board and employee deletion (22 October 2026)",
           "level": 2
         },
         {
@@ -33316,7 +33396,7 @@
         },
         {
           "id": "20-pi-with-keys-held-by-retinue-16-november-2026-retired-3-december-2026",
-          "text": "20. Pi, with keys held by Retinue (16 November 2026) — retired 3 December 2026",
+          "text": "20. Pi, with keys held by Retinue (16 November 2026), retired 3 December 2026",
           "level": 2
         },
         {
@@ -33378,6 +33458,21 @@
           "id": "32-everything-in-retinue-native-to-agents-13-december-2026",
           "text": "32. Everything in Retinue, native to agents (13 December 2026)",
           "level": 2
+        },
+        {
+          "id": "33-background-work-and-the-question-before-closing-a-terminal-25-december-2026",
+          "text": "33. Background work and the question before closing a terminal (25 December 2026)",
+          "level": 2
+        },
+        {
+          "id": "34-what-an-approval-card-shows-25-december-2026",
+          "text": "34. What an approval card shows (25 December 2026)",
+          "level": 2
+        },
+        {
+          "id": "35-auto-approve-runs-all-but-a-short-list-26-december-2026",
+          "text": "35. Auto-approve runs all but a short list (26 December 2026)",
+          "level": 2
         }
       ]
     },
@@ -33387,7 +33482,7 @@
       "title": "Remote mode: UX flows",
       "section": "Remote specifications",
       "status": "Remote specification",
-      "sha256": "6a36afa03bc53e7e7b1600de64600ecc366068f3bc01d336a366b88985152061",
+      "sha256": "c3088d34b72ce4c0488c55e57ca5c961037c552ed0f26d915de0e27e71cd06ee",
       "headings": [
         {
           "id": "1-host-side-settings-remote",
@@ -33440,8 +33535,8 @@
           "level": 3
         },
         {
-          "id": "22-bots",
-          "text": "2.2 Bots",
+          "id": "22-employees",
+          "text": "2.2 Employees",
           "level": 3
         },
         {
@@ -33482,7 +33577,7 @@
       "title": "Retinue remote protocol (v1)",
       "section": "Remote specifications",
       "status": "Remote specification",
-      "sha256": "73163420fe60d78136485958a1fe668ac50188ad14c44af5b52d8cd423c16459",
+      "sha256": "48860cc59b2881152559d8a994c0b8613dda5504077673dc74b690e881c0a0d2",
       "headings": [
         {
           "id": "1-scope-and-non-goals",
@@ -34341,7 +34436,7 @@
       "title": "Documentation inventory",
       "section": "Audits & inventory",
       "status": "Lane record",
-      "sha256": "e5e102e2bd0d921169083e01ac0ef34f815bbd3134c10678e07ccc969cebdb85",
+      "sha256": "352e9c9b9301465b2c9ec439b1e1b8a8971e9fcf6f8bd0ee5fde7f542a04c290",
       "headings": [
         {
           "id": "conventions-used",
@@ -34663,7 +34758,7 @@
       "title": "Retinue documentation library",
       "section": "Library guide",
       "status": "Library guide",
-      "sha256": "bb6991779e7080ea2134e1c66e6bca716943e25e73c29b1a3024b29bc4dd70d9",
+      "sha256": "64efc6a47d325c0e682b4738244553cabae5e6931d83e273028577705cc337a3",
       "headings": [
         {
           "id": "rebuild",

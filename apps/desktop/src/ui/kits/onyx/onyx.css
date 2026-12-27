@@ -1,0 +1,214 @@
+/*
+ * The Onyx kit (owner approved the screen on 24 December 2026). Active only while <html data-kit="onyx">.
+ * One idea: the window is a dark, softly lit room and the work lies on it as raised sheets. Interest comes from light,
+ * depth and the employee's own card, never from decoration. One accent; an employee's colour appears only on their card.
+ * Colours come from the theme's tokens (themePacks/onyx.retinue-theme.json); the --ox-* values below are only material:
+ * rims, lifts and fills. Every radius reads --corner. The two lights are still pictures: nothing here moves or blurs.
+ */
+:root[data-kit="onyx"] {
+  --ox-ground: radial-gradient(1000px 800px at -6% -12%, #6672c247, transparent 64%), radial-gradient(820px 640px at -8% 112%, #b27a562b, transparent 62%), var(--surface-app);
+  --ox-sheet: var(--surface-panel);
+  --ox-side: #0f0f13;
+  --ox-fill: #ffffff0a;
+  --ox-fill-2: #ffffff0d;
+  --ox-edge: inset 0 0 0 1px #ffffff0f;
+  --ox-rim: 0 0 0 1px #ffffff12, inset 0 1px 0 #ffffff0d;
+  --ox-lift: 0 1px 2px #00000059, 0 12px 28px -14px #000000b3;
+  --ox-picked: linear-gradient(#ffffff17, #ffffff10);
+  --ox-picked-edge: inset 0 0 0 1px #ffffff12, inset 0 1px 0 #ffffff12;
+  --ox-card: linear-gradient(#1a1a1f, #16161a);
+  --ox-composer: linear-gradient(#1c1c21, #17171b);
+  --ox-composer-edge: 0 0 0 1px #ffffff17, inset 0 1px 0 #ffffff0f, 0 18px 40px -18px #000000cc;
+  --ox-press: linear-gradient(#ffffff, #e3e3e9);
+  --ox-press-hover: #ffffff;
+  --ox-press-ink: #131316;
+  --ox-press-edge: 0 1px 2px #00000080;
+  --ox-code: #c8cfff;
+  --ox-photo-edge: inset 0 0 0 1px #ffffff1f;
+  --ox-dot-edge: #101015;
+  --ox-pane-r: calc(var(--corner) * 1.4);
+  --ox-control-r: calc(var(--corner) * .9);
+  --ox-photo-r: min(28%, calc(var(--corner) * 2));
+  --surface-primary-hover: var(--ox-press-hover);
+  --e-2: 0 0 0 1px #ffffff1a, 0 10px 30px -8px #000000cc;
+  --e-3: 0 0 0 1px #ffffff1a, inset 0 1px 0 #ffffff0d, 0 30px 80px -20px #000000e6;
+}
+:root[data-kit="onyx"][data-theme="light"] {
+  --ox-ground: radial-gradient(1000px 800px at -6% -12%, #7c8bff38, transparent 64%), radial-gradient(820px 640px at -8% 112%, #e0a27a2e, transparent 62%), var(--surface-app);
+  --ox-side: #f6f6f9;
+  --ox-fill: #ffffff99;
+  --ox-fill-2: #1414280a;
+  --ox-edge: inset 0 0 0 1px #14142817;
+  --ox-rim: 0 0 0 1px #14142812;
+  --ox-lift: 0 1px 2px #1414280f, 0 14px 30px -18px #14142833;
+  --ox-picked: #ffffff;
+  --ox-picked-edge: 0 0 0 1px #14142812, 0 1px 2px #14142814, 0 6px 14px -8px #1414282e;
+  --ox-card: linear-gradient(#ffffff, #fcfcfd);
+  --ox-composer: #ffffff;
+  --ox-composer-edge: 0 0 0 1px #1414281f, 0 16px 34px -20px #14142842;
+  --ox-press: linear-gradient(#2c2c33, #17171c);
+  --ox-press-hover: #000000;
+  --ox-press-ink: #ffffff;
+  --ox-press-edge: 0 1px 2px #14142840;
+  --ox-code: #3b46b3;
+  --ox-photo-edge: inset 0 0 0 1px #14142824;
+  --ox-dot-edge: #eeeff3;
+  --e-2: 0 0 0 1px #1414281a, 0 10px 28px -8px #1414282e;
+  --e-3: 0 0 0 1px #1414281a, 0 30px 70px -20px #1414284d;
+}
+:root[data-kit="onyx"] body { letter-spacing: -.006em; }
+:root[data-kit="onyx"] :is(time, kbd) { font-variant-numeric: tabular-nums; }
+
+/* The room, and the sheets on it. */
+:root[data-kit="onyx"] .app-shell { background: var(--ox-ground); }
+:root[data-kit="onyx"] .app-shell > :is(.sidebar, .conversations-panel) { border-color: transparent; background: none; }
+:root[data-kit="onyx"] .app-shell > .conversation-pane { margin: 8px 8px 8px 0; overflow: hidden; border: 0; border-radius: var(--ox-pane-r); background: var(--ox-sheet); box-shadow: var(--ox-rim), var(--ox-lift); }
+:root[data-kit="onyx"] .app-shell.inspector-open:not(.doc-open) > .context-pane { margin: 8px 8px 8px 0; overflow: hidden; border: 0; border-radius: var(--ox-pane-r); background: var(--ox-side); box-shadow: var(--ox-rim); }
+:root[data-kit="onyx"] .app-shell > .context-pane > * { min-width: 290px; }
+/* On a narrow window the panel floats over the sheet, as it does in every look. */
+@media (max-width: 1339px) { :root[data-kit="onyx"] .app-shell.inspector-open.convos-open:not(.doc-open) > .context-pane { margin: 0; overflow: auto; background: var(--surface-overlay); box-shadow: var(--e-3); } }
+@media (max-width: 1119px) { :root[data-kit="onyx"] .app-shell.inspector-open:not(.doc-open) > .context-pane { margin: 0; overflow: auto; background: var(--surface-overlay); box-shadow: var(--e-3); } }
+
+/* Sidebar. */
+:root[data-kit="onyx"] .brand-lockup strong { font-size: var(--fs-md); font-weight: 600; letter-spacing: -.015em; }
+:root[data-kit="onyx"] .sidebar-search { height: 34px; color: var(--text-3); border: 0; border-radius: var(--ox-control-r); background: var(--ox-fill); box-shadow: var(--ox-edge); }
+:root[data-kit="onyx"] .sidebar-search:hover { color: var(--text-2); background: var(--surface-hover); }
+:root[data-kit="onyx"] .sidebar-search kbd { color: var(--text-3); border: 0; background: none; font: 500 var(--fs-2xs) var(--font-ui); }
+:root[data-kit="onyx"] .sidebar-view-switch { height: 32px; margin-block: 8px 6px; padding: 2px; border: 0; border-radius: var(--ox-control-r); background: var(--ox-fill-2); box-shadow: none; }
+:root[data-kit="onyx"] .sidebar-view-switch button { border-radius: calc(var(--corner) * .7); font-size: var(--fs-xs); font-weight: 500; }
+:root[data-kit="onyx"] .sidebar-view-switch button[aria-pressed="true"] { background: var(--ox-picked); box-shadow: var(--ox-picked-edge); }
+:root[data-kit="onyx"] :is(.team-group-title, .convo-group) { color: var(--text-3); font-size: var(--fs-xs); font-weight: 500; letter-spacing: 0; }
+:root[data-kit="onyx"] .sidebar-foot { border-color: var(--line-soft); }
+:root[data-kit="onyx"] .profile-avatar.empty { border-radius: var(--corner); background: var(--ox-fill-2); box-shadow: var(--ox-edge); }
+
+/* Pages lie on the same sheet; what you can pick up or press is raised from it. */
+:root[data-kit="onyx"] .blob-page { background: none; }
+:root[data-kit="onyx"] .blob-field :is(input, textarea) { background: var(--surface-input); }
+:root[data-kit="onyx"] :is(.delegate-backlog, .delegate-bots, .delegate-attention, .timeline-grid) { border-color: transparent; border-radius: var(--ox-pane-r); background: var(--surface-subtle); box-shadow: var(--ox-edge); }
+:root[data-kit="onyx"] :is(.delegate-draft, .delegate-lane, .delegate-scheduled-card) { border-color: transparent; border-radius: var(--corner); background: var(--ox-card); box-shadow: var(--ox-rim); }
+:root[data-kit="onyx"] .delegate-lane.over { border-color: var(--user-accent, var(--accent)); background: var(--surface-selected); }
+:root[data-kit="onyx"] .delegate-lane .delegate-chip { border-color: transparent; background: var(--ox-fill-2); box-shadow: var(--ox-edge); }
+:root[data-kit="onyx"][data-theme="light"] .diff-content { background: var(--surface-panel); }
+
+/* People: a rounded square portrait and one small dot for what they are doing. */
+:root[data-kit="onyx"] .team-row { min-height: 52px; padding: 0 10px 0 9px; gap: 12px; border: 0; border-radius: calc(var(--corner) * 1.1); box-shadow: none; }
+:root[data-kit="onyx"] .team-group-rows { gap: 1px; }
+:root[data-kit="onyx"] .team-row.selected.selected { background: var(--ox-picked); box-shadow: var(--ox-picked-edge); }
+:root[data-kit="onyx"] .profile-photo-clip { border-radius: var(--ox-photo-r); box-shadow: none; }
+:root[data-kit="onyx"] .profile-photo-clip::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: var(--ox-photo-edge); pointer-events: none; }
+:root[data-kit="onyx"] :is(.team-row, .message-row, .context-head) .profile-photo-badge { display: none; }
+:root[data-kit="onyx"] :is(.profile-photo-preview, .group-face, .desk-person-art, .profile-photo-grid .profile-photo-option img) { border-radius: var(--ox-photo-r); }
+:root[data-kit="onyx"] .profile-photo-grid .profile-photo-option { border-radius: min(32%, calc(var(--corner) * 2)) !important; }
+:root[data-kit="onyx"] .desk-person-art::after { border-radius: min(34%, calc(var(--corner) * 2)); }
+:root[data-kit="onyx"] .desk-person[data-status="working"] .desk-person-art::after { border-color: var(--user-accent, var(--accent)); }
+/* The canvas writes its size inline, so the list's one size has to outrank it. */
+:root[data-kit="onyx"] .team-row:not(.group-row) .team-row-avatar, :root[data-kit="onyx"] .team-row:not(.group-row) .team-row-avatar > .profile-photo-mark { width: 36px !important; height: 36px !important; }
+:root[data-kit="onyx"] .message-avatar > .profile-photo-mark { width: 32px !important; height: 32px !important; }
+/* Away reads as a quieter picture, not a ghost of one. */
+:root[data-kit="onyx"] .profile-photo-mark.is-resting.is-resting { opacity: 1; filter: none; }
+:root[data-kit="onyx"] .profile-photo-mark.is-resting img { filter: saturate(.7) brightness(.82); }
+:root[data-kit="onyx"][data-theme="light"] .profile-photo-mark.is-resting img { filter: saturate(.6) opacity(.72); }
+:root[data-kit="onyx"] .presence-ring { --presence: var(--status-success); }
+:root[data-kit="onyx"] .presence-ring.is-online { --presence: var(--status-success); }
+:root[data-kit="onyx"] .presence-ring.is-working { --presence: var(--user-accent, var(--accent)); }
+:root[data-kit="onyx"] .presence-ring.is-asking { --presence: var(--status-working); }
+:root[data-kit="onyx"] .presence-ring.is-failed { --presence: var(--status-danger); }
+:root[data-kit="onyx"] .presence-ring.is-limited { --presence: var(--text-3); }
+:root[data-kit="onyx"] .team-row .team-row-avatar .presence-ring { top: auto; left: auto; right: -3px; bottom: -3px; width: 9px !important; height: 9px !important; border-radius: 50%; background: var(--presence); box-shadow: 0 0 0 2.5px var(--ox-dot-edge); }
+:root[data-kit="onyx"] .team-row .team-row-avatar .presence-ring > * { display: none; }
+:root[data-kit="onyx"] .team-row .team-row-avatar .presence-ring.is-offline { display: none; }
+:root[data-kit="onyx"] .team-row-name strong { font-size: calc(13.5px * var(--text-scale, 1)); font-weight: 560; letter-spacing: -.012em; }
+:root[data-kit="onyx"] .team-row .role-chip { display: none; }
+:root[data-kit="onyx"] .leader-star-tip { order: 2; margin-left: 2px; }
+:root[data-kit="onyx"] .leader-star { color: var(--text-3); background: none; }
+:root[data-kit="onyx"] .bot-row time { color: var(--text-3); font-size: var(--fs-2xs); }
+
+/* Conversations. */
+:root[data-kit="onyx"] .convo-head strong { font-size: var(--fs-md); font-weight: 600; letter-spacing: -.015em; }
+:root[data-kit="onyx"] .convo-new-split { overflow: hidden; border: 0; border-radius: var(--ox-control-r); background: var(--ox-fill); box-shadow: var(--ox-edge); }
+:root[data-kit="onyx"] .convo-new-split :is(.convo-new, .convo-new-pick) { height: 32px; border: 0; background: none; font-weight: 500; }
+:root[data-kit="onyx"] .convo-new-split :is(.convo-new, .convo-new-pick):hover { background: var(--surface-hover); }
+:root[data-kit="onyx"] .convo-new-split .convo-new-pick { border-left: 1px solid var(--line-soft); border-radius: 0; }
+:root[data-kit="onyx"] .convo-row { border: 0; border-radius: var(--corner); }
+:root[data-kit="onyx"] .convo-row.active.active { background: var(--ox-picked); box-shadow: var(--ox-picked-edge); }
+:root[data-kit="onyx"] .convo-title { font-weight: 500; letter-spacing: -.01em; }
+
+/* The conversation: an employee's words sit straight on the sheet, yours on a quiet slip. */
+:root[data-kit="onyx"] .chat-header { border-bottom: 1px solid var(--line-soft); background: none; }
+:root[data-kit="onyx"] .chat-title-button { font-size: var(--fs-read); font-weight: 600; letter-spacing: -.018em; }
+:root[data-kit="onyx"] .conversation-crumb { color: var(--text-3); }
+:root[data-kit="onyx"] .message-row.agent .message-avatar { margin-right: 13px; }
+:root[data-kit="onyx"] .message-row.agent.group-start { gap: 0; }
+:root[data-kit="onyx"] .message-row.agent .message-bubble { padding: 2px 0 0; border: 0; background: none; box-shadow: none; line-height: 1.62; }
+:root[data-kit="onyx"] .message-row.agent :is(.message-bubble, .message-author-line) { margin-left: 0; padding-left: 0; }
+:root[data-kit="onyx"] .message-author-line strong { font-weight: 600; letter-spacing: -.012em; }
+:root[data-kit="onyx"] .message-row.user .message-bubble { color: var(--text-1); border: 0; border-radius: var(--ox-pane-r); background: var(--surface-selected); box-shadow: var(--ox-edge); line-height: 1.55; }
+:root[data-kit="onyx"] .safe-markdown :not(pre) > code { padding: 2px 6px; color: var(--ox-code); border: 0; border-radius: calc(var(--corner) * .6); background: var(--ox-fill-2); box-shadow: var(--ox-edge); font-weight: 500; }
+
+/* What needs reading: a plan, a request, an approval. */
+:root[data-kit="onyx"] :is(.plan-card, .proposal-card, .permission-card, .question-card) { overflow: hidden; border: 0; border-radius: var(--ox-pane-r); background: var(--ox-card); box-shadow: var(--ox-rim), var(--ox-lift); }
+:root[data-kit="onyx"] .plan-card > header { padding: 14px 18px 2px; border: 0; background: none; }
+:root[data-kit="onyx"] .plan-card > header strong { font-weight: 600; letter-spacing: -.012em; }
+:root[data-kit="onyx"] .plan-card > header svg { color: var(--text-3); }
+:root[data-kit="onyx"] .plan-card-body { padding: 8px 18px 16px; border: 0; }
+:root[data-kit="onyx"] .plan-card-body > .safe-markdown > ol { margin: 0; padding: 0; list-style: none; counter-reset: step; }
+:root[data-kit="onyx"] .plan-card-body > .safe-markdown > ol > li { position: relative; margin: 0; padding: 8px 0 8px 32px; line-height: 1.5; counter-increment: step; }
+:root[data-kit="onyx"] .plan-card-body > .safe-markdown > ol > li + li { border-top: 1px solid var(--line-soft); }
+:root[data-kit="onyx"] .plan-card-body > .safe-markdown > ol > li::before { content: counter(step); position: absolute; top: 9px; left: 0; width: 20px; height: 20px; color: var(--text-2); border-radius: calc(var(--corner) * .6); background: var(--ox-fill-2); box-shadow: var(--ox-edge); font-size: var(--fs-2xs); font-weight: 500; line-height: 20px; text-align: center; font-variant-numeric: tabular-nums; }
+:root[data-kit="onyx"] .proposal-head { padding: 16px 18px 4px; border: 0; background: none; }
+:root[data-kit="onyx"] .proposal-icon { width: 34px; height: 34px; color: var(--text-1); border-radius: var(--corner); background: var(--ox-fill-2); box-shadow: var(--ox-edge); }
+:root[data-kit="onyx"] .proposal-head strong { font-size: var(--fs-read); font-weight: 600; letter-spacing: -.016em; }
+:root[data-kit="onyx"] .proposal-actions { padding: 11px 14px; border-top: 1px solid var(--line-soft); background: var(--surface-subtle); }
+:root[data-kit="onyx"] .proposal-head .ghost-button { border: 0; border-radius: var(--ox-control-r); background: var(--ox-fill-2); box-shadow: var(--ox-edge); }
+/* Short facts stand side by side; anything long takes the whole row. The clip hides the rule before each first column. */
+:root[data-kit="onyx"] .proposal-card:not(.editing) .proposal-body { padding: 14px 18px 18px; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 14px 28px; clip-path: inset(0 0 0 8px); }
+:root[data-kit="onyx"] .proposal-card:not(.editing) .proposal-body > * { grid-column: 1 / -1; }
+:root[data-kit="onyx"] .proposal-card:not(.editing) .proposal-body > .proposal-row { display: contents; }
+:root[data-kit="onyx"] .proposal-card:not(.editing) .proposal-field { grid-column: auto; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 3px; margin-left: -14px; padding-left: 13px; border-left: 1px solid var(--line); }
+:root[data-kit="onyx"] .proposal-card:not(.editing) .proposal-field:has(.multiline, .mono, pre, button, canvas, img) { grid-column: 1 / -1; }
+:root[data-kit="onyx"] .proposal-card:not(.editing) .proposal-field > .field-label { padding: 0; color: var(--text-3); }
+:root[data-kit="onyx"] .proposal-card:not(.editing) .proposal-field > .field-label svg { display: none; }
+:root[data-kit="onyx"] .proposal-card:not(.editing) .proposal-value:not(.multiline, .mono) { font-weight: 500; }
+
+/* Buttons: one bright press per place, the rest are quiet. */
+:root[data-kit="onyx"]:not([data-accent="custom"]) .primary-button:not(.danger-confirm-button) { color: var(--ox-press-ink); border: 0; background: var(--ox-press); box-shadow: var(--ox-press-edge); }
+:root[data-kit="onyx"]:not([data-accent="custom"]) .primary-button:not(.danger-confirm-button):hover:not(:disabled) { background: var(--ox-press-hover); }
+:root[data-kit="onyx"] .primary-button { border-radius: var(--ox-control-r); font-weight: 600; letter-spacing: -.01em; }
+:root[data-kit="onyx"] :is(.secondary-button, .rail-pr) { border: 0; border-radius: var(--ox-control-r); background: var(--ox-fill-2); box-shadow: var(--ox-edge); font-weight: 500; }
+:root[data-kit="onyx"] :is(.secondary-button, .rail-pr):hover:not(:disabled) { background: var(--surface-selected-strong); }
+:root[data-kit="onyx"] .proposal-actions .ghost-button { border: 0; border-radius: var(--ox-control-r); background: var(--ox-fill-2); box-shadow: var(--ox-edge); font-weight: 500; }
+:root[data-kit="onyx"] :is(.primary-button, .secondary-button, .ghost-button, .rail-pr, .send-button, .sidebar-search, .convo-new, .convo-new-pick):focus-visible { box-shadow: var(--focus-ring); }
+
+/* The composer is the one thing that floats. */
+/* In the Desk layout the request sits above it as its own card, since the box is round on every side. */
+:root[data-kit="onyx"] .now-bar { margin-bottom: 8px; border-radius: var(--ox-pane-r); background: var(--ox-card); box-shadow: var(--ox-rim), var(--ox-lift); }
+:root[data-kit="onyx"] .composer-box { border: 0; border-radius: calc(var(--corner) * 1.6); background: var(--ox-composer); box-shadow: var(--ox-composer-edge); }
+:root[data-kit="onyx"]:not([data-accent="custom"]) .send-button:not(:disabled) { color: var(--ox-press-ink); background: var(--ox-press); }
+:root[data-kit="onyx"] .send-button { border-radius: var(--corner); }
+
+/* Details: the employee's card first, then the week, how full the conversation is, and the work. */
+:root[data-kit="onyx"] .context-pane:has(.employee-card) > .context-head { display: none; }
+:root[data-kit="onyx"] .session-rail { display: flex; flex-direction: column; padding: 0 0 12px; }
+:root[data-kit="onyx"] .session-rail > * { min-width: 0; flex: none; order: 3; border: 0; }
+:root[data-kit="onyx"] .session-rail > :is(.employee-card, .employee-week) { order: 1; }
+:root[data-kit="onyx"] .session-rail > .rail-card:has(#rail-context) { order: 2; }
+:root[data-kit="onyx"] .rail-card-toggle, :root[data-kit="onyx"] .running-now-heading strong { color: var(--text-1); font-weight: 600; letter-spacing: -.01em; }
+:root[data-kit="onyx"] .rail-meter { height: 5px; border-radius: var(--r-full); }
+:root[data-kit="onyx"] .rail-meter:not(.warning, .critical) > b { background: var(--user-accent, var(--accent)); }
+:root[data-kit="onyx"] .employee-card { --card-ground: radial-gradient(320px 200px at 12% 0%, color-mix(in srgb, var(--who) 20%, transparent), transparent 70%), linear-gradient(155deg, #232329, #151518 70%); --card-rim: 0 0 0 1px #ffffff17, inset 0 1px 0 #ffffff1f, 0 14px 30px -16px #000000d9; --card-slot: #08080a; }
+:root[data-kit="onyx"] .employee-card-slot { box-shadow: inset 0 1px 1px #000000, 0 1px 0 #ffffff14; }
+:root[data-kit="onyx"] .employee-card-photo { box-shadow: 0 6px 16px -6px #000000cc; }
+:root[data-kit="onyx"] .employee-card-photo::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px #ffffff2b; pointer-events: none; }
+:root[data-kit="onyx"] .employee-card-facts { background: #0000001f; }
+:root[data-kit="onyx"][data-theme="light"] .employee-card { --card-ground: radial-gradient(320px 200px at 12% 0%, color-mix(in srgb, var(--who) 24%, transparent), transparent 70%), linear-gradient(155deg, #ffffff, #f4f4f8 80%); --card-rim: 0 0 0 1px #1414281a, 0 14px 28px -18px #1414284d; --card-slot: #dddde4; }
+:root[data-kit="onyx"][data-theme="light"] .employee-card-slot { box-shadow: inset 0 1px 1px #14142833; }
+:root[data-kit="onyx"][data-theme="light"] .employee-card-photo { box-shadow: 0 6px 14px -8px #14142866; }
+:root[data-kit="onyx"][data-theme="light"] .employee-card-photo::after { box-shadow: inset 0 0 0 1px #1414281f; }
+:root[data-kit="onyx"][data-theme="light"] .employee-card-facts { background: #14142805; }
+
+/* A thin thumb and nothing else, on the lists that show a bar at all. */
+:root[data-kit="onyx"] :is(.message-list, .session-rail, .convo-scroll, .sidebar-scroll, .settings-content, .blob-page-scroll, .document-body, .desk-list, .settings-nav, .select-list, .composer-menu-scroll, .slash-menu) { scrollbar-width: auto; scrollbar-color: auto; }
+:root[data-kit="onyx"] :is(.message-list, .session-rail, .convo-scroll, .sidebar-scroll, .settings-content, .blob-page-scroll, .document-body, .desk-list, .settings-nav, .select-list, .composer-menu-scroll, .slash-menu)::-webkit-scrollbar { width: 9px; height: 9px; background: none; }
+:root[data-kit="onyx"] :is(.message-list, .session-rail, .convo-scroll, .sidebar-scroll, .settings-content, .blob-page-scroll, .document-body, .desk-list, .settings-nav, .select-list, .composer-menu-scroll, .slash-menu)::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+:root[data-kit="onyx"] :is(.message-list, .session-rail, .convo-scroll, .sidebar-scroll, .settings-content, .blob-page-scroll, .document-body, .desk-list, .settings-nav, .select-list, .composer-menu-scroll, .slash-menu)::-webkit-scrollbar-track { background: none; }
+:root[data-kit="onyx"] :is(.message-list, .session-rail, .convo-scroll, .sidebar-scroll, .settings-content, .blob-page-scroll, .document-body, .desk-list, .settings-nav, .select-list, .composer-menu-scroll, .slash-menu)::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: var(--r-full); background: var(--scroll-thumb) padding-box; }

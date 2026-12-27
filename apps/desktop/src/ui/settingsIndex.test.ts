@@ -10,7 +10,7 @@ describe('searchSettings', () => {
 
   it('finds a setting by a keyword the label does not contain', () => {
     expect(searchSettings('autostart')[0]?.label).toBe('Start with Windows')
-    expect(searchSettings('dark')[0]?.label).toBe('Theme')
+    expect(searchSettings('dark')[0]?.label).toBe('Dark or light')
   })
 
   it('indexes all new appearance choices', () => {
@@ -18,7 +18,7 @@ describe('searchSettings', () => {
   })
 
   it('requires every word to match', () => {
-    expect(searchSettings('companion volume').map((entry) => entry.label)).toEqual(['Sounds and volume'])
+    expect(searchSettings('companion volume').map((entry) => entry.label)).toEqual(['Volume'])
     expect(searchSettings('zzzz')).toEqual([])
   })
 

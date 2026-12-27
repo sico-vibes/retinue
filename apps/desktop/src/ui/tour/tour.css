@@ -9,18 +9,18 @@
 
 /* The spotlight: a ring on the target and a dim over everything else. */
 :root:root .coach-spot {
-  position: fixed; pointer-events: none; border: 2px solid var(--user-accent, var(--text-1)); border-radius: var(--corner);
+  position: fixed; pointer-events: none; border: 2px solid var(--user-accent, var(--text-1)); border-radius: var(--r-3);
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--user-accent, var(--text-1)) 22%, transparent);
-  transition: left 380ms cubic-bezier(.2, .8, .2, 1), top 380ms cubic-bezier(.2, .8, .2, 1), width 380ms cubic-bezier(.2, .8, .2, 1), height 380ms cubic-bezier(.2, .8, .2, 1);
+  transition: left var(--t-page) cubic-bezier(.2, .8, .2, 1), top var(--t-page) cubic-bezier(.2, .8, .2, 1), width var(--t-page) cubic-bezier(.2, .8, .2, 1), height var(--t-page) cubic-bezier(.2, .8, .2, 1);
   transition-timing-function: cubic-bezier(.2, .8, .2, 1);
 }
 
 /* The card. */
 :root:root .coach-card {
   position: fixed; left: 0; top: 0; padding: 14px 16px 12px; display: grid; gap: 8px; pointer-events: auto;
-  color: var(--text-1); border: 1px solid var(--line-strong); border-radius: var(--corner); background: var(--surface-overlay);
+  color: var(--text-1); border: 1px solid var(--line-strong); border-radius: var(--r-3); background: var(--surface-overlay);
   box-shadow: 0 18px 48px rgba(0, 0, 0, .38);
-  transition: transform 380ms cubic-bezier(.2, .8, .2, 1), opacity 180ms ease;
+  transition: transform var(--t-page) cubic-bezier(.2, .8, .2, 1), opacity var(--t-base) var(--ease-out);
   transition-timing-function: cubic-bezier(.2, .8, .2, 1);
   animation: coach-in 240ms ease-out both;
 }
@@ -43,9 +43,9 @@
 .coach-tip { margin: 0; padding-top: 6px; color: var(--text-3); font-size: var(--fs-xs, 12px); line-height: 1.45; border-top: 1px solid var(--line); }
 .coach-foot { margin-top: 4px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .coach-actions { display: inline-flex; align-items: center; gap: 6px; }
-.coach-actions .small { display: inline-flex; align-items: center; gap: 5px; }
+.coach-actions .small { display: inline-flex; align-items: center; gap: 6px; }
 .coach-dots { display: inline-flex; gap: 6px; }
-.coach-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--surface-disabled); transition: background 160ms ease, transform 160ms ease; }
+.coach-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--surface-disabled); transition: background var(--t-base) var(--ease-out), transform var(--t-base) var(--ease-out); }
 .coach-dots i.past { background: var(--text-3); }
 .coach-dots i.on { background: var(--user-accent, var(--text-1)); transform: scale(1.25); }
 
@@ -54,8 +54,8 @@
 
 /* The invitation for people who already use the app. */
 :root:root .tour-invite {
-  position: fixed; right: 20px; bottom: 20px; z-index: 125; width: min(320px, calc(100vw - 40px)); padding: 14px 16px; display: grid; gap: 8px;
-  color: var(--text-1); border: 1px solid var(--line-strong); border-radius: var(--corner); background: var(--surface-overlay);
+  position: fixed; left: 8px; bottom: 72px; z-index: 125; width: min(264px, calc(100vw - 40px)); padding: 12px; display: grid; gap: 8px;
+  color: var(--text-1); border: 1px solid var(--line-strong); border-radius: var(--r-3); background: var(--surface-overlay);
   box-shadow: 0 18px 48px rgba(0, 0, 0, .38); animation: tour-invite-in 320ms cubic-bezier(.2, .8, .2, 1) both;
 }
 .tour-invite h2 { margin: 0; font-size: var(--fs-md, 15px); font-weight: 600; }

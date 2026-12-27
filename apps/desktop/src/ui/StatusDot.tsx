@@ -23,4 +23,3 @@ export function StatusDot({ status, showIdle = false, label, className = '' }: {
   return <span className={`bot-status bot-status-${status} ${className}`} role="img" aria-label={text} title={text} />
 }
 
-export function statusWord(status: BotStatus) { return WORDS[status] }

@@ -5,7 +5,7 @@ import type { Icon as PhosphorIcon } from '@phosphor-icons/react'
 import type { TablerIcon } from '@tabler/icons-react'
 import type { ComponentType, SVGProps } from 'react'
 import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react'
-import { useMotion } from '../motionPrefs'
+import { useReducedMotion } from '../reducedMotion'
 import { IconPreviewContext, IconRegionContext } from './IconRegion'
 import { currentIconPreferences, subscribeIconPreferences } from './iconPackState'
 import type { IconPack } from './iconPackIds'
@@ -57,45 +57,33 @@ function loadPack(pack: Alternative) {
   pending.set(pack, request)
 }
 
-const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)')
-function subscribeSystemMotion(listener: () => void) {
-  const media = reducedMotion()
-  media?.addEventListener('change', listener)
-  return () => media?.removeEventListener('change', listener)
-}
-
-// Multicolour (owner: "colourful, not only a single colour … mix their colouring"): each icon is inked by what it means,
-// so files read blue, danger red, success green, git orange, people violet, messages teal. Hues sit in the middle of
-// the range so they hold on dark and light surfaces alike; an unknown name takes one of them by a hash of its name.
+// Multicolour (owner: "colourful, not only a single colour … mix their colouring"). 22 December 2026: colour is for
+// things, four hues at one lightness, so a list of icons reads as one set: blue for files and tools, violet for people,
+// green for done and money, red for danger. A control (an arrow, a plus, a close button) is a movement, not a thing: it
+// is drawn in line, in the colour of the text around it.
+const HUES = { blue: '#5e9ae7', violet: '#a584dc', green: '#4ab074', red: '#dd7573' } as const
+const CONTROLS = /^(?:Chevron|Chevrons|Arrow|Arrows|Corner|Move|Plus|Minus|X$|Close|More|Ellipsis|Grip|Menu$|Send|Check$|Copy|Undo|Redo|Rotate|Refresh|Loader|Maximize|Minimize|Expand|Shrink|Panel|Play|Pause|Square$|SkipForward|Search|ExternalLink|CircleHelp|Info)/
 const TONES: Array<[RegExp, string]> = [
-  [/^(Trash|X|Ban|Alert|CircleAlert|TriangleAlert|ShieldAlert|Siren|CircleX|Delete|Unplug|Flame)/, '#ef6461'],
-  [/^(Check|CircleCheck|BadgeCheck|ListChecks|ListTodo|ShieldCheck|Thumbs)/, '#3fbf7f'],
-  [/^(Git|Github|Branch)/, '#f0883e'],
-  [/^(File|Folder|Book|Notebook|Scroll|Archive|Clipboard|Library)/, '#5b9dff'],
-  [/^(User|Users|Bot|IdCard|Contact|Smile|Hand)/, '#a688ff'],
-  [/^(Message|Mail|Send|At|Bell|Megaphone|Quote)/, '#2fb9a8'],
-  [/^(Search|Eye|Globe|Telescope|Compass|Map|Route|Link|ExternalLink)/, '#3fb6e0'],
-  [/^(Star|Zap|Sparkles|Wand|Lightbulb|Sun|Crown|Trophy|PartyPopper)/, '#e9b23f'],
-  [/^(Settings|Sliders|Wrench|Cog|Gauge|Cpu|Server|Terminal|SquareTerminal|Code|Braces)/, '#8b95a7'],
+  [/^(Trash|Ban|Alert|CircleAlert|TriangleAlert|ShieldAlert|Siren|CircleX|Delete|Unplug|Flame)/, HUES.red],
+  [/^(CircleCheck|BadgeCheck|ListChecks|ListTodo|ShieldCheck|Thumbs|Star|Zap|Sparkles|Lightbulb|Trophy|PartyPopper)/, HUES.green],
+  [/^(User|Users|Bot|IdCard|Contact|Smile|Hand|Crown|Message|Mail|At|Bell|Megaphone|Quote|Git|Github|Branch)/, HUES.violet],
 ]
-const PALETTE = ['#5b9dff', '#a688ff', '#2fb9a8', '#e9b23f', '#f0883e', '#3fb6e0']
+/** Whether the icon is a control rather than a thing, so no pack colours it. */
+export function iconIsControl(name: string): boolean { return CONTROLS.test(name) }
 export function iconTone(name: string): string {
   for (const [pattern, tone] of TONES) if (pattern.test(name)) return tone
-  let hash = 0
-  for (let index = 0; index < name.length; index++) hash = (hash * 31 + name.charCodeAt(index)) >>> 0
-  return PALETTE[hash % PALETTE.length]!
+  return HUES.blue
 }
 
 function KubaiGlyph({ Icon, pack, props, svgRef, stroke, preview, name }: {
   Icon: KubaiIconComponent; pack: 'kubai-color' | 'kubai-line'; props: LucideProps; svgRef: Ref<SVGSVGElement>; stroke: number; preview: boolean; name: string
 }) {
   const inkMode = useSyncExternalStore(subscribeIconPreferences, () => currentIconPreferences().color, () => 'accent' as const)
-  const motion = useMotion()
-  const systemReduced = useSyncExternalStore(subscribeSystemMotion, () => reducedMotion()?.matches ?? false, () => false)
+  const still = useReducedMotion()
   const { color, strokeWidth: _strokeWidth, absoluteStrokeWidth: _absoluteStrokeWidth, ref: _ref, ...svg } = props
-  const ink = color ?? (pack !== 'kubai-color' || inkMode === 'ink' ? undefined : inkMode === 'multi' ? iconTone(name) : 'var(--accent)')
-  return <Icon {...svg} ref={svgRef} aria-hidden={svg['aria-hidden']} color={ink} badgeColor={pack === 'kubai-color' && inkMode === 'multi' ? 'semantic' : undefined}
-    strokeWidth={stroke} trigger={motion === 'reduced' || systemReduced ? 'none' : preview ? 'hover' : 'auto'} />
+  const ink = color ?? (pack !== 'kubai-color' || iconIsControl(name) || inkMode === 'ink' ? undefined : inkMode === 'multi' ? iconTone(name) : 'var(--accent)')
+  return <Icon {...svg} ref={svgRef} aria-hidden={svg['aria-hidden']} color={ink} badgeColor={pack === 'kubai-color' && inkMode === 'multi' && !iconIsControl(name) ? 'semantic' : undefined}
+    strokeWidth={stroke} trigger={still ? 'none' : preview ? 'hover' : 'auto'} />
 }
 
 export function packIcon(name: string, Original: LucideIcon): LucideIcon {
@@ -109,7 +97,7 @@ export function packIcon(name: string, Original: LucideIcon): LucideIcon {
     }
     const pack = useSyncExternalStore(subscribeIconPreferences, getPack, () => preview ?? 'lucide')
     const sibling = pack === 'lucide' ? undefined : FALLBACK[pack]
-    const mapped = useSyncExternalStore(subscribe, () => pack === 'lucide' ? undefined : packs.get(pack)?.(name) ?? (sibling && packs.get(pack) ? packs.get(sibling)?.(name) : undefined), () => undefined)
+    const mapped = useSyncExternalStore(subscribe, () => pack === 'lucide' ? undefined : (sibling && iconIsControl(name) && packs.get(sibling)?.(name)) || (packs.get(pack)?.(name) ?? (sibling && packs.get(pack) ? packs.get(sibling)?.(name) : undefined)), () => undefined)
     useEffect(() => { if (pack !== 'lucide') loadPack(pack); if (sibling) loadPack(sibling) }, [pack, sibling])
 
     if (!mapped || props.children || props.dangerouslySetInnerHTML) return <Original {...props} ref={ref} />

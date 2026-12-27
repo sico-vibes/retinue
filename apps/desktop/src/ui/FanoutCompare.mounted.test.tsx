@@ -150,6 +150,27 @@ describe('the compare view', () => {
     expect(h.rpc).toHaveBeenCalledWith('fanout.delete', { id: 'f1' })
     expect(view.querySelector('.compare-column')).toBeNull()
   })
+
+  // 22 December 2026 (C-48): a drawn example, one title and one button; the header offers nothing while empty.
+  it('explains itself with one button when there is nothing to compare yet', async () => {
+    h.rpc.mockResolvedValue({ fanouts: [] })
+    const onStart = vi.fn()
+    const view = await mount(<CompareView initialId={null} agents={bots} connected onBack={vi.fn()} onOpenSession={vi.fn()} onStartNew={onStart} />); await settle()
+    expect(view.querySelector('h1')?.textContent).toBe('Comparisons')
+    expect(view.querySelector('.compare-empty h2')?.textContent).toBe('Ask several, keep the best')
+    expect(view.querySelectorAll('.compare-example-column')).toHaveLength(3)
+    const starts = [...view.querySelectorAll('button')].filter((item) => item.textContent === 'Ask several employees')
+    expect(starts).toHaveLength(1)
+    await act(async () => { starts[0].click() })
+    expect(onStart).toHaveBeenCalled()
+  })
+
+  it('says a failed read failed, instead of looking empty', async () => {
+    h.rpc.mockRejectedValue(new Error('no'))
+    const view = await mount(<CompareView initialId={null} agents={bots} connected onBack={vi.fn()} onOpenSession={vi.fn()} onStartNew={vi.fn()} />); await settle()
+    expect(view.textContent).toContain('Comparisons could not be read')
+    expect(view.querySelector('.compare-empty')).toBeNull()
+  })
 })
 
 describe('the companion summary', () => {

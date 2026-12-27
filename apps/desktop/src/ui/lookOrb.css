@@ -1,1 +1,5 @@
 .look-orb { display:block; flex:0 0 auto; overflow:visible; shape-rendering:geometricPrecision; }
+.look-swatch[data-look="haze"] { --swatch-1: #8a8f96; --swatch-2: #3b3d42; --swatch-3: #1b1c1f; --swatch-band: var(--user-accent, #c7ccd3); }
+.look-swatch[data-look="stone"] { --swatch-1: #777; --swatch-2: #505050; --swatch-3: #292929; --swatch-band: #bdbdbd; }
+:root[data-theme="light"] .look-swatch[data-look="haze"] { --swatch-1: #ffffff; --swatch-2: #dde1e8; --swatch-3: #bfc5cf; --swatch-band: var(--user-accent, #838b98); }
+:root[data-theme="light"] .look-swatch[data-look="stone"] { --swatch-1: #ffffff; --swatch-2: #e9e9e7; --swatch-3: #cfcfcc; --swatch-band: #8b8b88; }

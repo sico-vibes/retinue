@@ -22,8 +22,8 @@
       "line-soft": "#9fb4ff14",
       "line-strong": "#9fb4ff26",
       "text-1": "#e8eef8",
-      "text-2": "#9aa8bd",
-      "text-3": "#7f8da3",
+      "text-2": "#abb7ca",
+      "text-3": "#909db1",
       "accent": "#7aa2ff",
       "status-success": "#5fd4a0",
       "status-danger": "#ff7a7a",
@@ -46,7 +46,7 @@
       "line-strong": "#0b1a3a2e",
       "text-1": "#0f1a2b",
       "text-2": "#3d4c63",
-      "text-3": "#55647b",
+      "text-3": "#4f5e75",
       "accent": "#2f5fd6"
     }
   },

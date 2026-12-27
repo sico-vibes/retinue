@@ -3,11 +3,11 @@
 import { platform as hostPlatform } from '../transport/platform'
 import { secretStoreName } from './platformCopy'
 import { useCallback, useEffect, useState } from 'react'
-import { ChevronDown, ChevronRight, Plug, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { ChevronRight, Plug, Plus } from 'lucide-react'
 import { listenForDaemonEvents, rpc } from '../tauri'
 import { ConfirmDialog } from './ConfirmDialog'
-import { SettingsGroup } from './SettingsParts'
-import { SegmentedControl } from './SegmentedControl'
+import { Button, LoadError, Segments, Switch } from './parts'
+import { RowMenu, SettingsGroup } from './SettingsParts'
 import { openSafeLink } from './openSafeLink'
 import './accounts.css'
 import './connectors.css'
@@ -61,17 +61,17 @@ function AddForm({ preset, busy, onAdd, onCancel }: { preset: CatalogueEntry | n
       <label className="new-project-field"><span>Server address</span><input className="text-input" value={url} spellCheck={false} placeholder="https://mcp.example.com/mcp" inputMode="url" aria-invalid={!!urlProblem} onChange={(event) => setUrl(event.target.value)} /></label>
     </div>
     <div className="new-project-field"><span>How Retinue signs in</span>
-      <SegmentedControl label="How Retinue signs in" value={how} options={[{ value: 'browser', label: 'Sign in with your browser' }, { value: 'token', label: 'Paste a token' }]} onChange={setHow} />
+      <Segments label="How Retinue signs in" value={how} options={[{ value: 'browser', label: 'Sign in with your browser' }, { value: 'token', label: 'Paste a token' }]} onChange={setHow} />
     </div>
     {how === 'token'
       ? <label className="new-project-field"><span>Token (if the server needs one)</span><input className="text-input" type="password" autoComplete="new-password" spellCheck={false} value={token} autoFocus={!!preset} onChange={(event) => setToken(event.target.value)} />
         <small className="project-settings-note">{preset ? <>{preset.tokenHint} <button type="button" className="markdown-link" onClick={() => void openSafeLink(preset.docsUrl)}>Where to get it</button></> : `Kept in ${secretStoreName(hostPlatform().os)}. Employees never see it.`}</small>
       </label>
       : <small className="project-settings-note">Your browser opens the service's own sign-in page. Retinue keeps what it gets in {secretStoreName(hostPlatform().os)}, renews it, and signs out at the service when you remove the connector. Employees never see it.</small>}
-    {urlProblem && <p className="new-project-error" role="alert">{urlProblem}</p>}
+    {urlProblem && <p className="settings-row-problem" role="alert">{urlProblem}</p>}
     <div className="connector-actions">
-      <button type="button" className="secondary-button small" disabled={busy} onClick={onCancel}>Cancel</button>
-      <button type="submit" className="primary-button small" disabled={busy || !name.trim() || !url.trim() || !!urlProblem}>Connect</button>
+      <Button size="s" disabled={busy} onClick={onCancel}>Cancel</Button>
+      <Button size="s" tone="primary" type="submit" busy={busy} disabled={!name.trim() || !url.trim() || !!urlProblem}>Connect</Button>
     </div>
   </form>
 }
@@ -86,17 +86,17 @@ function ToolList({ connector }: { connector: Connector }) {
   }
   if (tools === null) return <LoadingBlock label="Loading tools…" lines={2} variant="text" />
   return <div className="connector-tools">
-    {problem && <p className="new-project-error" role="alert">{problem}</p>}
+    {problem && <p className="settings-row-problem" role="alert">{problem}</p>}
     {!tools.length && !problem && <p className="connector-tools-note">This server offers no tools.</p>}
     {tools.map((tool) => <div key={tool.name} className="connector-tool">
       <span className="account-row-copy"><strong>{tool.title ?? tool.name}{tool.readOnly === true && <em className="connector-tag">Read only</em>}</strong><small title={tool.description}>{tool.description || tool.name}</small></span>
-      <SegmentedControl label={`When an employee uses ${tool.title ?? tool.name}`} value={tool.rule} options={[{ value: 'ask', label: 'Ask' }, { value: 'allow', label: 'Allow' }, { value: 'deny', label: 'Never' }]} onChange={(rule) => setRule(tool, rule)} />
+      <Segments label={`When an employee uses ${tool.title ?? tool.name}`} value={tool.rule} options={[{ value: 'ask', label: 'Ask' }, { value: 'allow', label: 'Allow' }, { value: 'deny', label: 'Never' }]} onChange={(rule) => setRule(tool, rule)} />
     </div>)}
   </div>
 }
 
 /** A browser sign-in for one connector: its state, and the one action that fits it. */
-function SignInLine({ connector, busy, run, signIn }: { connector: Connector; busy: boolean; run: (method: string, params: Record<string, unknown>) => void; signIn: ConnectorSignIn | null }) {
+function SignInLine({ connector, busy, run, signIn }: { connector: Connector; busy: boolean; run: (method: string, params: Record<string, unknown>) => Promise<boolean>; signIn: ConnectorSignIn | null }) {
   const [pageUrl, setPageUrl] = useState<string | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const start = async () => {
@@ -107,32 +107,34 @@ function SignInLine({ connector, busy, run, signIn }: { connector: Connector; bu
   const status = signIn?.status ?? null
   return <div className="connector-signin" data-status={status ?? 'loading'}>
     <span className="account-row-copy"><strong>{signInLine(signIn)}</strong>{status === 'pending' && signIn?.expiresAt && <small>It stops waiting at {new Date(signIn.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.</small>}</span>
-    {(status === 'idle' || status === 'error') && <button type="button" className="primary-button small" disabled={busy} onClick={() => void start()}>Sign in</button>}
+    {(status === 'idle' || status === 'error') && <Button size="s" tone="primary" disabled={busy} onClick={() => void start()}>Sign in</Button>}
     {status === 'pending' && <>
       {pageUrl && <button type="button" className="markdown-link" onClick={() => void openSafeLink(pageUrl)}>Open the sign-in page again</button>}
-      <button type="button" className="secondary-button small" disabled={busy} onClick={() => run('connector.oauth.cancel', { id: connector.id })}>Cancel</button>
+      <Button size="s" disabled={busy} onClick={() => run('connector.oauth.cancel', { id: connector.id })}>Cancel</Button>
     </>}
-    {status === 'authorized' && <button type="button" className="secondary-button small" disabled={busy} title="Signs out at the service and forgets the sign-in" onClick={() => run('connector.update', { id: connector.id, token: '' })}>Disconnect</button>}
-    {problem && <p className="new-project-error" role="alert">{problem}</p>}
+    {status === 'authorized' && <Button size="s" disabled={busy} title="Signs out at the service and forgets the sign-in" onClick={() => run('connector.update', { id: connector.id, token: '' })}>Disconnect</Button>}
+    {problem && <p className="settings-row-problem" role="alert">{problem}</p>}
   </div>
 }
 
-function ConnectorRow({ connector, busy, run, signIn }: { connector: Connector; busy: boolean; run: (method: string, params: Record<string, unknown>) => void; signIn: ConnectorSignIn | null }) {
+function ConnectorRow({ connector, busy, run, signIn }: { connector: Connector; busy: boolean; run: (method: string, params: Record<string, unknown>) => Promise<boolean>; signIn: ConnectorSignIn | null }) {
   const [open, setOpen] = useState(false)
   const [removing, setRemoving] = useState(false)
-  return <div className={`connector-row${connector.enabled ? '' : ' is-off'}`}>
+  return <div className={`connector-row${connector.enabled ? '' : ' is-off'}`} data-setting="connectors">
     <div className="connector-row-main">
-      <button type="button" className="icon-button" aria-expanded={open} aria-label={`${open ? 'Hide' : 'Show'} ${connector.name}'s tools`} onClick={() => setOpen((value) => !value)}>{open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}</button>
+      <button type="button" className="icon-button" aria-expanded={open} aria-label={`${open ? 'Hide' : 'Show'} ${connector.name}'s tools`} onClick={() => setOpen((value) => !value)}><ChevronRight size={14} aria-hidden="true" /></button>
       <ServiceLogo name={connector.name} url={connector.url} size={24} status={connector.enabled ? connector.status : 'off'} />
       <span className="account-row-copy"><strong>{connector.name}</strong><small title={connector.url}>{connectorStatusLine(connector)} · {connector.url.replace(/^https?:\/\//, '')}</small></span>
-      <button type="button" className="icon-button" aria-label={`Check ${connector.name} again`} title="Check again" disabled={busy} onClick={() => run('connector.test', { id: connector.id })}><RefreshCw size={14} aria-hidden="true" /></button>
-      <button type="button" role="switch" aria-checked={connector.enabled} aria-label={`Use ${connector.name}`} className={`toggle ${connector.enabled ? 'on' : ''}`} disabled={busy} onClick={() => run('connector.update', { id: connector.id, enabled: !connector.enabled })}><i /></button>
-      <button type="button" className="icon-button" aria-label={`Remove ${connector.name}`} title="Remove" disabled={busy} onClick={() => setRemoving(true)}><Trash2 size={14} aria-hidden="true" /></button>
+      <Switch label={`Use ${connector.name}`} checked={connector.enabled} onSave={(enabled) => run('connector.update', { id: connector.id, enabled })} />
+      <RowMenu label={`More for ${connector.name}`}>{(close) => <>
+        <button type="button" role="menuitem" className="menu-item" disabled={busy} onClick={() => { close(); void run('connector.test', { id: connector.id }) }}>Check again</button>
+        <button type="button" role="menuitem" className="menu-item danger" disabled={busy} onClick={() => { close(); setRemoving(true) }}>Remove…</button>
+      </>}</RowMenu>
     </div>
     {connector.auth === 'oauth' && <SignInLine connector={connector} busy={busy} run={run} signIn={signIn} />}
     {open && <div className="connector-detail">
       <div className="connector-unattended"><span className="account-row-copy"><strong>Scheduled and unattended work</strong><small>Automations can use only tools the server marks as read only, and only if you allow it here.</small></span>
-        <SegmentedControl label={`Unattended use of ${connector.name}`} value={connector.unattended} options={[{ value: 'off', label: 'Off' }, { value: 'readOnly', label: 'Read only' }]} onChange={(unattended) => run('connector.update', { id: connector.id, unattended })} />
+        <Segments label={`Unattended use of ${connector.name}`} value={connector.unattended} options={[{ value: 'off', label: 'Off' }, { value: 'readOnly', label: 'Read only' }]} onChange={(unattended) => run('connector.update', { id: connector.id, unattended })} />
       </div>
       <ToolList connector={connector} />
     </div>}
@@ -143,6 +145,7 @@ function ConnectorRow({ connector, busy, run, signIn }: { connector: Connector; 
 
 export function ConnectorsPage() {
   const [state, setState] = useState<{ connectors: Connector[]; catalogue: CatalogueEntry[] } | null>(null)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [adding, setAdding] = useState<{ preset: CatalogueEntry | null } | null>(null)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
@@ -154,7 +157,8 @@ export function ConnectorsPage() {
     for (const connector of connectors.filter((item) => item.auth === 'oauth')) {
       void rpc<ConnectorSignIn>('connector.oauth.status', { id: connector.id }).then((signIn) => { if (signIn?.id) setSignIns((current) => ({ ...current, [signIn.id]: signIn })) }).catch(() => undefined)
     }
-  }).catch((reason) => { setState({ connectors: [], catalogue: [] }); setProblem(reasonText(reason, 'Connectors could not be read.')) }) }, [])
+    setLoadFailed(false)
+  }).catch(() => setLoadFailed(true)) }, [])
   useEffect(load, [load])
   useEffect(() => {
     let stop: (() => void) | null = null
@@ -169,15 +173,16 @@ export function ConnectorsPage() {
   }, [load])
   const run = (method: string, params: Record<string, unknown>, after?: () => void) => {
     setBusy(true); setProblem(null)
-    void rpc(method, params).then(() => { after?.(); load() }).catch((reason) => setProblem(reasonText(reason, 'That could not be done.'))).finally(() => setBusy(false))
+    return rpc(method, params).then(() => { after?.(); load(); return true }).catch((reason) => { setProblem(reasonText(reason, 'That could not be done.')); return false }).finally(() => setBusy(false))
   }
   const added = new Set(state?.connectors.map((connector) => connector.url) ?? [])
   const suggestions = state?.catalogue.filter((entry) => !added.has(entry.url)) ?? []
   return <>
     <p className="settings-intro">Connect apps your employees can use, like Linear, Notion or GitHub. Retinue calls them for the employee and keeps the tokens, and you choose which tools need your approval.</p>
-    {problem && <p className="new-project-error" role="alert">{problem}</p>}
-    <SettingsGroup title="Connected" action={!adding && <button type="button" className="secondary-button small connector-add" onClick={() => setAdding({ preset: null })}><Plus size={13} aria-hidden="true" />Add a server</button>}>
-      {state === null && <LoadingBlock label="Loading connectors…" lines={3} />}
+    <SettingsGroup title="Connected" action={!adding && state && <Button size="s" icon={<Plus size={14} aria-hidden="true" />} onClick={() => setAdding({ preset: null })}>Add a server</Button>}>
+      {problem && <p className="settings-row-problem" role="alert">{problem}</p>}
+      {loadFailed && <LoadError title="Connectors did not load" detail="Your connections are safe. Retinue could not read them just now." onRetry={load} />}
+      {state === null && !loadFailed && <LoadingBlock label="Loading connectors…" lines={3} />}
       {state !== null && !state.connectors.length && !adding && <EmptyState icon={Plug}>Nothing connected yet. Pick an app below or add any MCP server.</EmptyState>}
       {state?.connectors.map((connector) => <ConnectorRow key={connector.id} connector={connector} busy={busy} run={run} signIn={signIns[connector.id] ?? null} />)}
       {adding && <AddForm key={adding.preset?.id ?? 'custom'} preset={adding.preset} busy={busy} onCancel={() => setAdding(null)} onAdd={(body) => {

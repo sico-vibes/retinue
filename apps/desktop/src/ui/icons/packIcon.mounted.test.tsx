@@ -7,7 +7,7 @@ import { expect, it, vi } from 'vitest'
 import { IconRegion } from './IconRegion'
 import { ICON_PACK_KEY, ICON_PACK_NAV_KEY } from './iconPackIds'
 import { hydrateIconPack } from './iconPackState'
-import { iconTone, packIcon } from './packIcon'
+import { iconIsControl, iconTone, packIcon } from './packIcon'
 
 vi.mock('../motionPrefs', () => ({ useMotion: () => 'reduced' }))
 
@@ -73,13 +73,17 @@ it('borrows from Kubai line where Kubai colour draws nothing, and draws the two 
   }
   // The Hugeicons and Iconoir maps import by name from each package's index, which a test loads whole (thousands of
   // icons); the production build keeps only the icons the map names.
-}, 30_000)
+}, 120_000)
 
 it('inks each icon by what it means in Multicolour', () => {
   expect(iconTone('Trash2')).toBe(iconTone('CircleX'))
   expect(iconTone('FileText')).toBe(iconTone('FolderOpen'))
   expect(iconTone('CircleCheck')).not.toBe(iconTone('Trash2'))
   expect(iconTone('GitBranch')).not.toBe(iconTone('FileText'))
+  // 22 December 2026 (B-19): controls are never coloured, and there are only four hues.
+  for (const name of ['ChevronDown', 'ArrowUp', 'Plus', 'X', 'MoreHorizontal', 'Send']) expect(iconIsControl(name), name).toBe(true)
+  for (const name of ['FileText', 'Bot', 'Trash2', 'CircleCheck', 'Settings']) expect(iconIsControl(name), name).toBe(false)
+  expect(new Set(['Trash2', 'CircleCheck', 'FileText', 'Bot', 'GitBranch', 'Settings', 'Bell', 'Globe', 'Star', 'Hourglass'].map(iconTone)).size).toBe(4)
   // An unknown name still gets a colour, the same one every time.
   expect(iconTone('Hourglass')).toMatch(/^#[0-9a-f]{6}$/)
   expect(iconTone('Hourglass')).toBe(iconTone('Hourglass'))

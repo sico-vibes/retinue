@@ -19,7 +19,7 @@
     "desktop": "npm run tauri --workspace @retinue/desktop",
     "build:daemon": "cargo build -p retinue-daemon --bin retinued",
     "stage:daemon": "node scripts/stage-daemon.mjs",
-    "desktop:dev": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev-windows.ps1",
+    "desktop:dev": "node scripts/dev.mjs",
     "desktop:bundle": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/bundle-windows.ps1",
     "installer:smoke": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/installer-smoke.ps1",
     "docs:build": "node scripts/docs-library.mjs build",
@@ -28,6 +28,7 @@
     "inspect": "vite --config apps/desktop/vite.preview.config.ts apps/desktop --port 5174 --strictPort --host 127.0.0.1 --open /inspector.html",
     "perf": "node scripts/perf-gate.mjs",
     "perf:render": "node scripts/perf-render.mjs",
+    "check:browser": "node scripts/browser-check.mjs",
     "evals": "node evals/run.mjs",
     "evals:selftest": "node --test evals/test/evals.test.mjs"
   },

@@ -7,6 +7,7 @@ import { AlertTriangle, Check, CircleDashed, Copy, Globe, KeyRound, RefreshCw, S
 import type { RemoteMethodId, RemoteNativeStatus } from '../remote/remoteContract'
 import { HelpTip, SettingsGroup, SettingsRow } from './SettingsParts'
 import { QrGlyph } from './QrGlyph'
+import { Switch } from './parts'
 
 export const MIN_PASSWORD = 12
 
@@ -184,7 +185,7 @@ export function NativeConnectivityGroup({ native, on, busy, onConsent, onAddFire
   }
   const saveAddress = () => { if (!looksLikeAddress(address)) return; onExternalIp(address.trim()); setEditing(false); setAddress('') }
   const extra = (step: ConnectStep) => {
-    if (step.id === 'router') return <button type="button" role="switch" aria-checked={consent} aria-label="Ask my router to forward the port" className={`toggle ${consent ? 'on' : ''}`} disabled={busy} onClick={() => onConsent(!consent)}><i /></button>
+    if (step.id === 'router') return <Switch label="Ask my router to forward the port" checked={consent} disabled={busy} onSave={(next) => onConsent(next)} />
     if (step.id === 'firewall' && hostPlatform().os === 'linux') return null
     if (step.id === 'firewall' && firewall !== 'allowed') return <button type="button" className="secondary-button small" disabled={busy} onClick={() => void firewallAction(true)}>Allow in firewall</button>
     if (step.id === 'firewall') return <button type="button" className="ghost-button small" disabled={busy} onClick={() => void firewallAction(false)}>Remove rule</button>

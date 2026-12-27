@@ -12,7 +12,7 @@ export interface TourStep {
 }
 
 /**
- * The six stops of the first-run tour. Copy is a function of the look's
+ * The stops of the first-run tour. Copy is a function of the look's
  * noun so it says "employee". Steps whose anchor is
  * not on screen (a panel closed, a narrow window, a build with no remote
  * support) are skipped by the tour.
@@ -22,13 +22,13 @@ export function tourSteps(noun: string, plural: string): TourStep[] {
     {
       id: 'roster', anchor: 'roster', placement: 'right',
       title: `Your ${plural} live here`,
-      body: `Each row is one ${noun}. A dot appears only while one is working or needs you.`,
+      body: `Each row is one ${noun}. Amber means it needs you.`,
       tip: 'Click a row to open its conversations.',
     },
     {
       id: 'composer', anchor: 'composer', placement: 'top',
       title: 'Give it a task',
-      body: `Describe what you want done. Type @ to bring in another ${noun}, use + to attach files, or dictate with the microphone.`,
+      body: `Describe what you want done. Type @ to bring in another ${noun}. Use the paperclip to attach files.`,
       tip: 'Enter sends. Shift+Enter adds a line.',
     },
     {
@@ -39,7 +39,7 @@ export function tourSteps(noun: string, plural: string): TourStep[] {
     {
       id: 'plan', anchor: 'plan', placement: 'top',
       title: 'See the plan before anything runs',
-      body: `Turn on Plan and the ${noun} proposes steps for you to approve. Permission requests appear in the conversation, where you can allow once or deny.`,
+      body: `Choose Plan in the mode menu and the ${noun} proposes steps for you to approve. Permission requests appear in the conversation, where you can allow once or deny.`,
     },
     {
       id: 'companion', anchor: 'companion', placement: 'right',

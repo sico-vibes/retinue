@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const h = vi.hoisted(() => ({ rpc: vi.fn(), openProjectFolder: vi.fn(), previewBackupImport: vi.fn(), selectBackupImportPath: vi.fn() }))
+const h = vi.hoisted(() => ({ toast: vi.fn(), rpc: vi.fn(), openProjectFolder: vi.fn(), previewBackupImport: vi.fn(), selectBackupImportPath: vi.fn() }))
 vi.mock('../tauri', () => ({
   rpc: h.rpc,
   listenForDaemonEvents: vi.fn(async () => () => undefined),
@@ -13,6 +13,8 @@ vi.mock('../tauri', () => ({
   selectBackupExportPath: vi.fn(),
   writeBackupExport: vi.fn(),
 }))
+
+vi.mock('./parts', async (original) => ({ ...await original<typeof import('./parts')>(), toast: h.toast }))
 
 import { SkillsPage } from './SkillsPage'
 import { candidateKey, defaultPicks, filterSkills, formatBytes, type SkillRow } from './skillsModel'
@@ -89,7 +91,7 @@ describe('Skills page', () => {
     expect(boxes.map((box) => [box.checked, box.disabled])).toEqual([[false, true], [true, false]])
     await click(button(host, 'Import 1'))
     expect(h.rpc).toHaveBeenCalledWith('skills.import', { items: [{ source: 'codex', name: 'notes' }] })
-    expect(host.textContent).toContain('Imported 1 skill.')
+    expect(h.toast).toHaveBeenCalledWith('Imported 1 skill.', expect.anything())
     await click(button(host, 'Use pdf'))
     expect(h.rpc).toHaveBeenCalledWith('skills.toggle', { name: 'pdf', enabled: false })
   })

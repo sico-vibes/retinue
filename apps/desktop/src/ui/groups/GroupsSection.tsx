@@ -18,13 +18,14 @@ export function GroupsSection({ groups, unread, agents, selectedId, disabled, on
     <div className="team-group-head static"><span className="team-group-title"><span>Groups</span></span><span className="team-group-actions"><button type="button" className="icon-button tiny" aria-label="New group" title="New group" disabled={disabled} onClick={onNew}><Plus size={13} /></button></span></div>
     {live.length === 0 ? <button type="button" className="team-hidden-toggle group-empty" disabled={disabled} onClick={onNew}>Start a group of employees</button>
       : <div className="team-group-rows">{live.map((group) => {
-        const working = group.members.filter(memberBusy).length
+        const working = group.members.filter((member) => memberBusy(member) && member.state !== 'queued').length
         const count = unread[group.id] ?? 0
+        const news = count === 0 ? '' : count < 0 ? ', new messages' : `, ${count} new`
         const selected = group.id === selectedId
-        return <button key={group.id} type="button" className={`bot-row team-row group-row${selected ? ' selected' : ''}`} aria-current={selected ? 'page' : undefined} aria-label={`${group.name}, group of ${group.members.length}${count ? `, ${count} new` : ''}`} onClick={() => onOpen(group.id)}>
+        return <button key={group.id} type="button" className={`bot-row team-row group-row${selected ? ' selected' : ''}`} aria-current={selected ? 'page' : undefined} aria-label={`${group.name}, group of ${group.members.length}${working ? `, ${working} working` : ''}${news}`} onClick={() => onOpen(group.id)}>
           <span className="team-row-avatar"><span className="group-mark" aria-hidden="true">{group.members.slice(0, 3).map((member) => <Face key={member.agentId} agent={agents.find((agent) => agent.id === member.agentId)} size={22} ring />)}</span></span>
           <span className="bot-row-copy">
-            <span className="bot-row-line"><span className="team-row-name"><strong>{group.name}</strong></span>{working > 0 ? <span className="group-working-dot" title={`${working} working`}>{working}</span> : count > 0 && !selected ? <span className="group-unread">{count}</span> : null}</span>
+            <span className="bot-row-line"><span className="team-row-name"><strong>{group.name}</strong></span>{working > 0 ? <span className="group-working-dot" title={`${working} working`}>{working}</span> : count !== 0 && !selected ? <span className={`group-unread${count < 0 ? ' is-dot' : ''}`}>{count > 0 && count}</span> : null}</span>
             <span className="bot-row-line"><span className="bot-row-preview">{group.projectName ?? 'Project'} · {group.members.length} {group.members.length === 1 ? 'member' : 'members'}</span></span>
           </span>
         </button>

@@ -631,13 +631,24 @@ mod tests {
     fn every_shipped_official_row_validates_and_known_models_resolve_by_provider_and_gateway() {
         let rules = shipped_official_price_rules().unwrap();
         let count = |provider: &str| rules.iter().filter(|rule| rule.provider == provider).count();
-        assert_eq!(count("anthropic"), 13);
+        assert_eq!(count("anthropic"), 17);
         assert_eq!(count("openai"), 23);
         assert_eq!(count("opencode-zen"), 84);
         assert_eq!(count("opencode-go"), 30);
-        assert!(rules.iter().all(|rule| rule.checked_at.as_deref() == Some("2026-10-04")));
+        // The Claude rows added or corrected on 22 December 2026; the rest are from 4 October.
+        let rechecked = ["claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-haiku-5-5"];
+        assert!(rules.iter().all(|rule| {
+            let recent = rule.provider == "anthropic" && rechecked.contains(&rule.canonical_model_id.as_str());
+            rule.checked_at.as_deref() == Some(if recent { "2026-12-22" } else { "2026-10-04" })
+        }));
         let input_rate = |provider, model| resolve_rule_at(provider, Some(model), "2026-10-04T12:00:00Z", &rules).unwrap().input_per_million.clone().unwrap();
         assert_eq!(input_rate("claude", "claude-opus-5-5"), "4");
+        assert_eq!(input_rate("claude", "claude-opus-5-6"), "4");
+        assert_eq!(input_rate("claude", "claude-sonnet-5-6"), "2");
+        assert_eq!(input_rate("claude", "claude-fable-5-2"), "8");
+        let haiku = resolve_rule("claude", Some("claude-haiku-5-5"), &rules).unwrap();
+        assert_eq!(select_tier_rates(haiku, Some(100_000), None).0.input.as_deref(), Some("0.1"));
+        assert_eq!(select_tier_rates(haiku, Some(100_001), None).0.input.as_deref(), Some("0.5"));
         assert_eq!(input_rate("codex", "gpt-6.1-sol"), "2");
         assert_eq!(input_rate("codex", "gpt-5.2-pro"), "21.00");
         assert_eq!(input_rate("opencode", "opencode/big-pickle"), "0");

@@ -76,13 +76,22 @@
       "method": "exec.snapshot.*",
       "status": "allowed",
       "level": "viewer",
-      "why": "Reads recorded execution snapshots, which already exclude instruction text and environment values."
+      "why": "Reads recorded execution snapshots, which already exclude instruction text and environment values.",
+      "members": {
+        "exec.snapshot.get": "Reads one recorded execution snapshot.",
+        "exec.snapshot.list": "Lists the execution snapshots recorded for a conversation.",
+        "exec.snapshot.latest": "Reads a conversation's newest execution snapshot."
+      }
     },
     {
       "method": "usage.*",
       "status": "allowed",
       "level": "viewer",
-      "why": "Reads token and cost summaries."
+      "why": "Reads token and cost summaries.",
+      "members": {
+        "usage.summary": "Reads token and cost totals.",
+        "usage.analytics": "Reads token and cost figures over time, by employee, model and project."
+      }
     },
     {
       "method": "quota.list",
@@ -226,7 +235,13 @@
       "method": "account.*",
       "status": "allowed",
       "level": "owner",
-      "why": "The owner's signed-in account folders: account.list (a viewer row of its own), account.create, account.rename, account.delete, account.check and account.signIn. The owner reaches the sign-ins at the desktop."
+      "why": "The owner's signed-in account folders: account.list (a viewer row of its own), account.create, account.rename, account.delete, account.check and account.signIn. The owner reaches the sign-ins at the desktop.",
+      "members": {
+        "account.create": "Makes an account folder for a provider.",
+        "account.rename": "Renames an account folder.",
+        "account.delete": "Removes an account folder from Retinue.",
+        "account.check": "Asks a coding agent whether an account folder is signed in."
+      }
     },
     {
       "method": "account.signIn.start",
@@ -256,7 +271,10 @@
       "method": "provider.*",
       "status": "allowed",
       "level": "owner",
-      "why": "Which coding agents are installed and switched on is the owner's setting."
+      "why": "Which coding agents are installed and switched on is the owner's setting.",
+      "members": {
+        "provider.list": "Lists the coding agents Retinue supports and which are switched on."
+      }
     },
     {
       "method": "runtime.install.plan",
@@ -310,7 +328,12 @@
       "method": "model.custom.*",
       "status": "allowed",
       "level": "owner",
-      "why": "The owner's custom model names: model.custom.list, model.custom.save and model.custom.delete. An owner-granted agent may manage them."
+      "why": "The owner's custom model names: model.custom.list, model.custom.save and model.custom.delete. An owner-granted agent may manage them.",
+      "members": {
+        "model.custom.list": "Lists the owner's custom model names for a provider.",
+        "model.custom.save": "Adds or edits a custom model name.",
+        "model.custom.delete": "Removes a custom model name."
+      }
     },
     {
       "method": "settings.get",
@@ -456,8 +479,8 @@
     {
       "method": "connector.tool.rule",
       "status": "allowed",
-      "level": "operator",
-      "why": "Sets a standing allow or deny for one connector tool."
+      "level": "owner",
+      "why": "Sets a standing allow or deny for one connector tool. An allow ends its approval card for good, so it is the owner's level."
     },
     {
       "method": "connector.oauth.start",
@@ -483,10 +506,23 @@
       "why": "The console is a headless host's own terminal, reached with a token only such a host writes; a model must not drive it."
     },
     {
+      "method": "web.signinLink",
+      "status": "excluded",
+      "why": "A sign-in link opens Retinue with the owner's own reach, which is more than any level an agent can be given."
+    },
+    {
       "method": "web.*",
       "status": "allowed",
       "level": "owner",
-      "why": "Retinue Web's listener, port, one-time sign-in links and signed-in browsers: web.status, web.enable, web.disable, web.setPort, web.signinLink and web.sessions.list/revoke. An owner-granted agent may manage them."
+      "why": "Retinue Web's listener, port and signed-in browsers: web.status, web.enable, web.disable, web.setPort and web.sessions.list/revoke. An owner-granted agent may manage them.",
+      "members": {
+        "web.status": "Reads whether Retinue Web is on, and its port.",
+        "web.enable": "Turns Retinue Web on.",
+        "web.disable": "Turns Retinue Web off.",
+        "web.setPort": "Changes Retinue Web's port.",
+        "web.sessions.list": "Lists the browsers signed in to Retinue Web.",
+        "web.sessions.revoke": "Signs a browser out of Retinue Web."
+      }
     },
     {
       "method": "computer.status",
@@ -594,9 +630,8 @@
     },
     {
       "method": "attention.focus",
-      "status": "allowed",
-      "level": "operator",
-      "why": "Asks the desktop window to bring a conversation or page into view."
+      "status": "excluded",
+      "why": "The window's own report of what the owner is looking at: it silences alerts for that conversation, so an agent must not claim it. Use the show_in_app tool to point the owner at something."
     },
     {
       "method": "session.suggestion.get",
@@ -617,10 +652,32 @@
       "why": "Stops a running turn."
     },
     {
+      "method": "session.background.list",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Lists what employees still run in the background: a command, a sub-agent or a workflow, whose it is and since when."
+    },
+    {
+      "method": "session.background.stop",
+      "status": "allowed",
+      "level": "chat",
+      "why": "Stops one piece of an employee's background work."
+    },
+    {
       "method": "session.queue.*",
       "status": "allowed",
       "level": "chat",
-      "why": "Manages a conversation's queued prompts."
+      "why": "Manages a conversation's queued prompts.",
+      "members": {
+        "session.queue.list": "Lists the messages waiting in a conversation.",
+        "session.queue.overview": "Lists the conversations that have messages waiting.",
+        "session.queue.add": "Adds a message to a conversation's queue.",
+        "session.queue.update": "Edits a waiting message.",
+        "session.queue.reorder": "Changes the order of waiting messages.",
+        "session.queue.delete": "Removes a waiting message.",
+        "session.queue.send_now": "Sends a waiting message now.",
+        "session.queue.resume": "Resumes a paused queue."
+      }
     },
     {
       "method": "session.rename",
@@ -833,7 +890,7 @@
       "method": "project.update",
       "status": "allowed",
       "level": "operator",
-      "why": "Edits a project's name, folder or description."
+      "why": "Edits a project's name, folder or description. Its overrides (the set-up script, the approval mode) are the owner's."
     },
     {
       "method": "project.delete",
@@ -880,10 +937,20 @@
       "why": "Permanently deletes a conversation; the owner is asked first."
     },
     {
+      "method": "session.delete.schedule",
+      "status": "allowed",
+      "level": "operator",
+      "confirm": "deletion",
+      "why": "Schedules a conversation's deletion with an undo window; the owner is asked first."
+    },
+    {
       "method": "session.delete.*",
       "status": "allowed",
       "level": "operator",
-      "why": "Schedules a conversation's deletion with an undo window, or cancels it."
+      "why": "Cancels a conversation's scheduled deletion. Scheduling one has its own row, which asks the owner first.",
+      "members": {
+        "session.delete.cancel": "Cancels a scheduled deletion."
+      }
     },
     {
       "method": "file.revert",
@@ -1107,6 +1174,17 @@
       "why": "The local, content-free summary of MCP tool calls."
     },
     {
+      "method": "external.activity",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "The newest outside calls: time, client, action, outcome and duration, never a parameter or a message."
+    },
+    {
+      "method": "external.setPaused",
+      "status": "excluded",
+      "why": "Pausing outside agents is the owner's switch in the window; an agent must never lift or set it."
+    },
+    {
       "method": "external.webhook.status",
       "status": "allowed",
       "level": "owner",
@@ -1125,10 +1203,22 @@
       "why": "Turns the outbound task-list webhook off and deletes its token."
     },
     {
+      "method": "telemetry.setEnabled",
+      "status": "excluded",
+      "why": "Whether anything leaves this computer for telemetry is the owner's own choice, made in the window."
+    },
+    {
       "method": "telemetry.*",
       "status": "allowed",
       "level": "owner",
-      "why": "Opt-in telemetry is an egress the owner controls at this computer: telemetry.status, telemetry.events, telemetry.setEnabled, telemetry.clear, telemetry.resetInstallId and telemetry.screen. An owner-granted agent may read or change it."
+      "why": "Opt-in telemetry is an egress only the owner switches: an owner-granted agent may read its state and what waits (telemetry.status, telemetry.events), empty the queue (telemetry.clear), replace the install id (telemetry.resetInstallId) and record a screen (telemetry.screen).",
+      "members": {
+        "telemetry.status": "Reads whether telemetry is on and what waits to be sent.",
+        "telemetry.events": "Lists the telemetry events waiting to be sent.",
+        "telemetry.clear": "Clears the telemetry events waiting to be sent.",
+        "telemetry.resetInstallId": "Replaces the random telemetry install id.",
+        "telemetry.screen": "Records that a screen was opened, when telemetry is on."
+      }
     },
     {
       "method": "mcp.*",
@@ -1145,6 +1235,11 @@
       "status": "allowed",
       "level": "operator",
       "why": "Drafts a handoff of a conversation to another machine."
+    },
+    {
+      "method": "session.branch",
+      "status": "excluded",
+      "why": "Trying a second direction is the owner's choice; an agent starts a new conversation with agent.conversation.create."
     },
     {
       "method": "session.model.update",
@@ -1246,6 +1341,12 @@
       "status": "allowed",
       "level": "chat",
       "why": "Sends a message into a group thread as the owner (a bot tool posts as the bot); @everyone is refused from a paired device."
+    },
+    {
+      "method": "group.reaction.set",
+      "status": "allowed",
+      "level": "chat",
+      "why": "Adds or removes the owner's emoji reaction on a group message; it wakes nobody. A bot reacts with its own reply instead."
     },
     {
       "method": "group.create",
@@ -1351,9 +1452,8 @@
     },
     {
       "method": "project.sharedSettings.trust",
-      "status": "allowed",
-      "level": "operator",
-      "why": "Trusts a project's .retinue.json so its settings apply."
+      "status": "excluded",
+      "why": "Trusting a project's .retinue.json lets its set-up script run with no card; only the owner does that."
     },
     {
       "method": "project.sharedSettings.untrust",
@@ -1363,15 +1463,19 @@
     },
     {
       "method": "project.sharedSettings.write",
-      "status": "allowed",
-      "level": "operator",
-      "why": "Writes the owner's .retinue.json into a project folder."
+      "status": "excluded",
+      "why": "Writing a project's .retinue.json also trusts it, so its set-up script would run with no card; only the owner does that."
     },
     {
       "method": "worktree.abandoned",
       "status": "allowed",
       "level": "viewer",
       "why": "Lists abandoned worktrees and their branches."
+    },
+    {
+      "method": "worktree.sizes",
+      "status": "excluded",
+      "why": "It walks every task copy on the disk, which can take minutes, for one screen the owner opens."
     },
     {
       "method": "worktree.removeAbandoned",
@@ -1795,7 +1899,16 @@
       "method": "import.*",
       "status": "allowed",
       "level": "owner",
-      "why": "Imports conversations from the owner's own Claude Code, Codex or OpenCode history on this computer."
+      "why": "Imports conversations from the owner's own Claude Code, Codex or OpenCode history on this computer.",
+      "members": {
+        "import.scan": "Looks for conversations in the owner's Claude Code, Codex and OpenCode history.",
+        "import.preview": "Previews one conversation before it is imported.",
+        "import.projects": "Lists the projects found in that history.",
+        "import.apply": "Imports the chosen conversations.",
+        "import.distribute": "Suggests an employee and a project for each conversation, importing nothing.",
+        "import.assign": "Gives an imported conversation to an employee.",
+        "import.continue": "Continues an imported conversation."
+      }
     },
     {
       "method": "session.checkpoints",
@@ -1813,7 +1926,30 @@
       "method": "machine.*",
       "status": "allowed",
       "level": "owner",
-      "why": "Every other machine-link action is the owner's at this computer: machine.self and machine.self.rename (this machine's name), machine.probe, machine.pair.begin/cancel/list, machine.rename, machine.remove, machine.refresh and machine.stream.status. The rows above name what a paired device may read or steer."
+      "why": "Every other machine-link action is the owner's at this computer: machine.self and machine.self.rename (this machine's name), machine.probe, machine.pair.begin/cancel/list, machine.rename, machine.remove, machine.refresh and machine.stream.status. The rows above name what a paired device may read or steer.",
+      "members": {
+        "machine.self": "Reads this computer's own name and id.",
+        "machine.self.rename": "Renames this computer.",
+        "machine.probe": "Checks an address for another Retinue before pairing.",
+        "machine.pair.begin": "Starts pairing with another computer.",
+        "machine.pair.cancel": "Cancels a pairing that is waiting.",
+        "machine.pair.list": "Lists the pairings that are waiting.",
+        "machine.pair.pending": "Lists the devices waiting for approval on a linked computer.",
+        "machine.pair.confirm": "Approves a device waiting on a linked computer.",
+        "machine.rename": "Renames a linked computer here.",
+        "machine.remove": "Unlinks a computer.",
+        "machine.refresh": "Asks a linked computer for its state now.",
+        "machine.conversations": "Lists one linked computer's conversations.",
+        "machine.stream.status": "Reads the live link's state for each computer.",
+        "machine.remote.status": "Reads a linked computer's Remote settings.",
+        "machine.devices.list": "Lists the devices paired to a linked computer.",
+        "machine.devices.update": "Renames a device on a linked computer or changes its level.",
+        "machine.devices.revoke": "Removes a device from a linked computer.",
+        "machine.activity": "Reads a linked computer's activity list.",
+        "machine.takeOver.preview": "Shows what taking a conversation over would move.",
+        "machine.takeOver": "Moves a conversation from a linked computer to this one.",
+        "machine.takeOver.list": "Lists the conversations moved between computers."
+      }
     },
     {
       "method": "machine.list",
@@ -1903,13 +2039,24 @@
       "method": "handoff.*",
       "status": "allowed",
       "level": "operator",
-      "why": "Moves a conversation to another of the owner's machines, committing and pushing its task branch as the handoff rules require."
+      "why": "Moves a conversation to another of the owner's machines, committing and pushing its task branch as the handoff rules require.",
+      "members": {
+        "handoff.preview": "Shows what a handoff to another computer would move.",
+        "handoff.prepare": "Prepares a handoff: checks the task copy and what must be committed.",
+        "handoff.commit": "Completes a handoff and pushes its task branch.",
+        "handoff.abort": "Cancels a prepared handoff."
+      }
     },
     {
       "method": "session.git.diff",
       "status": "allowed",
       "level": "viewer",
       "why": "Reads one file's diff from a conversation's repository."
+    },
+    {
+      "method": "session.git.image",
+      "status": "excluded",
+      "why": "It returns whole pictures as text, which would fill an agent's context; an agent opens the file itself."
     },
     {
       "method": "session.git.scopes",
@@ -1940,6 +2087,11 @@
       "status": "allowed",
       "level": "operator",
       "why": "Drafts a pull request from a conversation's branch."
+    },
+    {
+      "method": "session.pr.checks",
+      "status": "excluded",
+      "why": "It serves the line under the window's own pull request notice; an agent reads a pull request with the GitHub CLI itself."
     },
     {
       "method": "session.pr.create",
@@ -2071,6 +2223,11 @@
       "status": "allowed",
       "level": "owner",
       "why": "The terminal is a shell as the owner on this computer; an owner-granted agent may open, list, type in, resize or close one, and none of these returns the screen."
+    },
+    {
+      "method": "terminal.busy",
+      "status": "excluded",
+      "why": "It serves the question the window asks the owner before it closes a terminal; an agent reads the list of terminals instead."
     },
     {
       "method": "account.list",

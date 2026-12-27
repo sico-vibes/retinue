@@ -62,6 +62,9 @@ struct DaemonSupervisor {
     attempt: u32,
     next_retry_ms: Option<u64>,
     last_exit_code: Option<i32>,
+    /// What the service said when it could not start, for the banner.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
 }
 
 impl DaemonSupervisor {
@@ -120,6 +123,7 @@ impl SupervisorState {
                         attempt: 0,
                         next_retry_ms: None,
                         last_exit_code: self.payload.last_exit_code,
+                        reason: None,
                     };
                 }
                 return (SupervisorDecision::Continue, changed);
@@ -168,6 +172,7 @@ impl SupervisorState {
                 attempt: 0,
                 next_retry_ms: None,
                 last_exit_code: self.payload.last_exit_code,
+                reason: None,
             };
         } else {
             self.pending_retry = true;
@@ -357,6 +362,9 @@ async fn wait_for_cursor_advance(
     }
 }
 
+/// Three of the daemon's heartbeats (`HEARTBEAT` in `retinued`).
+const EVENTS_SILENCE_LIMIT: Duration = Duration::from_secs(45);
+
 fn advance_event(event: &DaemonEvent, last: u64) -> Option<u64> {
     if event.live {
         return Some(last);
@@ -545,20 +553,27 @@ fn program_name(name: &str) -> String {
     format!("{name}{}", exe_suffix())
 }
 
+/// Where an installed copy keeps the daemon: in the resource folder, or beside the
+/// app itself. Windows uses one folder for both. A Linux bundle does not: Tauri puts
+/// `externalBin` programs in `usr/bin` with the app and resources in
+/// `usr/lib/Retinue`, so looking only among the resources never found the daemon.
+fn installed_daemon_paths(resources: Option<&Path>, app_executable: Option<&Path>) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Some(folder) = resources {
+        paths.push(folder.join("binaries").join(sidecar_name("retinued")));
+        paths.push(folder.join(program_name("retinued")));
+    }
+    if let Some(folder) = app_executable.and_then(Path::parent) {
+        paths.push(folder.join(program_name("retinued")));
+    }
+    paths
+}
+
 fn candidate_daemon_paths(app: &AppHandle) -> Vec<PathBuf> {
-    let mut candidates = Vec::new();
-    if let Ok(path) = app.path().resolve(
-        format!("binaries/{}", sidecar_name("retinued")),
-        tauri::path::BaseDirectory::Resource,
-    ) {
-        candidates.push(path);
-    }
-    if let Ok(path) = app
-        .path()
-        .resolve(program_name("retinued"), tauri::path::BaseDirectory::Resource)
-    {
-        candidates.push(path);
-    }
+    let mut candidates = installed_daemon_paths(
+        app.path().resource_dir().ok().as_deref(),
+        tauri::utils::platform::current_exe().ok().as_deref(),
+    );
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     candidates.push(manifest.join(format!("binaries/{}", sidecar_name("retinued"))));
     if let Ok(target_dir) = std::env::var("CARGO_TARGET_DIR") {
@@ -645,10 +660,30 @@ fn is_starting_line(line: &str) -> bool {
 /// Drains a child stream to EOF on a background thread so a noisy child can
 /// never deadlock on a full OS pipe buffer during bootstrap. Uses raw byte copy
 /// rather than UTF-8 line reading so non-UTF-8 output cannot stall draining.
-fn spawn_stream_drainer<R: std::io::Read + Send + 'static>(mut reader: R) -> thread::JoinHandle<()> {
+/// Keeps the end of the stream, which is where a program that gives up says why.
+fn spawn_stream_drainer<R: std::io::Read + Send + 'static>(mut reader: R) -> Arc<Mutex<Vec<u8>>> {
+    const KEPT: usize = 8 * 1024;
+    let tail = Arc::new(Mutex::new(Vec::new()));
+    let kept = Arc::clone(&tail);
     thread::spawn(move || {
-        let _ = std::io::copy(&mut reader, &mut std::io::sink());
-    })
+        let mut chunk = [0u8; 4096];
+        while let Ok(read) = reader.read(&mut chunk) {
+            if read == 0 { return; }
+            let Ok(mut kept) = kept.lock() else { return };
+            kept.extend_from_slice(&chunk[..read]);
+            let over = kept.len().saturating_sub(KEPT);
+            kept.drain(..over);
+        }
+    });
+    tail
+}
+
+/// The daemon's own last word (`Error: ...`), as one plain sentence.
+fn start_failure_reason(stderr: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(stderr);
+    let said = text.lines().rev().find_map(|line| line.trim().strip_prefix("Error: "))?;
+    let said: String = said.trim().trim_matches('"').chars().take(300).collect();
+    (!said.is_empty()).then_some(said)
 }
 
 /// Starts draining `child`'s stderr immediately, reads stdout lines on a
@@ -664,9 +699,7 @@ fn bootstrap_child_stdout(
     // Spawn the stderr drainer before `await_bootstrap`: if `retinued` writes
     // more than the OS pipe buffer during startup or database migration before
     // emitting `retinued.ready`, leaving stderr unread would deadlock startup.
-    if let Some(stderr) = child.stderr.take() {
-        let _ = spawn_stream_drainer(stderr);
-    }
+    let said = child.stderr.take().map(spawn_stream_drainer);
     // Every line is forwarded, not just the first: the daemon says it is
     // starting, then says it is ready, and the thread stays to drain whatever
     // follows so the child can never block on a full pipe.
@@ -704,6 +737,31 @@ fn bootstrap_child_stdout(
         || bootstrap_start.elapsed(),
         progress,
     )
+    .map_err(|error| {
+        // The end of its output and the end of its process can arrive in either order.
+        thread::sleep(Duration::from_millis(100));
+        said.and_then(|said| said.lock().ok().and_then(|said| start_failure_reason(&said))).unwrap_or(error)
+    })
+}
+
+/// The daemon's run copy looks for its libraries in `../lib`, which an AppImage
+/// has and the copy's own folder does not. The daemon no longer passes the
+/// image's `LD_LIBRARY_PATH` on, so its helpers (the tool bridges it starts for
+/// an agent) find the bundled OpenSSL through this link instead. It is renewed at
+/// every start because the image's mount folder changes. Best effort: without
+/// it they use the system's library.
+#[cfg(target_os = "linux")]
+fn link_bundled_libraries(runtime_dir: &Path, libraries: &Path) {
+    let Some(link) = runtime_dir.parent().map(|folder| folder.join("lib")) else { return };
+    // Only a link is ever replaced; a real folder there is not Retinue's.
+    if !libraries.is_dir() || fs::symlink_metadata(&link).is_ok_and(|data| !data.file_type().is_symlink()) {
+        return;
+    }
+    let fresh = runtime_dir.join(format!("lib-{}", std::process::id()));
+    let _ = fs::remove_file(&fresh);
+    if std::os::unix::fs::symlink(libraries, &fresh).is_ok() && fs::rename(&fresh, &link).is_err() {
+        let _ = fs::remove_file(&fresh);
+    }
 }
 
 fn start_daemon(app: &AppHandle, state: &AppState) -> Result<(), String> {
@@ -748,6 +806,10 @@ fn start_daemon(app: &AppHandle, state: &AppState) -> Result<(), String> {
     fs::create_dir_all(&runtime_dir)
         .map_err(|error| format!("Could not prepare the local daemon folder: {error}"))?;
     let executable_copy = reusable_daemon_copy(&runtime_dir, &executable)?;
+    #[cfg(target_os = "linux")]
+    if let Some(root) = std::env::var_os("APPDIR") {
+        link_bundled_libraries(&runtime_dir, &PathBuf::from(root).join("usr/lib"));
+    }
 
     let mut command = Command::new(&executable_copy);
     command
@@ -760,8 +822,9 @@ fn start_daemon(app: &AppHandle, state: &AppState) -> Result<(), String> {
     if let Some(bridge) = executable.parent().map(|folder| folder.join(if cfg!(windows) { "retinue-hook.exe" } else { "retinue-hook" })).filter(|path| path.is_file()) {
         // A Store copy's install folder is named after its version and changes with every
         // update, which would break the hook command written into Claude Code's settings.
-        // It gets a copy at a stable path instead.
-        let bridge = if distribution::is_packaged() {
+        // It gets a copy at a stable path instead. So does an AppImage's, which runs from
+        // a temporary mount that is gone when the app closes.
+        let bridge = if distribution::install_folder_changes() {
             stable_hook_bridge(&runtime_dir, &bridge).unwrap_or(bridge)
         } else {
             bridge
@@ -956,7 +1019,7 @@ async fn daemon_rpc(
         Err(error) => Err(error),
     };
     let result = match first {
-        Err(error) if retry_startup_read(&method, &error) => {
+        Err(error) if may_start_for_read(&method, &error, start_blocked(&state)) => {
             // 20 November 2026: a start may wait up to two minutes for a large
             // database to open, so it runs on the blocking pool, never on an
             // async worker.
@@ -978,6 +1041,13 @@ async fn daemon_rpc(
         }
     }
     Ok(result)
+}
+
+/// Whether a failed read may start the service and ask again. Not behind the supervisor's
+/// back: a start while it waits, or after it gave up, left a service nobody watched under a
+/// banner that said it was stopped (25 December 2026).
+fn may_start_for_read(method: &str, error: &str, blocked: Option<&str>) -> bool {
+    blocked.is_none() && retry_startup_read(method, error)
 }
 
 /// A lost transport can be retried once for observational startup calls only.
@@ -1090,10 +1160,14 @@ fn ensure_daemon(app: AppHandle, state: State<'_, AppState>) -> Result<(), Strin
     // Wave 13 (found in the live test): the window's reconnect must not start the
     // daemon behind the supervisor's back. While it waits out a backoff, or after it
     // gave up, only the supervisor (or the owner's Try again) starts it.
-    if let Some(reason) = state.daemon_supervisor.lock().ok().and_then(|inner| supervisor_blocks_start(&inner.payload)) {
+    if let Some(reason) = start_blocked(&state) {
         return Err(reason.to_owned());
     }
     start_daemon(&app, &state)
+}
+
+fn start_blocked(state: &AppState) -> Option<&'static str> {
+    state.daemon_supervisor.lock().ok().and_then(|inner| supervisor_blocks_start(&inner.payload))
 }
 
 /// Why a start from the window must wait, if it must.
@@ -1228,6 +1302,25 @@ mod bootstrap_wait_tests {
 }
 
 #[cfg(test)]
+mod start_failure_tests {
+    use super::*;
+
+    #[test]
+    fn the_services_own_reason_is_kept_and_nothing_else() {
+        assert_eq!(start_failure_reason(b"warning: slow disk\nError: Your data was saved by a newer version of Retinue.\n").as_deref(), Some("Your data was saved by a newer version of Retinue."));
+        assert_eq!(start_failure_reason(b"some noise\n"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_service_that_gives_up_says_why() {
+        let mut child = Command::new("sh").args(["-c", "echo 'Error: the disk is full' >&2; exit 1"]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        assert_eq!(bootstrap_child_stdout(&mut child, &mut |_| {}).unwrap_err(), "the disk is full");
+        let _ = child.wait();
+    }
+}
+
+#[cfg(test)]
 mod supervisor_gate_tests {
     use super::*;
     // Wave 13: the window's reconnect waits for the supervisor, which a live crash test showed it did not.
@@ -1237,6 +1330,13 @@ mod supervisor_gate_tests {
         assert!(supervisor_blocks_start(&DaemonSupervisor::running()).is_none());
         assert!(supervisor_blocks_start(&at("restarting")).is_some());
         assert!(supervisor_blocks_start(&at("gave_up")).unwrap().contains("Try again"));
+        // A background read is no exception.
+        let stopped = "The local Retinue daemon is not running.";
+        assert!(may_start_for_read("app.snapshot", stopped, supervisor_blocks_start(&DaemonSupervisor::running())));
+        for state in ["restarting", "gave_up"] {
+            assert!(!may_start_for_read("app.snapshot", stopped, supervisor_blocks_start(&at(state))), "{state}");
+        }
+        assert!(!may_start_for_read("session.prompt", stopped, None));
     }
 
     #[test]
@@ -1345,7 +1445,7 @@ fn daemon_restart_now(app: AppHandle, state: State<'_, AppState>) -> Result<Daem
         let mut inner = supervisor.lock().map_err(|_| "Daemon supervisor state is unavailable.".to_string())?;
         inner.crashes.clear();
         inner.pending_retry = false;
-        inner.payload = DaemonSupervisor { state: "restarting".into(), attempt: 0, next_retry_ms: Some(0), last_exit_code: inner.payload.last_exit_code };
+        inner.payload = DaemonSupervisor { state: "restarting".into(), attempt: 0, next_retry_ms: Some(0), last_exit_code: inner.payload.last_exit_code, reason: None };
     }
     emit_supervisor(&app, &supervisor);
     // A stop the owner asked for: the watcher must not count it as a crash.
@@ -1359,7 +1459,7 @@ fn daemon_restart_now(app: AppHandle, state: State<'_, AppState>) -> Result<Daem
             Ok(()) => {
                 inner.armed = true;
                 inner.pending_retry = false;
-                inner.payload = DaemonSupervisor { state: "running".into(), attempt: 0, next_retry_ms: None, last_exit_code: inner.payload.last_exit_code };
+                inner.payload = DaemonSupervisor { state: "running".into(), attempt: 0, next_retry_ms: None, last_exit_code: inner.payload.last_exit_code, reason: None };
             }
             Err(error) => {
                 inner.armed = true;
@@ -1367,6 +1467,7 @@ fn daemon_restart_now(app: AppHandle, state: State<'_, AppState>) -> Result<Daem
                 inner.payload.state = "restarting".into();
                 inner.payload.attempt = 1;
                 inner.payload.next_retry_ms = Some(SUPERVISOR_BACKOFF_MS[0]);
+                inner.payload.reason = Some(error.clone());
                 log_shell("warn", &format!("daemon restart failed: {error}"));
             }
         }
@@ -1465,6 +1566,7 @@ fn start_daemon_watcher(app: &AppHandle) {
                     // The attempt failed: `pending_retry` stays true so the next
                     // pass counts it and waits longer.
                     log_shell("warn", &format!("daemon restart failed: {error}"));
+                    inner.payload.reason = Some(error.clone());
                 }
             }
             if started.is_ok() {
@@ -1529,8 +1631,20 @@ fn event_loop(
                         tokio::time::sleep(Duration::from_millis(250)).await;
                         continue;
                     }
-                    while let Some(frame) = socket.next().await {
-                        let Ok(frame) = frame else {
+                    // After sleep or a network change a dead connection looks open. The
+                    // daemon says it is alive every 15 seconds; once it has said so,
+                    // silence means the connection is gone.
+                    let mut heard_heartbeat = false;
+                    loop {
+                        let next = if heard_heartbeat {
+                            match tokio::time::timeout(EVENTS_SILENCE_LIMIT, socket.next()).await {
+                                Ok(next) => next,
+                                Err(_) => break,
+                            }
+                        } else {
+                            socket.next().await
+                        };
+                        let Some(Ok(frame)) = next else {
                             break;
                         };
                         let text = match frame {
@@ -1547,6 +1661,10 @@ fn event_loop(
                             continue;
                         };
                         if event.v != 1 {
+                            continue;
+                        }
+                        if event.event_type == "daemon.heartbeat" {
+                            heard_heartbeat = true;
                             continue;
                         }
                         if event.event_type == "events.replay.complete" {
@@ -2167,6 +2285,60 @@ fn stage_prompt_attachment(app: AppHandle, request: tauri::ipc::Request<'_>) -> 
     Ok(path.to_string_lossy().into_owned())
 }
 
+/// Keep a copy of a file dropped on the message box, for the coding agent to open by path. The window
+/// has the file's bytes and name but never its folder.
+#[tauri::command]
+fn stage_prompt_file(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("The file could not be read.".to_string());
+    };
+    if bytes.is_empty() || bytes.len() > MAX_STAGED_ATTACHMENT_BYTES {
+        return Err("Dropped files must be 10 MB or smaller, and not empty.".to_string());
+    }
+    let name = request.headers().get("x-file-name").and_then(|value| value.to_str().ok()).unwrap_or("");
+    let mut dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| "The attachment folder is unavailable.".to_string())?;
+    dir.push("attachments");
+    fs::create_dir_all(&dir).map_err(|_| "The attachment folder could not be created.".to_string())?;
+    prune_staged_attachments(&dir);
+    let path = dir.join(format!("{}-{}", Uuid::new_v4(), staged_file_name(name)));
+    fs::write(&path, bytes).map_err(|_| "The file could not be saved for sending.".to_string())?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// A dropped file's own name, percent-encoded by the window, made safe for any file system: letters,
+/// digits, dots, dashes and underscores, at most 80 characters, its ending kept.
+fn staged_file_name(encoded: &str) -> String {
+    let mut decoded = Vec::new();
+    let mut bytes = encoded.bytes();
+    while let Some(byte) = bytes.next() {
+        if byte != b'%' { decoded.push(byte); continue; }
+        let hex = [bytes.next().unwrap_or(b' '), bytes.next().unwrap_or(b' ')];
+        if let Some(value) = std::str::from_utf8(&hex).ok().and_then(|hex| u8::from_str_radix(hex, 16).ok()) { decoded.push(value); }
+    }
+    let clean: Vec<char> = String::from_utf8_lossy(&decoded).chars().map(|c| if c.is_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' }).collect();
+    let name: String = clean[clean.len().saturating_sub(80)..].iter().collect();
+    let name = name.trim_matches('.');
+    if name.is_empty() { "file".to_owned() } else { name.to_owned() }
+}
+
+#[cfg(test)]
+mod staged_file_name_tests {
+    use super::staged_file_name;
+
+    #[test]
+    fn a_dropped_files_name_cannot_leave_its_folder() {
+        assert_eq!(staged_file_name("report%20(final).pdf"), "report__final_.pdf");
+        assert_eq!(staged_file_name("..%2F..%2Fetc%2Fpasswd"), "_.._etc_passwd");
+        assert_eq!(staged_file_name("%D8%AA%D9%82.csv"), "تق.csv");
+        assert_eq!(staged_file_name(".."), "file");
+        assert_eq!(staged_file_name(""), "file");
+        assert_eq!(staged_file_name(&format!("{}.txt", "a".repeat(300))).len(), 80);
+    }
+}
+
 fn attachment_extension(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) { return Some("png"); }
     if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) { return Some("jpg"); }
@@ -2297,6 +2469,7 @@ async fn open_in_editor(
         .cloned()
         .unwrap_or_default();
     let mut command = Command::new(executable);
+    retinue_process::appimage::restore_command_environment(&mut command);
     let mut used_file = false;
     for argument in arguments {
         let Some(argument) = argument.as_str() else {
@@ -2386,6 +2559,31 @@ fn show_main_window(app: AppHandle, session_id: Option<String>) -> Result<(), St
         .ok_or_else(|| "The main window is unavailable.".to_string())?;
     window.show().map_err(|error| error.to_string())?;
     window.set_focus().map_err(|error| error.to_string())
+}
+
+/// A desktop notification that opens its conversation when it is clicked. The
+/// notification plugin never reports a click on a computer, so on Linux the
+/// notification is shown here and its answer is waited for.
+#[tauri::command]
+fn notify_conversation(app: AppHandle, title: String, body: String, session_id: Option<String>) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        // Showing it waits for the desktop's answer, and the click may come much later.
+        thread::spawn(move || {
+            let shown = notify_rust::Notification::new().appname("Retinue").summary(&title).body(&body).auto_icon().action("default", "Open").show();
+            let Ok(shown) = shown else { return };
+            shown.wait_for_action(|action| {
+                if action == "default" { let _ = show_main_window(app, session_id); }
+            });
+        });
+        Ok(())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        use tauri_plugin_notification::NotificationExt;
+        let _ = session_id;
+        app.notification().builder().title(title).body(body).show().map_err(|error| error.to_string())
+    }
 }
 
 #[tauri::command]
@@ -2749,36 +2947,55 @@ fn launch_for_platform(title: &str, script: &str, wt_available: bool) -> Result<
     }
 }
 
-/// The login shell a sign-in window runs on Unix: `$SHELL` when it names a real
-/// file, else `/bin/sh`. A login shell puts the agent CLIs on `PATH`.
+/// The login shell a sign-in window runs on Unix: `$SHELL` when it names a real file and
+/// reads the language of `sh`, else `/bin/sh`. A login shell puts the agent CLIs on `PATH`.
+/// fish and the like do not read `export A='b'` or `${SHELL:-/bin/sh}`; the script still
+/// ends in the owner's own shell.
 #[cfg(not(windows))]
-fn terminal_login_shell() -> String {
-    std::env::var("SHELL")
-        .ok()
-        .filter(|value| value.starts_with('/') && Path::new(value).is_file())
+fn terminal_login_shell(shell: Option<String>) -> String {
+    let speaks_sh = |shell: &Path| shell.file_name().and_then(|name| name.to_str()).is_some_and(|name| ["sh", "bash", "zsh", "dash", "ksh"].contains(&name));
+    shell
+        .filter(|value| value.starts_with('/') && speaks_sh(Path::new(value)) && Path::new(value).is_file())
         .unwrap_or_else(|| "/bin/sh".to_string())
 }
 
-/// The Linux launch: the desktop's own terminal emulator, `-e <shell> -lc <script>`.
+/// The terminal programs Retinue can open on Unix, in the order they are tried, and what
+/// each wants in front of the command it should run.
+#[cfg(not(windows))]
+const UNIX_TERMINALS: [(&str, &[&str]); 8] = [
+    ("x-terminal-emulator", &["-e"]),
+    ("gnome-terminal", &["--"]),
+    ("ptyxis", &["--"]),
+    ("kgx", &["--"]),
+    ("konsole", &["-e"]),
+    ("alacritty", &["-e"]),
+    ("kitty", &[]),
+    ("xterm", &["-e"]),
+];
+
+/// The first terminal program this computer has.
+#[cfg(not(windows))]
+fn unix_terminal(installed: impl Fn(&str) -> bool) -> Option<(&'static str, &'static [&'static str])> {
+    UNIX_TERMINALS.into_iter().find(|(program, _)| installed(program))
+}
+
+/// The Linux launch: the desktop's own terminal emulator, then `<shell> -lc <script>`.
 ///
-/// `-e` is the one flag every candidate shares (x-terminal-emulator, xterm).
 /// The script ends by starting an interactive login shell, which is what
 /// `-NoExit` does on Windows, so the owner can read the result. The command text
 /// is one argv entry, so no shell re-parses the `;` or `|` before it runs.
 #[cfg(not(windows))]
 fn launch_for_platform(_title: &str, script: &str, terminal_available: bool) -> Result<TerminalLaunch, String> {
     if !terminal_available {
-        return Err("No terminal emulator was found. Install x-terminal-emulator or xterm.".to_string());
+        return Err("No terminal program was found. Install one, such as xterm, then try again.".to_string());
     }
-    let program = if program_on_path("x-terminal-emulator") {
-        "x-terminal-emulator"
-    } else {
-        "xterm"
-    };
+    let (program, before) = unix_terminal(program_on_path).unwrap_or(("xterm", &["-e"]));
     let line = format!("{script}; exec \"${{SHELL:-/bin/sh}}\" -l");
+    let mut args: Vec<String> = before.iter().map(|arg| arg.to_string()).collect();
+    args.extend([terminal_login_shell(std::env::var("SHELL").ok()), "-lc".into(), line]);
     Ok(TerminalLaunch {
         program: program.to_string(),
-        args: vec!["-e".into(), terminal_login_shell(), "-lc".into(), line],
+        args,
         terminal: "terminal",
         new_console: false,
     })
@@ -2804,13 +3021,13 @@ async fn runtime_terminal(provider: String, action: String, account_id: Option<S
     // Windows picks Windows Terminal, else PowerShell; Linux picks the desktop's
     // terminal emulator. The npm name differs too (`.cmd` is a Windows shim).
     let npm = if cfg!(windows) { program_on_path("npm.cmd") } else { program_on_path("npm") };
-    let terminal = if cfg!(windows) {
-        program_on_path("wt.exe")
-    } else {
-        program_on_path("x-terminal-emulator") || program_on_path("xterm")
-    };
+    #[cfg(windows)]
+    let terminal = program_on_path("wt.exe");
+    #[cfg(not(windows))]
+    let terminal = unix_terminal(program_on_path).is_some();
     let launch = terminal_launch_with(&provider, &action, account.as_ref(), npm, terminal)?;
     let mut command = Command::new(&launch.program);
+    retinue_process::appimage::restore_command_environment(&mut command);
     command.args(&launch.args);
     // The direct PowerShell fallback is a console app with no window of its own,
     // so ask Windows for one. `wt.exe` opens its own window and must not get the
@@ -3583,6 +3800,28 @@ fn quit_retinue(app: AppHandle) {
     });
 }
 
+/// When the tray last asked the window about quitting.
+static QUIT_ASKED: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+/// A second Quit within this time quits, whatever the window does with the question.
+const QUIT_AGAIN_WITHIN: Duration = Duration::from_secs(30);
+
+/// Quit from the tray: the window asks first while an agent is running, because the
+/// tray has nothing to ask with. It quits at once when nothing runs, when the service
+/// does not answer, and on a second Quit, so a window that hangs cannot prevent it.
+fn quit_from_tray(app: AppHandle) {
+    thread::spawn(move || {
+        let again = QUIT_ASKED.lock().map(|mut asked| asked.replace(std::time::Instant::now()).is_some_and(|at| at.elapsed() < QUIT_AGAIN_WITHIN)).unwrap_or(true);
+        let running = !again && load_tray_sessions(&app).is_ok_and(|sessions| sessions.iter().any(|session| ends_with_a_quit(session["state"].as_str().unwrap_or(""))));
+        if running && show_main_window(app.clone(), None).is_ok() && app.emit("retinue-quit-requested", ()).is_ok() { return; }
+        quit_retinue(app);
+    });
+}
+
+/// The states `countInstallAffectedSessions` counts in the window.
+fn ends_with_a_quit(state: &str) -> bool {
+    matches!(state, "starting" | "working" | "cancelling" | "waiting_permission" | "waiting_user")
+}
+
 /// The body of [`quit_retinue`] without the exit: the updater's `on_before_exit`
 /// runs it before the installer starts, and the plugin owns the process exit.
 /// Synchronous on purpose; it runs on the plugin's blocking install thread.
@@ -4248,9 +4487,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                 "settings" => {
                     let _ = show_main_settings(app.clone(), None, None);
                 }
-                "quit" => {
-                    quit_retinue(app.clone());
-                }
+                "quit" => quit_from_tray(app.clone()),
                 _ => {}
             }
         })
@@ -4467,10 +4704,12 @@ pub fn run() {
             save_generated_image,
             inspect_local_file,
             stage_prompt_attachment,
+            stage_prompt_file,
             open_in_editor,
             resolve_project_file,
             reveal_in_explorer,
             show_main_window,
+            notify_conversation,
             show_main_settings,
             main_window_ready,
             set_active_session,
@@ -4668,6 +4907,8 @@ mod runtime_terminal_tests {
         terminal_launch, terminal_launch_with, AccountEnvironment, TerminalLaunched,
         OPENCODE_DOCS,
     };
+    #[cfg(not(windows))]
+    use super::{fs, terminal_login_shell, unix_terminal, Uuid, UNIX_TERMINALS};
     use serde_json::json;
 
     /// The argv of a Windows launch; the Linux table has its own test.
@@ -4916,7 +5157,32 @@ mod runtime_terminal_tests {
         );
     }
 
-    /// The Linux launch: the desktop's terminal emulator, `-e <shell> -lc <script>`,
+    /// 25 December 2026: only two terminal programs were tried, so Fedora and Arch without
+    /// xterm had none.
+    #[cfg(not(windows))]
+    #[test]
+    fn the_first_terminal_program_on_the_computer_is_opened() {
+        assert_eq!(unix_terminal(|program| program == "ptyxis" || program == "xterm"), Some(("ptyxis", &["--"][..])));
+        assert_eq!(unix_terminal(|program| program == "kitty"), Some(("kitty", &[][..])));
+        assert_eq!(unix_terminal(|_| true).unwrap().0, "x-terminal-emulator", "the desktop's own choice comes first");
+        assert_eq!(unix_terminal(|_| false), None);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_shell_that_does_not_read_sh_is_not_given_the_script() {
+        let folder = std::env::temp_dir().join(format!("retinue-shells-{}", Uuid::new_v4()));
+        fs::create_dir_all(&folder).unwrap();
+        for name in ["zsh", "fish"] { fs::write(folder.join(name), "").unwrap(); }
+        let shell = |name: &str| terminal_login_shell(Some(folder.join(name).to_string_lossy().into_owned()));
+        assert!(shell("zsh").ends_with("/zsh"));
+        assert_eq!(shell("fish"), "/bin/sh");
+        assert_eq!(shell("bash"), "/bin/sh", "there is no such file");
+        assert_eq!(terminal_login_shell(None), "/bin/sh");
+        let _ = fs::remove_dir_all(folder);
+    }
+
+    /// The Linux launch: the desktop's terminal emulator, `<shell> -lc <script>`,
     /// with the script kept open by an interactive shell the way `-NoExit` does.
     #[cfg(not(windows))]
     #[test]
@@ -4924,12 +5190,13 @@ mod runtime_terminal_tests {
         let folder = "/home/u/Retinue data/0b3c4d5e";
         let launch = terminal_launch_with("claude", "login", Some(&account("claude", folder)), true, true).unwrap();
         assert_eq!(launch.terminal, "terminal");
-        assert!(matches!(launch.program.as_str(), "x-terminal-emulator" | "xterm"), "{}", launch.program);
-        assert_eq!(launch.args[0], "-e");
-        assert!(launch.args[1].starts_with('/'), "the login shell is an absolute path: {}", launch.args[1]);
-        assert_eq!(launch.args[2], "-lc");
+        let (_, before) = UNIX_TERMINALS.into_iter().find(|(program, _)| *program == launch.program).unwrap_or_else(|| panic!("{}", launch.program));
+        let (first, args) = launch.args.split_at(before.len());
+        assert_eq!(first, before);
+        assert!(args[0].starts_with('/'), "the login shell is an absolute path: {}", args[0]);
+        assert_eq!(args[1], "-lc");
         assert_eq!(
-            launch.args[3],
+            args[2],
             format!("export CLAUDE_CONFIG_DIR='{folder}'; claude auth login; exec \"${{SHELL:-/bin/sh}}\" -l")
         );
     }
@@ -4987,6 +5254,43 @@ mod platform_capabilities_tests {
         assert_eq!(sidecar_triple(), expected_triple);
         assert_eq!(sidecar_name("retinued"), format!("retinued-{expected_triple}{}", exe_suffix()));
         assert_eq!(program_name("retinued"), format!("retinued{}", exe_suffix()));
+    }
+
+    fn first_installed_daemon(resources: &Path, app_executable: &Path) -> Option<PathBuf> {
+        installed_daemon_paths(Some(resources), Some(app_executable)).into_iter().find(|path| path.is_file())
+    }
+
+    /// The deb, rpm and AppImage layout: programs in `usr/bin`, resources in
+    /// `usr/lib/Retinue`. 0.3.1 opened its window there and never found the daemon.
+    #[test]
+    fn the_daemon_is_found_beside_the_app_when_resources_live_elsewhere() {
+        let root = std::env::temp_dir().join(format!("retinue-layout-{}", Uuid::new_v4()));
+        let (programs, resources) = (root.join("usr/bin"), root.join("usr/lib/Retinue"));
+        fs::create_dir_all(&programs).unwrap();
+        fs::create_dir_all(&resources).unwrap();
+        let app = programs.join(program_name("Retinue"));
+        assert_eq!(first_installed_daemon(&resources, &app), None);
+
+        let daemon = programs.join(program_name("retinued"));
+        fs::write(&daemon, b"daemon").unwrap();
+        assert_eq!(first_installed_daemon(&resources, &app), Some(daemon));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// The Windows layout: everything in one folder, and a staged sidecar wins.
+    #[test]
+    fn the_daemon_is_found_in_the_resource_folder_first() {
+        let root = std::env::temp_dir().join(format!("retinue-layout-{}", Uuid::new_v4()));
+        fs::create_dir_all(root.join("binaries")).unwrap();
+        let app = root.join(program_name("Retinue"));
+        let plain = root.join(program_name("retinued"));
+        fs::write(&plain, b"daemon").unwrap();
+        assert_eq!(first_installed_daemon(&root, &app), Some(plain));
+
+        let staged = root.join("binaries").join(sidecar_name("retinued"));
+        fs::write(&staged, b"daemon").unwrap();
+        assert_eq!(first_installed_daemon(&root, &app), Some(staged));
+        let _ = fs::remove_dir_all(root);
     }
 }
 
@@ -5106,5 +5410,30 @@ mod daemon_event_tests {
             .await;
             assert!(advanced, "wakes promptly once app.snapshot advances the cursor");
         });
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod bundled_library_tests {
+    use super::*;
+
+    #[test]
+    fn the_libraries_are_linked_beside_the_run_copy_and_nothing_else_is_replaced() {
+        let base = std::env::temp_dir().join(format!("retinue-lib-link-{}", std::process::id()));
+        let (runtime, first, second) = (base.join("runtime-processes"), base.join("mount-1/usr/lib"), base.join("mount-2/usr/lib"));
+        for folder in [&runtime, &first, &second] {
+            fs::create_dir_all(folder).unwrap();
+        }
+        link_bundled_libraries(&runtime, &first);
+        link_bundled_libraries(&runtime, &second);
+        assert_eq!(fs::read_link(base.join("lib")).unwrap(), second, "the link follows the newest mount");
+        link_bundled_libraries(&runtime, &base.join("missing"));
+        assert_eq!(fs::read_link(base.join("lib")).unwrap(), second);
+        fs::remove_file(base.join("lib")).unwrap();
+        fs::create_dir(base.join("lib")).unwrap();
+        link_bundled_libraries(&runtime, &first);
+        assert!(fs::read_link(base.join("lib")).is_err(), "a real folder is left alone");
+        assert_eq!(fs::read_dir(&runtime).unwrap().count(), 0, "nothing is left behind");
+        let _ = fs::remove_dir_all(&base);
     }
 }

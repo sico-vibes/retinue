@@ -19,6 +19,7 @@ import './ui/shell.css'
 import './ui/density.css'
 import './ui/headingFont.css'
 import './ui/themePacks'
+import { watchShiftAtStart } from './ui/themeHold'
 import './ui/motionPrefs'
 import './ui/skeleton.css'
 import './ui/composer.css'
@@ -37,6 +38,7 @@ import './ui/themes/haze-zephium.css'
 import './ui/themes/haze-polish.css'
 import { installHazeSpotlight } from './ui/hazeSpotlight'
 import { applyWorkMode } from './ui/workMode'
+import { ErrorBoundary } from './ui/ErrorBoundary'
 
 const dictation = new URLSearchParams(window.location.search).has('dictation')
 const companionWindow = new URLSearchParams(window.location.search).has('companion')
@@ -51,10 +53,11 @@ if (inDesktop) void platformCapabilities().then((caps) => { if (caps.os !== 'web
 // Haze's frosted sheets use their solid colour while frames are long (frameStrain.ts).
 if (!dictation) watchFrameStrain()
 
+if (!dictation && !companionWindow) watchShiftAtStart()
 installHazeSpotlight()
 applyWorkMode()
 ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>{dictation ? <DictationBubble /> : WebGate ? <Suspense fallback={null}><WebGate><App /></WebGate></Suspense> : <>{!companionWindow && <WindowFrame />}<App /></>}</React.StrictMode>,
+  <React.StrictMode>{dictation ? <DictationBubble /> : WebGate ? <ErrorBoundary><Suspense fallback={null}><WebGate><App /></WebGate></Suspense></ErrorBoundary> : <>{!companionWindow && <WindowFrame />}<ErrorBoundary><App /></ErrorBoundary></>}</React.StrictMode>,
 )
 
 // The fixture bridge alone enables the Demo link. Vite removes it from production.

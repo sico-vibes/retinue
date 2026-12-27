@@ -571,6 +571,22 @@ async fn remember_signed_in(st: &AppState, provider: &str) {
     st.catalog.invalidate_all();
 }
 
+/// Codex reads its sign-in when it starts, and refuses to read it again once another
+/// account is in the folder ("Skipping auth reload due to account id mismatch"). So after
+/// a sign-in, a running one would go on using, and spending, the account before it
+/// (25 December 2026, R1-02). Every conversation on this folder gets a fresh Codex with
+/// its next message; a turn that is running now finishes first.
+async fn leave_the_old_codex(st: &AppState, account: Option<&str>) {
+    let open = st.sessions.lock().await.iter()
+        .filter(|(_, active)| active.runtime.provider == "codex")
+        .map(|(id, active)| (id.clone(), active.adapter.clone()))
+        .collect::<Vec<_>>();
+    for (session_id, adapter) in open {
+        if crate::retry::session_account(st, &session_id) == account.unwrap_or_default() { adapter.mark_stale(&session_id).await; }
+    }
+    st.adapters.codex.close_idle_processes().await;
+}
+
 struct Running {
     child: Child,
     tree: ProcessTree,
@@ -666,6 +682,8 @@ async fn run(flow: Arc<Flow>, running: Running) {
                 return;
             }
             if verified(&flow).await {
+                crate::spent_accounts::forget(&flow.st, flow.provider, flow.account.as_deref().unwrap_or_default());
+                if flow.provider == "codex" { leave_the_old_codex(&flow.st, flow.account.as_deref()).await; }
                 flow.set_phase("succeeded", None).await;
                 match flow.account.as_deref() {
                     Some(account) => crate::accounts::refresh_after_sign_in(&flow.st, account).await,

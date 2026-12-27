@@ -93,6 +93,7 @@ async fn cli(state: &State<'_, AppState>, provider: &str, fallback: &'static str
         .unwrap_or_else(|| (PathBuf::from(fallback), Vec::new()));
     let mut command = Command::new(executable);
     retinue_process::prepare_command(&mut command);
+    retinue_process::appimage::restore_command_environment(command.as_std_mut());
     command.args(launch).args(args);
     command
 }

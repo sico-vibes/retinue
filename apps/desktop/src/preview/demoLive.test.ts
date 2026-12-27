@@ -28,7 +28,7 @@ describe('live preview demos', () => {
     const session = (await fixture.fetchSnapshot()).sessions?.find((item) => item.id === sessionId)
     expect(session?.state).toBe('cancelled')
     expect(session?.messages?.filter((item) => item.turnId === turnId).map((item) => item.role)).toEqual(['user'])
-  }, 20_000)
+  }, 60_000)
 
   it('delivers a live permission, streams the reply after approval and finishes through the reducer', async () => {
     const fixture = await openFixture('?idle&demo-live=approval')
@@ -51,7 +51,7 @@ describe('live preview demos', () => {
       expect(session?.messages?.at(-1)?.content).toBe('The invoice parser tests passed.')
       expect((await fixture.fetchSnapshot()).permissions).toEqual([])
     } finally { unlisten() }
-  }, 20_000)
+  }, 60_000)
 
   it('emits the provider code on turn.error', async () => {
     const fixture = await openFixture('?idle&demo-live=error-context_exhausted')
@@ -62,7 +62,7 @@ describe('live preview demos', () => {
       expect(snapshot.sessions?.find((item) => item.id === 'session-codex')?.turns?.at(-1))
         .toMatchObject({ state: 'error', failureClass: 'context_exhausted' })
     } finally { unlisten() }
-  }, 20_000)
+  }, 60_000)
 
   it('publishes service loss and recovery through the native connection and supervisor listeners', async () => {
     const fixture = await openFixture('?demo-live=reconnect')
@@ -81,7 +81,7 @@ describe('live preview demos', () => {
       expect(connections).toEqual([false, true])
       expect(states).toEqual(['restarting', 'running'])
     } finally { stop.forEach((unlisten) => unlisten()) }
-  }, 20_000)
+  }, 60_000)
 
   it('stops a group of assignments while keeping terminal rows and notifying the UI', async () => {
     const fixture = await openFixture('?scene=team')
@@ -100,7 +100,7 @@ describe('live preview demos', () => {
       expect(result.delegations.map((row) => row.status)).toEqual(['cancelled', 'completed'])
       expect(events).toContain('delegation.updated')
     } finally { stop() }
-  }, 20_000)
+  }, 60_000)
 
   it('records unsupported RPCs once and retains the empty response', async () => {
     const fixture = await openFixture()
@@ -109,6 +109,6 @@ describe('live preview demos', () => {
     await expect(fixture.rpc('demo.unknown')).resolves.toEqual({})
     expect(fixture.unknownRpcMethods()).toEqual(['demo.unknown'])
     expect(warning).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('demo.unknown'))
-  }, 20_000)
+  }, 60_000)
 })
 

@@ -174,12 +174,13 @@ export function EmployeeBadge({ photoUrl, name, role, colorHex }: { photoUrl: st
     void drawBadgeBack({ name, colorHex }).then((url) => { if (live) setBack(url) })
     return () => { live = false }
   }, [name, colorHex])
-  // Without WebGL 2, or with reduced motion, the badge hangs still as a picture.
+  // Without WebGL 2, or with reduced motion, the badge hangs still as a picture. The picture also holds the place until
+  // the 3D badge has drawn a frame, so a slow or failed start never leaves an empty stage.
   const able = canPaintMetal()
+  const [drawn, setDrawn] = useState(false)
   return <div className="employee-badge" aria-label={`${name}'s badge`} role="img">
-    {face && (able
-      ? <Suspense fallback={<img className="employee-badge-still" src={face} alt="" />}><Lanyard frontImage={face} backImage={back ?? undefined} cardColor="#0b0b0c" strapColor={colorHex} finish="glossy" strapLength={0.5} size={0.56} intro={false} /></Suspense>
-      : <img className="employee-badge-still" src={face} alt="" />)}
+    {face && !(able && drawn) && <img className="employee-badge-still" src={face} alt="" />}
+    {face && able && <Suspense fallback={null}><Lanyard frontImage={face} backImage={back ?? undefined} cardColor="#0b0b0c" strapColor={colorHex} finish="glossy" strapLength={0.5} size={0.56} intro={false} onReady={() => setDrawn(true)} /></Suspense>}
   </div>
 }
 

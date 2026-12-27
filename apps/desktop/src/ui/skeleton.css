@@ -2,12 +2,12 @@
 
 .skeleton { display: grid; gap: 8px; width: 100%; }
 .skeleton-row { gap: 6px; }
-.skeleton-block { display: block; width: 100%; border-radius: var(--corner); background: var(--surface-subtle); animation: skeleton-shimmer 1.4s ease-in-out infinite; }
-.skeleton-text .skeleton-block { height: 12px; border-radius: 6px; }
+.skeleton-block { display: block; width: 100%; border-radius: var(--r-3); background: var(--surface-subtle); animation: skeleton-shimmer 1.4s ease-in-out infinite; }
+.skeleton-text .skeleton-block { height: 12px; border-radius: var(--r-2); }
 .skeleton-text .skeleton-block:last-child { width: 62%; }
-.skeleton-row .skeleton-block { height: 34px; border-radius: var(--corner); }
+.skeleton-row .skeleton-block { height: 34px; border-radius: var(--r-2); }
 .skeleton-pill { width: auto; }
-.skeleton-pill .skeleton-block { width: 96px; height: 26px; border-radius: var(--corner); }
+.skeleton-pill .skeleton-block { width: 96px; height: 26px; border-radius: var(--r-2); }
 
 /* Call sites that wrap a skeleton where a control or list normally sits. */
 .model-pill-loading { display: inline-flex; align-items: center; }
@@ -26,5 +26,3 @@
 .loading-block { padding: 12px 14px; }
 .loading-block .skeleton-row .skeleton-block:nth-child(2) { width: 86%; }
 .loading-block .skeleton-row .skeleton-block:nth-child(3) { width: 70%; }
-/* A button that is working shows a turning loader beside its words. */
-.busy-label { display: inline-flex; align-items: center; gap: 6px; }

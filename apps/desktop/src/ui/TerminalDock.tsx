@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { Bot, ChevronDown, Plus, Radio, RotateCcw, SquareTerminal, X } from 'lucide-react'
-import { terminalClose, terminalList, terminalOpen, type TerminalShell } from '../tauri'
+import { rpc, terminalClose, terminalList, terminalOpen, type TerminalShell } from '../tauri'
+import { ConfirmDialog } from './ConfirmDialog'
 import { forgetTerminal, startTerminalHub } from './terminalHub'
 import type { Session } from '../types'
 import { usePlatform } from '../transport/platform'
@@ -47,7 +48,9 @@ export function TerminalDock({ open, projectPath, sessionId, onHide, onError, se
   const [busy, setBusy] = useState(false)
   const dock = useRef<HTMLElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
-  const adopted = useRef(false)
+  const adopting = useRef(false)
+  /** The shells that already run are known: only then can an empty dock start one. */
+  const [adopted, setAdopted] = useState(false)
   const opening = useRef(false)
   const lastWatchNonce = useRef(0)
   const lastSeenTools = useRef<Map<string, LiveToolSnapshot>>(new Map())
@@ -67,14 +70,14 @@ export function TerminalDock({ open, projectPath, sessionId, onHide, onError, se
 
   // Terminals that outlived a reload of the page are still running in the daemon; pick them up again.
   useEffect(() => {
-    if (adopted.current) return
-    adopted.current = true
+    if (adopting.current) return
+    adopting.current = true
     void startTerminalHub().then(() => terminalList(sessionId)).then((list) => {
       const running = list.filter((item) => item.running)
       if (!running.length) return
       setTabs((current) => [...current, ...running.filter((item) => !current.some((tab) => tab.id === item.id)).map((item): Tab => ({ id: item.id, shell: item.shell, cwd: item.cwd, exited: false, exitCode: null }))])
       setActiveId((current) => current ?? running[0]!.id)
-    }).catch(() => undefined)
+    }).catch(() => undefined).finally(() => setAdopted(true))
   }, [])
 
   const create = useCallback(async (shell: TerminalShell | undefined, cwd?: string) => {
@@ -95,7 +98,7 @@ export function TerminalDock({ open, projectPath, sessionId, onHide, onError, se
   }, [projectPath, sessionId, onError])
 
   // Showing the dock with nothing in it starts one shell. Do not auto-spawn one when opening a live tool tab.
-  useEffect(() => { if (open && adopted.current && !tabs.length && !toolTabs.length && !watchRequest && projectPath && sessionId && !busy) void create(defaultShell) }, [open, projectPath, sessionId]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (open && adopted && !tabs.length && !toolTabs.length && !watchRequest && projectPath && sessionId && !busy) void create(defaultShell) }, [open, adopted, projectPath, sessionId]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const closeToolTab = useCallback((key: string) => {
     setToolTabs((current) => {
@@ -114,6 +117,18 @@ export function TerminalDock({ open, projectPath, sessionId, onHide, onError, se
       return next
     })
   }, [])
+
+  /** The terminal that is asked about before it is closed, because a program still runs in it. */
+  const [closing, setClosing] = useState<Tab | null>(null)
+  const askToClose = useCallback(async (tab: Tab) => {
+    if (tab.exited) { closeTab(tab.id); return }
+    // No answer, or a slow one, never stands in the way of closing.
+    const running = await Promise.race([
+      (async () => (await rpc<{ running?: boolean | null }>('terminal.busy', { id: tab.id }))?.running === true)().catch(() => false),
+      new Promise<boolean>((resolve) => window.setTimeout(() => resolve(false), 800)),
+    ])
+    if (running) setClosing(tab); else closeTab(tab.id)
+  }, [closeTab])
 
   const restart = useCallback(async (tab: Tab) => {
     const shell = [...SHELLS, ...UNIX_SHELLS].find((item) => item.id === tab.shell)?.id ?? defaultShell
@@ -178,7 +193,7 @@ export function TerminalDock({ open, projectPath, sessionId, onHide, onError, se
           const selected = tab.id === activeId && !botView && !activeToolKey
           return <div key={tab.id} className={`terminal-tab${selected ? ' active' : ''}${tab.exited ? ' exited' : ''}`}>
             <button type="button" role="tab" aria-selected={selected} className="terminal-tab-button" onClick={() => { setBotView(false); setActiveToolKey(null); setActiveId(tab.id) }} title={tab.cwd}><SquareTerminal size={13} aria-hidden="true" /><span>{shellLabel(tab.shell)}</span><small>{folderOf(tab.cwd)}</small></button>
-            <button type="button" className="terminal-tab-close" aria-label={`Close ${shellLabel(tab.shell)} in ${folderOf(tab.cwd)}`} title="Close terminal" onClick={() => closeTab(tab.id)}><X size={12} aria-hidden="true" /></button>
+            <button type="button" className="terminal-tab-close" aria-label={`Close ${shellLabel(tab.shell)} in ${folderOf(tab.cwd)}`} title="Close terminal" onClick={() => void askToClose(tab)}><X size={12} aria-hidden="true" /></button>
           </div>
         })}
         {toolTabs.map((tab) => {
@@ -211,5 +226,6 @@ export function TerminalDock({ open, projectPath, sessionId, onHide, onError, se
       {!botView && !activeToolKey && !tabs.length && <div className="terminal-empty">{projectPath ? (busy ? 'Starting a terminal…' : 'No terminal is open.') : 'Open a conversation in a project to start a terminal in its folder.'}</div>}
       {!botView && !activeToolKey && active?.exited && <div className="terminal-exited" role="status"><span>The shell ended{active.exitCode === null ? '' : ` with code ${active.exitCode}`}.</span><button type="button" className="secondary-button small" onClick={() => void restart(active)}><RotateCcw size={12} aria-hidden="true" />Restart</button></div>}
     </div>
+    {closing && <ConfirmDialog tone="warning" title="A program is still running in this terminal" body="Closing the terminal ends it." confirmLabel="Close terminal" cancelLabel="Keep it open" onConfirm={() => { closeTab(closing.id); setClosing(null) }} onCancel={() => setClosing(null)} />}
   </section>
 }

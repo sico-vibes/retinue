@@ -1,19 +1,20 @@
-// Phase 5: Settings > Accounts. Who each coding agent is signed in as, extra accounts in their
-// own config folders, and models a catalog doesn't list. Retinue reads a name from the agent's
+// Settings > Coding agents > an open row: who that agent is signed in as, extra accounts in their
+// own config folders, and models a catalog doesn't list (a page of its own until 22 December 2026). Retinue reads a name from the agent's
 // own command, never a token, and the owner signs in with the agent's own command, which the
 // daemon runs with the account's folder and no window (owner, 4 December 2026).
 import { useCallback, useEffect, useState } from 'react'
 import { PrivateEmail } from './PrivateEmail'
-import { Check, Copy, Pencil, Plus, RefreshCw, Trash2, X, UserRound } from 'lucide-react'
+import { Check, Copy, LogIn, MoreHorizontal, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react'
 import type { Runtime } from '../types'
 import { inDesktop, rpc, runtimeTerminal } from '../tauri'
 import { ConfirmDialog } from './ConfirmDialog'
-import { providerBrand, ProviderLogo } from './providerBrand'
-import { Select } from './Select'
-import { SettingsGroup, SettingsRow } from './SettingsParts'
+import { providerBrand } from './providerBrand'
+import { SettingsRow } from './SettingsParts'
+import { CardMenu } from './CardMenu'
+import { Button, LoadError } from './parts'
+import { needsSignIn } from './SignInHelp'
 import { useEntityNoun } from './vocabulary'
 import './accounts.css'
-import { EmptyState } from './EmptyState'
 import { reasonText } from './errorCopy'
 import { ProviderSignIn, inAppSignInProvider } from './ProviderSignIn'
 
@@ -47,8 +48,6 @@ export function customModelProblem(modelId: string, label: string, efforts: stri
 }
 
 export const parseEfforts = (text: string) => [...new Set(text.split(',').map((item) => item.trim()).filter(Boolean))]
-
-const providersOf = (runtimes: readonly Runtime[]) => runtimes.filter((runtime, index) => !!runtime.provider && runtimes.findIndex((other) => other.provider === runtime.provider) === index)
 
 function CopyCommand({ command }: { command: string }) {
   const [copied, setCopied] = useState(false)
@@ -101,10 +100,13 @@ function AccountRow({ account, onChanged, onProblem }: { account: Account; onCha
           : <strong>{account.name}</strong>}
         <small><AccountLine account={account} signedIn={account.signedIn} /> · {account.bots === 1 ? `1 ${noun}` : `${account.bots} ${nouns}`}</small>
       </span>
-      <button type="button" className="secondary-button small" onClick={() => void signIn()}>{account.signedIn ? 'Sign in again' : 'Sign in'}</button>
-      <button type="button" className="icon-button" aria-label={`Check ${account.name} now`} title="Check now" onClick={() => void act('account.check', {}, 'That account could not be checked.')}><RefreshCw size={14} aria-hidden="true" /></button>
-      {!renaming && <button type="button" className="icon-button" aria-label={`Rename ${account.name}`} title="Rename" onClick={() => { setDraft(account.name); setRenaming(true) }}><Pencil size={14} aria-hidden="true" /></button>}
-      <button type="button" className="icon-button" aria-label={`Delete ${account.name}`} title="Delete" onClick={() => setDeleting(true)}><Trash2 size={14} aria-hidden="true" /></button>
+      {!account.signedIn && <Button size="s" onClick={() => void signIn()}>Sign in</Button>}
+      <CardMenu label={`More for ${account.name}`} className="icon-button" icon={<MoreHorizontal size={16} aria-hidden="true" />}>{(close) => <>
+        {account.signedIn && <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); void signIn() }}><LogIn size={14} aria-hidden="true" /><span>Sign in again</span></button>}
+        <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); void act('account.check', {}, 'That account could not be checked.') }}><RefreshCw size={14} aria-hidden="true" /><span>Check now</span></button>
+        <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); setDraft(account.name); setRenaming(true) }}><Pencil size={14} aria-hidden="true" /><span>Rename</span></button>
+        <button type="button" role="menuitem" className="menu-item danger" onClick={() => { close(); setDeleting(true) }}><Trash2 size={14} aria-hidden="true" /><span>Delete account…</span></button>
+      </>}</CardMenu>
     </div>
     {signingIn && inApp && <div className="account-sign-in in-app">
       <ProviderSignIn provider={inApp} accountId={account.id} compact onSignedIn={() => { setSigningIn(false); onChanged() }} />
@@ -134,22 +136,28 @@ function AccountRow({ account, onChanged, onProblem }: { account: Account; onCha
 /** Coding agents whose own sign-in the app can open in a terminal for a named account. */
 const TERMINAL_SIGN_IN = ['claude', 'codex', 'opencode']
 
+/** One quiet row that turns into the field when it is wanted. */
 function AddAccount({ provider, onAdded, onProblem }: { provider: string; onAdded: () => void; onProblem: (message: string | null) => void }) {
+  const [open, setOpen] = useState(false)
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const add = async () => {
     const trimmed = name.trim()
     if (!trimmed) return
     setBusy(true); onProblem(null)
-    try { await rpc('account.create', { provider, name: trimmed }); setName(''); onAdded() } catch (reason) { onProblem(reasonText(reason, 'That account could not be added.')) } finally { setBusy(false) }
+    try { await rpc('account.create', { provider, name: trimmed }); setName(''); setOpen(false); onAdded() } catch (reason) { onProblem(reasonText(reason, 'That account could not be added.')) } finally { setBusy(false) }
   }
-  return <form className="account-add" onSubmit={(event) => { event.preventDefault(); void add() }}>
-    <input className="text-input" value={name} maxLength={60} placeholder="Work account" aria-label={`Name for a new ${providerBrand(provider).name} account`} onChange={(event) => setName(event.target.value)} />
-    <button type="submit" className="secondary-button small" disabled={busy || !name.trim()}><Plus size={13} aria-hidden="true" />Add account</button>
+  if (!open) return <button type="button" className="settings-add-row" data-setting="accounts" onClick={() => setOpen(true)}><Plus size={14} aria-hidden="true" />Add an account</button>
+  return <form className="account-add" data-setting="accounts" onSubmit={(event) => { event.preventDefault(); void add() }} onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setOpen(false) } }}>
+    <input className="text-input" value={name} maxLength={60} autoFocus placeholder="Work account" aria-label={`Name for a new ${providerBrand(provider).name} account`} onChange={(event) => setName(event.target.value)} />
+    <Button tone="quiet" onClick={() => setOpen(false)}>Cancel</Button>
+    <Button type="submit" busy={busy} disabled={!name.trim()}>Add account</Button>
   </form>
 }
 
-function CustomModels({ provider }: { provider: string }) {
+/** Models the agent's own list leaves out. Retinue passes the id on as it is; if the agent refuses it, the turn says why. */
+export function CustomModels({ provider }: { provider: string }) {
+  const [open, setOpen] = useState(false)
   const [models, setModels] = useState<CustomModel[]>([])
   const [modelId, setModelId] = useState('')
   const [label, setLabel] = useState('')
@@ -164,53 +172,39 @@ function CustomModels({ provider }: { provider: string }) {
     setProblem(null)
     try {
       await rpc('model.custom.save', { id: null, provider, modelId: modelId.trim(), label: label.trim() || modelId.trim(), efforts: parseEfforts(efforts) })
-      setModelId(''); setLabel(''); setEfforts(''); load()
+      setModelId(''); setLabel(''); setEfforts(''); setOpen(false); load()
     } catch (error) { setProblem(reasonText(error, 'That model could not be saved.')) }
   }
-  return <div className="custom-models">
+  return <div className="custom-models" data-setting="models.custom">
     {models.map((model) => <div key={model.id} className="custom-model">
       <span><strong>{model.label || model.modelId}</strong><small><code>{model.modelId}</code>{model.efforts.length ? ` · ${model.efforts.join(', ')}` : ''}</small></span>
       <button type="button" className="icon-button" aria-label={`Remove ${model.label || model.modelId}`} title="Remove" onClick={() => { void rpc('model.custom.delete', { id: model.id }).then(load).catch((error) => setProblem(reasonText(error, 'That model could not be removed.'))) }}><X size={14} aria-hidden="true" /></button>
     </div>)}
-    <form className="custom-model-form" onSubmit={(event) => { event.preventDefault(); void save() }}>
-      <input className="text-input" value={modelId} spellCheck={false} placeholder="Model id" aria-label="Model id" aria-invalid={!!local} onChange={(event) => setModelId(event.target.value)} />
+    {!open && <button type="button" className="settings-add-row" onClick={() => setOpen(true)}><Plus size={14} aria-hidden="true" />Add a model that isn’t listed</button>}
+    {open && <form className="custom-model-form" onSubmit={(event) => { event.preventDefault(); void save() }}>
+      <input className="text-input" value={modelId} spellCheck={false} autoFocus placeholder="Model id" aria-label="Model id" aria-invalid={!!local} onChange={(event) => setModelId(event.target.value)} />
       <input className="text-input" value={label} maxLength={80} placeholder="Name (optional)" aria-label="Model name" onChange={(event) => setLabel(event.target.value)} />
       <input className="text-input" value={efforts} spellCheck={false} placeholder="Effort levels (low, high)" aria-label="Effort levels, separated by commas" onChange={(event) => setEfforts(event.target.value)} />
-      <button type="submit" className="secondary-button small" disabled={!modelId.trim() || !!local}><Plus size={13} aria-hidden="true" />Add</button>
-    </form>
+      <button type="submit" className="secondary-button small" disabled={!modelId.trim() || !!local}>Add</button>
+    </form>}
     {(local || problem) && <p className="new-project-error" role="alert">{local ?? problem}</p>}
   </div>
 }
 
-export function AccountsPage({ runtimes }: { runtimes: readonly Runtime[] }) {
-  const nouns = useEntityNoun({ plural: true })
+/** The accounts of one coding agent: its own sign-in first, then the extra ones employees can be given. */
+export function AgentAccounts({ runtime }: { runtime: Runtime }) {
+  const provider = runtime.provider ?? ''
   const [accounts, setAccounts] = useState<Account[]>([])
+  const [failed, setFailed] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
-  const [modelProvider, setModelProvider] = useState<string>('')
-  const providers = providersOf(runtimes)
-  const load = useCallback(() => { void rpc<{ accounts?: Account[] }>('account.list', {}).then((reply) => setAccounts(reply?.accounts ?? [])).catch(() => undefined) }, [])
+  const load = useCallback(() => { void rpc<{ accounts?: Account[] }>('account.list', {}).then((reply) => { setAccounts(reply?.accounts ?? []); setFailed(false) }).catch(() => setFailed(true)) }, [])
   useEffect(load, [load])
-  const chosen = modelProvider || providers[0]?.provider || ''
-  return <>
-    <p className="settings-intro">Give some {nouns} a different sign-in, then choose it in their settings. Retinue never handles a token.</p>
-    {providers.map((runtime) => {
-      const provider = runtime.provider ?? ''
-      const account = runtime.account as RuntimeAccount | null | undefined
-      return <SettingsGroup key={provider} title={providerBrand(provider).name}>
-        <SettingsRow label="Default account" hint="The agent's own sign-in on this computer.">
-          <span className="account-default"><ProviderLogo provider={provider} size={14} /><span><AccountLine account={account} /></span></span>
-        </SettingsRow>
-        {accounts.filter((item) => item.provider === provider).map((item) => <AccountRow key={item.id} account={item} onChanged={load} onProblem={setProblem} />)}
-        <AddAccount provider={provider} onAdded={load} onProblem={setProblem} />
-      </SettingsGroup>
-    })}
-    {!providers.length && <EmptyState icon={UserRound}>No coding agents found yet.</EmptyState>}
-    {problem && <p className="new-project-error" role="alert">{problem}</p>}
-    {providers.length > 0 && <SettingsGroup title="Custom models">
-      <SettingsRow label="Models a catalog doesn't list" hint="Retinue passes the id to the agent as it is. If the agent refuses it, the turn says why.">
-        <Select ariaLabel="Coding agent for custom models" variant="muted" value={chosen} onChange={setModelProvider} options={providers.map((runtime) => ({ value: runtime.provider ?? '', label: providerBrand(runtime.provider ?? '').name }))} />
-      </SettingsRow>
-      {chosen && <CustomModels key={chosen} provider={chosen} />}
-    </SettingsGroup>}
-  </>
+  return <div className="agent-accounts">
+    <SettingsRow label="Default account" hint="The agent's own sign-in on this computer. Give an employee another one in its settings.">
+      <span className="account-default"><AccountLine account={runtime.account as RuntimeAccount | null | undefined} signedIn={!needsSignIn(runtime)} /></span>
+    </SettingsRow>
+    {failed ? <LoadError title="The other accounts did not load" onRetry={load} /> : accounts.filter((item) => item.provider === provider).map((item) => <AccountRow key={item.id} account={item} onChanged={load} onProblem={setProblem} />)}
+    <AddAccount provider={provider} onAdded={load} onProblem={setProblem} />
+    {problem && <p className="settings-row-problem" role="alert">{problem}</p>}
+  </div>
 }

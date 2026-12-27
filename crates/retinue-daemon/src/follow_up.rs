@@ -337,6 +337,8 @@ pub(crate) fn one_shot(st: &AppState, provider: &str, runtime: &Value, agent_id:
         }
         "codex" => {
             let out = dir.join(format!("retinue-one-shot-{}.txt", Uuid::new_v4()));
+            // Made here, empty, so the answer Codex writes into it is private too.
+            write_private(&out, "").ok()?;
             let mut args = spec.args.clone();
             args.extend([
                 "exec".to_owned(), "--ephemeral".to_owned(), "--sandbox".to_owned(), "read-only".to_owned(),
@@ -381,7 +383,7 @@ pub(crate) fn one_shot(st: &AppState, provider: &str, runtime: &Value, agent_id:
         "grok" => {
             let model = cheap_model(st, runtime, provider)?;
             let input = dir.join(format!("retinue-one-shot-{}.txt", Uuid::new_v4()));
-            std::fs::write(&input, &prompt).ok()?;
+            write_private(&input, &prompt).ok()?;
             let mut args = spec.args.clone();
             args.extend([
                 "--prompt-file".to_owned(), input.to_string_lossy().into_owned(),
@@ -397,6 +399,20 @@ pub(crate) fn one_shot(st: &AppState, provider: &str, runtime: &Value, agent_id:
         provider: provider.to_owned(), runtime_id: spec.runtime_id, agent_id, model,
         program: spec.executable.into_os_string(), args, cwd: dir, input, output, prompt,
     })
+}
+
+/// Writes a new file only this account may read: the shared temporary folder is
+/// open to every user of a Linux computer, and the text is the owner's words.
+fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)?.write_all(text.as_bytes())
 }
 
 /// The one stdin frame a provider's structured input wants. A plain prompt

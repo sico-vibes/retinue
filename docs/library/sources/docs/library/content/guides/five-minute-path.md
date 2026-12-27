@@ -1,93 +1,79 @@
 # The five-minute path
 
-> **What this is:** install Retinue, finish onboarding, make a bot and send the first prompt.
-> **Status:** current; written for v0.1.0-beta.36 and updated for `main` on 22 October 2026
-> **Last updated:** 2026-10-22
+> **What this is:** install Retinue, finish the first-run steps, hire an employee and send the first prompt.
+> **Status:** current for 0.3.1 on Windows and Linux. The first-run steps are in the order used since 22 December 2026. Not verified on a fresh installed copy in this pass.
+> **Last updated:** 2026-12-24
 
 ## Before you start
 
-You need Windows, a coding agent you already use, and a signed-in account for it. Retinue does not create accounts and does not copy a coding agent's sign-in. Claude Code, Codex and OpenCode each keep their own login.
-
-The installer is a standard Windows `.exe`. It is not signed with a Windows publisher certificate, so SmartScreen may warn on the first manual install; choose **More info**, then **Run anyway** only if you trust the download. This version updates itself from inside the app.
+You need a coding agent you already use, with a signed-in account for it. Retinue does not create accounts. Claude Code, Codex and OpenCode each keep their own sign-in, and Retinue does not copy it. Antigravity and Grok Build work the same way once you turn them on.
 
 ## Steps
 
 ### 1. Install and open
 
-Run the installer and open Retinue from the Start menu. Retinue starts its background service and plays a short launch intro while it checks for coding agents. On the first run it asks for a name and offers the tour when it is done.
+- **Windows:** run the installer from the release page. It is not signed with a Windows publisher certificate, so SmartScreen may warn on the first manual install. Choose **More info**, then **Run anyway**, only if you trust the download.
+- **Linux:** download the AppImage, the deb or the rpm package from the same release page. Development builds on Linux are described in the [Linux desktop guide](../../../operations/linux-desktop.md).
 
-![The launch screen while discovery is running](../../assets/screens/launch.png)
+An installed copy checks for updates from inside the app and shows an update when one is ready (see Settings › Updates).
 
-*The launch screen during discovery. The steps listed here are fixture data from the browser preview.*
+Open Retinue. It starts its background service and shows a short launch screen while it looks for coding agents. If a tool is missing, first-run still continues; install the tool later and choose **Scan again** in **Settings › Coding agents**.
 
-The first launch may take a few seconds while the coding agents are checked. If one is missing, onboarding still continues; add it later and use **Scan again** in Settings › Agents.
+### 2. Finish the first-run steps
 
-### 2. Choose a look and a name
+There are four steps, in this order:
 
-Onboarding has four steps:
+1. **Coding agents.** Retinue lists the agents it found and whether each one looks signed in. One is enough to start.
+2. **Meet your CEO.** Choose the model for the CEO. The CEO plans with you and asks before it creates anything.
+3. **What should we call you?** Your name stays on this device. You can skip it and set it later from the profile menu.
+4. **Choose your look.** Pick Haze or Stone. You can change this at any time in **Settings › Appearance**.
 
-1. **Choose your look.** Choose the Retinue (Frost) or Stone orb. Its name appears on hover or keyboard focus. You can change this at any time in Settings › Appearance.
-2. **What should we call you?** The name stays on this device and is used in the app and in what the Manager knows about you.
-3. **Coding agents.** Retinue lists the three tools it can find and says whether each looks signed in. Install a missing tool in another terminal, then press **Scan again**.
-4. **Meet your Manager.** Give the Manager a look, a name and a model. It is the permanent bot that plans across projects.
+The dots at the bottom show which step you are on.
 
-![Onboarding step two, the name question](../../assets/screens/onboarding.png)
+### 3. Hire your first employee
 
-*Onboarding step two. The step dots at the top show the four steps; this is demonstration data.*
+Select **+** at the top of the sidebar (its label is "New project or employee") and choose **Hire an employee…**. The wizard has five steps:
 
-If you choose **Skip** for the name, the app continues with a neutral profile. You can set the name later from the profile menu.
+1. **Start from** a template: Code reviewer, Test writer, Documentation writer, Refactoring helper, Bug hunter, Researcher or Blank. A template fills in the name, the description, the role, the instructions and a suggested colour.
+2. **Name it.** Give the employee a name, an optional description and a role of up to 40 characters, then choose its project and tags.
+3. **Choose its brain.** The coding agent, the model and the effort level. Leave them at the default if you are not sure.
+4. **Access and look.** The approval mode (**Ask first**, **Auto** or **Full access**), a colour and an art style.
+5. **Review**, then **Create**.
 
-### 3. Create your first bot
-
-Open the sidebar menu beside the app name and choose **New bot**, or press the `+` button. The bot wizard asks for:
-
-- a **name**, a **colour** and an **art style** — leave the art on Automatic to follow the app look;
-- a **coding agent**, from the ones Retinue found;
-- a **model** and an **effort** level, or leave them at the default;
-- an optional **project**, which gives the bot a working folder;
-- an optional **description** and **instructions**, which become part of its personality.
-
-You can change all of this later on the bot's page. A new bot is not a running program; it starts a coding agent only when you send a prompt.
+Choose **Show all settings** to skip the wizard and edit every field on one page. A new employee is not a running program. It starts a coding agent only when you send it a prompt.
 
 ### 4. Start a conversation
 
-Select the bot, choose or create a conversation, and type in the composer. The first send starts the conversation. What you see next depends on the coding agent and the approval mode:
+Select the employee, choose or create a conversation, and type in the message box. Press Enter to send, and Shift+Enter for a new line. The first send starts the conversation.
 
-- the reply streams in as it is written;
-- tool calls appear as activity cards;
-- a permission request waits for you in the conversation and in the companion;
-- file changes are listed with their diff.
-
-![The main window with a conversation and a proposed plan](../../assets/screens/main-retinue-dark.png)
-
-*A conversation with a plan card, a quoted bot message and the composer. Fixture data from the preview.*
+While the reply streams in, you can see tool calls as activity cards, a permission request waiting for you in the conversation and in the companion, and file changes with their diffs.
 
 ### 5. Check that it worked
 
 A working install shows four things:
 
-- the bot row in the sidebar moves through its state (starting, working, waiting for you) and settles back to idle;
-- the conversation contains your prompt and the reply, not a placeholder;
-- the details panel lists the coding agent and the conversation;
-- Settings › Agents shows the coding agent as online with a version.
+- the employee's row in the sidebar moves through its state (starting, working, waiting for you) and settles back to idle;
+- the conversation holds your prompt and the reply, not a placeholder;
+- the details panel names the coding agent and the conversation;
+- **Settings › Coding agents** shows the agent as available, with its version.
 
-If Retinue asks for a sign-in, follow the message on the coding agent's card. Retinue does not hold the login for you.
+If the agent asks you to sign in, follow the message on its card. Retinue does not hold the sign-in for you.
 
 ## Check the result
 
-- The coding agent is listed with a version and, where it reports one, a signed-in state.
-- A turn reaches **completed** rather than staying in **starting**.
-- Usage appears for the model you chose. A model with no known price is shown as unknown, not zero.
-- The next prompt reuses the conversation and, where the coding agent supports it, resumes the same thread.
+- The coding agent is listed with a version, and with a signed-in state where the agent reports one.
+- A turn reaches **Completed** rather than staying in **Starting**.
+- Usage appears for the model you chose. A model with no known price is shown as unknown, never as zero.
+- The next prompt continues the same conversation. Where the agent supports it, it resumes the same thread.
 
 ## If something fails
 
-**No coding agents found.** The tool is not on your PATH, or Retinue cannot run it. Install it, open a new terminal once to confirm it runs, then use **Scan again**. A tool that is installed but not signed in is listed separately and can still be configured.
+**No coding agents found.** The tool is not on your PATH, or Retinue cannot run it. Install it, open a new terminal once to confirm it runs, then choose **Scan again**. A tool that is installed but not signed in is listed separately and can still be configured.
 
-**The turn fails immediately.** Open the coding agent's card and read its message. A signed-out tool, a missing program or an unsupported model name are different problems; the card names the one it found. Do not change the model across coding agents by hand: pick from the list the agent reports.
+**The turn fails at once.** Open the coding agent's card and read its message. A signed-out tool, a missing program and an unsupported model are different problems, and the card names the one it found. Do not type a model name by hand: choose from the list the agent reports.
 
-**Retinue cannot reach its background service.** Use the connection banner's **Retry**. If it persists, close Retinue completely, including the tray icon, and start it again. Export diagnostics from Settings › General before restarting if you need to report it.
+**Retinue cannot reach its background service.** Use the **Retry** button in the connection banner. If it keeps failing, close Retinue completely, including the tray icon, and start it again. Before you restart, choose **Export diagnostics** if you need to report the problem.
 
-**A permission card never resolves.** The coding agent may have timed out the request. Cancel the turn, then send again. Approval behaviour and the safe automatic cases are in [conversations and approvals](conversations-and-approvals.md).
+**A permission card never resolves.** The coding agent may have timed out the request. Cancel the turn, then send again. Approval behaviour is described in [conversations and approvals](conversations-and-approvals.md).
 
-**Windows warns about the installer.** That is expected for an unsigned installer. Retinue still verifies updates from its release channel before installing them.
+**Windows warns about the installer.** That is expected for an unsigned installer. Retinue still checks each update's signature before it installs it.

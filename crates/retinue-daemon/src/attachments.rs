@@ -70,6 +70,12 @@ pub(crate) fn persist_message_images(st: &AppState, turn: &str, attachments: &[P
     }).collect()
 }
 
+/// Removes the copies made for a message that was not taken after all.
+pub(crate) fn discard_message_images(st: &AppState, stored: &[Option<String>]) {
+    let Ok(dir) = message_images_dir(st) else { return };
+    for file in stored.iter().flatten() { let _ = std::fs::remove_file(dir.join(file)); }
+}
+
 /// `message.image`: one image of one message as a data URL. The message must
 /// belong to the conversation, and the image is read from what that message
 /// recorded (a daemon-owned file, or the staged path an older message saved),

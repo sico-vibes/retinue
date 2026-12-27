@@ -4,7 +4,7 @@
 import { useEffect, useState } from 'react'
 import { MousePointerClick, Square } from 'lucide-react'
 import { listenForDaemonEvents, rpc } from '../tauri'
-import { SettingsGroup, SettingsRow } from './SettingsParts'
+import { RowSwitch, SettingsGroup, SettingsRow } from './SettingsParts'
 import './ownerComputer.css'
 
 export const OWNER_COMPUTER_SETTING = 'experimental.ownerComputer'
@@ -14,23 +14,15 @@ function recordFrom(value: unknown): Record<string, unknown> { return value && t
 /** Settings › Computer: the switch, with what it does in plain words. */
 export function OwnerComputerSettings() {
   const [on, setOn] = useState<boolean | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [problem, setProblem] = useState<string | null>(null)
   useEffect(() => {
     let live = true
     void rpc<Record<string, unknown>>('settings.get').then((reply) => { if (!live) return; const settings = recordFrom(recordFrom(reply).settings ?? reply); setOn(settings[OWNER_COMPUTER_SETTING] === true) }).catch(() => { if (live) setOn(false) })
     return () => { live = false }
   }, [])
-  const flip = async () => {
-    if (on === null) return
-    setBusy(true); setProblem(null)
-    try { await rpc('settings.set', { key: OWNER_COMPUTER_SETTING, value: !on }); setOn(!on) } catch (error) { setProblem(error instanceof Error ? error.message : 'The setting could not be saved.') } finally { setBusy(false) }
-  }
   return <SettingsGroup title="This computer">
-    <SettingsRow label="Let employees control this computer" hint="Off: no employee can read your screen or use your mouse and keyboard. On: an employee still has to ask in its conversation, you approve it there, and a bar with Stop shows while it works. Screens are read as text, with password fields hidden; no pictures of your screen are sent.">
-      <button type="button" className={`toggle ${on ? 'on' : ''}`} role="switch" aria-label="Let employees control this computer" aria-checked={!!on} disabled={on === null || busy} onClick={() => void flip()}><i /></button>
+    <SettingsRow settingKey={OWNER_COMPUTER_SETTING} hint="Off: no employee can read your screen or use your mouse and keyboard. On: an employee still has to ask in its conversation, you approve it there, and a bar with Stop shows while it works. Screens are read as text, with password fields hidden; no pictures of your screen are sent.">
+      <RowSwitch checked={!!on} disabled={on === null} onSave={async (next) => { await rpc('settings.set', { key: OWNER_COMPUTER_SETTING, value: next }); setOn(next) }} />
     </SettingsRow>
-    {problem && <p className="settings-row-note" role="alert">{problem}</p>}
   </SettingsGroup>
 }
 

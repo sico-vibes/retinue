@@ -4,6 +4,13 @@ Checks and test harnesses, toolchains, CI, the docs build, releases and the site
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-26 · Gates · The documentation page is no longer in git
+
+- **What changed (owner):** `docs/DOCUMENTATION.html` (45 MB) is ignored. `npm run docs:build` still writes it; `docs:check` checks the catalogue and the snapshots, and the page only where it has been built. CI checks, builds and checks again.
+- **Commit after a build:** `docs/library/catalog.json` and `docs/library/sources/`.
+- **A removed document leaves its snapshot behind.** The build never deletes: remove `docs/library/sources/<path>` in the same change.
+- **In the preview, the update control appears about three seconds after the window.** A picture taken earlier shows none.
+
 ## 2026-12-13 — Gates — A `TEMP` with a space in it fails the clone tests, and "the long form" does not mean your own folder
 
 - **Symptom:** `cargo test -p retinue-daemon --bin retinued` failed six clone/machine tests (`machines_tests::a_device_clone_is_confined…`, `a_link_clones_on_the_other_machine…`, `only_one_machine_can_run_it_at_every_step`, `phase2a_tests::a_failed_clone_removes_only_its_own_folder`, …) with `invalid_argument: "That doesn't look like a repository address."` and one expected `forbidden_remote`. They failed alone too, so it looked like a code regression.
@@ -130,7 +137,7 @@ From Ada's install on the owner's VPS (Arch, rolling; `retinued` 0.2.0-beta.5 as
 - **Symptom:** `apps/site` on `npm run dev` (`next dev --port 5300`) opened at `http://127.0.0.1:5300/` paints only the server-rendered nav; every section with an entrance animation stays at its initial state (hero `BlurText` spans keep `filter: blur(10px); opacity: 0`), the theme toggle does nothing, and the page has zero `__reactFiber$` nodes, i.e. React never hydrated.
 - **Cause:** Next 16 dev blocks dev resources from a different origin: the server prints `⚠ Blocked cross-origin request to Next.js dev resource /_next/hmr from "127.0.0.1"` (the dev origin is `localhost`), so the client runtime/HMR never runs. The Retinue rule "open the preview at `127.0.0.1`, not `localhost`" is for the **Vite desktop preview** only; it does not apply to this Next site.
 - **Fix:** open the site at `http://localhost:5300/`. To serve it on `127.0.0.1` instead, add `allowedDevOrigins: ['127.0.0.1']` to `apps/site/next.config.ts` and restart; do not change the config just to take a screenshot.
-- **Which site:** `apps/site` (port 5300) is the current marketing site; `apps/website` (port 5290, `npm run dev`) is the older one kept until the owner retires it. Both are standalone npm projects outside the root workspace, so each needs its own `npm install`.
+- **Which site:** `apps/site` (port 5300) is the marketing site. It is a standalone npm project outside the root workspace, so it needs its own `npm install`. The older `apps/website` left the repository on 26 December 2026.
 
 ## 2026-11-22 · Release · The driver vanished after Expand-Archive, and Rust proof moved to CI
 
@@ -306,7 +313,7 @@ A scripted replace on `crates/retinue-daemon/src/browser.rs` (`Get-Content -Raw`
 ## 2026-11-14 — Gates — `cargo test --lib` skips the `src/bin` helpers (and the docs build rewrites line endings)
 
 - **`cargo test -p retinue-adapter-claude --lib` fails `spawn_failure_removes_secure_instruction_pair`** with `Os { code: 2 }`: it copies `fake-icacls.exe` from beside the test binary, and `--lib` does not build `src/bin` helpers. Run the crate without `--lib` (30 tests pass).
-- **`node scripts/docs-library.mjs build` writes the whole `docs/library` snapshot as LF.** With `core.autocrlf=true` git then reports ~580 modified files; the check itself only needs the rebuilt content. Convert the tree back to CRLF after building (`Text -replace "\r\n","\n" -replace "\n","\r\n"` over text files, **never** over `docs/library/assets/*.png`, which are binary and get corrupted), then `git status -- docs` shows only the real edits (`ipc-contract.md`, its snapshot, `catalog.json`, `DOCUMENTATION.html`).
+- **`node scripts/docs-library.mjs build` writes the whole `docs/library` snapshot as LF.** With `core.autocrlf=true` git then reports ~580 modified files; the check itself only needs the rebuilt content. Convert the tree back to CRLF after building (`Text -replace "\r\n","\n" -replace "\n","\r\n"` over text files, **never** over `docs/library/assets/*.png`, which are binary and get corrupted), then `git status -- docs` shows only the real edits (`ipc-contract.md`, its snapshot, `catalog.json`).
 - **`docs:check` is red on `main` for `apps/site/content/docs/*`** (missing `/docs/*.webp` images and `/docs/<slug>/` links). The site lane owns that; do not chase it.
 - **`npm run typecheck`, `npm test` and `docs:check` need `npm ci` in the worktree.** Without it they die on `Cannot find package 'vite'` / `'marked'`.
 - **Clippy is red on this baseline in code nobody touched:** `retinue-runtime/src/providers.rs:89` (`redundant_static_lifetimes`, which blocks clippy for every crate that depends on it), four `assert_eq!(…, false)` in the storage snooze tests, `review_scopes.rs:531/797` and `computer_tests.rs:368`. Use `cargo clippy -p <crate> --no-deps` to lint your own crate while that stands.
@@ -314,7 +321,7 @@ A scripted replace on `crates/retinue-daemon/src/browser.rs` (`Get-Content -Raw`
 
 ## 2026-11-14 · Site · The new website in apps/site
 
-- **Where:** `apps/site` (Next.js static export, Tailwind, React Bits, GSAP, Lenis). It replaces `apps/website`, which stays until the owner retires it. Its README lists the scripts: art optimisation, roster and badges from the app's presets, screenshots from the desktop preview with `?demo&clean` (real employees with photos), whole-page review captures.
+- **Where:** `apps/site` (Next.js static export, Tailwind, React Bits, GSAP, Lenis). It replaced `apps/website` (removed on 26 December 2026). Its README lists the scripts: art optimisation, roster and badges from the app's presets, screenshots from the desktop preview with `?demo&clean` (real employees with photos), whole-page review captures.
 - **WebGL:** a page holds only a few WebGL contexts, so every React Bits shader sits in `WhenVisible`; React Strict Mode is off because those shaders release their context on unmount and the development double-run then reuses a lost one.
 - **Art by Iris (Codex `gpt-6-luna`, high) in the running app:** her turns end after two or three images, so feed her two or three files per message and check each with `node scripts/check-art.mjs`. Two of her conversations can run at once on different files.
 - **Never write Markdown or regex through a double-quoted `sed` or `node -e` in Bash:** backticks run as commands and backslashes are eaten. Use the Write or Edit tool, or a script file.
@@ -473,3 +480,15 @@ signature is the only trap.
 
 **Fix.** Use `tokio::process::Command::new(...)` at a spawn that needs the console
 hidden. `spawn()` on it is still synchronous (returns `io::Result<Child>`).
+
+## A package that opens is not a package that works (22 December 2026)
+
+**Symptom.** 0.3.1's Linux packages opened a window with no daemon behind it, and every gate was green.
+
+**Fix.** `scripts/smoke-linux-package.sh` starts an installed or portable build in an empty home and waits for its own daemon and database; the release runs it on the deb and the AppImage. The app runs the daemon from a copy named `retinued-<id>`, so look for that prefix. Check a change to the script against a package whose `retinued` was removed: it must fail.
+
+## Behaviour every adapter shares is tested once (23 December 2026)
+
+`crates/retinue-agent-core/contract/adapter_contract.rs` holds the cases each adapter must pass: a turn ends once, Stop reads as stopped, a crash is reported once and recovered from, closing leaves nothing running. A new adapter includes it from `tests/contract.rs` with its own stand-in program.
+
+`scripts/browser-check.mjs` opens the preview build in a real browser: the view follows a streaming reply, reading further up is never pulled down, and an idle window rests. jsdom has no layout, so the mounted tests cannot see any of these. The preview build also fails when `fixtureBridge.ts` lacks a function the window imports from `tauri.ts`.

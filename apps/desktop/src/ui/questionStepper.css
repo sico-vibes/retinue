@@ -9,7 +9,7 @@
 .question-stepper .dm-dpx-o:has(.dm-dpx-ot) { align-items: flex-start; padding-block: 9px; }
 .question-stepper .dm-dpx-o:has(.dm-dpx-ot) .dm-kbd { margin-top: 1px; }
 .question-stepper .dm-dpx-ot { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.question-stepper .dm-dpx-od { font-size: 12px; line-height: 17px; color: var(--dm-muted); }
-.question-stepper .dm-dpx-other { width: 100%; height: 36px; margin-top: 6px; padding: 0 10px; border: 0; border-radius: var(--dm-r-in); font: inherit; font-size: 13.5px; color: var(--dm-fg); background: var(--dm-surface); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dm-pick-line) 50%, transparent); transition: box-shadow .25s; }
+.question-stepper .dm-dpx-od { font-size: var(--fs-xs); line-height: 17px; color: var(--dm-muted); }
+.question-stepper .dm-dpx-other { width: 100%; height: 36px; margin-top: 6px; padding: 0 10px; border: 0; border-radius: var(--dm-r-in); font: inherit; font-size: var(--fs-sm); color: var(--dm-fg); background: var(--dm-surface); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dm-pick-line) 50%, transparent); transition: box-shadow var(--t-slow); }
 .question-stepper .dm-dpx-other::placeholder { color: var(--dm-muted); }
 .question-stepper .dm-dpx-other:focus { outline: 0; box-shadow: inset 0 0 0 1px var(--dm-pick-on), 0 0 0 3px color-mix(in srgb, var(--dm-focus) 25%, transparent); }

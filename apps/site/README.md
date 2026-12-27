@@ -1,6 +1,6 @@
 # Retinue site
 
-The marketing site, rebuilt in November 2026 (it replaces `apps/website`, kept for now). Next.js with static export, Tailwind CSS, React Bits components, GSAP and Lenis smooth scrolling. Dark and light themes.
+The marketing site, rebuilt in November 2026. Next.js with static export, Tailwind CSS, React Bits components, GSAP and Lenis smooth scrolling. Dark and light themes.
 
 ## Run and build
 

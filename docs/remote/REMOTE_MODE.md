@@ -12,19 +12,19 @@ the end-to-end Noise channel of the first draft. Companion documents:
 
 ## 1. What it is
 
-Remote mode lets a person use the bots running on their computer from somewhere else: a
+Remote mode lets a person use the employees running on their computer from somewhere else: a
 phone, a tablet, a browser on another machine, or Retinue on a second computer. The computer
 stays the one place where work happens. The remote device is a window onto it.
 
 The person installs Tailscale on the computer and the phone, turns Remote on once, and pairs
 each device with a short code that they approve on the computer. From then on they can open
-Retinue from anywhere their tailnet reaches, see which bots are working or waiting, read
+Retinue from anywhere their tailnet reaches, see which employees are working or waiting, read
 conversations, and send messages. Approving a request from a phone is off by default and is a
 separate, explicit choice.
 
 ## 2. Goals
 
-1. **Reach.** See and talk to your bots from a phone or any browser, with the same names,
+1. **Reach.** See and talk to your employees from a phone or any browser, with the same names,
    looks and status as on the desktop.
 2. **Many computers.** One device can be paired with several computers; one computer can
    serve several devices. In v1 each computer is its own installed app at its own address.
@@ -41,9 +41,9 @@ separate, explicit choice.
 
 ## 3. Non-goals
 
-- Running bots in the cloud. There is no hosted Retinue execution; if the computer is off,
+- Running employees in the cloud. There is no hosted Retinue execution; if the computer is off,
   nothing runs.
-- Remote administration. Changing settings, creating or deleting bots, adding coding agents,
+- Remote administration. Changing settings, creating or deleting employees, adding coding agents,
   editing automations or memory, and reverting files stay on the computer. See the method
   tiers in [PROTOCOL.md](PROTOCOL.md).
 - A companion window, tray, global shortcuts, native dictation or "open in editor" on remote
@@ -59,8 +59,8 @@ separate, explicit choice.
 | Person | Situation | What Remote gives them |
 |---|---|---|
 | The commuter | A long task is running at home. | Check progress, answer a question, send "continue" from the train. |
-| The reviewer | A bot is waiting for approval while they are away from the desk. | See what it wants; approve from the phone if they allowed that, otherwise know to come back. |
-| The two-computer user | Work laptop and a home desktop, each with bots. | One installed app per computer in v1; a switcher between them comes later. |
+| The reviewer | An employee is waiting for approval while they are away from the desk. | See what it wants; approve from the phone if they allowed that, otherwise know to come back. |
+| The two-computer user | Work laptop and a home desktop, each with employees. | One installed app per computer in v1; a switcher between them comes later. |
 | The cautious user | Does not want a phone to be able to run commands. | Devices default to chat only; approvals from remote are off; quiet hours; one switch turns it all off. |
 
 ## 5. Concepts

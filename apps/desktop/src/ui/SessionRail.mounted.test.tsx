@@ -84,8 +84,9 @@ describe('rail repository changes', () => {
     expect(rows().map((row) => row.querySelector('.rail-file-name')?.textContent)).toEqual(['App.tsx', 'new.md'])
     expect(changes.querySelector('.rail-diffstat')?.textContent).toBe('+43 −1')
     // The branch shown is the repository's, not the earlier environment reading.
-    expect(card('environment').textContent).toContain('feature/rail')
-    expect(card('environment').textContent).not.toContain('main')
+    // One folded Workspace group says it in its head (A-34).
+    expect(card('workspace').textContent).toContain('feature/rail')
+    expect(card('workspace').textContent).not.toContain('main')
   })
 
   it('opens a readable diff through the existing viewer, and lists new files under Outputs', async () => {
@@ -224,8 +225,21 @@ describe('rail refresh', () => {
     await act(async () => { await settle() })
     expect(repositoryCalls()).toHaveLength(1)
     expect(calls().some(([, params]) => params?.sessionId === 'draft:agent-1')).toBe(false)
-    // The workspace, checkpoint, schedule, task and local-server cards read too; nothing writes.
-    expect(new Set(calls().map(([method]) => method))).toEqual(new Set(['session.environment', 'session.repository', 'session.workspace', 'session.checkpoints', 'automation.list', 'task.list', 'preview.servers', 'computer.status']))
+    // The checkpoint, schedule, task and local-server cards read too; the folded Workspace group reads when it opens. Nothing writes.
+    const reads = ['session.environment', 'session.repository', 'session.checkpoints', 'automation.list', 'task.list', 'preview.servers', 'computer.status']
+    expect(new Set(calls().map(([method]) => method))).toEqual(new Set(reads))
+    await act(async () => { host.querySelector<HTMLButtonElement>('#rail-workspace')!.click(); await settle() })
+    expect(new Set(calls().map(([method]) => method))).toEqual(new Set([...reads, 'session.workspace', 'reach.statement']))
+    localStorage.removeItem('retinue.rail.workspace')
+  })
+
+  it('leads with the changes and ends with one folded Workspace group', async () => {
+    await mount(session())
+    const order = [...host.querySelectorAll('.rail-card-toggle')].map((node) => node.id.replace('rail-', ''))
+    expect(order[0]).toBe('changes')
+    expect(order.at(-1)).toBe('workspace')
+    expect(host.querySelector('#rail-workspace')!.getAttribute('aria-expanded')).toBe('false')
+    expect(host.querySelector('#rail-environment, #rail-reach')).toBeNull()
   })
 })
 
@@ -371,7 +385,8 @@ describe('repository reply parsing', () => {
     expect(normalizeRepository(null)).toBeNull()
     expect(normalizeRepository('nope')).toBeNull()
     const parsed = normalizeRepository({ gitRepo: true, files: [{ path: 'a.ts', change: 'weird', addedLines: -1 }, 5, { nothing: true }], truncated: 'yes' })!
-    expect(parsed.files).toEqual([{ path: 'a.ts', repositoryPath: 'a.ts', change: 'modified', addedLines: null, removedLines: null, diff: null, binary: false, truncated: false, staged: 'none' }])
+    expect(parsed.files).toEqual([{ path: 'a.ts', repositoryPath: 'a.ts', change: 'modified', addedLines: null, removedLines: null, diff: null, binary: false, truncated: false, staged: 'none', stamp: null }])
+    expect(normalizeRepository({ gitRepo: true, files: [{ path: 'a.ts', stamp: '1766666666-420' }] })!.files[0]!.stamp).toBe('1766666666-420')
     expect(parsed.truncated).toBe(false)
     expect(parsed.addedLines).toBe(0)
   })

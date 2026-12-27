@@ -1,7 +1,7 @@
 # Live development review, 20 October 2026
 
 > **What this is:** the implementation and verification report for the owner's seven screenshots and later two-theme decision.
-> **Status:** development changes on `codex/retinue-live-fixes`; no release published
+> **Status:** dated record of 20 October 2026, kept as written. Its names (bots, Manager, 2D robot, Frost) are those of that date; see the current pages for today's terms. Development changes on `codex/retinue-live-fixes`; no release published.
 > **Last updated:** 2026-10-21
 
 ## Result

@@ -67,6 +67,8 @@ const ALLOWED: &[Allowed] = &[
     Allowed { path: "crates/retinue-daemon/src/media.rs", needle: r#"Command::new("xdg-open")"#, count: 1, reason: "Linux's file manager: it runs where there is no console window to show (Windows uses explorer.exe above, which is flagged)" },
     Allowed { path: "crates/retinue-daemon/src/connectors_oauth.rs", needle: r#"Command::new("xdg-open")"#, count: 1, reason: "Linux's browser opener for a connector sign-in: it runs where there is no console window to show (Windows uses ShellExecuteW above)" },
     Allowed { path: "crates/retinue-daemon/src/project_clone.rs", needle: r#"Command::new("kill")"#, count: 1, reason: "the Unix half of the stop path: it runs where there is no console window to show" },
+    Allowed { path: "crates/retinue-process/src/bounded.rs", needle: r#"Command::new("sh")"#, count: 3, reason: TEST_HELPER },
+    Allowed { path: "apps/desktop/src-tauri/src/lib.rs", needle: r#"Command::new("sh")"#, count: 1, reason: TEST_HELPER },
     Allowed { path: "crates/retinue-runtime/src/shell.rs", needle: "Command::new(shell)", count: 1, reason: "the login shell probe is Unix-only (`hydrate_login_shell_path` returns at once on Windows): there is no console window to hide on the platform that runs it" },
     Allowed { path: "apps/desktop/src-tauri/src/lib.rs", needle: "Command::new(executable)", count: 1, reason: "the owner's own editor: a visible GUI program, and hiding it would hide the editor they chose" },
     Allowed { path: "apps/desktop/src-tauri/src/lib.rs", needle: r#"Command::new("explorer.exe")"#, count: 1, reason: "File Explorer is a GUI program and has no console of its own" },

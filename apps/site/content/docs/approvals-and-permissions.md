@@ -31,7 +31,7 @@ Before an employee runs a command or changes a file, it can ask you first. The a
 2. Choose the approval mode you want.
 3. For **Full access**, Retinue asks you to confirm first.
 
-To change the default for every employee without its own setting, open Settings, Approvals.
+To change the default for every employee without its own setting, open **Settings › Privacy & security › Approvals**.
 
 ## Good to know
 

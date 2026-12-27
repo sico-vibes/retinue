@@ -12,12 +12,11 @@ pub(crate) fn on(settings: &Value, name: &str) -> bool {
     settings.get(key.as_str()).and_then(Value::as_bool).unwrap_or(true)
 }
 
-/// Git started by the background daemon must not flash a console window on Windows.
+/// Git started by the background daemon must not flash a console window on Windows,
+/// and must fail rather than wait for a password nobody can type.
 pub(crate) fn git_command() -> Command {
-    #[cfg(windows)]
     let mut command = Command::new("git");
-    #[cfg(not(windows))]
-    let command = Command::new("git");
+    command.env("GIT_TERMINAL_PROMPT", "0");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

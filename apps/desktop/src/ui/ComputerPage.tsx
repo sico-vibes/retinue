@@ -7,7 +7,8 @@ import { rpc } from '../tauri'
 import { useDialogAccessibility, useDialogEntered } from './dialogFocus'
 import { ComputerView } from './ComputerView'
 import { COMPUTER_SETUP_PROMPT } from './computerSetup'
-import { SettingsGroup, SettingsRow } from './SettingsParts'
+import { Button, LoadError, toast } from './parts'
+import { RowSwitch, SettingsGroup, SettingsRow } from './SettingsParts'
 import { OwnerComputerSettings } from './OwnerComputer'
 import { addressProblem, parseRoutines, scheduleText, sizeText, spanSince, stateWord, tidyAddress, useComputer, type ComputerRoutine, type ComputerStatus } from './computer'
 import './blobPage.css'
@@ -107,7 +108,7 @@ function LinkForm({ busy, problem, onLink }: { busy: boolean; problem: string | 
   const [token, setToken] = useState('')
   const invalid = addressProblem(address)
   const ready = !!address.trim() && !invalid && token.trim().length >= 8 && !busy
-  return <form className="computer-link" onSubmit={(event) => { event.preventDefault(); if (ready) onLink(tidyAddress(address), token.trim()) }}>
+  return <form className="computer-link" data-setting="computer.link" onSubmit={(event) => { event.preventDefault(); if (ready) onLink(tidyAddress(address), token.trim()) }}>
     <label className="new-project-field"><span>Harbor address</span>
       <input className="text-input" value={address} spellCheck={false} autoComplete="off" placeholder="https://dashboard.example.com" aria-invalid={!!invalid} onChange={(event) => setAddress(event.target.value)} />
       {invalid && <small className="computer-field-problem">{invalid}</small>}
@@ -116,7 +117,7 @@ function LinkForm({ busy, problem, onLink }: { busy: boolean; problem: string | 
       <input className="text-input" type="password" value={token} spellCheck={false} autoComplete="off" placeholder="hrb_…" onChange={(event) => setToken(event.target.value)} />
       <small className="project-settings-note">Kept on this PC only. It is never shown again and never goes into a backup.</small>
     </label>
-    {problem && <p className="memory-problem" role="alert">{problem}</p>}
+    {problem && <p className="settings-row-problem" role="alert">{problem}</p>}
     <div className="computer-link-actions"><button type="submit" className="primary-button small" disabled={!ready}>{busy ? 'Checking…' : 'Link computer'}</button></div>
   </form>
 }
@@ -125,7 +126,6 @@ function LinkForm({ busy, problem, onLink }: { busy: boolean; problem: string | 
 export function ComputerPage({ connected }: { connected: boolean }) {
   const { status, failed, refresh, apply } = useComputer(connected)
   const [busy, setBusy] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [consent, setConsent] = useState(false)
   const [unlinking, setUnlinking] = useState(false)
@@ -144,10 +144,10 @@ export function ComputerPage({ connected }: { connected: boolean }) {
   }, [connected, linked, reachable, status?.state])
 
   const run = async (key: string, method: string, params: Record<string, unknown>, done?: string) => {
-    setProblem(null); setNotice(null); setBusy(key)
+    setProblem(null); setBusy(key)
     try {
       apply(await rpc<unknown>(method, params))
-      if (done) setNotice(done)
+      if (done) toast(done)
       return true
     } catch (error) { setProblem(reason(error, 'That could not be done.')); return false } finally { setBusy(null) }
   }
@@ -164,7 +164,7 @@ export function ComputerPage({ connected }: { connected: boolean }) {
   if (!connected) return <>{intro}<p className="settings-row-note computer-plain">Available in the desktop app.</p></>
   // Owner, 13 December 2026: the page showed its last group first while it read, then that group jumped to the bottom and
   // looked gone. Until the status is read, only a skeleton of the page shows, so nothing moves when it arrives.
-  if (!status) return <>{intro}{failed ? <p className="settings-row-note computer-plain" role="alert">The computer settings could not be read.</p> : <SettingsSkeleton label="Loading the computer" />}</>
+  if (!status) return <>{intro}{failed ? <LoadError title="The computer settings did not load" detail="Nothing was changed. Retinue could not read them just now." onRetry={refresh} /> : <SettingsSkeleton label="Loading the computer" />}</>
 
   if (!linked) return <>
     {intro}
@@ -182,18 +182,17 @@ export function ComputerPage({ connected }: { connected: boolean }) {
     <SettingsGroup title="Computer" action={<button type="button" className="queue-link" disabled={!!busy} onClick={refresh}>Check now</button>}>
       <ComputerCard status={status} busy={busy} onAction={act} onWatch={() => setScreen(true)} />
     </SettingsGroup>
-    {notice && <p className="backup-done settings-row-note" role="status"><Check size={13} aria-hidden="true" />{notice}</p>}
-    {problem && <p className="memory-problem settings-row-note" role="alert">{problem}</p>}
+    {problem && <p className="settings-row-problem" role="alert">{problem}</p>}
     <SettingsGroup title="Employees">
-      <SettingsRow label="Let employees use this computer" hint="New conversations get tools to wake it, run commands on it, read its log and manage its routines. A command still waits for your approval when the employee is set to ask.">
-        <button type="button" className={`toggle ${status.enabled ? 'on' : ''}`} role="switch" aria-label="Let employees use this computer" aria-checked={status.enabled} disabled={!!busy} onClick={() => status.enabled ? void run('enable', 'computer.setEnabled', { enabled: false }, 'Off. Employees can no longer use the computer.') : setConsent(true)}><i /></button>
+      <SettingsRow settingKey="computer.employees" hint="New conversations get tools to wake it, run commands on it, read its log and manage its routines. A command still waits for your approval when the employee is set to ask.">
+        <RowSwitch checked={status.enabled} disabled={!!busy} ask={(next) => { if (next) setConsent(true); return next }} onSave={() => run('enable', 'computer.setEnabled', { enabled: false }, 'Off. Employees can no longer use the computer.')} />
       </SettingsRow>
       <SettingsRow label="From your phone" detail="Never. A paired device cannot see or control the computer." />
     </SettingsGroup>
     {reachable && status.state !== 'missing' && <SettingsGroup title="Routines">
       {routines === null && <LoadingBlock label="Loading routines…" lines={2} />}
       {routines?.length === 0 && <p className="settings-row-note computer-plain">No routines yet. Ask an employee to set one up, or add one in Harbor. They run only while the computer is awake.</p>}
-      {!!routines?.length && <ul className="computer-routines">
+      {!!routines?.length && <ul className="computer-routines" data-setting="computer.routines">
         {routines.map((routine) => <RoutineRow key={routine.id} routine={routine} awake={awake} running={running === routine.id} result={results[routine.id] ?? null} onRun={() => void runRoutine(routine)} />)}
       </ul>}
     </SettingsGroup>}
@@ -203,18 +202,18 @@ export function ComputerPage({ connected }: { connected: boolean }) {
       </SettingsRow>
     </SettingsGroup>
     {screen && <ComputerView status={status} waking={busy === 'wake'} onClose={() => setScreen(false)} onWake={() => act('wake')} />}
-    {consent && <ConsentDialog title="Let employees use this computer?" confirm="Turn on" busyWord="Turning on…" busy={busy === 'enable'} onCancel={() => setConsent(false)} onConfirm={async () => { if (await run('enable', 'computer.setEnabled', { enabled: true, confirm: true }, 'On. New conversations can use the computer.')) setConsent(false) }}>
+    {consent && <ConsentDialog title="Let employees use this computer?" confirm="Turn on" busy={busy === 'enable'} onCancel={() => setConsent(false)} onConfirm={async () => { if (await run('enable', 'computer.setEnabled', { enabled: true, confirm: true }, 'On. New conversations can use the computer.')) setConsent(false) }}>
       <p>Employees in new conversations can run commands on {status.name ?? 'the computer'}, use its browser and set up routines there. Commands run inside the computer, never on the server itself or on this PC.</p>
       <p>All employees share the one computer, so two using its screen at once will get in each other’s way.</p>
     </ConsentDialog>}
-    {unlinking && <ConsentDialog title="Unlink this computer?" confirm="Unlink" busyWord="Unlinking…" danger busy={busy === 'unlink'} onCancel={() => setUnlinking(false)} onConfirm={async () => { if (await run('unlink', 'computer.unlink', {}, undefined)) setUnlinking(false) }}>
+    {unlinking && <ConsentDialog title="Unlink this computer?" confirm="Unlink" danger busy={busy === 'unlink'} onCancel={() => setUnlinking(false)} onConfirm={async () => { if (await run('unlink', 'computer.unlink', {}, undefined)) setUnlinking(false) }}>
       <p>Retinue forgets the address and the token, and employees lose the tools. The computer keeps running on your server. To cut the token off for good, revoke it in Harbor.</p>
     </ConsentDialog>}
     <OwnerComputerSettings />
   </>
 }
 
-function ConsentDialog({ title, confirm, busyWord, busy, danger = false, onCancel, onConfirm, children }: { title: string; confirm: string; busyWord: string; busy: boolean; danger?: boolean; onCancel: () => void; onConfirm: () => void; children: React.ReactNode }) {
+function ConsentDialog({ title, confirm, busy, danger = false, onCancel, onConfirm, children }: { title: string; confirm: string; busy: boolean; danger?: boolean; onCancel: () => void; onConfirm: () => void; children: React.ReactNode }) {
   const entered = useDialogEntered()
   const { ref, close } = useDialogAccessibility(onCancel, () => !busy)
   return <div className={`sheet-backdrop blob-dialog-backdrop ${entered ? 'is-entered' : ''}`}>
@@ -223,7 +222,7 @@ function ConsentDialog({ title, confirm, busyWord, busy, danger = false, onCance
       {children}
       <div className="blob-dialog-actions">
         <button type="button" className="secondary-button" data-dialog-initial-focus="" disabled={busy} onClick={close}>Cancel</button>
-        <button type="button" className={danger ? 'secondary-button danger-button' : 'primary-button'} disabled={busy} onClick={onConfirm}>{busy ? busyWord : confirm}</button>
+        <Button tone={danger ? 'danger' : 'primary'} busy={busy} onClick={onConfirm}>{confirm}</Button>
       </div>
     </section>
   </div>

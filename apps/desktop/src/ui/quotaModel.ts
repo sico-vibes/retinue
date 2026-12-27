@@ -262,26 +262,11 @@ export function quotaRows(quotas: Record<string, unknown>[], signedOut: readonly
     })
 }
 
-/** One bot's reading: its own account when read, else that provider's default, else the provider's first row. */
-export function quotaRowForBot(rows: readonly QuotaProviderRow[], provider: string | null | undefined, accountId: string | null | undefined) {
-  if (!provider) return null
-  const same = rows.filter((row) => row.provider === provider)
-  return same.find((row) => row.accountId === (accountId ?? '')) ?? same.find((row) => row.accountId === '') ?? same[0] ?? null
-}
-
 /** The reading closest to its limit across the given rows: the one worth glancing at. */
 export function mostPressingWindow(rows: readonly QuotaProviderRow[]): { row: QuotaProviderRow; window: QuotaWindowRow } | null {
   let best: { row: QuotaProviderRow; window: QuotaWindowRow } | null = null
   for (const row of rows) for (const window of row.windows) if (!best || window.usedPercent > best.window.usedPercent) best = { row, window }
   return best
-}
-
-/** How much of a window's time has passed, from its reported length and reset; null when either is unknown. */
-export function windowElapsedPercent(window: Pick<QuotaWindowRow, 'resetsAt' | 'durationMins'>, now = Date.now()) {
-  if (!window.resetsAt || !window.durationMins) return null
-  const left = new Date(window.resetsAt).getTime() - now
-  if (Number.isNaN(left) || left < 0) return null
-  return Math.round(Math.max(0, Math.min(100, 100 - left / (window.durationMins * 600))))
 }
 
 /** "4h 59m", "2d 3h", "12m"; null when the reset time is unknown. */

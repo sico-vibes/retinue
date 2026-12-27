@@ -5,7 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 // These screens load as their own chunks; resolve them before the first mount so
 // a settle() flush sees the real component rather than the Suspense fallback.
-beforeAll(async () => { await Promise.all([import('./Companion'), import('./BlobPage'), import('./FirstRunOnboarding')]) }, 60000)
+beforeAll(async () => { await Promise.all([import('./Companion'), import('./BlobPage'), import('./FirstRunOnboarding'), import('./TeamPage'), import('./TasksView')]) }, 60000)
 
 const h = vi.hoisted(() => ({
   approvalBadge: vi.fn(), rpc: vi.fn(), fetchSnapshot: vi.fn(), ensureDaemon: vi.fn(), startDaemonEventStream: vi.fn(),
@@ -14,7 +14,7 @@ const h = vi.hoisted(() => ({
   companionMonitorOptions: vi.fn(), currentCompanionMonitor: vi.fn(), setCompanionMonitor: vi.fn(), refreshTrayMenu: vi.fn(),
   listenForDaemonEvents: vi.fn(), listenForDaemonConnection: vi.fn(), listenForActiveSession: vi.fn(),
   listenForActiveRuntime: vi.fn(), listenForOpenSettings: vi.fn(), directListen: vi.fn(), emit: vi.fn(),
-  getCurrentWindow: vi.fn(), openProjectFolder: vi.fn(), stagePromptAttachment: vi.fn(),
+  getCurrentWindow: vi.fn(), openProjectFolder: vi.fn(), stagePromptAttachment: vi.fn(), stagePromptFile: vi.fn(),
   daemonEventHandlers: [] as Array<(event: any) => void>,
   nextGetName: 'Claude',
   claudeArchived: false,
@@ -38,6 +38,7 @@ vi.mock('../tauri', () => ({
   previewMode: false,
   rpc: h.rpc,
   permissionsPolicyGet: async () => ({ defaultMode: 'ask', perAgent: [] }),
+  fetchUsageAnalytics: async () => { throw new Error('No usage in this test') },
   fetchSnapshot: h.fetchSnapshot,
   ensureDaemon: h.ensureDaemon,
   startDaemonEventStream: h.startDaemonEventStream,
@@ -60,6 +61,7 @@ vi.mock('../tauri', () => ({
   listenForOpenSettings: h.listenForOpenSettings,
   openProjectFolder: h.openProjectFolder,
   stagePromptAttachment: h.stagePromptAttachment,
+  stagePromptFile: h.stagePromptFile,
   selectLocalFile: vi.fn(), inspectLocalFile: vi.fn(),
   openInEditor: vi.fn(), revealInExplorer: vi.fn(), resolveProjectFile: vi.fn(),
   quitRetinue: vi.fn(), setCloseToTray: vi.fn(),
@@ -296,6 +298,18 @@ async function click(element: Element | null | undefined) {
   await act(async () => { (element as HTMLElement).click() })
 }
 
+/** One door for a new employee (C-28): Hire, then Start from scratch, whose long form is "Show all settings". */
+async function openFullSettings(view: { host: HTMLElement; settle: () => Promise<unknown> }) {
+  await click(buttonNamed(view.host, 'New project or employee'))
+  await click([...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent?.includes('Hire an employee')))
+  await view.settle()
+  await click(document.querySelector('[aria-label="Start from scratch"]'))
+  await click([...document.querySelectorAll('.hire-dialog button')].find((item) => item.textContent === 'Show all settings'))
+  await view.settle()
+  const long = [...view.host.querySelectorAll('button')].find((item) => item.textContent === 'Show all settings')
+  if (long) await click(long)
+}
+
 async function typeInto(element: HTMLInputElement | HTMLTextAreaElement | null, value: string) {
   if (!element) throw new Error('missing field')
   await act(async () => {
@@ -364,9 +378,7 @@ describe('blob roster and editor', () => {
     configure(snapshot({ runtimes: [codexRuntime], agents: [], sessions: [] }))
     const view = startApp()
     await view.settle()
-    await click(view.host.querySelector('.look-orb-choice[data-look="stone"]'))
-    await click(buttonNamed(view.host, 'Continue'))
-    await click(buttonNamed(view.host, 'Skip'))
+    // 22 December 2026 (A-16): the coding agents and the CEO come before the name and the look.
     expect(view.host.querySelector('[data-provider="codex"]')).not.toBeNull()
     await click(buttonNamed(view.host, 'Continue'))
     await view.settle()
@@ -379,15 +391,18 @@ describe('blob roster and editor', () => {
   })
 
   it('draws the Haze backdrop behind onboarding, whose own background is transparent in Haze', async () => {
-    configure(snapshot({ runtimes: [codexRuntime], agents: [], sessions: [] }))
+    configure(snapshot({ runtimes: [], agents: [], sessions: [] }))
     const view = startApp()
     await view.settle()
     expect(view.host.querySelector('.onboarding-screen')).not.toBeNull()
     expect(view.host.querySelector('.haze-backdrop')).toBeNull()
-    await click(view.host.querySelector('.look-orb-choice[data-look="haze"]'))
+    // The look is the last step (22 December 2026, A-16); without a coding agent it is two clicks away.
+    await click(buttonNamed(view.host, 'Continue without an agent'))
+    await click(buttonNamed(view.host, 'Skip'))
+    await click(view.host.querySelector('.look-window-choice[data-look="haze"]'))
     expect(view.host.querySelector('.onboarding-screen')).not.toBeNull()
     expect(view.host.querySelector('.haze-backdrop')).not.toBeNull()
-    await click(view.host.querySelector('.look-orb-choice[data-look="stone"]'))
+    await click(view.host.querySelector('.look-window-choice[data-look="stone"]'))
     expect(view.host.querySelector('.haze-backdrop')).toBeNull()
   })
 
@@ -446,10 +461,7 @@ describe('blob roster and editor', () => {
   it('shows every create validation message and the runtime not_found sentence', async () => {
     const view = startApp()
     await view.settle()
-    // The plus opens Hire / Create your own / New project (owner, 9 November 2026).
-    await click(buttonNamed(view.host, 'New project or employee'))
-    await click([...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent?.includes('Create your own employee')))
-    await click(buttonNamed(view.host, 'Show all settings'))
+    await openFullSettings(view)
     expect(view.host.textContent).toContain('Enter a name.')
     const save = [...view.host.querySelectorAll('button')].find((button) => button.classList.contains('primary-button') && button.textContent?.includes('Create employee'))
     // Create stays pressable: pressing it with a problem moves focus to the first invalid field.
@@ -484,10 +496,7 @@ describe('blob roster and editor', () => {
   it('surfaces the remaining create daemon codes without clearing the draft', async () => {
     const view = startApp()
     await view.settle()
-    // The plus opens Hire / Create your own / New project (owner, 9 November 2026).
-    await click(buttonNamed(view.host, 'New project or employee'))
-    await click([...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent?.includes('Create your own employee')))
-    await click(buttonNamed(view.host, 'Show all settings'))
+    await openFullSettings(view)
     await typeInto(field(view.host, 'Name') as HTMLInputElement, 'Fresh blob')
     const save = [...view.host.querySelectorAll('button')].find((button) => button.classList.contains('primary-button') && button.textContent?.includes('Create employee'))
     const cases: Array<[string, string]> = [
@@ -598,6 +607,109 @@ describe('blob roster and editor', () => {
     expect(view.host.querySelector('.composer-attachment')).toBeNull()
   })
 
+  it('attaches dropped files that are not images by path, and keeps them with their conversation', async () => {
+    h.stagePromptFile.mockImplementation(async (_bytes: Uint8Array, name: string) => `/data/dropped/${name}`)
+    const view = startApp()
+    await view.settle()
+    const drop = new Event('drop', { bubbles: true, cancelable: true })
+    const files = [new File(['a,b'], 'a.csv', { type: 'text/csv' }), new File(['%PDF'], 'b.pdf', { type: 'application/pdf' })]
+    Object.defineProperty(drop, 'dataTransfer', { value: { files, items: files.map(() => ({ kind: 'file' })), types: ['Files'] } })
+    await act(async () => { view.host.querySelector('.composer-box')!.dispatchEvent(drop) })
+    await view.settle()
+    expect(view.host.querySelector('.composer-box')?.textContent).toContain('a.csv')
+    await click(rows(view.host)[1]!); await view.settle()
+    expect(view.host.querySelector('.composer-box')?.textContent).not.toContain('a.csv')
+    await click(rows(view.host)[0]!); await view.settle()
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.send-button')!.click() }); await view.settle()
+    const sent = h.rpc.mock.calls.find(([method]) => method === 'session.prompt')?.[1] as { text: string }
+    expect(sent.text).toContain('/data/dropped/a.csv')
+    expect(sent.text).toContain('/data/dropped/b.pdf')
+  })
+
+  // 24 December 2026 (C3-10): the files were taken out of the box and never put back, and the words were dropped when
+  // the next message had been started.
+  it('puts the words and the files of a refused queued message back, before what was typed since', async () => {
+    h.stagePromptFile.mockImplementation(async (_bytes: Uint8Array, name: string) => `/data/dropped/${name}`)
+    const working = sessions.map((item) => item.id === 'session-claude' ? { ...item, state: 'working' } : item)
+    configure(snapshot({ sessions: working }))
+    let refuse!: () => void
+    const base = h.rpc.getMockImplementation()!
+    h.rpc.mockImplementation(async (method: string, params: Record<string, unknown> = {}) => method === 'session.queue.add'
+      ? await new Promise((_resolve, reject) => { refuse = () => reject(new Error('The queue is full.')) })
+      : base(method, params))
+    const view = startApp()
+    await view.settle()
+    const box = () => view.host.querySelector<HTMLTextAreaElement>('.composer-box textarea')!
+    const attach = async (name: string) => {
+      const drop = new Event('drop', { bubbles: true, cancelable: true })
+      Object.defineProperty(drop, 'dataTransfer', { value: { files: [new File(['a,b'], name, { type: 'text/csv' })], items: [{ kind: 'file' }], types: ['Files'] } })
+      await act(async () => { view.host.querySelector('.composer-box')!.dispatchEvent(drop) })
+      await view.settle()
+    }
+    const files = () => [...view.host.querySelectorAll('.composer-file-chip strong')].map((node) => node.textContent)
+    await attach('figures.csv')
+    await typeInto(box(), 'Read these figures')
+    await click(view.host.querySelector('.send-button:not(.cancel)'))
+    await view.settle()
+    expect(box().value).toBe('')
+    expect(files()).toEqual([])
+    await typeInto(box(), 'And then')
+    await act(async () => { refuse() }); await view.settle()
+    expect(box().value).toBe('Read these figures\n\nAnd then')
+    expect(files()).toEqual(['figures.csv'])
+    // Refused while another conversation is open: both wait where they belong.
+    await click(view.host.querySelector('.send-button:not(.cancel)'))
+    await view.settle()
+    await click(view.host.querySelector('.team-row[data-agent-id="agent-codex"]')); await view.settle()
+    await act(async () => { refuse() }); await view.settle()
+    expect(box().value).toBe('')
+    expect(files()).toEqual([])
+    await click(view.host.querySelector('.team-row[data-agent-id="agent-claude"]')); await view.settle()
+    expect(box().value).toBe('Read these figures\n\nAnd then')
+    expect(files()).toEqual(['figures.csv'])
+  }, 30_000)
+
+  it('asks before sending a message that holds a key, and sends it only when that was meant', async () => {
+    const view = startApp()
+    await view.settle()
+    const box = view.host.querySelector<HTMLTextAreaElement>('.composer-box textarea')!
+    const text = `Use ghp_${'a'.repeat(36)} for this`
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, text); box.dispatchEvent(new Event('input', { bubbles: true })) })
+    const send = () => act(async () => { view.host.querySelector<HTMLButtonElement>('.send-button')!.click() })
+    await send(); await view.settle()
+    const prompts = () => h.rpc.mock.calls.filter(([method]) => method === 'session.prompt')
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('a GitHub token')
+    expect(prompts()).toHaveLength(0)
+    await click(buttonNamed(document.body, 'Go back')); await view.settle()
+    expect(box.value).toBe(text)
+    expect(prompts()).toHaveLength(0)
+    await send(); await view.settle()
+    await click(buttonNamed(document.body, 'Send anyway')); await view.settle()
+    expect(prompts()).toHaveLength(1)
+    expect((prompts()[0]![1] as { text: string }).text).toBe(text)
+  })
+
+  it('keeps an attached image with its conversation while another one is open', async () => {
+    let staged!: (path: string) => void
+    h.stagePromptAttachment.mockReturnValue(new Promise<string>((resolve) => { staged = resolve }))
+    const view = startApp()
+    await view.settle()
+    const textarea = view.host.querySelector<HTMLTextAreaElement>('.composer-box textarea')!
+    const paste = new Event('paste', { bubbles:true, cancelable:true })
+    Object.defineProperty(paste, 'clipboardData', { value:{ files:[new File([new Uint8Array([0x89, 0x50])], 'image.png', { type:'image/png' })] } })
+    await act(async () => { textarea.dispatchEvent(paste) })
+    await view.settle()
+    expect(view.host.querySelector('.composer-attachment')).not.toBeNull()
+    await click(rows(view.host)[1]!)
+    await view.settle()
+    expect(view.host.querySelector('.composer-attachment')).toBeNull()
+    // It finishes being saved while the other conversation is on screen.
+    await act(async () => { staged('C:/data/attachments/one.png') })
+    await click(rows(view.host)[0]!)
+    await view.settle()
+    expect(view.host.querySelector('.composer-attachment.ready')).not.toBeNull()
+  })
+
   it('archives after confirmation and removes the row', async () => {
     const view = startApp()
     await view.settle()
@@ -661,6 +773,19 @@ describe('blob roster and editor', () => {
     expect(rows(view.host).map((row) => row.querySelector('strong')?.textContent)).toEqual(['Codex', 'Invoice helper', 'OpenCode'])
     expect(rows(view.host)[0]?.getAttribute('aria-current')).toBe('true')
     expect(view.host.querySelector('[aria-live="polite"]')?.textContent).toContain('Archived Claude. Now showing Codex.')
+    // Restored and archived again: the window moves on again.
+    const change = async (sequence: number, archived: boolean) => {
+      h.claudeArchived = archived
+      await act(async () => { emit({ type: 'agent.changed', sequence, payload: { agentId: 'agent-claude', runtimeId: 'runtime-claude', updatedAt: `2026-12-25T00:00:${sequence}.000Z`, archived, sortOrder: 0 } }); await settleMicrotasks() })
+      await view.settle()
+    }
+    const open = () => view.host.querySelector('.team-row[aria-current="true"]')?.getAttribute('data-agent-id')
+    await change(22, false)
+    await click(view.host.querySelector('.team-row[data-agent-id="agent-claude"]'))
+    await view.settle()
+    expect(open()).toBe('agent-claude')
+    await change(23, true)
+    expect(open()).toBe('agent-codex')
   })
 
   it('shows Runtime offline on Codex and disables New conversation', async () => {
@@ -721,6 +846,34 @@ describe('blob roster and editor', () => {
     expect(field(view.host, 'Name')).toHaveProperty('value', 'Claude Prime')
     expect(document.activeElement).toBe(buttonNamed(view.host, 'Back'))
   })
+
+  // 25 December 2026: only the page's own Back asked. A sidebar row, Tasks, the bell and Ctrl+K dropped the edits.
+  it('asks before anything else on screen takes away unsaved edits, and goes there once they are discarded', async () => {
+    withRpc((method) => method === 'task.list' ? { tasks: [] } : undefined)
+    const view = startApp()
+    await view.settle()
+    await openMenu(rows(view.host)[0]!)
+    await click(buttonNamed(view.host, 'Edit employee'))
+    const page = () => view.host.querySelector('main.conversation-pane')?.getAttribute('data-page')
+    const asked = () => view.host.querySelector('#blob-dialog-title')?.textContent
+    const ways: [string, () => Promise<void>][] = [
+      ['a sidebar row', async () => { await click(view.host.querySelector('.team-row[data-agent-id="agent-codex"]')) }],
+      ['Tasks', async () => { await click(view.host.querySelector('.sidebar-create-actions [aria-label="Tasks"]')) }],
+      ['Ctrl+K', async () => { await click(view.host.querySelector('button.sidebar-search')); await view.settle(); await typeInto(document.querySelector<HTMLInputElement>('.quick-switcher input'), 'Codex'); await click(document.querySelector('.quick-switcher [data-result-id="agent-codex"]')) }],
+    ]
+    await typeInto(field(view.host, 'Name') as HTMLInputElement, 'Claude Prime')
+    for (const [way, go] of ways) {
+      await go(); await view.settle()
+      expect(asked(), way).toBe('Discard unsaved changes?')
+      await click(buttonNamed(view.host, 'Keep editing')); await view.settle()
+      expect(field(view.host, 'Name'), way).toHaveProperty('value', 'Claude Prime')
+    }
+    await ways[0]![1](); await view.settle()
+    await click(view.host.querySelector('.blob-dialog .primary-button')); await view.settle()
+    expect(asked()).toBeUndefined()
+    expect(page()).toBe('conversation')
+    expect(view.host.querySelector('.team-row[aria-current="true"]')?.getAttribute('data-agent-id')).toBe('agent-codex')
+  }, 15_000)
 
   it('leaves the blob active when Escape is pressed on the archive dialog', async () => {
     const view = startApp()
@@ -797,10 +950,7 @@ describe('blob roster and editor', () => {
   it('focuses the new roster row after a created blob page is closed', async () => {
     const view = startApp()
     await view.settle()
-    // The plus opens Hire / Create your own / New project (owner, 9 November 2026).
-    await click(buttonNamed(view.host, 'New project or employee'))
-    await click([...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent?.includes('Create your own employee')))
-    await click(buttonNamed(view.host, 'Show all settings'))
+    await openFullSettings(view)
     await typeInto(field(view.host, 'Name') as HTMLInputElement, 'Fresh blob')
     const save = [...view.host.querySelectorAll('button')].find((button) => button.classList.contains('primary-button') && button.textContent?.includes('Create employee'))
     await click(save)
@@ -864,7 +1014,7 @@ describe('blob roster and editor', () => {
     expect(formerLeader.querySelector('.leader-star')).toBeNull()
     expect(formerLeader.querySelector('.role-chip')?.textContent).toBe('CTO')
     const managerRow = view.host.querySelector('.manager-group .team-row[data-agent-id="agent-manager"]')!
-    expect(managerRow.getAttribute('aria-label')).toBe('Manager, Manager, Manager')
+    expect(managerRow.getAttribute('aria-label')).toBe('Manager, Manager, CEO')
     // The CEO's star sits after the name, off the photo (owner, 9 November 2026).
     expect(managerRow.querySelector('.leader-star')).not.toBeNull()
     expect(managerRow.querySelector('.leader-star svg[fill="currentColor"]')).not.toBeNull()
@@ -947,7 +1097,15 @@ describe('blob roster and editor', () => {
     configure(snapshot({ agents, sessions: [] }))
     const view = startApp()
     await view.settle()
-    expect(view.host.querySelector('.manager-setup')?.textContent).toContain('Meet your CEO')
+    // With nobody hired the middle of the window makes the offer, once; the sidebar card is for a team with no CEO.
+    if (agents.length === 0) {
+      const offer = view.host.querySelector('.empty-conversation')!
+      expect(offer.querySelector('h1')?.textContent).toBe('Hire your CEO')
+      expect(view.host.querySelector('.manager-setup:not(.bare)')).toBeNull()
+      await click([...offer.querySelectorAll('button')].find((button) => button.textContent?.includes('Hire your CEO')) ?? null)
+      await view.settle()
+      expect(view.host.querySelector('.manager-setup input')).not.toBeNull()
+    } else expect(view.host.querySelector('.manager-setup')?.textContent).toContain('Meet your CEO')
     expect(view.host.querySelector('.manager-setup [aria-label="Later"]')).toBeNull()
   })
 
@@ -1060,12 +1218,13 @@ describe('blob roster and editor', () => {
     })
     const view = startApp()
     await view.settle()
-    // Stop is its own button while the turn is live; the arrow becomes "Queue message".
-    expect(view.host.querySelector('[aria-label="Cancel turn"]')).not.toBeNull()
+    // One round button (A-27): Stop while there is nothing to send, "Queue message" once something is typed.
+    expect(view.host.querySelector('[aria-label="Stop"]')).not.toBeNull()
     expect(view.host.querySelector('[aria-label="Send message"]')).toBeNull()
     const textarea = view.host.querySelector<HTMLTextAreaElement>('.composer-wrap textarea')!
     expect(textarea.disabled).toBe(false)
     await typeInto(textarea, 'Then add a footer')
+    expect(view.host.querySelector('[aria-label="Stop"]')).toBeNull()
     await click(view.host.querySelector('[aria-label="Queue message"]'))
     await view.settle()
     expect(h.rpc).toHaveBeenCalledWith('session.queue.add', { clientMessageId: expect.stringMatching(/^m-/), sessionId: 'session-claude', text: 'Then add a footer' })
@@ -1183,6 +1342,59 @@ describe('blob roster and editor', () => {
     expect([...view.host.querySelectorAll('.queue-send')].map((node) => node.textContent)).toEqual(['Stop and send', 'Stop and send'])
     expect(view.host.querySelector('.queue-note')?.textContent).toBe('Steering is unavailable for this coding agent. Your message waits for the turn to end.')
     expect(h.rpc).not.toHaveBeenCalledWith('session.steer', expect.anything())
+  })
+
+  // 25 December 2026: the refused words landed in front of the queued message being edited, and were saved with it.
+  it('says when a message was not read before the turn ended, and sends it again once', async () => {
+    const messages = [{ id: 'm1', role: 'user', content: 'Fix the build', turnId: 't1' }, { id: 'm2', role: 'user', content: 'Use pnpm', turnId: 't1', attachments: [{ name: 'lock.png', path: '/tmp/lock.png' }], meta: { kind: 'steer', unread: true } }, { id: 'm3', role: 'user', content: 'Read this one', turnId: 't1', meta: { kind: 'steer' } }]
+    configure(snapshot({ sessions: sessions.map((item) => item.id === 'session-claude' ? { ...item, state: 'cancelled', messages } : item) }))
+    const view = startApp()
+    await view.settle()
+    const notes = () => view.host.querySelectorAll('.message-pending-note.unread')
+    expect(notes()).toHaveLength(1)
+    expect(notes()[0]!.textContent).toContain('Claude did not read this before the turn ended.')
+    await click(notes()[0]!.querySelector('button'))
+    await view.settle()
+    expect(h.rpc.mock.calls.filter(([method]) => method === 'session.prompt')).toEqual([['session.prompt', { sessionId: 'session-claude', text: 'Use pnpm', attachments: [{ path: '/tmp/lock.png', name: 'lock.png' }] }]])
+    expect(notes()[0]!.querySelector('button')).toBeNull()
+  })
+
+  it('keeps a refused message out of a queued message being edited', async () => {
+    const queued = queuedConversation('working')
+    const base = h.rpc.getMockImplementation()!
+    let refuse = (_reason: Error) => {}
+    h.rpc.mockImplementation(async (method: string, params: Record<string, unknown> = {}) => {
+      if (method === 'session.queue.list') return { items: queued, paused: false }
+      if (method === 'session.queue.add') return new Promise((_resolve, reject) => { refuse = reject })
+      return base(method, params)
+    })
+    const view = startApp()
+    await view.settle()
+    const textarea = view.host.querySelector<HTMLTextAreaElement>('.composer-wrap textarea')!
+    await typeInto(textarea, 'and check the totals')
+    await click(view.host.querySelector('.send-button'))
+    await click(view.host.querySelector('[aria-label="Edit queued message"]'))
+    expect(textarea.value).toBe('Use the staging database')
+    await act(async () => { refuse(new Error('The queue is full.')); await Promise.resolve() })
+    await view.settle()
+    expect(textarea.value).toBe('Use the staging database')
+    await click(view.host.querySelector('.composer-status-editing button'))
+    expect(textarea.value).toBe('and check the totals')
+  })
+
+  it('takes the keyboard when the empty part of the message box is pressed', async () => {
+    const view = startApp()
+    await view.settle()
+    const box = view.host.querySelector<HTMLElement>('.composer-box')!, textarea = box.querySelector('textarea')!
+    act(() => { (document.activeElement as HTMLElement | null)?.blur?.() })
+    const down = (on: Element, button = 0) => act(async () => { on.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button })) })
+    await down(box.querySelector('.composer-control-strip button')!)
+    expect(document.activeElement).not.toBe(textarea)
+    await down(box.querySelector('.composer-control-strip')!, 2)
+    expect(document.activeElement).not.toBe(textarea)
+    await down(box.querySelector('.composer-control-strip')!)
+    expect(document.activeElement).toBe(textarea)
+    expect(textarea.dir).toBe('auto')
   })
 
   it('opens a queued message in the message box, saves it back on send and restores the draft', async () => {
@@ -1436,11 +1648,29 @@ describe('blob roster and editor', () => {
     expect(view.host.querySelector('.composer-status-modes')).toBeNull()
   }, 15_000)
 
+  it('works from the portrait: a task for this employee, their page, and the window in their light', async () => {
+    const packs = await import('./themePacks')
+    const portrait = packs.FEATURED_THEMES.find((pack) => pack.id === 'portrait')!
+    act(() => { packs.hydrateThemePacks([portrait]); packs.hydrateActiveThemePack('portrait') })
+    try {
+      const view = startApp(); await view.settle()
+      const shell = () => view.host.querySelector<HTMLElement>('.app-shell')!
+      const press = async (label: string) => { await click([...view.host.querySelectorAll<HTMLElement>('.employee-portrait-actions button')].find((item) => item.textContent === label) ?? null); await view.settle() }
+      await click(view.host.querySelector('[aria-label="Details"]')); await view.settle()
+      const name = view.host.querySelector('.employee-portrait h2')!.textContent!
+      expect(shell().style.getPropertyValue('--who')).toMatch(/^#[0-9a-f]{6}$/)
+      await press('Give a task')
+      expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain(name)
+      // Tasks is about everyone, so the window goes back to plain light.
+      expect(shell().style.getPropertyValue('--who')).toBe('')
+    } finally { act(() => { packs.hydrateActiveThemePack(null); packs.hydrateThemePacks([]) }) }
+  }, 20_000)
+
   it('shows live side-conversation activity and messages with Agent activity off', async () => {
     const side = session({ id: 'live-side', runtimeId: 'runtime-codex', agentId: 'agent-codex', title: 'Research', state: 'working', link: { kind: 'side', peerAgentId: 'agent-claude' }, messages: [{ id: 'request', role: 'user', content: 'Investigate the bug', meta: { kind: 'blob_message', fromAgentId: 'agent-claude', fromName: 'Claude' } }], tools: [{ id: 'tool', kind: 'read', state: 'running', title: 'Read report', detail: { path: 'report.md' } }] })
     configure(snapshot({ sessions: [...sessions, side] }))
     const view = startApp(); await view.settle()
-    await click(view.host.querySelector('[aria-label="Toggle context pane"]'))
+    await click(view.host.querySelector('[aria-label="Details"]'))
     await click(view.host.querySelector('[data-task-id="live-side"]'))
     expect(view.host.querySelector('.side-header')).not.toBeNull()
     expect(view.host.querySelector('.conversation-log')?.textContent ?? view.host.textContent).toContain('Investigate the bug')
@@ -1498,6 +1728,143 @@ describe('blob roster and editor', () => {
     expect(view.host.querySelector('.team-row[aria-current="true"]')?.getAttribute('data-agent-id')).toBe('agent-claude')
   })
 
+  it('opens a third conversation while two others wait, instead of going back to one already seen', async () => {
+    const asking = (id: string) => ({ id: `perm-${id}`, sessionId: `session-${id}`, runtimeId: `runtime-${id}`, status: 'pending', kind: 'command', title: 'Run npm test', choices: ['allow', 'deny'] })
+    const agents = ['codex', 'claude'], list = sessions.map((item) => agents.some((id) => item.id === `session-${id}`) ? { ...item, state: 'waiting_permission' } : item)
+    configure(snapshot({ sessions: list, permissions: agents.map(asking) }))
+    const view = startApp()
+    await view.settle()
+    const open = () => view.host.querySelector('.team-row[aria-current="true"]')?.getAttribute('data-agent-id')
+    const visit = async (id: string) => { await click(view.host.querySelector(`.team-row[data-agent-id="${id}"]`)); await view.settle(); return open() }
+    expect(await visit('agent-codex')).toBe('agent-codex')
+    expect(await visit('agent-claude')).toBe('agent-claude')
+    expect(await visit('agent-opencode')).toBe('agent-opencode')
+  })
+
+  it('keeps the message box open while an answer is on its way, and answers once', async () => {
+    const list = sessions.map((item) => item.id === 'session-claude' ? { ...item, state: 'waiting_permission' } : item)
+    configure(snapshot({ sessions: list, permissions: [{ id: 'perm-box', sessionId: 'session-claude', runtimeId: 'runtime-claude', status: 'pending', kind: 'command', title: 'Run npm test', choices: ['allow_once', 'deny'] }] }))
+    let finish: (value: unknown) => void = () => undefined
+    withRpc((method) => method === 'permission.reply' ? new Promise((resolve) => { finish = resolve }) : undefined)
+    const view = startApp()
+    await view.settle()
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
+    const box = view.host.querySelector<HTMLTextAreaElement>('.composer-box textarea')!
+    // An earlier test may have left a draft for this conversation; the keys answer from an empty box only.
+    await typeInto(box, '')
+    await press(box, 'Enter', { ctrlKey: true })
+    const replies = () => h.rpc.mock.calls.filter(([method]) => method === 'permission.reply').length
+    expect(replies()).toBe(1)
+    expect(box.disabled).toBe(false)
+    await press(box, 'Enter', { ctrlKey: true })
+    expect(replies()).toBe(1)
+    await typeInto(box, 'And then the docs')
+    await press(box, 'Enter')
+    expect(h.rpc.mock.calls.some(([method]) => method === 'session.prompt' || method === 'session.queue.add')).toBe(false)
+    expect(box.value).toBe('And then the docs')
+    await act(async () => { finish({}); await settleMicrotasks() })
+    await view.settle()
+    expect(box.value).toBe('And then the docs')
+  })
+
+  // 24 December 2026 (C3-02): the switch used to happen under the owner's hands, so the rest of the sentence, and
+  // Ctrl+Enter, went to another employee.
+  it('keeps the conversation the owner is writing in when another employee asks for approval, and approves nothing there', async () => {
+    const asking = sessions.map((item) => item.id === 'session-codex' ? { ...item, state: 'waiting_permission' } : item)
+    configure(snapshot({ sessions: asking }))
+    withRpc((method) => method === 'settings.get' ? { settings: { 'composer.sendShortcut': 'ctrl+enter' } } : undefined)
+    const view = startApp()
+    await view.settle()
+    const open = () => view.host.querySelector('.team-row[aria-current="true"]')?.getAttribute('data-agent-id')
+    const box = () => view.host.querySelector<HTMLTextAreaElement>('.composer-box textarea')!
+    expect(open()).toBe('agent-claude')
+    await act(async () => { box().focus() })
+    await typeInto(box(), 'Tell the client that')
+    await act(async () => emit({ type: 'permission.requested', sequence: 21, payload: { sessionId: 'session-codex', permission: { id: 'perm-elsewhere', sessionId: 'session-codex', runtimeId: 'runtime-codex', status: 'pending', kind: 'command', title: 'Run npm publish', choices: ['allow_once', 'deny'] } } } as DaemonEvent))
+    await view.settle()
+    expect(open()).toBe('agent-claude')
+    expect(box().value).toBe('Tell the client that')
+    // The request is not hidden: it is drawn here with the name of who asks, and the sidebar flags it.
+    expect(view.host.querySelector('.permission-from')?.textContent).toContain('Codex')
+    await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+    await press(box(), 'Enter', { ctrlKey: true })
+    await view.settle()
+    expect(h.rpc).toHaveBeenCalledWith('session.prompt', expect.objectContaining({ sessionId: 'session-claude', text: 'Tell the client that' }))
+    // The box is empty now, and the same keys pressed again must still answer nothing.
+    await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+    await press(box(), 'Enter', { ctrlKey: true })
+    await view.settle()
+    expect(open()).toBe('agent-claude')
+    expect(h.rpc).not.toHaveBeenCalledWith('permission.reply', expect.anything())
+  }, 15_000)
+
+  // 24 December 2026 (C3-01): "Stop and send" sent whatever was in the box of the conversation open when the stop settled.
+  it('never sends another conversation\'s draft when the owner moves on while Stop and send is stopping', async () => {
+    const working = session({ id: 'session-claude', runtimeId: 'runtime-claude', agentId: 'agent-claude', title: 'Landing page copy', state: 'working', updatedAt: '2026-10-02T03:00:00.000Z', messages: [{ id: 'u1', role: 'user', content: 'Write it.' }] })
+    const live = snapshot({ sessions: [working, ...sessions.filter((item) => item.id !== working.id)] })
+    configure(live)
+    const view = startApp()
+    await view.settle()
+    const box = () => view.host.querySelector<HTMLTextAreaElement>('.composer-box textarea')!
+    await click(view.host.querySelector('.team-row[data-agent-id="agent-codex"]'))
+    await view.settle()
+    await typeInto(box(), 'Half a thought for Codex')
+    await click(view.host.querySelector('.team-row[data-agent-id="agent-claude"]'))
+    await view.settle()
+    await typeInto(box(), 'Stop, do it this way')
+    await click(buttonNamed(view.host, 'Stop and send instead'))
+    await view.settle()
+    expect(h.rpc).toHaveBeenCalledWith('session.cancel', { sessionId: 'session-claude' })
+    await click(view.host.querySelector('.team-row[data-agent-id="agent-codex"]'))
+    await view.settle()
+    // The stop settles only now, with the other conversation open.
+    h.fetchSnapshot.mockResolvedValue({ ...live, sessions: live.sessions!.map((item) => item.id === working.id ? { ...item, state: 'cancelled' } : item) })
+    await act(async () => emit({ type: 'session.changed', sequence: 30, payload: { session: { ...working, state: 'cancelled' } } } as DaemonEvent))
+    for (let step = 0; step < 3; step++) { await act(async () => { await vi.advanceTimersByTimeAsync(300) }); await view.settle() }
+    expect(h.rpc.mock.calls.filter(([method]) => ['session.prompt', 'session.queue.add', 'session.steer'].includes(method as string))).toEqual([])
+    expect(box().value).toBe('Half a thought for Codex')
+    expect(view.host.querySelector('.inline-error')?.textContent).toContain('Your message to Claude was not sent')
+    await click(view.host.querySelector('.team-row[data-agent-id="agent-claude"]'))
+    await view.settle()
+    expect(box().value).toBe('Stop, do it this way')
+  }, 15_000)
+
+  // 24 December 2026 (C3-04): the conversation opened behind the page on screen, so the click seemed to do nothing.
+  it('leaves the page on screen when the bell, Ctrl+K or a new conversation from Ctrl+K opens a conversation', async () => {
+    const waiting = session({ id: 'session-codex', runtimeId: 'runtime-codex', agentId: 'agent-codex', title: 'Invoice parser tests', state: 'waiting_permission', updatedAt: '2026-10-01T00:00:00.000Z' })
+    const approval = { id: 'perm-a', sessionId: 'session-codex', runtimeId: 'runtime-codex', status: 'pending', kind: 'command', title: 'Run npm test', choices: ['allow', 'deny'] }
+    // Each has a message: leaving an empty conversation removes it.
+    const said = [{ id: 'u1', role: 'user', content: 'Start.' }]
+    configure(snapshot({ sessions: [waiting, ...sessions.filter((item) => item.id !== 'session-codex')].map((item) => ({ ...item, messages: said })), permissions: [approval] }))
+    withRpc((method) => method === 'task.list' ? { tasks: [] } : undefined)
+    const view = startApp()
+    await view.settle()
+    const page = () => view.host.querySelector('main.conversation-pane')?.getAttribute('data-page')
+    const open = () => view.host.querySelector('.team-row[aria-current="true"]')?.getAttribute('data-agent-id')
+    const openTasks = async () => { await click(view.host.querySelector('.sidebar-create-actions [aria-label="Tasks"]')); await view.settle(); expect(page()).toBe('tasks') }
+    const pick = async (id: string, words: string) => { await click(view.host.querySelector('button.sidebar-search')); await view.settle(); await typeInto(document.querySelector<HTMLInputElement>('.quick-switcher input'), words); await click(document.querySelector(`.quick-switcher [data-result-id="${id}"]`)); await view.settle() }
+
+    await openTasks()
+    await click(view.host.querySelector('.needs-bell > button'))
+    await click(view.host.querySelector('.needs-bell-row')); await view.settle()
+    expect(page()).toBe('conversation')
+    expect(open()).toBe('agent-codex')
+
+    await openTasks()
+    await pick('session-claude', 'Landing page')
+    expect(page()).toBe('conversation')
+    expect(open()).toBe('agent-claude')
+
+    await openTasks()
+    await pick('agent-codex', 'Codex')
+    expect(page()).toBe('conversation')
+    expect(open()).toBe('agent-codex')
+
+    await openTasks()
+    await pick('new-session', 'New conversation')
+    expect(page()).toBe('conversation')
+  }, 30_000)
+
   it('approves a proposed plan by leaving plan mode and asking the blob to build', async () => {
     const planned = session({ id: 'session-claude', runtimeId: 'runtime-claude', agentId: 'agent-claude', title: 'Claude', updatedAt: '2026-10-02T03:00:00.000Z', modelLock: { model: null, thinking: null, planMode: true }, messages: [
       { id: 'u1', role: 'user', content: 'Plan the change.' },
@@ -1513,6 +1880,26 @@ describe('blob roster and editor', () => {
     await view.settle()
     expect(h.rpc).toHaveBeenCalledWith('session.model.update', { sessionId: 'session-claude', planMode: false })
     expect(h.rpc).toHaveBeenCalledWith('session.prompt', { sessionId: 'session-claude', text: 'Approved. Go ahead and implement the plan.' })
+  })
+
+  it('keeps plan mode when the approval did not arrive, so the plan can be approved again', async () => {
+    const planned = session({ id: 'session-claude', runtimeId: 'runtime-claude', agentId: 'agent-claude', title: 'Claude', updatedAt: '2026-10-02T03:00:00.000Z', modelLock: { model: null, thinking: null, planMode: true }, messages: [
+      { id: 'u1', role: 'user', content: 'Plan the change.' },
+      { id: 'p1', role: 'plan', content: '1. Do it.', meta: { kind: 'plan' } },
+    ] })
+    configure(snapshot({ sessions: [planned, ...sessions.filter((item) => item.id !== 'session-claude')] }))
+    withRpc((method, params) => {
+      if (method === 'session.model.update') return { session: { ...planned, modelLock: { model: null, thinking: null, planMode: (params as { planMode?: boolean }).planMode } } }
+      if (method === 'session.prompt') throw new Error('The coding agent is not running.')
+      return undefined
+    })
+    const view = startApp()
+    await view.settle()
+    await click(buttonNamed(view.host, 'Approve & build'))
+    await view.settle()
+    expect(h.rpc.mock.calls.filter(([method]) => method === 'session.model.update').map(([, params]) => (params as { planMode: boolean }).planMode)).toEqual([false, true])
+    expect(view.host.querySelector('.permission-pill.mode-plan')).not.toBeNull()
+    expect(view.host.querySelector('.inline-error')?.textContent).toContain('not running')
   })
 
   it.each([
@@ -1665,6 +2052,22 @@ describe('opt-in conversation experiments', () => {
     expect(view.host.querySelector('[aria-label="Keyboard shortcuts"]')).toBeNull()
     await click(view.host.querySelector('button.sidebar-search'))
     expect(view.host.textContent).not.toContain('Search messages')
+  })
+  it('starts again from an earlier message in a new conversation, with that message ready to change', async () => {
+    prepare(true)
+    const original = h.rpc.getMockImplementation()!
+    const branch = { ...experimentalSession, id: 'branch-1', title: 'Branch', messages: experimentalSession.messages!.slice(0, 2).map((message, index) => ({ ...message, id: `b${index}` })), turns: [], files: [] }
+    h.rpc.mockImplementation(async (method: string, params: Record<string, unknown> = {}) => method === 'session.branch' || (method === 'session.get' && params.sessionId === 'branch-1') ? (method === 'session.get' ? branch : { session: branch }) : original(method, params))
+    const view = startApp(); await view.settle()
+    const users = [...view.host.querySelectorAll<HTMLElement>('.message-row.user')]
+    const menuOf = async (row: HTMLElement) => { await act(async () => row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 240, clientY: 160 }))); return document.querySelector('[role="menu"]')! }
+    expect((await menuOf(users[0]!)).textContent).not.toContain('Start again from here')
+    await press(document.activeElement!, 'Escape')
+    await menuOf(users.at(-1)!)
+    await click(buttonNamed(view.host, 'Start again from here')); await view.settle()
+    expect(h.rpc).toHaveBeenCalledWith('session.branch', { sessionId: 'session-claude', messageId: experimentalSession.messages!.at(-2)!.id })
+    expect(view.host.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('Latest prompt')
+    expect(view.host.querySelectorAll('.message-row')).toHaveLength(2)
   })
   it('edits drafts, retries only the latest user text, and keeps history intact', async () => {
     prepare(true)
@@ -1851,7 +2254,10 @@ describe('opt-in conversation experiments', () => {
     const original = h.rpc.getMockImplementation()!
     h.rpc.mockImplementation(async (method: string, params: Record<string, unknown> = {}) => method === 'search.messages' ? { results: [{ sessionId: 'side', blobId: 'agent-claude', title: 'Side topic', role: 'user', messageId: 'side-u', createdAt: '2026-10-10T12:00:00Z', snippet: 'Side needle' }] } : original(method, params))
     const view = startApp(); await view.settle()
-    await click(view.host.querySelector('button.sidebar-search')); await click(view.host.querySelector('[data-result-id="search-messages"]')); await view.settle()
+    // From a page (24 December 2026): the result is what is on screen afterwards, not the page it was behind.
+    await click(view.host.querySelector('.sidebar-create-actions [aria-label="Tasks"]')); await view.settle()
+    expect(view.host.querySelector('main.conversation-pane')?.getAttribute('data-page')).toBe('tasks')
+    await click(view.host.querySelector('button.sidebar-search')); await click([...view.host.querySelectorAll('.quick-switcher [role="tab"]')].find((tab) => tab.textContent === 'Messages')); await view.settle()
     await typeInto(view.host.querySelector<HTMLInputElement>('[aria-label="Search message text"]'), 'needle')
     await act(async () => { await vi.advanceTimersByTimeAsync(200) })
     await click(view.host.querySelector('[role="option"]')); await view.settle()

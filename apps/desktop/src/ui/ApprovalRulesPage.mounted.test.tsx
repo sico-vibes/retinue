@@ -60,7 +60,11 @@ describe('Settings → Approvals', () => {
     act(() => root!.unmount()); root = null
     h.rpc.mockRejectedValue(new Error('not_found'))
     await mount(<ApprovalRulesPage agents={agents} />)
-    expect(host.querySelector('[role="alert"]')?.textContent).toBe('Saved approvals could not be read.')
+    // It says what failed, that nothing was lost, and offers to read it again.
+    const alert = host.querySelector('[role="alert"]')
+    expect(alert?.textContent).toContain('Saved approvals could not be read.')
+    expect(alert?.textContent).toContain('They still apply.')
+    expect([...host.querySelectorAll('button')].some((button) => button.textContent === 'Try again')).toBe(true)
   })
 })
 
@@ -72,7 +76,7 @@ describe('Settings → Health check', () => {
       { id: 'db', area: 'database', label: 'Database', status: 'ok', detail: 'Integrity check passed', fix: null },
     ] } : {})
     await mount(<HealthPage />)
-    expect(host.textContent).toContain('1 thing needs attention.')
+    expect(host.textContent).toContain('1 thing needs attention')
     expect(host.textContent).toContain('Coding agents')
     const fixes = [...host.querySelectorAll<HTMLButtonElement>('.health-list button')]
     expect(fixes.map((button) => button.textContent)).toEqual(['Scan again'])
@@ -84,6 +88,6 @@ describe('Settings → Health check', () => {
   it('explains when the check cannot run', async () => {
     h.rpc.mockRejectedValue(new Error('offline'))
     await mount(<HealthPage />)
-    expect(host.textContent).toContain('The health check could not run.')
+    expect(host.textContent).toContain('The health check did not run')
   })
 })

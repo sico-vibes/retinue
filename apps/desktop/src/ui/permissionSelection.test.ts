@@ -41,6 +41,14 @@ describe('pending permission selection', () => {
     expect(isPendingPermissionLive({ id: 'bad', status: 'pending', expiresAt: 'bad' }, now)).toBe(false)
   })
 
+  // 24 December 2026: a merge offer is the only way to merge a finished task, so it carries no time limit.
+  it('still offers a merge the day after, while every other proposal lapses', () => {
+    const card = (id: string, kind: string, expiresAt: string | null) => ({ id, kind: 'proposal', status: 'pending', expiresAt, proposal: { id, kind, payload: {} } })
+    const cards = [card('plan', 'project', '2026-10-02T12:00:00Z'), card('offer', 'merge', null)]
+    expect(selectPendingPermission(cards, null, null, Date.parse('2026-10-01T13:00:00Z'))?.id).toBe('plan')
+    expect(selectPendingPermission(cards, null, null, Date.parse('2026-10-02T13:00:00Z'))?.id).toBe('offer')
+  })
+
   it('surfaces a global request when there is no selected session', () => {
     expect(selectPendingPermission([{ id: 'global', status: 'pending' }], null, null, 1)?.id).toBe('global')
   })

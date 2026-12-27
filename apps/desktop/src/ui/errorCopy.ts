@@ -6,7 +6,7 @@
 
 export type FriendlyErrorTone = 'attention' | 'failure' | 'info'
 
-export type FriendlyErrorActionKind = 'sign-in' | 'rescan' | 'retry' | 'open-settings' | 'open-logs' | 'update-agent'
+export type FriendlyErrorActionKind = 'sign-in' | 'rescan' | 'retry' | 'open-settings' | 'open-logs' | 'update-agent' | 'new-conversation' | 'hand-over'
 
 export interface FriendlyErrorAction {
   kind: FriendlyErrorActionKind
@@ -19,6 +19,8 @@ export interface FriendlyError {
   /** Optional second sentence with the next step. */
   detail?: string
   action?: FriendlyErrorAction
+  /** A quieter way out beside the first. */
+  also?: FriendlyErrorAction
   tone: FriendlyErrorTone
 }
 
@@ -92,8 +94,17 @@ const RATE_LIMITED: FriendlyError = {
 
 const CONTEXT_FULL: FriendlyError = {
   title: 'This conversation is full.',
-  detail: 'Start a new conversation to keep going.',
-  action: RETRY,
+  detail: 'Your next message here starts a fresh session with a summary. You can also move to a new conversation.',
+  action: action('new-conversation', 'Continue in a new conversation'),
+  also: action('hand-over', 'Hand over'),
+  tone: 'attention',
+}
+
+const HISTORY_REFUSED: FriendlyError = {
+  title: 'The provider refused this conversation.',
+  detail: 'Something in its history cannot be sent again. Your next message starts a fresh session with a summary.',
+  action: action('new-conversation', 'Continue in a new conversation'),
+  also: action('hand-over', 'Hand over'),
   tone: 'attention',
 }
 
@@ -138,7 +149,7 @@ const TIMEOUT: FriendlyError = {
 }
 
 const PROCESS_EXITED: FriendlyError = {
-  title: 'The coding agent stopped.',
+  title: 'The coding agent stopped unexpectedly.',
   detail: 'Its process exited before it finished. Try again.',
   action: RETRY,
   tone: 'failure',
@@ -167,7 +178,8 @@ const CONFLICT: FriendlyError = {
 const INTERNAL: FriendlyError = {
   title: 'Something went wrong on your device.',
   detail: 'Try again. If it keeps happening, open the logs.',
-  action: action('open-logs', 'Open logs'),
+  action: RETRY,
+  also: action('open-logs', 'Open logs'),
   tone: 'failure',
 }
 
@@ -224,6 +236,8 @@ function byCode(code: string, provider: string | undefined): FriendlyError | nul
     case 'context_exhausted':
     case 'context_overflow':
       return CONTEXT_FULL
+    case 'history_refused':
+      return HISTORY_REFUSED
     case 'timeout':
       return TIMEOUT
     case 'process_exited':

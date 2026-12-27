@@ -121,13 +121,6 @@ export function useThemeStyle(): ThemeStyle {
   return useSyncExternalStore(subscribe, themeStyle, () => DEFAULT_THEME_STYLE)
 }
 
-/** Re-renders when the legacy pixel style flips.
- * @deprecated Use useLegacyPixel.
- */
-export function useRetinue(): boolean {
-  return useLegacyPixel()
-}
-
 export function useLegacyPixel(): boolean { return useSyncExternalStore(subscribe, legacyPixelEnabled, () => false) }
 
 

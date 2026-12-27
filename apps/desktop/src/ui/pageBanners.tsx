@@ -17,8 +17,6 @@ export const PAGE_BANNERS: Partial<Record<string, PageBanner>> = {
   Speech: { drawing: 'wave', tone: 'violet', eyebrow: 'Dictation', title: 'Talk instead of typing', description: 'Speech becomes text on this computer first, and in the cloud only if you choose it.' },
   Chat: { drawing: 'bubbles', tone: 'blue', eyebrow: 'Messages', title: 'How conversations read', description: 'How replies, tool steps and thinking appear while your team works.' },
   Agents: { drawing: 'terminals', tone: 'green', eyebrow: 'Coding agents', title: 'The engines your team runs on', description: 'Claude Code, Codex, OpenCode, Antigravity and Grok Build, each signed in with its own login.' },
-  Accounts: { drawing: 'profiles', tone: 'amber', eyebrow: 'Accounts', title: 'A different sign-in for some of your team', description: 'Add another sign-in, then choose it in an employee’s settings. Retinue never handles a token.' },
-  Providers: { drawing: 'layers', tone: 'blue', eyebrow: 'Providers', title: 'The plans behind each agent', description: 'Which plan or provider each coding agent uses, and what it allows.' },
   Memory: { drawing: 'notes', tone: 'amber', eyebrow: 'Memory', title: 'Notes that carry over', description: 'Short notes your team recalls later. Shared notes wait for your approval, so keep passwords and keys out of them.' },
   Skills: { drawing: 'books', tone: 'blue', eyebrow: 'Skills', title: 'Know-how, ready when a task needs it', description: 'Instructions your team loads only when a task matches, so every turn stays short.' },
   Remote: { drawing: 'devices', tone: 'blue', eyebrow: 'Remote access', title: 'Your team, from your phone', description: 'Pair a device, choose what it may do, and approve every new one here first.' },

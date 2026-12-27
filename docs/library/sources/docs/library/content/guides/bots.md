@@ -1,104 +1,89 @@
-# Bots
+# Employees
 
-> **What this is:** create a bot, choose its coding agent and art, set what it may do without asking, and know what locking changes.
-> **Status:** current; written for v0.1.0-beta.36 and updated for `main` on 22 October 2026
-> **Last updated:** 2026-10-22
+> **What this is:** hire an employee, choose its coding agent, model and permissions, lock it, archive it or delete it.
+> **Status:** current for 0.3.1 and `main` on 24 December 2026. The lock and delete rules are from the 22 October 2026 text and were not re-run in this pass; the art picker is not described because it could not be found in the current window.
+> **Last updated:** 2026-12-24
 
 ## Before you start
 
-You need at least one coding agent that Retinue can find. A bot is a saved character and a set of defaults; it does not run until a turn needs it. The permanent Manager is created in onboarding and is covered in [team and Manager](team-and-manager.md).
+You need at least one coding agent that Retinue can find. An employee is a saved character and a set of defaults. It does not run until a turn needs it. The CEO is created during first-run setup and is covered in [the CEO and the team](team-and-manager.md).
 
-## Steps
+## Hire an employee
 
-### Create a bot
+Select **+** at the top of the sidebar and choose **Hire an employee…**. The wizard has five steps and edits the same fields as the full form, so nothing is hidden.
 
-Open the sidebar menu and choose **New bot**. The wizard has five steps and edits the same fields as the full form, so nothing is hidden.
-
-1. **Start from** a template: Code reviewer, Test writer, Documentation writer, Refactoring helper, Bug hunter, Researcher or Blank. A template fills the name, description, role, instructions, colour and suggested shape; it keeps the coding agent, model and approval mode you already chose.
-2. **Name it.** The name, an optional description (what teammates read to decide whom to ask), a role of up to 40 characters, and team placement: a project, tags, and whether it carries the leader flag. A leader flag is a display role only; the Manager's authority comes from its special role.
-3. **Choose its brain.** The coding agent, the model, the effort and the service tier where the agent offers one. Instructions are the bot's standing brief; they are sent with every turn and are not the same as memory.
-4. **Access and look.** The approval mode (Ask first, Auto or Full access), a colour and an art style. Full access needs a typed confirmation.
+1. **Start from** a template: Code reviewer, Test writer, Documentation writer, Refactoring helper, Bug hunter, Researcher or Blank. A template fills in the name, the description, the role, the instructions and the suggested colour. It keeps the coding agent, model and approval mode you have already chosen.
+2. **Name it.** A name, an optional description (what teammates read to decide whom to ask), a role of up to 40 characters, and where the employee sits in the team: a project, tags, and whether it carries the leader flag. The leader flag is a display role only. The CEO's authority comes from being the CEO.
+3. **Choose its brain.** The coding agent, the model, the effort and, where the agent offers one, the service tier. The instructions are the employee's standing brief. They go with every turn and are not the same as memory.
+4. **Access and look.** The approval mode (see below), a colour and a profile photo. Full access needs you to type the employee's name to confirm.
 5. **Review**, then **Create**.
 
-You can also press **Show all settings** to skip the wizard. Both paths validate the same draft.
+Choose **Show all settings** to skip the wizard. Both paths check the same draft.
 
-### Edit a bot
+## Edit an employee
 
-Select the bot and open its page. The editor holds the same groups. Changes are saved individually. A model change applies to the next turn; changing instructions starts a fresh thread with the coding agent where it needs one, because instructions are part of the conversation's identity.
+Select the employee and open its page. The editor holds the same groups, and changes are saved one field at a time. A model change applies from the next turn.
 
-The composer has its own model, effort and permission controls for the current conversation. They pin that conversation from its next turn; they do not rewrite the bot's defaults. A lock on the conversation overrides later changes to the bot.
+The composer has its own model, effort and permission controls for the open conversation. They apply to that conversation from its next turn and do not change the employee's defaults. A lock on the conversation takes precedence over later changes to the employee.
 
-### Choose the model and effort
+### Models and effort
 
-The model list comes from the coding agent, not from Retinue's guesses. If a model is not listed, do not type its id: choose the coding agent that offers it or refresh the list.
+The model list comes from the coding agent, not from Retinue. If a model is missing from the list, choose a coding agent that offers it, or refresh the list. Each coding agent offers its own effort levels, and Retinue passes your choice through. If a level is not supported, the agent says so.
 
-Each coding agent offers its own effort levels. The interface shows the levels that agent reports and passes your choice through. If a level is not supported, the agent says so rather than silently using another.
+## Look: colour and photo
 
-### Choose an art style
+An employee's face is its **profile photo**, chosen from the photo grid in its editor, in its colour. Until you choose a photo it shows a plain silhouette in that colour. Photos that another employee already uses are marked as taken.
 
-Art is per bot and independent of the app look. The picker offers Automatic and four styles:
+The mascot styles (3D robot, Glossy and Hand-painted) are still in the code and on the developer character sheet, but no sidebar, header or companion surface draws them in this build. See [the employee art reference](../reference/bot-art-system.md).
 
-| Art | What it is |
-| --- | --- |
-| Automatic | Follows the look: Retinue gives 2D robot, and Stone gives Glossy. |
-| 3D robot | The shaded robot. |
-| 2D robot | The outlined, flat robot. |
-| Glossy | The original blob, with eight shapes. |
-| Hand-painted | Twelve painted bodies with animated eyes. |
+## Approval mode
 
-Both robots offer four outlines: Rectangle, Square, Circle and Hexagon. Hand-painted has its own twelve shapes: Classic, Cube, Star, Flower, Pear, Peanut, Ghost, Bunny, Kitty, UFO, Box bot and Tile. The Flat robot and the Dot robot are no longer offered in the picker; a bot saved with either one shows the 2D robot.
-
-### Set the approval mode
-
-The three modes are explained in [conversations and approvals](conversations-and-approvals.md). In short:
+The modes are explained in [conversations and approvals](conversations-and-approvals.md). In short:
 
 - **Ask first** waits for you on every request. It is the default.
-- **Auto** lets Retinue approve low-risk reads, edits inside the project and a small set of commands; everything else still asks.
-- **Full access** approves everything and, where the coding agent supports it, starts it without asking. It is set on the bot with a typed confirmation, or pinned on a conversation; the global default cannot be Full access.
+- **Auto-accept edits** runs reading and editing of files in the project without asking. Every command still asks.
+- **Auto-approve** runs everything except deleting, secret files, anything outside the project, and pushing or publishing. Those still ask.
+- **Full access** runs actions without asking. Use it only in projects you trust. You confirm it by typing the employee's name. Making Full access the global default needs a separate confirmation, "Make Full access the default?", in **Settings › Coding agents**.
 
-The global default can only be Ask first or Auto. A Full access bot is marked with a shield in the bot row, the conversation header, the companion and its page.
+A ready-made employee you hire starts on Auto-approve. One you make yourself starts on Ask first unless you choose otherwise.
 
-### Lock a bot
+A schedule never uses Ask first or Full access. It runs in Plan or Auto, and Auto is as wide as the employee's own mode allows (see [schedules, memory and skills](automations-memory-and-skills.md)).
 
-Locking freezes the bot's configuration without archiving it. A locked bot shows a lock badge on its avatar; its editor opens read-only behind a banner and the composer's model, effort and permission controls show "This bot is locked. Unlock it to change its settings."
+## Lock an employee
 
-While locked, Retinue refuses changes to the bot's name, description, instructions, colour, look, model, effort, permissions and team placement. It also refuses deleting the bot or its project, changing the model or permission mode in its conversations, and the Manager changing those settings. These still work: unlocking, creating other bots, hiding and sort order, plan mode, and every read.
+Locking freezes an employee's configuration without archiving it. A locked employee's editor opens with its settings disabled, under the label "Locked employee settings". While it is locked, its name, description, instructions, colour, look, model, effort, permissions and team placement cannot change, and it cannot be deleted. You can still unlock it, create other employees, reorder them and read everything.
 
-### Archive and restore
+## Archive and restore
 
-**Archive** hides a bot and pauses (never deletes) its automations. It leaves the sidebar and the companion, and its conversations stay saved. **Restore** brings it back. The Manager cannot be archived. A conversation can be archived separately from its bot.
+**Archive** hides an employee from the sidebar and pauses its schedules. It does not delete them. Its conversations stay saved. **Restore** brings it back. A conversation can be archived separately from its employee.
 
-Archived bots are listed under **Archived bots** in the profile menu. Each row has **Restore** and a bin icon.
+Archived employees are listed under **Archived employees** in the profile menu. Each row has **Restore** and a bin icon.
 
-### Delete a bot permanently
+## Delete an employee permanently
 
-Deleting is permanent and cannot be undone. Open **Archived bots** in the profile menu and choose the bin icon on the bot (Retinue asks you to confirm by holding the button). The confirmation says that the bot, all its conversations and every side-conversation it took part in are removed, including those shown under other bots. Its scheduled automations and private memory are removed too.
+Deleting is permanent. Open **Archived employees** in the profile menu, and hold the bin icon until the confirmation appears. The confirmation names what goes: the employee, its conversations and any side conversation it took part in, its schedules and its private memory.
 
-Deleting does not remove project files or the coding agent's own history. The rules are:
+- Stop the employee's running work first. Retinue refuses the delete while one of its conversations is active.
+- A locked employee cannot be deleted. Unlock it first.
+- The CEO cannot be deleted.
 
-- Stop all of the bot's running work first. Retinue refuses the delete while a conversation of the bot is active.
-- A locked bot cannot be deleted. Unlock it first.
-- The Manager cannot be deleted.
-
-The desktop calls the daemon method `agent.purge` with an explicit confirmation (`crates/retinue-daemon/src/main.rs`). A paired phone or other remote device cannot delete a bot. The storage side is in [daemon and storage](../reference/daemon-and-storage.md).
+Deleting does not remove project files or the coding agent's own history. A paired phone or another remote device cannot delete an employee. The daemon method is `agent.purge`, and the storage side is in [daemon and storage](../reference/daemon-and-storage.md).
 
 ## Check the result
 
-- The bot appears in the sidebar under its project, or under Unassigned, with its art and colour.
-- Its page shows the coding agent, the model and the approval mode it actually uses, not only the override.
-- A first prompt starts a turn and the coding agent's card shows a version.
-- After a restart, the bot is still there with the same art and defaults.
+- The employee appears in the sidebar under its project, or under Unassigned.
+- Its page shows the coding agent, the model and the approval mode it actually uses, including any inherited value.
+- A first prompt starts a turn, and the coding agent's card shows a version.
+- After a restart, the employee is still there with the same settings.
 
 ## If something fails
 
-**The model list is empty.** Retinue cannot reach the coding agent. Open Settings › Agents, check its message and sign-in state, then refresh. A suggested list is not a promise; it will not make an unsupported model work.
+**The model list is empty.** Retinue cannot reach the coding agent. Open **Settings › Coding agents**, read the agent's message and its sign-in state, then refresh.
 
-**The art does not match the look.** The bot has an explicit art. Set it to Automatic, or change it to the art you want.
+**Full access is not offered.** The employee is locked, or the control you are using does not offer it. Unlock the employee first. A schedule can never use Full access.
 
-**Full access is not offered.** The bot is locked, or the control you are using does not offer it. Unlock the bot first. Full access is normally set on the bot with a typed confirmation; a conversation can also pin it, but an automation run can never use it.
+**A field refuses to save.** A locked or archived employee, or an invalid value, gives a readable error. A name that is empty, a role over 40 characters or a tag outside 1 to 24 characters are examples. Correct the field rather than saving again.
 
-**A field refuses to save.** A locked bot, an archived bot, or an invalid value (a name that is empty, a role over 40 characters, a tag outside 1–24 characters) all produce a readable error. Correct the field rather than retrying the same save.
+**The employee disappeared.** Check **Archived employees** and the Unassigned group. Archiving hides an employee. It does not delete its conversations.
 
-**The bot disappeared.** Check the archived filter and the Unassigned group. Archiving hides a bot; it does not delete its conversations.
-
-How it works: [bot art system](../reference/bot-art-system.md).
+How it works: [the employee art system](../reference/bot-art-system.md) describes the drawing styles.

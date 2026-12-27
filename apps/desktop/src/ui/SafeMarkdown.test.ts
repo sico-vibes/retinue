@@ -44,4 +44,28 @@ describe('safe Markdown parsing', () => {
     expect(parseMarkdownBlocks('<img src=x onerror=alert(1)>')[0]).toMatchObject({ kind: 'paragraph', text: '<img src=x onerror=alert(1)>' })
     expect(parseMarkdownBlocks('```unterminated\ntext')).toMatchObject([{ kind: 'literal', text: '```unterminated\ntext' }])
   })
+
+  it('keeps one ordered list through sub-points, blank lines and indented text', () => {
+    const blocks = parseMarkdownBlocks('1. Install\n2. Build\n   - the desktop crate\n     1. debug\n        - deeper stays on the third level\n\n   Use a short path.\n\n3. Ship')
+    expect(blocks).toHaveLength(1)
+    expect(blocks[0]).toMatchObject({ kind: 'list', ordered: true, start: 1 })
+    expect(blocks[0]?.items?.map((item) => [item.depth, item.number ?? '-', item.text])).toEqual([
+      [0, 1, 'Install'], [0, 2, 'Build'], [1, '-', 'the desktop crate'], [2, 1, 'debug'], [2, '-', 'deeper stays on the third level\n\nUse a short path.'], [0, 3, 'Ship'],
+    ])
+  })
+
+  it('goes on counting where a paragraph or a code block splits an ordered list', () => {
+    const blocks = parseMarkdownBlocks('1. Run\n   ```sh\n   npm test\n     nested\n   ```\n2. Read it\n\nThen:\n\n3. Ship')
+    expect(blocks.map((block) => [block.kind, block.start ?? null])).toEqual([['list', 1], ['code', null], ['list', 2], ['paragraph', null], ['list', 3]])
+    expect(blocks[1]).toMatchObject({ language: 'sh', text: 'npm test\n  nested' })
+  })
+
+  it('starts a new list when the kind changes, and reads tasks and strike-through', () => {
+    const blocks = parseMarkdownBlocks('1. one\n- [x] done\n- [ ] open\n- [link](https://example.invalid)')
+    expect(blocks.map((block) => block.ordered)).toEqual([true, false])
+    expect(blocks[1]?.items).toEqual([{ depth: 0, text: 'done', task: 'done' }, { depth: 0, text: 'open', task: 'open' }, { depth: 0, text: '[link](https://example.invalid)' }])
+    expect(tokenizeInlineMarkdown('~~old~~ new, ~5 files, `~~x~~`')).toEqual([
+      { kind: 'del', text: 'old' }, { kind: 'text', text: ' new, ~5 files, ' }, { kind: 'code', text: '~~x~~' },
+    ])
+  })
 })

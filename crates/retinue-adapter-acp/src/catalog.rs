@@ -23,6 +23,7 @@ pub(crate) async fn fetch_model_catalog(
             Ok(models) => {
                 let fetched = unix_now();
                 return Ok(ModelCatalog {
+                    needs_update: vec![],
                     models,
                     fetched_at: rfc3339_from_unix(fetched),
                     expires_at: rfc3339_from_unix(fetched.saturating_add(60)),
@@ -43,6 +44,7 @@ pub(crate) async fn fetch_model_catalog(
     };
     let fetched = unix_now();
     Ok(ModelCatalog {
+        needs_update: vec![],
         models,
         fetched_at: rfc3339_from_unix(fetched),
         expires_at: rfc3339_from_unix(fetched.saturating_add(60)),

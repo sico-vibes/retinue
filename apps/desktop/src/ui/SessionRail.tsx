@@ -15,6 +15,7 @@ import { openSafeLink } from './openSafeLink'
 import type { Agent, JsonRecord, Session } from '../types'
 import { rpc } from '../tauri'
 import { HelpTip } from './SettingsParts'
+import { Switch } from './parts'
 import { Skeleton } from './Skeleton'
 import { usePlatform } from '../transport/platform'
 import { useRemoteStatus } from '../remote/useRemote'
@@ -23,6 +24,9 @@ import { ScheduleOverview } from './ScheduleOverview'
 import { isDraftSession } from './teamSelectors'
 import { buildRailView, conversationFiles, repositoryRefreshKey, useSessionRepository, type RailFile, type RepositoryState } from './sessionRepository'
 import './sessionRail.css'
+import { EmployeeSummary, type EmployeeActions } from './EmployeeCard'
+import { useEmployeeForm } from './themePacks'
+import { useWorkMode } from './workMode'
 import { FileTypeIcon } from './FileTypeIcon'
 
 export type Environment = { projectPath: string | null; gitRepo: boolean; branch: string | null; detached: boolean; host: string }
@@ -113,7 +117,12 @@ export function diffUnavailableReason(file: RailFile): string | null {
 /** How many changed files the Changes card lists before "Show all". */
 const CHANGE_LIMIT = 8
 
-export function SessionRail({ session, usage, appliedModel, onOpenFile, onRevealFile, onCopyPath, onDiff, onOpenFolder, runtimeFacts, onOpenRemote, workingBots, botName = 'The employee', canCreatePr = false, onCreatePr, onReview, active = true, agents = [], isManager = false, onOpenSessionById, onOpenSchedules }: {
+export function SessionRail({ session, usage, appliedModel, onOpenFile, onRevealFile, onCopyPath, onDiff, onOpenFolder, runtimeFacts, workingBots, botName = 'The employee', canCreatePr = false, onCreatePr, onReview, active = true, agents = [], isManager = false, onOpenSessionById, onOpenSchedules, provider = null, placeName = null, employeeActions }: {
+  /** The buttons under the employee's portrait, in a theme that shows one. */
+  employeeActions?: EmployeeActions
+  /** The coding agent behind this conversation, and the project its header names: both shown on the employee's card. */
+  provider?: string | null
+  placeName?: string | null
   /** Every bot, so a schedule can name the bot it wakes. */
   agents?: readonly Agent[]
   /** The CEO sees every schedule; any other bot sees its own and its project's. */
@@ -134,8 +143,6 @@ export function SessionRail({ session, usage, appliedModel, onOpenFile, onReveal
   onOpenFolder: (path: string) => void
   /** Coding agent facts (version, sign-in, executable) for the Environment card's "?" tip. */
   runtimeFacts?: string
-  /** Opens Settings > Remote, where Remote is turned on (Tailscale check and consent live there). */
-  onOpenRemote?: () => void
   /** The open conversation's bot, named in the pull request dialog. */
   botName?: string
   /** The conversation can take a message right now (connected, a usable coding agent, not a draft). */
@@ -147,6 +154,9 @@ export function SessionRail({ session, usage, appliedModel, onOpenFile, onReveal
 }) {
   const platform = usePlatform()
   const remote = useRemoteStatus(true)
+  const employeeForm = useEmployeeForm()
+  // Agents mode has no employees, so it keeps its plain heading.
+  const employees = useWorkMode() === 'employees'
   const [remoteBusy, setRemoteBusy] = useState(false)
   // A draft is not in the daemon until its first message, so it is never asked about.
   const environment = useEnvironment(session && !isDraftSession(session) ? session.id : null)
@@ -207,75 +217,10 @@ export function SessionRail({ session, usage, appliedModel, onOpenFile, onReveal
     </span>
     : undefined
 
+  const employee = employeeForm && employees ? agents.find((agent) => agent.id === session.agentId) : undefined
+
   return <div className="session-rail">
-    {workingBots}
-    <Card id="environment" title="Environment" aside={runtimeFacts ? <HelpTip text={runtimeFacts} align="end" placement="bottom" /> : undefined}>
-      {folderName && <div className="rail-row"><FolderOpen size={13} aria-hidden="true" /><span className="rail-row-main" title={projectPath ?? undefined}>{folderName}</span>{projectPath && platform.editor && <button type="button" className="rail-link" onClick={() => onOpenFolder(projectPath)}>Open</button>}</div>}
-      {appliedModel && <div className="rail-row"><Bot size={13} aria-hidden="true" /><span className="rail-row-main" title="The model the coding agent reported using">{appliedModel}</span></div>}
-      {branch && <div className="rail-row"><GitBranch size={13} aria-hidden="true" /><span className="rail-row-main" title="The branch the repository has checked out now">{branch}</span>{detached && <span className="rail-tag">detached</span>}</div>}
-      {remote.available === true && remote.status?.enabled && <div className="rail-row rail-remote">
-        <Smartphone size={13} aria-hidden="true" />
-        <span className="rail-row-main" title={remote.status.enabled && remote.status.url ? remote.status.url : undefined}>Remote{remote.status.enabled ? ` · ${remote.status.connectedCount} of ${remote.status.deviceCount} connected` : ' · off'}</span>
-        <button type="button" role="switch" aria-checked={remote.status.enabled} aria-label="Remote" title={remote.status.enabled ? 'Turn Remote off' : 'Turn Remote on in Settings › Remote'} className={`toggle small ${remote.status.enabled ? 'on' : ''}`} disabled={remoteBusy || remote.status.link === 'starting'}
-          onClick={() => {
-            if (!remote.status?.enabled) { onOpenRemote?.(); return }
-            setRemoteBusy(true)
-            void rpc('remote.disable').catch(() => undefined).finally(() => setRemoteBusy(false))
-          }}><i /></button>
-      </div>}
-    </Card>
-
-    <Card id="workspace" title="Workspace">
-      <WorkspaceBody session={session} active={active} />
-    </Card>
-
-    {platform.kind !== 'browser' && <Card id="reach" title="What it can reach" closed>
-      <ReachBody session={session} active={active} />
-    </Card>}
-
-    {/* Only while there is one: the dev servers this conversation's coding agent started. A link opens in the system browser. */}
-    {servers.length > 0 && <Card id="servers" title="Local servers">
-      {servers.map((server) => <div className="rail-row" key={server.port}>
-        <Globe size={13} aria-hidden="true" />
-        <span className="rail-row-main" title={server.url}>localhost:{server.port}{server.process ? <small className="rail-row-aside"> {server.process}</small> : null}</span>
-        {!server.answeredHtml && <small className="rail-row-aside">No page yet</small>}
-        <button type="button" className="queue-link" aria-label={`Open localhost:${server.port} in your browser`} onClick={() => void openSafeLink(server.url)}>Open</button>
-      </div>)}
-      <p className="rail-note">Started by {botName} in this conversation. Opens in your browser.</p>
-    </Card>}
-
-    {/* Only when one is linked and employees may use it: the computer on the owner's server. Sleeping it stays in Settings. */}
-    {computer.status?.linked && computer.status.enabled && <Card id="computer" title="Computer">
-      <button type="button" className="rail-computer" data-state={computer.status.reachable ? computer.status.state : 'unreachable'} aria-label={`${computer.status.name ?? 'Computer'}, ${stateWord(computer.status).toLowerCase()}. Open its screen`} onClick={() => setScreen(true)}>
-        <span className="rail-computer-copy"><strong>{computer.status.name ?? 'Computer'}</strong><span className="rail-computer-state" data-state={computer.status.reachable ? computer.status.state : 'unreachable'}>{stateWord(computer.status)}</span></span>
-        <span className="rail-computer-screen" aria-hidden="true">{computer.status.reachable && computer.status.state === 'asleep' ? <Moon size={14} /> : <Monitor size={14} />}</span>
-      </button>
-      {screen && <ComputerView status={computer.status} waking={waking} onClose={() => setScreen(false)} onWake={() => { setWaking(true); void rpc<unknown>('computer.action', { action: 'wake' }).then(computer.apply).catch(() => computer.refresh()).finally(() => setWaking(false)) }} />}
-    </Card>}
-
-    <Card id="schedules" title="Schedules">
-      <ScheduleOverview compact agents={agents} connected={active} scope={isManager ? null : { agentId: session.agentId ?? null, projectId: session.projectId ?? null }} onOpenSession={onOpenSessionById} onOpenSchedules={onOpenSchedules} />
-    </Card>
-
-    <Card id="context" title="Context">
-      {percent !== null
-        ? <>
-          <div className="rail-context-line"><b>{percent}% used</b><span>{compact(used)} / {compact(size)}{session.contextEstimated ? ' · estimated' : ''}</span></div>
-          <i className={`rail-meter ${percent >= 90 ? 'critical' : percent >= 75 ? 'warning' : ''}`} aria-hidden="true"><b style={{ width: `${percent}%` }} /></i>
-        </>
-        : <p className="rail-note">The coding agent has not reported this conversation's context size yet.</p>}
-      {split && <dl className="rail-split">
-        {([['Input', split.input], ['Output', split.output], ['Cache read', split.cacheRead], ['Cache write', split.cacheWrite], ['Reasoning', split.reasoning]] as const).filter(([, value]) => value > 0).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{compact(value)}</dd></div>)}
-      </dl>}
-    </Card>
-
-    {outputs.length > 0 && <Card id="outputs" title="Outputs">
-      <>
-        <ul className="rail-files">{visibleOutputs.map((file) => <li key={file.key} className="rail-file"><FileText size={13} aria-hidden="true" /><span className="rail-file-name" title={file.relative ?? file.path}>{file.name}</span>{fileButtons(file)}</li>)}</ul>
-        {outputs.length > 5 && <button type="button" className="rail-link" onClick={() => setShowAllOutputs((value) => !value)}>{showAllOutputs ? 'Show less' : `Show ${outputs.length - 5} more`}</button>}
-      </>
-    </Card>}
-
+    {employee && employeeForm && <EmployeeSummary form={employeeForm} actions={employeeActions} agent={employee} session={session} provider={provider ?? session.provider} model={appliedModel ?? session.modelLock?.model ?? session.model ?? employee.model} placeName={placeName} active={active} />}
     <Card id="changes" title="Changes" aside={changesAside}>
       {repository.loading && !repo && <div className="rail-loading" role="status" aria-busy="true"><span className="sr-only">Reading the repository…</span><Skeleton lines={3} variant="row" /></div>}
       {view.fromRepository && repo && repo.files.length > 0 && <p className="rail-scope" title={repo.repoRoot ?? undefined}>All uncommitted changes in {repoName ?? 'this repository'}, not only this conversation's.</p>}
@@ -299,8 +244,70 @@ export function SessionRail({ session, usage, appliedModel, onOpenFile, onReveal
       </>}
     </Card>
 
+    {workingBots}
+
+    {/* Only while there is one: the dev servers this conversation's coding agent started. A link opens in the system browser. */}
+    {servers.length > 0 && <Card id="servers" title="Local servers">
+      {servers.map((server) => <div className="rail-row" key={server.port}>
+        <Globe size={13} aria-hidden="true" />
+        <span className="rail-row-main" title={server.url}>localhost:{server.port}{server.process ? <small className="rail-row-aside"> {server.process}</small> : null}</span>
+        {!server.answeredHtml && <small className="rail-row-aside">No page yet</small>}
+        <button type="button" className="queue-link" aria-label={`Open localhost:${server.port} in your browser`} onClick={() => void openSafeLink(server.url)}>Open</button>
+      </div>)}
+      <p className="rail-note">Started by {botName} in this conversation. Opens in your browser.</p>
+    </Card>}
+
+    {/* Only when one is linked and employees may use it: the computer on the owner's server. Sleeping it stays in Settings. */}
+    {computer.status?.linked && computer.status.enabled && <Card id="computer" title="Computer">
+      <button type="button" className="rail-computer" data-state={computer.status.reachable ? computer.status.state : 'unreachable'} aria-label={`${computer.status.name ?? 'Computer'}, ${stateWord(computer.status).toLowerCase()}. Open its screen`} onClick={() => setScreen(true)}>
+        <span className="rail-computer-copy"><strong>{computer.status.name ?? 'Computer'}</strong><span className="rail-computer-state" data-state={computer.status.reachable ? computer.status.state : 'unreachable'}>{stateWord(computer.status)}</span></span>
+        <span className="rail-computer-screen" aria-hidden="true">{computer.status.reachable && computer.status.state === 'asleep' ? <Moon size={14} /> : <Monitor size={14} />}</span>
+      </button>
+      {screen && <ComputerView status={computer.status} waking={waking} onClose={() => setScreen(false)} onWake={() => { setWaking(true); void rpc<unknown>('computer.action', { action: 'wake' }).then(computer.apply).catch(() => computer.refresh()).finally(() => setWaking(false)) }} />}
+    </Card>}
+
+    {outputs.length > 0 && <Card id="outputs" title="Outputs">
+      <>
+        <ul className="rail-files">{visibleOutputs.map((file) => <li key={file.key} className="rail-file"><FileText size={13} aria-hidden="true" /><span className="rail-file-name" title={file.relative ?? file.path}>{file.name}</span>{fileButtons(file)}</li>)}</ul>
+        {outputs.length > 5 && <button type="button" className="rail-link" onClick={() => setShowAllOutputs((value) => !value)}>{showAllOutputs ? 'Show less' : `Show ${outputs.length - 5} more`}</button>}
+      </>
+    </Card>}
+
+    <Card id="context" title="Context">
+      {appliedModel && <div className="rail-row"><Bot size={13} aria-hidden="true" /><span className="rail-row-main" title="The model the coding agent reported using">{appliedModel}</span></div>}
+      {percent !== null
+        ? <>
+          <div className="rail-context-line"><b>{percent}% used</b><span>{compact(used)} / {compact(size)}{session.contextEstimated ? ' · estimated' : ''}</span></div>
+          <i className={`rail-meter ${percent >= 90 ? 'critical' : percent >= 75 ? 'warning' : ''}`} aria-hidden="true"><b style={{ width: `${percent}%` }} /></i>
+        </>
+        : <p className="rail-note">The coding agent has not reported this conversation's context size yet.</p>}
+      {split && <dl className="rail-split">
+        {([['Input', split.input], ['Output', split.output], ['Cache read', split.cacheRead], ['Cache write', split.cacheWrite], ['Reasoning', split.reasoning]] as const).filter(([, value]) => value > 0).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{compact(value)}</dd></div>)}
+      </dl>}
+    </Card>
+
     <Card id="checkpoints" title="Changes by turn">
       <CheckpointsBody session={session} active={active} onChanged={repository.refresh} />
+    </Card>
+
+    <Card id="schedules" title="Schedules">
+      <ScheduleOverview compact agents={agents} connected={active} scope={isManager ? null : { agentId: session.agentId ?? null, projectId: session.projectId ?? null }} onOpenSession={onOpenSessionById} onOpenSchedules={onOpenSchedules} />
+    </Card>
+
+    {/* One folded group: where it works, on which branch, and what it can reach. */}
+    <Card id="workspace" title="Workspace" closed aside={<span className="rail-card-aside">
+      {(folderName || branch) && <span className="rail-workspace-line" title={[projectPath, branch].filter(Boolean).join(', ')}>{[folderName, branch].filter(Boolean).join(' · ')}</span>}
+      {runtimeFacts && <HelpTip text={runtimeFacts} align="end" placement="bottom" />}
+    </span>}>
+      {folderName && <div className="rail-row"><FolderOpen size={13} aria-hidden="true" /><span className="rail-row-main" title={projectPath ?? undefined}>{folderName}</span>{projectPath && platform.editor && <button type="button" className="rail-link" onClick={() => onOpenFolder(projectPath)}>Open</button>}</div>}
+      {branch && <div className="rail-row"><GitBranch size={13} aria-hidden="true" /><span className="rail-row-main" title="The branch the repository has checked out now">{branch}</span>{detached && <span className="rail-tag">detached</span>}</div>}
+      <WorkspaceBody session={session} active={active} />
+      {remote.available === true && remote.status?.enabled && <div className="rail-row rail-remote">
+        <Smartphone size={13} aria-hidden="true" />
+        <span className="rail-row-main" title={remote.status.enabled && remote.status.url ? remote.status.url : undefined}>Remote{remote.status.enabled ? ` · ${remote.status.connectedCount} of ${remote.status.deviceCount} connected` : ' · off'}</span>
+        <Switch small label="Remote" checked={remote.status.enabled} disabled={remoteBusy || remote.status.link === 'starting'} onSave={() => { setRemoteBusy(true); return rpc('remote.disable').finally(() => setRemoteBusy(false)) }} />
+      </div>}
+      {platform.kind !== 'browser' && <><h4 className="rail-subhead">What it can reach</h4><ReachBody session={session} active={active} /></>}
     </Card>
   </div>
 }

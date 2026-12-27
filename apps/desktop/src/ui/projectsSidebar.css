@@ -3,24 +3,24 @@
 .projects-sidebar { display: grid; gap: var(--dn-group-gap, 10px); padding: 4px 6px 10px; }
 .ps-project { display: grid; gap: 2px; }
 .ps-project-head { display: flex; align-items: center; gap: 2px; min-height: 32px; }
-.ps-fold { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 8px; border: 0; border-radius: var(--corner); background: none; color: var(--text-2); font: inherit; font-size: var(--fs-sm); font-weight: 500; text-align: left; cursor: pointer; transition: background-color 120ms ease, color 120ms ease; }
+.ps-fold { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px; border: 0; border-radius: var(--r-2); background: none; color: var(--text-2); font: inherit; font-size: var(--fs-sm); font-weight: 500; text-align: left; cursor: pointer; transition: background-color var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out); }
 .ps-fold:hover { color: var(--text-1); background: var(--surface-hover); }
 .ps-fold:focus-visible { box-shadow: var(--focus-ring); }
 .ps-fold > svg, .ps-fold > :nth-child(2) { flex: 0 0 auto; }
 .ps-project-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ps-count { flex: 0 0 auto; color: var(--text-3); font-size: var(--fs-2xs); }
-.ps-add { opacity: 0; transition: opacity 120ms ease; }
+.ps-add { opacity: 0; transition: opacity var(--t-fast) var(--ease-out); }
 .ps-project-head:hover .ps-add, .ps-project-head:focus-within .ps-add { opacity: 1; }
-.ps-bots, .ps-convos { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--dn-row-gap, 3px); }
+.ps-bots, .ps-convos { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--dn-row-gap, 4px); }
 .ps-bots { padding: 2px 0 2px 8px; }
 .ps-empty { padding: 4px 10px; color: var(--text-3); font-size: var(--fs-xs); }
 .ps-empty-hire { padding: 0; border: 0; background: none; color: var(--text-2); font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .ps-empty-hire:hover { color: var(--text-1); }
 
 /* An employee: two lines next to a 28px portrait. */
-.ps-bot { display: flex; align-items: center; gap: 2px; border-radius: var(--corner); transition: background-color 140ms ease; }
+.ps-bot { display: flex; align-items: center; gap: 2px; border-radius: var(--r-2); transition: background-color var(--t-fast) var(--ease-out); }
 .ps-bot.selected { background: var(--surface-selected, var(--surface-hover)); }
-.ps-bot-main { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: var(--dn-person-h, 46px); padding: var(--dn-row-pad-y, 6px) 8px; border: 0; border-radius: var(--corner); background: none; color: var(--text-1); font: inherit; text-align: left; cursor: pointer; transition: background-color 140ms ease; }
+.ps-bot-main { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: var(--dn-person-h, 46px); padding: var(--dn-row-pad-y, 6px) 8px; border: 0; border-radius: var(--r-2); background: none; color: var(--text-1); font: inherit; text-align: left; cursor: pointer; transition: background-color var(--t-fast) var(--ease-out); }
 .ps-bot:not(.selected) .ps-bot-main:hover { background: var(--surface-hover); }
 .ps-bot-main:focus-visible, .ps-convo:focus-visible { box-shadow: var(--focus-ring); }
 .ps-bot-main > :first-child { flex: 0 0 auto; }
@@ -43,15 +43,15 @@
 .ps-convos > li:last-child::before { display: none; }
 .ps-convos > li::after { position: absolute; top: calc(-1 * var(--dn-row-gap, 3px)); left: -18px; width: 14px; height: calc(50% + var(--dn-row-gap, 3px)); border-left: 1px solid var(--line-strong); border-bottom: 1px solid var(--line-strong); border-bottom-left-radius: 8px; content: ""; pointer-events: none; }
 .ps-convos > li:first-child::after { top: calc(-1 * var(--dn-nest-gap, 4px) - 4px); height: calc(50% + var(--dn-nest-gap, 4px) + 4px); }
-.ps-convo { width: 100%; display: grid; gap: 2px; padding: var(--dn-card-pad-y, 6px) 10px; border: 0; border-radius: var(--corner); background: none; color: var(--text-2); font: inherit; text-align: left; cursor: pointer; transition: background-color 140ms ease, color 140ms ease; }
+.ps-convo { width: 100%; display: grid; gap: 2px; padding: var(--dn-card-pad-y, 6px) 10px; border: 0; border-radius: var(--r-2); background: none; color: var(--text-2); font: inherit; text-align: left; cursor: pointer; transition: background-color var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out); }
 .ps-convo-title { font-size: var(--fs-sm); }
-.ps-convo-meta { display: flex; align-items: center; gap: 5px; min-width: 0; color: var(--text-3); font-size: var(--fs-2xs); white-space: nowrap; }
+.ps-convo-meta { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--text-3); font-size: var(--fs-2xs); white-space: nowrap; }
 .ps-convo:hover { color: var(--text-1); background: var(--surface-hover); }
 .ps-convo.selected { color: var(--text-1); background: var(--surface-selected, var(--surface-hover)); }
 
 /* Status in words; colour only when something is happening. */
-.ps-state { display: inline-flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-2xs); }
-.ps-state.working { color: var(--status-working, var(--text-2)); }
+.ps-state { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-2xs); }
+.ps-state.working { color: var(--status-success-text, var(--status-success)); }
 .ps-state.needs { color: var(--status-working-text, var(--status-working)); font-weight: 500; }
 .ps-state.limited { color: var(--text-2); }
 .ps-state.bad { color: var(--status-danger-text, var(--status-danger)); }
@@ -59,22 +59,23 @@
 /* Working: a soft light sweeps across the word (owner, 8 November 2026). */
 /* 14 December 2026: an infinite background-position shimmer repainted the whole window every frame (3.9 s of paint in 5 s,
    idle). Opacity runs on the compositor and paints nothing. */
-.ps-shimmer { color: var(--status-working); animation: ps-breathe 1.9s ease-in-out infinite; }
+.ps-shimmer { color: var(--status-success-text); animation: ps-breathe 1.9s ease-in-out infinite; }
 @keyframes ps-breathe { 50% { opacity: .5; } }
 
 /* Projects | Team switch (Projects first since 8 November 2026). */
-.sidebar-view-switch { display: flex; gap: 2px; margin: 8px 8px 4px; padding: 2px; border-radius: var(--corner); background: var(--surface-hover); }
-.sidebar-view-switch button { flex: 1; height: 28px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: var(--corner); background: none; color: var(--text-2); font: inherit; font-size: var(--fs-xs); cursor: pointer; transition: background-color 140ms ease, color 140ms ease; }
+.sidebar-view-switch { display: flex; gap: 2px; margin: 8px 8px 4px; padding: 2px; border-radius: var(--r-3); background: var(--surface-hover); }
+.sidebar-view-switch button { flex: 1; height: 28px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: var(--r-2); background: none; color: var(--text-2); font: inherit; font-size: var(--fs-xs); cursor: pointer; transition: background-color var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out); }
 .sidebar-view-switch button:hover { color: var(--text-1); }
-.sidebar-view-switch button[aria-pressed="true"] { color: var(--text-1); background: var(--surface-selected, var(--surface-1, transparent)); }
+.sidebar-view-switch button[aria-pressed="true"] { color: var(--text-1); background: var(--surface-selected); }
 .sidebar-view-switch button:focus-visible { box-shadow: var(--focus-ring); }
+.sidebar-view-switch [aria-pressed="true"] small { color: var(--text-2); }
 .sidebar-view-switch small { color: var(--text-3); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
 .team-hire-button { height: 22px; padding: 0 8px; font-size: var(--fs-2xs); }
 @media (prefers-reduced-motion: reduce) {
-  .ps-shimmer { animation: none; background: none; color: var(--status-working); }
+  .ps-shimmer { animation: none; background: none; color: var(--status-success-text); }
   .ps-fold, .ps-add, .ps-bot, .ps-bot-main, .ps-convo, .sidebar-view-switch button { transition: none; }
 }
-.ps-convo-line { min-width: 0; display: flex; align-items: center; gap: 5px; }
+.ps-convo-line { min-width: 0; display: flex; align-items: center; gap: 6px; }
 .ps-convo-line .ps-convo-title { min-width: 0; flex: 1; }
 .ps-bot-name { min-width: 0; }
 .ps-bot-line > :not(.ps-bot-name) { flex: 0 0 auto; white-space: nowrap; }

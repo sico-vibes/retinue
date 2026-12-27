@@ -117,13 +117,14 @@ describe('draft store', () => {
     const first = holdDraft('s', 'please do this')
     expect(getDraft('s')).toBe('')
     flushDraftsForTests()
-    // Refused: it comes back, unless something new was typed meanwhile.
+    // Refused: it comes back. What was typed meanwhile stays too, last, so the caret stays with the words being typed
+    // (24 December 2026: the refused message used to be dropped here).
     expect(restoreDraft('s', first)).toBe(true)
     expect(getDraft('s')).toBe('please do this')
     const second = holdDraft('s', 'please do this')
     setDraft('s', 'something new')
-    expect(restoreDraft('s', second)).toBe(false)
-    expect(getDraft('s')).toBe('something new')
+    expect(restoreDraft('s', second)).toBe(true)
+    expect(getDraft('s')).toBe('please do this\n\nsomething new')
     // Accepted: nothing to restore, also after a restart.
     clearDraft('s')
     const sent = holdDraft('s', 'sent for real'); flushDraftsForTests()
@@ -134,6 +135,14 @@ describe('draft store', () => {
     holdDraft('s', 'in flight'); flushDraftsForTests()
     boot()
     expect(getDraft('s')).toBe('in flight')
+  })
+
+  it('brings a send that never finished back in front of what was typed after it, over a restart', () => {
+    holdDraft('s', 'please do this')
+    setDraft('s', 'something new')
+    flushDraftsForTests()
+    boot()
+    expect(getDraft('s')).toBe('please do this\n\nsomething new')
   })
 
   it('lets an older send\'s answer touch only its own hold, never a newer one in the same box', () => {

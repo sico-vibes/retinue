@@ -1,0 +1,109 @@
+/* The Desk layout (22 December 2026): one navigation column, the Now bar, messages that read like a page, and people
+   you can recognise. Only under [data-layout="desk"]; the Classic window is untouched. Colours come from tokens, so
+   every look and theme applies. */
+
+/* ── The column ── */
+.desk { min-height: 0; flex: 1; display: flex; flex-direction: column; }
+.desk-tools { padding: 0 12px 8px; display: flex; align-items: center; gap: 4px; }
+.desk-search { min-width: 0; height: 32px; flex: 1; padding: 0 6px 0 8px; display: flex; align-items: center; gap: 8px; color: var(--text-2); border: 0; border-radius: var(--r-2); background: var(--button-fill); font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; transition: background-color var(--t-fast) linear; }
+.desk-search > span:first-of-type { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.desk-search:hover { background: var(--button-fill-hover); }
+.desk-places { padding: 0 12px 12px; display: flex; justify-content: space-between; gap: 2px; }
+.desk-places svg { flex: 0 0 auto; }
+.desk-places > button { height: 28px; min-width: 0; padding: 0 8px; display: flex; align-items: center; justify-content: center; gap: 6px; color: var(--text-2); border: 0; border-radius: var(--r-2); background: transparent; font: inherit; font-size: var(--fs-xs); font-weight: 500; cursor: pointer; transition: color var(--t-fast) linear, background-color var(--t-fast) linear; }
+.desk-places > button:hover:not(:disabled) { color: var(--text-1); background: var(--surface-hover); }
+.desk-places > button[aria-current="page"] { color: var(--text-1); background: var(--surface-selected); }
+.desk-places > button:disabled { opacity: .5; cursor: default; }
+:is(.desk-search, .desk-places > button, .desk-person, .desk-row, .desk-clear, .desk-more):focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+/* People: five to a row, a ring for what they are doing. Working is green, waiting for you is amber, nothing else has one. */
+.desk-people { max-height: 208px; padding: 4px 12px 8px; display: grid; grid-template-columns: repeat(auto-fill, minmax(48px, 1fr)); gap: 4px; overflow-y: auto; scrollbar-width: none; }
+.desk-person { min-width: 0; padding: 6px 2px 4px; display: grid; justify-items: center; gap: 4px; color: var(--text-2); border: 0; border-radius: var(--r-2); background: transparent; font: inherit; cursor: pointer; transition: background-color var(--t-fast) linear; }
+.desk-person:hover { background: var(--surface-hover); }
+.desk-person[aria-pressed="true"] { color: var(--text-1); background: var(--surface-selected); }
+.desk-person-art { position: relative; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 50%; }
+.desk-person-art::after { content: ""; position: absolute; inset: -3px; border: 2px solid transparent; border-radius: 50%; pointer-events: none; }
+.desk-person[data-status="working"] .desk-person-art::after { border-color: var(--status-success); }
+.desk-person[data-status="needs-you"] .desk-person-art::after { border-color: var(--status-working); }
+.desk-person[data-status="limited"] .desk-person-art::after { border-color: var(--text-3); border-style: dashed; }
+.desk-person-name { max-width: 100%; overflow: hidden; font-size: var(--fs-2xs); line-height: 14px; text-overflow: ellipsis; white-space: nowrap; }
+
+.desk-list-head { height: 32px; margin-top: 4px; padding: 0 8px 0 20px; display: flex; align-items: center; gap: 4px; }
+.desk-list-head h2 { min-width: 0; margin: 0 auto 0 0; overflow: hidden; color: var(--text-1); font-size: var(--fs-sm); font-weight: 600; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
+.desk-clear { height: 24px; padding: 0 8px; display: inline-flex; align-items: center; gap: 4px; color: var(--text-2); border: 0; border-radius: var(--r-2); background: var(--button-fill); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
+.desk-clear:hover { color: var(--text-1); background: var(--button-fill-hover); }
+
+.desk-list { min-height: 0; flex: 1; padding: 0 12px 12px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
+.desk-list section + section { margin-top: 12px; }
+.desk-list h3 { margin: 0; padding: 4px 8px; display: flex; align-items: center; gap: 6px; color: var(--text-3); font-size: var(--fs-2xs); font-weight: 500; line-height: 14px; }
+.desk-list h3 > span { font-variant-numeric: tabular-nums; }
+.desk-list section[data-section="needs-you"] h3 { color: var(--status-working-text); }
+.desk-list ul { margin: 0; padding: 0; display: grid; gap: 2px; list-style: none; }
+.desk-row { width: 100%; min-height: 44px; padding: 6px 8px; display: flex; align-items: center; gap: 8px; color: var(--text-1); border: 0; border-radius: var(--r-2); background: transparent; font: inherit; text-align: left; cursor: pointer; transition: background-color var(--t-fast) linear; }
+.desk-row:hover { background: var(--surface-hover); }
+.desk-row.selected { background: var(--surface-selected); }
+.desk-row-face { width: 24px; height: 24px; flex: 0 0 24px; display: grid; place-items: center; }
+.desk-row-face > i { width: 20px; height: 20px; border-radius: 50%; background: var(--surface-avatar); }
+.desk-row-copy { min-width: 0; flex: 1; display: grid; gap: 2px; }
+.desk-row-top { min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+.desk-row-top strong { min-width: 0; flex: 1; overflow: hidden; font-size: var(--fs-sm); font-weight: 400; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
+.desk-row:is(.unread, [data-section="needs-you"]) .desk-row-top strong { font-weight: 600; }
+.desk-row-time, .desk-row-time .pro-row-time { flex: 0 0 auto; color: var(--text-3); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; line-height: 14px; }
+.desk-row-line { min-width: 0; overflow: hidden; color: var(--text-2); font-size: var(--fs-xs); line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
+.desk-row-line em { margin-left: 6px; color: var(--text-3); font-style: normal; }
+.desk-row[data-section="needs-you"] .desk-row-line { color: var(--status-working-text); }
+/* Stopped with an error is not the same as waiting for an answer, here as in the bell. */
+.desk-row[data-failed] .desk-row-line { color: var(--status-danger-text); }
+.desk-row-line > svg { margin-right: 4px; vertical-align: -2px; }
+.desk-more { height: 28px; margin-top: 4px; padding: 0 8px; display: flex; align-items: center; gap: 6px; color: var(--text-2); border: 0; border-radius: var(--r-2); background: transparent; font: inherit; font-size: var(--fs-xs); cursor: pointer; }
+.desk-more:hover { color: var(--text-1); background: var(--surface-hover); }
+.desk-hidden { margin: 0 12px 4px; flex: 0 0 auto; }
+.desk-none { margin: 0; padding: 24px 8px; display: grid; justify-items: center; gap: 12px; color: var(--text-2); font-size: var(--fs-sm); line-height: 18px; text-align: center; }
+
+/* Folded: a 56px strip of portraits. */
+.desk-folded { align-items: center; gap: 4px; }
+.desk-strip { min-height: 0; flex: 1; padding: 8px 4px; display: flex; flex-direction: column; align-items: center; gap: 4px; overflow-y: auto; scrollbar-width: none; }
+.desk-folded .desk-person { width: 48px; padding: 6px; }
+.desk-folded .desk-person-name { display: none; }
+
+/* ── The window: one column, and everything else is the page. The room the conversations column took goes to it.
+   :not(#classic) lifts these over each look's own columns, which are written with four conditions. ── */
+:root[data-layout="desk"]:not(#classic) .app-shell.desk-shell { --desk-w: 280px; grid-template-columns: var(--desk-w) 0 minmax(0, 1fr) 0; }
+:root[data-layout="desk"]:not(#classic) .app-shell.desk-shell.inspector-open { grid-template-columns: var(--desk-w) 0 minmax(0, 1fr) 300px; }
+:root[data-layout="desk"]:not(#classic) .app-shell.desk-shell.desk-is-folded { --desk-w: 56px; }
+/* This column is 300px, and a theme may set its panel in from the edge: Classic's 320px content would be cut off on the right. */
+:root[data-layout="desk"]:not(#classic) .desk-shell > .context-pane > * { min-width: 290px; }
+:root[data-layout="desk"] .desk-shell > .conversations-panel { display: none; }
+:root[data-layout="desk"] .desk-shell > .conversation-pane { grid-column: 3; }
+:root[data-layout="desk"] .desk-shell > .context-pane { grid-column: 4; }
+:root[data-layout="desk"] .desk-is-folded .sidebar-top :is(.brand-lockup strong, .sidebar-create-actions), :root[data-layout="desk"] .desk-is-folded .sidebar > :not(.sidebar-top):not(.desk):not(.sr-only) { display: none; }
+:root[data-layout="desk"] .desk-is-folded .sidebar-top { padding: 0; justify-content: center; }
+@media (max-width: 1119px) {
+  :root[data-layout="desk"]:not(#classic) .app-shell.desk-shell { --desk-w: 248px; }
+  :root[data-layout="desk"]:not(#classic) .app-shell.desk-shell.inspector-open:not(.doc-open) { grid-template-columns: var(--desk-w) 0 minmax(0, 1fr) 0; }
+}
+
+/* ── The Now bar: joined to the composer, 40px, one place for every state ── */
+.now-bar { min-height: 40px; padding: 6px 8px 6px 12px; display: flex; align-items: center; gap: 8px; color: var(--text-1); border-radius: var(--r-4) var(--r-4) 0 0; background: var(--button-fill); font-size: var(--fs-sm); line-height: 18px; animation: now-in var(--t-base) var(--ease-out) both; }
+.now-bar + .composer-box { border-top-left-radius: 0; border-top-right-radius: 0; }
+.now-text { min-width: 0; flex: 1; display: flex; align-items: baseline; gap: 8px; }
+.now-text strong { min-width: 0; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.now-step { flex: 0 0 auto; color: var(--text-2); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.now-bar .pro-row-time { color: var(--text-2); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.now-mark { width: 8px; height: 8px; margin: 0 4px 0 2px; flex: 0 0 auto; border-radius: 50%; background: var(--status-success); animation: part-pulse 1.6s ease-in-out infinite; }
+.now-bar[data-state="finished"] > svg { flex: 0 0 auto; color: var(--status-success-text); }
+.now-bar[data-state="needs-you"] { max-height: min(60vh, 560px); padding: 0; display: block; overflow-y: auto; background: var(--surface-raised); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--status-working) 45%, transparent); animation: now-grow var(--t-slow) var(--ease-move) both; transform-origin: bottom; }
+:root[data-layout="desk"]:not(#classic) .now-bar[data-state="needs-you"] > * { width: 100%; max-width: none; margin: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+:root[data-layout="desk"]:not(#classic) .now-bar[data-state="needs-you"] > .waiting-line { padding: 8px 8px 0 16px; }
+@keyframes now-in { from { opacity: 0; transform: translateY(6px); } }
+@keyframes now-grow { from { opacity: 0; transform: translateY(16px); } }
+
+/* ── Reading first: an employee's words are the page, yours are the notes on it ── */
+:root[data-layout="desk"] .desk-shell .message-row.agent .message-content { max-width: 680px; }
+:root[data-layout="desk"] .desk-shell .message-row.agent .message-bubble:not(.message-error) { width: auto; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; backdrop-filter: none; font-size: var(--fs-read); line-height: 1.6; }
+:root[data-layout="desk"] .desk-shell .message-row.group-start, :root[data-layout="desk"] .desk-shell .message-row.user { margin-top: 24px; }
+/* The limit sits on the row: the row is as wide as its words, so a share of it would wrap every short message. */
+:root[data-layout="desk"] .desk-shell .message-row.user { max-width: min(560px, 80%); }
+:root[data-layout="desk"] .desk-shell .message-row.user .message-content { max-width: 100%; }
+
+@media (prefers-reduced-motion: reduce) { .now-bar, .now-mark { animation: none; } }

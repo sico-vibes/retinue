@@ -1,0 +1,8 @@
+.find-bar { position: absolute; z-index: 2; top: 10px; right: 18px; display: flex; align-items: center; gap: 4px; padding: 5px 6px 5px 12px; color: var(--text-1); background: var(--surface-overlay); border: 1px solid var(--line-strong); border-radius: var(--r-3); box-shadow: var(--shadow-pop); }
+.find-bar input { width: 200px; min-width: 0; color: inherit; background: transparent; border: 0; outline: 0; font-size: var(--fs-sm); }
+.find-bar:focus-within { box-shadow: var(--focus-ring); }
+.find-bar-count { min-width: 62px; color: var(--text-3); font-size: var(--fs-2xs); text-align: right; white-space: nowrap; }
+.find-bar button { width: 26px; height: 26px; padding: 0; display: grid; place-items: center; color: var(--text-2); background: transparent; border: 0; border-radius: var(--r-2); }
+.find-bar button:hover:not(:disabled) { color: var(--text-1); background: var(--surface-selected); }
+.find-bar button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.find-bar button:disabled { opacity: .4; }

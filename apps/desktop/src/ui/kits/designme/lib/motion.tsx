@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { cx } from './cx';
 import { useIsoLayoutEffect, useReducedMotion } from './hooks';
 import { Icon } from './icons';
+import { reducedMotion } from '../../../reducedMotion';
 
 /* ---------- status glyphs ---------- */
 /** Four dots turning: the agent is thinking */
@@ -22,7 +23,8 @@ export const Bars = () => <span className="dm-bars3" aria-hidden="true"><i /><i 
 export const Dot = ({ color }: { color?: string }) => <span className="dm-dot" style={color ? { color } : undefined} aria-hidden="true" />;
 
 /* ---------- motion pieces (designme.dev's trial of 26 Nov; designme.css's "motion pieces" says what each is for) ---------- */
-const still = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+// Retinue: also when the owner chose Reduced in Settings (ui/reducedMotion.ts)
+const still = reducedMotion;
 /** A motion token on `el` (without its --dm- prefix): a time in ms or a length in px when `d` is a number, else as written */
 export function mxT<T extends number | string>(el: Element, k: string, d: T): T {
   const v = getComputedStyle(el).getPropertyValue('--dm-' + k).trim(); if (!v) return d;
@@ -332,7 +334,7 @@ export function reflowStop(el: Moving) { el._rf?.forEach(a => a.cancel()); el._r
 export function freshText(el: HTMLElement | null, text: string) {
   const e = el as (HTMLElement & { _tx?: string; _in?: Animation }) | null; if (!e) return;
   const was = e._tx; e._tx = text;
-  if (was === undefined || was === text || typeof e.animate !== 'function' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  if (was === undefined || was === text || typeof e.animate !== 'function' || still()) return;
   e._in?.cancel();
   e._in = e.animate([{ opacity: 0, transform: 'translateY(2px)' }, { opacity: 1, transform: 'none' }], { duration: 200, easing: reflowPace(e).ease });
 }

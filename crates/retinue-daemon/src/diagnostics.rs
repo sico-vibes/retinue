@@ -262,7 +262,7 @@ fn is_withheld_setting(key: &str) -> bool {
 /// A true secret-shaped key. Token *counters* (`inputTokens`, `outputTokens`,
 /// `contextTokens`) and commit hashes must survive, so `token` is matched as a
 /// whole word or a `…Token` suffix, and `hash` only on its own.
-fn is_secret_key(key: &str) -> bool {
+pub(crate) fn is_secret_key(key: &str) -> bool {
     let lower = key.to_ascii_lowercase();
     if ["secret", "password", "passwd", "credential", "authorization", "cookie", "api_key", "apikey", "api-key", "capability"]
         .iter()

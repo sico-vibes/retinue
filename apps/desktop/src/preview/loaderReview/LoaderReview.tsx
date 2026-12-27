@@ -28,6 +28,8 @@ const DOING = new Set<TurnActivity>(['read', 'search', 'edit', 'command', 'web',
 const WORDS: Record<TurnActivity, string> = { starting: 'Starting', thinking: 'Thinking', read: 'Reading', search: 'Searching files', edit: 'Editing', command: 'Running a command', web: 'On the web', tool: 'Using a tool', waiting: 'Waiting for you', working: 'Working' }
 const STANDS_FOR = Object.fromEntries(Object.entries(THINKING_LOADER_BY_ACTIVITY).map(([activity, id]) => [id, WORDS[activity as TurnActivity]])) as Partial<Record<ThinkingLoaderId, string>>
 
+const TURN_START = new Date(Date.now() - 42_000).toISOString()
+
 export function LoaderReview() {
   const [beat, setBeat] = useState(0)
   const [playing, setPlaying] = useState(true)
@@ -52,7 +54,7 @@ export function LoaderReview() {
     <section className="lr-stage" aria-label="A turn, playing">
       <div className="lr-turn">
         <div className="lr-bubble">Make the thinking loader follow what the agent is doing.</div>
-        <div className="working-indicator lr-line"><WorkingMark label={current.label} step={step} activity={current.activity} turnId="review-turn" /></div>
+        <div className="working-indicator lr-line"><WorkingMark label={current.label} kind={step?.kind ?? null} since={TURN_START} activity={current.activity} turnId="review-turn" /></div>
       </div>
       <ol className="lr-script">
         {SCRIPT.map((item, index) => <li key={index}><button type="button" className={index === beat ? 'is-now' : ''} onClick={() => { setBeat(index); setPlaying(false) }}>

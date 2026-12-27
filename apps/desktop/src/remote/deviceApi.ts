@@ -42,8 +42,8 @@ const PREVIEW_KEY = 'retinue.remote.preview.device'
 /** The preview's password: any username works, this is the password that does not. */
 export const PREVIEW_PASSPHRASE = 'preview-passphrase'
 
-/** The inspector's phone states: `?phone=connect|paired`, `&tier=`, `&method=`. Only the preview reads these. */
-export function previewDeviceOptionsFromUrl(): { tier?: RemoteTier; method?: RemoteMethodId } {
+/** The inspector's phone states: `?phone=connect|paired`, `&tier=`, `&method=`, `&approvals=on`. Only the preview reads these. */
+export function previewDeviceOptionsFromUrl(): { tier?: RemoteTier; method?: RemoteMethodId; approvals?: boolean } {
   const params = new URLSearchParams(typeof location === 'undefined' ? '' : location.search)
   const phone = params.get('phone')
   try {
@@ -52,7 +52,7 @@ export function previewDeviceOptionsFromUrl(): { tier?: RemoteTier; method?: Rem
   } catch { /* Preview storage is optional. */ }
   const tier = params.get('tier')
   const method = params.get('method')
-  return { ...(tier === 'viewer' || tier === 'chat' || tier === 'operator' ? { tier } : {}), ...(method === 'native' || method === 'tailscale' ? { method } : {}) }
+  return { ...(tier === 'viewer' || tier === 'chat' || tier === 'operator' ? { tier } : {}), ...(method === 'native' || method === 'tailscale' ? { method } : {}), ...(params.get('approvals') === 'on' ? { approvals: true } : {}) }
 }
 
 /**
@@ -62,7 +62,7 @@ export function previewDeviceOptionsFromUrl(): { tier?: RemoteTier; method?: Rem
  * pairing request.
  */
 export function createPreviewDeviceApi(
-  options: { hostName?: string; tier?: RemoteTier; approveAfterMs?: number; method?: RemoteMethodId } = {},
+  options: { hostName?: string; tier?: RemoteTier; approveAfterMs?: number; method?: RemoteMethodId; approvals?: boolean } = {},
 ): RemoteDeviceApi {
   const hostName = options.hostName ?? 'Work PC'
   const tier = options.tier ?? 'chat'
@@ -78,7 +78,7 @@ export function createPreviewDeviceApi(
     async me() {
       const device = read()
       if (!device) throw refused('unauthorized', 'This device is not paired.', method)
-      return { protocolVersion: 1, device: { id: 'preview-device', name: device.name, tier }, host: { name: hostName }, approvalsFromRemote: false, quietHoursActive: false, method }
+      return { protocolVersion: 1, device: { id: 'preview-device', name: device.name, tier }, host: { name: hostName }, approvalsFromRemote: options.approvals === true, quietHoursActive: false, method }
     },
     async pair(input) {
       if (input.code.replace('-', '').length !== 8) throw refused('pairing_invalid', 'That code did not work. Check it, or show a new one on the computer.')

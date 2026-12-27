@@ -110,21 +110,21 @@ describe('reset credits', () => {
 
   it('never spends without the card: choose, request, then approve', async () => {
     vi.mocked(rpc)
-      .mockResolvedValueOnce({ status: 'pending', approval: { id: 'card-1', title: 'Spend one Claude Code reset credit?', detail: 'Spend one Claude Code reset credit (credit-weekly) on your account.', provider: 'claude', accountId: '', creditId: 'credit-weekly' } })
+      .mockResolvedValueOnce({ status: 'pending', approval: { id: 'card-1', title: 'Use one Claude Code reset credit?', detail: 'Use one Claude Code reset credit (credit-weekly) on your account.', provider: 'claude', accountId: '', creditId: 'credit-weekly' } })
       .mockResolvedValueOnce({ status: 'spent', outcome: 'reset' })
     const refresh = vi.fn()
     await mount(<ProviderLimits row={row({ resetCredits: credits })} onRefreshQuota={refresh} />)
     expect(host!.textContent).toContain('2 reset credits')
     await clickText('Use a reset')
-    expect(document.body.textContent).toContain('Choose which reset to spend')
-    expect(document.body.textContent).not.toContain('Approve and spend')
+    expect(document.body.textContent).toContain('Choose which reset to use')
+    expect(document.body.textContent).not.toContain('Approve and use')
     const weekly = [...document.body.querySelectorAll<HTMLButtonElement>('.usage-reset-option')].find((item) => item.textContent?.includes('Weekly reset'))!
     await act(async () => { weekly.click() })
     await clickText('Continue')
     expect(rpc).toHaveBeenNthCalledWith(1, 'quota.consumeResetCredit', { provider: 'claude', accountId: undefined, creditId: 'credit-weekly' })
-    expect(document.body.textContent).toContain('Spend one Claude Code reset credit?')
+    expect(document.body.textContent).toContain('Use one Claude Code reset credit?')
     expect(document.body.textContent).toContain('This changes your account')
-    await clickText('Approve and spend')
+    await clickText('Approve and use')
     expect(rpc).toHaveBeenNthCalledWith(2, 'quota.consumeResetCredit', { approvalId: 'card-1', decision: 'approve' })
     expect(host!.textContent).toContain('Reset applied')
     expect(refresh).toHaveBeenCalledOnce()
@@ -132,7 +132,7 @@ describe('reset credits', () => {
 
   it('denies without spending', async () => {
     vi.mocked(rpc)
-      .mockResolvedValueOnce({ status: 'pending', approval: { id: 'card-2', title: 'Spend one Claude Code reset credit?', detail: 'Spend one credit.', provider: 'claude', accountId: '', creditId: 'credit-session' } })
+      .mockResolvedValueOnce({ status: 'pending', approval: { id: 'card-2', title: 'Use one Claude Code reset credit?', detail: 'Use one credit.', provider: 'claude', accountId: '', creditId: 'credit-session' } })
       .mockResolvedValueOnce({ status: 'denied' })
     await mount(<ProviderLimits row={row({ resetCredits: credits })} />)
     await clickText('Use a reset')
@@ -148,6 +148,6 @@ describe('reset credits', () => {
     await clickText('Use a reset')
     await clickText('Continue')
     expect(document.body.textContent).toContain('The provider could not be reached.')
-    expect(document.body.textContent).not.toContain('Approve and spend')
+    expect(document.body.textContent).not.toContain('Approve and use')
   })
 })

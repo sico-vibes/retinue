@@ -8,7 +8,8 @@ import { listenForDaemonEvents, openProjectFolder, rpc } from '../tauri'
 import { useDialogAccessibility, useDialogEntered } from './dialogFocus'
 import { ConfirmDialog } from './ConfirmDialog'
 import { ProviderLogo } from './providerBrand'
-import { RowCopy } from './SettingsParts'
+import { RowSwitch, SettingsGroup, SettingsRow } from './SettingsParts'
+import { Button, LoadError, Switch, toast } from './parts'
 import { Skeleton } from './Skeleton'
 import { useEntityNoun } from './vocabulary'
 import './skills.css'
@@ -33,7 +34,7 @@ export function SkillsPage({ connected }: { connected: boolean }) {
   const [skills, setSkills] = useState<SkillRow[] | null>(null)
   const [poolOn, setPoolOn] = useState(true)
   const [problem, setProblem] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
+  const [loadFailed, setLoadFailed] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [busy, setBusy] = useState(false)
   const [candidates, setCandidates] = useState<SkillCandidate[] | null>(null)
@@ -57,10 +58,10 @@ export function SkillsPage({ connected }: { connected: boolean }) {
       setPending(Array.isArray(learned?.skills) ? learned.skills.filter((item) => item && typeof item.name === 'string') : [])
       const values: Record<string, unknown> = (settings as { settings?: Record<string, unknown> }).settings ?? settings
       setPoolOn(values['skills.enabled'] !== false)
-      setProblem(null)
+      setLoadFailed(null)
     } catch (reason) {
-      setSkills([])
-      setProblem(reasonText(reason, 'Skills could not be loaded.'))
+      setSkills((current) => current ?? [])
+      setLoadFailed(reasonText(reason, 'Retinue could not read them just now.'))
     }
   }, [])
   useEffect(() => { if (connected) void load() }, [connected, load])
@@ -84,13 +85,12 @@ export function SkillsPage({ connected }: { connected: boolean }) {
     const skipped = Array.isArray(result.skipped) ? result.skipped : []
     const parts = [imported ? `Imported ${imported} skill${imported === 1 ? '' : 's'}.` : 'Nothing was imported.']
     if (skipped.length) parts.push(`Skipped ${skipped.map((item) => `${item.name ?? 'one'}${item.reason ? ` (${item.reason})` : ''}`).join(', ')}.`)
-    setNotice(parts.join(' '))
+    toast(parts.join(' '), { tone: imported && !skipped.length ? 'success' : 'neutral' })
   }
 
   const scan = async () => {
     setScanning(true)
     setProblem(null)
-    setNotice(null)
     try {
       const result = await rpc<{ candidates?: SkillCandidate[] }>('skills.scan')
       const found = Array.isArray(result.candidates) ? result.candidates : []
@@ -111,7 +111,6 @@ export function SkillsPage({ connected }: { connected: boolean }) {
   const importFolder = async () => {
     const path = await openProjectFolder()
     if (!path) return
-    setNotice(null)
     await run(async () => reportImport(await rpc('skills.import', { path })), 'That folder could not be imported.')
   }
 
@@ -125,38 +124,30 @@ export function SkillsPage({ connected }: { connected: boolean }) {
       <div className="skill-main">
         <span className="skill-title"><strong>{skill.name}</strong><SourceBadge source={skill.source} />{skill.source === 'agent' && skill.ownerEdited && <span className="skills-status changed">Edited by you</span>}</span>
         <p className="skill-description">{skill.description}</p>
-        {skill.source === 'agent' && <span className="skill-meta">Learned by {skill.learnedByName ?? `a ${noun}`}{skill.reviewState === 'pending' ? ', waiting for your review' : ''}</span>}
+        {skill.source === 'agent' && <span className="skill-meta">Learned by {skill.learnedByName ?? `an ${noun}`}{skill.reviewState === 'pending' ? ', waiting for your review' : ''}</span>}
         {(meta || native.length > 0) && <span className="skill-meta">{meta}{native.length > 0 && <>{meta && ' · '}{native.join(' and ')} also {native.length === 1 ? 'loads' : 'load'} {native.length === 1 ? 'its' : 'their'} own copy</>}</span>}
       </div>
       <div className="skill-actions">
         <button type="button" className="queue-icon" aria-label={`View ${skill.name}`} title="View" onClick={() => setViewing(skill.name)}><Eye size={14} /></button>
         <button type="button" className="queue-icon" aria-label={`Delete ${skill.name}`} title="Delete" disabled={busy} onClick={() => setDeleting(skill)}><Trash2 size={14} /></button>
-        <button type="button" className={`toggle ${skill.enabled ? 'on' : ''}`} role="switch" aria-label={`Use ${skill.name}`} aria-checked={skill.enabled} disabled={busy || !connected} onClick={() => void run(() => rpc('skills.toggle', { name: skill.name, enabled: !skill.enabled }), 'That skill could not be changed.')}><i /></button>
+        <Switch label={`Use ${skill.name}`} checked={skill.enabled} disabled={!connected} onSave={async (enabled) => { await rpc('skills.toggle', { name: skill.name, enabled }); await load() }} />
       </div>
     </li>
   }
 
   return <div className="skills-page">
     <p className="settings-intro">Instructions every {noun} can load when a task matches.</p>
-    <section className="settings-group" aria-label="Skills switch">
-      <div className="settings-card">
-        <div className="settings-row">
-          <RowCopy label={`Let ${nouns} use skills`} hint={`Adds the list of skills to what ${nouns} see and gives them tools to load one. You can also turn single skills off for one ${noun} on its page.`} />
-          <span className="settings-row-control">
-            <button type="button" className={`toggle ${poolOn ? 'on' : ''}`} role="switch" aria-label={`Let ${nouns} use skills`} aria-checked={poolOn} disabled={!connected || busy} onClick={() => void run(async () => { await rpc('settings.set', { key: 'skills.enabled', value: !poolOn }); setPoolOn(!poolOn) }, 'That setting could not be saved.')}><i /></button>
-          </span>
-        </div>
-      </div>
-    </section>
+    <SettingsGroup title="Skills" quiet>
+      <SettingsRow settingKey="skills.enabled" label={`Let ${nouns} use skills`} hint={`Adds the list of skills to what ${nouns} see and gives them tools to load one. You can also turn single skills off for one ${noun} on its page.`}><RowSwitch checked={poolOn} disabled={!connected} onSave={async (next) => { await rpc('settings.set', { key: 'skills.enabled', value: next }); setPoolOn(next) }} /></SettingsRow>
+    </SettingsGroup>
 
-    <section className="skills-import" aria-label="Import skills">
-      <div className="skills-import-head">
-        <span className="skills-import-copy"><strong>Import skills</strong><small>Copies are kept in Retinue. The originals are never changed.</small></span>
+    <SettingsGroup title="Import skills">
+      <SettingsRow settingKey="skills.import" label="Copy skills into Retinue" hint="Copies are kept in Retinue. The originals are never changed.">
         <span className="skills-import-actions">
-          <button type="button" className="secondary-button small" disabled={!connected || scanning || busy} onClick={() => void scan()}><RefreshCw size={13} aria-hidden="true" className={scanning ? 'skills-spin' : undefined} />{candidates ? 'Look again' : 'From your coding agents'}</button>
-          <button type="button" className="secondary-button small" disabled={!connected || busy} onClick={() => void importFolder()}><FolderOpen size={13} aria-hidden="true" />A folder</button>
+          <Button size="s" icon={<RefreshCw size={14} aria-hidden="true" className={scanning ? 'skills-spin' : undefined} />} disabled={!connected || scanning || busy} onClick={() => void scan()}>{candidates ? 'Look again' : 'From your coding agents'}</Button>
+          <Button size="s" icon={<FolderOpen size={14} aria-hidden="true" />} disabled={!connected || busy} onClick={() => void importFolder()}>A folder</Button>
         </span>
-      </div>
+      </SettingsRow>
       {scanning && !candidates && <Skeleton lines={3} />}
       {candidates && <div className="skills-candidates">
         {candidates.length === 0
@@ -181,7 +172,7 @@ export function SkillsPage({ connected }: { connected: boolean }) {
           {candidates.length > 0 && <button type="button" className="primary-button small" disabled={!pickedCount || busy} onClick={importPicked}><Check size={13} aria-hidden="true" />{pickedCount ? `Import ${pickedCount}` : 'Import'}</button>}
         </div>
       </div>}
-    </section>
+    </SettingsGroup>
 
     {pending.length > 0 && <section aria-label="Learned skills waiting for you" className="skills-learned">
       <div className="skills-import-head">
@@ -191,7 +182,7 @@ export function SkillsPage({ connected }: { connected: boolean }) {
         <div className="skill-main">
           <span className="skill-title"><strong>{skill.name}</strong><SourceBadge source="agent" /></span>
           <p className="skill-description">{skill.description}</p>
-          <span className="skill-meta">Learned by {skill.learnedByName ?? `a ${noun}`}{skill.updatedAt ? ` · ${new Date(skill.updatedAt).toLocaleDateString()}` : ''}</span>
+          <span className="skill-meta">Learned by {skill.learnedByName ?? `an ${noun}`}{skill.updatedAt ? ` · ${new Date(skill.updatedAt).toLocaleDateString()}` : ''}</span>
         </div>
         <div className="skill-actions">
           <button type="button" className="queue-icon" aria-label={`Read ${skill.name}`} title="Read" onClick={() => setViewing(skill.name)}><Eye size={14} /></button>
@@ -206,10 +197,10 @@ export function SkillsPage({ connected }: { connected: boolean }) {
       <div className="memory-toolbar">
         <input className="memory-search" type="search" aria-label="Search skills" placeholder="Search skills" value={query} onChange={(event) => setQuery(event.target.value)} />
       </div>
-      {notice && <p className="skills-notice" role="status">{notice}<button type="button" className="queue-icon" aria-label="Dismiss" onClick={() => setNotice(null)}><X size={13} /></button></p>}
-      {problem && <p className="memory-problem" role="alert">{problem}</p>}
+      {loadFailed !== null && <LoadError title="Your skills did not load" detail={`They are safe. ${loadFailed}`} onRetry={() => void load()} />}
+      {problem && <p className="settings-row-problem" role="alert">{problem}</p>}
       {skills === null && <Skeleton lines={3} />}
-      {skills !== null && skills.length === 0 && !problem && <EmptyState icon={Sparkles}>No skills yet. Import the ones your coding agents already have, or a folder with a SKILL.md.</EmptyState>}
+      {skills !== null && skills.length === 0 && loadFailed === null && <EmptyState icon={Sparkles}>No skills yet. Import the ones your coding agents already have, or a folder with a SKILL.md.</EmptyState>}
       {visible.length > 0 && <ul className={`skills-list${poolOn ? '' : ' paused'}`}>{visible.map(row)}</ul>}
       {skills !== null && skills.length > 0 && visible.length === 0 && <p className="memory-empty">No skills match that search.</p>}
     </section>
@@ -231,6 +222,7 @@ export function SkillsPage({ connected }: { connected: boolean }) {
 
 /** Edit a learned skill before (or instead of) approving it. Saving approves it, and the bot can no longer change it. */
 function LearnedSkillEditor({ skill, onClose, onSaved }: { skill: LearnedSkill; onClose: () => void; onSaved: () => void }) {
+  const noun = useEntityNoun()
   const entered = useDialogEntered()
   const { ref, close } = useDialogAccessibility(onClose)
   const [description, setDescription] = useState(skill.description)
@@ -256,7 +248,7 @@ function LearnedSkillEditor({ skill, onClose, onSaved }: { skill: LearnedSkill; 
       </header>
       <label className="blob-field"><span>What it is for<small className={description.length > 200 ? 'over' : ''}>{description.length}/200</small></span><input data-dialog-initial-focus value={description} onChange={(event) => setDescription(event.target.value)} /></label>
       <label className="blob-field"><span>Instructions</span>{body === null && !problem ? <Skeleton lines={6} /> : <textarea className="skill-editor-body" rows={14} value={body ?? ''} spellCheck={false} onChange={(event) => setBody(event.target.value)} />}</label>
-      <small className="skill-meta">Saving approves it. After you edit it, {skill.learnedByName ?? 'the bot'} can't change it any more. Secrets are refused.</small>
+      <small className="skill-meta">Saving approves it. After you edit it, {skill.learnedByName ?? `the ${noun}`} can't change it any more. Secrets are refused.</small>
       {problem && <p className="memory-problem" role="alert">{problem}</p>}
       <div className="blob-dialog-actions">
         <button type="button" className="secondary-button" onClick={close}>Cancel</button>

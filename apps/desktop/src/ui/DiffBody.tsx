@@ -3,6 +3,9 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { MessageSquarePlus, X } from 'lucide-react'
 import { parseUnifiedDiff, sideBySideRows, type DiffLine } from './diffParser'
+import { colourLines, languageForPath, type CodeToken } from './codeColour'
+import { Segments } from './parts'
+import './codeColour.css'
 import './diffBody.css'
 
 export type DiffMode = 'unified' | 'split'
@@ -19,10 +22,7 @@ export function useDiffMode(): [DiffMode, (mode: DiffMode) => void] {
 }
 
 export function DiffModeSwitch({ mode, onChange }: { mode: DiffMode; onChange: (mode: DiffMode) => void }) {
-  return <div className="diff-mode" role="group" aria-label="Diff layout">
-    <button type="button" aria-pressed={mode === 'unified'} onClick={() => onChange('unified')}>Unified</button>
-    <button type="button" aria-pressed={mode === 'split'} onClick={() => onChange('split')}>Side by side</button>
-  </div>
+  return <Segments label="Diff layout" value={mode} onChange={onChange} options={[{ value: 'unified', label: 'Unified' }, { value: 'split', label: 'Side by side' }]} />
 }
 
 /** `removed` means `line` counts in the old file. Old and new numbers overlap, so the number alone can't place it. */
@@ -40,6 +40,37 @@ const lineNumber = (line: DiffLine) => line.newNumber ?? line.oldNumber
 const isRemoved = (line: DiffLine) => line.newNumber === null
 const sameLine = (comment: LineComment, line: DiffLine) => comment.line === lineNumber(line) && comment.removed === isRemoved(line)
 const codeOf = (line: DiffLine) => line.text.slice(1)
+
+/** Git's own header above the first change says what the file row already says. */
+const GIT_HEADER = /^(?:diff --|index |--- |\+\+\+ |new file mode|deleted file mode|similarity index|dissimilarity index|rename (?:from|to) |copy (?:from|to) )/
+
+/** The lines worth reading. Inside a change nothing is dropped, whatever it looks like; a diff that is only a header keeps it. */
+export function readableLines(lines: readonly DiffLine[]): DiffLine[] {
+  let inside = false
+  const kept = lines.filter((line) => {
+    if (line.kind === 'hunk') { inside = true; return true }
+    if (line.kind === 'meta' && line.text.startsWith('diff --')) inside = false
+    return inside || line.kind !== 'meta' || !GIT_HEADER.test(line.text)
+  })
+  return kept.length ? kept : [...lines]
+}
+
+/** Each line's colours, read from the file as it was and as it is, so a removed line never colours the one after it. */
+function diffColours(lines: readonly DiffLine[], path?: string): Map<DiffLine, CodeToken[]> {
+  const language = path ? languageForPath(path) : null
+  const colours = new Map<DiffLine, CodeToken[]>()
+  if (!language) return colours
+  const paint = (run: DiffLine[]) => colourLines(run.map(codeOf), language).forEach((tokens, index) => { const line = run[index]; if (line) colours.set(line, tokens) })
+  let before: DiffLine[] = [], after: DiffLine[] = []
+  const flush = () => { paint(before); paint(after); before = []; after = [] }
+  for (const line of lines) {
+    if (line.kind === 'hunk' || line.kind === 'meta') { flush(); continue }
+    if (line.kind !== 'added') before.push(line)
+    if (line.kind !== 'removed') after.push(line)
+  }
+  flush()
+  return colours
+}
 
 function CommentComposer({ line, onSave, onCancel }: { line: number; onSave: (text: string) => void; onCancel: () => void }) {
   const [text, setText] = useState('')
@@ -65,10 +96,13 @@ function CommentList({ comments, onRemove }: { comments: readonly LineComment[];
 
 export function DiffBody({ content, mode, path, comments = [], onAddComment, onRemoveComment }: { content: string; mode: DiffMode } & CommentProps) {
   const parsed = useMemo(() => parseUnifiedDiff(content), [content])
-  const rows = useMemo(() => mode === 'split' ? sideBySideRows(parsed.lines) : [], [mode, parsed])
+  const lines = useMemo(() => readableLines(parsed.lines), [parsed])
+  const colours = useMemo(() => diffColours(lines, path), [lines, path])
+  const rows = useMemo(() => mode === 'split' ? sideBySideRows(lines) : [], [mode, lines])
   const [drafting, setDrafting] = useState<string | null>(null)
   if (parsed.empty) return <p className="diff-empty">No diff content was reported.</p>
   if (parsed.binary) return <p className="diff-empty">Binary file change. Text lines are unavailable.</p>
+  const code = (line: DiffLine): ReactNode => colours.get(line)?.map((token, index) => token.kind ? <span key={index} className={`code-${token.kind}`}>{token.text}</span> : token.text) ?? codeOf(line)
   const commentButton = (line: DiffLine, key: string): ReactNode => onAddComment && lineNumber(line) !== null
     ? <button type="button" className="diff-comment-add" aria-label={`Comment on line ${lineNumber(line)}`} title="Comment for the employee" onClick={() => setDrafting(key)}><MessageSquarePlus size={12} aria-hidden="true" /></button>
     : null
@@ -87,7 +121,7 @@ export function DiffBody({ content, mode, path, comments = [], onAddComment, onR
       const number = line ? (side === 'left' ? line.oldNumber : line.newNumber) : null
       return <div className={`diff-split-cell ${line ? line.kind : 'blank'}`}>
         <span className="diff-number">{number ?? ''}</span>
-        <code>{line ? codeOf(line) : ''}</code>
+        <code>{line ? code(line) : ''}</code>
         {line && commentButton(line, `${key}:${lineNumber(line)}:${isRemoved(line)}`)}
       </div>
     }
@@ -102,14 +136,14 @@ export function DiffBody({ content, mode, path, comments = [], onAddComment, onR
       })}
     </div>
   }
-  return <pre className={onAddComment ? 'diff-commentable' : undefined}>{parsed.lines.map((line, index) => {
+  return <pre className={onAddComment ? 'diff-commentable' : undefined}>{lines.map((line, index) => {
     const key = String(index)
     const coded = line.kind === 'added' || line.kind === 'removed' || line.kind === 'context'
     return <span key={`${index}-${line.text}`} className="diff-unified-group">
       <span className={`diff-line ${line.kind}`}>
         {coded && <span className="diff-number">{line.oldNumber ?? ''}</span>}
         {coded && <span className="diff-number">{line.newNumber ?? ''}</span>}
-        <code>{line.text}</code>
+        <code>{coded ? <><span className="diff-sign">{line.text.slice(0, 1)}</span>{code(line)}</> : line.text}</code>
         {coded && commentButton(line, `${key}:${lineNumber(line)}:${isRemoved(line)}`)}
       </span>
       {coded && below([line], key)}

@@ -1,19 +1,21 @@
-// Phase 1: Settings › General › Keyboard shortcuts. Press a new shortcut for an
+// Phase 1: Settings › Keyboard. Press a new shortcut for an
 // action; the daemon keeps only what differs from the defaults.
 import { useId, useState, type ReactNode } from 'react'
-import { RotateCcw } from 'lucide-react'
+import { AlertTriangle, RotateCcw } from 'lucide-react'
 import { Keys } from './Keys'
+import { Button } from './parts'
 import { SettingsGroup } from './SettingsParts'
 import { keysFor, normalizeBindings, shortcutConflict, shortcutFromEvent, shortcutProblem, SHORTCUT_ACTIONS, type ShortcutActionId, type ShortcutBindings } from './shortcuts'
 
-export function KeybindingEditor({ first, bindings, disabled, onSave }: { first?: ReactNode;
+export function KeybindingEditor({ first, bindings, disabled = false, onSave }: {
+  first?: ReactNode
   bindings: ShortcutBindings
-  disabled: boolean
+  disabled?: boolean
   /** Stores the new overrides; resolves to an error sentence on failure. */
   onSave: (next: ShortcutBindings) => Promise<string | null | undefined | void>
 }) {
   const [recording, setRecording] = useState<ShortcutActionId | null>(null)
-  const [problem, setProblem] = useState<{ action: ShortcutActionId; message: string } | null>(null)
+  const [problem, setProblem] = useState<{ action: ShortcutActionId; message: string; taken?: { by: ShortcutActionId; keys: string } } | null>(null)
   const problemId = useId()
   const save = async (action: ShortcutActionId, next: ShortcutBindings) => {
     const failure = await onSave(normalizeBindings(next))
@@ -38,29 +40,34 @@ export function KeybindingEditor({ first, bindings, disabled, onSave }: { first?
     const refused = shortcutProblem(keys)
     if (refused) { setProblem({ action: id, message: refused }); return }
     const other = shortcutConflict(id, keys, bindings)
-    if (other) { setProblem({ action: id, message: `${keys} is already used for “${other.label}”.` }); return }
+    if (other) { setProblem({ action: id, message: `${keys} is already used for “${other.label}”.`, taken: { by: other.id, keys } }); return }
     setProblem(null)
     setRecording(null)
     void save(id, withValue(id, keys))
   }
+  /** Give the keys to this action and take them from the one that had them, in one save. */
+  const replace = (id: ShortcutActionId, taken: { by: ShortcutActionId; keys: string }) => {
+    setProblem(null); setRecording(null)
+    void save(id, { ...withValue(id, taken.keys), [taken.by]: null })
+  }
   return <SettingsGroup title="Keyboard shortcuts">
     {first}
-    <ul className="keybinding-list">
+    <ul className="keybinding-list" data-setting="shortcuts.bindings">
       {SHORTCUT_ACTIONS.map((action) => {
         const keys = keysFor(action.id, bindings)
         const changed = action.id in bindings
         const active = recording === action.id
-        const issue = problem?.action === action.id ? problem.message : undefined
+        const issue = problem?.action === action.id ? problem : undefined
         const label = active ? `Press a new shortcut for ${action.label}. Backspace clears it, Esc cancels.` : keys ? `Change the shortcut for ${action.label}: ${keys}` : `Change the shortcut for ${action.label}`
         return <li key={action.id} data-shortcut={action.id}>
           <span className="keybinding-label">{action.label}</span>
-          <button type="button" className={`keybinding-keys${active ? ' recording' : ''}`} disabled={disabled} aria-label={label} aria-describedby={issue ? problemId : undefined} onClick={() => { setProblem(null); setRecording(active ? null : action.id) }} onBlur={() => { if (active) setRecording(null) }} onKeyDown={(event) => onKey(action.id, event)}>
+          <button type="button" className={`keybinding-keys${active ? ' recording' : ''}`} disabled={disabled} aria-label={label} aria-describedby={issue ? problemId : undefined} onClick={() => { setProblem(null); setRecording(active ? null : action.id) }} onBlur={(event) => { if (active && !(event.relatedTarget as HTMLElement | null)?.closest('.keybinding-problem')) setRecording(null) }} onKeyDown={(event) => onKey(action.id, event)}>
             {active ? 'Press keys, or Backspace to clear' : keys ? <Keys keys={keys} /> : 'Add shortcut'}
           </button>
           <span className="keybinding-actions">
-            {changed && <button type="button" className="composer-icon-button" disabled={disabled} aria-label={`Reset the shortcut for ${action.label}`} title="Reset" onClick={() => { const next = { ...bindings }; delete next[action.id]; setProblem(null); void save(action.id, next) }}><RotateCcw size={13} aria-hidden="true" /></button>}
+            {changed && <button type="button" className="composer-icon-button" disabled={disabled} aria-label={`Reset the shortcut for ${action.label}`} title="Reset" onClick={() => { const next = { ...bindings }; delete next[action.id]; setProblem(null); void save(action.id, next) }}><RotateCcw size={14} aria-hidden="true" /></button>}
           </span>
-          {issue && <p id={problemId} className="keybinding-problem" role="alert">{issue}</p>}
+          {issue && <div className="keybinding-problem"><AlertTriangle size={14} aria-hidden="true" /><p id={problemId} role="alert">{issue.message}</p>{issue.taken && <Button size="s" onClick={() => replace(action.id, issue.taken!)}>Replace</Button>}</div>}
         </li>
       })}
     </ul>

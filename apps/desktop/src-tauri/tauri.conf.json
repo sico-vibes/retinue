@@ -25,6 +25,7 @@
         "resizable": true,
         "fullscreen": false,
         "titleBarStyle": "Visible",
+        "dragDropEnabled": false,
         "transparent": true
       }
     ],

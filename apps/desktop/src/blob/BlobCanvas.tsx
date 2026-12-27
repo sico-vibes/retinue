@@ -19,6 +19,7 @@ import type { ThemeStyle } from '../ui/appearance'
 
 export type { BlobMood } from './characterState'
 import type { BlobMood } from './characterState'
+import { onReducedMotionChange, reducedMotion } from '../ui/reducedMotion'
 
 export interface BlobCanvasProps {
   color: string
@@ -173,7 +174,7 @@ function ClassicBlobCanvas({ color, size = 52, mood = 'idle', className = '', la
     if (!element || !canvasElement || !ctx) return
     const engine = engineRef.current!
     const life = greetingLife.current!
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
+    let still = reducedMotion()
     const { width, height, canvasHeight, overscanTop } = blobCanvasGeometry(size, greeting, effectOverscanTop)
     const ratio = Math.min(window.devicePixelRatio || 1, 2)
     canvasElement.width = Math.round(width * ratio)
@@ -193,7 +194,7 @@ function ClassicBlobCanvas({ color, size = 52, mood = 'idle', className = '', la
       if (disposed || !visible || !intersecting) return
       const dt = Math.max(0, Math.min(0.05, (now - lastFrame) / 1000))
       lastFrame = now
-      const motionAllowed = !reduced.matches
+      const motionAllowed = !still
       engine.reducedMotion = !motionAllowed
       if (life.finishIfDue(now, !motionAllowed)) completionRef.current?.()
 
@@ -221,7 +222,7 @@ function ClassicBlobCanvas({ color, size = 52, mood = 'idle', className = '', la
       if (disposed || !visible || !intersecting) return
       cancelAnimationFrame(animationFrame)
       window.clearTimeout(timer)
-      if (reduced.matches) { draw(performance.now()); return }
+      if (still) { draw(performance.now()); return }
       animationFrame = requestAnimationFrame(draw)
     }
     scheduleRef.current = schedule
@@ -314,9 +315,8 @@ function ClassicBlobCanvas({ color, size = 52, mood = 'idle', className = '', la
       if (visible) schedule()
       else { cancelAnimationFrame(animationFrame); window.clearTimeout(timer) }
     }
-    const motionChange = () => schedule()
+    const stopListening = onReducedMotionChange(() => { still = reducedMotion(); schedule() })
     document.addEventListener('visibilitychange', visibility)
-    reduced.addEventListener('change', motionChange)
     schedule()
 
     return () => {
@@ -334,7 +334,7 @@ function ClassicBlobCanvas({ color, size = 52, mood = 'idle', className = '', la
       element.removeEventListener('pointerleave', onPointerLeave)
       element.removeEventListener('pointerdown', onPointerDown)
       document.removeEventListener('visibilitychange', visibility)
-      reduced.removeEventListener('change', motionChange)
+      stopListening()
       observer.disconnect()
     }
   }, [size, greeting, soundCues, effectOverscanTop])

@@ -3,7 +3,7 @@
 //! The PTY moves out of the native shell and into `retinued`, because the daemon
 //! is the only process the desktop window, a signed-in Retinue Web tab and a
 //! headless host can all reach (`docs/research/terminal/03-design.md`, sections
-//! 3.1 to 3.5). Six methods and four live events; the contract is in
+//! 3.1 to 3.5). Its methods and four live events; the contract is in
 //! `docs/ipc-contract.md`.
 //!
 //! The rules this module keeps, each with the test or the gate that pins it:
@@ -42,7 +42,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        mpsc::{Receiver, RecvTimeoutError, SyncSender},
+        mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender, TrySendError},
         Arc, Mutex,
     },
     thread::{self, JoinHandle},
@@ -278,7 +278,9 @@ struct Session {
     started_at: String,
     grid: Mutex<(u16, u16)>,
     master: Mutex<Box<dyn MasterPty + Send>>,
-    writer: Mutex<Box<dyn Write + Send>>,
+    /// What waits to be typed. A program that is not reading blocks the write to its
+    /// terminal, so a thread of its own does it and no request waits for it.
+    input: SyncSender<Vec<u8>>,
     child: Mutex<Box<dyn Child + Send + Sync>>,
     /// The job object (Windows) or process group (Unix) the shell belongs to.
     tree: Mutex<Option<ProcessTree>>,
@@ -337,6 +339,19 @@ impl Session {
             }
         }
         self.ended.store(true, Ordering::Release);
+    }
+
+    /// Whether the shell waits for a program it started. `None` when it cannot be told.
+    fn program_running(&self) -> Option<bool> {
+        if self.ended.load(Ordering::Acquire) { return Some(false); }
+        let shell = self.pid?;
+        // At its prompt the shell's own process group is the terminal's foreground one.
+        #[cfg(unix)]
+        return self.master.try_lock().ok()?.process_group_leader().and_then(|group| u32::try_from(group).ok()).map(|group| group != shell);
+        #[cfg(windows)]
+        return crate::preview::has_child_process(shell);
+        #[cfg(not(any(unix, windows)))]
+        return None;
     }
 
     /// Join the pump, but never hang on it: a wedged read is left detached.
@@ -401,7 +416,7 @@ impl Ring {
 // ---------------------------------------------------------------------------
 // The RPC
 
-/// The six methods. Every one is `never` for a remote device.
+/// Every method is `never` for a remote device.
 pub async fn rpc(st: &AppState, method: &str, p: &Value) -> Result<Value, DispatchError> {
     match method {
         "terminal.list" => list(st, p),
@@ -410,6 +425,7 @@ pub async fn rpc(st: &AppState, method: &str, p: &Value) -> Result<Value, Dispat
         "terminal.write" => write(st, p),
         "terminal.resize" => resize(st, p),
         "terminal.close" => close(st, p),
+        "terminal.busy" => busy(st, p),
         _ => Err(derr("not_found", "That terminal method does not exist.", StatusCode::NOT_FOUND)),
     }
 }
@@ -498,7 +514,7 @@ fn open(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
         started_at: Utc::now().to_rfc3339(),
         grid: Mutex::new((cols, rows)),
         master: Mutex::new(pair.master),
-        writer: Mutex::new(writer),
+        input: spawn_writer(writer),
         child: Mutex::new(child),
         tree: Mutex::new(Some(tree)),
         ring: Mutex::new(Ring::new()),
@@ -544,9 +560,26 @@ fn write(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
     if data.is_empty() {
         return Ok(json!({}));
     }
-    let mut writer = session.writer.lock().map_err(|_| derr("conflict", "The terminal input is unavailable.", StatusCode::CONFLICT))?;
-    writer.write_all(data.as_bytes()).and_then(|()| writer.flush()).map_err(|_| closed_error())?;
+    session.input.try_send(data.as_bytes().to_vec()).map_err(|refused| match refused {
+        TrySendError::Full(_) => derr("conflict", "The program in this terminal is not reading what you type. Try again when it is, or press the terminal's close button.", StatusCode::CONFLICT),
+        TrySendError::Disconnected(_) => closed_error(),
+    })?;
     Ok(json!({}))
+}
+
+/// How many writes may wait for a program that is not reading.
+const MAX_WAITING_WRITES: usize = 64;
+
+/// Types into the terminal, in order, on its own thread. It ends with the terminal:
+/// when the session is dropped, or when the write fails because the shell is gone.
+fn spawn_writer(mut writer: Box<dyn Write + Send>) -> SyncSender<Vec<u8>> {
+    let (input, waiting) = sync_channel::<Vec<u8>>(MAX_WAITING_WRITES);
+    std::thread::spawn(move || {
+        while let Ok(data) = waiting.recv() {
+            if writer.write_all(&data).and_then(|()| writer.flush()).is_err() { return; }
+        }
+    });
+    input
 }
 
 /// `terminal.resize { id, cols, rows }` → `{}`. The PTY takes this view's grid
@@ -566,6 +599,14 @@ fn resize(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
     }
     session.set_grid(cols, rows);
     Ok(json!({}))
+}
+
+/// `terminal.busy { id }` → `{ running: boolean | null }`: whether a program runs in the
+/// shell now, so the window can ask before it closes one (25 December 2026). `null` means
+/// it cannot be told; it is an answer and never an error, so it never blocks closing.
+fn busy(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
+    let session = st.terminal.lookup(required_id(p)?);
+    Ok(json!({"running": session.and_then(|session| session.program_running())}))
 }
 
 /// `terminal.close { id }` → `{}`. Killing a tree can take a moment, so it runs
@@ -983,6 +1024,28 @@ mod tests {
         let cut = truncate_utf16(&text, MAX_WRITE_UNITS);
         assert_eq!(cut.encode_utf16().count(), MAX_WRITE_UNITS - 1);
         assert!(text.starts_with(cut));
+    }
+
+    /// A program that never reads, such as `sleep`: the pseudo-terminal's buffer fills
+    /// and the write blocks. It used to block the request, and every later one.
+    #[test]
+    fn a_program_that_is_not_reading_holds_up_no_request() {
+        struct Stuck(Receiver<()>);
+        impl Write for Stuck {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> { let _ = self.0.recv(); Err(std::io::Error::other("closed")) }
+            fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+        }
+        let (release, stuck) = sync_channel(1);
+        let input = spawn_writer(Box::new(Stuck(stuck)));
+        let started = Instant::now();
+        let sent = (0..MAX_WAITING_WRITES + 2).filter(|_| input.try_send(b"x".to_vec()).is_ok()).count();
+        assert!((MAX_WAITING_WRITES..=MAX_WAITING_WRITES + 1).contains(&sent) && started.elapsed() < Duration::from_secs(1));
+        drop(release);
+        let ended = Instant::now();
+        while !matches!(input.try_send(Vec::new()), Err(TrySendError::Disconnected(_))) {
+            assert!(ended.elapsed() < Duration::from_secs(5), "the thread ends with its terminal");
+            thread::sleep(Duration::from_millis(5));
+        }
     }
 
     #[test]

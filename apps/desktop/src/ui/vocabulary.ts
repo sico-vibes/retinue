@@ -25,6 +25,3 @@ export function managerTitle(mode: WorkMode, capital = true): string {
   const word = mode === 'professional' ? 'orchestrator' : 'CEO'
   return capital && word !== 'CEO' ? word[0]!.toUpperCase() + word.slice(1) : word
 }
-export function useManagerTitle(capital = true): string {
-  return managerTitle(useWorkMode(), capital)
-}

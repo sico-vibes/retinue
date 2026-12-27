@@ -57,6 +57,11 @@ Each row is marked `excluded` in the table, so the parity test enforces it.
 - **Credential values:** secret values (`secret.*` values, provider keys, tokens) are never read or written through an agent, which would put them in the model's context and the transcript. Listing secret names and attaching an existing secret to an employee is allowed.
 - **Process-level actions:** `daemon.shutdown` and app restart, since they would cut the agent off mid-call. An agent may still ask for an update restart through a card.
 
+**Closed on 24 December 2026:** three ways an agent could reach code nobody approved, or answer for the owner.
+- **A project's overrides and its trusted file.** `project.sharedSettings.trust` and `.write` are excluded, and `project.update` refuses `overrides` from an agent at every level: each can start a set-up script with no card. Reading the file and withdrawing trust stay allowed.
+- **A connector's standing rule.** `connector.tool.rule` is owner level, because an allow ends that tool's approval card for good.
+- **A card on a linked computer.** `machine.permission.reply` follows `permission.reply`: an agent cannot make the answer standing, and cannot answer a question or a proposal.
+
 ### 5. Destructive actions
 - Archiving (an employee, a conversation, a project) runs directly; it can be undone.
 - **Permanent deletion** (purge an employee, delete a conversation or project for good, delete a backup) posts a confirmation card naming what will go, even at owner level. At owner level with Full access, an owner opt-in ("Allow permanent deletion without asking") turns that card off; it is off by default. This follows the 30 November rule that Full access acts on its own, while keeping deletion recoverable unless the owner says otherwise.
@@ -92,7 +97,7 @@ Every control the employee editor, its row menu and the CEO page write, with the
 | Memory notes, read (Memory group) | `memory.list {scope:"blob", scopeId}` | `memory.list` (viewer) | same |
 | Memory write (Settings › Memory, per bot) | `memory.create`, `memory.update`, `memory.delete`, `memory.restore` | operator | same (create, list, update) |
 | Connector on/off and its switches (Settings › Connectors) | `connector.update {enabled, unattended, name}` | `connector.*` (operator) | same (the row's switch); a connector is global, not per employee |
-| Connector tools and approval rules | `connector.tools`, `connector.tool.rule` | operator | not in the employee page; rows are allowed and tested by the phase-4 walk |
+| Connector tools and approval rules | `connector.tools`, `connector.tool.rule` | operator (the tools), owner (the rule, since 24 December 2026) | not in the employee page; `an_operator_agent_cannot_end_a_connectors_approval_card`, and the phase-4 walk |
 | Archive (row menu, editor footer) | `agent.delete` | operator | same; `archiving_a_busy_employee_archives_it_like_the_window` |
 | Restore (Archived employees) | `agent.restore` | operator | same |
 | Delete employee for good (row menu) | `agent.purge {confirm:true}` | operator, `confirm: "deletion"` | `retinue_call_purges_an_employee_only_after_the_owner_approves` |
@@ -131,6 +136,7 @@ Every setting the window writes, how it writes it, and the agent path. All rows 
 | `appearance.textSize` | Appearance | Text size | same |
 | `appearance.density` | Appearance | Density | same |
 | `appearance.corners` | Appearance | Corner size | same |
+| `appearance.layout` | Appearance | Window layout (`classic`, the default, or `desk`) | same |
 | `appearance.motion` | Appearance | Motion speed | same |
 | `appearance.iconPack` / `.iconPackNav` / `.iconColor` | Appearance | Icon packs (window / navigation) and icon colour (`accent`, `ink`, `multi`) | same |
 | `appearance.thinkingLoaders` | Appearance | Thinking loader style | same |
@@ -209,7 +215,7 @@ Every setting the window writes, how it writes it, and the agent path. All rows 
 | Setting / control | Method(s) | Row and level | Test |
 |---|---|---|---|
 | Remote on/off, method, Native listener, security, push, devices, pairing | `remote.enable`/`.disable`/`.method.set`/`.security.set`/`.push.set`/`.native.*`/`.devices.*`/`.pair.*` | `remote.*` (owner; the read rows are exact) | `family_routed_settings_work_at_owner_level` (status, security set/get) |
-| Retinue Web switch, port, sign-in links, sessions | `web.enable`/`.disable`/`.setPort`/`.signinLink`/`.sessions.*` | `web.*` (owner; family row) | same (status, setPort) |
+| Retinue Web switch, port, sessions | `web.enable`/`.disable`/`.setPort`/`.sessions.*` | `web.*` (owner; family row); `web.signinLink` is excluded, because the link carries the owner's own reach | same (status, setPort); `an_agent_cannot_make_a_browser_sign_in_link` |
 | Machine name and links | `machine.self.rename`, `machine.rename`, `machine.remove`, `machine.pair.*` | `machine.*` (owner; family row) plus the named `machine.*` rows | same (`machine.self`, rename) |
 | Chat apps: Telegram, WhatsApp, approvals in chat | `channel.telegram.connect`/`.whatsappWeb.start`/`.whatsappCloud.connect`/`.update`/`.disconnect`/`.test`/`.pairing.answer` | `channel.*` (owner) | same (`list`; an unconfigured update is its own refusal, never an origin one). A connect takes a token, so an agent's call is refused by the credential rule: the owner adds it at the desktop |
 | Telemetry switch, queue, install id | `telemetry.setEnabled`/`.status`/`.events`/`.clear`/`.resetInstallId`/`.screen` | `telemetry.*` (owner; family row) | same (status, setEnabled false) |
@@ -251,11 +257,11 @@ Every setting the window writes, how it writes it, and the agent path. All rows 
 
 Every allowed row outside employees, settings and conversations, and the test that calls it through `retinue_call` under the `ExternalMcp` origin. `phase4_every_allowed_row_outside_employees_settings_and_conversations_is_covered` keeps this complete: it fails when a row has neither a test nor a reason. Tests are in `crates/retinue-daemon/src/external_tests.rs`.
 
-**Exercised (116 rows).**
+**Exercised (114 rows; two project rows became excluded on 24 December 2026).**
 
 | Area | Rows | Test |
 |---|---|---|
-| Project | `list`, `members`, `create`, `update`, `delete` (card), `suggestions`, `sharedSettings.get/trust/untrust/write`, `icon.set`, `favicon`, `files.search`, `content.search`, `discover`, `browse`, `createFromFolder`, `findByIdentity`, `clone.list`, `scaffold.status`, `hire`, `release` | `phase4_a_project_lifecycle_works_through_retinue_call` |
+| Project | `list`, `members`, `create`, `update`, `delete` (card), `suggestions`, `sharedSettings.get/untrust`, `icon.set`, `favicon`, `files.search`, `content.search`, `discover`, `browse`, `createFromFolder`, `findByIdentity`, `clone.list`, `scaffold.status`, `hire`, `release` | `phase4_a_project_lifecycle_works_through_retinue_call` |
 | Task | `create`, `list`, `get`, `update`, `checkBack`, `reorder` (a queued task), `dispatch`, `runs`, `review`, `unassign`, `cancel`, `stop` | `phase4_a_task_lifecycle_works_through_retinue_call`, `phase4_task_cancel_unassign_and_stop_work_through_retinue_call` |
 | Automation | `create`, `list`, `get`, `preview`, `update`, `run_now`, `runs`, `pause`, `resume`, `delete`, `webhook.update`, `webhook.disable` | `phase4_an_automation_lifecycle_works_through_retinue_call` |
 | Skills | `list`, `get`, `forAgent`, `scan`, `import`, `toggle`, `delete` (card), `learned.list`, `learned.approve`, `learned.edit`, `learned.forget` (card) | `phase4_skills_and_memory_lifecycles_work_through_retinue_call` |
@@ -303,6 +309,24 @@ Every allowed row outside employees, settings and conversations, and the test th
 | `worktree.removeAbandoned` | Needs an abandoned worktree and its deletion card; the card path is covered by the purge/delete rows. |
 
 **Changed for this phase.** `backup.import` is now **excluded** (it was allowed at owner): a restore overwrites bots, memory, skills, automations and settings on this computer, and the owner-confirmed card the repo rules require for a destructive act does not exist yet. It is refused with that reason. No handler refused or misbehaved under `ExternalMcp`: every exercised row above ran through the same `dispatch` the window uses. (One test-side fix: the phase-4 `call` helper boxes its future, because the debug-build dispatch future overflowed the test thread's stack when a long test awaited it several times.) `task.reorder` only accepts a queued task, which is its real rule and is what the test uses.
+
+## Agent tools (22 December 2026)
+
+Built from the audit of the outside tools (findings C-07 to C-10, C-23, C-40 to C-46, C-53 and C-54). The contract is in `docs/ipc-contract.md`, "The agent tools".
+
+| Part | Where |
+|---|---|
+| Tool names, titles, levels, safety marks, outputs, size gate (28 KB at Owner, 18 KB at Viewer) | `external_catalog.rs` |
+| `find_actions`, `describe_action`, `hire_employee`, `add_task`, `add_schedule`, `get_usage`, `show_in_app`, `what_changed` | `external_friendly.rs` |
+| Search by words, any order, with near matches | `word_search.rs` |
+| Parameters of 68 actions, checked against the handlers | `agent_action_params.json` |
+| Errors with a next step and the nearest names | `external_errors.rs` |
+| The activity list, the change event with its undo, the owner's pause | `external_activity.rs` |
+| A changed tool list reaches a running client; progress on long waits | `mcp_bridge.rs` |
+
+Limits kept as they were: credentials, vault values, an agent's own reach, `owner_*` and `computer_*`; a permanent deletion still asks. New limits: the pause is the window's alone, and `attention.focus` is no longer an agent's (it silences the owner).
+
+**Not built: a key and level for each client.** Every client shares one token and one level (`mcp.external.tier`), and nothing stores a client's own. A client's name in the activity list is what it calls itself, not proof of who it is. To do it, each entry the Clients page writes needs its own endpoint file and token hash, a level of its own, and a rule for the shared token existing clients hold. It changes how access is granted, so it waits for the owner's decision.
 
 ## Phases
 

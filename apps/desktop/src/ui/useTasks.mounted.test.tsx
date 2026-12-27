@@ -76,6 +76,19 @@ describe('useTasks', () => {
     expect(h.rpc).toHaveBeenCalledTimes(1)
   })
 
+  it('drops the reason a task was held once an event comes without it', async () => {
+    function Harness() {
+      const api = useTasks(true, true)
+      return <div>{api.tasks.map((t) => `${t.state}:${t.heldReason ?? 'free'}`).join(',')}</div>
+    }
+    h.rpc.mockResolvedValue({ tasks: [makeTask({ state: 'queued', heldReason: 'usage_limit', heldUntil: '2026-12-04T02:00:00Z' })] })
+    await act(async () => { root!.render(<Harness />) })
+    await flush()
+    expect(host?.textContent).toBe('queued:usage_limit')
+    await act(async () => { h.listener?.({ v: 1, eventId: 'e2', sequence: 2, timestamp: '2026-12-04T00:01:00Z', type: 'task.changed', payload: { task: { id: 't1', state: 'queued', version: 1 } } }) })
+    expect(host?.textContent).toBe('queued:free')
+  })
+
   it('reloads via task.list when a task event arrives for an unseen task id', async () => {
     function Harness() {
       const api = useTasks(true, true)

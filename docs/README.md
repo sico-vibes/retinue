@@ -1,34 +1,38 @@
 # Retinue documentation
 
 > **What this is:** the index of every Markdown document in the repository, grouped by purpose. Use it to find the current document for a task.
-> **Status:** current. Rewritten by the documentation library pass of 19 October 2026 (structure and index only; facts were not changed); updated 22 October 2026 for the merged phase 1, the expansion records and the documentation refresh of that day (see [history/expansion-v2/docs-refresh-2026-10-22.md](history/expansion-v2/docs-refresh-2026-10-22.md)).
-> **Last updated:** 2026-10-22
+> **Status:** current index. Rewritten by the documentation library pass of 19 October 2026 and updated on 24 December 2026 for the root files (CHANGELOG, CONTRIBUTING, SECURITY), the full release list, the current names and the status of the Tasks board. The documents it lists keep their own status lines.
+> **Last updated:** 2026-12-24
 
 Where a document and the code disagree, the code wins. For rules, [AGENTS.md](../AGENTS.md) wins. For anything else, the status line of the document says whether it is current, historical or superseded.
 
 ## Start here
 
 - **Latest development review:** [20 October fixes and verification](library/content/reference/live-development-review-2026-10-20.md), including the two-theme decision and native development workflow.
-- **Tasks board (on `main`, unreleased):** [guides/tasks.md](library/content/guides/tasks.md) for using the board, and [reference/task-board.md](library/content/reference/task-board.md) for the daemon contract, states, events and tests.
+- **Tasks board (shipped in 0.1.0-beta.37):** [guides/tasks.md](library/content/guides/tasks.md) for using the board, and [reference/task-board.md](library/content/reference/task-board.md) for the daemon contract, states, events and tests.
 
 - **AI agents and the delivery process:** read [AGENTS.md](../AGENTS.md) first, then [reference/invariants.md](reference/invariants.md) (today's rules, each with the file and the test that enforces it), [operations/operating-model.md](operations/operating-model.md) (a summary of AGENTS.md dated 14 October 2026, not updated for the 16 to 19 October amendments; AGENTS.md wins), [operations/implementation-status.md](operations/implementation-status.md) (open gaps), and [operations/release-checklist.md](operations/release-checklist.md) (release state).
-- **New contributors:** [README.md](../README.md), then [reference/architecture.md](reference/architecture.md), [guides/windows-development.md](guides/windows-development.md), [product.md](design/product.md), [design-system.md](design/design-system.md), [ipc-contract.md](ipc-contract.md) and [reference/runtime-capabilities.md](reference/runtime-capabilities.md).
+- **New contributors:** [README.md](../README.md), then [reference/architecture.md](reference/architecture.md), [guides/windows-development.md](guides/windows-development.md) or [operations/linux-desktop.md](operations/linux-desktop.md), [product.md](design/product.md), [design-system.md](design/design-system.md), [ipc-contract.md](ipc-contract.md) and [reference/runtime-capabilities.md](reference/runtime-capabilities.md).
 - **Plan and roadmap:** [plans/e2e-plan-v2.md](plans/e2e-plan-v2.md) is the plan. [plans/improvement-plan.md](plans/improvement-plan.md) is the roadmap that AGENTS.md names.
-- **Product expansion:** [plans/expansion-plan-v2.md](plans/expansion-plan-v2.md) is the approved expansion plan (21 October 2026). Phase 1 (the tasks board, tree, timeline and task backend) is on `main`; its status is in [history/expansion-v2/](history/expansion-v2/). The 20 and 21 October records are historical: the [pause handoff](operations/expansion-handoff-2026-10-21.md), the [accepted reference plan](plans/reference-expansion-plan.md) and the [lane records](history/expansion/README.md). Each carries a 22 October update.
-- **Release state:** [session-handoff.md](operations/session-handoff.md) is the dated handoff. The current release is `v0.1.0-beta.36` ([release notes](releases/0.1.0-beta.36.md)); `main` has later work that is not released. Beta.32 and later update themselves ([operations/updater.md](operations/updater.md)).
-- **Reading the documentation offline:** open [DOCUMENTATION.html](DOCUMENTATION.html), one self-contained file at the top of `docs/` with the guides, the reference and every project document. Rebuild and check it with `node scripts/docs-library.mjs build` and `node scripts/docs-library.mjs check`.
+- **Product expansion:** [plans/expansion-plan-v2.md](plans/expansion-plan-v2.md) is the approved expansion plan (21 October 2026). Phase 1 (the tasks board, timeline and task backend) shipped in 0.1.0-beta.37, and the tree view is not in the app; its status is in [history/expansion-v2/](history/expansion-v2/). The 20 and 21 October records are historical: the [pause handoff](operations/expansion-handoff-2026-10-21.md), the [accepted reference plan](plans/reference-expansion-plan.md) and the [lane records](history/expansion/README.md). Each carries a 22 October update.
+- **Release state:** the version is 0.3.1 ([release notes](releases/0.3.1.md)); what is open before a release is in [release-checklist.md](operations/release-checklist.md), and how installed copies update is in [updater.md](operations/updater.md). [session-handoff.md](operations/session-handoff.md) is a dated record.
+- **Reading the documentation offline:** run `npm run docs:build`, then open `docs/DOCUMENTATION.html`: one self-contained page with the guides, the reference and every project document. Git does not keep it (26 December 2026). `npm run docs:check` checks the library.
 - **Writing or editing a document:** [STYLE.md](STYLE.md).
+- **Changes and contributions:** [CHANGELOG.md](../CHANGELOG.md) for what changed, [CONTRIBUTING.md](../CONTRIBUTING.md) for how to send a change, and [SECURITY.md](../SECURITY.md) for private security reports.
 
 ## Folder map
 
 ```text
-AGENTS.md, README.md, Cargo.toml, Cargo.lock, package.json, package-lock.json, .gitignore   root (kept)
+AGENTS.md, README.md, CHANGELOG.md, CONTRIBUTING.md, SECURITY.md, PRIVACY.md, LICENSE, Cargo.toml, Cargo.lock, package.json, package-lock.json, .gitignore   root (kept)
+.github/                    workflows, issue forms and the pull request template
 docs/
-  DOCUMENTATION.html        the generated offline library (open this)
+  DOCUMENTATION.html        the generated offline library, made by `npm run docs:build` (not in git)
   README.md                 this index
   STYLE.md                  documentation style guide
   ipc-contract.md           daemon IPC contract (kept)
   reference/                how the system works: contracts, capabilities, modes, analytics
+  research/                 dated research notes
+  reports/                  dated work reports
   guides/                   runbooks: Windows development, live checks, native smoke
   design/                   design system, product, polish waves, archive/ (two old images)
   plans/                    the current plan and roadmap
@@ -38,7 +42,7 @@ docs/
   remote/                   Remote mode (kept: referenced by code)
   evidence/                 dated evidence records (kept: referenced by code and records)
   releases/                 release notes (kept: read by the app at build time)
-  fixtures/, qa-schema/     test data (kept, byte-identical)
+  fixtures/                 test data (kept, byte-identical)
   history/                  dated records: fix-NN waves, improvement phases, phase specs, director log
   library/                  library source (content, assets), catalogue and snapshots
   library/audits/           the documentation lane's inventory, progress and review records
@@ -46,7 +50,7 @@ docs/
 
 ## Naming and status
 
-- Files are lower-case kebab-case, except `AGENTS.md`, `README.md`, this index and `STYLE.md`. FIX wave records are `history/fix-NN/<topic>-<kind>.md`.
+- Files are lower-case kebab-case, except the root files and the upper-case files already in place (see [STYLE.md](STYLE.md#files-and-naming)). FIX wave records are `history/fix-NN/<topic>-<kind>.md`.
 - Every document has a front block: what it is, its status and the date of its last change. Superseded records name their successor.
 - Protected paths keep their place. See [STYLE.md](STYLE.md#protected-paths).
 
@@ -59,7 +63,10 @@ These stay at the repository root. `AGENTS.md` is the owner directive and wins o
 | Document | What it is | Status | Last updated |
 | --- | --- | --- | --- |
 | [Retinue collaboration instructions](../AGENTS.md) | Owner directive: how Retinue is built and delivered, with the dated amendments, newest first. | owner directive; wins on any conflict | 2026-10-22 |
-| [Retinue](../README.md) | The front page of the repository: what Retinue is, how to build and test it, and where the documentation starts. | current. The release figures in this file are set at v0.1.0-beta.36; `main` has unreleased work. | 2026-10-22 |
+| [Retinue](../README.md) | The front page of the repository: what Retinue is, how to build and test it, and where the documentation starts. | current for 0.3.1 | 2026-12-24 |
+| [Changelog](../CHANGELOG.md) | What changed in each release, newest first, in the Keep a Changelog format. | current; the Unreleased section holds work on `main` | 2026-12-24 |
+| [Contributing](../CONTRIBUTING.md) | How to set up Retinue, run its checks, record a change and send it for review. | current | 2026-12-24 |
+| [Security policy](../SECURITY.md) | How to report a security problem privately, what is in scope and which versions are supported. | current | 2026-12-24 |
 
 ## Style
 
@@ -67,7 +74,7 @@ The documentation style guide.
 
 | Document | What it is | Status | Last updated |
 | --- | --- | --- | --- |
-| [Documentation style guide](STYLE.md) | the rules for writing and maintaining Retinue documents: tone, layout, naming, links and how to mark what is verified. | current. Applies to every document written from October 2026 on. Historical records were brought under the front block but keep their own body layout (see [Historical records](#historical-records)). | 2026-10-22 |
+| [Documentation style guide](STYLE.md) | the rules for writing and maintaining Retinue documents: tone, layout, naming, links and how to mark what is verified. | current. Applies to every document written from October 2026 on. Historical records were brought under the front block but keep their own body layout (see [STYLE.md](STYLE.md#historical-records)). | 2026-10-22 |
 
 ## Legal
 
@@ -128,11 +135,12 @@ Process, release and status records.
 
 | Document | What it is | Status | Last updated |
 | --- | --- | --- | --- |
-| [Implementation status](operations/implementation-status.md) | The implementation status: released versions, phase status, work after the plan and the open gaps. | current; latest release v0.1.0-beta.36; a 22 October 2026 section covers phase 1 on `main` | 2026-10-22 |
+| [Retinue on Linux](operations/linux-desktop.md) | Building, running, packaging and developing the desktop app on Linux. | current | 2026-12-22 |
+| [Implementation status](operations/implementation-status.md) | The implementation status: released versions, phase status, work after the plan and the open gaps. | historical as of 22 October 2026, when the latest release was v0.1.0-beta.36; later releases are in [CHANGELOG.md](../CHANGELOG.md) | 2026-10-22 |
 | [Native smoke test results (Phase 2a + Phase 3)](operations/native-smoke-results.md) | Results of the native smoke test run on 2 October 2026 against an isolated database. | historical; a record of 2 October 2026 | 2026-10-15 |
 | [Operating model: a dated summary of the rules (14 October 2026)](operations/operating-model.md) | A summary, dated 14 October 2026, of the rules in AGENTS.md. AGENTS.md wins on any conflict. The amendments of 16 to 19 October 2026 are not all reflected here. | current; a dated summary (14 October 2026); section 2 is superseded by a 22 October note | 2026-10-22 |
 | [Release checklist](operations/release-checklist.md) | The checklist for each Retinue release: gates, publishing, digests, clean-up and open release items. | current | 2026-10-19 |
-| [Retinue session handoff](operations/session-handoff.md) | The session handoff: dated sections, newest first, with the current release and the open items. | current handoff with dated sections, newest first; the latest entry is 22 October 2026; the current release is v0.1.0-beta.36 | 2026-10-22 |
+| [Retinue session handoff](operations/session-handoff.md) | The session handoff: dated sections, newest first, with the current release and the open items. | dated record: sections newest first; the latest entry is 22 October 2026, when the current release was v0.1.0-beta.36; later releases are in [CHANGELOG.md](../CHANGELOG.md) | 2026-10-22 |
 | [Product expansion pause handoff (21 October 2026)](operations/expansion-handoff-2026-10-21.md) | Lane status, exact evidence and image comparisons at the owner's pause. | historical record, superseded in part (see its 22 October update) | 2026-10-22 |
 | [Auto-update and release contract](operations/updater.md) | The auto-update contract: decisions, channels, app behaviour, commands and the release process. | current | 2026-10-15 |
 
@@ -167,12 +175,12 @@ Dated records that back claims. Their text is changed only by link repair and st
 
 | Document | What it is | Status | Last updated |
 | --- | --- | --- | --- |
-| [Evidence: Retinue pixel theme (CSS only) — 2026-10-13](evidence/retinue-theme-2026-10-13.md) | Evidence for the Retinue pixel theme (CSS only), 13 October 2026. | evidence; immutable record | 2026-10-13 |
+| [Evidence: Retinue pixel theme (CSS only), 2026-10-13](evidence/retinue-theme-2026-10-13.md) | Evidence for the Retinue pixel theme (CSS only), 13 October 2026. | evidence; immutable record | 2026-10-13 |
 | [Cloud dictation: what the Cloudflare challenge actually keys on (14 October 2026)](evidence/cloud-dictation-client-shape-2026-10-14.md) | Evidence for what the Cloudflare challenge keys on in cloud dictation, 14 October 2026. | evidence; immutable record | 2026-10-15 |
 | [Cloud dictation diagnosis: "verification required" (Fix 1A)](evidence/cloud-dictation-diagnosis-2026-10-13.md) | Evidence for the cloud dictation diagnosis ("verification required"), 13 October 2026. | evidence; immutable record | 2026-10-15 |
 | [Cloud dictation: the TLS backend fix (14 October 2026)](evidence/cloud-dictation-tls-backend-2026-10-14.md) | Evidence for the TLS backend fix in cloud dictation, 14 October 2026. | evidence; immutable record | 2026-10-14 |
 | [Codex turn/steer evidence inventory (Phase 2B, 12 October 2026)](evidence/codex-turn-steer-2026-10-12.md) | Evidence inventory for Codex turn/steer (Phase 2B), 12 October 2026. | evidence; immutable record | 2026-10-15 |
-| [Composer controls — 7 October 2026](evidence/composer-controls-2026-10-07.md) | Evidence for the composer controls, 7 October 2026. | evidence; immutable record | 2026-10-15 |
+| [Composer controls, 7 October 2026](evidence/composer-controls-2026-10-07.md) | Evidence for the composer controls, 7 October 2026. | evidence; immutable record | 2026-10-15 |
 | [On-device dictation (beta.11)](evidence/dictation-2026-10-08.md) | Evidence for on-device dictation (beta.11), 8 October 2026. | evidence; immutable record | 2026-10-08 |
 | [Floating dictation bubble (beta.12)](evidence/dictation-bubble-2026-10-08.md) | Evidence for the floating dictation bubble (beta.12), 8 October 2026. | evidence; immutable record | 2026-10-08 |
 | [OpenCode effort evidence, 2026-10-13](evidence/opencode-effort-2026-10-13.md) | Evidence for OpenCode effort levels, 13 October 2026. | evidence; immutable record | 2026-10-13 |
@@ -188,6 +196,14 @@ One note per release. The app reads these files at build time, so they keep thei
 | Document | What it is | Status | Last updated |
 | --- | --- | --- | --- |
 | [Retinue 0.1.0-beta.1](releases/0.1.0-beta.1.md) | Release notes for 0.1.0-beta.1. | release note (protected path) | 2026-10-02 |
+| [Retinue 0.1.0-beta.2](releases/0.1.0-beta.2.md) | Release notes for 0.1.0-beta.2. | release note (protected path) | 2026-10-02 |
+| [Retinue 0.1.0-beta.3](releases/0.1.0-beta.3.md) | Release notes for 0.1.0-beta.3. | release note (protected path) | 2026-10-03 |
+| [Retinue 0.1.0-beta.4](releases/0.1.0-beta.4.md) | Release notes for 0.1.0-beta.4. | release note (protected path) | 2026-10-04 |
+| [Retinue 0.1.0-beta.5](releases/0.1.0-beta.5.md) | Release notes for 0.1.0-beta.5. | release note (protected path) | 2026-10-04 |
+| [Retinue 0.1.0-beta.6](releases/0.1.0-beta.6.md) | Release notes for 0.1.0-beta.6. | release note (protected path) | 2026-10-04 |
+| [Retinue 0.1.0-beta.7](releases/0.1.0-beta.7.md) | Release notes for 0.1.0-beta.7. | release note (protected path) | 2026-10-06 |
+| [Retinue 0.1.0-beta.8](releases/0.1.0-beta.8.md) | Release notes for 0.1.0-beta.8. | release note (protected path) | 2026-10-06 |
+| [Retinue 0.1.0-beta.9](releases/0.1.0-beta.9.md) | Release notes for 0.1.0-beta.9. | release note (protected path) | 2026-10-06 |
 | [Retinue 0.1.0-beta.10](releases/0.1.0-beta.10.md) | Release notes for 0.1.0-beta.10. | release note (protected path) | 2026-10-07 |
 | [Retinue 0.1.0-beta.11](releases/0.1.0-beta.11.md) | Release notes for 0.1.0-beta.11. | release note (protected path) | 2026-10-08 |
 | [Retinue 0.1.0-beta.12](releases/0.1.0-beta.12.md) | Release notes for 0.1.0-beta.12. | release note (protected path) | 2026-10-08 |
@@ -198,7 +214,6 @@ One note per release. The app reads these files at build time, so they keep thei
 | [Retinue 0.1.0-beta.17](releases/0.1.0-beta.17.md) | Release notes for 0.1.0-beta.17. | release note (protected path) | 2026-10-11 |
 | [Retinue 0.1.0-beta.18](releases/0.1.0-beta.18.md) | Release notes for 0.1.0-beta.18. | release note (protected path) | 2026-10-12 |
 | [Retinue 0.1.0-beta.19](releases/0.1.0-beta.19.md) | Release notes for 0.1.0-beta.19. | release note (protected path) | 2026-10-19 |
-| [Retinue 0.1.0-beta.2](releases/0.1.0-beta.2.md) | Release notes for 0.1.0-beta.2. | release note (protected path) | 2026-10-02 |
 | [Retinue 0.1.0-beta.20](releases/0.1.0-beta.20.md) | Release notes for 0.1.0-beta.20. | release note (protected path) | 2026-10-13 |
 | [Retinue 0.1.0-beta.21](releases/0.1.0-beta.21.md) | Release notes for 0.1.0-beta.21. | release note (protected path) | 2026-10-13 |
 | [Retinue 0.1.0-beta.22](releases/0.1.0-beta.22.md) | Release notes for 0.1.0-beta.22. | release note (protected path) | 2026-10-14 |
@@ -209,7 +224,6 @@ One note per release. The app reads these files at build time, so they keep thei
 | [Retinue 0.1.0-beta.27](releases/0.1.0-beta.27.md) | Release notes for 0.1.0-beta.27. | release note (protected path) | 2026-10-14 |
 | [Retinue 0.1.0-beta.28](releases/0.1.0-beta.28.md) | Release notes for 0.1.0-beta.28. | release note (protected path) | 2026-10-14 |
 | [Retinue 0.1.0-beta.29](releases/0.1.0-beta.29.md) | Release notes for 0.1.0-beta.29. | release note (protected path) | 2026-10-15 |
-| [Retinue 0.1.0-beta.3](releases/0.1.0-beta.3.md) | Release notes for 0.1.0-beta.3. | release note (protected path) | 2026-10-03 |
 | [Retinue 0.1.0-beta.30](releases/0.1.0-beta.30.md) | Release notes for 0.1.0-beta.30. | release note (protected path) | 2026-10-17 |
 | [Retinue 0.1.0-beta.31](releases/0.1.0-beta.31.md) | Release notes for 0.1.0-beta.31. | release note (protected path) | 2026-10-17 |
 | [Retinue 0.1.0-beta.32](releases/0.1.0-beta.32.md) | Release notes for 0.1.0-beta.32. | release note (protected path) | 2026-10-18 |
@@ -217,12 +231,49 @@ One note per release. The app reads these files at build time, so they keep thei
 | [Retinue 0.1.0-beta.34](releases/0.1.0-beta.34.md) | Release notes for 0.1.0-beta.34. | release note (protected path) | 2026-10-18 |
 | [Retinue 0.1.0-beta.35](releases/0.1.0-beta.35.md) | Release notes for 0.1.0-beta.35. | release note (protected path) | 2026-10-19 |
 | [Retinue 0.1.0-beta.36](releases/0.1.0-beta.36.md) | Release notes for 0.1.0-beta.36. | release note (protected path) | 2026-10-19 |
-| [Retinue 0.1.0-beta.4](releases/0.1.0-beta.4.md) | Release notes for 0.1.0-beta.4. | release note (protected path) | 2026-10-04 |
-| [Retinue 0.1.0-beta.5](releases/0.1.0-beta.5.md) | Release notes for 0.1.0-beta.5. | release note (protected path) | 2026-10-04 |
-| [Retinue 0.1.0-beta.6](releases/0.1.0-beta.6.md) | Release notes for 0.1.0-beta.6. | release note (protected path) | 2026-10-04 |
-| [Retinue 0.1.0-beta.7](releases/0.1.0-beta.7.md) | Release notes for 0.1.0-beta.7. | release note (protected path) | 2026-10-06 |
-| [Retinue 0.1.0-beta.8](releases/0.1.0-beta.8.md) | Release notes for 0.1.0-beta.8. | release note (protected path) | 2026-10-06 |
-| [Retinue 0.1.0-beta.9](releases/0.1.0-beta.9.md) | Release notes for 0.1.0-beta.9. | release note (protected path) | 2026-10-06 |
+| [Retinue 0.1.0-beta.37](releases/0.1.0-beta.37.md) | Release notes for 0.1.0-beta.37. | release note (protected path) | 2026-10-24 |
+| [Retinue 0.1.0-beta.38](releases/0.1.0-beta.38.md) | Release notes for 0.1.0-beta.38. | release note (protected path) | 2026-10-25 |
+| [Retinue 0.1.0-beta.39](releases/0.1.0-beta.39.md) | Release notes for 0.1.0-beta.39. | release note (protected path) | 2026-10-28 |
+| [Retinue 0.1.0-beta.40](releases/0.1.0-beta.40.md) | Release notes for 0.1.0-beta.40. | release note (protected path) | 2026-10-28 |
+| [Retinue 0.1.0-beta.41](releases/0.1.0-beta.41.md) | Release notes for 0.1.0-beta.41. | release note (protected path) | 2026-10-29 |
+| [Retinue 0.1.0-beta.42](releases/0.1.0-beta.42.md) | Release notes for 0.1.0-beta.42. | release note (protected path) | 2026-10-30 |
+| [Retinue 0.1.0-beta.43](releases/0.1.0-beta.43.md) | Release notes for 0.1.0-beta.43. | release note (protected path) | 2026-10-30 |
+| [Retinue 0.1.0-beta.44](releases/0.1.0-beta.44.md) | Release notes for 0.1.0-beta.44. | release note (protected path) | 2026-10-31 |
+| [Retinue 0.1.0-beta.45](releases/0.1.0-beta.45.md) | Release notes for 0.1.0-beta.45. | release note (protected path) | 2026-10-31 |
+| [Retinue 0.1.0-beta.46](releases/0.1.0-beta.46.md) | Release notes for 0.1.0-beta.46. | release note (protected path) | 2026-10-31 |
+| [Retinue 0.1.0-beta.47](releases/0.1.0-beta.47.md) | Release notes for 0.1.0-beta.47. | release note (protected path) | 2026-11-01 |
+| [Retinue 0.1.0-beta.48](releases/0.1.0-beta.48.md) | Release notes for 0.1.0-beta.48. | release note (protected path) | 2026-11-01 |
+| [Retinue 0.1.0-beta.49](releases/0.1.0-beta.49.md) | Release notes for 0.1.0-beta.49. | release note (protected path) | 2026-11-02 |
+| [Retinue 0.1.0-beta.50](releases/0.1.0-beta.50.md) | Release notes for 0.1.0-beta.50. | release note (protected path) | 2026-11-03 |
+| [Retinue 0.1.0-beta.51](releases/0.1.0-beta.51.md) | Release notes for 0.1.0-beta.51. | release note (protected path) | 2026-11-10 |
+| [Retinue 0.1.0-beta.52](releases/0.1.0-beta.52.md) | Release notes for 0.1.0-beta.52. | release note (protected path) | 2026-11-10 |
+| [Retinue 0.2.0-beta.1](releases/0.2.0-beta.1.md) | Release notes for 0.2.0-beta.1. | release note (protected path) | 2026-11-13 |
+| [Retinue 0.2.0-beta.2](releases/0.2.0-beta.2.md) | Release notes for 0.2.0-beta.2. | release note (protected path) | 2026-11-13 |
+| [Retinue 0.2.0-beta.3](releases/0.2.0-beta.3.md) | Release notes for 0.2.0-beta.3. | release note (protected path) | 2026-11-13 |
+| [Retinue 0.2.0-beta.4](releases/0.2.0-beta.4.md) | Release notes for 0.2.0-beta.4. | release note (protected path) | 2026-11-14 |
+| [Retinue 0.2.0-beta.5](releases/0.2.0-beta.5.md) | Release notes for 0.2.0-beta.5. | release note (protected path) | 2026-11-18 |
+| [Retinue 0.2.0-beta.6](releases/0.2.0-beta.6.md) | Release notes for 0.2.0-beta.6. | release note (protected path) | 2026-11-22 |
+| [Retinue 0.2.0-beta.7](releases/0.2.0-beta.7.md) | Release notes for 0.2.0-beta.7. | release note (protected path) | 2026-11-22 |
+| [Retinue 0.2.0-beta.8](releases/0.2.0-beta.8.md) | Release notes for 0.2.0-beta.8. | release note (protected path) | 2026-11-22 |
+| [Retinue 0.2.0-beta.9](releases/0.2.0-beta.9.md) | Release notes for 0.2.0-beta.9. | release note (protected path) | 2026-11-22 |
+| [Retinue 0.2.0-beta.10](releases/0.2.0-beta.10.md) | Release notes for 0.2.0-beta.10. | release note (protected path) | 2026-11-22 |
+| [Retinue 0.2.0-beta.11](releases/0.2.0-beta.11.md) | Release notes for 0.2.0-beta.11. | release note (protected path) | 2026-11-23 |
+| [Retinue 0.2.0-beta.12](releases/0.2.0-beta.12.md) | Release notes for 0.2.0-beta.12. | release note (protected path) | 2026-11-24 |
+| [Retinue 0.2.0-beta.13](releases/0.2.0-beta.13.md) | Release notes for 0.2.0-beta.13. | release note (protected path) | 2026-11-24 |
+| [Retinue 0.2.0-beta.14](releases/0.2.0-beta.14.md) | Release notes for 0.2.0-beta.14. | release note (protected path) | 2026-11-25 |
+| [Retinue 0.2.0-beta.15](releases/0.2.0-beta.15.md) | Release notes for 0.2.0-beta.15. | release note (protected path) | 2026-11-28 |
+| [Retinue 0.2.0-beta.16](releases/0.2.0-beta.16.md) | Release notes for 0.2.0-beta.16. | release note (protected path) | 2026-11-29 |
+| [Retinue 0.2.0-beta.17](releases/0.2.0-beta.17.md) | Release notes for 0.2.0-beta.17. | release note (protected path) | 2026-11-30 |
+| [Retinue 0.2.0-beta.18](releases/0.2.0-beta.18.md) | Release notes for 0.2.0-beta.18. | release note (protected path) | 2026-11-30 |
+| [Retinue 0.2.0-beta.19](releases/0.2.0-beta.19.md) | Release notes for 0.2.0-beta.19. | release note (protected path) | 2026-12-01 |
+| [Retinue 0.2.0-beta.20](releases/0.2.0-beta.20.md) | Release notes for 0.2.0-beta.20. | release note (protected path) | 2026-12-02 |
+| [Retinue 0.2.0-beta.21](releases/0.2.0-beta.21.md) | Release notes for 0.2.0-beta.21. | release note (protected path) | 2026-12-04 |
+| [Retinue 0.2.0-beta.22](releases/0.2.0-beta.22.md) | Release notes for 0.2.0-beta.22. | release note (protected path) | 2026-12-13 |
+| [Retinue 0.2.0-beta.23](releases/0.2.0-beta.23.md) | Release notes for 0.2.0-beta.23. | release note (protected path) | 2026-12-13 |
+| [Retinue 0.2.0-beta.24](releases/0.2.0-beta.24.md) | Release notes for 0.2.0-beta.24. | release note (protected path) | 2026-12-14 |
+| [Retinue 0.2.0-beta.25](releases/0.2.0-beta.25.md) | Release notes for 0.2.0-beta.25. | release note (protected path) | 2026-12-14 |
+| [Retinue 0.3.0](releases/0.3.0.md) | Release notes for 0.3.0. | release note (protected path) | 2026-12-15 |
+| [Retinue 0.3.1](releases/0.3.1.md) | Release notes for 0.3.1. | release note (protected path) | 2026-12-16 |
 
 ## History
 
@@ -306,7 +357,7 @@ Dated records of the work. Each FIX wave has its own folder with its specs, brie
 
 | Document | What it is | Status | Last updated |
 | --- | --- | --- | --- |
-| [FIX12 report — the characters are "bots" in Retinue and "blobs" in Stone](history/fix-12/report.md) | Report on FIX12: the characters are "bots" in Retinue and "blobs" in Stone. | historical | 2026-10-15 |
+| [FIX12 report, the characters are "bots" in Retinue and "blobs" in Stone](history/fix-12/report.md) | Report on FIX12: the characters are "bots" in Retinue and "blobs" in Stone. | historical | 2026-10-15 |
 | [FIX12: the characters are "bots" in Retinue and "blobs" in Stone](history/fix-12/vocabulary-spec.md) | Spec for FIX12: the characters are "bots" in Retinue and "blobs" in Stone. | historical | 2026-10-15 |
 
 ### FIX13: UI preferences and polish
@@ -377,7 +428,7 @@ Dated records of the work. Each FIX wave has its own folder with its specs, brie
 | Document | What it is | Status | Last updated |
 | --- | --- | --- | --- |
 | [FIX22: bot page, second batch (instructions, folders, permissions, memory, details, templates)](history/fix-22/bot-page-b-spec.md) | Spec for FIX22: the bot page, second batch (instructions, folders, permissions, memory, details). | historical | 2026-10-15 |
-| [FIX22 report — bot page, second batch](history/fix-22/report.md) | Report on FIX22: the bot page, second batch. | historical | 2026-10-15 |
+| [FIX22 report, bot page, second batch](history/fix-22/report.md) | Report on FIX22: the bot page, second batch. | historical | 2026-10-15 |
 
 ### FIX23: Remote entry points
 
@@ -410,9 +461,9 @@ Dated records of the work. Each FIX wave has its own folder with its specs, brie
 
 | Document | What it is | Status | Last updated |
 | --- | --- | --- | --- |
-| [FIX28 part 1 (WP1): model catalog cache — implementation report](history/fix-28/catalog-report.md) | Implementation report for FIX28 part 1 (WP1): the model catalog cache. | historical | 2026-10-16 |
+| [FIX28 part 1 (WP1): model catalog cache, implementation report](history/fix-28/catalog-report.md) | Implementation report for FIX28 part 1 (WP1): the model catalog cache. | historical | 2026-10-16 |
 | [FIX28 part 1 (WP1): a model catalog cache that never makes the user wait](history/fix-28/catalog-spec.md) | Spec for FIX28 part 1 (WP1): a model catalog cache that never makes the user wait. | historical | 2026-10-16 |
-| [FIX28 part 2 (WP2): sending never blocks, and conversations warm up early — implementation report](history/fix-28/send-report.md) | Implementation report for FIX28 part 2 (WP2): sending and conversation warm-up. | historical | 2026-10-16 |
+| [FIX28 part 2 (WP2): sending never blocks, and conversations warm up early, implementation report](history/fix-28/send-report.md) | Implementation report for FIX28 part 2 (WP2): sending and conversation warm-up. | historical | 2026-10-16 |
 | [FIX28 part 2 (WP2): sending never blocks, and conversations warm up early](history/fix-28/send-spec.md) | Spec for FIX28 part 2 (WP2): sending never blocks, and conversations warm up early. | historical | 2026-10-16 |
 
 ### FIX29: Remote gateway and PWA
@@ -420,35 +471,35 @@ Dated records of the work. Each FIX wave has its own folder with its specs, brie
 | Document | What it is | Status | Last updated |
 | --- | --- | --- | --- |
 | [FIX29 (WP6a): one remote policy for Rust and TypeScript](history/fix-29/wp6a-policy-spec.md) | Spec for FIX29 (WP6a): one remote policy for Rust and TypeScript. | historical | 2026-10-17 |
-| [FIX29 (WP6a): one remote policy for Rust and TypeScript — implementation report](history/fix-29/wp6a-report.md) | Implementation report for FIX29 (WP6a): one remote policy for Rust and TypeScript. | historical | 2026-10-17 |
+| [FIX29 (WP6a): one remote policy for Rust and TypeScript, implementation report](history/fix-29/wp6a-report.md) | Implementation report for FIX29 (WP6a): one remote policy for Rust and TypeScript. | historical | 2026-10-17 |
 | [FIX29 (WP6b): the remote gateway in `retinued` over Tailscale](history/fix-29/wp6b-gateway-spec.md) | Spec for FIX29 (WP6b): the remote gateway in the daemon over Tailscale. | historical | 2026-10-17 |
-| [FIX29 WP6b — the remote gateway in `retinued` over Tailscale](history/fix-29/wp6b-report.md) | Report on FIX29 WP6b: the remote gateway in the daemon over Tailscale. | historical | 2026-10-17 |
+| [FIX29 WP6b, the remote gateway in `retinued` over Tailscale](history/fix-29/wp6b-report.md) | Report on FIX29 WP6b: the remote gateway in the daemon over Tailscale. | historical | 2026-10-17 |
 | [FIX29 (WP6c): the remote PWA build, transport and service worker](history/fix-29/wp6c-pwa-spec.md) | Spec for FIX29 (WP6c): the remote PWA build, transport and service worker. | historical | 2026-10-17 |
 | [FIX29 (WP6c) report: the remote PWA build, transport and service worker](history/fix-29/wp6c-report.md) | Report on FIX29 (WP6c): the remote PWA build, transport and service worker. | historical | 2026-10-17 |
 | [FIX29 (WP6c-1): the desktop crate builds before the remote app exists](history/fix-29/wp6c1-build-spec.md) | Spec for FIX29 (WP6c-1): the desktop crate builds before the remote app exists. | historical | 2026-10-17 |
 | [FIX29 (WP6c-1) report: the desktop crate builds before the remote app exists](history/fix-29/wp6c1-report.md) | Report on FIX29 (WP6c-1): the desktop crate builds before the remote app exists. | historical | 2026-10-17 |
 | [FIX29 (WP6d): align the remote UI contract, hook and simulator with the Tailscale design](history/fix-29/wp6d-contract-spec.md) | Spec for FIX29 (WP6d): aligning the remote UI contract, hook and simulator with the Tailscale design. | historical | 2026-10-17 |
-| [FIX29 WP6d report — the remote UI contract, hook and simulator on the Tailscale design](history/fix-29/wp6d-report.md) | Report on FIX29 WP6d: the remote UI contract, hook and simulator. | historical | 2026-10-17 |
+| [FIX29 WP6d report, the remote UI contract, hook and simulator on the Tailscale design](history/fix-29/wp6d-report.md) | Report on FIX29 WP6d: the remote UI contract, hook and simulator. | historical | 2026-10-17 |
 
 ### FIX31: Backup and restore
 
 | Document | What it is | Status | Last updated |
 | --- | --- | --- | --- |
-| [FIX31 (WP5) — back up and restore bots, memory, skills, automations and settings](history/fix-31/backup-report.md) | Report on FIX31 (WP5): backup and restore. | historical | 2026-10-17 |
+| [FIX31 (WP5), back up and restore bots, memory, skills, automations and settings](history/fix-31/backup-report.md) | Report on FIX31 (WP5): backup and restore. | historical | 2026-10-17 |
 | [FIX31 (WP5): back up and restore bots, memory, skills, automations and settings](history/fix-31/backup-spec.md) | Spec for FIX31 (WP5): backing up and restoring bots, memory, skills, automations and settings. | historical | 2026-10-16 |
 
 ### FIX32: Shared skills pool
 
 | Document | What it is | Status | Last updated |
 | --- | --- | --- | --- |
-| [FIX32 (WP4) — one shared pool of skills for every bot](history/fix-32/skills-report.md) | Report on FIX32 (WP4): the shared skills pool. | historical | 2026-10-16 |
+| [FIX32 (WP4), one shared pool of skills for every bot](history/fix-32/skills-report.md) | Report on FIX32 (WP4): the shared skills pool. | historical | 2026-10-16 |
 | [FIX32 (WP4): one shared pool of skills for every bot](history/fix-32/skills-spec.md) | Spec for FIX32 (WP4): one shared pool of skills for every bot. | historical | 2026-10-16 |
 
 ### FIX33: Small backend items
 
 | Document | What it is | Status | Last updated |
 | --- | --- | --- | --- |
-| [FIX33 (WP7) report — small backend items from the owner review](history/fix-33/report.md) | Report on FIX33 (WP7): small backend items from the owner review. | historical | 2026-10-16 |
+| [FIX33 (WP7) report, small backend items from the owner review](history/fix-33/report.md) | Report on FIX33 (WP7): small backend items from the owner review. | historical | 2026-10-16 |
 | [FIX33 (WP7): small backend items from the owner review](history/fix-33/small-backend-spec.md) | Spec for FIX33 (WP7): small backend items from the owner review. | historical | 2026-10-16 |
 
 ### FIX34: Remote web app, fresh session, CLI sign-in
@@ -456,22 +507,22 @@ Dated records of the work. Each FIX wave has its own folder with its specs, brie
 | Document | What it is | Status | Last updated |
 | --- | --- | --- | --- |
 | [FIX34 A1: the remote web app loads ("Retinue Remote is not installed")](history/fix-34/a1-remote-web-spec.md) | Spec for FIX34 A1: the remote web app loads instead of reporting that Retinue Remote is not installed. | historical | 2026-10-17 |
-| [FIX34 A1 report — the remote web app loads](history/fix-34/a1-report.md) | Report on FIX34 A1: the remote web app loads. | historical | 2026-10-17 |
+| [FIX34 A1 report, the remote web app loads](history/fix-34/a1-report.md) | Report on FIX34 A1: the remote web app loads. | historical | 2026-10-17 |
 | [FIX34 A2: "Started a fresh session" must not repeat in existing conversations](history/fix-34/a2-fresh-session-spec.md) | Spec for FIX34 A2: the fresh-session notice must not repeat in existing conversations. | historical | 2026-10-17 |
 | [FIX34 A2: fresh-session notice on existing conversations](history/fix-34/a2-report.md) | Report on FIX34 A2: the fresh-session notice on existing conversations. | historical | 2026-10-17 |
 | [FIX34 A5 follow-up: terminal launch quoting](history/fix-34/a5-followup.md) | Follow-up note for FIX34 A5: terminal launch quoting. | historical | 2026-10-17 |
-| [FIX34 A5 — an expired CLI sign-in is detected, flagged and fixable from the app](history/fix-34/a5-report.md) | Report on FIX34 A5: an expired CLI sign-in is detected, flagged and fixable from the app. | historical | 2026-10-17 |
+| [FIX34 A5, an expired CLI sign-in is detected, flagged and fixable from the app](history/fix-34/a5-report.md) | Report on FIX34 A5: an expired CLI sign-in is detected, flagged and fixable from the app. | historical | 2026-10-17 |
 | [FIX34 A5: expired CLI sign-in is detected, flagged and fixable from the app](history/fix-34/a5-sign-in-spec.md) | Spec for FIX34 A5: detecting and fixing an expired CLI sign-in from the app. | historical | 2026-10-17 |
 
 ### FIX35: Native Remote
 
 | Document | What it is | Status | Last updated |
 | --- | --- | --- | --- |
-| [FIX35 C1: Native Remote — a TLS listener on the public port with password sign-in](history/fix-35/c1-native-remote-spec.md) | Spec for FIX35 C1: Native Remote, a TLS listener on the public port with password sign-in. | historical | 2026-10-17 |
-| [FIX35 C1 — Native Remote: a TLS listener on the public port with password sign-in](history/fix-35/c1-report.md) | Report on FIX35 C1: Native Remote. | historical | 2026-10-17 |
-| [FIX35 C2: Native Remote connectivity — UPnP, firewall, CGNAT, external IP, self-test](history/fix-35/c2-connectivity-spec.md) | Spec for FIX35 C2: Native Remote connectivity (UPnP, firewall, CGNAT, external IP and self-test). | historical | 2026-10-17 |
+| [FIX35 C1: Native Remote, a TLS listener on the public port with password sign-in](history/fix-35/c1-native-remote-spec.md) | Spec for FIX35 C1: Native Remote, a TLS listener on the public port with password sign-in. | historical | 2026-10-17 |
+| [FIX35 C1, Native Remote: a TLS listener on the public port with password sign-in](history/fix-35/c1-report.md) | Report on FIX35 C1: Native Remote. | historical | 2026-10-17 |
+| [FIX35 C2: Native Remote connectivity, UPnP, firewall, CGNAT, external IP, self-test](history/fix-35/c2-connectivity-spec.md) | Spec for FIX35 C2: Native Remote connectivity (UPnP, firewall, CGNAT, external IP and self-test). | historical | 2026-10-17 |
 | [FIX35 C2: finish up](history/fix-35/c2-finish.md) | Follow-up note for FIX35 C2: finishing up. | historical | 2026-10-17 |
-| [FIX35 C2 — Native Remote connectivity: UPnP mapping, firewall, external IP, CGNAT, self-test](history/fix-35/c2-report.md) | Report on FIX35 C2: Native Remote connectivity. | historical | 2026-10-17 |
+| [FIX35 C2, Native Remote connectivity: UPnP mapping, firewall, external IP, CGNAT, self-test](history/fix-35/c2-report.md) | Report on FIX35 C2: Native Remote connectivity. | historical | 2026-10-17 |
 | [FIX35 follow-up: firewall rule name and the phone's sign-in call](history/fix-35/c3-followup.md) | Follow-up note for FIX35: the firewall rule name and the phone's sign-in call. | historical | 2026-10-17 |
 | [FIX35 follow-up: tests must not bind all interfaces](history/fix-35/c4-test-bind.md) | Follow-up note for FIX35: tests must not bind all interfaces. | historical | 2026-10-17 |
 | [FIX35 follow-up: no console flashes, one UAC prompt](history/fix-35/c5-windows.md) | Follow-up note for FIX35: no console flashes and one UAC prompt. | historical | 2026-10-17 |
@@ -482,12 +533,12 @@ Dated records of the work. Each FIX wave has its own folder with its specs, brie
 | Document | What it is | Status | Last updated |
 | --- | --- | --- | --- |
 | [FIX36 D1 follow-up: old databases must still migrate](history/fix-36/d1-followup.md) | Follow-up note for FIX36 D1: old databases must still migrate. | historical | 2026-10-17 |
-| [FIX36 D1: the Manager — a permanent, global bot that replaces the team leader](history/fix-36/d1-manager-spec.md) | Spec for FIX36 D1: the Manager, a permanent global bot that replaces the team leader. | historical | 2026-10-17 |
-| [FIX36 D1 — the Manager (lane report)](history/fix-36/d1-report.md) | Lane report for FIX36 D1: the Manager. | historical | 2026-10-17 |
-| [FIX36 D2: the Manager proposes, the owner approves — projects, bots, tasks, and questions](history/fix-36/d2-proposals-spec.md) | Spec for FIX36 D2: the Manager proposes and the owner approves (projects, bots, tasks and questions). | historical | 2026-10-17 |
-| [FIX36 D2 — the Manager proposes, the owner approves (lane report)](history/fix-36/d2-report.md) | Lane report for FIX36 D2: the Manager proposes and the owner approves. | historical | 2026-10-17 |
-| [FIX36 D3: what the Manager knows outlives its model — profile, playbook, handover](history/fix-36/d3-knowledge-spec.md) | Spec for FIX36 D3: what the Manager knows outlives its model (profile, playbook, handover). | historical | 2026-10-17 |
-| [FIX36 D3 — what the Manager knows outlives its model (lane report)](history/fix-36/d3-report.md) | Lane report for FIX36 D3: what the Manager knows outlives its model. | historical | 2026-10-17 |
+| [FIX36 D1: the Manager, a permanent, global bot that replaces the team leader](history/fix-36/d1-manager-spec.md) | Spec for FIX36 D1: the Manager, a permanent global bot that replaces the team leader. | historical | 2026-10-17 |
+| [FIX36 D1, the Manager (lane report)](history/fix-36/d1-report.md) | Lane report for FIX36 D1: the Manager. | historical | 2026-10-17 |
+| [FIX36 D2: the Manager proposes, the owner approves, projects, bots, tasks, and questions](history/fix-36/d2-proposals-spec.md) | Spec for FIX36 D2: the Manager proposes and the owner approves (projects, bots, tasks and questions). | historical | 2026-10-17 |
+| [FIX36 D2, the Manager proposes, the owner approves (lane report)](history/fix-36/d2-report.md) | Lane report for FIX36 D2: the Manager proposes and the owner approves. | historical | 2026-10-17 |
+| [FIX36 D3: what the Manager knows outlives its model, profile, playbook, handover](history/fix-36/d3-knowledge-spec.md) | Spec for FIX36 D3: what the Manager knows outlives its model (profile, playbook, handover). | historical | 2026-10-17 |
+| [FIX36 D3, what the Manager knows outlives its model (lane report)](history/fix-36/d3-report.md) | Lane report for FIX36 D3: what the Manager knows outlives its model. | historical | 2026-10-17 |
 
 ### FIX37: Remote, resume, UI polish, slash commands, updates
 
@@ -495,14 +546,14 @@ Dated records of the work. Each FIX wave has its own folder with its specs, brie
 | --- | --- | --- | --- |
 | [FIX37 G1: the phone page downloads instead of opening; Claude fails after signing in again](history/fix-37/g1-remote-and-resume-spec.md) | Spec for FIX37 G1: the phone page downloads instead of opening, and a Claude resume fails after sign-in. | historical | 2026-10-18 |
 | [FIX37 G1 report: the Remote page downloads; a Claude resume that never initializes](history/fix-37/g1-report.md) | Report on FIX37 G1: the Remote page downloads, and a Claude resume that never initialises. | historical | 2026-10-18 |
-| [FIX37 G2 — sidebar logos, clipped tooltips, clipped badge shadow](history/fix-37/g2-report.md) | Report on FIX37 G2: sidebar logos, clipped tooltips and clipped badge shadow. | historical | 2026-10-18 |
+| [FIX37 G2, sidebar logos, clipped tooltips, clipped badge shadow](history/fix-37/g2-report.md) | Report on FIX37 G2: sidebar logos, clipped tooltips and clipped badge shadow. | historical | 2026-10-18 |
 | [FIX37 G2: sidebar logos, clipped tooltips, clipped badge shadow](history/fix-37/g2-ui-polish-spec.md) | Spec for FIX37 G2: sidebar logos, clipped tooltips and a clipped badge shadow. | historical | 2026-10-18 |
-| [FIX37 G3 — selection after a delete or archive](history/fix-37/g3-report.md) | Report on FIX37 G3: selection after a delete or archive. | historical | 2026-10-18 |
+| [FIX37 G3, selection after a delete or archive](history/fix-37/g3-report.md) | Report on FIX37 G3: selection after a delete or archive. | historical | 2026-10-18 |
 | [FIX37 G3: the app jumps between bots by itself after a delete or archive](history/fix-37/g3-selection-spec.md) | Spec for FIX37 G3: the app jumps between bots after a delete or archive. | historical | 2026-10-18 |
-| [FIX37 G4 — slash commands in the composer (lane report)](history/fix-37/g4-report.md) | Lane report for FIX37 G4: slash commands in the composer. | historical | 2026-10-18 |
+| [FIX37 G4, slash commands in the composer (lane report)](history/fix-37/g4-report.md) | Lane report for FIX37 G4: slash commands in the composer. | historical | 2026-10-18 |
 | [FIX37 G4: slash commands in the composer (skills, actions, Manager commands)](history/fix-37/g4-slash-commands-spec.md) | Spec for FIX37 G4: slash commands in the composer (skills, actions and Manager commands). | historical | 2026-10-18 |
 | [FIX37 G5: automatic updates with a "Downloading" / "Restart to update" badge](history/fix-37/g5-auto-update-spec.md) | Spec for FIX37 G5: automatic updates with a Downloading and Restart to update badge. | historical | 2026-10-18 |
-| [FIX37 G5 — automatic updates with a "Downloading" / "Restart to update" badge](history/fix-37/g5-report.md) | Report on FIX37 G5: automatic updates with a Downloading and Restart to update badge. | historical | 2026-10-18 |
+| [FIX37 G5, automatic updates with a "Downloading" / "Restart to update" badge](history/fix-37/g5-report.md) | Report on FIX37 G5: automatic updates with a Downloading and Restart to update badge. | historical | 2026-10-18 |
 | [FIX37 G6: the browser preview breaks on the new update exports](history/fix-37/g6-preview-parity-spec.md) | Spec for FIX37 G6: the browser preview breaks on the new update exports. | historical | 2026-10-18 |
 | [FIX37 G6 report: browser preview parity with the update exports](history/fix-37/g6-report.md) | Report on FIX37 G6: browser preview parity with the update exports. | historical | 2026-10-18 |
 
@@ -510,11 +561,11 @@ Dated records of the work. Each FIX wave has its own folder with its specs, brie
 
 | Document | What it is | Status | Last updated |
 | --- | --- | --- | --- |
-| [FIX38 H1: Remote pairing never completes (Tailscale and Direct) — dig deep](history/fix-38/h1-remote-pairing-spec.md) | Spec for FIX38 H1: Remote pairing never completes over Tailscale or Direct. | historical | 2026-10-18 |
-| [FIX38 H1 — Remote pairing never completes (Tailscale and Direct)](history/fix-38/h1-report.md) | Report on FIX38 H1: Remote pairing never completes (Tailscale and Direct). | historical | 2026-10-18 |
-| [FIX38 H2: clicking a bot with no conversation flashes, jumps to another bot, and saves a conversation named after the bot — dig deep](history/fix-38/h2-empty-conversation-spec.md) | Spec for FIX38 H2: clicking a bot with no conversation flashes, jumps and saves a conversation. | historical | 2026-10-18 |
-| [FIX38 H2 — clicking a bot with no conversation](history/fix-38/h2-report.md) | Report on FIX38 H2: clicking a bot with no conversation. | historical | 2026-10-18 |
-| [FIX38 H3 — broken branch lines in the Conversations column (classic look)](history/fix-38/h3-report.md) | Report on FIX38 H3: broken branch lines in the Conversations column (classic look). | historical | 2026-10-18 |
+| [FIX38 H1: Remote pairing never completes (Tailscale and Direct), dig deep](history/fix-38/h1-remote-pairing-spec.md) | Spec for FIX38 H1: Remote pairing never completes over Tailscale or Direct. | historical | 2026-10-18 |
+| [FIX38 H1, Remote pairing never completes (Tailscale and Direct)](history/fix-38/h1-report.md) | Report on FIX38 H1: Remote pairing never completes (Tailscale and Direct). | historical | 2026-10-18 |
+| [FIX38 H2: clicking a bot with no conversation flashes, jumps to another bot, and saves a conversation named after the bot, dig deep](history/fix-38/h2-empty-conversation-spec.md) | Spec for FIX38 H2: clicking a bot with no conversation flashes, jumps and saves a conversation. | historical | 2026-10-18 |
+| [FIX38 H2, clicking a bot with no conversation](history/fix-38/h2-report.md) | Report on FIX38 H2: clicking a bot with no conversation. | historical | 2026-10-18 |
+| [FIX38 H3, broken branch lines in the Conversations column (classic look)](history/fix-38/h3-report.md) | Report on FIX38 H3: broken branch lines in the Conversations column (classic look). | historical | 2026-10-18 |
 | [FIX38 H3: broken branch lines in the Conversations column (classic look)](history/fix-38/h3-tree-lines-spec.md) | Spec for FIX38 H3: broken branch lines in the Conversations column (classic look). | historical | 2026-10-18 |
 
 ### FIX39: Four-model pipeline, backend and UI items
@@ -530,35 +581,35 @@ Dated records of the work. Each FIX wave has its own folder with its specs, brie
 | [FIX39 implementation brief (GPT Sol 6.1)](history/fix-39/implement-brief.md) | Brief for FIX39 implementation (GPT Sol 6.1). | historical | 2026-10-18 |
 | [FIX39 P1 audit (Claude Sonnet 5.5)](history/fix-39/p1-audit.md) | Audit of FIX39 package P1 by Claude Sonnet 5.5. | historical | 2026-10-18 |
 | [FIX39 P1 implementation report](history/fix-39/p1-report.md) | Implementation report for FIX39 package P1 (usage dialog, effort picker, search, update banner and more). | historical | 2026-10-18 |
-| [FIX39 P10 audit — worktrees for parallel code tasks](history/fix-39/p10-audit.md) | Audit of FIX39 package P10: worktrees for parallel code tasks. | historical | 2026-10-18 |
-| [FIX39 P10 report — worktrees for parallel code tasks](history/fix-39/p10-report.md) | Report for FIX39 package P10: worktrees for parallel code tasks. | historical | 2026-10-18 |
-| [FIX39 P11 audit — reliability tests against the real CLIs](history/fix-39/p11-audit.md) | Audit of FIX39 package P11: reliability tests against the real CLIs. | historical | 2026-10-18 |
-| [FIX39 P11 report — reliability tests against the real CLIs](history/fix-39/p11-report.md) | Report for FIX39 package P11: reliability tests against the real CLIs. | historical | 2026-10-18 |
-| [FIX39 P12 audit — local diagnostics](history/fix-39/p12-audit.md) | Audit of FIX39 package P12: local diagnostics. | historical | 2026-10-18 |
-| [FIX39 P12 report — local diagnostics](history/fix-39/p12-report.md) | Report for FIX39 package P12: local diagnostics. | historical | 2026-10-18 |
+| [FIX39 P10 audit, worktrees for parallel code tasks](history/fix-39/p10-audit.md) | Audit of FIX39 package P10: worktrees for parallel code tasks. | historical | 2026-10-18 |
+| [FIX39 P10 report, worktrees for parallel code tasks](history/fix-39/p10-report.md) | Report for FIX39 package P10: worktrees for parallel code tasks. | historical | 2026-10-18 |
+| [FIX39 P11 audit, reliability tests against the real CLIs](history/fix-39/p11-audit.md) | Audit of FIX39 package P11: reliability tests against the real CLIs. | historical | 2026-10-18 |
+| [FIX39 P11 report, reliability tests against the real CLIs](history/fix-39/p11-report.md) | Report for FIX39 package P11: reliability tests against the real CLIs. | historical | 2026-10-18 |
+| [FIX39 P12 audit, local diagnostics](history/fix-39/p12-audit.md) | Audit of FIX39 package P12: local diagnostics. | historical | 2026-10-18 |
+| [FIX39 P12 report, local diagnostics](history/fix-39/p12-report.md) | Report for FIX39 package P12: local diagnostics. | historical | 2026-10-18 |
 | [FIX39 P13 audit (Claude Sonnet 5.5)](history/fix-39/p13-audit.md) | Audit of FIX39 package P13 by Claude Sonnet 5.5. | historical | 2026-10-18 |
-| [FIX39 P13 report — fixes found by the real-CLI tests](history/fix-39/p13-report.md) | Report for FIX39 package P13: fixes found by the real-CLI tests. | historical | 2026-10-18 |
+| [FIX39 P13 report, fixes found by the real-CLI tests](history/fix-39/p13-report.md) | Report for FIX39 package P13: fixes found by the real-CLI tests. | historical | 2026-10-18 |
 | [FIX39 P2 audit (Claude Sonnet 5.5)](history/fix-39/p2-audit.md) | Audit of FIX39 package P2 by Claude Sonnet 5.5. | historical | 2026-10-18 |
 | [FIX39 P2 implementation report](history/fix-39/p2-report.md) | Implementation report for FIX39 package P2 (readable activity and shape validation). | historical | 2026-10-18 |
 | [FIX39 P3 audit (Claude Sonnet 5.5)](history/fix-39/p3-audit.md) | Audit of FIX39 package P3 by Claude Sonnet 5.5. | historical | 2026-10-18 |
-| [FIX39 P3 report — Remote and native shell (items 23, 24, 10)](history/fix-39/p3-report.md) | Report for FIX39 package P3: Remote and native shell (items 23, 24 and 10). | historical | 2026-10-18 |
+| [FIX39 P3 report, Remote and native shell (items 23, 24, 10)](history/fix-39/p3-report.md) | Report for FIX39 package P3: Remote and native shell (items 23, 24 and 10). | historical | 2026-10-18 |
 | [FIX39 P4 audit (Claude Sonnet 5.5)](history/fix-39/p4-audit.md) | Audit of FIX39 package P4 by Claude Sonnet 5.5. | historical | 2026-10-18 |
 | [FIX39 P4 implementation report](history/fix-39/p4-report.md) | Implementation report for FIX39 package P4: symmetrical shapes, shape-preserving Shuffle and migration. | historical | 2026-10-18 |
 | [FIX39 P5 audit (Claude Sonnet 5.5)](history/fix-39/p5-audit.md) | Audit of FIX39 package P5 by Claude Sonnet 5.5. | historical | 2026-10-18 |
-| [FIX39 P5 — per-bot settings, permissions, lock, Experimental tab](history/fix-39/p5-report.md) | Report for FIX39 package P5: per-bot settings, permissions, lock and the Experimental tab. | historical | 2026-10-18 |
+| [FIX39 P5, per-bot settings, permissions, lock, Experimental tab](history/fix-39/p5-report.md) | Report for FIX39 package P5: per-bot settings, permissions, lock and the Experimental tab. | historical | 2026-10-18 |
 | [FIX39 P6 audit (Claude Sonnet 5.5)](history/fix-39/p6-audit.md) | Audit of FIX39 package P6 by Claude Sonnet 5.5. | historical | 2026-10-18 |
-| [FIX39 package P6 — orchestration: parallel conversations, context recovery, tags](history/fix-39/p6-report.md) | Report for FIX39 package P6: parallel conversations, context recovery and tags. | historical | 2026-10-18 |
+| [FIX39 package P6, orchestration: parallel conversations, context recovery, tags](history/fix-39/p6-report.md) | Report for FIX39 package P6: parallel conversations, context recovery and tags. | historical | 2026-10-18 |
 | [FIX39 P7 implementation audit (Claude Sonnet 5.5)](history/fix-39/p7-audit.md) | Implementation audit of FIX39 package P7 by Claude Sonnet 5.5. | historical | 2026-10-18 |
 | [FIX39 P7 implementation report](history/fix-39/p7-report.md) | Implementation report for FIX39 package P7: the Retinue tool set for the Manager. | historical | 2026-10-18 |
 | [FIX39 P8 implementation audit (Claude Sonnet 5.5)](history/fix-39/p8-audit.md) | Implementation audit of FIX39 package P8 by Claude Sonnet 5.5. | historical | 2026-10-18 |
-| [FIX39 package P8 — watchdog (T3 recommendations 3 and 4)](history/fix-39/p8-report.md) | Report for FIX39 package P8: the watchdog (T3 recommendations 3 and 4). | historical | 2026-10-18 |
+| [FIX39 package P8, watchdog (T3 recommendations 3 and 4)](history/fix-39/p8-report.md) | Report for FIX39 package P8: the watchdog (T3 recommendations 3 and 4). | historical | 2026-10-18 |
 | [FIX39 P9 audit (Claude Sonnet 5.5)](history/fix-39/p9-audit.md) | Audit of FIX39 package P9 by Claude Sonnet 5.5. | historical | 2026-10-18 |
 | [FIX39 P9 implementation report](history/fix-39/p9-report.md) | Implementation report for FIX39 package P9. | historical | 2026-10-18 |
 | [FIX39 research audit (Claude Sonnet 5.5)](history/fix-39/research-audit.md) | Audit of the FIX39 research by Claude Sonnet 5.5, before implementation. | historical | 2026-10-18 |
 | [FIX39 research brief (DeepSeek lanes)](history/fix-39/research-brief.md) | Brief for the FIX39 research lanes (DeepSeek). | historical | 2026-10-18 |
-| [FIX39 research — lane R1 (UI and UX, items 1–15)](history/fix-39/research-r1.md) | Research lane R1 for FIX39: UI and UX items 1 to 15. | historical | 2026-10-18 |
-| [FIX39 research R2 — items 16–20](history/fix-39/research-r2.md) | Research lane R2 for FIX39: items 16 to 20. | historical | 2026-10-18 |
-| [FIX39 research — lane R3](history/fix-39/research-r3.md) | Research lane R3 for FIX39. | historical | 2026-10-18 |
+| [FIX39 research, lane R1 (UI and UX, items 1 to 15)](history/fix-39/research-r1.md) | Research lane R1 for FIX39: UI and UX items 1 to 15. | historical | 2026-10-18 |
+| [FIX39 research R2, items 16 to 20](history/fix-39/research-r2.md) | Research lane R2 for FIX39: items 16 to 20. | historical | 2026-10-18 |
+| [FIX39 research, lane R3](history/fix-39/research-r3.md) | Research lane R3 for FIX39. | historical | 2026-10-18 |
 
 ### FIX40: Looks, bot art, themes
 
@@ -569,7 +620,7 @@ Dated records of the work. Each FIX wave has its own folder with its specs, brie
 | [FIX40 report: Retinue looks, bot art and look orbs](history/fix-40/report.md) | Report for FIX40: Retinue looks, bot art and look orbs. | historical; a record as of 19 October 2026 | 2026-10-19 |
 | [FIX40 round 2: the Pop and Dot looks across the whole app](history/fix-40/round2-spec.md) | Spec for FIX40 round 2: the Pop and Dot looks across the whole app. | historical | 2026-10-19 |
 | [FIX40 research brief: how T3 Code runs its agents, and what Retinue should take from it](history/fix-40/t3-research-brief.md) | Brief for the FIX40 T3 Code research. | historical | 2026-10-18 |
-| [FIX40 research — how T3 Code runs its agents, and what Retinue should take from it](history/fix-40/t3-research.md) | Research on how T3 Code runs its agents, and what Retinue should take from it (FIX40). | historical | 2026-10-18 |
+| [FIX40 research, how T3 Code runs its agents, and what Retinue should take from it](history/fix-40/t3-research.md) | Research on how T3 Code runs its agents, and what Retinue should take from it (FIX40). | historical | 2026-10-18 |
 | [FIX40 Themes lane: Frost becomes Retinue, new looks, fonts, wallpapers, Appearance page](history/fix-40/themes-spec.md) | Spec for the FIX40 Themes lane: Frost becomes Retinue, new looks, fonts, wallpapers and the Appearance page. | historical | 2026-10-19 |
 
 ### FIX41: Companion and dictation looks

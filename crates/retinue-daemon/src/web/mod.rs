@@ -571,6 +571,11 @@ pub fn session_refusal(method: &str) -> Option<&'static str> {
     if method.starts_with("web.") {
         return Some("Retinue Web's sign-in links and sessions are managed in the desktop app.");
     }
+    // Turning the Retinue MCP off stays possible from a tab; what outside sessions may do, and their
+    // key, is chosen at the desktop (22 December 2026).
+    if matches!(method, "external.enable" | "external.setFullAccess" | "external.setTier" | "external.rotate") {
+        return Some("What outside sessions may do is chosen in the desktop app.");
+    }
     if method.starts_with("console.") {
         return Some("The console belongs to a host's own terminal, not to Retinue Web.");
     }

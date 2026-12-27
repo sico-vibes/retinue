@@ -16,7 +16,6 @@ use axum::http::StatusCode;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::Duration;
 
 /// The folder family every task copy lives under: `<repo>-retinue`.
@@ -68,32 +67,70 @@ fn invalid(message: &str) -> DispatchError {
 pub async fn rpc(st: &AppState, method: &str, p: &Value) -> Result<Value, DispatchError> {
     match method {
         "worktree.abandoned" => Ok(json!({"items": scan(st).await.iter().map(Found::to_json).collect::<Vec<_>>()})),
+        "worktree.sizes" => Ok(sizes(st).await),
         "worktree.removeAbandoned" => remove(st, p).await,
         _ => Err(derr("not_found", "unknown worktree method", StatusCode::NOT_FOUND)),
     }
 }
 
+/// Past this a read counts as failed, which keeps the copy.
+const GIT_READ_LIMIT: Duration = Duration::from_secs(60);
+
 /// One `git [-C dir] args...` without a shell. Git's output is read to branch on it and never logged.
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let output = crate::experiments::git_command()
-        .arg("--no-optional-locks").arg("-C").arg(dir).args(args)
-        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null())
+    let mut command = crate::experiments::git_command();
+    command.arg("--no-optional-locks").arg("-C").arg(dir).args(args)
         .env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE")
         .env_remove("GIT_OBJECT_DIRECTORY").env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
         .env_remove("GIT_NAMESPACE").env_remove("GIT_EXTERNAL_DIFF").env_remove("GIT_PAGER")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .output()
-        .ok()?;
+        .env("GIT_OPTIONAL_LOCKS", "0");
+    let output = retinue_process::bounded::output_within(&mut command, GIT_READ_LIMIT).ok()??;
     if !output.status.success() { return None; }
     Some(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
+/// How long measuring one copy may take; a copy with a huge dependency folder is then left unmeasured.
+const SIZE_LIMIT: Duration = Duration::from_secs(20);
+
+/// The bytes a folder holds, never following a link out of it. `None` when it took too long.
+fn folder_bytes(folder: &Path, limit: Duration) -> Option<u64> {
+    let started = std::time::Instant::now();
+    let (mut total, mut waiting) = (0u64, vec![folder.to_path_buf()]);
+    while let Some(next) = waiting.pop() {
+        if started.elapsed() > limit { return None; }
+        let Ok(entries) = std::fs::read_dir(&next) else { continue };
+        for entry in entries.flatten() {
+            let Ok(metadata) = entry.metadata() else { continue };
+            if metadata.is_dir() { waiting.push(entry.path()); } else if metadata.is_file() { total += metadata.len(); }
+        }
+    }
+    Some(total)
+}
+
+/// `worktree.sizes`: the disk space of each leftover copy by id, and of the copies still in use
+/// together. One copy is measured at a time, so the disk stays free for the work going on.
+async fn sizes(st: &AppState) -> Value {
+    let measure = |path: PathBuf| async move { tokio::task::spawn_blocking(move || folder_bytes(&path, SIZE_LIMIT)).await.ok().flatten() };
+    let mut leftover = serde_json::Map::new();
+    for item in scan(st).await { leftover.insert(item.id, json!(measure(item.path).await)); }
+    let mut used = std::collections::BTreeMap::new();
+    for session in st.db.session_list(false).unwrap_or_default() {
+        let worktree = &session["link"]["worktree"];
+        if session["link"]["movedTo"].is_object() || !worktree.is_object() { continue; }
+        if let Some(path) = worktree["path"].as_str().map(PathBuf::from).filter(|path| path.is_dir()) { used.insert(key(&path), path); }
+    }
+    let count = used.len();
+    let mut total = Some(0u64);
+    for path in used.into_values() { total = match (total, measure(path).await) { (Some(sum), Some(bytes)) => Some(sum + bytes), _ => None }; }
+    json!({"items": leftover, "inUse": {"count": count, "bytes": total}})
+}
+
 /// Uncommitted files in a copy. `None` is "git could not be read": a missing git
 /// after an update, a stale `index.lock` from a dead agent, or an ACL change all
-/// land here, and none of them means the copy is clean.
+/// land here, and none of them means the copy is clean. Nor does an owner's
+/// `status.showUntrackedFiles=no`, which the flag overrides.
 fn read_dirty(path: &Path) -> Option<u64> {
-    git(path, &["status", "--porcelain"]).map(|text| text.lines().filter(|line| !line.trim().is_empty()).count() as u64)
+    git(path, &["status", "--porcelain", "--untracked-files=all"]).map(|text| text.lines().filter(|line| !line.trim().is_empty()).count() as u64)
 }
 
 /// Commits the copy's branch has that its base does not. `None` is "git could
@@ -324,6 +361,14 @@ async fn remove(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
     // told there was anything to lose.
     if entry.dirty.is_none() || (delete_branch && entry.ahead.is_none()) {
         return Err(derr("conflict", &unknown_work(), StatusCode::CONFLICT));
+    }
+    // Another repository or worktree inside the copy, or unpushed submodule work, is
+    // not in either count, so it is named and kept whatever was confirmed.
+    if entry.reason != "folder_missing" {
+        let path = entry.path.clone();
+        if let Ok(Some(problem)) = tokio::task::spawn_blocking(move || crate::worktree::work_git_cannot_carry(&path)).await {
+            return Err(derr("conflict", &problem, StatusCode::CONFLICT));
+        }
     }
     let losing_work = entry.dirty.unwrap_or(0) > 0 || (delete_branch && entry.ahead.unwrap_or(0) > 0);
     if losing_work && !force {
@@ -687,6 +732,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn new_files_count_when_git_is_set_to_hide_them() {
+        let Some((repo, family)) = repo("hidden") else { return };
+        assert!(git_ok(&repo, &["config", "status.showUntrackedFiles", "no"]));
+        let copy = worktree(&repo, &family, "hidden");
+        let (st, _) = state();
+        let project = project(&st, &repo);
+        conversation(&st, &project, "hidden-session", &copy, &copy, &repo);
+        dispatch(&st, "session.delete", json!({"sessionId":"hidden-session"})).await.unwrap();
+        std::fs::write(copy.join("work.txt"), "half done\n").unwrap();
+        let listed = items(&st).await;
+        assert_eq!(listed[0]["dirtyFiles"], 1);
+        let refused = dispatch(&st, "worktree.removeAbandoned", json!({"id":listed[0]["id"],"deleteBranch":true,"confirm":true})).await.unwrap_err();
+        assert_eq!(refused.1.message, "1 uncommitted file would be lost.");
+        assert!(copy.join("work.txt").is_file(), "nothing was removed");
+        assert!(crate::worktree::is_dirty(&copy).unwrap());
+        cleanup(&repo, &family);
+    }
+
+    #[tokio::test]
     async fn remove_with_force_takes_the_worktree_and_branch() {
         let Some((repo, family)) = repo("take") else { return };
         let copy = worktree(&repo, &family, "take");
@@ -799,5 +863,22 @@ mod tests {
         let reply = dispatch(&st, "worktree.removeAbandoned", json!({"id":id,"deleteBranch":true,"force":true,"confirm":true})).await.unwrap();
         assert_eq!(reply["removed"].as_bool(), Some(true), "{reply}");
         cleanup(&repo, &family);
+    }
+
+    #[test]
+    fn a_copy_is_measured_without_following_links() {
+        let dir = std::env::temp_dir().join(format!("retinue-size-{}", uuid::Uuid::new_v4()));
+        let outside = dir.with_extension("outside");
+        std::fs::create_dir_all(dir.join("deep/er")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(dir.join("a"), [0u8; 100]).unwrap();
+        std::fs::write(dir.join("deep/er/b"), [0u8; 23]).unwrap();
+        std::fs::write(outside.join("big"), [0u8; 5000]).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, dir.join("link")).unwrap();
+        assert_eq!(folder_bytes(&dir, SIZE_LIMIT), Some(123));
+        assert_eq!(folder_bytes(&dir, Duration::ZERO), None, "an unfinished measure is unknown, not small");
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&outside);
     }
 }
