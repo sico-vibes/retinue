@@ -165,6 +165,9 @@ pub fn sweep(dir: &Path) -> SweepReport {
             continue;
         }
         let mut all_gone = true;
+        // On Unix a dead root has no children left to find, so they are read first.
+        #[cfg(unix)]
+        let started = platform::descendants_of(&record.processes);
         for survivor in &record.processes {
             if !alive(survivor) {
                 continue;
@@ -179,7 +182,9 @@ pub fn sweep(dir: &Path) -> SweepReport {
         // A provider can die before its helpers do, and taskkill /T then has no
         // root to walk. Their parent still points at the recorded pid, and their
         // own creation time is after the root's, which is the proof T3 uses.
-        for orphan in platform::descendants_of(&record.processes) {
+        #[cfg(not(unix))]
+        let started = platform::descendants_of(&record.processes);
+        for orphan in started {
             if !alive(&orphan) {
                 continue;
             }
@@ -216,6 +221,26 @@ fn wait_until_gone(identity: &ProcessIdentity, limit: Duration) -> bool {
         std::thread::sleep(Duration::from_millis(20));
     }
     !alive(identity)
+}
+
+/// Every live descendant of a process that is still the one named.
+#[cfg(unix)]
+pub(crate) fn descendants(root: &ProcessIdentity) -> Vec<ProcessIdentity> {
+    // Ended already: nothing is left under its pid, and reading every process for
+    // that answer would be paid on each ordinary close.
+    if !alive(root) { return Vec::new(); }
+    platform::descendants_of(std::slice::from_ref(root))
+}
+
+/// Ends each listed process that is still the one listed.
+pub(crate) fn kill_listed(listed: &[ProcessIdentity]) {
+    #[cfg(unix)]
+    for process in listed.iter().filter(|process| alive(process)) {
+        unsafe extern "C" { fn kill(pid: i32, signal: i32) -> i32; }
+        unsafe { let _ = kill(process.pid as i32, 9); }
+    }
+    #[cfg(not(unix))]
+    let _ = listed;
 }
 
 /// Stops one process and its descendants. Windows uses the System32 taskkill

@@ -39,6 +39,7 @@ impl Origin {
 
 impl Drop for Origin {
     fn drop(&mut self) {
+        *agent_install::TEST_LIMIT.lock().unwrap() = None;
         *agent_install::TEST_ORIGIN.lock().unwrap() = None;
     }
 }
@@ -54,23 +55,28 @@ struct Reply {
     send: Option<usize>,
     /// Wait this long before answering, so a cancel has somewhere to land.
     delay: Option<Duration>,
+    /// Write the body in this many pieces, with this long between two of them.
+    pieces: Option<(usize, Duration)>,
 }
 
 impl Reply {
     fn ok(body: Vec<u8>) -> Reply {
-        Reply { status: 200, body, send: None, delay: None }
+        Reply { status: 200, body, send: None, delay: None, pieces: None }
     }
     fn text(body: &str) -> Reply {
         Reply::ok(body.as_bytes().to_vec())
     }
     fn truncated(body: Vec<u8>, send: usize) -> Reply {
-        Reply { status: 200, body, send: Some(send), delay: None }
+        Reply { status: 200, body, send: Some(send), delay: None, pieces: None }
     }
     fn slow(body: Vec<u8>) -> Reply {
-        Reply { status: 200, body, send: None, delay: Some(Duration::from_millis(800)) }
+        Reply { status: 200, body, send: None, delay: Some(Duration::from_millis(800)), pieces: None }
+    }
+    fn paced(body: Vec<u8>, pieces: usize, gap: Duration) -> Reply {
+        Reply { status: 200, body, send: None, delay: None, pieces: Some((pieces, gap)) }
     }
     fn missing() -> Reply {
-        Reply { status: 404, body: b"not found".to_vec(), send: None, delay: None }
+        Reply { status: 404, body: b"not found".to_vec(), send: None, delay: None, pieces: None }
     }
 }
 
@@ -106,8 +112,14 @@ async fn serve_with(build: impl FnOnce(&str) -> Vec<(String, Reply)>) -> String 
                     Some(send) => &reply.body[..send.min(reply.body.len())],
                     None => &reply.body[..],
                 };
-                let _ = socket.write_all(body).await;
-                let _ = socket.flush().await;
+                let (pieces, gap) = reply.pieces.unwrap_or((1, Duration::ZERO));
+                for (index, piece) in body.chunks(body.len().div_ceil(pieces).max(1)).enumerate() {
+                    if index > 0 {
+                        tokio::time::sleep(gap).await;
+                    }
+                    let _ = socket.write_all(piece).await;
+                    let _ = socket.flush().await;
+                }
             });
         }
     });
@@ -391,6 +403,49 @@ async fn a_wrong_digest_installs_nothing() {
     let _ = std::fs::remove_dir_all(&data);
 }
 
+/// One managed Codex install whose download arrives in `pieces`, with each request
+/// limited to `limit`; answers the job's end.
+async fn run_paced_install(tag: &str, pieces: usize, gap: Duration, limit: Duration) -> (Value, PathBuf) {
+    let asset = b"MZ the stub coding agent, one piece at a time".to_vec();
+    let checksum = sha256_hex(&asset);
+    let (st, _rx, data) = state_with_data(tag);
+    let origin = serve_with(|origin| {
+        let mut routes = codex_routes(origin, &asset, &checksum);
+        routes[1].1 = Reply::paced(asset.clone(), pieces, gap);
+        routes
+    })
+    .await;
+    let _origin = Origin::set(&origin);
+    st.db.set_setting(&agent_install::mode_key("codex"), &json!("manage")).unwrap();
+    let plan = agent_install::plan_reply(&st, "codex").await.unwrap()["plan"].clone();
+    *agent_install::TEST_LIMIT.lock().unwrap() = Some(limit);
+    let started = agent_install::rpc(&st, "runtime.install", &json!({
+        "provider": "codex", "confirm": true, "version": plan["version"], "digestPrefix": plan["digestPrefix"],
+    })).await.unwrap();
+    (wait_for_job(&st, started["jobId"].as_str().unwrap()).await, data)
+}
+
+/// 24 December 2026: the whole download had to finish in 120 seconds, so an
+/// ordinary connection could never install Claude Code. A download that keeps
+/// arriving is left alone; the job's own 30 minutes is its limit.
+#[tokio::test]
+async fn a_slow_download_that_keeps_arriving_installs() {
+    let _lock = lock().await;
+    let (finished, data) = run_paced_install("paced", 8, Duration::from_millis(300), Duration::from_millis(1_500)).await;
+    assert_eq!(finished["phase"], "done", "{finished}");
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+#[tokio::test]
+async fn a_download_that_stops_arriving_still_ends() {
+    let _lock = lock().await;
+    let (finished, data) = run_paced_install("stalled", 2, Duration::from_secs(60), Duration::from_millis(500)).await;
+    assert_eq!(finished["phase"], "failed", "{finished}");
+    assert_eq!(finished["error"], "The download stopped before it finished. Nothing was installed.");
+    assert!(!data.join("agents").join("codex").join("1.6.0").exists());
+    let _ = std::fs::remove_dir_all(&data);
+}
+
 #[tokio::test]
 async fn a_truncated_download_installs_nothing() {
     let _lock = lock().await;
@@ -489,23 +544,21 @@ async fn a_damaged_receipt_is_reported_and_repaired_by_an_install() {
 }
 
 #[test]
-fn one_previous_version_is_kept_and_an_in_use_one_is_left() {
+fn only_the_current_version_is_kept_and_one_in_use_is_left() {
     let root = temp("sweep");
     let folder = root.join("claude");
-    for version in ["0.9.0", "1.0.0", "2.0.0"] {
+    for version in ["0.9.0", "2.0.0"] {
         std::fs::create_dir_all(folder.join(version)).unwrap();
         std::fs::write(folder.join(version).join("claude.exe"), b"MZ").unwrap();
     }
-    // The current version is 2.0.0 and the receipt names 1.0.0 as the one to go
-    // back to; 0.9.0 is beyond both.
     #[cfg(windows)]
     let held = {
         use std::os::windows::fs::OpenOptionsExt as _;
         // Share mode 0: the file cannot be deleted while this handle is open.
         std::fs::OpenOptions::new().read(true).share_mode(0).open(folder.join("0.9.0").join("claude.exe")).unwrap()
     };
-    let kept = agent_install::sweep_versions(&folder, &["1.0.0".to_owned(), "2.0.0".to_owned()]);
-    assert!(folder.join("1.0.0").is_dir() && folder.join("2.0.0").is_dir(), "the current and the previous version stay");
+    let kept = agent_install::sweep_versions(&folder, &["2.0.0".to_owned()]);
+    assert!(folder.join("2.0.0").is_dir(), "the current version stays");
     // `held` exists only on Windows, so the two halves are compiled apart.
     #[cfg(windows)]
     {
@@ -519,6 +572,44 @@ fn one_previous_version_is_kept_and_an_in_use_one_is_left() {
         assert!(!folder.join("0.9.0").exists());
     }
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The owner, 26 December 2026: a new version starts once before the old one goes, and no
+/// earlier version is kept.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_new_version_starts_once_before_the_old_one_goes() {
+    let _lock = lock().await;
+    let update = |tag: &'static str, program: &'static [u8]| async move {
+        let (st, _rx, data) = state_with_data(tag);
+        let folder = data.join("agents").join("codex");
+        std::fs::create_dir_all(folder.join("1.5.0")).unwrap();
+        std::fs::write(folder.join("1.5.0").join("codex.exe"), b"MZ").unwrap();
+        std::fs::write(folder.join("current.json"), json!({"version": "1.5.0", "entry": "codex.exe", "digest": "old"}).to_string()).unwrap();
+        // A crash between the two steps of an earlier try left this one, and it is replaced.
+        std::fs::create_dir_all(folder.join("1.6.0")).unwrap();
+        let checksum = sha256_hex(program);
+        let origin = serve_with(|origin| codex_routes(origin, program, &checksum)).await;
+        let _origin = Origin::set(&origin);
+        st.db.set_setting(&agent_install::mode_key("codex"), &json!("manage")).unwrap();
+        let plan = agent_install::plan_reply(&st, "codex").await.unwrap()["plan"].clone();
+        let started = agent_install::rpc(&st, "runtime.install", &json!({"provider": "codex", "confirm": true, "version": plan["version"], "digestPrefix": plan["digestPrefix"]})).await.unwrap();
+        let finished = wait_for_job(&st, started["jobId"].as_str().unwrap()).await;
+        // The job's last word comes just before its sweep.
+        for _ in 0..100 {
+            if std::fs::read_dir(&folder).unwrap().flatten().filter(|entry| entry.path().is_dir()).count() == 1 { break; }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let current = retinue_runtime::managed_entry(&data.join("agents"), "codex").unwrap().version;
+        let folders = ["1.5.0", "1.6.0"].map(|version| folder.join(version).is_dir());
+        let _ = std::fs::remove_dir_all(&data);
+        (finished, current, folders)
+    };
+    let (finished, current, folders) = update("starts", b"#!/bin/sh\n[ \"$1\" = --version ] && echo codex 1.6.0\n").await;
+    assert_eq!((finished["phase"].as_str(), current.as_str(), folders), (Some("done"), "1.6.0", [false, true]), "{finished}");
+    let (finished, current, folders) = update("stops", b"#!/bin/sh\nexit 1\n").await;
+    assert_eq!((finished["phase"].as_str(), current.as_str(), folders), (Some("failed"), "1.5.0", [true, false]), "{finished}");
+    assert_eq!(finished["error"], "The new version did not start on this computer, so it was removed. The version you have is unchanged.");
 }
 
 #[tokio::test]

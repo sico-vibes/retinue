@@ -970,11 +970,21 @@ async fn answer_callback(st: &AppState, api: &Telegram, callback: &Value) {
     };
     // The same route the desktop uses, so a rule, an audit line and the
     // conversation's state all follow from one place.
-    let reply = crate::dispatch(st, "permission.reply", json!({"permissionId": permission_id, "choice": choice})).await;
+    let reply = answer_card(st, &permission_id, choice).await;
     match reply {
+        // The call gave up waiting; the answer counts when the same call is made again.
+        Ok(answer) if choice == "allow" && answer["late"] == true => api.answer_callback(callback_id, "Allowed, but the call had stopped waiting. Ask for it again and it will run.").await,
         Ok(_) => api.answer_callback(callback_id, if choice == "allow" { "Allowed." } else { "Denied." }).await,
         Err((_, error)) => api.answer_callback(callback_id, &format!("Retinue could not use that answer. {}", error.message)).await,
     }
+}
+
+/// A chat button's answer. "Allow" is always this one time: a connected service's card
+/// offers a wider `allow` too, and that one belongs to the app.
+pub(crate) async fn answer_card(st: &AppState, permission_id: &str, choice: &str) -> Result<Value, crate::DispatchError> {
+    let once = choice == "allow" && st.db.permission_get(permission_id).ok().is_some_and(|card| card["choices"].as_array().is_some_and(|choices| choices.iter().any(|item| item == "allow_once")));
+    let choice = if once { "allow_once" } else { choice };
+    crate::router::dispatch_as(crate::router::DispatchOrigin::Chat, st, "permission.reply", json!({"permissionId": permission_id, "choice": choice})).await
 }
 
 // ---------------------------------------------------------------------------
@@ -1055,7 +1065,7 @@ async fn card_for_chat(st: &AppState, kind: &str, card: &Value) {
     if !(has("allow") && has("deny")) { return }
     let token = st.channels.button_for(permission_id);
     let title = card["title"].as_str().unwrap_or("The CEO is asking for something");
-    let detail = card["detail"].as_str().map(chat_text).unwrap_or_default();
+    let detail = crate::external::card_says(card).as_deref().map(chat_text).unwrap_or_default();
     let detail: String = detail.chars().take(1_500).collect();
     let mut text = if detail.trim().is_empty() { format!("{title}\n\nAllow it?") } else { format!("{title}\n\n{detail}\n\nAllow it?") };
     text.push_str("\n\nAllow or deny here, or open Retinue to read the whole card.");
@@ -1073,8 +1083,9 @@ async fn card_for_chat(st: &AppState, kind: &str, card: &Value) {
 /// The exclusions the owner set on 16 November 2026. A proposal is decided with
 /// `proposal.decide`, a question asks for words, and the consent cards for the
 /// owner's computer, the linked computer and the vault keep asking in the app.
-/// Full access and settings never raise a card here at all.
-fn chat_may_answer(kind: Option<&str>) -> bool {
+/// Full access and settings never raise a card here at all. A connected service's
+/// call may be answered here since 26 December 2026 (owner).
+pub(crate) fn chat_may_answer(kind: Option<&str>) -> bool {
     !matches!(kind, Some("proposal") | Some("question") | Some("owner_computer") | Some("computer") | Some("vault") | Some("vault_use"))
 }
 
@@ -1150,6 +1161,7 @@ mod tests {
     #[test]
     fn the_owner_s_exclusions_keep_their_cards_in_the_app() {
         assert!(chat_may_answer(Some("command")));
+        assert!(chat_may_answer(Some("connector")));
         assert!(chat_may_answer(None));
         for kind in ["proposal", "question", "owner_computer", "computer", "vault", "vault_use"] {
             assert!(!chat_may_answer(Some(kind)), "{kind}");

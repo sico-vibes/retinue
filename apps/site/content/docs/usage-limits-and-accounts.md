@@ -17,7 +17,7 @@ If a number is missing, the coding agent did not report it. Retinue says so rath
 
 ## Sign in to an account
 
-1. Open Settings, then Coding agents, then Accounts.
+1. Open **Settings › Coding agents** and find the agent's accounts section.
 2. Choose the account you want, and use its sign-in option.
 3. The coding agent's own sign-in opens in a terminal window. Finish the sign-in there.
 4. Retinue checks the sign-in once it is done.

@@ -4,21 +4,17 @@
 /* Owner, 3 December 2026: one working line, like Claude's: dots, the step's words, the timer.
    Issue #11 (6 December 2026): no icon between the dots and the words. The loader's parts are
    this row's items, so the words can give up space (ellipsis) while the timer stays whole. */
-.working-step.is-doing .working-mark { display: contents; }
-.working-step.is-doing .lattice-loader__grid { order: 0; }
-.working-step.is-doing .lattice-loader__label { order: 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.working-step.is-doing .lattice-loader__timer { order: 3; }
-/* The step's words shimmer: a lighter band runs across the text. */
-/* 14 December 2026: an infinite background-position shimmer repainted the whole window every frame (3.9 s of paint in 5 s,
-   idle). Opacity runs on the compositor and paints nothing. */
-.working-step.is-doing .lattice-loader__text[data-active] { color: var(--text-2); animation: working-step-breathe 2s ease-in-out infinite; }
-@keyframes working-step-breathe { 50% { opacity: .5; } }
-@media (prefers-reduced-motion: reduce) {
-  .working-step.is-doing .lattice-loader__text[data-active] { animation: none; color: var(--text-1); background: none; }
-}
+.working-step .lattice-loader__grid { order: 0; }
+.working-time { order: 3; flex: none; color: var(--text-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+/* The words keep still: the verb at full strength, its target quieter. The mark beside them is the one thing that moves. */
+.working-step .working-mark { display: contents; }
+.working-step .lattice-loader__label { display: none; }
+.working-words { order: 2; min-width: 0; overflow: hidden; color: var(--text-2); font-size: var(--fs-sm); font-weight: 400; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
+/* New words arrive softly instead of flickering: opacity only, so nothing is laid out again. */
+@media (prefers-reduced-motion: no-preference) { :root:not([data-motion="reduced"]) .working-words { animation: working-words-in var(--t-base) var(--ease-out); } }
+@keyframes working-words-in { from { opacity: 0; } }
+.working-who { order: 1; flex: none; margin-right: -4px; color: var(--text-1); font-size: var(--fs-sm); font-weight: 500; line-height: 20px; }
+.working-words b { color: var(--text-1); font-weight: 500; }
 /* Under an installed theme the thinking loader stands where the lattice's dots were (WorkingMark.tsx). */
-.working-step.has-loader .working-mark { display: contents; }
 .working-step.has-loader .lattice-loader__grid { display: none; }
 .working-step.has-loader .working-loader { order: 0; color: var(--text-2); }
-.working-step.has-loader .lattice-loader__label { order: 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.working-step.has-loader .lattice-loader__timer { order: 3; }

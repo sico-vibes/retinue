@@ -1,7 +1,7 @@
 /* Phase 1B: fan-out and compare. */
 .blob-dialog.fanout-dialog { width: min(520px, calc(100% - 32px)); }
 .fanout-bots { display: flex; flex-wrap: wrap; gap: 6px; }
-.fanout-bot { min-width: 0; height: 32px; padding: 0 10px 0 6px; display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); border: 1px solid var(--line); border-radius: var(--corner); background: transparent; font-size: var(--fs-sm); cursor: pointer; }
+.fanout-bot { min-width: 0; height: 32px; padding: 0 10px 0 6px; display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); border: 1px solid var(--line); border-radius: var(--r-2); background: transparent; font-size: var(--fs-sm); cursor: pointer; }
 .fanout-bot span { max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fanout-bot:disabled { opacity: .5; cursor: default; }
 .fanout-bot.on { color: var(--text-1); border-color: var(--text-3); background: var(--surface-subtle); }
@@ -10,21 +10,21 @@
 .fanout-copy { display: flex; align-items: flex-start; gap: 8px; color: var(--text-1); font-size: var(--fs-sm); line-height: 1.35; cursor: pointer; }
 .fanout-copy input { flex: none; margin: 2px 0 0; }
 .fanout-copy small { display: block; margin-top: 1px; color: var(--text-3); font-size: var(--fs-xs); }
-.fanout-prompt { width: 100%; min-height: 84px; padding: 9px 10px; resize: vertical; color: var(--text-1); border: 1px solid var(--line); border-radius: var(--corner); background: var(--surface-subtle); font: inherit; font-size: var(--fs-sm); line-height: 1.45; }
+.fanout-prompt { width: 100%; min-height: 84px; padding: 9px 10px; resize: vertical; color: var(--text-1); border: 1px solid var(--line); border-radius: var(--r-3); background: var(--surface-subtle); font: inherit; font-size: var(--fs-sm); line-height: 1.45; }
 .blob-dialog p.fanout-problem, .fanout-problem { margin: 0; overflow-wrap: anywhere; color: var(--status-danger-text); font-size: var(--fs-sm); line-height: 1.45; }
 
-.compare-page { min-width: 0; min-height: 0; flex: 1; display: flex; flex-direction: column; background: var(--app); }
-.compare-header-end { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
-.compare-header-end button { display: inline-flex; align-items: center; gap: 6px; }
+.compare-page { min-width: 0; min-height: 0; flex: 1; display: flex; flex-direction: column; background: transparent; outline: none; }
+.compare-header { flex: none; min-height: 52px; padding: 8px 16px; display: flex; align-items: center; gap: 12px; }
+.compare-header h1 { min-width: 0; flex: 1; margin: 0; overflow: hidden; color: var(--text-1); font-size: var(--fs-lg); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .compare-problem { padding: 8px 16px 0; }
 .compare-body { min-height: 0; flex: 1; padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 12px; }
-.compare-prompt { flex: 0 0 auto; max-height: 92px; padding: 8px 12px; overflow-y: auto; border-radius: var(--corner); background: var(--surface-subtle); font-size: var(--fs-sm); line-height: 1.45; }
+.compare-prompt { flex: 0 0 auto; max-height: 92px; padding: 8px 12px; overflow-y: auto; border-radius: var(--r-3); background: var(--surface-subtle); font-size: var(--fs-sm); line-height: 1.45; }
 .compare-prompt p { margin: 0; overflow-wrap: anywhere; color: var(--text-1); white-space: pre-wrap; }
 .compare-prompt small { display: block; margin-top: 2px; color: var(--text-3); font-size: var(--fs-xs); }
 .compare-columns { min-height: 0; flex: 1; display: grid; grid-template-columns: repeat(var(--compare-count, 2), minmax(260px, 1fr)); gap: 10px; overflow-x: auto; }
-.compare-column { min-width: 0; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--corner); background: var(--surface-1, transparent); }
+.compare-column { min-width: 0; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--r-3); background: transparent; }
 .compare-column.chosen { border-color: var(--text-2); box-shadow: 0 0 0 1px var(--text-2); }
-.compare-column-head { min-width: 0; min-height: 40px; padding: 8px 10px; display: flex; align-items: center; gap: 7px; border-bottom: 1px solid var(--line); }
+.compare-column-head { min-width: 0; min-height: 40px; padding: 8px 10px; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); }
 .compare-column-head strong { min-width: 0; overflow: hidden; color: var(--text-1); font-size: var(--fs-sm); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .compare-state { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 4px; color: var(--text-3); font-size: var(--fs-2xs); font-weight: 500; }
 .compare-state.tone-done { color: var(--status-success-text, var(--text-2)); }
@@ -36,16 +36,24 @@
 .compare-facts { min-width: 0; display: flex; flex-wrap: wrap; gap: 4px 10px; color: var(--text-3); font-size: var(--fs-2xs); }
 .compare-facts span { min-width: 0; display: inline-flex; align-items: center; gap: 4px; overflow-wrap: anywhere; }
 .compare-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
-.compare-actions button { display: inline-flex; align-items: center; gap: 5px; }
-.compare-list-wrap { min-height: 0; flex: 1; padding: 16px; overflow-y: auto; }
-.compare-list { width: min(760px, 100%); margin: 0 auto; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; list-style: none; }
-.compare-list button { width: 100%; min-width: 0; padding: 9px 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; text-align: left; border: 0; border-radius: var(--corner); background: transparent; color: inherit; cursor: pointer; }
+.compare-actions button { display: inline-flex; align-items: center; gap: 6px; }
+.compare-list-wrap { min-height: 0; flex: 1; overflow-y: auto; }
+.compare-list { margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; list-style: none; }
+.compare-list button { width: 100%; min-width: 0; padding: 9px 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; text-align: left; border: 0; border-radius: var(--r-2); background: transparent; color: inherit; cursor: pointer; }
 .compare-list button:hover, .compare-list button:focus-visible { background: var(--surface-subtle); }
 .compare-list strong { overflow: hidden; color: var(--text-1); font-size: var(--fs-sm); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .compare-list small { overflow: hidden; color: var(--text-3); font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
-.compare-empty { max-width: 340px; margin: 12vh auto 0; display: grid; justify-items: center; gap: 10px; color: var(--text-3); text-align: center; font-size: var(--fs-sm); line-height: 1.5; }
-.compare-empty p { margin: 0; }
-.companion-fanout { display: grid; gap: 3px; }
+.compare-empty { max-width: 420px; margin: 8vh auto 0; display: grid; justify-items: center; gap: 12px; text-align: center; }
+.compare-empty h2 { margin: 12px 0 0; color: var(--text-1); font-size: var(--fs-xl); font-weight: 600; }
+.compare-empty p { margin: 0 0 4px; color: var(--text-2); font-size: var(--fs-md); line-height: 1.5; }
+.compare-example { width: min(360px, 100%); display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.compare-example-column { min-height: 132px; padding: 12px; display: flex; flex-direction: column; gap: 8px; border-radius: var(--r-3); background: var(--surface-subtle); }
+.compare-example-column[data-kept] { background: var(--surface-selected); }
+.compare-example-column > i { height: 6px; border-radius: var(--r-full); background: var(--surface-selected-strong, var(--line-strong)); }
+.compare-example-column > .compare-example-face { width: 24px; height: 24px; border-radius: 50%; }
+.compare-example-column > b { width: 18px; height: 18px; margin-top: auto; align-self: flex-end; display: grid; place-items: center; border-radius: 50%; color: var(--text-inverse); }
+.compare-example-column[data-kept] > b { background: var(--text-1); }
+.companion-fanout { display: grid; gap: 4px; }
 .companion-fanout > small { padding: 0 2px; overflow: hidden; color: var(--c-dim-2, var(--text-3)); font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
 .conversation-compare-link { display: inline-flex; align-items: center; gap: 4px; }
 @media (max-width: 760px) {

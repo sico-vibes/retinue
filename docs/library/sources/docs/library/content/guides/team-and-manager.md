@@ -1,80 +1,90 @@
-# Team and Manager
+# The CEO and the team
 
-> **What this is:** how bots are organised into projects, what the Manager can see and propose, and how to work with both.
-> **Status:** current; written for v0.1.0-beta.36 and updated for `main` on 22 October 2026
-> **Last updated:** 2026-10-22
+> **What this is:** how employees sit in projects, what the CEO can see and propose, how groups and side conversations work, and how to work with all of them.
+> **Status:** current for 0.3.1 and `main` on 24 December 2026. The proposal kinds were checked against `crates/retinue-daemon/src/proposals.rs`. The merge rules were not re-run in this pass.
+> **Last updated:** 2026-12-24
 
 ## Before you start
 
-Onboarding offers to create the Manager. If you skipped it, the empty sidebar shows a Manager setup card. There is exactly one Manager; you can rename it, change its look and model, but not delete, archive or demote it.
+First-run setup creates the CEO. If you skipped it, the team page offers **Hire your CEO**. There is exactly one CEO. You can rename it or change its model, but you cannot delete it.
+
+In Professional mode the same employees appear as a flat list of agents, and the CEO is called the orchestrator. Nothing is moved or renamed by that switch. You can change the mode under **Settings › Appearance**, or from the **+** menu.
 
 ## The shape of the team
 
-- **Bots** are the characters you chat with. Each has a role label (up to 40 characters), optional tags, a colour, an art style and a coding agent.
-- **Projects** are named folders. A bot assigned to a project works there by default; a bot with no project is in Unassigned and can use any folder you pick per conversation.
-- **Tags** on projects and bots are how the Manager routes work: a project says what kind of work it is for, and a bot says what it is good at. Tags are trimmed, lower-cased, 1–24 characters, at most 8 per item and de-duplicated.
-- **A leader flag** is a display role. It grants no permissions; the Manager's authority comes from being the Manager.
-- **Hidden** bots stay in the team but are out of the sidebar until you show them.
+- **Employees** are the characters you work with. Each has a role label (up to 40 characters), optional tags, a colour, an art style and a coding agent.
+- **Projects** are named folders. An employee assigned to a project works there by default. An employee with no project is listed under **Unassigned** and can use any folder you choose for a conversation.
+- **Tags** on projects and employees tell the CEO what work they are for. Tags are trimmed, lower-cased, 1 to 24 characters long, at most eight per item, and de-duplicated.
+- **The leader flag** is a display role. It grants no permissions.
+- **Hidden** employees stay in the team but are out of the sidebar until you show them again.
 
-The sidebar shows the Manager first, then projects in your order, then Unassigned. Each bot row carries its name, role and one line: what it is doing now, else its latest conversation.
+## The CEO's proposals
 
-## Work with the Manager
-
-The Manager works across every project. It can read the team and the projects and plan with you. Its change tools never write directly; each one creates a proposal that waits for your approval. The one exception is `create_task`, which files an unassigned draft on the Tasks board: a draft has no bot, does not run and cannot be scheduled, and you decide which bot takes it ([tasks](tasks.md)).
-
-The proposals are:
+The CEO can read the team, the projects and the conversations, and plan with you without asking first. Every change it wants to make is a **proposal** that waits for your approval. The proposal kinds are:
 
 | Proposal | What it would do |
 | --- | --- |
-| New bot | Create a bot, or update an existing one's name, description, role, instructions, tags, look, model, effort or permission. Never Full access. |
-| Project | Create or update a project. |
-| Assignment | Give a bot a brief, a done goal and a report-back requirement. |
-| Open conversation | Start or open a conversation with a bot. |
-| Permission change | Change a side conversation's permission to Ask first or Auto. Only for a side conversation the Manager started. |
-| Merge | Merge a completed task's work back into its project. |
-| Playbook | Change the Manager's own playbook. |
-| Profile | Change a locked fact the Manager knows about you. |
+| Employee | Hire a new employee, or change an existing one's name, description, role, instructions, tags, look, model, effort or permissions. It never grants Full access. |
+| Project | Create a project or change one. |
+| Task | Give an employee a brief, a done goal and a report-back line. |
+| Group | Create a group of employees with a project, members and a lead. |
+| Permission change | Change a side conversation's approval mode, for a side conversation the CEO started. |
+| Merge | Merge a finished task's work back into its project. |
+| Playbook | Change the CEO's own playbook. |
+| Profile | Change a locked fact the CEO knows about you. |
 
-Reading the team, projects and conversations needs no approval. Asking you a question appears in the conversation. The change proposals appear as cards in the conversation and in the approval queue. **Approve** applies one, **Reject** discards it, and an edit before approval is applied to that proposal only. Nothing is created before approval; rejecting a proposal does not undo work already done.
+**Approve** applies a proposal. **Reject** discards it. You can edit a proposal before you approve it, and the edit applies to that proposal only. Nothing is created before you approve. Rejecting a proposal does not undo work that is already done.
 
-### What the Manager knows
+The one exception is the Tasks board. The CEO can file an unassigned draft there without approval. A draft has no employee, does not run and cannot be scheduled. You decide which employee takes it ([tasks](tasks.md)).
 
-The Manager page in Settings has three parts:
+When the CEO's conversation is set to **Full access**, its proposals apply at once, and each one is recorded in the conversation as "Done (Full access)".
 
-- **Manager:** its name, look, model and personality, set on its bot page. Changing the model starts a fresh conversation; the knowledge below survives.
-- **What it knows about you:** facts with a category (identity, workflow, style, conventions, design or other), a name, a value up to 1,000 characters, and whether the fact was said, learned or corrected. A fact you lock is not changed directly: the Manager proposes the change and waits.
-- **Playbook:** the Manager's standing brief, with a version history and a comparison for every version. Restoring an earlier version is reversible in the same way.
+### What the CEO knows
 
-These notes are kept by Retinue, not by the coding agent, so a new model starts with the Manager's knowledge rather than a blank slate.
+**Settings › CEO** has these parts:
 
-### Talk to the team
+- **Profile:** facts about you, each with a category (identity, workflow, style, conventions, design or other), a name and a value of up to 1,000 characters (`crates/retinue-daemon/src/knowledge.rs`, `MAX_FACT_CHARS`). A fact you lock is not changed directly: the CEO proposes the change and waits for you.
+- **Playbook:** the CEO's standing brief.
+- **About you:** a note about you of up to 1,500 characters, which the employees read (`profile.about`).
 
-A bot can message another bot. The message creates a side conversation with its own history and a link back to the one that started it. The Manager uses this to delegate: it can send a brief, open a conversation, or assign a task with a brief, a done goal and a report-back. A reply arrives as a team message in the origin conversation.
+These notes are kept by Retinue, not by the coding agent. A new model starts with the CEO's knowledge rather than a blank slate.
 
-Side conversations are read-only to a remote device and are not the place to change a bot's settings.
+## Groups
+
+A group is several employees in one thread. Start one from the **Groups** entry in the sidebar: give it a name, choose the project it works in, pick the members and a lead.
+
+- `@Name` asks one member. `@everyone` asks all of them, four at a time.
+- A message that mentions nobody goes to the lead, who answers it.
+- Each member works in its own conversation under its own approval mode. Only its final reply comes back to the group, and its steps stay in its conversation. **See how [name] worked** opens them.
+- As you type, a line says who the message goes to, and warns you about a name that is not in the group.
+- You can rename a group, change its members and lead, or archive it from its menu.
+
+
+## Side conversations
+
+An employee can message another employee. The message opens a side conversation with its own history and a link back to the conversation that started it. A reply arrives in the origin conversation as a team message. The CEO uses side conversations to delegate: it can send a brief, open a conversation, or assign a task with a brief, a done goal and a report-back line.
+
 
 ## Merge proposals
 
-A coding task that shares its project folder with another working task runs in its own copy of the repository. A researcher bot never gets one. When the task completes, a merge proposal offers the merge.
+A coding task runs in its own copy of the repository when other work is already under way in that project folder. This holds for a task from the CEO, a group or the task board, and for a scheduled run that starts a new conversation. A schedule that keeps going in one conversation always works in the project folder itself. A research employee never gets a copy. When work in its own copy finishes, a merge proposal offers to bring it back. If you send a board task back or try it again, the next attempt goes on in the same copy. A copy stays until you merge or discard it.
 
-**Approve** merges the work (fast-forward if possible, otherwise a merge commit; never forced) and removes the extra copy. **Reject** keeps it; rejecting with **Discard** removes it. Merge and discard are refused while the task is still working, and a project with uncommitted changes refuses a merge and leaves the proposal pending. A remote device with approval permission may send Discard when approvals from remote are on.
+**Approve** merges the task's work into the project. **Discard** removes the copy. If the project has uncommitted files, the merge asks for your consent first, and says so.
 
 ## Check the result
 
-- The Manager appears once, is not in a project, and cannot be archived from its menu.
-- A new bot assigned to a project opens new conversations in that folder by default.
-- A Manager proposal appears as a card, not as a completed change; the team is unchanged until you approve.
-- A locked fact shows a lock, and a Manager edit to it arrives as a proposal.
-- After changing the Manager's model, its facts and playbook are still there.
+- The CEO appears once, and it cannot be deleted.
+- A new employee assigned to a project opens its new conversations in that folder.
+- A CEO proposal appears as a card. The team is unchanged until you approve it.
+- A locked fact is not changed directly; a CEO change to it arrives as a proposal.
+- After you change the CEO's model, its facts and playbook are still there.
 
 ## If something fails
 
-**There is no Manager.** Use the setup card at the top of the sidebar. Creating a second one is refused.
+**There is no CEO.** Use the setup card at the top of the sidebar, or **Hire your CEO** on the team page. A second CEO is refused.
 
-**A Manager proposal is stuck.** It may be waiting for a locked bot to be unlocked, uncommitted changes to be dealt with, or a running task to finish. The card names the blocker; resolve that, then approve again.
+**A proposal is stuck.** It may be waiting for a locked employee to be unlocked, for uncommitted changes in the project to be dealt with, or for a running task to finish. Resolve the blocker, then approve again.
 
-**The Manager cannot find the right bot.** Give projects and bots tags that describe the work and the specialism. Tags are the routing vocabulary; names alone are weaker evidence.
+**The CEO picks the wrong employee.** Give projects and employees tags that describe the work and the specialism. Tags are how the CEO routes work. Names alone are weak evidence.
 
-**A bot was removed from a project by the Manager.** A team change on a locked bot is refused, so unlock it first if the change is intended. Otherwise reject the proposal and keep the placement.
-
-**A merge says the project has uncommitted changes.** Commit or discard the local changes in the main copy. The proposal stays pending; it is not lost.
+**A merge says the project has uncommitted changes.** Commit or discard the changes in the main copy. The proposal stays pending. It is not lost.

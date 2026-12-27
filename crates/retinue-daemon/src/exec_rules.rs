@@ -80,17 +80,18 @@ pub(crate) fn exec_options_for_session(st:&AppState,session:&Value)->Result<Exec
     let mut options = if let Some(agent_id)=session["agentId"].as_str() {
         let a=st.db.agent_get(agent_id).map_err(agent_error)?;
         let mut env: std::collections::BTreeMap<String,String>=a["customEnv"].as_object().map(|o|o.iter().filter_map(|(k,v)|v.as_str().map(|s|(k.clone(),s.to_owned()))).collect()).unwrap_or_default();
+        let mut trusted_env=std::collections::BTreeSet::new();
         // Phase 5: a bot on a named account gets that account's environment, so
         // its provider process reads that folder. `options.env` is part of the
         // shared-process key in the Codex and ACP adapters, so two bots on
         // different accounts never share one process.
         if let Some(account)=a["accountId"].as_str().and_then(|id|st.db.account_get(id).ok().flatten()){
             if let (Some(provider),Some(dir))=(account["provider"].as_str(),st.team.data_dir.lock().ok().and_then(|d|d.clone())){
-                if let Some(folder)=accounts::account_folder(&dir,account["id"].as_str().unwrap_or("")){for (name,value) in accounts::account_environment(provider,&folder){env.insert(name,value);}}
+                if let Some(folder)=accounts::account_folder(&dir,account["id"].as_str().unwrap_or("")){for (name,value) in accounts::account_environment(provider,&folder){trusted_env.insert(name.clone());env.insert(name,value);}}
             }
         }
         let mode=project_mode.as_deref().or(a["approvalMode"].as_str()).unwrap_or(&default);
-        ExecOptions{plan_mode:false,mcp_servers:Vec::new(),approval_mode:parse_mode(mode),model:a["model"].as_str().map(str::to_owned),thinking:a["thinking"].as_str().map(str::to_owned),service_tier:a["serviceTier"].as_str().map(str::to_owned),enable_workflows:session["provider"]=="claude"&&st.db.settings().map(|settings|claude_workflows_enabled(&settings)).unwrap_or(true),instructions:a["instructions"].as_str().filter(|s|!s.trim().is_empty()).map(str::to_owned),extra_args:a["customArgs"].as_array().map(|v|v.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default(),env,max_concurrency:a["maxConcurrency"].as_u64().unwrap_or(1) as u32}
+        ExecOptions{plan_mode:false,mcp_servers:Vec::new(),approval_mode:parse_mode(mode),model:a["model"].as_str().map(str::to_owned),thinking:a["thinking"].as_str().map(str::to_owned),service_tier:a["serviceTier"].as_str().map(str::to_owned),enable_workflows:session["provider"]=="claude"&&st.db.settings().map(|settings|claude_workflows_enabled(&settings)).unwrap_or(true),instructions:a["instructions"].as_str().filter(|s|!s.trim().is_empty()).map(str::to_owned),extra_args:a["customArgs"].as_array().map(|v|v.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default(),env,trusted_env,max_concurrency:a["maxConcurrency"].as_u64().unwrap_or(1) as u32}
     } else { ExecOptions{approval_mode:parse_mode(project_mode.as_deref().unwrap_or(&default)),max_concurrency:4,..ExecOptions::default()} };
     if let Some(lock) = session["modelLock"].as_object() {
         // Presence of the lock object is significant: explicit null means the
@@ -241,7 +242,7 @@ const TEAM_TOOL_NAMES: &[&str] = &[
     "project_status",
 ];
 
-fn permission_tool_name(raw: &Value) -> Option<&str> {
+pub(crate) fn permission_tool_name(raw: &Value) -> Option<&str> {
     if raw["params"]["toolCall"]["kind"].as_str() == Some("execute")
         || raw["toolCall"]["kind"].as_str() == Some("execute")
     {

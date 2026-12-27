@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use base64::Engine;
 use retinue_agent_core::*;
-use retinue_process::{prepare_command, ProcessTree, StdinWriter};
+use retinue_process::{prepare_command, ErrorOutput, ProcessTree, StdinWriter};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
@@ -144,12 +144,33 @@ struct SharedProcess {
 }
 
 #[derive(Clone)]
-struct SessionEventSink(Arc<SessionForwardQueue>);
+struct SessionEventSink(Arc<QueueSender>);
+
+/// What every copy of a sink shares. The relay itself holds only the queue, so when
+/// the last copy goes the relay is told, passes on what is still queued and ends.
+/// It used to wait for ever, and the listener of every conversation that was closed
+/// or replaced waited with it (24 December 2026).
+struct QueueSender(Arc<SessionForwardQueue>);
+
+impl std::ops::Deref for QueueSender {
+    type Target = SessionForwardQueue;
+    fn deref(&self) -> &Self::Target { &self.0 }
+}
+
+impl Drop for QueueSender {
+    fn drop(&mut self) {
+        self.0.ended.store(true, Ordering::Release);
+        self.0.notify.notify_one();
+    }
+}
 
 struct SessionForwardQueue {
     events: StdMutex<VecDeque<QueuedEvent>>,
     notify: tokio::sync::Notify,
+    /// The receiving side is gone.
     closed: AtomicBool,
+    /// The sending side is gone.
+    ended: AtomicBool,
 }
 
 struct QueuedEvent {
@@ -163,13 +184,16 @@ impl SessionEventSink {
             events: StdMutex::new(VecDeque::new()),
             notify: tokio::sync::Notify::new(),
             closed: AtomicBool::new(false),
+            ended: AtomicBool::new(false),
         });
         let reader = Arc::clone(&queue);
         tokio::spawn(async move {
             loop {
                 let notified = reader.notify.notified();
+                // Read before the queue: whoever ended it had already queued its last event.
+                let ended = reader.ended.load(Ordering::Acquire);
                 let item = reader.events.lock().unwrap().pop_front();
-                let Some(item) = item else { notified.await; continue; };
+                let Some(item) = item else { if ended { break; } notified.await; continue; };
                 if target.send(item.event).await.is_err() {
                     let mut queue = reader.events.lock().unwrap();
                     reader.closed.store(true, Ordering::Release);
@@ -179,7 +203,7 @@ impl SessionEventSink {
                 if let Some(ack) = item.delivered { let _ = ack.send(()); }
             }
         });
-        Self(queue)
+        Self(Arc::new(QueueSender(queue)))
     }
 
     async fn send(&self, event: AgentEvent) -> Result<(), ()> {
@@ -537,6 +561,7 @@ impl AcpAdapter {
         exec::apply_child_env(&mut cmd, options);
         let mut child = cmd.spawn().map_err(|e| AdapterError::Process(e.to_string()))?;
         let process_tree = ProcessTree::attach(&mut child).map_err(|e| AdapterError::Process(e.to_string()))?;
+        process_tree.lower_priority();
         let stdin = child
             .stdin
             .take()
@@ -549,18 +574,7 @@ impl AcpAdapter {
             .stderr
             .take()
             .ok_or_else(|| AdapterError::Process("ACP stderr unavailable".into()))?;
-        tokio::spawn(async move {
-            let mut lines = BufReader::new(stderr).lines();
-            let mut remaining = 8192usize;
-            while remaining > 0 {
-                match lines.next_line().await {
-                    Ok(Some(line)) => {
-                        remaining = remaining.saturating_sub(line.len());
-                    }
-                    _ => break,
-                }
-            }
-        });
+        let stderr = ErrorOutput::read(stderr);
         let process = Arc::new(SharedProcess {
             stdin: Mutex::new(StdinWriter::new(stdin)),
             child: Mutex::new(child),
@@ -712,7 +726,12 @@ impl AcpAdapter {
             }
             reader.alive.store(false, Ordering::Release);
             let sessions = reader.routes.lock().await.values().filter_map(Weak::upgrade).collect::<Vec<_>>();
+            let mut exited = "ACP process exited".to_owned();
             if !reader.intentional_shutdown.load(Ordering::Acquire) {
+                let ending = retinue_process::how_it_ended(&mut *reader.child.lock().await).await;
+                let last_words = stderr.last_words().await;
+                exited.push_str(&last_words);
+                let crash = retinue_agent_core::recovery::crash_message(agent_name(&reader.provider), ending.as_deref()) + &last_words;
                 for session in sessions {
                     let turn_id = {
                         let _lifecycle = session.turn_lifecycle.lock().await;
@@ -729,12 +748,15 @@ impl AcpAdapter {
                     // is never relabelled as a failure. A running turn keeps its
                     // terminal error.
                     if turn_id.is_some() {
-                        let _ = session.events.enqueue(AgentEvent::Error { message: "OpenCode process exited unexpectedly".into() });
+                        // The prompt still waiting for its answer learns that the
+                        // stream has already ended this turn.
+                        *session.turn_error.lock().await = Some(crash.clone());
+                        let _ = session.events.enqueue(AgentEvent::Error { message: crash.clone() });
                     }
                 }
             }
             for (_, tx) in std::mem::take(&mut *reader.pending.lock().await) {
-                let _ = tx.send(Err(AdapterError::Process("ACP process exited".into())));
+                let _ = tx.send(Err(AdapterError::Process(exited.clone())));
             }
             reader.shutdown().await;
         });
@@ -1049,14 +1071,14 @@ impl AcpAdapter {
                     // making that stream the daemon's only terminal owner.
                     let message = match &error {
                         AdapterError::Protocol(raw) if temporary => rpc_error_text(raw, true).unwrap_or_else(|| "OpenCode prompt failed".to_owned()),
-                        _ => failed_prompt_message(&Self::rpc_error_message(&c, &error)),
+                        _ => failed_prompt_message(agent_name(&c.runtime.provider), &Self::rpc_error_message(&c, &error)),
                     };
                     let _ = c.events.send(AgentEvent::Error { message }).await;
-                    return Err(failed_prompt_terminal(true));
+                    return Err(failed_prompt_terminal(agent_name(&c.runtime.provider), true));
                 }
                 // No active turn: no Error was queued, so the event stream has
                 // no terminal owner and the daemon must finalize the turn.
-                return Err(failed_prompt_terminal(false));
+                return Err(failed_prompt_terminal(agent_name(&c.runtime.provider), false));
             }
         };
         let was_cancelled = {
@@ -1107,7 +1129,7 @@ impl AcpAdapter {
                     message: result["error"]["message"].as_str()
                         .map(|message| message.split_whitespace().collect::<Vec<_>>().join(" "))
                         .filter(|message| !message.is_empty())
-                        .unwrap_or_else(|| "OpenCode turn failed".into()),
+                        .unwrap_or_else(|| format!("{} turn failed", agent_name(&c.runtime.provider))),
                 })
                 .await;
         }
@@ -1152,7 +1174,7 @@ impl AcpAdapter {
         // Same guarantee the crash path relies on: a turn is never in flight
         // while its connection is replaced.
         if old.active_turn_id.lock().await.is_some() {
-            return Err(AdapterError::Protocol("cannot reconfigure OpenCode while a turn is running".into()));
+            return Err(AdapterError::Protocol(format!("cannot reconfigure {} while a turn is running", agent_name(&old.runtime.provider))));
         }
         let prior_id = old.session_id.lock().await.clone().ok_or_else(|| AdapterError::Process("ACP session has no provider session id".into()))?;
         let key = Self::process_key(&old.runtime, &old.cwd, options);
@@ -1596,14 +1618,20 @@ pub fn rpc_error_text(raw: &str, opencode: bool) -> Option<String> {
 /// What the owner reads for a failed prompt: the provider's own reason, on one line, or the plain
 /// fallback. A busy agent gets a plain sentence instead of a bare protocol error. The daemon redacts
 /// credentials from this line before it is shown.
-fn failed_prompt_message(reason: &str) -> String {
+fn failed_prompt_message(agent: &str, reason: &str) -> String {
     let one_line = reason.split_whitespace().collect::<Vec<_>>().join(" ");
     let one_line: String = one_line.chars().take(200).collect();
-    if one_line.is_empty() || one_line == "OpenCode prompt failed" { return "OpenCode prompt failed".to_owned(); }
+    let failed = format!("{agent} prompt failed");
+    if one_line.is_empty() || one_line == failed { return failed; }
     if is_busy_reason(&one_line) {
-        return "OpenCode is still working on the previous message. Wait for it to finish or press Stop, then send this again.".to_owned();
+        return format!("{agent} is still working on the previous message. Wait for it to finish or press Stop, then send this again.");
     }
-    format!("OpenCode prompt failed: {one_line}")
+    format!("{failed}: {one_line}")
+}
+
+/// What the owner calls this agent. One adapter runs three of them (R1-10).
+fn agent_name(provider: &str) -> &'static str {
+    retinue_runtime::provider_display_name(provider)
 }
 
 /// The terminal error for a failed `session/prompt`. When an `Error` event was
@@ -1612,8 +1640,8 @@ fn failed_prompt_message(reason: &str) -> String {
 /// the daemon must finalize the turn itself (`Protocol`), as it did before
 /// recovery existed. Returning `TurnErrorReported` without a queued `Error`
 /// would leave the turn stuck in `working`.
-fn failed_prompt_terminal(had_active_turn: bool) -> AdapterError {
-    let message = "OpenCode prompt failed".to_owned();
+fn failed_prompt_terminal(agent: &str, had_active_turn: bool) -> AdapterError {
+    let message = format!("{agent} prompt failed");
     if had_active_turn { AdapterError::TurnErrorReported(message) } else { AdapterError::Protocol(message) }
 }
 
@@ -1905,13 +1933,20 @@ async fn emit_update(tx: &SessionEventSink, p: &Value, context_model: Option<Str
                 Some(AgentEvent::ToolUpdated { tool_call_id, raw: u.clone() })
             }
         }
+        // OpenCode 2 sends no summary text to a client that did not ask for it; it says
+        // here that it compacted. A sub-agent's compaction is not this conversation's.
+        "session_info_update" if u["_meta"]["opencode/compaction"]["status"] == "completed" => {
+            if !u["_meta"]["opencode/child-session"].is_null() { return; }
+            let _ = tx.enqueue(AgentEvent::ContextReset);
+            Some(AgentEvent::ContextChanged { reason: ContextChangeReason::Compaction, context_lost: false })
+        }
         "session_info_update" => u["title"]
             .as_str()
             .map(|title| AgentEvent::SessionTitle { title: title.to_owned() }),
         "usage_update" => {
             let used = u["used"].as_u64();
             let size = u["size"].as_u64();
-            (used.is_some() || size.is_some()).then_some(AgentEvent::ContextUpdated { used, size, model: context_model, estimated: false })
+            (used.is_some() || size.is_some()).then_some(AgentEvent::ContextUpdated { used, size, model: context_model, estimated: false, categories: Vec::new() })
         }
         "agent_turn_complete" | "current_mode_update" => None,
         _ => None,
@@ -1921,9 +1956,10 @@ async fn emit_update(tx: &SessionEventSink, p: &Value, context_model: Option<Str
     }
 }
 
+/// OpenCode 1 names the child session by its id, OpenCode 2 by an object that holds it.
 fn is_child_usage_update(params: &Value) -> bool {
-    params["update"]["sessionUpdate"].as_str() == Some("usage_update")
-        && params["update"]["_meta"]["opencode/child-session"].is_string()
+    let child = &params["update"]["_meta"]["opencode/child-session"];
+    params["update"]["sessionUpdate"].as_str() == Some("usage_update") && (child.is_string() || child.is_object())
 }
 
 fn id_key(id: &Value) -> String {
@@ -2411,7 +2447,7 @@ fn resume_rejected_evidence(message: &str) -> bool {
     // with "session ses_x does not belong to cwd". A conversation moves folder when
     // its task copy is merged, and it carries on in a fresh session.
     (message.contains("session") || message.contains("resume"))
-        && ["not found", "expired", "does not exist", "unknown id", "does not belong to cwd"]
+        && ["not found", "expired", "does not exist", "unknown id", "unknown session", "not loaded", "does not belong to cwd"]
             .iter()
             .any(|evidence| message.contains(evidence))
 }
@@ -2419,6 +2455,11 @@ fn resume_rejected_evidence(message: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_session_grok_no_longer_has_loaded_counts_as_a_rejected_resume() {
+        assert!(resume_rejected_evidence("unknown session id 7f3 is not loaded in this process; call session/load or session/resume first"));
+    }
 
     #[test]
     fn a_session_from_another_folder_counts_as_a_rejected_resume() {
@@ -2718,11 +2759,11 @@ mod tests {
     #[test]
     fn a_failed_prompt_without_an_active_turn_is_a_protocol_error() {
         assert!(
-            matches!(failed_prompt_terminal(false), AdapterError::Protocol(_)),
+            matches!(failed_prompt_terminal("OpenCode", false), AdapterError::Protocol(_)),
             "no Error event was queued, so the daemon finalizes the turn"
         );
         assert!(
-            matches!(failed_prompt_terminal(true), AdapterError::TurnErrorReported(_)),
+            matches!(failed_prompt_terminal("OpenCode", true), AdapterError::TurnErrorReported(_)),
             "the queued Error event owns the turn"
         );
     }
@@ -2751,12 +2792,12 @@ mod tests {
 
     #[test]
     fn a_failed_prompt_message_gives_the_reason_a_busy_sentence_or_the_fallback() {
-        assert_eq!(failed_prompt_message("provider failed"), "OpenCode prompt failed: provider failed");
-        assert_eq!(failed_prompt_message("first line\n  second   line"), "OpenCode prompt failed: first line second line");
-        assert_eq!(failed_prompt_message(""), "OpenCode prompt failed");
-        assert_eq!(failed_prompt_message("   "), "OpenCode prompt failed");
-        assert_eq!(failed_prompt_message(&"x".repeat(500)).chars().count(), "OpenCode prompt failed: ".len() + 200);
-        let busy = failed_prompt_message("Session is busy");
+        assert_eq!(failed_prompt_message("OpenCode", "provider failed"), "OpenCode prompt failed: provider failed");
+        assert_eq!(failed_prompt_message("OpenCode", "first line\n  second   line"), "OpenCode prompt failed: first line second line");
+        assert_eq!(failed_prompt_message("OpenCode", ""), "OpenCode prompt failed");
+        assert_eq!(failed_prompt_message("OpenCode", "   "), "OpenCode prompt failed");
+        assert_eq!(failed_prompt_message("OpenCode", &"x".repeat(500)).chars().count(), "OpenCode prompt failed: ".len() + 200);
+        let busy = failed_prompt_message("OpenCode", "Session is busy");
         assert!(busy.starts_with("OpenCode is still working on the previous message.") && !busy.contains("Session is busy"), "{busy}");
     }
 
@@ -2844,6 +2885,36 @@ mod tests {
         assert!(sink.enqueue(AgentEvent::AssistantDelta { text: "late".into() }).is_err());
     }
 
+    /// 24 December 2026: a closed conversation's relay used to wait for ever on its
+    /// own queue, so the daemon's listener for a replaced process never ended.
+    #[tokio::test]
+    async fn relay_ends_once_its_last_sender_is_dropped_and_its_queue_is_empty() {
+        let (target, mut receiver) = tokio::sync::mpsc::channel(1);
+        let sink = SessionEventSink::new(target);
+        // A reconnect keeps the conversation's sink, so one of two is not the last.
+        let kept = sink.clone();
+        drop(sink);
+        for text in ["one", "two", "three"] {
+            kept.enqueue(AgentEvent::ToolStarted { tool_call_id: text.into(), kind: "exec".into(), title: text.into(), raw: json!({}), parent_tool_call_id: None }).unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        drop(kept);
+        let titles = tokio::time::timeout(Duration::from_secs(5), async {
+            let mut titles = Vec::new();
+            while let Some(event) = receiver.recv().await {
+                if let AgentEvent::ToolStarted { title, .. } = event { titles.push(title); }
+            }
+            titles
+        }).await.expect("the relay ends after its last sender");
+        assert_eq!(titles, ["one", "two", "three"], "everything queued is delivered first");
+        // With nothing queued, dropping the sink is enough to end it.
+        let (target, mut receiver) = tokio::sync::mpsc::channel(1);
+        let idle = SessionEventSink::new(target);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        drop(idle);
+        assert!(tokio::time::timeout(Duration::from_secs(5), receiver.recv()).await.expect("an idle relay ends too").is_none());
+    }
+
     #[tokio::test]
     async fn stalled_relay_bounds_alternating_streams_and_tool_start_flood() {
         let (target, mut receiver) = tokio::sync::mpsc::channel(1);
@@ -2892,9 +2963,21 @@ mod tests {
             emit_update(&tx, &params, None, "opencode", None).await;
             assert!(matches!(rx.recv().await, Some(AgentEvent::AssistantDelta { text }) if text == "hello"));
             emit_update(&tx, &usage, Some("opencode-go/deepseek-v4.1-flash".into()), "opencode", None).await;
-            assert!(matches!(rx.recv().await, Some(AgentEvent::ContextUpdated { used: Some(1), size: Some(2), model: Some(ref model), estimated:false }) if model == "opencode-go/deepseek-v4.1-flash"));
+            assert!(matches!(rx.recv().await, Some(AgentEvent::ContextUpdated { used: Some(1), size: Some(2), model: Some(ref model), estimated:false, .. }) if model == "opencode-go/deepseek-v4.1-flash"));
             emit_update(&tx, &json!({"sessionId":"s","update":{"sessionUpdate":"session_info_update","title":"ACP generated title"}}), None, "opencode", None).await;
             assert!(matches!(rx.recv().await, Some(AgentEvent::SessionTitle { title }) if title == "ACP generated title"));
+            // 25 December 2026 (R2-09): what OpenCode 2.1.2 sends when it compacts.
+            let compaction = |status: &str, child: Value| json!({"update":{"sessionUpdate":"session_info_update","_meta":{"opencode/compaction":{"status":status,"messageId":"m","reason":"auto"},"opencode/child-session":child}}});
+            for update in [compaction("started", Value::Null), compaction("failed", Value::Null), compaction("completed", json!({"id":"c","parentID":"s","depth":1}))] {
+                emit_update(&tx, &update, None, "opencode", None).await;
+            }
+            emit_update(&tx, &json!({"update":{"sessionUpdate":"compaction_summary_chunk","compactionId":"m","content":{"type":"text","text":"INTERNAL SUMMARY"}}}), None, "opencode", None).await;
+            tokio::task::yield_now().await;
+            assert!(rx.try_recv().is_err(), "nothing to say yet, and never the summary");
+            emit_update(&tx, &compaction("completed", Value::Null), None, "opencode", None).await;
+            let soon = std::time::Duration::from_secs(5);
+            assert!(matches!(tokio::time::timeout(soon, rx.recv()).await, Ok(Some(AgentEvent::ContextReset))));
+            assert!(matches!(tokio::time::timeout(soon, rx.recv()).await, Ok(Some(AgentEvent::ContextChanged { reason: ContextChangeReason::Compaction, context_lost: false }))));
             assert!(rx.try_recv().is_err());
         });
         assert_eq!(id_key(&json!("1")), "1");
@@ -2904,6 +2987,9 @@ mod tests {
     #[test]
     fn child_session_usage_is_not_attributed_to_parent_context() {
         let update = json!({"update":{"sessionUpdate":"usage_update","used":300,"size":1000,"_meta":{"opencode/child-session":"child-id"}}});
+        assert!(is_child_usage_update(&update));
+        // OpenCode 2.1.2 (25 December 2026).
+        let update = json!({"update":{"sessionUpdate":"usage_update","used":300,"size":1000,"_meta":{"opencode/child-session":{"id":"child-id","parentID":"parent-id","depth":1,"title":"Look at the tests"}}}});
         assert!(is_child_usage_update(&update));
         let parent = json!({"update":{"sessionUpdate":"usage_update","used":300,"size":1000}});
         assert!(!is_child_usage_update(&parent));

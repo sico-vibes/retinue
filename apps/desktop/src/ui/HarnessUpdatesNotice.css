@@ -2,7 +2,7 @@
   margin: 0;
   padding: 10px 12px 8px;
   color: var(--text-3);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
 }
 
 .harness-update-row {
@@ -18,12 +18,12 @@
 .harness-update-copy {
   display: grid;
   min-width: 0;
-  gap: 3px;
+  gap: 4px;
 }
 
 .harness-update-copy strong {
   color: var(--text-1);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   font-weight: 600;
 }
 
@@ -45,8 +45,8 @@
   display: flex;
   align-items: flex-start;
   gap: 6px;
-  color: var(--danger, #d67878);
-  font-size: 11px;
+  color: var(--danger-ink);
+  font-size: var(--fs-2xs);
   line-height: 1.45;
 }
 
@@ -64,7 +64,7 @@
 
 .harness-update-success svg {
   flex: 0 0 auto;
-  color: var(--success, #74b89b);
+  color: var(--status-success-text);
 }
 
 @media (max-width: 430px) {

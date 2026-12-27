@@ -1,0 +1,5 @@
+/* ProBadge.tsx: the marks professional.css does not draw. */
+.pro-status.leaving { animation: pro-status-leave 160ms var(--ease-out) both; }
+@keyframes pro-status-leave { to { opacity: 0; } }
+.pro-status-steps { color: var(--text-3); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { .pro-status.leaving { animation-duration: 1ms; } }

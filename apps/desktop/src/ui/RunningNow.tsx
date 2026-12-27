@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { SquareTerminal } from 'lucide-react'
-import type { Agent, Session } from '../types'
+import type { Agent, BackgroundWork, Session } from '../types'
 import { BlobCanvas } from '../blob/BlobCanvas'
 import { agentLook } from '../blob/look'
 import { agentColorHex } from './agentColor'
@@ -84,7 +84,10 @@ function elapsed(from: number | null, now: number): string {
  * been going, and a Stop that cancels that conversation's turn (the same
  * `session.cancel` the Stop button uses).
  */
-export function RunningNow({ sessions, agents, selectedId, onOpenSession, onStop, onWatchTool }: {
+export function RunningNow({ sessions, agents, selectedId, onOpenSession, onStop, onWatchTool, background, onStopBackground }: {
+  /** What conversations still run beside their turns, by conversation. */
+  background?: Record<string, BackgroundWork[]>
+  onStopBackground?: (sessionId: string, id: string) => Promise<void>
   sessions: readonly Session[]
   agents: readonly Agent[]
   selectedId: string | null
@@ -94,14 +97,22 @@ export function RunningNow({ sessions, agents, selectedId, onOpenSession, onStop
 }) {
   const [now, setNow] = useState(Date.now)
   const rows = useMemo(() => runningRows(sessions), [sessions])
+  const beside = useMemo(() => sessions.filter((session) => !session.archived).flatMap((session) => (background?.[session.id] ?? []).map((work) => ({ ...work, session }))), [sessions, background])
+  const [stopping, setStopping] = useState<ReadonlySet<string>>(new Set())
+  const total = rows.length + beside.length
   useEffect(() => {
-    if (!rows.length) return
+    if (!total) return
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(timer)
-  }, [rows.length])
-  if (!rows.length) return null
+  }, [total])
+  // The row goes when the coding agent says so. Until then a Stop that did not work can be pressed again.
+  const stopWork = (sessionId: string, id: string) => {
+    setStopping((current) => new Set(current).add(id))
+    void onStopBackground?.(sessionId, id).finally(() => setStopping((current) => { const next = new Set(current); next.delete(id); return next }))
+  }
+  if (!total) return null
   return <section className="running-now" aria-label="Running now">
-    <div className="running-now-heading"><strong>Running now</strong><span>{rows.length}</span></div>
+    <div className="running-now-heading"><strong>Running now</strong><span>{total}</span></div>
     <ul>{rows.map((row) => {
       const agent = agents.find((item) => item.id === row.agentId)
       const name = agent?.name ?? 'Teammate'
@@ -117,6 +128,22 @@ export function RunningNow({ sessions, agents, selectedId, onOpenSession, onStop
           </button>
           {onWatchTool && row.toolId && <button type="button" className="running-now-watch" aria-label={`Watch ${row.label} live in ${name}'s conversation`} title="Watch live in the terminal dock (read-only)" onClick={() => onWatchTool({ sessionId: row.sessionId, toolId: row.toolId!, label: row.label, agentName: name })}><SquareTerminal size={12} aria-hidden="true" /></button>}
           {onStop && <button type="button" className="running-now-stop" aria-label={`Stop ${row.label} in ${name}'s conversation`} title="Stop this turn" onClick={() => onStop(row.sessionId)}>Stop</button>}
+        </div>
+      </li>
+    })}{beside.map((work) => {
+      const agent = agents.find((item) => item.id === work.session.agentId)
+      const name = agent?.name ?? 'Teammate', where = work.session.title?.trim() || 'Conversation'
+      const since = Date.parse(work.startedAt)
+      return <li key={`background:${work.session.id}:${work.id}`}>
+        <div className="running-now-row">
+          <button type="button" className="running-now-open" onClick={() => onOpenSession?.(work.session.id)} title={`${work.title}, in the background of ${name}'s conversation ${where}`} aria-label={`Open ${name}'s conversation, ${work.title} runs in its background`}>
+            {agent && <BlobCanvas decorative color={agentColorHex(agent.color)} size={22} mini mood="idle" look={agentLook(agent)} label={name} />}
+            <span className="running-now-copy">
+              <span className="running-now-line"><strong>{work.title}</strong></span>
+              <span className="running-now-sub"><span>In the background · {name}</span><time aria-label="Running for">{elapsed(Number.isFinite(since) ? since : null, now)}</time></span>
+            </span>
+          </button>
+          {onStopBackground && <button type="button" className="running-now-stop" disabled={stopping.has(work.id)} aria-label={`Stop ${work.title}, in the background of ${name}'s conversation`} title="Stop only this" onClick={() => stopWork(work.session.id, work.id)}>{stopping.has(work.id) ? 'Stopping' : 'Stop'}</button>}
         </div>
       </li>
     })}</ul>

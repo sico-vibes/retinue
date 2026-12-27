@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { doingNowLabel } from './doingNow'
+import { doingNowLabel, workingLine } from './doingNow'
+import { doingWords } from './doingWords'
 import { SILENT_AFTER_MS, deriveCompanionStatus } from './companionStatus'
 import { eventSessionId, noteSessionActivity, resetSessionActivity } from './sessionActivity'
 import type { Runtime, Session } from '../types'
@@ -20,6 +21,30 @@ describe('doing-now line', () => {
     const label = doingNowLabel({ kind: 'exec', detail: { label: `Ran ${'x'.repeat(200)}` } })
     expect(label.length).toBeLessThanOrEqual(48)
     expect(label.endsWith('…')).toBe(true)
+  })
+})
+
+describe('the one working line (owner, 23 December 2026)', () => {
+  const tool = (detail: Record<string, unknown>, state = 'running') => ({ state, kind: 'exec', title: 'Bash', detail })
+
+  it('says what the agent said the command is for, before the command itself', () => {
+    expect(doingNowLabel(tool({ purpose: 'Wait for the Rust tests', label: 'Ran sleep 60' }))).toBe('Waiting for the Rust tests')
+    expect(doingNowLabel(tool({ subagent: { type: 'general-purpose', description: 'Compare the boards' } }))).toBe('Subagent: Compare the boards')
+  })
+
+  it('changes only verbs it knows', () => {
+    expect(['Run the tests', 'Write the notes', 'Get the size', 'See what failed', 'Address book import', 'npm test', ''].map(doingWords)).toEqual(['Running the tests', 'Writing the notes', 'Getting the size', 'Seeing what failed', 'Address book import', 'npm test', ''])
+  })
+
+  it('goes from the described step to the note, the step, the thought and then the name', () => {
+    const note = { text: 'Fixing the parser' }
+    expect(workingLine({ tools: [tool({ purpose: 'Run the tests' })], workingNote: note }, 'Ada').label).toBe('Running the tests')
+    expect(workingLine({ tools: [tool({ label: 'Ran npm test' })], workingNote: note }, 'Ada')).toEqual({ kind: 'command', label: 'Fixing the parser' })
+    expect(workingLine({ tools: [tool({ label: 'Ran npm test' })] }, 'Ada')).toEqual({ kind: 'command', label: 'Running npm test' })
+    expect(workingLine({ tools: [tool({ label: 'Ran npm test' }, 'completed')] }, 'Ada', 'The lexer drops a token.')).toEqual({ kind: null, label: 'The lexer drops a token.' })
+    expect(workingLine({ messages: [{ role: 'assistant', status: 'streaming' }] }, 'Ada', 'An old thought.').label).toBe('Writing')
+    expect(workingLine({ messages: [{ role: 'thinking', status: 'streaming' }] }, 'Ada').label).toBe('Thinking')
+    expect(workingLine({}, 'Ada')).toEqual({ kind: null, label: 'Ada is working' })
   })
 })
 

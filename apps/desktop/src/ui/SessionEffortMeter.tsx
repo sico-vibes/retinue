@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import type { PointerEvent, KeyboardEvent, CSSProperties, RefObject } from 'react'
 import { codexGradientAt, codexRgb } from './meterMotion'
+import { onReducedMotionChange, reducedMotion } from './reducedMotion'
 
 export type EffortMeterStyle = 'claude' | 'magnetic' | 'neutral'
 type State = { style: EffortMeterStyle; position: number; count: number; top: boolean; width: number }
@@ -38,11 +39,10 @@ export function SessionEffortMeter({ trackRef, style, count, position, recommend
   useEffect(() => {
     const canvas = canvasRef.current, host = canvas?.parentElement, ctx = canvas?.getContext('2d')
     if (!canvas || !host || !ctx) return
-    const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
     let raf = 0, width = 0, height = 0, dpr = 1, last = 0
     let particles: Particle[] = []
     const seed = () => { particles = Array.from({ length: Math.max(6, Math.round(width / 24)) }, () => ({ x: Math.random() * width, y: 4 + Math.random() * Math.max(1, height - 8), r: .8 + Math.random() * .9, phase: Math.random() * Math.PI * 2, twinkle: 2.5 + Math.random() * 4.5, flow: 85 + Math.random() * 50 })) }
-    const animated = () => !motion.matches && !document.hidden && (stateRef.current.style === 'magnetic' || stateRef.current.style === 'claude')
+    const animated = () => !reducedMotion() && !document.hidden && (stateRef.current.style === 'magnetic' || stateRef.current.style === 'claude')
     const resize = () => {
       const rect = host.getBoundingClientRect(); if (!rect.width || !rect.height) return
       const nextDpr = Math.min(window.devicePixelRatio || 1, 2)
@@ -61,7 +61,7 @@ export function SessionEffortMeter({ trackRef, style, count, position, recommend
       // colour, a longer reach and a livelier shimmer.
       const end = knobX(state), cell = 3, gap = 1, rows = Math.floor(height / (cell + gap)), top0 = (height - rows * (cell + gap) + gap) / 2
       const reach = Math.max(36, Math.min(end, width * (state.top ? .82 : .62)))
-      const twinkle = motion.matches ? 0 : (time / 1000) * (state.top ? 1.35 : .7)
+      const twinkle = reducedMotion() ? 0 : (time / 1000) * (state.top ? 1.35 : .7)
       const boost = state.top ? 1.3 : 1
       for (let x = 2; x < end - 2; x += cell + gap) {
         const t = 1 - (end - x) / reach; if (t <= 0) continue
@@ -96,10 +96,10 @@ export function SessionEffortMeter({ trackRef, style, count, position, recommend
     const visibility = () => { if (document.hidden) stop(); else refresh() }
     const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null
     observer?.observe(host); if (!observer) window.addEventListener('resize', resize)
-    document.addEventListener('visibilitychange', visibility); motion.addEventListener?.('change', refresh)
+    document.addEventListener('visibilitychange', visibility); const stopListening = onReducedMotionChange(refresh)
     resize(); refresh()
     redrawRef.current = refresh
-    return () => { stop(); redrawRef.current = () => undefined; observer?.disconnect(); if (!observer) window.removeEventListener('resize', resize); document.removeEventListener('visibilitychange', visibility); motion.removeEventListener?.('change', refresh) }
+    return () => { stop(); redrawRef.current = () => undefined; observer?.disconnect(); if (!observer) window.removeEventListener('resize', resize); document.removeEventListener('visibilitychange', visibility); stopListening() }
   }, [style])
   useEffect(() => { redrawRef.current() }, [position, count, top])
 

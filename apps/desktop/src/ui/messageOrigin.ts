@@ -6,6 +6,9 @@
 export function clientLabel(client: string | null): string {
   if (!client) return 'an MCP client'
   if (/^(?:claude[-_ ]?code|cc)$/i.test(client)) return 'Claude Code'
+  if (/^codex(?:[-_ ].*)?$/i.test(client)) return 'Codex'
+  if (/^open[-_ ]?code$/i.test(client)) return 'OpenCode'
+  if (/^grok(?:[-_ ]?(?:build|cli))?$/i.test(client)) return 'Grok Build'
   return client
 }
 

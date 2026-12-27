@@ -287,6 +287,22 @@ describe('C7 completion peek', () => {
   })
 })
 
+describe('questions in the companion', () => {
+  it('starts a second question empty, never with the first one’s answers', async () => {
+    const ask = (id: string) => ({ id, sessionId: 'session-claude', runtimeId: 'runtime-claude', status: 'pending', kind: 'question', title: 'Claude has a question', choices: ['answer', 'dismiss'],
+      questions: [{ id: 'scope', header: 'Scope', question: 'Which parts?', multiSelect: true, options: [{ label: 'Pages' }, { label: 'Styles' }] }] })
+    configure(snapshot({ sessions: [{ ...claudeSession, state: 'waiting_permission' }], permissions: [ask('q-1')] } as never))
+    const view = startApp('?companion=1'); await view.settle()
+    const option = () => view.host.querySelector<HTMLButtonElement>('.question-option')!
+    await act(async () => { option().click() })
+    expect(option().getAttribute('aria-checked')).toBe('true')
+    await deliver(view, { type: 'permission.requested', sequence: 21, payload: { sessionId: 'session-claude', permission: ask('q-2') } } as never)
+    await deliver(view, { type: 'permission.resolved', sequence: 22, payload: { sessionId: 'session-claude', permissionId: 'q-1', choice: 'answer' } } as never)
+    expect(view.host.querySelectorAll('.question-card')).toHaveLength(1)
+    expect(option().getAttribute('aria-checked')).toBe('false')
+  })
+})
+
 // ── C7/C8: the shared Focus-mode and position controls ───────────────────
 describe('C7/C8 companion settings controls', () => {
   it('shows the Focus mode switch and the Reset position button', async () => {

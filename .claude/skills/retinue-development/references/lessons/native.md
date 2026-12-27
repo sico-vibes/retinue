@@ -4,6 +4,21 @@ The Tauri shell, native builds and previews, Windows and Linux specifics. Part o
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-22 · Linux · A white window when `libGLESv2.so.2` is missing
+
+- **Symptom:** on Ubuntu 26.04 under WSLg the window opened and stayed one flat colour. The daemon and the page's scripts ran. The only sign was `Couldn't open libGLESv2.so.2` on stderr.
+- **Cause:** WebKitGTK draws through GLES and opens the library by name at run time, so it is in no program's dependency list: `libwebkit2gtk-4.1-0` does not require it, and `linuxdeploy` has nothing to follow. `WEBKIT_DISABLE_DMABUF_RENDERER=1` does not avoid it.
+- **Fix:** `tauri.linux.conf.json` names it: `libgles2` for the deb, `libglvnd-gles` for the rpm. An AppImage user installs it. Do not bundle it: 22.04's copy on 26.04 ends in `No provider of glTexParameteri found` and hides a working system copy, because it must match the host's `libGLdispatch.so.0`.
+- **Avoid:** a started process and a quiet log do not prove that a window draws. Look at the window itself, on a machine without the build packages.
+
+## 2026-12-22 · Linux · The 0.3.1 window opens but the daemon is "missing"
+
+- **Symptom:** a 0.3.1 AppImage opens its window, no `retinued` runs, and the desktop log says `daemon startup failed: retinued is missing. Build the workspace daemon first`.
+- **Cause:** `start_daemon` looked for the daemon only under `BaseDirectory::Resource`. On Windows that is the app's own folder. In a deb, rpm or AppImage, Tauri puts `externalBin` programs in `usr/bin` beside the app and resources in `usr/lib/Retinue`. CI never saw it: `tauri dev` and the tests have a workspace `target/` to fall back on, and no job starts a bundle.
+- **Fix:** `installed_daemon_paths` (`apps/desktop/src-tauri/src/lib.rs`) also looks beside the app's own executable. Take that from `tauri::utils::platform::current_exe()`, not `tauri::process::current_binary`, which returns the `.AppImage` file itself when `$APPIMAGE` is set.
+- **Same family:** an AppImage runs from a temporary mount, so `RETINUE_HOOK_BRIDGE` pointed Claude Code's settings at a path that ends with the app. `distribution::install_folder_changes()` now gives an AppImage the stable bridge copy a Store build already had.
+- **How to avoid it:** before a Linux release, start the built bundle itself on a machine without the source tree and check that `retinued` is running.
+
 ## 2026-12-04 · Installer · The styled installer, and NSIS colours that are fixed at compile time
 
 - **What:** the owner wanted a one-window installer like DeepSeek's instead of the stock wizard. `bundle.windows.nsis.template` is now `installer/installer.nsi`, a fork of Tauri 2.12.1's template (stock copy kept in `docs/plans/cleanup-2026-12/tauri-nsis-2.12.1/` to diff on a Tauri upgrade). Only the pages changed; they live in `installer/pages.nsh`. `installer/hooks.nsh` (`installerHooks`) exists to give the art's folder: Tauri renders the template into its own build folder, so only an included file's `${__FILEDIR__}` can find `installer/mark-*.bmp`.
@@ -143,3 +158,4 @@ Symptom/ask: "Haze should be frosted glass", but the 26 October fix only made th
 - **Dictation (B-39, B-40):** Cancel is its own `WorkerCommand::Cancel`. It discards the audio and never transcribes or uploads. A failed `spawn_worker` calls `cancel_start`. Worker teardown runs in `spawn_blocking`, never as a `join()` on the main thread. File dialogs use the async pickers.
 - **Event cursor (B-41):** use `advance_event_cursor` (`fetch_max`), never a plain store, and back off on `replay.gap` (1 to 30 s) until a snapshot moves the cursor.
 - **Gate in a fresh worktree:** `tauri::generate_context!()` needs `apps/desktop/dist`, `dist-remote` and `dist-web` to exist. Create the empty folders and set `TAURI_CONFIG='{"bundle":{"externalBin":[]}}'`. `CARGO_TARGET_DIR` pointed at the main checkout's `target` reuses its build. `tauri-build` rewrites `gen/schemas/*.json` with LF; restore them before committing.
+- **The tray cannot ask a question.** Quit shows the window and emits `retinue-quit-requested` when something runs. It quits at once when nothing runs, when the daemon does not answer, or on a second Quit within 30 seconds, so a hung page cannot block it.

@@ -1,23 +1,23 @@
 # Settings
 
 > **What this is:** every settings key, what it controls, its allowed values, and where it is validated.
-> **Status:** current; checked against `validate_setting` in the daemon, `validate_setting_value` in storage, and the settings index on 19 October 2026; the task settings and the look values checked on 22 October 2026; the shortcuts, the sign-in read and the experiment defaults added on 30 October 2026
-> **Last updated:** 2026-10-30
+> **Status:** every key and allowed value checked against `validate_setting` (daemon), `validate_setting_value` (storage) and the settings index on 19 October 2026, with later corrections on 22 October, 30 October and 22 December 2026. On 24 December 2026 the employee wording and the Coding agents page name were corrected; key names and values were not re-read in full in that pass.
+> **Last updated:** 2026-12-24
 
 ## Purpose
 
-Settings are non-secret local preferences stored in the `settings` table and read through `settings.get`. They are not provider credentials and must never contain one. The daemon refuses a key that contains `token`, `secret` or `password` in its name (`crates/retinue-daemon/src/main.rs:1377-1379`).
+Settings are non-secret local preferences stored in the `settings` table and read through `settings.get`. They are not provider credentials and must never contain one. The daemon refuses a key that contains `token`, `secret` or `password` in its name (`crates/retinue-daemon/src/setting_rules.rs:142`).
 
 Two validators matter:
 
-- `validate_setting` in `crates/retinue-daemon/src/main.rs:1342-1381` runs on `settings.set`. It normalises the accent to lower case and trims `profile.about`.
-- `validate_setting_value` in `crates/retinue-storage/src/lib.rs:1268-1292` runs on every write, including backup import, so a restored value is held to the same rules as one typed in the app.
+- `validate_setting` in `crates/retinue-daemon/src/setting_rules.rs` runs on `settings.set`. It normalises the accent to lower case and trims `profile.about`.
+- `validate_setting_value` in `crates/retinue-storage/src/lib.rs` runs on every write, including backup import, so a restored value is held to the same rules as one typed in the app.
 
 ## How writes work
 
 `settings.set {key, value}` returns `{saved:true}` or an `invalid_argument` error. A real change to a window-level setting emits `settings.changed {key, value}`; `exec_gate.*` emits `{key, enabled}`; `permissions.default_mode` emits `{key, mode}`. A no-op write emits nothing.
 
-`remote.*` keys are refused by `settings.set` and move only through the `remote.*` methods (`crates/retinue-daemon/src/main.rs:1294-1296`).
+`remote.*` keys are refused by `settings.set` and move only through the `remote.*` methods (`crates/retinue-daemon/src/router.rs:1084`).
 
 ## The keys
 
@@ -25,18 +25,20 @@ Two validators matter:
 
 | Key | Values | Default | What it does |
 | --- | --- | --- | --- |
-| `appearance.style` | `frost`, `stone` | `frost` | The look. Any other value is refused (`crates/retinue-daemon/src/main.rs:1381`). The retired `legacy`, `pop` and `dot` values were removed on 21 October 2026 and are stored as `frost` when the database opens and when a backup is restored. |
+| `appearance.style` | `haze`, `stone` | `haze` | The look. Any other value is refused (`crates/retinue-daemon/src/setting_rules.rs:51`). The retired `frost`, `legacy`, `pop` and `dot` values are stored as `haze` when the database opens and when a backup is restored. |
+| `appearance.layout` | `classic`, `desk` | `classic` | The main window's layout. |
+| `appearance.corners` | `round`, `soft`, `sharp`, `flat` or an integer 0 to 24 | `round` | Corner size in Haze and installed themes. |
 | `appearance.theme` | `system`, `dark`, `light` | `system` | Resolved theme. |
 | `appearance.accent` | empty or `#rrggbb` | empty | User accent; stored lower-case. |
-| `appearance.wallpaper` | `lake`, `dusk`, `bloom`, `sand`, `custom` | `lake` | Frost wallpaper. |
-| `appearance.glass` | `solid`, `balanced`, `clear` | `solid` | Frost translucency. |
+| `appearance.wallpaper` | `lake`, `dusk`, `bloom`, `sand`, `custom` | none | Retired with Frost. Still accepted, not used. |
+| `appearance.glass` | `solid`, `balanced`, `clear` | none | Retired with Frost. Still accepted, not used. |
 | `appearance.font` | empty, a bundled id (lower-case letters, digits, hyphen, ≤ 40) or an installed family name (letters, digits, spaces and - . & ' ( ) + , :, ≤ 80) | empty | Interface font: a bundled id or the installed family itself. |
 | `appearance.monoFont` | same | empty | Code font: a bundled id or the installed family itself. |
 | `appearance.headingFont` | same | empty | Heading font. Empty follows the interface font. |
 | `appearance.textSize` | `small`, `default`, `large`, `larger` | `default` | Text scale. |
 | `appearance.density` | `compact`, `default`, `roomy` | `default` | Row spacing. |
 
-Validation: style, wallpaper, glass, font, monoFont, headingFont and accent are in the daemon; density, textSize and theme are stored by the general path. A custom wallpaper's image is a file, not a setting.
+Validation: style, wallpaper, glass, font, monoFont, headingFont and accent are in the daemon; textSize and theme are stored by the general path. The full list of settings, with other appearance keys such as themes, icons and motion, is in `crates/retinue-daemon/src/setting_catalog.rs`.
 
 ### Companion
 
@@ -48,18 +50,18 @@ Validation: style, wallpaper, glass, font, monoFont, headingFont and accent are 
 | `companion.focusMode` | boolean | Suppresses peeks and cues, not approvals. |
 | `companion.positions` | object of at most 8 display names to `{x,y}` numbers | Remembered per display. |
 | `companion.chatSize` | `small`, `medium`, `large` (UI values) | Companion chat size. |
-| `companion.pinnedBlobs` | array of bot ids | Pinned companion bots. |
+| `companion.pinnedBlobs` | array of employee ids | Pinned companion employees. |
 | `companion.soundsEnabled` | boolean | Companion cues. |
-| `companion.soundVolume` | number 0–1 | Cue volume. |
+| `companion.soundVolume` | number 0 to 1 | Cue volume. |
 
-Validation: `focusMode` is a JSON boolean and `positions` is checked by `valid_companion_positions` (`crates/retinue-daemon/src/main.rs:1389-1398`). The other companion keys are stored as sent by the UI; the UI validates their shape.
+Validation: `focusMode` is a JSON boolean and `positions` is checked by `valid_companion_positions` (`crates/retinue-daemon/src/setting_rules.rs`). The other companion keys are stored as sent by the UI; the UI validates their shape.
 
 ### Speech and dictation
 
 | Key | Values | Notes |
 | --- | --- | --- |
 | `speech.enabled` | boolean | Microphone and `Ctrl+E`. |
-| `speech.engine` | `local` or the cloud choice | Which engine is preferred. |
+| `speech.engine` | `local`, `automatic`, `cloud` | Which engine is preferred. |
 | `speech.model` | a model id from the pinned catalog | The on-device model. |
 | `speech.cloud.consent` | boolean | Explicit cloud consent. |
 | `speech.cloud.consentAt` | RFC 3339 string or null | When consent was given. |
@@ -70,18 +72,18 @@ No audio or transcript is stored in settings. Validation is by the UI and the sp
 
 | Key | Values | Default | Notes |
 | --- | --- | --- | --- |
-| `permissions.default_mode` | `ask`, `auto` | `ask` | Global default; bypass is refused here. |
+| `permissions.default_mode` | `ask`, `accept_edits`, `auto`, `bypass` | `ask` | Global default. `bypass` is shown as Full access and asks for confirmation. |
 | `composer.busySendMode` | `steer`, `queue` | `steer` | What a send does while a turn runs. |
-| `concurrency.botsAtOnce` | integer 1–16 | 4 | Global turns at once. |
-| `retry.maxWaitSecs` | integer 0–86,400 | 21,600 | Longest wait for a usage reset; 0 means never wait. |
-| `questions.expirySecs` | integer 1,800–604,800 | — | How long a structured question waits. |
+| `concurrency.botsAtOnce` | integer 1 to 16 | 4 | Global turns at once. |
+| `retry.maxWaitSecs` | integer 0 to 86,400 | 21,600 | Longest wait for a usage reset; 0 means never wait. |
+| `questions.expirySecs` | integer 1,800 to 604,800 | none | How long a structured question waits. |
 | `claude.enableWorkflows` | boolean | on | Claude dynamic workflows and Ultracode. |
-| `conversations.autoTitle` | boolean | — | Title a conversation from its first prompt. |
+| `conversations.autoTitle` | boolean | none | Title a conversation from its first prompt. |
 | `automations.paused` | boolean | false | Global automation pause. |
-| `automations.maxConcurrent` | integer 1–3 | 1 | Simultaneous automation runs. |
+| `automations.maxConcurrent` | integer 1 to 3 | 1 | Simultaneous automation runs. |
 | `skills.enabled` | boolean | true | The shared skill pool. |
 | `memory.sharedAgentWrites` | boolean | false | Lets agents write project/shared notes, still unreviewed. |
-| `notifications.enabled` | boolean | true (UI treats absent as on) | Windows notifications. |
+| `notifications.enabled` | boolean | true (UI treats absent as on) | Desktop notifications. |
 
 Validation: all of these are in the daemon validator except `composer.busySendMode`, which the UI validates. The storage validator repeats the ones a backup can restore.
 
@@ -100,7 +102,7 @@ Additional keys used by the interface: `experimental.usageTips`, `experimental.u
 | Key | Values | Default | What it does |
 | --- | --- | --- | --- |
 | `composer.sendShortcut` | `enter`, `ctrl+enter`, `shift+enter` | `enter` (absent means `enter`) | What sends a prompt. |
-| `shortcuts.bindings` | object, at most 40 entries | — | Action id (1 to 60 of `a-z`, `A-Z`, `0-9`, `.`, `-`) to a shortcut of up to 40 printable ASCII characters, or `null` for "no shortcut". |
+| `shortcuts.bindings` | object, at most 40 entries | none | Action id (1 to 60 of `a-z`, `A-Z`, `0-9`, `.`, `-`) to a shortcut of up to 40 printable ASCII characters, or `null` for "no shortcut". |
 | `usage.readCliSignIns` | boolean | off (absent means off) | Consent for the daemon to read the coding agents' own stored sign-ins, read only, to show Claude and OpenCode usage bars. While it is off nothing opens those files and the bar reports `read_off`. It is never in a backup. |
 
 Validation: all three are in the daemon validator and in the storage validator. The two shortcut keys travel in a backup like the appearance settings; the consent for the sign-in read never does. The interface builds the shortcut behaviour; the daemon only validates and stores the values.
@@ -113,8 +115,8 @@ Validation: all three are in the daemon validator and in the storage validator. 
 
 | Key | Values | Default | What it does |
 | --- | --- | --- | --- |
-| `task.concurrency.max` | integer 1 to 3 | 1 (not stored) | How many tasks may run at once. Bots at once (`concurrency.botsAtOnce`) also applies. Checked in `crates/retinue-daemon/src/main.rs:1404`. |
-| `task.globalPaused` | boolean | `false` | While `true`, queued tasks do not start. Checked in `crates/retinue-daemon/src/main.rs:1405`. |
+| `task.concurrency.max` | integer 1 to 3 | 1 (not stored) | How many tasks may run at once. Employees working at once (`concurrency.botsAtOnce`) also applies. Checked in `crates/retinue-daemon/src/setting_rules.rs:137`. |
+| `task.globalPaused` | boolean | `false` | While `true`, queued tasks do not start. Checked in `crates/retinue-daemon/src/setting_rules.rs:138`. |
 
 Neither key has a control in the desktop Settings page as of this pass. They are set through `settings.set`. See [task board](task-board.md).
 
@@ -133,7 +135,7 @@ A closed gate makes the corresponding non-null option return `unsupported` with 
 | Key | Values | Notes |
 | --- | --- | --- |
 | `profile.name` | string | Your display name. |
-| `profile.about` | string up to 1,500 characters, trimmed | What the bots know about you; checked for credential markers and injection text. |
+| `profile.about` | string up to 1,500 characters, trimmed | What the employees know about you; checked for credential markers and injection text. |
 | `onboarding.tour` | `{version, done, step}` | Tour progress. |
 | `hints.seen` | array of hint ids | One-time pointers. |
 
@@ -147,7 +149,7 @@ A closed gate makes the corresponding non-null option return `unsupported` with 
 | `editorArgs` | array of strings | Editor arguments. |
 | `power.keepAwake` | boolean | Keep the computer awake while turns run. |
 | `diagnostics.logLevel` | `info`, `debug` | Takes effect at the next daemon start; dependencies stay at info. |
-| `agents.maxConcurrency` | integer | Still stored for compatibility; the per-bot cap is no longer enforced. |
+| `agents.maxConcurrency` | integer | Still stored for compatibility; the per-employee cap is no longer enforced. |
 | `migration.managerIntroduced` | internal marker | One-time Manager migration. |
 | `migration.steerGateOpened` | internal marker | One-time steer gate migration. |
 | `migration.opencodeEffortGateOpened` | internal marker | One-time OpenCode effort gate migration. |

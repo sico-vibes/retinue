@@ -157,11 +157,15 @@ fn back_up(path: &Path) -> Result<Option<PathBuf>, String> {
     Ok(Some(backup))
 }
 
+/// Replaces the file in one step. A link (people keep this file in a dotfiles
+/// folder) stays a link, and the file keeps who may read it.
 fn write_settings(path: &Path, settings: &Value) -> Result<(), String> {
+    let path = &std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     if let Some(parent) = path.parent() { std::fs::create_dir_all(parent).map_err(|_| "Claude Code's settings folder could not be created.".to_owned())?; }
     let text = serde_json::to_string_pretty(settings).map_err(|_| "The settings could not be written.".to_owned())? + "\n";
     let temp = path.with_extension("json.retinue-tmp");
     std::fs::write(&temp, text).map_err(|_| "Claude Code's settings file could not be written.".to_owned())?;
+    if let Ok(existing) = std::fs::metadata(path) { let _ = std::fs::set_permissions(&temp, existing.permissions()); }
     std::fs::rename(&temp, path).map_err(|_| { let _ = std::fs::remove_file(&temp); "Claude Code's settings file could not be replaced.".to_owned() })
 }
 
@@ -363,6 +367,23 @@ mod tests {
         let path = dir.join("settings.json");
         std::fs::write(&path, b"\xef\xbb\xbf{\"model\":\"opus\"}").unwrap();
         assert_eq!(read_settings(&path).unwrap(), json!({"model":"opus"}));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_the_settings_keeps_a_link_and_the_file_s_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("retinue-outside-link-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("dotfiles")).unwrap();
+        let (real, link) = (dir.join("dotfiles/claude.json"), dir.join("settings.json"));
+        std::fs::write(&real, "{}").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        write_settings(&link, &json!({"model":"opus"})).unwrap();
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert_eq!(read_settings(&real).unwrap(), json!({"model":"opus"}));
+        assert_eq!(std::fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o600);
         let _ = std::fs::remove_dir_all(dir);
     }
 

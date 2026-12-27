@@ -1,8 +1,8 @@
 # Daemon and storage
 
 > **What this is:** what the `retinued` daemon owns, how it starts, and how the SQLite store is laid out and migrated.
-> **Status:** current; checked against `crates/retinue-daemon` and `crates/retinue-storage` on 19 October 2026, and the task tables added on 22 October 2026
-> **Last updated:** 2026-10-22
+> **Status:** checked against `crates/retinue-daemon` and `crates/retinue-storage` on 19 October 2026, with the task tables added on 22 October 2026. On 24 December 2026 the owner-facing names were corrected; the table and method lists were not re-read.
+> **Last updated:** 2026-12-24
 
 ## Purpose
 
@@ -41,9 +41,9 @@ The capability is random and 256-bit. It exists in daemon memory and the shell's
 | Queue and retry | The durable prompt queue, scheduled sends, retry decisions and the usage-limit wait. |
 | Usage | Provider-reported tokens and the separate valuation record. |
 | Projects and teams | Projects, roles, tags, side conversations, merge proposals. |
-| Manager | The Manager record, its profile, playbook and proposals. |
+| Manager | The CEO record (called Manager in the code), its profile, playbook and proposals. |
 | Memory, skills, automations | Storage, validation, tool bridge and scheduling. |
-| Remote | The gateway, device records, pairing, policy, activity and the Native listener. |
+| Remote | The gateway, device records, pairing, policy, activity and the Native listener (the Direct method in the app). |
 | Settings | Non-secret preferences and their validation. |
 
 ### What the daemon does not own
@@ -84,7 +84,7 @@ A migration validates the schema after the DDL and again after commit where the 
 
 ### Backup and restore
 
-`crates/retinue-daemon/src/backup.rs` exports a JSON document with a checksum over the contents. It covers bots as a secret-free projection, live memory, skills as base64 files, automations and the allowlisted settings. Import validates the envelope and checksum, maps each provider to a local runtime, reports conflicts, and applies the result in one transaction. Skill files are staged on disk before they are committed.
+`crates/retinue-daemon/src/backup.rs` exports a JSON document with a checksum over the contents. It covers employees as a secret-free projection, live memory, skills as base64 files, automations and the allowlisted settings. Import validates the envelope and checksum, maps each provider to a local runtime, reports conflicts, and applies the result in one transaction. Skill files are staged on disk before they are committed.
 
 The preview store keeps at most two parsed documents for ten minutes and is single-use on import. A newer format version is refused; a checksum mismatch is refused with "The backup file is damaged or was edited."
 

@@ -2,10 +2,11 @@
 // Linking uses the other machine's Remote: its owner shows a code or signs in, and approves
 // this machine there. A password is sent once and never kept.
 import { useEffect, useRef, useState } from 'react'
-import { CircleAlert, CircleCheck, Laptop, LoaderCircle, Pencil, RefreshCw, X, Monitor } from 'lucide-react'
+import { CircleAlert, CircleCheck, Laptop, LoaderCircle, Monitor } from 'lucide-react'
 import { openProjectFolder, rpc } from '../tauri'
 import { ConfirmDialog } from './ConfirmDialog'
-import { SettingsGroup, SettingsRow } from './SettingsParts'
+import { Button } from './parts'
+import { RowMenu, RowSwitch, SettingsGroup, SettingsRow } from './SettingsParts'
 import { machineStateWord, machineUrlProblem, useMachines, type Machine, type MachineProbe, type PairJob } from './machines'
 import { useEntityNoun } from './vocabulary'
 import './machines.css'
@@ -32,12 +33,12 @@ function ThisMachine() {
     catch (reason) { setProblem(reasonText(reason, 'That name could not be saved.')) }
   }
   return <SettingsGroup title="This machine">
-    <SettingsRow label={editing ? 'Name' : self?.name ?? 'This machine'} hint="Other machines show your employees under this name.">
+    <SettingsRow settingKey="machine.name" label={editing ? 'Name' : self?.name ?? 'This machine'} hint="Other machines show your employees under this name.">
       {editing
         ? <input className="text-input machine-name-input" aria-label="This machine's name" value={draft} maxLength={60} autoFocus onChange={(event) => setDraft(event.target.value)} onBlur={() => void save()} onKeyDown={(event) => { if (event.key === 'Enter') void save(); if (event.key === 'Escape') setEditing(false) }} />
-        : <button type="button" className="secondary-button small" disabled={!self} onClick={() => { setDraft(self?.name ?? ''); setEditing(true) }}><Pencil size={13} aria-hidden="true" />Rename</button>}
+        : <Button size="s" disabled={!self} onClick={() => { setDraft(self?.name ?? ''); setEditing(true) }}>Rename</Button>}
     </SettingsRow>
-    {problem && <p className="new-project-error" role="alert">{problem}</p>}
+    {problem && <p className="settings-row-problem" role="alert">{problem}</p>}
   </SettingsGroup>
 }
 
@@ -55,9 +56,11 @@ function MachineRow({ machine, onRename, onRemove, onRefresh }: { machine: Machi
       <small><span className={`machine-state ${machine.state}`}><i aria-hidden="true" />{machineStateWord(machine)}</span> · {machine.bots.length} {nouns} · This machine {TIER_WORD[machine.tier]}</small>
       {machine.detail && <small className="machine-row-detail">{machine.detail}</small>}
     </span>
-    {!editing && <button type="button" className="icon-button" aria-label={`Rename ${machine.name}`} title="Rename" onClick={() => { setDraft(machine.name); setEditing(true) }}><Pencil size={14} aria-hidden="true" /></button>}
-    <button type="button" className="icon-button" aria-label={`Check ${machine.name} now`} title="Check now" onClick={onRefresh}><RefreshCw size={14} aria-hidden="true" /></button>
-    <button type="button" className="icon-button" aria-label={`Remove ${machine.name}`} title="Remove" onClick={onRemove}><X size={15} aria-hidden="true" /></button>
+    <RowMenu label={`More for ${machine.name}`}>{(close) => <>
+      <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); onRefresh() }}>Check now</button>
+      <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); setDraft(machine.name); setEditing(true) }}>Rename</button>
+      <button type="button" role="menuitem" className="menu-item danger" onClick={() => { close(); onRemove() }}>Remove…</button>
+    </>}</RowMenu>
   </div>
 }
 
@@ -138,7 +141,7 @@ export function PairMachine({ onDone, onCancel }: { onDone: () => void; onCancel
       <input className="text-input" value={url} spellCheck={false} autoFocus placeholder="https://work-laptop.example.ts.net" aria-invalid={!!urlProblem} onChange={(event) => { setUrl(event.target.value); setProblem(null) }} />
       <small className="project-settings-note">On the other machine, open Settings, Remote, and turn it on. Its address is shown there.</small>
     </label>
-    {(urlProblem || problem) && <p className="new-project-error" role="alert">{urlProblem ?? problem}</p>}
+    {(urlProblem || problem) && <p className="settings-row-problem" role="alert">{urlProblem ?? problem}</p>}
     <div className="machine-pair-actions">
       <button type="button" className="ghost-button small" onClick={onCancel}>Cancel</button>
       <button type="submit" className="primary-button small" disabled={busy || !url.trim() || !!urlProblem}>{busy ? 'Checking…' : 'Continue'}</button>
@@ -162,7 +165,7 @@ export function PairMachine({ onDone, onCancel }: { onDone: () => void; onCancel
         <label className="new-project-field"><span>Username</span><input className="text-input" value={username} spellCheck={false} autoComplete="off" onChange={(event) => setUsername(event.target.value)} /></label>
         <label className="new-project-field"><span>Password</span><input className="text-input" type="password" value={password} autoComplete="off" onChange={(event) => setPassword(event.target.value)} /><small className="project-settings-note">Sent once to sign in. Retinue doesn't keep it.</small></label>
       </>}
-    {problem && <p className="new-project-error" role="alert">{problem}</p>}
+    {problem && <p className="settings-row-problem" role="alert">{problem}</p>}
     <div className="machine-pair-actions">
       <button type="button" className="ghost-button small" onClick={() => { setProbe(null); setPassword(''); setMatches(false); setProblem(null) }}>Back</button>
       <button type="submit" className="primary-button small" disabled={busy || !ready}>{busy ? 'Connecting…' : 'Pair'}</button>
@@ -201,13 +204,13 @@ export function ProjectsFromDevices() {
     if (path && await save('projects.devices.folder', path)) setFolder(path)
   }
   return <SettingsGroup title="Projects from your other devices">
-    <SettingsRow label="Let them start projects here" hint="Your other machines and your phone can add a folder inside the one below as a project, or clone a repository into it, with this computer's own git sign-in. Each one is written in Remote's activity list.">
-      <button type="button" className={`toggle ${enabled ? 'on' : ''}`} role="switch" aria-label="Let other devices start projects here" aria-checked={enabled} disabled={!loaded || (!enabled && !folder)} title={!enabled && !folder ? 'Choose the folder first' : undefined} onClick={() => void save('projects.devices.enabled', !enabled).then((ok) => { if (ok) setEnabled(!enabled) })}><i /></button>
+    <SettingsRow settingKey="projects.devices.enabled" hint={loaded && !enabled && !folder ? 'Choose the folder below first.' : "Your other machines and your phone can add a folder inside the one below as a project, or clone a repository into it, with this computer's own git sign-in. Each one is written in Remote's activity list."}>
+      <RowSwitch label="Let other devices start projects here" checked={enabled} disabled={!loaded || (!enabled && !folder)} onSave={(next) => save('projects.devices.enabled', next).then((ok) => { if (ok) setEnabled(next); return ok })} />
     </SettingsRow>
-    <SettingsRow label="Folder they may use" hint={folder ? 'They see only the folders inside it, by name.' : 'Nothing outside it is ever listed or used.'}>
+    <SettingsRow settingKey="projects.devices.folder" hint={folder ? 'They see only the folders inside it, by name.' : 'Nothing outside it is ever listed or used.'}>
       <button type="button" className="secondary-button small" disabled={!loaded} onClick={() => void choose()} title={folder || undefined}>{folder ? folder.split(/[\\/]/).filter(Boolean).pop() : 'Choose a folder…'}</button>
     </SettingsRow>
-    {problem && <p className="new-project-error" role="alert">{problem}</p>}
+    {problem && <p className="settings-row-problem" role="alert">{problem}</p>}
   </SettingsGroup>
 }
 
@@ -232,10 +235,10 @@ export function MachinesPage() {
         onRename={(name) => void act(rpc('machine.rename', { id: machine.id, name }), 'That name could not be saved.')}
         onRefresh={() => void act(rpc('machine.refresh', { id: machine.id }), `${machine.name} could not be checked.`)}
         onRemove={() => setRemoving(machine)} />)}
-      {problem && <p className="new-project-error" role="alert">{problem}</p>}
+      {problem && <p className="settings-row-problem" role="alert">{problem}</p>}
       {pairing
         ? <PairMachine onCancel={() => setPairing(false)} onDone={() => { setPairing(false); void reload() }} />
-        : <SettingsRow label="Link a machine" hint="It needs Retinue with Remote on. You approve this machine over there."><button type="button" className="primary-button small" onClick={() => setPairing(true)}>Link a machine</button></SettingsRow>}
+        : <SettingsRow settingKey="machine.link" hint="It needs Retinue with Remote on. You approve this machine over there."><button type="button" className="primary-button small" onClick={() => setPairing(true)}>Link a machine</button></SettingsRow>}
     </SettingsGroup>
     {removing && <ConfirmDialog title={`Remove ${removing.name}?`} body={`This machine stops seeing its ${nouns}. Nothing on ${removing.name} changes, and conversations that moved here stay here.`} confirmLabel="Remove" cancelLabel="Keep it" tone="warning"
       onConfirm={() => { const target = removing; setRemoving(null); void act(rpc('machine.remove', { id: target.id, confirm: true }), `${target.name} could not be removed.`) }}

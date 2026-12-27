@@ -241,7 +241,12 @@ export function niceTicks(min: number, max: number, count = 5): number[] {
   const step = ([1, 2, 2.5, 5, 10].find((candidate) => candidate * magnitude >= raw) ?? 10) * magnitude
   const start = Math.floor(min / step) * step
   const ticks: number[] = []
-  for (let value = start; value <= max + step * 0.5 && ticks.length < 12; value += step) ticks.push(Number(value.toFixed(10)))
+  // The last tick reaches the highest value: a bar used to run past the top of the plot, into the title.
+  for (let index = 0; index < 12; index++) {
+    const value = Number((start + index * step).toFixed(10))
+    ticks.push(value)
+    if (value >= max) break
+  }
   return ticks
 }
 

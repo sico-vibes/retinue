@@ -7,7 +7,7 @@
 // undrawn, until the page has settled (not while the settings window is still sliding in), and replays from its first
 // line whenever the banner comes back into view or the window comes back to the front.
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { useThemePacks } from './themePacks'
+import { useThemePacks, usePlainPages } from './themePacks'
 import type { BannerProps } from './kits/designme/banner/Banner'
 import { FLAIR_ART, FLAIR_HOVER, type FlairArtName } from './flairArt'
 import './flairBanner.css'
@@ -19,7 +19,10 @@ const Banner = lazy(() => import('./kits/designme/banner/Banner').then((module) 
 const SETTLE_MS = 180
 
 export function FlairBanner({ id, drawing, keepIntro = false, ...props }: { id: string; drawing: FlairArtName; keepIntro?: boolean } & Omit<BannerProps, 'art' | 'onDismiss' | 'dismissible' | 'open' | 'defaultOpen' | 'onOpenChange' | 'undo'>) {
-  const { active } = useThemePacks()
+  const { active: applied } = useThemePacks()
+  // Onyx and Portrait keep one accent, so their pages open with a title and no coloured banner.
+  const plain = usePlainPages()
+  const active = applied && !plain
   const art = useMemo(() => FLAIR_ART[drawing](), [drawing])
   const ref = useRef<HTMLDivElement>(null)
   const [run, setRun] = useState(0)

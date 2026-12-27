@@ -6,6 +6,7 @@ import { useState } from 'react'
 import { AlertTriangle, Check, FileDown, FileUp } from 'lucide-react'
 import { previewBackupImport, rpc, selectBackupExportPath, selectBackupImportPath, writeBackupExport, type BackupInclude, type BackupStats } from '../tauri'
 import { Select } from './Select'
+import { Button, Switch } from './parts'
 import { SettingsGroup, SettingsRow } from './SettingsParts'
 import { useEntityNoun } from './vocabulary'
 import './backup.css'
@@ -139,30 +140,30 @@ export function BackupPage({ connected }: { connected: boolean }) {
     <p className="settings-intro">One file with your {nouns} and settings. Conversations, projects and sign-ins aren’t included.</p>
 
     <SettingsGroup title="Export">
+      {/* Owner, 15 November 2026: no native checkboxes; each part is a switch row. */}
+      <div data-setting="backup.export">
+        <SettingsRow label={Nouns}><span className="settings-value">Always included</span></SettingsRow>
+        {OPTIONAL.map((item) => <SettingsRow key={item.key} label={item.label}>
+          <Switch label={`Include ${item.label.toLowerCase()}`} checked={include[item.key]} disabled={exporting} onSave={(next) => setInclude((current) => ({ ...current, [item.key]: next }))} />
+        </SettingsRow>)}
+      </div>
       <div className="backup-section">
-        {/* Owner, 15 November 2026: no native checkboxes; each part is a switch row. */}
-        <div className="backup-parts">
-          <SettingsRow label={Nouns}><span className="settings-value">Always included</span></SettingsRow>
-          {OPTIONAL.map((item) => <SettingsRow key={item.key} label={item.label}>
-            <button type="button" className={`toggle ${include[item.key] ? 'on' : ''}`} role="switch" aria-label={`Include ${item.label.toLowerCase()}`} aria-checked={include[item.key]} disabled={exporting} onClick={() => setInclude((current) => ({ ...current, [item.key]: !current[item.key] }))}><i /></button>
-          </SettingsRow>)}
-        </div>
         <p className="backup-note">Passwords and keys are never written. Automations come back paused.</p>
         <div className="backup-actions">
-          <button type="button" className="primary-button small" disabled={!connected || exporting || templating} onClick={() => void exportNow()}><FileDown size={13} aria-hidden="true" />{exporting ? 'Saving…' : 'Export a backup…'}</button>
-          <button type="button" className="secondary-button small" disabled={!connected || exporting || templating} title={`Every ${noun}, its approved notes, skills and schedules. No settings, and nothing secret.`} onClick={() => void exportTemplate()}><FileDown size={13} aria-hidden="true" />{templating ? 'Saving…' : 'Export a template for another machine…'}</button>
+          <Button size="s" busy={templating} disabled={!connected || exporting} title={`Every ${noun}, its approved notes, skills and schedules. No settings, and nothing secret.`} onClick={() => void exportTemplate()}>Export a template for another machine…</Button>
+          <Button size="s" tone="primary" icon={<FileDown size={14} aria-hidden="true" />} busy={exporting} disabled={!connected || templating} onClick={() => void exportNow()}>Export a backup…</Button>
         </div>
         {exported && <p className="backup-done" role="status"><Check size={14} aria-hidden="true" />{exported}</p>}
-        {exportProblem && <p className="memory-problem" role="alert">{exportProblem}</p>}
+        {exportProblem && <p className="settings-row-problem" role="alert">{exportProblem}</p>}
       </div>
     </SettingsGroup>
 
     <SettingsGroup title="Restore">
-      <div className="backup-section">
+      <div className="backup-section" data-setting="backup.restore">
         {!preview && <>
           <p className="backup-note">Choose a <code>.retinue-backup.json</code> file. You’ll see what it holds first.</p>
           <div className="backup-actions">
-            <button type="button" className="secondary-button small" disabled={!connected || reading} onClick={() => void chooseFile()}><FileUp size={13} aria-hidden="true" />{reading ? 'Reading…' : 'Choose a backup…'}</button>
+            <Button size="s" icon={<FileUp size={14} aria-hidden="true" />} busy={reading} disabled={!connected} onClick={() => void chooseFile()}>Choose a backup…</Button>
           </div>
         </>}
         {preview && <div className="backup-preview" aria-label="What this backup holds">
@@ -194,12 +195,12 @@ export function BackupPage({ connected }: { connected: boolean }) {
           </div>}
           {settingChanges.length > 0 && <p className="backup-note">{settingChanges.length} app setting{settingChanges.length === 1 ? '' : 's'} will change to the backup’s value.</p>}
           <div className="backup-actions">
-            <button type="button" className="ghost-button small" disabled={importing} onClick={() => setPreview(null)}>Cancel</button>
-            <button type="button" className="primary-button small" disabled={!connected || importing} onClick={() => void importNow()}>{importing ? 'Restoring…' : 'Restore'}</button>
+            <Button size="s" tone="quiet" disabled={importing} onClick={() => setPreview(null)}>Cancel</Button>
+            <Button size="s" tone="primary" busy={importing} disabled={!connected} onClick={() => void importNow()}>Restore</Button>
           </div>
         </div>}
         {imported && <p className="backup-done" role="status"><Check size={14} aria-hidden="true" />{imported}</p>}
-        {importProblem && <p className="memory-problem" role="alert">{importProblem}</p>}
+        {importProblem && <p className="settings-row-problem" role="alert">{importProblem}</p>}
       </div>
     </SettingsGroup>
   </div>

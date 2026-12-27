@@ -72,3 +72,4 @@ Response:
 On positive evidence that a provider rejected its stored session ID as missing or expired, the daemon emits `session.resume_rejected`, clears that provider ID, and starts a fresh provider session. Generic resume failures retain the stored ID.
 
 - Resume-time context overflow emits `session.context_exhausted` with the same safe message and retirement offer; it does not clear the provider-session ID.
+- 23 December 2026: a full conversation is recognised for every coding agent, also when the refusal comes before the turn starts, and is always `failureClass: context`.

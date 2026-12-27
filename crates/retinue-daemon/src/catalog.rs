@@ -466,6 +466,7 @@ async fn probe_runtime(st: &AppState, runtime: &Value, probe: &Probe) -> Result<
         "fallback": catalog.fallback,
         "source": catalog.source,
         "validated": catalog.validated,
+        "needsUpdate": catalog.needs_update,
     }))
 }
 

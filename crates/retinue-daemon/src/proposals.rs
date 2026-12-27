@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
-/// A proposal lives for 24 hours before it lapses.
+/// A proposal lives for 24 hours before it lapses. A merge offer never does.
 pub const EXPIRY_HOURS: i64 = 24;
 /// The team cap carried over from the old `create_blob`.
 const MAX_TEAM: usize = 12;
@@ -269,7 +269,9 @@ pub(crate) async fn create_proposal_with(st: &AppState, session_id: &str, manage
     let id = Uuid::new_v4().to_string();
     let at = Utc::now();
     let created_at = iso(at);
-    let expires_at = iso(at + Duration::hours(EXPIRY_HOURS));
+    // A merge offer is the only way to merge a finished task, so it waits for the
+    // owner however long that takes (24 December 2026).
+    let expires_at = (kind != "merge").then(|| iso(at + Duration::hours(EXPIRY_HOURS)));
     let session = st.db.session_detail(session_id).map_err(|_| "This conversation is no longer available.".to_owned())?;
     let record = json!({"id": &id, "sessionId": session_id, "agentId": manager["id"], "kind": kind, "payload": payload});
     let proposal = json!({"id": &id, "kind": kind, "payload": record["payload"].clone()});
@@ -289,7 +291,7 @@ pub(crate) async fn create_proposal_with(st: &AppState, session_id: &str, manage
             Ok(value) => value,
             Err(error) => return Err(error.1.message),
         };
-        st.db.insert_proposal(&record, &permission, &created_at, &expires_at)
+        st.db.insert_proposal(&record, &permission, &created_at, expires_at.as_deref())
             .map_err(|error| format!("The proposal could not be recorded: {error}"))?;
         if !st.db.proposal_decide(&id, "approved", Some(&result), "approve", &decided_at).map_err(|error| error.to_string())? {
             return Err("That proposal has already been decided.".to_owned());
@@ -301,7 +303,7 @@ pub(crate) async fn create_proposal_with(st: &AppState, session_id: &str, manage
         return Ok(Recorded::Applied(format!("Done (Full access): {summary}.")));
     }
     st.db
-        .insert_proposal(&record, &permission, &created_at, &expires_at)
+        .insert_proposal(&record, &permission, &created_at, expires_at.as_deref())
         .map_err(|error| format!("The proposal could not be recorded: {error}"))?;
     // The card and its event are the same object plus the runtime.
     let mut event = permission;
@@ -327,7 +329,7 @@ pub(crate) async fn create_call_card(st: &AppState, session_id: &str, agent_id: 
         "proposal": proposal, "expiresAt": expires_at, "status": "pending"
     });
     st.db
-        .insert_proposal(&record, &permission, &created_at, &expires_at)
+        .insert_proposal(&record, &permission, &created_at, expires_at.as_str())
         .map_err(|error| format!("The approval card could not be recorded: {error}"))?;
     // The card and its event are the same object plus the runtime.
     let mut event = permission;
@@ -927,6 +929,34 @@ async fn finish_worktree(st: &AppState, conversation: &str, repo: &Path) {
     if repo.is_absolute() { let _ = st.db.set_session_project_path(conversation, &repo.to_string_lossy()); }
 }
 
+/// Gives a task's next attempt the copy an earlier one worked in, with what it left there
+/// (26 December 2026). The earlier conversation goes back to the project, and an offer to
+/// merge that still waits is withdrawn: the new attempt makes its own when it ends.
+pub(crate) async fn take_over_copy(st: &AppState, conversations: &[String]) -> Option<Value> {
+    for conversation in conversations {
+        let Ok(row) = st.db.session_detail(conversation) else { continue };
+        let worktree = row["link"]["worktree"].clone();
+        let Some(path) = worktree["path"].as_str() else { continue };
+        if !Path::new(path).is_dir() || crate::team::session_busy(st, conversation).await { continue; }
+        let offers: Vec<Value> = st.db.proposals_pending().unwrap_or_default().into_iter().filter(|row| row["kind"] == "merge" && row["payload"]["worktree"] == worktree["path"]).collect();
+        // A decision being taken now may be this very merge, so its copy is left alone. Never
+        // waited for: approving a card can start a task, and that ends up here.
+        let guard = st.team.proposal_decision.try_lock();
+        if guard.is_err() && !offers.is_empty() { continue; }
+        for offer in &offers {
+            let (Some(id), decided_at) = (offer["id"].as_str(), iso(Utc::now())) else { continue };
+            if !st.db.proposal_decide(id, "rejected", None, "reject", &decided_at).unwrap_or(false) { continue; }
+            post_note(st, conversation, "The next attempt goes on in this copy, so its changes are offered for merge there.", id, "merge", "rejected").await;
+            st.emit("permission.resolved", json!({"permissionId": id, "choice": "reject", "status": "rejected"})).await;
+            st.emit("proposal.changed", json!({"id":id,"kind":"merge","sessionId":conversation,"status":"rejected","result":Value::Null,"decidedAt":decided_at})).await;
+        }
+        drop(guard);
+        finish_worktree(st, conversation, &PathBuf::from(worktree["repo"].as_str().unwrap_or(""))).await;
+        return Some(worktree);
+    }
+    None
+}
+
 /// Clear away a removed copy's empty folder once its closed agent has let go of it:
 /// the ACP adapter stops an idle process after 30 seconds. `remove_dir` refuses a
 /// folder with anything in it, so this can only ever take an empty one.
@@ -1005,20 +1035,19 @@ async fn merge_task_copy(st: &AppState, payload: &Value) -> Result<MergedTask, M
 /// checkout (fast-forward or a merge commit, never forced), then remove the copy
 /// and branch. A dirty or mis-branched main checkout, or a conflict, leaves the
 /// proposal pending so the owner can fix it and approve again.
-/// The Manager for an approved merge, or the group member whose own copy this is.
-/// A group runs its members at Auto, so the card is always decided by the owner
-/// at the desktop, exactly as a CEO task's merge is; every other merge still
-/// needs a CEO conversation. The group copy must be the conversation's own: the
-/// card names the same conversation it was raised from, and only a live group
-/// conversation may use it.
+/// The Manager for an approved merge, or the employee whose own copy this is: a group
+/// member, a board task or a scheduled run (26 December 2026), whose card stands in its own
+/// conversation. Every other merge still needs a CEO conversation. The copy must be the
+/// conversation's own: the card names the same conversation it was raised from, and that
+/// conversation is still open.
 pub(crate) fn merge_manager(st: &AppState, session_id: &str, payload: &Value) -> Result<Value, String> {
     match manager_of_session(st, session_id) {
         Ok(manager) => Ok(manager),
         Err(refusal) => {
             let row = st.db.session_brief(session_id).ok();
             let own_copy = payload["conversation"].as_str() == Some(session_id);
-            let group_conversation = row.as_ref().is_some_and(|row| row["link"]["kind"] == "group" && row["archived"] != true);
-            if !own_copy || !group_conversation {
+            let may_own = row.as_ref().is_some_and(|row| matches!(row["link"]["kind"].as_str(), Some("group" | "task" | "automation")) && row["archived"] != true);
+            if !own_copy || !may_own {
                 return Err(refusal);
             }
             let Some(agent_id) = row.as_ref().and_then(|row| row["agentId"].as_str().filter(|id| !id.is_empty())) else {
@@ -1183,7 +1212,8 @@ pub(crate) async fn after_task_turn(st: &AppState, session_id: &str, outcome: &s
             let Ok(manager) = manager_of_session(st, origin) else { return };
             (origin.to_owned(), manager)
         }
-        None if link["kind"] == "group" => {
+        // So does a board task's, and a scheduled run's (26 December 2026).
+        None if matches!(link["kind"].as_str(), Some("group" | "task" | "automation")) => {
             let Some(agent) = row["agentId"].as_str().and_then(|id| st.db.agent_get(id).ok()) else { return };
             (session_id.to_owned(), agent)
         }
@@ -1355,6 +1385,11 @@ pub async fn decide(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
     if proposal["status"].as_str() != Some("pending") { return Err(derr("conflict", "That proposal has already been decided.", StatusCode::CONFLICT)); }
     let session_id = proposal["sessionId"].as_str().unwrap_or("").to_owned();
     let kind = proposal["kind"].as_str().unwrap_or("").to_owned();
+    // A paired device deletes nothing for good (`session.delete` is `never` in `tiers.json`),
+    // so it does not approve the card that would.
+    if kind == "agent_call" && decision == "approve" && crate::router::current_dispatch_origin() == crate::router::DispatchOrigin::Remote {
+        return Err(derr("forbidden_remote", "Approve this one on the computer: it cannot be undone.", StatusCode::FORBIDDEN));
+    }
     let agent_id = proposal["agentId"].as_str().map(str::to_owned);
     let mut payload = proposal["payload"].clone();
     if let Some(edits) = p.get("edits").filter(|edits| !edits.is_null()) {

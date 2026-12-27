@@ -248,6 +248,24 @@ async fn entries(root: &Path, ends: &Ends) -> Result<Vec<Change>, &'static str> 
     Ok(parse_name_status(&run.stdout))
 }
 
+/// The content each path has at a commit's own end, by git's id for it. A path the commit
+/// deletes has none.
+async fn blob_ids(root: &Path, ends: &Ends) -> HashMap<String, String> {
+    let run = git(root, ends.args(&["-M", "--raw", "--no-abbrev", "-z", "--no-ext-diff", "--no-textconv"], &[]), NUMSTAT_MAX_BYTES).await;
+    let raw = text(&run.stdout);
+    let mut fields = raw.split('\0');
+    let mut found = HashMap::new();
+    // `:100644 100644 <old id> <new id> M`, a NUL, the path, and for a rename the new path.
+    while let Some(entry) = fields.next() {
+        let mut parts = entry.trim_start_matches(':').split(' ').skip(3);
+        let (Some(id), Some(status)) = (parts.next(), parts.next()) else { break };
+        let Some(mut path) = fields.next() else { break };
+        if status.starts_with(['R', 'C']) { let Some(new_path) = fields.next() else { break }; path = new_path; }
+        if id.bytes().any(|byte| byte != b'0') { found.insert(path.to_owned(), id.to_owned()); }
+    }
+    found
+}
+
 /// One file's whole patch between a scope's two ends and its line counts, with the same limits
 /// and answers `session.git.diff` uses against `HEAD`.
 async fn whole(root: &Path, ends: &Ends, change: &Change) -> crate::git_ops::Whole {
@@ -295,6 +313,7 @@ async fn ranged_listing(root: &Path, ends: &Ends, status: &[Change], untracked: 
         stats = parse_numstat(&numstat.stdout);
         stats_truncated = numstat.truncated;
     }
+    let blobs = if matches!(ends, Ends::LastCommit) { Some(blob_ids(root, ends).await) } else { None };
     let mut files = Vec::new();
     let mut pool = PATCH_POOL_BYTES;
     let (mut total_added, mut total_removed) = (0u64, 0u64);
@@ -354,6 +373,7 @@ async fn ranged_listing(root: &Path, ends: &Ends, status: &[Change], untracked: 
             "binary": binary,
             "truncated": file_truncated,
             "staged": staged,
+            "stamp": match &blobs { Some(blobs) => blobs.get(&change.repository_path).cloned(), None => repository::file_stamp(root, &change.repository_path) },
         }));
     }
     Ok(Listing { files, added: total_added, removed: total_removed, truncated })
@@ -455,7 +475,7 @@ fn turn_listing(project: &Path, root: &Path, detail: &Value, turn_id: &str) -> R
         let display = relative.as_deref().and_then(|path| absolute_path(root, path)).map(|path| display_path(&path)).unwrap_or_else(|| recorded_path.to_owned());
         files.push(json!({
             "path": display,
-            "repositoryPath": relative.unwrap_or_else(|| recorded_path.to_owned()),
+            "repositoryPath": relative.clone().unwrap_or_else(|| recorded_path.to_owned()),
             "change": change_word(change["change"].as_str()),
             "addedLines": additions,
             "removedLines": deletions,
@@ -463,6 +483,7 @@ fn turn_listing(project: &Path, root: &Path, detail: &Value, turn_id: &str) -> R
             "binary": false,
             "truncated": false,
             "staged": "none",
+            "stamp": relative.as_deref().and_then(|path| repository::file_stamp(root, path)),
             "state": state,
             "reason": reason,
             "diffComplete": complete,
@@ -751,6 +772,43 @@ mod tests {
         assert_eq!(asked_diff["removedLines"], 1);
         assert_eq!(asked_diff["scope"], "uncommitted");
         assert!(asked_diff["diff"].as_str().unwrap().contains("+two"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The review screen ticks a file as viewed and takes the tick away when this changes.
+    #[tokio::test]
+    async fn a_files_stamp_changes_with_the_file_and_only_then() {
+        let dir = repo("stamp");
+        for (path, body) in [("a.txt", "one\n"), ("old name.txt", "a long line that stays\nthe same after the move\n"), ("gone.txt", "gone\n")] { write(&dir, path, body); }
+        commit_all(&dir, "init");
+        write(&dir, "a.txt", "two\n");
+        std::fs::rename(dir.join("old name.txt"), dir.join("new name.txt")).unwrap();
+        std::fs::remove_file(dir.join("gone.txt")).unwrap();
+        let st = setup(&dir);
+        st.db.insert_file_in_turn("review", Some("t1"), "a.txt", &change_raw("a.txt", "modify", &modified_patch("a.txt", "one", "two"))).unwrap();
+        let stamp = |scope: &str, path: &str| {
+            let (st, asked, path) = (st.clone(), json!({"sessionId": "review", "scope": scope, "turnId": "t1"}), path.to_owned());
+            async move { file_of(&call(&st, "session.repository", asked).await.unwrap(), &path).unwrap()["stamp"].clone() }
+        };
+        write(&dir, "fresh.txt", "fresh\n");
+        assert!(stamp("uncommitted", "fresh.txt").await.is_string());
+        assert_eq!(stamp("uncommitted", "gone.txt").await, Value::Null, "there is nothing to view");
+        for scope in ["uncommitted", "branch", "turn"] {
+            let before = stamp(scope, "a.txt").await;
+            assert!(before.is_string(), "{scope}: {before}");
+            assert_eq!(before, stamp(scope, "a.txt").await, "{scope}: it stays while the file does");
+            // The same length, so only the time tells them apart.
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            write(&dir, "a.txt", if scope == "branch" { "six\n" } else { "ten\n" });
+            assert_ne!(before, stamp(scope, "a.txt").await, "{scope}");
+        }
+        commit_all(&dir, "second");
+        let committed = stamp("commit", "a.txt").await;
+        assert_eq!(committed.as_str().map(str::len), Some(40), "{committed}");
+        assert_eq!(stamp("commit", "gone.txt").await, Value::Null);
+        assert!(stamp("commit", "new name.txt").await.is_string());
+        write(&dir, "a.txt", "not committed\n");
+        assert_eq!(stamp("commit", "a.txt").await, committed, "the commit did not change");
         let _ = std::fs::remove_dir_all(dir);
     }
 

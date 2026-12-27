@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Session, Snapshot } from '../types'
-import { mergeSessionMessages, mergeSessionPage, mergeSessionRows, omittedToolDetail } from './sessionPaging'
+import { holdsMoreThan, keepLoadedTranscripts, mergeSessionMessages, mergeSessionPage, mergeSessionRows, omittedToolDetail, releaseOldTranscripts } from './sessionPaging'
 import { activityInput, buildConversationItems, isSubagentItem } from './conversation'
 
 describe('a settled tool row from a bounded read', () => {
@@ -62,9 +62,54 @@ describe('a page merged back into a conversation', () => {
     expect(final.sessions?.[0].messagesCursor).toBeUndefined()
   })
 
+  it('lets go of transcripts nobody has looked at for a while, and of no other', () => {
+    const loaded = (id: string, state = 'completed') => ({ id, runtimeId: 'rt', state, messages: Array.from({ length: 9 }, (_, index) => message(`${id}-${index}`, index)), tools: [{ id: 'tool' }] }) as unknown as Session
+    const recent = Array.from({ length: 12 }, (_, index) => `s${index}`)
+    const snapshot = { sessions: [...recent.map((id) => loaded(id)), loaded('busy', 'working'), loaded('ahead')] } as Snapshot
+    const after = releaseOldTranscripts(snapshot, recent, new Set(['ahead']))
+    expect(after.sessions!.filter((session) => session.partial).map((session) => session.id)).toEqual(['s10', 's11'])
+    expect(after.sessions![10].messages?.map((row) => row.id)).toEqual(['s10-5', 's10-6', 's10-7', 's10-8'])
+    expect(after.sessions![10].tools).toBeUndefined()
+    expect(releaseOldTranscripts(after, recent, new Set(['ahead']))).toBe(after)
+  })
+
   it('names the tool whose body a bounded page left out', () => {
     expect(omittedToolDetail({ activity: { id: 't1', sessionId: 's1', detailOmitted: true } })).toEqual({ sessionId: 's1', toolCallId: 't1' })
     expect(omittedToolDetail({ activity: { id: 't1', sessionId: 's1', detail: { output: 'x' } } })).toBeNull()
     expect(omittedToolDetail({ activity: { id: 't1', detailOmitted: true } })).toBeNull()
+  })
+})
+
+describe('a refresh while a conversation is loaded', () => {
+  const many = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => message(`m${from + index}`, from + index))
+  const snapshot = (session: Record<string, unknown>) => ({ sessions: [{ id: 's1', ...session }] }) as unknown as Snapshot
+  const held = snapshot({ title: 'Old', messages: many(1, 120), messagesTruncated: true, messagesCursor: 'm1', turns: [{ id: 't1', state: 'completed', createdAt: '1' }, { id: 't2', state: 'working', createdAt: '2' }], files: [{ id: 'f1', createdAt: '1' }] })
+  const fresh = (from: number, to: number) => snapshot({ title: 'New', partial: true, messages: many(from, to) })
+  const ids = (value: Snapshot) => value.sessions![0].messages!.map((item) => item.id)
+
+  it('keeps every message, takes the new row, and leaves unfinished turns to the page that is read next', () => {
+    const next = keepLoadedTranscripts(fresh(118, 120), held)
+    expect(ids(next)).toEqual(many(1, 120).map((item) => item.id))
+    expect(next.sessions![0]).toMatchObject({ title: 'New', partial: true, messagesTruncated: true, messagesCursor: 'm1', turns: [{ id: 't1' }], files: [{ id: 'f1' }] })
+    expect(next.sessions![0].turns).toHaveLength(1)
+    // Two messages came while the window was away: both are added.
+    expect(ids(keepLoadedTranscripts(fresh(120, 122), held))).toHaveLength(122)
+  })
+
+  it('keeps nothing when messages may be missing, or were taken back', () => {
+    expect(ids(keepLoadedTranscripts(fresh(130, 132), held))).toEqual(['m130', 'm131', 'm132'])
+    expect(ids(keepLoadedTranscripts(fresh(100, 102), held))).toEqual(['m100', 'm101', 'm102'])
+    expect(keepLoadedTranscripts(fresh(1, 3), null).sessions![0].messages).toHaveLength(3)
+  })
+
+  it('knows when history above a page is already loaded', () => {
+    const page = { id: 's1', messages: many(60, 120) } as unknown as Session
+    expect(holdsMoreThan(held.sessions![0], page)).toBe(true)
+    expect(holdsMoreThan({ id: 's1', messages: many(118, 120) } as unknown as Session, page)).toBe(false)
+  })
+
+  it('still lets go of a kept conversation nobody looks at', () => {
+    const kept = keepLoadedTranscripts(fresh(118, 120), held)
+    expect(releaseOldTranscripts(kept, [], new Set()).sessions![0].messages).toHaveLength(4)
   })
 })

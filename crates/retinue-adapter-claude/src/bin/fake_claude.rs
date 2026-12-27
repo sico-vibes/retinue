@@ -11,6 +11,12 @@ fn emit(value: Value) {
 }
 
 fn main() {
+    if std::env::args().any(|arg| arg == "--help") {
+        // Only a CLI that can repeat the messages it reads says so.
+        println!("Usage: claude [options]");
+        if std::env::args().any(|arg| arg == "--fake-repeats-messages") { println!("  --replay-user-messages  Re-emit user messages from stdin back on stdout for acknowledgment"); }
+        return;
+    }
     wire_replay::init("claude", "2.1.286");
     if let Some(path) = wire_replay::replay_path_from_args() {
         std::process::exit(wire_replay::run_replay(&path));
@@ -92,6 +98,10 @@ fn main() {
     let stdin = io::stdin();
     let mut holding = false;
     // Fake provider reads UTF-8 JSON lines from the adapter; the read-error path is unreachable.
+    let mut own_turn_done = false;
+    // One item per turn, in order: how that turn meets a usage limit.
+    let mut limit_turns = args.iter().find_map(|arg| arg.strip_prefix("--fake-limit-turns="))
+        .map(|turns| turns.split(',').map(str::to_owned).collect::<std::collections::VecDeque<_>>()).unwrap_or_default();
     #[allow(clippy::lines_filter_map_ok)]
     for line in stdin.lock().lines().flatten() {
         let Ok(input) = serde_json::from_str::<Value>(&line) else { continue };
@@ -104,6 +114,14 @@ fn main() {
             emit(json!({"type":"control_response","response":{"subtype":"success","request_id":input["request_id"],"response":{"models":[{"value":"claude-sonnet-test","displayName":"Test Sonnet","providerId":"anthropic","supportedEffortLevels":["low","high"],"defaultEffort":"low","supportsFastMode":true}],"resolvedModel":"claude-sonnet-test"}}}));
         } else if input["type"] == "control_request" && input["request"]["subtype"] == "get_settings" {
             emit(json!({"type":"control_response","response":{"subtype":"success","request_id":input["request_id"],"response":{"effective":{},"sources":[],"applied":{"model":"claude-sonnet-test","effort":"low","ultracodeAvailable":false}}}}));
+        } else if input["type"] == "control_request" && input["request"]["subtype"] == "stop_task" {
+            // Only the shell command can be stopped; the CLI refuses the rest.
+            if input["request"]["task_id"] == "b1" {
+                emit(json!({"type":"control_response","response":{"subtype":"success","request_id":input["request_id"],"response":{}}}));
+                emit(json!({"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"a1","task_type":"local_agent","description":""}]}));
+            } else {
+                emit(json!({"type":"control_response","response":{"subtype":"error","request_id":input["request_id"],"error":"No task found"}}));
+            }
         } else if input["type"] == "user" {
             if let Some(path) = steer_audit.as_ref() {
                 if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
@@ -111,6 +129,18 @@ fn main() {
                     let _ = file.flush();
                 }
             }
+            if own_turn_done && args.iter().any(|arg| arg == "--fake-one-reply-for-both") {
+                // That reply answered this message too. Only an unrelated line follows.
+                emit(json!({"type":"system","subtype":"background_tasks_changed","tasks":[]}));
+                let _ = io::stdout().flush();
+                continue;
+            }
+            // A steer waits while a long step runs: "later" is never read before the turn ends.
+            let read = !(holding && input["message"]["content"].as_str().is_some_and(|text| text.starts_with("later")));
+            if read && args.iter().any(|arg| arg == "--replay-user-messages") {
+                emit(json!({"type":"user","message":input["message"],"parent_tool_use_id":null,"session_id":session_id,"uuid":input["uuid"],"isReplay":true}));
+            }
+            if holding && args.iter().any(|arg| arg == "--fake-long-step") { continue; }
             if hold_turn && !holding {
                 // The first message starts a turn that stays open.
                 holding = true;
@@ -133,6 +163,33 @@ fn main() {
                 }
                 continue;
             }
+            if let Some(turn) = limit_turns.pop_front() {
+                let reset = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + 432_000;
+                for status in ["rejected", "allowed_warning"].iter().filter(|status| turn.contains(status.trim_start_matches("allowed_"))) {
+                    emit(json!({"type":"rate_limit_event","session_id":session_id,"rate_limit_info":{"status":status,"rateLimitType":"seven_day","resetsAt":reset,"isUsingOverage":false}}));
+                }
+                if turn.ends_with("limit") {
+                    emit(json!({"type":"result","subtype":"success","is_error":true,"num_turns":1,"session_id":session_id,"result":"You've hit your weekly limit","usage":{"input_tokens":0,"output_tokens":0},"modelUsage":{}}));
+                } else {
+                    emit(json!({"type":"result","subtype":"success","is_error":false,"num_turns":1,"session_id":session_id,"result":"done","usage":{"input_tokens":1,"output_tokens":1},"modelUsage":{}}));
+                }
+                continue;
+            }
+            if args.iter().any(|arg| arg == "--fake-thinking") {
+                let frame = |parent: Value, event: Value| json!({"type":"stream_event","parent_tool_use_id":parent,"session_id":session_id,"event":event});
+                let start = json!({"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}});
+                let thought = json!({"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"PRIVATE REASONING"}});
+                emit(json!({"type":"system","subtype":"status","status":"requesting","session_id":session_id}));
+                emit(frame(json!("agent-1"), start.clone()));
+                emit(frame(json!("agent-1"), thought.clone()));
+                emit(frame(Value::Null, start));
+                emit(frame(Value::Null, thought));
+                emit(frame(Value::Null, json!({"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"PRIVATE SIGNATURE"}})));
+                emit(json!({"type":"system","subtype":"status","status":"compacting","session_id":session_id}));
+                emit(json!({"type":"system","subtype":"status","status":null,"session_id":session_id}));
+                emit(json!({"type":"assistant","parent_tool_use_id":null,"message":{"model":"claude-sonnet-test","content":[{"type":"thinking","thinking":"PRIVATE REASONING","signature":"PRIVATE SIGNATURE"}]}}));
+                emit(json!({"type":"assistant","parent_tool_use_id":null,"message":{"model":"claude-sonnet-test","content":[{"type":"text","text":"the answer"}]}}));
+            }
             if let Some(status) = args.iter().find_map(|arg| arg.strip_prefix("--fake-api-error-status=")).and_then(|value| value.parse::<u64>().ok()) {
                 emit(json!({"type":"result","is_error":true,"api_error_status":status,"session_id":session_id,"result":"fake provider error","usage":{"input_tokens":0,"output_tokens":0},"modelUsage":{},"total_cost_usd":0.0}));
                 continue;
@@ -146,6 +203,11 @@ fn main() {
                 emit(json!({"type":"control_request","request_id":17,"request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"echo safe"}}}));
                 continue;
             }
+            if let Some(words) = args.iter().find_map(|arg| arg.strip_prefix("--fake-crash=")) {
+                emit(json!({"type":"assistant","message":{"model":"claude-sonnet-test","content":[{"type":"text","text":"half an answer"}]}}));
+                if !words.is_empty() { eprintln!("{words}"); }
+                std::process::exit(3);
+            }
             if args.iter().any(|arg| arg == "--fake-stderr-error") {
                 eprintln!("HTTP 429 rate limit exceeded; retry after 30 seconds");
                 return;
@@ -155,7 +217,16 @@ fn main() {
                 // this process alive while idle so the work is not killed.
                 emit(json!({"type":"assistant","message":{"model":"claude-sonnet-test","content":[{"type":"tool_use","id":"bg-1","name":"Bash","input":{"command":"start the dev server","run_in_background":true}}]}}));
             }
+            if args.iter().any(|arg| arg == "--fake-background-tasks") {
+                emit(json!({"type":"system","subtype":"background_tasks_changed","tasks":[
+                    {"task_id":"b1","task_type":"local_bash","description":"Run the dev server"},
+                    {"task_id":"a1","task_type":"local_agent","description":""},
+                    {"task_id":"h1","task_type":"local_bash","description":"Housekeeping","ambient":true}]}));
+            }
             let fail = args.iter().any(|arg| arg == "--fake-error");
+            if args.iter().any(|arg| arg == "--fake-reply") {
+                emit(json!({"type":"assistant","message":{"model":"claude-sonnet-test","content":[{"type":"text","text":"fake reply"}]}}));
+            }
             if task_notification_replay {
                 emit(json!({"type":"system","subtype":"task_notification","task_id":"task-1","status":"completed","summary":"Background shell command didn't finish before the previous session ended"}));
                 emit(json!({"type":"system","subtype":"init","session_id":session_id.clone(),"model":model.clone().unwrap_or_else(||"init-only-echo".into())}));
@@ -167,6 +238,18 @@ fn main() {
                 "result":if fail {"fake provider error"} else {"fake response"},
                 "usage":if fail {json!({"input_tokens":0,"output_tokens":0,"output_tokens_details":{"thinking_tokens":0}})} else {json!({"input_tokens":7,"output_tokens":4,"cache_read_input_tokens":2,"cache_creation_input_tokens":1,"output_tokens_details":{"thinking_tokens":3}})},
                 "modelUsage":if fail {json!({})} else {model_usage},"total_cost_usd":if fail {0.0} else {0.012}}));
+            if args.iter().any(|arg| arg == "--fake-own-turn") {
+                // A background task reports with nobody asking: words first, its result a moment later.
+                let first = !std::mem::replace(&mut own_turn_done, true);
+                if first {
+                    let _ = io::stdout().flush();
+                    std::thread::sleep(std::time::Duration::from_millis(150));
+                    emit(json!({"type":"assistant","message":{"model":"claude-sonnet-test","content":[{"type":"text","text":"The build finished."}]}}));
+                    let _ = io::stdout().flush();
+                    std::thread::sleep(std::time::Duration::from_millis(400));
+                    emit(json!({"type":"result","is_error":false,"num_turns":1,"origin":{"kind":"task-notification"},"session_id":session_id,"result":"The build finished.","usage":{"input_tokens":3,"output_tokens":2},"modelUsage":{}}));
+                }
+            }
             if exit_after_turn {
                 let _ = io::stdout().flush();
                 std::process::exit(0);

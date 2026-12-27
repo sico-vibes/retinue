@@ -146,6 +146,16 @@ async fn default_bypass_never_reaches_unattended_work() {
     let root = rules_root("bypass-unattended");
     let tx = permission_fixture(&mut st, "bypass-run", &agent, &root).await;
     st.db.set_session_link("bypass-run", &json!({"kind":"automation","automationId":"a","runId":"r","approvalMode":"auto"})).unwrap();
+    // This employee is above Auto-approve, so what is on its short list waits for the owner
+    // (26 December 2026). Before that date the run was refused it.
+    tx.send(shell_request("rm -rf build")).await.unwrap();
+    let asked = next_rule_event(&mut events, "permission.requested").await;
+    assert_eq!(st.db.permission_resolved_by(asked["id"].as_str().unwrap()).unwrap(), None);
+    assert_eq!(asked["detail"].as_str().map(|text| text.starts_with("Asks because this deletes files")), Some(true), "{asked}");
+    assert_eq!(st.db.session_state("bypass-run").unwrap().as_deref(), Some("waiting_permission"));
+    // On Ask first the same run is refused it, as it always was.
+    st.db.set_setting("permissions.default_mode", &json!("ask")).unwrap();
+    st.db.agent_update(&agent, &json!({"approvalMode":"ask"})).unwrap();
     tx.send(shell_request("rm -rf build")).await.unwrap();
     let denied = next_rule_event(&mut events, "permission.auto_denied").await;
     assert_eq!(st.db.permission_resolved_by(denied["permissionId"].as_str().unwrap()).unwrap().as_deref(), Some("policy:automation"));
@@ -305,7 +315,7 @@ async fn project_model_state(wanted: &str) -> (AppState, Arc<CaptureLaunchOption
     st.db.upsert_runtime(&json!({"id":runtime_id,"provider":"codex","status":"online"})).unwrap();
     *st.runtimes.write().await = vec![runtime.clone()];
     let model = |id: &str, effort: &str| retinue_agent_core::ModelInfo { id:id.into(), display_name:id.into(), provider_id:None, supported_thinking:vec![effort.into()], default_thinking:Some(effort.into()), service_tiers:Vec::new(), default_service_tier:None, variants:None, host_dependent:false, is_default:Some(id == "alpha"), group:None, availability:None, release_date:None, context_window:None };
-    let catalog = retinue_agent_core::ModelCatalog { models: vec![model("alpha", "low"), model("beta", "high")], fetched_at:"2026-10-07T00:00:00Z".into(), expires_at:"2026-10-07T00:01:00Z".into(), fallback:false, source:"fake_test_catalog".into(), validated:true };
+    let catalog = retinue_agent_core::ModelCatalog { needs_update: vec![], models: vec![model("alpha", "low"), model("beta", "high")], fetched_at:"2026-10-07T00:00:00Z".into(), expires_at:"2026-10-07T00:01:00Z".into(), fallback:false, source:"fake_test_catalog".into(), validated:true };
     let adapter = Arc::new(CaptureLaunchOptionsAdapter { catalog, launch_options:StdMutex::new(None), turn_options:StdMutex::new(Vec::new()), events:StdMutex::new(None) });
     st.adapters = Arc::new(Adapters { acp:Arc::new(AcpAdapter::default()), codex:adapter.clone(), claude:Arc::new(ClaudeAdapter::default()) });
     for setting in ["model", "thinking", "instructions"] { st.db.set_setting(&format!("exec_gate.codex.{setting}"), &json!(true)).unwrap(); }
@@ -444,6 +454,21 @@ async fn setup_script_failure_does_not_stop_the_turn_and_tells_the_agent() {
     assert!(sent.contains("Please start"), "the owner's text follows");
     let stored = st.db.session_detail(&sid).unwrap()["messages"].as_array().unwrap().iter().find(|message| message["role"] == "user").unwrap()["content"].clone();
     assert_eq!(stored, "Please start", "the sentence goes to the agent, not into the owner's message");
+    let _ = std::fs::remove_dir_all(worktree);
+}
+
+/// 23 December 2026: a script that failed after starting something in the background
+/// held the first message for as long as that program lived.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_failed_setup_script_that_left_a_program_running_does_not_hold_the_turn() {
+    let (st, adapter, project, agent, _main, worktree) = setup_state("sleep 120 & echo the port is taken 1>&2; exit 3").await;
+    let sid = open_with_worktree(&st, &agent, &project, &worktree).await;
+    dispatch(&st, "session.prompt", json!({"sessionId":sid,"text":"Go"})).await.unwrap();
+    wait_for_messages(&st, &sid, |messages| messages.iter().any(|message| message["role"] == "assistant")).await;
+    let notices = setup_notices(&st, &sid);
+    assert_eq!((notices.last().unwrap()["meta"]["status"].as_str(), notices.last().unwrap()["meta"]["detail"].as_str()), (Some("failed"), Some("the port is taken")));
+    assert_eq!(adapter.prompts.lock().unwrap().len(), 1);
     let _ = std::fs::remove_dir_all(worktree);
 }
 

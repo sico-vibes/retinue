@@ -19,7 +19,7 @@
 .activity-step-head .activity-step-title { font-family: inherit; font-size: var(--fs-xs); }
 .activity-step-verb { color: var(--text-1); font-weight: 600; }
 .activity-step-target { color: var(--text-2); }
-.activity-step-target.mono { font-family: var(--font-mono, ui-monospace, monospace); font-size: 11.5px; }
+.activity-step-target.mono { font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--fs-xs); }
 .activity-step-size { margin-left: 8px; font: var(--fs-2xs) var(--font-mono, ui-monospace, monospace); font-variant-numeric: tabular-nums; }
 .activity-step-size .added { color: var(--status-success); }
 .activity-step-size .removed { color: var(--danger-ink); }
@@ -27,7 +27,7 @@
 
 /* "Thought for N s" (owner, 13 December 2026, after chatcn): one quiet line that opens to the thoughts. */
 .activity-thought { margin: 0 0 2px; }
-.activity-thought-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; padding: 2px 6px; color: var(--text-3); border: 0; border-radius: var(--corner); background: transparent; font-size: var(--fs-xs); cursor: pointer; }
+.activity-thought-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; padding: 2px 6px; color: var(--text-3); border: 0; border-radius: var(--r-2); background: transparent; font-size: var(--fs-xs); cursor: pointer; }
 .activity-thought-toggle:hover, .activity-thought-toggle[aria-expanded="true"] { color: var(--text-2); background: var(--surface-hover); }
 .activity-thought-count { color: var(--text-3); }
 .activity-thought-body { margin: 4px 0 6px 26px; color: var(--text-3); font-size: var(--fs-xs); line-height: 1.5; max-height: 320px; overflow: auto; }

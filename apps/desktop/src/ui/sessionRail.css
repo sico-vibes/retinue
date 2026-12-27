@@ -1,20 +1,20 @@
 /* The right-hand rail: stacked cards for the open conversation. */
-.session-rail { min-height: 0; flex: 1; padding: 4px 12px 20px; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 0; overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
+.session-rail { min-height: 0; flex: 1; padding: 4px 0 20px; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 0; overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
 .rail-empty { margin: 16px 20px; color: var(--text-3); font-size: var(--fs-xs); line-height: 1.5; text-align: center; }
 .rail-card { min-width: 0; border-top: 1px solid var(--line); }
 .rail-card:has(.schedule-overview-note) { display: none; }
-.rail-card-head { min-height: 36px; padding: 0 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.rail-card-toggle { height: 28px; padding: 0 8px; display: inline-flex; align-items: center; gap: 5px; color: var(--text-1); border: 0; border-radius: var(--corner); background: transparent; font-size: var(--fs-xs); font-weight: 600; cursor: pointer; }
-.rail-card-toggle svg { color: var(--text-3); opacity: 0; transition: opacity 100ms ease; }
+.rail-card-head { min-height: 36px; padding: 0 16px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rail-card-toggle { height: 28px; padding: 0 8px; display: inline-flex; align-items: center; gap: 6px; color: var(--text-1); border: 0; border-radius: var(--r-2); background: transparent; font-size: var(--fs-xs); font-weight: 600; cursor: pointer; }
+.rail-card-toggle svg { color: var(--text-3); opacity: 0; transition: opacity var(--t-fast) var(--ease-out); }
 .rail-card-toggle[aria-expanded="false"] svg, .rail-card-toggle:hover svg, .rail-card-toggle:focus-visible svg { opacity: 1; }
 .rail-card-toggle { padding: 0; color: var(--text-2); }
 .rail-card-toggle:hover { color: var(--text-1); background: transparent; }
 .rail-card-toggle:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-.rail-card-body { min-width: 0; padding: 0 12px 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; }
+.rail-card-body { min-width: 0; padding: 0 16px 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .rail-row { min-width: 0; min-height: 24px; display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: var(--fs-xs); }
 .rail-row > svg { flex: 0 0 auto; color: var(--text-3); }
 .rail-row-main { min-width: 0; flex: 1; overflow: hidden; color: var(--text-1); text-overflow: ellipsis; white-space: nowrap; }
-.rail-tag { padding: 1px 6px; color: var(--text-3); border: 1px solid var(--line-strong); border-radius: var(--corner); font-size: var(--fs-2xs); }
+.rail-tag { padding: 1px 6px; color: var(--text-3); border: 1px solid var(--line-strong); border-radius: var(--r-2); font-size: var(--fs-2xs); }
 .rail-link { padding: 0; color: var(--text-2); border: 0; background: transparent; font-size: var(--fs-2xs); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; justify-self: start; }
 .rail-link:hover { color: var(--text-1); }
 .rail-row-aside { color: var(--text-3); font-size: var(--fs-2xs); }
@@ -22,7 +22,7 @@
 .rail-context-line { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: var(--fs-xs); }
 .rail-context-line b { color: var(--text-1); font-weight: 600; }
 .rail-context-line span { color: var(--text-3); font-variant-numeric: tabular-nums; }
-.rail-meter { height: 4px; display: block; overflow: hidden; border-radius: 2px; background: color-mix(in srgb, var(--text-1) 12%, transparent); }
+.rail-meter { height: 4px; display: block; overflow: hidden; border-radius: var(--r-1); background: color-mix(in srgb, var(--text-1) 12%, transparent); }
 .rail-meter > b { height: 100%; display: block; border-radius: inherit; background: var(--text-2); }
 .rail-meter.warning > b { background: var(--status-working); }
 .rail-meter.critical > b { background: var(--status-danger); }
@@ -31,7 +31,7 @@
 .rail-split dt { color: var(--text-3); }
 .rail-split dd { margin: 0; color: var(--text-1); font-variant-numeric: tabular-nums; }
 .rail-files { margin: 0; padding: 0; display: grid; gap: 2px; list-style: none; }
-.rail-file { min-width: 0; min-height: 28px; display: flex; align-items: center; gap: 6px; color: var(--text-2); font-size: var(--fs-xs); border-radius: var(--corner); }
+.rail-file { position: relative; min-width: 0; min-height: 28px; display: flex; align-items: center; gap: 6px; color: var(--text-2); font-size: var(--fs-xs); border-radius: var(--r-2); }
 .rail-file > svg { flex: 0 0 auto; color: var(--text-3); }
 .rail-file:hover { background: var(--surface-hover); }
 .rail-file-open { min-width: 0; flex: 1; height: 28px; padding: 0 4px; display: flex; align-items: center; gap: 6px; color: inherit; border: 0; background: transparent; font: inherit; text-align: left; cursor: pointer; }
@@ -41,9 +41,9 @@
 .rail-add, .rail-diffstat em { color: var(--status-ok, #5fd38d); font-style: normal; font-variant-numeric: tabular-nums; }
 .rail-del, .rail-diffstat i { color: var(--status-danger-text); font-style: normal; font-variant-numeric: tabular-nums; }
 .rail-diffstat { font-size: var(--fs-2xs); }
-.rail-file-actions { flex: 0 0 auto; display: flex; gap: 1px; opacity: 0; transition: opacity 100ms ease; }
+.rail-file-actions { flex: 0 0 auto; display: flex; gap: 1px; opacity: 0; transition: opacity var(--t-fast) var(--ease-out); }
 .rail-file:hover .rail-file-actions, .rail-file:focus-within .rail-file-actions { opacity: 1; }
-.rail-file-actions button { width: 22px; height: 22px; padding: 0; display: grid; place-items: center; color: var(--text-3); border: 0; border-radius: var(--corner); background: transparent; cursor: pointer; }
+.rail-file-actions button { position: relative; width: 22px; height: 22px; padding: 0; display: grid; place-items: center; color: var(--text-3); border: 0; border-radius: var(--r-2); background: transparent; cursor: pointer; }
 .rail-file-actions button:hover { color: var(--text-1); background: var(--surface-selected-strong); }
 .context-pane .context-head.compact { padding: 18px 16px 10px; }
 @media (prefers-reduced-motion: reduce) { .rail-file-actions { transition: none; } }
@@ -54,7 +54,7 @@
 
 /* Changes card: the repository's own state (FIX45). */
 .rail-card-aside { min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
-.rail-pr { height: 24px; padding: 0 10px; flex: 0 0 auto; color: var(--text-1); border: 1px solid var(--line); border-radius: var(--corner); background: var(--surface-selected); font-size: var(--fs-2xs); font-weight: 600; cursor: pointer; transition: background 120ms ease, border-color 120ms ease; }
+.rail-pr { height: 24px; padding: 0 10px; flex: 0 0 auto; color: var(--text-1); border: 1px solid var(--line); border-radius: var(--r-2); background: var(--surface-selected); font-size: var(--fs-2xs); font-weight: 600; cursor: pointer; transition: background var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out); }
 .rail-pr:hover:not(:disabled) { border-color: var(--line-strong); background: var(--surface-selected-strong); }
 .rail-pr:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .rail-pr:disabled { color: var(--text-3); cursor: default; opacity: .7; }
@@ -64,7 +64,8 @@
 .rail-problem { display: flex; align-items: flex-start; gap: 6px; color: var(--text-2); }
 .rail-problem > svg { flex: 0 0 auto; margin-top: 3px; color: var(--status-danger-text); }
 .rail-subhead { margin: 6px 0 0; color: var(--text-3); font-size: var(--fs-2xs); font-weight: 600; }
-.rail-loading { min-width: 0; }
+/* Positioned, so its screen-reader label is clipped with the pane and cannot make the page wider. */
+.rail-loading { position: relative; min-width: 0; }
 .rail-file-open .rail-tag { flex: 0 0 auto; }
 .rail-file-open:disabled .rail-file-name { color: var(--text-2); }
 /* The pull request review sits in the shared dialog frame; its facts line up under the heading. */
@@ -85,8 +86,8 @@
 .rail-file-open.static { cursor: default; }
 .rail-file[data-state="reverted"] .rail-file-name, .rail-file[data-state="blocked"] .rail-file-name { color: var(--text-3); }
 .rail-block-reasons { margin: 0; padding: 0 0 0 4px; list-style: none; color: var(--text-3); font-size: var(--fs-2xs); line-height: 1.45; }
-.rail-undo { display: inline-flex; align-items: center; gap: 5px; margin-top: 2px; }
-.rail-confirm { display: grid; gap: 8px; padding: 8px 10px; color: var(--text-2); border: 1px solid var(--line-strong); border-radius: var(--corner); font-size: var(--fs-xs); line-height: 1.45; }
+.rail-undo { display: inline-flex; align-items: center; gap: 6px; margin-top: 2px; }
+.rail-confirm { display: grid; gap: 8px; padding: 8px 10px; color: var(--text-2); border: 1px solid var(--line-strong); border-radius: var(--r-3); font-size: var(--fs-xs); line-height: 1.45; }
 .rail-confirm-actions { display: flex; justify-content: flex-end; gap: 6px; }
 .rail-turn .rail-file { flex-wrap: wrap; }
 .rail-turn .rail-file .rail-confirm { flex: 1 0 100%; margin-bottom: 4px; }
@@ -99,10 +100,10 @@
 .rail-file-open > svg { flex: 0 0 auto; }
 .rail-add, .rail-del { flex: 0 0 auto; }
 .rail-card-head { gap: 4px; }
-.rail-card-aside { gap: 5px; }
+.rail-card-aside { gap: 6px; }
 /* Changes: the count in the heading, then the two actions, then the files in tidy columns. Deleted reads as struck through; the rarer notes are in the row's tooltip. */
 .rail-changes-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.rail-changes-actions .rail-pr { height: 26px; padding: 0 8px; color: var(--text-2); border: 1px solid var(--line-strong); border-radius: var(--corner); background: transparent; font: inherit; font-size: var(--fs-xs); font-weight: 500; }
+.rail-changes-actions .rail-pr { height: 26px; padding: 0 8px; color: var(--text-2); border: 1px solid var(--line-strong); border-radius: var(--r-2); background: transparent; font: inherit; font-size: var(--fs-xs); font-weight: 500; }
 .rail-changes-actions .rail-pr:hover:not(:disabled) { color: var(--text-1); border-color: var(--line-strong); background: var(--surface-selected); }
 .rail-scope { min-width: 0; margin: 0; color: var(--text-3); font-size: var(--fs-2xs); line-height: 1.4; overflow-wrap: anywhere; }
 .rail-file { position: relative; min-height: 26px; gap: 8px; padding: 0 2px; }
@@ -110,7 +111,7 @@
 .rail-file-open { min-height: 26px; padding: 0; gap: 8px; }
 .rail-file[data-change="deleted"] .rail-file-name { color: var(--text-3); text-decoration: line-through; }
 .rail-file .rail-add, .rail-file .rail-del { min-width: 0; font-size: var(--fs-xs); }
-.rail-file-actions { position: absolute; top: 2px; right: 0; padding-left: 8px; background: var(--surface-overlay); border-radius: var(--corner); }
+.rail-file-actions { position: absolute; top: 2px; right: 0; padding-left: 8px; background: var(--surface-overlay); border-radius: var(--r-2); }
 .rail-file:not(:hover):not(:focus-within) .rail-file-actions { pointer-events: none; }
 .rail-file-open { justify-content: flex-start; gap: 8px; }
 .rail-file-open .rail-file-name { flex: 0 1 auto; }
@@ -118,6 +119,20 @@
 
 /* What it can reach (wave 2): the daemon's statement, then each tool family on or off. */
 .rail-reach-statement { color: var(--text-2); }
-.rail-reach-tools { display: grid; gap: 3px; margin: 6px 0; padding: 0; list-style: none; font-size: var(--fs-xs); }
+.rail-reach-tools { display: grid; gap: 4px; margin: 6px 0; padding: 0; list-style: none; font-size: var(--fs-xs); }
 .rail-reach-tools li { display: flex; align-items: center; gap: 6px; color: var(--text-2); }
 .rail-reach-tools li[data-on="false"] { color: var(--text-3); }
+
+/* The folded Workspace group says its folder and branch in its own head. */
+.rail-workspace-line { min-width: 0; overflow: hidden; color: var(--text-3); font-size: var(--fs-2xs); text-overflow: ellipsis; white-space: nowrap; }
+.rail-card:has(.rail-card-toggle[aria-expanded="true"]) .rail-workspace-line { display: none; }
+.rail-card-toggle { flex: 0 0 auto; }
+.rail-file-actions button::after { content: ""; position: absolute; inset: -3px 0; }
+
+/* Every section starts on the same 16px line, the running list and the finished ones included (A-34). */
+.session-rail .running-now-heading, .session-rail .working-bots-heading, .session-rail .working-bots-finished-toggle { padding-inline: 16px; }
+.session-rail .running-now-open { padding-inline: 16px 8px; }
+.session-rail .running-now-stop { margin-inline-end: 12px; }
+.session-rail .running-now-row { border-radius: 0; }
+/* A closed panel does not read anything yet, so its placeholders hold still. */
+.app-shell:not(.inspector-open) > .context-pane .skeleton-block { animation: none; }

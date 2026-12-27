@@ -288,6 +288,7 @@ fn who(st: &AppState, session_id: &str) -> (Value, Value, Value, Value) {
 /// Every daemon event the webhook follows. Called from `AppState::emit`, which
 /// is the one funnel every event passes through.
 pub fn on_event(st: &AppState, kind: &str, payload: &Value) {
+    if !matches!(kind, "session.plan" | "turn.completed" | "turn.cancelled" | "turn.error") || !config(st).0 { return; }
     let body = match kind {
         "session.plan" => plan_body(st, payload),
         "turn.completed" | "turn.cancelled" | "turn.error" => turn_body(st, payload, kind),
@@ -299,6 +300,7 @@ pub fn on_event(st: &AppState, kind: &str, payload: &Value) {
 /// `turn.started` has no daemon event of its own: the turn is working from the
 /// moment the prompt is handed to the provider, so the delivery path calls this.
 pub fn note_turn_started(st: &AppState, session_id: &str, turn_id: &str) {
+    if !config(st).0 { return; }
     if let Some(body) = turn_body(st, &json!({"sessionId": session_id, "turnId": turn_id}), "turn.started") {
         st.external.webhook.notify(body);
     }

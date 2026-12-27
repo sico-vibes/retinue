@@ -71,6 +71,8 @@ export interface ModelCatalog {
   fallback: boolean
   source: string | null
   validated: boolean
+  /** Models the coding agent names but is too old to run; an update brings them. */
+  needsUpdate: string[]
 }
 
 export type OutcomeLabel = 'Applied' | 'Not applied' | 'Unsupported' | 'Unknown'
@@ -265,6 +267,7 @@ export function parseModelCatalog(value: unknown): ModelCatalog | null {
     fallback: root.fallback === true,
     source: optionalString(root.source),
     validated: root.validated === true,
+    needsUpdate: Array.isArray(root.needsUpdate) ? root.needsUpdate.filter((name): name is string => typeof name === 'string' && !!name) : [],
   }
 }
 

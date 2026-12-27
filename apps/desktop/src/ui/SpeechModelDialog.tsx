@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Download } from 'lucide-react'
+import { useDialogAccessibility, useDialogEntered } from './dialogFocus'
 import { formatModelSize, speechModelInfo, type SpeechModelInfo } from './dictation'
 
 /**
@@ -17,22 +18,13 @@ export function SpeechModelDialog({ modelId, downloading, progress, onAccept, on
   onDismiss: () => void
 }) {
   const [info, setInfo] = useState<SpeechModelInfo>({ id: modelId, label: 'Speech model', sizeBytes: null })
-  const [entered, setEntered] = useState(false)
-  const accept = useRef<HTMLButtonElement>(null)
+  const entered = useDialogEntered()
+  const { ref, close } = useDialogAccessibility(onDismiss, () => !downloading)
   useEffect(() => { let live = true; void speechModelInfo(modelId).then((next) => { if (live) setInfo(next) }); return () => { live = false } }, [modelId])
-  useEffect(() => {
-    const frame = requestAnimationFrame(() => { setEntered(true); accept.current?.focus() })
-    return () => cancelAnimationFrame(frame)
-  }, [])
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && !downloading) { event.preventDefault(); onDismiss() } }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [downloading, onDismiss])
   const size = formatModelSize(info.sizeBytes)
   const percent = Math.round(Math.min(1, Math.max(0, progress)) * 100)
   const dialog = <div className={`sheet-backdrop blob-dialog-backdrop ${entered ? 'is-entered' : ''}`}>
-    <section className="blob-dialog speech-model-dialog" role="dialog" aria-modal="true" aria-labelledby="speech-model-title" aria-busy={downloading}>
+    <section ref={ref} tabIndex={-1} className="blob-dialog speech-model-dialog" role="dialog" aria-modal="true" aria-labelledby="speech-model-title" aria-busy={downloading}>
       <h2 id="speech-model-title">{downloading ? 'Downloading the speech model' : 'Download the speech model?'}</h2>
       <p>
         {downloading
@@ -44,8 +36,8 @@ export function SpeechModelDialog({ modelId, downloading, progress, onAccept, on
         <b>{percent}%</b>
       </div>}
       {!downloading && <div className="blob-dialog-actions">
-        <button type="button" className="secondary-button" onClick={onDismiss}>Not now</button>
-        <button ref={accept} type="button" className="primary-button" onClick={onAccept}><Download size={14} aria-hidden="true" />{size ? `Download ${size}` : 'Download'}</button>
+        <button type="button" className="secondary-button" onClick={close}>Not now</button>
+        <button data-dialog-initial-focus type="button" className="primary-button" onClick={onAccept}><Download size={14} aria-hidden="true" />{size ? `Download ${size}` : 'Download'}</button>
       </div>}
     </section>
   </div>

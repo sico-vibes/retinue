@@ -33,7 +33,7 @@ export function thisDevice(os: HostOs): string {
   return os === 'windows' ? 'this Windows device' : 'this computer'
 }
 
-/** The firewall Native Remote checks. Only Windows Firewall is read today; on Linux the state is unknown. */
-export function firewallName(os: HostOs): string {
-  return os === 'windows' ? 'Windows Firewall' : 'The firewall'
+/** Whether an update closes Retinue and opens the new version by itself. On Linux it only replaces the file. */
+export function updateReopens(os: HostOs): boolean {
+  return os !== 'linux'
 }

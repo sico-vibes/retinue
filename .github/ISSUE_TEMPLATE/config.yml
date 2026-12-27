@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security problem
+    url: https://github.com/sico-vibes/retinue/blob/main/SECURITY.md
+    about: Report a security problem privately. Do not open a public issue for it.
+  - name: Contributing and checks
+    url: https://github.com/sico-vibes/retinue/blob/main/CONTRIBUTING.md
+    about: How to set up Retinue, run its checks and send a change.

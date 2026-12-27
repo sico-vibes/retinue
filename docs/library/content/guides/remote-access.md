@@ -1,16 +1,16 @@
 # Remote access
 
-> **What this is:** reach your bots from a phone or another computer with Tailscale or Native, and know what a paired device may do.
-> **Status:** current; the Tasks rows were checked against `apps/desktop/src/remote/tiers.json` on 22 October 2026
-> **Last updated:** 2026-10-22
+> **What this is:** reach your employees from a phone or another computer with Tailscale or Direct, and know what a paired device may do.
+> **Status:** current for 0.3.1 and `main` on 25 December 2026. The access levels and the never-remote list were checked against `apps/desktop/src/remote/tiers.json`, and the pairing code and ports against `crates/retinue-daemon/src/remote/`, on this date. The Direct steps are from the 22 October 2026 text.
+> **Last updated:** 2026-12-25
 
 ## Before you start
 
 Remote is off by default. You need:
 
-- Retinue running on the host computer, with the bots you want to reach;
+- Retinue running on the host computer, with the employees you want to reach;
 - for Tailscale, Tailscale installed and signed in on both the host and the device;
-- for Native, a username and password you choose, and the host reachable from the device (the same network, or a forwarded port you understand).
+- for Direct, a username and password you choose, and the host reachable from the device (the same network, or a forwarded port you understand).
 
 Only one method is active at a time. To switch, turn Remote off first.
 
@@ -18,7 +18,7 @@ Remote gives a device a web app, not a remote desktop. It shows the conversation
 
 ## Tailscale
 
-1. Open **Settings › Remote** and turn on **Allow remote devices**.
+1. Open **Settings › Remote access** and turn on **Allow remote devices**.
 2. Choose **Tailscale** as the method.
 3. Retinue publishes a private HTTPS address through Tailscale. It never makes the address public and never changes another app's Tailscale settings.
 4. Choose **Pair a device**. Retinue shows an eight-character code in two groups (for example `K7QM-4XPD`), a link and a QR code. The offer lasts five minutes and allows five wrong attempts.
@@ -28,17 +28,17 @@ Remote gives a device a web app, not a remote desktop. It shows the conversation
 
 If Tailscale is not ready, Retinue changes nothing and names the fix: not installed, not running, signed out, HTTPS disabled, port in use, or public access turned on. Starting a new pairing code cancels the previous one.
 
-## Native
+## Direct
 
-The Native method (called Direct in the app) serves a secure HTTPS address from this computer. It is the only Retinue connection that is reachable beyond this computer, and only while it is on.
+The Direct method (the code calls it Native) serves a secure HTTPS address from this computer. It is the only Retinue connection that is reachable beyond this computer, and only while it is on.
 
-1. Turn Remote off, choose **Native**, then turn it on.
+1. Turn Remote off, choose **Direct**, then turn it on.
 2. Set the port (default 48621) and, if you need one, the external address. Retinue generates a certificate for this computer.
 3. Set a username and password. Retinue stores the password in a form that cannot be read back, never the password itself.
 4. Open the address the page shows. The device signs in with the username and password; a new device then waits for your approval, exactly like a Tailscale pairing.
 5. Choose a level and approve.
 
-Native refuses an unsecured connection. A device sees a one-time certificate warning and can compare the fingerprint shown in Settings › Remote. Router port mapping (UPnP) happens only with your consent and removes only its own mapping. A firewall rule is added only through an elevated prompt you accept.
+Direct refuses an unsecured connection. A device sees a one-time certificate warning and can compare the fingerprint shown in Settings › Remote access. Router port mapping (UPnP) happens only with your consent and removes only its own mapping. A firewall rule is added only through an elevated prompt you accept.
 
 Retinue limits repeated sign-in attempts, locks out a source after too many failures and pauses temporarily during a burst. The activity list records a short, content-free line for each.
 
@@ -47,10 +47,10 @@ Retinue limits repeated sign-in attempts, locks out a source after too many fail
 | Level | May |
 | --- | --- |
 | Viewer | Read state, conversations, usage, coding agents and models, and the memory and automation lists. |
-| Chat | Everything viewer can, plus send prompts, steer, cancel, queue, rename and archive conversations. |
-| Operator | Everything chat can, plus answer permission requests, and only while **Approve requests from remote devices** is on. |
+| Chat | Everything viewer can, plus start a conversation, send prompts, steer, cancel, queue, rename and archive conversations, and continue one that a restart cut off. |
+| Operator | Everything chat can, plus answer permission requests and decide the CEO's cards, and only while **Approve requests from remote devices** is on. The phone shows each of the CEO's cards in full and you approve or reject it as it stands; to change something first, use the computer. A new project without a folder, or a group without a project, can only be rejected on the phone. An edit that waits for you shows its first lines, and the rest behind a tap. Two things wait for the computer: deleting for good, and a request to use a connected service. |
 
-**Never remote**, at every level: changing settings, creating, editing, archiving or deleting bots (including permanent deletion) and projects, the Tasks board (every task action, and the task list itself, which is not built for phones yet), changing coding-agent profiles, refreshing coding agents, reverting files, writing automations or memory, shutting Retinue down, attachments, and the app's own native commands.
+**Never remote**, at every level: changing settings, creating, editing, archiving or deleting employees (including permanent deletion) and projects, the Tasks board (every task action, and the task list itself, which is not built for phones yet), changing coding-agent profiles, refreshing coding agents, reverting files, writing automations or memory, shutting Retinue down, attachments, and the app's own native commands.
 
 The same access rules apply to both methods, and every action has an explicit rule.
 
@@ -75,11 +75,11 @@ How it works: [remote access in depth](../reference/remote-gateway.md).
 
 ## If something fails
 
-**Tailscale says the port is in use.** Another program owns the usual secure port. Retinue tries the next one; if that is also taken, stop the other service or choose Native.
+**Tailscale says the port is in use.** Another program owns the usual secure port. Retinue tries the next one; if that is also taken, stop the other service or choose Direct.
 
 **A pairing code is rejected.** It expired after five minutes, was burned after five wrong attempts, or a new code replaced it. Start a new one.
 
-**The phone cannot load the link.** For Tailscale, check both devices are on the same Tailscale network and the host is online. For Native, check the port is reachable, the firewall rule is present and the address starts with `https://` and uses the exact port.
+**The phone cannot load the link.** For Tailscale, check both devices are on the same Tailscale network and the host is online. For Direct, check the port is reachable, the firewall rule is present and the address starts with `https://` and uses the exact port.
 
 **The certificate warning appears again after a network change.** The certificate's addresses changed. Regenerate it on the host; the fingerprint changes, so compare the new one.
 

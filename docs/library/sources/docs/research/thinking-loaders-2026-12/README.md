@@ -73,7 +73,7 @@ All ten fit a 14px slot (the status pill's mark slot, on the 24px chip's line), 
 ### 5.1 Where it draws
 
 - **Composer status pill.** `PromptQueue.tsx` renders `StatusPill` with a `mark` (the chosen loader) and a `markKey`, so a new mark crossfades exactly as a new state does (`StatusPill` fades when its key changes).
-- **Reasoning chip.** `ActivityDetails.tsx` renders the chip's text and seconds with `mark={null}`. The chip sits directly under the activity row's own working mark, so it draws **no** second spinner (the rule the owner set on 11 December 2026). `ThinkingStates` gained a `mark` prop for this: `null` draws none.
+- **Reasoning chip.** `ActivityDetails.tsx` renders the chip's text and seconds with `mark={null}`. The chip sits directly under the activity row's own working mark, so it draws **no** second spinner (the rule the owner set on 11 December 2026). `ThinkingStates` gained a `mark` prop for this: `null` draws none. (Superseded 23 December 2026: the kit was removed and the reasoning is a plain line.)
 - **Gate.** Both surfaces are inside `useThemePacks().active` and `:root[data-pack]`, so Haze and Stone are unchanged.
 - **Wrapper.** The loader is a `dm-retinue` designme-scope child (`data-dm`, `data-style="studio"`), inside the existing pill/chip wrappers.
 

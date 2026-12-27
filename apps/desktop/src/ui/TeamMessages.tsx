@@ -1,10 +1,10 @@
 // Team surfaces inside a conversation: delegation chips, relayed replies,
 // side-conversation header, proposed plans, inline questions and @mentions.
 import { usePeerIdentity } from './peerIdentity'
-import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useDialogAccessibility, useDialogEntered } from './dialogFocus'
 import { ArrowLeftRight, ArrowUpRight, Check, ChevronDown, ClipboardList, Gauge, Hash, RotateCw, Send, X } from 'lucide-react'
-import type { Agent, PermissionRequest, Project, Session, UserQuestion } from '../types'
+import type { Agent, PermissionRequest, Project, UserQuestion } from '../types'
 import { agentLook } from '../blob/look'
 import { BlobCanvas } from '../blob/BlobCanvas'
 import { agentColorHex } from './agentColor'
@@ -15,6 +15,7 @@ import { FileMentionOptions, type FileMatch } from './ProjectSearch'
 import { ProjectIcon } from './ProjectIcon'
 import { useThemePacks } from './themePacks'
 import { QuestionStepper, stepperCanAsk } from './QuestionStepper'
+import { forgetQuestionDraft, keepQuestionDraft, questionDraft } from './questionDrafts'
 
 export function MiniBlob({ agent, name, size = 18 }: { agent: Agent | null | undefined; name: string; size?: number }) {
   const who = usePeerIdentity(agent, name)
@@ -88,7 +89,8 @@ function TeamChatChip({ kind, peer, name: employee, topic, failed, text, onOpenC
 
 /**
  * Choose which blob continues this conversation. The daemon only drafts the message; nothing is sent.
- * `limitedProvider` is set when a usage limit stopped the conversation: bots on another coding agent are listed first.
+ * `limitedProvider` is set when a usage limit stopped the conversation. The limit belongs to the source employee's
+ * account, so everyone on another coding agent, or on another account of the same one, is listed first.
  */
 export function HandoffDialog({ agents, sourceAgentId, busy, error, onPick, onClose, providerOf, limitedProvider }: {
   agents: readonly Agent[]
@@ -103,19 +105,23 @@ export function HandoffDialog({ agents, sourceAgentId, busy, error, onPick, onCl
   const entered = useDialogEntered()
   const noun = useEntityNoun()
   const { ref, close } = useDialogAccessibility(onClose, () => !busy)
-  const sameLimit = (agent: Agent) => !!limitedProvider && providerOf?.(agent) === limitedProvider
+  // No account means the coding agent's own default one.
+  const limitedAccount = agents.find((agent) => agent.id === sourceAgentId)?.accountId || null
+  const sameProvider = (agent: Agent) => !!limitedProvider && providerOf?.(agent) === limitedProvider
+  const sameLimit = (agent: Agent) => sameProvider(agent) && (agent.accountId || null) === limitedAccount
   const choices = agents.filter((agent) => !agent.archived && !agent.hidden && agent.id !== sourceAgentId)
     .map((agent, index) => ({ agent, index })).sort((a, b) => Number(sameLimit(a.agent)) - Number(sameLimit(b.agent)) || a.index - b.index).map(({ agent }) => agent)
   const limitedName = limitedProvider ? providerBrand(limitedProvider).name : null
+  const otherAccount = choices.some((agent) => sameProvider(agent) && !sameLimit(agent))
   return <div className={`sheet-backdrop blob-dialog-backdrop ${entered ? 'is-entered' : ''}`}>
     <section ref={ref} className="blob-dialog handoff-dialog" role="dialog" aria-modal="true" aria-labelledby="handoff-title" tabIndex={-1}>
       <h2 id="handoff-title">Continue in another {noun}</h2>
-      <p>{limitedName ? `${limitedName} reached its usage limit. Pick an ${noun} on another coding agent to pick this up. ` : 'Pick who should pick this up. '}Retinue puts a short summary and the latest messages in their composer. Nothing is sent until you send it.</p>
+      <p>{limitedName ? `${limitedName} reached its usage limit. Pick an ${noun} on another coding agent${otherAccount ? ' or account' : ''} to pick this up. ` : 'Pick who should pick this up. '}Retinue puts a short summary and the latest messages in their composer. Nothing is sent until you send it.</p>
       {choices.length === 0 && <p className="blob-muted">There is no other {noun} to hand this to.</p>}
       <ul className="handoff-list">
         {choices.map((agent, index) => {
           const provider = providerOf?.(agent) ?? null
-          const detail = [agent.role?.trim(), provider ? providerBrand(provider).name : null, sameLimit(agent) ? 'same limit' : null].filter(Boolean).join(' · ')
+          const detail = [agent.role?.trim(), provider ? providerBrand(provider).name : null, sameLimit(agent) ? 'same limit' : sameProvider(agent) ? 'another account' : null].filter(Boolean).join(' · ')
           return <li key={agent.id}>
             <button type="button" className="handoff-choice" data-dialog-initial-focus={index === 0 ? '' : undefined} disabled={busy} onClick={() => onPick(agent)}>
               <MiniBlob agent={agent} name={agent.name} size={26} />
@@ -172,70 +178,6 @@ export function SideConversationHeader({ peer, peerName: peerEmployee, target, t
   </div>
 }
 
-function relativeTime(value: unknown) {
-  const time = Date.parse(String(value ?? ''))
-  if (!Number.isFinite(time)) return ''
-  const minutes = Math.max(0, Math.round((Date.now() - time) / 60_000))
-  if (minutes < 1) return 'now'
-  if (minutes < 60) return `${minutes}m`
-  const hours = Math.round(minutes / 60)
-  if (hours < 24) return `${hours}h`
-  const days = Math.round(hours / 24)
-  return days < 7 ? `${days}d` : new Date(time).toLocaleDateString([], { month: 'short', day: 'numeric' })
-}
-
-/** One side conversation as a row: both blobs, its topic, and who asked whom. */
-function SideConversationRow({ session, agents, ownerId }: { session: Session; agents: readonly Agent[]; ownerId?: string }) {
-  const asker = agents.find((agent) => agent.id === session.link?.peerAgentId)
-  const asked = agents.find((agent) => agent.id === session.agentId)
-  const askerName = asker?.name ?? session.link?.peerName ?? 'Teammate'
-  const askedName = asked?.name ?? 'Teammate'
-  const other = ownerId && asker?.id === ownerId ? askedName : askerName
-  const relation = ownerId === asker?.id ? `asked ${askedName}` : ownerId === asked?.id ? `${askerName} asked` : `${askerName} asked ${askedName}`
-  return <>
-    <span className="side-row-pair" aria-hidden="true"><MiniBlob agent={asker} name={askerName} size={20} /><MiniBlob agent={asked} name={askedName} size={20} /></span>
-    <span className="side-row-copy"><strong>{sideTitle(session, agents)}</strong><small>{ownerId ? relation : `${askerName} and ${askedName}`}{relativeTime(session.updatedAt) && ` · ${relativeTime(session.updatedAt)}`}</small></span>
-    <span className="sr-only">{`with ${other}`}</span>
-  </>
-}
-
-function useDismiss(open: boolean, rootRef: RefObject<HTMLElement | null>, close: (restoreFocus: boolean) => void) {
-  const closeRef = useRef(close)
-  closeRef.current = close
-  useEffect(() => {
-    if (!open) return
-    const onPointerDown = (event: PointerEvent) => { if (!rootRef.current?.contains(event.target as Node)) closeRef.current(false) }
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeRef.current(true) } }
-    document.addEventListener('pointerdown', onPointerDown, true)
-    document.addEventListener('keydown', onKeyDown, true)
-    return () => { document.removeEventListener('pointerdown', onPointerDown, true); document.removeEventListener('keydown', onKeyDown, true) }
-  }, [open, rootRef])
-}
-
-/** The blob header's list of its side conversations, newest first. */
-export function SideConversationMenu({ sessions, agents, ownerId, onOpen }: { sessions: readonly Session[]; agents: readonly Agent[]; ownerId: string; onOpen: (sessionId: string) => void }) {
-  const [open, setOpen] = useState(false)
-  const rootRef = useRef<HTMLDivElement>(null)
-  const triggerRef = useRef<HTMLButtonElement>(null)
-  useDismiss(open, rootRef, (restore) => { setOpen(false); if (restore) triggerRef.current?.focus() })
-  if (!sessions.length) return null
-  return <div ref={rootRef} className="side-menu-wrap">
-    <button ref={triggerRef} type="button" className="side-menu-trigger" aria-haspopup="menu" aria-expanded={open} aria-label="Side conversations" onClick={() => setOpen((value) => !value)}>
-      <span className="side-menu-faces" aria-hidden="true">{[...new Map(sessions.flatMap((session) => [session.link?.peerAgentId, session.agentId]).filter((id): id is string => !!id && id !== ownerId).map((id) => [id, agents.find((agent) => agent.id === id)])).values()].filter(Boolean).slice(0, 3).map((agent) => <MiniBlob key={agent!.id} agent={agent} name={agent!.name} size={16} />)}</span>
-      <span>{sessions.length} side conversation{sessions.length === 1 ? '' : 's'}</span><ChevronDown size={13} aria-hidden="true" />
-    </button>
-    {open && <div className="menu-surface side-menu" role="menu" aria-label="Side conversations" onKeyDown={(event) => {
-      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
-      event.preventDefault()
-      const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]')]
-      const index = items.indexOf(document.activeElement as HTMLElement)
-      items[(index + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus()
-    }}>
-      {sessions.map((session) => <button key={session.id} type="button" role="menuitem" className="side-menu-item" onClick={() => { setOpen(false); onOpen(session.id) }}><SideConversationRow session={session} agents={agents} ownerId={ownerId} /></button>)}
-    </div>}
-  </div>
-}
-
 /** `#` in the composer names a project (owner decision, 1 November 2026). What a
  * bot should work on is a project, not a side conversation: the tag vocabulary
  * already existed for routing and had no way to be typed. Until that date this
@@ -274,33 +216,56 @@ export function PlanCard({ text, renderText, canApprove, onApprove, onRevise, st
 /** Inline structured questions: lettered options plus a free-text answer. */
 export function QuestionCard({ request, onAnswer, onDismiss }: { request: PermissionRequest; onAnswer: (answers: Record<string, string[]>) => Promise<unknown> | void; onDismiss: () => void }) {
   const questions = (request.questions ?? []).filter((question): question is UserQuestion => !!question && typeof question.question === 'string')
-  const [answers, setAnswers] = useState<Record<string, string[]>>({})
-  const [other, setOther] = useState<Record<string, string>>({})
+  // What was chosen and typed outlives the card (questionDrafts.ts).
+  const [answers, setAnswers] = useState<Record<string, string[]>>(() => questionDraft(request.id).answers ?? {})
+  const [other, setOther] = useState<Record<string, string>>(() => questionDraft(request.id).other ?? {})
   const [sending, setSending] = useState(false)
+  const dismiss = () => { forgetQuestionDraft(request.id); onDismiss() }
   const rootRef = useRef<HTMLElement>(null)
   useEffect(() => { rootRef.current?.querySelector<HTMLButtonElement>('.question-option')?.focus({ preventScroll: true }) }, [request.id])
   const { active: themed } = useThemePacks()
   const single = questions.length === 1 && !questions[0].multiSelect
-  if (themed && stepperCanAsk(questions)) return <QuestionStepper questions={questions} title={request.title} onAnswer={onAnswer} onDismiss={onDismiss} />
+  if (themed && stepperCanAsk(questions)) return <QuestionStepper requestId={request.id} questions={questions} title={request.title} onAnswer={onAnswer} onDismiss={dismiss} />
   const submit = async (next: Record<string, string[]>) => {
     if (sending) return
     setSending(true)
-    try { await onAnswer(next) } finally { setSending(false) }
+    // The window reports an answer that did not arrive as false; those words are still needed.
+    try { if (await onAnswer(next) !== false) forgetQuestionDraft(request.id) } finally { setSending(false) }
   }
   const choose = (question: UserQuestion, label: string) => {
     const current = answers[question.id] ?? []
     const value = question.multiSelect ? (current.includes(label) ? current.filter((item) => item !== label) : [...current, label]) : [label]
     const next = { ...answers, [question.id]: value }
     setAnswers(next)
-    if (single) void submit(next)
+    keepQuestionDraft(request.id, { answers: next })
+    // A note typed first goes with the choice: "Option B, but keep the old name".
+    if (single) { const note = (other[question.id] ?? '').trim(); void submit(note ? { ...next, [question.id]: [...value, note] } : next) }
   }
-  const complete = questions.every((question) => (answers[question.id]?.length ?? 0) > 0 || (other[question.id] ?? '').trim())
+  const write = (question: UserQuestion, text: string) => {
+    const next = { ...other, [question.id]: text }
+    setOther(next)
+    keepQuestionDraft(request.id, { other: next })
+  }
+  // One answer is enough to send; the agent decides what was left open, as with the one-at-a-time card a theme draws.
+  const given = questions.filter((question) => (answers[question.id]?.length ?? 0) > 0 || (other[question.id] ?? '').trim()).length
   const finalAnswers = () => Object.fromEntries(questions.map((question) => [question.id, (other[question.id] ?? '').trim() ? [...(answers[question.id] ?? []), other[question.id].trim()] : answers[question.id] ?? []]))
-  return <article ref={rootRef} className="question-card" aria-label={request.title ?? 'Question'} aria-busy={sending || undefined}>
-    <button type="button" className="icon-button tiny question-dismiss" aria-label="Dismiss question" disabled={sending} onClick={onDismiss}><X size={14} /></button>
+  // The letter shown on a choice picks it, and so does its number, in the question that has the focus.
+  const pickByKey = (event: KeyboardEvent<HTMLElement>) => {
+    if (sending || event.ctrlKey || event.metaKey || event.altKey || event.key.length !== 1 || (event.target as Element).closest('input')) return
+    const at = /[1-9]/.test(event.key) ? Number(event.key) - 1 : event.key.toUpperCase().charCodeAt(0) - 65
+    const blocks = [...(rootRef.current?.querySelectorAll('.question-block') ?? [])]
+    const question = questions[Math.max(0, blocks.findIndex((block) => block.contains(event.target as Node)))]
+    const option = question?.options[at]
+    if (!option) return
+    event.preventDefault()
+    choose(question, option.label)
+  }
+  return <article ref={rootRef} className="question-card" aria-label={request.title ?? 'Question'} aria-busy={sending || undefined} onKeyDown={pickByKey}>
+    <button type="button" className="icon-button tiny question-dismiss" aria-label="Dismiss question" disabled={sending} onClick={dismiss}><X size={14} /></button>
     {questions.map((question) => <fieldset key={question.id} className="question-block" disabled={sending}>
       <legend>{question.question}</legend>
       {question.header && question.header !== question.question && <span className="question-header">{question.header}</span>}
+      {question.multiSelect && <span className="question-header">Choose any</span>}
       <div className="question-options" role={question.multiSelect ? 'group' : 'radiogroup'} aria-label={question.question}>
         {question.options.map((option, index) => {
           const selected = (answers[question.id] ?? []).includes(option.label)
@@ -311,11 +276,11 @@ export function QuestionCard({ request, onAnswer, onDismiss }: { request: Permis
         })}
       </div>
       {question.allowOther !== false && <form className="question-other" onSubmit={(event) => { event.preventDefault(); const text = (other[question.id] ?? '').trim(); if (!text) return; if (single) void submit({ [question.id]: [text] }) }}>
-        <input value={other[question.id] ?? ''} placeholder="Type your own answer" aria-label={`Your own answer to: ${question.question}`} onChange={(event) => setOther((current) => ({ ...current, [question.id]: event.target.value }))} />
+        <input dir="auto" value={other[question.id] ?? ''} placeholder={single && question.options.length > 0 ? 'Your own answer, or a note to go with a choice' : 'Type your own answer'} aria-label={`Your own answer to: ${question.question}`} onChange={(event) => write(question, event.target.value)} />
         {single && <button type="submit" className="icon-button tiny" aria-label="Send answer" disabled={!(other[question.id] ?? '').trim()}><Send size={14} /></button>}
       </form>}
     </fieldset>)}
-    {!single && <footer><button type="button" className="primary-button small" disabled={!complete || sending} onClick={() => void submit(finalAnswers())}>Send answers</button></footer>}
+    {!single && <footer>{given > 0 && given < questions.length && <span className="question-rest" role="status">The agent decides the rest</span>}<button type="button" className="primary-button small" disabled={!given || sending} onClick={() => void submit(finalAnswers())}>{questions.length === 1 ? 'Send answer' : 'Send answers'}</button></footer>}
   </article>
 }
 

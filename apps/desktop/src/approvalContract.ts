@@ -60,9 +60,12 @@ export function visibleApprovalMode(draftMode: ApprovalMode | null | undefined, 
   return effectiveApprovalMode(agent)
 }
 
+/** What Auto-approve means (owner, 26 December 2026). The service decides; this only says it. */
+export const AUTO_APPROVE_SENTENCE = 'Everything runs without asking, except deleting files, secret files, anything outside the project, and pushing or publishing. Retinue reads the command, not what a script does once it runs.'
+
 export function approvalDescription(mode: ApprovalMode | null) {
   if (mode === 'accept_edits') return 'Retinue approves reading and editing files inside the project and asks about everything else, including every command.'
-  if (mode === 'auto') return 'Retinue approves low-risk actions inside the project and asks about everything else. Budgets, cancel, and Pause all still apply.'
+  if (mode === 'auto') return AUTO_APPROVE_SENTENCE
   if (mode === 'bypass') return 'Retinue approves every action without asking, and may launch the provider so it does not ask either. Budgets, cancel, and Pause all still stop the work.'
   if (mode === 'ask') return 'Every permission request waits for you.'
   return 'Use the default from Settings › Approvals.'

@@ -87,7 +87,6 @@
 .who { min-width: 0; display: flex; align-items: center; gap: 6px; }
 .who .name { overflow: hidden; color: var(--c-ink); font: 600 var(--fs-xs) var(--c-font); text-overflow: ellipsis; white-space: nowrap; flex: 0 0 auto; max-width: 45%; }
 .who .tool { min-width: 0; overflow: hidden; color: var(--c-dim-2); font: 400 var(--fs-2xs) var(--c-font); text-overflow: ellipsis; white-space: nowrap; }
-.ticker { min-height: 44px; display: flex; flex-direction: column; justify-content: flex-end; -webkit-mask-image: linear-gradient(to bottom, transparent 0%, var(--companion-black) 22%, var(--companion-black) 100%); mask-image: linear-gradient(to bottom, transparent 0%, var(--companion-black) 22%, var(--companion-black) 100%); }
 .glance { color: var(--c-dim-3); font: 400 var(--fs-2xs) var(--c-font); line-height: 1.35; }
 .glance span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .glance b { color: var(--c-dim); font-weight: 500; font-variant-numeric: tabular-nums; }
@@ -180,8 +179,6 @@
 .cset-col.cset-section { gap: 8px; }
 .cset-section > h3 { margin: 0; color: var(--c-dim-3); font: 600 var(--fs-2xs)/1 var(--c-font); letter-spacing: .06em; text-transform: uppercase; }
 .cset-row { min-width: 0; min-height: 30px; display: flex; align-items: center; gap: 12px; }
-.cset-row-stack { flex-direction: column; align-items: stretch; gap: 6px; }
-.cset-row-stack .cset-copy { flex: 0 0 auto; }
 .cset-copy { min-width: 0; flex: 1; display: grid; gap: 1px; }
 .cset-copy strong { overflow: hidden; color: var(--companion-text-settings); font: 500 var(--fs-sm)/1.25 var(--c-font); text-overflow: ellipsis; white-space: nowrap; }
 .cset-copy small { color: var(--c-dim-3); font: 400 var(--fs-2xs)/1.3 var(--c-font); }
@@ -259,8 +256,6 @@
 @keyframes focus-swap { from { opacity: 0; transform: translateX(-10px) scale(.98); } to { opacity: 1; transform: none; } }
 @keyframes focus-pulse { 0%, 100% { opacity: .45; transform: scale(.92); } 50% { opacity: .85; transform: scale(1.06); } }
 @keyframes ticker-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-
-.peer-grid { height: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .peer { --peer: var(--companion-white); position: relative; min-width: 0; padding: 0 14px 0 6px; display: flex; align-items: center; gap: 8px; color: color-mix(in srgb, var(--peer) 72%, var(--c-ink)); text-align: left; border: 1px solid color-mix(in srgb, var(--peer) 22%, transparent); border-radius: var(--corner); background: color-mix(in srgb, var(--peer) 9%, var(--c-card-flat)); font: 600 var(--fs-2xs) var(--c-font); animation: peer-in 340ms cubic-bezier(.3, 1.2, .4, 1) both; transition: transform 140ms ease, background 140ms ease, border-color 140ms ease; }
 .peer:hover { border-color: color-mix(in srgb, var(--peer) 55%, transparent); background: color-mix(in srgb, var(--peer) 18%, var(--c-card-flat)); transform: translateY(-1px); }
 .peer:active { transform: scale(.97); }
@@ -291,7 +286,7 @@
 .segmented button { height: 22px; padding: 0 9px; color: var(--c-dim-2); border: 0; border-radius: var(--corner); background: transparent; font: 500 var(--fs-2xs) var(--c-font); }
 .segmented button.on { color: var(--c-ink); background: var(--c-tab-on); }
 .btn.small { height: 22px; padding: 0 10px; font-size: var(--fs-2xs); }
-@media (prefers-reduced-motion: reduce) { .island-card.focus, .peer, .focus-ticker-row, .team-picker, .island-card.focus.is-working .card-bot .focus-glow { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .island-card.focus, .peer, .team-picker { animation: none; } }
 .companion-queue-note { margin: 0 4px 4px; color: var(--c-dim-3); font: 400 var(--fs-2xs)/1.3 var(--c-font); }
 
 /* ── C5: keyboard focus ──────────────────────────────────────────────── */
@@ -309,7 +304,6 @@
 .team-picker-pin:focus-visible,
 .team-picker-select:focus-visible,
 .team-picker-close:focus-visible,
-.peers-all:focus-visible,
 .team-pill:focus-visible,
 .cset-check:focus-visible {
   outline: none;
@@ -431,8 +425,18 @@ button.compact-copy:active { transform: none; }
 .cs-chat { min-height: 0; flex: 1; display: flex; flex-direction: column; }
 .cs-chat > .companion-convo-picker { position: static; margin: 8px 14px 0; padding: 0; }
 .cs-chat > .chat-body { padding: 10px 14px 4px; }
-.cs-permission, .cs-activity, .cs-settings { min-height: 0; flex: 1; overflow-y: auto; padding: 10px 14px; scrollbar-width: thin; }
-.cs-permission { display: grid; align-content: start; gap: 8px; }
+.cs-activity, .cs-settings { min-height: 0; flex: 1; overflow-y: auto; padding: 10px 14px; scrollbar-width: thin; }
+/* A request is docked over the foot of whichever tab is open (A-43): what you were reading stays behind it. */
+.cs-permission { position: absolute; z-index: 5; inset: auto 12px 12px; max-height: calc(100% - 24px); padding: 12px; display: grid; align-content: start; gap: 8px; overflow-y: auto; scrollbar-width: thin; border: 1px solid var(--line-strong); border-radius: var(--r-3); background: var(--surface-overlay); box-shadow: var(--shadow-pop); animation: cs-dock 220ms var(--ease-out) both; }
+.cs-permission > .permission-card, .cs-permission > .question-card, .cs-permission > .proposal-card { margin: 0; border: 0; padding: 0; background: none; box-shadow: none; }
+/* One request waiting: Later and Cancel turn share the last line, so the request itself starts at the top. */
+.cs-permission { grid-template-columns: minmax(0, 1fr) auto; }
+.cs-permission > * { grid-column: 1 / -1; }
+.cs-permission:has(> .btn) > .queue-bar:not(:has(.queue-step)) { grid-column: 2; grid-row: 2; margin: 0; padding: 0; align-self: center; }
+.cs-permission:has(> .btn) > .queue-bar:not(:has(.queue-step)) ~ .btn { grid-column: 1; grid-row: 2; justify-self: start; }
+.cs-permission:has(> .btn) > .queue-bar:not(:has(.queue-step)) + * { grid-row: 1; }
+@keyframes cs-dock { from { opacity: 0; transform: translateY(16px); } }
+@media (prefers-reduced-motion: reduce) { .cs-permission { animation: none; } }
 .cs-settings .cset-body { grid-template-columns: 1fr; }
 .cs-activity .list-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
 

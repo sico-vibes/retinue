@@ -4788,13 +4788,11 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "chrono",
- "futures-util",
  "retinue-agent-core",
  "retinue-process",
  "retinue-runtime",
  "serde_json",
  "tokio",
- "tracing",
  "uuid",
 ]
 
@@ -4828,7 +4826,6 @@ name = "retinue-adapter-opencode"
 version = "0.3.1"
 dependencies = [
  "retinue-adapter-acp",
- "retinue-agent-core",
 ]
 
 [[package]]
@@ -4909,6 +4906,7 @@ dependencies = [
  "chrono",
  "futures-util",
  "image",
+ "notify-rust",
  "reqwest 0.12.28",
  "retinue-process",
  "retinue-speech",
@@ -4982,7 +4980,6 @@ version = "0.3.1"
 dependencies = [
  "rand 0.9.5",
  "subtle",
- "tokio",
 ]
 
 [[package]]
@@ -5001,7 +4998,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "tracing",
  "webpki-roots 0.26.11",
  "zeroize",
 ]
@@ -5014,7 +5010,6 @@ dependencies = [
  "chrono-tz",
  "retinue-usage",
  "rusqlite",
- "serde",
  "serde_json",
  "thiserror 2.0.21",
  "uuid",

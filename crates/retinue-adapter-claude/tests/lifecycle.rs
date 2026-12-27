@@ -1,5 +1,5 @@
 use retinue_adapter_claude::ClaudeAdapter;
-use retinue_agent_core::{AgentAdapter, AgentCapabilities, AgentEvent, ContextChangeReason, ExecOptions, Liveness, ModelCatalog, NewSessionRequest, PromptRequest, RuntimeSpec, SessionHandle, SteerOutcome, SteerRequest};
+use retinue_agent_core::{AgentAdapter, AgentCapabilities, AgentEvent, BackgroundTask, BackgroundTaskKind, ContextChangeReason, ExecOptions, Liveness, ModelCatalog, NewSessionRequest, PromptRequest, RuntimeSpec, SessionHandle, SteerOutcome, SteerRequest};
 use serde_json::Value;
 use std::{path::PathBuf, time::Duration};
 use tokio::sync::mpsc;
@@ -239,6 +239,110 @@ async fn background_work_keeps_the_idle_cli_alive_but_a_plain_turn_is_released()
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// 25 December 2026, R3-05: the CLI sends its whole list of background work. It was kept
+/// as a number, so nobody could see what ran or end one piece of it.
+#[tokio::test]
+async fn background_work_is_a_list_and_one_piece_of_it_can_be_stopped() {
+    async fn changed(rx: &mut mpsc::Receiver<AgentEvent>) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !matches!(rx.recv().await.expect("the session is open"), AgentEvent::BackgroundTasksChanged) {}
+        }).await.expect("the list changed");
+    }
+    let (root, private, audit_path) = paths();
+    let system_root = setup_test_acl(&root);
+    let adapter = ClaudeAdapter::with_test_acl_executable(private, system_root);
+    let rt = runtime(&audit_path, &["--fake-background-tasks"]);
+    let (tx, mut rx) = mpsc::channel(32);
+    let handle = adapter
+        .new_session(&rt, NewSessionRequest { session_id: "s-tasks".into(), project_path: root.clone(), exec_options: ExecOptions::default() }, tx)
+        .await
+        .unwrap();
+    wait_session_start(&mut rx).await;
+    assert_eq!(adapter.background_tasks("s-tasks").await, Some(vec![]));
+    adapter
+        .prompt(&handle, PromptRequest { attachments: Vec::new(), turn_id: "turn-tasks".into(), text: "start the server".into(), exec_options: ExecOptions::default() })
+        .await
+        .unwrap();
+    let seen = events_through_turn(&mut rx).await;
+    assert!(seen.iter().any(|event| matches!(event, AgentEvent::BackgroundTasksChanged)), "{seen:?}");
+    let server = BackgroundTask { id: "b1".into(), kind: BackgroundTaskKind::Command, title: Some("Run the dev server".into()) };
+    let helper = BackgroundTask { id: "a1".into(), kind: BackgroundTaskKind::Agent, title: None };
+    assert_eq!(adapter.background_tasks("s-tasks").await, Some(vec![server, helper.clone()]), "without the CLI's own housekeeping");
+
+    let refused = adapter.stop_background_task("s-tasks", "a1").await;
+    assert!(refused.is_err(), "a refusal is not a stop: {refused:?}");
+    adapter.stop_background_task("s-tasks", "b1").await.unwrap();
+    changed(&mut rx).await;
+    assert_eq!(adapter.background_tasks("s-tasks").await, Some(vec![helper]), "the CLI's own list says it is gone");
+
+    // Stopping the turn ends the process, and what it ran ends with it.
+    adapter.cancel(&handle).await.unwrap();
+    changed(&mut rx).await;
+    assert_eq!(adapter.background_tasks("s-tasks").await, Some(vec![]));
+    adapter.close_session(&handle).await.unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// 23 December 2026: a background task that finishes makes Claude answer with
+/// nobody asking. That is a turn of its own, and its end is never the end of a
+/// turn the owner started meanwhile.
+#[tokio::test]
+async fn a_turn_claude_begins_itself_is_a_turn_and_does_not_end_the_owners() {
+    let (root, private, audit_path) = paths();
+    let system_root = setup_test_acl(&root);
+    let adapter = ClaudeAdapter::with_test_acl_executable(private, system_root);
+    let rt = runtime(&audit_path, &["--fake-own-turn"]);
+    let (tx, mut rx) = mpsc::channel(64);
+    let handle = adapter
+        .new_session(&rt, NewSessionRequest { session_id: "s-own".into(), project_path: root.clone(), exec_options: ExecOptions::default() }, tx)
+        .await
+        .unwrap();
+    wait_session_start(&mut rx).await;
+    let prompt = |turn: &str| PromptRequest { attachments: Vec::new(), turn_id: turn.into(), text: "hello".into(), exec_options: ExecOptions::default() };
+    adapter.prompt(&handle, prompt("turn-1")).await.unwrap();
+    assert!(!events_through_turn(&mut rx).await.iter().any(|event| matches!(event, AgentEvent::OwnTurnStarted { .. })), "the owner's own turn is not one");
+    let own = tokio::time::timeout(Duration::from_secs(10), async {
+        loop { if let Some(AgentEvent::OwnTurnStarted { turn_id }) = rx.recv().await { return turn_id; } }
+    }).await.expect("the task's report opens a turn");
+    assert!(!own.is_empty());
+    // The owner writes while that turn still runs. Two results follow: only the second is the owner's.
+    adapter.prompt(&handle, prompt("turn-2")).await.unwrap();
+    let seen = events_through_turn(&mut rx).await;
+    let reports = seen.iter().filter(|event| matches!(event, AgentEvent::UsageReport { .. })).count();
+    assert_eq!(reports, 2, "both results are counted and one turn ended: {seen:?}");
+    adapter.close_session(&handle).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// One reply can answer the background task and the owner's message together. An
+/// unrelated line after it must not leave the owner's turn open for ever.
+#[tokio::test]
+async fn one_reply_for_both_still_ends_the_owners_turn() {
+    let (root, private, audit_path) = paths();
+    let system_root = setup_test_acl(&root);
+    let adapter = ClaudeAdapter::with_test_acl_executable(private, system_root);
+    let rt = runtime(&audit_path, &["--fake-own-turn", "--fake-one-reply-for-both"]);
+    let (tx, mut rx) = mpsc::channel(64);
+    let handle = adapter
+        .new_session(&rt, NewSessionRequest { session_id: "s-both".into(), project_path: root.clone(), exec_options: ExecOptions::default() }, tx)
+        .await
+        .unwrap();
+    wait_session_start(&mut rx).await;
+    let prompt = |turn: &str| PromptRequest { attachments: Vec::new(), turn_id: turn.into(), text: "hello".into(), exec_options: ExecOptions::default() };
+    adapter.prompt(&handle, prompt("turn-1")).await.unwrap();
+    events_through_turn(&mut rx).await;
+    let mut wait_for = async |limit: u64, wanted: fn(&AgentEvent) -> bool| tokio::time::timeout(Duration::from_secs(limit), async {
+        while !wanted(&rx.recv().await.expect("the conversation is open")) {}
+    }).await;
+    wait_for(10, |event| matches!(event, AgentEvent::OwnTurnStarted { .. })).await.expect("the task's report opens a turn");
+    adapter.prompt(&handle, prompt("turn-2")).await.unwrap();
+    wait_for(30, |event| matches!(event, AgentEvent::TurnCompleted)).await.expect("the owner's turn ends");
+    adapter.close_session(&handle).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[tokio::test]
 async fn stderr_only_turn_exit_is_forwarded_as_actionable_error() {
     let (root, private, audit_path) = paths();
@@ -277,6 +381,109 @@ async fn stderr_only_turn_exit_is_forwarded_as_actionable_error() {
     let diagnostic = adapter.diagnostic("s-stderr-error").await.unwrap();
     assert!(diagnostic.process_running.is_some());
     assert!(diagnostic.stderr_tail.unwrap().contains("429 rate limit exceeded"));
+    adapter.close_session(&handle).await.unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// 25 December 2026 (R1-10): Claude's crash sentence was one the shared rule does not
+/// know, so a crash was marked as interrupted and never tried again.
+#[tokio::test]
+async fn a_crash_says_how_it_ended_and_is_tried_again() {
+    use retinue_agent_core::{recovery::provider_recovery, RecoveryHintKind};
+    const CRASH: &str = "Claude Code process exited unexpectedly (exit code 3)";
+    for (words, message, hint) in [
+        ("", CRASH.to_owned(), RecoveryHintKind::Overloaded),
+        ("Illegal instruction", format!("{CRASH}: Illegal instruction"), RecoveryHintKind::Overloaded),
+        // What the CLI said before it died still decides.
+        ("HTTP 429 rate limit exceeded", format!("{CRASH}: HTTP 429 rate limit exceeded"), RecoveryHintKind::RateLimited),
+    ] {
+        let (adapter, handle, mut rx, root) = started("s-crash", &[&format!("--fake-crash={words}")]).await;
+        let seen = turn(&adapter, &handle, &mut rx, "turn-crash").await;
+        let Some(AgentEvent::Error { message: reported }) = seen.last() else { panic!("a crash fails its turn: {seen:?}") };
+        assert_eq!(*reported, message);
+        assert_eq!(provider_recovery(&serde_json::json!({"message":reported})), Some(hint), "{reported}");
+        adapter.close_session(&handle).await.unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    // Retinue closing the process is not a crash, so nothing may run it again.
+    let (adapter, handle, mut rx, root) = started("s-closed", &["--fake-hold-turn"]).await;
+    adapter.prompt(&handle, PromptRequest { attachments: Vec::new(), turn_id: "turn-closed".into(), text: "harmless test prompt".into(), exec_options: ExecOptions::default() }).await.unwrap();
+    while !matches!(tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.unwrap().unwrap(), AgentEvent::AssistantMessage { .. }) {}
+    adapter.close_session(&handle).await.unwrap();
+    let seen = events_through_turn(&mut rx).await;
+    let Some(AgentEvent::Error { message }) = seen.last() else { panic!("the turn still ends: {seen:?}") };
+    assert_eq!(provider_recovery(&serde_json::json!({"message":message})), None, "{message}");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// One fake conversation that has started, and what its adapter needs to be closed.
+async fn started(session: &str, extra: &[&str]) -> (ClaudeAdapter, SessionHandle, mpsc::Receiver<AgentEvent>, PathBuf) {
+    let (root, private, audit_path) = paths();
+    let system_root = setup_test_acl(&root);
+    let adapter = ClaudeAdapter::with_test_acl_executable(private, system_root);
+    let (tx, mut rx) = mpsc::channel(64);
+    let handle = adapter
+        .new_session(&runtime(&audit_path, extra), NewSessionRequest { session_id: session.into(), project_path: root.clone(), exec_options: ExecOptions::default() }, tx)
+        .await
+        .unwrap();
+    wait_session_start(&mut rx).await;
+    (adapter, handle, rx, root)
+}
+
+async fn turn(adapter: &ClaudeAdapter, handle: &SessionHandle, rx: &mut mpsc::Receiver<AgentEvent>, id: &str) -> Vec<AgentEvent> {
+    adapter.prompt(handle, PromptRequest { attachments: Vec::new(), turn_id: id.into(), text: "harmless test prompt".into(), exec_options: ExecOptions::default() }).await.unwrap();
+    events_through_turn(rx).await
+}
+
+/// 24 December 2026: a model that thinks for a minute before its first word looked
+/// silent, and its healthy turn was stopped at 45 seconds. Its frames say it is
+/// working, and nothing of what they hold is passed on.
+#[tokio::test]
+async fn thinking_counts_as_work_and_its_text_is_never_sent() {
+    let (adapter, handle, mut rx, root) = started("s-thinking", &["--fake-thinking"]).await;
+    let seen = turn(&adapter, &handle, &mut rx, "turn-thinking").await;
+    let working = seen.iter().filter(|event| matches!(event, AgentEvent::Working)).count();
+    // The block, its two deltas, the status and the finished block. Not the
+    // opening "requesting", which every turn starts with, nor a sub-agent's.
+    assert_eq!(working, 5, "{seen:?}");
+    let first = seen.iter().position(|event| matches!(event, AgentEvent::Working)).unwrap();
+    let words = seen.iter().position(|event| matches!(event, AgentEvent::AssistantMessage { .. })).unwrap();
+    assert!(first < words);
+    assert!(!format!("{seen:?}").contains("PRIVATE"), "no thinking text leaves the adapter");
+    adapter.close_session(&handle).await.unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn the_clis_own_retries_count_as_work() {
+    let (adapter, handle, mut rx, root) = started("s-retrying", &["--fake-api-retry-count=11"]).await;
+    adapter.prompt(&handle, PromptRequest { attachments: Vec::new(), turn_id: "turn-retrying".into(), text: "harmless test prompt".into(), exec_options: ExecOptions::default() }).await.unwrap();
+    let mut working = 0;
+    while let Ok(Some(event)) = tokio::time::timeout(Duration::from_secs(2), rx.recv()).await {
+        if matches!(event, AgentEvent::Working) { working += 1; }
+        if working == 11 { break; }
+    }
+    assert_eq!(working, 11);
+    adapter.close_session(&handle).await.unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// 24 December 2026: the CLI names the reset time in an event of its own and ends the
+/// turn without it, so a weekly limit was guessed at 1, 2 and 4 hours.
+#[tokio::test]
+async fn a_rejected_limit_event_gives_the_failed_turn_its_reset_time() {
+    let (adapter, handle, mut rx, root) = started("s-limit", &["--fake-limit-turns=rejected-limit,warning-limit,rejected-warning-limit,rejected-ok,limit"]).await;
+    let mut waits = Vec::new();
+    for index in 0..5 {
+        let seen = turn(&adapter, &handle, &mut rx, &format!("turn-{index}")).await;
+        waits.push(seen.iter().find_map(|event| match event { AgentEvent::RecoveryHint { retry_after_secs, .. } => Some(*retry_after_secs), _ => None }));
+    }
+    let days = |wait: &Option<Option<u64>>| wait.is_some_and(|wait| wait.is_some_and(|secs| (431_900..=432_000).contains(&secs)));
+    assert!(days(&waits[0]), "the refused window's reset: {waits:?}");
+    assert_eq!(waits[1], Some(None), "a warning is not a limit, and says nothing about one");
+    assert!(days(&waits[2]), "a warning after it takes nothing back: {waits:?}");
+    assert_eq!(waits[3], None, "a turn that ends well is not a limit");
+    assert_eq!(waits[4], Some(None), "an earlier turn's reset is not carried over");
     adapter.close_session(&handle).await.unwrap();
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -862,6 +1069,56 @@ async fn steering_joins_the_running_turn_without_ending_it() {
     assert_eq!(steer["message"]["content"], "add this");
     adapter.close_session(&handle).await.unwrap();
     let _ = std::fs::remove_dir_all(root);
+}
+
+/// 25 December 2026, R3-02: a steer counted as sent once it was written, so one that a
+/// stopped turn never read still looked read. A CLI that repeats the messages it reads
+/// settles it; one that does not is started and written to exactly as before.
+#[tokio::test]
+async fn a_message_the_stopped_turn_never_read_comes_back() {
+    for repeats in [true, false] {
+        let (root, private, audit_path) = paths();
+        let steer_audit = root.join("steer.jsonl");
+        let system_root = setup_test_acl(&root);
+        let adapter = ClaudeAdapter::with_test_acl_executable(private, system_root);
+        let audit = format!("--fake-steer-audit={}", steer_audit.display());
+        let mut args = vec!["--fake-hold-turn", "--fake-long-step", audit.as_str()];
+        if repeats { args.push("--fake-repeats-messages"); }
+        let rt = runtime(&audit_path, &args);
+        let (tx, mut rx) = mpsc::channel(32);
+        let handle = adapter
+            .new_session(&rt, NewSessionRequest { session_id: "s-unread".into(), project_path: root.clone(), exec_options: ExecOptions::default() }, tx)
+            .await
+            .unwrap();
+        wait_session_start(&mut rx).await;
+        adapter
+            .prompt(&handle, PromptRequest { attachments: Vec::new(), turn_id: "turn-unread".into(), text: "start".into(), exec_options: ExecOptions::default() })
+            .await
+            .unwrap();
+        while !matches!(tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.unwrap().unwrap(), AgentEvent::AssistantMessage { .. }) {}
+        for text in ["read this", "later: and this"] {
+            assert_eq!(adapter.steer(&handle, SteerRequest { turn_id: "turn-unread".into(), text: text.into() }).await.unwrap(), SteerOutcome::Accepted);
+        }
+        let written = || std::fs::read_to_string(&steer_audit).unwrap_or_default().lines().map(|line| serde_json::from_str::<Value>(line).unwrap()).collect::<Vec<_>>();
+        for _ in 0..100 { if written().len() == 3 { break; } tokio::time::sleep(Duration::from_millis(20)).await; }
+        assert_eq!(written().iter().filter(|row| row["uuid"].is_string()).count(), if repeats { 3 } else { 0 });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        adapter.cancel(&handle).await.unwrap();
+        let mut unread = Vec::new();
+        loop {
+            match tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.unwrap().unwrap() {
+                AgentEvent::SteersUnread { turn_id, texts } => { assert_eq!(turn_id, "turn-unread"); unread = texts; }
+                AgentEvent::TurnCancelled => break,
+                AgentEvent::PromptAccepted | AgentEvent::AssistantMessage { .. } => panic!("a repeated message is no answer"),
+                _ => {}
+            }
+        }
+        assert_eq!(unread, if repeats { vec!["later: and this".to_owned()] } else { vec![] }, "repeats: {repeats}");
+        let started = std::fs::read_to_string(&audit_path).unwrap();
+        assert_eq!(started.contains("--replay-user-messages"), repeats, "the flag is passed only where the CLI has it");
+        adapter.close_session(&handle).await.unwrap();
+        let _ = std::fs::remove_dir_all(root);
+    }
 }
 
 /// A message written after the turn ended would start a new turn Claude never

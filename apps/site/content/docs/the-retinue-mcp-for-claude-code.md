@@ -11,7 +11,7 @@ Retinue includes a small connector, called the Retinue MCP, that lets Claude Cod
 
 ## Steps: connect it
 
-1. Open Settings, then Connections, then Integrations, then Retinue MCP.
+1. Open **Settings › Connections › Retinue MCP**.
 2. Follow the steps on that page to connect Claude Code to Retinue.
 3. Start Claude Code in a project. It can now reach the Retinue team.
 4. Check the connection on the same page before you rely on it.

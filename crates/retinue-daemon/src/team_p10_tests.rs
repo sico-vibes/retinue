@@ -46,6 +46,36 @@ async fn fixture() -> (AppState, String, String) {
     (st, boss["id"].as_str().unwrap().into(), worker["id"].as_str().unwrap().into())
 }
 
+/// 25 December 2026 (R3-03): a copy starts from the last commit, and nobody was told that
+/// the project's uncommitted work was not in it, so it was done a second time.
+#[tokio::test]
+async fn p10_a_copy_says_what_it_leaves_out() {
+    for (changed, expected) in [(false, None), (true, Some("2 uncommitted changes in the project are not in it"))] {
+        let Some(repo) = make_repo() else { return };
+        let root = crate::worktree::repo_root(&repo).unwrap();
+        if changed {
+            std::fs::write(repo.join("readme.txt"), "hello, half done\n").unwrap();
+            std::fs::write(repo.join("new file.txt"), "not committed\n").unwrap();
+        }
+        let (st, _, worker) = fixture().await;
+        another_task_in(&st, "p10-other", &repo.to_string_lossy(), &worker).await;
+        let sent = json!({"blob": worker, "message": "Finish what I started", "topic": "Finish it", "projectPath": repo.to_string_lossy()});
+        let side = st.db.session_detail(&crate::team::delegate(&st, "p10-boss", &sent).await.unwrap().side).unwrap();
+        let copy = PathBuf::from(side["projectPath"].as_str().unwrap());
+        assert_eq!(std::fs::read_to_string(copy.join("readme.txt")).unwrap(), "hello\n", "nothing uncommitted is copied");
+        assert!(!copy.join("new file.txt").exists());
+        // The owner reads it in the conversation, and the employee in its instructions.
+        let notices = side["messages"].as_array().unwrap().iter().filter(|message| message["role"] == "notice").map(|message| message["content"].as_str().unwrap()).collect::<Vec<_>>().join("\n");
+        let told = crate::team::runtime_instructions(&st, &st.db.agent_get(&worker).unwrap(), &side["link"], &copy);
+        for text in [notices, told] {
+            assert_eq!(text.contains("uncommitted change"), changed, "{text}");
+            assert!(expected.is_none_or(|expected| text.contains(expected)), "{text}");
+        }
+        std::fs::remove_dir_all(&repo).ok();
+        std::fs::remove_dir_all(family_of(&root)).ok();
+    }
+}
+
 /// Seed a live turn for another conversation working in `path`.
 async fn another_task_in(st: &AppState, session: &str, path: &str, agent: &str) {
     st.db.create_session_for_agent(session, "p10-rt", "codex", path, session, Some(agent)).unwrap();
@@ -136,6 +166,31 @@ async fn p10_a_finished_task_offers_a_merge_and_approval_merges_it() {
     assert_eq!(std::fs::read_to_string(repo.join("feature.txt")).unwrap(), "one\ntwo\n");
     assert!(!worktree.path.exists(), "the copy is removed after a merge");
     assert!(st.db.session_detail("p10-side").unwrap()["link"].get("worktree").is_none(), "the record is cleared");
+    std::fs::remove_dir_all(&repo).ok();
+}
+
+/// 24 December 2026: the offer is the only way to merge, and it lapsed overnight
+/// with the work still in its copy. It waits until the owner answers it.
+#[tokio::test]
+async fn p10_a_merge_offer_still_waits_after_a_day() {
+    let Some(repo) = make_repo() else { return };
+    let (st, _, worker) = fixture().await;
+    let mut events = st.events.subscribe();
+    let worktree = side_with_change(&st, &repo, &worker, "p10-side-day");
+    let id = offer_merge(&st, "p10-side-day").await["id"].as_str().unwrap().to_owned();
+    let mut asked = None;
+    while let Ok(event) = events.try_recv() {
+        if event.event_type == "permission.requested" && event.payload["id"] == id.as_str() { asked = Some(event.payload); }
+    }
+    assert!(asked.expect("the card is announced")["expiresAt"].is_null(), "the window hides a card whose time is over");
+    crate::proposals::sweep_at(&st, chrono::Utc::now() + chrono::Duration::hours(25)).await;
+    assert_eq!(st.db.proposal_get(&id).unwrap()["status"], "pending");
+    let snapshot = st.db.snapshot().unwrap();
+    let card = snapshot["permissions"].as_array().unwrap().iter().find(|card| card["id"] == id.as_str()).expect("the card is still there");
+    assert!(card["expiresAt"].is_null(), "{card}");
+    crate::proposals::decide(&st, &json!({"id":id,"decision":"approve"})).await.unwrap();
+    assert!(repo.join("feature.txt").exists(), "and it still merges");
+    assert!(!worktree.path.exists());
     std::fs::remove_dir_all(&repo).ok();
 }
 
@@ -644,4 +699,131 @@ async fn p10_a_group_members_merge_card_merges_when_the_owner_approves_it() {
     assert!(crate::proposals::merge_manager(&st, "p10-worker", &proposal["payload"]).is_err(), "a plain bot's conversation still needs the CEO");
     std::fs::remove_dir_all(&repo).ok();
     std::fs::remove_dir_all(family_of(&worktree.repo)).ok();
+}
+
+// ── 26 December 2026: board tasks and scheduled runs follow the same rule ──
+
+/// A board task for `worker` in a project at `repo`, started. Answers with the task and its conversation.
+async fn board_task(st: &AppState, repo: &Path, worker: &str, title: &str) -> (Value, String) {
+    let project = match st.db.project_list().unwrap().into_iter().find(|project| project["path"].as_str() == Some(repo.to_string_lossy().as_ref())) {
+        Some(project) => project,
+        None => crate::dispatch(st, "project.create", json!({"name": "Shop", "path": repo.to_string_lossy()})).await.unwrap()["project"].clone(),
+    };
+    let task = crate::dispatch(st, "task.create", json!({"title": title, "projectId": project["id"]})).await.unwrap()["task"].clone();
+    start_attempt(st, &task, worker).await
+}
+
+async fn start_attempt(st: &AppState, task: &Value, worker: &str) -> (Value, String) {
+    let task = crate::dispatch(st, "task.get", json!({"taskId": task["id"]})).await.unwrap()["task"].clone();
+    let done = crate::dispatch(st, "task.dispatch", json!({"taskId": task["id"], "assigneeAgentId": worker, "expectedVersion": task["version"], "idempotencyKey": uuid::Uuid::new_v4().to_string()})).await.unwrap();
+    assert_eq!(done["disposition"], "started", "{done}");
+    (done["task"].clone(), done["run"]["sessionId"].as_str().unwrap().to_owned())
+}
+
+/// The turn is over, the way `team::after_turn` tells everyone.
+async fn turn_over(st: &AppState, session: &str, outcome: &str) {
+    st.active_turns.lock().await.remove(session);
+    st.db.update_session_state(session, "idle").unwrap();
+    crate::proposals::after_task_turn(st, session, outcome).await;
+    crate::tasks::after_turn(st, session, None, outcome).await;
+    crate::automations::after_turn(st, session, outcome).await;
+}
+
+fn merge_offers(st: &AppState) -> Vec<Value> {
+    st.db.proposals_pending().unwrap().into_iter().filter(|row| row["kind"] == "merge").collect()
+}
+
+#[tokio::test]
+async fn p10_a_board_task_works_in_its_own_copy_only_when_somebody_is_there() {
+    let Some(repo) = make_repo() else { return };
+    let root = crate::worktree::repo_root(&repo).unwrap();
+    let (st, _, worker) = fixture().await;
+    let other = st.db.agent_create(&json!({"name":"Second","runtimeId":"p10-rt"})).unwrap().0["id"].as_str().unwrap().to_owned();
+    st.db.set_setting("task.concurrency.max", &json!(2)).unwrap();
+    // Nobody is there: the project itself, and no card at the end.
+    let (first, first_chat) = board_task(&st, &repo, &worker, "Tidy the readme").await;
+    let row = st.db.session_detail(&first_chat).unwrap();
+    assert!(row["link"]["worktree"].is_null(), "{}", row["link"]);
+    assert_eq!(crate::worktree::normalize(Path::new(row["projectPath"].as_str().unwrap())), crate::worktree::normalize(&root));
+    // Somebody works there now: the second gets a copy, and its conversation says so.
+    another_task_in(&st, "p10-other", &repo.to_string_lossy(), &worker).await;
+    let (second, chat) = board_task(&st, &repo, &other, "Add login").await;
+    let row = st.db.session_detail(&chat).unwrap();
+    let copy = PathBuf::from(row["projectPath"].as_str().unwrap());
+    assert!(copy.starts_with(family_of(&root)), "{copy:?}");
+    assert_eq!(row["projectId"], second["projectId"], "it still belongs to its project");
+    assert!(row["messages"].as_array().unwrap().iter().any(|message| message["content"].as_str().unwrap_or("").contains("separate copy")));
+    std::fs::write(copy.join("feature.txt"), "one\n").unwrap();
+    turn_over(&st, &chat, "turn.completed").await;
+    let offers = merge_offers(&st);
+    assert_eq!((offers.len(), offers[0]["payload"]["conversation"].as_str()), (1, Some(chat.as_str())), "the offer stands in the task's own conversation");
+    let state = |id: &Value| st.db.task_get(id.as_str().unwrap()).unwrap()["state"].as_str().unwrap().to_owned();
+    assert_eq!(state(&second["id"]), "awaiting_review", "the offer comes with the result, it is not a question");
+    crate::proposals::decide(&st, &json!({"id": offers[0]["id"], "decision": "approve"})).await.unwrap();
+    assert!(repo.join("feature.txt").exists());
+    turn_over(&st, &first_chat, "turn.completed").await;
+    assert_eq!(state(&first["id"]), "awaiting_review");
+    assert!(merge_offers(&st).is_empty());
+    std::fs::remove_dir_all(&repo).ok();
+    std::fs::remove_dir_all(family_of(&root)).ok();
+}
+
+#[tokio::test]
+async fn p10_the_next_attempt_goes_on_in_the_copy_the_last_one_left() {
+    let Some(repo) = make_repo() else { return };
+    let root = crate::worktree::repo_root(&repo).unwrap();
+    let (st, _, worker) = fixture().await;
+    another_task_in(&st, "p10-other", &repo.to_string_lossy(), &worker).await;
+    let second = st.db.agent_create(&json!({"name":"Second","runtimeId":"p10-rt"})).unwrap().0["id"].as_str().unwrap().to_owned();
+    let (task, chat) = board_task(&st, &repo, &second, "Add login").await;
+    let copy = st.db.session_detail(&chat).unwrap()["link"]["worktree"].clone();
+    let folder = PathBuf::from(copy["path"].as_str().unwrap());
+    std::fs::write(folder.join("feature.txt"), "one\n").unwrap();
+    turn_over(&st, &chat, "turn.completed").await;
+    assert_eq!(merge_offers(&st).len(), 1);
+    // Sent back: nobody is in the project any more, but the work is in the copy.
+    st.active_turns.lock().await.remove("p10-other");
+    st.db.update_session_state("p10-other", "idle").unwrap();
+    let (_, next) = start_attempt(&st, &task, &second).await;
+    let row = st.db.session_detail(&next).unwrap();
+    assert_eq!(row["link"]["worktree"]["path"], copy["path"]);
+    assert_eq!(row["projectPath"], copy["path"]);
+    assert!(folder.join("feature.txt").exists());
+    assert!(merge_offers(&st).is_empty(), "the old offer is withdrawn");
+    let before = st.db.session_detail(&chat).unwrap();
+    assert!(before["link"]["worktree"].is_null(), "one conversation owns a copy");
+    turn_over(&st, &next, "turn.completed").await;
+    assert_eq!(merge_offers(&st)[0]["payload"]["conversation"], next.as_str());
+    // While a card is being decided nothing waits for it, and that card's copy is left alone.
+    let deciding = st.team.proposal_decision.lock().await;
+    assert!(crate::proposals::take_over_copy(&st, std::slice::from_ref(&next)).await.is_none());
+    drop(deciding);
+    assert_eq!(merge_offers(&st).len(), 1);
+    std::fs::remove_dir_all(&repo).ok();
+    std::fs::remove_dir_all(family_of(&root)).ok();
+}
+
+#[tokio::test]
+async fn p10_a_scheduled_run_follows_the_rule_unless_it_keeps_one_conversation() {
+    let Some(repo) = make_repo() else { return };
+    let root = crate::worktree::repo_root(&repo).unwrap();
+    let (st, _, worker) = fixture().await;
+    let shop = crate::dispatch(&st, "project.create", json!({"name": "Shop", "path": repo.to_string_lossy()})).await.unwrap()["project"]["id"].clone();
+    crate::dispatch(&st, "agent.team.update", json!({"agentId": worker, "projectId": shop})).await.unwrap();
+    another_task_in(&st, "p10-other", &repo.to_string_lossy(), &worker).await;
+    let mut folders = Vec::new();
+    for (name, mode) in [("Fresh", "new"), ("Same", "reuse")] {
+        let made = crate::dispatch(&st, "automation.create", json!({"agentId": worker, "name": name, "prompt": "Tidy", "schedule": {"kind": "cron", "cron": "0 9 * * *", "timezone": "UTC"}, "sessionMode": mode, "approvalMode": "auto"})).await.unwrap()["automation"].clone();
+        let run = crate::dispatch(&st, "automation.run_now", json!({"id": made["id"]})).await.unwrap()["run"].clone();
+        folders.push(st.db.session_detail(run["sessionId"].as_str().unwrap()).unwrap());
+    }
+    assert!(Path::new(folders[0]["projectPath"].as_str().unwrap()).starts_with(family_of(&root)), "{}", folders[0]["projectPath"]);
+    assert!(folders[1]["link"]["worktree"].is_null());
+    assert_eq!(crate::worktree::normalize(Path::new(folders[1]["projectPath"].as_str().unwrap())), crate::worktree::normalize(&root));
+    let chat = folders[0]["id"].as_str().unwrap();
+    std::fs::write(Path::new(folders[0]["projectPath"].as_str().unwrap()).join("report.txt"), "one\n").unwrap();
+    turn_over(&st, chat, "turn.completed").await;
+    assert_eq!(merge_offers(&st)[0]["payload"]["conversation"], chat);
+    std::fs::remove_dir_all(&repo).ok();
+    std::fs::remove_dir_all(family_of(&root)).ok();
 }

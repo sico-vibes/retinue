@@ -21,11 +21,12 @@ export async function setAutostartEnabled(enabled: boolean) {
   return enabled ? plugin.enable() : plugin.disable()
 }
 
-export async function sendDesktopNotification(title: string, body: string) {
+/** With `sessionId`, a click opens that conversation (Linux; Windows and macOS do not report the click yet). */
+export async function sendDesktopNotification(title: string, body: string, sessionId?: string) {
   const plugin = await import('@tauri-apps/plugin-notification')
   let granted = await plugin.isPermissionGranted()
   if (!granted) granted = (await plugin.requestPermission()) === 'granted'
-  if (granted) plugin.sendNotification({ title, body })
+  if (granted) await invoke('notify_conversation', { title, body, sessionId: sessionId ?? null })
 }
 
 export function flashMainWindow() {

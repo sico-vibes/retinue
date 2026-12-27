@@ -2,7 +2,7 @@
 
 > **What this is:** The contract for the three permission modes (ask, auto and bypass): who decides, the safety rails and the RPC shape.
 > **Status:** current; the budget clauses are historical (AGENTS.md, 12 October 2026 amendment)
-> **Last updated:** 2026-11-30
+> **Last updated:** 2026-12-26
 
 User request (2 Oct 2026): Retinue must offer auto-approve and bypass modes. The invariant "the daemon owns permission decisions" stays true: the daemon is the component that decides to approve automatically, records every automatic decision, and keeps the kill switch in force. Budgets are retired (AGENTS.md, 12 October 2026 amendment); the budget clauses below are historical.
 
@@ -11,7 +11,7 @@ User request (2 Oct 2026): Retinue must offer auto-approve and bypass modes. The
 | Mode | Behaviour | Default |
 | --- | --- | --- |
 | `ask` | Every permission request waits for the user (today's behaviour). | yes (global default) |
-| `auto` | The daemon approves requests classified LOW-RISK (rules below) and asks for everything else. | no |
+| `auto` | The daemon approves everything except a short list (26 December 2026, last section); a narrow, low-risk classifier still applies where the owner did not choose `auto`. | no |
 | `bypass` | The daemon approves everything without asking and, where the provider supports it, launches the provider so it does not ask at all. Intended for trusted, sandboxed or disposable work. | no |
 
 ## Scope and resolution
@@ -31,7 +31,7 @@ User request (2 Oct 2026): Retinue must offer auto-approve and bypass modes. The
 5. The mode and the effective provider launch mode are recorded in the Phase 2b execution snapshot (kind `request_shape` or `provider_echo` as available).
 6. The classifier fails closed: anything it cannot classify is asked about in `auto`.
 
-## `auto` classifier (daemon-side, conservative v1)
+## `auto` classifier (daemon-side, conservative v1; since 26 December 2026 the narrow rule only)
 
 Auto-approve only these categories, evaluated from the normalised permission request (tool kind, normalised paths, command head):
 - READ: read-only file tools (read, glob, grep, list, search, notebook read) on paths inside the session's project folder or its git worktree.
@@ -67,3 +67,13 @@ Four things stay cards even then, because the owner chose them or because they c
 - opening a **GitHub issue** (`open_issue`), the one action that leaves the machine.
 
 A new CEO starts at `auto`, never `bypass`: onboarding and "Hire your CEO" create it at Auto, and `manager.ensure` fills `approvalMode: "auto"` when the request leaves it out. Full access remains a setting the owner turns on.
+
+## Auto-approve runs all but a short list (owner decision, 26 December 2026)
+
+The owner's words: "Auto approve means approve everything", then, asked which exceptions stay, "All but the dangerous". `auto` asks only about deleting files, secret files, anything outside the project, and pushing or publishing, for every coding agent. What the daemon cannot read, and a connected service's tool that does more than read, ask too, because they could be any of the four.
+
+- **Where it applies.** Only where the owner put the conversation, the project, the employee or the default on `auto` or `bypass`. A group turn and an unattended run are held at `auto` whoever does them, so an employee on `ask` or `accept_edits` keeps the narrow classifier there. A webhook run with a request body, and plan mode, always keep it.
+- **Nobody watching.** What is on the short list waits for the owner instead of being refused. The wait is outside the run's time limit and takes no other schedule's place.
+- **What it cannot catch.** It reads the request, not what a script does. `npm run clean` runs. Codex asks only for what leaves its own sandbox, so a delete inside the project may never reach the daemon. The app and the guide say so.
+- **Not changed.** Rules saved with **Always allow** come first and are still offered only for low-risk actions. `owner_*`, `computer_*`, `browser_*`, the vault, connectors and the CEO's proposals keep their own cards.
+- **Code and tests.** `crates/retinue-agent-core/src/auto_approve.rs` (the list), `crates/retinue-daemon/src/auto_approve.rs` (each agent's request, and `is_wide`), with `auto_approve_tests.rs` beside each.

@@ -67,10 +67,15 @@ describe('readable activity from stored turns', () => {
     document.body.append(host)
     const root = createRoot(host)
     try {
-      act(() => root.render(<ActivitySummaryLine group={group} live={{ label: 'Ada is working', step: { kind: 'command', label: 'Running npm test' } }} />))
+      act(() => root.render(<ActivitySummaryLine group={group} live={{ label: 'Running npm test', kind: 'command', since: new Date(Date.now() - 125_000).toISOString() }} />))
       expect(host.querySelector('.working-step.is-doing')).not.toBeNull()
       expect(host.querySelector('.working-step-icon')).toBeNull()
       expect(host.textContent).toContain('Running npm test')
+      // One loader, one sentence and the turn's own time; the counts are behind a press (owner, 23 December 2026).
+      expect(host.querySelectorAll('.working-step')).toHaveLength(1)
+      expect(host.querySelector('.working-time')?.textContent).toBe('2m 5s')
+      expect(host.querySelector('.activity-summary-clauses')).toBeNull()
+      expect(host.querySelector('.activity-summary-toggle')?.getAttribute('title')).toContain('1 command')
     } finally { act(() => root.unmount()); host.remove() }
   })
 

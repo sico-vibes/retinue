@@ -220,6 +220,7 @@ async fn start_one(st: &AppState, agent: &Value, scope: &Scope, text: &str, atta
     };
     let session_id = session["id"].as_str().unwrap_or("").to_owned();
     let _ = st.db.merge_session_data(&session_id, &json!({"fanoutId": fanout_id}));
+    if let Some(copy) = &made { crate::team::note_left_out(st, &session_id, &copy.to_json()).await; }
     let mut prompt = json!({"sessionId": session_id, "text": text});
     if has_images { prompt["attachments"] = attachments.clone(); }
     let sent = match mcp_client {

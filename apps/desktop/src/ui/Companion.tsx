@@ -29,7 +29,7 @@ import { detectFinished, nextPeek, peekText, PEEK_VISIBLE_MS, type Peek, type Pe
 import { applyFocusMode, focusModeFromSettings, FOCUS_MODE_CHANGED_EVENT, saveFocusMode, subscribeFocusMode, DEFAULT_FOCUS_MODE } from './companionPrefs'
 import { advanceDropZone, dropChips, dropZoneActive, DROP_LEAVE_GRACE_MS, type DropPhase } from './companionDrop'
 import { clearCompanionPosition } from './companionPositions'
-import { earlierWindow, isNearBottom, metricsOf } from './chatScroll'
+import { earlierWindow, followsBottom } from './chatScroll'
 import { SoundVolumeSlider } from './SoundVolumeSlider'
 import { DEFAULT_SOUND_VOLUME, normalizeSoundVolume } from '../blob/soundVolume'
 import { applySoundPrefs, saveSoundsEnabled, saveSoundVolume, soundPrefsFromSettings, subscribeSoundPrefs, SOUNDS_CHANGED_EVENT, SOUND_VOLUME_CHANGED_EVENT } from './soundPrefs'
@@ -153,6 +153,7 @@ export function Companion({ suggestion, dismissSuggestion, sendShortcut = 'enter
   const previousPeekStates = useRef<PeekSessionState[]>([])
   const chatAnchor = useRef<{ id: string; delta: number } | null>(null)
   const stickToBottom = useRef(true)
+  const lastScrollTop = useRef(0)
   const companionGrants = useOwnerGrants()
   const dropPhaseRef = useRef(dropPhase)
   const viewRef = useRef(view)
@@ -517,7 +518,7 @@ export function Companion({ suggestion, dismissSuggestion, sendShortcut = 'enter
     try { await onSendPrompt(session.id, prompt, sentCommand, opposite, !!droppedFile, sentNotes); setCompanionNotes([]); releaseDraft(originKey, heldId); setDroppedFile(null); setFileInfo(null); setFileError(null) }
     catch (reason) {
       // Back into the box it came from; the command chip only if that box is still open.
-      if (restoreDraft(originKey, heldId) && draftKeyRef.current === originKey) setSlashCommand(slashCommand)
+      if (restoreDraft(originKey, heldId) && draftKeyRef.current === originKey) setSlashCommand((current) => current ?? slashCommand)
       if (fileInfo) setFileError(messageOf(reason)); else setDropError(messageOf(reason))
     }
     finally { setSending(false) }
@@ -594,7 +595,8 @@ export function Companion({ suggestion, dismissSuggestion, sendShortcut = 'enter
   }
   // C10: follow the bottom only when the person is there; otherwise offer the pill.
   const onChatScroll = () => {
-    stickToBottom.current = isNearBottom(metricsOf(chatLogRef.current))
+    const log = chatLogRef.current
+    if (log) { stickToBottom.current = followsBottom(stickToBottom.current, lastScrollTop.current, log); lastScrollTop.current = log.scrollTop }
     if (stickToBottom.current) setShowNewMessages(false)
   }
   const scrollChatToBottom = () => {
@@ -709,7 +711,7 @@ export function Companion({ suggestion, dismissSuggestion, sendShortcut = 'enter
   const color = agent ? agentColorHex(agent.color) : ''
   const name = agent?.name ?? (runtime ? labelize(runtime.provider) : 'Retinue')
   const peers = activeAgents(agents).filter((item) => item.id !== agent?.id).slice(0, 4)
-  const waitingAgents = waitingAgentsOf(activeAgents(agents), sessions, runtimes, connected)
+  const waitingAgents = waitingAgentsOf(activeAgents(agents), sessions, runtimes, connected, permissionQueue)
   const openNextWaiting = () => { const next = nextWaitingAgent(waitingAgents, agent?.id); if (next) { playCompanionCue('blip'); onSelectAgent(next); setView('chat') } }
   const peerSummary = `${peers.length} teammate${peers.length === 1 ? '' : 's'}${waitingAgents.length ? ', ' + waitingAgents.length + ' waiting' : ''}`
   const canStart = !!agent && connected && runtimeUsable(runtime)
@@ -748,7 +750,7 @@ export function Companion({ suggestion, dismissSuggestion, sendShortcut = 'enter
   const focusBlob = (size: number) => <BlobCanvas color={color} size={size} mood={displayMood} fileStage={fileStage} look={agent ? agentLook(agent) : null} soundCues={soundsEnabled} label={name} onDizzy={beginConfused} onDizzyRecovery={recoverFromConfused} />
   const dictating = dictationSurface === 'companion' && dictationPhase !== 'idle'
   const dictationIsland = dictating ? <DictationIsland variant="companion" phase={dictationPhase as IslandPhase} level={dictationLevel} since={dictationClock.since} stoppedAt={dictationClock.stoppedAt} warming={dictationWarming} errorText={dictationError} /> : null
-  const chatShown = mode === 'home' && view === 'chat' && !permission
+  const chatShown = mode === 'home' && view === 'chat'
 
   // The pieces each layout arranges: the classic island and the Haze shell show the same conversation, approvals, activity and settings.
   const permissionStack = permission ? <>
@@ -760,8 +762,8 @@ export function Companion({ suggestion, dismissSuggestion, sendShortcut = 'enter
               {permission.kind === 'proposal'
                 ? <ProposalCard key={permission.id} request={permission} managerName={managerOf(agents)?.name} projects={projects} runtimes={runtimes} onDecided={(decision) => playCompanionCue(decision === 'approve' ? 'approve' : 'tick')} />
                 : permission.kind === 'question'
-                ? <QuestionCard request={permission} onAnswer={(answers) => { playCompanionCue('approve'); return onAnswerQuestion?.(permission, answers) }} onDismiss={() => void onAnswerQuestion?.(permission, null)} />
-                : <ApprovalCard permission={permission} variant="companion" onReply={(choice, options) => replyToPermission(permission, choice, options)} />}
+                ? <QuestionCard key={permission.id} request={permission} onAnswer={(answers) => { playCompanionCue('approve'); return onAnswerQuestion?.(permission, answers) }} onDismiss={() => void onAnswerQuestion?.(permission, null)} />
+                : <ApprovalCard permission={permission} variant="companion" asker={agents.find((item) => item.id === sessions.find((entry) => entry.id === permission.sessionId)?.agentId)?.name} folder={sessions.find((entry) => entry.id === permission.sessionId)?.projectPath ?? null} onReply={(choice, options) => replyToPermission(permission, choice, options)} />}
               {session && <button className="btn ghost" onClick={cancelCompanionTurn} disabled={sending}>Cancel turn</button>}
   </> : null
   const conversationPicker = onSelectConversation ? <CompanionConversationPicker agent={agent} sessions={sessions} projects={projects} current={session} onPick={onSelectConversation} /> : null
@@ -812,7 +814,7 @@ export function Companion({ suggestion, dismissSuggestion, sendShortcut = 'enter
                   {agent && session && !isDraftSession(session) && onSessionUpdated && onError && <SessionExecutionControls session={session} agent={agent} provider={runtime?.provider} onSessionUpdated={onSessionUpdated} onError={onError} />}
                 </div>
                 <div className="companion-composer-end">
-                {session && <ContextWindowIndicator used={session.contextUsed} size={session.contextSize} contextModel={session.contextModel} contextEstimated={session.contextEstimated} model={contextModel} isNewConversation={(session.messages ?? []).length === 0} quota={contextQuota} />}
+                {session && <ContextWindowIndicator used={session.contextUsed} size={session.contextSize} contextModel={session.contextModel} contextEstimated={session.contextEstimated} categories={session.contextCategories} model={contextModel} isNewConversation={(session.messages ?? []).length === 0} quota={contextQuota} />}
                 {platform.nativeSpeech && speechEnabled && <DictationButton owner="companion" modelId={speechModel} autoStart={dictateOnOpen} onAutoStarted={() => setDictateOnOpen(false)} onFinal={(text) => setDraft((current) => (current ? `${current} ${text}` : text))} disabled={!connected || !runtimeUsable(runtime) || !session || sending || session.state === 'waiting_permission'} />}
                 <button className="send-btn" type={stopsTurn ? 'button' : 'submit'} disabled={!session || sending || !runtimeUsable(runtime) || preparingFile || (!draft.trim() && !droppedFile && !sessionBusy && companionNotes.length === 0)} onClick={stopsTurn ? cancelCompanionTurn : undefined} aria-label={queuesPrompt ? companionDelivery.mode === 'steer' ? 'Steer now' : 'Queue message' : sessionBusy ? 'Cancel turn' : 'Send message'} title={queuesPrompt ? companionDelivery.mode === 'steer' ? 'Steer this turn now' : 'Send after this turn' : undefined}>{sending ? <LoaderCircle size={13} className="spinning" /> : stopsTurn ? <Square size={10} fill="currentColor" /> : <ArrowUp size={14} />}</button>
                 </div>
@@ -878,7 +880,7 @@ export function Companion({ suggestion, dismissSuggestion, sendShortcut = 'enter
   // Every bot is listed; the bots chosen under "Teammates on the island" come first, after the CEO.
   const pinRank = (id: string) => { const at = pinned.indexOf(id); return at < 0 ? pinned.length : at }
   const roster = activeAgents(agents).filter((item) => !item.hidden)
-    .map((item) => ({ item, state: blobState(item, sessions, runtimes, connected), session: mainSessionFor(sessions, item.id) }))
+    .map((item) => ({ item, state: blobState(item, sessions, runtimes, connected, permissionQueue), session: mainSessionFor(sessions, item.id) }))
     .sort((a, b) => (a.item.systemRole === 'manager' ? -1 : 0) - (b.item.systemRole === 'manager' ? -1 : 0) || pinRank(a.item.id) - pinRank(b.item.id) || (a.item.sortOrder ?? 0) - (b.item.sortOrder ?? 0))
   const confusedPane = <div className="island-card wash pink">
       <span className="card-bot">{focusBlob(62)}</span>
@@ -934,14 +936,14 @@ export function Companion({ suggestion, dismissSuggestion, sendShortcut = 'enter
       </header>
       <ConnectionBanner state={connected ? 'connected' : 'disconnected'} attempts={reconnectAttempts} failed={reconnectFailed} onRetry={() => onRetryConnection?.()} />
       {!dragHintSeen && <div className="cs-hint" data-companion-no-drag=""><span className="companion-hint-pill" role="note" title="Drag me anywhere. Ctrl+Alt+B shows or hides me."><span>Drag me anywhere</span><button type="button" onClick={markDragHintSeen}>Got it</button></span></div>}
-      <div className={`cs-body cs-${permission ? 'permission' : view}`} aria-hidden={mode !== 'home'} inert={mode !== 'home'}>
-        {permission ? <div className="cs-permission">{permissionStack}</div>
-          : confused ? <div className="cs-state">{confusedPane}</div>
+      <div className={`cs-body cs-${view}${permission ? ' has-permission' : ''}`} aria-hidden={mode !== 'home'} inert={mode !== 'home'}>
+        {confused ? <div className="cs-state">{confusedPane}</div>
           : dropActive ? <div className="cs-state">{dropPane}</div>
           : view === 'activity' ? <div className="cs-activity">{activityPane}</div>
           : view === 'settings' ? <div className="cs-settings">{settingsPane}</div>
           : view === 'chat' && sideSession ? <div className="cs-side">{sidePane}</div>
           : <div className="cs-chat companion-chat-view">{conversationPicker}{chatPane}</div>}
+        {permission && <div className="cs-permission" role="region" aria-label="Waiting for your answer">{permissionStack}</div>}
       </div>
     </section>
   </div>

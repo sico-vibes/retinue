@@ -8,6 +8,8 @@ import { KeyRound, Trash2 } from 'lucide-react'
 import { listenForDaemonEvents, rpc } from '../tauri'
 import { ConfirmDialog } from './ConfirmDialog'
 import { useDialogAccessibility, useDialogEntered } from './dialogFocus'
+import { Button, LoadError } from './parts'
+import { LoadingBlock } from './Skeleton'
 import { SettingsGroup } from './SettingsParts'
 import { useEntityNoun } from './vocabulary'
 import './accounts.css'
@@ -29,16 +31,17 @@ export function secretNameProblem(name: string): string | null {
 
 export function SecretsPage() {
   const nouns = useEntityNoun({ plural: true })
-  const [secrets, setSecrets] = useState<SecretRow[]>([])
+  const [secrets, setSecrets] = useState<SecretRow[] | null>(null)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [name, setName] = useState('')
   const [value, setValue] = useState('')
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   const [removing, setRemoving] = useState<SecretRow | null>(null)
-  const load = useCallback(() => { void rpc<{ secrets?: SecretRow[] }>('secret.list', {}).then((reply) => setSecrets(reply?.secrets ?? [])).catch(() => undefined) }, [])
+  const load = useCallback(() => { void rpc<{ secrets?: SecretRow[] }>('secret.list', {}).then((reply) => { setSecrets(reply?.secrets ?? []); setLoadFailed(false) }).catch(() => setLoadFailed(true)) }, [])
   useEffect(load, [load])
   const nameProblem = name ? secretNameProblem(name) : null
-  const replacing = secrets.some((item) => item.name === name)
+  const replacing = !!secrets?.some((item) => item.name === name)
   const save = async () => {
     setBusy(true); setProblem(null)
     try { await rpc('secret.set', { name, value, confirm: true }); setName(''); setValue(''); load() } catch (reason) { setProblem(reasonText(reason, 'That secret could not be saved.')) } finally { setBusy(false) }
@@ -46,18 +49,20 @@ export function SecretsPage() {
   return <>
     <p className="settings-intro">Values stay in {secretStoreName(hostPlatform().os)}, not plain text.{secretStoreFallbackNote(hostPlatform().os)} A coding agent can read its own environment, so only give a secret to {nouns} you trust.</p>
     <SettingsGroup title="Saved">
-      {!secrets.length && <EmptyState icon={KeyRound}>No secrets yet.</EmptyState>}
-      {secrets.map((secret) => <div key={secret.name} className="secret-row">
+      {loadFailed && <LoadError title="Your secrets did not load" detail="They are safe. Retinue could not read the list just now." onRetry={load} />}
+      {!secrets && !loadFailed && <LoadingBlock label="Loading secrets…" lines={2} />}
+      {secrets?.length === 0 && <EmptyState icon={KeyRound}>No secrets yet.</EmptyState>}
+      {secrets?.map((secret) => <div key={secret.name} className="secret-row" data-setting="secrets">
         <KeyRound size={14} aria-hidden="true" />
         <span className="account-row-copy"><strong>{secret.name}</strong><small>{secret.usedBy.length ? `Used by ${secret.usedBy.join(', ')}` : 'Not in use'}</small></span>
         <button type="button" className="icon-button" aria-label={`Delete ${secret.name}`} title="Delete" onClick={() => setRemoving(secret)}><Trash2 size={14} aria-hidden="true" /></button>
       </div>)}
-      <form className="secret-form" autoComplete="off" onSubmit={(event) => { event.preventDefault(); if (name && value && !nameProblem) void save() }}>
+      <form className="secret-form" data-setting="secrets" autoComplete="off" onSubmit={(event) => { event.preventDefault(); if (name && value && !nameProblem) void save() }}>
         <input className="text-input" value={name} maxLength={64} spellCheck={false} placeholder="GITHUB_TOKEN" aria-label="Secret name" aria-invalid={!!nameProblem} onChange={(event) => setName(event.target.value)} />
         <input className="text-input" type="password" value={value} autoComplete="new-password" placeholder="Value" aria-label="Secret value" onChange={(event) => setValue(event.target.value)} />
-        <button type="submit" className="secondary-button small" disabled={busy || !name || !value || !!nameProblem}>{replacing ? 'Replace' : 'Save'}</button>
+        <Button size="s" type="submit" busy={busy} disabled={!name || !value || !!nameProblem}>{replacing ? 'Replace' : 'Save'}</Button>
       </form>
-      {(nameProblem || problem) && <p className="new-project-error" role="alert">{nameProblem ?? problem}</p>}
+      {(nameProblem || problem) && <p className="settings-row-problem" role="alert">{nameProblem ?? problem}</p>}
     </SettingsGroup>
     {removing && <ConfirmDialog title={`Delete ${removing.name}?`} body={`It's removed from ${hostPlatform().os === 'windows' ? 'the Windows Credential Manager' : secretStoreName(hostPlatform().os)}, and it can't be read back.`} confirmLabel="Delete" cancelLabel="Keep it" tone="warning"
       onConfirm={() => { const target = removing; setRemoving(null); setProblem(null); void rpc('secret.delete', { name: target.name, confirm: true }).then(load).catch((reason) => setProblem(reasonText(reason, 'That secret could not be deleted.'))) }}

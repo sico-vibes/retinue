@@ -80,5 +80,23 @@ describe('usage limit handoff', () => {
     expect(names).toEqual(['Builder', 'Writer'])
     expect(view.querySelectorAll('.handoff-choice small')[1]?.textContent).toContain('same limit')
     expect(view.querySelector('#handoff-title')?.nextElementSibling?.textContent).toContain('reached its usage limit')
+    expect(view.querySelector('#handoff-title')?.nextElementSibling?.textContent).toContain('on another coding agent to pick')
+  })
+
+  it('counts another account of the same coding agent as free of the limit', () => {
+    const on = (id: string, name: string, accountId: string | null) => ({ ...bot(id, name, 'rt-claude'), accountId })
+    const pick = (source: string, agents: Agent[]) => {
+      const view = mount(<HandoffDialog agents={agents} sourceAgentId={source} busy={false} error={null} onPick={vi.fn()} onClose={vi.fn()} limitedProvider="claude" providerOf={(agent) => providers[agent.runtimeId] ?? null} />)
+      const rows = [...view.querySelectorAll('.handoff-choice')].map((row) => [row.querySelector('strong')?.textContent, row.querySelector('small')?.textContent])
+      const lead = view.querySelector('#handoff-title')?.nextElementSibling?.textContent
+      act(() => root!.unmount()); host!.remove()
+      return { rows, lead }
+    }
+    // "" is how a row without an account can arrive; it is the default one too.
+    const team = [on('me', 'Lead', null), on('same', 'Writer', ''), on('work', 'Planner', 'acc-work'), bot('x1', 'Builder', 'rt-codex')]
+    const fromDefault = pick('me', team)
+    expect(fromDefault.rows).toEqual([['Planner', 'Claude Code · another account'], ['Builder', 'Codex'], ['Writer', 'Claude Code · same limit']])
+    expect(fromDefault.lead).toContain('on another coding agent or account to pick this up')
+    expect(pick('work', team).rows.map(([, detail]) => detail)).toEqual(['Claude Code · another account', 'Claude Code · another account', 'Codex'])
   })
 })

@@ -15,6 +15,13 @@ Last reviewed: 2026-10-26. Each recipe lists every place that must change togeth
 7. Preview: a query parameter in `apps/desktop/src/preview/fixtureBridge.ts` if reviewers need to see it.
 8. Tests: TypeScript (store/attribute logic, the page) and Rust (validation). Run the gates.
 
+## Add something an agent can change (22 December 2026)
+
+1. Give the action its row in `agent_actions.json` and its parameters in `agent_action_params.json`; a read goes in `READS` in `agent_actions.rs`, because reads pass the owner's pause and are not announced.
+2. Write its sentence in `sentence()` in `external_activity.rs`. Name the employee, never the words of a message, a title or a path.
+3. If it can be taken back safely, add its reverse to `undo_of()` and the method to `UNDO` in `ui/agentNotices.ts`. Leave it out when the reverse could overwrite a later edit.
+4. Run `cargo test -p retinue-daemon --bin retinued -- external agent_actions`; the tool list has a size limit, so shorten a description before raising it.
+
 ## Add a look
 
 The owner chose **Haze** as the primary look on 24 October 2026 and retired Frost (`frost`) on 27 October 2026, leaving Haze and Stone (`stone`). Add another look only when explicitly requested. Keep retired preferences normalized to Haze (`normalizeThemeStyle`) in the pre-paint script (`index.html`), `blob/retinue.ts`, storage startup (`normalize_removed_theme`) and backup import (`backup.rs`). To retire a look: those four places, `THEME_STYLES`/`THEME_LOOKS`, both `appearance.style` validators, `FONT_DEFAULTS`, `LookOrb`, `LookPicker`, `LookPreview`, its stylesheet and `main.tsx` import, `themeBuild.test.ts`, and every test that sets it (grep the stored id).
@@ -105,7 +112,7 @@ Add the id to `SettingsPageId` and `PAGES` in `apps/desktop/src/ui/SettingsSheet
 
 ## Change the docs
 
-Follow `docs/STYLE.md`. Keep protected paths in place (`docs/releases/`, `docs/remote/`, `docs/ipc-contract.md`, `docs/evidence/`, `docs/fixtures/`, `docs/qa-schema/`). Add new hand-written library pages under `docs/library/content/`, then `npm run docs:build` and `npm run docs:check`.
+Follow `docs/STYLE.md`. Keep protected paths in place (`docs/releases/`, `docs/remote/`, `docs/ipc-contract.md`, `docs/evidence/`, `docs/fixtures/`). Add new hand-written library pages under `docs/library/content/`, then `npm run docs:build` and `npm run docs:check`.
 
 ## Add a rich block type to chat (T3, 2026-10-26)
 

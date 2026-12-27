@@ -56,11 +56,23 @@ pub async fn read(provider: &str, exe: &Path, args: &[String], environment: &[(S
 pub(crate) async fn read_counted(provider: &str, exe: &Path, args: &[String], environment: &[(String, String)], spawns: &crate::probe_cache::SpawnCounter) -> Option<AccountInfo> {
     let limit = Duration::from_secs(ACCOUNT_TIMEOUT_SECS);
     match provider {
-        "claude" => from_claude_status(&plain_output(exe, args, &["auth", "status"], environment, limit, spawns).await?),
+        "claude" => {
+            let (exe, args, environment, spawns) = (exe.to_owned(), args.to_vec(), environment.to_vec(), spawns.clone());
+            from_claude_status(&crate::finish_claude_check(limit, async move { plain_output(&exe, &args, &["auth", "status"], &environment, crate::CLAUDE_CHECK_LIMIT, &spawns).await }).await??)
+        }
         "opencode" => from_opencode_auth_list(&plain_output(exe, args, &["auth", "list", "--format", "json"], environment, limit, spawns).await?),
         "codex" => read_codex(exe, args, environment, spawns).await,
         _ => None,
     }
+}
+
+/// Whether Claude Code still holds a sign-in, in its own words. None when it did not say.
+pub async fn claude_signed_in(exe: &Path, args: &[String], environment: &[(String, String)]) -> Option<bool> {
+    let (exe, args, environment) = (exe.to_owned(), args.to_vec(), environment.to_vec());
+    let spawns = crate::probe_cache::SpawnCounter::detached();
+    // A signed-out CLI answers and exits with an error, so the exit code says nothing here.
+    let (_, text) = crate::finish_claude_check(Duration::from_secs(ACCOUNT_TIMEOUT_SECS), async move { output(&exe, &args, &["auth", "status"], &environment, crate::CLAUDE_CHECK_LIMIT, &spawns).await }).await??;
+    serde_json::from_str::<Value>(text.trim()).ok()?["loggedIn"].as_bool()
 }
 
 /// `claude auth status` prints one JSON object. Only `email` and
@@ -179,6 +191,11 @@ fn safe_plan(text: &str) -> Option<String> {
 /// One short command whose stdout is the whole answer. Nothing from stderr is
 /// parsed: a sign-in products' notices are not account output.
 async fn plain_output(exe: &Path, args: &[String], extra: &[&str], environment: &[(String, String)], limit: Duration, spawns: &crate::probe_cache::SpawnCounter) -> Option<String> {
+    output(exe, args, extra, environment, limit, spawns).await.and_then(|(success, text)| success.then_some(text))
+}
+
+/// The same, with whether the command succeeded.
+async fn output(exe: &Path, args: &[String], extra: &[&str], environment: &[(String, String)], limit: Duration, spawns: &crate::probe_cache::SpawnCounter) -> Option<(bool, String)> {
     let mut command = Command::new(exe);
     prepare_command(&mut command);
     command
@@ -188,6 +205,7 @@ async fn plain_output(exe: &Path, args: &[String], extra: &[&str], environment: 
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true);
+    for key in crate::inherited_credentials(environment) { command.env_remove(key); }
     for (name, value) in environment {
         command.env(name, value);
     }
@@ -197,10 +215,7 @@ async fn plain_output(exe: &Path, args: &[String], extra: &[&str], environment: 
     let result = tokio::time::timeout(limit, child.wait_with_output()).await;
     let _ = process_tree.kill_tree().await;
     let output = result.ok()?.ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    Some(String::from_utf8_lossy(&output.stdout).chars().take(64 * 1024).collect())
+    Some((output.status.success(), String::from_utf8_lossy(&output.stdout).chars().take(64 * 1024).collect()))
 }
 
 /// The app server's `account/read`: initialize, then ask. Notifications that

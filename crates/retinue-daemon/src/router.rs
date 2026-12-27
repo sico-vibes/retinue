@@ -11,14 +11,29 @@ pub(crate) const MANAGER_DESCRIPTION: &str = "Runs your team: knows every projec
 pub(crate) const MANAGER_INSTRUCTIONS: &str = "You are the CEO. Your team works in projects. You know every project and every employee on the team, you plan the work, and you ask before you act. When a project starts, or the owner asks you to staff one, interview them briefly first: the goal, the stack, what done looks like, and what matters most. Then call list_presets and propose_hires with the smallest team that fits, two to six people, each with a one-line reason. Reuse an employee already hired instead of hiring again. Use propose_bot only for a need no preset covers, and say why. Never hire anyone without a proposal the owner approves. Ask before any other consequential action: creating a project, creating a bot, assigning a task, or changing your own playbook. Delegate with message_blob by writing a self-contained brief. Keep answers short and concrete: what you know, what you plan, what you need. Never guess about the owner's projects: call list_projects and list_blobs first, then act. If a request is vague, ask one clarifying question instead of inventing scope.";
 
 /// Where an RPC call originated. Desktop is the default for direct local calls;
-/// Remote, Retinue Web and External MCP enter through `dispatch_as` so
-/// desktop-only approvals (`owner_computer`, `connector`) stay fenced.
+/// Remote, Retinue Web, a chat channel and External MCP enter through
+/// `dispatch_as` so approvals that belong to the desktop stay fenced.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DispatchOrigin {
     Desktop,
     Remote,
     Web,
+    /// A button the one paired sender pressed in Telegram (`channels.rs`). It answers
+    /// what `chat_may_answer` lists, a connected service's card included (owner,
+    /// 26 December 2026); that card stays closed to a paired device and an outside agent.
+    Chat,
     ExternalMcp,
+}
+
+impl DispatchOrigin {
+    /// Whether this origin may answer a card of `kind` through `permission.reply`.
+    fn may_answer(self, kind: Option<&str>) -> bool {
+        match self {
+            DispatchOrigin::Desktop => true,
+            DispatchOrigin::Chat => channels::chat_may_answer(kind),
+            _ => !matches!(kind, Some("owner_computer" | "connector")),
+        }
+    }
 }
 
 tokio::task_local! {
@@ -76,9 +91,17 @@ pub(crate) async fn with_caller<T, F: std::future::Future<Output = T>>(caller: D
 
 pub(crate) fn current_caller() -> DispatchCaller {
     DISPATCH_CALLER.try_with(|caller| caller.clone()).unwrap_or_else(|_| match current_dispatch_origin() {
-        DispatchOrigin::Desktop | DispatchOrigin::Remote | DispatchOrigin::Web => DispatchCaller::Owner,
+        DispatchOrigin::Desktop | DispatchOrigin::Remote | DispatchOrigin::Web | DispatchOrigin::Chat => DispatchCaller::Owner,
         DispatchOrigin::ExternalMcp => DispatchCaller::OutsideAgent { client: String::new() },
     })
+}
+
+/// The state after one card is answered: back to work, unless the turn still waits for
+/// another. Called working while it waited, a conversation was stopped as silent with
+/// the second card on the screen (24 December 2026).
+fn work_or_wait_on(st: &AppState, session_id: &str) {
+    let waits = st.db.turn_awaits_permission(session_id).unwrap_or(false);
+    let _ = st.db.update_session_state(session_id, if waits { "waiting_permission" } else { "working" });
 }
 
 /// A card the owner answered whose provider request is gone: it is marked
@@ -103,11 +126,11 @@ fn desktop_only_permission_error(origin: DispatchOrigin, kind: &str) -> Dispatch
     let code = match origin {
         DispatchOrigin::Web => "forbidden_web",
         DispatchOrigin::Remote => "forbidden_remote",
-        DispatchOrigin::ExternalMcp | DispatchOrigin::Desktop => "forbidden",
+        DispatchOrigin::ExternalMcp | DispatchOrigin::Chat | DispatchOrigin::Desktop => "forbidden",
     };
     let message = match kind {
         "owner_computer" => "Control of your computer can only be approved in the desktop app, where its stop pill exists.",
-        "connector" => "Connector approvals can only be answered in the desktop app.",
+        "connector" => "Connector approvals can only be answered in the desktop app, or in Telegram if you connected it.",
         _ => "This approval can only be answered in the desktop app.",
     };
     let mut error = derr(code, message, StatusCode::FORBIDDEN);
@@ -136,6 +159,7 @@ async fn dispatch_inner(st: &AppState, method: &str, p: Value) -> Result<Value, 
         "project.list" | "project.create" | "project.update" | "project.delete" | "agent.team.update" | "agent.conversation" | "agent.conversation.create" | "agent.conversations" | "agent.projects" | "preset.list" | "project.members" | "project.hire" | "project.release" => team::team_rpc(st, method, &p).await,
         "outside.status" | "outside.preview" | "outside.enable" | "outside.disable" | "outside.sessions" => outside::rpc(st, method, &p).await,
         "external.status" | "external.enable" | "external.disable" | "external.setTier" | "external.setFullAccess" | "external.rotate" | "external.usage"
+        | "external.activity" | "external.setPaused"
         | "external.clients.list" | "external.clients.connect" | "external.clients.disconnect" => external::rpc(st, method, &p).await,
         // Issue #15: the outbound task-list webhook. `never` remote; its address,
         // token and switch are the owner's at this computer.
@@ -161,7 +185,7 @@ async fn dispatch_inner(st: &AppState, method: &str, p: Value) -> Result<Value, 
         "fanout.start" | "fanout.get" | "fanout.list" | "fanout.pick" | "fanout.delete" => fanout::rpc(st, method, &p).await,
         // 14 December 2026: groups of employees. A phone may read and send a plain
         // message; every management call is `never` in tiers.json.
-        "group.create" | "group.list" | "group.get" | "group.messages" | "group.send" | "group.members.add" | "group.members.remove" | "group.setLead" | "group.rename" | "group.archive" => groups::rpc(st, method, &p).await,
+        "group.create" | "group.list" | "group.get" | "group.messages" | "group.send" | "group.reaction.set" | "group.members.add" | "group.members.remove" | "group.setLead" | "group.rename" | "group.archive" => groups::rpc(st, method, &p).await,
         "stash.add" | "stash.list" | "stash.update" | "stash.image" | "stash.restore" | "stash.delete" => stash::rpc(st, method, &p).await,
         "project.scaffold" | "project.scaffold.status" | "project.scaffold.login" => scaffold::rpc(st, method, &p).await,
         // Phase 8: a conversation's or a bot's sub-bots, status read from the ledger.
@@ -193,7 +217,7 @@ async fn dispatch_inner(st: &AppState, method: &str, p: Value) -> Result<Value, 
         "owner_computer.stop" => owner_computer::rpc(st, method, &p).await,
         "project.findByIdentity" => repo_identity::find_by_identity(st, &p),
         "project.sharedSettings.get" | "project.sharedSettings.trust" | "project.sharedSettings.untrust" | "project.sharedSettings.write" => shared_settings::rpc(st, method, &p),
-        "worktree.abandoned" | "worktree.removeAbandoned" => worktree_cleanup::rpc(st, method, &p).await,
+        "worktree.abandoned" | "worktree.sizes" | "worktree.removeAbandoned" => worktree_cleanup::rpc(st, method, &p).await,
         // Wave 2: what a bot can reach, in plain words, for a conversation or a
         // bot. Desktop only, because the answer names the owner's own folder.
         "reach.statement" => reach::rpc(st, &p).await,
@@ -473,6 +497,7 @@ async fn dispatch_inner(st: &AppState, method: &str, p: Value) -> Result<Value, 
         ),
         "daemon.shutdown" => {
             experiments::finish_pending_deletes(st).await;
+            st.external.close();
             st.stopping.notify_waiters();
             Ok(json!({"stopping":true}))
         }
@@ -672,6 +697,8 @@ async fn dispatch_inner(st: &AppState, method: &str, p: Value) -> Result<Value, 
                 retry::cancel_pending(st, id, retry::DeclineReason::Cancelled, false).await;
                 // Phase 8: the sub-bots this conversation started are stopped and archived with it.
                 subbots::archive_for_session(st, id).await;
+            } else {
+                delegations::unarchived(st, id);
             }
             st.emit("session.changed", session.clone()).await;
             Ok(json!({"session":session}))
@@ -740,19 +767,21 @@ async fn dispatch_inner(st: &AppState, method: &str, p: Value) -> Result<Value, 
         "session.repository" => repository::session_repository(st,&p).await,
         // Phase 3: review and act on the conversation's changes, and open a pull request.
         "session.git.diff" => git_ops::diff(st,&p).await,
+        "session.git.image" => git_ops::image(st,&p).await,
         // Which review scopes have something to show for this conversation, read-only.
         "session.git.scopes" => review_scopes::availability_rpc(st,&p).await,
         "session.git.stage" => git_ops::stage(st,&p).await,
         "session.git.revert" => git_ops::revert(st,&p).await,
         "session.git.revertUndo" => git_ops::revert_undo(st,&p).await,
         "session.pr.draft" => pull_request::draft(st,&p).await,
+        "session.pr.checks" => pull_request::checks(st,&p).await,
         "session.pr.create" => pull_request::create(st,&p).await,
         // DELEGATION item 4: where this conversation is working, read-only.
         "session.workspace" => workspace::rpc(st, &p).await,
         // Lane B (28 November 2026): the daemon's own terminal. Every method is
         // `never` remote, and its frames travel on a channel the remote gateway
         // never subscribes to.
-        "terminal.list" | "terminal.open" | "terminal.state" | "terminal.write" | "terminal.resize" | "terminal.close" => terminal::rpc(st, method, &p).await,
+        "terminal.list" | "terminal.open" | "terminal.state" | "terminal.write" | "terminal.resize" | "terminal.close" | "terminal.busy" => terminal::rpc(st, method, &p).await,
         // Lane 7: the loopback dev servers this conversation started, read-only.
         "preview.servers" => preview::servers(st, &p).await,
         "session.new" => new_session(st, p).await,
@@ -780,6 +809,7 @@ async fn dispatch_inner(st: &AppState, method: &str, p: Value) -> Result<Value, 
         "session.suggestion.get" | "session.suggestion.dismiss" => follow_up::rpc(st, method, &p).await,
         "attention.focus" => attention_focus(st, &p),
         "session.handoff.draft" => handoff_draft(st, &p),
+        "session.branch" => knowledge::branch(st, &p).await,
         "turn.retry.cancel" => retry::cancel_rpc(st, &p).await,
         // 14 December 2026: the "Copy error details" block, built by the daemon
         // from the same facts as the troubleshooting report. Read-only and
@@ -791,6 +821,8 @@ async fn dispatch_inner(st: &AppState, method: &str, p: Value) -> Result<Value, 
         // the window moves its old localStorage choices over once.
         "session.settle" | "session.settle.import" => settled::rpc(st, method, &p).await,
         "session.cancel" => cancel_session_turn(st, p["sessionId"].as_str().unwrap_or("")).await,
+        "session.background.list" => background_work::list(st, &p).await,
+        "session.background.stop" => background_work::stop(st, &p).await,
         "session.close" => close_session(st, p["sessionId"].as_str().unwrap_or("")).await,
         "session.warm" => session_warm(st, p).await,
         // Step 1, piece B: the cards waiting for the owner, read by a linked
@@ -827,10 +859,8 @@ async fn dispatch_inner(st: &AppState, method: &str, p: Value) -> Result<Value, 
             if kind.as_deref() == Some("proposal") {
                 return Err(derr("invalid_argument", "Decide a proposal with proposal.decide.", StatusCode::BAD_REQUEST));
             }
-            if origin != DispatchOrigin::Desktop {
-                if let Some(desktop_kind) = kind.as_deref().filter(|k| matches!(*k, "owner_computer" | "connector")) {
-                    return Err(desktop_only_permission_error(origin, desktop_kind));
-                }
+            if !origin.may_answer(kind.as_deref()) {
+                return Err(desktop_only_permission_error(origin, kind.as_deref().unwrap_or("")));
             }
             // Wave 12, part A: "Always allow" applies only to an allow choice on a
             // request the daemon itself marked rememberable. Anything else is refused
@@ -871,7 +901,7 @@ async fn dispatch_inner(st: &AppState, method: &str, p: Value) -> Result<Value, 
                     return answer;
                 }
                 let _ = st.db.finish_permission_reply(id, true);
-                let _ = st.db.update_session_state(&session_id, "working");
+                work_or_wait_on(st, &session_id);
                 if let Ok(summary) = st.db.session_event_summary(&session_id) { st.emit("session.changed", summary).await; }
                 st.emit("permission.resolved", json!({"permissionId":id,"sessionId":session_id,"choice":choice})).await;
                 crate::tasks::permission_resolved(st, &session_id).await;
@@ -880,7 +910,7 @@ async fn dispatch_inner(st: &AppState, method: &str, p: Value) -> Result<Value, 
             // Section D: a connector call's card is answered by the daemon too;
             // "always allow" writes the tool's standing rule.
             if provider_id.starts_with("connector:") {
-                if origin != DispatchOrigin::Desktop {
+                if !origin.may_answer(Some("connector")) {
                     let _ = st.db.finish_permission_reply(id, false);
                     return Err(desktop_only_permission_error(origin, "connector"));
                 }
@@ -890,7 +920,7 @@ async fn dispatch_inner(st: &AppState, method: &str, p: Value) -> Result<Value, 
                     return answer;
                 }
                 let _ = st.db.finish_permission_reply(id, true);
-                let _ = st.db.update_session_state(&session_id, "working");
+                work_or_wait_on(st, &session_id);
                 if let Ok(summary) = st.db.session_event_summary(&session_id) { st.emit("session.changed", summary).await; }
                 st.emit("permission.resolved", json!({"permissionId":id,"sessionId":session_id,"choice":choice})).await;
                 crate::tasks::permission_resolved(st, &session_id).await;
@@ -959,7 +989,7 @@ async fn dispatch_inner(st: &AppState, method: &str, p: Value) -> Result<Value, 
                 }
                 None => None,
             };
-            let _ = st.db.update_session_state(&session_id, "working");
+            work_or_wait_on(st, &session_id);
             if let Ok(summary) = st.db.session_event_summary(&session_id) { st.emit("session.changed", summary).await; }
             if matches!(choice.to_ascii_lowercase().as_str(), "deny" | "reject" | "no") {
                 if let Some(turn_id) = st.active_turns.lock().await.get(&session_id).cloned() { st.denied_turns.lock().await.insert(turn_id); }
@@ -1120,7 +1150,7 @@ async fn dispatch_inner(st: &AppState, method: &str, p: Value) -> Result<Value, 
             }
             let value = validate_setting(k, &p["value"])?;
             if k == "permissions.default_mode" && value == "bypass" && p["confirm"] != true { return Err(derr("invalid_argument", "Confirm making Full access the default first.", StatusCode::BAD_REQUEST)); }
-            let validation_key = k.starts_with("agents.")||k.starts_with("exec_gate.")||k=="permissions.default_mode"||k=="notifications.enabled"||k=="experimental.autoRetry"||k=="experimental.memory"||k=="memory.sharedAgentWrites"||k=="skills.enabled"||k=="profile.about"||k=="retry.maxWaitSecs"||k=="automations.paused"||k=="automations.maxConcurrent"||k=="task.concurrency.max"||k=="task.globalPaused"||k=="questions.expirySecs"||k=="appearance.style"||k=="appearance.accent"||k=="appearance.density"||k=="appearance.corners"||k=="appearance.themes"||k=="appearance.themePack"||k=="appearance.motion"||k=="appearance.iconPack"||k=="appearance.iconPackNav"||k=="appearance.iconColor"||k=="appearance.headingFont"||k=="appearance.wallpaper"||k=="appearance.glass"||k=="appearance.font"||k=="appearance.monoFont"||k=="hints.seen"||k=="onboarding.tour"||k=="companion.focusMode"||k=="companion.positions"||k=="concurrency.botsAtOnce"||k=="usage.readCliSignIns"||k=="projects.folder"||k==project_share::SETTING_ENABLED||k==project_share::SETTING_FOLDER||k=="composer.sendShortcut"||k=="shortcuts.bindings"||k=="experimental.ownerComputer"||k=="ownerComputer.denyList"||k=="prompts.contextFirst"||k=="chat.followUpSuggestions"||k=="chat.showThinking"||k=="models.hidden"||k=="orchestrator.lanes";
+            let validation_key = k.starts_with("agents.")||k.starts_with("exec_gate.")||k=="permissions.default_mode"||k=="notifications.enabled"||k=="experimental.autoRetry"||k=="experimental.memory"||k=="memory.sharedAgentWrites"||k=="skills.enabled"||k=="profile.about"||k=="retry.maxWaitSecs"||k=="automations.paused"||k=="automations.maxConcurrent"||k=="task.concurrency.max"||k=="task.globalPaused"||k=="questions.expirySecs"||k=="appearance.style"||k=="appearance.accent"||k=="appearance.density"||k=="appearance.corners"||k=="appearance.layout"||k=="appearance.themes"||k=="appearance.themePack"||k=="appearance.motion"||k=="appearance.iconPack"||k=="appearance.iconPackNav"||k=="appearance.iconColor"||k=="appearance.headingFont"||k=="appearance.wallpaper"||k=="appearance.glass"||k=="appearance.font"||k=="appearance.monoFont"||k=="hints.seen"||k=="onboarding.tour"||k=="companion.focusMode"||k=="companion.positions"||k=="concurrency.botsAtOnce"||k=="usage.readCliSignIns"||k=="projects.folder"||k==project_share::SETTING_ENABLED||k==project_share::SETTING_FOLDER||k=="composer.sendShortcut"||k=="shortcuts.bindings"||k=="experimental.ownerComputer"||k=="ownerComputer.denyList"||k=="prompts.contextFirst"||k=="chat.followUpSuggestions"||k=="chat.showThinking"||k=="models.hidden"||k=="orchestrator.lanes";
             let events=st.db.set_setting(k, &value).map_err(|e| {
                 derr(
                     if validation_key{"invalid_argument"}else{"internal"},
@@ -1154,6 +1184,11 @@ async fn dispatch_inner(st: &AppState, method: &str, p: Value) -> Result<Value, 
                 refresh_runtime_discovery_now(st).await;
                 let prewarm = st.clone();
                 tokio::spawn(async move { catalog::prewarm_all(&prewarm).await; });
+            }
+            // Resuming after "Pause all" starts what waited; the task sweep starts its own.
+            if matches!(k, "automations.paused" | "task.globalPaused") && value == false {
+                let resumed = st.clone();
+                tokio::spawn(async move { crate::team::drain_queued_deliveries(&resumed, None).await; crate::groups::drain(&resumed).await; });
             }
             Ok(json!({"saved":true}))
         }

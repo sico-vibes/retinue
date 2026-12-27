@@ -1,121 +1,116 @@
-# Automations, memory and skills
+# Schedules, memory and skills
 
 > **What this is:** scheduled work, durable notes and the shared skill pool: what each does, how to set it up, and the limits that keep unattended work safe.
-> **Status:** current for the content as written for v0.1.0-beta.35; not re-checked for `main` on 22 October 2026 (the task board is covered in the tasks guide)
-> **Last updated:** 2026-10-22
+> **Status:** current for 0.3.1 and `main` on 24 December 2026. The failure rule, the run limits and the memory and skill caps were checked against `crates/retinue-daemon/src/automations.rs`, `memory.rs`, `skills.rs` and `knowledge.rs` on this date. Other values are from the 22 October 2026 text and are marked where they matter.
+> **Last updated:** 2026-12-24
 
 ## Before you start
 
-Automations and skills are on by default. Memory has its own switch (Settings › Memory and skills, **Memory**) because it changes what a bot sees in a prompt. Skills need a folder with a `SKILL.md`, or a skill folder from a coding agent.
+Schedules and skills are on by default. Memory has its own switch under **Settings › Memory**, because it changes what an employee sees in a prompt. A skill needs a folder that holds a `SKILL.md` file.
 
-All three are stored by Retinue on this computer. None of them needs an account beyond the bot's normal coding agent, and none of their writes are available to a remote device.
+Retinue stores all three on this computer. None of them needs an account beyond the employee's own coding agent. A remote device cannot write schedules or memory.
 
-## Automations
+## Schedules
 
-### What an automation is
+### What a schedule is
 
-An automation is a saved prompt plus a schedule. At its due time Retinue opens a normal bot conversation, sends the prompt and records the run. The automation uses the bot's model and effort and pins them for the run.
+A schedule is a saved prompt and a time. When the time comes, Retinue opens a normal conversation with the employee, sends the prompt and records the run. The schedule uses the employee's model and effort, and pins them for the run.
 
-Create one from the automations view:
+Open **Schedules** from the profile menu:
 
-1. Choose an idea or **New automation**. The built-in ideas are Morning brief, Email check, Project check-in and Nightly tests.
-2. Pick the bot, a name and the prompt.
-3. Choose a schedule: every day, weekdays, weekly, every few hours, once, or a custom schedule with a time zone. The preview shows the next runs in UTC and local time.
-4. Choose how each run starts: a new conversation, or reuse one conversation.
-5. Choose an approval mode for the run: **plan** or **auto**. Full access and Ask first are not allowed for automations.
-6. Set a maximum runtime in seconds (60 to 14,400) and whether it is enabled.
+1. Choose a starting idea or **New schedule**. The built-in ideas are Morning brief, Email check, Project check-in and Nightly tests.
+2. Pick the employee, a name and the prompt.
+3. Choose when it runs: every day, weekdays, every week, every few hours, once, or a custom schedule with a time zone. The form shows the next few run times, as the daemon computes them.
+4. Choose how each run starts: a new conversation, or the same conversation each time.
+5. Choose an approval mode for the run: **Plan** or **Auto**. Full access and Ask first are not offered for a schedule.
+6. Set a maximum run time, and whether the schedule is on.
 
-There is a global **Pause all automations** switch, and Retinue runs at most 1 to 3 automations at once, under the overall limit of four turns.
+**Pause all schedules** stops new runs from starting. It does not cancel a run that is already going.
 
 ### What happens on a run
 
-Retinue checks the schedule every 10 seconds. A missed occurrence becomes one run; it never tries to catch up with a burst. An automation that is already running records a skipped run, and one that cannot start because the overall limit or a user turn is busy stays due for up to 15 minutes, then records a skipped run.
+Retinue checks the schedules every 10 seconds. A missed occurrence becomes one run. Retinue never tries to catch up with a burst of missed runs. If a schedule is already running, its new occurrence is recorded as skipped. If a run cannot start because the overall limit is full or the employee has a user turn, it waits for up to 15 minutes and is then recorded as skipped. The number of schedules that run at once is set by `automations.maxConcurrent` (1 to 3), and a month holds at most 1,000 runs.
 
-A run's status is running, completed, failed, skipped, cancelled, timeout or interrupted. After an unclean exit, a run left running is marked interrupted and does not count as a failure. After a failure the automation retries at 30 seconds, then 60 seconds; after three consecutive failures it pauses itself.
+A run ends as completed, failed, skipped, cancelled, timeout or interrupted. A run that was still going when Retinue closed unexpectedly is marked interrupted.
+
+**After a failure** the schedule retries after 1 minute, then after 5 minutes, then after 15 minutes. The fourth failure in a row pauses the schedule, and its card says why. Read the failed run, fix the prompt or the environment, then resume. Resuming clears the failure count.
 
 ### Safety rails
 
-- The run's approval mode is always plan or auto, whatever the bot's own mode is.
-- An action the automatic approval rules would not approve is refused and recorded with the automation and run.
+- A run's approval mode is always Plan or Auto, whatever the employee's own mode is.
+- For an employee on Auto-approve or Full access, a run does everything except the [short list](conversations-and-approvals.md#what-auto-approve-still-asks-about): deleting, secret files, leaving the project, and pushing or publishing. Those wait for you. The waiting does not count towards the run's time limit, and other schedules go on meanwhile.
+- A run that starts a new conversation works in its own copy of the project when somebody already works there, and offers its changes for merge. A schedule that keeps going in one conversation works in the project folder itself.
+- For any other employee, a run does only reads, edits inside the project and a short list of read-only commands. Anything else is refused, and the refusal is recorded with the schedule and the run. A run that a web link starts with text from outside works this way too, whoever does it.
 - A question that would need an answer is dismissed so the run can finish.
-- The run has no tools for changing schedules; a normal conversation can ask Retinue to create an automation, but it arrives disabled and waiting for your approval.
-- Archiving or deleting a bot pauses its automations; it never deletes them.
+- A run has no tools for changing schedules. A normal conversation can ask Retinue to create a schedule. The new schedule arrives disabled and waiting for your approval.
+- Archiving or deleting an employee pauses its schedules. It never deletes them.
 
 ## Memory
 
 ### What memory is
 
-Memory is a set of durable notes with a scope:
+Memory is a set of durable notes, each with a scope:
 
-- **Bot** notes belong to one bot.
-- **Project** notes belong to every bot in a project.
+- **Employee** notes belong to one employee.
+- **Project** notes belong to every employee in a project.
 - **Shared** notes belong to everyone.
 
-A note has a kind (fact, preference, decision, procedure or reference), a title, a body up to 2,000 characters, up to 8 tags, an importance from 0 to 100, and a pinned flag. There are limits of 300 live notes per scope and 1,000 overall.
+Each note has a kind (fact, preference, decision, procedure or reference), a title and a body of up to 2,000 characters. Retinue keeps at most 300 live notes in each scope and 1,000 in all. A note can be pinned, and its importance can be set.
 
-Turn the feature on in Settings › Memory and skills. With it off, no memory tools are listed and nothing is added to prompts, but you can still read and write notes for review on the Memory page.
+Turn the feature on under **Settings › Memory**. With it off, no memory tools are offered to employees and nothing is added to a prompt. You can still read and write notes on the Memory page for review.
 
 ### Who writes what
 
-- Your notes are usable immediately.
-- A bot's note in its own scope is usable immediately but still marked as written by a bot.
-- A bot's note for a project or everyone waits for your review. Even with the shared-writes switch on, it is not shown or used until you approve it.
+- Notes you write are usable at once.
+- An employee's note in its own scope is usable at once, and it is marked as written by an employee.
+- An employee's note for a project or for everyone waits for your review. Even with shared writes switched on, it is not used until you approve it.
 
-Every write is checked for passwords, keys and instructions that look like attempts to change the bot's rules, and is refused if it matches. A bot can write at most five notes per turn and 2,000 characters per note. A note keeps its ten newest versions; every edit includes the version you saw, so two editors cannot silently overwrite each other.
+Every write is checked for passwords, keys and text that looks like an attempt to change the employee's rules. A matching write is refused. An employee can save at most five notes in a turn, and each note can hold 2,000 characters. Every edit includes the version of the note that the editor saw, so two editors cannot overwrite each other without a conflict.
 
-### What a bot sees
+### What an employee sees
 
-While memory is on, a turn may receive a short list of reviewed notes the bot may see, pinned first and then by importance. The list is added to the prompt text, not to the bot's instructions, so saving a note does not force a new coding-agent thread. It is resent only when it changes or after the conversation moves to a new thread. A bot never sees another bot's private notes.
+While memory is on, a turn may receive a short list of reviewed notes that the employee may see, pinned notes first and then by importance. The list is added to the prompt, not to the employee's instructions. Saving a note therefore does not start a new coding-agent thread. An employee never sees another employee's private notes.
 
-A bot can search, read, write, update and forget notes. It only sees reviewed notes it is allowed to see. Forgetting removes a note but keeps its history.
+Forgetting a note removes it from use, but keeps its history.
 
-**About you:** the note in Settings › Manager, **What it knows about you**, appears beside your name in every bot's instructions. Unlike memory, editing it changes the bot's instructions, because it is part of the personality.
+**About you** is different. The facts in **Settings › CEO › What it knows about you** appear beside your name in each employee's instructions. Editing them changes the instructions, because they are part of the personality.
 
 ## Skills
 
 ### What a skill is
 
-A skill is a folder with a `SKILL.md` at its root: a name (lower-case letters, digits and hyphens, up to 64 characters), a description up to 1,024 characters, a body, and any files the skill needs. Retinue copies the body and files into its own folder; it never runs a skill automatically.
+A skill is a folder with a `SKILL.md` file at its root. The file gives a name (lower-case letters, digits and hyphens, up to 64 characters) and a description of up to 1,024 characters, and the body follows. A skill can also include files. Retinue copies the body and files into its own folder. It never runs a skill on its own.
 
-The pool is shared: one copy serves every bot. A global switch turns the pool on or off, and each bot can opt out of an individual skill. A skill that already exists in a coding agent's own skill folder is not offered twice.
-
-### Built-in skills
-
-Two skills ship inside Retinue and are always up to date with the app. They are listed first in Settings › Skills, marked as built in, and cannot be edited, deleted or switched off; importing a skill with the same name is skipped.
-
-- **retinue** explains the app from the inside to every bot: what employees, projects, conversations and the CEO are, which tool does what and who may call it, how conversation ids work, and the rules (proposals and approvals, permission modes, no secrets in text, never commit or push, never invent numbers). Every bot has it, including an automation run.
-- **cloud-computer** explains the linked cloud computer: the `vps-computer` tools, where work goes on it, when to wake it and let it sleep, and how its files differ from the project folder on this computer. It is listed only for an employee whose workplace switch is on, and only while a computer is linked and switched on for employees.
-
-A built-in is not copied into a coding agent's own skill folder, so a native copy of the same name is never preferred over it.
+The pool is shared: one copy serves every employee. A switch turns the pool on or off, and each employee can opt out of any single skill. A skill that already exists in a coding agent's own skill folder is not offered twice.
 
 ### Import and use
 
-1. Open Settings › Skills. **Scan** reads the standard skill folders without changing them.
-2. Choose the skills to import. Nothing is imported automatically. A skill whose content already matches is marked the same; a changed one is marked changed.
-3. Turn a skill on or off globally, or per bot.
+1. Open **Settings › Skills**. **Scan** reads the standard skill folders without changing them.
+2. Choose the skills to import. Nothing is imported automatically. A skill whose content already matches is marked as the same. A changed one is marked as changed.
+3. Turn a skill on or off for everyone, or for one employee.
 
-A bot can list the skills it can see, load one, and read its files. Loading a skill gives the bot the folder, the description, the body and the file list, so a bot that can run commands can use the skill's scripts under its normal permissions.
+An employee can list the skills it may use, load one, and read its files. Loading a skill gives the employee the folder, the description, the body and the file list. An employee that can run commands can use a skill's scripts under its normal permissions.
 
-Retinue refuses linked folders, reserved device names, more than 200 files and more than 20 MB, and keeps a complete copy only after the import succeeds.
+Retinue refuses linked folders, reserved device names, more than 200 files and more than 20 MB of files. It keeps a complete copy only after the import succeeds.
 
 ## Check the result
 
-- A new automation shows its next run time; **Run now** starts one immediately and does not move the schedule.
-- Pausing all automations stops new runs; it does not cancel one already running.
-- A note you create appears immediately; a bot-written project note appears as unreviewed until you approve it.
-- A bot's skill list matches the skills enabled for it.
-- After a restart, the automations, notes and skills are still present.
+- A new schedule shows its next run time. **Run now** starts one straight away and does not move the schedule.
+- Pausing all schedules stops new runs. A run already going continues.
+- A note you create appears at once. An employee's project note appears as unreviewed until you approve it.
+- An employee's skill list matches the skills enabled for it.
+- After a restart, the schedules, notes and skills are still there.
 
 ## If something fails
 
-**An automation did not run.** Check the global pause, the automation's own switch, its pause reason, the automation limit and whether the bot already had a user turn. The run history names the reason.
+**A schedule did not run.** Check **Pause all schedules**, the schedule's own switch, its pause reason, the limit on schedules running at once, and whether the employee already had a user turn. The run history names the reason.
 
-**An automation paused itself.** Three consecutive failures pause it with "Paused after three failed runs". Read the failed run, fix the prompt or the environment, then resume; resuming clears the failure counter.
+**A schedule paused itself.** The card says it was paused after repeated failures. Read the failed run, fix the prompt or the environment, then resume.
 
-**A memory note is missing from a prompt.** It is unreviewed, deleted, belongs to another bot's private scope, or the feature is off. Review it on the Memory page.
+**A memory note is missing from a prompt.** The note is unreviewed, deleted, in another employee's private scope, or memory is off. Review it on the Memory page.
 
 **A skill will not import.** It is too large, contains a linked folder, has an invalid name or description, or its folder has no `SKILL.md`. The import result names the skipped item.
 
-**A skill loads but its script fails.** Retinue copied the files but does not provide the runtime the script expects. The bot runs it with its normal permissions and reports the error; install the missing dependency in the environment the bot uses.
+**A skill loads, but its script fails.** Retinue copied the files but does not provide the runtime the script needs. The employee runs the script under its normal permissions and reports the error. Install the missing dependency in the environment the employee uses.
 
-How it works: [conversation lifecycle](../reference/sessions-and-turns.md) keeps the queue and automation timing; [approvals and permissions](../reference/approvals-and-permissions.md) explains the automatic rules.
+How it works: [sessions and turns](../reference/sessions-and-turns.md) describes the queue and timing, and [approvals and permissions](../reference/approvals-and-permissions.md) explains the automatic rules.

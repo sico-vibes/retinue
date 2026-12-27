@@ -46,6 +46,7 @@ pub(crate) fn failure_public_message(failure_class: &str) -> &'static str {
         "config_unsupported" => "Requested execution settings were unsupported.",
         "provider_error" => "The provider reported a turn error.",
         "unauthenticated" => "The coding agent's sign-in expired.",
+        "history_refused" => "The provider refused this conversation's history.",
         "provider_unavailable" => "The coding agent could not start.",
         "process_error" => "The coding agent stopped unexpectedly.",
         "permission_denied" => "A required permission was denied.",
@@ -87,15 +88,38 @@ pub(crate) fn failure_detail_and_sign_in(provider: &str, failure_class: &str, ra
     (detail, is_sign_in)
 }
 
+/// `failure_detail_and_sign_in` for a failure that has just happened. Claude Code can end
+/// at its start saying that it could not verify its sign-in. That is an expired sign-in,
+/// or another Claude Code process renewing it at that moment, which several employees
+/// starting together can meet. So it is asked once, and only its own "not signed in" makes
+/// this a sign-in failure. Otherwise the turn is tried again (25 December 2026, R1-03).
+pub(crate) async fn checked_failure_detail(st: &AppState, sid: &str, provider: &str, failure_class: &str, raw: &str) -> (Option<String>, bool) {
+    let (detail, sign_in) = failure_detail_and_sign_in(provider, failure_class, raw);
+    if sign_in || failure_class == "permission_denied" || provider != "claude" || !retinue_agent_core::recovery::sign_in_unverified(raw) { return (detail, sign_in); }
+    let Some(active) = st.sessions.lock().await.get(sid).cloned() else { return (detail, false) };
+    // The conversation's own account, asked with the environment its process was given.
+    let environment = st.db.session_detail(sid).ok()
+        .and_then(|session| exec_options_for_session(st, &session).ok())
+        .map(|options| options.env.into_iter().collect::<Vec<_>>())
+        .unwrap_or_default();
+    if retinue_runtime::claude_signed_in(&active.runtime.executable, &active.runtime.args, &environment).await != Some(false) { return (detail, false); }
+    (Some(format!("{} ({})", sign_in_advice(provider), detail.unwrap_or_default())), true)
+}
+
 /// Provider CLIs keep their own login; when a turn fails because it expired,
 /// tell the user which CLI to sign in to instead of a generic provider error.
 pub(crate) fn sign_in_hint(provider: &str, detail: &str) -> Option<String> {
+    if retinue_agent_core::recovery::blocked_at_the_edge(detail) { return None; }
     let lower = detail.to_ascii_lowercase();
     let auth = ["failed to authenticate", "authentication required", "oauth", "not logged in", "not signed in", "please log in", "login required", "unauthorized", "invalid api key"].iter().any(|needle| lower.contains(needle))
         // A bare 401 status, not "401" inside an id or a longer number.
         || lower.split(|ch: char| !ch.is_ascii_alphanumeric()).any(|word| word == "401");
-    if !auth { return None; }
-    Some(match provider {
+    auth.then(|| sign_in_advice(provider))
+}
+
+/// Which CLI to sign in to, and how.
+fn sign_in_advice(provider: &str) -> String {
+    match provider {
         "claude" => "Claude Code needs you to sign in again: run claude in a terminal and use /login, then retry.".to_owned(),
         "codex" => "Codex needs you to sign in again: run codex login in a terminal, then retry.".to_owned(),
         "opencode" => "OpenCode needs you to sign in again: run opencode auth login in a terminal, then retry.".to_owned(),
@@ -106,7 +130,7 @@ pub(crate) fn sign_in_hint(provider: &str, detail: &str) -> Option<String> {
             format!("{} needs you to sign in again: run {} in a terminal and sign in there, then retry.", row.display_name, row.sign_in_command)
         }
         _ => "The coding agent needs you to sign in again in its CLI, then retry.".to_owned(),
-    })
+    }
 }
 
 pub(crate) fn provider_rpc_text(raw: &str, opencode: bool) -> Option<String> {
@@ -118,7 +142,8 @@ pub(crate) fn provider_start_error(provider: &str, error: &retinue_agent_core::A
     if let Some(text) = provider_rpc_text(&raw, provider == "opencode") {
         return safe_provider_error_detail(&text).unwrap_or_else(|| failure_public_message("provider_error").to_owned());
     }
-    raw
+    // It can end with the last line the agent wrote before it stopped.
+    safe_provider_error_detail(&raw).unwrap_or_else(|| failure_public_message("provider_error").to_owned())
 }
 
 pub(crate) fn safe_provider_error_detail(raw: &str) -> Option<String> {
@@ -174,6 +199,15 @@ pub(crate) fn a_step_timeout_names_a_protocol_step_and_never_a_path() {
     assert_eq!(failure_step("the session/set_config_option step timed out").as_deref(), Some("session/set_config_option"));
     assert_eq!(failure_step("operation timed out"), None, "the old unnamed timeout carries no step");
     assert_eq!(failure_step("the C:\\Users\\me\\private step timed out"), None, "a path is never a step");
+}
+
+/// 25 December 2026 (C4-09, C4-12): the last line an agent wrote is part of its start error.
+#[test]
+pub(crate) fn a_start_error_says_why_without_a_credential() {
+    let shown = |provider: &str, line: &str| provider_start_error(provider, &retinue_agent_core::AdapterError::Process(format!("Codex app-server exited: {line}")));
+    assert_eq!(shown("codex", "invalid value for `model`"), "provider process unavailable: Codex app-server exited: invalid value for `model`");
+    assert_eq!(shown("grok", "rejected api_key= abc123 for this team"), "provider process unavailable: Codex app-server exited: rejected [hidden] [hidden] for this team");
+    assert!(!shown("codex", "Authorization: Bearer abc123").contains("abc123"));
 }
 
 #[test]

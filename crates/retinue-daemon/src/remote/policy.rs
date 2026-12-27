@@ -184,12 +184,21 @@ pub struct RedactOptions {
     /// the settings allowlist are the same for both.
     #[serde(default)]
     pub device_kind: Option<String>,
+    /// Whether the device may answer requests. Only such a device reads the text of an
+    /// edit that waits for the owner (`change` on a card; owner, 26 December 2026).
+    #[serde(default)]
+    pub approves: bool,
 }
 
 impl RedactOptions {
-    /// The options for one calling device.
+    /// The options for one kind of device.
     pub fn for_kind(kind: &str) -> Self {
         Self { device_kind: Some(kind.to_string()), ..Self::default() }
+    }
+
+    /// The options for one calling device.
+    pub fn for_device(kind: &str, tier: Tier) -> Self {
+        Self { approves: tier.at_least(Tier::Operator), ..Self::for_kind(kind) }
     }
 
     /// Whether this device reads at machine strength: the whole work log,
@@ -524,6 +533,8 @@ enum FieldPolicy {
     /// A one-line message preview (`briefPreview`, `replyPreview`): a host path
     /// inside the sentence is cut to its last two segments.
     MessagePreview,
+    /// The text of a waiting edit, for a device that may answer the card.
+    CardChange,
 }
 
 /// The title a remote device sees in place of a tool's real one. The real title
@@ -555,7 +566,11 @@ fn field_policy(path: &[String]) -> FieldPolicy {
         "envRefs" => FieldPolicy::Drop,
         "customArgs" | "args" | "launchArgs" => FieldPolicy::ArgCount,
         "executablePath" => FieldPolicy::FileName,
+        // A CEO's proposal is decided on the phone as it stands, so its text goes there
+        // whole, the instructions it would give an employee included (26 December 2026).
+        "instructions" if path.len() >= 3 && path[path.len() - 3..path.len() - 1] == ["proposal", "payload"] => FieldPolicy::Default,
         "instructions" => FieldPolicy::Instructions,
+        "change" if array_container(path) == Some("permissions") => FieldPolicy::CardChange,
         "defaultProject" | "projectPath" | "workspacePath" => FieldPolicy::PathTail,
         // Wave 13: an assignment's isolated copy names the host's repository and
         // folder, so it never leaves; its workspace folder keeps two segments.
@@ -674,7 +689,8 @@ fn redact_node(value: &Value, path: &mut Vec<String>, options: &RedactOptions) -
                             out.insert(key.clone(), Value::String(GENERIC_TOOL_TITLE.to_string()));
                         }
                     }
-                    FieldPolicy::Default => {
+                    FieldPolicy::CardChange if !options.approves => {}
+                    FieldPolicy::CardChange | FieldPolicy::Default => {
                         out.insert(key.clone(), redact_node(entry, path, options));
                     }
                 }
@@ -786,6 +802,8 @@ pub fn session_limits() -> SessionLimits {
 pub fn redact_result_with(method: &str, result: &Value, options: &RedactOptions, limits: SessionLimits) -> Value {
     let redacted = match method {
         "app.snapshot" => redact_snapshot(result, options),
+        // The rows are events, so the event policy decides about each of them.
+        "events.replay" => return redact_replay(result, options),
         "session.get" => redact_node(result, &mut Vec::new(), options),
         "session.list"
         | "agent.get"
@@ -881,15 +899,36 @@ pub fn redact_event(event: &Value, options: &RedactOptions) -> Option<Value> {
 /// `allow` crosses to every device; `linked` only to a phone, tablet or browser, so a
 /// machine link never receives what another link's changes would let it act on.
 /// The device's kind also decides how much of the work log a `machine` reads.
+#[cfg(test)]
 pub fn redact_event_for(event: &Value, kind: &str) -> Option<Value> {
-    let options = RedactOptions::for_kind(kind);
+    redact_event_to(event, kind, &RedactOptions::for_kind(kind))
+}
+
+/// The same for one device: `options` also says whether it may answer requests.
+pub fn redact_event_to(event: &Value, kind: &str, options: &RedactOptions) -> Option<Value> {
     let envelope = event.as_object()?;
     let event_type = envelope.get("type")?.as_str()?;
     match policy().events.get(event_type)? {
-        EventPolicy::Allow => redact_event(event, &options),
-        EventPolicy::Linked if linked_kinds(kind) => redact_envelope(envelope, event_type, &options),
+        EventPolicy::Allow => redact_event(event, options),
+        EventPolicy::Linked if linked_kinds(kind) => redact_envelope(envelope, event_type, options),
         _ => None,
     }
+}
+
+/// `events.replay` as a device may read it: exactly the events its socket would have
+/// sent. Read as an ordinary result, any paired device could fetch the model's
+/// thinking, its commands and its paths (24 December 2026). A row the policy refuses is
+/// left out; the note that older events are gone travels in `replayAvailable`.
+fn redact_replay(result: &Value, options: &RedactOptions) -> Value {
+    let rows = result["events"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let events: Vec<Value> = rows
+        .iter()
+        .filter_map(|row| match options.device_kind.as_deref() {
+            Some(kind) => redact_event_to(row, kind, options),
+            None => redact_event(row, options),
+        })
+        .collect();
+    json!({ "replayAvailable": result["replayAvailable"], "events": events })
 }
 
 /// The payload work every sent event gets, once its type has been allowed.
@@ -942,7 +981,19 @@ fn redact_event_payload(event_type: &str, payload: &Value, options: &RedactOptio
         }
         "permission.requested" => {
             let redacted = redact_node(payload, &mut path, options);
-            reduce_absolute_paths(&redacted)
+            let mut reduced = reduce_absolute_paths(&redacted);
+            // A sentence or a command is not a path: `/bin/bash -lc 'rm -r build/out'` would
+            // reach the phone as `build/out'`, and the owner would allow that. Nor is what
+            // a CEO proposes, which is approved as it reads.
+            for key in ["command", "detail", "change", "proposal"] {
+                if let Some(text) = redacted.get(key) {
+                    reduced[key] = text.clone();
+                }
+            }
+            if !options.approves {
+                if let Some(card) = reduced.as_object_mut() { card.remove("change"); }
+            }
+            reduced
         }
         "agent.changed" => redact_node(payload, &mut Vec::new(), options),
         _ => redact_node(payload, &mut path, options),
@@ -1023,6 +1074,17 @@ mod tests {
         let fleet = json!({"subbots":[{"name":"Scout","model":"haiku","status":"running","doingNow":"Bash: type C:\\Users\\me\\notes.txt","error":"C:\\Users\\me failed"}]});
         let safe = redact_result("subbot.list", &fleet, &RedactOptions::default());
         assert_eq!(safe, json!({"subbots":[{"name":"Scout","model":"haiku","status":"running"}]}));
+    }
+
+    /// 25 December 2026: what the owner allows from a phone is read whole.
+    #[test]
+    fn an_approval_reaches_a_phone_with_its_whole_command() {
+        let card = json!({"type":"permission.requested","payload":{"id":"p","sessionId":"s","kind":"unknown","title":"Allow Codex to run a command?",
+            "command":"/bin/bash -lc 'rm -r build/out'","detail":"/etc/hosts · Asks to write anywhere in /srv/shop","path":"/srv/shop/src/a.rs"}});
+        let sent = redact_event(&card, &RedactOptions::default()).unwrap();
+        assert_eq!(sent["payload"]["command"], card["payload"]["command"]);
+        assert_eq!(sent["payload"]["detail"], card["payload"]["detail"]);
+        assert_eq!(sent["payload"]["path"], "src/a.rs");
     }
 
     const GOLDENS_JSON: &str =
@@ -1316,6 +1378,27 @@ mod tests {
         let conversations = json!({ "conversations": [{ "id": "s_1", "projectId": "p_1", "projectName": "Retinue" }] });
         let got = redact_result("agent.conversations", &conversations, &options);
         assert_eq!((got["conversations"][0]["projectId"].as_str(), got["conversations"][0]["projectName"].as_str()), (Some("p_1"), Some("Retinue")));
+    }
+
+    /// Owner, 26 December 2026: the phone shows the text of a waiting edit and every CEO
+    /// proposal in full. Only a device that may answer gets the edit's text.
+    #[test]
+    fn a_card_reaches_an_approver_with_its_change_and_its_whole_proposal() {
+        let edit = json!({"id": "p1", "kind": "file", "title": "Edit", "detail": "src/till.rs", "change": "@@ src/till.rs\n-a\n+b"});
+        let proposal = json!({"id": "p2", "kind": "proposal", "title": "Create the bot", "proposal": {"id": "p2", "kind": "bot",
+            "payload": {"name": "Nova", "instructions": "/srv/shop is the shop.", "customEnv": {"KEY": "x"}, "apiToken": "x"}}});
+        for (tier, reads) in [(Tier::Viewer, false), (Tier::Chat, false), (Tier::Operator, true)] {
+            let options = RedactOptions::for_device("phone", tier);
+            let snapshot = redact_snapshot(&json!({"permissions": [edit, proposal], "agents": [{"instructions": "private"}]}), &options);
+            let live = |card: &Value| redact_event_to(&json!({"type": "permission.requested", "payload": card}), "phone", &options).unwrap()["payload"].clone();
+            for (got, whole) in [(snapshot["permissions"][0].clone(), snapshot["permissions"][1].clone()), (live(&edit), live(&proposal))] {
+                assert_eq!(got.get("change").is_some(), reads, "{tier:?}");
+                assert_eq!(whole["proposal"]["payload"]["instructions"], "/srv/shop is the shop.");
+                assert_eq!(whole["proposal"]["payload"]["customEnv"], json!({}));
+                assert!(whole["proposal"]["payload"].get("apiToken").is_none());
+            }
+            assert_eq!(snapshot["agents"][0]["instructions"], json!({"hasInstructions": true}));
+        }
     }
 
     #[test]

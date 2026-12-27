@@ -1,8 +1,9 @@
 # The honest test of the Windows installer: install it silently into a folder of
 # its own, run it again over that copy as an update, then uninstall it, and check
 # what each step left behind (docs/research/updater-installer-2026-12/
-# retinue-installer.md §6.1). Opt-in (`npm run installer:smoke`), never CI: it
-# runs a real installer on an interactive desktop.
+# retinue-installer.md §6.1). The release workflow runs it with -Start on the
+# installer it just built; on your own PC it is opt-in (`npm run installer:smoke`),
+# because it runs a real installer.
 #
 # It installs into a folder of its own and gives back the two registry keys and
 # the Run value it has to borrow. It cannot prove a real in-app update (the
@@ -12,6 +13,8 @@
 param(
     # The built installer. Default: the newest NSIS setup under target/release/bundle/nsis.
     [string]$Installer = '',
+    # Also open the installed app in an empty data folder and wait for its daemon.
+    [switch]$Start,
     # Keep the temporary install folder (and its uninstaller) for inspection.
     [switch]$Keep
 )
@@ -131,6 +134,37 @@ try {
     }
     Assert-True ((Get-InstallLocation) -eq "`"$installDir`"") 'The update changed the recorded install location.'
     Write-Host '   updated: nothing removed, the uninstall entry unchanged'
+
+    if ($Start) {
+        Write-Step 'Starting the installed app in an empty data folder'
+        $dataDir = Join-Path $installDir 'smoke-data'
+        New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
+        $app = [System.Diagnostics.ProcessStartInfo]::new((Join-Path $installDir "$productName.exe"))
+        $app.UseShellExecute = $false
+        $app.Environment['RETINUE_DB_PATH'] = Join-Path $dataDir 'retinue.db'
+        $app.Environment['WEBVIEW2_USER_DATA_FOLDER'] = Join-Path $dataDir 'webview'
+        $process = [System.Diagnostics.Process]::Start($app)
+        # The app runs its daemon from a copy of its own, named retinued-<id>.exe, as its child.
+        $findDaemon = { Get-CimInstance Win32_Process -Filter "ParentProcessId = $($process.Id)" | Where-Object { $_.Name -like 'retinued*' } | Select-Object -First 1 }
+        try {
+            $daemon = $null
+            $deadline = (Get-Date).AddSeconds(120)
+            while ((Get-Date) -lt $deadline) {
+                Assert-True (-not $process.HasExited) 'The app closed by itself.'
+                $daemon = & $findDaemon
+                if ($daemon -and (Test-Path (Join-Path $dataDir 'retinue.db'))) { break }
+                Start-Sleep -Milliseconds 500
+            }
+            Assert-True ($null -ne $daemon) 'The app opened without its daemon.'
+            Assert-True (Test-Path (Join-Path $dataDir 'retinue.db')) 'The daemon started but made no database.'
+            Start-Sleep -Seconds 5
+            $still = & $findDaemon
+            Assert-True ($still -and $still.ProcessId -eq $daemon.ProcessId) 'The daemon started and then stopped.'
+            Write-Host '   started: the app is running and its daemon is up'
+        } finally {
+            if (-not $process.HasExited) { & taskkill.exe /T /F /PID $process.Id | Out-Null; $process.WaitForExit(15000) | Out-Null }
+        }
+    }
 
     # The stock template never creates, moves or deletes a shortcut on an update,
     # nor creates one in a silent install (/NS is on for both). An existing

@@ -75,6 +75,20 @@ export function analyticsFixtureName(value: string | null | undefined): Analytic
   return 'full'
 }
 
+/** One employee's own week, as the daemon sends it: every day of the range, a day off as a real zero. */
+const WEEK_MINUTES = [96, 154, 128, 205, 0, 34, 141]
+function employeeWeek(from: string, to: string, tz: string, agentId: string): UsageAnalytics {
+  const shift = [...agentId].reduce((sum, letter) => sum + letter.charCodeAt(0), 0) % 4
+  const days = Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000)
+  const series = Array.from({ length: days }, (_, index) => {
+    const minutes = Math.max(0, WEEK_MINUTES[index % 7]! - shift * 11)
+    const runs = Math.ceil(minutes / 24)
+    return { bucketStart: new Date(Date.parse(from) + index * 86_400_000).toISOString(), tokens: tokens(minutes * 1800), tokensLowerBound: false, runTimeMs: minutes * 60_000, runs, failedRuns: index === 2 ? 1 : 0 }
+  })
+  const sum = (read: (point: typeof series[number]) => number) => series.reduce((total, point) => total + read(point), 0)
+  return { range: { from, to, bucket: 'day', tz }, series, leaderboard: [], errors: [], totals: { tokens: tokens(sum((point) => point.tokens.total ?? 0)), tokensLowerBound: false, runTimeMs: sum((point) => point.runTimeMs), runs: sum((point) => point.runs), failedRuns: 1, activeRuns: 0, unreportedRuns: 0 } }
+}
+
 /** Preview stand-in for token-only `usage.analytics`. */
 export function answerUsageAnalytics(params: Record<string, unknown>, scenario: string | null): UsageAnalytics {
   if (scenario === 'error') throw new Error('internal: Usage analytics failed.')
@@ -87,6 +101,7 @@ export function answerUsageAnalytics(params: Record<string, unknown>, scenario: 
   if (!from || !to || !bucket || !tz || !Number.isFinite(fromMs) || !Number.isFinite(toMs) || fromMs >= toMs || toMs - fromMs > MAX_RANGE_MS) throw new Error('invalid_argument: analytics range, bucket, or timezone is invalid')
   if ((params.projectPath != null && typeof params.projectPath !== 'string') || (params.agentId != null && typeof params.agentId !== 'string')) throw new Error('invalid_argument: projectPath and agentId must be strings')
   if (params.agentId === 'missing-agent') throw new Error('not_found: agent not found')
+  if (typeof params.agentId === 'string' && params.agentId && bucket === 'day' && toMs - fromMs <= 8 * 86_400_000 && !scenario) return employeeWeek(from, to, tz, params.agentId)
   const fixture = structuredClone(analyticsFixtures[analyticsFixtureName(scenario)])
   if (scenario === 'dst') return fixture
   return { ...fixture, range: { from, to, bucket, tz } }

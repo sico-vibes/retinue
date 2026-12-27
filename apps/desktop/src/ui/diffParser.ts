@@ -36,16 +36,21 @@ export function parseUnifiedDiff(content: string): ParsedDiff {
   let additions = 0
   let deletions = 0
   let binary = false
+  // Lines the open hunk still owes. Inside it a removed "-- note" reads "--- note" and is a change, not a header.
+  let oldLeft = 0, newLeft = 0
   for (const text of content.split(/\r?\n/)) {
     if (binary) { lines.push({ kind: 'meta', text, oldNumber: null, newNumber: null }); continue }
     if (/^(Binary files .* differ|GIT binary patch)/.test(text)) { binary = true; lines.push({ kind: 'meta', text, oldNumber: null, newNumber: null }); continue }
-    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(text)
+    const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(text)
     if (hunk) {
-      oldNumber = Number(hunk[1]); newNumber = Number(hunk[2])
+      oldNumber = Number(hunk[1]); newNumber = Number(hunk[3]); oldLeft = Number(hunk[2] ?? 1); newLeft = Number(hunk[4] ?? 1)
       lines.push({ kind: 'hunk', text, oldNumber: null, newNumber: null }); continue
     }
     if (text.startsWith('\\ No newline at end of file')) { lines.push({ kind: 'meta', text, oldNumber: null, newNumber: null }); continue }
-    if (text.startsWith('+++') || text.startsWith('---') || text.startsWith('diff --') || text.startsWith('index ') || text.startsWith('new file mode') || text.startsWith('deleted file mode')) {
+    const inHunk = (text.startsWith('-') && oldLeft > 0) || (text.startsWith('+') && newLeft > 0)
+    if (text.startsWith('-') || text.startsWith(' ')) oldLeft -= 1
+    if (text.startsWith('+') || text.startsWith(' ')) newLeft -= 1
+    if (!inHunk && (text.startsWith('+++') || text.startsWith('---') || text.startsWith('diff --') || text.startsWith('index ') || text.startsWith('new file mode') || text.startsWith('deleted file mode'))) {
       lines.push({ kind: 'meta', text, oldNumber: null, newNumber: null }); continue
     }
     if (text.startsWith('+')) { lines.push({ kind: 'added', text, oldNumber: null, newNumber }); additions += 1; if (newNumber !== null) newNumber += 1; continue }

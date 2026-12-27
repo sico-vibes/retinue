@@ -1,6 +1,6 @@
 # Retinue documentation library
 
-Open [DOCUMENTATION.html](../DOCUMENTATION.html) in a browser. It is one self-contained file at the top of `docs/`: navigation, search, the light and dark themes, diagrams, screenshots and the Markdown download all work without a server or a network connection.
+Run `npm run docs:build`, then open `docs/DOCUMENTATION.html` in a browser. It is one self-contained file, about 45 MB, that git does not keep (26 December 2026): navigation, search, the light and dark themes, diagrams, screenshots and the Markdown download all work without a server or a network connection.
 
 The library has two parts:
 
@@ -16,7 +16,7 @@ node scripts/docs-library.mjs build
 node scripts/docs-library.mjs check
 ```
 
-`build` writes `docs/DOCUMENTATION.html`, `catalog.json` and a Markdown snapshot for every source under `sources/`. `check` verifies the source hashes and snapshots, the document inventory, every internal link and image, that no executable link is present, and that the output is self-contained.
+`build` writes `docs/DOCUMENTATION.html`, `catalog.json` and a Markdown snapshot for every source under `sources/`. `check` verifies the source hashes and snapshots, the document inventory, every internal link and image, and that no executable link is present. When the page has been built, it also checks that the page is self-contained.
 
 For a local preview:
 
@@ -37,7 +37,7 @@ The build uses the root `marked` dev dependency. It adds no other dependency and
 - `assets/`: the viewer source (`viewer.js`, `viewer.css`, `tokens.css`), the 96 px Retinue logo from `assets/icon/retinue-master.png`, `screens/` and `diagrams/`.
 - `audits/`: the documentation lane's inventory, progress log and review records. These are included in the library under Documentation.
 - `sources/`: generated Markdown snapshots, retaining the original repository path. Edit originals, never these copies.
-- `../DOCUMENTATION.html`: the generated viewer with every document, image and diagram embedded. It is the file to open.
+- `../DOCUMENTATION.html`: the generated viewer with every document, image and diagram embedded. It is the file to open; `build` makes it and git ignores it.
 - `catalog.json`: the generated manifest of paths, titles, sections, statuses, SHA-256 hashes and headings, plus unresolved links.
 
 ## Content policy
@@ -46,7 +46,7 @@ The new pages describe implemented behaviour, not intent in a plan. Claims about
 
 Every screenshot is demonstration data from the browser preview (`apps/desktop/src/preview`), not a real account. The command that produced it is in the work log at [audits/library-progress.md](audits/library-progress.md). Diagrams are hand-authored SVG in `assets/diagrams/`; they use the viewer's theme tokens and contain no script.
 
-The viewer follows the Frost look: flat surfaces, hairline borders, rounded rectangles, no glow or gradient, Inter for text. It has no external font, stylesheet or script.
+The viewer uses flat surfaces, hairline borders, rounded rectangles, no glow or gradient, and Inter for text. It has no external font, stylesheet or script.
 
 ## Adding a page
 

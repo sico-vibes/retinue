@@ -295,13 +295,21 @@ impl Storage {
             }
             step.done = ids.len() < batch;
         }
+        // How far events have been dropped, so a reader with an older cursor is
+        // told that something is missing (22 December 2026).
+        let trimmed = progress["trimmedThrough"].as_i64().unwrap_or(0).max(if step.deleted > 0 { cursor } else { 0 });
         let record = if step.done {
-            json!({"cursor": 0, "deleted": progress["deleted"].as_u64().unwrap_or(0) + step.deleted, "doneAt": Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)})
+            json!({"cursor": 0, "trimmedThrough": trimmed, "deleted": progress["deleted"].as_u64().unwrap_or(0) + step.deleted, "doneAt": Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)})
         } else {
-            json!({"cursor": cursor, "deleted": progress["deleted"].as_u64().unwrap_or(0) + step.deleted, "doneAt": progress["doneAt"].clone()})
+            json!({"cursor": cursor, "trimmedThrough": trimmed, "deleted": progress["deleted"].as_u64().unwrap_or(0) + step.deleted, "doneAt": progress["doneAt"].clone()})
         };
         self.save_progress(EVENTS_KEY, &record)?;
         Ok(step)
+    }
+
+    /// The newest sequence the trim has dropped, or 0 when it has dropped none.
+    pub fn events_trimmed_through(&self) -> Result<u64, StorageError> {
+        Ok(self.progress(EVENTS_KEY)?["trimmedThrough"].as_u64().unwrap_or(0))
     }
 
     /// The newest sequence in the log, which bounds one trim pass.
@@ -636,6 +644,7 @@ mod tests {
         let recent = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
         event(&db, "session.changed", json!({"id":"s-events"}), &recent);
         let through = db.event_head().unwrap();
+        let last_dropped: u64 = db.conn.lock().unwrap().query_row("SELECT sequence FROM app_events WHERE event_type='tool.changed'", [], |r| r.get(0)).unwrap();
         let mut guard = 0;
         let mut deleted = 0;
         loop {
@@ -646,6 +655,7 @@ mod tests {
             if step.done { break; }
         }
         assert_eq!(deleted, 2, "only the two old events with no reader are dropped");
+        assert_eq!(db.events_trimmed_through().unwrap(), last_dropped, "a later, empty batch keeps how far the trim went");
         let c = db.conn.lock().unwrap();
         let kept: Vec<String> = c.prepare("SELECT event_type FROM app_events ORDER BY sequence").unwrap()
             .query_map([], |r| r.get::<_, String>(0)).unwrap().collect::<Result<_, _>>().unwrap();

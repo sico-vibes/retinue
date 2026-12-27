@@ -283,6 +283,8 @@ export function renderTierTableMarkdown(): string {
 // | agents[].customEnv                               | `{}` (key names dropped)                                       |
 // | agents[].envRefs                                 | removed                                                        |
 // | agents[].instructions                            | `{ hasInstructions: true }` when non-empty                     |
+// | permissions[].proposal.payload                   | kept whole, `instructions` included: it is approved as it reads |
+// | permissions[].change                             | the text of a waiting edit: only for a device that may answer  |
 // | messages[].attachments[].path                    | file name only                                                 |
 // | tools[]/turns[]/files[] detail                   | removed by default; `includeToolOutput` restores tool detail   |
 // | tools[].title                                     | replaced with a generic title by default; restored with tool output |
@@ -309,6 +311,8 @@ export interface RedactOptions {
    * settings allowlist are the same for both.
    */
   deviceKind?: string
+  /** Whether the device may answer requests: only such a device reads the text of an edit that waits for the owner (26 December 2026). */
+  approves?: boolean
 }
 
 /** Whether this device reads at machine strength: the work log, secrets dropped. */
@@ -410,6 +414,7 @@ type FieldPolicy =
   | 'toolDetail'
   | 'toolTitle'
   | 'messagePreview'
+  | 'cardChange'
 
 /** The title a remote device sees in place of a tool's real one (FIX39 item 17). */
 const GENERIC_TOOL_TITLE = 'Tool'
@@ -439,8 +444,10 @@ function fieldPolicy(path: readonly string[]): FieldPolicy {
       return 'argCount'
     case 'executablePath':
       return 'fileName'
-    case 'instructions':
-      return 'instructions'
+    case 'instructions': // a CEO's proposal is decided as it stands, so its text goes whole (26 December 2026)
+      return path[path.length - 2] === 'payload' && path[path.length - 3] === 'proposal' ? 'default' : 'instructions'
+    case 'change':
+      return arrayContainer(path) === 'permissions' ? 'cardChange' : 'default'
     case 'defaultProject':
     case 'projectPath':
     case 'workspacePath':
@@ -498,6 +505,9 @@ function redactNode(value: unknown, path: readonly string[], options: RedactOpti
       const childPath = [...path, key]
       switch (fieldPolicy(childPath)) {
         case 'drop':
+          continue
+        case 'cardChange':
+          if (options.approves) out[key] = redactNode(entry, childPath, options)
           continue
         case 'settings':
           out[key] = redactSettings(entry)
@@ -640,14 +650,16 @@ function outMessageCut(kept: Record<string, unknown>[], original: Record<string,
  * (prompt kept, paths trimmed) go through the same field watcher; a `session.get`
  * is then cut to the newest part of the conversation ([windowSessionForRemote]);
  * `memory.get` and `memory.list` are kept; `settings.get` is reduced to the
- * allowlist. Any other method whose class is `read` still goes through the field
- * watcher, so a read never passes raw; every other method's result is returned
- * unchanged.
+ * allowlist; the rows of `events.replay` go through the event policy. Any other
+ * method whose class is `read` still goes through the field watcher, so a read
+ * never passes raw; every other method's result is returned unchanged.
  */
 export function redactResultForRemote(method: string, result: unknown, options: RedactOptions = {}, limits: SessionLimits = DEFAULT_SESSION_LIMITS): unknown {
   switch (method) {
     case 'app.snapshot':
       return redactSnapshotForRemote(result, options)
+    case 'events.replay':
+      return redactReplayForRemote(result, options)
     case 'session.get':
       return windowSessionForRemote(redactNode(result, [], options), limits)
     case 'session.list':
@@ -745,8 +757,14 @@ function redactEventPayload(type: string, payload: unknown, options: RedactOptio
       return dropKeys(redactNode(payload, ['payload'], options), ['raw', 'providerPayload'])
     case 'turn.error':
       return reduceAbsolutePaths(trimMessageField(redactNode(payload, ['payload'], options), 200))
-    case 'permission.requested':
-      return reduceAbsolutePaths(redactNode(payload, ['payload'], options))
+    case 'permission.requested': {
+      // A sentence or a command is not a path: shortened, `/bin/bash -lc 'rm -r build/out'` would read `build/out'`.
+      // Nor is what a CEO proposes, which is approved as it reads.
+      const redacted = redactNode(payload, ['payload'], options), said = ownKeys(redacted)
+      const kept = Object.fromEntries(['command', 'detail', 'change', 'proposal'].filter((key) => said && key in said).map((key) => [key, said![key]]))
+      const { change, ...rest } = { ...reduceAbsolutePaths(redacted) as Record<string, unknown>, ...kept } as Record<string, unknown>
+      return options.approves && change !== undefined ? { ...rest, change } : rest
+    }
     case 'agent.changed':
       return redactAgentForRemote(payload, options)
     default:
@@ -758,7 +776,7 @@ function redactEventPayload(type: string, payload: unknown, options: RedactOptio
  * The event as a remote device may see it, or `null` when it must not be sent.
  * `message.completed` drops `raw`/`providerPayload`; `turn.error` trims the
  * message to 200 characters and reduces absolute paths; `permission.requested`
- * keeps the command text but reduces absolute paths; `agent.changed` goes
+ * keeps the command and its details whole and reduces other absolute paths; `agent.changed` goes
  * through the agent policy; every allowed type is still walked for sensitive
  * keys. Anything not on EVENT_POLICY returns `null` (for example
  * `tool.changed`, `hook.observed`, `exec.options.*`, `settings.changed`).
@@ -781,6 +799,19 @@ export function redactEventForRemote(event: unknown, options: RedactOptions = {}
   if (isThinkingEvent(type, envelope.payload)) return null
   if (isDesktopOnlyPermissionEvent(type, envelope.payload)) return null
   return { ...envelope, payload: redactEventPayload(type, envelope.payload, options) }
+}
+
+/**
+ * `events.replay` as a device may read it: exactly the events its socket would have
+ * sent, so a row the event policy refuses is left out (24 December 2026).
+ */
+function redactReplayForRemote(result: unknown, options: RedactOptions): unknown {
+  const reply = ownKeys(result)
+  const rows = Array.isArray(reply?.events) ? reply.events : []
+  return {
+    replayAvailable: reply?.replayAvailable ?? null,
+    events: rows.map((row) => redactEventForRemote(row, options)).filter((row) => row !== null),
+  }
 }
 
 function isDesktopOnlyPermissionKind(kind: unknown): boolean {

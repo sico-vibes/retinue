@@ -11,14 +11,14 @@ const ROWS: Row[] = [
   ['rate_limited', 'rate_limited: slow down', 'The coding agent is busy right now.', 'retry', 'attention'],
   ['overloaded', { code: 'overloaded', message: 'server overloaded' }, 'The coding agent is busy right now.', 'retry', 'attention'],
   ['model_unavailable', 'model_unavailable: model not found', 'That model is not available.', 'open-settings', 'attention'],
-  ['context', { code: 'context', message: 'Context window is full. Start a new conversation.' }, 'This conversation is full.', 'retry', 'attention'],
+  ['context', { code: 'context', message: 'Context window is full. Start a new conversation.' }, 'This conversation is full.', 'new-conversation', 'attention'],
   ['timeout', 'timeout: no answer', 'The coding agent took too long.', 'retry', 'attention'],
-  ['process_exited', 'process_exited: process is unavailable', 'The coding agent stopped.', 'retry', 'failure'],
+  ['process_exited', 'process_exited: process is unavailable', 'The coding agent stopped unexpectedly.', 'retry', 'failure'],
   ['permission denied', { message: 'A required permission was denied.' }, 'Permission was denied.', null, 'attention'],
   ['quota', { code: 'quota_exceeded', message: 'quota reached' }, 'You have reached the usage limit.', 'retry', 'attention'],
   ['not_found', 'not_found: session not found', 'That is no longer available.', 'retry', 'info'],
   ['conflict', 'conflict: cannot delete an active conversation', 'That action does not match the current state.', 'retry', 'attention'],
-  ['internal', 'internal: agent storage operation failed', 'Something went wrong on your device.', 'open-logs', 'failure'],
+  ['internal', 'internal: agent storage operation failed', 'Something went wrong on your device.', 'retry', 'failure'],
   ['cancelled', 'cancelled: turn stopped', 'Cancelled.', null, 'info'],
   ['provider_error', { code: 'provider_error', message: 'The provider reported a turn error.' }, 'The coding agent reported a problem.', 'retry', 'failure'],
   ['config_unsupported', { code: 'config_unsupported', message: 'Requested execution settings were unsupported.' }, 'Those settings are not supported.', 'open-settings', 'attention'],
@@ -40,6 +40,12 @@ describe('friendlyError', () => {
     expect(result.title).toBe(title)
     expect(result.action?.kind ?? null).toBe(actionKind)
     expect(result.tone).toBe(tone)
+  })
+
+  it('offers a second way out where trying again may not be enough', () => {
+    expect(friendlyError('internal: x').also?.kind).toBe('open-logs')
+    expect(friendlyError({ code: 'context' }).also?.kind).toBe('hand-over')
+    expect(friendlyError('timeout: x').also).toBeUndefined()
   })
 
   it('never uses the raw provider text as the title', () => {

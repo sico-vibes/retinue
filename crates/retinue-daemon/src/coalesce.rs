@@ -14,7 +14,7 @@
 //!   the 50 ms the owner accepted as the most a crash may lose),
 //! * when the buffered text reaches [`DELTA_FLUSH_BYTES`] (8 KiB, so one event
 //!   never carries an unbounded string),
-//! * and in `forward_events_with_timeouts` before any other event of the same
+//! * and in `turn_events`' listener before any other event of the same
 //!   session, before a turn's terminal event, before a failure and at the end,
 //!   so replay order and the stored transcript are unchanged.
 //!

@@ -9,14 +9,16 @@
 // live progress, blocked reasons in the daemon's own words, and Settings. The
 // daemon owns the agent check and installs (`runtime.updates.*` and
 // `runtime.install.*`); the shell owns the app update. This only shows what they report.
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, ChevronDown, RotateCw, Settings, TriangleAlert, X } from 'lucide-react'
+import { ArrowUp, Check, ChevronDown, Download, RotateCw, Settings, TriangleAlert, X } from 'lucide-react'
 import { listenForDaemonEvents, rpc } from '../tauri'
 import { useDialogAccessibility } from './dialogFocus'
 import { useUpdatePhase, UpdateBar, useCompactUpdateBadge, type UpdateOutcome, UPDATED_NOTICE_MS } from './updatePhase'
 import { UpdateDialog } from './UpdateDialog'
-import { describeUpdatePhase, UPDATE_INCOMPLETE_MESSAGE } from '../updatesContract'
+import { BADGE_INSTALL_LABEL, BADGE_RESTARTING_LABEL, describeUpdatePhase, INSTALLED_REOPEN_MESSAGE, UPDATE_INCOMPLETE_MESSAGE } from '../updatesContract'
+import { usePlatform } from '../transport/platform'
+import { updateReopens } from './platformCopy'
 import { ProviderLogo } from './providerBrand'
 import retinueTileDark from '../assets/brand/retinue-tile-dark.png'
 import retinueTileLight from '../assets/brand/retinue-tile-light.png'
@@ -125,8 +127,8 @@ function popoverTitle(appVisible: boolean, count: number, appOutcome: UpdateOutc
   return countLabel(count)
 }
 
-function usePopoverAnchor(triggerRef: RefObject<HTMLButtonElement | null>, open: boolean): { top: number; right: number } {
-  const [anchor, setAnchor] = useState({ top: 52, right: 12 })
+function usePopoverAnchor(triggerRef: RefObject<HTMLButtonElement | null>, open: boolean, up = false): CSSProperties {
+  const [anchor, setAnchor] = useState<{ top?: number; right?: number; bottom?: number; left?: number }>(up ? { bottom: 52, left: 8 } : { top: 52, right: 12 })
   useLayoutEffect(() => {
     if (!open) return
     const place = () => {
@@ -134,6 +136,11 @@ function usePopoverAnchor(triggerRef: RefObject<HTMLButtonElement | null>, open:
       if (!node) return
       const rect = node.getBoundingClientRect()
       const hasLayout = rect.width > 0 || rect.height > 0
+      if (up) {
+        const bottom = hasLayout ? Math.max(8, Math.round(window.innerHeight - rect.top + 6)) : 52
+        setAnchor((current) => current.bottom === bottom ? current : { bottom, left: 8 })
+        return
+      }
       const top = hasLayout ? Math.max(8, Math.round(rect.bottom + 6)) : 52
       const right = hasLayout ? Math.max(8, Math.round(window.innerWidth - rect.right)) : 12
       setAnchor((current) => current.top === top && current.right === right ? current : { top, right })
@@ -143,7 +150,7 @@ function usePopoverAnchor(triggerRef: RefObject<HTMLButtonElement | null>, open:
     const observer = typeof ResizeObserver === 'undefined' || !triggerRef.current ? null : new ResizeObserver(place)
     if (triggerRef.current) observer?.observe(triggerRef.current)
     return () => { window.removeEventListener('resize', place); observer?.disconnect() }
-  }, [triggerRef, open])
+  }, [triggerRef, open, up])
   return anchor
 }
 
@@ -166,6 +173,7 @@ function CliUpdatesPopover({
   onOpenUpdates,
   onAppAsk,
   onAppRetry,
+  foot = false,
 }: {
   id: string
   triggerRef: RefObject<HTMLButtonElement | null>
@@ -185,9 +193,10 @@ function CliUpdatesPopover({
   onOpenUpdates?: () => void
   onAppAsk: () => void
   onAppRetry: () => void
+  foot?: boolean
 }) {
   const { ref, close } = useDialogAccessibility(onClose)
-  const anchor = usePopoverAnchor(triggerRef, true)
+  const anchor = usePopoverAnchor(triggerRef, true, foot)
 
   useEffect(() => {
     const onPointerDown = (event: PointerEvent) => {
@@ -209,9 +218,10 @@ function CliUpdatesPopover({
     if (rows.length === 1) onUpdateOne(rows[0]); else onUpdateAll()
   }
   const openAgents = () => { onClose(); onOpenAgents() }
-  const appVisible = appEnabled && (appPhase.phase === 'downloading' || appPhase.phase === 'ready' || appPhase.phase === 'installing' || appPhase.phase === 'error')
+  const appVisible = appEnabled && (appPhase.phase === 'downloading' || appPhase.phase === 'ready' || appPhase.phase === 'installing' || appPhase.phase === 'installed' || appPhase.phase === 'error')
   const canDismiss = updates.length > 0 && !running && !appVisible
   const appLine = describeUpdatePhase(appPhase)
+  const reopens = updateReopens(usePlatform().os)
   const appPercent = appLine.percent
 
   const appSection = appVisible ? <section className="update-app" data-update-app={appPhase.phase} aria-label="Retinue update">
@@ -221,21 +231,22 @@ function CliUpdatesPopover({
         <strong>Retinue</strong>
         <span className="update-app-version">{appPhase.version ?? 'the next version'}</span>
       </div>
-      {appPhase.phase === 'ready' && <button type="button" className="primary-button small update-app-action" data-update-app-action disabled={running} title={running ? 'Wait for the agent updates to finish' : undefined} onClick={onAppAsk}><RotateCw size={13} aria-hidden="true" />Restart to update</button>}
+      {appPhase.phase === 'ready' && <button type="button" className="primary-button small update-app-action" data-update-app-action disabled={running} title={running ? 'Wait for the agent updates to finish' : undefined} onClick={onAppAsk}>{reopens ? <><RotateCw size={13} aria-hidden="true" />Restart to update</> : <><Download size={13} aria-hidden="true" />{BADGE_INSTALL_LABEL}</>}</button>}
       {appPhase.phase === 'error' && <button type="button" className="secondary-button small update-app-action" data-update-app-action onClick={onAppRetry}>Try again</button>}
-      {appPhase.phase === 'installing' && <span className="update-app-state" role="status"><RotateCw size={12} className="update-badge-spin" aria-hidden="true" />Restarting…</span>}
+      {appPhase.phase === 'installing' && <span className="update-app-state" role="status"><RotateCw size={12} className="update-badge-spin" aria-hidden="true" />{reopens ? BADGE_RESTARTING_LABEL : 'Installing…'}</span>}
     </div>
     {appPhase.phase === 'downloading' && <div className="update-app-progress" role="status">
       <span>Downloading update</span>
       <UpdateBar percent={appPercent} className="update-app-bar" />
       {appPercent != null && <small>{appPercent}%</small>}
     </div>}
+    {appPhase.phase === 'installed' && <small className="update-app-note" role="status">{INSTALLED_REOPEN_MESSAGE}</small>}
     {appPhase.phase === 'error' && <small className="update-app-note is-failed">The update did not finish. Retinue is unchanged.</small>}
   </section> : null
 
   const outcomeSection = !appVisible && appOutcome ? <p className={`update-app-outcome${appOutcome.kind === 'incomplete' ? ' is-failed' : ''}`} role="status">{appOutcome.kind === 'updated' ? `Updated to ${appOutcome.to}.` : UPDATE_INCOMPLETE_MESSAGE} {onOpenUpdates && <button type="button" className="cli-updates-settings-link" onClick={() => { onClose(); onOpenUpdates() }}>Details</button>}</p> : null
 
-  return createPortal(<div className="cli-updates-popover-layer" style={{ top: anchor.top, right: anchor.right }}>
+  return createPortal(<div className="cli-updates-popover-layer" style={anchor}>
     <section ref={ref} id={id} className="cli-updates-popover" role="dialog" aria-label="Updates" data-cli-updates-popover tabIndex={-1}>
       <header className="cli-updates-head">
         <strong>{popoverTitle(appVisible, updates.length, appOutcome)}</strong>
@@ -298,7 +309,9 @@ function CliUpdatesPopover({
   </div>, document.body)
 }
 
-export function UpdatePill({ onOpenAgents, onOpenUpdates, appEnabled = true, affected = 0 }: { onOpenAgents: () => void; onOpenUpdates?: () => void; appEnabled?: boolean; affected?: number }) {
+/** `foot` draws it as one quiet icon with a dot, for the sidebar's foot beside the profile: updates never ask from the top bar. */
+export function UpdatePill({ onOpenAgents, onOpenUpdates, appEnabled = true, affected = 0, foot = false }: { foot?: boolean; onOpenAgents: () => void; onOpenUpdates?: () => void; appEnabled?: boolean; affected?: number }) {
+  const reopens = updateReopens(usePlatform().os)
   const [updates, setUpdates] = useState<CliUpdate[]>([])
   const [dismissed, setDismissed] = useState<string | null>(() => readDismissed())
   const [runs, setRuns] = useState<Record<string, RowRun>>({})
@@ -489,12 +502,13 @@ export function UpdatePill({ onOpenAgents, onOpenUpdates, appEnabled = true, aff
 
   const key = updatesKey(updates)
   const showList = updates.length > 0 && (running || key !== dismissed)
-  const appVisible = appEnabled && (appPhase.phase === 'downloading' || appPhase.phase === 'ready' || appPhase.phase === 'installing' || appPhase.phase === 'error')
+  const appVisible = appEnabled && (appPhase.phase === 'downloading' || appPhase.phase === 'ready' || appPhase.phase === 'installing' || appPhase.phase === 'installed' || appPhase.phase === 'error')
   const appPercent = describeUpdatePhase(appPhase).percent
   if (!showList && !finish && !appVisible && !appOutcome) return null
 
   // The finished chip belongs to agent runs only; an app update keeps the pill.
   if (!showList && finish && !appVisible && !appOutcome) {
+    if (foot) return <button type="button" className={`icon-button update-foot${finishFailed ? ' is-failed' : ''}`} data-cli-updates="finished" data-update-pill="finished" aria-label={`${finish} Dismiss`} title={finish} onClick={() => setFinish(null)}>{finishFailed ? <TriangleAlert size={15} aria-hidden="true" /> : <Check size={15} aria-hidden="true" />}<span className="sr-only" role="status">{finish}</span></button>
     return <span className={`cli-updates-finished update-pill is-outcome${finishFailed ? ' is-failed' : ''}${compact ? ' is-compact' : ''}`} role="status" data-cli-updates="finished" data-update-pill="finished" title={finish}>
       {finishFailed ? <TriangleAlert size={13} aria-hidden="true" /> : <Check size={13} aria-hidden="true" />}
       <span className="cli-updates-trigger-label">{finish}</span>
@@ -515,9 +529,9 @@ export function UpdatePill({ onOpenAgents, onOpenUpdates, appEnabled = true, aff
   const activePercent = activeRun?.bytesTotal ? Math.min(100, Math.floor(((activeRun.bytesDone ?? 0) / activeRun.bytesTotal) * 100)) : appPhase.phase === 'downloading' ? appPercent : null
   const logoProviders = showList ? updates.map((update) => update.provider).slice(0, compact ? 2 : 3) : []
   const totalCount = (showList ? updates.length : 0) + (appVisible ? 1 : 0)
-  const appTitle = appVisible ? `Retinue ${appPhase.phase === 'ready' ? `${appPhase.version ?? ''} is ready to restart` : appPhase.phase === 'downloading' ? `update downloading${appPercent != null ? ` ${appPercent}%` : ''}` : appPhase.phase === 'installing' ? 'update installing' : 'update failed'}` : appOutcome ? (appOutcome.kind === 'updated' ? `Updated to ${appOutcome.to}` : UPDATE_INCOMPLETE_MESSAGE) : ''
+  const appTitle = appVisible ? `Retinue ${appPhase.phase === 'ready' ? `${appPhase.version ?? ''} is ready to ${reopens ? 'restart' : 'install'}` : appPhase.phase === 'downloading' ? `update downloading${appPercent != null ? ` ${appPercent}%` : ''}` : appPhase.phase === 'installing' ? 'update installing' : appPhase.phase === 'installed' ? `${appPhase.version ?? 'update'}: ${INSTALLED_REOPEN_MESSAGE}` : 'update failed'}` : appOutcome ? (appOutcome.kind === 'updated' ? `Updated to ${appOutcome.to}` : UPDATE_INCOMPLETE_MESSAGE) : ''
   const title = [appTitle, ...updates.map((update) => `${update.displayName} ${update.installedVersion ?? '?'} → ${update.latestVersion}${blockedReason(update) ? ` (${blockedReason(update)!.toLowerCase()})` : ''}`)].filter(Boolean).join('\n')
-  const label = running || appRunning ? (appPhase.phase === 'installing' ? 'Restarting' : 'Updating') : hasFailed ? 'Update failed' : appOutcome?.kind === 'updated' ? 'Updated' : appOutcome?.kind === 'incomplete' ? 'Update did not finish' : 'Update'
+  const label = running || appRunning ? (appPhase.phase === 'installing' && reopens ? 'Restarting' : 'Updating') : hasFailed ? 'Update failed' : appPhase.phase === 'installed' ? 'Installed' : appOutcome?.kind === 'updated' ? 'Updated' : appOutcome?.kind === 'incomplete' ? 'Update did not finish' : 'Update'
   const fullLabel = [appTitle, ...(showList ? [countLabel(updates.length)] : [])].filter(Boolean).join('. ') || label
   const appMark = appVisible || appOutcome?.kind === 'updated'
   // Below the compact width the marks and the count say it; the words stay in the aria-label.
@@ -529,16 +543,17 @@ export function UpdatePill({ onOpenAgents, onOpenUpdates, appEnabled = true, aff
     <button
       ref={triggerRef}
       type="button"
-      className={`cli-updates-trigger update-pill${compact ? ' is-compact' : ''}${open ? ' is-open' : ''}${running || appRunning ? ' is-running' : ''}${hasFailed ? ' is-failed' : ''}${appOutcome ? ' is-outcome' : ''}`}
+      className={foot ? `icon-button update-foot${open ? ' active' : ''}${hasFailed ? ' is-failed' : ''}` : `cli-updates-trigger update-pill${compact ? ' is-compact' : ''}${open ? ' is-open' : ''}${running || appRunning ? ' is-running' : ''}${hasFailed ? ' is-failed' : ''}${appOutcome ? ' is-outcome' : ''}`}
       data-cli-updates={status}
       data-update-pill={status}
       aria-haspopup="dialog"
       aria-expanded={open}
       aria-controls={open ? popoverId : undefined}
       aria-label={fullLabel}
-      title={title}
+      title={foot ? `${label}\n${title}` : title}
       onClick={() => setOpen((current) => !current)}
     >
+      {foot ? <>{status === 'running' ? <RotateCw size={15} className="update-badge-spin" aria-hidden="true" /> : status === 'updated' ? <Check size={15} aria-hidden="true" /> : <ArrowUp size={15} aria-hidden="true" />}{status !== 'running' && status !== 'updated' && <i className="update-foot-dot" aria-hidden="true" />}</> : <>
       <span className="cli-updates-logos update-pill-marks" aria-hidden="true">
         {(hasFailed || appOutcome?.kind === 'incomplete') && !appMark && <TriangleAlert size={13} className="cli-updates-trigger-alert" />}
         {appMark && (appOutcome?.kind === 'updated' && !appVisible
@@ -550,11 +565,12 @@ export function UpdatePill({ onOpenAgents, onOpenUpdates, appEnabled = true, aff
         ? <><UpdateBar percent={activePercent} className="cli-updates-trigger-bar" /><span className="cli-updates-trigger-percent">{activePercent}%</span></>
         : showLabel && <span className="cli-updates-trigger-label">{label}</span>}
       {totalCount > 0 && <span className="cli-updates-trigger-count update-pill-count" aria-label={`${totalCount} update${totalCount === 1 ? '' : 's'}`}>{totalCount}</span>}
-      <ChevronDown size={12} className="cli-updates-chevron" aria-hidden="true" />
+      <ChevronDown size={12} className="cli-updates-chevron" aria-hidden="true" /></>}
     </button>
     {open && <CliUpdatesPopover
       id={popoverId}
       triggerRef={triggerRef}
+      foot={foot}
       updates={showList ? updates : []}
       runs={runs}
       running={running}

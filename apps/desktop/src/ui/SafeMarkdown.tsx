@@ -1,7 +1,11 @@
-import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react'
+import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { VisualReply, visualFence } from './VisualReply'
 const OpenUiBlock = lazy(() => import('./openui/OpenUiBlock').then((module) => ({ default: module.OpenUiBlock })))
-import { Copy, Github, Paperclip } from 'lucide-react'
+import { Copy, Github, Paperclip, WrapText } from 'lucide-react'
+import { colourCode, isDiffLanguage, languageOf } from './codeColour'
+import { StatusMark } from './TurnPlan'
+import './codeColour.css'
+import './safeMarkdown.css'
 import { ReplyIcon } from './replyIcons'
 import { RichChart } from './RichChart'
 import { RichTable } from './RichTable'
@@ -10,8 +14,10 @@ import { LazyMediaDialog as MediaDialog, LazyMediaPreview as MediaPreview } from
 import { openDocument } from './documentStore'
 import { parseChartSpec, parseDelimited, parseTableSpec, tableFromJson, tableFromMarkdownRows, type DataTable, type Parsed } from './richData'
 
-type InlineToken = { kind: 'text' | 'code' | 'strong' | 'em' | 'link' | 'file' | 'mark' | 'icon'; text: string; url?: string }
-export type MarkdownBlock = { kind: 'paragraph' | 'heading' | 'quote' | 'code' | 'list' | 'table' | 'literal' | 'image' | 'rule'; text?: string; src?: string; level?: number; language?: string; rows?: string[][]; ordered?: boolean; items?: Array<{ depth: number; text: string }> }
+type InlineToken = { kind: 'text' | 'code' | 'strong' | 'em' | 'del' | 'link' | 'file' | 'mark' | 'icon'; text: string; url?: string }
+/** One list line. `depth` is 0 to 2; `number` is the first figure the author wrote, so a list a paragraph splits goes on counting. */
+export type MarkdownItem = { depth: number; text: string; ordered?: boolean; number?: number; task?: 'open' | 'done' }
+export type MarkdownBlock = { kind: 'paragraph' | 'heading' | 'quote' | 'code' | 'list' | 'table' | 'literal' | 'image' | 'rule'; text?: string; src?: string; level?: number; language?: string; rows?: string[][]; ordered?: boolean; start?: number; items?: MarkdownItem[] }
 
 function safeHttpUrl(value: string) {
   try {
@@ -22,7 +28,7 @@ function safeHttpUrl(value: string) {
 
 export function tokenizeInlineMarkdown(text: string): InlineToken[] {
   const tokens: InlineToken[] = []
-  const pattern = /(`[^`\n]+`|==[^=\n]+==|:lucide-[a-z0-9-]+:|\*\*[^*\n]+\*\*|\*[^*\n]+\*|(?<![\p{L}\p{N}_])_[^_\n]+_(?![\p{L}\p{N}_])|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|\[[^\]\n]+\]\((?!https?:\/\/)[^\s)]+\)|https?:\/\/[^\s<>"']+)/giu
+  const pattern = /(`[^`\n]+`|==[^=\n]+==|~~[^~\n]+~~|:lucide-[a-z0-9-]+:|\*\*[^*\n]+\*\*|\*[^*\n]+\*|(?<![\p{L}\p{N}_])_[^_\n]+_(?![\p{L}\p{N}_])|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|\[[^\]\n]+\]\((?!https?:\/\/)[^\s)]+\)|https?:\/\/[^\s<>"']+)/giu
   let cursor = 0
   for (const match of text.matchAll(pattern)) {
     const index = match.index ?? 0
@@ -30,6 +36,7 @@ export function tokenizeInlineMarkdown(text: string): InlineToken[] {
     const value = match[0]
     if (value.startsWith('`')) tokens.push({ kind: 'code', text: value.slice(1, -1) })
     else if (value.startsWith('==')) tokens.push({ kind: 'mark', text: value.slice(2, -2) })
+    else if (value.startsWith('~~')) tokens.push({ kind: 'del', text: value.slice(2, -2) })
     else if (value.startsWith(':lucide-')) tokens.push({ kind: 'icon', text: value.slice(8, -1) })
     else if (value.startsWith('**') || value.startsWith('__')) tokens.push({ kind: 'strong', text: value.slice(2, -2) })
     else if (value.startsWith('*') || value.startsWith('_')) tokens.push({ kind: 'em', text: value.slice(1, -1) })
@@ -74,6 +81,43 @@ function cells(line: string) { return line.trim().replace(/^\||\|$/g, '').split(
 /** A thematic break: three or more `-`, `*` or `_`, optionally spaced. */
 const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/
 
+const LIST_LINE = /^(\s*)(?:[-*+]|(\d{1,9})[.)]) +(.*)$/
+const indentOf = (space: string) => space.replace(/\t/g, '    ').length
+/** Lists nest three deep; anything deeper stays on the third level. */
+const MAX_DEPTH = 2
+
+/** The list that starts at `from`: its items with their depth, and the line after it. Blank lines and indented text stay inside it. */
+function parseList(lines: string[], from: number): { items: MarkdownItem[]; next: number } {
+  const items: MarkdownItem[] = []
+  const levels: number[] = []
+  let index = from
+  while (index < lines.length) {
+    let at = index
+    while (at < lines.length && !(lines[at] ?? '').trim()) at += 1
+    const line = lines[at] ?? ''
+    const gap = at > index
+    const match = RULE.test(line) ? null : LIST_LINE.exec(line)
+    const last = items[items.length - 1]
+    if (!match) {
+      // Indented text belongs to the item above it; an indented code block is a block of its own.
+      if (!last || !line.trim() || !/^(?: {2,}|\t)/.test(line) || /^\s*(?:```|\|)/.test(line)) break
+      last.text += (gap ? '\n\n' : '\n') + line.trim()
+      index = at + 1
+      continue
+    }
+    const indent = indentOf(match[1]!)
+    const ordered = match[2] !== undefined
+    while (levels.length > 1 && indent < levels[levels.length - 1]!) levels.pop()
+    if (!levels.length || indent >= levels[levels.length - 1]! + 2) levels.push(indent)
+    const depth = Math.min(MAX_DEPTH, levels.length - 1)
+    if (items.length && depth === 0 && !!items[0]!.ordered !== ordered) break
+    const task = /^\[([ xX])\]\s+(?=\S)/.exec(match[3]!)
+    items.push({ depth, text: task ? match[3]!.slice(task[0].length) : match[3]!, ...(ordered ? { ordered, number: Number(match[2]) } : {}), ...(task ? { task: task[1] === ' ' ? 'open' as const : 'done' as const } : {}) })
+    index = at + 1
+  }
+  return { items, next: index }
+}
+
 export function parseMarkdownBlocks(source: string): MarkdownBlock[] {
   const lines = source.replace(/\r\n?/g, '\n').split('\n')
   const blocks: MarkdownBlock[] = []
@@ -81,14 +125,15 @@ export function parseMarkdownBlocks(source: string): MarkdownBlock[] {
   while (index < lines.length) {
     const line = lines[index] ?? ''
     if (!line.trim()) { index += 1; continue }
-    const fence = /^```([^`]*)$/.exec(line)
+    const fence = /^(\s*)```([^`]*)$/.exec(line)
     if (fence) {
       const code: string[] = []
+      const inset = new RegExp(`^\\s{0,${fence[1]!.length}}`)
       index += 1
-      while (index < lines.length && !/^```\s*$/.test(lines[index] ?? '')) code.push(lines[index++] ?? '')
+      while (index < lines.length && !/^\s*```\s*$/.test(lines[index] ?? '')) code.push((lines[index++] ?? '').replace(inset, ''))
       if (index < lines.length) {
         index += 1
-        blocks.push({ kind: 'code', text: code.join('\n'), language: fence[1]?.trim() ?? '' })
+        blocks.push({ kind: 'code', text: code.join('\n'), language: fence[2]?.trim() ?? '' })
       } else blocks.push({ kind: 'literal', text: [line, ...code].join('\n') })
       continue
     }
@@ -110,31 +155,60 @@ export function parseMarkdownBlocks(source: string): MarkdownBlock[] {
       blocks.push({ kind: 'quote', text: quote.join('\n') })
       continue
     }
-    if (/^\s*([-*+] |\d+\. )/.test(line)) {
-      const items: Array<{ depth: number; text: string }> = []
-      const ordered = /^\s*\d+\. /.test(line)
-      while (index < lines.length && /^\s*([-*+] |\d+\. )/.test(lines[index] ?? '')) {
-        const current = lines[index++] ?? ''
-        const depth = Math.min(1, Math.floor((current.match(/^\s*/)?.[0].length ?? 0) / 2))
-        items.push({ depth, text: current.replace(/^\s*(?:[-*+] |\d+\. )/, '') })
-      }
-      blocks.push({ kind: 'list', ordered, items })
+    if (LIST_LINE.test(line)) {
+      const { items, next } = parseList(lines, index)
+      const first = items[0]!
+      blocks.push({ kind: 'list', ordered: !!first.ordered, items, ...(first.ordered ? { start: first.number } : {}) })
+      index = next
       continue
     }
     const paragraph = [line]
     index += 1
-    while (index < lines.length && (lines[index] ?? '').trim() && !/^(?:#{1,6}\s|```|>\s?|\s*[-*+] |\s*\d+\. )/.test(lines[index] ?? '') && !RULE.test(lines[index] ?? '') && !(lines[index] ?? '').startsWith('|') ) paragraph.push(lines[index++] ?? '')
+    while (index < lines.length && (lines[index] ?? '').trim() && !/^(?:#{1,6}\s|\s*```|>\s?|\s*[-*+] |\s*\d+[.)] )/.test(lines[index] ?? '') && !RULE.test(lines[index] ?? '') && !(lines[index] ?? '').startsWith('|') ) paragraph.push(lines[index++] ?? '')
     blocks.push({ kind: 'paragraph', text: paragraph.join('\n') })
   }
   return blocks
 }
 
+const DIFF_ROW = (line: string) => line.startsWith('+++') || line.startsWith('---') || line.startsWith('diff ') || line.startsWith('index ') ? 'meta' : line.startsWith('@@') ? 'hunk' : line.startsWith('+') ? 'added' : line.startsWith('-') ? 'removed' : ''
+
+/** Code with its colours: a diff by line, a known language by token, everything else as it came. */
+function ColouredCode({ language, code }: { language: string; code: string }) {
+  const tokens = useMemo(() => isDiffLanguage(language) ? null : colourCode(code, languageOf(language)), [language, code])
+  if (!tokens) return <code className="code-rows">{code.split('\n').map((line, index) => <span key={index} className={`code-row ${DIFF_ROW(line)}`}>{line}{'\n'}</span>)}</code>
+  return <code>{tokens.map((token, index) => token.kind ? <span key={index} className={`code-${token.kind}`}>{token.text}</span> : token.text)}</code>
+}
+
 function CodeBlock({ language, code }: { language: string; code: string }) {
   const [copied, setCopied] = useState(false)
+  const [wrap, setWrap] = useState(false)
+  const [wide, setWide] = useState(false)
+  const [more, setMore] = useState(false)
+  const pre = useRef<HTMLPreElement>(null)
   const copy = async () => {
-    try { await navigator.clipboard.writeText(code); setCopied(true); window.setTimeout(() => setCopied(false), 1200) } catch { setCopied(false) }
+    try { await navigator.clipboard.writeText(code); setCopied(true) } catch { setCopied(false) }
   }
-  return <div className="message-code"><div className="message-code-header"><span>{language || 'Code'}</span><button type="button" onClick={() => void copy()} aria-label="Copy code"><Copy size={13} />{copied ? 'Copied' : 'Copy'}</button></div><pre><code>{code}</code></pre></div>
+  useEffect(() => { if (!copied) return; const timer = window.setTimeout(() => setCopied(false), 1200); return () => window.clearTimeout(timer) }, [copied])
+  const measure = () => {
+    const box = pre.current
+    if (!box) return
+    setMore(box.scrollWidth - box.clientWidth - box.scrollLeft > 1)
+    if (!wrap) setWide(box.scrollWidth > box.clientWidth + 1)
+  }
+  useLayoutEffect(() => {
+    measure()
+    if (typeof ResizeObserver === 'undefined' || !pre.current) return
+    const observer = new ResizeObserver(measure)
+    observer.observe(pre.current)
+    return () => observer.disconnect()
+  }, [code, wrap])
+  return <div className="message-code" data-more={more || undefined} data-wrap={wrap || undefined}>
+    <div className="message-code-header"><span>{language || 'Code'}</span><span className="message-code-tools">
+      {(wide || wrap) && <button type="button" aria-pressed={wrap} title="Wrap long lines" onClick={() => setWrap(!wrap)}><WrapText size={13} aria-hidden="true" />Wrap</button>}
+      <button type="button" onClick={() => void copy()} aria-label="Copy code"><Copy size={13} />{copied ? 'Copied' : 'Copy'}</button>
+    </span></div>
+    <pre ref={pre} dir="ltr" onScroll={measure}><ColouredCode language={language} code={code} /></pre>
+  </div>
 }
 
 function RawNote({ children }: { children: string }) { return <p className="rich-invalid" role="note">{children}</p> }
@@ -219,10 +293,17 @@ function SafeLink({ url, text, onOpenLink }: { url: string; text: string; onOpen
   >{repository ? <><Github size={13} aria-hidden="true" /><span>GitHub · {repository}</span></> : text}</a>
 }
 
+/** The side a list or quote starts from: its first letter's. Its lines set their own direction, which `dir="auto"` on the frame would not see. */
+function directionOf(text: string): 'rtl' | undefined {
+  const letter = /\p{L}/u.exec(text)?.[0]
+  return letter && /[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u.test(letter) ? 'rtl' : undefined
+}
+
 export function SafeMarkdown({ text, onOpenLink }: { text: string; onOpenLink: (url: string) => void }) {
   const inline = (value: string, keyPrefix: string): ReactNode => tokenizeInlineMarkdown(value).map((token, index) => {
     const key = `${keyPrefix}-${index}`
-    if (token.kind === 'code') return <code key={key}>{token.text}</code>
+    if (token.kind === 'del') return <del key={key}>{inline(token.text, key)}</del>
+    if (token.kind === 'code') return <code key={key} dir="ltr">{token.text}</code>
     if (token.kind === 'mark') return <mark key={key} className="reply-mark">{inline(token.text, key)}</mark>
     if (token.kind === 'icon') return <ReplyIcon key={key} name={token.text} />
     if (token.kind === 'strong') return <strong key={key}>{inline(token.text, key)}</strong>
@@ -231,27 +312,46 @@ export function SafeMarkdown({ text, onOpenLink }: { text: string; onOpenLink: (
     if (token.kind === 'file') return <FileLink key={key} path={token.url!} text={token.text} />
     return <span key={key}>{token.text}</span>
   })
+  const list = (items: MarkdownItem[], key: string, depth: number, start?: number): ReactNode => {
+    const groups: ReactNode[] = []
+    let index = 0
+    while (index < items.length) {
+      const first = items[index]!
+      const ordered = !!first.ordered
+      const Tag = ordered ? 'ol' : 'ul'
+      const from = index === 0 && start !== undefined ? start : first.number
+      const rows: ReactNode[] = []
+      while (index < items.length && !!items[index]!.ordered === ordered) {
+        const item = items[index]!
+        const itemKey = `${key}-${index}`
+        index += 1
+        const inner: MarkdownItem[] = []
+        while (index < items.length && items[index]!.depth > depth) inner.push(items[index++]!)
+        rows.push(<li key={itemKey} dir="auto" className={item.task ? 'task' : undefined}>{item.task && <><StatusMark status={item.task === 'done' ? 'completed' : 'pending'} /><span className="sr-only">{item.task === 'done' ? 'Done: ' : 'To do: '}</span></>}{inline(item.text, itemKey)}{inner.length > 0 && list(inner, itemKey, depth + 1)}</li>)
+      }
+      groups.push(<Tag key={`${key}-list-${groups.length}`} dir={directionOf(first.text)} {...(ordered && from !== undefined && from !== 1 ? { start: from } : {})}>{rows}</Tag>)
+    }
+    return <>{groups}</>
+  }
   return <div className="safe-markdown">{parseMarkdownBlocks(text).map((block, index) => {
     const key = `block-${index}`
-    if (block.kind === 'literal') return <p key={key} className="markdown-literal">{block.text}</p>
+    if (block.kind === 'literal') return <p key={key} dir="auto" className="markdown-literal">{block.text}</p>
     if (block.kind === 'code') return <FencedBlock key={key} language={block.language ?? ''} code={block.text ?? ''} />
     if (block.kind === 'image') return <MarkdownImage key={key} alt={block.text ?? ''} src={block.src ?? ''} onOpenLink={onOpenLink} />
-    if (block.kind === 'heading') { const content = inline(block.text ?? '', key); return block.level === 1 ? <h2 key={key}>{content}</h2> : block.level === 2 ? <h3 key={key}>{content}</h3> : block.level === 3 ? <h4 key={key}>{content}</h4> : <h5 key={key}>{content}</h5> }
+    if (block.kind === 'heading') { const content = inline(block.text ?? '', key); return block.level === 1 ? <h2 key={key} dir="auto">{content}</h2> : block.level === 2 ? <h3 key={key} dir="auto">{content}</h3> : block.level === 3 ? <h4 key={key} dir="auto">{content}</h4> : <h5 key={key} dir="auto">{content}</h5> }
     if (block.kind === 'rule') return <hr key={key} />
-    if (block.kind === 'quote') return <blockquote key={key}>{(block.text ?? '').split('\n').map((line, lineIndex) => <p key={`${key}-${lineIndex}`}>{inline(line, `${key}-${lineIndex}`)}</p>)}</blockquote>
-    if (block.kind === 'list') {
-      const Tag = block.ordered ? 'ol' : 'ul'
-      return <Tag key={key}>{(block.items ?? []).map((item, itemIndex) => <li key={`${key}-${itemIndex}`} className={item.depth ? 'nested' : undefined}>{inline(item.text, `${key}-${itemIndex}`)}</li>)}</Tag>
-    }
+    if (block.kind === 'quote') return <blockquote key={key} dir={directionOf(block.text ?? '')}>{(block.text ?? '').split('\n').map((line, lineIndex) => <p key={`${key}-${lineIndex}`} dir="auto">{inline(line, `${key}-${lineIndex}`)}</p>)}</blockquote>
+    if (block.kind === 'list') return <Fragment key={key}>{list(block.items ?? [], key, 0, block.start)}</Fragment>
     if (block.kind === 'table') return <MarkdownTable key={key} rows={block.rows ?? []} renderCell={(cell, cellKey) => inline(cell, `${key}-${cellKey}`)} />
-    return <p key={key}>{inline(block.text ?? '', key)}</p>
+    return <p key={key} dir="auto">{inline(block.text ?? '', key)}</p>
   })}</div>
 }
 
 /** Inline-only Markdown for mixed text such as a chat message with @mentions. */
 export function SafeMarkdownInline({ text, onOpenLink }: { text: string; onOpenLink: (url: string) => void }): ReactNode {
   return <>{tokenizeInlineMarkdown(text).map((token, index) => {
-    if (token.kind === 'code') return <code key={index}>{token.text}</code>
+    if (token.kind === 'del') return <del key={index}><SafeMarkdownInline text={token.text} onOpenLink={onOpenLink} /></del>
+    if (token.kind === 'code') return <code key={index} dir="ltr">{token.text}</code>
     if (token.kind === 'mark') return <mark key={index} className="reply-mark"><SafeMarkdownInline text={token.text} onOpenLink={onOpenLink} /></mark>
     if (token.kind === 'icon') return <ReplyIcon key={index} name={token.text} />
     if (token.kind === 'strong') return <strong key={index}><SafeMarkdownInline text={token.text} onOpenLink={onOpenLink} /></strong>

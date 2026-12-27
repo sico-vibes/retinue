@@ -52,7 +52,7 @@ export function useTasks(active: boolean, connected: boolean) {
         const patch = (event.payload as { task?: Partial<BoardTask> } | undefined)?.task
         if (patch?.id) {
           if (!knownIds.current.has(patch.id)) { void load(); return }
-          setTasks((current) => current.map((item) => item.id === patch.id && (patch.version ?? 0) >= item.version ? { ...item, ...patch } as BoardTask : item))
+          setTasks((current) => current.map((item) => item.id === patch.id && (patch.version ?? 0) >= item.version ? { ...item, heldReason: null, heldUntil: null, ...patch } as BoardTask : item))
         } else void load()
       }
     }).then((unlisten) => { if (cancelled) unlisten(); else off = unlisten })

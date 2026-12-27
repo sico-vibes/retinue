@@ -8,6 +8,7 @@
 // The page never holds a token: the cookie is HttpOnly and the link's credential is read from the URL
 // fragment once, sent once, and removed from the address bar before anything else runs.
 import type { DaemonEvent, JsonRecord } from '../types'
+import { callLimit, HEARTBEAT_EVENT, watchForSilence } from '../eventsHeartbeat'
 
 export const PROTOCOL_VERSION = 1
 export type WebConnectionStatus = 'connecting' | 'online' | 'reconnecting' | 'offline' | 'signed_out'
@@ -72,7 +73,7 @@ export async function rpc<T>(method: string, params: JsonRecord = {}): Promise<T
   const id = `web-${Date.now().toString(36)}-${(nextId += 1)}`
   let response: Response
   try {
-    response = await fetch('/v1/rpc', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ v: PROTOCOL_VERSION, id, method, params }) })
+    response = await fetch('/v1/rpc', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ v: PROTOCOL_VERSION, id, method, params }), signal: callLimit() })
   } catch {
     throw new WebRpcError('unavailable', 'Retinue is not reachable. Is the desktop app still running?')
   }
@@ -101,17 +102,8 @@ export function openEvents(handlers: { onEvent: (event: DaemonEvent) => void; on
     const url = `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/v1/events`
     const next = new WebSocket(url)
     socket = next
-    next.onopen = () => { attempt = 0; next.send(JSON.stringify({ v: PROTOCOL_VERSION, afterSequence: after })); handlers.onStatus('online') }
-    next.onmessage = (message) => {
-      let event: DaemonEvent
-      try { event = JSON.parse(String(message.data)) as DaemonEvent } catch { return }
-      if (event.type === 'replay.gap') { handlers.onResync(); handlers.onEvent(event); return }
-      // Lane W (28 November 2026): a live terminal frame carries the current global sequence, not its
-      // own; resuming from it would skip persisted events. It is delivered and leaves `after` alone.
-      if (event.live !== true && typeof event.sequence === 'number' && event.sequence > after) after = event.sequence
-      handlers.onEvent(event)
-    }
-    next.onclose = () => {
+    const closed = () => {
+      silence.stop()
       if (socket !== next || stopped) return
       socket = null
       // A refused upgrade looks like a close: ask whether the session ended before retrying.
@@ -123,6 +115,22 @@ export function openEvents(handlers: { onEvent: (event: DaemonEvent) => void; on
         timer = setTimeout(connect, Math.min(15_000, 500 * 2 ** Math.min(attempt, 5)))
       })
     }
+    // A dead connection may take minutes to close, so its end is not waited for.
+    const silence = watchForSilence(() => { closed(); next.close() })
+    next.onopen = () => { attempt = 0; next.send(JSON.stringify({ v: PROTOCOL_VERSION, afterSequence: after })); handlers.onStatus('online') }
+    next.onmessage = (message) => {
+      let event: DaemonEvent
+      try { event = JSON.parse(String(message.data)) as DaemonEvent } catch { return }
+      if (socket !== next) return
+      silence.heard(event.type)
+      if (event.type === HEARTBEAT_EVENT) return
+      if (event.type === 'replay.gap') { handlers.onResync(); handlers.onEvent(event); return }
+      // Lane W (28 November 2026): a live terminal frame carries the current global sequence, not its
+      // own; resuming from it would skip persisted events. It is delivered and leaves `after` alone.
+      if (event.live !== true && typeof event.sequence === 'number' && event.sequence > after) after = event.sequence
+      handlers.onEvent(event)
+    }
+    next.onclose = closed
   }
   connect()
   return () => { stopped = true; if (timer) clearTimeout(timer); socket?.close(); socket = null }

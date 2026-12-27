@@ -1,7 +1,8 @@
-// The strip at the top of a conversation after a turn changed files: what
-// changed, by how much, and an Undo for each file (the daemon reverses that
-// turn's saved diff). A second line appears when the context is nearly full.
-import { useState } from 'react'
+// The strip under the header after a turn changed files: what changed, by how
+// much, and an Undo for each file (the daemon reverses that turn's saved diff).
+// It stands in for the review card under the reply, so it shows only once that
+// card has scrolled away. `ContextTip` says when the context is nearly full.
+import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronUp, FileText, X } from 'lucide-react'
 import type { JsonRecord, Session } from '../types'
 import { newestFirst, reviewFiles, type ReviewFile } from './ChangeReview'
@@ -31,24 +32,48 @@ export function lastTurnChanges(session: Session | null): JsonRecord[] {
   return [...byPath.values()]
 }
 
-export function ChangeBanner({ session, dismissed, onDiff, onUndo, onDismiss, onNewConversation }: {
+/** The review card under the reply says the same thing, so the strip waits until that card has left the view. */
+function useReviewCardInView(root: HTMLElement | null, key: string): boolean {
+  const [inView, setInView] = useState(true)
+  const seen = useRef(key)
+  useEffect(() => {
+    if (seen.current !== key) seen.current = key
+    const frame = root?.closest('.conversation-pane')
+    const list = frame?.querySelector('.message-list')
+    if (!list || typeof IntersectionObserver === 'undefined') { setInView(false); return }
+    let card: Element | null = null
+    const watch = new IntersectionObserver((entries) => setInView(entries.at(-1)?.isIntersecting === true), { root: list })
+    const find = () => {
+      const cards = list.querySelectorAll('.change-review')
+      const next = cards.length ? cards[cards.length - 1]! : null
+      if (next === card) return
+      if (card) watch.unobserve(card)
+      card = next
+      if (card) watch.observe(card); else setInView(false)
+    }
+    find()
+    const rows = new MutationObserver(find)
+    rows.observe(list, { childList: true, subtree: true })
+    return () => { watch.disconnect(); rows.disconnect() }
+  }, [root, key])
+  return inView
+}
+
+export function ChangeBanner({ session, dismissed, onDiff, onUndo, onDismiss }: {
   session: Session | null
   dismissed: readonly string[]
   onDiff: (path: string, diff: string) => void
   /** Asks before reversing these edits, newest first. */
   onUndo: (edits: JsonRecord[], label: string) => void
   onDismiss: (ids: string[]) => void
-  onNewConversation?: () => void
 }) {
   const [open, setOpen] = useState(false)
+  const [root, setRoot] = useState<HTMLElement | null>(null)
   // One row per file with its edits summed, the same grouping as the review card under the reply (29 November 2026).
   const edits = lastTurnEdits(session)
   const files = reviewFiles(edits, dismissed, session?.projectPath)
-  const used = typeof session?.contextUsed === 'number' ? session.contextUsed : 0
-  const size = typeof session?.contextSize === 'number' ? session.contextSize : 0
-  const percent = size > 0 ? Math.round((used / size) * 100) : 0
-  const contextTip = percent >= CONTEXT_TIP_PERCENT && !LIVE.includes(String(session?.state ?? ''))
-  if (!files.length && !contextTip) return null
+  const cardInView = useReviewCardInView(root, `${session?.id}:${files.map((file) => file.path).join()}`)
+  if (!files.length) return null
   const totals = files.reduce<{ added: number; removed: number }>((sum, file) => ({ added: sum.added + file.added, removed: sum.removed + file.removed }), { added: 0, removed: 0 })
   const first = files[0]
   const row = (file: ReviewFile) => {
@@ -59,8 +84,8 @@ export function ChangeBanner({ session, dismissed, onDiff, onUndo, onDismiss, on
       <span className="change-banner-counts"><em>+{file.added}</em> <i>−{file.removed}</i></span>
     </li>
   }
-  return <section className="change-banner" aria-label="Latest changes">
-    {files.length > 0 && <div className="change-banner-main">
+  return <section ref={setRoot} className="change-strip" aria-label="Latest changes" hidden={cardInView}>
+    {!cardInView && <div className="change-banner-main">
       {files.length === 1
         ? <ul className="change-banner-list single">{row(first)}</ul>
         : <div className="change-banner-summary">
@@ -69,7 +94,16 @@ export function ChangeBanner({ session, dismissed, onDiff, onUndo, onDismiss, on
         </div>}
       <button type="button" className="change-banner-close" aria-label="Hide these changes" title="Hide" onClick={() => onDismiss(files.flatMap((file) => file.edits.map((item) => String(item.id))))}><X size={13} /></button>
     </div>}
-    {files.length > 1 && open && <ul className="change-banner-list">{files.map(row)}</ul>}
-    {contextTip && <p className="change-banner-tip">This conversation's context is {percent}% full. A new conversation keeps replies fast and lighter on your usage.{onNewConversation && <> <button type="button" className="change-banner-link" onClick={onNewConversation}>New conversation</button></>}</p>}
+    {!cardInView && files.length > 1 && open && <ul className="change-banner-list">{files.map(row)}</ul>}
   </section>
+}
+
+/** One quiet line when the open conversation's context is nearly full. */
+export function ContextTip({ session, onNewConversation }: { session: Session | null; onNewConversation?: () => void }) {
+  const used = typeof session?.contextUsed === 'number' ? session.contextUsed : 0
+  const size = typeof session?.contextSize === 'number' ? session.contextSize : 0
+  const percent = size > 0 ? Math.round((used / size) * 100) : 0
+  const contextTip = percent >= CONTEXT_TIP_PERCENT && !LIVE.includes(String(session?.state ?? ''))
+  if (!contextTip) return null
+  return <p className="change-banner-tip">This conversation's context is {percent}% full. A new conversation keeps replies fast and lighter on your usage.{onNewConversation && <> <button type="button" className="change-banner-link" onClick={onNewConversation}>New conversation</button></>}</p>
 }

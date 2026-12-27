@@ -9,7 +9,7 @@ import { agentColorHex } from './agentColor'
 import { announceMembersChanged } from './projectMembers'
 import { asPhoto } from '../blob/photos'
 import type { Agent, JsonRecord, PermissionRequest, Project, Runtime } from '../types'
-import { parseModelCatalog } from '../executionContract'
+import { parseModelCatalog, rpcFailure } from '../executionContract'
 import { useCachedRpc } from './catalogCache'
 import { HiddenModelsNotice } from './HiddenModelsNotice'
 import { modelsForPicker, modelVisibilityLabel, useModelVisibility } from './modelVisibility'
@@ -90,8 +90,10 @@ export function proposalEdits(original: JsonRecord, edited: JsonRecord): JsonRec
   return Object.keys(changes).length ? changes : undefined
 }
 
-export function ProposalCard({ request, managerName = 'The CEO', projects, runtimes = [], agents = [], siblings = [], onDecided, onError }: {
+export function ProposalCard({ request, managerName = 'The CEO', projects, runtimes = [], agents = [], siblings = [], onReviewChanges, onDecided, onError }: {
   request: PermissionRequest
+  /** Opens the changes a merge would bring, before it is decided. */
+  onReviewChanges?: (sessionId: string) => void
   /** The owner's employees, for the merge card's portrait of who did the task. */
   agents?: readonly Agent[]
   /** Other waiting proposals in the same group: hire candidates for Hire all, or the tasks of one batch for Approve all. */
@@ -169,10 +171,24 @@ export function ProposalCard({ request, managerName = 'The CEO', projects, runti
       const raw = reason instanceof Error ? reason.message : typeof reason === 'string' ? reason : ''
       const message = /model is not available in this runtime catalog/i.test(raw)
         ? 'This model is not available for the selected coding agent. Edit the proposal and choose an available model.'
+        // A refused merge says what is in the way (another branch, unsaved work, a conflict): the owner needs those words.
+        : merging && raw ? rpcFailure(reason).message
         : raw ? friendlyErrorText(raw) : 'Could not complete this proposal. Check your connection and try again.'
       setDecisionError(message)
       onError?.(message)
     } finally { setBusy(false) }
+  }
+  // Git could not join the two sides. The employee that did the work knows its own changes, so it brings
+  // the base in and resolves; this card stays for the owner's next approval.
+  const conflicted = merging && !!decisionError && /could not be merged cleanly/i.test(decisionError) && !!text(draft.conversation)
+  const [asked, setAsked] = useState(false)
+  const askToResolve = async () => {
+    setBusy(true)
+    try {
+      await rpc('session.prompt', { sessionId: text(draft.conversation), text: `Your branch ${text(draft.branch)} can no longer be merged cleanly into ${text(draft.baseBranch)}. In your own copy of the project, merge ${text(draft.baseBranch)} into your branch and resolve each conflict so that the work of both sides is kept. Run the checks that cover the files you changed. Then tell me which files conflicted and what you chose. Do not push, and leave the project's own folder alone.` })
+      setAsked(true)
+      setDecisionError(null)
+    } catch (reason) { setDecisionError(friendlyErrorText(reason instanceof Error ? reason.message : String(reason))) } finally { setBusy(false) }
   }
   const hireAll = async () => {
     setBusy(true)
@@ -357,9 +373,12 @@ export function ProposalCard({ request, managerName = 'The CEO', projects, runti
     </div>
     <footer className="proposal-actions">
       {decisionError && <p className="proposal-error" role="alert">{decisionError}</p>}
+      {asked && <small className="proposal-hint" role="status">{text(draft.botName) || 'The employee'} is resolving the conflict. Merge again when it is done.</small>}
+      {conflicted && <button type="button" className="secondary-button small" disabled={busy} onClick={() => void askToResolve()}>Ask {text(draft.botName) || 'the employee'} to resolve it</button>}
       {needsFolder && <small className="proposal-hint">Choose where the new folder goes, then approve.</small>}
       {needsGroupProject && <small className="proposal-hint">Choose the project the group works in, then approve.</small>}
       {merging && <AutoMergeSwitch repo={text(draft.repo)} />}
+      {merging && onReviewChanges && text(draft.conversation) && <button type="button" className="secondary-button small" disabled={busy} onClick={() => onReviewChanges(text(draft.conversation))}>Review changes</button>}
       {merging && <button type="button" className="ghost-button small" disabled={busy} onClick={() => void decide('reject', true)}>Discard</button>}
       <button type="button" className="ghost-button small" disabled={busy} onClick={() => void decide('reject')}>{merging ? 'Keep branch' : hiring ? 'Skip' : 'Reject'}</button>
       {hiring && hireGroup.length > 0 && <button type="button" className="secondary-button small" disabled={busy} onClick={() => void hireAll()}>Hire all {hireGroup.length + 1}</button>}

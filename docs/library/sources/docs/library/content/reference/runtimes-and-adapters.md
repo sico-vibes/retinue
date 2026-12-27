@@ -1,7 +1,7 @@
 # Runtimes and adapters
 
 > **What this is:** how Retinue finds Claude Code, Codex and OpenCode, how each adapter talks to its CLI, and which execution options each provider supports.
-> **Status:** current; capability facts are from `docs/reference/runtime-capabilities.md` (CLI builds observed 2–13 October 2026) and the adapter sources. Models and authentication are host-dependent.
+> **Status:** written from the capability facts in `docs/reference/runtime-capabilities.md` (CLI builds observed 2 to 13 October 2026) and the adapter sources. The steering support (Codex, Claude Code and OpenCode, `crates/retinue-daemon/src/exec_rules.rs`) was checked on 24 December 2026; the adapters and the Windows discovery were not re-checked. Models and authentication depend on the host.
 > **Last updated:** 2026-10-19
 
 ## Purpose
@@ -63,7 +63,7 @@ The catalog is cached per runtime and profile for 60 seconds; `refresh:true` byp
 
 ## Shared execution options
 
-Every session builds an `ExecOptions` from the bot, then overlays a per-conversation lock when one exists (`crates/retinue-daemon/src/main.rs:1459-1479`):
+Every session builds an `ExecOptions` from the employee, then overlays a per-conversation lock when one exists (`crates/retinue-daemon/src/main.rs:1459-1479`):
 
 - approval mode, model, thinking/effort and service tier;
 - plan mode;

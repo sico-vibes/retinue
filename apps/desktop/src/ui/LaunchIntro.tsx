@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Agent, Runtime } from '../types'
 import { type LaunchCheck } from './launchChecks'
-import { ProviderLogo } from './providerBrand'
+import { ProviderLogo, providerBrand } from './providerBrand'
 import { MetallicMark } from './MetallicMark'
 import { useLegacyPixel } from '../blob/retinue'
+import { scrollMotion, useReducedMotion } from './reducedMotion'
 
 type Phase = 'scanning' | 'greeting' | 'ready'
 /**
@@ -12,6 +13,8 @@ type Phase = 'scanning' | 'greeting' | 'ready'
  * soon as the checks finish; this replaces the 2-second hold of 15 November.
  */
 export const LAUNCH_HOLD_MS = 300
+/** Everything settled this soon after the window opened: the app crosses over at once, with nothing staged. */
+export const FAST_START_MS = 400
 
 /**
  * Startup checks. The mark breathes while Retinue looks for coding agents,
@@ -22,10 +25,11 @@ export function LaunchIntro({ checks, runtimes, agent: _agent = null, onComplete
   checks: LaunchCheck[]; runtimes: Runtime[]; agent?: Agent | null; onComplete: () => void; onRetry: () => void; onContinueOffline: () => void; serviceDown: boolean; autoComplete?: boolean
 }) {
   const completed = useRef(false)
+  const openedAt = useRef(performance.now())
   const onCompleteRef = useRef(onComplete)
   const completionTimer = useRef<number | null>(null)
   const finished = checks.length > 0 && checks.every((check) => check.state !== 'running')
-  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const still = useReducedMotion()
   const [phase, setPhase] = useState<Phase>('scanning')
   const retinue = useLegacyPixel()
   useEffect(() => { onCompleteRef.current = onComplete }, [onComplete])
@@ -38,13 +42,13 @@ export function LaunchIntro({ checks, runtimes, agent: _agent = null, onComplete
 
   useEffect(() => {
     if (!finished || serviceDown) { setPhase('scanning'); return }
-    if (!reducedMotion) { setPhase((current) => current === 'scanning' ? 'greeting' : current); return }
+    if (!still) { setPhase((current) => current === 'scanning' ? 'greeting' : current); return }
     setPhase('ready')
-  }, [finished, serviceDown, reducedMotion])
+  }, [finished, serviceDown, still])
 
   // Without the greeting (reduced motion), finish shortly after the last check settles.
   useEffect(() => {
-    if (!autoComplete || phase !== 'ready' || !reducedMotion || serviceDown || completed.current) return
+    if (!autoComplete || phase !== 'ready' || !still || serviceDown || completed.current) return
     const timer = window.setTimeout(() => {
       completionTimer.current = null
       complete()
@@ -54,7 +58,7 @@ export function LaunchIntro({ checks, runtimes, agent: _agent = null, onComplete
       window.clearTimeout(timer)
       if (completionTimer.current === timer) completionTimer.current = null
     }
-  }, [autoComplete, phase, reducedMotion, serviceDown])
+  }, [autoComplete, phase, still, serviceDown])
 
   const greetingDone = () => {
     setPhase('ready')
@@ -76,12 +80,12 @@ export function LaunchIntro({ checks, runtimes, agent: _agent = null, onComplete
   const names = new Map(runtimes.map((runtime) => [runtime.id, runtime.provider]))
   const running = checks.find((check) => check.state === 'running')
   const status = serviceDown ? 'Retinue could not connect to its service.' : finished ? 'Ready for your next conversation.' : running?.label ?? 'Getting Retinue ready…'
-  return <main className={`launch-intro${reducedMotion ? ' reduced-motion' : ''}`} data-phase={phase} aria-label="Retinue launch checks" onPointerDown={() => { if (phase === 'greeting' && autoComplete) complete() }}>
+  return <main className={`launch-intro${still ? ' reduced-motion' : ''}`} data-phase={phase} aria-label="Retinue launch checks" onPointerDown={() => { if (phase === 'greeting' && autoComplete) complete() }}>
     <section className="launch-intro-content">
       <div className="launch-blob-stage">
-        <LaunchLogo state={serviceDown ? 'error' : phase === 'greeting' ? 'greeting' : phase === 'ready' ? 'ready' : 'working'} onGreeted={greetingDone} />
+        <LaunchLogo state={serviceDown ? 'error' : phase === 'greeting' ? 'greeting' : phase === 'ready' ? 'ready' : 'working'} fast={performance.now() - openedAt.current < FAST_START_MS} onGreeted={greetingDone} />
       </div>
-      {retinue && !reducedMotion && phase === 'scanning' && !serviceDown && <PixelScan />}
+      {retinue && !still && phase === 'scanning' && !serviceDown && <PixelScan />}
       <p className="launch-status" role="status" aria-live="polite">{status}</p>
       <LaunchChecklist checks={checks} names={names} />
       {serviceDown && <div className="launch-actions"><button className="primary-button" onClick={retry}>Retry</button><button className="secondary-button" onClick={continueOffline}>Continue offline</button></div>}
@@ -99,7 +103,7 @@ function LaunchChecklist({ checks, names }: { checks: LaunchCheck[]; names: Map<
     const row = box?.querySelectorAll<HTMLElement>('li')[focus]
     if (!box || !row) return
     const target = Math.max(0, row.offsetTop - (box.clientHeight - row.offsetHeight) / 2)
-    if (typeof box.scrollTo === 'function') box.scrollTo({ top: target, behavior: 'smooth' })
+    if (typeof box.scrollTo === 'function') box.scrollTo({ top: target, behavior: scrollMotion() })
     else box.scrollTop = target
   }, [focus, checks.length])
   return <div className="launch-checklist-window" ref={windowRef}>
@@ -108,11 +112,14 @@ function LaunchChecklist({ checks, names }: { checks: LaunchCheck[]; names: Map<
       const providerId = names.get(provider)
       const stateMark = <StateGlyph state={check.state} />
       const detail = check.detail.startsWith('runtime:') ? (names.get(check.detail.slice(8)) ?? 'Coding agent') + ' found' : check.detail.startsWith('models:') ? (names.get(check.detail.slice(7)) ?? 'Coding agent') + ' models unavailable' : check.detail
+      // A finished row stops saying "Loading": it names what arrived.
+      const loaded = check.id.startsWith('models:') && check.state === 'ok' ? /^Loaded (\d+) models?$/.exec(check.detail) : null
+      const label = loaded && providerId ? `${providerBrand(providerId).name}, ${loaded[1]} ${loaded[1] === '1' ? 'model' : 'models'}` : check.state === 'ok' ? check.label.replace(/^Loading (\S)/, (_, first: string) => first.toUpperCase()) : check.label
       return <li key={check.id} data-state={check.state}>
         <span className={`launch-check-icon ${providerId ? 'has-provider' : ''}`} aria-hidden="true">
           {providerId ? <><ProviderLogo provider={providerId} size={16} /><span className="launch-state-indicator">{check.state === 'running' ? <i className="launch-spinner" /> : stateMark}</span></> : check.state === 'running' ? <i className="launch-spinner" /> : <span className="launch-state-mark">{stateMark}</span>}
         </span>
-        <span className="launch-check-copy"><strong>{check.label}</strong><small>{detail}</small></span>
+        <span className="launch-check-copy"><strong>{label}</strong>{!loaded && <small>{detail}</small>}</span>
       </li>
     })}</ol>
   </div>
@@ -133,15 +140,17 @@ function PixelScan() {
   return <div className="launch-pixel-scan" aria-hidden="true">{Array.from({ length: 14 }, (_, index) => <i key={index} style={{ ['--i' as string]: index }} />)}</div>
 }
 
-/** The app's mark on the loading screen: it fades in for the greeting, breathes
+/** The app's mark on the loading screen: drawn from the first frame, it breathes
  *  while the checks run and rests when ready. White on dark, ink on light. */
-function LaunchLogo({ state, onGreeted }: { state: 'greeting' | 'working' | 'ready' | 'error'; onGreeted: () => void }) {
+function LaunchLogo({ state, fast, onGreeted }: { state: 'greeting' | 'working' | 'ready' | 'error'; fast: boolean; onGreeted: () => void }) {
   const done = useRef(onGreeted)
   done.current = onGreeted
   useEffect(() => {
     if (state !== 'greeting') return
-    const timer = window.setTimeout(() => done.current(), LAUNCH_HOLD_MS)
+    const timer = window.setTimeout(() => done.current(), fast ? 0 : LAUNCH_HOLD_MS)
     return () => window.clearTimeout(timer)
+    // Decided once, when the greeting starts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state])
   return <span className={`launch-logo is-${state}`} role="img" aria-label="Retinue">
     <MetallicMark size={96} playing={state !== 'error'} intro light={document.documentElement.dataset.theme === 'light'} />

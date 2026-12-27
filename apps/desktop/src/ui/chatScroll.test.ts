@@ -1,23 +1,28 @@
 import { describe, expect, it } from 'vitest'
-import { CHAT_STICK_THRESHOLD, earlierWindow, isNearBottom, metricsOf, type ScrollSource } from './chatScroll'
+import { CHAT_STICK_THRESHOLD, earlierWindow, followsBottom, type ScrollSource } from './chatScroll'
 
 const element = (scrollTop: number, scrollHeight: number, clientHeight: number): ScrollSource => ({ scrollTop, scrollHeight, clientHeight })
 
-describe('isNearBottom', () => {
-  it('follows at the bottom and inside the threshold', () => {
-    expect(isNearBottom(metricsOf(element(400, 500, 100)))).toBe(true)
-    expect(isNearBottom(metricsOf(element(500 - 100 - CHAT_STICK_THRESHOLD, 500, 100)))).toBe(true)
+describe('followsBottom', () => {
+  it('stops at the smallest scroll up and stays stopped while the reply grows', () => {
+    expect(followsBottom(true, 400, element(380, 500, 100))).toBe(false)
+    expect(followsBottom(false, 380, element(380, 520, 100))).toBe(false)
   })
 
-  it('stops following once the person has scrolled up past the threshold', () => {
-    expect(isNearBottom(metricsOf(element(0, 500, 100)))).toBe(false)
-    expect(isNearBottom(metricsOf(element(500 - 100 - CHAT_STICK_THRESHOLD - 1, 500, 100)))).toBe(false)
+  it('starts again on the way back down, inside the threshold only', () => {
+    expect(followsBottom(false, 340, element(400 - CHAT_STICK_THRESHOLD, 500, 100))).toBe(true)
+    expect(followsBottom(false, 340, element(400 - CHAT_STICK_THRESHOLD - 1, 500, 100))).toBe(false)
   })
 
-  it('treats a missing or unmeasurable element as at the bottom', () => {
-    expect(isNearBottom(null)).toBe(true)
-    expect(metricsOf(null)).toBeNull()
-    expect(metricsOf(element(NaN, 500, 100))).toBeNull()
+  it('is not fooled by content that shrinks, or by a reading that did not move', () => {
+    expect(followsBottom(true, 900, element(400, 500, 100))).toBe(true)
+    expect(followsBottom(true, 380, element(380, 500, 100))).toBe(true)
+  })
+
+  it('keeps following while it glides down to a message just sent, unless the reader scrolls up', () => {
+    expect(followsBottom(true, 100, element(180, 900, 100), true)).toBe(true)
+    expect(followsBottom(true, 180, element(150, 900, 100), true)).toBe(false)
+    expect(followsBottom(false, 150, element(160, 900, 100), true)).toBe(false)
   })
 })
 

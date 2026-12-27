@@ -12,7 +12,7 @@ use retinue_agent_core::{ExecOptions, McpServerSpec};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::Mutex as StdMutex,
 };
@@ -40,6 +40,17 @@ pub struct Team {
     pub(crate) proposal_decision: Mutex<()>,
     /// Prompts waiting for a busy session to finish its turn.
     queued: Mutex<HashMap<String, VecDeque<Queued>>>,
+    /// Held from "does somebody work in this repository" until the conversation that asked
+    /// counts as one that does, so two tasks starting together cannot both hear "nobody".
+    pub(crate) placing: Mutex<()>,
+    /// Conversations given a folder whose first turn has not begun yet.
+    placed: StdMutex<HashSet<String>>,
+}
+
+/// While it lives, its conversation counts as working in its folder.
+pub(crate) struct Placed<'a> { team: &'a Team, session_id: String }
+impl Drop for Placed<'_> {
+    fn drop(&mut self) { self.team.placed.lock().unwrap_or_else(|poison| poison.into_inner()).remove(&self.session_id); }
 }
 
 #[derive(Clone)]
@@ -75,6 +86,11 @@ pub(crate) fn tags_suffix(tags: &Value) -> String {
 }
 
 impl Team {
+    /// Counts the conversation as working in its folder until the guard is dropped.
+    pub(crate) fn placed(&self, session_id: &str) -> Placed<'_> {
+        self.placed.lock().unwrap_or_else(|poison| poison.into_inner()).insert(session_id.to_owned());
+        Placed { team: self, session_id: session_id.to_owned() }
+    }
     /// The conversation's own MCP capability, shared with the computer bridge.
     pub(crate) fn token_for(&self, session_id: &str) -> String {
         let mut tokens = self.tokens.lock().unwrap();
@@ -150,7 +166,11 @@ impl Team {
     /// archived stays in storage and is not offered, so restoring it later still
     /// finds its queue.
     pub(crate) async fn restore_persisted_queue(&self, st: &AppState) {
-        for row in st.db.team_queue_rows(None).unwrap_or_default() {
+        self.restore_queue_rows(st, None).await;
+    }
+    /// The same for `only` one conversation, which has come back from the archive.
+    pub(crate) async fn restore_queue_rows(&self, st: &AppState, only: Option<&str>) {
+        for row in st.db.team_queue_rows(only).unwrap_or_default() {
             let (Some(id), Some(session)) = (row["id"].as_str(), row["sessionId"].as_str()) else { continue };
             let Some(text) = row["text"].as_str().filter(|text| !text.is_empty()) else { let _ = st.db.team_queue_remove(id); continue; };
             match st.db.session_brief(session) {
@@ -161,7 +181,9 @@ impl Team {
             let meta = row["meta"].clone();
             let depth = row["depth"].as_u64().unwrap_or(0) as u32;
             let item = Queued { id: id.to_owned(), text: text.to_owned(), meta, depth };
-            enqueue(&mut *self.queued.lock().await, session, item, false);
+            let mut queues = self.queued.lock().await;
+            if queues.get(session).is_some_and(|queue| queue.iter().any(|waiting| waiting.id == item.id)) { continue; }
+            enqueue(&mut queues, session, item, false);
         }
     }
     /// Writes one delivery to the queue table and puts it in memory, so a restart
@@ -276,7 +298,8 @@ impl Team {
 
 /// What trying to start one group member turn did (14 December 2026).
 pub(crate) enum GroupPrompt {
-    Started,
+    /// Started, as this turn.
+    Started(String),
     /// The session is busy or the global limit is full: queue it and try later.
     Retry,
     Failed(String),
@@ -291,7 +314,7 @@ pub(crate) async fn start_group_prompt(st: &AppState, session_id: &str, text: St
     }
     st.team.depth.lock().unwrap().insert(session_id.to_owned(), depth);
     match crate::session_prompt_for_team(st, json!({"sessionId": session_id, "text": text, "meta": meta})).await {
-        Ok(_) => GroupPrompt::Started,
+        Ok(started) => GroupPrompt::Started(started["turnId"].as_str().unwrap_or("").to_owned()),
         Err(error) => {
             st.team.depth.lock().unwrap().remove(session_id);
             if error.1.code == "conflict" { GroupPrompt::Retry } else { GroupPrompt::Failed(error.1.message) }
@@ -433,7 +456,8 @@ async fn repo_is_busy_elsewhere(st: &AppState, origin: &str, repo: &Path) -> boo
     let mut paths: Vec<PathBuf> = Vec::new();
     for row in st.db.session_list(false).unwrap_or_default() {
         let Some(id) = row["id"].as_str().filter(|id| *id != origin) else { continue };
-        let busy = session_busy(st, id).await || queued.iter().any(|queued| queued == id);
+        let placed = st.team.placed.lock().unwrap_or_else(|poison| poison.into_inner()).contains(id);
+        let busy = placed || session_busy(st, id).await || queued.iter().any(|queued| queued == id);
         if !busy { continue; }
         if let Some(path) = row["projectPath"].as_str().filter(|path| !path.is_empty()) { paths.push(PathBuf::from(path)); }
     }
@@ -477,6 +501,32 @@ pub(crate) async fn prepare_worktree_attempt(st: &AppState, origin: &str, projec
         Ok(Err(reason)) => shared(Some(reason)),
         Err(_) => shared(Some("The separate copy of the project could not be made.".to_owned())),
     }
+}
+
+/// Where a piece of work runs, for a delegation, a board task and a scheduled run alike
+/// (owner, 26 December 2026): its own copy of the project when somebody already works there,
+/// else the project itself. What came of it goes into the conversation's `link`.
+pub(crate) async fn place(st: &AppState, origin: &str, project_path: &Path, title: &str, target: &Value, link: &mut Value) -> PathBuf {
+    let attempt = prepare_worktree_attempt(st, origin, project_path, title, target).await;
+    if let Some(worktree) = attempt.worktree {
+        let path = worktree["path"].as_str().map_or_else(|| project_path.to_path_buf(), PathBuf::from);
+        link["worktree"] = worktree;
+        return path;
+    }
+    // Isolation was wanted and did not happen, so this runs in the shared folder. Record why,
+    // in the link, once: the workspace report shows it instead of claiming the folder is fine.
+    if let Some(reason) = attempt.error { link["worktreeError"] = json!(short_reason(&reason)); }
+    project_path.to_path_buf()
+}
+
+/// The one visible trace of a separate copy in the conversation that works in it.
+pub(crate) async fn note_place(st: &AppState, session_id: &str, link: &Value) {
+    let Some(worktree) = link.get("worktree").filter(|worktree| worktree.is_object()) else { return };
+    let repo_name = Path::new(worktree["repo"].as_str().unwrap_or("")).file_name().and_then(|name| name.to_str()).unwrap_or("the project");
+    let branch = worktree["branch"].as_str().unwrap_or("");
+    note(st, session_id, &format!("Working in a separate copy of {repo_name} (branch {branch}) so other work there isn't disturbed; the changes will be offered for merge when the task is done."),
+        json!({"kind":"worktree","direction":"isolated","branch":branch})).await;
+    note_left_out(st, session_id, worktree).await;
 }
 
 /// The worktree record alone. Kept beside [`prepare_worktree_attempt`] for the
@@ -710,6 +760,9 @@ pub fn runtime_instructions_in(st: &AppState, agent: &Value, link: &Value, works
     if let Some(line) = session_id.and_then(|id| crate::scratch::instruction_line(st, id)) {
         lines.push(line);
     }
+    if let Some(text) = crate::worktree::left_out_text(&link["worktree"]) {
+        lines.push(format!("You work in a separate copy of the project. {text} If the task depends on them, say so instead of writing them again."));
+    }
     if agent["systemRole"].as_str() == Some("manager") {
         lines.push(format!("You are {name}, the user's CEO: chat like a capable team lead. Your team works in projects. Ground yourself with list_projects and list_blobs, then route by role, description, tags and project. Read the user's message for the project first: a #Name in it is a project, matched by its name or one of its tags. When the request needs a project and they named none, call ask_user and offer the projects as options before you delegate; never let a bot's own placement decide where its work lands, and pass `project` on message_blob and start_conversation whenever you know it. With no project, research goes to a free bot tagged researcher; for project P, use P's researcher. If none fits, propose_bot for that project (or propose_project when a project is needed); do small things yourself when appropriate; you ask the user before creating projects, bots, hiring or assigning tasks."));
         lines.push("When a project starts, or the user asks you to staff one, interview them briefly: the goal, the stack, what done looks like, and what matters most. Then call list_presets and propose_hires with the smallest team that fits, two to six people, each with a one-line reason. An employee already hired is reused: hire them again into the new project instead of making a second one. Use propose_bot only for a need no preset covers, and say so. Never hire without a proposal the user approves.".to_owned());
@@ -784,6 +837,7 @@ pub fn runtime_instructions_in(st: &AppState, agent: &Value, link: &Value, works
     if link["kind"] == "automation" {
         lines.push(String::new());
         lines.push("This conversation is a scheduled run that nobody is watching live. If the check found nothing worth the user's attention, reply exactly `(pass)`. Say `(pass)` only when the check actually ran: a failed or partial read means you do not know, so say what you could not check instead.".into());
+        lines.push("If you could not do the job, start your reply with `(failed)` and say why: the run is then recorded as failed instead of done. If this repeating schedule was waiting for something that has now happened, and no later run is needed, end your reply with a line that holds only `(finished)`: the schedule then switches itself off.".into());
     }
     // 14 December 2026: a group member's own conversation. Only the final reply
     // is posted to the group thread; steps, thinking and questions stay here.
@@ -1034,7 +1088,7 @@ async fn mcp_rpc_inner(st: &AppState, session_id: &str, method: &str, params: &V
         "mcp.tools.call" => {
             let name = params["name"].as_str().unwrap_or("");
             if is_automation && !name.starts_with("memory_") && !matches!(name, "list_skills" | "load_skill" | "read_skill_file" | "connector_search" | "connector_call" | "search_docs" | "read_doc" | "update_todos") {
-                crate::external::log_team_usage(st, name, Some("Automation runs cannot use team or scheduling tools."), std::time::Duration::ZERO, session_id);
+                crate::external::log_team_usage(st, name, Err("Automation runs cannot use team or scheduling tools."), std::time::Duration::ZERO, session_id).await;
                 return Err(crate::refusals::dispatch_refusal(
                     crate::refusals::Refusal::new(name, "not_allowed_at_level", "team.rs (automation runs have no team tools)", "Do the work in this run and report back; the owner starts anything else."),
                     "Automation runs cannot use team or scheduling tools.",
@@ -1145,7 +1199,7 @@ async fn mcp_rpc_inner(st: &AppState, session_id: &str, method: &str, params: &V
                 "connector_call" => crate::connectors::call_tool(st, session_id, args).await,
                 _ => Err(format!("Unknown tool {name}.")),
             } }).await;
-            crate::external::log_team_usage(st, name, result.as_ref().err().map(String::as_str), usage_started.elapsed(), session_id);
+            crate::external::log_team_usage(st, name, result.as_ref().map(String::as_str).map_err(String::as_str), usage_started.elapsed(), session_id).await;
             Ok(match result {
                 Ok(text) => json!({"content":[{"type":"text","text":text}]}),
                 Err(text) => {
@@ -1522,29 +1576,13 @@ async fn delegate_with(st: &AppState, session_id: &str, args: &Value, honour_pau
             let (project_path, project_id) = delegation_project(st, args, &from_row, &target)?;
             // FIX39 P10: when another task is already working in this git repo,
             // run this one in its own worktree instead, so the two cannot clash.
-            let mut run_path = project_path;
-            let attempt = prepare_worktree_attempt(st, session_id, &run_path, &title, &target).await;
-            if let Some(worktree) = attempt.worktree {
-                if let Some(path) = worktree["path"].as_str() { run_path = PathBuf::from(path); }
-                link["worktree"] = worktree;
-            } else if let Some(reason) = attempt.error {
-                // Isolation was wanted and did not happen, so this runs in the
-                // shared folder. Record why, in the link, once: the workspace
-                // report shows it instead of claiming the folder is fine.
-                link["worktreeError"] = json!(short_reason(&reason));
-            }
+            let run_path = place(st, session_id, &project_path, &title, &target, &mut link).await;
             let mut params = json!({"agentId":target_id,"projectPath":run_path,"title":title,"link":link.clone()});
             if let Some(project_id) = &project_id { params["projectId"] = json!(project_id); }
             let created = crate::new_session_with(st, params, spawn.map(|spawn| &spawn.pin)).await
                 .map_err(|error| format!("Could not open a conversation with {target_name}: {}", error.1.message))?;
             let side = created["id"].as_str().unwrap_or("").to_owned();
-            if let Some(worktree) = link.get("worktree").filter(|worktree| worktree.is_object()) {
-                // The one visible trace of the isolation in the sub-conversation.
-                let repo_name = Path::new(worktree["repo"].as_str().unwrap_or("")).file_name().and_then(|name| name.to_str()).unwrap_or("the project");
-                let branch = worktree["branch"].as_str().unwrap_or("");
-                note(st, &side, &format!("Working in a separate copy of {repo_name} (branch {branch}) so other work there isn't disturbed; the changes will be offered for merge when the task is done."),
-                    json!({"kind":"worktree","direction":"isolated","branch":branch})).await;
-            }
+            note_place(st, &side, &link).await;
             (side, title)
         }
     };
@@ -1718,9 +1756,17 @@ pub(crate) async fn note(st: &AppState, session_id: &str, content: &str, meta: V
     }
 }
 
-/// Whether a delivery went out now or is waiting for the conversation to be free.
+/// Tells the owner, in the conversation that works in a new copy, what the copy does not have.
+pub(crate) async fn note_left_out(st: &AppState, session_id: &str, copy: &Value) {
+    if let Some(text) = crate::worktree::left_out_text(copy) {
+        note(st, session_id, &text, json!({"kind":"worktree","direction":"leftOut","leftOut":copy["leftOut"]})).await;
+    }
+}
+
+/// Whether a delivery went out now, is waiting for the conversation to be free, or was
+/// refused by a conversation that cannot take it (an archived one).
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Delivery { Sent, Queued }
+pub(crate) enum Delivery { Sent, Queued, Refused }
 
 /// Prompts a session now, or queues the prompt until its current turn ends.
 /// `retry` is true when the drain is re-delivering an item it just popped, so a
@@ -1757,11 +1803,24 @@ async fn deliver(st: &AppState, session_id: &str, text: String, meta: Value, dep
             } else {
                 if let Some(id) = delegation.as_deref() { crate::delegations::failed(st, id, &error.1.message).await; }
                 relay_failure(st, session_id, &error.1.message, delegation.as_deref()).await;
-                // The sender was told the delivery failed, so nothing is waiting.
-                Delivery::Sent
+                if meta["kind"] == "blob_reply" { note_reply_held(st, session_id, &meta, &error.1.message).await; }
+                Delivery::Refused
             }
         }
     }
+}
+
+/// Says beside the finished work why its result has not arrived. It was recorded as
+/// delivered, and nothing pointed to it any more (25 December 2026).
+async fn note_reply_held(st: &AppState, origin: &str, meta: &Value, reason: &str) {
+    let Some(side) = meta["sideSessionId"].as_str() else { return };
+    let archived = st.db.session_brief(origin).is_ok_and(|row| row["archived"] == true);
+    let text = match (archived, meta["delegationId"].is_string()) {
+        (true, true) => "This result is waiting: the conversation that asked for it is archived. Bring that conversation back and the result is delivered there.".to_owned(),
+        (true, false) => "This result was not delivered: the conversation that asked for it is archived.".to_owned(),
+        _ => format!("This result was not delivered: {reason}"),
+    };
+    note(st, side, &text, json!({"kind":"reply_held","originSessionId":origin})).await;
 }
 
 /// The `[Reply from X]` relay into the Manager's conversation, with its ledger
@@ -1841,6 +1900,8 @@ fn stopped_delegation(st: &AppState, meta: &Value) -> bool {
 /// not only the one that just finished. The global limit can be what refused a
 /// delivery, so a turn ending in a *different* conversation must release it.
 pub(crate) async fn drain_queued_deliveries(st: &AppState, preferred: Option<&str>) {
+    // "Pause all": what waits keeps waiting, or a stopped turn would start the next.
+    if st.db.everything_paused().unwrap_or(false) { return; }
     let mut ids: Vec<String> = st.team.queued.lock().await.iter().filter(|(_, queue)| !queue.is_empty()).map(|(id, _)| id.clone()).collect();
     if let Some(preferred) = preferred {
         ids.retain(|id| id != preferred);
@@ -1913,11 +1974,13 @@ pub(crate) fn reply_text(outcome_kind: &str, reply_or_detail: Option<&str>) -> S
 /// The body of one relay: the reply itself, then the assignment's own "Done when"
 /// line when it has one (wave 12, part D), so the Manager compares the result with
 /// what was asked instead of guessing. Shared by the live relay, a stop and the
-/// startup re-offer, so all three read the same.
+/// startup re-offer, so all three read the same. A line of the reply that would
+/// read as another teammate's reply is set in (23 December 2026).
 pub(crate) fn relay_body(reply: &str, done_goal: Option<&str>) -> String {
+    let reply = reply.split('\n').map(|line| if line.starts_with("[Reply from ") { format!("  {line}") } else { line.to_owned() }).collect::<Vec<_>>().join("\n");
     match done_goal.map(str::trim).filter(|goal| !goal.is_empty()) {
         Some(goal) => format!("{reply}\nDone when: {goal}"),
-        None => reply.to_owned(),
+        None => reply,
     }
 }
 
@@ -1995,7 +2058,7 @@ pub fn after_turn(st: &AppState, session_id: &str, turn: Option<String>, outcome
         // Automation runs map the same turn outcome onto their run row.
         crate::automations::after_turn(&st, &session_id, &outcome).await;
         // Board task runs map it onto their task and run.
-        crate::tasks::after_turn(&st, &session_id, &outcome).await;
+        crate::tasks::after_turn(&st, &session_id, turn.as_deref(), &outcome).await;
         // The durable user queue drains before Team deliveries, so a queued
         // prompt is sent first and any pending team delivery follows it.
         crate::queue::after_turn(&st, &session_id, &outcome).await;
@@ -2123,11 +2186,15 @@ pub async fn team_rpc(st: &AppState, method: &str, p: &Value) -> Result<Value, D
         }
         "project.update" => {
             let id = p["projectId"].as_str().unwrap_or("");
-            // Overrides carry code (the setup script) and can widen a bot's mode, so only this
-            // desktop RPC writes them: remote devices are refused by tiers.json, and the Manager and
-            // the MCP never reach this arm with them.
+            // Overrides carry code (the setup script) and can widen a bot's mode, so only the
+            // owner's own window writes them. Remote devices are refused by tiers.json and agents
+            // by `retinue_call`; the origin is checked here as well (24 December 2026), so a new
+            // way in cannot forget it.
             let overrides = match p.get("overrides") {
                 None | Some(Value::Null) => None,
+                Some(_) if matches!(crate::router::current_dispatch_origin(), crate::DispatchOrigin::Remote | crate::DispatchOrigin::ExternalMcp) => {
+                    return Err(derr("forbidden", "A project's overrides are changed only in Retinue itself.", StatusCode::FORBIDDEN));
+                }
                 Some(value) => {
                     let valid = retinue_storage::validate_project_overrides(value).map_err(|_| derr("invalid_argument", "overrides must be {models, approvalMode, setupScript, copyFiles, initSubmodules}: models map a provider to a model id of 1 to 200 characters, approvalMode is ask, auto, accept_edits, bypass or null, the setup script is at most 4000 characters, copyFiles is up to 50 relative paths of at most 260 characters, and initSubmodules is true or false.", StatusCode::BAD_REQUEST))?;
                     if valid["approvalMode"] == "bypass" && p["confirm"] != true { return Err(derr("invalid_argument", "Confirm Full access for this project first.", StatusCode::BAD_REQUEST)); }
@@ -2424,7 +2491,8 @@ async fn hire_from_preset(st: &AppState, preset_id: &str, p: &Value) -> Result<(
         "instructions": preset.instructions(),
         "color": preset.color,
         "look": options.look,
-        "approvalMode": "ask",
+        // A ready-made employee starts on Auto-approve (owner, 26 December 2026).
+        "approvalMode": "auto",
     });
     if !options.personality.is_null() { base["personality"] = options.personality.clone(); }
     // The effort the owner chose in the hire dialog (9 November 2026); the usual agent checks apply.

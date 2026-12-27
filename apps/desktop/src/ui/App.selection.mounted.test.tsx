@@ -312,6 +312,53 @@ describe('FIX37 G3 selection after delete or archive', () => {
     expect(unreadDots(view.host)).toBe(0)
   }, 20000)
 
+  // 24 December 2026 (C3-04). `active-session` goes to every window, the sender included, as `set_active_session` in the
+  // shell does, so the mock sends each id back too.
+  it('leaves the page for a conversation opened from the tray, a notification or the companion, and never for its own echo', async () => {
+    const handlers = new Set<(sessionId: string | null) => void>()
+    h.listenForActiveSession.mockImplementation(async (handler: (sessionId: string | null) => void) => { handlers.add(handler); return () => { handlers.delete(handler) } })
+    h.setActiveSession.mockImplementation(async (id: string | null) => { for (const handler of handlers) handler(id) })
+    const view = startApp()
+    await view.settle()
+    const page = () => view.host.querySelector('main.conversation-pane')?.getAttribute('data-page')
+    const openTasks = async () => { await act(async () => { view.host.querySelector<HTMLButtonElement>('.sidebar-create-actions [aria-label="Tasks"]')!.click() }); await view.settle(); expect(page()).toBe('tasks') }
+    const heard = async (id: string) => { await act(async () => { for (const handler of handlers) handler(id); await settleMicrotasks() }); await view.settle() }
+
+    // An approval moves the selection by itself: the page stays.
+    await openTasks()
+    await act(async () => { emit({ type: 'permission.requested', sequence: 21, payload: { sessionId: 'session-codex', permission: { id: 'perm-a', sessionId: 'session-codex', runtimeId: 'runtime-codex', status: 'pending', kind: 'command', title: 'Run npm test', choices: ['allow_once', 'deny'] } } } as DaemonEvent); await settleMicrotasks() })
+    await view.settle()
+    expect(h.setActiveSession.mock.calls.map(([id]) => id)).toContain('session-codex')
+    expect(page()).toBe('tasks')
+
+    // Another conversation, opened from outside this window.
+    await heard('session-claude')
+    expect(page()).toBe('conversation')
+    expect(selectedBot(view.host)).toBe('Claude')
+
+    // The one already open behind the page: a companion that starts says it while the owner works here, which must not
+    // close anything; a tray or notification click says it while this window is in the background.
+    await openTasks()
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    await heard('session-claude')
+    expect(page()).toBe('tasks')
+    focus.mockReturnValue(false)
+    await heard('session-claude')
+    expect(page()).toBe('conversation')
+  }, 20_000)
+
+  // 24 December 2026 (C3-06): every start used to mark all of it as read.
+  it('still shows what finished while the window was closed as unread', async () => {
+    vi.stubGlobal('localStorage', { getItem: vi.fn((key: string) => key === 'retinue.sessions.seen' ? JSON.stringify({ 'session-claude': '2026-10-01T00:00:00.000Z', 'session-codex': '2026-10-01T00:00:00.000Z' }) : null), setItem: vi.fn(), removeItem: vi.fn(), clear: vi.fn() })
+    configure(snapshot({ sessions: snapshot().sessions!.map((item) => item.id === 'session-codex' ? { ...item, updatedAt: '2026-10-02T04:00:00.000Z', messages: [{ id: 'x2', role: 'assistant', content: 'Finished overnight.', createdAt: '2026-10-02T04:00:00.000Z' }] } : item) }))
+    const view = startApp()
+    await view.settle()
+    await view.settle()
+    expect(selectedBot(view.host)).toBe('Claude')
+    expect(view.host.querySelector('[data-agent-id="agent-codex"] .unread-dot')).not.toBeNull()
+    expect(unreadDots(view.host)).toBe(1)
+  })
+
   it('a window does not re-publish an active session it just received', async () => {
     const handlers = await activeSessionHandlers()
     const view = startApp()

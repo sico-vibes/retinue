@@ -240,6 +240,7 @@ export async function selectDiagnosticsExportPath(): Promise<string | null> { re
 
 export async function stagePromptAttachment(bytes: Uint8Array): Promise<string> { void bytes; throw notAvailable() }
 /** The host's clipboard is not the device's; a paste gesture reads only local content. */
+export async function stagePromptFile(bytes: Uint8Array, name: string): Promise<string> { void bytes; void name; throw notAvailable() }
 export async function readClipboardImage(): Promise<Uint8Array> { throw notAvailable() }
 export async function writeDiagnosticsExport(selectionToken: string): Promise<{ path: string; sizeBytes: number; files: { name: string; sizeBytes: number }[] }> { void selectionToken; throw notAvailable() }
 export async function writeMarkdownExport(selectionToken: string, text: string): Promise<void> { void selectionToken; void text; throw notAvailable() }

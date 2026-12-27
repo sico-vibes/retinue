@@ -2,7 +2,8 @@
 // conversations, closing the app or opening the companion never loses what was typed. One small,
 // versioned localStorage record shared by the main window and the companion (FIX45, 25 October 2026).
 //
-// - Scope: the key is the conversation id, or `draft:<agentId>` for a bot with no conversation yet.
+// - Scope: the key is the conversation id, `draft:<agentId>` for a bot with no conversation yet, or
+//   `machine:<machineId>:<conversationId>` for one that runs on another machine.
 // - Only text is kept. Attached images (their native paths are transient), reply quotes, #references
 //   and command chips are never written.
 // - A draft expires two hours after it was last edited, by the device clock.
@@ -84,8 +85,8 @@ function load() {
   if (loaded) return
   loaded = true
   try { entries = parseDrafts(storage()?.getItem(DRAFT_STORAGE_KEY) ?? null) } catch { entries = new Map() }
-  // A held message with an empty box is a send that never finished: bring it back.
-  for (const entry of entries.values()) if (!entry.text && entry.held?.length) { entry.text = heldText(entry); delete entry.held }
+  // A message still held at the start is a send that never finished: bring it back, in front of anything typed since.
+  for (const entry of entries.values()) if (entry.held?.length) { entry.text = [heldText(entry), entry.text].filter((part) => part.trim()).join('\n\n'); delete entry.held }
   prune(entries)
   listen()
   scheduleExpiry()
@@ -220,16 +221,24 @@ export function releaseDraft(key: string | null | undefined, id: string | null |
   touch(key, (target) => withoutHold(target, id))
 }
 
-/** The daemon refused the message: put it back unless something new was typed meanwhile. Returns whether it came back. */
+/**
+ * Puts words back in a box. They go in front of anything typed since, so nothing is lost and the caret, which a changed
+ * value moves to the end, stays with the sentence being typed (24 December 2026: they used to be dropped instead).
+ */
+export function returnToDraft(key: string | null | undefined, text: string) {
+  if (!validKey(key) || !text) return
+  touch(key, (entry) => { entry.text = entry.text.trim() ? `${text}\n\n${entry.text}` : text })
+}
+
+/** The daemon refused the message: it goes back in its box. Returns whether there was one to put back. */
 export function restoreDraft(key: string | null | undefined, id: string | null | undefined): boolean {
   if (!validKey(key) || !id) return false
   load()
-  const entry = entries.get(key)
-  const held = entry?.held?.find((item) => item.id === id)
-  if (!entry || !held) return false
-  const empty = !entry.text.trim()
-  touch(key, (target) => { if (empty) target.text = held.text; withoutHold(target, id) })
-  return empty
+  const held = entries.get(key)?.held?.find((item) => item.id === id)
+  if (!held) return false
+  touch(key, (target) => withoutHold(target, id))
+  returnToDraft(key, held.text)
+  return true
 }
 
 /** Marks a conversation's box as being typed in, so the other window's newer copy does not replace it. */

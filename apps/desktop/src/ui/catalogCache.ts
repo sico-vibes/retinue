@@ -167,19 +167,3 @@ export function useCachedRpc<T = unknown>(method: CachedMethod, params: Record<s
 
 const errors = new Map<string, unknown>()
 
-/**
- * Warm the catalog for every runtime at boot, two at a time, so the first
- * model or effort menu opens from cache. Failures are ignored here: the pickers
- * show their own state if a catalog is missing.
- */
-export async function prefetchCatalogs(runtimeIds: readonly string[]) {
-  const queue = [...runtimeIds]
-  const worker = async () => {
-    while (queue.length) {
-      const runtimeId = queue.shift()!
-      await fetchCached('runtime.models', { runtimeId }).catch(() => undefined)
-      await fetchCached('runtime.capabilities', { runtimeId }).catch(() => undefined)
-    }
-  }
-  await Promise.all([worker(), worker()])
-}

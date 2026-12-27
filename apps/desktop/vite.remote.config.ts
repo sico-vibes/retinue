@@ -133,6 +133,8 @@ export default defineConfig({
       { find: /^\.\/photos$/, replacement: remote('remotePhotos.ts') },
       { find: /^\.\.\/photos$/, replacement: remote('remotePhotos.ts') },
       { find: /^\.\.\/blob\/photos$/, replacement: remote('remotePhotos.ts') },
+      // 22 December 2026: replies on the phone draw Markdown, whose icon table names every Lucide icon (about 670 kB).
+      { find: 'lucide-react/dist/esm/icons/index.js', replacement: remote('remoteIconSet.ts') },
       { find: /^@tauri-apps\/api\/(event|window|core|webviewWindow)$/, replacement: remote('remoteTauriAppsStub.ts') },
       { find: /^@tauri-apps\/plugin-.*$/, replacement: remote('remoteTauriAppsStub.ts') },
     ],

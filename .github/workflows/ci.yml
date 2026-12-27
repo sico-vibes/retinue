@@ -308,6 +308,10 @@ jobs:
       - name: Build the phone PWA
         run: npm run build:remote --workspace @retinue/desktop
 
+      # It fails when a desktop-only package reaches the browser bundle (24 December 2026).
+      - name: Build Retinue Web
+        run: npm run build:web --workspace @retinue/desktop
+
   docs:
     needs: scope
     if: needs.scope.outputs.docs == 'true'
@@ -327,7 +331,8 @@ jobs:
         run: npm ci
 
       - name: Documentation library
-        run: npm run docs:check
+        # The committed catalogue and snapshots first, then the page itself, which git does not keep.
+        run: npm run docs:check && npm run docs:build && npm run docs:check
 
   # The two budgets need both binaries and the mounted UI, so they get their own
   # job rather than holding up the daemon tests.
@@ -368,13 +373,56 @@ jobs:
       - name: Render budget
         run: npm run perf:render
 
+      - name: Scrolling and idle cost in a real browser
+        run: npm run check:browser
+
+  # The Windows half of the shell (22 December 2026). Until now only a release
+  # built it on Windows, so a Windows-only compile error waited for release day.
+  windowsDesktop:
+    needs: scope
+    if: needs.scope.outputs.build == 'true' && needs.scope.outputs.daemonTests == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: '.'
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      # `tauri::generate_context!()` reads `../dist` at compile time.
+      - name: Build the frontend the shell embeds
+        run: npm run build
+
+      - name: Build the sidecars
+        run: cargo build -p retinue-daemon --bin retinued -p retinue-hook --bin retinue-hook
+
+      - name: Stage them beside the shell
+        run: node scripts/stage-daemon.mjs
+
+      - name: Clippy, warnings are errors
+        run: cargo clippy -p retinue-desktop --all-targets -- -D warnings
+
+      - name: The shell's own tests
+        run: cargo test -p retinue-desktop
+
   # The one required check, and the reason a path filter cannot let a change
   # through: it fails unless every check the scope job selected reported
   # success. A job that was not selected must be `skipped`; anything else
   # (a failure, a cancellation, a missing result) fails this job too.
   checks:
     name: checks
-    needs: [scope, hygiene, types, uiTests, build, daemonTests, clippy, docs, perf, linux, linuxDesktop]
+    needs: [scope, hygiene, types, uiTests, build, daemonTests, clippy, docs, perf, linux, linuxDesktop, windowsDesktop]
     if: always()
     runs-on: windows-latest
     timeout-minutes: 10
@@ -396,10 +444,13 @@ jobs:
           $selectedBy = @{
             'linux' = @('daemonTests')
             'linuxDesktop' = @('build', 'daemonTests')
+            'windowsDesktop' = @('build', 'daemonTests')
           }
-          foreach ($name in 'hygiene', 'types', 'uiTests', 'build', 'daemonTests', 'clippy', 'docs', 'perf', 'linux', 'linuxDesktop') {
+          foreach ($name in 'hygiene', 'types', 'uiTests', 'build', 'daemonTests', 'clippy', 'docs', 'perf', 'linux', 'linuxDesktop', 'windowsDesktop') {
             $outputs = if ($selectedBy.ContainsKey($name)) { $selectedBy[$name] } else { @($name) }
-            $selected = @($outputs | Where-Object { $needs.scope.outputs.$_ -eq 'true' }).Count -gt 0
+            $chosen = @($outputs | Where-Object { $needs.scope.outputs.$_ -eq 'true' }).Count
+            # `windowsDesktop` needs both: only a change that reaches everything (the shell does) selects the two together.
+            $selected = if ($name -eq 'windowsDesktop') { $chosen -eq 2 } else { $chosen -gt 0 }
             $result = $needs.$name.result
             if ($selected -and $result -ne 'success') {
               $problems += "$name was selected and ended $result"

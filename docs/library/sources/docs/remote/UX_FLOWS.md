@@ -38,7 +38,7 @@ used. Each blocked state names the fix in one step:
 | Ready | "Tailscale is ready as work-pc." | **Enable** becomes available |
 
 1. **Enable** pressed: dialog "Turn on Remote?" explains in one paragraph that devices on your
-   tailnet will be able to reach this computer, that a message from a paired device makes a bot
+   tailnet will be able to reach this computer, that a message from a paired device makes an employee
    work here within the approval mode, and that it can be turned off at any time. Buttons:
    **Not now**, **Turn on**.
 2. Status row: "Starting..." then "On at work-pc.example-tailnet.ts.net" and "N of M devices
@@ -75,7 +75,7 @@ records the change. The row shows "Can't approve while approvals from remote are
 ### 1.5 Safety
 
 - **Approve requests from remote devices**: off. Hint explains that a phone message can make a
-  bot run commands.
+  employee run commands.
 - **Remove devices that go quiet**: 7, 30, 90 days or never (default 30).
 - **Quiet hours**: remote devices can read but not send between two times.
 
@@ -105,18 +105,18 @@ field (auto-formats to `XXXX-XXXX`, monospace), **Name this device** and **Conne
 explains one-time codes, the five-minute expiry and that the computer must approve the device.
 
 After **Connect**: "Waiting for approval on Work PC" with a spinner and **Cancel**. Then
-either the bot list, or "Work PC didn't approve this device" with **Try again**. A wrong,
+either the employee list, or "Work PC didn't approve this device" with **Try again**. A wrong,
 expired or burned code shows one message: "That code didn't work. Ask for a new one on your
 computer." In the preview any eight characters work.
 
-### 2.2 Bots
+### 2.2 Employees
 
 - Top bar: logo and the computer's label (state mark, name, state word). It becomes the
   switcher in P3.
-- If any bot is waiting, a banner "1 needs you" sits above the list.
+- If any employee is waiting, a banner "1 needs you" sits above the list.
 - Rows: avatar, name, **role chip to the right of the name**, one status line (never a repeat
   of the role), a mark for waiting or working.
-- Tab bar: **Bots** (with a count badge when someone needs you) and **This device**.
+- Tab bar: **Employees** (with a count badge when someone needs you) and **This device**.
 
 ### 2.3 Computer switcher
 
@@ -134,9 +134,9 @@ on this phone." **Switch computer** returns with the P3 switcher. Nothing is que
 
 ### 2.5 Chat
 
-- Header: back, bot name, status line.
-- Messages in plain text (Markdown markers removed), user right, bot left.
-- If the bot is waiting for approval: with **Chat and approve** an approval card with the
+- Header: back, employee name, status line.
+- Messages in plain text (Markdown markers removed), user right, employee left.
+- If the employee is waiting for approval: with **Chat and approve** an approval card with the
   command and the usual choices; otherwise a locked card, "This device can't approve. Approve
   it on Work PC, or ask for Chat and approve in Settings > Remote."
 - Composer: 44 px target, Enter sends, Shift+Enter newline; disabled with an explanation when

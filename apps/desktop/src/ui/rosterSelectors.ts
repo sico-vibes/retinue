@@ -99,13 +99,6 @@ export function shortTime(value: string) {
     : date.toLocaleDateString([], { month: 'short', day: 'numeric' })
 }
 
-export function rosterPreview(row: RosterRow, connected: boolean, statusLabel: string) {
-  if (row.matchedTitle) return `Session: ${row.matchedTitle}`
-  const preview = sessionPreview(row.latest)
-  if (preview) return preview
-  return connected ? statusLabel : 'Daemon disconnected'
-}
-
 export function projectFolderName(path?: string | null) {
   if (!path?.trim()) return 'Project path unavailable'
   return path.split(/[\\/]/).filter(Boolean).pop() || 'Project path unavailable'
@@ -114,15 +107,6 @@ export function projectFolderName(path?: string | null) {
 export function runtimeUsable(runtime: Runtime | null | undefined) {
   if (!runtime) return false
   return ['online', 'ready', 'available', 'connected'].includes((runtime.status ?? '').toLowerCase())
-}
-
-/** Mirrors `statusClass` in App.tsx so roster dots use the same buckets. */
-export function runtimeDotClass(status?: string) {
-  const value = (status ?? '').toLowerCase()
-  if (value === 'online' || value === 'ready' || value === 'available' || value === 'connected') return 'good'
-  if (value === 'busy' || value === 'working') return 'busy'
-  if (value === 'error' || value === 'offline' || value === 'disconnected') return 'bad'
-  return 'muted'
 }
 
 export function runtimeOptionLabel(runtime: Runtime, runtimes: readonly Runtime[]) {
@@ -134,12 +118,6 @@ export function runtimeOptionLabel(runtime: Runtime, runtimes: readonly Runtime[
     return other === text
   })
   return shares.length > 1 ? `${text} · ${runtime.id}` : text
-}
-
-export function rosterGroupLabel(runtime: Runtime | undefined, runtimeId: string) {
-  if (!runtime) return runtimeId
-  const version = typeof runtime.version === 'string' ? runtime.version.trim() : ''
-  return version ? `${labelize(runtime.provider)} · ${version}` : labelize(runtime.provider)
 }
 
 function takeScalars(value: string, count: number) {
@@ -179,30 +157,9 @@ export function sessionBelongsToAgent(session: Session, agent: Agent) {
   return (session.agentId === null || session.agentId === undefined) && session.runtimeId === agent.runtimeId
 }
 
-export function sessionForSelection(sessions: readonly Session[], agent: Agent, selectedSessionId: string | null, activeSessionId: string | null): Session | null {
-  const selected = sessions.find((session) => session.id === selectedSessionId)
-  if (selected && sessionBelongsToAgent(selected, agent)) return selected
-  if (!selectedSessionId) {
-    const active = sessions.find((session) => session.id === activeSessionId)
-    if (active && sessionBelongsToAgent(active, agent)) return active
-    return agentSessions(sessions, agent.id)[0] ?? null
-  }
-  return agentSessions(sessions, agent.id)[0] ?? null
-}
-
 /** Retinue-initiated creates. Exactly `agentId` and `projectPath` — never `runtimeId`. */
 export function sessionNewParams(agentId: string, projectPath: string) {
   return { agentId, projectPath }
-}
-
-export function companionPills(agents: readonly Agent[], selectedId: string | null): Agent[] {
-  const active = activeAgents(agents)
-  const window = active.slice(0, 4)
-  if (!selectedId || window.some((agent) => agent.id === selectedId)) return window
-  const selected = active.find((agent) => agent.id === selectedId)
-  if (!selected) return window
-  if (window.length < 4) return [...window, selected]
-  return [...window.slice(0, 3), selected]
 }
 
 /** Active blob ids for one runtime, in the roster order the daemon persists. */
@@ -578,8 +535,6 @@ export function garbageCollectExpanded(state: ExpandedState, agents: readonly Ag
 }
 
 export const OTHER_CAP_KEY = '\0other'
-export const PROJECT_CAP = 12
-export const SESSION_CAP = 30
 
 export interface LayoutSession {
   id: string
@@ -630,16 +585,6 @@ export interface LayoutFocus {
   capKey?: string
 }
 
-function capSlice<T>(items: readonly T[], limit: number) {
-  if (!Number.isFinite(limit) || items.length <= limit) return { shown: [...items], hidden: 0 }
-  const count = Math.max(0, Math.floor(limit))
-  return { shown: items.slice(0, count), hidden: items.length - count }
-}
-
-function moreLabel(count: number, singular: string, plural: string) {
-  return `Show ${count} more ${count === 1 ? singular : plural}`
-}
-
 export function treeItemId(kind: 'blob' | 'project' | 'other' | 'session' | 'more', agentId: string, key = '') {
   if (kind === 'blob') return `blob:${agentId}`
   if (kind === 'other') return `other:${agentId}`
@@ -652,73 +597,3 @@ export function sessionDisplayTitle(session: Session) {
   return formatUnknownSafe(session.title, 'New session')
 }
 
-export function layoutBlobTree(args: {
-  agentId: string
-  projects: readonly ProjectGroup[]
-  other: readonly Session[] | null
-  openProjects: Readonly<Record<string, boolean>>
-  otherOpen: boolean
-  projectLimit: number
-  sessionLimit: number
-  uncappedSessionKeys: readonly string[]
-}): { layout: BlobLayout; focus: LayoutFocus[] } {
-  const uncapped = new Set(args.uncappedSessionKeys)
-  const blobId = treeItemId('blob', args.agentId)
-  const cappedProjects = capSlice(args.projects, args.projectLimit)
-  let level2 = 0
-  const nextLevel2 = () => { level2 += 1; return level2 }
-  const focus: LayoutFocus[] = []
-  const projects: LayoutProject[] = cappedProjects.shown.map((group) => {
-    const key = group.key ?? ''
-    const open = args.openProjects[key] === true
-    const pos = nextLevel2()
-    const id = treeItemId('project', args.agentId, key)
-    const limit = uncapped.has(key) ? Number.POSITIVE_INFINITY : args.sessionLimit
-    const cappedSessions = capSlice(group.sessions, limit)
-    const sessionSetSize = cappedSessions.shown.length + (cappedSessions.hidden > 0 ? 1 : 0)
-    const sessions = cappedSessions.shown.map((session, index) => ({ id: treeItemId('session', args.agentId, session.id), session, pos: index + 1 }))
-    const more = cappedSessions.hidden > 0 ? {
-      id: treeItemId('more', args.agentId, key),
-      label: moreLabel(cappedSessions.hidden, 'conversation', 'conversations'),
-      pos: sessions.length + 1,
-      capKey: key,
-    } : null
-    focus.push({ id, kind: 'project', label: group.label, parentId: blobId, projectKey: group.key, projectPath: group.path })
-    if (open) {
-      for (const item of sessions) focus.push({ id: item.id, kind: 'session', label: sessionDisplayTitle(item.session), parentId: id, session: item.session, projectKey: group.key, projectPath: group.path })
-      if (more) focus.push({ id: more.id, kind: 'more', label: more.label, parentId: id, projectKey: group.key, projectPath: group.path, capKey: key })
-    }
-    return { id, group, open, pos, sessions, more, sessionSetSize }
-  })
-  const moreProjects = cappedProjects.hidden > 0 ? {
-    id: treeItemId('more', args.agentId, 'projects'),
-    label: moreLabel(cappedProjects.hidden, 'project', 'projects'),
-    pos: nextLevel2(),
-    capKey: 'projects',
-  } : null
-  if (moreProjects) focus.push({ id: moreProjects.id, kind: 'more', label: moreProjects.label, parentId: blobId, projectKey: null, capKey: 'projects' })
-  let other: BlobLayout['other'] = null
-  if (args.other && args.other.length > 0) {
-    const id = treeItemId('other', args.agentId)
-    const pos = nextLevel2()
-    const limit = uncapped.has(OTHER_CAP_KEY) ? Number.POSITIVE_INFINITY : args.sessionLimit
-    const cappedSessions = capSlice(args.other, limit)
-    const sessions = cappedSessions.shown.map((session, index) => ({ id: treeItemId('session', args.agentId, session.id), session, pos: index + 1 }))
-    const more = cappedSessions.hidden > 0 ? {
-      id: treeItemId('more', args.agentId, 'other'),
-      label: moreLabel(cappedSessions.hidden, 'conversation', 'conversations'),
-      pos: sessions.length + 1,
-      capKey: OTHER_CAP_KEY,
-    } : null
-    other = { id, open: args.otherOpen, pos, sessions, more, sessionSetSize: sessions.length + (more ? 1 : 0) }
-    focus.push({ id, kind: 'other', label: 'Other sessions', parentId: blobId, projectKey: null })
-    if (args.otherOpen) {
-      for (const item of sessions) focus.push({ id: item.id, kind: 'session', label: sessionDisplayTitle(item.session), parentId: id, session: item.session, projectKey: null })
-      if (more) focus.push({ id: more.id, kind: 'more', label: more.label, parentId: id, projectKey: null, capKey: OTHER_CAP_KEY })
-    }
-  }
-  return {
-    layout: { empty: projects.length === 0 && !moreProjects && !other, level2Size: level2, projects, moreProjects, other },
-    focus,
-  }
-}

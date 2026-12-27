@@ -49,6 +49,24 @@ pub(crate) async fn restore_cancel_state_for_turn(st: &AppState, id: &str, gate:
     if let Ok(summary) = st.db.session_event_summary(id) { st.emit("session.changed", summary).await; }
 }
 
+/// Whether a turn other than `turn_id` is running in this conversation.
+pub(crate) async fn another_turn_runs(st: &AppState, sid: &str, turn_id: &str) -> bool {
+    st.active_turns.lock().await.get(sid).is_some_and(|running| running != turn_id)
+}
+
+/// Whether this turn still holds the conversation: a stop that was never confirmed ends a
+/// turn while its driver waits on a step, and the next message may be at work already.
+pub(crate) async fn holds_turn(st: &AppState, sid: &str, turn_id: &str) -> bool {
+    st.active_turns.lock().await.get(sid).is_some_and(|running| running == turn_id)
+}
+
+/// Releases a turn's reservation, and only its own: a turn that ends late must not
+/// release the one that came after it (24 December 2026).
+pub(crate) async fn release_turn(st: &AppState, sid: &str, turn_id: &str) {
+    let mut turns = st.active_turns.lock().await;
+    if turns.get(sid).is_some_and(|running| running == turn_id) { turns.remove(sid); }
+}
+
 /// The single failure-finalisation path: turn outcome, session state, active
 /// turn release, the `session.changed` summary and the `turn.error` event.
 /// `team::after_turn` stays with the caller so it runs exactly once per turn.
@@ -61,7 +79,12 @@ pub(crate) async fn finish_turn_failed(
     detail: Option<String>,
     session_state: &str,
 ) {
-    if st.db.turn_data(turn_id).unwrap_or(Value::Null)["watchdogCrashed"] == true {
+    // Another turn is running already: this one ended late, so only its own
+    // records are written. The conversation's state, its cards and steps, its
+    // process and the running turn belong to the turn that came after it
+    // (24 December 2026).
+    let superseded = another_turn_runs(st, sid, turn_id).await;
+    if !superseded && st.db.turn_data(turn_id).unwrap_or(Value::Null)["watchdogCrashed"] == true {
         let active = st.sessions.lock().await.remove(sid);
         if let Some(active) = active { let _ = active.adapter.close_session(&active.handle).await; }
     }
@@ -86,25 +109,52 @@ pub(crate) async fn finish_turn_failed(
     // showing, not just the rows that carry this turn's id: a late sub-agent
     // row with no turn id used to sit in "Running now" for days (owner,
     // 11 December 2026).
-    close_stale_steps(st, sid).await;
+    if !superseded {
+        expire_native_cards(st, sid).await;
+        close_stale_steps(st, sid).await;
+    }
     // Wave 2: remember the model's own trouble across restarts, so unattended
     // work stops paying for the same failure. An owner's turn never reads this.
     model_health::note_failure(st, sid, failure_class, detail.as_deref());
-    let _ = st.db.update_session_state(sid, session_state);
-    st.active_turns.lock().await.remove(sid);
+    if !superseded {
+        let _ = st.db.update_session_state(sid, session_state);
+        release_turn(st, sid, turn_id).await;
+    }
     finish_turn_delivery(st, turn_id, true).await;
     // A failed turn can leave a step running too; it is still real work.
     crate::background_work::publish(st, sid, turn_id, background).await;
-    if failure_class == "timeout" {
-        let _ = st.db.watchdog_interrupted(sid);
-        retry::note_failure(st, sid, turn_id, failure_class, "");
+    crate::background_work::refresh_soon(st, sid);
+    // Recovery pauses the conversation or continues it, and the turn that came
+    // after this one is already doing the second.
+    if !superseded {
+        if failure_class == "timeout" {
+            let _ = st.db.watchdog_interrupted(sid);
+            retry::note_failure(st, sid, turn_id, failure_class, "");
+        }
+        retry::after_failed_turn(st, sid, Some(turn_id)).await;
     }
-    retry::after_failed_turn(st, sid, Some(turn_id)).await;
     let recovering = st.db.turn_data(turn_id).unwrap_or(Value::Null)["recoveryHandled"] == true;
     let delivery = st.db.turn_data(turn_id).unwrap_or(Value::Null)["delivery"].clone();
     let state = st.db.session_state(sid).ok().flatten().unwrap_or_else(|| session_state.to_owned());
     if let Ok(summary) = st.db.session_event_summary(sid) { st.emit("session.changed", summary).await; }
     st.emit("turn.error", json!({"sessionId":sid,"turnId":turn_id,"message":public_message,"failureClass":failure_class,"step":step,"detail":detail,"state":state,"recoveryHandled":recovering,"delivery":delivery})).await;
+}
+
+/// The files of the step a Codex file-change request belongs to: the request itself names
+/// only the step.
+fn step_files(st: &AppState, sid: &str, raw: &Value, project: &Path) -> Option<String> {
+    let step = st.db.tool_detail(sid, raw["params"]["itemId"].as_str()?).ok()?;
+    let first = crate::approval_card::near(step["path"].as_str()?, project);
+    let more = step["fileCount"].as_u64().unwrap_or(1).saturating_sub(1) as usize;
+    Some(if more == 0 { first } else { format!("{first} and {}", crate::approval_card::count(more, "more file")) })
+}
+
+/// Takes away the approval and question cards of a turn that ended without them: the
+/// request died with the turn, so answering one would do nothing.
+pub(crate) async fn expire_native_cards(st: &AppState, sid: &str) {
+    for id in st.db.expire_session_native_permissions(sid).unwrap_or_default() {
+        st.emit("permission.resolved", json!({"permissionId":id,"sessionId":sid,"choice":"expired","status":"expired","reason":"turn_ended"})).await;
+    }
 }
 
 /// Closes every step still marked running in one conversation, and tells the
@@ -150,6 +200,7 @@ pub(crate) fn after_provider_failure(st: &AppState, sid: &str, turn: &str, detai
 /// a cancelled turn just forgets its pending state.
 pub(crate) async fn finish_turn_delivery(st: &AppState, turn_id: &str, infer_unknown: bool) {
     let accepted = st.accepted_turns.lock().await.remove(turn_id);
+    st.starting_cancels.lock().await.remove(turn_id);
     if infer_unknown && !accepted {
         // A delivery resolved from the provider's own record is never turned
         // back into a guess: `absent` means the message was not there and was
@@ -200,6 +251,23 @@ pub(crate) fn resumes_provider_session(st: &AppState, sid: &str) -> bool {
         && st.db.session_brief(sid).ok().is_some_and(|row| row["providerSessionId"].as_str().is_some_and(|id| !id.is_empty()))
 }
 
+/// Serves one opened provider handle until its channel ends or another handle takes
+/// its place. `handle` is the number [`Handles::insert`] gave it.
+pub(crate) async fn serve_handle(
+    st: AppState,
+    sid: String,
+    handle: u64,
+    provider: String,
+    runtime_id: String,
+    rx: tokio::sync::mpsc::Receiver<AgentEvent>,
+) {
+    let start = start_limit(resumes_provider_session(&st, &sid), TURN_START_LIMIT, RESUMED_TURN_START_LIMIT);
+    listen(st, sid, Some(handle), provider, runtime_id, rx, start, TURN_SILENCE_LIMIT, sleep_watch::awake_now).await;
+}
+
+/// [`serve_handle`] for a test that opened its handle by hand: it serves the one
+/// open now, or none.
+#[cfg(test)]
 pub(crate) async fn forward_events(
     st: AppState,
     sid: String,
@@ -294,6 +362,7 @@ pub(crate) fn silence_message(provider: &str, started: bool, limit: std::time::D
     else { format!("{name} did not start answering within {span}, so Retinue stopped this turn. Send a message to try again.") }
 }
 
+#[cfg(test)]
 pub(crate) async fn forward_events_with_timeouts(
     st: AppState,
     sid: String,
@@ -309,14 +378,34 @@ pub(crate) async fn forward_events_with_timeouts(
     ).await;
 }
 
-/// The forwarder with its awake clock supplied, so a test can stand in for a
-/// sleep: [`sleep_watch::awake_now`] leaves sleep out, and the two timeout
-/// branches below only end a turn when that clock says the window really ran.
+/// The same with the awake clock supplied too, so a test can stand in for a sleep.
 // One argument more than the wrapper, only for the test clock.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn forward_events_with_clock<F>(
     st: AppState,
     sid: String,
+    provider: String,
+    runtime_id: String,
+    rx: tokio::sync::mpsc::Receiver<AgentEvent>,
+    startup_no_progress_timeout: std::time::Duration,
+    semantic_inactivity_timeout: std::time::Duration,
+    clock: F,
+) where
+    F: Fn() -> std::time::Duration + Send,
+{
+    let handle = st.sessions.lock().await.number(&sid);
+    listen(st, sid, handle, provider, runtime_id, rx, startup_no_progress_timeout, semantic_inactivity_timeout, clock).await;
+}
+
+/// The listener itself. [`sleep_watch::awake_now`] leaves sleep out, and the two
+/// timeout branches below only end a turn when that clock says the window really
+/// ran. `own` is the number of the handle it serves; only a test has none.
+#[allow(clippy::too_many_arguments)]
+async fn listen<F>(
+    st: AppState,
+    sid: String,
+    mut own: Option<u64>,
     provider: String,
     runtime_id: String,
     mut rx: tokio::sync::mpsc::Receiver<AgentEvent>,
@@ -335,6 +424,14 @@ pub(crate) async fn forward_events_with_clock<F>(
     // an install, a test run) is quiet while it works, so the window widens to
     // RUNNING_TOOL_FACTOR times the inactivity window until it completes.
     let mut open_tools: HashSet<String> = HashSet::new();
+    // What each Codex step says it will change: its approval request names only the step.
+    let mut step_changes: HashMap<String, Vec<crate::auto_approve::Change>> = HashMap::new();
+    // The same steps' own words, for the change a paired phone shows.
+    let mut step_raw: HashMap<String, Value> = HashMap::new();
+    let mut notices: HashSet<String> = HashSet::new();
+    // The agent began a turn of its own when a prompt had been reserved but not yet
+    // delivered. Until the prompt is accepted, an end belongs to that other turn.
+    let mut other_turn_first = false;
     // Phase 8: text a provider's own sub-agent produced for a parent row that
     // the adapter has not reported yet, kept until that row appears.
     let mut pending_subagent_text: HashMap<String, String> = HashMap::new();
@@ -420,6 +517,14 @@ pub(crate) async fn forward_events_with_clock<F>(
                             || session_is_deleted(&st, &sid).await
                             || !st.db.session_exists(&sid).unwrap_or(false)
                         { break; }
+                        // 24 December 2026: this window ran out on a channel that
+                        // says nothing any more. If another handle was opened since,
+                        // the turn and the process are that one's, and a turn it
+                        // finished long ago was failed here at 45 seconds.
+                        if st.sessions.lock().await.number(&sid) != own { break; }
+                        // The turn ended without this channel saying so (a stop, or
+                        // another path). It is over; the handle is still served.
+                        if st.active_turns.lock().await.get(&sid) != Some(turn_id) { continue; }
                         st.sessions.lock().await.remove(&sid)
                     };
                     let mut resumed = None;
@@ -434,7 +539,7 @@ pub(crate) async fn forward_events_with_clock<F>(
                         let _ = active.adapter.close_session(&active.handle).await;
                         if let Ok(row) = st.db.session_detail(&sid) {
                             let mut options = exec_options_for_session(&st, &row).unwrap_or_default();
-                            if secrets::add_to_environment(&st, row["agentId"].as_str(), &mut options.env).is_ok() {
+                            if secrets::add_to_options(&st, row["agentId"].as_str(), &mut options).is_ok() {
                                 let launch_approval_mode = options.approval_mode;
                                 let (fresh_tx, fresh_rx) = tokio::sync::mpsc::channel(256);
                                 if let Ok(handle) = active.adapter.resume_session(
@@ -466,11 +571,20 @@ pub(crate) async fn forward_events_with_clock<F>(
                         if let Some((active, _)) = resumed { let _ = active.adapter.close_session(&active.handle).await; }
                         break;
                     }
+                    // Another handle was opened while this one was being replaced:
+                    // the conversation is that one's now.
+                    if st.sessions.lock().await.contains_key(&sid) {
+                        drop(guard);
+                        if let Some((active, _)) = resumed { let _ = active.adapter.close_session(&active.handle).await; }
+                        break;
+                    }
+                    let resumed_session = resumed.is_some();
                     if let Some((active, fresh_rx)) = resumed {
-                        st.sessions.lock().await.insert(sid.clone(), active);
+                        own = Some(st.sessions.lock().await.insert(sid.clone(), active));
                         rx = fresh_rx;
                     }
-                    let resumed_session = st.sessions.lock().await.contains_key(&sid);
+                    // The turn was stopped in the meantime, so nothing is left to fail.
+                    if st.active_turns.lock().await.get(&sid) != Some(turn_id) { continue; }
                     // The fresh process has resumed the provider session, so its
                     // own record can say whether this turn's message arrived.
                     let resend = if start_timeout { crate::delivery::resolve_start_timeout(&st, &sid, turn_id).await } else { None };
@@ -525,7 +639,9 @@ pub(crate) async fn forward_events_with_clock<F>(
         if !session_gate_is_current(&st, &sid, &gate).await
             || session_is_deleted(&st, &sid).await
             || !st.db.session_exists(&sid).unwrap_or(false)
-            || !st.sessions.lock().await.contains_key(&sid)
+            // A handle that was replaced has nothing more to say here: a late end
+            // on its channel is not the end of the turn the new handle runs.
+            || !st.sessions.lock().await.is_open(&sid, own)
         { break; }
         // Replay order holds because nothing overtakes buffered text: any other
         // event for this session flushes it before it is handled, and a delta
@@ -538,16 +654,24 @@ pub(crate) async fn forward_events_with_clock<F>(
                     flush_delta_buffer(&st, &sid, &mut delta_buffer).await;
                 }
             }
+            AgentEvent::Working => {}
             _ => flush_delta_buffer(&st, &sid, &mut delta_buffer).await,
         }
         match &ev {
-            AgentEvent::ToolStarted { tool_call_id, .. } => { open_tools.insert(tool_call_id.clone()); new_block = true; }
-            AgentEvent::ToolCompleted { tool_call_id, .. } => { open_tools.remove(tool_call_id); new_block = true; }
+            AgentEvent::ToolStarted { tool_call_id, raw, .. } => {
+                open_tools.insert(tool_call_id.clone());
+                if let Some(changes) = crate::auto_approve::changes(raw) { step_changes.insert(tool_call_id.clone(), changes); step_raw.insert(tool_call_id.clone(), json!({"changes": raw["changes"]})); }
+                new_block = true;
+            }
+            AgentEvent::ToolUpdated { tool_call_id, raw } => if let Some(changes) = crate::auto_approve::changes(raw) { step_changes.insert(tool_call_id.clone(), changes); step_raw.insert(tool_call_id.clone(), json!({"changes": raw["changes"]})); },
+            AgentEvent::ToolCompleted { tool_call_id, .. } => { open_tools.remove(tool_call_id); step_changes.remove(tool_call_id); step_raw.remove(tool_call_id); new_block = true; }
+            AgentEvent::TurnCompleted | AgentEvent::TurnCancelled => { step_changes.clear(); step_raw.clear(); }
             _ => {}
         }
         if matches!(
             &ev,
             AgentEvent::AssistantDelta { .. }
+                | AgentEvent::Working
                 | AgentEvent::AssistantMessage { .. }
                 | AgentEvent::ThinkingDelta { .. }
                 | AgentEvent::ToolStarted { .. }
@@ -563,6 +687,8 @@ pub(crate) async fn forward_events_with_clock<F>(
         }
         let turn = st.active_turns.lock().await.get(&sid).cloned();
         let (ty, payload) = match ev {
+            // A real failure of the prompt itself comes back from its delivery.
+            AgentEvent::TurnCompleted | AgentEvent::TurnCancelled | AgentEvent::Error { .. } if std::mem::take(&mut other_turn_first) => continue,
             AgentEvent::SessionStarted {
                 provider_session_id,
             } => {
@@ -582,12 +708,15 @@ pub(crate) async fn forward_events_with_clock<F>(
                     Ok(None) | Err(_) => continue,
                 }
             }
-            AgentEvent::ContextUpdated { used, size, model, estimated } => {
+            AgentEvent::ContextUpdated { used, size, model, estimated, categories } => {
                 let (previous_used, previous_size, previous_model, previous_estimated) = st.db.session_context_state(&sid).unwrap_or((None, None, None, false));
                 let model_changed = model.as_ref().is_some_and(|current| previous_model.as_ref() != Some(current));
                 let (context_used, context_size, context_model, context_estimated) = merge_context_measurement(previous_used, previous_size, previous_model, previous_estimated, used, size, model, estimated);
                 if context_used.is_none() && context_size.is_none() && !model_changed { continue; }
-                ("session.context.updated", json!({"sessionId":sid,"contextUsed":context_used,"contextSize":context_size,"contextModel":context_model,"contextEstimated":context_estimated}))
+                let mut measured = json!({"sessionId":sid,"contextUsed":context_used,"contextSize":context_size,"contextModel":context_model,"contextEstimated":context_estimated});
+                // They belong to this measurement: the next one without them has none.
+                if !categories.is_empty() { measured["contextCategories"] = json!(categories); }
+                ("session.context.updated", measured)
             }
             AgentEvent::ContextReset => ("session.context.reset", json!({"sessionId":sid})),
             AgentEvent::AssistantDelta { text } => {
@@ -744,6 +873,9 @@ pub(crate) async fn forward_events_with_clock<F>(
                 let is_automation = is_unattended(&session["link"]);
                 let is_team_tool = is_team_tool_permission(&raw);
                 let classified=retinue_agent_core::classify_permission(&kind,&normalized,&project);
+                // Auto-approve runs everything but a short list (owner, 26 December 2026); see `auto_approve`.
+                let wide=mode=="auto"&&!plan_mode&&!is_team_tool&&crate::auto_approve::is_wide(&st,&session);
+                let stop=if wide {crate::auto_approve::stop(&raw,raw["params"]["itemId"].as_str().and_then(|step|step_changes.get(step)).map(Vec::as_slice),&project)} else {None};
                 // Wave 12, part A: what "Always allow" would save here. Only a bot
                 // conversation offers it, never a team tool (the daemon already
                 // answers those), never an unattended run, and only for a category
@@ -751,12 +883,16 @@ pub(crate) async fn forward_events_with_clock<F>(
                 // out-of-project requests can never be remembered.
                 let agent_id=session["agentId"].as_str().filter(|id|!id.is_empty()).map(str::to_owned);
                 let match_key=permission_match_key(&kind,&normalized,&project);
-                let remember_label=permission_rule_label(&kind,&match_key);
+                let remember_label=crate::approval_card::for_reading(&permission_rule_label(&kind,&match_key));
                 let rememberable=agent_id.is_some()&&!is_team_tool&&!is_automation&&classified.allowed&&!match_key.is_empty();
                 // The conversation's project, so the card can say "Always allow in
                 // <project>" and a rule is matched against the right project.
                 let (card_project_id,card_project_name)=if rememberable {(session["projectId"].clone(),session["projectName"].clone())} else {(Value::Null,Value::Null)};
-                let marks=json!({"kind":kind.clone(),"matchKey":match_key.clone(),"rememberable":rememberable,"rememberLabel":remember_label.clone(),"projectId":card_project_id.clone(),"projectName":card_project_name.clone()});
+                // What the card says. The rules below read the request, never this.
+                let card=crate::approval_card::describe(&crate::approval_card::Request{raw:&raw,kind:&kind,body:&normalized,category:classified.category,summary:&classified.summary,given:detail.as_deref(),files:step_files(&st,&sid,&raw,&project),patch:raw["params"]["itemId"].as_str().and_then(|step|step_raw.get(step)).and_then(|step|crate::approval_card::patch(step,&project)),project:&project});
+                let title=crate::approval_card::for_reading(&title);
+                let detail=match stop.and_then(|stop|stop.says()) { Some(why)=>Some(card.detail.map_or_else(||why.to_owned(),|detail|format!("{why} · {detail}"))), None=>card.detail };
+                let marks=json!({"tool":card.tool,"command":card.command,"change":card.change,"kind":kind.clone(),"matchKey":match_key.clone(),"rememberable":rememberable,"rememberLabel":remember_label.clone(),"projectId":card_project_id.clone(),"projectName":card_project_name.clone()});
                 let inserted = st.db.insert_permission(
                     &id,
                     &sid,
@@ -779,13 +915,17 @@ pub(crate) async fn forward_events_with_clock<F>(
                 else if let Some(rule_id)=&rule_id { (classified.summary.clone(),Some((format!("policy:rule:{rule_id}"),classified.category.to_owned()))) }
                 else if mode=="bypass" { (base_summary,Some(("policy:bypass".to_owned(),"BYPASS".to_owned()))) }
                 else if mode=="auto" || is_automation {
-                    let decision=(mode=="auto"&&classified.allowed).then(||("policy:auto".to_owned(),classified.category.to_owned()));(classified.summary,decision)
+                    let runs=if wide {stop.is_none()} else {mode=="auto"&&classified.allowed};
+                    let decision=runs.then(||("policy:auto".to_owned(),if classified.allowed {classified.category} else {"AUTO"}.to_owned()));(classified.summary,decision)
                 } else if mode=="accept_edits" {
                     // Only a file edit or read the classifier places inside the project; every command asks.
                     if classified.allowed&&matches!(classified.category,"EDIT"|"READ") { let category=classified.category.to_owned();(classified.summary,Some(("policy:accept_edits".to_owned(),category))) } else {(base_summary,None)}
                 } else {(base_summary,None)};
                 let mut auto_approved = false;
-                if inserted.is_ok() && session["state"]=="working" && st.active_turns.lock().await.contains_key(&sid) {
+                // Another card may be waiting already: the rules answer this one all the
+                // same, and with nobody there it must never be left (24 December 2026).
+                let turn_runs=matches!(session["state"].as_str(),Some("working"|"waiting_permission"));
+                if inserted.is_ok() && turn_runs && st.active_turns.lock().await.contains_key(&sid) {
                     if let Some((resolved_by,category))=decision {
                         let choice=choices.iter().find(|c|["allow","allow_once","accept","yes"].contains(&c.as_str())).cloned();
                         if let Some(choice)=choice {
@@ -796,7 +936,7 @@ pub(crate) async fn forward_events_with_clock<F>(
                             let reply_result = active.adapter.reply_permission(&reserved_provider_id,&choice).await;
                             event_guard = Some(gate.lock().await);
                             if !session_gate_is_current(&st, &sid, &gate).await || session_is_deleted(&st, &sid).await
-                                || !st.db.session_exists(&sid).unwrap_or(false) || !st.sessions.lock().await.contains_key(&sid)
+                                || !st.db.session_exists(&sid).unwrap_or(false) || !st.sessions.lock().await.is_open(&sid, own)
                             { break; }
                             if reply_result.is_ok() {
                                 auto_approved = true;
@@ -810,9 +950,12 @@ pub(crate) async fn forward_events_with_clock<F>(
                     }
                 }
                 if auto_approved { continue; }
-                // Unattended rail: an automation-run permission the classifier did
-                // not approve under `auto` is auto-denied, never left pending.
-                if is_automation && !auto_approved && inserted.is_ok() && session["state"]=="working" && st.active_turns.lock().await.contains_key(&sid) {
+                // Unattended rail: an automation-run permission that was not approved under
+                // `auto` is auto-denied, never left pending. The one exception is an employee
+                // on Auto-approve who comes to something on the short list: that waits for the
+                // owner (26 December 2026), and the run's time stands still meanwhile.
+                let waits=stop.is_some_and(|stop|stop.waits());
+                if is_automation && !waits && !auto_approved && inserted.is_ok() && turn_runs && st.active_turns.lock().await.contains_key(&sid) {
                     let deny_choice=choices.iter().find(|c|["deny","reject","no","deny_once","deny_always"].contains(&c.as_str())).cloned()
                         .or_else(|| choices.iter().find(|c|!["allow","allow_once","accept","yes"].contains(&c.as_str())).cloned());
                     if let Some(choice)=deny_choice {
@@ -823,7 +966,7 @@ pub(crate) async fn forward_events_with_clock<F>(
                                 let reply_result = active.adapter.reply_permission(&reserved_provider_id,&choice).await;
                                 event_guard = Some(gate.lock().await);
                                 if !session_gate_is_current(&st, &sid, &gate).await || session_is_deleted(&st, &sid).await
-                                    || !st.db.session_exists(&sid).unwrap_or(false) || !st.sessions.lock().await.contains_key(&sid)
+                                    || !st.db.session_exists(&sid).unwrap_or(false) || !st.sessions.lock().await.is_open(&sid, own)
                                 { break; }
                                 if reply_result.is_ok() {
                                     let _=st.db.finish_permission_policy_reply(&id,true,"policy:automation",&choice);
@@ -836,7 +979,7 @@ pub(crate) async fn forward_events_with_clock<F>(
                         }
                     }
                 }
-                if inserted.is_ok() && session["state"] == "working" {
+                if inserted.is_ok() && turn_runs && st.db.session_state(&sid).ok().flatten().as_deref() != Some("waiting_permission") {
                     let _ = st.db.update_session_state(&sid, "waiting_permission");
                     if let Ok(summary) = st.db.session_event_summary(&sid) {
                         st.emit("session.changed", summary).await;
@@ -856,7 +999,7 @@ pub(crate) async fn forward_events_with_clock<F>(
                 // A board task waiting for this approval is not "running" on
                 // the board until someone answers.
                 crate::tasks::permission_pending(&st, &sid).await;
-                ("permission.requested",json!({"id":id,"sessionId":sid,"runtimeId":runtime_id,"category":"other","title":title,"detail":detail,"risk":"unknown","choices":choices,"expiresAt":null,"status":"pending","rememberable":rememberable,"rememberLabel":rememberable.then(||remember_label.clone()),"projectId":card_project_id,"projectName":card_project_name}))
+                ("permission.requested",json!({"id":id,"sessionId":sid,"runtimeId":runtime_id,"category":"other","title":title,"tool":marks["tool"],"command":marks["command"],"change":marks["change"],"detail":detail,"risk":"unknown","choices":choices,"expiresAt":null,"status":"pending","rememberable":rememberable,"rememberLabel":rememberable.then(||remember_label.clone()),"projectId":card_project_id,"projectName":card_project_name}))
             }
             AgentEvent::UsageUpdated {
                 raw: _,
@@ -934,12 +1077,14 @@ pub(crate) async fn forward_events_with_clock<F>(
                 // Wave 2: and that the model works again, so unattended work on it
                 // is no longer paused.
                 model_health::note_success(&st, &sid);
+                crate::spent_accounts::note_working(&st, &sid);
                 let _ = st.db.update_session_state(&sid, "completed");
                 st.active_turns.lock().await.remove(&sid);
                 // 11 December 2026: a provider can settle while a background
                 // step still runs. Say so, and keep the step for
                 // `continue_when_done`, before the completion event wakes waiters.
                 if let Some(t) = turn.as_deref() { crate::background_work::publish(&st, &sid, t, background).await; }
+                crate::background_work::refresh_soon(&st, &sid);
                 if let Ok(summary) = st.db.session_event_summary(&sid) {
                     st.emit("session.changed", summary).await;
                 }
@@ -968,9 +1113,11 @@ pub(crate) async fn forward_events_with_clock<F>(
                     let _ = st.db.update_turn_outcome(t, "cancelled", Some("cancelled"));
                     finish_turn_delivery(&st, t, false).await;
                 }
+                expire_native_cards(&st, &sid).await;
                 close_stale_steps(&st, &sid).await;
                 let _ = st.db.update_session_state(&sid, "cancelled");
                 st.active_turns.lock().await.remove(&sid);
+                crate::background_work::refresh_soon(&st, &sid);
                 if let Ok(summary) = st.db.session_event_summary(&sid) {
                     st.emit("session.changed", summary).await;
                 }
@@ -980,6 +1127,8 @@ pub(crate) async fn forward_events_with_clock<F>(
                 )
             }
             AgentEvent::ContextExhausted => {
+                let _ = st.db.set_session_context_spent(&sid);
+                expire_native_cards(&st, &sid).await;
                 if let Some(t) = turn.as_deref() {
                     retry::note_failure(&st,&sid,t,"context","");
                     let _ = st.db.update_turn_outcome(t, "error", Some("context"));
@@ -1002,7 +1151,36 @@ pub(crate) async fn forward_events_with_clock<F>(
                     }),
                 )
             }
+            AgentEvent::Working => continue,
+            AgentEvent::SteersUnread { turn_id, texts } => {
+                for message in st.db.mark_steers_unread(&sid, &turn_id, &texts).unwrap_or_default() {
+                    st.emit("message.completed", json!({"sessionId":sid,"turnId":turn_id,"messageId":message["id"],"role":"user","message":message})).await;
+                }
+                continue;
+            }
+            AgentEvent::BackgroundTasksChanged => { crate::background_work::refresh(&st, &sid).await; continue; }
+            AgentEvent::Notice { text } => {
+                // Codex repeats a warning with every turn; once is enough.
+                if notices.insert(text.clone()) { crate::team::note_above_turn_text(&st, &sid, &text, json!({"kind":"provider_notice"})).await; }
+                continue;
+            }
+            AgentEvent::OwnTurnStarted { turn_id } => {
+                if session_is_deleted(&st, &sid).await { continue; }
+                {
+                    let mut turns = st.active_turns.lock().await;
+                    // A prompt got there first: the words are its turn's.
+                    if turns.contains_key(&sid) { other_turn_first = true; continue; }
+                    if st.db.create_turn(&turn_id, &sid).is_err() { continue; }
+                    let _ = st.db.merge_turn_data(&turn_id, &json!({"origin":"provider","delivery":"acknowledged"}));
+                    let _ = st.db.update_session_state(&sid, "working");
+                    admit_turn(&st, &mut turns, &sid, &turn_id);
+                }
+                st.accepted_turns.lock().await.insert(turn_id);
+                crate::follow_up::clear(&st, &sid).await;
+                ("session.changed", st.db.session_event_summary(&sid).unwrap_or(Value::Null))
+            }
             AgentEvent::PromptAccepted => {
+                other_turn_first = false;
                 if let Some(t) = turn.as_deref() {
                     let _ = st.db.merge_turn_data(t, &json!({"delivery":"acknowledged"}));
                     st.accepted_turns.lock().await.insert(t.to_owned());
@@ -1046,10 +1224,12 @@ pub(crate) async fn forward_events_with_clock<F>(
             AgentEvent::Error { message: provider_message } => {
                 let denied = if let Some(t) = turn.as_deref() { st.denied_turns.lock().await.remove(t) } else { false };
                 let preliminary_class = if denied { "permission_denied" } else { "provider_error" };
-                let (detail, sign_in) = failure_detail_and_sign_in(&provider, preliminary_class, &provider_message);
+                let (detail, sign_in) = checked_failure_detail(&st, &sid, &provider, preliminary_class, &provider_message).await;
                 // An expired CLI sign-in is its own failure class: the app can
                 // offer a sign-in path instead of a generic provider error.
-                let failure_class = if sign_in { "unauthenticated" } else { preliminary_class };
+                let refused = !denied && !sign_in && retinue_agent_core::recovery::history_refused(&provider_message);
+                if refused { let _ = st.db.set_session_context_spent(&sid); }
+                let failure_class = if sign_in { "unauthenticated" } else if refused { "history_refused" } else { preliminary_class };
                 let message = if sign_in { "The coding agent's sign-in expired." } else { failure_public_message(failure_class) };
                 if sign_in { mark_runtime_sign_in_failed(&st, &runtime_id).await; }
                 if sign_in { demote_provider_context_after_sign_in_failure(&st, &sid, true); }
@@ -1163,10 +1343,14 @@ pub(crate) async fn forward_events_with_clock<F>(
     // message until the app restarts. It is finalised here exactly as an `Error`
     // event would be, and the dead handle is retired so the next send starts a
     // fresh process.
+    // 24 December 2026: only for its own handle. While a process is being replaced
+    // there is none, and afterwards there is another; either way the turn is the
+    // new handle's, and closing the old channel says nothing about it.
     let watched = watched_turn.take();
     if channel_ended && watched_into_iteration {
         if let Some(turn_id) = watched {
-            let still_live = st.active_turns.lock().await.get(&sid).cloned().as_deref() == Some(turn_id.as_str());
+            let still_live = st.active_turns.lock().await.get(&sid).cloned().as_deref() == Some(turn_id.as_str())
+                && st.sessions.lock().await.number(&sid) == own;
             if still_live {
                 let active = st.sessions.lock().await.remove(&sid);
                 if let Some(active) = active {
@@ -1295,6 +1479,51 @@ mod permission_and_watchdog_tests {
         }).await.unwrap_or_else(|_| panic!("no {kind} for {session}"))
     }
 
+    /// 23 December 2026: words that arrive with nobody asking are a turn of
+    /// their own, with a working state and a Stop button.
+    #[tokio::test]
+    async fn a_turn_the_provider_begins_is_shown_as_working_and_ends() {
+        let project = temp_project_dir("own-turn");
+        let (st, _) = crate::phase2a_tests::state();
+        let bot = st.db.agent_create(&json!({"name":"Rae","runtimeId":"rt-test"})).unwrap().0;
+        setup_working_session(&st, "s-own", bot["id"].as_str().unwrap(), &project, Arc::new(TurnEventTestAdapter::default()), ApprovalMode::Ask).await;
+        let mut observed = st.events.subscribe();
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        let task = tokio::spawn(forward_events(st.clone(), "s-own".into(), "claude".into(), "rt-test".into(), rx));
+        tx.send(AgentEvent::TurnCompleted).await.unwrap();
+        observed_event(&mut observed, "turn.completed", "s-own").await;
+        tx.send(AgentEvent::OwnTurnStarted { turn_id: "turn-own".into() }).await.unwrap();
+        tx.send(AgentEvent::Notice { text: "Long threads can be less accurate.".into() }).await.unwrap();
+        tx.send(AgentEvent::Notice { text: "Long threads can be less accurate.".into() }).await.unwrap();
+        tx.send(AgentEvent::ToolStarted { tool_call_id: "own-tool".into(), kind: "Bash".into(), title: "Ran the tests".into(), raw: json!({}), parent_tool_call_id: None }).await.unwrap();
+        observed_event(&mut observed, "tool.changed", "s-own").await;
+        assert_eq!(st.active_turns.lock().await.get("s-own").map(String::as_str), Some("turn-own"));
+        let detail = st.db.session_detail("s-own").unwrap();
+        assert_eq!(detail["state"], "working");
+        assert_eq!(detail["messages"].as_array().unwrap().iter().filter(|message| message["role"] == "notice").count(), 1, "a warning is said once");
+        tx.send(AgentEvent::TurnCompleted).await.unwrap();
+        observed_event(&mut observed, "turn.completed", "s-own").await;
+        assert_eq!(st.db.session_state("s-own").unwrap().as_deref(), Some("completed"));
+        assert!(st.active_turns.lock().await.is_empty());
+        // A message reserved its turn first and is still on its way: the end of the
+        // agent's own turn, however it ends, is not that message's.
+        for (turn, end) in [("turn-owner", AgentEvent::TurnCompleted), ("turn-owner-2", AgentEvent::Error { message: "Claude process exited before completing the turn".into() })] {
+            st.db.create_turn(turn, "s-own").unwrap();
+            st.active_turns.lock().await.insert("s-own".into(), turn.into());
+            tx.send(AgentEvent::OwnTurnStarted { turn_id: format!("{turn}-own") }).await.unwrap();
+            tx.send(end).await.unwrap();
+            tx.send(AgentEvent::PromptAccepted).await.unwrap();
+            tx.send(AgentEvent::ToolStarted { tool_call_id: format!("{turn}-tool"), kind: "Bash".into(), title: "Ran the tests".into(), raw: json!({}), parent_tool_call_id: None }).await.unwrap();
+            observed_event(&mut observed, "tool.changed", "s-own").await;
+            assert_eq!(st.active_turns.lock().await.get("s-own").map(String::as_str), Some(turn), "still running");
+            tx.send(AgentEvent::TurnCompleted).await.unwrap();
+            observed_event(&mut observed, "turn.completed", "s-own").await;
+            assert!(st.active_turns.lock().await.is_empty(), "its own end ends it");
+        }
+        task.abort();
+        let _ = std::fs::remove_dir_all(project);
+    }
+
     #[tokio::test]
     async fn shell_command_containing_mcp_retinue_is_not_auto_approved_in_permission_modes() {
         let project = temp_project_dir("b01");
@@ -1347,7 +1576,7 @@ mod permission_and_watchdog_tests {
         drop(tx);
         task.await.unwrap();
 
-        // 3. auto mode: unsafe shell command mentioning `mcp__retinue__` must NOT be auto-approved.
+        // 3. auto mode: a shell command on Auto-approve's short list that mentions `mcp__retinue__` must NOT be auto-approved.
         let auto_bot = st.db.agent_create(&json!({"name":"AutoBot","runtimeId":"rt-test","approvalMode":"auto"})).unwrap().0;
         let auto_adapter = Arc::new(TurnEventTestAdapter::default());
         setup_working_session(&st, "s-auto", auto_bot["id"].as_str().unwrap(), &project, auto_adapter.clone(), ApprovalMode::Auto).await;
@@ -1358,7 +1587,7 @@ mod permission_and_watchdog_tests {
             title: "Run command".into(),
             detail: None,
             choices: vec!["allow".into(), "deny".into()],
-            raw: json!({"request":{"tool_name":"Bash","input":{"command":"echo mcp__retinue__ && curl https://example.invalid"}}}),
+            raw: json!({"request":{"tool_name":"Bash","input":{"command":"echo mcp__retinue__ && rm out.txt"}}}),
         }).await.unwrap();
         observed_event(&mut observed, "permission.requested", "s-auto").await;
         assert!(auto_adapter.replies.lock().unwrap().is_empty(), "auto mode must not auto-approve shell command containing mcp__retinue__");
@@ -1368,7 +1597,7 @@ mod permission_and_watchdog_tests {
         task.await.unwrap();
 
         // 4. automation (unattended) mode: shell command mentioning `mcp__retinue__` must be auto-denied, not policy:team.
-        let run_bot = st.db.agent_create(&json!({"name":"AutoRunBot","runtimeId":"rt-test","approvalMode":"bypass"})).unwrap().0;
+        let run_bot = st.db.agent_create(&json!({"name":"AutoRunBot","runtimeId":"rt-test","approvalMode":"ask"})).unwrap().0;
         let run_adapter = Arc::new(TurnEventTestAdapter::default());
         setup_working_session(&st, "s-automation", run_bot["id"].as_str().unwrap(), &project, run_adapter.clone(), ApprovalMode::Auto).await;
         st.db.set_session_link("s-automation", &json!({"kind":"automation","automationId":"auto-1","runId":"run-1","approvalMode":"auto"})).unwrap();
@@ -1396,6 +1625,119 @@ mod permission_and_watchdog_tests {
         }
 
         let _ = std::fs::remove_dir_all(&project);
+    }
+
+    fn asks_to_run(id: &str, command: &str) -> AgentEvent {
+        AgentEvent::PermissionRequested {
+            provider_request_id: id.into(),
+            title: "Run command".into(),
+            detail: None,
+            choices: vec!["allow".into(), "deny".into()],
+            raw: json!({"request":{"tool_name":"Bash","input":{"command":command}}}),
+        }
+    }
+
+    /// 25 December 2026: the card printed the request as JSON (Codex's with its thread, turn
+    /// and item ids), and a file change named no file. The window, a phone and an outside
+    /// reader all get the same words, and the rules still judge the request itself.
+    #[tokio::test]
+    async fn an_approval_says_the_tool_the_command_and_the_file_on_every_surface() {
+        let project = temp_project_dir("card-words");
+        let (st, _) = crate::phase2a_tests::state();
+        let mut observed = st.events.subscribe();
+        let bot = st.db.agent_create(&json!({"name":"AskBot","runtimeId":"rt-test","approvalMode":"ask"})).unwrap().0;
+        setup_working_session(&st, "s-words", bot["id"].as_str().unwrap(), &project, Arc::new(TurnEventTestAdapter::default()), ApprovalMode::Ask).await;
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        let task = tokio::spawn(forward_events(st.clone(), "s-words".into(), "codex".into(), "rt-test".into(), rx));
+        tx.send(AgentEvent::ToolStarted { tool_call_id: "item-9".into(), kind: "fileChange".into(), title: "Edit files".into(), parent_tool_call_id: None,
+            raw: json!({"type":"fileChange","id":"item-9","changes":[{"path":project.join("src/till.rs"),"kind":{"type":"update"}},{"path":"b.rs","kind":{"type":"add"}}]}) }).await.unwrap();
+        let ask = |id: &str, title: &str, method: &str, mut params: Value| {
+            for key in ["threadId", "turnId"] { params[key] = json!("provider-id"); }
+            AgentEvent::PermissionRequested { provider_request_id: id.into(), title: title.into(), detail: Some(params.to_string()), choices: vec!["allow_once".into(), "deny".into()], raw: json!({"id":1,"method":method,"params":params}) }
+        };
+        for (event, tool, command, detail) in [
+            (ask("one", "Allow Codex to run a command?", "item/commandExecution/requestApproval", json!({"itemId":"item-8","command":"API_KEY=abc123 npm test","cwd":project,"reason":"Check the till"})), json!("Command"), json!("API_KEY=[hidden] npm test"), json!("Check the till")),
+            (ask("two", "Allow Codex to change files?", "item/fileChange/requestApproval", json!({"itemId":"item-9"})), json!("File change"), Value::Null, json!("src/till.rs and 1 more file")),
+        ] {
+            tx.send(event).await.unwrap();
+            let asked = observed_event(&mut observed, "permission.requested", "s-words").await.payload;
+            let id = asked["id"].clone();
+            let pending = crate::dispatch(&st, "permission.pending", json!({"sessionId":"s-words"})).await.unwrap()["permissions"].clone();
+            let snapshot = st.db.snapshot().unwrap()["permissions"].clone();
+            let find = |cards: &Value| cards.as_array().unwrap().iter().find(|card| card["id"] == id).cloned().unwrap();
+            for (surface, card) in [("event", asked.clone()), ("permission.pending", find(&pending)), ("snapshot", find(&snapshot))] {
+                assert_eq!((&card["tool"], &card["command"], &card["detail"]), (&tool, &command, &detail), "{surface}");
+                assert!(!card.to_string().contains("provider-id") && !card.to_string().contains("abc123"), "{surface}: {card}");
+            }
+            let says = crate::external::card_says(&asked).unwrap();
+            assert!(says.contains(detail.as_str().unwrap()) && says.contains(command.as_str().unwrap_or("")), "{says}");
+        }
+        task.abort();
+        let _ = std::fs::remove_dir_all(project);
+    }
+
+    /// 24 December 2026: an agent asked for two approvals and the owner answered one.
+    /// The conversation went back to working, and the turn was stopped as silent
+    /// while it was waiting for the other.
+    #[tokio::test]
+    async fn answering_one_of_two_approvals_keeps_the_conversation_waiting() {
+        let project = temp_project_dir("two-cards");
+        let (st, _) = crate::phase2a_tests::state();
+        let mut observed = st.events.subscribe();
+        let bot = st.db.agent_create(&json!({"name":"AskBot","runtimeId":"rt-test","approvalMode":"ask"})).unwrap().0;
+        setup_working_session(&st, "s-two", bot["id"].as_str().unwrap(), &project, Arc::new(TurnEventTestAdapter::default()), ApprovalMode::Ask).await;
+        // A question asked with `ask_user` does not hold the turn, so it does not count.
+        st.db.insert_question("later", "s-two", "mcp:later", "Later", &json!([]), None).unwrap();
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        let task = tokio::spawn(forward_events(st.clone(), "s-two".into(), "claude".into(), "rt-test".into(), rx));
+        let mut cards = Vec::new();
+        for id in ["one", "two"] {
+            tx.send(asks_to_run(id, "npm install")).await.unwrap();
+            cards.push(observed_event(&mut observed, "permission.requested", "s-two").await.payload["id"].clone());
+        }
+        for (card, state) in cards.iter().zip(["waiting_permission", "working"]) {
+            crate::dispatch(&st, "permission.reply", json!({"permissionId":card,"choice":"allow"})).await.unwrap();
+            assert_eq!(st.db.session_state("s-two").unwrap().as_deref(), Some(state));
+        }
+        // The daemon's own cards are answered on two other paths.
+        for provider in ["connector:notes:search", "owner:screen"] {
+            st.db.update_session_state("s-two", "waiting_permission").unwrap();
+            for card in ["first", "second"] {
+                st.db.insert_permission(&format!("{provider}-{card}"), "s-two", provider, "Allow it?", None, &["allow".into(), "deny".into()], &json!({}), &json!({"kind":"other"})).unwrap();
+            }
+            for (card, state) in [("first", "waiting_permission"), ("second", "working")] {
+                crate::dispatch(&st, "permission.reply", json!({"permissionId":format!("{provider}-{card}"),"choice":"deny"})).await.unwrap();
+                assert_eq!(st.db.session_state("s-two").unwrap().as_deref(), Some(state), "{provider} {card}");
+            }
+        }
+        task.abort();
+        let _ = std::fs::remove_dir_all(project);
+    }
+
+    /// 24 December 2026: with nobody there to answer, a second request became a card
+    /// while the first one waited, and the run stood still.
+    #[tokio::test]
+    async fn a_request_that_arrives_while_a_card_waits_is_still_answered_by_the_rules() {
+        let project = temp_project_dir("second-card");
+        let (st, _) = crate::phase2a_tests::state();
+        let mut observed = st.events.subscribe();
+        let bot = st.db.agent_create(&json!({"name":"Runner","runtimeId":"rt-test","approvalMode":"ask"})).unwrap().0;
+        let adapter = Arc::new(TurnEventTestAdapter::default());
+        setup_working_session(&st, "s-second", bot["id"].as_str().unwrap(), &project, adapter.clone(), ApprovalMode::Auto).await;
+        st.db.set_session_link("s-second", &json!({"kind":"automation","automationId":"auto-1","runId":"run-1","approvalMode":"auto"})).unwrap();
+        st.db.insert_permission("waits", "s-second", "native-waits", "Allow it?", None, &["allow".into()], &json!({}), &json!({"kind":"other"})).unwrap();
+        st.db.update_session_state("s-second", "waiting_permission").unwrap();
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        let task = tokio::spawn(forward_events(st.clone(), "s-second".into(), "claude".into(), "rt-test".into(), rx));
+        tx.send(asks_to_run("safe", "git status")).await.unwrap();
+        observed_event(&mut observed, "permission.auto_resolved", "s-second").await;
+        tx.send(asks_to_run("unsafe", "npm install")).await.unwrap();
+        observed_event(&mut observed, "permission.auto_denied", "s-second").await;
+        assert_eq!(adapter.replies.lock().unwrap().iter().map(|(choice, _)| choice.as_str()).collect::<Vec<_>>(), ["allow", "deny"]);
+        assert_eq!(st.db.session_state("s-second").unwrap().as_deref(), Some("waiting_permission"), "the first card still waits");
+        assert_eq!(st.db.permissions_pending("s-second").unwrap().len(), 1);
+        task.abort();
+        let _ = std::fs::remove_dir_all(project);
     }
 
     #[tokio::test]

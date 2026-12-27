@@ -751,6 +751,20 @@
       "params": null
     },
     {
+      "method": "session.background.list",
+      "class": "read",
+      "minTier": "viewer",
+      "why": "Shows what an employee still runs after its turn, with titles made safe like a tool row's.",
+      "params": null
+    },
+    {
+      "method": "session.background.stop",
+      "class": "chat",
+      "minTier": "chat",
+      "why": "Stops one piece of an employee's background work, like stopping a running turn.",
+      "params": null
+    },
+    {
       "method": "session.queue.*",
       "class": "chat",
       "minTier": "chat",
@@ -1332,6 +1346,20 @@
       "params": null
     },
     {
+      "method": "external.activity",
+      "class": "never",
+      "minTier": null,
+      "why": "The list of outside calls is the owner's at the computer; no device reads it.",
+      "params": null
+    },
+    {
+      "method": "external.setPaused",
+      "class": "never",
+      "minTier": null,
+      "why": "Only the owner at the computer may pause or resume the agents that act on Retinue from outside.",
+      "params": null
+    },
+    {
       "method": "external.webhook.status",
       "class": "never",
       "minTier": null,
@@ -1378,6 +1406,13 @@
       "class": "never",
       "minTier": null,
       "why": "A remote device must not draft a handoff between conversations.",
+      "params": null
+    },
+    {
+      "method": "session.branch",
+      "class": "never",
+      "minTier": null,
+      "why": "The phone has no control for it; copying a conversation is done at the desktop.",
       "params": null
     },
     {
@@ -1497,6 +1532,13 @@
       "class": "chat",
       "minTier": "chat",
       "why": "Sends a plain message into a group thread from a paired device; @everyone is refused from a device.",
+      "params": null
+    },
+    {
+      "method": "group.reaction.set",
+      "class": "chat",
+      "minTier": "chat",
+      "why": "Adds or removes the owner's own emoji reaction on a group message; it wakes nobody.",
       "params": null
     },
     {
@@ -1644,6 +1686,13 @@
       "class": "never",
       "minTier": null,
       "why": "It lists the host's folders and branches, which belong to the owner at the desktop.",
+      "params": null
+    },
+    {
+      "method": "worktree.sizes",
+      "class": "never",
+      "minTier": null,
+      "why": "It measures the host's folders, which belong to the owner at the desktop.",
       "params": null
     },
     {
@@ -2277,6 +2326,13 @@
       "params": null
     },
     {
+      "method": "session.git.image",
+      "class": "never",
+      "minTier": null,
+      "why": "It returns a picture from the host's repository, as committed and as it is now, so it stays on the host like the diff.",
+      "params": null
+    },
+    {
       "method": "session.git.scopes",
       "class": "never",
       "minTier": null,
@@ -2309,6 +2365,13 @@
       "class": "never",
       "minTier": null,
       "why": "It reads the host's repository and the GitHub CLI's sign-in to propose a pull request, which names branches and commits from the host.",
+      "params": null
+    },
+    {
+      "method": "session.pr.checks",
+      "class": "never",
+      "minTier": null,
+      "why": "It asks GitHub about a pull request with the host's own GitHub CLI sign-in.",
       "params": null
     },
     {
@@ -2464,6 +2527,13 @@
       "minTier": null,
       "why": "Ending a shell is a desktop action on the owner's own computer.",
       "params": null
+    },
+    {
+      "method": "terminal.busy",
+      "class": "never",
+      "minTier": null,
+      "why": "It says whether a program runs in the owner's shell, which only this computer's window asks before it closes one.",
+      "params": null
     }
   ],
   "events": {
@@ -2474,6 +2544,8 @@
     "message.completed": "allow",
     "group.changed": "allow",
     "group.message": "allow",
+    "group.receipt": "drop",
+    "group.reaction": "drop",
     "session.changed": "allow",
     "session.deleted": "allow",
     "skills.changed": "allow",
@@ -2491,6 +2563,7 @@
     "quota.resetApproval": "drop",
     "quota.resetApprovalResolved": "drop",
     "daemon.health": "allow",
+    "daemon.heartbeat": "allow",
     "events.replay.complete": "allow",
     "replay.gap": "allow",
     "runtime.models.changed": "allow",
@@ -2531,6 +2604,7 @@
     "session.context_exhausted": "drop",
     "session.note": "drop",
     "session.background": "drop",
+    "session.background.changed": "drop",
     "session.plan": "drop",
     "session.suggestion": "drop",
     "session.suggestion.cleared": "drop",
@@ -2554,6 +2628,10 @@
     "orchestrator.lanes.changed": "drop",
     "outside.sessions.changed": "drop",
     "external.changed": "drop",
+    "external.activity.added": "drop",
+    "external.activity.recorded": "drop",
+    "attention.show": "drop",
+    "attention.show.sent": "drop",
     "media.generated": "drop",
     "fanout.changed": "drop",
     "stash.changed": "drop",

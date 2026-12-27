@@ -202,10 +202,11 @@ async fn connector_call_asks_the_owner_then_runs_and_masks_a_returned_token() {
     let caller = st.clone();
     let session_call = session.clone();
     let call = tokio::spawn(async move {
-        team::mcp_rpc(&caller, &session_call, "mcp.tools.call", &json!({"name": "connector_call", "arguments": {"connector": id, "tool": "search_issues", "arguments": {"query": "bug"}}})).await
+        team::mcp_rpc(&caller, &session_call, "mcp.tools.call", &json!({"name": "connector_call", "arguments": {"connector": id, "tool": "search_issues", "arguments": {"query": "bug\u{202E}gub"}}})).await
     });
     let card = conn_wait_card(&st, &session).await;
     assert_eq!(card["title"], "Fake: search_issues");
+    assert!(card["detail"].as_str().unwrap().contains(r#"{"query":"bug\u{202E}gub"}"#), "a direction mark is written out: {}", card["detail"]);
     assert_eq!(card["choices"], json!(["allow_once", "allow", "deny"]));
     let replied = dispatch(&st, "permission.reply", json!({"permissionId": card["id"], "choice": "allow_once"})).await.unwrap();
     assert_eq!(replied["allowed"], true);

@@ -4,16 +4,23 @@
 // failing. Everything it shows comes from the daemon: the error details block is built there (`turn.errorDetails`),
 // and so is the choice of troubleshooter (`troubleshoot.health`). An older daemon without those methods still gets
 // the card, with today's single "Ask the CEO" button and no copy.
-import { useEffect, useState } from 'react'
-import { Check, Copy, KeyRound, Radio } from 'lucide-react'
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Check, Copy, Ellipsis, KeyRound, Radio } from 'lucide-react'
 import { rpc } from '../tauri'
 import { SignInHelp } from './SignInHelp'
 import { TONE_ICON } from './ToneNote'
 import { providerBrand } from './providerBrand'
+import { CardMenu } from './CardMenu'
+import { Button } from './parts'
+import type { FriendlyErrorAction, FriendlyErrorActionKind } from './errorCopy'
 import type { Runtime } from '../types'
+import './failureCard.css'
+
+const DiagnosticsDialog = lazy(() => import('./DiagnosticsDialog').then((module) => ({ default: module.DiagnosticsDialog })))
+const AgentInstallDialog = lazy(() => import('./AgentInstall').then((module) => ({ default: module.AgentInstallDialog })))
 
 type JsonRecord = Record<string, unknown>
-type Friendly = { title: string; reason: string; tone?: string; action?: { kind: string } | null }
+type Friendly = { title: string; reason: string; detail?: string; tone?: string; action?: FriendlyErrorAction | null; also?: FriendlyErrorAction | null }
 
 /** What `troubleshoot.health` answers: whether the CEO can read this failure, and if not, which agent can. */
 export type CeoHealth = {
@@ -87,7 +94,16 @@ function errorDetails(sessionId: string, turnId: string): Promise<ErrorDetails> 
   return pending
 }
 
-export function FailureCard({ id, activity, friendly, time, runtime, sessionId, turnId, onSignedIn, onRetry, onTroubleshoot, providerLabel, ceoConversation }: {
+/** Ways out that belong to the window, not the card: it says which of them it can do by passing them. */
+export type FailureWays = Partial<Record<Extract<FriendlyErrorActionKind, 'open-settings' | 'new-conversation' | 'hand-over'>, () => void>>
+
+/** "Codex stopped unexpectedly": the title names the agent it is about, and reads as a title. */
+export function failureTitle(title: string, provider: string | null | undefined): string {
+  const named = provider ? title.replace(/^The coding agent\b/, providerBrand(provider).name) : title
+  return named.replace(/^([^.]*)\.$/, '$1')
+}
+
+export function FailureCard({ id, activity, friendly, time, runtime, sessionId, turnId, onSignedIn, onRetry, onTroubleshoot, providerLabel, ceoConversation, ways = {} }: {
   id: string
   activity: JsonRecord
   friendly: Friendly
@@ -102,6 +118,7 @@ export function FailureCard({ id, activity, friendly, time, runtime, sessionId, 
   providerLabel?: string | null
   /** The failing conversation is the CEO's own: asking the CEO only makes sense on a different, working model. */
   ceoConversation?: boolean
+  ways?: FailureWays
 }) {
   const tone = friendly.tone === 'failure' ? 'danger' : friendly.tone === 'info' ? 'info' : 'warning'
   const Icon = friendly.action?.kind === 'sign-in' ? KeyRound : TONE_ICON[tone]
@@ -109,6 +126,10 @@ export function FailureCard({ id, activity, friendly, time, runtime, sessionId, 
   const [reported, setReported] = useState(false)
   const [copy, setCopy] = useState<'idle' | 'copied' | 'failed'>('idle')
   const [canCopy, setCanCopy] = useState(true)
+  const [dialog, setDialog] = useState<'logs' | 'update' | null>(null)
+  const [scan, setScan] = useState<'idle' | 'busy' | 'failed'>('idle')
+  const copyTimer = useRef(0)
+  useEffect(() => () => window.clearTimeout(copyTimer.current), [])
   const did = whatRetinueDid(activity)
   const step = typeof activity.step === 'string' && /^[A-Za-z0-9/_-]{1,64}$/.test(activity.step) ? activity.step : null
   const code = typeof activity.failureClass === 'string' ? activity.failureClass : null
@@ -145,39 +166,72 @@ export function FailureCard({ id, activity, friendly, time, runtime, sessionId, 
     } catch {
       setCopy('failed')
     }
-    window.setTimeout(() => setCopy('idle'), 2400)
+    window.clearTimeout(copyTimer.current)
+    copyTimer.current = window.setTimeout(() => setCopy('idle'), 2400)
   }
   const choice = ceoChoice(health, providerLabel ?? null)
   // In the CEO's own conversation, the button appears only once the daemon names a different agent to ask.
   const offerCeo = !!onTroubleshoot && (!ceoConversation || (!!health && !health.ceo.healthy && !choice.fallback))
 
-  return <article id={`conversation-message-${encodeURIComponent(id)}`} tabIndex={-1} className="turn-error-card tone-wash" data-tone={tone} role="group" aria-label={friendly.title}>
+  const title = failureTitle(friendly.title, runtime?.provider)
+  const rescan = async () => {
+    setScan('busy')
+    try { await rpc('runtime.refresh'); setScan('idle'); onSignedIn?.() } catch { setScan('failed') }
+  }
+  // Every kind of way out has its handler here, so a new kind cannot ship without one. A way that cannot be taken now has no button.
+  const handlers: Record<FriendlyErrorActionKind, (() => void) | undefined> = {
+    retry: onRetry,
+    'sign-in': undefined, // SignInHelp, above the buttons, is the way in.
+    rescan: () => void rescan(),
+    'open-logs': () => setDialog('logs'),
+    'update-agent': runtime ? () => setDialog('update') : undefined,
+    'open-settings': ways['open-settings'],
+    'new-conversation': ways['new-conversation'],
+    'hand-over': ways['hand-over'],
+  }
+  const offered = [friendly.action, friendly.also].filter((way): way is FriendlyErrorAction => !!way && !!handlers[way.kind])
+  const [first, ...rest] = offered
+  const wayButton = (way: FriendlyErrorAction, primary: boolean) => <Button key={way.kind} size="l" tone={primary ? 'primary' : 'quiet'} busy={way.kind === 'rescan' && scan === 'busy'} onClick={handlers[way.kind]}>{way.label}</Button>
+  const next = offered.some((way) => way.kind === 'retry') ? 'Your message is kept. Try again sends it once more.' : friendly.detail && friendly.detail !== friendly.reason ? friendly.detail : null
+  // Our own copy ends in "Try again.": the button and the line above it say that, and only when it can be done.
+  const plain = (text: string) => text === friendly.detail ? text.replace(/(?<=\S) Try again\.$/, '') : text
+  const canCopyNow = canCopy && !!sessionId && !!turnId
+  const codeLine = [code, step].filter(Boolean).join(' · ')
+  let dialogNode: ReactNode = null
+  if (dialog === 'logs') dialogNode = <DiagnosticsDialog onClose={() => setDialog(null)} />
+  if (dialog === 'update' && runtime) dialogNode = <AgentInstallDialog provider={runtime.provider} found={!/not_?installed|missing/i.test(String(runtime.status ?? ''))} onClose={() => setDialog(null)} onChanged={() => onSignedIn?.()} />
+
+  return <article id={`conversation-message-${encodeURIComponent(id)}`} tabIndex={-1} className="turn-error-card" data-tone={tone} role="group" aria-label={title}>
     <span className="tone-icon" aria-hidden="true"><Icon size={16} /></span>
     <div className="turn-error-main">
       <div className="turn-error-head">
-        <strong>{friendly.title}</strong>
+        <strong>{title}</strong>
         <span className="turn-error-meta">
           {reported && <span className="turn-error-reported" title="Telemetry is on: Retinue sent this error's code, with no text, to help fix it."><Radio size={11} aria-hidden="true" />Issue reported</span>}
           <b>{tone === 'danger' ? 'Failed' : tone === 'info' ? 'Note' : 'Needs you'}</b>
           {time && !Number.isNaN(time.valueOf()) && <time>{time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>}
         </span>
+        {(codeLine || canCopyNow) && <CardMenu label="More about this failure" title="More" className="icon-button turn-error-more" icon={<Ellipsis size={16} aria-hidden="true" />}>{() => <>
+          {canCopyNow && <button type="button" role="menuitem" className="menu-item copy-details" onClick={() => void copyDetails()}>{copy === 'copied' ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}<span aria-live="polite">{copy === 'copied' ? 'Copied' : copy === 'failed' ? "Couldn't copy" : 'Copy error details'}</span></button>}
+          {codeLine && <p className="card-menu-note mono turn-error-code">{codeLine}</p>}
+        </>}</CardMenu>}
       </div>
-      {friendly.reason !== friendly.title && <p>{friendly.reason}</p>}
-      {(code || step) && <p className="turn-error-code">{[code, step].filter(Boolean).join(' · ')}</p>}
+      {friendly.reason !== friendly.title && <p>{plain(friendly.reason)}</p>}
+      {activity.delivery !== 'unknown' && next && <p className="turn-error-next">{plain(next)}</p>}
       {friendly.action?.kind === 'sign-in' && runtime && <SignInHelp provider={runtime.provider} runtimeId={runtime.id} onChecked={onSignedIn} />}
       {activity.delivery === 'unknown' && <p className="activity-delivery-note">Retinue could not confirm the employee received this message, so it may have reached it. It will not be sent again on its own; check the conversation before sending it again.</p>}
+      {scan === 'failed' && <p className="turn-error-hint" role="alert">The scan did not finish. Try it again.</p>}
       {did.length > 0 && <details className="turn-error-did">
         <summary>What Retinue did</summary>
         <ul>{did.map((line) => <li key={line}>{line}</li>)}</ul>
       </details>}
-      <div className="tone-note-actions">
-        {onRetry && friendly.action?.kind === 'retry' && <button type="button" className="secondary-button small" onClick={onRetry}>Retry</button>}
-        {canCopy && sessionId && turnId && <button type="button" className="secondary-button small copy-details" onClick={() => void copyDetails()} aria-live="polite">
-          {copy === 'copied' ? <><Check size={13} aria-hidden="true" />Copied</> : copy === 'failed' ? "Couldn't copy" : <><Copy size={13} aria-hidden="true" />Copy error details</>}
-        </button>}
-        {offerCeo && <button type="button" className="secondary-button small" title={choice.hint} onClick={() => onTroubleshoot?.({ fallback: choice.fallback })}>{choice.label}</button>}
-      </div>
       {offerCeo && choice.hint && <p className="turn-error-hint">{choice.hint}</p>}
+      {(offerCeo || first) && <div className="turn-error-actions">
+        {offerCeo && <Button size="l" tone="quiet" title={choice.hint} onClick={() => onTroubleshoot?.({ fallback: choice.fallback })}>{choice.label}</Button>}
+        {rest.map((way) => wayButton(way, false))}
+        {first && wayButton(first, true)}
+      </div>}
     </div>
+    {dialogNode && <Suspense fallback={null}>{dialogNode}</Suspense>}
   </article>
 }

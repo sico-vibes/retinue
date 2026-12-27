@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { rpc } from '../tauri'
 import { ProviderLogo } from './providerBrand'
+import { Button, LoadError } from './parts'
 import { SettingsGroup, SettingsRow } from './SettingsParts'
 
 export type ExternalClientState = 'connected' | 'not_connected' | 'different'
@@ -96,9 +97,7 @@ export function ExternalClients({ enabled, onNotice, onProblem }: { enabled: boo
     void load()
   }
 
-  if (failed && !clients) return <SettingsGroup title="Coding agents"><SettingsRow label="Coding agents on this computer" detail="The coding agents could not be checked.">
-    <button type="button" className="secondary-button small" onClick={() => void load()}>Try again</button>
-  </SettingsRow></SettingsGroup>
+  if (failed && !clients) return <SettingsGroup title="Coding agents"><LoadError title="The coding agents could not be checked." detail="Their settings are as they were." onRetry={() => void load()} /></SettingsGroup>
   if (!clients) return null
   const installed = clients.filter((client) => client.installed)
   const missing = clients.filter((client) => !client.installed)
@@ -108,26 +107,26 @@ export function ExternalClients({ enabled, onNotice, onProblem }: { enabled: boo
   if (!enabled) {
     if (!ours.length) return null
     return <SettingsGroup title="Coding agents">
-      <SettingsRow label="Still set up in other apps" hint="These entries do nothing while the Retinue MCP is off, and work again when you turn it back on." detail={joinNames(ours.map((client) => client.name))}>
-        <button type="button" className="secondary-button small" disabled={!!busy} onClick={() => void disconnect(ours)}>{busy ? 'Removing…' : 'Remove'}</button>
+      <SettingsRow label="Still set up in other apps" hint="These entries do nothing while outside access is off, and work again when you turn it back on." detail={joinNames(ours.map((client) => client.name))}>
+        <Button size="s" busy={!!busy} onClick={() => void disconnect(ours)}>Remove</Button>
       </SettingsRow>
     </SettingsGroup>
   }
 
   const open = installed.filter((client) => client.state === 'not_connected')
-  const action = open.length > 1 ? <button type="button" className="ghost-button small" disabled={!!busy} onClick={() => void connect(open)}>{busy === 'all' ? 'Connecting…' : 'Connect all'}</button> : undefined
+  const action = open.length > 1 ? <Button tone="quiet" size="s" busy={busy === 'all'} disabled={!!busy} onClick={() => void connect(open)}>Connect all</Button> : undefined
   return <SettingsGroup title="Coding agents" action={action}>
     {installed.length === 0 && <SettingsRow label="No coding agents found" detail="Install Claude Code, Codex or OpenCode and they appear here. You can still connect any MCP app with the command below." />}
     {installed.map((client) => {
       const working = busy === client.id || (busy === 'all' && open.includes(client))
-      return <div key={client.id} className="settings-row mcp-client" data-state={client.state}>
+      return <div key={client.id} className="settings-row mcp-client" data-state={client.state} data-setting="external.clients">
         <span className="settings-row-copy">
           <span className="settings-row-title"><ProviderLogo provider={LOGOS[client.id] ?? client.id} size={18} /><strong>{client.name}</strong></span>
           <small className={client.error ? 'mcp-client-error' : undefined}>{detailOf(client)}</small>
         </span>
         <span className="settings-row-control">
-          {client.state === 'not_connected' && <button type="button" className="secondary-button small" disabled={!!busy} aria-label={`Connect ${client.name}`} onClick={() => void connect([client])}>{working ? 'Connecting…' : 'Connect'}</button>}
-          {client.state === 'connected' && client.addedByRetinue && <button type="button" className="ghost-button small" disabled={!!busy} aria-label={`Disconnect ${client.name}`} onClick={() => void disconnect([client])}>{working ? 'Removing…' : 'Disconnect'}</button>}
+          {client.state === 'not_connected' && <Button size="s" busy={working} disabled={!!busy} aria-label={`Connect ${client.name}`} onClick={() => void connect([client])}>Connect</Button>}
+          {client.state === 'connected' && client.addedByRetinue && <Button tone="quiet" size="s" busy={working} disabled={!!busy} aria-label={`Disconnect ${client.name}`} onClick={() => void disconnect([client])}>Disconnect</Button>}
         </span>
       </div>
     })}

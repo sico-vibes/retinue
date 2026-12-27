@@ -1,4 +1,5 @@
-import { useRef } from 'react'
+// Kept as the short name Settings uses; the control itself is the shared one in parts (22 December 2026).
+import { Segments } from './parts'
 
 export type SegmentOption<T extends string> = { value: T; label: string }
 export function SegmentedControl<T extends string>({ value, options, label, onChange }: {
@@ -7,25 +8,5 @@ export function SegmentedControl<T extends string>({ value, options, label, onCh
   label: string
   onChange: (value: T) => void
 }) {
-  const buttons = useRef<Array<HTMLButtonElement | null>>([])
-  const move = (index: number, key: string) => {
-    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(key)) return
-    const next = key === 'Home' ? 0 : key === 'End' ? options.length - 1
-      : (index + (key === 'ArrowLeft' || key === 'ArrowUp' ? options.length - 1 : 1)) % options.length
-    buttons.current[next]?.focus()
-    onChange(options[next]!.value)
-  }
-  return <div className="density-control appearance-segmented" role="radiogroup" aria-label={label}>
-    {options.map((option, index) => <button
-      key={option.value}
-      ref={(node) => { buttons.current[index] = node }}
-      type="button"
-      role="radio"
-      aria-checked={value === option.value}
-      tabIndex={value === option.value ? 0 : -1}
-      className={value === option.value ? 'active' : ''}
-      onClick={() => onChange(option.value)}
-      onKeyDown={(event) => { if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) { event.preventDefault(); move(index, event.key) } }}
-    >{option.label}</button>)}
-  </div>
+  return <Segments label={label} value={value} options={options} onChange={onChange} />
 }

@@ -1,6 +1,6 @@
 // Composer footer controls: permission mode, attachment tray and the shared
 // popover behaviour used by the model, effort and context controls.
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import { ImageLightbox } from './ImageLightbox'
 import { ClipboardList, Check, ChevronDown, FilePenLine, FileText, Hand, ImageIcon, ImageOff, LoaderCircle, Paperclip, Plus, ShieldCheck, Sparkles, X, CircleAlert } from 'lucide-react'
 import type { Agent, ApprovalMode, Session } from '../types'
@@ -41,7 +41,7 @@ export function moveMenuFocus(menu: HTMLElement | null, key: string) {
 export const APPROVAL_MODE_COPY: Record<ApprovalMode, { label: string; title: string; detail: string }> = {
   ask: { label: 'Ask first', title: 'Ask first', detail: 'You approve each command and file change.' },
   accept_edits: { label: 'Accept edits', title: 'Auto-accept edits', detail: 'Reading and editing files inside the project run; every command asks.' },
-  auto: { label: 'Auto', title: 'Auto-approve', detail: 'Low-risk actions inside the project run; anything else asks.' },
+  auto: { label: 'Auto', title: 'Auto-approve', detail: 'Everything runs. It asks before deleting, secret files, leaving the project, and pushing or publishing.' },
   bypass: { label: 'Full access', title: 'Full access', detail: 'The agent acts without asking. Use only in projects you trust.' },
 }
 
@@ -352,6 +352,3 @@ export async function prepareImageBytes(file: File): Promise<Uint8Array> {
   } finally { bitmap.close() }
 }
 
-export function ComposerMenuSection({ title, children }: { title: string; children: ReactNode }) {
-  return <div className="composer-menu-section"><div className="composer-menu-heading">{title}</div>{children}</div>
-}

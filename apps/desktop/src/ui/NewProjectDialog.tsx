@@ -8,8 +8,8 @@ import type { Project } from '../types'
 import { openProjectFolder, rpc } from '../tauri'
 import { useDialogAccessibility, useDialogEntered } from './dialogFocus'
 import { CloneProject, DiscoverProjects } from './ProjectSources'
+import { Segments } from './parts'
 import './newProject.css'
-import './diffBody.css'
 import { reasonText } from './errorCopy'
 import { HelpTip } from './SettingsParts'
 
@@ -92,9 +92,8 @@ export function NewProjectDialog({ onCancel, onDone }: { onCancel: () => void; o
   return <div className={`sheet-backdrop blob-dialog-backdrop ${entered ? 'is-entered' : ''}`}>
     <section ref={ref} className="blob-dialog new-project" role="dialog" aria-modal="true" aria-labelledby="new-project-title" tabIndex={-1}>
       <h2 id="new-project-title">{result ? (result.steps.some((step) => step.status === 'failed') ? 'Not everything worked' : 'Project created') : source === 'clone' ? 'Clone a repository' : source === 'discover' ? 'Find repositories' : 'New project'}</h2>
-      {!result && <div className="diff-mode new-project-source" role="group" aria-label="How to add the project">
-        {([['new', 'Create'], ['clone', 'Clone'], ['discover', 'Find']] as const).map(([id, label]) => <button key={id} type="button" aria-pressed={source === id} disabled={busy || cloning} onClick={() => setSource(id)}>{label}</button>)}
-      </div>}
+      {!result && <Segments label="How to add the project" className="new-project-source" value={source} onChange={setSource}
+        options={([['new', 'Create'], ['clone', 'Clone'], ['discover', 'Find']] as const).map(([value, label]) => ({ value, label, disabled: busy || cloning }))} />}
       {!result && source === 'clone' && <CloneProject onCancel={close} onDone={onDone} onBusy={setCloning} />}
       {!result && source === 'discover' && <DiscoverProjects onCancel={close} onDone={onDone} />}
       {source !== 'new' && !result ? null : result

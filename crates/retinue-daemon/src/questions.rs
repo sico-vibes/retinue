@@ -281,6 +281,7 @@ pub async fn sweep(st: &AppState) {
                 deliver_answer(st, session_id, EXPIRED_PROMPT.to_owned(), id).await;
             }
             delegations::question_resolved(st, session_id, id, "expired").await;
+            crate::tasks::permission_resolved(st, session_id).await;
         }
     }
     release_dropped_answers(st).await;
@@ -347,8 +348,13 @@ pub async fn reply_mcp_question(st: &AppState, id: &str, session_id: &str, choic
     Ok(json!({"resolved": true}))
 }
 
-/// The follow-up prompt for an answered question: the header and the answers
-/// only, bounded so a long answer cannot bloat the prompt.
+/// The most of one answer that is sent on. Far more than anyone types, so only a
+/// pasted file is ever shortened.
+const MAX_ANSWER_CHARS: usize = 20_000;
+
+/// The follow-up prompt for an answered question: the header and the answers only.
+/// Every answer is sent. One that is too long is shortened and says so; it used to be
+/// left out, and every answer after it (24 December 2026).
 fn answer_text(questions: &Value, answers: &std::collections::BTreeMap<String, Vec<String>>) -> String {
     let mut lines = vec!["The user answered your question.".to_owned()];
     let mut body = String::new();
@@ -357,13 +363,15 @@ fn answer_text(questions: &Value, answers: &std::collections::BTreeMap<String, V
             let id = question["id"].as_str().unwrap_or("");
             let header = question["header"].as_str().unwrap_or("Question");
             let Some(values) = answers.get(id).filter(|values| !values.is_empty()) else { continue };
-            let joined = values.iter().map(|value| value.trim()).filter(|value| !value.is_empty()).collect::<Vec<_>>().join(", ");
+            let mut joined = values.iter().map(|value| value.trim()).filter(|value| !value.is_empty()).collect::<Vec<_>>().join(", ");
             if joined.is_empty() { continue; }
-            let line = format!("{header}: {joined}");
-            let projected = body.chars().count() + if body.is_empty() { 0 } else { 1 } + line.chars().count();
-            if projected > 2000 { break; }
+            if let Some((end, _)) = joined.char_indices().nth(MAX_ANSWER_CHARS) {
+                let length = joined.chars().count();
+                joined.truncate(end);
+                joined.push_str(&format!("… [Shortened by Retinue: this answer was {length} characters long.]"));
+            }
             if !body.is_empty() { body.push('\n'); }
-            body.push_str(&line);
+            body.push_str(&format!("{header}: {joined}"));
         }
     }
     if body.is_empty() { return "The user answered your question, but no answer text was provided.".to_owned(); }
@@ -390,4 +398,41 @@ async fn deliver_answer(st: &AppState, session_id: &str, text: String, question_
     // turn it was holding the assignment open for, so the hold is released here
     // instead of keeping the assignment waiting for a turn that cannot come.
     let _ = st.db.question_mark_answer_pending(question_id, false);
+}
+
+#[cfg(test)]
+mod answer_text_tests {
+    use super::*;
+
+    fn asked(headers: &[&str]) -> Value {
+        json!(headers.iter().enumerate().map(|(index, header)| json!({"id": format!("q{index}"), "header": header})).collect::<Vec<_>>())
+    }
+
+    fn said(answers: &[String]) -> std::collections::BTreeMap<String, Vec<String>> {
+        answers.iter().enumerate().map(|(index, answer)| (format!("q{index}"), vec![answer.clone()])).collect()
+    }
+
+    // 24 December 2026: an answer over 2,000 characters reached the agent as "no
+    // answer text was provided", after its card had closed.
+    #[test]
+    fn a_long_answer_reaches_the_agent_whole() {
+        let answer = "a long answer. ".repeat(334);
+        assert!(answer.chars().count() > 5_000);
+        let text = answer_text(&asked(&["Plan"]), &said(std::slice::from_ref(&answer)));
+        assert_eq!(text, format!("The user answered your question.\n\nPlan: {}", answer.trim()));
+    }
+
+    #[test]
+    fn every_later_answer_still_arrives_after_a_long_one() {
+        let text = answer_text(&asked(&["Plan", "Colour", "Date"]), &said(&["word ".repeat(1_000), "Blue".into(), "Monday".into()]));
+        for line in ["Plan: word word", "\nColour: Blue", "\nDate: Monday"] { assert!(text.contains(line), "{line}"); }
+    }
+
+    #[test]
+    fn an_answer_that_is_far_too_long_is_shortened_and_says_so() {
+        let text = answer_text(&asked(&["Log", "Date"]), &said(&["é".repeat(MAX_ANSWER_CHARS + 5), "Monday".into()]));
+        assert_eq!(text.matches('é').count(), MAX_ANSWER_CHARS);
+        assert!(text.contains(&format!("this answer was {} characters long", MAX_ANSWER_CHARS + 5)));
+        assert!(text.ends_with("\nDate: Monday"));
+    }
 }

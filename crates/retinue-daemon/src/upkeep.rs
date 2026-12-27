@@ -60,6 +60,7 @@ pub fn start_at_boot(st: &AppState) {
 async fn pass(st: &AppState) {
     slim_old_rows(st, &crate::paths::database()).await;
     trim_old_events(st).await;
+    if let Err(error) = st.db.mcp_usage_prune() { tracing::warn!(error = %error, "old MCP usage rows could not be removed"); }
     vacuum_steps(st).await;
 }
 

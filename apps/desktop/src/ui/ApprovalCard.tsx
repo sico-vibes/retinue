@@ -1,7 +1,9 @@
-import { Fragment, useEffect, useRef, useState } from 'react'
-import { Check, Copy, ShieldAlert } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Check, ChevronDown, Copy, ShieldAlert } from 'lucide-react'
 import type { PermissionRequest } from '../types'
 import { formatUnknownSafe } from '../types'
+import { approvalChoices } from './approvalKeys'
+import { CardMenu } from './CardMenu'
 import { PermissionChoiceButton } from './PermissionChoiceButton'
 import { permissionChoiceLabel } from './permissionChoices'
 import { editSize, stepParts } from './stepLine'
@@ -14,13 +16,16 @@ export function expiresIn(deadlineMs: number, now: number): string {
   return 'in ' + Math.round(seconds / 60) + ' min'
 }
 
-function choicesForShortcuts(choices: string[]) {
-  const words = (choice: string) => choice.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_/.-]+/g, ' ').trim().toLocaleLowerCase().split(/\s+/)
-  return {
-    allow: choices.find((choice) => ['allow', 'approve', 'accept'].includes(words(choice)[0] ?? '')) ?? null,
-    deny: choices.find((choice) => ['deny', 'reject', 'decline'].includes(words(choice)[0] ?? '')) ?? null,
-  }
+/** What a wider answer means, said beside it. A provider's own choice we do not know stays unexplained rather than guessed. */
+function choiceHint(choice: string, kind: unknown): string | null {
+  if (choice === 'allow_session') return 'Not asked again until this session ends.'
+  if (choice === 'reject_always') return 'Says no now and to the same request later.'
+  if (choice === 'allow' && kind === 'owner_computer') return 'Not asked again in this conversation.'
+  return null
 }
+
+/** "~/projects/board": the home folder says nothing about where the work is. */
+const shortFolder = (path: string) => path.replace(/^(?:\/(?:home|Users)\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)(?=[\\/]|$)/, '~')
 
 /** Options a reply carries to `permission.reply`. Phase 1A: an Always rule is for this project or for every project. */
 export type PermissionReplyOptions = { remember?: boolean; rememberScope?: 'project' | 'bot' }
@@ -28,26 +33,35 @@ export type PermissionReplyOptions = { remember?: boolean; rememberScope?: 'proj
 /** The step an approval belongs to (owner, 13 December 2026, after chatcn): its line, and its diff when it is an edit. */
 export type ApprovalStep = { title: string; diff?: string | null }
 
-export function ApprovalCard({ permission, onReply, focusOnMount = true, variant = 'main', step = null }: {
+export function ApprovalCard({ permission, onReply, focusOnMount = true, variant = 'main', step = null, asker = null, folder = null, canRemember = true, children }: {
   permission: PermissionRequest
   /** When set, the card is drawn as that step: its line, the diff or command in place, and Deny / Allow at the end. */
   step?: ApprovalStep | null
+  /** Who asks, and the folder they work in: the two facts the request itself does not carry. */
+  asker?: string | null
+  folder?: string | null
   onReply: (choice: string, options?: PermissionReplyOptions) => boolean | void | Promise<boolean | void>
   focusOnMount?: boolean
+  /** False where an Always rule cannot be saved (the phone): the card then offers only answers that work there. */
+  canRemember?: boolean
   variant?: 'main' | 'companion'
+  /** Drawn above the answers: the phone's own view of a change. */
+  children?: ReactNode
 }) {
   const cardRef = useRef<HTMLElement>(null)
   const handledShortcut = useRef<string | null>(null)
   const choices = permission.choices ?? []
-  const shortcuts = choicesForShortcuts(choices)
+  const kind = (permission as { kind?: unknown }).kind
+  // The narrowest yes is the one button and the one key; every wider answer waits in the menu beside it.
+  const shortcuts = approvalChoices(choices)
+  const others = choices.filter((choice) => choice !== shortcuts.allow && choice !== shortcuts.deny)
   const [now, setNow] = useState(() => Date.now())
   const [copied, setCopied] = useState(false)
   // The daemon marks a request it can remember (same bot, same command or file, a safe kind); "Always allow" saves a rule.
-  const rememberable = (permission as { rememberable?: unknown }).rememberable === true && !!shortcuts.allow
+  const rememberable = canRemember && (permission as { rememberable?: unknown }).rememberable === true && !!shortcuts.allow
   const rememberLabel = typeof (permission as { rememberLabel?: unknown }).rememberLabel === 'string' ? String((permission as { rememberLabel?: unknown }).rememberLabel) : ''
   // Phase 1A: a request that knows its conversation's project can be remembered for that project only.
   const projectName = typeof (permission as { projectName?: unknown }).projectName === 'string' ? String((permission as { projectName?: unknown }).projectName).trim() : ''
-  const what = rememberLabel ? `: ${rememberLabel}` : ''
   const command = typeof permission.command === 'string' && permission.command.trim() ? permission.command : null
   const detail = typeof permission.detail === 'string' ? permission.detail : typeof permission.description === 'string' ? permission.description : null
   const tool = typeof permission.tool === 'string' ? permission.tool : null
@@ -68,7 +82,9 @@ export function ApprovalCard({ permission, onReply, focusOnMount = true, variant
   }
   useEffect(() => {
     handledShortcut.current = null
-    if (focusOnMount) requestAnimationFrame(() => cardRef.current?.focus())
+    if (!focusOnMount) return
+    const frame = requestAnimationFrame(() => cardRef.current?.focus())
+    return () => cancelAnimationFrame(frame)
   }, [focusOnMount, permission.id])
   const replyFromShortcut = (choice: string) => {
     if (handledShortcut.current === permission.id) return
@@ -91,6 +107,10 @@ export function ApprovalCard({ permission, onReply, focusOnMount = true, variant
       replyFromShortcut(shortcuts.deny)
     }
   }
+  const choiceClass = `permission-choice ${variant === 'companion' ? 'companion-permission-choice' : ''}`.trim()
+  // An Always rule names what it covers, in the daemon's own words.
+  const covers = rememberLabel ? `${rememberLabel.replace(/\.$/, '')}. ` : ''
+  const from = [asker?.trim() && `Asked by ${asker.trim()}`, folder?.trim() && `in ${shortFolder(folder.trim())}`].filter(Boolean).join(', ')
   const inStep = !!step && variant === 'main'
   const stepLine = inStep ? stepParts(step!.title) : null
   const stepDiff = inStep && typeof step!.diff === 'string' && step!.diff.trim() ? step!.diff : null
@@ -108,14 +128,28 @@ export function ApprovalCard({ permission, onReply, focusOnMount = true, variant
         {tool && <span className="permission-tool">{tool}</span>}
         {Number.isFinite(deadline) && <small className="permission-deadline" title={new Date(deadline).toLocaleTimeString()}>Expires {expiresIn(deadline, now)}</small>}
       </div>
+      {from && <p className="permission-from" title={folder ?? undefined}>{from[0]!.toUpperCase() + from.slice(1)}</p>}
       {detail ? <p>{detail}</p> : !command && <p>{`The agent requested permission${tool ? ` to use ${tool}` : ''}.`}</p>}
       {command && <div className="permission-command"><pre><code>{command}</code></pre><button type="button" className="permission-copy-button" aria-label={copied ? 'Command copied' : 'Copy command'} title={copied ? 'Copied' : 'Copy command'} onClick={() => void copyCommand()}>{copied ? <Check size={13} /> : <Copy size={13} />}</button></div>}
-      <div className="permission-actions">{choices.map((choice) => <Fragment key={choice}><PermissionChoiceButton permission={permission} choice={choice} className={`permission-choice ${choice === shortcuts.allow ? 'permission-choice-primary' : ''} ${choice === shortcuts.deny ? 'permission-choice-secondary' : ''} ${variant === 'companion' ? 'companion-permission-choice' : ''}`} onReply={onReply}>{permissionChoiceLabel(choice, (permission as { kind?: unknown }).kind)}{choice === shortcuts.allow && <kbd>Enter</kbd>}{choice === shortcuts.deny && <kbd>Esc</kbd>}</PermissionChoiceButton>{choice === shortcuts.allow && rememberable && (projectName
-        ? <>
-          <PermissionChoiceButton permission={permission} choice={shortcuts.allow!} className={`permission-choice permission-choice-always ${variant === 'companion' ? 'companion-permission-choice' : ''}`} title={`Always allow for this employee in ${projectName}${what}. You can change or remove it in Settings → Approvals.`} onReply={(choice) => onReply(choice, { remember: true, rememberScope: 'project' })}>Always in {projectName}</PermissionChoiceButton>
-          <PermissionChoiceButton permission={permission} choice={shortcuts.allow!} className={`permission-choice permission-choice-always ${variant === 'companion' ? 'companion-permission-choice' : ''}`} title={`Always allow for this employee in every project${what}. You can change or remove it in Settings → Approvals.`} onReply={(choice) => onReply(choice, { remember: true, rememberScope: 'bot' })}>Always, every project</PermissionChoiceButton>
-        </>
-        : <PermissionChoiceButton permission={permission} choice={shortcuts.allow!} className={`permission-choice permission-choice-always ${variant === 'companion' ? 'companion-permission-choice' : ''}`} title={rememberLabel ? `Always allow for this employee: ${rememberLabel}. You can remove it in Settings → Approvals.` : 'Always allow this for this employee. You can remove it in Settings → Approvals.'} onReply={(choice) => onReply(choice, { remember: true })}>Always allow</PermissionChoiceButton>)}</Fragment>)}</div>
+      {children}
+      <div className="permission-actions">
+        {shortcuts.deny && <PermissionChoiceButton permission={permission} choice={shortcuts.deny} className={`${choiceClass} permission-choice-secondary`} onReply={onReply}>{permissionChoiceLabel(shortcuts.deny, kind)}<kbd>Esc</kbd></PermissionChoiceButton>}
+        {!shortcuts.allow && others.map((choice) => <PermissionChoiceButton key={choice} permission={permission} choice={choice} className={choiceClass} onReply={onReply}>{permissionChoiceLabel(choice, kind)}</PermissionChoiceButton>)}
+        {shortcuts.allow && <span className="permission-split">
+          <PermissionChoiceButton permission={permission} choice={shortcuts.allow} className={`${choiceClass} permission-choice-primary`} onReply={onReply}>{shortcuts.allow === 'allow_once' ? 'Allow once' : permissionChoiceLabel(shortcuts.allow, kind)}<kbd>Enter</kbd></PermissionChoiceButton>
+          {(rememberable || others.length > 0) && <CardMenu key={permission.id} below label="More ways to answer" title="More ways to answer" className={`${choiceClass} permission-choice-primary permission-choice-more`} icon={<ChevronDown size={14} aria-hidden="true" />}>{(close) => {
+            const reply = (options?: PermissionReplyOptions) => (choice: string) => { close(); void (options ? onReply(choice, options) : onReply(choice)) }
+            const item = (key: string, choice: string, label: string, hint: string | null, options?: PermissionReplyOptions) => <PermissionChoiceButton key={key} role="menuitem" permission={permission} choice={choice} className="menu-item" onReply={reply(options)}><span>{label}{hint && <small>{hint}</small>}</span></PermissionChoiceButton>
+            return <>
+              {others.map((choice) => item(choice, choice, permissionChoiceLabel(choice, kind), choiceHint(choice, kind)))}
+              {rememberable && projectName && item('always-project', shortcuts.allow!, `Always in ${projectName}`, `${covers}For this employee, in this project only.`, { remember: true, rememberScope: 'project' })}
+              {rememberable && projectName && item('always-bot', shortcuts.allow!, 'Always, in every project', `${covers}For this employee, wherever they work.`, { remember: true, rememberScope: 'bot' })}
+              {rememberable && !projectName && item('always', shortcuts.allow!, 'Always allow', `${covers}For this employee, wherever they work.`, { remember: true })}
+              {rememberable && <p className="card-menu-note">You can change or remove an Always rule in Settings → Approvals.</p>}
+            </>
+          }}</CardMenu>}
+        </span>}
+      </div>
     </div>
   </section>
 }

@@ -1,108 +1,85 @@
-/* Look preview, accent controls and the two look orbs. */
-/* â”€â”€ Preview window (opens when a look is chosen) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-:root:root .look-preview {
-  display: grid; grid-template-rows: 0fr; opacity: 0; margin-top: 0;
-  transition: grid-template-rows 460ms cubic-bezier(.2, .8, .2, 1), opacity 320ms ease, margin-top 460ms cubic-bezier(.2, .8, .2, 1);
+/* The look picker: two small live windows on first run, two swatches in Settings, and the accent controls. */
+.look-window-picker { display: grid; grid-template-columns: repeat(auto-fit, 280px); gap: 16px; }
+.look-window-choice { min-width: 0; padding: 0; display: grid; gap: 4px; justify-items: start; color: var(--text-1); border: 0; background: transparent; font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; }
+.look-window-choice > .look-card-name { margin-top: 4px; font-weight: 500; }
+.look-window-choice > small { color: var(--text-2); font-size: var(--fs-xs); line-height: 16px; }
+.look-preview {
+  position: relative; display: block; width: 280px; height: 180px; overflow: hidden; border-radius: var(--r-3); box-shadow: 0 0 0 1px var(--line-strong);
+  transition: box-shadow var(--t-fast) var(--ease-out);
   transition-timing-function: cubic-bezier(.2, .8, .2, 1);
 }
-:root:root .look-preview[data-open="true"] { grid-template-rows: 1fr; opacity: 1; margin-top: 6px; }
-.look-preview-inner { min-height: 0; overflow: hidden; padding: 4px 6px 10px; margin: -4px -6px -10px; }
-/* A window-shaped box, wider than tall (owner, 16 November 2026), holding a little desktop with the app window on it. */
-.look-preview-stage { position: relative; width: min(100%, 640px); margin: 0 auto; aspect-ratio: 16 / 10; }
-.look-preview-caption { min-height: 1.5em; margin: 10px 0 0; color: var(--text-2); font-size: var(--fs-sm, 13px); text-align: center; }
-
-.sp-scene { position: absolute; inset: 0; overflow: hidden; border-radius: var(--corner); pointer-events: none; }
-:root:root .sp-scene {
-  opacity: 0; transform: translateY(10px) scale(.975);
-  transition: opacity 340ms ease, transform 420ms cubic-bezier(.2, .8, .2, 1);
+.look-window-choice:hover .look-preview { box-shadow: 0 0 0 2px var(--line-strong); }
+.look-window-choice[aria-checked="true"] .look-preview { box-shadow: 0 0 0 2px var(--text-1); }
+.look-window-choice:focus-visible { outline: none; }
+.look-window-choice:focus-visible .look-preview { box-shadow: 0 0 0 2px var(--surface-app), 0 0 0 4px var(--line-focus); }
+/* The window is drawn at reading size and shown at 5/8 of it. */
+.sp-scene {
+  position: absolute; left: 0; top: 0; width: 448px; height: 288px; overflow: hidden; pointer-events: none; transform: scale(.625); transform-origin: 0 0; opacity: .8;
+  transition: opacity var(--t-base) var(--ease-out);
   transition-timing-function: cubic-bezier(.2, .8, .2, 1);
 }
-:root:root .sp-scene[data-active="true"] { opacity: 1; transform: none; }
-/* Haze: the wallpaper is the desktop. Stone: a plain desk, since nothing of it shows through the window anyway. */
+.look-window-choice:is(:hover, [aria-checked="true"]) .sp-scene { opacity: 1; }
 .sp-scene[data-look="haze"] { background: #1b1d24 var(--sp-wallpaper) center / cover no-repeat; }
-.sp-scene[data-look="stone"] { background: var(--surface-panel); box-shadow: inset 0 0 0 1px var(--line); }
+.sp-scene[data-look="stone"] { background: #262626; }
+:root[data-theme="light"] .sp-scene[data-look="stone"] { background: #d9d9d9; }
 
+/* Each window carries its look's own colours, so the page's look never reaches inside it. */
 .sp-window {
-  --sp-accent: var(--user-accent, var(--text-1));
-  --sp-accent-ink: var(--user-accent-ink, var(--text-inverse));
-  position: absolute; inset: 7% 6%; display: grid; grid-template-rows: 30px minmax(0, 1fr); overflow: hidden; font-size: 12px; color: var(--text-1);
+  --text-1: #f4f4f4; --text-2: #a6a6a6; --text-3: #959595; --line: #ffffff12; --line-strong: #ffffff22;
+  --surface-app: #0e0e0e; --surface-panel: #151515; --surface-sidebar: #151515; --surface-raised: #1d1d1d; --surface-input: #1d1d1d; --surface-selected: #262626;
+  --sp-accent: #f4f4f4; --sp-accent-ink: #191919; --sp-mark: rgb(255 255 255 / .28);
+  position: absolute; inset: 6% 5%; display: grid; grid-template-rows: 28px minmax(0, 1fr); overflow: hidden; color: var(--text-1); font-size: var(--fs-xs); text-align: left;
   background: var(--surface-app);
 }
+:root[data-theme="light"] .sp-window {
+  --text-1: #191919; --text-2: #4b4b4b; --text-3: #595959; --line: #00000014; --line-strong: #0000002b;
+  --surface-app: #f5f5f5; --surface-panel: #eeeeee; --surface-sidebar: #eeeeee; --surface-raised: #ffffff; --surface-input: #ffffff; --surface-selected: #e2e2e2;
+  --sp-accent: #191919; --sp-accent-ink: #ffffff; --sp-mark: rgb(28 28 31 / .22);
+}
+.sp-window[data-look="haze"] {
+  --text-1: #f4f4f6; --text-2: rgb(244 244 246 / .72); --text-3: rgb(244 244 246 / .72); --line: rgb(255 255 255 / .1); --line-strong: rgb(255 255 255 / .16);
+  --surface-app: rgb(22 23 28 / .72); --surface-panel: rgb(22 23 28 / .42); --surface-sidebar: rgb(22 23 28 / .42); --surface-raised: rgb(22 23 28 / .72); --surface-input: rgb(22 23 28 / .72); --surface-selected: rgb(255 255 255 / .14);
+  --sp-accent: #f4f4f6; --sp-accent-ink: #1c1c1f;
+}
+:root[data-theme="light"] .sp-window[data-look="haze"] {
+  --text-1: #1c1c1f; --text-2: rgb(28 28 31 / .78); --text-3: rgb(28 28 31 / .78); --line: rgb(24 24 27 / .08); --line-strong: rgb(24 24 27 / .14);
+  --surface-app: rgb(250 250 252 / .8); --surface-panel: rgb(255 255 255 / .4); --surface-sidebar: rgb(255 255 255 / .4); --surface-raised: rgb(255 255 255 / .82); --surface-input: rgb(255 255 255 / .82); --surface-selected: rgb(228 228 233 / .92);
+  --sp-accent: #1c1c1f; --sp-accent-ink: #ffffff;
+}
 .sp-titlebar { display: flex; align-items: center; gap: 6px; padding: 0 12px; color: var(--text-2); border-bottom: 1px solid var(--line); background: var(--surface-panel); }
-.sp-titlebar i { width: 8px; height: 8px; background: var(--line-strong); }
-.sp-titlebar span { margin-left: 6px; font-size: 11px; font-weight: 600; }
-.sp-body { min-height: 0; display: grid; grid-template-columns: 148px minmax(0, 1fr); }
-.sp-side { padding: 10px 8px; display: grid; align-content: start; gap: 4px; border-right: 1px solid var(--line); background: var(--surface-sidebar); }
-.sp-label { padding: 0 6px 4px; color: var(--text-3); font-size: 10px; letter-spacing: .08em; text-transform: uppercase; }
+.sp-titlebar i { width: 8px; height: 8px; background: var(--sp-mark); border-radius: 50%; }
+.sp-titlebar span { margin-left: 6px; font-size: var(--fs-2xs); font-weight: 600; }
+.sp-body { min-height: 0; display: grid; grid-template-columns: 116px minmax(0, 1fr); }
+.sp-side { padding: 8px; display: grid; align-content: start; gap: 4px; border-right: 1px solid var(--line); background: var(--surface-sidebar); }
+.sp-label { padding: 0 6px 4px; color: var(--text-3); font-size: var(--fs-2xs); }
 .sp-row { min-width: 0; height: 32px; padding: 0 6px; display: flex; align-items: center; gap: 8px; color: var(--text-2); }
 .sp-row.on { color: var(--text-1); background: var(--surface-selected); }
 .sp-row-avatar { width: 22px; height: 22px; display: grid; place-items: center; flex: 0 0 auto; }
-.sp-main { position: relative; isolation: isolate; min-width: 0; padding: 12px; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 10px; }
-.sp-bubble { max-width: 86%; padding: 8px 10px; line-height: 1.45; }
+.sp-main { position: relative; isolation: isolate; min-width: 0; padding: 12px; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 8px; }
+.sp-bubble { max-width: 90%; padding: 8px 12px; line-height: 1.45; }
 .sp-bubble.user { justify-self: end; background: var(--surface-selected); }
 .sp-reply { display: flex; align-items: flex-end; gap: 8px; align-self: start; min-width: 0; }
 .sp-reply-avatar { width: 34px; height: 34px; display: grid; place-items: end center; flex: 0 0 auto; }
 .sp-bubble.bot { background: var(--surface-raised); border: 1px solid var(--line); }
-.sp-dots { display: inline-flex; gap: 4px; align-items: center; height: 14px; }
-.sp-dots b { width: 5px; height: 5px; background: var(--text-2); animation: sp-dot 1s infinite; }
+.sp-dots { display: inline-flex; gap: 4px; align-items: center; height: 16px; }
+.sp-dots b { width: 5px; height: 5px; border-radius: 50%; background: var(--text-2); animation: sp-dot 1s infinite; }
 .sp-dots b:nth-child(2) { animation-delay: .15s; }
 .sp-dots b:nth-child(3) { animation-delay: .3s; }
 @keyframes sp-dot { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
 .sp-composer { height: 36px; padding: 0 5px 0 12px; display: flex; align-items: center; justify-content: space-between; color: var(--text-3); border: 1px solid var(--line-strong); background: var(--surface-input); }
 .sp-send { width: 26px; height: 26px; display: grid; place-items: center; color: var(--sp-accent-ink); background: var(--sp-accent); }
 
-/* Haze is smoky glass; Legacy keeps the original pixel treatment. */
-/* Haze is frosted glass: the wallpaper's colours come through the window, and the chat shows the picture as its background. */
-:root:root .sp-window[data-look="haze"] { color: #eceef2; border: 1px solid rgb(255 255 255 / .16); border-radius: var(--corner); background: rgb(22 23 28 / .58); backdrop-filter: blur(16px) saturate(1.15); }
-:root:root .sp-window[data-look="haze"] .sp-titlebar,
-:root:root .sp-window[data-look="haze"] .sp-side { color: #c9ccd4; border-color: rgb(255 255 255 / .1); background: rgb(22 23 28 / .42); }
-:root:root .sp-window[data-look="haze"] .sp-label, :root:root .sp-window[data-look="haze"] .sp-composer { color: #a3a7b1; }
-:root:root .sp-window[data-look="haze"] .sp-row.on { color: #fff; background: rgb(255 255 255 / .1); }
-:root:root .sp-window[data-look="haze"] .sp-bubble.user { background: rgb(255 255 255 / .14); }
-:root:root .sp-window[data-look="haze"] .sp-bubble.bot { border-color: rgb(255 255 255 / .12); background: rgb(22 23 28 / .62); }
-:root:root .sp-window[data-look="haze"] .sp-composer { border-color: rgb(255 255 255 / .18); background: rgb(22 23 28 / .55); }
-/* Haze's miniature is rounded like the app it shows (owner, 28 November 2026: the square rows, bubbles and composer
-   read as broken next to the rounded window). */
-:root:root .sp-window[data-look="haze"] .sp-titlebar i, :root:root .sp-window[data-look="haze"] .sp-dots b { border-radius: 50%; }
-:root:root .sp-window[data-look="haze"] .sp-row { border-radius: var(--corner); }
-:root:root .sp-window[data-look="haze"] .sp-bubble { border-radius: var(--corner); }
-:root:root .sp-window[data-look="haze"] .sp-bubble.user { border-bottom-right-radius: var(--corner); }
-:root:root .sp-window[data-look="haze"] .sp-bubble.bot { border-bottom-left-radius: var(--corner); }
-:root:root .sp-window[data-look="haze"] .sp-composer { border-radius: var(--corner); }
-:root:root .sp-window[data-look="haze"] .sp-send { border-radius: var(--corner); }
-:root:root .sp-window[data-look="haze"] .sp-titlebar i { background: rgb(255 255 255 / .28); }
-.sp-chat-bg { position: absolute; inset: 0; z-index: -1; background: var(--sp-wallpaper) center / cover no-repeat; opacity: .55;
+.sp-window { border: 1px solid var(--line-strong); border-radius: var(--r-3); }
+.sp-window[data-look="haze"] { backdrop-filter: blur(16px) saturate(1.15); }
+.sp-window[data-look="stone"] { box-shadow: 0 16px 40px rgb(0 0 0 / .24); }
+.sp-row { border-radius: var(--r-2); }
+.sp-bubble, .sp-composer { border-radius: var(--r-3); }
+.sp-send { border-radius: 50%; }
+.sp-chat-bg { position: absolute; inset: 0; z-index: -1; background: var(--sp-wallpaper) center / cover no-repeat; opacity: .35;
   -webkit-mask-image: linear-gradient(to bottom, #000 0 22%, rgb(0 0 0 / 45%) 50%, transparent 82%); mask-image: linear-gradient(to bottom, #000 0 22%, rgb(0 0 0 / 45%) 50%, transparent 82%); }
-:root:root .sp-window[data-look="legacy"] { border: 2px dotted var(--line-strong); border-radius: 0; box-shadow: 4px 4px 0 var(--bb-shadow-colour, #000); background-image: radial-gradient(var(--line) 1px, transparent 1.2px); background-size: 6px 6px; }
-:root:root .sp-window[data-look="legacy"] .sp-titlebar span,
-:root:root .sp-window[data-look="legacy"] .sp-label { font-family: "Doto", "DM Mono", ui-monospace, monospace; font-weight: 700; letter-spacing: .08em; }
-:root:root .sp-window[data-look="legacy"] * { border-radius: 0; font-family: "DM Mono", ui-monospace, Menlo, monospace; }
-:root:root .sp-window[data-look="legacy"] .sp-bubble,
-:root:root .sp-window[data-look="legacy"] .sp-composer { border: 2px solid var(--line-strong); }
-:root:root .sp-window[data-look="legacy"] .sp-dots b { animation-timing-function: steps(2, end); }
-:root:root .sp-window[data-look="pop"] { border: 2px solid #27231c; background: #fff8da; color: #27231c; }
-:root:root .sp-window[data-look="pop"] .sp-bubble,
-:root:root .sp-window[data-look="pop"] .sp-composer { border: 2px solid #27231c; }
-:root:root .sp-window[data-look="dot"] { border: 1px solid #aaa; background: #171717; color: #eee; }
 
-/* Stone window: soft corners, calm shadow, system type. */
-:root:root .sp-window[data-look="stone"] { border: 1px solid var(--line-strong); border-radius: var(--corner); box-shadow: 0 18px 44px rgba(0, 0, 0, .28); }
-:root:root .sp-window[data-look="stone"] .sp-titlebar i { border-radius: 50%; }
-:root:root .sp-window[data-look="stone"] .sp-row { border-radius: var(--corner); }
-:root:root .sp-window[data-look="stone"] .sp-bubble { border-radius: var(--corner); }
-:root:root .sp-window[data-look="stone"] .sp-bubble.user { border-bottom-right-radius: var(--corner); }
-:root:root .sp-window[data-look="stone"] .sp-bubble.bot { border-bottom-left-radius: var(--corner); }
-:root:root .sp-window[data-look="stone"] .sp-composer { border-radius: var(--corner); }
-:root:root .sp-window[data-look="stone"] .sp-send { border-radius: 50%; }
-:root:root .sp-window[data-look="stone"] .sp-dots b { border-radius: 50%; }
-:root:root .sp-window[data-look="stone"] .sp-side { border-bottom-left-radius: var(--corner); }
-
-@media (max-width: 560px) {
-  .sp-body { grid-template-columns: 1fr; }
-  .sp-side { display: none; }
-}
 @media (prefers-reduced-motion: reduce) {
-  :root:root .look-preview, :root:root .sp-scene, .look-card { transition: none; }
+  .look-preview, .sp-scene { transition: none; }
   .sp-dots b { animation: none; opacity: .7; }
 }
 
@@ -111,7 +88,7 @@
 .accent-swatch {
   position: relative; width: 24px; height: 24px; padding: 0; display: grid; place-items: center; flex: 0 0 auto; cursor: pointer;
   color: #fff; border: 0; border-radius: 50%; background: var(--swatch, var(--text-1)); box-shadow: inset 0 0 0 1px #00000040;
-  transition: transform 120ms ease;
+  transition: transform var(--t-fast) var(--ease-out);
 }
 .accent-swatch:hover:not(:disabled) { transform: scale(1.1); }
 .accent-swatch:focus-visible, .accent-swatch:focus-within { outline: 2px solid var(--text-1); outline-offset: 2px; }
@@ -123,33 +100,14 @@
 .accent-swatch.custom input { position: absolute; inset: -6px; width: 40px; height: 40px; opacity: 0; cursor: pointer; }
 .accent-swatch.custom svg { position: relative; pointer-events: none; }
 
-/* â”€â”€ Onboarding look step â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-.onboarding-content:has(.look-step) { width: min(720px, 100%); }
-.look-step { gap: 16px; }
-.look-step .onboarding-actions { justify-content: center; margin-top: 4px; }
-.onboarding-content:has(.look-step) .onboarding-progress { margin-top: 0; }
-@keyframes look-step-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-.look-step { animation: look-step-in 320ms cubic-bezier(.2, .8, .2, 1) both; }
-
-.look-orb-picker { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; padding: 6px 2px 20px; }
-.look-orb-choice { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; padding: 5px; background: transparent; border: 2px solid transparent; border-radius: 50%; cursor: pointer; }
-.look-orb-choice[aria-checked="true"] { border-color: var(--text-1); }
-.look-orb-choice:focus-visible { outline: 2px solid var(--user-accent,var(--accent)); outline-offset: 3px; }
-.look-orb-choice:hover { background: var(--surface-hover); }
-.look-orb-tooltip { position: absolute; top: calc(100% + 4px); left: 50%; transform: translateX(-50%); color: var(--text-2); font-size: var(--fs-xs); white-space: nowrap; pointer-events: none; }
-.look-orb-choice[aria-checked="true"] .look-orb-tooltip { color: var(--text-1); }
-.look-orb-picker { padding-bottom: 22px; }
-.look-orb-picker.compact { padding: 0 2px 20px; }
-.look-orb-picker:not(.compact) { justify-content: center; }
-:root[data-style]:not(.companion-surface):not(.dictation-surface) button.look-orb-choice { border-radius: 50%; }
-
 /* Settings: the two looks as full-width rounded rectangles (owner, 14 November 2026).
    The chosen one carries the same ring, set off by a gap, that marks a chosen avatar. */
 .look-card-picker { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 4px 0 6px; }
 .look-card-choice { min-width: 0; display: grid; gap: 8px; justify-items: center; padding: 0; color: var(--text-2); border: 0; background: transparent; font: inherit; font-size: var(--fs-xs); cursor: pointer; }
 /* The ring wraps the swatch at its own radius plus the gap, as the accent ring does (owner, 13 December 2026). */
-.look-card-frame { --swatch-radius: var(--corner); --ring-gap: 6px; width: 100%; display: block; padding: 4px; border: 2px solid transparent; border-radius: calc(var(--swatch-radius) + var(--ring-gap)); transition: border-color 120ms ease; }
+.look-card-frame { --swatch-radius: var(--corner); --ring-gap: 6px; width: 100%; display: block; padding: 4px; border: 2px solid transparent; border-radius: calc(var(--swatch-radius) + var(--ring-gap)); transition: border-color var(--t-fast) var(--ease-out); }
 .look-card-frame .look-swatch { width: 100%; height: 84px; display: block; border-radius: var(--swatch-radius); clip-path: inset(0 round var(--swatch-radius)); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .14); }
+:root[data-theme="light"] .look-card-frame .look-swatch { box-shadow: inset 0 0 0 1px rgb(0 0 0 / .08); }
 .look-card-choice:hover .look-card-frame { border-color: var(--line-strong); }
 .look-card-choice[aria-checked="true"] .look-card-frame { border-color: var(--text-1); }
 .look-card-choice[aria-checked="true"] { color: var(--text-1); }

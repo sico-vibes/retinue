@@ -142,6 +142,16 @@ fn startup() -> Option<Startup> { Some(store::startup()) }
 #[cfg(any(windows, test))]
 fn startup() -> Option<Startup> { None }
 
+/// The same for the options of a turn, which also say that these names are the
+/// daemon's own, so the adapters let them through.
+pub(crate) fn add_to_options(st: &AppState, agent_id: Option<&str>, options: &mut retinue_agent_core::ExecOptions) -> Result<(), DispatchError> {
+    let mut secrets = BTreeMap::new();
+    add_to_environment(st, agent_id, &mut secrets)?;
+    options.trusted_env.extend(secrets.keys().cloned());
+    options.env.extend(secrets);
+    Ok(())
+}
+
 /// Reads a bot's referenced secrets into the spawn environment. A missing one
 /// is an error naming the secret and never a value.
 pub(crate) fn add_to_environment(st: &AppState, agent_id: Option<&str>, env: &mut BTreeMap<String, String>) -> Result<(), DispatchError> {

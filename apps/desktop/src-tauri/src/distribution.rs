@@ -88,6 +88,17 @@ pub fn updates_itself() -> bool {
     !is_packaged() && (cfg!(target_os = "linux") == detect_app_image())
 }
 
+/// Whether the folder this copy runs from is not there to stay: a Store copy's is
+/// renamed by every update, and an AppImage's is a mount that ends with the app. A
+/// path written outside Retinue (the hook command) must not point into either.
+pub fn install_folder_changes() -> bool {
+    folder_changes(distribution())
+}
+
+fn folder_changes(distribution: Distribution) -> bool {
+    matches!(distribution, Distribution::Store | Distribution::AppImage)
+}
+
 #[tauri::command]
 pub fn app_distribution() -> Distribution {
     distribution()
@@ -207,5 +218,12 @@ mod tests {
         assert_eq!(distribution_from(true, true), Distribution::Store, "package identity wins");
         assert_eq!(distribution_from(false, true), Distribution::AppImage);
         assert_eq!(distribution_from(false, false), Distribution::Direct);
+    }
+
+    #[test]
+    fn only_a_store_copy_and_an_app_image_run_from_a_folder_that_changes() {
+        assert!(folder_changes(Distribution::Store));
+        assert!(folder_changes(Distribution::AppImage));
+        assert!(!folder_changes(Distribution::Direct));
     }
 }

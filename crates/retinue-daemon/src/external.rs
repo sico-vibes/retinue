@@ -12,7 +12,11 @@
 //! `retinue-mcp.exe mcp-server --endpoint <file>`; that forwards to the `ext.*`
 //! route in `main_rpc`, which accepts only this token and only while the switch
 //! is on. What a client may do depends on the level the owner chose: `viewer`
-//! (read), `chat` (send, steer, stop) or `operator` (worktrees, bots, approvals).
+//! (read), `chat` (send, steer, stop), `operator` (worktrees, employees,
+//! approvals, tasks) or `owner` (settings and the rest). The tools are listed in
+//! `external_catalog.rs`, and those that only wrap an action of the app are in
+//! `external_friendly.rs`. The owner can pause every change from outside
+//! (`external_activity.rs`), which leaves reads and running work alone.
 //!
 //! Nothing that carries message text is logged or put in an activity line. Tool
 //! results are allowlisted fields: never environment values, profiles, tokens or
@@ -23,8 +27,16 @@ use axum::http::StatusCode;
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::{json, Value};
 
+#[path = "external_activity.rs"]
+pub(crate) mod activity;
+#[path = "external_catalog.rs"]
+mod catalog;
 #[path = "external_clients.rs"]
 mod clients;
+#[path = "external_errors.rs"]
+mod errors;
+#[path = "external_friendly.rs"]
+mod friendly;
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -68,6 +80,9 @@ const MAX_WAIT_SECS: u64 = 3_600;
 /// A safety net for a state change that did not wake a waiter. The normal path
 /// is [`External::changed`]; this is deliberately slow and is not a poll.
 const WAIT_STEP: Duration = Duration::from_secs(5);
+/// How long `ext.tools.watch` waits for the tool list to change before the
+/// bridge asks again.
+const WATCH_FOR: Duration = Duration::from_secs(50);
 /// The default `wait_for_any` wait: one hour is the cap, but a caller usually
 /// wants an answer within a turn's ordinary length.
 const DEFAULT_ANY_WAIT_SECS: u64 = 900;
@@ -97,11 +112,18 @@ pub struct External {
     /// daemon's `emit` notifies it; a waiter reads the stored state once and
     /// then sleeps on this, not on a timer.
     changed: tokio::sync::Notify,
+    /// Wakes `ext.tools.watch` only: the level, the Full access switch or the
+    /// first or last linked computer changed. A message or a tool step does not.
+    tools: tokio::sync::Notify,
     /// The turn a conversation just ended with steps still running, by session.
     /// Metadata only: a turn id and the steps' own titles, never their output.
     background: StdMutex<std::collections::HashMap<String, Value>>,
+    /// When `show_in_app` last showed the owner a notice, this hour.
+    notices: StdMutex<Vec<Instant>>,
     /// Issue #15: the outbound task-list webhook's queue and receipts.
     pub(crate) webhook: crate::external_webhook::Webhook,
+    /// Set once, when the service stops, so no wait holds the shutdown up.
+    closing: std::sync::atomic::AtomicBool,
 }
 
 impl External {
@@ -132,6 +154,25 @@ impl External {
     /// permission appearing or a tool completing is seen at once.
     pub(crate) fn changed(&self) {
         self.changed.notify_waiters();
+    }
+
+    /// The service is stopping: every wait answers now, as if its time had run
+    /// out, and a wait that starts after this answers at once.
+    pub(crate) fn close(&self) {
+        self.closing.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.changed.notify_waiters();
+        self.tools.notify_waiters();
+    }
+
+    /// The tool list may differ now.
+    pub(crate) fn tools_changed(&self) {
+        self.tools.notify_waiters();
+    }
+
+    /// How long a wait may still run: nothing once the service is stopping.
+    pub(crate) fn time_left(&self, deadline: Instant) -> Duration {
+        if self.closing.load(std::sync::atomic::Ordering::SeqCst) { return Duration::ZERO; }
+        deadline.saturating_duration_since(Instant::now())
     }
 
     /// The notification a waiter registers before it reads the state, so a
@@ -382,6 +423,8 @@ fn status(st: &AppState) -> Value {
         "ownerLevel": tier == Tier::Owner,
         "levels": ["viewer", "chat", "operator", "owner"],
         "allowFullAccess": full_access_allowed(st),
+        // 22 December 2026: the owner's pause for agents acting from outside.
+        "paused": activity::paused(st),
         "endpointPath": endpoint.map(|path| path.display().to_string()),
         "bridgePath": bridge.map(|path| path.display().to_string()),
         "command": command,
@@ -391,6 +434,7 @@ fn status(st: &AppState) -> Value {
 }
 
 async fn announce(st: &AppState) {
+    st.external.tools_changed();
     st.emit("external.changed", status(st)).await;
 }
 
@@ -406,17 +450,25 @@ fn requested_tier(p: &Value, default: Option<Tier>) -> Result<Tier, DispatchErro
 }
 
 pub async fn rpc(st: &AppState, method: &str, p: &Value) -> Result<Value, DispatchError> {
-    let _clients = st.external.clients_lock.lock().await;
+    // Connecting a client runs that client's own command, which can take many
+    // seconds. The owner's pause, and what the page reads, never wait for it.
     match method {
-        "external.clients.list" | "external.clients.connect" | "external.clients.disconnect" => clients::rpc(st, method, p).await,
-        "external.webhook.status" | "external.webhook.set" | "external.webhook.clear" => crate::external_webhook::rpc(st, method, p).await,
-        "external.status" => Ok(status(st)),
+        "external.status" => return Ok(status(st)),
+        // 22 December 2026 (C-10): the newest outside calls, and the owner's pause.
+        "external.activity" => return activity::list(st, p),
+        "external.setPaused" => return activity::set_paused(st, p).await,
         // 11 December 2026: the local usage summary. It is read here, on this
         // computer, and never sent anywhere.
         "external.usage" => {
             let days = p["days"].as_i64().unwrap_or(30).clamp(1, 365);
-            st.db.mcp_usage_summary(days).map_err(|error| derr("internal", &error.to_string(), StatusCode::INTERNAL_SERVER_ERROR))
+            return st.db.mcp_usage_summary(days).map_err(|error| derr("internal", &error.to_string(), StatusCode::INTERNAL_SERVER_ERROR));
         }
+        _ => {}
+    }
+    let _clients = st.external.clients_lock.lock().await;
+    match method {
+        "external.clients.list" | "external.clients.connect" | "external.clients.disconnect" => clients::rpc(st, method, p).await,
+        "external.webhook.status" | "external.webhook.set" | "external.webhook.clear" => crate::external_webhook::rpc(st, method, p).await,
         "external.enable" => {
             if p["confirm"] != true { return Err(derr("invalid_argument", "Confirm turning on the Retinue MCP first.", StatusCode::BAD_REQUEST)); }
             let tier = requested_tier(p, Some(Tier::Chat))?;
@@ -518,7 +570,26 @@ pub async fn route(st: &AppState, method: &str, p: &Value) -> Result<Value, Disp
         }
         "ext.tools.list" => {
             touch(st, false).await;
-            Ok(json!({"tools": tool_list(tier_of(st), full_access_allowed(st))}))
+            Ok(json!({"tools": catalog::list(tier_of(st), full_access_allowed(st), linked(st)), "version": tools_version(st)}))
+        }
+        // C-44 (22 December 2026): answers as soon as the tool list differs from
+        // `version`, so the bridge can tell its client. It reads nothing else, and
+        // it is not a call: no "last used", no usage row.
+        "ext.tools.watch" => {
+            let seen = p["version"].as_str().unwrap_or("").to_owned();
+            let deadline = Instant::now() + WATCH_FOR;
+            loop {
+                let notified = st.external.tools.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                let version = tools_version(st);
+                let left = st.external.time_left(deadline);
+                if version != seen || left.is_zero() { return Ok(json!({"version": version})); }
+                tokio::select! {
+                    _ = notified => {}
+                    _ = tokio::time::sleep(WAIT_STEP.min(left)) => {}
+                }
+            }
         }
         "ext.tools.call" => {
             touch(st, false).await;
@@ -526,21 +597,53 @@ pub async fn route(st: &AppState, method: &str, p: &Value) -> Result<Value, Disp
             let args = if p["arguments"].is_object() { p["arguments"].clone() } else { json!({}) };
             let tier = tier_of(st);
             let started = Instant::now();
-            let caller = crate::router::DispatchCaller::OutsideAgent { client: client_key(st) };
+            // The bridge names its client on every call, so two connected clients
+            // are never mixed up; an older bridge leaves the last one that said hello.
+            let client = p["clientName"].as_str().map(clean).filter(|name| !name.is_empty()).unwrap_or_else(|| client_key(st));
+            // What would take this change back, read before it happens.
+            // `retinue_call` records its own action, and a notice changes nothing.
+            let tool = catalog::find(&name);
+            let changes = tool.filter(|tool| !tool.reads_only() && !matches!(tool.name, "retinue_call" | "show_in_app"));
+            let params = with_old_ids(tool.map_or("", |tool| tool.name), &args);
+            let undo = changes.and_then(|tool| activity::undo_of(st, tool.name, &params));
+            let caller = crate::router::DispatchCaller::OutsideAgent { client: client.clone() };
             let (outcome, refusal) = crate::refusals::capturing(crate::router::with_caller(caller, call_tool(st, tier, &name, &args))).await;
-            record_usage(st, "external", &name, &outcome, started.elapsed(), usage_session(&args, &outcome));
+            // The activity list names what was run: `retinue_call` wrote the
+            // action's own row, so its second row there would only repeat it.
+            let listed_client = (tool.is_none_or(|tool| tool.name != "retinue_call")).then_some(client.as_str());
+            let row = record_usage(st, tool.map_or("unknown", |_| name.as_str()), listed_client, &outcome, refusal.is_some(), started.elapsed(), usage_session(&args, &outcome));
+            if let (Some(tool), Ok(answer)) = (changes, &outcome) {
+                activity::note(st, client, tool.name, &params, answer, undo, row).await;
+            }
             Ok(match outcome {
-                Ok(value) => json!({"content":[{"type":"text","text":value.to_string()}],"isError":false}),
-                Err(message) => {
-                    let mut answer = json!({"content":[{"type":"text","text":message}],"isError":true});
-                    // The model reads the object; a person reads the sentence.
-                    if let Some(refusal) = refusal { answer["structuredContent"] = refusal; }
-                    answer
-                }
+                Ok(value) => json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":structured(value),"isError":false}),
+                Err(message) => errors::answer(st, tier, &name, &args, &message, refusal),
             })
         }
         _ => Err(derr("not_found", "unknown ext method", StatusCode::NOT_FOUND)),
     }
+}
+
+/// A result as the object `structuredContent` must be: an object as it is, a
+/// list as `{items, total}`, a sentence as `{text}`, nothing as `{result: null}`.
+/// The text form stays what it always was, for a client that reads only that.
+fn structured(value: Value) -> Value {
+    match value {
+        Value::Object(_) => value,
+        Value::Array(items) => json!({"total": items.len(), "items": items}),
+        Value::String(text) => json!({"text": text}),
+        other => json!({"result": other}),
+    }
+}
+
+/// Whether another computer is linked, so its tools are worth listing.
+fn linked(st: &AppState) -> bool {
+    st.db.machine_link_count().unwrap_or(0) > 0
+}
+
+/// What the tool list depends on. Another value means another list.
+fn tools_version(st: &AppState) -> String {
+    format!("{}{}{}", tier_of(st).as_str(), if full_access_allowed(st) { "+full" } else { "" }, if linked(st) { "+linked" } else { "" })
 }
 
 /// A coarse, stable class for a refused or failed tool call. The tool's own
@@ -548,9 +651,9 @@ pub async fn route(st: &AppState, method: &str, p: &Value) -> Result<Value, Disp
 /// one. Anything unrecognised is `tool_error`.
 fn tool_error_class(message: &str) -> &'static str {
     let text = message.to_ascii_lowercase();
-    if text.contains("needs the ") && text.contains(" level") { return "forbidden"; }
-    if text.contains("was not found") || text.contains("not found") || text.contains("no tool called") { return "not_found"; }
-    if text.contains("is required") || text.contains("must ") || text.contains("can't be") || text.contains("at most") || text.contains("give a botid or a sessionid") || text.contains("is longer than") { return "invalid_argument"; }
+    if text.contains("needs the ") && text.contains(" level") || text.starts_with("paused by the owner") { return "forbidden"; }
+    if text.contains("was not found") || text.contains("not found") || text.contains("no tool called") || text.contains("no action called") { return "not_found"; }
+    if text.contains("is required") || text.contains("must ") || text.contains("can't be") || text.contains("at most") || text.contains("give an employeeid or a sessionid") || text.contains("is longer than") { return "invalid_argument"; }
     if text.contains("already has an active turn") || text.contains("nothing is running") || text.contains("queue is full") || text.contains("no longer waiting") || text.contains("read-only") || text.contains("archived") || text.contains("full access") || text.contains("conflict") { return "conflict"; }
     if text.contains("git could not") || text.contains("could not be") { return "internal"; }
     "tool_error"
@@ -570,25 +673,30 @@ fn safe_usage_tool(name: &str) -> &str {
 /// Records one MCP call in the local usage log. Metadata only: the tool name,
 /// the outcome code, the class, the duration, the conversation id. The argument
 /// text, the prompt, a path and the tool's output are never passed here.
-fn record_usage(st: &AppState, source: &str, tool: &str, outcome: &Result<Value, String>, duration: Duration, session: Option<String>) {
+fn record_usage(st: &AppState, tool: &str, client: Option<&str>, outcome: &Result<Value, String>, refused: bool, duration: Duration, session: Option<String>) -> Option<activity::Row> {
     let (code, class) = match outcome {
         Ok(_) => ("ok", None),
-        Err(message) => ("error", Some(tool_error_class(message))),
+        Err(message) => (if refused { "refused" } else { "error" }, Some(tool_error_class(message))),
     };
-    let _ = st.db.mcp_usage_record(source, safe_usage_tool(tool), code, class, duration.as_millis() as u64, session.as_deref());
+    let row = st.db.mcp_usage_record_from("external", client, safe_usage_tool(tool), code, class, duration.as_millis() as u64, session.as_deref());
     // 12 December 2026: the same call, as a content-free telemetry event.
     crate::telemetry::record_mcp(st, safe_usage_tool(tool), code == "ok", class, duration, session.as_deref());
+    row.ok().map(|(id, at)| activity::Row { id, at, duration })
 }
 
 /// The team bridge's one call site. It never carries the reply text into the log.
-pub(crate) fn log_team_usage(st: &AppState, tool: &str, error: Option<&str>, duration: Duration, session_id: &str) {
-    let (code, class) = match error {
-        Some(message) => ("error", Some(tool_error_class(message))),
-        None => ("ok", None),
+/// A successful call that changed something is also announced to the window.
+pub(crate) async fn log_team_usage(st: &AppState, tool: &str, result: Result<&str, &str>, duration: Duration, session_id: &str) {
+    let (code, class) = match result {
+        Err(message) => ("error", Some(tool_error_class(message))),
+        Ok(_) => ("ok", None),
     };
     let name = safe_usage_tool(tool);
-    let _ = st.db.mcp_usage_record("team", name, code, class, duration.as_millis() as u64, Some(session_id));
+    let row = st.db.mcp_usage_record_from("team", None, name, code, class, duration.as_millis() as u64, Some(session_id));
     crate::telemetry::record_mcp(st, name, code == "ok", class, duration, Some(session_id));
+    if let Ok(reply) = result {
+        activity::note_team_change(st, name, session_id, reply, row.ok().map(|(id, at)| activity::Row { id, at, duration })).await;
+    }
 }
 
 fn usage_session(args: &Value, outcome: &Result<Value, String>) -> Option<String> {
@@ -597,7 +705,7 @@ fn usage_session(args: &Value, outcome: &Result<Value, String>) -> Option<String
 
 /// One content-free activity line: who used which tool, on which bot. Never message text.
 async fn record(st: &AppState, tool: &str, bot: Option<String>) {
-    let client = st.external.client().map(|name| clean(&name)).filter(|name| !name.is_empty()).unwrap_or_else(|| "MCP".to_owned());
+    let client = client_key(st);
     let line = match bot.filter(|name| !name.is_empty()) {
         Some(bot) => format!("{client} used {tool} on {bot}."),
         None => format!("{client} used {tool}."),
@@ -608,126 +716,53 @@ async fn record(st: &AppState, tool: &str, bot: Option<String>) {
 // ---------------------------------------------------------------------------
 // Tools
 
-fn schema(properties: Value, required: &[&str]) -> Value {
-    json!({"type": "object", "properties": properties, "required": required, "additionalProperties": false})
-}
-
-fn entry(tier: Tier, name: &str, description: &str, input: Value) -> (Tier, Value) {
-    (tier, json!({"name": name, "description": description, "inputSchema": input}))
-}
-
-/// Every tool with the level it needs.
-fn catalog() -> Vec<(Tier, Value)> {
-    use Tier::{Chat, Operator, Owner, Viewer};
-    let id = |what: &str| json!({"type": "string", "description": what});
-    vec![
-        // 13 December 2026: the two generic tools. The 39 friendly tools below
-        // stay as they are; these reach every method `agent_actions.json` allows.
-        entry(Viewer, "retinue_actions", "The app's actions you may take here, at your level: method, one-line purpose, level and whether the owner is asked first. Search by words or narrow by area (session, agent, project, settings, ...). Call retinue_call with one of them.", schema(json!({"query": id("Words to match against the method and its purpose; case does not matter."), "area": id("Only one area, such as session, agent, project, settings or runtime.")}), &[])),
-        entry(Viewer, "retinue_call", "Runs one action from retinue_actions through the same path the window uses, so it validates, locks and updates the window exactly as a click would. An excluded action is refused with its reason, and an action above your level is refused. A permanent deletion posts the owner's approval card instead of running, unless the owner allowed it.", schema(json!({"action": id("A method from retinue_actions."), "params": {"type": "object", "description": "The action's parameters, as retinue_actions describes them."}}), &["action"])),
-        entry(Viewer, "get_status", "The Retinue version, how many bots there are, the turns running now (bot, start time, what it is doing, and its task list), the global turn limit and which conversations have messages queued, and how many approvals are waiting.", schema(json!({}), &[])),
-        entry(Viewer, "get_plan", "One conversation's task list, item for item: the whole list on every update, from the bot's own to-do tool or Retinue's. plan.current is true only while the turn that wrote it is running; otherwise it is the latest list from an earlier turn and runningTurnId names the turn running now. plan is null when the conversation has no list.", schema(json!({"sessionId": id("The conversation.")}), &["sessionId"])),
-        entry(Viewer, "list_bots", "The owner's bots: id, name, role, coding agent, model, effort, permission mode, project folder, whether it is busy, and whether it is the CEO.", schema(json!({}), &[])),
-        entry(Viewer, "list_runtimes", "The coding agents installed on this computer, with the models and efforts each offers: enough to call create_bot.", schema(json!({}), &[])),
-        entry(Viewer, "list_projects", "The distinct project folders bots work in, which bots have conversations in each (or default to it), and whether each is a git repository.", schema(json!({}), &[])),
-        entry(Viewer, "ui_guide", "The guide to answering with an interactive view in an ```openui block: the components, their syntax and examples.", schema(json!({}), &[])),
-        entry(Viewer, "list_presets", "The preset employees the owner can hire into a project: department, id, nickname, portrait, role, tags, description and whether each is already hired.", schema(json!({}), &[])),
-        // 15 December 2026: groups, through the same levels as the other tools.
-        entry(Viewer, "list_groups", "The groups on this computer: id, name, project, lead, members and whether archived.", schema(json!({"includeArchived": {"type": "boolean", "description": "Include archived groups."}}), &[])),
-        entry(Viewer, "read_group", "One group with its project, lead and members, and each member's conversation id and live state.", schema(json!({"groupId": id("From list_groups.")}), &["groupId"])),
-        entry(Viewer, "read_group_messages", "One page of a group's thread, oldest first: id, author, text, time and mentions; hasMore says whether older messages exist.", schema(json!({"groupId": id("From list_groups."), "before": id("Return the page before this message id."), "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "How many messages (default 50)."}}), &["groupId"])),
-        entry(Viewer, "wait_for_group", "Waits until every member woken by a group message has replied, passed or stopped (up to timeoutSecs, 3600 at most), and returns each member's status and reply. Pass messageId from send_to_group; without it, waits until no member turn is working or queued.", schema(json!({"groupId": id("From list_groups."), "messageId": id("The message from send_to_group (optional)."), "timeoutSecs": {"type": "integer", "minimum": 1, "maximum": 3600, "description": "How long to wait (default 120)."}}), &["groupId"])),
-        entry(Chat, "send_to_group", "Sends a message into a group thread as the owner, through the same routing as the window; returns the stored message and the members woken, queued or unavailable, plus any system messages. Use wait_for_group for their replies.", schema(json!({"groupId": id("From list_groups."), "text": id("The message, up to 100,000 characters. Name members like @Ada, or @everyone to wake every member.")}), &["groupId", "text"])),
-        entry(Operator, "create_group", "Creates a group in a project with its initial members and lead, returning the group. The project must have a folder on this computer.", schema(json!({"name": id("The group name, 1 to 80 characters, unique in the project."), "projectId": id("From list_projects."), "memberIds": {"type": "array", "items": {"type": "string"}, "description": "Employee ids from list_bots (optional)."}, "leadId": id("One member's id to lead the group (optional)."), "preset": id("A short preset id (optional).")}), &["name", "projectId"])),
-        entry(Operator, "add_group_member", "Adds an employee to a group; adding a current member changes nothing. Returns the group.", schema(json!({"groupId": id("From list_groups."), "agentId": id("From list_bots.")}), &["groupId", "agentId"])),
-        entry(Operator, "remove_group_member", "Removes an employee from a group. Removing the lead clears the lead; mode stop also cancels their running group turn. Returns the group.", schema(json!({"groupId": id("From list_groups."), "agentId": id("From list_bots."), "mode": {"type": "string", "enum": ["stop", "finish"], "description": "stop cancels their turn; finish (default) lets it end."}}), &["groupId", "agentId"])),
-        entry(Operator, "set_group_lead", "Makes one current, non-archived member the group's lead. Returns the group.", schema(json!({"groupId": id("From list_groups."), "agentId": id("A current member, from read_group.")}), &["groupId", "agentId"])),
-        entry(Operator, "rename_group", "Renames a group; names are unique per project. Returns the group.", schema(json!({"groupId": id("From list_groups."), "name": id("The new name, 1 to 80 characters.")}), &["groupId", "name"])),
-        entry(Operator, "archive_group", "Archives a group; history and member conversations stay, and further sends and changes are refused. Idempotent; returns the group.", schema(json!({"groupId": id("From list_groups.")}), &["groupId"])),
-        entry(Viewer, "list_conversations", "Conversations, newest first: id, bot, title, project, state, last update and its separate git copy when it has one.", schema(json!({"botId": id("Only this bot's conversations."), "projectId": id("Only conversations in this project (from list_projects)."), "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "How many to return (default 20)."}}), &[])),
-        entry(Viewer, "read_conversation", "One page of a conversation's messages: id, role, text, time and kind. Tool steps are one line each and images are paths only; a generated image names its mediaId and status instead. Without a cursor you get the newest messages; afterMessageId gives the messages after that one and beforeMessageId the ones before it. The reply says whether it was truncated and which id to pass next, firstId going back and lastId going forward.", schema(json!({"sessionId": id("The conversation."), "afterMessageId": id("Only messages after this one."), "beforeMessageId": id("Only messages before this one. Use firstId from a truncated reply to read the page before it."), "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "How many to return (default 50)."}}), &["sessionId"])),
-        entry(Viewer, "wait_for_turn", "Waits for the conversation's running turn to finish (up to timeoutSecs, 3600 at most), then returns the reply and the turn's metrics, or the error when the turn failed, with its failureClass and, when a start-up step timed out, that step. It returns early when an approval or a question is waiting, and it names any steps the turn left running as backgroundWork.", schema(json!({"sessionId": id("The conversation."), "timeoutSecs": {"type": "integer", "minimum": 1, "maximum": 3600, "description": "How long to wait (default 120)."}}), &["sessionId"])),
-        entry(Viewer, "wait_for_any", "Waits on several conversations at once and returns as soon as the first finishes or needs an approval or answer, with that conversation's reply, metrics and error (including a timed-out start-up step), and every watched conversation's state. Use it instead of a string of blind waits while several lanes run.", schema(json!({"sessionIds": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"type": "string"}, "description": "The conversations to watch."}, "timeoutSecs": {"type": "integer", "minimum": 1, "maximum": 3600, "description": "How long to wait (default 900)."}}), &["sessionIds"])),
-        entry(Viewer, "continue_when_done", "After a turn ended with steps still running, sends one follow-up prompt so the agent checks them and carries the work on. It waits while those steps are still recorded running, and returns timedOut with the steps if the deadline passes first.", schema(json!({"sessionId": id("The conversation."), "text": id("The follow-up message. A sensible one is sent without it."), "timeoutSecs": {"type": "integer", "minimum": 1, "maximum": 3600, "description": "How long to wait (default 120)."}}), &["sessionId"])),
-        entry(Viewer, "turn_metrics", "Per turn: start and end time, duration, tool calls, tokens when the coding agent reported them, the outcome, and the error (message, detail and a timed-out start-up step) of a failed turn. Unknown values are left out, never zero.", schema(json!({"sessionId": id("The conversation."), "last": {"type": "integer", "minimum": 1, "maximum": 50, "description": "How many turns (default 5)."}}), &["sessionId"])),
-        entry(Viewer, "worktree_status", "For a conversation working in its own git copy: branch, base, files changed and commits ahead. Null when it has none.", schema(json!({"sessionId": id("The conversation.")}), &["sessionId"])),
-        entry(Viewer, "list_approvals", "Approvals waiting for the owner: id, conversation, bot, tool and a summary.", schema(json!({}), &[])),
-        entry(Chat, "send_message", "Sends a message to a bot. With sessionId it continues that conversation; with botId it continues the bot's latest conversation, or starts a new one when newConversation is true or there is none. Returns at once with outcome started, queued (and its queuePosition, how many messages are ahead, and how many turns run of the global limit) or waiting_for_limit; use wait_for_turn or wait_for_any for the reply.", schema(json!({"botId": id("The bot."), "sessionId": id("An existing conversation."), "text": id("The message, up to 100,000 characters."), "newConversation": {"type": "boolean", "description": "Start a new conversation with botId."}, "projectId": id("The project for a new conversation, from list_projects. Without it (and without projectPath) the conversation opens in the project of the bot's latest conversation, then its default project, then its own folder."), "projectPath": id("The folder for a new conversation; a registered project's folder opens in that project."), "whenLimitResets": {"type": "boolean", "description": "With sessionId, for a conversation waiting for a usage limit: send the message when the limit resets."}}), &["text"])),
-        entry(Chat, "fan_out", "Sends one message to several bots at once, each in its own new conversation, so the answers can be compared. Returns at once with a conversation per bot; use wait_for_turn on each for its reply.", schema(json!({"botIds": {"type": "array", "minItems": 2, "maxItems": 6, "items": {"type": "string"}, "description": "2 to 6 different bots."}, "text": id("The message, up to 100,000 characters."), "projectId": id("The project for every conversation, from list_projects. Without it each bot opens in its usual project."), "worktrees": {"type": "boolean", "description": "Give each conversation its own git worktree (the Operator level only; the default below it is false)."}}), &["botIds", "text"])),
-        entry(Chat, "steer", "Sends extra guidance to the turn that is running now, without stopping it. If the turn is still starting, or it just ended, the guidance is queued for the conversation instead of refused.", schema(json!({"sessionId": id("The conversation."), "text": id("The guidance.")}), &["sessionId", "text"])),
-        entry(Chat, "stop_turn", "Stops the turn that is running in a conversation.", schema(json!({"sessionId": id("The conversation.")}), &["sessionId"])),
-        // 18 November 2026: the linked machines, so an outside session can diagnose
-        // and test the laptop, the home PC, the VPS and the phone without the window.
-        entry(Viewer, "list_machines", "The machines linked to this computer: name, state, OS, the live socket, the link's tier, its version and its bots, so you know what can be reached before asking.", schema(json!({}), &[])),
-        entry(Viewer, "machine_conversations", "One linked machine's conversations as this computer last read them, so you can pick one to read or message; stale is true when the machine is away and the rows are the last known.", schema(json!({"machineId": id("From list_machines.")}), &["machineId"])),
-        entry(Viewer, "read_machine_conversation", "One page of a conversation on a linked machine, with its messages and one line per tool step, as read_conversation reads one here.", schema(json!({"machineId": id("From list_machines."), "sessionId": id("From machine_conversations."), "beforeMessageId": id("Only messages before this one. Use firstId from a truncated reply to read the page before it."), "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "How many to return (default 50)."}}), &["machineId", "sessionId"])),
-        entry(Chat, "start_on_machine", "Starts a conversation with a bot on a linked machine and sends the first message, returning the conversation at once; use wait_on_machine for the reply.", schema(json!({"machineId": id("From list_machines."), "botId": id("A bot of that machine, from list_machines."), "text": id("The message, up to 100,000 characters."), "projectId": id("A project of that machine, from machine_conversations or its folders.")}), &["machineId", "botId", "text"])),
-        entry(Chat, "message_on_machine", "Sends a message to a conversation that runs on a linked machine, returning at once; use wait_on_machine for the reply.", schema(json!({"machineId": id("From list_machines."), "sessionId": id("From machine_conversations."), "text": id("The message, up to 100,000 characters.")}), &["machineId", "sessionId", "text"])),
-        entry(Chat, "steer_on_machine", "Sends extra guidance to the turn running now in a conversation on a linked machine, without stopping it.", schema(json!({"machineId": id("From list_machines."), "sessionId": id("From machine_conversations."), "text": id("The guidance.")}), &["machineId", "sessionId", "text"])),
-        entry(Chat, "stop_on_machine", "Stops the turn running in a conversation on a linked machine.", schema(json!({"machineId": id("From list_machines."), "sessionId": id("From machine_conversations.")}), &["machineId", "sessionId"])),
-        entry(Viewer, "wait_on_machine", "Waits for the far conversation's running turn to end (up to timeoutSecs, 600 at most) and returns the final reply and the state; it returns early when an approval is waiting there.", schema(json!({"machineId": id("From list_machines."), "sessionId": id("From machine_conversations."), "timeoutSecs": {"type": "integer", "minimum": 1, "maximum": 600, "description": "How long to wait (default 120)."}}), &["machineId", "sessionId"])),
-        entry(Viewer, "machine_approvals", "The approvals waiting on a linked machine, so you can see what it is blocked on; answer one with answer_machine_approval.", schema(json!({"machineId": id("From list_machines."), "sessionId": id("Only this conversation's cards.")}), &["machineId"])),
-        entry(Viewer, "machine_folders", "The folders and files a linked machine shares for new projects, one level at a time; browse it before naming a folder for machine_add_project or machine_clone.", schema(json!({"machineId": id("From list_machines."), "path": id("A folder from the last listing; without it the shared folder itself is listed.")}), &["machineId"])),
-        entry(Viewer, "machine_clone_status", "One clone's progress on a linked machine, by the jobId machine_clone returned.", schema(json!({"machineId": id("From list_machines."), "jobId": id("From machine_clone.")}), &["machineId", "jobId"])),
-        entry(Operator, "answer_machine_approval", "Allows once or denies one approval waiting on a linked machine.", schema(json!({"machineId": id("From list_machines."), "permissionId": id("From machine_approvals."), "choice": {"type": "string", "enum": ["allow_once", "deny"], "description": "allow_once allows this one request; deny refuses it."}}), &["machineId", "permissionId", "choice"])),
-        entry(Operator, "machine_add_project", "Registers a folder inside a linked machine's shared folder as a project there.", schema(json!({"machineId": id("From list_machines."), "path": id("A folder from machine_folders."), "name": id("The project's name; the folder's own name without it.")}), &["machineId", "path"])),
-        entry(Operator, "machine_clone", "Clones a repository into a linked machine's shared folder and returns the clone's job, which machine_clone_status follows.", schema(json!({"machineId": id("From list_machines."), "url": id("The repository's address."), "folder": id("The folder on that machine to clone into; its shared folder without it."), "name": id("The folder to make; the repository's name without it.")}), &["machineId", "url"])),
-        entry(Operator, "machine_devices", "The devices paired to a linked machine and the one waiting for approval, so you can report who can reach it.", schema(json!({"machineId": id("From list_machines.")}), &["machineId"])),
-        entry(Operator, "machine_remote_status", "A linked machine's Remote settings: whether Remote is on, the method, the port and how many devices are paired.", schema(json!({"machineId": id("From list_machines.")}), &["machineId"])),
-        entry(Viewer, "diagnose_machines", "One report per linked machine - reachability, the live socket, tier, version and OS, and what it refuses with the plain sentence - for diagnosing a link without the window.", schema(json!({}), &[])),
-        entry(Operator, "create_bot", "Creates a bot. Use list_runtimes for the runtime and model; the bot works in projectPath. Its permission mode is ask unless you pass auto.", schema(json!({"name": id("The bot's name, up to 60 characters."), "runtimeId": id("From list_runtimes."), "model": id("A model id from list_runtimes."), "effort": id("An effort the model offers."), "projectPath": id("The folder the bot works in."), "role": id("A short role, up to 40 characters."), "approvalMode": {"type": "string", "enum": ["ask", "auto", "accept_edits"], "description": "How the bot asks before acting (default ask). accept_edits allows file edits and reads in the project and asks for everything else."}, "replyIcons": {"type": "boolean", "description": "Let the bot mark table cells, list items and status words with an emoji or a Lucide icon (default false)."}}), &["name", "runtimeId", "model", "projectPath"])),
-        entry(Operator, "update_bot", "Changes a bot's settings. Pass only what changes. Use list_runtimes for runtimes, models and efforts, and list_bots plus agent.get for its look, account and secret references. A locked bot can't be changed; unlock it with retinue_call agent.lock.set first. The editor's own spellings (thinking, defaultProject) are accepted too.", schema(json!({
-            "botId": id("The bot, from list_bots."),
-            "name": {"type": "string", "maxLength": 60, "description": "The bot's name."},
-            "role": {"type": "string", "maxLength": 40, "description": "A short role; an empty text clears it."},
-            "description": id("What the bot is for."),
-            "instructions": {"type": "string", "maxLength": 20000, "description": "The bot's standing instructions."},
-            "color": id("The bot's colour, a named swatch or #RRGGBB."),
-            "look": {"type": "object", "description": "The bot's picture and shape, as agent.get returns it: {shape, seed, photo?, art?}. A stock photo is unique to one bot."},
-            "runtimeId": id("From list_runtimes."),
-            "model": id("A model id from list_runtimes."),
-            "effort": id("An effort the model offers."),
-            "thinking": id("The editor's name for effort; pass one of the two."),
-            "serviceTier": {"type": ["string", "null"], "description": "A speed tier the model offers, or null for the default."},
-            "approvalMode": {"type": "string", "enum": ["ask", "auto", "accept_edits"], "description": "How the bot asks before acting. accept_edits allows file edits and reads in the project and asks for everything else."},
-            "projectPath": {"type": ["string", "null"], "description": "The folder the bot works in, or null for no default project."},
-            "defaultProject": {"type": ["string", "null"], "description": "The editor's name for projectPath; pass one of the two."},
-            "projectId": {"type": ["string", "null"], "description": "The team project, from project.list, or null for Unassigned. Pass it instead of a folder."},
-            "leader": {"type": "boolean", "description": "Make this bot its team's leader."},
-            "tags": {"type": "array", "maxItems": 8, "items": {"type": "string", "minLength": 1, "maxLength": 24}, "description": "Routing tags; they replace the current set."},
-            "hidden": {"type": "boolean", "description": "Hide the bot from the sidebar."},
-            "notificationLevel": {"type": ["string", "null"], "enum": ["all", "input", "muted", null], "description": "The bot's notification level, or null for the default."},
-            "replyIcons": {"type": "boolean", "description": "Let the bot mark table cells, list items and status words with an emoji or a Lucide icon."},
-            "computerWorkplace": {"type": "boolean", "description": "Have new conversations work on the linked computer."},
-            "accountId": {"type": ["string", "null"], "description": "A signed-in account folder from account.list for this bot's provider, or null for the default."},
-            "envRefs": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Environment names mapped to existing secret names (never values), replacing the current set."},
-        }), &["botId"])),
-        entry(Owner, "list_settings", "Every setting the window writes, with its current value, type, choices or range and the Settings page it lives on. Search by words (for example \"dictation\" or \"motion\"). Change one with retinue_call settings.set. The owner's own reach switches (mcp.*, the default permission mode, the owner's computer and its deny list) are not listed; the window keeps them. Values are capped and a credential-shaped value is hidden.", schema(json!({"query": id("Words to match against the key, page and description; case does not matter.")}), &[])),
-        entry(Operator, "answer_approval", "Allows or denies one waiting approval from list_approvals.", schema(json!({"approvalId": id("From list_approvals."), "decision": {"type": "string", "enum": ["allow", "deny"]}}), &["approvalId", "decision"])),
-    ]
-}
-
 /// The MCP tool names, for the telemetry allowlist. They are fixed catalog
 /// entries, never a caller's string.
 pub(crate) fn mcp_tool_names() -> Vec<String> {
-    catalog().into_iter().filter_map(|(_, tool)| tool["name"].as_str().map(str::to_owned)).collect()
+    catalog::names()
 }
 
-/// The tools a level may see. `worktree` on `send_message` needs the Operator level, so it is not offered below it.
-/// `bypass` (Full access) is offered on `approvalMode` only while the owner's switch is on.
-fn tool_list(tier: Tier, full_access: bool) -> Vec<Value> {
-    catalog().into_iter().filter(|(needs, _)| *needs <= tier).map(|(_, mut tool)| {
-        if full_access && matches!(tool["name"].as_str(), Some("create_bot" | "update_bot")) {
-            let mode = &mut tool["inputSchema"]["properties"]["approvalMode"];
-            mode["enum"] = json!(["ask", "auto", "accept_edits", "bypass"]);
-            mode["description"] = json!(format!("{} bypass is Full access: the bot acts without asking.", mode["description"].as_str().unwrap_or("")));
+/// The arguments with the newer names (`employeeId`, `employeeIds`) under the
+/// names the tools read (`botId`, `agentId`, `botIds`). The older ones still
+/// work, and one that is given wins.
+fn with_old_ids(tool: &str, args: &Value) -> Value {
+    let mut args = args.clone();
+    let pairs: &[(&str, &str)] = match tool {
+        "list_conversations" | "send_message" | "fan_out" | "update_employee" | "start_on_machine" => &[("employeeId", "botId"), ("employeeIds", "botIds")],
+        "add_group_member" | "remove_group_member" | "set_group_lead" => &[("employeeId", "agentId"), ("botId", "agentId")],
+        _ => &[],
+    };
+    if let Some(object) = args.as_object_mut() {
+        for (new, old) in pairs {
+            if let Some(value) = object.remove(*new) { object.entry(*old).or_insert(value); }
         }
-        if tool["name"] == "send_message" && tier == Tier::Operator {
-            tool["inputSchema"]["properties"]["worktree"] = json!({"type": "boolean", "description": "For a new conversation in a git project: work in a new linked git worktree and branch, so it cannot clash with the owner's working folder."});
-            tool["description"] = json!(format!("{} With worktree: true the new conversation starts in its own git worktree.", tool["description"].as_str().unwrap_or("")));
+    }
+    args
+}
+
+/// `employeeId` beside every `botId` in an answer, so what a tool returns is
+/// what the next one takes. `botId` stays for a client that reads it.
+fn with_employee_ids(value: &mut Value, depth: usize) {
+    if depth > 4 { return; }
+    match value {
+        Value::Array(items) => items.iter_mut().for_each(|item| with_employee_ids(item, depth + 1)),
+        Value::Object(object) => {
+            for (old, new) in [("botId", "employeeId"), ("botIds", "employeeIds")] {
+                if let Some(id) = object.get(old).cloned() { object.entry(new).or_insert(id); }
+            }
+            object.values_mut().for_each(|item| with_employee_ids(item, depth + 1));
         }
-        tool
-    }).collect()
+        _ => {}
+    }
+}
+
+/// The arguments for the same tool on a linked computer. An option that tool
+/// does not have there is refused, never dropped.
+fn for_machine(near: &str, far: &str, mut args: Value) -> Result<Value, String> {
+    if let Some(object) = args.as_object_mut() { object.remove("newConversation"); }
+    let known = catalog::find(far).map(|tool| tool.input["properties"].clone()).unwrap_or_default();
+    let extra: Vec<&str> = args.as_object().map(|object| object.keys().map(String::as_str).filter(|key| known.get(*key).is_none()).collect()).unwrap_or_default();
+    if extra.is_empty() { Ok(args) } else { Err(format!("{near} must be called without {} for a linked computer; that works only on this one.", extra.join(", "))) }
 }
 
 fn needs(tier: Tier) -> String {
@@ -771,20 +806,45 @@ fn call_tool<'a>(st: &'a AppState, tier: Tier, name: &'a str, args: &'a Value) -
 }
 
 async fn call_tool_inner(st: &AppState, tier: Tier, name: &str, args: &Value) -> ToolResult {
-    let Some((needed, _)) = catalog().into_iter().find(|(_, tool)| tool["name"] == name) else {
-        return Err(format!("There is no tool called {name}."));
+    let Some(tool) = catalog::find(name) else {
+        return Err(format!("There is no tool called {}.", cap(name, 60)));
     };
+    let needed = tool.needs;
     if needed > tier {
         crate::refusals::record(&crate::refusals::Refusal::new(name, "not_allowed_at_level", "external.rs (tool catalog)", format!("Ask the owner for the {} level in Retinue › Settings › Connections.", needed.label())));
         return Err(needs(needed));
     }
+    // The owner's pause (22 December 2026). `retinue_call` is judged by its action.
+    if !tool.reads_only() && tool.name != "retinue_call" && activity::paused(st) {
+        return Err(crate::refusals::refuse(activity::pause_refusal(name), activity::PAUSED_SENTENCE));
+    }
+    let mut args = with_old_ids(tool.name, args);
+    // The name it was called by, for its own sentences and the activity line.
+    let called = name;
+    let mut name = tool.name;
+    // C-53: `machineId` on an ordinary tool does the same thing on that computer.
+    if text_arg(&args, "machineId").is_some() {
+        if let Some(far) = catalog::far_tool(name, text_arg(&args, "sessionId").is_none()) {
+            args = for_machine(name, far, args)?;
+            name = far;
+        }
+    }
+    let args = &args;
     let bot = bot_for(st, args);
     let outcome = match name {
+        "find_actions" => friendly::find_actions(tier, args),
+        "describe_action" => friendly::describe_action(tier, args),
+        "hire_employee" => friendly::hire_employee(st, tier, args).await,
+        "add_task" => friendly::add_task(st, tier, args).await,
+        "add_schedule" => friendly::add_schedule(st, tier, args).await,
+        "get_usage" => friendly::get_usage(st, tier, args).await,
+        "show_in_app" => friendly::show_in_app(st, args).await,
+        "what_changed" => friendly::what_changed(st, tier, args),
         "retinue_actions" => retinue_actions(tier, args),
         "retinue_call" => retinue_call(st, tier, args).await,
-        "get_status" => get_status(st).await,
+        "get_status" => get_status(st, tier).await,
         "get_plan" => get_plan(st, args).await,
-        "list_bots" => list_bots(st).await,
+        "list_employees" => list_bots(st).await,
         "list_runtimes" => list_runtimes(st).await,
         "list_projects" => list_projects(st).await,
         "ui_guide" => Ok(json!(crate::team::OPENUI_GUIDE)),
@@ -816,9 +876,9 @@ async fn call_tool_inner(st: &AppState, tier: Tier, name: &str, args: &Value) ->
         "fan_out" => fan_out(st, tier, args).await,
         "steer" => steer(st, args).await,
         "stop_turn" => stop_turn(st, args).await,
-        "create_bot" => create_bot(st, args).await,
-        "update_bot" => update_bot(st, args).await,
-        "list_settings" => list_settings(st, args),
+        "create_employee" => create_bot(st, called, args).await,
+        "update_employee" => update_bot(st, called, args).await,
+        "settings_describe" => list_settings(st, args),
         "answer_approval" => answer_approval(st, args).await,
         // The linked machines (18 November 2026): thin wrappers in `machine_mcp.rs`.
         "list_machines" => crate::machine_mcp::list_machines(st, args).await,
@@ -842,30 +902,15 @@ async fn call_tool_inner(st: &AppState, tier: Tier, name: &str, args: &Value) ->
     };
     // `retinue_call` writes its own line naming the action it ran; a second
     // `used retinue_call` line would say less.
-    if name != "retinue_call" { record(st, name, bot).await; }
-    outcome
+    if name != "retinue_call" { record(st, called, bot).await; }
+    outcome.map(|mut value| {
+        if matches!(name, "get_status" | "get_plan" | "list_conversations" | "list_projects" | "fan_out") { with_employee_ids(&mut value, 0); }
+        value
+    })
 }
 
 // ---------------------------------------------------------------------------
 // The generic action tools (13 December 2026)
-
-/// The parameter hint `retinue_actions` gives for the actions whose shape is
-/// stable and known here. A hint, not validation: the handler still checks.
-fn action_params(method: &str) -> Option<Value> {
-    let text = |what: &str| json!({"type": "string", "description": what});
-    let schema = |properties: Value, required: &[&str]| json!({"type": "object", "properties": properties, "required": required, "additionalProperties": false});
-    match method {
-        "agent.purge" => Some(schema(json!({"agentId": text("The bot, from agent.list."), "confirm": {"type": "boolean", "description": "The card supplies this when it is approved."}}), &["agentId"])),
-        "project.delete" => Some(schema(json!({"projectId": text("The project, from project.list.")}), &["projectId"])),
-        "session.delete" => Some(schema(json!({"sessionId": text("The conversation.")}), &["sessionId"])),
-        "session.prompt" => Some(schema(json!({"sessionId": text("The conversation."), "text": text("The message.")}), &["sessionId", "text"])),
-        "session.rename" => Some(schema(json!({"sessionId": text("The conversation."), "title": text("The new title, 1 to 120 characters.")}), &["sessionId", "title"])),
-        "session.steer" => Some(schema(json!({"sessionId": text("The conversation."), "text": text("The guidance.")}), &["sessionId", "text"])),
-        "settings.get" => Some(schema(json!({}), &[])),
-        "settings.set" => Some(schema(json!({"key": text("The setting's name."), "value": {"description": "The setting's new value."}}), &["key", "value"])),
-        _ => None,
-    }
-}
 
 /// `retinue_actions {query?, area?}`: the allowed rows at the caller's level.
 fn retinue_actions(tier: Tier, args: &Value) -> ToolResult {
@@ -883,10 +928,10 @@ fn retinue_actions(tier: Tier, args: &Value) -> ToolResult {
         let mut value = json!({
             "method": row.method,
             "purpose": row.why,
-            "level": row.level.map(Tier::as_str),
+            "level": row.level.as_str(),
         });
-        if row.asks_first() { value["confirm"] = json!("deletion"); }
-        if let Some(params) = action_params(&row.method) { value["params"] = params; }
+        if row.asks_first { value["confirm"] = json!("deletion"); }
+        if let Some(known) = crate::agent_actions::described().get(row.method) { value["params"] = known.params.clone(); }
         value
     }).collect();
     let shown = actions.len();
@@ -905,6 +950,10 @@ async fn retinue_call(st: &AppState, tier: Tier, args: &Value) -> ToolResult {
     let session = args.get("params").and_then(|params| params["sessionId"].as_str()).map(str::to_owned);
     // `ext.tools.call` already runs this whole call under the outside client's
     // caller (see `route`), so task custody sees it without a second scope here.
+    let none = json!({});
+    let params = args.get("params").filter(|params| params.is_object()).unwrap_or(&none);
+    let changes = !crate::agent_actions::reads_only(&action);
+    let undo = changes.then(|| activity::undo_of(st, &action, params)).flatten();
     let outcome = retinue_call_inner(st, tier, args).await;
     let code = match &outcome {
         Ok(_) => "ok",
@@ -912,7 +961,8 @@ async fn retinue_call(st: &AppState, tier: Tier, args: &Value) -> ToolResult {
         Err(_) => "error",
     };
     let class = outcome.as_ref().err().map(|error| tool_error_class(&error.1.message));
-    record_action(st, &action, code, class, started.elapsed(), session).await;
+    let row = record_action(st, &action, code, class, started.elapsed(), session).await;
+    if let (true, Ok(answer)) = (changes, &outcome) { activity::note(st, client_key(st), &action, params, answer, undo, row).await; }
     outcome.map_err(|error| error.1.message)
 }
 
@@ -922,10 +972,12 @@ fn agent_refusal(refusal: crate::refusals::Refusal, message: &str) -> DispatchEr
     crate::refusals::dispatch_refusal(refusal, message)
 }
 
-/// The identity an outside agent's task custody is keyed to: the client name it
-/// gave at `ext.hello`, or "MCP" when it gave none (the same fallback the
-/// activity line uses).
+/// The outside client making this call, which its task custody is keyed to: the
+/// one this call names, else the last that said hello, else "MCP".
 fn client_key(st: &AppState) -> String {
+    if let crate::router::DispatchCaller::OutsideAgent { client } = crate::router::current_caller() {
+        if !client.is_empty() { return client; }
+    }
     st.external.client().map(|name| clean(&name)).filter(|name| !name.is_empty()).unwrap_or_else(|| "MCP".to_owned())
 }
 
@@ -939,6 +991,7 @@ fn agent_may_write_setting(key: &str) -> Result<(), String> {
         Some(Guard::Mcp) => Err("That switch guards agents' own reach, so only the owner changes it at the desktop.".to_owned()),
         Some(Guard::DefaultMode) => Err("The default permission mode is reach; only the owner changes it at the desktop.".to_owned()),
         Some(Guard::OwnerComputer) => Err("Control of the owner's computer is the owner's switch at the desktop, never an agent's.".to_owned()),
+        Some(Guard::Telemetry) => Err("Telemetry is the owner's own choice, made at the desktop.".to_owned()),
     }
 }
 
@@ -952,6 +1005,34 @@ fn carries_bypass(value: &Value, depth: usize) -> bool {
         Value::String(text) => text == "bypass",
         Value::Array(items) => items.iter().any(|item| carries_bypass(item, depth + 1)),
         Value::Object(map) => map.values().any(|entry| carries_bypass(entry, depth + 1)),
+        _ => false,
+    }
+}
+
+/// Whether clearing a permission mode hands back Full access. A cleared mode falls through to the next
+/// one (conversation, project, employee, default), so `null` can mean `bypass` without naming it.
+fn clears_into_bypass(st: &AppState, action: &str, params: &Value) -> bool {
+    let bypass = |mode: &Value| mode == "bypass";
+    let default_is_bypass = || st.db.default_approval_mode().is_ok_and(|mode| mode == "bypass");
+    match action {
+        "session.permissions.set" | "session.model.update" if params.get("approvalMode").is_some_and(Value::is_null) => {
+            let Some(mut session) = params["sessionId"].as_str().and_then(|id| st.db.session_detail(id).ok()) else { return false };
+            let full = retinue_agent_core::ApprovalMode::Bypass;
+            if crate::approval_mode_for_session(st, &session) == full { return false; }
+            if let Some(lock) = session["modelLock"].as_object_mut() { lock.remove("approvalMode"); }
+            crate::approval_mode_for_session(st, &session) == full
+        }
+        "agent.update" if params.get("approvalMode").is_some_and(Value::is_null) => {
+            let Some(agent) = params["agentId"].as_str().and_then(|id| st.db.agent_get(id).ok()) else { return false };
+            !agent["approvalMode"].is_null() && !bypass(&agent["approvalMode"]) && default_is_bypass()
+        }
+        // Overrides are saved whole, so leaving the mode out clears it as well.
+        "project.update" if params["overrides"].is_object() && params["overrides"]["approvalMode"].is_null() => {
+            let Some(project) = params["projectId"].as_str().and_then(|id| st.db.project_get(id).ok()) else { return false };
+            let mode = &project["overrides"]["approvalMode"];
+            !mode.is_null() && !bypass(mode)
+                && (default_is_bypass() || st.db.agent_list(false, None).unwrap_or_default().iter().any(|agent| bypass(&agent["approvalMode"])))
+        }
         _ => false,
     }
 }
@@ -1023,7 +1104,7 @@ fn deletion_without_asking(st: &AppState, session_id: &str) -> bool {
 fn deletion_title(st: &AppState, action: &str, params: &Value) -> String {
     let quoted = |name: &str| format!("\"{name}\"");
     match action {
-        "session.delete" => {
+        "session.delete" | "session.delete.schedule" => {
             let id = params["sessionId"].as_str().unwrap_or("");
             let title = st.db.session_detail(id).ok().and_then(|row| row["title"].as_str().map(str::to_owned));
             match title.filter(|title| !title.is_empty()) {
@@ -1054,6 +1135,14 @@ fn deletion_title(st: &AppState, action: &str, params: &Value) -> String {
     }
 }
 
+/// The card an agent wants to answer on a linked computer. Only that computer knows what
+/// it is, so it is asked first; a card it does not list is not answered from here.
+async fn far_card(st: &AppState, params: &Value, id: &str) -> Result<Value, DispatchError> {
+    let waiting = crate::dispatch(st, "machine.permissions", json!({"machineId": params["machineId"]})).await?;
+    waiting["permissions"].as_array().into_iter().flatten().find(|card| card["id"].as_str() == Some(id)).cloned()
+        .ok_or_else(|| derr("conflict", "That approval is not waiting on that computer.", StatusCode::CONFLICT))
+}
+
 async fn retinue_call_inner(st: &AppState, tier: Tier, args: &Value) -> Result<Value, DispatchError> {
     let action = text_arg(args, "action").ok_or_else(|| derr("invalid_argument", "action is required", StatusCode::BAD_REQUEST))?;
     if let Some(problem) = crate::agent_actions::problem() {
@@ -1080,6 +1169,10 @@ async fn retinue_call_inner(st: &AppState, tier: Tier, args: &Value) -> Result<V
             &format!("{action} needs the {} level in Retinue › Settings › Connections.", needed.label()),
         ));
     }
+    // The owner's pause (22 December 2026): an action that only reads goes on.
+    if activity::paused(st) && !crate::agent_actions::reads_only(action) {
+        return Err(agent_refusal(activity::pause_refusal(action), activity::PAUSED_SENTENCE));
+    }
     if action == "settings.set" {
         if let Some(key) = params["key"].as_str() {
             agent_may_write_setting(key).map_err(|message| agent_refusal(
@@ -1088,25 +1181,56 @@ async fn retinue_call_inner(st: &AppState, tier: Tier, args: &Value) -> Result<V
             ))?;
         }
     }
+    // A schedule's check command runs in a shell with nobody watching, so only the owner writes one.
+    if matches!(action, "automation.create" | "automation.update") && params.get("checkCommand").is_some() {
+        return Err(agent_refusal(
+            crate::refusals::Refusal::new(action, "needs_owner_approval", "automation (check command)", "Leave checkCommand out; ask the owner to add the check in Schedules."),
+            "Only the owner can set the command that runs before a schedule.",
+        ));
+    }
     // A standing approval is a permission rule, and those rows are the owner's;
     // the existing `answer_approval` tool answers one card at a time for the same
     // reason. `permission.reply` also fences desktop-only cards by origin below.
-    if action == "permission.reply" && (params["remember"] == true || params.get("rememberScope").is_some()) {
+    // The same card on a linked computer is under the same rule (24 December 2026).
+    if matches!(action, "permission.reply" | "machine.permission.reply") && (params["remember"] == true || params.get("rememberScope").is_some()) {
         return Err(agent_refusal(
             crate::refusals::Refusal::new(action, "needs_owner_approval", "permission.reply (standing approvals)", "Answer this card once; ask the owner to save a standing approval in Retinue."),
             "Standing approvals are the owner's permission rules; answer this card once.",
         ));
     }
+    // `answer_approval`'s rule: a question or a proposal waits for the owner, never for an agent.
+    if matches!(action, "permission.reply" | "machine.permission.reply") {
+        let id = params["permissionId"].as_str().unwrap_or("");
+        let card = if action == "permission.reply" { st.db.permission_get(id).ok() } else { Some(far_card(st, &params, id).await?) };
+        if card.is_some_and(|card| matches!(card["kind"].as_str(), Some("question" | "proposal"))) {
+            return Err(agent_refusal(
+                crate::refusals::Refusal::new(action, "needs_owner_approval", "permission.reply (questions and proposals)", "Wait for the owner to answer it in Retinue."),
+                "That is a question for the owner, not an approval.",
+            ));
+        }
+    }
     // The same rule `update_bot` follows: Full access is the owner's switch, not
     // a parameter an agent can choose. `bypass` is refused wherever it appears,
     // because `session.permissions.set`, `session.model.update`, settings, project
     // overrides and automation or task payloads can all carry it below the top level.
-    if carries_bypass(&params, 0) && !full_access_allowed(st) {
+    if (carries_bypass(&params, 0) || clears_into_bypass(st, action, &params)) && !full_access_allowed(st) {
         return Err(agent_refusal(
             crate::refusals::Refusal::new(action, "full_access_refused", "agent_actions.json (Full access)", "Ask the owner for Full access in Retinue › Settings › Connections if you need it."),
             "Full access needs the owner's switch in Retinue › Settings › Connections.",
         ));
     }
+    // A project's overrides carry its set-up script, a command nobody is asked about,
+    // and can widen an employee's mode: the owner's at every level (24 December 2026).
+    if action == "project.update" && params.get("overrides").is_some_and(|overrides| !overrides.is_null()) {
+        return Err(agent_refusal(
+            crate::refusals::Refusal::new(action, "needs_owner_approval", "project.update (overrides)", "Leave overrides out; ask the owner to change them in the project's settings."),
+            "Only the owner sets a project's overrides: its set-up script, approval mode and models.",
+        ));
+    }
+    // `agent.create` without a mode makes an employee with Full access, which is
+    // the window's own default and never an agent's to give in passing: the same
+    // default `create_employee` and `project.hire` have (22 December 2026).
+    if action == "agent.create" && params.get("approvalMode").is_none_or(Value::is_null) { params["approvalMode"] = json!("ask"); }
     // A credential value never passes through an agent. The owner adds one at the
     // desktop, or attaches an existing secret by name; the refusal names the field.
     if let Some(field) = credential_field(&params, 0) {
@@ -1146,7 +1270,7 @@ async fn retinue_call_inner(st: &AppState, tier: Tier, args: &Value) -> Result<V
             // The owner's card is the confirmation the handlers ask for.
             params["confirm"] = json!(true);
             let title = deletion_title(st, action, &params);
-            let payload = json!({"action": action, "params": params, "client": st.external.client()});
+            let payload = json!({"action": action, "params": params, "client": client_key(st)});
             let id = crate::proposals::create_call_card(st, &session_id, agent_id.as_deref(), title.clone(), payload).await
                 .map_err(|message| derr("conflict", &message, StatusCode::CONFLICT))?;
             return Ok(json!({
@@ -1176,16 +1300,18 @@ async fn retinue_call_inner(st: &AppState, tier: Tier, args: &Value) -> Result<V
 /// One content-free line for a `retinue_call`: the client, the action, the
 /// outcome and the duration. The parameters and the result's text are never
 /// passed here.
-async fn record_action(st: &AppState, action: &str, code: &str, class: Option<&'static str>, duration: Duration, session: Option<String>) {
-    if !action.is_empty() {
-        let _ = st.db.mcp_usage_record("external", safe_usage_tool(action), code, class, duration.as_millis() as u64, session.as_deref());
-    }
+async fn record_action(st: &AppState, action: &str, code: &str, class: Option<&'static str>, duration: Duration, session: Option<String>) -> Option<activity::Row> {
+    // An action that does not exist could be any text, so it is not written down.
+    let known = crate::agent_actions::listed().iter().any(|row| row.method == action) || crate::agent_actions::rows().iter().any(|row| row.method == action);
+    let action = if action.is_empty() || known { action } else { "unknown" };
+    let client = client_key(st);
+    let row = (!action.is_empty()).then(|| st.db.mcp_usage_record_from("external", Some(&client), safe_usage_tool(action), code, class, duration.as_millis() as u64, session.as_deref()).ok()).flatten();
     // Telemetry keeps the fixed tool name, never the action, which is a parameter.
     crate::telemetry::record_mcp(st, "retinue_call", code == "ok", class, duration, session.as_deref());
-    let client = st.external.client().map(|name| clean(&name)).filter(|name| !name.is_empty()).unwrap_or_else(|| "MCP".to_owned());
     let action = if action.is_empty() { "retinue_call" } else { action };
     let line = format!("{client} called {action} through the Retinue MCP: {code}, {} ms.", duration.as_millis());
     crate::remote::audit(st, None, "mcp", &line).await;
+    row.map(|(id, at)| activity::Row { id, at, duration })
 }
 
 // ---------------------------------------------------------------------------
@@ -1290,6 +1416,12 @@ fn is_approval(card: &Value) -> bool {
     )
 }
 
+/// The command and the line beside it, for a reader that shows a card as text.
+pub(crate) fn card_says(card: &Value) -> Option<String> {
+    let says = [&card["command"], &card["detail"]].into_iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n");
+    (!says.is_empty()).then_some(says)
+}
+
 fn card_view(st: &AppState, card: &Value) -> Value {
     let session = card["sessionId"].as_str().unwrap_or("");
     json!({
@@ -1297,7 +1429,7 @@ fn card_view(st: &AppState, card: &Value) -> Value {
         "sessionId": session,
         "bot": session_bot(st, session),
         "tool": card["title"].as_str().map(|title| cap(title, 120)),
-        "summary": card["detail"].as_str().map(|detail| cap(detail, 300)),
+        "summary": card_says(card).map(|says| cap(&says, 300)),
     })
 }
 
@@ -1314,7 +1446,7 @@ fn require_session(st: &AppState, args: &Value) -> Result<(String, Value), Strin
 // ---------------------------------------------------------------------------
 // Viewer tools
 
-async fn get_status(st: &AppState) -> ToolResult {
+async fn get_status(st: &AppState, tier: Tier) -> ToolResult {
     let bots = st.db.agent_list(false, None).map_err(|error| fail(agent_error(error)))?.into_iter().filter(|agent| agent["parentAgentId"].is_null()).collect::<Vec<_>>().len();
     let turns: Vec<(String, String)> = st.active_turns.lock().await.iter().map(|(session, turn)| (session.clone(), turn.clone())).collect();
     let running: Vec<Value> = turns.iter().map(|(session, turn)| json!({
@@ -1343,6 +1475,10 @@ async fn get_status(st: &AppState) -> ToolResult {
         "concurrency": {"running": turns.len(), "limit": limit, "queued": queued},
         "backgroundWork": st.external.background_sessions(),
         "pendingApprovals": approvals(st, "").len(),
+        // C-46: everything that waits for the owner, so an agent can say what
+        // blocks the work instead of waiting on it.
+        "needsOwner": friendly::needs_owner(st, tier),
+        "paused": activity::paused(st),
     }))
 }
 
@@ -1551,8 +1687,12 @@ pub(crate) fn conversation_items(detail: &Value, keep_tool_detail: bool) -> Vec<
     items
 }
 
-/// The most messages one `read_conversation` reply may hold.
-const READ_CONVERSATION_MAX_BYTES: usize = 128 * 1024;
+/// The most one `read_conversation` reply may hold (C-54: it was 128 KB, about
+/// 30,000 tokens for one read), and how many messages it has without a limit.
+const READ_CONVERSATION_MAX_BYTES: usize = 48 * 1024;
+const READ_CONVERSATION_LIMIT: usize = 20;
+/// How much of each message `detail: "summary"` keeps.
+const SUMMARY_CHARS: usize = 400;
 
 /// One page of a conversation's items, oldest first, with what the caller needs
 /// to read the rest (wave 3, `docs/plans/nod-adoption-plan.md`, idea 8).
@@ -1611,9 +1751,19 @@ pub(crate) fn conversation_page(items: Vec<Value>, after: Option<&str>, before: 
 
 fn read_conversation(st: &AppState, args: &Value) -> ToolResult {
     let (id, _) = require_session(st, args)?;
-    let limit = count_arg(args, "limit", 50, 200);
+    let limit = count_arg(args, "limit", READ_CONVERSATION_LIMIT, 200);
+    let summary = match text_arg(args, "detail") {
+        None | Some("full") => false,
+        Some("summary") => true,
+        Some(_) => return Err("detail must be summary or full.".to_owned()),
+    };
     let detail = st.db.session_detail(&id).map_err(|_| "That conversation was not found.".to_owned())?;
-    let items = conversation_items(&detail, false);
+    let mut items = conversation_items(&detail, false);
+    if summary {
+        for item in &mut items {
+            if let Some(text) = item["text"].as_str().map(|text| cap(text, SUMMARY_CHARS)) { item["text"] = json!(text); }
+        }
+    }
     conversation_page(items, text_arg(args, "afterMessageId"), text_arg(args, "beforeMessageId"), limit, READ_CONVERSATION_MAX_BYTES)
 }
 
@@ -1727,7 +1877,7 @@ async fn wait_for_turn(st: &AppState, args: &Value) -> ToolResult {
         tokio::pin!(notified);
         notified.as_mut().enable();
         if let Some(answer) = wait_check(st, &id, watched.as_deref()).await { return Ok(answer); }
-        let left = deadline.saturating_duration_since(Instant::now());
+        let left = st.external.time_left(deadline);
         if left.is_zero() {
             let state = wait_state(st, &id);
             let mut answer = json!({"done": false, "state": state["state"], "timedOut": true});
@@ -1754,6 +1904,13 @@ async fn wait_for_any(st: &AppState, args: &Value) -> ToolResult {
         st.db.session_brief(&id).map_err(|_| format!("The conversation {id} was not found."))?;
         sessions.push(id);
     }
+    // C-54: the turns the caller has already read, so a conversation that
+    // finished before is not handed back at once, again and again.
+    let after = match args.get("after") {
+        None | Some(Value::Null) => json!({}),
+        Some(value) if value.as_object().is_some_and(|turns| turns.values().all(Value::is_string)) => value.clone(),
+        Some(_) => return Err("after must be an object of conversation ids and the turnId already read.".to_owned()),
+    };
     let secs = args.get("timeoutSecs").and_then(Value::as_u64).unwrap_or(DEFAULT_ANY_WAIT_SECS).clamp(1, MAX_WAIT_SECS);
     let deadline = Instant::now() + Duration::from_secs(secs);
     let watched: std::collections::HashMap<String, Option<String>> = {
@@ -1766,6 +1923,7 @@ async fn wait_for_any(st: &AppState, args: &Value) -> ToolResult {
         notified.as_mut().enable();
         let mut rows = Vec::new();
         let mut winner: Option<(String, Value)> = None;
+        let mut all_read = true;
         for id in &sessions {
             let state = wait_state(st, id);
             let busy = crate::team::session_busy(st, id).await;
@@ -1789,14 +1947,18 @@ async fn wait_for_any(st: &AppState, args: &Value) -> ToolResult {
                     wait_check(st, id, watched.get(id).and_then(|turn| turn.as_deref())).await.unwrap_or_else(|| json!({"done": true, "sessionId": id, "state": state["state"]}))
                 };
                 answer["sessionId"] = json!(id);
+                if !busy && answer["turnId"].is_string() && answer["turnId"] == after[id.as_str()] { continue; }
                 winner = Some((id.clone(), answer));
             }
+            all_read = false;
         }
         if let Some((_, mut answer)) = winner {
             answer["sessions"] = json!(rows);
             return Ok(answer);
         }
-        let left = deadline.saturating_duration_since(Instant::now());
+        // Nothing runs and everything was read: waiting would only run out.
+        if all_read { return Ok(json!({"done": false, "nothingNew": true, "sessions": rows})); }
+        let left = st.external.time_left(deadline);
         if left.is_zero() { return Ok(json!({"done": false, "timedOut": true, "sessions": rows})); }
         tokio::select! {
             _ = notified => {}
@@ -1833,8 +1995,10 @@ async fn continue_when_done(st: &AppState, args: &Value) -> ToolResult {
             if crate::team::session_busy(st, &id).await {
                 return Ok(json!({"done": true, "sessionId": id, "started": false, "alreadyRunning": true}));
             }
-            let client = st.external.client();
-            let client = client.as_deref().unwrap_or("MCP");
+            // The owner may have paused outside agents during the wait.
+            if activity::paused(st) { return Err(crate::refusals::refuse(activity::pause_refusal("continue_when_done"), activity::PAUSED_SENTENCE)); }
+            let client = client_key(st);
+            let client = client.as_str();
             match crate::session_prompt_for_mcp(st, json!({"sessionId": id, "text": text, "meta": {"kind": "mcp", "client": client}})).await {
                 Ok(sent) => return Ok(json!({"done": true, "sessionId": id, "started": true, "turnId": sent["turnId"], "waitedMs": started.elapsed().as_millis() as u64})),
                 Err(error) if error.1.code == "conflict" => {
@@ -1847,7 +2011,7 @@ async fn continue_when_done(st: &AppState, args: &Value) -> ToolResult {
                 Err(error) => return Err(fail(error)),
             }
         }
-        let left = deadline.saturating_duration_since(Instant::now());
+        let left = st.external.time_left(deadline);
         if left.is_zero() {
             return Ok(json!({"done": false, "timedOut": true, "sessionId": id, "steps": note["steps"].clone(), "running": running.iter().map(|tool| json!({"id": tool["id"], "title": tool["title"]})).collect::<Vec<_>>()}));
         }
@@ -1922,8 +2086,7 @@ async fn fan_out(st: &AppState, tier: Tier, args: &Value) -> ToolResult {
     let mut params = json!({"agentIds": args.get("botIds").cloned().unwrap_or(Value::Null), "text": text});
     if tier < Tier::Operator { params["worktrees"] = json!(false); } else if let Some(flag) = worktrees { params["worktrees"] = json!(flag); }
     if let Some(project) = text_arg(args, "projectId") { params["projectId"] = json!(project); }
-    let client = st.external.client();
-    let (fanout, rows) = crate::fanout::start(st, &params, Some(client.as_deref().unwrap_or("MCP"))).await.map_err(fail)?;
+    let (fanout, rows) = crate::fanout::start(st, &params, Some(&client_key(st))).await.map_err(fail)?;
     Ok(json!({"fanoutId": fanout["id"], "rows": rows.iter().map(|row| json!({"botId": row["agentId"], "sessionId": row["sessionId"], "error": row["error"]})).collect::<Vec<_>>()}))
 }
 
@@ -1933,10 +2096,9 @@ async fn send_message(st: &AppState, tier: Tier, args: &Value) -> ToolResult {
     if want_worktree && tier < Tier::Operator { return Err(needs(Tier::Operator)); }
     if args.get("whenLimitResets").and_then(Value::as_bool) == Some(true) {
         let id = text_arg(args, "sessionId").ok_or("whenLimitResets needs a sessionId.")?;
-        let client = st.external.client();
         let row = st.db.session_brief(id).map_err(|_| "That conversation was not found.".to_owned())?;
         if row["link"]["kind"] == "side" { return Err("That is a side conversation and is read-only.".to_owned()); }
-        let added = crate::queue::add_marked(st, json!({"sessionId": id, "text": text, "whenLimitResets": true}), Some(client.as_deref().unwrap_or("MCP"))).await.map_err(fail)?;
+        let added = crate::queue::add_marked(st, json!({"sessionId": id, "text": text, "whenLimitResets": true}), Some(&client_key(st))).await.map_err(fail)?;
         let mut answer = queued_outcome(st, id.to_owned(), &added["item"], "waiting_for_limit").await;
         answer["whenLimitResets"] = json!(true);
         answer["dueAt"] = added["item"]["dueAt"].clone();
@@ -1944,8 +2106,8 @@ async fn send_message(st: &AppState, tier: Tier, args: &Value) -> ToolResult {
         return Ok(answer);
     }
     let new_conversation = args.get("newConversation").and_then(Value::as_bool).unwrap_or(false);
-    let client = st.external.client();
-    let client_name = client.as_deref().unwrap_or("MCP");
+    let client = client_key(st);
+    let client_name = client.as_str();
     let mut created: Option<Value> = None;
     let mut worktree: Option<Value> = None;
     let session_id = match (text_arg(args, "sessionId"), text_arg(args, "botId")) {
@@ -2005,7 +2167,12 @@ async fn send_message(st: &AppState, tier: Tier, args: &Value) -> ToolResult {
                     let origin = origin(Some(client_name));
                     let opened = crate::new_session_from_mcp(st, params, origin).await;
                     match opened {
-                        Ok(session) => { created = Some(session.clone()); session["id"].as_str().unwrap_or("").to_owned() }
+                        Ok(session) => {
+                            let id = session["id"].as_str().unwrap_or("").to_owned();
+                            if let Some(copy) = &worktree { crate::team::note_left_out(st, &id, copy).await; }
+                            created = Some(session);
+                            id
+                        }
                         Err(error) => {
                             if let Some(made) = &worktree {
                                 let (repo, path, branch) = (PathBuf::from(made["repo"].as_str().unwrap_or("")), PathBuf::from(made["path"].as_str().unwrap_or("")), made["branch"].as_str().unwrap_or("").to_owned());
@@ -2017,7 +2184,7 @@ async fn send_message(st: &AppState, tier: Tier, args: &Value) -> ToolResult {
                 }
             }
         }
-        (None, None) => return Err("Give a botId or a sessionId.".to_owned()),
+        (None, None) => return Err("Give an employeeId or a sessionId (a botId is the older name).".to_owned()),
     };
     let mut result = deliver(st, &session_id, &text, client_name).await?;
     if created.is_some() { result["newConversation"] = json!(true); }
@@ -2094,8 +2261,7 @@ async fn deliver_now(st: &AppState, session_id: &str, text: &str, client: &str) 
 async fn steer(st: &AppState, args: &Value) -> ToolResult {
     let (id, _) = require_session(st, args)?;
     let text = valid_text(args)?;
-    let client = st.external.client();
-    let outcome = crate::session_steer_marked(st, json!({"sessionId": id, "text": text}), Some(client.as_deref().unwrap_or("MCP"))).await.map_err(fail)?;
+    let outcome = crate::session_steer_marked(st, json!({"sessionId": id, "text": text}), Some(&client_key(st))).await.map_err(fail)?;
     let mut answer = outcome;
     if answer["queued"] == true {
         let behind = answer["item"]["position"].as_i64().unwrap_or(0);
@@ -2146,13 +2312,13 @@ async fn project_for_folder(st: &AppState, project: &str) -> Result<String, Stri
     })
 }
 
-async fn create_bot(st: &AppState, args: &Value) -> ToolResult {
+async fn create_bot(st: &AppState, called: &str, args: &Value) -> ToolResult {
     let name = text_arg(args, "name").ok_or("name is required.")?;
     let runtime_id = text_arg(args, "runtimeId").ok_or("runtimeId is required.")?;
     let model = text_arg(args, "model").ok_or("model is required.")?;
     let project = folder_arg(args, "projectPath").ok_or("projectPath is required.")?;
     let mode = text_arg(args, "approvalMode").unwrap_or("ask");
-    check_mode(st, "create_bot", mode)?;
+    check_mode(st, called, mode)?;
     if !Path::new(&project).is_dir() { return Err("projectPath must be an existing folder.".to_owned()); }
     let mut fields = json!({"name": name, "runtimeId": runtime_id, "model": model, "approvalMode": mode});
     if let Some(effort) = text_arg(args, "effort") { fields["thinking"] = json!(effort); }
@@ -2224,9 +2390,9 @@ fn text_or_null(args: &Value, key: &str) -> Result<Option<Value>, String> {
     }
 }
 
-async fn update_bot(st: &AppState, args: &Value) -> ToolResult {
+async fn update_bot(st: &AppState, called: &str, args: &Value) -> ToolResult {
     let unknown: Vec<&str> = args.as_object().map(|object| object.keys().map(String::as_str).filter(|key| !UPDATE_KEYS.contains(key)).collect()).unwrap_or_default();
-    if !unknown.is_empty() { return Err(format!("update_bot can't change {}; that stays with the owner in Retinue.", unknown.join(", "))); }
+    if !unknown.is_empty() { return Err(format!("{called} can't change {}; that stays with the owner in Retinue.", unknown.join(", "))); }
     let id = text_arg(args, "botId").ok_or("botId is required.")?;
     let agent = st.db.agent_get(id).map_err(|_| "That bot was not found.".to_owned())?;
     if args.as_object().is_none_or(|object| object.len() < 2) { return Err("Pass at least one setting to change.".to_owned()); }
@@ -2272,7 +2438,7 @@ async fn update_bot(st: &AppState, args: &Value) -> ToolResult {
         fields["envRefs"] = refs.clone();
     }
     if let Some(leader) = args.get("leader") { team["leader"] = json!(leader.as_bool().ok_or("leader must be true or false.")?); }
-    if let Some(mode) = text_field(args, "approvalMode", 20, false)? { check_mode(st, "update_bot", mode)?; fields["approvalMode"] = json!(mode); }
+    if let Some(mode) = text_field(args, "approvalMode", 20, false)? { check_mode(st, called, mode)?; fields["approvalMode"] = json!(mode); }
     if let Some(tags) = args.get("tags") {
         let items = tags.as_array().filter(|items| items.len() <= 8).ok_or("tags must be a list of up to 8 words.")?;
         if !items.iter().all(|tag| tag.as_str().map(str::trim).is_some_and(|tag| !tag.is_empty() && tag.chars().count() <= 24)) { return Err("Each tag must be 1 to 24 characters.".to_owned()); }
@@ -2339,19 +2505,30 @@ async fn update_bot(st: &AppState, args: &Value) -> ToolResult {
 /// `list_settings {query?}`: every setting the window writes through
 /// `settings.set`, at the owner level, with its value, type, choices or range
 /// and the Settings page it lives on. Guarded reach switches are not listed;
-/// those are the window's. `query` matches the key, page and description.
+/// those are the window's. `query` matches the key, page and description; `key`
+/// names one.
 fn list_settings(st: &AppState, args: &Value) -> ToolResult {
-    let query = text_arg(args, "query").map(str::to_ascii_lowercase).filter(|query| !query.is_empty());
     let stored = st.db.settings().map_err(|error| fail(agent_error(error)))?;
+    let offered: Vec<&crate::setting_catalog::Spec> = crate::setting_catalog::specs().iter().filter(|spec| crate::setting_catalog::guard(spec.key).is_none()).collect();
+    // C-09: words in any order over the key, page and description, best first.
+    let texts: Vec<String> = offered.iter().map(|spec| format!("{} {}", spec.page, spec.description)).collect();
+    let texts: Vec<(&str, &str)> = offered.iter().zip(&texts).map(|(spec, text)| (spec.key, text.as_str())).collect();
+    let found = match text_arg(args, "key") {
+        Some(key) => {
+            agent_may_write_setting(key)?;
+            let index = offered.iter().position(|spec| spec.key == key).ok_or("There is no setting with that key. Search with query instead.")?;
+            crate::word_search::Found { rows: vec![index], every_word: true, nearest: Vec::new() }
+        }
+        // A guarded switch asked for by name is answered with nothing, not with
+        // settings that share a word with it.
+        None if text_arg(args, "query").is_some_and(|query| crate::setting_catalog::guard(query).is_some()) => crate::word_search::Found::default(),
+        None => crate::word_search::search(text_arg(args, "query").unwrap_or(""), &texts),
+    };
+    let nearest: Vec<&str> = found.nearest.iter().map(|index| offered[*index].key).collect();
     let mut rows = Vec::new();
     let mut matched = 0usize;
     let mut chars = 0usize;
-    for spec in crate::setting_catalog::specs() {
-        if crate::setting_catalog::guard(spec.key).is_some() { continue; }
-        if let Some(query) = query.as_deref() {
-            let haystack = format!("{} {} {}", spec.key, spec.page, spec.description).to_ascii_lowercase();
-            if !haystack.contains(query) { continue; }
-        }
+    for spec in found.rows.iter().map(|index| offered[*index]) {
         matched += 1;
         let mut row = json!({
             "key": spec.key,
@@ -2371,6 +2548,8 @@ fn list_settings(st: &AppState, args: &Value) -> ToolResult {
         "settings": rows,
         "matched": matched,
         "truncated": shown < matched,
+        "nearest": nearest,
+        "changeWith": "retinue_call settings.set {key, value}",
         "guarded": ["mcp.*", "permissions.default_mode", "experimental.ownerComputer", "ownerComputer.*"],
         "hint": if shown < matched { format!("Showing {shown} of {matched} settings; narrow the query.") } else { String::new() },
     }))
@@ -2428,7 +2607,7 @@ async fn wait_for_group(st: &AppState, args: &Value) -> ToolResult {
             check["timedOut"] = json!(false);
             return Ok(check);
         }
-        let left = deadline.saturating_duration_since(Instant::now());
+        let left = st.external.time_left(deadline);
         if left.is_zero() {
             check["done"] = json!(false);
             check["timedOut"] = json!(true);

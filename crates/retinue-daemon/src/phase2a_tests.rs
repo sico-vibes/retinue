@@ -523,6 +523,39 @@ async fn manager_delegates_to_a_teammate_and_is_woken_by_the_relayed_reply() {
     let _ = std::fs::remove_dir_all(data_dir);
 }
 #[tokio::test]
+async fn a_branch_copies_the_conversation_up_to_a_message_and_leaves_the_original_alone() {
+    let (st, _events) = state();
+    let bot = st.db.agent_create(&json!({"name":"Bran","runtimeId":"rt-test"})).unwrap().0;
+    let source = dispatch(&st, "agent.conversation.create", json!({"agentId":bot["id"],"title":"Parser","projectId":null})).await.unwrap()["session"]["id"].as_str().unwrap().to_owned();
+    for (role, text, data) in [("user", "Fix the parser", json!({"attachments":[{"path":"shot.png"}]})), ("assistant", "Fixed it.", json!({})), ("notice", "A note", json!({})), ("user", "Now rename it", json!({}))] {
+        st.db.append_message_with_data(&source, "", role, text, &data).unwrap();
+    }
+    let texts = |id: &str| st.db.session_detail(id).unwrap()["messages"].as_array().unwrap().iter().map(|message| (message["role"].as_str().unwrap().to_owned(), message["content"].as_str().unwrap().to_owned())).collect::<Vec<_>>();
+    let before = texts(&source);
+    let rows = st.db.session_detail(&source).unwrap()["messages"].clone();
+    // A message of the owner's is where the branch starts again, so it is not copied.
+    let last = rows.as_array().unwrap().last().unwrap()["id"].as_str().unwrap().to_owned();
+    let made = dispatch(&st, "session.branch", json!({"sessionId":source,"messageId":last})).await.unwrap()["session"].clone();
+    let branch = made["id"].as_str().unwrap().to_owned();
+    let copied = texts(&branch);
+    assert_eq!(copied[..2], [("user".to_owned(), "Fix the parser".to_owned()), ("assistant".to_owned(), "Fixed it.".to_owned())]);
+    assert_eq!(copied.len(), 3, "the third is the note that says where it came from: {copied:?}");
+    assert!(copied[2].1.contains("One attached file stays there."), "{copied:?}");
+    assert_eq!(made["agentId"], bot["id"]);
+    assert_eq!(texts(&source), before, "the original is unchanged");
+    let recap = crate::knowledge::recap_for_prompt(&st, &branch).expect("the first prompt carries the recap");
+    assert!(recap.contains("Fixed it.") && !recap.contains("Now rename it"));
+    // Nothing comes before the first message, and the empty conversation it made is gone again.
+    let count = st.db.session_list(true).unwrap().len();
+    let first = rows[0]["id"].as_str().unwrap();
+    assert_eq!(dispatch(&st, "session.branch", json!({"sessionId":source,"messageId":first})).await.unwrap_err().1.code, "invalid_argument");
+    assert_eq!(st.db.session_list(true).unwrap().len(), count);
+    // Without a message, all of it.
+    let whole = dispatch(&st, "session.branch", json!({"sessionId":source})).await.unwrap();
+    assert_eq!(texts(whole["session"]["id"].as_str().unwrap()).len(), 4);
+}
+
+#[tokio::test]
 async fn delegation_notice_splits_a_turn_and_reply_paths_read_one_row() {
     let (st, _) = state();
     st.db.create_session("split-turn", "rt-test", "codex", ".", "Split").unwrap();
@@ -844,6 +877,51 @@ async fn awkward_first_prompts_get_a_useful_title() {
     let _ = std::fs::remove_dir_all(data_dir);
 }
 
+/// 25 December 2026 (C1-13): an image on a slow disk held up every other conversation,
+/// because it was copied under the map all of them need.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn copying_an_image_holds_up_no_other_conversation() {
+    let (mut st, _events) = state();
+    online_rt_test(&mut st).await;
+    let data_dir = std::env::temp_dir().join(format!("retinue-slow-image-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&data_dir).unwrap();
+    *st.team.data_dir.lock().unwrap() = Some(data_dir.clone());
+    st.db.create_session("slow", "rt-test", "codex", ".", "Slow").unwrap();
+    st.db.update_session_state("slow", "idle").unwrap();
+    let png = data_dir.join("shot.png");
+    let picture = [0x89u8, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0];
+    std::fs::write(&png, picture).unwrap();
+    let send = || { let (st, png) = (st.clone(), png.clone()); tokio::spawn(async move { dispatch(&st, "session.prompt", json!({"sessionId":"slow","text":"look","attachments":[{"path":png,"name":"shot.png"}]})).await }) };
+
+    // A message that is not taken leaves no copy behind.
+    st.db.set_setting("concurrency.botsAtOnce", &json!(1)).unwrap();
+    st.active_turns.lock().await.insert("other".into(), "busy".into());
+    assert_eq!(send().await.unwrap().unwrap_err().1.code, "conflict");
+    assert_eq!(std::fs::read_dir(data_dir.join("message-images")).map(|files| files.count()).unwrap_or(0), 0);
+    st.active_turns.lock().await.clear();
+
+    // Checked as an image, then swapped for a pipe: opening it waits until somebody writes.
+    let gate = gate_for_session(&st, "slow").await;
+    let held = gate.lock().await;
+    let sending = send();
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    std::fs::remove_file(&png).unwrap();
+    assert!(std::process::Command::new("mkfifo").arg(&png).status().unwrap().success());
+    drop(held);
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let free = tokio::time::timeout(std::time::Duration::from_secs(1), st.active_turns.lock()).await.is_ok();
+    let waiting = !sending.is_finished();
+    let pipe = png.clone();
+    let writer = tokio::task::spawn_blocking(move || std::fs::OpenOptions::new().write(true).open(pipe).map(drop));
+    tokio::time::timeout(std::time::Duration::from_secs(5), writer).await.unwrap().unwrap().unwrap();
+    let sent = tokio::time::timeout(std::time::Duration::from_secs(5), sending).await.unwrap().unwrap();
+    assert!(waiting, "the copy was still waiting");
+    assert!(free, "the other conversations can go on meanwhile");
+    sent.unwrap();
+    let _ = std::fs::remove_dir_all(data_dir);
+}
+
 #[tokio::test]
 async fn sent_images_are_served_only_from_their_own_message() {
     let (mut st, _events) = state();
@@ -904,6 +982,7 @@ async fn model_confirmation_is_asked_only_when_context_can_be_lost() {
     st.db.upsert_runtime(&json!({"id":runtime_id,"provider":"codex","status":"online"})).unwrap();
     *st.runtimes.write().await = vec![json!({"id":runtime_id,"provider":"codex","status":"online","executablePath":"unused-test-runtime","launchArgs":[]})];
     let catalog = retinue_agent_core::ModelCatalog {
+        needs_update: vec![],
         models: vec![
             retinue_agent_core::ModelInfo { id:"alpha".into(), display_name:"Alpha".into(), provider_id:None, supported_thinking:vec!["low".into()], default_thinking:Some("low".into()), service_tiers:Vec::new(), default_service_tier:None, variants:None, host_dependent:false, is_default:Some(true), group:None, availability:None, release_date:None, context_window:None },
             retinue_agent_core::ModelInfo { id:"beta".into(), display_name:"Beta".into(), provider_id:None, supported_thinking:vec!["low".into()], default_thinking:Some("low".into()), service_tiers:Vec::new(), default_service_tier:None, variants:None, host_dependent:false, is_default:Some(false), group:None, availability:None, release_date:None, context_window:None },
@@ -948,7 +1027,7 @@ impl AgentAdapter for WorkflowCatalogAdapter {
             default_thinking:Some("high".into()), service_tiers:tiers.clone(), default_service_tier:None,
             variants:None, host_dependent:true, is_default:None, group:None, availability:None, release_date:None, context_window:None,
         };
-        Ok(retinue_agent_core::ModelCatalog { models:vec![row("claude-sonnet-5-5", "Sonnet 5.5"), row("claude-opus-5-5", "Opus 5.5")], fetched_at:"2026-10-12T00:00:00Z".into(), expires_at:"2026-10-12T00:01:00Z".into(), fallback:false, source:"fake_claude_catalog".into(), validated:true })
+        Ok(retinue_agent_core::ModelCatalog { needs_update: vec![], models:vec![row("claude-sonnet-5-5", "Sonnet 5.5"), row("claude-opus-5-5", "Opus 5.5")], fetched_at:"2026-10-12T00:00:00Z".into(), expires_at:"2026-10-12T00:01:00Z".into(), fallback:false, source:"fake_claude_catalog".into(), validated:true })
     }
     async fn probe(&self, _: &RuntimeSpec) -> Result<retinue_agent_core::ProbeResult, retinue_agent_core::AdapterError> { Err(retinue_agent_core::AdapterError::Unsupported("test".into())) }
     async fn new_session(&self, _: &RuntimeSpec, _: NewSessionRequest, _: tokio::sync::mpsc::Sender<AgentEvent>) -> Result<SessionHandle, retinue_agent_core::AdapterError> { Err(retinue_agent_core::AdapterError::Unsupported("test".into())) }
@@ -1357,7 +1436,7 @@ pub(crate) fn state()->(AppState,broadcast::Receiver<EventEnvelope>){ state_with
 /// a second state on the same file.
 pub(crate) fn state_with(db:Storage)->(AppState,broadcast::Receiver<EventEnvelope>){
     let db=Arc::new(db);db.upsert_runtime(&json!({"id":"rt-test","provider":"codex","status":"offline"})).unwrap();let(events,rx)=broadcast::channel(64);
-    let st=AppState{token:Arc::new("test-only".into()),started:Instant::now(),db,events,runtimes:Arc::new(RwLock::new(vec![json!({"id":"rt-test","provider":"codex","status":"offline"})])),catalog:Arc::new(catalog::CatalogCache::default()),discovery:Arc::new(Mutex::new(None)),adapters:Arc::new(Adapters{acp:Arc::new(AcpAdapter::default()),codex:Arc::new(CodexAdapter::default()),claude:Arc::new(ClaudeAdapter::default())}),sessions:Arc::new(Mutex::new(HashMap::new())),active_turns:Arc::new(Mutex::new(HashMap::new())),turn_admitted:Arc::new(tokio::sync::Notify::new()),session_cancelled:Arc::new(tokio::sync::Notify::new()),project_setup_limit_ms:Arc::new(std::sync::atomic::AtomicU64::new(0)),delete_armed:Arc::new(tokio::sync::mpsc::unbounded_channel().0),denied_turns:Arc::new(Mutex::new(HashSet::new())),accepted_turns:Arc::new(Mutex::new(HashSet::new())),delivery:Arc::new(delivery::Pending::default()),session_gates:Arc::new(Mutex::new(HashMap::new())),deleted_sessions:Arc::new(Mutex::new(HashSet::new())),quota_poll_gate:Arc::new(Mutex::new(QuotaPollGate::default())),stopping:Arc::new(tokio::sync::Notify::new()),team:Arc::new(team::Team::default()),queue:Arc::new(queue::Queue::default()),groups:Arc::new(groups::Groups::default()),automations:Arc::new(automations::Automations::default()),outside:Arc::new(outside::Outside::default()),external:Arc::new(external::External::default()),memory:Arc::new(memory::Memory::default()),knowledge:Arc::new(knowledge::Knowledge::default()),skills:Arc::new(skills::Skills::default()),backup_previews:Arc::new(backup::BackupPreviews::default()),remote:Arc::new(remote::RemoteState::new()),web:Arc::new(web::WebState::default()),machines:Arc::new(machines::Machines::default()),activation_locks:Arc::new(Mutex::new(HashMap::new())),starting_cancels:Arc::new(Mutex::new(HashSet::new())),warm_lru:Arc::new(Mutex::new(Vec::new())),preview:Arc::new(preview::Preview::default()),attention:Arc::new(attention::Attention::default()),computer:Arc::new(computer::Computer::default()),browser:Arc::new(browser::Browser::default()),owner_computer:Arc::new(owner_computer::OwnerComputer::default()),channels:Arc::new(channels::Channels::default()),console:Arc::new(console::Console::default()),follow_up:Arc::new(follow_up::FollowUp::default()),probe_cache:Arc::new(Mutex::new(retinue_runtime::ProbeCache::empty())),first_request:Arc::new(FirstRequest::default()),agent_install:Arc::new(agent_install::Installs::default()),terminal:Arc::new(terminal::Terminals::new()),telemetry:Arc::new(telemetry::Telemetry::default())};st.db.set_setting("turns.continueEmpty", &json!(false)).unwrap();(st,rx)
+    let st=AppState{token:Arc::new("test-only".into()),started:Instant::now(),db,events,runtimes:Arc::new(RwLock::new(vec![json!({"id":"rt-test","provider":"codex","status":"offline"})])),catalog:Arc::new(catalog::CatalogCache::default()),discovery:Arc::new(Mutex::new(None)),adapters:Arc::new(Adapters{acp:Arc::new(AcpAdapter::default()),codex:Arc::new(CodexAdapter::default()),claude:Arc::new(ClaudeAdapter::default())}),sessions:Arc::new(Mutex::new(Handles::default())),active_turns:Arc::new(Mutex::new(HashMap::new())),turn_admitted:Arc::new(tokio::sync::Notify::new()),session_cancelled:Arc::new(tokio::sync::Notify::new()),project_setup_limit_ms:Arc::new(std::sync::atomic::AtomicU64::new(0)),delete_armed:Arc::new(tokio::sync::mpsc::unbounded_channel().0),denied_turns:Arc::new(Mutex::new(HashSet::new())),accepted_turns:Arc::new(Mutex::new(HashSet::new())),delivery:Arc::new(delivery::Pending::default()),session_gates:Arc::new(Mutex::new(HashMap::new())),deleted_sessions:Arc::new(Mutex::new(HashSet::new())),quota_poll_gate:Arc::new(Mutex::new(QuotaPollGate::default())),spent:Arc::new(spent_accounts::SpentAccounts::default()),background:Arc::new(background_work::Live::default()),stopping:Arc::new(tokio::sync::Notify::new()),team:Arc::new(team::Team::default()),queue:Arc::new(queue::Queue::default()),groups:Arc::new(groups::Groups::default()),automations:Arc::new(automations::Automations::default()),outside:Arc::new(outside::Outside::default()),external:Arc::new(external::External::default()),memory:Arc::new(memory::Memory::default()),knowledge:Arc::new(knowledge::Knowledge::default()),skills:Arc::new(skills::Skills::default()),backup_previews:Arc::new(backup::BackupPreviews::default()),remote:Arc::new(remote::RemoteState::new()),web:Arc::new(web::WebState::default()),machines:Arc::new(machines::Machines::default()),activation_locks:Arc::new(Mutex::new(HashMap::new())),starting_cancels:Arc::new(Mutex::new(HashSet::new())),warm_lru:Arc::new(Mutex::new(Vec::new())),preview:Arc::new(preview::Preview::default()),attention:Arc::new(attention::Attention::default()),computer:Arc::new(computer::Computer::default()),browser:Arc::new(browser::Browser::default()),owner_computer:Arc::new(owner_computer::OwnerComputer::default()),channels:Arc::new(channels::Channels::default()),console:Arc::new(console::Console::default()),follow_up:Arc::new(follow_up::FollowUp::default()),probe_cache:Arc::new(Mutex::new(retinue_runtime::ProbeCache::empty())),first_request:Arc::new(FirstRequest::default()),agent_install:Arc::new(agent_install::Installs::default()),terminal:Arc::new(terminal::Terminals::new()),telemetry:Arc::new(telemetry::Telemetry::default())};st.db.set_setting("turns.continueEmpty", &json!(false)).unwrap();(st,rx)
 }
 #[tokio::test]
 async fn bot_purge_is_confirmed_atomic_and_removes_both_sides_only() {
@@ -1700,6 +1779,80 @@ async fn a_probe_never_retires_a_conversation_with_a_live_turn() {
     probe_idle_sessions(&st).await;
     assert!(st.sessions.lock().await.contains_key(sid), "a running turn keeps its process");
     assert_eq!(adapter.close_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
+/// A process that still owes background work.
+struct HoldingAdapter(std::sync::atomic::AtomicBool);
+#[async_trait::async_trait]
+impl AgentAdapter for HoldingAdapter {
+    async fn probe(&self, _: &RuntimeSpec) -> Result<retinue_agent_core::ProbeResult, retinue_agent_core::AdapterError> { Err(retinue_agent_core::AdapterError::Unsupported("test".into())) }
+    async fn new_session(&self, _: &RuntimeSpec, _: NewSessionRequest, _: tokio::sync::mpsc::Sender<AgentEvent>) -> Result<SessionHandle, retinue_agent_core::AdapterError> { Err(retinue_agent_core::AdapterError::Unsupported("test".into())) }
+    async fn resume_session(&self, _: &RuntimeSpec, _: ResumeSessionRequest, _: tokio::sync::mpsc::Sender<AgentEvent>) -> Result<SessionHandle, retinue_agent_core::AdapterError> { Err(retinue_agent_core::AdapterError::Unsupported("test".into())) }
+    async fn prompt(&self, _: &SessionHandle, _: PromptRequest) -> Result<(), retinue_agent_core::AdapterError> { Ok(()) }
+    async fn cancel(&self, _: &SessionHandle) -> Result<(), retinue_agent_core::AdapterError> { Ok(()) }
+    async fn reply_permission(&self, _: &str, _: &str) -> Result<(), retinue_agent_core::AdapterError> { Ok(()) }
+    async fn close_session(&self, _: &SessionHandle) -> Result<(), retinue_agent_core::AdapterError> { Ok(()) }
+    async fn holds_background_work(&self, _: &str) -> bool { self.0.load(std::sync::atomic::Ordering::SeqCst) }
+}
+
+/// 23 December 2026: the half-hour sweep closed a conversation whose dev server or
+/// scheduled wake-up was still going.
+#[tokio::test]
+async fn the_idle_sweep_and_an_agent_update_leave_background_work_running() {
+    let (st, _) = state();
+    let adapter = Arc::new(HoldingAdapter(true.into()));
+    let sid = "idle-background";
+    st.db.create_session(sid, "rt-test", "codex", ".", "Idle").unwrap();
+    st.db.update_session_state(sid, "completed").unwrap();
+    st.sessions.lock().await.insert(sid.into(), ActiveSession {
+        handle: SessionHandle { session_id: sid.into(), provider_session_id: "kept".into(), capabilities: retinue_agent_core::AgentCapabilities::default() },
+        runtime: RuntimeSpec { runtime_id: "rt-test".into(), provider: "codex".into(), executable: PathBuf::from("fake"), args: vec![], cwd: None },
+        adapter: adapter.clone(), launch_approval_mode: ApprovalMode::Ask,
+    });
+    let cutoff = (Utc::now() + chrono::Duration::days(1)).to_rfc3339_opts(SecondsFormat::Millis, true);
+    retire_idle_sessions_before(&st, &cutoff).await;
+    crate::agent_install::close_idle_sessions(&st, "codex").await;
+    assert!(st.sessions.lock().await.contains_key(sid), "its work goes on");
+    adapter.0.store(false, std::sync::atomic::Ordering::SeqCst);
+    retire_idle_sessions_before(&st, &cutoff).await;
+    assert!(!st.sessions.lock().await.contains_key(sid), "and the process goes once it is over");
+}
+
+/// 24 December 2026: "Limited until X. I'll pick up when the window opens" was
+/// cancelled by thirty idle minutes, by an agent update and by opening two other
+/// conversations, because closing the process also wrote `closed` over the limit.
+#[tokio::test]
+async fn a_limited_conversation_still_resumes_after_its_process_is_closed() {
+    for route in ["idle sweep", "agent update", "warm-up"] {
+        let (mut st, _) = state();
+        let sid = "limited-idle";
+        st.db.create_session(sid, "rt-test", "codex", ".", "Limited").unwrap();
+        st.db.update_session_state(sid, "completed").unwrap();
+        let reset = (Utc::now() + chrono::Duration::hours(3)).to_rfc3339_opts(SecondsFormat::Millis, true);
+        st.db.watchdog_limit(sid, Some(&reset)).unwrap();
+        st.sessions.lock().await.insert(sid.into(), ActiveSession {
+            handle: SessionHandle { session_id: sid.into(), provider_session_id: "kept".into(), capabilities: retinue_agent_core::AgentCapabilities::default() },
+            runtime: RuntimeSpec { runtime_id: "rt-test".into(), provider: "codex".into(), executable: PathBuf::from("fake"), args: vec![], cwd: None },
+            adapter: Arc::new(HoldingAdapter(false.into())), launch_approval_mode: ApprovalMode::Ask,
+        });
+        match route {
+            "idle sweep" => retire_idle_sessions_before(&st, &(Utc::now() + chrono::Duration::days(1)).to_rfc3339_opts(SecondsFormat::Millis, true)).await,
+            "agent update" => crate::agent_install::close_idle_sessions(&st, "codex").await,
+            _ => {
+                online_rt_test(&mut st).await;
+                install_send_adapter(&mut st, &Arc::new(SendAdapter::new(false, false)));
+                *st.warm_lru.lock().await = vec![sid.to_owned(), "opened-second".to_owned()];
+                st.db.create_session("opened-third", "rt-test", "codex", ".", "Third").unwrap();
+                st.db.update_session_state("opened-third", "idle").unwrap();
+                session_warm(&st, json!({"sessionId":"opened-third"})).await.unwrap();
+            }
+        }
+        assert!(!st.sessions.lock().await.contains_key(sid), "{route}: the process is gone");
+        assert_eq!(st.db.session_state(sid).unwrap().as_deref(), Some("limited"), "{route}");
+        assert_eq!(st.db.session_detail(sid).unwrap()["limitedUntil"], reset.as_str(), "{route}");
+        let later = (Utc::now() + chrono::Duration::hours(4)).to_rfc3339_opts(SecondsFormat::Millis, true);
+        assert_eq!(st.db.watchdog_due_sessions(&later).unwrap(), [sid], "{route}: it is picked up when the window opens");
+    }
 }
 
 #[tokio::test]
@@ -2170,7 +2323,7 @@ impl AgentAdapter for DyingPromptAdapter {
     }
 }
 /// Make `rt-test` a usable (online) runtime so `session.warm` accepts it.
-async fn online_rt_test(st: &mut AppState) {
+pub(crate) async fn online_rt_test(st: &mut AppState) {
     let runtime = json!({"id":"rt-test","provider":"codex","status":"online","executablePath":"unused-test-runtime","launchArgs":[]});
     st.db.upsert_runtime(&runtime).unwrap();
     *st.runtimes.write().await = vec![runtime];
@@ -2735,7 +2888,7 @@ async fn context_model_only_update_is_forwarded_and_clears_hydrated_counts() {
     let task = tokio::spawn(forward_events_with_timeouts(st.clone(), sid.into(), "claude".into(), "rt-test".into(), rx, std::time::Duration::from_secs(1), std::time::Duration::from_secs(1)));
     // A provider model change with no counts has to clear both values and
     // keep the reported model (or null) in storage and the event stream.
-    tx.send(AgentEvent::ContextUpdated { used:None, size:None, model:Some("claude-opus-5-5".into()), estimated:true }).await.unwrap();
+    tx.send(AgentEvent::ContextUpdated { used:None, size:None, model:Some("claude-opus-5-5".into()), estimated:true, categories:vec![] }).await.unwrap();
     let event = tokio::time::timeout(std::time::Duration::from_secs(1), async {
         loop { let event = events.recv().await.unwrap(); if event.event_type == "session.context.updated" { break event; } }
     }).await.unwrap();
@@ -2746,6 +2899,20 @@ async fn context_model_only_update_is_forwarded_and_clears_hydrated_counts() {
     assert!(hydrated["contextUsed"].is_null());
     assert!(hydrated["contextSize"].is_null());
     assert_eq!(hydrated["contextModel"], "claude-opus-5-5");
+    assert!(hydrated.get("contextCategories").is_none(), "absent when the provider gives none");
+    // 25 December 2026 (R3-12): what fills the window travels with the numbers it belongs to.
+    let part = |name: &str, kind, tokens| retinue_agent_core::ContextCategory { name: name.into(), kind, tokens };
+    let categories = vec![part("Messages", retinue_agent_core::ContextCategoryKind::Used, 40), part("Free space", retinue_agent_core::ContextCategoryKind::Free, 60)];
+    let wire = json!([{"name":"Messages","kind":"used","tokens":40},{"name":"Free space","kind":"free","tokens":60}]);
+    for (categories, expected) in [(categories, Some(wire)), (vec![], None)] {
+        tx.send(AgentEvent::ContextUpdated { used:Some(40), size:Some(100), model:None, estimated:true, categories }).await.unwrap();
+        let event = tokio::time::timeout(std::time::Duration::from_secs(1), async {
+            loop { let event = events.recv().await.unwrap(); if event.event_type == "session.context.updated" { break event; } }
+        }).await.unwrap();
+        assert_eq!(event.payload.get("contextCategories"), expected.as_ref());
+        assert_eq!(st.db.session_detail(sid).unwrap().get("contextCategories"), expected.as_ref());
+        assert_eq!(st.db.session_event_summary(sid).unwrap()["contextUsed"], 40);
+    }
     drop(tx);
     task.await.unwrap();
 }
@@ -3993,7 +4160,7 @@ async fn automatic_permission_path_acknowledges_audits_and_fails_closed(){
 
 /// One bot conversation that can receive provider events: a working turn, a
 /// live session and the forwarding task whose events the test observes.
-async fn permission_fixture(st: &mut AppState, sid: &str, agent_id: &str, project: &Path) -> tokio::sync::mpsc::Sender<AgentEvent> {
+pub(crate) async fn permission_fixture(st: &mut AppState, sid: &str, agent_id: &str, project: &Path) -> tokio::sync::mpsc::Sender<AgentEvent> {
     st.db.create_session_for_agent(sid, "rt-test", "claude", &project.to_string_lossy(), "Chat", Some(agent_id)).unwrap();
     let turn = format!("{sid}-turn");
     st.db.create_turn(&turn, sid).unwrap();
@@ -4019,7 +4186,7 @@ fn read_request(file: &str) -> AgentEvent {
     }
 }
 
-fn shell_request(command: &str) -> AgentEvent {
+pub(crate) fn shell_request(command: &str) -> AgentEvent {
     AgentEvent::PermissionRequested {
         provider_request_id: format!("req-{}", Uuid::new_v4()),
         title: "Run command".into(),
@@ -4030,7 +4197,7 @@ fn shell_request(command: &str) -> AgentEvent {
 }
 
 /// The next event of `kind`; every other event on the way is dropped.
-async fn next_rule_event(events: &mut broadcast::Receiver<EventEnvelope>, kind: &str) -> Value {
+pub(crate) async fn next_rule_event(events: &mut broadcast::Receiver<EventEnvelope>, kind: &str) -> Value {
     for _ in 0..400 {
         if let Ok(Ok(event)) = tokio::time::timeout(std::time::Duration::from_millis(25), events.recv()).await {
             if event.event_type == kind { return event.payload; }
@@ -4138,6 +4305,10 @@ async fn a_destructive_command_is_not_rememberable_and_remember_is_refused() {
     assert_eq!(allowed["resolved"], true);
     assert!(allowed["rule"].is_null());
     assert!(st.db.permission_rules(Some(&agent_id)).unwrap().is_empty());
+    // A label is shown, so a mark in it is written out (25 December 2026).
+    std::fs::write(root.join("a\u{202E}b.md"), "safe").unwrap();
+    tx.send(read_request("a\u{202E}b.md")).await.unwrap();
+    assert_eq!(next_rule_event(&mut events, "permission.requested").await["rememberLabel"], "Read `a\\u{202E}b.md`");
     // Remembering is also refused when the choice is not an allow.
     tx.send(shell_request("git status")).await.unwrap();
     let allowed_command = next_rule_event(&mut events, "permission.requested").await;
@@ -4243,6 +4414,69 @@ async fn stopping_a_manager_turn_cancels_the_assignments_it_started() {
         crate::delegations::after_turn(&st, side, Some(turn.into()), "turn.cancelled", None).await;
         assert_eq!(st.db.delegation_get(&id).unwrap()["status"], "cancelled", "{side}");
     }
+}
+
+/// 23 December 2026: each stopped assignment used to send the Manager "The task was
+/// cancelled", and that started the turn the owner had just stopped again.
+#[tokio::test]
+async fn stopping_a_manager_turn_does_not_wake_it_with_the_cancelled_replies() {
+    let (mut st, _events) = state();
+    let adapter = Arc::new(StopAdapter::default());
+    st.adapters = Arc::new(Adapters { acp: st.adapters.acp.clone(), codex: adapter.clone(), claude: st.adapters.claude.clone() });
+    live_turn(&mut st, &adapter, "quiet-manager", "turn-manager", None).await;
+    live_turn(&mut st, &adapter, "quiet-side", "turn-side", None).await;
+    st.db.create_session("quiet-waiting", "rt-test", "codex", ".", "Side").unwrap();
+    st.db.update_session_state("quiet-waiting", "idle").unwrap();
+    for side in ["quiet-side", "quiet-waiting"] { st.db.set_session_link(side, &json!({"kind":"side","originSessionId":"quiet-manager"})).unwrap(); }
+    let running = delegation_row(&st, "quiet-manager", Some("turn-manager"), "quiet-side", "turn-side");
+    let queued = delegation_row(&st, "quiet-manager", Some("turn-manager"), "quiet-waiting", "");
+    let stopped = dispatch(&st, "session.cancel", json!({"sessionId":"quiet-manager"})).await.unwrap();
+    assert_eq!(stopped["cascaded"], 2, "{stopped}");
+    for (sid, turn) in [("quiet-manager", "turn-manager"), ("quiet-side", "turn-side")] {
+        st.db.update_turn_outcome(turn, "cancelled", Some("cancelled")).unwrap();
+        st.db.update_session_state(sid, "cancelled").unwrap();
+        st.active_turns.lock().await.remove(sid);
+        crate::team::after_turn(&st, sid, Some(turn.into()), "turn.cancelled", None);
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(adapter.prompts.lock().unwrap().is_empty(), "the Manager stays stopped: {:?}", adapter.prompts.lock().unwrap());
+    assert_eq!(st.team.queued_len("quiet-manager").await, 0, "and nothing waits to start it");
+    for row in [running, queued] { assert_eq!(st.db.delegation_get(row["id"].as_str().unwrap()).unwrap()["status"], "cancelled"); }
+}
+
+/// 23 December 2026: "Pause all" stopped the turns and then let the next waiting
+/// message start one.
+#[tokio::test]
+async fn pause_all_holds_waiting_messages_until_it_is_resumed() {
+    let (mut st, _events) = state();
+    let adapter = Arc::new(StopAdapter::default());
+    st.adapters = Arc::new(Adapters { acp: st.adapters.acp.clone(), codex: adapter.clone(), claude: st.adapters.claude.clone() });
+    live_turn(&mut st, &adapter, "paused-side", "turn-paused", None).await;
+    st.team.restore_queued(&st, "paused-side", "Next piece of work".into(), json!({"kind":"blob_message"}), 1).await;
+    for key in ["automations.paused", "task.globalPaused"] { dispatch(&st, "settings.set", json!({"key":key,"value":true})).await.unwrap(); }
+    st.active_turns.lock().await.remove("paused-side");
+    st.db.update_session_state("paused-side", "cancelled").unwrap();
+    crate::team::drain_queued_deliveries(&st, Some("paused-side")).await;
+    assert!(adapter.prompts.lock().unwrap().is_empty());
+    assert_eq!(st.team.queued_len("paused-side").await, 1, "it waits, it is not lost");
+    dispatch(&st, "settings.set", json!({"key":"automations.paused","value":false})).await.unwrap();
+    assert!(wait_for_prompt(&adapter).await, "resuming delivers it");
+}
+
+/// 23 December 2026: after Stop the approval card still asked, and answering it did nothing.
+#[tokio::test]
+async fn a_turn_that_ends_takes_its_unanswered_provider_cards_with_it() {
+    let (st, mut events) = state();
+    st.db.create_session("card-owner", "rt-test", "codex", ".", "Chat").unwrap();
+    for (id, request) in [("card-native", "codex-7"), ("card-mcp", "mcp:ask-1"), ("card-proposal", "proposal:p-1")] {
+        st.db.insert_permission(id, "card-owner", request, "Run a command", None, &["allow_once".into(), "deny".into()], &json!({}), &json!({})).unwrap();
+    }
+    while events.try_recv().is_ok() {}
+    crate::turn_events::expire_native_cards(&st, "card-owner").await;
+    let left: Vec<String> = st.db.permissions_pending("card-owner").unwrap().iter().map(|card| card["id"].as_str().unwrap().to_owned()).collect();
+    assert_eq!(left, ["card-mcp", "card-proposal"], "Retinue answers those itself, so they stay");
+    let told = events.try_recv().unwrap();
+    assert_eq!((told.event_type.as_str(), told.payload["permissionId"].as_str(), told.payload["status"].as_str()), ("permission.resolved", Some("card-native"), Some("expired")));
 }
 
 #[tokio::test]
@@ -4422,6 +4656,7 @@ async fn session_new_agent_launch_uses_blob_options_and_later_turn_keeps_model_l
     st.db.upsert_runtime(&json!({"id":runtime_id,"provider":"codex","status":"online"})).unwrap();
     *st.runtimes.write().await = vec![json!({"id":runtime_id,"provider":"codex","status":"online","executablePath":"unused-test-runtime","launchArgs":[]})];
     let catalog = retinue_agent_core::ModelCatalog {
+        needs_update: vec![],
         models: vec![
             retinue_agent_core::ModelInfo { id:"alpha".into(), display_name:"Alpha".into(), provider_id:None, supported_thinking:vec!["low".into()], default_thinking:Some("low".into()), service_tiers:Vec::new(), default_service_tier:None, variants:None, host_dependent:false, is_default:Some(true), group:None, availability:None, release_date:None, context_window:None },
             retinue_agent_core::ModelInfo { id:"beta".into(), display_name:"Beta".into(), provider_id:None, supported_thinking:vec!["high".into()], default_thinking:Some("high".into()), service_tiers:Vec::new(), default_service_tier:None, variants:None, host_dependent:false, is_default:Some(false), group:None, availability:None, release_date:None, context_window:None },
@@ -4758,6 +4993,7 @@ async fn runtime_models_dispatch_applies_presentation_overlay_before_returning_r
         is_default, group: None, availability: None, release_date: None, context_window: None,
     };
     let catalog = retinue_agent_core::ModelCatalog {
+        needs_update: vec![],
         models: vec![
             model("gpt-5.5", "gpt-5.5", Some(false)),
             model("gpt-6-sol", "gpt-6-sol", Some(false)),
@@ -4814,6 +5050,7 @@ async fn runtime_models_marks_hidden_models_and_keeps_them_usable() {
         is_default, group: None, availability: None, release_date: None, context_window: None,
     };
     let catalog = retinue_agent_core::ModelCatalog {
+        needs_update: vec![],
         models: vec![model("gpt-6-luna", Some(true)), model("gpt-6-sol", Some(false))],
         fetched_at: "2026-12-10T00:00:00Z".into(),
         expires_at: "2026-12-10T00:01:00Z".into(),
@@ -4866,6 +5103,7 @@ async fn session_model_lock_requires_confirmation_and_survives_agent_default_cha
     st.db.upsert_runtime(&json!({"id":runtime_id,"provider":"codex","status":"online"})).unwrap();
     *st.runtimes.write().await = vec![json!({"id":runtime_id,"provider":"codex","status":"online","executablePath":"unused-test-runtime","launchArgs":[]})];
     let catalog = retinue_agent_core::ModelCatalog {
+        needs_update: vec![],
         models: vec![
             retinue_agent_core::ModelInfo { id:"alpha".into(), display_name:"Alpha".into(), provider_id:None, supported_thinking:vec!["low".into()], default_thinking:Some("low".into()), service_tiers:Vec::new(), default_service_tier:None, variants:None, host_dependent:false, is_default:Some(true), group:None, availability:None, release_date:None, context_window:None },
             retinue_agent_core::ModelInfo { id:"beta".into(), display_name:"Beta".into(), provider_id:None, supported_thinking:vec!["low".into(),"high".into()], default_thinking:Some("high".into()), service_tiers:Vec::new(), default_service_tier:None, variants:None, host_dependent:false, is_default:Some(false), group:None, availability:None, release_date:None, context_window:None },
@@ -4917,6 +5155,7 @@ async fn session_lock_pins_speed_and_permission_mode_without_a_model_change() {
     *st.runtimes.write().await = vec![json!({"id":runtime_id,"provider":"codex","status":"online","executablePath":"unused-test-runtime","launchArgs":[]})];
     let tier = retinue_agent_core::ServiceTier { id:"priority".into(), name:"Fast".into() };
     let catalog = retinue_agent_core::ModelCatalog {
+        needs_update: vec![],
         models: vec![
             retinue_agent_core::ModelInfo { id:"alpha".into(), display_name:"Alpha".into(), provider_id:None, supported_thinking:vec!["low".into()], default_thinking:Some("low".into()), service_tiers:vec![tier], default_service_tier:None, variants:None, host_dependent:false, is_default:Some(true), group:None, availability:None, release_date:None, context_window:None },
             retinue_agent_core::ModelInfo { id:"beta".into(), display_name:"Beta".into(), provider_id:None, supported_thinking:vec!["low".into()], default_thinking:Some("low".into()), service_tiers:Vec::new(), default_service_tier:None, variants:None, host_dependent:false, is_default:Some(false), group:None, availability:None, release_date:None, context_window:None },
@@ -4987,6 +5226,7 @@ async fn lazy_resume_rejects_a_handle_if_a_legacy_session_lock_changes_mid_start
     st.db.upsert_runtime(&json!({"id":runtime_id,"provider":"codex","status":"online"})).unwrap();
     *st.runtimes.write().await = vec![json!({"id":runtime_id,"provider":"codex","status":"online","executablePath":"unused-test-runtime","launchArgs":[]})];
     let catalog = retinue_agent_core::ModelCatalog {
+        needs_update: vec![],
         models: vec![
             retinue_agent_core::ModelInfo { id:"alpha".into(), display_name:"Alpha".into(), provider_id:None, supported_thinking:vec!["low".into()], default_thinking:Some("low".into()), service_tiers:Vec::new(), default_service_tier:None, variants:None, host_dependent:false, is_default:Some(true), group:None, availability:None, release_date:None, context_window:None },
             retinue_agent_core::ModelInfo { id:"beta".into(), display_name:"Beta".into(), provider_id:None, supported_thinking:vec!["high".into()], default_thinking:Some("high".into()), service_tiers:Vec::new(), default_service_tier:None, variants:None, host_dependent:false, is_default:Some(false), group:None, availability:None, release_date:None, context_window:None },
@@ -5048,6 +5288,7 @@ async fn saved_thinking_is_not_rejected_without_model_specific_effort_evidence()
     let (mut st, _) = state();
     let runtime_id = "rt-effort-unreported-test";
     let catalog = retinue_agent_core::ModelCatalog {
+        needs_update: vec![],
         models: vec![retinue_agent_core::ModelInfo {
             id: "opencode/example-model-free".into(),
             display_name: "Example model".into(),
@@ -5105,6 +5346,7 @@ async fn opencode_thinking_capability_follows_the_selected_models_catalog_levels
         variants:None, host_dependent:true, is_default:None, group:None, availability:None, release_date:None, context_window:None,
     };
     let catalog = retinue_agent_core::ModelCatalog{
+        needs_update: vec![],
         models: vec![model("opencode-go/deepseek-v4.1-flash", vec!["low","high","max"]), model("opencode/big-pickle", vec![])],
         fetched_at:"2026-10-13T00:00:00Z".into(), expires_at:"2026-10-13T00:01:00Z".into(),
         fallback:false, source:"fake_test_catalog".into(), validated:true,
@@ -5203,6 +5445,7 @@ impl CatalogProbeAdapter {
     fn new(delay: std::time::Duration, fail: bool, fallback: bool) -> Self {
         Self {
             catalog: retinue_agent_core::ModelCatalog {
+                needs_update: vec![],
                 models: vec![fake_catalog_model("alpha")],
                 fetched_at: "2026-10-16T00:00:00Z".into(),
                 expires_at: "2026-10-16T00:15:00Z".into(),
@@ -6017,6 +6260,28 @@ async fn steer_requires_the_gate_codex_and_an_active_turn() {
     assert!(saw_completed, "the steer message is emitted like a normal user message");
 }
 
+/// 25 December 2026 (R3-02): the turn was stopped before the agent read the message, so the
+/// conversation says so instead of showing it as sent.
+#[tokio::test]
+async fn a_steer_nobody_read_is_marked_in_the_conversation() {
+    let (mut st, mut events) = state();
+    let adapter = Arc::new(QueueAdapter::default());
+    install_queue_adapter(&mut st, &adapter);
+    let sid = "steer-unread";
+    let tx = queue_session(&st, &adapter, sid).await;
+    mark_busy(&st, sid, "turn-0").await;
+    for text in ["read this", "not read"] { dispatch(&st, "session.steer", json!({"sessionId":sid,"text":text})).await.unwrap(); }
+    while events.try_recv().is_ok() {}
+    tx.send(AgentEvent::SteersUnread { turn_id: "turn-0".into(), texts: vec!["not read".into(), "never sent".into()] }).await.unwrap();
+    let told = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop { let event = events.recv().await.unwrap(); if event.event_type == "message.completed" { break event; } }
+    }).await.expect("the window is told");
+    assert_eq!((&told.payload["message"]["content"], &told.payload["message"]["meta"]), (&json!("not read"), &json!({"kind":"steer","unread":true})));
+    let rows = st.db.session_detail(sid).unwrap()["messages"].as_array().cloned().unwrap_or_default().into_iter().filter(|message| message["meta"]["kind"] == "steer").collect::<Vec<_>>();
+    assert_eq!(rows.iter().map(|row| row["meta"]["unread"].clone()).collect::<Vec<_>>(), vec![Value::Null, json!(true)]);
+    assert_eq!(told.payload["messageId"], rows[1]["id"], "the same row, marked");
+}
+
 #[tokio::test]
 async fn stale_steer_falls_back_to_the_queue_at_position_zero() {
     let (mut st, mut events) = state();
@@ -6204,6 +6469,79 @@ fn seed_failed_turn(
         data["attempt"] = json!(attempt);
     }
     st.db.merge_turn_data(turn, &data).unwrap();
+}
+
+/// 23 December 2026: a conversation whose context was full, or whose history the
+/// provider refuses, sent every later message into the same failure.
+#[tokio::test]
+async fn a_spent_provider_session_is_replaced_by_the_next_message() {
+    let (mut st, _) = state();
+    let project = std::env::temp_dir().join(format!("spent-{}",Uuid::new_v4()));
+    std::fs::create_dir_all(&project).unwrap();
+    let runtime = json!({"id":"rt-test","provider":"codex","status":"online","executablePath":std::env::current_exe().unwrap(),"launchArgs":[]});
+    st.db.upsert_runtime(&runtime).unwrap();
+    *st.runtimes.write().await=vec![runtime];
+    let adapter = Arc::new(PromptResumeAdapter {reject_resume:false,fail_resume:false,fail_new:false,resume_calls:Default::default(),new_calls:Default::default(),prompts:Default::default(),events:Default::default()});
+    st.adapters=Arc::new(Adapters {acp:Arc::new(AcpAdapter::default()),codex:adapter.clone(),claude:Arc::new(ClaudeAdapter::default())});
+    for (sid, end) in [
+        ("spent-full", AgentEvent::ContextExhausted),
+        ("spent-refused", AgentEvent::Error { message: "No tool call found for function call output with call_id call_9".into() }),
+    ] {
+        st.db.create_session(sid,"rt-test","codex",&project.to_string_lossy(),"Spent").unwrap();
+        st.db.set_session_provider_id(sid,"spent-provider",true).unwrap();
+        st.db.merge_session_data(sid,&json!({"providerTurns":3})).unwrap();
+        st.db.append_message(sid,&format!("{sid}-old"),"user","Build the importer").unwrap();
+        st.db.update_session_state(sid,"idle").unwrap();
+        activate_session(&st,sid,Owner::Warm).await.unwrap();
+        let turn = format!("{sid}-turn");
+        st.db.create_turn(&turn,sid).unwrap();
+        st.db.update_session_state(sid,"working").unwrap();
+        st.active_turns.lock().await.insert(sid.into(),turn.clone());
+        let events = adapter.events.lock().unwrap().last().unwrap().clone();
+        events.send(end).await.unwrap();
+        assert!(wait_for(|| st.db.session_state(sid).unwrap().as_deref() == Some("error")).await);
+        let fresh = adapter.new_calls.load(std::sync::atomic::Ordering::SeqCst);
+        dispatch(&st,"session.prompt",json!({"sessionId":sid,"text":"And the tests"})).await.unwrap();
+        assert!(wait_for(|| adapter.prompts.lock().unwrap().iter().any(|prompt| prompt.contains("And the tests"))).await, "{sid}: {}", st.db.session_detail(sid).unwrap());
+        assert_eq!(adapter.new_calls.load(std::sync::atomic::Ordering::SeqCst), fresh + 1, "{sid}: a new provider session");
+        let sent = adapter.prompts.lock().unwrap().drain(..).next_back().unwrap();
+        assert!(sent.contains("<retinue_recap>") && sent.contains("Build the importer"), "{sid}: {sent}");
+        assert!(!st.db.session_context_spent(sid).unwrap(), "{sid}: once");
+    }
+    std::fs::remove_dir_all(project).unwrap();
+}
+
+/// 23 December 2026: with no reset time the conversation waited for ever.
+#[tokio::test]
+async fn a_limit_without_a_reset_time_is_tried_again_and_a_manager_hears_when_it_will_not_be() {
+    let (st, _) = state();
+    let limited = |sid: &str| { st.db.create_session(sid,"rt-test","codex",".","Limited").unwrap(); st.db.set_session_link(sid,&json!({"kind":"side","originSessionId":"boss"})).unwrap(); st.db.create_turn(sid,sid).unwrap(); };
+    let error = json!({"message":"You've hit your session limit"}).to_string();
+    limited("guess");
+    retry::note_failure(&st,"guess","guess","provider_error",&error);
+    retry::after_failed_turn(&st,"guess",Some("guess")).await;
+    let row = st.db.session_detail("guess").unwrap();
+    let again = chrono::DateTime::parse_from_rfc3339(row["limitedUntil"].as_str().unwrap()).unwrap();
+    assert!((3500..=3600).contains(&(again.with_timezone(&Utc)-Utc::now()).num_seconds()));
+    assert!(row["messages"].to_string().contains("did not say until when, so I'll try again at"));
+    assert_eq!(st.db.turn_data("guess").unwrap()["recoveryHandled"], true, "it goes on by itself, so nobody is told it failed");
+    st.db.set_setting("experimental.resumeAfterUsageLimits",&json!(false)).unwrap();
+    limited("stays");
+    retry::note_failure(&st,"stays","stays","provider_error",&error);
+    retry::after_failed_turn(&st,"stays",Some("stays")).await;
+    assert_ne!(st.db.turn_data("stays").unwrap()["recoveryHandled"], true, "the failure is relayed to whoever gave the work");
+    // Three tries used up: nothing goes on by itself any more, so this one is told too.
+    st.db.set_setting("experimental.resumeAfterUsageLimits",&json!(true)).unwrap();
+    limited("spent");
+    for day in 1..=3 {
+        st.db.watchdog_limit("spent",Some(&format!("2020-01-0{day}T00:00:00.000Z"))).unwrap();
+        assert!(st.db.watchdog_enqueue("spent",true,"2020-01-05T00:00:00.000Z").unwrap());
+        st.db.queue_delete_retries("spent").unwrap();
+    }
+    retry::note_failure(&st,"spent","spent","provider_error",&error);
+    retry::after_failed_turn(&st,"spent",Some("spent")).await;
+    assert!(st.db.session_detail("spent").unwrap()["messages"].to_string().contains("Automatic continuation stopped after 3 tries"));
+    assert_ne!(st.db.turn_data("spent").unwrap()["recoveryHandled"], true, "whoever gave the work hears that it stopped");
 }
 
 #[tokio::test]
@@ -6646,8 +6984,11 @@ async fn p8_killed_turn_continues_on_activation_with_recap_after_resume_failure(
     // Warming (opening the conversation) never continues it on its own.
     activate_session(&st,"p8-killed",Owner::Warm).await.unwrap();
     assert!(st.db.queue_list("p8-killed").unwrap().is_empty());
-    close_session(&st,"p8-killed").await.unwrap();
-    activate_session(&st,"p8-killed",Owner::Rpc).await.unwrap();
+    assert_eq!(st.db.session_event_summary("p8-killed").unwrap()["interrupted"], true, "the window can offer Continue");
+    // Continue is pressed in the conversation that was just opened, so warmed.
+    dispatch(&st,"session.resume",json!({"sessionId":"p8-killed"})).await.unwrap();
+    assert!(st.db.session_event_summary("p8-killed").unwrap()["interrupted"].is_null());
+    assert_eq!(dispatch(&st,"session.resume",json!({"sessionId":"p8-killed"})).await.unwrap_err().1.code,"conflict","a second press continues nothing twice");
     assert_eq!(st.db.queue_list("p8-killed").unwrap().len(),1);
     crate::queue::due_tick(&st).await;
     assert!(wait_for(|| !adapter.prompts.lock().unwrap().is_empty()).await);
@@ -7165,6 +7506,114 @@ async fn automation_run_that_passes_finishes_quietly(){
         assert_eq!(finished["status"],"completed");
         assert_eq!(finished["reason"],reason,"{run}");
     }
+}
+
+#[tokio::test]
+async fn automation_reply_can_report_a_failure_or_end_the_schedule(){
+    let(st,_)=automation_state();
+    let agent=unique_agent(&st,None);
+    let created=cron_automation(&st,&agent,"Wait for reply");
+    let id=created["id"].as_str().unwrap().to_owned();
+    st.db.automation_update(&id,&json!({"schedule":{"kind":"cron","cron":"0 0 1 1 *","timezone":"UTC"}})).unwrap();
+    st.db.create_session("auto-say","rt-test","codex",".","Wait").unwrap();
+    st.db.update_session_state("auto-say","idle").unwrap();
+    let ended=|run:&'static str,reply:&'static str|{
+        st.db.set_session_link("auto-say",&json!({"kind":"automation","automationId":id,"runId":run,"approvalMode":"auto"})).unwrap();
+        st.db.automation_run_insert(run,&id,Some("auto-say"),"running",None,None,&Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis,true)).unwrap();
+        st.db.append_message("auto-say",&format!("turn-{run}"),"assistant",reply).unwrap();
+        automations::after_turn(&st,"auto-say","turn.completed")
+    };
+    ended("say-failed","(Failed) The mail account is signed out.").await;
+    let run=st.db.automation_run_get("say-failed").unwrap();
+    assert_eq!((run["status"].as_str(),run["reason"].as_str()),(Some("failed"),Some("reported_failure")));
+    let auto=st.db.automation_get(&id).unwrap();
+    assert_eq!((auto["consecutiveFailures"].as_i64(),auto["enabled"].as_bool()),(Some(1),Some(true)));
+    let next=chrono::DateTime::parse_from_rfc3339(auto["nextRunAt"].as_str().unwrap()).unwrap();
+    assert_eq!(next.format("%m-%d %H:%M").to_string(),"01-01 00:00","it waits for its next scheduled time");
+    // The word inside a report is not the marker.
+    ended("say-done","Two checks (failed) yesterday and pass now.").await;
+    assert_eq!(st.db.automation_run_get("say-done").unwrap()["status"],"completed");
+    assert_eq!(st.db.automation_get(&id).unwrap()["enabled"],true);
+    ended("say-over","The reply arrived: they accept.\n\n(finished)").await;
+    assert_eq!(st.db.automation_run_get("say-over").unwrap()["status"],"completed");
+    let auto=st.db.automation_get(&id).unwrap();
+    assert_eq!((auto["enabled"].as_bool(),auto["pauseReason"].as_str(),auto["nextRunAt"].as_str()),(Some(false),Some("finished"),None));
+}
+
+#[tokio::test]
+async fn automation_stops_at_its_end_date(){
+    let(st,_)=automation_state();
+    let agent=unique_agent(&st,None);
+    let id=cron_automation(&st,&agent,"Until Friday")["id"].as_str().unwrap().to_owned();
+    let later=(Utc::now()+chrono::Duration::days(400)).to_rfc3339();
+    st.db.automation_update(&id,&json!({"endsAt":later})).unwrap();
+    automations::sweep(&st).await;
+    assert_eq!(st.db.automation_get(&id).unwrap()["enabled"],true,"the end is still ahead");
+    st.db.automation_update(&id,&json!({"endsAt":Utc::now().to_rfc3339()})).unwrap();
+    automations::sweep(&st).await;
+    let auto=st.db.automation_get(&id).unwrap();
+    assert_eq!((auto["enabled"].as_bool(),auto["pauseReason"].as_str()),(Some(false),Some("ended")));
+    let refused=automations::rpc(&st,"automation.resume",&json!({"id":id})).await.unwrap_err();
+    assert_eq!(refused.1.code,"conflict");
+    assert!(st.db.automation_runs_list(&id,20,None).unwrap().is_empty());
+}
+
+/// The check takes a while, and the owner's word during it counts.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_schedule_paused_or_changed_during_its_check_does_not_start(){
+    let(st,_)=automation_state();
+    let agent=unique_agent(&st,None);
+    let due=||Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis,true);
+    let checking=|name:&str|{
+        let id=cron_automation(&st,&agent,name)["id"].as_str().unwrap().to_owned();
+        st.db.automation_update(&id,&json!({"checkCommand":"sleep 1"})).unwrap();
+        st.db.automation_set_next(&id,Some(&due())).unwrap();
+        id
+    };
+    let settle=||tokio::time::sleep(std::time::Duration::from_secs(4));
+    let paused=checking("paused");
+    let all=checking("all");
+    automations::sweep(&st).await;
+    st.db.automation_pause(&paused).unwrap();
+    st.db.set_setting("automations.paused",&json!(true)).unwrap();
+    settle().await;
+    for id in [&paused,&all] { assert!(st.db.automation_runs_list(id,20,None).unwrap().is_empty()); }
+    // Two answers arrive together and one place is free: one starts, the other stays due.
+    st.db.automation_pause(&all).unwrap();
+    st.db.set_setting("automations.paused",&json!(false)).unwrap();
+    let(one,two)=(checking("one"),checking("two"));
+    automations::sweep(&st).await;
+    automations::sweep(&st).await;
+    settle().await;
+    let runs=|id:&str|st.db.automation_runs_list(id,20,None).unwrap().len();
+    assert_eq!(runs(&one)+runs(&two),1);
+    let waiting=if runs(&one)==0 {&one} else {&two};
+    let next=st.db.automation_get(waiting).unwrap()["nextRunAt"].as_str().unwrap().to_owned();
+    assert!(next<=due(),"it is still due: {next}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn automation_check_skips_only_when_it_says_there_is_nothing(){
+    let(st,_)=automation_state();
+    let agent=unique_agent(&st,None);
+    for (check,status,reason) in [("exit 1","skipped",Some("check_no_work")),("exit 0","running",None),("no-such-command-here","running",None)] {
+        let id=cron_automation(&st,&agent,check)["id"].as_str().unwrap().to_owned();
+        st.db.automation_update(&id,&json!({"checkCommand":check})).unwrap();
+        st.db.automation_set_next(&id,Some(&Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis,true))).unwrap();
+        automations::sweep(&st).await;
+        let mut runs=Vec::new();
+        for _ in 0..600 { runs=st.db.automation_runs_list(&id,20,None).unwrap(); if !runs.is_empty(){break;} tokio::time::sleep(std::time::Duration::from_millis(50)).await; }
+        assert_eq!(runs.len(),1,"{check}");
+        assert_eq!(runs[0]["status"],status,"{check}");
+        if reason.is_some() { assert_eq!(runs[0]["reason"].as_str(),reason,"{check}"); }
+        let run=runs[0]["id"].as_str().unwrap();
+        let _=st.db.automation_run_finish(run,"completed",None);
+        st.db.automation_pause(&id).unwrap();
+        st.active_turns.lock().await.clear();
+    }
+    assert!(st.db.automation_create(&json!({"agentId":agent,"name":"Two lines","prompt":"p","schedule":{"kind":"cron","cron":"0 9 * * *","timezone":"UTC"},"checkCommand":"a\nb"})).is_err());
 }
 
 #[test]

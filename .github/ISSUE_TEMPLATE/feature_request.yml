@@ -1,0 +1,43 @@
+name: Feature request
+description: Suggest something Retinue could do.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe the problem first. A solution is useful, but the problem tells us more. Changes to approvals, privacy, remote access, updates or signing need careful review, so say which of those your idea touches.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What do you want to do that you cannot do now, and what happens instead?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Your proposal
+      description: What should Retinue do? A rough sketch is enough.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered
+  - type: dropdown
+    id: areas
+    attributes:
+      label: Areas the idea touches
+      multiple: true
+      options:
+        - Employees and the CEO
+        - Conversations and approvals
+        - Tasks
+        - Schedules, memory or skills
+        - Companion or dictation
+        - Looks and appearance
+        - Remote access or Retinue Web
+        - Coding agents
+        - Updates, installers or release
+        - Documentation
+        - Not sure

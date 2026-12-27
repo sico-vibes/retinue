@@ -22,8 +22,9 @@
       "line-soft": "#fff3dc14",
       "line-strong": "#fff3dc24",
       "text-1": "#f1e9db",
-      "text-2": "#b8ab96",
-      "text-3": "#9d907b",
+      "text-2": "#c5b9a5",
+      "text-3": "#aea28e",
+      "code-string": "#c9b98a", "code-keyword": "#d9a3b0", "code-number": "#e2a878", "code-name": "#a9bccb",
       "accent": "#e08a5b"
     },
     "light": {
@@ -42,8 +43,9 @@
       "line-strong": "#3a2a142e",
       "text-1": "#2a2118",
       "text-2": "#5b4c3b",
-      "text-3": "#6f604e",
-      "accent": "#b4532a"
+      "text-3": "#655746",
+      "code-string": "#6b5a1e", "code-keyword": "#97405a", "code-number": "#97481f", "code-name": "#3f5d78",
+      "accent": "#a84d27"
     }
   },
   "defaults": {

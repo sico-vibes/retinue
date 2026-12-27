@@ -13,7 +13,7 @@ vi.mock('../tauri', () => ({
   openExternal: vi.fn(),
 }))
 
-import { AccountsPage, accountLine, customModelProblem, parseEfforts } from './AccountsPage'
+import { AgentAccounts, CustomModels, accountLine, customModelProblem, parseEfforts } from './AccountsPage'
 import { SecretRequests, SecretsPage, secondsLeft, secretNameProblem } from './SecretsPage'
 
 let root: Root | null = null
@@ -60,8 +60,11 @@ describe('accounts', () => {
 
   it('shows who is signed in and adds an account', async () => {
     replies({ 'account.list': { accounts: [] } })
-    await render(<AccountsPage runtimes={[runtime({ account: { label: 'me@example.com', plan: 'pro', source: 'claude auth status' } })]} />)
+    await render(<AgentAccounts runtime={runtime({ account: { label: 'me@example.com', plan: 'pro', source: 'claude auth status' } })} />)
     expect(document.body.textContent).toContain('me@example.com · pro')
+    // The field waits behind one quiet row (B-25, 22 December 2026).
+    expect(document.querySelector('input[aria-label^="Name for a new"]')).toBeNull()
+    await click(button('Add an account'))
     await type(document.querySelector<HTMLInputElement>('input[aria-label^="Name for a new"]')!, 'Work')
     await click(button('Add account'))
     expect(called('account.create')).toEqual([{ provider: 'claude', name: 'Work' }])
@@ -69,7 +72,7 @@ describe('accounts', () => {
 
   it('signs an account in inside the app, can show the command, and deletes only after asking', async () => {
     replies({ 'account.list': { accounts: [{ id: 'a', provider: 'claude', name: 'Work', signedIn: false, label: null, plan: null, bots: 1 }] }, 'account.signIn': { command: "$env:CLAUDE_CONFIG_DIR='C:\\x'; claude auth login" }, 'account.signIn.start': { flowId: 'f', provider: 'claude', phase: 'waiting', url: 'https://claude.ai/oauth/authorize', needsCode: false, opensBrowser: true } })
-    await render(<AccountsPage runtimes={[runtime({})]} />)
+    await render(<AgentAccounts runtime={runtime({})} />)
     expect(document.body.textContent).toContain('Not signed in')
     await click(button('Sign in'))
     await click(button('Sign in to Claude Code'))
@@ -77,7 +80,8 @@ describe('accounts', () => {
     await click(button('Cancel sign-in'))
     await click(button('Show the command instead'))
     expect(document.querySelector('.account-command code')?.textContent).toContain('claude auth login')
-    await click(button('Delete Work'))
+    await click(button('More for Work'))
+    await click([...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent?.includes('Delete account')))
     expect(called('account.delete')).toEqual([])
     await click([...document.querySelectorAll('[role="dialog"] button, [role="alertdialog"] button')].find((item) => item.textContent?.trim() === 'Delete'))
     await flush()
@@ -97,7 +101,8 @@ describe('custom models', () => {
 
   it('saves one with its efforts', async () => {
     replies({ 'account.list': { accounts: [] }, 'model.custom.list': { models: [] } })
-    await render(<AccountsPage runtimes={[runtime({})]} />)
+    await render(<CustomModels provider="claude" />)
+    await click(button('Add a model that isn’t listed'))
     await type(document.querySelector<HTMLInputElement>('input[aria-label="Model id"]')!, 'my-model')
     await type(document.querySelector<HTMLInputElement>('input[aria-label^="Effort"]')!, 'low, high')
     await click(button('Add'))

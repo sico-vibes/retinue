@@ -11,6 +11,7 @@
 // host, a browser or a network.
 
 import type { DaemonEvent, JsonRecord } from '../types'
+import { callLimit, HEARTBEAT_EVENT, watchForSilence } from '../eventsHeartbeat'
 import type { RemoteMethodId, RemoteTier } from './remoteContract'
 
 /** What the events socket is doing right now. */
@@ -97,6 +98,7 @@ export interface RemoteFetchInit {
   credentials: 'same-origin'
   headers?: Record<string, string>
   body?: string
+  signal?: AbortSignal
 }
 
 export type RemoteFetch = (input: string, init: RemoteFetchInit) => Promise<RemoteResponse>
@@ -364,11 +366,13 @@ export function createRemoteTransport(options: RemoteTransportOptions = {}): Rem
       throw new RemoteCallError('device_revoked', defaultMessage('device_revoked'), 401)
     }
     let response: RemoteResponse
+    const limit = callLimit()
     try {
       response = await doFetch(path, {
         method,
         credentials: 'same-origin',
         ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+        ...(limit ? { signal: limit } : {}),
       })
     } catch (reason) {
       throw new RemoteCallError('network', messageOf(reason), 0)
@@ -421,6 +425,9 @@ export function createRemoteTransport(options: RemoteTransportOptions = {}): Rem
     return `${scheme}//${host?.host ?? ''}/api/events`
   }
 
+  // A dead connection may take minutes to close, so its end is not waited for.
+  const silence = watchForSilence(() => { stopSocket(); scheduleReconnect() }, { set: setTimer, clear: clearTimer })
+
   function openSocket(): void {
     if (disposed || isSignedOut || paused || socket) return
     setStatus(connection === 'online' ? 'online' : attempt === 0 ? 'connecting' : 'reconnecting')
@@ -450,6 +457,7 @@ export function createRemoteTransport(options: RemoteTransportOptions = {}): Rem
     next.onmessage = (event) => handleMessage(event.data)
     next.onclose = () => {
       if (socket === next) socket = null
+      silence.stop()
       clearHealthy()
       scheduleReconnect()
     }
@@ -460,6 +468,7 @@ export function createRemoteTransport(options: RemoteTransportOptions = {}): Rem
 
   function stopSocket(): void {
     clearReconnect()
+    silence.stop()
     clearHealthy()
     const current = socket
     socket = null
@@ -505,6 +514,8 @@ export function createRemoteTransport(options: RemoteTransportOptions = {}): Rem
     }
     if (!data || typeof data !== 'object') return
     const message = data as Record<string, unknown>
+    silence.heard(message.type)
+    if (message.type === HEARTBEAT_EVENT) return
     // A gap must be handled before the cursor check below: the gateway stamps it
     // with sequence 0 (crates/retinue-daemon/src/remote/web.rs, `replay_gap`),
     // which is older than any cursor, so the check would drop it and the device

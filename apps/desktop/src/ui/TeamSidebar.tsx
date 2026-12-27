@@ -9,7 +9,8 @@ import { useQueueWaiting, type QueueWaiting } from './queueOverview'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ProjectIcon } from './ProjectIcon'
-import { Archive, ArrowDownUp, Users, Check, ChevronRight, Copy, Eye, EyeOff, FolderInput, FolderOpen, FolderPlus, Lock, LockOpen, MailOpen, Mail, Pencil, Pin, PinOff, Plus, Settings2, Tag, Trash2, X, Copy as Duplicate, Download, Star, MonitorSmartphone } from 'lucide-react'
+import { ArrowDownUp, Users, Check, ChevronRight, Eye, EyeOff, FolderOpen, Lock, Pin, Plus, X, Star, MonitorSmartphone } from 'lucide-react'
+import { useDialogAccessibility } from './dialogFocus'
 import type { Agent, Project, Runtime, Session } from '../types'
 import { rpc } from '../tauri'
 import { agentLook } from '../blob/look'
@@ -19,13 +20,14 @@ import { useThemeStyle } from '../blob/retinue'
 import { agentColorHex } from './agentColor'
 import { deriveCompanionStatus } from './companionStatus'
 import { RuntimeProblemMarker, runtimeProblem } from './RuntimeProblemMarker'
-import { shortTime } from './rosterSelectors'
-import { agentIsBusy, agentWaitingForPermission, busySessionFor, conversationPreview, isManager, mainSessionFor, managerOf, presenceSessionFor, rosterAgents, sessionIsBusy, sessionIsLimited, sidebarSubtitle, unseenFailures } from './teamSelectors'
+import { runtimeUsable, shortTime } from './rosterSelectors'
+import { agentIsBusy, agentWaitingForPermission, busySessionFor, conversationPreview, isManager, mainSessionFor, managerOf, presenceSessionFor, rosterAgents, sessionIsLimited, sidebarSubtitle, unseenFailures } from './teamSelectors'
 import { friendlyErrorText } from './errorCopy'
 import { readCachedCatalogModels, useCatalogVersion } from './catalogCache'
 import { useEntityNoun } from './vocabulary'
 import { SubbotRows } from './SubbotViews'
 import { SIDEBAR_SORTS, groupBotsByProject, sortBots, storeSidebarGrouping, storeSidebarSort, storeSidebarView, storedSidebarGrouping, storedSidebarSort, storedSidebarView, storeSidebarPlace, storedSidebarPlace, type SidebarPlace, type SidebarView } from './sidebarOrder'
+import { employeeMenu } from './employeeMenu'
 import { ProjectsSidebar } from './ProjectsSidebar'
 import { useProjectMembers } from './projectMembers'
 import { EmptyState } from './EmptyState'
@@ -110,13 +112,7 @@ export function TagEditor({ target, onClose }: { target: TagTarget; onClose: () 
   const [draft, setDraft] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const inputRef = useRef<HTMLInputElement>(null)
-  useEffect(() => { inputRef.current?.focus() }, [])
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); onClose() } }
-    document.addEventListener('keydown', onKey, true)
-    return () => document.removeEventListener('keydown', onKey, true)
-  }, [onClose])
+  const { ref, close } = useDialogAccessibility(onClose, () => !busy)
   const add = () => {
     const tag = draft.trim().toLocaleLowerCase()
     if (!tag) return
@@ -139,21 +135,21 @@ export function TagEditor({ target, onClose }: { target: TagTarget; onClose: () 
       setBusy(false)
     }
   }
-  return <div className="tag-editor-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
-    <section className="tag-editor" role="dialog" aria-modal="true" aria-label={`Tags for ${target.name}`}>
-      <header className="tag-editor-head"><strong>Tags for {target.name}</strong><button type="button" className="icon-button tiny" aria-label="Close" onClick={onClose}><X size={15} /></button></header>
+  return <div className="tag-editor-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) close() }}>
+    <section ref={ref} tabIndex={-1} className="tag-editor" role="dialog" aria-modal="true" aria-label={`Tags for ${target.name}`}>
+      <header className="tag-editor-head"><strong>Tags for {target.name}</strong><button type="button" className="icon-button tiny" aria-label="Close" onClick={close}><X size={15} /></button></header>
       <p className="tag-editor-hint">Tags help the CEO pick the right employee and project for a job. Up to 8, one or two words each.</p>
       <div className="tag-chips">
         {tags.map((tag) => <span key={tag} className="tag-chip">{tag}<button type="button" aria-label={`Remove ${tag}`} onClick={() => setTags((current) => current.filter((item) => item !== tag))}><X size={11} /></button></span>)}
         {tags.length === 0 && <span className="tag-empty">No tags yet.</span>}
       </div>
       <div className="tag-editor-add">
-        <input ref={inputRef} value={draft} maxLength={24} aria-label="New tag" placeholder="Add a tag" onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); add() } }} />
+        <input data-dialog-initial-focus value={draft} maxLength={24} aria-label="New tag" placeholder="Add a tag" onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); add() } }} />
         <button type="button" className="secondary-button small" onClick={add}>Add</button>
       </div>
       {error && <p className="tag-editor-error" role="alert">{error}</p>}
       <footer className="tag-editor-actions">
-        <button type="button" className="ghost-button small" onClick={onClose}>Cancel</button>
+        <button type="button" className="ghost-button small" onClick={close}>Cancel</button>
         <button type="button" className="primary-button small" disabled={busy} onClick={() => void save()}>Save tags</button>
       </footer>
     </section>
@@ -262,7 +258,7 @@ export function TeamSidebar({ agents, projects, sessions, runtimes, runtimeLogos
   const pinned = pinnedIds.map((id) => agents.find((agent) => agent.id === id && !agent.archived && (showHidden || !agent.hidden))).filter((agent): agent is Agent => !!agent)
   const hiddenCount = agents.filter((agent) => !agent.archived && agent.hidden && !agent.parentAgentId).length
   const hasSubbots = (id: string) => agents.some((agent) => agent.parentAgentId === id && !agent.archived)
-  const withSubbots = (agent: Agent) => hasSubbots(agent.id) && onOpenSubbot ? <div key={agent.id}>{renderRow(agent)}<SubbotRows parent={agent} onOpen={onOpenSubbot} selectedSessionId={selectedSessionId} /></div> : renderRow(agent)
+  const withSubbots = (agent: Agent) => hasSubbots(agent.id) && onOpenSubbot ? <div key={agent.id} role="listitem">{renderRow(agent)}<SubbotRows parent={agent} onOpen={onOpenSubbot} selectedSessionId={selectedSessionId} /></div> : <div key={agent.id} role="listitem">{renderRow(agent)}</div>
   const [sort, setSort] = useState(storedSidebarSort)
   const [grouped, setGrouped] = useState(storedSidebarGrouping)
   // 8 November 2026: Projects is the main view. The Team button swaps in the
@@ -285,47 +281,7 @@ export function TeamSidebar({ agents, projects, sessions, runtimes, runtimeLogos
   const closeMenu = () => { setMenu(null); requestAnimationFrame(() => menuTrigger.current?.focus()) }
 
   const openBlobMenu = (agent: Agent, x: number, y: number, trigger: HTMLElement | null) => { menuTrigger.current = trigger; setMenu({ kind: 'blob', agent, x, y }) }
-  const blobMenu = (agent: Agent): MenuItem[] => {
-    const session = mainSessionFor(sessions, agent.id)
-    const unread = !!session && unreadSessionIds.has(session.id)
-    const isPinned = pinnedIds.includes(agent.id)
-    // The CEO can never be locked, so its menu never shows a lock entry.
-    const locked = agent.locked === true && !isManager(agent)
-    // The CEO stays pinned at the top, works across every project and can't be removed.
-    if (isManager(agent)) return [
-      { label: unread ? 'Mark as read' : 'Mark as unread', icon: unread ? <MailOpen size={15} /> : <Mail size={15} />, disabled: !session, onSelect: () => actions.onToggleUnread(agent, session, !unread) },
-      'separator',
-      { label: 'Rename CEO', icon: <Pencil size={15} />, onSelect: () => actions.onRename(agent) },
-      { label: 'Edit CEO', icon: <Settings2 size={15} />, onSelect: () => actions.onEdit(agent) },
-      { label: 'Copy conversation ID', icon: <Copy size={15} />, disabled: !session, onSelect: () => actions.onCopyConversationId(agent, session) },
-    ]
-    return [
-      { label: isPinned ? 'Unpin' : 'Pin', icon: isPinned ? <PinOff size={15} /> : <Pin size={15} />, onSelect: () => actions.onTogglePin(agent.id) },
-      { label: 'Default project', icon: <FolderInput size={15} />, disabled: locked, submenu: [
-        ...projects.map((project) => ({ label: project.name, icon: <ProjectIcon project={project} size={15} />, checked: agent.projectId === project.id, onSelect: () => actions.onMove(agent, project.id) })),
-        { label: 'No project', icon: <FolderOpen size={15} />, checked: !agent.projectId, onSelect: () => actions.onMove(agent, null) },
-        'separator',
-        { label: 'New project…', icon: <FolderPlus size={15} />, onSelect: actions.onCreateProject },
-      ] },
-      { label: unread ? 'Mark as read' : 'Mark as unread', icon: unread ? <MailOpen size={15} /> : <Mail size={15} />, disabled: !session, onSelect: () => actions.onToggleUnread(agent, session, !unread) },
-      'separator',
-      { label: `Rename ${noun}`, icon: <Pencil size={15} />, disabled: locked, onSelect: () => actions.onRename(agent) },
-      { label: `Edit ${noun}`, icon: <Settings2 size={15} />, disabled: locked, onSelect: () => actions.onEdit(agent) },
-      { label: 'Duplicate', icon: <Duplicate size={15} />, onSelect: () => actions.onDuplicate(agent) },
-      // FIX39 item 21: tags are a settings change, so a locked bot refuses them.
-      { label: 'Tags…', icon: <Tag size={15} />, disabled: locked, onSelect: () => setTagTarget({ kind: 'bot', id: agent.id, name: agent.name, tags: [...(agent.tags ?? [])] }) },
-      { label: `Export ${noun}…`, icon: <Download size={15} />, onSelect: () => actions.onExportBlob(agent) },
-      { label: 'Copy conversation ID', icon: <Copy size={15} />, disabled: !session, onSelect: () => actions.onCopyConversationId(agent, session) },
-      'separator',
-      { label: 'Delete conversation…', icon: <Trash2 size={15} />, danger: true, disabled: !session || sessionIsBusy(session), onSelect: () => { if (session) actions.onDeleteConversation(agent, session) } },
-      { label: agent.hidden ? 'Show in sidebar' : 'Hide from sidebar', icon: agent.hidden ? <Eye size={15} /> : <EyeOff size={15} />, onSelect: () => actions.onSetHidden(agent, !agent.hidden) },
-      ...(locked || botLock ? [
-        { label: locked ? `Unlock ${noun}` : `Lock ${noun}`, icon: locked ? <LockOpen size={15} /> : <Lock size={15} />, onSelect: () => actions.onToggleLock(agent) },
-      ] as MenuItem[] : []),
-      ...(actions.onDeleteBot ? [{ label: 'Delete employee…', icon: <Trash2 size={15} />, danger: true, disabled: locked || isManager(agent), onSelect: () => actions.onDeleteBot?.(agent) }] : []),
-      { label: 'Archive', icon: <Archive size={15} />, danger: true, disabled: locked, onSelect: () => actions.onArchive(agent) },
-    ]
-  }
+  const blobMenu = (agent: Agent): MenuItem[] => employeeMenu(agent, { sessions, projects, unreadSessionIds, pinnedIds, noun, botLock, actions, onTags: setTagTarget })
   /** The keyboard "Default project" menu: where this bot's new conversations start. */
   const moveMenu = (agent: Agent): MenuItem[] => [
     ...projects.map((project) => ({ label: project.name, icon: <ProjectIcon project={project} size={15} />, checked: agent.projectId === project.id, onSelect: () => { actions.onMove(agent, project.id); setAnnouncement(`${agent.name}'s new conversations start in ${project.name}.`) } })),
@@ -360,6 +316,8 @@ export function TeamSidebar({ agents, projects, sessions, runtimes, runtimeLogos
     const presence = presenceSessionFor(sessions, agent.id)
     const workingSession = busySessionFor(sessions, agent.id)
     const runtime = runtimes.find((item) => item.id === agent.runtimeId)
+    // A turn cannot be moving while its coding agent is away, so no timer counts up.
+    const paused = !!runtime && !runtimeUsable(runtime)
     const status = deriveCompanionStatus({ connected, runtime, session: workingSession ?? presence, now })
     // Idle, the main conversation still decides the error/limit copy as it always has.
     const mainStatus = session && session.id !== (workingSession ?? presence)?.id ? deriveCompanionStatus({ connected, runtime, session, now }) : status
@@ -378,8 +336,8 @@ export function TeamSidebar({ agents, projects, sessions, runtimes, runtimeLogos
     const queued = sessions.filter((item) => item.agentId === agent.id).map((item) => waitingQueues.get(item.id)).filter((entry): entry is QueueWaiting => !!entry)
     const queuedCount = queued.reduce((sum, entry) => sum + entry.count, 0)
     const queuedPreview = queuedCount && !waiting && !working && !failedPreview ? `${queuedCount === 1 ? '1 message' : `${queuedCount} messages`} waiting${queued.some((entry) => entry.paused) ? ' · paused' : ''}` : null
-    return <button key={agent.id} type="button" role="treeitem" data-agent-id={agent.id} aria-current={selected ? 'true' : undefined} aria-selected={selected} aria-describedby={runtimeIssue ? `runtime-problem-${runtime!.id}-${agent.id}` : undefined}
-      aria-label={`${agent.name}${agent.role ? `, ${agent.role}` : ''}${isManager(agent) ? ', Manager' : ''}${approval ? ', needs approval' : failedPreview ? `, ${failedPreview.toLowerCase()}` : unread ? ', unread' : ''}`}
+    return <button key={agent.id} type="button" data-agent-id={agent.id} data-state={waiting ? 'needs-you' : failed ? 'failed' : working ? 'working' : connected ? 'idle' : 'offline'} aria-current={selected ? 'true' : undefined} aria-describedby={runtimeIssue ? `runtime-problem-${runtime!.id}-${agent.id}` : undefined}
+      aria-label={`${agent.name}${agent.role ? `, ${agent.role}` : ''}${isManager(agent) ? ', CEO' : ''}${waiting || approval ? ', needs you' : failedPreview ? `, ${failedPreview.toLowerCase()}` : working ? ', working' : unread ? ', unread' : ''}`}
       tabIndex={selected || (!selectedAgentId && rowOrder[0]?.id === agent.id) ? 0 : -1}
       className={`bot-row team-row ${selected ? 'selected' : ''} ${agent.hidden ? 'hidden-blob' : ''} ${dragId === agent.id ? 'dragging' : ''} ${dropHint?.kind === 'row' && dropHint.agentId === agent.id ? `drop-${dropHint.edge}` : ''}`}
       onMouseEnter={() => { if (runtimeIssue) setRuntimeTooltipAgentId(agent.id) }}
@@ -447,7 +405,7 @@ export function TeamSidebar({ agents, projects, sessions, runtimes, runtimeLogos
           <span className="team-row-name">{runtimeLogos && !haze && <span className="team-row-runtime"><RuntimeMark provider={runtime?.provider} /></span>}{/* The CEO badge sits before the name: a star centred in a small square, named on hover (owner, 29 November 2026). */}{isManager(agent) && <Tip text="CEO: runs the team" className="leader-star-tip"><span className="leader-star" aria-label="CEO" role="img"><Star size={10} fill="currentColor" strokeWidth={0} /></span></Tip>}<strong>{agent.name}</strong><RuntimeProblemMarker runtime={runtime} inline idSuffix={agent.id} showTooltip={runtimeTooltipAgentId === agent.id} />{agent.role?.trim() && <span className="role-chip">{agent.role.trim()}</span>}</span>
           {(unread || approval || failedPreview) && !(waiting || failed || working) && <i className={`unread-dot ${approval ? 'approval' : failedPreview || (unread && failed) ? 'failed' : ''}`} aria-hidden="true" />}
           {/* The same status icons as Professional mode, with the word as a tooltip; working counts up live (owner, 29 November 2026). */}
-          {(waiting || failed || working) ? <span className="team-row-state">{working && !waiting && !failed && workingSession && workingSince(workingSession) && <WorkTimer since={workingSince(workingSession)!} />}<ProStatusIcon tone={waiting ? 'needs' : failed ? 'bad' : 'working'} label={waiting ? 'Needs you' : failed ? 'Failed' : 'Working'} /></span> : (session?.lastMessageAt ?? session?.updatedAt) && <time>{shortTime((session.lastMessageAt ?? session.updatedAt)!)}</time>}
+          {(waiting || failed || working) ? <span className="team-row-state">{working && !waiting && !failed && paused ? <span className="team-row-paused">Paused</span> : <>{working && !waiting && !failed && workingSession && workingSince(workingSession) && <WorkTimer since={workingSince(workingSession)!} />}<ProStatusIcon tone={waiting ? 'needs' : failed ? 'bad' : 'working'} label={waiting ? 'Needs you' : failed ? 'Failed' : 'Working'} /></>}</span> : (session?.lastMessageAt ?? session?.updatedAt) && <time>{shortTime((session.lastMessageAt ?? session.updatedAt)!)}</time>}
         </span>
         <span className="bot-row-line"><span className={`bot-row-preview ${waiting ? 'waiting' : working ? 'active' : failedPreview ? 'failed' : queuedPreview ? 'queued' : ''}`}>{failedPreview ?? queuedPreview ?? preview}</span></span>
       </span>
@@ -460,14 +418,14 @@ export function TeamSidebar({ agents, projects, sessions, runtimes, runtimeLogos
       <span>Search</span><kbd aria-hidden="true">Ctrl K</kbd>
     </button>
     {banner}
-    <nav className="sidebar-scroll" aria-label={Nouns} data-tour="roster">{pro && onOpenConversation && onStartInProject ? <ProfessionalSidebar navigationRef={navigationRef} agents={agents} projects={projects} sessions={sessions} runtimes={runtimes} selectedSessionId={selectedSessionId ?? null} approvalSessionIds={approvalSessionIds} canCreate={connected && canCreate} onOpenConversation={onOpenConversation} onStartInProject={onStartInProject} onCreateProject={actions.onCreateProject} devices={proDevices} /> : <>
-      <div role="tree" aria-label={Nouns}>
+    <nav className="sidebar-scroll" aria-label={Nouns} data-tour="roster">{pro && onOpenConversation && onStartInProject ? <ProfessionalSidebar navigationRef={navigationRef} agents={agents} projects={projects} sessions={sessions} runtimes={runtimes} selectedSessionId={selectedSessionId ?? null} approvalSessionIds={approvalSessionIds} unreadSessionIds={unreadSessionIds} canCreate={connected && canCreate} onOpenConversation={onOpenConversation} onStartInProject={onStartInProject} onCreateProject={actions.onCreateProject} devices={proDevices} /> : <>
+      <div>
       {manager && <section className="team-group manager-group" aria-label="CEO">
-        <div className="team-group-rows">{withSubbots(manager)}</div>
+        <div className="team-group-rows" role="list">{withSubbots(manager)}</div>
       </section>}
       {pinned.length > 0 && <section className="team-group" aria-label="Pinned">
         <div className="team-group-head static"><Pin size={13} aria-hidden="true" /><span>Pinned</span></div>
-        <div className="team-group-rows">{pinned.map(withSubbots)}</div>
+        <div className="team-group-rows" role="list">{pinned.map(withSubbots)}</div>
       </section>}
       {placeSwitch && <div className="sidebar-view-switch" role="group" aria-label="Sidebar view">
         <button type="button" aria-pressed={!remoteView} onClick={() => choosePlace('local')}><Users size={13} aria-hidden="true" />Local<small>{employeeCount}</small></button>
@@ -484,11 +442,11 @@ export function TeamSidebar({ agents, projects, sessions, runtimes, runtimeLogos
           <span className="team-group-actions"><button type="button" className="icon-button tiny" aria-label={`Sort ${nouns}`} title={`Sort ${nouns}`} aria-haspopup="menu" onClick={(event) => { menuTrigger.current = event.currentTarget; const rect = event.currentTarget.getBoundingClientRect(); setSortMenu({ x: rect.left, y: rect.bottom + 4 }) }}><ArrowDownUp size={13} /></button></span>
         </div>
         {groups
-          ? groups.map((group) => <div key={group.id} role="group" aria-label={group.name}><div className="team-subgroup-head">{group.name}</div><div className="team-group-rows">{group.agents.map(withSubbots)}</div></div>)
-          : <div className="team-group-rows" role="group">{rows.map(withSubbots)}</div>}
+          ? groups.map((group) => <div key={group.id} role="group" aria-label={group.name}><div className="team-subgroup-head">{group.name}</div><div className="team-group-rows" role="list">{group.agents.map(withSubbots)}</div></div>)
+          : <div className="team-group-rows" role="list">{rows.map(withSubbots)}</div>}
       </section>}
-      {!remoteView && agents.filter((agent) => !agent.archived).length === 0 && <EmptyState icon={Users}>No {nouns} yet. Create one to start chatting.</EmptyState>}
-      {!projectsView && !remoteView && <button type="button" className="team-hidden-toggle" data-place="hire" aria-pressed={teamOpen} onClick={() => onOpenTeam ? onOpenTeam('hire') : actions.onCreate(null)}><Plus size={13} aria-hidden="true" />Hire an employee</button>}
+      {!remoteView && agents.filter((agent) => !agent.archived).length === 0 && <EmptyState icon={Users}>No {nouns} yet.</EmptyState>}
+      {!projectsView && !remoteView && employeeCount > 0 && <button type="button" className="team-hidden-toggle" data-place="hire" aria-pressed={teamOpen} onClick={() => onOpenTeam ? onOpenTeam('hire') : actions.onCreate(null)}><Plus size={13} aria-hidden="true" />Hire an employee</button>}
       {!projectsView && !remoteView && groupsSection}
       </div>
       {placeSwitch ? remoteView && (machines ?? <EmptyState icon={MonitorSmartphone} title="No other devices">Pair a computer in Settings, Machines, or a phone in Settings, Remote.</EmptyState>) : machines}

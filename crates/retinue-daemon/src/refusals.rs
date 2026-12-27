@@ -9,7 +9,7 @@
 //!             "rule":"agent_actions.json","remediation":"..."}}
 //! ```
 //!
-//! The reason is one of the six fixed codes in [`CODES`]. The rule names the
+//! The reason is one of the seven fixed codes in [`CODES`]. The rule names the
 //! file (and, when it helps, the check inside it) that refused. Nothing here
 //! decides anything: a handler builds a [`Refusal`] only where it already
 //! refuses a call.
@@ -29,13 +29,15 @@ use std::future::Future;
 
 /// The fixed reason codes. A code explains what kind of refusal it was; the
 /// rule names the check that refused.
-pub(crate) const CODES: [&str; 6] = [
+pub(crate) const CODES: [&str; 7] = [
     "not_allowed_at_level",
     "excluded_action",
     "needs_owner_approval",
     "custody",
     "exec_rule",
     "full_access_refused",
+    // 22 December 2026: the owner's pause for agents acting from outside.
+    "paused_by_owner",
 ];
 
 /// One refusal's machine-readable half.

@@ -202,6 +202,8 @@ describe('remote event policy parity with the daemon', () => {
     expect(allowed).toEqual([
       'agent.changed',
       'daemon.health',
+      // Reviewed 23 December 2026: an empty beat on the device's own connection, so it can tell a quiet computer from a dead one.
+      'daemon.heartbeat',
       // Wave 13: assignments reach the phone, with their workspace reduced and worktree removed.
       'delegation.updated',
       'events.replay.complete',

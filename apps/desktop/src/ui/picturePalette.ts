@@ -32,20 +32,22 @@ function hslToHex(h: number, s: number, l: number): string {
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
 
 /** The region's characteristic colour: the strongest hue family, weighted by colourfulness, averaged. */
-function dominant(pixels: Pixels, region: Region, vivid: boolean): [number, number, number] {
+function dominant(pixels: Pixels, regions: Region | readonly Region[], vivid: boolean): [number, number, number] {
   const { width, height, data } = pixels
   const bins = Array.from({ length: 13 }, () => ({ weight: 0, r: 0, g: 0, b: 0, n: 0 }))
-  const x0 = Math.floor(region[0] * width), x1 = Math.max(x0 + 1, Math.ceil(region[2] * width))
-  const y0 = Math.floor(region[1] * height), y1 = Math.max(y0 + 1, Math.ceil(region[3] * height))
-  for (let y = y0; y < Math.min(y1, height); y++) for (let x = x0; x < Math.min(x1, width); x++) {
-    const i = (y * width + x) * 4
-    const r = data[i]!, g = data[i + 1]!, b = data[i + 2]!
-    const [h, s, l] = rgbToHsl(r, g, b)
-    // Greys go in their own bin; colourful, mid-light pixels count most.
-    const bin = s < .12 ? bins[12]! : bins[Math.floor(h / 30) % 12]!
-    const presence = 1 - Math.abs(l - .5) * 1.6
-    const weight = Math.max(.02, vivid ? s * s * presence : (.25 + s) * presence)
-    bin.weight += weight; bin.r += r * weight; bin.g += g * weight; bin.b += b * weight; bin.n += 1
+  for (const region of (typeof regions[0] === 'number' ? [regions] : regions) as readonly Region[]) {
+    const x0 = Math.floor(region[0] * width), x1 = Math.max(x0 + 1, Math.ceil(region[2] * width))
+    const y0 = Math.floor(region[1] * height), y1 = Math.max(y0 + 1, Math.ceil(region[3] * height))
+    for (let y = y0; y < Math.min(y1, height); y++) for (let x = x0; x < Math.min(x1, width); x++) {
+      const i = (y * width + x) * 4
+      const r = data[i]!, g = data[i + 1]!, b = data[i + 2]!
+      const [h, s, l] = rgbToHsl(r, g, b)
+      // Greys go in their own bin; colourful, mid-light pixels count most.
+      const bin = s < .12 ? bins[12]! : bins[Math.floor(h / 30) % 12]!
+      const presence = 1 - Math.abs(l - .5) * 1.6
+      const weight = Math.max(.02, vivid ? s * s * presence : (.25 + s) * presence)
+      bin.weight += weight; bin.r += r * weight; bin.g += g * weight; bin.b += b * weight; bin.n += 1
+    }
   }
   const best = bins.reduce((top, bin) => bin.weight > top.weight ? bin : top)
   if (!best.weight) return [0, 0, .5]
@@ -62,6 +64,12 @@ export function picturePalette(pixels: Pixels): PicturePalette {
     accent: hslToHex(ah, as < .12 ? as : clamp(as, .5, .85), clamp(al, .52, .66)),
     base: hslToHex(bh, clamp(bs, 0, .3), .1),
   }
+}
+
+/** The ground behind a person's head: the main colour down both upper sides of a profile photo. */
+const BESIDE_THE_HEAD: readonly Region[] = [[0, 0, .2, .5], [.8, 0, 1, .5]]
+export function photoGround(pixels: Pixels): string {
+  return hslToHex(...dominant(pixels, BESIDE_THE_HEAD, false))
 }
 
 /** A stored palette, or null when any part is not a `#rrggbb` colour. */

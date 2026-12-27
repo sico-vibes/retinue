@@ -1,4 +1,4 @@
-// Every schedule that will wake a bot by itself, in one read-only list: the automations and the board tasks that
+// Every schedule that will wake a bot by itself, in one read-only list: the schedules and the board tasks that
 // repeat or run later. Each row says what the daemon recorded (next run, last outcome, whether it is running, paused
 // or off, the time limit it runs under) and links to the real run's conversation. Editing stays on the Schedules and
 // Tasks pages, where the unattended limits are set.
@@ -12,10 +12,10 @@ import { scheduledTasks } from './taskModel'
 import { everyWhileVisible } from './visiblePoll'
 import './scheduleOverview.css'
 
-type Row = { key: string; kind: 'Automation' | 'Task'; name: string; agent: string; when: string; next: string; state: 'running' | 'active' | 'paused' | 'off'; stateLabel: string; last: string | null; limit: string | null; sessionId: string | null }
+type Row = { key: string; kind: 'Schedule' | 'Task'; name: string; agent: string; when: string; next: string; state: 'running' | 'active' | 'paused' | 'off'; stateLabel: string; last: string | null; limit: string | null; sessionId: string | null }
 
 const OUTCOME: Record<TaskScheduleOutcome, string> = { started: 'Started', queued: 'Queued', skipped_late: 'Skipped (late)', skipped_paused: 'Skipped (paused)', skipped_overlap: 'Skipped (still running)', failed_to_start: 'Could not start', invalid_schedule: 'Invalid schedule' }
-const PAUSE_REASON: Record<string, string> = { user: 'Paused by you', auto_failures: 'Paused after repeated failures', needs_approval: 'Paused: needs your approval' }
+const PAUSE_REASON: Record<string, string> = { user: 'Paused by you', auto_failures: 'Paused after repeated failures', needs_approval: 'Paused: needs your approval', ended: 'Reached its end date', finished: 'Finished' }
 
 function minutes(secs: number | undefined | null) {
   if (!secs || secs <= 0) return null
@@ -32,7 +32,7 @@ export function scheduleRows(automations: readonly Automation[], tasks: readonly
     const state: Row['state'] = automation.running ? 'running' : automation.enabled ? 'active' : automation.pauseReason ? 'paused' : 'off'
     const last = automation.lastRun
     return {
-      key: `a-${automation.id}`, kind: 'Automation', name: automation.name, agent: name(automation.agentId), when: describeSchedule(automation.schedule),
+      key: `a-${automation.id}`, kind: 'Schedule', name: automation.name, agent: name(automation.agentId), when: describeSchedule(automation.schedule),
       next: automation.enabled ? describeNextRun(automation.nextRunAt, nowMs) : '',
       state, stateLabel: state === 'running' ? 'Running now' : state === 'active' ? 'On' : state === 'paused' ? PAUSE_REASON[automation.pauseReason ?? ''] ?? 'Paused' : 'Off',
       last: last ? `${RUN_STATUS_LABEL[last.status] ?? last.status}` : null, limit: minutes(automation.maxRuntimeSecs), sessionId: last?.sessionId ?? null,

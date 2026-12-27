@@ -7,6 +7,7 @@ import { SettingsRow } from './SettingsParts'
 import { Skeleton } from './Skeleton'
 import { isSkillRow, type SkillRow } from './skillsModel'
 import { useEntityNoun } from './vocabulary'
+import { Switch } from './parts'
 import './skills.css'
 
 export const SKILLS_SECTION_ID = 'skills'
@@ -64,7 +65,7 @@ export function BotSkillsGroup({ agentId, onOpenSkills }: { agentId: string; onO
         {skills.map((skill) => {
           const on = skillOnForBot(skill, agentId)
           return <SettingsRow key={skill.name} label={skill.name} hint={skill.description} detail={skill.enabled ? undefined : 'Off for every ' + noun}>
-            <button type="button" className={`toggle ${on ? 'on' : ''}`} role="switch" aria-label={`Let this ${noun} use ${skill.name}`} aria-checked={on} disabled={!skill.enabled || pending !== null} onClick={() => void toggle(skill)}><i /></button>
+            <Switch label={`Let this ${noun} use ${skill.name}`} checked={on} disabled={!skill.enabled || pending !== null} onSave={() => toggle(skill)} />
           </SettingsRow>
         })}
       </div>}

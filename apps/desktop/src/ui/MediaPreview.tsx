@@ -2,6 +2,7 @@ import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from 'rea
 import { createPortal } from 'react-dom'
 import { ImageLightbox } from './ImageLightbox'
 import { AlertCircle, FileText, ImageOff, LoaderCircle, Music2, Video, X } from 'lucide-react'
+import { useDialogAccessibility } from './dialogFocus'
 import { revealInExplorer } from '../tauri'
 import { formatSize, useMediaReply, useMediaScope, type MediaReply } from './mediaScope'
 
@@ -91,17 +92,16 @@ export function MediaPreview({ path, alt }: { path: string; alt?: string }) {
 
 /** One preview in a dialog over the window (Escape or the backdrop closes it, focus returns to where it was). */
 export function MediaDialog({ path, title, onClose }: { path: string; title: string; onClose: () => void }) {
-  const closeRef = useRef<HTMLButtonElement>(null)
+  const { ref, close } = useDialogAccessibility(onClose)
+  // Escape closes this alone, never the page or sheet behind it.
   useEffect(() => {
-    const before = document.activeElement as HTMLElement | null
-    requestAnimationFrame(() => closeRef.current?.focus())
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onClose() } }
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close() } }
     document.addEventListener('keydown', onKeyDown, true)
-    return () => { document.removeEventListener('keydown', onKeyDown, true); before?.focus?.() }
-  }, [onClose])
-  return createPortal(<div className="media-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
-    <section className="media-dialog" role="dialog" aria-modal="true" aria-label={title}>
-      <header><strong title={path}>{title}</strong><button ref={closeRef} type="button" className="icon-button" aria-label="Close preview" onClick={onClose}><X size={16} aria-hidden="true" /></button></header>
+    return () => document.removeEventListener('keydown', onKeyDown, true)
+  }, [close])
+  return createPortal(<div className="media-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) close() }}>
+    <section ref={ref} tabIndex={-1} className="media-dialog" role="dialog" aria-modal="true" aria-label={title}>
+      <header><strong title={path}>{title}</strong><button data-dialog-initial-focus type="button" className="icon-button" aria-label="Close preview" onClick={close}><X size={16} aria-hidden="true" /></button></header>
       <div className="media-dialog-body"><MediaPreview path={path} /></div>
     </section>
   </div>, document.body)

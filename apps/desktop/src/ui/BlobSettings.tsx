@@ -26,6 +26,7 @@ import { agentColorHex, previewHex } from './agentColor'
 import { labelizeEffort } from './effortLabels'
 import { preferredConcreteModel } from './modelPreferences'
 import { HiddenModelsNotice } from './HiddenModelsNotice'
+import { ModelsNeedUpdateNotice } from './ModelsNeedUpdateNotice'
 import { modelVisibilityLabel, modelsForPicker, useModelVisibility } from './modelVisibility'
 import { useEntityNoun } from './vocabulary'
 import { useAutosizeTextarea } from './useAutosize'
@@ -35,6 +36,7 @@ import { recentFolders, rememberFolder } from './folderRecents'
 import { useDetailsOpen } from './botPrefs'
 import { BotMemoryGroup } from './BotMemoryGroup'
 import { BotSkillsGroup } from './BotSkillsGroup'
+import { Switch } from './parts'
 
 const NOTIFICATION_LEVEL_HELP: Record<'all' | 'input' | 'muted', string> = {
   all: 'Tells you when it finishes, fails or needs you.',
@@ -46,8 +48,8 @@ const NOTIFICATION_LEVEL_HELP: Record<'all' | 'input' | 'muted', string> = {
 const APPROVAL_CHOICES: ReadonlyArray<{ value: ApprovalMode; name: string; sentence: string; Icon: LucideIcon }> = [
   { value: 'ask', name: 'Ask first', sentence: 'nothing changes until you approve each action', Icon: Hand },
   { value: 'accept_edits', name: 'Auto-accept edits', sentence: 'reading and editing project files go through; every command asks', Icon: FilePenLine },
-  { value: 'auto', name: 'Auto-approve', sentence: 'safe actions go through, risky ones still ask', Icon: ShieldCheck },
-  { value: 'bypass', name: 'Full access', sentence: 'actions run without asking; automations still use safe actions only', Icon: ShieldAlert },
+  { value: 'auto', name: 'Auto-approve', sentence: 'everything runs, except deleting, secret files, leaving the project, and pushing or publishing', Icon: ShieldCheck },
+  { value: 'bypass', name: 'Full access', sentence: 'actions run without asking; schedules work as on Auto-approve', Icon: ShieldAlert },
 ]
 
 export function BlobSettings({ draft, runtimes, projects = [], errors, execution, agentId, savedRuntimeId, sessionId, autoApprovals, sections, sessions, memoryEnabled, manager = false, locked = false, onOpenMemory, onOpenSkills, onDraftChange, onArchive, onExecutionGate }: {
@@ -320,6 +322,7 @@ export function BlobSettings({ draft, runtimes, projects = [], errors, execution
         ]} />
       </CapabilityField>}
       {picker.allHidden && <HiddenModelsNotice runtimeId={draft.runtimeId} />}
+      {catalog && <ModelsNeedUpdateNotice provider={provider} models={catalog.needsUpdate} onUpdated={() => void refreshCatalog()} />}
       {catalog && (!catalog.validated || catalog.fallback) && <p className="blob-help model-catalog-note">Suggested models, not checked with {providerLabel(provider)}.</p>}
       {custom && allowsCustomModelId(provider) && <div className="blob-form blob-form-tight">
         <label className="blob-field"><span>Custom model id <small id="custom-model-note">Not validated</small></span>
@@ -384,7 +387,7 @@ export function BlobSettings({ draft, runtimes, projects = [], errors, execution
     {show('notifications') && <EditGroup id="reply-style" title="Reply style">
       <div className="settings-row">
         <RowCopy label="Icons and emoji" hint={`Lets this ${noun} start table cells, list items and status words with a small icon or emoji, so a reply is easier to scan.`} />
-        <span className="settings-row-control"><button type="button" className={`toggle ${draft.replyIcons ? 'on' : ''}`} role="switch" aria-label="Icons and emoji in replies" aria-checked={!!draft.replyIcons} disabled={locked} onClick={() => onDraftChange({ ...draft, replyIcons: !draft.replyIcons })}><i /></button></span>
+        <span className="settings-row-control"><Switch label="Icons and emoji in replies" checked={!!draft.replyIcons} disabled={locked} onSave={(next) => onDraftChange({ ...draft, replyIcons: next })} /></span>
       </div>
     </EditGroup>}
 
@@ -596,6 +599,6 @@ function ComputerWorkplaceRow({ on, noun, onChange }: { on: boolean; noun: strin
   const where = computer.name ?? 'the computer on your server'
   return <div className="settings-row computer-workplace-row">
     <RowCopy label="Works on the computer" hint={`This ${noun} clones repositories, builds, runs projects and sets up routines on ${where}, and wakes it when a conversation starts. Commands still wait for your approval when it is set to ask.`} detail={computer.ready ? `New conversations work on ${where}.` : 'No computer is shared with employees right now, so this does nothing until you share one in Settings, Integrations, Computer.'} />
-    <span className="settings-row-control"><button type="button" className={`toggle ${on ? 'on' : ''}`} role="switch" aria-label="Works on the computer" aria-checked={on} onClick={() => onChange(!on)}><i /></button></span>
+    <span className="settings-row-control"><Switch label="Works on the computer" checked={on} onSave={(next) => onChange(next)} /></span>
   </div>
 }

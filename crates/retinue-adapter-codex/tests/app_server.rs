@@ -362,6 +362,7 @@ async fn exact_start_turn_resume_fields_and_replayed_usage_are_scoped() {
     let start = &rows[2]["params"];
     assert_eq!(start["cwd"], ".");
     assert_eq!(start["approvalPolicy"], "on-request");
+    assert_eq!(start["approvalsReviewer"], "user");
     assert_eq!(start["sandbox"], "workspace-write");
     assert_eq!(start["model"], "m1");
     assert_eq!(start["serviceTier"], "priority");
@@ -909,6 +910,26 @@ async fn idle_shutdown_waits_until_last_codex_session_closes() {
     let _ = std::fs::remove_dir_all(record.parent().unwrap());
 }
 
+/// 25 December 2026 (R1-02): after a sign-in to another account, a Codex that no
+/// conversation is using must not serve the next one with the old account.
+#[tokio::test]
+async fn a_codex_nobody_is_using_can_be_ended_at_once_and_a_used_one_stays() {
+    let (runtime, record) = setup(None);
+    let adapter = CodexAdapter::default();
+    let cwd = runtime.cwd.clone().unwrap();
+    let (tx, _rx) = tokio::sync::mpsc::channel(8);
+    let handle = adapter.new_session(&runtime, new_request("idle-now", cwd.clone(), opts()), tx).await.unwrap();
+    let pid: u32 = std::fs::read_to_string(record.with_extension("pid")).unwrap().parse().unwrap();
+    let child = ProcessSignal::open(pid).expect("shared fake child process handle");
+    adapter.close_idle_processes().await;
+    assert!(!child.wait_signaled(IDLE_KEEPALIVE_WAIT).await, "a conversation is still open on it");
+    adapter.close_session(&handle).await.unwrap();
+    adapter.close_idle_processes().await;
+    assert!(child.wait_signaled(PROCESS_EXIT_TIMEOUT).await, "it ends without waiting for the idle time");
+    let _ = std::fs::remove_dir_all(cwd);
+    let _ = std::fs::remove_dir_all(record.parent().unwrap());
+}
+
 #[tokio::test]
 async fn idle_join_race_never_kills_a_new_codex_attachment() {
     let (runtime, record) = setup(None);
@@ -1023,11 +1044,13 @@ async fn crash_notifies_all_sessions_and_next_prompt_restarts_with_resume() {
     prompt_a.await.unwrap().unwrap();
     prompt_b.await.unwrap().unwrap();
     async fn has_failed_usage_before_error(rx: &mut tokio::sync::mpsc::Receiver<AgentEvent>) -> bool {
+        const CRASH: &str = "Codex process exited unexpectedly (exit code 23)";
+        assert_eq!(retinue_agent_core::recovery::provider_recovery(&json!({"message":CRASH})), Some(retinue_agent_core::RecoveryHintKind::Overloaded), "a crash is tried again");
         let mut unreported = false;
         loop {
             match tokio::time::timeout(Duration::from_secs(3), rx.recv()).await.unwrap() {
                 Some(AgentEvent::UsageReport { report, .. }) => unreported = report.usage_status == "unreported",
-                Some(AgentEvent::Error { .. }) => return unreported,
+                Some(AgentEvent::Error { message }) => { assert_eq!(message, CRASH); return unreported; }
                 Some(_) => {}
                 None => panic!("crashed session event channel closed"),
             }
@@ -1503,5 +1526,106 @@ async fn liveness_uses_the_free_thread_list_and_finds_a_wedged_or_dead_server() 
         }
     }).await;
     assert!(dead.is_ok(), "the dead app-server is found without a turn");
+    let _ = std::fs::remove_dir_all(record.parent().unwrap());
+}
+
+/// 23 December 2026: a command goes on after `turn/interrupt`, so Stop ends the ones
+/// this turn started, and only those.
+#[tokio::test]
+async fn stop_ends_the_running_commands_of_its_own_turn() {
+    let (runtime, record) = setup(Some("background-command"));
+    let adapter = std::sync::Arc::new(CodexAdapter::with_idle_shutdown(Duration::from_millis(40)));
+    let cwd = runtime.cwd.clone().unwrap();
+    let (tx, mut rx) = tokio::sync::mpsc::channel(32);
+    let handle = adapter.new_session(&runtime, new_request("background", cwd.clone(), opts()), tx).await.unwrap();
+    assert!(adapter.holds_background_work(&handle.session_id).await, "a live terminal is work the process owes");
+    let command = |id: &str, title: Option<&str>| BackgroundTask { id: id.into(), kind: BackgroundTaskKind::Command, title: title.map(str::to_owned) };
+    assert_eq!(adapter.background_tasks(&handle.session_id).await, Some(vec![command("p-earlier-turn", None), command("p-live", Some("npm run dev"))]));
+    assert!(adapter.stop_background_task(&handle.session_id, "p-gone").await.is_err(), "Codex says it stopped nothing");
+    start_prompt(adapter.clone(), handle.clone(), "background-turn", "start it").await.unwrap().unwrap();
+    let mut started = 0;
+    while started < 2 {
+        if let AgentEvent::ToolStarted { .. } = tokio::time::timeout(TURN_EVENT_TIMEOUT, rx.recv()).await.unwrap().unwrap() { started += 1; }
+    }
+    adapter.cancel(&handle).await.unwrap();
+    let ended = || log(&record).iter().filter(|row| row["method"] == "thread/backgroundTerminals/terminate" && row["params"]["processId"] != "p-gone").map(|row| row["params"]["processId"].clone()).collect::<Vec<_>>();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while ended().is_empty() && tokio::time::Instant::now() < deadline { tokio::time::sleep(Duration::from_millis(20)).await; }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(ended(), vec![json!("p-live")], "not the finished one, nor an earlier turn's server that this turn looked at");
+    adapter.stop_background_task(&handle.session_id, "p-earlier-turn").await.unwrap();
+    assert_eq!(ended(), vec![json!("p-live"), json!("p-earlier-turn")], "the owner can end that one by itself");
+    adapter.close_session(&handle).await.unwrap();
+    adapter.shutdown().await;
+    let _ = std::fs::remove_dir_all(cwd);
+    let _ = std::fs::remove_dir_all(record.parent().unwrap());
+}
+
+/// 25 December 2026: a request for more access takes the access itself as its answer. A
+/// plain decision was read as "nothing", whatever the owner chose.
+#[tokio::test]
+async fn an_allowed_access_request_is_answered_with_the_access() {
+    let (runtime, record) = setup(Some("approvals"));
+    let adapter = std::sync::Arc::new(CodexAdapter::with_idle_shutdown(Duration::from_millis(40)));
+    let cwd = runtime.cwd.clone().unwrap();
+    let (tx, mut rx) = tokio::sync::mpsc::channel(32);
+    let handle = adapter.new_session(&runtime, new_request("access", cwd.clone(), opts()), tx).await.unwrap();
+    start_prompt(adapter.clone(), handle.clone(), "access-turn", "start it").await.unwrap().unwrap();
+    let mut asked = Vec::new();
+    while asked.len() < 3 {
+        if let AgentEvent::PermissionRequested { provider_request_id, title, .. } = tokio::time::timeout(TURN_EVENT_TIMEOUT, rx.recv()).await.unwrap().unwrap() { asked.push((provider_request_id, title)); }
+    }
+    assert_eq!(asked.iter().map(|(_, title)| title.as_str()).collect::<Vec<_>>(), ["Give Codex more access?", "Give Codex more access?", "Allow Codex to run a command?"]);
+    for ((id, _), choice) in asked.iter().zip(["allow_once", "deny", "allow_once"]) { adapter.reply_permission(id, choice).await.unwrap(); }
+    let answers = || log(&record).into_iter().filter(|row| row["result"].is_object()).map(|row| (row["id"].clone(), row["result"].clone())).collect::<Vec<_>>();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while answers().len() < 3 && tokio::time::Instant::now() < deadline { tokio::time::sleep(Duration::from_millis(20)).await; }
+    assert_eq!(answers(), [
+        (json!(901), json!({"permissions":{"network":{"enabled":true},"fileSystem":{"write":["/opt/cache"]}},"scope":"turn"})),
+        (json!(902), json!({"permissions":{},"scope":"turn"})),
+        (json!(903), json!({"decision":"accept"})),
+    ]);
+    adapter.close_session(&handle).await.unwrap();
+    adapter.shutdown().await;
+    let _ = std::fs::remove_dir_all(cwd);
+    let _ = std::fs::remove_dir_all(record.parent().unwrap());
+}
+
+/// 25 December 2026: Codex waited for ever on a request Retinue has no answer for, and one
+/// that carried the id of a waiting call was taken for its answer.
+#[tokio::test]
+async fn a_request_retinue_cannot_answer_is_refused() {
+    let (runtime, record) = setup(Some("unanswerable"));
+    let adapter = std::sync::Arc::new(CodexAdapter::with_idle_shutdown(Duration::from_millis(40)));
+    let cwd = runtime.cwd.clone().unwrap();
+    let (tx, mut rx) = tokio::sync::mpsc::channel(32);
+    let handle = adapter.new_session(&runtime, new_request("refused", cwd.clone(), opts()), tx).await.unwrap();
+    start_prompt(adapter.clone(), handle.clone(), "refused-turn", "start it").await.unwrap().unwrap();
+    loop {
+        match tokio::time::timeout(TURN_EVENT_TIMEOUT, rx.recv()).await.unwrap().unwrap() {
+            AgentEvent::TurnCompleted => break,
+            AgentEvent::PermissionRequested { .. } | AgentEvent::QuestionRequested { .. } => panic!("there is nobody to ask"),
+            _ => {}
+        }
+    }
+    // The server may be in the middle of a line.
+    let rows = || std::fs::read_to_string(&record).unwrap_or_default().lines().filter_map(|line| serde_json::from_str(line).ok()).collect::<Vec<Value>>();
+    let refused = || rows().iter().filter(|row| row["error"]["code"] == -32601).map(|row| row["id"].clone()).collect::<Vec<_>>();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while refused().len() < 4 && tokio::time::Instant::now() < deadline { tokio::time::sleep(Duration::from_millis(20)).await; }
+    let turn_start = rows().iter().find(|row| row["method"] == "turn/start").unwrap()["id"].clone();
+    assert_eq!(refused(), vec![turn_start, json!(911), json!(912), json!(913)]);
+    adapter.close_session(&handle).await.unwrap();
+    adapter.shutdown().await;
+    let _ = std::fs::remove_dir_all(cwd);
+    let _ = std::fs::remove_dir_all(record.parent().unwrap());
+}
+
+#[tokio::test]
+async fn a_codex_that_cannot_start_says_why() {
+    let (runtime, record) = setup(Some("cannot-start"));
+    let (tx, _rx) = tokio::sync::mpsc::channel(8);
+    let error = CodexAdapter::default().new_session(&runtime, new_request("broken", runtime.cwd.clone().unwrap(), opts()), tx).await.unwrap_err();
+    assert_eq!(error.to_string(), "provider process unavailable: Codex app-server exited: invalid value for `model`");
     let _ = std::fs::remove_dir_all(record.parent().unwrap());
 }

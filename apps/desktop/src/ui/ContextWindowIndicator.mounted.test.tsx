@@ -2,7 +2,8 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ContextWindowIndicator } from './ContextWindowIndicator'
+import type { ContextCategory } from '../types'
+import { ContextWindowIndicator, contextParts } from './ContextWindowIndicator'
 
 const mounted: Array<{ root: Root; host: HTMLDivElement }> = []
 function mount(used?: number | null, size?: number | null, contextEstimated = false) {
@@ -138,5 +139,24 @@ describe('context popover plan limits', () => {
     await act(async () => { host.querySelector<HTMLButtonElement>('button')!.click() })
     expect(host.querySelector('.context-popover-section')).toBeNull()
     expect(host.textContent).not.toContain('See usage details')
+  })
+
+  it('shows what fills the window, by name, with the small parts together', async () => {
+    const used = (name: string, tokens: number): ContextCategory => ({ name, kind: 'used', tokens })
+    const categories: ContextCategory[] = [used('System prompt', 4_000), used('System tools', 16_000), used('MCP tools', 9_000), used('Memory files', 1_000), used('Skills', 2_000), used('Messages', 48_000), { name: 'Free space', kind: 'free', tokens: 80_000 }, { name: 'Autocompact buffer', kind: 'buffer', tokens: 40_000 }]
+    const parts = contextParts(categories, 80_000, 200_000)!
+    expect(parts.map((part) => [part.name, part.tokens, part.slot])).toEqual([
+      ['System prompt', 4_000, '1'], ['System tools', 16_000, '2'], ['MCP tools', 9_000, '3'], ['Messages', 48_000, '4'], ['Other', 3_000, 'other'], ['Kept for compaction', 40_000, 'buffer'],
+    ])
+    // A list that does not add up to the use belongs to another measurement.
+    expect(contextParts(categories, 150_000, 200_000)).toBeNull()
+    expect(contextParts([], 10, 100)).toBeNull()
+    const host = document.createElement('div'); document.body.append(host)
+    const root = createRoot(host); mounted.push({ root, host })
+    act(() => root.render(<ContextWindowIndicator used={80_000} size={200_000} categories={categories} />))
+    await act(async () => { host.querySelector<HTMLButtonElement>('button')!.click() })
+    const rows = [...host.querySelectorAll('.context-parts li')].map((row) => row.textContent)
+    expect(rows).toContain('Messages48k')
+    expect(host.querySelectorAll('.context-parts-bar b')).toHaveLength(6)
   })
 })

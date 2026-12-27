@@ -1,5 +1,9 @@
-import { useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
-import { Table2 } from 'lucide-react'
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { createPortal } from 'react-dom'
+import { Check, Copy, Maximize2, Table2, X } from 'lucide-react'
+import { chartPng } from './chartPicture'
+import { useDialogAccessibility, useDialogEntered } from './dialogFocus'
+import { toast } from './parts/toast'
 import { formatNumber, niceTicks, type ChartSpec } from './richData'
 import './richBlocks.css'
 
@@ -29,11 +33,21 @@ function barPath(x: number, base: number, tip: number, width: number, horizontal
  * A declarative chart drawn as plain SVG from validated data. Hover or focus any category for every series' value;
  * "Data" shows the same numbers as a table, so nothing depends on seeing colour or using a pointer.
  */
-export function RichChart({ spec, label, embedded = false }: { spec: ChartSpec; label: string; embedded?: boolean }) {
+export function RichChart({ spec, label, embedded = false, onClose }: { spec: ChartSpec; label: string; embedded?: boolean; /** Drawn large in its own dialog; closes it. */ onClose?: () => void }) {
   const id = useId()
   const wrapper = useRef<HTMLDivElement | null>(null)
   const [active, setActive] = useState<number | null>(null)
   const [data, setData] = useState(false)
+  const [large, setLarge] = useState(false)
+  const [copied, setCopied] = useState(false)
+  useEffect(() => { if (!copied) return; const timer = setTimeout(() => setCopied(false), 1800); return () => clearTimeout(timer) }, [copied])
+  const copyPicture = () => {
+    const svg = wrapper.current?.querySelector('svg')
+    if (!svg) return
+    // The item takes the promise, so the write still counts as part of this press while the picture is drawn.
+    void Promise.resolve().then(() => navigator.clipboard.write([new ClipboardItem({ 'image/png': chartPng(svg, { title: spec.title, series: spec.series.map((series) => series.name) }) })]))
+      .then(() => setCopied(true), () => toast('This chart could not be copied as a picture.', { tone: 'danger' }))
+  }
   const horizontal = spec.kind === 'bar' && spec.categories.length > 12
   const shown = horizontal ? Math.min(spec.categories.length, ROW_LIMIT) : spec.categories.length
   const multi = spec.series.length > 1
@@ -95,8 +109,13 @@ export function RichChart({ spec, label, embedded = false }: { spec: ChartSpec; 
   return <figure className={`rich-block rich-chart${embedded ? ' embedded' : ''}`} aria-label={label}>
     {!embedded && <header className="rich-head">
       <div className="rich-title">{spec.title ? <strong>{spec.title}</strong> : <span>Chart</span>}<small>{spec.categories.length} {spec.categories.length === 1 ? 'category' : 'categories'}{spec.truncated ? ' (first 200)' : ''}</small></div>
-      <div className="rich-tools"><button type="button" className="rich-tool" aria-pressed={data} onClick={() => setData((value) => !value)}><Table2 size={13} aria-hidden="true" />{data ? 'Chart' : 'Data'}</button></div>
+      <div className="rich-tools"><button type="button" className="rich-tool" aria-pressed={data} onClick={() => setData((value) => !value)}><Table2 size={13} aria-hidden="true" />{data ? 'Chart' : 'Data'}</button>
+        {!data && <button type="button" className="rich-tool" onClick={copyPicture}>{copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}{copied ? 'Copied' : 'Copy picture'}</button>}
+        {onClose
+          ? <button type="button" className="rich-tool icon" data-dialog-initial-focus aria-label="Close chart" title="Close" onClick={onClose}><X size={14} aria-hidden="true" /></button>
+          : <button type="button" className="rich-tool icon" aria-label="Open the chart large" title="Open large" onClick={() => setLarge(true)}><Maximize2 size={13} aria-hidden="true" /></button>}</div>
     </header>}
+    {large && <ChartDialog spec={spec} label={label} onClose={() => setLarge(false)} />}
     {multi && <ul className="rich-legend" aria-label="Series">{spec.series.map((series, index) => <li key={index}><i className={`rich-key s${index + 1} ${spec.kind}`} aria-hidden="true" />{series.name}</li>)}</ul>}
     {data && !embedded ? <div className="rich-scroll" tabIndex={0} role="region" aria-label={`${label}, data`}><table>
       <thead><tr><th scope="col">{spec.title ?? 'Category'}</th>{spec.series.map((series, index) => <th key={index} scope="col" className="rich-num">{series.name}</th>)}</tr></thead>
@@ -155,4 +174,13 @@ export function RichChart({ spec, label, embedded = false }: { spec: ChartSpec; 
     {spec.truncated && <p className="rich-note">Only the first 200 categories are drawn.</p>}
     {horizontal && spec.categories.length > ROW_LIMIT && <p className="rich-note">Showing the first {ROW_LIMIT} of {spec.categories.length} bars. The table view lists every row.</p>}
   </figure>
+}
+
+/** The same chart over the window, as wide as it allows. */
+function ChartDialog({ spec, label, onClose }: { spec: ChartSpec; label: string; onClose: () => void }) {
+  const { ref, close } = useDialogAccessibility(onClose)
+  const entered = useDialogEntered()
+  return createPortal(<div className={`sheet-backdrop blob-dialog-backdrop${entered ? ' is-entered' : ''}`} onMouseDown={(event) => { if (event.target === event.currentTarget) close() }}>
+    <section ref={ref} tabIndex={-1} className="chart-dialog" role="dialog" aria-modal="true" aria-label={`${label}, large`}><RichChart spec={spec} label={label} onClose={close} /></section>
+  </div>, document.body)
 }

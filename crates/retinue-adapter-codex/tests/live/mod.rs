@@ -1,7 +1,8 @@
 //! FIX39 P11 — Codex reliability suite: gated live runs against the real
 //! `codex` CLI, and offline replay of the transcripts they record.
 //!
-//! The live tests run only when `RETINUE_LIVE_TESTS=1`. They point the real
+//! The live tests are ignored unless asked for:
+//! `RETINUE_LIVE_TESTS=1 cargo test -- --ignored`. They point the real
 //! adapter at `codex-cli-recorder`, which proxies the installed `codex` CLI
 //! (normal installed sign-in, read-only) and writes a sanitised wire transcript
 //! to `tests/live/fixtures/`. The offline tests replay each recorded transcript
@@ -37,8 +38,10 @@ fn fixtures_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/live/fixtures")
 }
 
-fn live_enabled() -> bool {
-    std::env::var("RETINUE_LIVE_TESTS").as_deref() == Ok("1")
+/// Each live test spends a real turn, so `--ignored` alone is not enough. It
+/// fails without the variable instead of passing without having run.
+fn require_live() {
+    assert_eq!(std::env::var("RETINUE_LIVE_TESTS").as_deref(), Ok("1"), "set RETINUE_LIVE_TESTS=1 to run the live suite");
 }
 
 /// The installed CLI: its resolved path (npm installs a `.cmd` shim on Windows,
@@ -49,6 +52,7 @@ struct Live {
 }
 
 fn resolve_cli(name: &str) -> Option<PathBuf> {
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut candidates = vec![PathBuf::from(name)];
     #[cfg(windows)]
     if let Ok(output) = Command::new("where.exe").arg(name).output() {
@@ -367,11 +371,9 @@ async fn codex_replays_recorded_live_transcripts() {
 }
 
 #[tokio::test]
+#[ignore = "runs the real, signed-in CLI: RETINUE_LIVE_TESTS=1 cargo test -- --ignored"]
 async fn codex_live_records_a_two_turn_transcript() {
-    if !live_enabled() {
-        eprintln!("skipping live codex run: set RETINUE_LIVE_TESTS=1 to run it");
-        return;
-    }
+    require_live();
     let Some(live) = detect_cli() else {
         eprintln!("skipping live codex run: the codex CLI is not installed");
         return;
@@ -394,11 +396,9 @@ async fn codex_live_records_a_two_turn_transcript() {
 }
 
 #[tokio::test]
+#[ignore = "runs the real, signed-in CLI: RETINUE_LIVE_TESTS=1 cargo test -- --ignored"]
 async fn codex_live_steer_is_accepted_or_cleanly_reported() {
-    if !live_enabled() {
-        eprintln!("skipping live codex steer run: set RETINUE_LIVE_TESTS=1");
-        return;
-    }
+    require_live();
     let Some(live) = detect_cli() else {
         eprintln!("skipping live codex steer run: the codex CLI is not installed");
         return;

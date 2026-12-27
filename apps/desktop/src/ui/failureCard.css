@@ -1,0 +1,10 @@
+/* The failed-turn card (22 December 2026): one flat tint and a hairline in the status colour, one filled way out at the
+   bottom right. The parts inside it (head, code, hint) are still drawn by tone.css. */
+article.turn-error-card.turn-error-card { max-width: min(var(--col-text, 680px), 100%); margin: 12px 0 0; padding: 12px 16px 16px; grid-template-columns: auto minmax(0, 1fr); border: 1px solid color-mix(in srgb, var(--tone) 24%, transparent); background: color-mix(in srgb, var(--tone) 6%, var(--surface-raised)); box-shadow: none; }
+.turn-error-card > .turn-error-main { gap: 8px; }
+.turn-error-main > .turn-error-head { flex-wrap: wrap; }
+.turn-error-main > .turn-error-head strong { font-size: var(--fs-md); }
+.turn-error-main > p + .turn-error-next { margin-top: -4px; }
+.turn-error-more { width: 28px; height: 28px; margin-inline-end: -4px; }
+.turn-error-actions { margin-top: 4px; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; }
+.turn-error-card .card-menu-note.turn-error-code { white-space: normal; }

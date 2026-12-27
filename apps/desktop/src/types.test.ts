@@ -66,6 +66,13 @@ describe('daemon event reconciliation', () => {
     expect(JSON.stringify(next.quotas)).not.toMatch(/accountId|credits|upsell/i)
   })
 
+  it('keeps the other accounts of a coding agent when one of them reports', () => {
+    const row = (accountId: string | null, usedPercent: number) => ({ provider: 'claude', accountId, snapshot: { limits: [{ primary: { usedPercent } }] } })
+    const next = applyEvent({ ...base(), quotas: [row(null, 10), row('work', 20)] }, event('quota.updated', 5, { provider: 'claude', quota: row('work', 55) }))
+    expect(next.quotas).toEqual([row(null, 10), row('work', 55)])
+    expect(applyEvent(next, event('quota.updated', 6, { provider: 'claude', quota: row(null, 30) })).quotas).toEqual([row('work', 55), row(null, 30)])
+  })
+
   it('updates session context only with provider-reported fields and keeps missing fields unknown', () => {
     const unknown = applyEvent(base(), event('session.context.updated', 5, { sessionId: 's-a', contextUsed: 413000, contextSize: null }))
     expect(unknown.sessions?.[0]).toMatchObject({ contextUsed: 413000 })
@@ -74,6 +81,20 @@ describe('daemon event reconciliation', () => {
     expect(known.sessions?.[0]).toMatchObject({ contextUsed: 413000, contextSize: 828000 })
     const reset = applyEvent(known, event('session.context.reset', 7, { sessionId:'s-a' }))
     expect(reset.sessions?.[0]).toMatchObject({ contextUsed:null, contextSize:null })
+  })
+
+  it('keeps what fills the window with its own measurement only', () => {
+    const contextCategories = [{ name: 'Messages', kind: 'used', tokens: 900 }]
+    const known = applyEvent(base(), event('session.context.updated', 5, { sessionId: 's-a', contextUsed: 900, contextSize: 1000, contextCategories }))
+    expect(known.sessions?.[0].contextCategories).toEqual(contextCategories)
+    expect(applyEvent(known, event('session.context.updated', 6, { sessionId: 's-a', contextUsed: 950, contextSize: 1000 })).sessions?.[0].contextCategories).toBeNull()
+  })
+
+  it('takes the whole list of one conversation\'s background work, and drops it when it is empty', () => {
+    const work = { id: 'b1', kind: 'command' as const, title: 'npm run dev', startedAt: '2026-12-25T10:00:00Z' }
+    const some = applyEvent({ ...base(), background: { other: [work] } }, event('session.background.changed', 5, { sessionId: 's-a', tasks: [work] }))
+    expect(some.background).toEqual({ other: [work], 's-a': [work] })
+    expect(applyEvent(some, event('session.background.changed', 6, { sessionId: 's-a', tasks: [] })).background).toEqual({ other: [work] })
   })
 
   it('keeps the prompt queue per session from queue.changed and ignores malformed items', () => {

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { Check, CornerUpLeft, Copy, RotateCcw, SmilePlus, SquarePen, X } from 'lucide-react'
+import { Check, CornerUpLeft, Copy, GitBranch, RotateCcw, SmilePlus, SquarePen, X } from 'lucide-react'
 import { createPortal } from 'react-dom'
 
 export const MESSAGE_REACTIONS = [
@@ -178,7 +178,7 @@ export function ReplyContextStrip({ target, compact = false, available = true, o
   </div>
 }
 
-export function MessageContextMenu({ position, canRetry, onRetry, onEdit, onClose }: { position: { x: number; y: number }; canRetry: boolean; onRetry: () => void; onEdit: () => void; onClose: (restoreFocus?: boolean) => void }) {
+export function MessageContextMenu({ position, canRetry, onRetry, onEdit, onBranch, onClose }: { position: { x: number; y: number }; canRetry: boolean; onRetry: () => void; onEdit: () => void; /** Absent for the first message, which has nothing before it to keep. */ onBranch?: () => void; onClose: (restoreFocus?: boolean) => void }) {
   const rootRef = useRef<HTMLDivElement>(null)
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([])
   const closeRef = useRef(onClose)
@@ -203,9 +203,10 @@ export function MessageContextMenu({ position, canRetry, onRetry, onEdit, onClos
     itemRefs.current[next]?.focus()
   }
   const left = Math.max(8, Math.min(position.x, window.innerWidth - 208))
-  const top = Math.max(8, Math.min(position.y, window.innerHeight - 96))
+  const top = Math.max(8, Math.min(position.y, window.innerHeight - (onBranch ? 130 : 96)))
   return <div ref={rootRef} className="menu-surface message-context-menu" role="menu" aria-label="Message options" style={{ left, top }} onKeyDown={moveFocus}>
     <button ref={(node) => { itemRefs.current[0] = node }} type="button" role="menuitem" tabIndex={canRetry ? 0 : -1} className="menu-item" disabled={!canRetry} onClick={() => { onClose(false); onRetry() }}><RotateCcw size={14} aria-hidden="true" />Retry as a new prompt</button>
     <button ref={(node) => { itemRefs.current[1] = node }} type="button" role="menuitem" tabIndex={canRetry ? -1 : 0} className="menu-item" onClick={() => { onClose(false); onEdit() }}><SquarePen size={14} aria-hidden="true" />Edit as a new draft</button>
+    {onBranch && <button ref={(node) => { itemRefs.current[2] = node }} type="button" role="menuitem" tabIndex={-1} className="menu-item" title="Opens a new conversation with everything before this message. This one stays as it is." onClick={() => { onClose(false); onBranch() }}><GitBranch size={14} aria-hidden="true" />Start again from here</button>}
   </div>
 }

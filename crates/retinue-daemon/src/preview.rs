@@ -376,6 +376,13 @@ async fn netstat(protocol: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+/// Whether any process was started by this one. `None` when the table cannot be read.
+#[cfg(windows)]
+pub(crate) fn has_child_process(parent: u32) -> Option<bool> {
+    let table = process_table();
+    (!table.is_empty()).then(|| table.values().any(|row| row.parent == parent))
+}
+
 /// Every process's parent and image name. A failure answers an empty table, and
 /// then nothing is attributed: a listener is never guessed at.
 #[cfg(windows)]

@@ -36,7 +36,7 @@ pub fn strip_utf8_bom(bytes: &[u8]) -> &[u8] {
 
 // Phase 5: who is signed in, read from the CLIs' own account output.
 mod account;
-pub use account::{from_claude_status, from_codex_account_read, from_opencode_auth_list, read as read_account, AccountInfo};
+pub use account::{claude_signed_in, from_claude_status, from_codex_account_read, from_opencode_auth_list, read as read_account, AccountInfo};
 
 /// Sign-in probe budget for Claude and Codex.
 const SIGN_IN_TIMEOUT_SECS: u64 = 5;
@@ -517,6 +517,11 @@ pub async fn version_of(executable: &Path, args: &[String]) -> Option<String> {
     safe_version(&bounded_output(executable, &argv, &SpawnCounter::detached()).await.ok()?)
 }
 
+/// Whether an executable starts here and ends well when asked for its version.
+pub async fn answers_version(executable: &Path) -> bool {
+    bounded_output(executable, &["--version"], &SpawnCounter::detached()).await.is_ok()
+}
+
 /// One provider's probes, public so the account tests can drive a fake CLI
 /// through the exact discovery path. It never reads or writes a cache.
 pub async fn discover_one(id: &str, resolved: Option<ResolvedCommand>, environment: &[(String, String)]) -> Option<DiscoveredRuntime> {
@@ -686,7 +691,14 @@ async fn auth_status(provider: &str, exe: &Path, args: &[String], version: Optio
         "codex" => av.extend(["login", "status"]),
         _ => return SignIn::new(AuthState::Unknown, BTreeMap::new(), None),
     };
-    let out = match safe_status_output(exe, &av, spawns).await {
+    let answer = if provider == "claude" {
+        let (exe, av, spawns) = (exe.to_owned(), av.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>(), spawns.clone());
+        finish_claude_check(Duration::from_secs(SIGN_IN_TIMEOUT_SECS), async move {
+            let av = av.iter().map(String::as_str).collect::<Vec<_>>();
+            safe_status_output_within(&exe, &av, CLAUDE_CHECK_LIMIT, &spawns).await
+        }).await.unwrap_or(Err("Sign-in check timed out."))
+    } else { safe_status_output(exe, &av, spawns).await };
+    let out = match answer {
         Ok((_, text)) => text,
         Err(error) => return SignIn::new(AuthState::Unknown, BTreeMap::new(), Some(error)),
     };
@@ -1187,6 +1199,29 @@ fn opencode_plain_model_listing_names_a_gateway(output: &str) -> bool {
         line.trim().split_once('/').is_some_and(|(provider, model)| !model.is_empty() && safe_gateway_name(provider).is_some())
     })
 }
+/// The keys to take away when a named Claude account is asked about, as for a
+/// conversation on that account (`ExecOptions::spawn_env` in the agent core):
+/// Claude Code prefers a key from this computer's environment over the account.
+pub(crate) fn inherited_credentials(environment: &[(String, String)]) -> &'static [&'static str] {
+    if environment.iter().any(|(name, _)| name == "CLAUDE_CONFIG_DIR") { &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"] } else { &[] }
+}
+
+/// `claude auth status` can renew the sign-in, and the token it renews with works
+/// once: stopping it halfway can sign the owner out. So it always runs to its
+/// end, one at a time; only the waiting has a limit.
+const CLAUDE_CHECK_LIMIT: Duration = Duration::from_secs(60);
+pub(crate) async fn finish_claude_check<T: Send + 'static>(wait: Duration, check: impl std::future::Future<Output = T> + Send + 'static) -> Option<T> {
+    static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let (done, answer) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        let _turn = ONE_AT_A_TIME.lock().await;
+        // Whoever asked has stopped waiting: there is no reason to start.
+        if done.is_closed() { return; }
+        let _ = done.send(check.await);
+    });
+    timeout(wait, answer).await.ok()?.ok()
+}
+
 async fn safe_status_output(exe: &Path, args: &[&str], spawns: &SpawnCounter) -> Result<(bool, String), &'static str> {
     safe_status_output_within(exe, args, Duration::from_secs(SIGN_IN_TIMEOUT_SECS), spawns).await
 }
@@ -1231,6 +1266,16 @@ mod tests {
             let args = acp_server_args(row.provider, &[]);
             assert!(!args.is_empty() && args.iter().map(String::as_str).eq(row.args.iter().copied()), "{}", row.provider);
         }
+    }
+
+    #[tokio::test]
+    async fn a_slow_claude_sign_in_check_is_left_to_finish() {
+        let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let seen = finished.clone();
+        let answer = finish_claude_check(Duration::from_millis(20), async move { tokio::time::sleep(Duration::from_millis(120)).await; seen.store(true, std::sync::atomic::Ordering::SeqCst); }).await;
+        assert!(answer.is_none(), "nobody waits longer than the limit");
+        assert_eq!(finish_claude_check(Duration::from_secs(5), async { 7 }).await, Some(7), "the next one waits its turn");
+        assert!(finished.load(std::sync::atomic::Ordering::SeqCst), "and the first one ran to its end");
     }
 
     #[test]

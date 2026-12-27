@@ -1,12 +1,12 @@
-// The "when" controls shared by automations and tasks: a repeat preset (or a one-time date), its detail inputs, the time zone
+// The "when" controls shared by schedules and tasks: a repeat preset (or a one-time date), its detail inputs, the time zone
 // and the next few run times as the daemon computes them. The caller owns the draft and decides which presets it offers.
 import { useEffect, useState } from 'react'
 import { rpcFailure } from '../executionContract'
 import { Select } from './Select'
-import { WEEKDAYS, type DaemonSchedule, type ScheduleDraft, type SchedulePreset } from './automationSchedule'
+import { WEEKDAYS, describeSchedule, localTimeZone, scheduleCode, type DaemonSchedule, type ScheduleDraft, type SchedulePreset } from './automationSchedule'
 import './schedules.css'
 
-const PRESET_LABELS: Record<SchedulePreset, string> = { daily: 'Every day', weekdays: 'Weekdays', weekly: 'Every week', hours: 'Every few hours', once: 'Once', custom: 'Custom (cron)' }
+const PRESET_LABELS: Record<SchedulePreset, string> = { daily: 'Every day', weekdays: 'Weekdays', weekly: 'Every week', hours: 'Every few hours', once: 'Once', custom: 'Custom' }
 
 export function ScheduleWhen({ draft, onChange, schedule, onPreview, presets }: {
   draft: ScheduleDraft
@@ -37,9 +37,10 @@ export function ScheduleWhen({ draft, onChange, schedule, onPreview, presets }: 
       {draft.preset === 'weekly' && <Select ariaLabel="Day" variant="field" value={String(draft.weekday)} onChange={(value) => onChange({ weekday: Number(value) })} options={WEEKDAYS.map((label, index) => ({ value: String(index), label }))} />}
       {draft.preset === 'hours' && <Select ariaLabel="Hours between runs" variant="field" value={String(draft.everyHours)} onChange={(value) => onChange({ everyHours: Number(value) })} options={[1, 2, 3, 4, 6, 8, 12].map((n) => ({ value: String(n), label: n === 1 ? 'Every hour' : `Every ${n} hours` }))} />}
       {draft.preset === 'once' && <input type="datetime-local" aria-label="Date and time" value={draft.onceAt} onChange={(event) => onChange({ onceAt: event.target.value })} />}
-      {draft.preset === 'custom' && <input aria-label="Cron expression" value={draft.cron} placeholder="m h dom mon dow" onChange={(event) => onChange({ cron: event.target.value })} />}
+      {draft.preset === 'custom' && <input className="schedule-rule" aria-label="Custom times" aria-describedby="schedule-rule-help" spellCheck={false} value={draft.cron} placeholder="0 9 * * 1-5" onChange={(event) => onChange({ cron: event.target.value })} />}
     </div>
-    {draft.preset !== 'once' && <small className="schedule-zone">Time zone: {draft.timezone}</small>}
+    {draft.preset === 'custom' && <small className="schedule-zone" id="schedule-rule-help">{schedule && !scheduleCode(schedule) ? `${describeSchedule(schedule)}.` : 'Five parts in order: minute, hour, day of the month, month, day of the week. Use * for every.'}</small>}
+    {draft.preset !== 'once' && draft.timezone !== localTimeZone() && <small className="schedule-zone">Times are in {draft.timezone.replaceAll('_', ' ')}.</small>}
     <small className={`schedule-preview${previewError ? ' bad' : ''}`} role="status">
       {previewError ?? (schedule ? (preview ? (preview.length ? `Next: ${preview.join(' · ')}` : 'No upcoming runs.') : 'Checking…') : 'Choose a valid time.')}
     </small>

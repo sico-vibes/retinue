@@ -7,6 +7,7 @@ export const SHORTCUT_ACTIONS = [
   { id: 'app.quickSwitcher', label: 'Open the quick switcher', keys: 'Ctrl+K' },
   { id: 'conversation.new', label: 'New conversation', keys: null },
   { id: 'conversation.togglePanel', label: 'Show or hide conversations', keys: null },
+  { id: 'conversation.nextNeedsYou', label: 'Go to the next conversation that needs you', keys: 'Alt+N' },
   { id: 'app.terminal', label: 'Show or hide the terminal', keys: 'Ctrl+`' },
   { id: 'app.askSeveral', label: 'Ask several employees', keys: null },
   { id: 'app.searchProject', label: 'Search this project', keys: 'Ctrl+Shift+F' },

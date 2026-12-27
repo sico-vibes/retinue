@@ -34,6 +34,8 @@ import { REMOTE_METHODS } from '../remote/remoteContract'
 import type { RemoteMethod, RemoteStatus, RemoteTailscaleState } from '../remote/remoteContract'
 import { createRemoteSimulator } from './remoteFixture'
 import { SCENE_SESSION_ID, sceneFor } from './fixtureScenes'
+import { PHONE_CARDS } from './fixturePhoneCards'
+import { appVersion } from '../appRelease'
 import { HIDDEN_MODELS_SETTING, hiddenModelIds, parseHiddenModels } from '../ui/modelVisibility'
 import type { RemoteSeed } from './remoteFixture'
 import { FEATURED_THEMES } from '../ui/themePacks'
@@ -75,6 +77,7 @@ const pendingDeletes = new Map<string, { deadline: number; timer: number; archiv
 const modelVisibilityDemo = new URLSearchParams(location.search).get('model-visibility')
 const fixtureSettings: Record<string, unknown> = { 'notifications.enabled': true, 'claude.enableWorkflows': true, ...(new URLSearchParams(location.search).has('providers-off') ? { 'runtimes.disabled': ['antigravity', 'grok'] } : {}) }
 const initialIconFlags = new URLSearchParams(location.search)
+fixtureSettings['task.concurrency.max'] = initialIconFlags.has('task-limit') ? 1 : 3
 const contentIcons = initialIconFlags.get('icons')
 const navigationIcons = initialIconFlags.get('icons-nav')
 if (isIconPack(contentIcons)) fixtureSettings[ICON_PACK_KEY] = contentIcons
@@ -151,7 +154,7 @@ const fixtureSkills: Array<Record<string, unknown>> = [
 const fixtureRuns: Record<string, Array<Record<string, unknown>>> = {}
 const fixtureFanouts: Array<{ id: string; title: string; text: string; projectId: string | null; projectName: string | null; createdAt: string; chosenSessionId: string | null; rows: Array<{ agentId: string; sessionId: string }> }> = []
 const fixtureStash: Array<{ id: string; text: string; attachments: Array<{ file: string; name: string }>; agentId: string | null; agentName: string | null; projectId: string | null; projectName: string | null; createdAt: string; updatedAt: string }> = []
-const fixtureExternal: { enabled: boolean; tier: string; lastCallAt: string | null; lastClient: string | null; allowFullAccess: boolean } = fixturePreset() === 'mcp' ? { enabled: true, tier: new URLSearchParams(window.location.search).has('owner-level') ? 'owner' : 'operator', lastCallAt: new Date(Date.now() - 4 * 60_000).toISOString(), lastClient: 'claude-code', allowFullAccess: false } : { enabled: false, tier: 'chat', lastCallAt: null, lastClient: null, allowFullAccess: false }
+const fixtureExternal: { enabled: boolean; tier: string; lastCallAt: string | null; lastClient: string | null; allowFullAccess: boolean; paused?: boolean } = fixturePreset() === 'mcp' ? { enabled: true, tier: new URLSearchParams(window.location.search).has('owner-level') ? 'owner' : 'operator', lastCallAt: new Date(Date.now() - 4 * 60_000).toISOString(), lastClient: 'claude-code', allowFullAccess: false } : { enabled: false, tier: 'chat', lastCallAt: null, lastClient: null, allowFullAccess: false }
 // 12 December 2026: opt-in telemetry. `?preset=telemetry` starts it on with a
 // few waiting events; the default is off and empty.
 const fixtureTelemetry: { enabled: boolean; installId: string; events: Array<Record<string, unknown>> } = fixturePreset() === 'telemetry' ? {
@@ -204,7 +207,7 @@ if (fixturePreset() === 'schedule-retry') {
   const tidy = fixtureAutomations.find((item) => item.id === 'auto-tidy')!
   Object.assign(tidy, { spend: { currency: null, projection: null, basis: 'no_priced_runs', sampledRuns: 0, monthRuns: 30 }, spendCheckUsd: null, skipUnchanged: false })
   const watch = fixtureAutomations.find((item) => item.id === 'auto-watch')!
-  Object.assign(watch, { spend: { currency: 'USD', projection: '18.4', basis: 'recent_runs', sampledRuns: 6, monthRuns: 720 }, spendCheckUsd: '0.50', skipUnchanged: true })
+  Object.assign(watch, { spend: { currency: 'USD', projection: '18.4', basis: 'recent_runs', sampledRuns: 6, monthRuns: 720 }, spendCheckUsd: '0.50', skipUnchanged: true, checkCommand: 'test -n "$(find inbox -newer .last-run)"', endsAt: new Date(Date.now() + 21 * 86_400_000).toISOString() })
   Object.assign(quiet, { cost: { amount: '0.0261', currency: 'USD', reported: 3, unreported: 0 } })
   fixtureRuns['auto-watch'].push(
     { id: 'run-same', automationId: 'auto-watch', sessionId: null, status: 'skipped', reason: 'unchanged', scheduledFor: at(120), startedAt: at(120), finishedAt: at(120), cost: { amount: null, currency: 'USD', reported: 0, unreported: 0 } },
@@ -243,7 +246,7 @@ let agents: Agent[] = [
   { id: 'agent-codex', name: 'Codex', description: 'Default agent for Codex.', instructions: '', color: '#82aaff', runtimeId: 'runtime-codex', model: null, thinking: null, serviceTier: null, customArgs: [], customEnv: {}, maxConcurrency: 1, defaultProject: null, sortOrder: 0, archived: false, createdAt: minutesAgo(3000), updatedAt: minutesAgo(3000), approvalMode: 'auto', effectiveApprovalMode: 'auto' },
   { id: 'agent-invoice', name: 'Invoice helper', look: { shape: 'capsule', seed: 'invoice' }, description: '', instructions: '', color: 'lemon', runtimeId: 'runtime-codex', model: null, thinking: null, serviceTier: null, customArgs: [], customEnv: {}, maxConcurrency: 1, defaultProject: null, sortOrder: 1, archived: false, createdAt: minutesAgo(2000), updatedAt: minutesAgo(2000) },
   { id: 'agent-opencode', name: 'OpenCode', look: { shape: 'droplet', seed: 'opencode' }, description: 'Default agent for OpenCode.', instructions: '', color: 'violet', runtimeId: 'runtime-opencode', model: null, thinking: null, serviceTier: null, customArgs: [], customEnv: {}, maxConcurrency: 1, defaultProject: null, sortOrder: 0, archived: false, createdAt: minutesAgo(1000), updatedAt: minutesAgo(1000) },
-  { id: 'agent-old', name: 'Retired', description: '', instructions: '', color: 'pink', runtimeId: 'runtime-codex', model: null, thinking: null, serviceTier: null, customArgs: [], customEnv: {}, maxConcurrency: 1, defaultProject: null, sortOrder: 2, archived: true, createdAt: minutesAgo(5000), updatedAt: minutesAgo(10) },
+  { id: 'agent-old', name: 'Retired', role: 'Release engineer', description: '', instructions: '', color: 'pink', runtimeId: 'runtime-codex', model: null, thinking: null, serviceTier: null, customArgs: [], customEnv: {}, maxConcurrency: 1, defaultProject: null, sortOrder: 2, archived: true, createdAt: minutesAgo(5000), updatedAt: minutesAgo(10) },
 ]
 
 let sessions: Session[] = [
@@ -492,6 +495,10 @@ if (!flags().has('placeholders')) {
   const swap = (value: unknown): unknown => typeof value === 'string' ? rename(value) : Array.isArray(value) ? value.map(swap) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, key === 'id' || key.endsWith('Id') ? inner : swap(inner)])) : value
   sessions = sessions.map((session) => swap(session) as Session)
 }
+const fixtureBackground = [
+  { sessionId: 'session-codex', agentId: 'agent-codex', id: 'bg-1', kind: 'command', title: 'npm run dev', startedAt: new Date(Date.now() - 754_000).toISOString() },
+  { sessionId: 'session-claude', agentId: 'agent-claude', id: 'bg-2', kind: 'agent', title: 'Read the billing tests', startedAt: new Date(Date.now() - 96_000).toISOString() },
+]
 // `?scene=<id>`: the inspector's conversations, one per state the App can show.
 const forcedLoader = flags().get('loader')
 if (isThinkingLoaderId(forcedLoader)) setThinkingLoaderOverride(forcedLoader)
@@ -506,6 +513,10 @@ if (fixtureScene) {
   sessions.push({ id: SCENE_SESSION_ID, runtimeId: 'runtime-codex', agentId: 'agent-codex', title: fixtureScene.title ?? 'Preview', projectPath: 'C:/work/korus', state: fixtureScene.state ?? 'idle', model: 'gpt-6.1-sol', updatedAt: new Date().toISOString(), messages, tools: fixtureScene.tools ?? [], files: fixtureScene.files ?? [], ...(timed ? { turns: [{ id: 'scene-turn', state: 'working', createdAt: minutesAgo(2) }] } : {}), ...fixtureScene.session } as Session)
   for (const extra of fixtureScene.extraSessions ?? []) sessions.push(extra as unknown as Session)
 }
+// ?only-ceo: nobody has been hired yet, so the team is empty but for the CEO.
+if (flags().has('only-ceo')) { agents = agents.filter((agent) => agent.systemRole === 'manager'); sessions = [] }
+// ?handoff-accounts: Wu runs on the Work account of Claude and Fifi on the default one, for the hand-off after a limit.
+if (flags().has('handoff-accounts')) agents = agents.map((agent) => agent.id === 'agent-invoice' ? { ...agent, runtimeId: 'runtime-claude', accountId: 'preview-account-1' } : agent.id === 'agent-pololo' ? { ...agent, runtimeId: 'runtime-claude' } : agent)
 // 22 November 2026: an employee whose coding agent Retinue retired (Gemini CLI). The daemon keeps its saved runtime
 // id, which no longer appears in the roster.
 if (flags().has('demo-runtime-gone')) {
@@ -543,6 +554,8 @@ if (flags().has('clean')) {
     localStorage.setItem('retinue.inspector.open', '0')
   } catch { /* Preview storage is optional. */ }
 }
+// `?demo-auto-notice`: this window ran before Auto-approve grew, and was not told yet. After `?clean`, which forgets both.
+if (flags().has('demo-auto-notice')) { try { localStorage.removeItem('retinue.autoApprove.wide.told'); localStorage.setItem('retinue.whatsNew.seen', appVersion) } catch { /* Preview storage is optional. */ } }
 const teamQuestion: PermissionRequest = { id: 'perm-question', sessionId: teamMainId, runtimeId: 'runtime-codex', status: 'pending', kind: 'question', title: 'Codex has a question', choices: ['answer', 'dismiss'], questions: [{ id: 'q-direction', header: 'Direction', question: 'Which direction should the effort picker follow?', options: [{ label: 'PostHog fork', description: 'Closest behaviour, MIT licensed' }, { label: '21st.dev model select', description: 'One popover for effort, context and fast' }, { label: 'Build our own' }], multiSelect: false, allowOther: true }] }
 // FIX36 D2: a Manager proposal surfaces as a `kind: "proposal"` permission card.
 const sendNextQuestion: PermissionRequest = { ...teamQuestion, id: 'send-next-question-request', sessionId: 'send-next-question', title: 'Choose the export format', questions: [{ id: 'export', header: 'Export format', question: 'Which format should the export support first?', options: [{ label: 'CSV' }, { label: 'JSON' }], multiSelect: false }] }
@@ -603,6 +616,8 @@ function currentSnapshot(): Snapshot {
     sessions: sessions.filter((session) => !session.archived).map((session) => ({ ...session })),
     permissions: [...livePermissions.values(), ...(search.has('demo-send-next') ? [sendNextQuestion] : []), ...((empty || demoLive) ? [] : fixturePreset() === 'message-links'
       ? []
+      : PHONE_CARDS[search.get('phone-card') ?? '']
+      ? [{ id: 'phone-card', sessionId: teamMainId, runtimeId: 'runtime-codex', status: 'pending', ...PHONE_CARDS[search.get('phone-card')!] } as PermissionRequest]
       : search.has('approval')
       ? [{ id: 'perm-1', sessionId: 'session-codex', runtimeId: 'runtime-codex', status: 'pending', title: 'Run shell command', command: 'npm test -- invoice', choices: ['allow_once', 'allow_session', 'deny'] }]
       : fixtureScene
@@ -794,7 +809,7 @@ function fixtureInstallPlan(provider: string) {
   const pages: Record<string, string> = { grok: 'https://x.ai/cli', antigravity: 'https://antigravity.google/docs/getting-started' }
   const damaged = fixturePreset() === 'agent-install-damaged' && provider === 'codex'
   const managed = fixtureManagedCopies.has(provider)
-  const base = { provider, displayName: names[provider] ?? provider, target: `C:\\Users\\you\\AppData\\Local\\Retinue\\agents\\${provider}`, freeBytes: 182_000_000_000, runsTurn: provider === 'codex' && flags().has('install-busy'), page: pages[provider] ?? 'https://example.com', installed: { version: managed && !damaged ? '1.5.2' : null, digestPrefix: managed && !damaged ? '4be1c0de9a71' : null, damaged }, previousVersion: null, autoUpdate: fixtureSettings[`agents.${provider}.autoUpdate`] === true }
+  const base = { provider, displayName: names[provider] ?? provider, target: `C:\\Users\\you\\AppData\\Local\\Retinue\\agents\\${provider}`, freeBytes: 182_000_000_000, runsTurn: provider === 'codex' && flags().has('install-busy'), page: pages[provider] ?? 'https://example.com', installed: { version: managed && !damaged ? '1.5.2' : null, digestPrefix: managed && !damaged ? '4be1c0de9a71' : null, damaged }, autoUpdate: fixtureSettings[`agents.${provider}.autoUpdate`] === true }
   if (pages[provider]) return { ...base, mode: 'link', version: null, sourceHost: null, bytes: null, digestPrefix: null, digestAlgorithm: null, supported: false, reason: 'Retinue does not download this coding agent yet. Open its install page instead.', owner: null }
   if (flags().has('demo-first-install') && provider === 'codex') return { ...base, mode: 'manage', version: '0.160.0', sourceHost: 'github.com', bytes: 62_400_000, digestPrefix: '9f2c41ab07de', digestAlgorithm: 'sha256', supported: true, reason: null, owner: 'none' }
   // 3 December 2026: Codex is the preview's managed copy, so the download card
@@ -1229,6 +1244,17 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
   if (method === 'terminal.state') return await terminalState(String(params.id ?? '')) as T
   if (method === 'terminal.write') { await terminalWrite(String(params.id ?? ''), String(params.data ?? '')); return {} as T }
   if (method === 'terminal.resize') { await terminalResize(String(params.id ?? ''), Number(params.cols ?? 80), Number(params.rows ?? 24)); return {} as T }
+  // `?terminal-busy`: a program still runs in every shell, so closing one asks first.
+  if (method === 'terminal.busy') return { running: flags().has('terminal-busy') } as T
+  // `?background`: work that two conversations still run beside their turns.
+  if (method === 'session.background.list') return { tasks: flags().has('background') ? fixtureBackground : [] } as T
+  if (method === 'session.background.stop') {
+    const at = fixtureBackground.findIndex((work) => work.sessionId === params.sessionId && work.id === params.id)
+    if (at < 0) throw rpcError('not_found', 'That work already ended.')
+    fixtureBackground.splice(at, 1)
+    notifyFixtureDaemon('session.background.changed', { sessionId: params.sessionId, tasks: fixtureBackground.filter((work) => work.sessionId === params.sessionId) })
+    return { stopped: true } as T
+  }
   if (method === 'terminal.close') { await terminalClose(String(params.id ?? '')); return {} as T }
   if (method === 'session.prompt' || method.startsWith('session.suggestion.')) { const reply = (await import('./fixtureSuggestions')).fixtureSuggestionRpc(method, params, fixtureSettings, daemonListeners, notifyFixtureDaemon); if (reply !== undefined) return reply as T }
   if (method === 'remote.preview.pair') {
@@ -1293,8 +1319,8 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
         provider,
         accountId: String(params.accountId ?? ''),
         creditId,
-        title: `Spend one ${name} reset credit?`,
-        detail: `Spend one ${name} reset credit${creditId ? ` (${creditId})` : ''} on your account. This is a write on your provider account and cannot be undone.`,
+        title: `Use one ${name} reset credit?`,
+        detail: `Use one ${name} reset credit${creditId ? ` (${creditId})` : ''} on your account. This is a write on your provider account and cannot be undone.`,
         choices: ['approve', 'deny'],
         risk: 'write',
         status: 'pending',
@@ -1315,6 +1341,8 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     // ?project-muted mutes the Board project's notifications until turned back on (14 December 2026).
     if (flags().has('project-muted')) fixtureSettings['notifications.mutedProjects'] = { 'project-board': 'always' }
     if (flags().get('style')) fixtureSettings['appearance.style'] = flags().get('style')
+    // ?layout=desk opens the one-column window (22 December 2026).
+    if (['classic', 'desk'].includes(String(flags().get('layout')))) { fixtureSettings['appearance.layout'] = flags().get('layout'); localStorage.setItem('retinue.layout', String(flags().get('layout'))) }
     if (flags().get('style') && ['haze','stone'].includes(String(flags().get('style')))) localStorage.setItem('retinue.style', String(flags().get('style')))
     if (['system','dark','light'].includes(String(flags().get('theme')))) { fixtureSettings['appearance.theme'] = flags().get('theme'); try { const saved = JSON.parse(localStorage.getItem('retinue.appearance') ?? '{}'); localStorage.setItem('retinue.appearance', JSON.stringify({ ...saved, theme: flags().get('theme') })) } catch {} }
     // ?theme-pack=library installs and applies the experimental Library theme; ?theme-pack=available only lists it;
@@ -1326,6 +1354,8 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
       fixtureSettings['appearance.themePack'] = featured ? featured.id : ''
       if (featured) { fixtureSettings['appearance.style'] = featured.base; if (featured.defaults?.corners !== undefined) fixtureSettings['appearance.corners'] = featured.defaults.corners; if (featured.defaults?.font) fixtureSettings['appearance.font'] = featured.defaults.font; if (featured.defaults?.monoFont) fixtureSettings['appearance.monoFont'] = featured.defaults.monoFont }
     }
+    // ?theme-skipped is the start with Shift held: the theme is on, and left off for this run (themeHold.ts).
+    if (flags().has('theme-skipped')) setTimeout(() => void import('../ui/themeHold').then((module) => module.openWithoutTheme()), 1500)
     if (['reduced', 'slow', 'default', 'fast'].includes(String(flags().get('motion')))) fixtureSettings['appearance.motion'] = flags().get('motion')
     if (['follow', 'random', 'off'].includes(String(flags().get('thinking-mode')))) fixtureSettings['appearance.thinkingLoaders'] = flags().get('thinking-mode')
     if (flags().get('accent')) fixtureSettings['appearance.accent'] = flags().get('accent')
@@ -1352,6 +1382,10 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     return { saved: true } as T
   }
   if (method === 'session.repository') return withStaged(await fixtureRepository(String(params.sessionId ?? ''))) as T
+  if (method === 'session.git.image') {
+    const picture = (fill: string, radius: number) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160"><rect width="240" height="160" rx="${radius}" fill="${fill}"/></svg>`)}`
+    return { repositoryPath: params.repositoryPath, before: picture('#8a8f98', 0), after: picture('#5d56cc', 28) } as T
+  }
   if (method === 'session.git.diff') {
     const file = (await fixtureRepository(String(params.sessionId ?? ''))).files.find((item) => item.repositoryPath === params.repositoryPath)
     if (!file) return { repositoryPath: params.repositoryPath, previousPath: null, change: 'modified', diff: null, truncated: false, binary: false, addedLines: null, removedLines: null, staged: 'none' } as T
@@ -1369,6 +1403,7 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     const reason = flags().get('pr') === 'nogh' ? "The GitHub CLI isn't signed in." : null
     return { ready: !reason, reason, gh: { available: !reason, login: reason ? null : 'preview-user' }, repoRoot: 'C:/Users/me/work/site', branch: 'feature/rail', base: 'main', isWorktree: true, remote: 'origin', commitsAhead: 2, uncommitted: 6, title: 'Tidy the rail', body: '## Changes\n- Tidy the rail\n- Fix the header\n\n## Files\n6 files, +10,407 \u2212105\n\nMade with Retinue.', existingUrl: flags().get('pr') === 'open' ? 'https://github.com/preview/site/pull/12' : null } as T
   }
+  if (method === 'session.pr.checks') return { url: params.url, state: 'OPEN', draft: false, review: null, comments: 2, passed: 5, running: 0, failed: [{ name: 'Unit tests', url: 'https://github.com/example/site/actions/runs/1' }] } as T
   if (method === 'session.pr.create') {
     await new Promise((resolve) => window.setTimeout(resolve, 700))
     return { steps: [{ id: 'commit', status: params.commitMessage ? 'done' : 'skipped', detail: null }, { id: 'push', status: 'done', detail: null }, { id: 'pr', status: 'done', detail: null }], url: 'https://github.com/preview/site/pull/13' } as T
@@ -1623,6 +1658,7 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
   if (method === 'project.sharedSettings.trust') { fixtureShared = { ...fixtureShared, trusted: true, state: 'trusted' }; return fixtureShared as T }
   if (method === 'project.sharedSettings.untrust') { fixtureShared = { ...fixtureShared, trusted: false, state: 'untrusted' }; return fixtureShared as T }
   if (method === 'project.sharedSettings.write') return fixtureShared as T
+  if (method === 'worktree.sizes') return { items: Object.fromEntries(fixtureAbandoned.map((item, index) => [item.id, (index + 1) * 310_000_000])), inUse: { count: 4, bytes: 2_900_000_000 } } as T
   if (method === 'worktree.abandoned') return { items: fixtureAbandoned } as T
   if (method === 'worktree.removeAbandoned') {
     fixtureAbandoned = fixtureAbandoned.filter((item) => item.id !== params.id)
@@ -1709,6 +1745,7 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     if (!session || !tool) throw rpcError('not_found', 'That tool call is no longer in this conversation.')
     return { sessionId: session.id, toolCallId: tool.id, detail: tool.detail ?? {} } as T
   }
+  if (method === 'permission.pending') return { permissions: currentSnapshot().permissions ?? [] } as T
   if (method === 'session.list') return { sessions: sessions.filter((session) => params.includeArchived === true || !session.archived).map((session) => ({ ...session })) } as T
   // Bulk settle (14 December 2026): the daemon keeps the choice; ?settle-fails makes it refuse.
   if (method === 'session.settle') {
@@ -1970,7 +2007,7 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     return { reactions: message.reactions, selected } as T
   }
   if (typeof method === 'string' && method.startsWith('task.')) return handleFixtureTaskRpc(method, params, notifyFixtureDaemon, rpcError) as T
-  if (typeof method === 'string' && method.startsWith('group.')) return handleFixtureGroupRpc(method, params, notifyFixtureDaemon, rpcError, { agents: () => agents, projects: () => projects, sessionOf: (agentId) => sessions.find((session) => session.agentId === agentId)?.id ?? null }) as T
+  if (typeof method === 'string' && method.startsWith('group.')) return handleFixtureGroupRpc(method, params, notifyFixtureDaemon, rpcError, { agents: () => agents, projects: () => projects, sessionOf: (agentId) => sessions.find((session) => session.agentId === agentId)?.id ?? null, turn: fixtureGroupTurn }) as T
   if (typeof method === 'string' && method.startsWith('automation.')) {
     const find = () => fixtureAutomations.find((item) => item.id === params.id)
     const publish = (item: Record<string, unknown>) => notifyFixtureDaemon('automation.changed', { automation: { ...item } })
@@ -1993,6 +2030,7 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
       const next = { ...(existing ?? { id: `automation-${Date.now()}`, createdBy: 'user', consecutiveFailures: 0, lastRunAt: null, lastRun: null, running: false, pauseReason: null }),
         agentId: params.agentId ?? existing?.agentId, name, prompt, schedule, sessionMode: params.sessionMode ?? existing?.sessionMode ?? 'new',
         approvalMode: params.approvalMode ?? existing?.approvalMode ?? 'auto', maxRuntimeSecs: params.maxRuntimeSecs ?? existing?.maxRuntimeSecs ?? 1800,
+        endsAt: params.endsAt === undefined ? existing?.endsAt ?? null : params.endsAt, checkCommand: params.checkCommand === undefined ? existing?.checkCommand ?? null : params.checkCommand,
         enabled: params.enabled === true || (existing?.enabled === true && params.enabled !== false),
         nextRunAt: new Date(Date.now() + 3 * 3_600_000).toISOString(), updatedAt: now } as Record<string, unknown>
       if (!existing) fixtureAutomations.push(next)
@@ -2284,7 +2322,7 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
   if (method.startsWith('external.')) {
     const bridge = 'C:/Users/you/AppData/Local/com.retinue.desktop/retinue-mcp.exe'
     const endpoint = 'C:/Users/you/AppData/Local/com.retinue.desktop/external-mcp.json'
-    const status = () => ({ enabled: fixtureExternal.enabled, tier: fixtureExternal.tier, endpointPath: fixtureExternal.enabled ? endpoint : null, bridgePath: bridge, command: `claude mcp add retinue -- "${bridge}" mcp-server --endpoint "${endpoint}"`, lastCallAt: fixtureExternal.lastCallAt, lastClient: fixtureExternal.lastClient, allowFullAccess: fixtureExternal.enabled && fixtureExternal.allowFullAccess, ownerLevel: fixtureExternal.enabled && fixtureExternal.tier === 'owner', levels: ['viewer', 'chat', 'operator', 'owner'] })
+    const status = () => ({ enabled: fixtureExternal.enabled, tier: fixtureExternal.tier, endpointPath: fixtureExternal.enabled ? endpoint : null, bridgePath: bridge, command: `claude mcp add retinue -- "${bridge}" mcp-server --endpoint "${endpoint}"`, lastCallAt: fixtureExternal.lastCallAt, lastClient: fixtureExternal.lastClient, paused: fixtureExternal.paused === true, allowFullAccess: fixtureExternal.enabled && fixtureExternal.allowFullAccess, ownerLevel: fixtureExternal.enabled && fixtureExternal.tier === 'owner', levels: ['viewer', 'chat', 'operator', 'owner'] })
     const changed = () => { notifyFixtureDaemon('external.changed', status()); return status() as T }
     if (method === 'external.status') return status() as T
     // 11 December 2026: the local, content-free MCP usage summary.
@@ -2305,6 +2343,8 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
       ],
       sources: { external: 96, team: 32 },
     } as T
+    if (method === 'external.activity' && flags().get('agent-activity') === 'empty') return { entries: [] } as T
+    if (method === 'external.activity') return { entries: ([[1, 'claude-code', 'archive_bot', 'ok'], [2, 'claude-code', 'read_conversation', 'ok'], [2, 'codex', 'send_message', 'ok'], [6, 'codex', 'delete_project', 'refused'], [14, 'claude-code', 'session.rename', 'ok'], [31, 'claude-code', 'wait_for_turn', 'error'], [44, 'claude-code', 'create_task', 'ok'], [90, 'codex', 'list_bots', 'ok'], [130, 'claude-code', 'update_bot', 'ok']] as const).map(([ago, client, action, outcome], index) => ({ id: 100 - index, at: new Date(Date.now() - ago * 60_000).toISOString(), client, action, outcome, durationMs: 40 + index * 13 })).slice(0, Number(params.limit ?? 50)) } as T
     if (method === 'external.enable') {
       if (params.confirm !== true) throw rpcError('invalid_argument', 'Confirm turning on the Retinue MCP first.')
       fixtureExternal.enabled = true
@@ -2313,6 +2353,7 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
       return changed()
     }
     if (method === 'external.disable') { fixtureExternal.enabled = false; fixtureExternal.allowFullAccess = false; return changed() }
+    if (method === 'external.setPaused') { fixtureExternal.paused = params.paused === true; return changed() }
     if (method === 'external.setFullAccess') {
       if (!fixtureExternal.enabled) throw rpcError('conflict', 'Turn the Retinue MCP on first.')
       if (params.allow === true && params.confirm !== true) throw rpcError('invalid_argument', 'Confirm letting outside sessions give employees Full access first.')
@@ -2351,6 +2392,26 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
       notifyFixtureDaemon('external.changed', status())
       return { client: { ...row } } as T
     }
+  }
+  if (method === 'session.resume') {
+    const session = sessions.find((item) => item.id === params.sessionId)
+    if (!session) throw rpcError('not_found', 'Conversation not found.')
+    delete (session as { interrupted?: boolean }).interrupted
+    notifyFixtureDaemon('session.changed', { session: { ...session, interrupted: false } })
+    return { sessionId: session.id, resumed: true } as T
+  }
+  if (method === 'session.branch') {
+    const source = sessions.find((item) => item.id === params.sessionId)
+    if (!source) throw rpcError('not_found', 'Conversation not found.')
+    const all = source.messages ?? []
+    const at = typeof params.messageId === 'string' ? all.findIndex((message) => message.id === params.messageId) : all.length - 1
+    const kept = all.slice(0, all[at]?.role === 'user' && params.messageId ? at : at + 1).filter((message) => message.role === 'user' || message.role === 'assistant')
+    if (!kept.length) throw rpcError('invalid_argument', 'There is nothing before that message to start from.')
+    const id = `preview-branch-${sessions.length}`
+    const note = { id: `${id}-note`, role: 'notice', content: `Branched from "${source.title}", which is unchanged. The agent starts fresh with a summary of the messages above, and files stay as they are now.`, meta: { kind: 'branched', fromSessionId: source.id }, createdAt: new Date().toISOString() }
+    const session = { ...source, id, title: `${source.title} (branch)`, state: 'idle', messages: [...kept.map((message, index) => ({ ...message, id: `${id}-${index}` })), note], updatedAt: new Date().toISOString() } as Session
+    sessions = [session, ...sessions]
+    return { session } as T
   }
   if (method === 'session.handoff.draft') {
     const source = sessions.find((item) => item.id === params.fromSessionId)
@@ -2982,8 +3043,9 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     return { members: fixtureMembers(String(params.projectId)) } as T
   }
   if (method === 'project.hire') {
+    // As the daemon: no project is allowed (they wait on the team), and the answer carries the employee.
     const projectId = String(params.projectId ?? '')
-    if (!projects.some((project) => project.id === projectId)) throw rpcError('not_found', 'That project is no longer available.')
+    if (projectId && !projects.some((project) => project.id === projectId)) throw rpcError('not_found', 'That project is no longer available.')
     let agentId = typeof params.agentId === 'string' ? params.agentId : null
     let created = false
     if (!agentId) {
@@ -2994,16 +3056,17 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
       else {
         const base = agents[0]
         const taken = (name: string) => agents.some((agent) => agent.name.toLowerCase() === name.toLowerCase())
-        let name = preset.nickname
-        for (let n = 2; taken(name); n += 1) name = `${preset.nickname} ${n}`
+        const wanted = typeof params.name === 'string' && params.name.trim() ? params.name.trim() : preset.nickname
+        let name = wanted
+        for (let n = 2; taken(name); n += 1) name = `${wanted} ${n}`
         const agent = { ...base, id: `agent-${preset.id}`, name, role: preset.role, description: preset.description, instructions: preset.instructions.join(String.fromCharCode(10)), color: preset.color, tags: preset.tags, presetId: preset.id, systemRole: null, projectId: null, archived: false, look: { shape: 'circle', icon: preset.portrait, photo: preset.photo }, runtimeId: typeof params.runtimeId === 'string' ? params.runtimeId : base?.runtimeId, updatedAt: new Date().toISOString() } as Agent
         agents = [...agents, agent]
         agentId = agent.id
         created = true
       }
     }
-    if (!fixtureHires.some((item) => item.projectId === projectId && item.agentId === agentId)) fixtureHires.push({ projectId, agentId: agentId!, hiredAt: Date.now() })
-    return { agentId, created, member: { agentId, hiredAt: Date.now(), sortOrder: 0 } } as T
+    if (projectId && !fixtureHires.some((item) => item.projectId === projectId && item.agentId === agentId)) fixtureHires.push({ projectId, agentId: agentId!, hiredAt: Date.now() })
+    return { agentId, created, agent: agents.find((agent) => agent.id === agentId), member: projectId ? { agentId, hiredAt: Date.now(), sortOrder: 0 } : null } as T
   }
   if (method === 'project.release') {
     const before = fixtureHires.length
@@ -3238,6 +3301,7 @@ export async function previewBackupImport(_selectionToken: string) {
   }
 }
 export async function inspectLocalFile(path: string) { return { path, fileName: path.split(/[\\/]/).pop() ?? path, sizeBytes: 2048 } }
+export async function stagePromptFile(_bytes: Uint8Array, name: string) { return `/home/me/.cache/retinue/dropped/${name}` }
 export async function openInEditor() {}
 export async function saveGeneratedImage(_sessionId: string, _mediaId: string) { return true }
 export async function revealInExplorer() {}
@@ -3345,6 +3409,13 @@ function notifyFixtureDaemon(type: string, payload: Record<string, unknown>) {
 }
 // The performance benchmark delivers daemon events exactly as the app receives them (`?bench`).
 if (flags().has('bench')) (window as unknown as { __benchEmit?: typeof notifyFixtureDaemon }).__benchEmit = notifyFixtureDaemon
+// Agents you can see (`?agent-changes`): one change with Undo, `=many` for four that become one line, `=show` for a request to look.
+if (flags().has('agent-changes')) window.setTimeout(() => {
+  const kind = flags().get('agent-changes'), at = new Date().toISOString()
+  if (kind === 'show') { notifyFixtureDaemon('attention.show', { id: 'show-1', at, client: 'codex', open: { page: 'tasks' }, why: 'the release checklist is ready for you' }); return }
+  const changes = [['session.rename', 'Renamed a conversation of Codex.'], ['create_task', 'Added a task.'], ['agent.update', 'Changed Codex.'], ['send_message', 'Sent a message to Codex.']].slice(0, kind === 'many' ? 4 : 1)
+  changes.forEach(([action, summary], index) => notifyFixtureDaemon('external.activity.added', { id: 900 + index, at, client: 'claude-code', action, outcome: 'ok', durationMs: 40, who: { kind: 'client', name: 'claude-code' }, summary, target: { sessionId: 'session-codex' }, ...(index === 0 ? { undo: { method: 'session.rename', params: { sessionId: 'session-codex', title: 'Release notes' } } } : {}) }))
+}, 1500)
 // Haze's solid-glass fallback while frames are long (ui/frameStrain.ts), held on for the demo (`?frame-strain`).
 if (flags().has('frame-strain')) document.documentElement.dataset.frameStrain = 'true'
 export async function listenForDaemonConnection(handler: (connected: boolean) => void): Promise<Unlisten> {
@@ -3428,6 +3499,17 @@ function streamFixtureReply(session: Session) {
   })
 }
 
+/** A member's turn for its group starts now, or ends: its own conversation says so, as with any other turn. */
+function fixtureGroupTurn(agentId: string, id: string, state: 'working' | 'completed') {
+  const session = sessions.find((item) => item.agentId === agentId)
+  if (!session || fixtureTurns.has(session.id)) return
+  const now = new Date().toISOString()
+  session.state = state === 'working' ? 'working' : 'idle'
+  session.updatedAt = now
+  session.turns = state === 'working' ? [...(session.turns ?? []), { id, state, startedAt: now }] : (session.turns ?? []).map((turn) => turn.id === id ? { ...turn, state, completedAt: now } : turn)
+  notifyFixtureDaemon('session.changed', { session: { ...session } })
+}
+
 function startFixtureTurn(session: Session, id: string, reply: ChatMessage, mode?: string) {
   const previous = fixtureTurns.get(session.id)
   if (previous) finishFixtureTurn(session, 'cancelled')
@@ -3473,7 +3555,13 @@ function scheduleLiveDemo() {
     }
     const session = sessions.find((item) => item.id === 'session-codex')
     if (!session) return
-    if (demoLive === 'paused') {
+    if (demoLive === 'stopped-elsewhere') {
+      Object.assign(session, { state: 'error', updatedAt: new Date().toISOString(), turns: [{ id: 'preview-failed-turn', state: 'error', failureClass: 'process_exited', createdAt: minutesAgo(3), endedAt: minutesAgo(0) }] })
+      notifyFixtureDaemon('session.changed', { session: { ...session } })
+    } else if (demoLive === 'interrupted') {
+      session.interrupted = true
+      notifyFixtureDaemon('session.changed', { session: { ...session } })
+    } else if (demoLive === 'paused') {
       const queue = (fixtureQueues[session.id] ??= { items: [], paused: false })
       queue.paused = true
       notifyFixtureDaemon('queue.changed', { sessionId: session.id, ...queue })
@@ -3524,7 +3612,7 @@ function fixtureUpdatesState(): UpdatesState {
   // `?update=` seeds the shell's phase; a downloading, ready or installing phase
   // means the same check found an update, so Settings and the install agree with it.
   const phase = flags().get('update')
-  const phaseOffersUpdate = phase === 'downloading' || phase === 'ready' || phase === 'installing'
+  const phaseOffersUpdate = phase === 'downloading' || phase === 'ready' || phase === 'installing' || phase === 'installed'
   return {
     currentVersion: '0.1.0',
     channel,
@@ -3606,6 +3694,8 @@ export async function updatesInstall() {
     })
     await new Promise((resolve) => setTimeout(resolve, 280))
   }
+  // Linux: nothing reopens Retinue, so the shell says the update is in place.
+  if (flags().get('demo-os') === 'linux') pushState({ phase: 'installed', version, downloadedBytes: null, totalBytes: null, message: null })
 }
 
 export async function listenForUpdateAvailable(handler: (info: UpdateInfo) => void): Promise<Unlisten> {
@@ -3619,9 +3709,9 @@ export async function listenForUpdateProgress(handler: (progress: UpdateProgress
 }
 
 const updateStateHandlers = new Set<(state: UpdatePhaseState) => void>()
-const UPDATE_PHASE_FLAGS = ['downloading', 'ready', 'installing', 'error'] as const
+const UPDATE_PHASE_FLAGS = ['downloading', 'ready', 'installing', 'installed', 'error'] as const
 
-// Preview flag `?update=downloading|ready|installing|error` seeds the background-updater
+// Preview flag `?update=downloading|ready|installing|installed|error` seeds the background-updater
 // phase (version 0.1.0-beta.99, 42% while downloading) so the update badge can
 // be inspected in the browser; with no flag the phase is idle.
 function fixtureUpdatePhase(): UpdatePhaseState {
@@ -3629,6 +3719,7 @@ function fixtureUpdatePhase(): UpdatePhaseState {
   if (flag === 'downloading') return { phase: 'downloading', version: '0.1.0-beta.99', downloadedBytes: 42, totalBytes: 100, message: null }
   if (flag === 'ready') return { phase: 'ready', version: '0.1.0-beta.99', downloadedBytes: null, totalBytes: null, message: null }
   if (flag === 'installing') return { phase: 'installing', version: '0.1.0-beta.99', downloadedBytes: 100, totalBytes: 100, message: null }
+  if (flag === 'installed') return { phase: 'installed', version: '0.1.0-beta.99', downloadedBytes: null, totalBytes: null, message: null }
   if (flag === 'error') return { phase: 'error', version: '0.1.0-beta.99', downloadedBytes: null, totalBytes: null, message: null }
   return IDLE_UPDATE_PHASE
 }

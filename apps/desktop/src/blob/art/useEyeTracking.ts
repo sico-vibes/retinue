@@ -1,15 +1,15 @@
 import { useEffect, useRef } from 'react'
+import { onReducedMotionChange, reducedMotion } from '../../ui/reducedMotion'
 
 /** Move only the face; small sidebar avatars do not subscribe to pointer events. */
 export function useEyeTracking(enabled: boolean, distance = 3) {
   const ref = useRef<SVGGElement>(null)
   useEffect(() => {
     if (!enabled) return
-    const media = window.matchMedia('(prefers-reduced-motion: reduce)')
     let frame = 0
     const reset = () => { cancelAnimationFrame(frame); frame = 0; ref.current?.removeAttribute('transform') }
     const move = (event: PointerEvent) => {
-      if (media.matches || !ref.current) return
+      if (reducedMotion() || !ref.current) return
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(() => {
         const element = ref.current
@@ -23,8 +23,8 @@ export function useEyeTracking(enabled: boolean, distance = 3) {
     window.addEventListener('pointermove', move, { passive: true })
     window.addEventListener('blur', reset)
     document.addEventListener('pointerleave', reset)
-    media.addEventListener?.('change', reset)
-    return () => { reset(); window.removeEventListener('pointermove', move); window.removeEventListener('blur', reset); document.removeEventListener('pointerleave', reset); media.removeEventListener?.('change', reset) }
+    const stopListening = onReducedMotionChange(reset)
+    return () => { reset(); window.removeEventListener('pointermove', move); window.removeEventListener('blur', reset); document.removeEventListener('pointerleave', reset); stopListening() }
   }, [enabled, distance])
   return ref
 }

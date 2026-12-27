@@ -11,11 +11,11 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   min-width: 0;
   padding: 12px;
   border: 1px solid var(--line);
-  border-radius: var(--corner);
+  border-radius: var(--r-2);
   background: var(--surface-panel);
   color: var(--text-1);
   cursor: pointer;

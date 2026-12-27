@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Download, FileArchive, LoaderCircle } from 'lucide-react'
+import { useDialogAccessibility, useDialogEntered } from './dialogFocus'
 import { rpc, selectDiagnosticsExportPath, writeDiagnosticsExport, type DiagnosticsPreview } from '../tauri'
 
 /**
@@ -14,13 +15,9 @@ export function DiagnosticsDialog({ onClose }: { onClose: () => void }) {
   const [problem, setProblem] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [savedTo, setSavedTo] = useState<string | null>(null)
-  const [entered, setEntered] = useState(false)
-  const first = useRef<HTMLButtonElement>(null)
+  const entered = useDialogEntered()
+  const { ref, close } = useDialogAccessibility(onClose, () => !saving)
 
-  useEffect(() => {
-    const frame = requestAnimationFrame(() => { setEntered(true); first.current?.focus({ focusVisible: false } as FocusOptions) })
-    return () => cancelAnimationFrame(frame)
-  }, [])
   useEffect(() => {
     let live = true
     void rpc<DiagnosticsPreview>('diagnostics.preview')
@@ -35,11 +32,11 @@ export function DiagnosticsDialog({ onClose }: { onClose: () => void }) {
       // too. A capture listener with `stopPropagation` closes the dialog alone.
       event.preventDefault()
       event.stopPropagation()
-      onClose()
+      close()
     }
     document.addEventListener('keydown', onKey, true)
     return () => document.removeEventListener('keydown', onKey, true)
-  }, [saving, onClose])
+  }, [saving, close])
 
   const saveNow = async () => {
     setProblem(null)
@@ -60,8 +57,8 @@ export function DiagnosticsDialog({ onClose }: { onClose: () => void }) {
   const files = preview?.files ?? []
   const total = files.reduce((sum, file) => sum + (file.sizeBytes ?? 0), 0)
 
-  const dialog = <div className={`sheet-backdrop blob-dialog-backdrop ${entered ? 'is-entered' : ''}`} onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose() }}>
-    <section className="blob-dialog diagnostics-dialog" role="dialog" aria-modal="true" aria-labelledby="diagnostics-title" aria-busy={saving}>
+  const dialog = <div className={`sheet-backdrop blob-dialog-backdrop ${entered ? 'is-entered' : ''}`} onMouseDown={(event) => { if (event.target === event.currentTarget) close() }}>
+    <section ref={ref} tabIndex={-1} className="blob-dialog diagnostics-dialog" role="dialog" aria-modal="true" aria-labelledby="diagnostics-title" aria-busy={saving}>
       <header>
         <FileArchive size={18} aria-hidden="true" />
         <h2 id="diagnostics-title">Export diagnostics</h2>
@@ -80,7 +77,7 @@ export function DiagnosticsDialog({ onClose }: { onClose: () => void }) {
       </>}
       {savedTo && <p className="settings-banner" role="status">Saved to {savedTo}.</p>}
       <div className="blob-dialog-actions">
-        <button ref={first} type="button" className="secondary-button" onClick={onClose} disabled={saving}>{savedTo ? 'Close' : 'Not now'}</button>
+        <button data-dialog-initial-focus type="button" className="secondary-button" onClick={close} disabled={saving}>{savedTo ? 'Close' : 'Not now'}</button>
         <button type="button" className="primary-button" onClick={() => void saveNow()} disabled={saving || !preview}><Download size={14} aria-hidden="true" />{saving ? 'Saving…' : 'Save as…'}</button>
       </div>
     </section>

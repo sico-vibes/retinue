@@ -999,6 +999,7 @@ async fn pair_flow(st: &AppState, origin: &str, proof: Proof, cancel: &AtomicBoo
         sign_out(&trust, origin, &token).await;
         return Err(failed("The link could not be saved."));
     };
+    st.external.tools_changed();
     st.machines.snapshots.lock().unwrap().remove(&other_id);
     ensure_loop(st);
     st.machines.wake.notify_one();
@@ -1056,6 +1057,7 @@ async fn remove(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
     };
     client::delete_token(st, id).await;
     let removed = st.db.machine_link_delete(id).map_err(internal)?;
+    st.external.tools_changed();
     st.machines.snapshots.lock().unwrap().remove(id);
     st.machines.refreshes.lock().unwrap().remove(id);
     crate::machine_stream::forget(st, id);

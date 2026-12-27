@@ -46,7 +46,17 @@ pub struct Automations {
     /// "Run now" both claim here first, so neither opens a second conversation
     /// while the other is still starting the same automation.
     starting: StdMutex<std::collections::HashSet<String>>,
+    /// Automations whose check command is running. They stay due until it answers.
+    checking: StdMutex<std::collections::HashSet<String>>,
+    /// How long each run has waited for the owner.
+    waits: StdMutex<HashMap<String, Wait>>,
+    /// Held from "is there room for one more" to the start, so two answers that
+    /// arrive together cannot both take the last place.
+    deciding: tokio::sync::Mutex<()>,
 }
+
+/// Since when, if the run waits now, and the seconds it waited before that.
+type Wait = (Option<DateTime<Utc>>, i64);
 
 /// Releases a start claim when the start finishes, whichever way it ends.
 pub(crate) struct StartClaim<'a> { automations: &'a Automations, id: String }
@@ -63,6 +73,17 @@ impl Automations {
     pub(crate) fn claim_start(&self, id: &str) -> Option<StartClaim<'_>> {
         let mut starting = self.starting.lock().unwrap_or_else(|poison| poison.into_inner());
         starting.insert(id.to_owned()).then(|| StartClaim { automations: self, id: id.to_owned() })
+    }
+    /// The seconds a run has waited for the owner's answer, up to `now`. None of them count
+    /// towards its time limit.
+    pub(crate) fn waited(&self, run_id: &str, waiting: bool, now: DateTime<Utc>) -> i64 {
+        let mut waits = self.waits.lock().unwrap_or_else(|poison| poison.into_inner());
+        if !waiting && !waits.contains_key(run_id) { return 0; }
+        let (since, before) = waits.entry(run_id.to_owned()).or_default();
+        let running = since.map_or(0, |since| (now - since).num_seconds().max(0));
+        if !waiting { *before += running; *since = None; return *before; }
+        since.get_or_insert(now);
+        *before + running
     }
     /// Record (or refresh) the first busy moment for an automation.
     fn mark_busy(&self, id: &str, now: DateTime<Utc>) -> DateTime<Utc> {
@@ -332,12 +353,17 @@ async fn start_run_with(st: &AppState, automation: &Value, scheduled_for: &str, 
         advance_next(st, automation).await?;
     }
     let run_id = Uuid::new_v4().to_string();
-    let link = json!({"kind":"automation","automationId":automation_id,"runId":run_id,"approvalMode":mode});
+    let mut link = json!({"kind":"automation","automationId":automation_id,"runId":run_id,"approvalMode":mode});
+    // Somebody else wrote part of this prompt, so Auto-approve keeps its narrow meaning here.
+    if body.is_some() { link["outsideText"] = json!(true); }
+    let placing = st.team.placing.lock().await;
     let mut reuse = None;
     if session_mode == "reuse" {
         if let Some(existing) = automation["reuseSessionId"].as_str().filter(|id| !id.is_empty()) {
-            let usable = st.db.session_detail(existing).map(|row| row["archived"] != true).unwrap_or(false);
-            if usable {
+            let row = st.db.session_detail(existing).ok().filter(|row| row["archived"] != true);
+            if let Some(row) = row {
+                // What a stranger wrote stays in the conversation, so the mark stays too.
+                if row["link"]["outsideText"] == true { link["outsideText"] = json!(true); }
                 reuse = Some(existing.to_owned());
             }
         }
@@ -348,10 +374,17 @@ async fn start_run_with(st: &AppState, automation: &Value, scheduled_for: &str, 
             existing
         }
         None => {
-            let workspace = crate::team::workspace_for(st, &agent);
+            let mut folder = crate::team::workspace_for(st, &agent);
+            let title = format!("Automation: {name}");
+            // A run that keeps one conversation stays in the project: its coding agent cannot
+            // move to another folder between runs.
+            if session_mode != "reuse" { folder = crate::team::place(st, "", &folder, &title, &agent, &mut link).await; }
             match new_session(
                 st,
-                json!({"agentId":agent_id,"projectPath":workspace.to_string_lossy(),"title":format!("Automation: {name}"),"link":link}),
+                json!({"agentId":agent_id,"projectPath":folder.to_string_lossy(),"title":title,"link":link.clone(),
+                    // Its agent starts with the turn, not here: one that never answered held up
+                    // every other schedule, time limit and waiting task (25 December 2026).
+                    "lazy":true}),
             )
             .await
             {
@@ -375,6 +408,9 @@ async fn start_run_with(st: &AppState, automation: &Value, scheduled_for: &str, 
             }
         }
     };
+    let _placed = st.team.placed(&session_id);
+    drop(placing);
+    crate::team::note_place(st, &session_id, &link).await;
     let late = parse(scheduled_for).map(|scheduled| (now_utc() - scheduled).num_seconds()).unwrap_or(0);
     let reason = (late > LATE_THRESHOLD_SECS).then(|| format!("late:{late}"));
     let run = st.db
@@ -402,6 +438,7 @@ fn failure_sentence(reason: Option<&str>) -> &'static str {
         Some("timeout") => "it ran past its time limit",
         Some("session_error") => "a conversation could not be opened for it",
         Some("prompt_error") => "its first message could not be sent",
+        Some("reported_failure") => "it reported that it could not do the job",
         _ => "the provider reported an error",
     }
 }
@@ -454,6 +491,27 @@ async fn account_failure(st: &AppState, automation: &Value, run: &Value, acted: 
     emit_run_finished(st, automation, run).await;
 }
 
+fn starts_with_failed(reply: &str) -> bool {
+    reply.trim_start().get(..8).is_some_and(|start| start.eq_ignore_ascii_case("(failed)"))
+}
+
+/// How long the owner's check command may take before the run goes ahead without it.
+const CHECK_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Whether the owner's check command says there is nothing to do: it ended with exit code 1, as
+/// `grep`, `diff` and `test` do. Anything else (another code, a command that could not start or
+/// took too long) runs the schedule, because a check that is broken must never silence it.
+async fn check_says_no_work(command: &str, folder: &std::path::Path) -> bool {
+    let mut command = crate::project_setup::shell_command(command, folder);
+    command.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    let Ok(mut child) = command.spawn() else { return false };
+    let Ok(tree) = retinue_process::ProcessTree::attach(&mut child) else { return false };
+    let ended = tokio::time::timeout(CHECK_LIMIT, child.wait()).await;
+    let _ = tree.terminate();
+    if ended.is_err() { let _ = child.kill().await; }
+    matches!(ended, Ok(Ok(status)) if status.code() == Some(1))
+}
+
 /// Turn-end hook for an automation-linked session, called once per turn from
 /// `team::after_turn`.
 pub async fn after_turn(st: &AppState, session_id: &str, outcome: &str) {
@@ -467,8 +525,20 @@ pub async fn after_turn(st: &AppState, session_id: &str, outcome: &str) {
     let Ok(automation) = st.db.automation_get(automation_id) else { return };
     match outcome {
         "turn.completed" => {
-            // A run whose whole reply is `(pass)` found nothing to report.
-            let quiet = st.db.latest_turn_reply(session_id).ok().flatten().is_some_and(|reply| reply.trim().eq_ignore_ascii_case("(pass)"));
+            // A run whose whole reply is `(pass)` found nothing to report, one that starts with
+            // `(failed)` could not do its job, and one that ends with `(finished)` needs no later run.
+            let reply = st.db.latest_turn_reply(session_id).ok().flatten().unwrap_or_default();
+            if starts_with_failed(&reply) {
+                crate::diagnostics::record_failure("schedule.run.failed", "reported_failure");
+                if let Ok(Some(run)) = st.db.automation_run_finish(run_id, "failed", Some("reported_failure")) {
+                    emit_run_changed(st, &run).await;
+                    // The employee ended its turn and said why, so nothing is gained by asking again in a minute.
+                    account_failure(st, &automation, &run, true).await;
+                }
+                return;
+            }
+            let quiet = reply.trim().eq_ignore_ascii_case("(pass)");
+            let finished = automation["schedule"]["kind"] != "once" && reply.trim().lines().last().is_some_and(|line| line.trim().eq_ignore_ascii_case("(finished)"));
             if let Ok(Some(run)) = st.db.automation_run_finish(run_id, "completed", quiet.then_some("nothing_to_report")) {
                 let schedule = retinue_storage::cron::parse_schedule(&automation["schedule"], None).ok();
                 let disable = schedule.as_ref().is_some_and(|schedule| schedule.kind == "once");
@@ -476,12 +546,15 @@ pub async fn after_turn(st: &AppState, session_id: &str, outcome: &str) {
                 let next = if disable { None } else {
                     schedule.as_ref().and_then(|schedule| retinue_storage::cron::next_run_at(schedule, now_utc()).ok().flatten())
                 };
-                if let Ok(updated) = st.db.automation_finish_success(automation_id, next.as_deref(), disable) {
+                let mut updated = st.db.automation_finish_success(automation_id, next.as_deref(), disable);
+                if finished { updated = updated.and_then(|_| st.db.automation_finished(automation_id)); }
+                if let Ok(updated) = updated {
                     emit_changed(st, &updated).await;
                 }
                 // Idea 4.5: remember what the folder looked like after a
                 // successful run, so the next due run can skip when it is the same.
-                if automation["skipUnchanged"] == true {
+                // A run in its own copy saw the folder as it was before the others' work.
+                if automation["skipUnchanged"] == true && !link["worktree"].is_object() {
                     if let Some(path) = session["projectPath"].as_str().filter(|path| !path.is_empty()).map(str::to_owned) {
                         let (st, automation_id) = (st.clone(), automation_id.to_owned());
                         tokio::spawn(async move {
@@ -521,26 +594,31 @@ pub async fn after_turn(st: &AppState, session_id: &str, outcome: &str) {
     }
 }
 
+/// Stops a run's turn the way Stop does. Written here by hand, a refused stop left the
+/// conversation in `cancelling` and an unanswered one had nothing to settle it.
+async fn stop_run(st: &AppState, session_id: &str) {
+    let _ = Box::pin(crate::cancel_session_turn(st, session_id)).await;
+}
+
 /// Enforce `max_runtime_secs`: cancel the run session and record `timeout`.
 async fn watchdog(st: &AppState) {
+    watchdog_at(st, now_utc()).await;
+}
+
+pub(crate) async fn watchdog_at(st: &AppState, now: DateTime<Utc>) {
     let runs = st.db.automation_runs_running().unwrap_or_default();
-    let now = now_utc();
+    if let Ok(mut waits) = st.automations.waits.lock() { waits.retain(|id, _| runs.iter().any(|run| run["id"] == id.as_str())); }
     for run in runs {
         let Some(started) = run["startedAt"].as_str().and_then(parse) else { continue };
         let cap = run["maxRuntimeSecs"].as_i64().unwrap_or(1800);
-        if (now - started).num_seconds() <= cap {
+        let run_id = run["id"].as_str().unwrap_or("");
+        let waiting = run["sessionId"].as_str().is_some_and(|id| st.db.session_state(id).ok().flatten().as_deref() == Some("waiting_permission"));
+        if (now - started).num_seconds() - st.automations.waited(run_id, waiting, now) <= cap {
             continue;
         }
-        let run_id = run["id"].as_str().unwrap_or("");
         let acted = run["sessionId"].as_str().is_some_and(|session_id| run_acted(st, run_id, session_id));
         let Ok(Some(finished)) = st.db.automation_run_finish(run_id, "timeout", Some(if acted { "timeout_after_changes" } else { "timeout" })) else { continue };
-        if let Some(session_id) = run["sessionId"].as_str() {
-            let _ = st.db.update_session_state(session_id, "cancelling");
-            let active = st.sessions.lock().await.get(session_id).cloned();
-            if let Some(active) = active {
-                let _ = active.adapter.cancel(&active.handle).await;
-            }
-        }
+        if let Some(session_id) = run["sessionId"].as_str() { stop_run(st, session_id).await; }
         let automation_id = run["automationId"].as_str().unwrap_or("");
         if let Ok(automation) = st.db.automation_get(automation_id) {
             emit_run_changed(st, &finished).await;
@@ -571,11 +649,7 @@ async fn spend_checkin(st: &AppState) {
         let Ok(Some(finished)) = st.db.automation_run_finish(run_id, "cancelled", Some("spend_check")) else { continue };
         let task_copy = finished["sessionId"].as_str().map(str::to_owned);
         if let Some(session_id) = task_copy.as_deref() {
-            let _ = st.db.update_session_state(session_id, "cancelling");
-            let active = st.sessions.lock().await.get(session_id).cloned();
-            if let Some(active) = active {
-                let _ = active.adapter.cancel(&active.handle).await;
-            }
+            stop_run(st, session_id).await;
             let cost = st.db.automation_run_cost(run_id).unwrap_or(Value::Null);
             let amount = cost["amount"].as_str().unwrap_or("0");
             let name = automation["name"].as_str().unwrap_or("This schedule");
@@ -612,6 +686,9 @@ pub async fn sweep(st: &AppState) {
     if settings["automations.paused"] == true {
         return;
     }
+    for ended in st.db.automation_end_finished().unwrap_or_default() {
+        emit_changed(st, &ended).await;
+    }
     let max_concurrent = settings["automations.maxConcurrent"].as_u64().unwrap_or(1).clamp(1, 3) as i64;
     let due = st.db.automation_due(&fmt(now_utc())).unwrap_or_default();
     for automation in due {
@@ -623,10 +700,9 @@ pub async fn sweep(st: &AppState) {
             st.automations.clear(&id);
             continue;
         }
-        let running = st.db.automation_running_count().unwrap_or(0);
-        let global = st.active_turns.lock().await.len() as i64;
-        let agent_busy = agent_has_live_user_turn(st, automation["agentId"].as_str().unwrap_or("")).await;
-        if running >= max_concurrent || global >= 4 || agent_busy {
+        if st.automations.checking.lock().is_ok_and(|checking| checking.contains(&id)) { continue; }
+        let _deciding = st.automations.deciding.lock().await;
+        if no_room(st, &automation, max_concurrent).await {
             let since = st.automations.mark_busy(&id, now_utc());
             if (now_utc() - since).num_seconds() >= BUSY_DEFER_SECS {
                 let _ = advance_next(st, &automation).await;
@@ -651,8 +727,45 @@ pub async fn sweep(st: &AppState) {
             }
         }
         let scheduled = if scheduled_for.is_empty() { fmt(now_utc()) } else { scheduled_for };
+        // The owner's check runs beside the scheduler, never in front of it: it may take a minute.
+        if let Some(check) = automation["checkCommand"].as_str().map(str::to_owned) {
+            st.automations.checking.lock().unwrap_or_else(|poison| poison.into_inner()).insert(id.clone());
+            let st = st.clone();
+            tokio::spawn(async move {
+                let agent = st.db.agent_get(automation["agentId"].as_str().unwrap_or("")).unwrap_or(Value::Null);
+                let no_work = check_says_no_work(&check, &crate::team::workspace_for(&st, &agent)).await;
+                after_check(&st, &id, automation["nextRunAt"].as_str(), &scheduled, no_work).await;
+                st.automations.checking.lock().unwrap_or_else(|poison| poison.into_inner()).remove(&id);
+            });
+            continue;
+        }
         let _ = start_run(st, &automation, &scheduled, true).await;
     }
+}
+
+/// Whether another unattended run has to wait.
+async fn no_room(st: &AppState, automation: &Value, max_concurrent: i64) -> bool {
+    st.db.automation_running_count().unwrap_or(0) >= max_concurrent
+        || st.active_turns.lock().await.len() as i64 >= 4
+        || agent_has_live_user_turn(st, automation["agentId"].as_str().unwrap_or("")).await
+}
+
+/// Acts on a check's answer. It took up to a minute, so everything is read again: a
+/// schedule the owner paused, changed or deleted meanwhile does nothing now, and one
+/// that has to wait for room stays due, so the sweep comes back to it.
+async fn after_check(st: &AppState, id: &str, due: Option<&str>, scheduled: &str, no_work: bool) {
+    let _deciding = st.automations.deciding.lock().await;
+    let settings = st.db.settings().unwrap_or(Value::Null);
+    let Ok(automation) = st.db.automation_get(id) else { return };
+    if settings["automations.paused"] == true || automation["enabled"] != true || automation["nextRunAt"].as_str() != due { return; }
+    if no_work {
+        let _ = advance_next(st, &automation).await;
+        record_skipped(st, &automation, "check_no_work", scheduled).await;
+        return;
+    }
+    let max_concurrent = settings["automations.maxConcurrent"].as_u64().unwrap_or(1).clamp(1, 3) as i64;
+    if st.db.automation_run_running_for(id).ok().flatten().is_some() || no_room(st, &automation, max_concurrent).await { return; }
+    let _ = start_run(st, &automation, scheduled, true).await;
 }
 
 /// The 10-second scheduler loop, spawned beside the queue due loop.
@@ -777,6 +890,10 @@ pub async fn rpc(st: &AppState, method: &str, p: &Value) -> Result<Value, Dispat
                 None | Some(Value::Null) => None,
                 Some(value) => Some(value.as_str().filter(|id| !id.is_empty()).ok_or_else(|| derr("invalid_argument", "messageId must be a message id", StatusCode::BAD_REQUEST))?),
             };
+            let ends_at = st.db.automation_get(id).map_err(automation_error)?["endsAt"].as_str().and_then(parse);
+            if ends_at.is_some_and(|end| end <= now_utc()) {
+                return Err(derr("conflict", "This schedule has reached its end date. Edit it and choose a later one first.", StatusCode::CONFLICT));
+            }
             let automation = st.db.automation_resume(id, message_id).map_err(automation_error)?;
             emit_changed(st, &automation).await;
             Ok(json!({"automation": with_spend(st, crate::webhooks::with_block(st, automation))}))

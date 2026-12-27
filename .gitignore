@@ -28,8 +28,11 @@ apps/desktop/src-tauri/binaries/retinue-hook-*.exe
 /assets/profile/
 /assets/website/
 /output/
+# The whole library in one page, 45 MB, made by `npm run docs:build` (owner, 26 December 2026).
+/docs/DOCUMENTATION.html
 /.playwright-cli/
 apps/desktop/src-tauri/binaries/*.exe
+apps/desktop/src-tauri/binaries/*-linux-gnu
 
 # Phase C: the Windows computer-use driver is fetched, checked and staged, never
 # committed (see docs/operations/owner-computer-driver.md).

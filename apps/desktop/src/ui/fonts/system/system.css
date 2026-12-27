@@ -9,6 +9,13 @@
 @font-face { font-family: 'Selawik'; font-style: normal; font-weight: 400; font-display: swap; src: local('Selawik'), url('./selawk.woff2') format('woff2'); }
 @font-face { font-family: 'Selawik'; font-style: normal; font-weight: 500 600; font-display: swap; src: local('Selawik Semibold'), url('./selawksb.woff2') format('woff2'); }
 @font-face { font-family: 'Selawik'; font-style: normal; font-weight: 700 900; font-display: swap; src: local('Selawik Bold'), url('./selawkb.woff2') format('woff2'); }
+/* Selawik's own colon is one pixel wide at 11px on Linux, so "4:37" read as "437" (22 December 2026). Inter, already
+   bundled, draws that one character; each weight needs its own face, because only faces of one weight are combined. */
+@font-face { font-family: 'Selawik'; font-style: normal; font-weight: 300; font-display: swap; src: url('@fontsource-variable/inter/files/inter-latin-standard-normal.woff2') format('woff2-variations'); unicode-range: U+3A; }
+@font-face { font-family: 'Selawik'; font-style: normal; font-weight: 350; font-display: swap; src: url('@fontsource-variable/inter/files/inter-latin-standard-normal.woff2') format('woff2-variations'); unicode-range: U+3A; }
+@font-face { font-family: 'Selawik'; font-style: normal; font-weight: 400; font-display: swap; src: url('@fontsource-variable/inter/files/inter-latin-standard-normal.woff2') format('woff2-variations'); unicode-range: U+3A; }
+@font-face { font-family: 'Selawik'; font-style: normal; font-weight: 500 600; font-display: swap; src: url('@fontsource-variable/inter/files/inter-latin-standard-normal.woff2') format('woff2-variations'); unicode-range: U+3A; }
+@font-face { font-family: 'Selawik'; font-style: normal; font-weight: 700 900; font-display: swap; src: url('@fontsource-variable/inter/files/inter-latin-standard-normal.woff2') format('woff2-variations'); unicode-range: U+3A; }
 /* A distinct family name: naming it "Cascadia Mono" would shadow the copy Windows installs. */
-@font-face { font-family: 'Retinue Cascadia Mono'; font-style: normal; font-weight: 200 700; font-display: swap; src: url('./cascadia-mono-latin-ext-wght-normal.woff2') format('woff2-variations'); unicode-range: ; }
-@font-face { font-family: 'Retinue Cascadia Mono'; font-style: normal; font-weight: 200 700; font-display: swap; src: url('./cascadia-mono-latin-wght-normal.woff2') format('woff2-variations'); unicode-range: ; }
+@font-face { font-family: 'Retinue Cascadia Mono'; font-style: normal; font-weight: 200 700; font-display: swap; src: url('./cascadia-mono-latin-ext-wght-normal.woff2') format('woff2-variations'); }
+@font-face { font-family: 'Retinue Cascadia Mono'; font-style: normal; font-weight: 200 700; font-display: swap; src: url('./cascadia-mono-latin-wght-normal.woff2') format('woff2-variations'); }

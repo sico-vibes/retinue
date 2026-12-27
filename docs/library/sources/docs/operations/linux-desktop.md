@@ -8,9 +8,12 @@ macOS and mobile are not part of this port.
 ## Install
 
 - **deb** (Debian, Ubuntu 22.04 or newer): `sudo apt install ./Retinue_<version>_amd64.deb`.
-  It pulls `libwebkit2gtk-4.1-0`, `libgtk-3-0` and `libayatana-appindicator3-1`.
+  It pulls `libwebkit2gtk-4.1-0`, `libgtk-3-0`, `libayatana-appindicator3-1` and
+  `libgles2`.
 - **AppImage** (any glibc 2.35 or newer): `chmod +x Retinue_<version>_amd64.AppImage`
   and run it. On a system without FUSE 2, run it with `--appimage-extract-and-run`.
+  It uses the system's `libGLESv2.so.2`; if the window stays white, install
+  `libgles2` (Debian, Ubuntu) or `libglvnd-gles` (Fedora).
 - **rpm** (Fedora): `sudo dnf install ./Retinue-*.rpm`.
 
 The desktop entry is `Retinue.desktop`: name Retinue, category Development,
@@ -24,7 +27,7 @@ On Ubuntu 22.04 or newer:
 ```bash
 sudo apt-get install -y build-essential pkg-config cmake \
   libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
-  librsvg2-dev patchelf libssl-dev
+  librsvg2-dev libsoup-3.0-dev libasound2-dev patchelf libssl-dev
 npm ci
 cargo build -p retinue-daemon --bin retinued -p retinue-hook --bin retinue-hook --release
 node scripts/stage-daemon.mjs --release      # writes binaries/retinued-<triple>, mode 0755
@@ -45,6 +48,28 @@ The icon set (`assets/icon/32x32.png`, `128x128.png`, `128x128@2x.png`,
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/prepare-linux-icons.ps1
+```
+
+## Develop on Linux
+
+Install the packages above, Rust and Node, then:
+
+```bash
+npm ci
+npm run desktop:dev
+```
+
+This opens the app as **Retinue Development**, with its own identifier, build
+folder and database (`target/desktop-dev/dev-data/retinue.db`), so it can run
+beside the installed app and never touches its data. Do not use
+`npm run desktop -- dev` for this: it sets no database, so it opens
+`~/.local/share/retinue`, which is the installed app's own.
+
+To check a built package the way the release does, start it and wait for its
+daemon:
+
+```bash
+xvfb-run -a dbus-run-session -- scripts/smoke-linux-package.sh Retinue
 ```
 
 ## How a release adds Linux
@@ -83,6 +108,15 @@ the UI reads it.
 
 ## Known caveats
 
+- **0.3.1 opens without the daemon.** The AppImage and deb look for
+  `retinued` in `usr/lib/Retinue`, but it is installed in `usr/bin`, so the
+  window opens and nothing in it works. Later builds look in both places.
+- **A white window without `libgles2`.** WebKitGTK draws through `libGLESv2.so.2`
+  and opens it only when the page starts, so nothing reports it missing. Ubuntu
+  26.04 does not always have it: `sudo apt install libgles2`. Debs and rpms after
+  0.3.1 depend on it. The AppImage cannot carry it: the library must match the
+  system's `libGLdispatch.so.0`, and Ubuntu 22.04's copy leaves the window blank
+  on 26.04 even when the system has its own.
 - **Wayland.** The window is transparent and relies on the compositor; on
   compositors without a blur/alpha surface it can render opaque or black. If a
   window is blank, try `GDK_BACKEND=x11`. `app.enableGTKAppId` is off, as on

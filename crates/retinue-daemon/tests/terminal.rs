@@ -202,6 +202,23 @@ async fn a_shell_opens_echoes_replays_resizes_and_dies_with_its_owner() {
     assert_eq!(rows[0]["cols"], 120);
     assert_eq!(rows[0]["rows"], 40);
 
+    // 25 December 2026 (R1-14): the window asks before it closes a shell with a program in it.
+    async fn becomes(address: &str, token: &str, id: &str, wanted: bool) -> Value {
+        let mut last = Value::Null;
+        for _ in 0..100 {
+            last = rpc(address, token, "terminal.busy", json!({"id": id})).await;
+            if last["result"]["running"] == wanted { break; }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        last["result"]["running"].clone()
+    }
+    assert_eq!(becomes(&address, &token, &id, false).await, false, "a shell at its prompt runs nothing");
+    let program = if cfg!(windows) { "ping -n 60 127.0.0.1\r" } else { "sleep 60\r" };
+    rpc(&address, &token, "terminal.write", json!({"id": id, "data": program})).await;
+    assert_eq!(becomes(&address, &token, &id, true).await, true, "a program runs in the shell");
+    let unknown = rpc(&address, &token, "terminal.busy", json!({"id": "term-none"})).await;
+    assert_eq!((&unknown["ok"], &unknown["result"]), (&json!(true), &json!({"running": null})), "it cannot be told, which is no error: {unknown}");
+
     let closed = rpc(&address, &token, "terminal.close", json!({"id": id})).await;
     assert_eq!(closed["ok"], true, "close failed: {closed}");
     let listed = rpc(&address, &token, "terminal.list", json!({})).await;

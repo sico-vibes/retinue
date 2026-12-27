@@ -23,8 +23,9 @@
 //! run; archive entries canonicalised and refused if they leave the staging
 //! folder (no `..`, no absolute names, no symlinks or hard links); a total
 //! unpacked-size cap; a 30-minute limit; one install per provider; the receipt
-//! (`current.json`) written last through a temp file and a rename; the previous
-//! version kept for one "Go back"; a running bot's binary never overwritten, and
+//! (`current.json`) written last through a temp file and a rename; a new version
+//! started once before it takes the old one's place, and no earlier version kept
+//! (owner, 26 December 2026); a running bot's binary never overwritten, and
 //! an Adopt update refused while that provider has a running turn.
 //!
 //! **Never remote.** `runtime.install.*` are `never` in
@@ -70,8 +71,14 @@ const INSTALL_ALL_WAIT: Duration = Duration::from_secs(32 * 60);
 /// updaters download hundreds of megabytes without printing progress, and killing
 /// one midway leaves a truncated file the next run would trust.
 const INSTALL_LIMIT: Duration = Duration::from_secs(30 * 60);
-/// A per-request timeout; the job's own limit bounds the whole operation.
+/// The whole of one small request: a release document or a checksum file.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long a download may take to connect, and how long it may then go without a
+/// single byte. It has no limit of its own as a whole: 120 seconds for all of it asked
+/// for 3 MB a second, which an ordinary connection does not have (24 December 2026).
+/// The job's own limit above still ends it.
+const DOWNLOAD_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+const DOWNLOAD_STALL_TIMEOUT: Duration = Duration::from_secs(60);
 /// No provider's download is bigger than this (the largest measured is Codex at
 /// 407 MB, and Claude at 368 MB).
 const MAX_DOWNLOAD_BYTES: u64 = 512 * 1024 * 1024;
@@ -99,6 +106,10 @@ const ALLOWED_HOSTS: [&str; 6] = [
 /// already uses: when it is set, every publisher address is that origin and an
 /// `http://127.0.0.1` URL is allowed. Empty in production, where nothing reads it.
 pub(crate) static TEST_ORIGIN: StdMutex<Option<String>> = StdMutex::new(None);
+
+/// A test's own limit, in place of the time limits on a request.
+#[cfg(test)]
+pub(crate) static TEST_LIMIT: StdMutex<Option<Duration>> = StdMutex::new(None);
 
 // ---------------------------------------------------------------------------
 // The per-provider table
@@ -575,7 +586,6 @@ pub(crate) struct Plan {
     installed_version: Option<String>,
     installed_digest: Option<String>,
     damaged: bool,
-    previous_version: Option<String>,
     owner: Option<&'static str>,
     adopt: Option<Adopt>,
     auto_update: bool,
@@ -615,7 +625,6 @@ impl Plan {
                 "digestPrefix": self.installed_digest.as_ref().map(|digest| digest.chars().take(12).collect::<String>()),
                 "damaged": self.damaged,
             },
-            "previousVersion": self.previous_version,
             "autoUpdate": self.auto_update,
         })
     }
@@ -652,7 +661,6 @@ pub(crate) async fn build_plan(st: &AppState, provider: &str) -> Result<Plan, Di
     let managed = root.as_ref().and_then(|root| retinue_runtime::managed_entry(root, provider));
     let receipt_exists = folder.join(retinue_runtime::MANAGED_RECEIPT).is_file();
     let damaged = receipt_exists && managed.is_none();
-    let previous_version = managed.as_ref().and_then(|_| read_previous_version(&folder));
     let mut plan = Plan {
         provider: row.provider,
         display_name: row.display_name,
@@ -674,7 +682,6 @@ pub(crate) async fn build_plan(st: &AppState, provider: &str) -> Result<Plan, Di
         installed_version: managed.as_ref().map(|entry| entry.version.clone()),
         installed_digest: managed.as_ref().map(|entry| entry.digest.clone()),
         damaged,
-        previous_version,
         owner: None,
         adopt: None,
         auto_update: auto_update_on(st, row.provider),
@@ -878,7 +885,29 @@ fn origin(host: &str) -> String {
     test_origin().unwrap_or_else(|| format!("https://{host}"))
 }
 
+/// One of the limits above, or a test's.
+fn limit(production: Duration) -> Duration {
+    #[cfg(test)]
+    if let Some(limit) = *TEST_LIMIT.lock().unwrap() {
+        return limit;
+    }
+    production
+}
+
 fn client() -> Result<reqwest::Client, DispatchError> {
+    built(client_rules().timeout(limit(REQUEST_TIMEOUT)))
+}
+
+/// The client that fetches a coding agent itself, which is hundreds of megabytes.
+fn download_client() -> Result<reqwest::Client, DispatchError> {
+    built(client_rules().connect_timeout(DOWNLOAD_CONNECT_TIMEOUT).read_timeout(limit(DOWNLOAD_STALL_TIMEOUT)))
+}
+
+fn built(client: reqwest::ClientBuilder) -> Result<reqwest::Client, DispatchError> {
+    client.build().map_err(|_| derr("internal", "The download client could not start.", StatusCode::INTERNAL_SERVER_ERROR))
+}
+
+fn client_rules() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
             if attempt.previous().len() >= 5 {
@@ -892,9 +921,6 @@ fn client() -> Result<reqwest::Client, DispatchError> {
         // No proxy: a publisher is reached directly, so no third party sees the
         // request and no environment value points somewhere else.
         .no_proxy()
-        .timeout(REQUEST_TIMEOUT)
-        .build()
-        .map_err(|_| derr("internal", "The download client could not start.", StatusCode::INTERNAL_SERVER_ERROR))
 }
 
 /// HTTPS from a named host, and in a test the stub origin (never HTTPS). No
@@ -1557,8 +1583,12 @@ async fn run_job(st: AppState, id: String, plan: Plan) {
             }
         }
     }
+    // A conversation still on the old version keeps its folder: Linux would let it go from
+    // under a running program. The next install or start removes it.
     if let Some(root) = managed_root(&st) {
-        sweep_provider(&root, plan.provider);
+        if !st.sessions.lock().await.values().any(|session| session.runtime.provider == plan.provider) {
+            sweep_provider(&root, plan.provider);
+        }
     }
 }
 
@@ -1645,8 +1675,6 @@ async fn stage(st: &AppState, id: &str, plan: &Plan, folder: &Path, staging: &Pa
     let unpacked = staging.join("unpacked");
     std::fs::create_dir_all(&unpacked).map_err(|_| Failure::Message("The install folder could not be created."))?;
     let entry_name = extract(&download, kind, &unpacked, plan.entries, plan.file_name.as_deref()).map_err(Failure::Message)?;
-    // The executable answers `--version` before it is published: a build that
-    // cannot start is not installed.
     let relative = entry_name.clone();
     publish(st, id, plan, folder, staging, &unpacked, &relative, version, pin).await
 }
@@ -1655,7 +1683,7 @@ async fn stage(st: &AppState, id: &str, plan: &Plan, folder: &Path, staging: &Pa
 /// anything is unpacked.
 async fn download_to(st: &AppState, id: &str, url: &str, pin: &Pin, expected: Option<u64>, path: &Path) -> Result<(), Failure> {
     check_url(url).map_err(Failure::from_dispatch)?;
-    let client = client().map_err(Failure::from_dispatch)?;
+    let client = download_client().map_err(Failure::from_dispatch)?;
     let mut response = client.get(url).send().await.map_err(|_| Failure::Message("Could not reach the publisher. Nothing was installed."))?;
     if !response.status().is_success() {
         return Err(Failure::Message("The publisher answered with an error. Nothing was installed."));
@@ -1945,7 +1973,7 @@ async fn publish(st: &AppState, id: &str, plan: &Plan, folder: &Path, staging: &
     if target.exists() {
         // Repair only: a folder the receipt does not name is an interrupted
         // install, and is replaced. One the receipt names is already installed.
-        if retinue_runtime::managed_entry(provider_root, plan.provider).is_some() {
+        if retinue_runtime::managed_entry(provider_root, plan.provider).is_some_and(|entry| entry.version == version) {
             return Err(Failure::Message("That version is already installed."));
         }
         std::fs::remove_dir_all(&target).map_err(|_| Failure::Message("The previous folder could not be replaced. Nothing was installed."))?;
@@ -1954,13 +1982,19 @@ async fn publish(st: &AppState, id: &str, plan: &Plan, folder: &Path, staging: &
     if !executable.is_file() {
         return Err(Failure::Message("The download did not contain the coding agent. Nothing was installed."));
     }
-    let previous = read_previous_version(folder);
+    let had_one = retinue_runtime::managed_entry(provider_root, plan.provider).is_some();
     let bytes = std::fs::metadata(&executable).map(|metadata| metadata.len()).unwrap_or(0);
     // A version folder is never launched until the receipt names it, and the
     // receipt is written after the rename, through a temp file.
     std::fs::rename(unpacked, &target).map_err(|_| Failure::Message("The install folder could not be written."))?;
     make_executable(&target.join(relative));
     let _ = std::fs::remove_dir_all(staging.join("file.part"));
+    // It answers `--version` from where it will live before the receipt names it: until
+    // then the version the owner has is the current one, and stays.
+    if !starts(&target.join(relative)).await {
+        let _ = std::fs::remove_dir_all(&target);
+        return Err(Failure::Message(if had_one { "The new version did not start on this computer, so it was removed. The version you have is unchanged." } else { "The download did not start on this computer, so it was removed. Nothing was installed." }));
+    }
     let receipt = json!({
         "version": version,
         "entry": relative,
@@ -1968,7 +2002,6 @@ async fn publish(st: &AppState, id: &str, plan: &Plan, folder: &Path, staging: &
         "bytes": bytes,
         "installedAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
         "sourceHost": plan.source_host,
-        "previous": previous,
     });
     write_receipt(folder, &receipt)?;
     if let Some(value) = st.agent_install.update(id, |job| { job.bytes_done = job.bytes_total; }) {
@@ -2012,11 +2045,13 @@ fn write_receipt(folder: &Path, receipt: &Value) -> Result<(), Failure> {
     Ok(())
 }
 
-/// The version the receipt names as the one to go back to.
-fn read_previous_version(folder: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(folder.join(retinue_runtime::MANAGED_RECEIPT)).ok()?;
-    let receipt: Value = serde_json::from_str(&text).ok()?;
-    receipt["previous"].as_str().filter(|version| retinue_runtime::safe_version_folder(version)).map(str::to_owned)
+/// Whether a freshly unpacked coding agent runs here at all. Twice, because the first
+/// start of a new file can be slow while the system scans it.
+async fn starts(executable: &Path) -> bool {
+    // The tests' downloads are stubs no system can start, except where one is about this.
+    #[cfg(test)]
+    if std::fs::read(executable).is_ok_and(|bytes| !bytes.starts_with(b"#!")) { return true; }
+    retinue_runtime::answers_version(executable).await || retinue_runtime::answers_version(executable).await
 }
 
 /// The rescan after a copy is published or removed: discovery, the catalog and one
@@ -2043,7 +2078,8 @@ fn refresh_path_after_install() {
 }
 
 /// Closes this provider's idle sessions, so their shared adapter process exits and
-/// the next one starts the new version. A session with a running turn is left.
+/// the next one starts the new version. A session with a running turn, or with work
+/// it left in the background, is left.
 pub(crate) async fn close_idle_sessions(st: &AppState, provider: &str) {
     let idle: Vec<String> = {
         let active = st.active_turns.lock().await;
@@ -2051,13 +2087,15 @@ pub(crate) async fn close_idle_sessions(st: &AppState, provider: &str) {
         sessions.iter().filter(|(id, session)| session.runtime.provider == provider && !active.contains_key(*id)).map(|(id, _)| id.clone()).collect()
     };
     for id in idle {
-        let _ = crate::close_session(st, &id).await;
+        // It moves to the new version when its background work is over.
+        if crate::sessions::holds_background_work(st, &id).await { continue; }
+        let _ = crate::close_if_idle(st, &id).await;
     }
 }
 
-/// At daemon start and after each install: remove the version folders beyond the
-/// current one and the previous one, and any staging folder left by a crash. An
-/// in-use file is left alone and reported, never forced.
+/// At daemon start and after each install: remove every version folder but the
+/// current one, and any staging folder left by a crash. An in-use file is left
+/// alone and reported, never forced.
 pub(crate) fn sweep_at_startup(st: &AppState) {
     let Some(root) = managed_root(st) else { return };
     let Ok(providers) = std::fs::read_dir(&root) else { return };
@@ -2072,9 +2110,7 @@ pub(crate) fn sweep_at_startup(st: &AppState) {
 /// provider's install may be in flight beside it.
 pub(crate) fn sweep_provider(root: &Path, provider: &str) {
     let folder = retinue_runtime::managed_folder(root, provider);
-    let previous = read_previous_version(&folder);
-    let current = retinue_runtime::managed_entry(root, provider).map(|entry| entry.version);
-    let keep: Vec<String> = current.into_iter().chain(previous).collect();
+    let keep: Vec<String> = retinue_runtime::managed_entry(root, provider).map(|entry| entry.version).into_iter().collect();
     let _ = sweep_versions(&folder, &keep);
     let _ = std::fs::remove_dir_all(folder.join("staging"));
 }
@@ -2115,7 +2151,11 @@ async fn adopt(st: &AppState, id: &str, plan: &Plan) -> Result<(), Failure> {
     // behind the release exits cleanly on the old version.
     let target = plan.version.clone().unwrap_or_default();
     match installed_version_of(plan.provider).await {
-        Some(version) if version_matches(&version, &target) => Ok(()),
+        Some(version) if version_matches(&version, &target) => {
+            // As after a managed install: an idle process still runs the old files.
+            close_idle_sessions(st, plan.provider).await;
+            Ok(())
+        }
         _ => Err(Failure::Message("The CLI still reports the old version. Nothing was changed.")),
     }
 }

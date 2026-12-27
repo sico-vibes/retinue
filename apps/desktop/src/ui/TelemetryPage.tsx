@@ -7,7 +7,8 @@ import { Activity, Bot, Brain, Cable, CalendarClock, Download, FileText, FolderG
 import { rpc } from '../tauri'
 import { ConfirmDialog } from './ConfirmDialog'
 import { Pager, usePaged } from './Pager'
-import { SettingsGroup, SettingsRow } from './SettingsParts'
+import { Button, LoadError, toast } from './parts'
+import { RowSwitch, SettingsGroup, SettingsRow } from './SettingsParts'
 import './telemetry.css'
 
 export type TelemetryStatus = {
@@ -79,7 +80,7 @@ const when = (at: string | null) => at ? new Date(at).toLocaleString() : 'never'
 /** What an event is about, read from its name: `rpc.<area>.<verb>` is a call the window made, `mcp.<tool>` a tool a bot used. */
 const AREAS: [RegExp, string, LucideIcon][] = [
   [/^(session|turn|message|conversation|steer|send|read_conversation|list_conversations|wait_for_turn|stop_turn)/, 'Conversations', MessageSquare],
-  [/^(agent|bot|blob|manager|team|list_bots|create_bot|update_bot)/, 'Bots', Bot],
+  [/^(agent|bot|blob|manager|team|list_bots|create_bot|update_bot)/, 'Employees', Bot],
   [/^(remote|web|channel)/, 'Remote', Globe],
   [/^(machine|handoff|list_machines)/, 'Machines', Server],
   [/^preview/, 'Preview', MonitorPlay],
@@ -122,28 +123,31 @@ export function TelemetryPage({ connected }: { connected: boolean }) {
   const [events, setEvents] = useState<TelemetryEvents>({ events: [], count: 0, bytes: 0, total: 0, maxEvents: 200, maxBytes: 65536 })
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [confirmOn, setConfirmOn] = useState(false)
   const paged = usePaged(events.events, 20)
   const refresh = async () => {
     const [rawStatus, rawEvents] = await Promise.all([rpc<unknown>('telemetry.status', {}), rpc<unknown>('telemetry.events', {})])
     setStatus(normalizeTelemetryStatus(rawStatus))
     setEvents(normalizeTelemetryEvents(rawEvents))
+    setLoadFailed(false)
   }
   useEffect(() => {
     if (!connected) { setStatus(null); return }
     let active = true
-    refresh().catch(() => { if (active) setProblem('The telemetry settings could not be read.') })
+    refresh().catch(() => { if (active) setLoadFailed(true) })
     return () => { active = false }
   }, [connected])
   const run = async (method: string, params: Record<string, unknown>, done: string) => {
-    setBusy(true); setProblem(null); setNotice(null)
+    setBusy(true); setProblem(null)
     try {
       await rpc(method, params)
       await refresh()
-      setNotice(done)
+      toast(done)
+      return true
     } catch (reason) {
       setProblem(reason instanceof Error && reason.message ? reason.message : 'That could not be changed.')
+      return false
     } finally {
       setBusy(false)
     }
@@ -153,15 +157,16 @@ export function TelemetryPage({ connected }: { connected: boolean }) {
   return <>
     <p className="settings-intro">Experimental. Telemetry exists only to help debug and troubleshoot Retinue during development. It is off unless you turn it on, it never sends message text, prompts, file paths or names, and it will be removed before the official release.</p>
     <SettingsGroup title="Usage data">
-      <SettingsRow label="Send anonymous usage data" hint="Tool and method names, outcomes, error codes and timings. Never prompts, files, paths, project or bot names, or credentials.">
-        <button type="button" className={`toggle ${on ? 'on' : ''}`} role="switch" aria-label="Send anonymous usage data" aria-checked={on} disabled={!canSwitch || !status} onClick={() => on ? void run('telemetry.setEnabled', { enabled: false }, 'Telemetry is off. The queue is empty.') : setConfirmOn(true)}><i /></button>
+      {loadFailed && <LoadError title="The usage data settings did not load" detail="Nothing was changed. Retinue could not read them just now." onRetry={() => void refresh().catch(() => setLoadFailed(true))} />}
+      <SettingsRow settingKey="telemetry.enabled" hint="Tool and method names, outcomes, error codes and timings. Never prompts, files, paths, project or employee names, or credentials.">
+        <RowSwitch checked={on} disabled={!canSwitch || !status} ask={(next) => { if (next) setConfirmOn(true); return next }} onSave={() => run('telemetry.setEnabled', { enabled: false }, 'Telemetry is off. The queue is empty.')} />
       </SettingsRow>
       {status && !status.configured && <SettingsRow label="This build cannot send" detail="It was not built with a telemetry key. Install a build made with the key, then turn this on." />}
-      {status && <SettingsRow label="Install id" detail={status.installId ?? 'Not made yet'} hint="A random id with no account behind it. Resetting makes a new one; queued events go under the new id.">
-        <button type="button" className="secondary-button small" disabled={busy} onClick={() => void run('telemetry.resetInstallId', {}, 'A new install id was made.')}>Reset install id</button>
+      {status && <SettingsRow settingKey="telemetry.installId" detail={status.installId ?? 'Not made yet'} hint="A random id with no account behind it. Resetting makes a new one; queued events go under the new id.">
+        <Button size="s" disabled={busy} onClick={() => void run('telemetry.resetInstallId', {}, 'A new install id was made.')}>Reset install id</Button>
       </SettingsRow>}
-      {status && <SettingsRow label="Queue" detail={`${status.queued} event${status.queued === 1 ? '' : 's'} waiting, at most ${status.queueLimit}. A batch carries at most ${status.batch.maxEvents} events and ${Math.round(status.batch.maxBytes / 1024)} KB.`} hint={status.backoffUntil ? `Waiting until ${when(status.backoffUntil)}${status.lastError ? ` after ${status.lastError}` : ''}.` : `Last attempt: ${when(status.lastAttemptAt)}.`} />}
-      <SettingsRow stacked label="Exactly what would be sent">
+      {status && <SettingsRow settingKey="telemetry.queue" detail={`${status.queued} event${status.queued === 1 ? '' : 's'} waiting, at most ${status.queueLimit}. A batch carries at most ${status.batch.maxEvents} events and ${Math.round(status.batch.maxBytes / 1024)} KB.`} hint={status.backoffUntil ? `Waiting until ${when(status.backoffUntil)}${status.lastError ? ` after ${status.lastError}` : ''}.` : `Last attempt: ${when(status.lastAttemptAt)}.`} />}
+      <SettingsRow stacked settingKey="telemetry.events">
         {events.events.length === 0
           ? <p className="settings-row-note">{on ? 'Nothing is waiting to be sent.' : 'Telemetry is off, so nothing is waiting.'}</p>
           : <>
@@ -173,16 +178,15 @@ export function TelemetryPage({ connected }: { connected: boolean }) {
               <p className="settings-row-note">Showing the oldest {events.count} of {events.total} waiting; {events.bytes} bytes. The batch cap is {events.maxEvents} events and {Math.round(events.maxBytes / 1024)} KB.</p>
             </>}
       </SettingsRow>
-      <SettingsRow label="Clear the queue" hint="Removes every waiting event. Turning the switch off also clears it.">
-        <button type="button" className="secondary-button small" disabled={busy || events.total === 0} onClick={() => void run('telemetry.clear', {}, 'The telemetry queue is empty.')}>Clear</button>
+      <SettingsRow settingKey="telemetry.clear" hint="Removes every waiting event. Turning the switch off also clears it.">
+        <Button size="s" disabled={busy || events.total === 0} onClick={() => void run('telemetry.clear', {}, 'The telemetry queue is empty.')}>Clear</Button>
       </SettingsRow>
     </SettingsGroup>
-    <p className="settings-row-note">Sent to {status?.endpoint ?? 'the endpoint'}. Nothing else leaves this computer; the diagnostics bundle keeps the local log and never the install id.</p>
-    {notice && <p className="backup-done settings-row-note" role="status">{notice}</p>}
-    {problem && <p className="memory-problem settings-row-note" role="alert">{problem}</p>}
+    <p className="settings-page-note">Sent to {status?.endpoint ?? 'the endpoint'}. Nothing else leaves this computer; the diagnostics bundle keeps the local log and never the install id.</p>
+    {problem && <p className="settings-row-problem" role="alert">{problem}</p>}
     {confirmOn && <ConfirmDialog
       title="Send anonymous usage data?"
-      body="Retinue will send counts and codes to the endpoint on this page: event names, outcomes, durations, error codes and which coding agent was involved. It never sends prompts, replies, tool output, file paths, project or bot names, account names, tokens or environment values. You can see every waiting event and clear the queue here, and turning the switch off stops it and clears the queue."
+      body="Retinue will send counts and codes to the endpoint on this page: event names, outcomes, durations, error codes and which coding agent was involved. It never sends prompts, replies, tool output, file paths, project or employee names, account names, tokens or environment values. You can see every waiting event and clear the queue here, and turning the switch off stops it and clears the queue."
       confirmLabel="Turn on telemetry"
       cancelLabel="Keep it off"
       onConfirm={() => { setConfirmOn(false); void run('telemetry.setEnabled', { enabled: true, confirm: true }, 'Telemetry is on.') }}

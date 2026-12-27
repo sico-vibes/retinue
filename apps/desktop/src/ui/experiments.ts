@@ -50,19 +50,25 @@ export function waitingBlobCount(snapshot: Snapshot | null, now: number): number
 }
 
 export function shortcutRows(speechEnabled: boolean, bindings: ShortcutBindings = {}, sendShortcut: SendShortcut = 'enter') {
-  const bound = SHORTCUT_ACTIONS.flatMap((action) => { const keys = keysFor(action.id, bindings); return keys ? [[keys === 'Ctrl+K' ? 'Ctrl+K / ⌘K' : keys, action.label]] : [] })
+  const bound = SHORTCUT_ACTIONS.flatMap((action) => { const keys = keysFor(action.id, bindings); return keys ? [[keys === 'Ctrl+K' ? 'Ctrl+K / ⌘K' : keys, action.label, ['app.terminal', 'app.settings', 'app.shortcutSheet', 'conversation.togglePanel'].includes(action.id) ? 'Window' : 'Go to']] : [] })
   const [send, newLine] = sendRows(sendShortcut)
   return [
     ...bound,
-    ...(speechEnabled ? [['Ctrl+E', 'Start or stop dictation']] : []),
-    ['Ctrl+Alt+B', 'Show or hide companion (when its shortcut is enabled)'],
-    [send[0], `${send[1]}; Enter also chooses a highlighted mention or reference`],
-    [sendAndNextKeys(sendShortcut), SEND_AND_NEXT_LABEL],
-    newLine,
-    ['@', 'Mention a teammate in the composer'],
-    ['#', 'Reference a side conversation in the composer'],
-    ['↑ / ↓', 'Navigate switcher, mention and reference results'],
-    ['Tab', 'Choose a highlighted mention or reference'],
-    ['Esc', 'Close a dialog, menu, mention or reference picker'],
+    ...(speechEnabled ? [['Ctrl+E', 'Start or stop dictation', 'Write']] : []),
+    ['Ctrl+Alt+B', 'Show or hide companion (when its shortcut is enabled)', 'Window'],
+    [send[0], `${send[1]}; Enter also chooses a highlighted mention or reference`, 'Write'],
+    [sendAndNextKeys(sendShortcut), SEND_AND_NEXT_LABEL, 'Write'],
+    [newLine[0], newLine[1], 'Write'],
+    ['@', 'Mention a teammate in the composer', 'Write'],
+    ['#', 'Reference a side conversation in the composer', 'Write'],
+    ['↑ / ↓', 'Navigate switcher, mention and reference results', 'Go to'],
+    ['Tab', 'Choose a highlighted mention or reference', 'Write'],
+    ['↑ / ↓', 'Bring back an earlier message, in an empty composer', 'Write'],
+    ['Ctrl+F', 'Find in this conversation', 'Go to'],
+    ['Ctrl+Enter', 'Allow the request on screen once', 'Answer'],
+    ['1 to 9, A to Z', 'Choose an answer to the question on screen', 'Answer'],
+    ['Ctrl+Backspace', 'Deny the request on screen', 'Answer'],
+    ['Esc', 'Stop the agent, from the composer', 'Answer'],
+    ['Esc', 'Close a dialog, menu, mention or reference picker', 'Window'],
   ]
 }

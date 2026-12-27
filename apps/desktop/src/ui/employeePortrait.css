@@ -1,0 +1,28 @@
+/* The employee as a portrait in the details panel (EmployeeCard.tsx, EmployeePortrait). Shape and spacing live here; the
+   theme's kit gives the light and the colours. */
+.employee-portrait { position: relative; isolation: isolate; min-width: 0; padding: 34px 18px 8px; display: grid; justify-items: center; text-align: center; }
+.employee-portrait-light { position: absolute; z-index: -1; inset: 0 0 auto; height: 420px; pointer-events: none; }
+.employee-portrait-photo { width: 144px; height: 144px; padding: 5px; box-sizing: border-box; display: block; border: 3px solid var(--line-strong); border-radius: 50%; }
+.employee-portrait-photo[data-status="needs-you"] { border-color: var(--status-working); }
+.employee-portrait-photo[data-status="working"] { border-color: var(--status-success); }
+.employee-portrait-photo[data-status="limited"] { border-style: dashed; }
+.employee-portrait-photo > img { width: 100%; height: 100%; display: block; border-radius: 50%; object-fit: cover; }
+.employee-portrait-photo .profile-photo-badge { display: none; }
+.employee-portrait h2 { max-width: 100%; margin: 14px 0 0; overflow: hidden; color: var(--text-1); font-size: calc(28px * var(--text-scale, 1)); font-weight: 700; line-height: 1.2; letter-spacing: -.026em; text-overflow: ellipsis; white-space: nowrap; }
+.employee-portrait p { max-width: 100%; margin: 2px 0 0; overflow: hidden; color: var(--text-2); font-size: var(--fs-md); text-overflow: ellipsis; white-space: nowrap; }
+/* The ring already carries the colour, so the word needs no dot. */
+.employee-portrait .part-status { margin-top: 10px; font-size: var(--fs-sm); font-weight: 600; }
+.employee-portrait .part-status > i { display: none; }
+.employee-portrait .part-status[data-status="working"] { color: var(--status-success); }
+.employee-portrait-actions { width: 100%; margin-top: 16px; display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; gap: 8px; }
+.employee-portrait-actions button { min-width: 0; min-height: 58px; padding: 6px 4px; display: grid; justify-items: center; align-content: center; gap: 5px; color: var(--text-1); border: 0; border-radius: calc(var(--corner) * 1.15); background: var(--surface-subtle); font: 600 var(--fs-xs) var(--font-ui); cursor: pointer; }
+.employee-portrait-actions button:hover:not(:disabled) { background: var(--surface-selected); }
+.employee-portrait-actions button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.employee-portrait-actions button:disabled { color: var(--text-3); cursor: default; }
+.employee-portrait-actions svg { color: var(--accent); }
+.employee-portrait-actions button:disabled svg { color: inherit; }
+.employee-portrait-facts { width: 100%; box-sizing: border-box; margin: 8px 0 0; padding: 3px 14px; border-radius: calc(var(--corner) * 1.15); background: var(--surface-subtle); text-align: left; }
+.employee-portrait-facts > div { min-height: 36px; display: flex; align-items: center; justify-content: space-between; gap: 16px; font-size: var(--fs-sm); }
+.employee-portrait-facts > div + div { border-top: 1px solid var(--line-soft); }
+.employee-portrait-facts dt { flex: none; color: var(--text-2); }
+.employee-portrait-facts dd { min-width: 0; margin: 0; overflow: hidden; color: var(--text-1); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }

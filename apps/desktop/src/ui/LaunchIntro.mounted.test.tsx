@@ -2,12 +2,12 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { LaunchIntro } from './LaunchIntro'
+import { FAST_START_MS, LaunchIntro } from './LaunchIntro'
 import { LaunchWarnings } from './LaunchWarnings'
 import { setThemeStyle } from '../blob/retinue'
 import type { LaunchCheck } from './launchChecks'
 import type { BlobCanvasProps } from '../blob/BlobCanvas'
-import type { Agent } from '../types'
+import type { Agent, Runtime } from '../types'
 
 const canvasMock = vi.hoisted(() => ({ latest: null as null | Record<string, unknown> }))
 vi.mock('../blob/BlobCanvas', () => ({ BlobCanvas: (props: BlobCanvasProps) => {
@@ -16,10 +16,10 @@ vi.mock('../blob/BlobCanvas', () => ({ BlobCanvas: (props: BlobCanvasProps) => {
 } }))
 let root: Root | null = null
 let host: HTMLDivElement | null = null
-function mount(checks: LaunchCheck[], serviceDown = false, agent: Agent | null = null) {
+function mount(checks: LaunchCheck[], serviceDown = false, agent: Agent | null = null, runtimes: Runtime[] = []) {
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
   const complete = vi.fn(), retry = vi.fn(), offline = vi.fn()
-  const render = (nextChecks: LaunchCheck[], nextServiceDown: boolean) => <LaunchIntro checks={nextChecks} runtimes={[]} serviceDown={nextServiceDown} agent={agent} onComplete={complete} onRetry={retry} onContinueOffline={offline} />
+  const render = (nextChecks: LaunchCheck[], nextServiceDown: boolean) => <LaunchIntro checks={nextChecks} runtimes={runtimes} serviceDown={nextServiceDown} agent={agent} onComplete={complete} onRetry={retry} onContinueOffline={offline} />
   act(() => root!.render(render(checks, serviceDown)))
   return { complete, retry, offline, host, update: (nextChecks: LaunchCheck[], nextServiceDown: boolean) => act(() => root!.render(render(nextChecks, nextServiceDown))) }
 }
@@ -47,7 +47,9 @@ describe('LaunchIntro', () => {
   // Both looks default to Glossy (the wave greeting); a bot with its own art greets with that art.
   it('greets with the Retinue mark and completes when the greeting ends', async () => {
     vi.useFakeTimers()
-    const { host: mounted, complete } = mount([{ id: 'service', label: 'Connecting', state: 'ok', detail: 'Connected' }], false)
+    const { host: mounted, complete, update } = mount([{ id: 'service', label: 'Connecting', state: 'running', detail: 'Checking' }], false)
+    await act(async () => { await vi.advanceTimersByTimeAsync(FAST_START_MS + 100) })
+    update([{ id: 'service', label: 'Connecting', state: 'ok', detail: 'Connected' }], false)
     const logo = mounted.querySelector('.launch-blob-stage .launch-logo')
     expect(logo?.getAttribute('aria-label')).toBe('Retinue')
     expect(logo?.classList.contains('is-greeting')).toBe(true)
@@ -56,6 +58,15 @@ describe('LaunchIntro', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(200) })
     expect(complete).not.toHaveBeenCalled()
     await act(async () => { await vi.advanceTimersByTimeAsync(3100) })
+    expect(complete).toHaveBeenCalledOnce()
+    vi.useRealTimers()
+  })
+
+  it('opens at once when everything was ready within 400 ms, and says what loaded', async () => {
+    vi.useFakeTimers()
+    const { host: mounted, complete } = mount([{ id: 'service', label: 'Connecting', state: 'ok', detail: 'Connected' }, { id: 'models:rt', label: 'Loading Codex models', state: 'ok', detail: 'Loaded 12 models' }], false, null, [{ id: 'rt', provider: 'codex', status: 'online' } as Runtime])
+    expect([...mounted.querySelectorAll('.launch-checklist strong')].map((node) => node.textContent)).toEqual(['Connecting', 'Codex, 12 models'])
+    await act(async () => { await vi.advanceTimersByTimeAsync(20) })
     expect(complete).toHaveBeenCalledOnce()
     vi.useRealTimers()
   })

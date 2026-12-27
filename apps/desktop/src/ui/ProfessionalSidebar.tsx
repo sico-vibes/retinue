@@ -50,9 +50,9 @@ function projectKeyOf(session: Session, byId: ReadonlyMap<string, Project>, byPa
 
 /** One chat: provider logo, title and the time of its last message (or, while it works, how long it has been working) on the
  *  first line; its project, status and place on the second. The project starts under the title; the status sits under the time. */
-export function ProRow({ title, provider, badge, project, projectIcon, stamp, since, where, selected, dimmed = false, picked, onOpen, onClick, onContextMenu }: { title: string; provider: string | null | undefined; badge: { tone: ProTone; label: string }; project?: string | null; projectIcon?: ReactNode; stamp: string; since?: string | null; where?: Where; selected: boolean; dimmed?: boolean; /** In a multiple selection (14 December 2026): undefined when none is under way. */ picked?: boolean; onOpen: () => void; onClick?: (event: ReactMouseEvent<HTMLButtonElement>) => void; onContextMenu?: (event: ReactMouseEvent<HTMLButtonElement>) => void }) {
+export function ProRow({ sessionId, title, provider, badge, project, projectIcon, stamp, since, where, selected, dimmed = false, picked, onOpen, onClick, onContextMenu }: { sessionId?: string; title: string; provider: string | null | undefined; badge: { tone: ProTone; label: string }; project?: string | null; projectIcon?: ReactNode; stamp: string; since?: string | null; where?: Where; selected: boolean; dimmed?: boolean; /** In a multiple selection (14 December 2026): undefined when none is under way. */ picked?: boolean; onOpen: () => void; onClick?: (event: ReactMouseEvent<HTMLButtonElement>) => void; onContextMenu?: (event: ReactMouseEvent<HTMLButtonElement>) => void }) {
   const working = badge.tone === 'working' && !!since
-  return <li role="none"><button type="button" role="treeitem" aria-current={selected ? 'true' : undefined} aria-selected={picked === undefined ? undefined : picked} className={`pro-row${selected ? ' selected' : ''}${dimmed ? ' dimmed' : ''}${picked ? ' picked' : ''}`} onClick={onClick ?? onOpen} onContextMenu={onContextMenu} title={title}>
+  return <li><button type="button" data-session-id={sessionId} data-state={badge.tone} aria-current={selected ? 'true' : undefined} aria-pressed={picked} className={`pro-row${selected ? ' selected' : ''}${dimmed ? ' dimmed' : ''}${picked ? ' picked' : ''}`} onClick={onClick ?? onOpen} onContextMenu={onContextMenu} title={title}>
     {previewPolish() && <span className={`pro-row-ribbon ${badge.tone}`} aria-hidden="true" />}
     <span className="pro-row-line"><span className="pro-row-logo">{picked === undefined ? <RuntimeMark provider={provider} size={16} /> : <span className={`pro-row-check${picked ? ' on' : ''}`} aria-hidden="true">{picked && <Check size={11} strokeWidth={3} />}</span>}</span><span className="pro-row-title">{title}</span>{working ? <WorkTimer since={since!} /> : <time className="pro-row-time" dateTime={stamp}>{shortTime(stamp)}</time>}</span>
     <span className="pro-row-foot">{project !== undefined && <span className="pro-row-project">{projectIcon}<span className="pro-row-project-name">{project || 'No project'}</span></span>}<ProStatusIcon {...badge} />{where && <span className="pro-row-where"><WhereIcon where={where} size={13} /></span>}</span>
@@ -76,9 +76,9 @@ export type ProDevices = {
   onStartChat: (machine: Machine, bot: MachineBot) => void
 }
 
-export function ProfessionalSidebar({ agents, projects, sessions, runtimes, selectedSessionId, approvalSessionIds, navigationRef, canCreate, onOpenConversation, onStartInProject, onCreateProject, devices }: {
+export function ProfessionalSidebar({ agents, projects, sessions, runtimes, selectedSessionId, approvalSessionIds, unreadSessionIds, navigationRef, canCreate, onOpenConversation, onStartInProject, onCreateProject, devices }: {
   agents: readonly Agent[]; projects: readonly Project[]; sessions: readonly Session[]; runtimes: readonly Runtime[]
-  selectedSessionId: string | null; approvalSessionIds?: ReadonlySet<string>; canCreate: boolean
+  selectedSessionId: string | null; approvalSessionIds?: ReadonlySet<string>; unreadSessionIds?: ReadonlySet<string>; canCreate: boolean
   navigationRef?: Ref<() => ConversationNavigation[]>
   onOpenConversation: (agent: Agent, session: Session) => void
   onStartInProject: (agent: Agent, projectId: string | null) => void
@@ -127,7 +127,7 @@ export function ProfessionalSidebar({ agents, projects, sessions, runtimes, sele
     const runtime = runtimeById.get(session.runtimeId ?? agent?.runtimeId ?? '')
     const project = projectById.get(projectKeyOf(session, projectById, projectByPath)) ?? null
     const needsYou = approvalSessionIds?.has(session.id) ?? false
-    return { key: session.id, title: session.title?.trim() || 'New chat', provider: runtime?.provider, badge: proBadgeFor(session, needsYou), project: project?.name ?? null, projectNode: <ProjectIcon project={project} size={13} />, stamp: activityAt(session), since: workingSince(session), where: LOCAL_WHERE, selected: session.id === selectedSessionId && !devices?.selected?.sessionId, dimmed: false, onOpen: () => { if (agent) onOpenConversation(agent, session) }, local: true, settled: !needsYou && isSettled(session, now, choices) }
+    return { key: session.id, title: session.title?.trim() || 'New chat', provider: runtime?.provider, badge: proBadgeFor(session, needsYou, { unread: unreadSessionIds?.has(session.id) === true }), project: project?.name ?? null, projectNode: <ProjectIcon project={project} size={13} />, stamp: activityAt(session), since: workingSince(session), where: LOCAL_WHERE, selected: session.id === selectedSessionId && !devices?.selected?.sessionId, dimmed: false, onOpen: () => { if (agent) onOpenConversation(agent, session) }, local: true, settled: !needsYou && isSettled(session, now, choices) }
   }
   const deviceItem = (machine: Machine, row: MachineSessionRow): Item => {
     const bot = row.agentId ? machine.bots.find((item) => item.id === row.agentId) : undefined
@@ -194,7 +194,7 @@ export function ProfessionalSidebar({ agents, projects, sessions, runtimes, sele
       { label: 'Select several', icon: <ListChecks size={15} />, onSelect: () => { setPicked(new Set([item.key])); setAnchorKey(item.key) } },
     ] })
   }
-  const renderItem = (item: Item) => <ProRow key={item.key} title={item.title} provider={item.provider} badge={item.badge} project={item.project} projectIcon={item.projectNode} stamp={item.stamp} since={item.since} where={item.where} selected={item.selected} dimmed={item.dimmed} picked={picking && item.local ? picked.has(item.key) : undefined} onOpen={item.onOpen} onClick={rowClick(item)} onContextMenu={rowMenu(item)} />
+  const renderItem = (item: Item) => <ProRow key={item.key} sessionId={item.key} title={item.title} provider={item.provider} badge={item.badge} project={item.project} projectIcon={item.projectNode} stamp={item.stamp} since={item.since} where={item.where} selected={item.selected} dimmed={item.dimmed} picked={picking && item.local ? picked.has(item.key) : undefined} onOpen={item.onOpen} onClick={rowClick(item)} onContextMenu={rowMenu(item)} />
   useImperativeHandle(navigationRef, () => () => [
     ...groups.flatMap(({ sessions: groupSessions }) => groupSessions.flatMap((session) => {
       const agent = agentById.get(session.agentId ?? '')
@@ -268,11 +268,11 @@ export function ProfessionalSidebar({ agents, projects, sessions, runtimes, sele
           {!flat && <div className="pro-group-head">
             <button type="button" className="pro-group-fold" aria-expanded={!isFolded} onClick={() => toggleFold(group.key)}>
               <ChevronRight size={12} aria-hidden="true" className={`fold-chevron${isFolded ? '' : ' open'}`} />
-              <span className={`project-icon-wrap${group.sessions.some((session) => ['working', 'starting', 'cancelling'].includes(String(session.state))) ? ' working' : ''}`}><ProjectIcon project={group.project} size={16} /></span><span className="pro-group-name">{group.label}</span>{isFolded && <span className="pro-count">{group.sessions.length}</span>}
+              <span className={`project-icon-wrap${isFolded && group.sessions.some((session) => ['working', 'starting', 'cancelling'].includes(String(session.state))) ? ' working' : ''}`}><ProjectIcon project={group.project} size={16} /></span><span className="pro-group-name">{group.label}</span>{isFolded && <span className="pro-count">{group.sessions.length}</span>}
             </button>
             <button type="button" className="icon-button tiny pro-group-add" aria-haspopup="menu" aria-label={`New chat in ${group.label}`} title="New chat here" onClick={(event) => openNew(event, group.project?.id ?? null)}><Plus size={13} aria-hidden="true" /></button>
           </div>}
-          <Collapse open={flat || !isFolded}><ul role="tree" className="pro-list">{group.sessions.map((session) => renderItem(localItem(session)))}</ul></Collapse>
+          <Collapse open={flat || !isFolded}><ul className="pro-list">{group.sessions.map((session) => renderItem(localItem(session)))}</ul></Collapse>
         </section>
       })}
       {!anyRows && <EmptyState icon={MessageSquare}>No chats yet. Start one with the plus.</EmptyState>}
@@ -297,7 +297,7 @@ export function ProfessionalSidebar({ agents, projects, sessions, runtimes, sele
               <button type="button" className="icon-button tiny pro-group-add" aria-haspopup="dialog" aria-label={`Rename or colour ${machine.name}`} title="Rename or colour" onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); setDeviceMenu({ machine, x: rect.left - 180, y: rect.bottom + 4 }) }}><MoreHorizontal size={13} aria-hidden="true" /></button>
             </div>
             <Collapse open={!isFolded}>
-              <ul role="tree" className="pro-list">{live.map((row) => renderItem(deviceItem(machine, row)))}</ul>
+              <ul className="pro-list">{live.map((row) => renderItem(deviceItem(machine, row)))}</ul>
               {live.length === 0 && <p className="pro-empty">{list.length > 0 ? 'Everything here is settled.' : offline ? 'Not reachable right now.' : 'No chats yet.'}</p>}
             </Collapse>
           </section>
@@ -319,7 +319,7 @@ export function ProfessionalSidebar({ agents, projects, sessions, runtimes, sele
       </button>
       <Collapse open={shelfShown}>
         <label className="pro-shelf-search"><Search size={13} aria-hidden="true" /><input type="search" value={settledQuery} onChange={(event) => setSettledQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape' && settledQuery) { event.stopPropagation(); setSettledQuery('') } }} placeholder="Search settled chats" aria-label="Search settled chats" spellCheck={false} /></label>
-        <ul role="tree" className="pro-list pro-list-settled">{settledShown.map(renderItem)}</ul>
+        <ul className="pro-list pro-list-settled">{settledShown.map(renderItem)}</ul>
         {settledShown.length === 0 && <p className="pro-empty">No settled chat matches “{settledQuery.trim()}”.</p>}
       </Collapse>
     </div>}
