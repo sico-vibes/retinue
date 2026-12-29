@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import type { BoardTask, BoardTaskRun } from '../types'
-import { buildTaskForest } from './TaskTree'
 import { timelineBars } from './TaskTimeline'
 
 const NOW = Date.parse('2026-10-21T12:00:00Z')
@@ -10,15 +9,6 @@ const task = (id: string, state: BoardTask['state'], extra: Partial<BoardTask> =
   createdAt: iso(100), updatedAt: iso(100), ...extra,
 })
 const run = (taskId: string, attempt: number, state: string, started: number | null, ended: number | null, agent = 'a1'): BoardTaskRun => ({ id: `${taskId}-${attempt}`, taskId, attempt, assigneeAgentId: agent, state, startedAt: started == null ? null : iso(started), endedAt: ended == null ? null : iso(ended) })
-
-describe('task tree', () => {
-  it('nests tasks under their parent and keeps parentless, childless tasks apart', () => {
-    const forest = buildTaskForest([task('root', 'running'), task('a', 'queued', { parentTaskId: 'root', createdAt: iso(50) }), task('b', 'running', { parentTaskId: 'root', createdAt: iso(60) }), task('solo', 'unassigned'), task('orphan', 'running', { parentTaskId: 'missing' })])
-    expect(forest.trees.map((item) => item.id)).toEqual(['root'])
-    expect(forest.children.get('root')?.map((item) => item.id)).toEqual(['b', 'a'])
-    expect(forest.standalone.map((item) => item.id).sort()).toEqual(['orphan', 'solo'])
-  })
-})
 
 describe('timeline bars', () => {
   const from = NOW - 30 * 60_000

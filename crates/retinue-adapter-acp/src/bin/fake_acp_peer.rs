@@ -51,6 +51,14 @@ fn main() {
     if args.iter().any(|arg| arg == "--fail") {
         std::process::exit(2);
     }
+    if let Some(reason) = args.iter().position(|arg| arg == "--fail-saying").and_then(|at| args.get(at + 1)) {
+        eprintln!("starting\n{reason}\n");
+        std::process::exit(2);
+    }
+    // A log of 1 MB: a write to a closed pipe ends this process, as it does a real agent.
+    if args.iter().any(|arg| arg == "--noisy") {
+        for line in 0..10_000 { eprintln!("{line:05} {}", "log ".repeat(24)); }
+    }
     acp_main(&args, &flags);
 }
 

@@ -5,6 +5,7 @@ import { GREETING_REFERENCE } from './greetingScene'
 import { moodWithFileReference } from './characterState'
 import { robotStateFor } from './retinue'
 import { resolveBot } from './look/bot'
+import { reducedMotion } from '../ui/reducedMotion'
 
 
 const DIZZY_MS = 3300
@@ -50,7 +51,7 @@ export function BitbotCanvas({ color, size = 52, mood = 'idle', className = '', 
   // The welcome: the robot waits a beat, then hops with one full spin.
   useEffect(() => {
     if (!greeting) return
-    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    const reduced = reducedMotion()
     let finished = false
     const finish = () => { if (finished) return; finished = true; completion.current?.() }
     if (reduced) { finish(); return }

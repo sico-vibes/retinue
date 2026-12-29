@@ -427,8 +427,10 @@ async fn events_loop(
     // sending one never moves `after`, and a lagged tab is sent one gap per
     // terminal so it can ask for `terminal.state` instead of losing its socket.
     let mut frames = daemon.terminal.subscribe();
+    let mut heartbeat = crate::heartbeat_timer();
     loop {
         tokio::select! {
+            _ = heartbeat.tick() => if !send_json(&mut socket, crate::heartbeat_event(after)).await { break },
             _ = kick.recv() => {
                 let _ = socket.send(Message::Close(None)).await;
                 break;

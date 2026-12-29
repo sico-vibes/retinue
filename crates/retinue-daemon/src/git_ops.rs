@@ -89,6 +89,24 @@ pub(crate) async fn diff(st: &AppState, p: &Value) -> Result<Value, DispatchErro
     Ok(crate::review_scopes::stamp(uncommitted(st, p).await?, &scope, None))
 }
 
+/// `session.git.image`: a changed picture as it was in the last commit and as it is now, for the
+/// review of uncommitted changes. A side that is missing, too large or not a picture is `null`.
+pub(crate) async fn image(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
+    let (_, _, folder) = session_folder(st, p)?;
+    let path = repository_path(p, "repositoryPath")?;
+    let located = repository::locate(&folder).await.map_err(invalid)?;
+    let change = located.changes.iter().find(|change| change.repository_path == path)
+        .ok_or_else(|| derr("not_found", "That file has no uncommitted change.", StatusCode::NOT_FOUND))?;
+    let earlier = change.previous_path.clone().unwrap_or_else(|| path.clone());
+    let committed = repository::run_git(&located.root, &["show", "--no-textconv", &format!("HEAD:{earlier}")], crate::media::MAX_IMAGE_BYTES as usize).await;
+    let before = (committed.ok && !committed.truncated).then(|| crate::media::image_data_url(&earlier, &committed.stdout)).flatten();
+    let (root, now) = (located.root.to_string_lossy().into_owned(), path.clone());
+    let shown = tokio::task::spawn_blocking(move || crate::media::inspect(&root, &now)).await
+        .map_err(|_| git_failed("The picture could not be read."))?;
+    let after = shown["dataUrl"].as_str().filter(|url| url.starts_with("data:image/")).map(str::to_owned);
+    Ok(json!({"repositoryPath": path, "before": before, "after": after}))
+}
+
 /// One file's whole change against `HEAD`, with untracked files and an unborn repository
 /// handled as they always were.
 async fn uncommitted(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
@@ -374,6 +392,29 @@ mod tests {
     fn commit_all(dir: &Path, message: &str) {
         git(dir, &["add", "-A"]);
         git(dir, &["commit", "-q", "-m", message]);
+    }
+
+    #[tokio::test]
+    async fn a_changed_picture_comes_as_it_was_and_as_it_is() {
+        let dir = repo("image");
+        let png = |tail: &[u8]| [b"\x89PNG\r\n\x1a\n".as_slice(), tail].concat();
+        std::fs::write(dir.join("logo.png"), png(b"old")).unwrap();
+        std::fs::write(dir.join("fake.png"), b"not a picture\0").unwrap();
+        commit_all(&dir, "start");
+        std::fs::write(dir.join("logo.png"), png(b"new")).unwrap();
+        std::fs::write(dir.join("fake.png"), b"still not one\0").unwrap();
+        std::fs::write(dir.join("added.png"), png(b"added")).unwrap();
+        let (st, _data) = setup(&dir);
+        let ask = |path: &str| json!({"sessionId": "review", "repositoryPath": path});
+        let both = image(&st, &ask("logo.png")).await.unwrap();
+        assert!(both["before"].as_str().unwrap().starts_with("data:image/png;base64,"));
+        assert!(both["after"].as_str().unwrap().starts_with("data:image/png;base64,"));
+        assert_ne!(both["before"], both["after"]);
+        let added = image(&st, &ask("added.png")).await.unwrap();
+        assert!(added["before"].is_null() && added["after"].is_string());
+        let fake = image(&st, &ask("fake.png")).await.unwrap();
+        assert!(fake["before"].is_null() && fake["after"].is_null());
+        assert_eq!(image(&st, &ask("nothing.png")).await.unwrap_err().1.code, "not_found");
     }
 
     /// A state with one idle conversation in `dir` and a data folder of its own.

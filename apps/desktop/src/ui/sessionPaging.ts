@@ -6,6 +6,7 @@
 // into the conversation the window already holds, so opening, scrolling up and
 // re-reading the newest part never drops rows that were already there.
 import type { ChatMessage, JsonRecord, Session, Snapshot } from '../types'
+import { sessionIsBusy } from './teamSelectors'
 
 /** What the window asks for when it opens a conversation, and for each step up. */
 export const SESSION_PAGE_LIMIT = 120
@@ -105,6 +106,60 @@ export function mergeSessionPage(snapshot: Snapshot, id: string, page: Session, 
   }
   // In place, so the list keeps its order (a page arriving must not move the conversation).
   return { ...snapshot, sessions: sessions.map((session) => session.id === id ? merged : session) }
+}
+
+/** How many conversations stay loaded once they are not on screen. */
+export const LOADED_CONVERSATIONS = 10
+/** What a released conversation keeps: enough for its row in the lists. */
+const RELEASED_MESSAGES = 4
+
+/**
+ * Lets go of the transcripts of conversations nobody has looked at for a while. They used to stay until the window
+ * was closed, so memory grew with every conversation opened. A released one is an ordinary partial row: opening it
+ * loads it again. `recent` is newest first; `keep` holds what is on screen or about to be.
+ */
+export function releaseOldTranscripts(snapshot: Snapshot, recent: readonly string[], keep: ReadonlySet<string>): Snapshot {
+  const held = new Set([...recent.slice(0, LOADED_CONVERSATIONS), ...keep])
+  const old = (session: Session) => !held.has(session.id) && Array.isArray(session.messages) && (session.partial !== true || session.messages.length > RELEASED_MESSAGES) && !sessionIsBusy(session)
+  if (!snapshot.sessions?.some(old)) return snapshot
+  return { ...snapshot, sessions: snapshot.sessions.map((session) => old(session)
+    ? { ...session, partial: true, messages: session.messages!.slice(-RELEASED_MESSAGES), turns: undefined, tools: undefined, files: undefined, messagesTruncated: undefined, messagesCursor: undefined }
+    : session) }
+}
+
+const SETTLED = new Set(['completed', 'error', 'failed', 'cancelled', 'interrupted', 'rejected', 'done'])
+const settled = (list: unknown) => rows(list)?.filter((row) => SETTLED.has(String(row.state ?? row.status ?? '').toLowerCase()))
+
+/**
+ * A fresh snapshot carries the last three messages of every conversation at rest. Putting that in place of a loaded
+ * one made the open conversation collapse and fill again after a rename or a stop, and lost the place of someone who
+ * had scrolled back. The loaded transcript is kept instead, only when the window's newest message is among the ones
+ * that came: then nothing was missed in between, and nothing was taken back. The row stays partial, so the newest page
+ * is still read again when it is open, and turns and tools that had not ended are left to that page.
+ */
+export function keepLoadedTranscripts(next: Snapshot, previous: Snapshot | null | undefined): Snapshot {
+  const loaded = new Map((previous?.sessions ?? []).filter((session) => Array.isArray(session.messages)).map((session) => [session.id, session]))
+  if (!loaded.size || !next.sessions) return next
+  return { ...next, sessions: next.sessions.map((session) => {
+    const held = session.partial === true ? loaded.get(session.id) : undefined
+    const newest = held?.messages?.at(-1)?.id
+    if (!held || !newest || held.messages!.length <= (session.messages?.length ?? 0) || !session.messages?.some((message) => message.id === newest)) return session
+    return {
+      ...session,
+      messages: mergeSessionMessages(held.messages, session.messages, 'newest'),
+      turns: mergeSessionRows(settled(held.turns), session.turns, 'newest', 'createdAt'),
+      tools: mergeSessionRows(settled(held.tools), session.tools, 'newest', 'startedAt'),
+      files: mergeSessionRows(held.files, session.files, 'newest', 'createdAt'),
+      messagesTruncated: held.messagesTruncated,
+      messagesCursor: held.messagesCursor,
+    }
+  }) }
+}
+
+/** Whether a conversation already holds history from above the page that was read. */
+export function holdsMoreThan(held: Session, page: Session): boolean {
+  const oldest = held.messages?.[0]?.id
+  return !!oldest && !!page.messages?.length && held.messages!.length > page.messages.length && !page.messages.some((message) => message.id === oldest)
 }
 
 /** The tool row whose body a bounded page left out, when its expand should fetch. */

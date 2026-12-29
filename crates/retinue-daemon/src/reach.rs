@@ -47,6 +47,8 @@ struct Facts {
     folder: Option<String>,
     isolation: &'static str,
     mode: ApprovalMode,
+    /// Auto-approve in its wide meaning (`auto_approve::is_wide`).
+    wide: bool,
     unattended: bool,
     computer: bool,
 }
@@ -66,6 +68,7 @@ fn reach(st: &AppState, session: Option<&Value>, agent: Option<&Value>) -> Value
         // The mode follows the same order the daemon launches with: the project's
         // mode, then the bot's, then the default, then the conversation's own pin.
         mode: session.map(|row| crate::approval_mode_for_session(st, row)).unwrap_or_default(),
+        wide: session.is_none_or(|row| crate::auto_approve::is_wide(st, row)),
         unattended: crate::is_unattended(&link),
         computer: agent.is_some_and(|agent| crate::computer::workplace_instructions(st, agent).is_some()),
     };
@@ -82,6 +85,7 @@ fn answer(facts: &Facts) -> Value {
     };
     let permission_sentence = match facts.mode {
         ApprovalMode::Ask => "Every tool call asks you first.",
+        ApprovalMode::Auto if facts.wide => "Most work runs on its own. It asks before it deletes files, opens secret files, leaves the project, or pushes or publishes.",
         ApprovalMode::Auto => "Reads and safe commands run on their own; anything else asks you first.",
         ApprovalMode::AcceptEdits => "Edits and reads run on their own; anything else asks you first.",
         ApprovalMode::Bypass => "Full access: nothing asks.",
@@ -135,10 +139,17 @@ fn isolation_of(row: &Value) -> &'static str {
 mod tests {
     use super::*;
 
+    #[test]
+    fn auto_approve_says_which_of_its_two_meanings_it_has_here() {
+        let said = |wide| answer(&Facts { mode: ApprovalMode::Auto, wide, ..facts(Some("/work/shop"), "shared") }).to_string();
+        assert!(said(true).contains("asks before it deletes files"));
+        assert!(said(false).contains("safe commands") && !said(false).contains("deletes files"));
+    }
+
     fn facts(folder: Option<&str>, isolation: &'static str) -> Facts {
         Facts {
             bot_name: "Ada".into(), session_id: Some("ses-1".into()), agent_id: Some("agent-1".into()),
-            folder: folder.map(str::to_owned), isolation, mode: ApprovalMode::Ask, unattended: false, computer: false,
+            folder: folder.map(str::to_owned), isolation, mode: ApprovalMode::Ask, wide: true, unattended: false, computer: false,
         }
     }
 

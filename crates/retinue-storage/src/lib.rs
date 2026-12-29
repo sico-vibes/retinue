@@ -17,6 +17,7 @@ mod phase6;
 mod phase8;
 mod phase9; // Phase 9: employees, hiring and the CEO
 mod groups; // 14 December 2026: groups of employees (channels), their roster and thread
+pub use groups::GROUP_REACTIONS;
 pub use phase9::agent_accepts_preset;
 mod default_agents; // 28 November 2026: the default bot for each coding agent
 mod phase10; // Phase 10: conversations imported from other coding agents
@@ -68,6 +69,9 @@ pub enum StorageError {
     ToolNotFound,
     #[error("filesystem: {0}")]
     Io(#[from] std::io::Error),
+    /// Opening it with this version could lose what the newer one saved.
+    #[error("Your data was saved by a newer version of Retinue. Install that version again to open it.")]
+    NewerVersion,
     #[error("the database file cannot be served: {0}")]
     Corrupt(String),
 }
@@ -789,6 +793,8 @@ fn ensure_automation_schema(c: &Connection) -> Result<(), StorageError> {
         ("webhook_include_body", "INTEGER NOT NULL DEFAULT 0 CHECK(webhook_include_body IN (0,1))"),
         ("skip_unchanged", "INTEGER NOT NULL DEFAULT 0 CHECK(skip_unchanged IN (0,1))"),
         ("last_fingerprint", "TEXT"),
+        ("ends_at", "TEXT"),
+        ("check_command", "TEXT"),
         ("spend_check_usd", "TEXT"),
         ("authorised_by", "TEXT"),
         ("authorised_message_id", "TEXT"),
@@ -1479,6 +1485,12 @@ fn ensure_tasks_schema(c: &Connection) -> Result<(), StorageError> {
         let present: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('tasks') WHERE name=?1)", [column], |r| r.get(0))?;
         if !present { c.execute_batch(&format!("ALTER TABLE tasks ADD COLUMN {column} {ddl};"))?; }
     }
+    // 23 December 2026: time a run spends waiting for its owner or for a usage limit does not count
+    // towards the task's time limit.
+    for (column, ddl) in [("waiting_since", "TEXT"), ("waited_secs", "INTEGER NOT NULL DEFAULT 0")] {
+        let present: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('task_runs') WHERE name=?1)", [column], |r| r.get(0))?;
+        if !present { c.execute_batch(&format!("ALTER TABLE task_runs ADD COLUMN {column} {ddl};"))?; }
+    }
     c.execute_batch("CREATE INDEX IF NOT EXISTS idx_tasks_schedule ON tasks(schedule_state,schedule_next_at);")?;
     Ok(())
 }
@@ -1755,6 +1767,12 @@ fn task_read(c: &Connection, id: &str) -> Result<Value, StorageError> {
         |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?, r.get::<_, Option<String>>(5)?, r.get::<_, Option<String>>(6)?, r.get::<_, i64>(7)?, r.get::<_, Option<String>>(8)?, r.get::<_, Option<String>>(9)?)),
     )?;
     let images: Value = serde_json::from_str(&extra.0).unwrap_or_else(|_| json!([]));
+    // Why the task is where it is, and its conversation: identifiers and codes only.
+    let latest = c.query_row(
+        "SELECT id,attempt,state,error_code,session_id,cancel_requested_at FROM task_runs WHERE task_id=?1 ORDER BY attempt DESC LIMIT 1",
+        [id],
+        |r| Ok(json!({"id": r.get::<_, String>(0)?, "attempt": r.get::<_, i64>(1)?, "state": r.get::<_, String>(2)?, "errorCode": r.get::<_, Option<String>>(3)?, "sessionId": r.get::<_, Option<String>>(4)?, "cancelRequestedAt": r.get::<_, Option<String>>(5)?})),
+    ).optional()?;
     let schedule: Value = match extra.1 { Some(raw) => serde_json::from_str(&raw).unwrap_or(Value::Null), None => Value::Null };
     Ok(json!({
         "id":row.0,"title":row.1,"brief":row.2,"doneGoal":row.3,"reportBack":row.4,
@@ -1767,6 +1785,7 @@ fn task_read(c: &Connection, id: &str) -> Result<Value, StorageError> {
         "scheduleLastAt":extra.5,"scheduleLastOutcome":extra.6,"unattended":extra.7 != 0,
         "nextCheckAt":extra.8,
         "assignedBy":extra.9,
+        "latestRun":latest,
     }))
 }
 
@@ -2165,6 +2184,8 @@ fn automation_definition(dto: &Value) -> String {
         "maxRuntimeSecs": dto["maxRuntimeSecs"],
         "skipUnchanged": dto["skipUnchanged"],
         "spendCheckUsd": dto["spendCheckUsd"],
+        "endsAt": dto["endsAt"],
+        "checkCommand": dto["checkCommand"],
     })
     .to_string()
 }
@@ -2189,9 +2210,9 @@ fn automation_read(c: &Connection, id: &str) -> Result<Value, StorageError> {
     let running: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM automation_runs WHERE automation_id=?1 AND status='running')", [&id], |r| r.get(0))?;
     let last_run_id: Option<String> = c.query_row("SELECT id FROM automation_runs WHERE automation_id=?1 ORDER BY started_at DESC,id DESC LIMIT 1", [&id], |r| r.get(0)).optional()?;
     let extra = c.query_row(
-        "SELECT skip_unchanged,last_fingerprint,spend_check_usd,authorised_by,authorised_message_id,approved_at FROM automations WHERE id=?1",
+        "SELECT skip_unchanged,last_fingerprint,spend_check_usd,authorised_by,authorised_message_id,approved_at,ends_at,check_command FROM automations WHERE id=?1",
         [&id],
-        |r| Ok((r.get::<_,bool>(0)?, r.get::<_,Option<String>>(1)?, r.get::<_,Option<String>>(2)?, r.get::<_,Option<String>>(3)?, r.get::<_,Option<String>>(4)?, r.get::<_,Option<String>>(5)?)),
+        |r| Ok((r.get::<_,bool>(0)?, r.get::<_,Option<String>>(1)?, r.get::<_,Option<String>>(2)?, r.get::<_,Option<String>>(3)?, r.get::<_,Option<String>>(4)?, r.get::<_,Option<String>>(5)?, r.get::<_,Option<String>>(6)?, r.get::<_,Option<String>>(7)?)),
     )?;
     let mut dto = json!({
         "id":id,"agentId":agent_id,"name":name,"prompt":prompt,
@@ -2202,12 +2223,21 @@ fn automation_read(c: &Connection, id: &str) -> Result<Value, StorageError> {
         "webhook":{"enabled":webhook_enabled,"includeBody":webhook_include_body},
         "skipUnchanged":extra.0,"lastFingerprint":extra.1,"spendCheckUsd":extra.2,
         "authorisedBy":extra.3,"authorisedMessageId":extra.4,"approvedAt":extra.5,
+        "endsAt":extra.6,"checkCommand":extra.7,
         "createdAt":created_at,"updatedAt":updated_at,
     });
     if let Some(last) = last_run_id {
         dto["lastRun"] = automation_run_dto(c, &last)?;
     }
     Ok(dto)
+}
+
+fn automation_switch_off(c: &Connection, id: &str, reason: &str) -> Result<Value, StorageError> {
+    c.execute(
+        "UPDATE automations SET enabled=0,next_run_at=NULL,pause_reason=?2,updated_at=?3 WHERE id=?1",
+        params![id, reason, Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)],
+    )?;
+    automation_read(c, id)
 }
 
 /// Validate an `approvalMode` request field. Automations may only ever be
@@ -2237,6 +2267,31 @@ fn automation_runtime_secs(input: &Value) -> Result<i64, StorageError> {
 
 /// The owner's spend check-in for a run, as an exact decimal in major units.
 /// `None` is off. At most two decimal places and at most 10,000.
+/// When a repeating schedule stops by itself, in the same form as `next_run_at`, so the two compare as text.
+fn automation_ends_at(input: &Value) -> Result<Option<String>, StorageError> {
+    match input.get("endsAt") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(raw)) => {
+            let at = chrono::DateTime::parse_from_rfc3339(raw.trim()).map_err(|_| StorageError::InvalidAgent)?;
+            Ok(Some(at.with_timezone(&Utc).to_rfc3339_opts(SecondsFormat::Millis, true)))
+        }
+        _ => Err(StorageError::InvalidAgent),
+    }
+}
+
+/// The owner's own command that decides whether a run has any work: one line, at most 1,000 characters.
+fn automation_check_command(input: &Value) -> Result<Option<String>, StorageError> {
+    match input.get("checkCommand") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(raw)) => {
+            let text = raw.trim();
+            if text.chars().count() > 1000 || text.contains(['\n', '\r', '\0']) { return Err(StorageError::InvalidAgent); }
+            Ok((!text.is_empty()).then(|| text.to_owned()))
+        }
+        _ => Err(StorageError::InvalidAgent),
+    }
+}
+
 fn automation_spend_check(input: &Value) -> Result<Option<String>, StorageError> {
     match input.get("spendCheckUsd") {
         None | Some(Value::Null) => Ok(None),
@@ -2533,6 +2588,8 @@ fn validate_setting_value(k:&str,v:&Value)->Result<(),StorageError>{
     if k=="appearance.density" && !v.as_str().is_some_and(|s| ["compact","default","roomy"].contains(&s)){return Err(StorageError::InvalidAgent)}
     // Haze's corner size (29 November 2026): a preset, or a custom radius from 0 to 24 px.
     if k=="appearance.corners" && !(v.as_str().is_some_and(|s| ["round","soft","sharp","flat"].contains(&s)) || v.as_u64().is_some_and(|px| px<=24)){return Err(StorageError::InvalidAgent)}
+    // The main window's layout (22 December 2026): the classic window, or the desk. Unset means classic.
+    if k=="appearance.layout" && !v.as_str().is_some_and(|s| ["classic","desk"].contains(&s)){return Err(StorageError::InvalidAgent)}
     // Installable themes and the modular look (owner, 10 December 2026). The window checks every token and the CSS
     // of a theme again before it applies one; here the shape and the size are held.
     if k=="appearance.themes" && !valid_theme_packs(v){return Err(StorageError::InvalidAgent)}
@@ -3067,7 +3124,7 @@ impl Storage {
         // anything is served; the page-by-page check runs after the ready line.
         integrity::check_file_header(path)?;
         let conn = Connection::open(path)?;
-        Self::migrate(conn, Some(path))?.normalize_removed_theme()?.apply_setting_shims()
+        Self::migrate(conn, Some(path))?.normalize_removed_theme()?.let_merge_offers_wait()?.apply_setting_shims()
     }
     pub fn open_in_memory() -> Result<Self, StorageError> {
         Self::migrate(Connection::open_in_memory()?, None)?.normalize_removed_theme()?.apply_setting_shims()
@@ -3156,6 +3213,15 @@ impl Storage {
         drop(c);
         Ok(self)
     }
+    /// Merge offers made before 24 December 2026 carry a deadline of a day, and the
+    /// window hides a card whose time is over while the row still blocks a new offer.
+    fn let_merge_offers_wait(self) -> Result<Self, StorageError> {
+        self.conn.lock().map_err(|_| StorageError::Poisoned)?.execute(
+            "UPDATE permission_requests SET expires_at=NULL,data=json_set(data,'$.expiresAt',NULL) WHERE status='pending' AND expires_at IS NOT NULL AND id IN (SELECT id FROM proposals WHERE kind='merge' AND status='pending')",
+            [],
+        )?;
+        Ok(self)
+    }
     fn normalize_removed_theme(self) -> Result<Self, StorageError> {
         { let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
           // Retired looks (Legacy, Pop, Dot and, on 27 October 2026, Frost) move to Haze.
@@ -3215,7 +3281,8 @@ impl Storage {
         if has_ledger {
             let ledger:i64=conn.query_row("SELECT COALESCE(MAX(version),0) FROM schema_migrations",[],|r|r.get(0))?;
             let user:i64=conn.query_row("PRAGMA user_version",[],|r|r.get(0))?;
-            if ledger>12||(user!=0&&user!=ledger)||(ledger>=2&&user!=ledger){return Err(StorageError::InvalidAgent)}
+            if ledger>12{return Err(StorageError::NewerVersion)}
+            if user!=ledger&&(user!=0||ledger>=2){return Err(StorageError::InvalidAgent)}
             if ledger==12 {
                 // 21 November 2026: the steady start no longer runs
                 // `PRAGMA integrity_check` over every page here. The shape is
@@ -3310,7 +3377,8 @@ impl Storage {
         if has_ledger {
             let ledger:i64=conn.query_row("SELECT COALESCE(MAX(version),0) FROM schema_migrations",[],|r|r.get(0))?;
             let user:i64=conn.query_row("PRAGMA user_version",[],|r|r.get(0))?;
-            if ledger>12||(user!=0&&user!=ledger)||(ledger>=2&&user!=ledger){return Err(StorageError::InvalidAgent)}
+            if ledger>12{return Err(StorageError::NewerVersion)}
+            if user!=ledger&&(user!=0||ledger>=2){return Err(StorageError::InvalidAgent)}
             if ledger==1 {if let Some(p)=path{verified_backup(&conn,p,1)?;backup_done=true;}}
             if ledger==2 {if let Some(p)=path{verified_backup(&conn,p,2)?;backup_v2_done=true;}}
             if ledger==5 {if let Some(p)=path{verified_backup(&conn,p,5)?;backup_v5_done=true;}}
@@ -3934,14 +4002,25 @@ impl Storage {
     }
     /// Wave 14: the cards still waiting for the owner, oldest first, of one
     /// conversation (or every open conversation when `session` is empty). Only
-    /// the fields the Retinue MCP shows: id, conversation, kind, title and detail.
+    /// the fields the Retinue MCP shows: id, conversation, kind, title, tool, command and detail.
     pub fn permissions_pending(&self, session: &str) -> Result<Vec<Value>, StorageError> {
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         query_jsons(
             &c,
-            "SELECT json_object('id',p.id,'sessionId',p.session_id,'kind',json_extract(p.data,'$.kind'),'title',json_extract(p.data,'$.title'),'detail',json_extract(p.data,'$.detail'),'choices',json_extract(p.data,'$.choices')) FROM permission_requests p JOIN sessions s ON s.id=p.session_id WHERE p.status='pending' AND s.archived=0 AND (?1='' OR p.session_id=?1) ORDER BY p.rowid",
+            "SELECT json_object('id',p.id,'sessionId',p.session_id,'kind',json_extract(p.data,'$.kind'),'title',json_extract(p.data,'$.title'),'tool',json_extract(p.data,'$.tool'),'command',json_extract(p.data,'$.command'),'change',json_extract(p.data,'$.change'),'detail',json_extract(p.data,'$.detail'),'choices',json_extract(p.data,'$.choices')) FROM permission_requests p JOIN sessions s ON s.id=p.session_id WHERE p.status='pending' AND s.archived=0 AND (?1='' OR p.session_id=?1) ORDER BY p.rowid",
             session,
         )
+    }
+    /// Whether the running turn still waits for the owner to answer a card. A question
+    /// from `ask_user` and a proposal are answered by a later message, so neither holds
+    /// the turn (24 December 2026).
+    pub fn turn_awaits_permission(&self, session: &str) -> Result<bool, StorageError> {
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        Ok(c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM permission_requests WHERE session_id=?1 AND status='pending' AND COALESCE(provider_request_id,'') NOT LIKE 'mcp:%' AND COALESCE(provider_request_id,'') NOT LIKE 'proposal:%')",
+            [session],
+            |r| r.get(0),
+        )?)
     }
     /// Wave 14: the latest recorded token counts of a turn, each `None` when the
     /// provider did not report it.
@@ -4109,12 +4188,14 @@ impl Storage {
     /// approval counts already include it. `record` names the proposal
     /// (`id`/`sessionId`/`agentId`/`kind`/`payload`); `permission` is the full
     /// card data the daemon built. Both rows are written together.
-    pub fn insert_proposal(&self, record: &Value, permission: &Value, created_at: &str, expires_at: &str) -> Result<(), StorageError> {
+    /// A card with no `expires_at` waits until it is answered.
+    pub fn insert_proposal<'a>(&self, record: &Value, permission: &Value, created_at: &str, expires_at: impl Into<Option<&'a str>>) -> Result<(), StorageError> {
         let id = record["id"].as_str().filter(|id| !id.is_empty()).ok_or(StorageError::InvalidAgent)?;
         let session = record["sessionId"].as_str().filter(|id| !id.is_empty()).ok_or(StorageError::InvalidAgent)?;
         let kind = record["kind"].as_str().ok_or(StorageError::InvalidAgent)?;
         let agent_id = record["agentId"].as_str();
         let payload = &record["payload"];
+        let expires_at: Option<&str> = expires_at.into();
         // 13 December 2026: `agent_call` is the card a `retinue_call` deletion
         // posts; approving it runs the action through dispatch. 15 December 2026:
         // `group` is the CEO's group management card.
@@ -4167,12 +4248,14 @@ impl Storage {
     /// Marks every pending proposal whose 24-hour life has lapsed as `expired`,
     /// resolving its permission card too, and returns one row per proposal so
     /// the caller can announce the change. `cutoff` is the oldest `created_at`
-    /// still alive (an injectable clock: the daemon passes `now - 24h`).
+    /// still alive (an injectable clock: the daemon passes `now - 24h`). A merge offer
+    /// is left out: it is the only way to merge a finished task, so it waits for the
+    /// owner however long that takes (24 December 2026).
     pub fn expire_due_proposals(&self, cutoff: &str, decided_at: &str) -> Result<Vec<Value>, StorageError> {
         let mut c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let rows: Vec<(String, String, Option<String>, String, String)> = {
-            let mut q = tx.prepare("SELECT id,session_id,agent_id,kind,payload FROM proposals WHERE status='pending' AND created_at<=?1")?;
+            let mut q = tx.prepare("SELECT id,session_id,agent_id,kind,payload FROM proposals WHERE status='pending' AND kind!='merge' AND created_at<=?1")?;
             let collected = q.query_map([cutoff], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?.collect::<Result<Vec<_>, _>>()?;
             collected
         };
@@ -4578,6 +4661,8 @@ impl Storage {
         tx.execute("DELETE FROM group_members WHERE agent_id=?1", [id])?;
         tx.execute("UPDATE \"groups\" SET lead_agent_id=NULL WHERE lead_agent_id=?1", [id])?;
         tx.execute("UPDATE group_messages SET agent_id=NULL WHERE agent_id=?1", [id])?;
+        tx.execute("DELETE FROM group_receipts WHERE agent_id=?1", [id])?;
+        tx.execute("DELETE FROM group_reactions WHERE author_kind='agent' AND author_id=?1", [id])?;
         // 28 November 2026: a purged default leaves a marker keyed by its coding
         // agent, so `agent.ensureDefaults` never makes it again.
         default_agents::tombstone_on_purge(&tx, id, &Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true))?;
@@ -4891,7 +4976,7 @@ impl Storage {
     pub fn sessions(&self) -> Result<Vec<Value>, StorageError> { self.session_list(false) }
     pub fn session_list(&self, include_archived: bool) -> Result<Vec<Value>, StorageError> {
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
-        let mut s=c.prepare("SELECT id,runtime_id,provider,provider_session_id,project_path,COALESCE(title_override,title),state,resumable,created_at,updated_at,agent_id,archived,model_lock_json,json_extract(data,'$.link'),COALESCE((SELECT p.name FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.name FROM projects p WHERE p.path=sessions.project_path),'Casual'),limited_until,COALESCE((SELECT p.id FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.id FROM projects p WHERE p.path=sessions.project_path)),COALESCE((SELECT p.name FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.name FROM projects p WHERE p.path=sessions.project_path)),(SELECT f.id FROM fanouts f WHERE f.id=json_extract(sessions.data,'$.fanoutId')),(SELECT CASE WHEN json_valid(q.overrides_json) THEN json_extract(q.overrides_json,'$.approvalMode') END FROM projects q WHERE q.id=COALESCE((SELECT p.id FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.id FROM projects p WHERE p.path=sessions.project_path))),(SELECT m.created_at FROM messages m WHERE m.session_id=sessions.id AND m.role IN ('user','assistant') ORDER BY m.sequence DESC LIMIT 1),limit_auto_resume,limit_snoozed,snoozed_until_needed,json_extract(data,'$.origin'),json_extract(data,'$.import'),CASE WHEN json_extract(data,'$.import') IS NOT NULL AND resumable!=0 AND provider_session_id IS NOT NULL AND EXISTS(SELECT 1 FROM agents a JOIN runtimes r ON r.id=a.runtime_id WHERE a.id=sessions.agent_id AND r.provider=sessions.provider) THEN 1 ELSE 0 END,settled_at,settle_choice FROM sessions WHERE (?1 OR archived=0) ORDER BY updated_at DESC")?;
+        let mut s=c.prepare("SELECT id,runtime_id,provider,provider_session_id,project_path,COALESCE(title_override,title),state,resumable,created_at,updated_at,agent_id,archived,model_lock_json,json_extract(data,'$.link'),COALESCE((SELECT p.name FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.name FROM projects p WHERE p.path=sessions.project_path),'Casual'),limited_until,COALESCE((SELECT p.id FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.id FROM projects p WHERE p.path=sessions.project_path)),COALESCE((SELECT p.name FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.name FROM projects p WHERE p.path=sessions.project_path)),(SELECT f.id FROM fanouts f WHERE f.id=json_extract(sessions.data,'$.fanoutId')),(SELECT CASE WHEN json_valid(q.overrides_json) THEN json_extract(q.overrides_json,'$.approvalMode') END FROM projects q WHERE q.id=COALESCE((SELECT p.id FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.id FROM projects p WHERE p.path=sessions.project_path))),(SELECT m.created_at FROM messages m WHERE m.session_id=sessions.id AND m.role IN ('user','assistant') ORDER BY m.sequence DESC LIMIT 1),limit_auto_resume,limit_snoozed,snoozed_until_needed,json_extract(data,'$.origin'),json_extract(data,'$.import'),CASE WHEN json_extract(data,'$.import') IS NOT NULL AND resumable!=0 AND provider_session_id IS NOT NULL AND EXISTS(SELECT 1 FROM agents a JOIN runtimes r ON r.id=a.runtime_id WHERE a.id=sessions.agent_id AND r.provider=sessions.provider) THEN 1 ELSE 0 END,settled_at,settle_choice,continuation_pending FROM sessions WHERE (?1 OR archived=0) ORDER BY updated_at DESC")?;
         let iter=s.query_map([include_archived],|r|{
             let mut row=json!({"id":r.get::<_,String>(0)?,"runtimeId":r.get::<_,String>(1)?,"provider":r.get::<_,String>(2)?,"providerSessionId":r.get::<_,Option<String>>(3)?,"projectPath":r.get::<_,String>(4)?,"title":r.get::<_,String>(5)?,"state":r.get::<_,String>(6)?,"resumable":r.get::<_,bool>(7)?,"createdAt":r.get::<_,String>(8)?,"updatedAt":r.get::<_,String>(9)?,"agentId":r.get::<_,Option<String>>(10)?,"archived":r.get::<_,bool>(11)?,"modelLock":r.get::<_,Option<String>>(12)?.and_then(|value|serde_json::from_str::<Value>(&value).ok()),"link":r.get::<_,Option<String>>(13)?.and_then(|value|serde_json::from_str::<Value>(&value).ok()),"workspaceLabel":r.get::<_,String>(14)?,"limitedUntil":r.get::<_,Option<String>>(15)?,"projectId":r.get::<_,Option<String>>(16)?,"projectName":r.get::<_,Option<String>>(17)?,"fanoutId":r.get::<_,Option<String>>(18)?,"projectApprovalMode":r.get::<_,Option<String>>(19)?,"lastMessageAt":r.get::<_,Option<String>>(20)?});
             // The two per-conversation limit choices travel only while the
@@ -4916,6 +5001,8 @@ impl Storage {
             // rule, applied on the read (the clock changes between reads).
             row["settledAt"] = json!(r.get::<_, Option<String>>(27)?);
             row["settleChoice"] = json!(r.get::<_, Option<String>>(28)?);
+            // Work a restart cut off, until it is continued or a new message is sent.
+            if r.get::<_, bool>(29)? { row["interrupted"] = json!(true); }
             Ok(row)
         })?;
         iter.collect::<Result<Vec<_>, _>>()
@@ -4982,11 +5069,12 @@ impl Storage {
     /// since `cutoff` (RFC 3339, the same millisecond form every session write
     /// uses) and have no turn running. The daemon closes their provider handles
     /// after the idle limit; the row keeps its words and provider session, so the
-    /// next prompt resumes it.
+    /// next prompt resumes it. Archived ones are listed too: left out, their
+    /// processes ran until Retinue quit (25 December 2026).
     pub fn session_ids_idle_before(&self, cutoff: &str) -> Result<Vec<String>, StorageError> {
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         let mut q = c.prepare(
-            "SELECT id FROM sessions WHERE archived=0 AND state IN ('idle','closed','error','failed','completed','cancelled','limited') AND updated_at < ?1 ORDER BY updated_at",
+            "SELECT id FROM sessions WHERE state IN ('idle','closed','error','failed','completed','cancelled','limited') AND updated_at < ?1 ORDER BY updated_at",
         )?;
         let ids = q.query_map([cutoff], |r| r.get(0))?.collect::<Result<Vec<_>, _>>()?;
         Ok(ids)
@@ -5251,6 +5339,18 @@ impl Storage {
             Some("false")
         );
         c.execute("UPDATE sessions SET state='limited',limit_auto_resume=CASE WHEN state='limited' THEN limit_auto_resume ELSE ?3 END,limit_snoozed=CASE WHEN state='limited' THEN limit_snoozed ELSE 0 END,limited_until=CASE WHEN recovery_count<3 AND ?2 IS NOT NULL AND (?2 > COALESCE(json_extract(data,'$.lastLimitReset'),'')) THEN ?2 ELSE NULL END,continuation_pending=0 WHERE id=?1", params![id,reset,auto_resume])?;
+        Ok(())
+    }
+    /// The usage window of one account opened early (the owner spent a reset
+    /// credit), so the conversations waiting for it are due now. What the owner
+    /// chose for one of them, no automatic resume or a snooze, still holds:
+    /// `watchdog_due_sessions` and `watchdog_enqueue` refuse those as before.
+    pub fn watchdog_window_opened(&self, provider: &str, account_id: &str, now: &str) -> Result<(), StorageError> {
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        c.execute(
+            "UPDATE sessions SET limited_until=?3 WHERE state='limited' AND archived=0 AND provider=?1 AND COALESCE((SELECT account_id FROM agents WHERE agents.id=sessions.agent_id),'')=?2",
+            params![provider, account_id, now],
+        )?;
         Ok(())
     }
     pub fn watchdog_interrupted(&self, id: &str) -> Result<(), StorageError> {
@@ -6027,6 +6127,13 @@ impl Storage {
         Ok(raw.and_then(|raw| serde_json::from_str::<Value>(&raw).ok()).is_some_and(|value| value == true))
     }
 
+    /// Whether the owner chose "Pause all": scheduled runs and the task queue are both
+    /// held. Either one alone keeps its own narrower meaning.
+    pub fn everything_paused(&self) -> Result<bool, StorageError> {
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        Ok(c.query_row("SELECT COUNT(*) FROM settings WHERE key IN ('automations.paused','task.globalPaused') AND value='true'", [], |r| r.get::<_, i64>(0))? == 2)
+    }
+
     /// What a restart re-offers: an assignment that ended (completed, failed or
     /// cancelled) while its reply was still waiting for the Manager's conversation.
     /// An interrupted row is never re-offered: nothing was answered. The reply text
@@ -6316,7 +6423,7 @@ impl Storage {
     pub fn task_runs_running(&self) -> Result<Vec<(Value, i64)>, StorageError> {
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         let rows = {
-            let mut q = c.prepare("SELECT r.id,t.max_runtime_secs FROM task_runs r JOIN tasks t ON t.id=r.task_id WHERE r.state='running' AND r.started_at IS NOT NULL")?;
+            let mut q = c.prepare("SELECT r.id,t.max_runtime_secs+r.waited_secs FROM task_runs r JOIN tasks t ON t.id=r.task_id WHERE r.state='running' AND r.started_at IS NOT NULL")?;
             let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?.collect::<Result<Vec<_>, _>>()?;
             rows
         };
@@ -6376,6 +6483,9 @@ impl Storage {
             "UPDATE tasks SET assignee_agent_id=?2,state=?3,queue_position=?4,version=version+1,assigned_at=COALESCE(assigned_at,?5),updated_at=?5,completed_at=NULL,assigned_by=COALESCE(?6,assigned_by) WHERE id=?1",
             params![id, agent_id, to_state, position, now, assigned_by],
         )?;
+        // An earlier attempt still waiting (for an answer, a limit or a restart decision) is over:
+        // the caller stops its conversation, and it can never move this task again.
+        tx.execute("UPDATE task_runs SET state='cancelled',error_code='superseded',ended_at=COALESCE(ended_at,?3),updated_at=?3 WHERE task_id=?1 AND id<>?2 AND state IN ('needs_you','ambiguous')", params![id, run_id, now])?;
         task_event_insert(&tx, &run_id, id, "dispatch_claimed", &now, &json!({
             "fromState": from_state, "toState": to_state, "fromAgentId": task["assigneeAgentId"], "toAgentId": agent_id,
             "queued": queued, "reason": reason, "queuePosition": position,
@@ -6412,12 +6522,14 @@ impl Storage {
         let mut c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (task_id, old_state): (String, String) = tx.query_row("SELECT task_id,state FROM task_runs WHERE id=?1", [run_id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?.ok_or(StorageError::AgentNotFound)?;
-        if !matches!(old_state.as_str(), "claimed" | "queued" | "running" | "needs_you") { return Err(StorageError::AgentConflict); }
+        // A run cut off by a restart has no turn left to end it, so only the owner's stop closes it from here.
+        let cut_off = old_state == "ambiguous" && state == "cancelled";
+        if !cut_off && !matches!(old_state.as_str(), "claimed" | "queued" | "running" | "needs_you") { return Err(StorageError::AgentConflict); }
         let now = task_stamp();
         let ended = state != "needs_you";
         let completed = matches!(state, "failed" | "cancelled");
         tx.execute(
-            "UPDATE task_runs SET state=?2,error_code=?3,decision_json=COALESCE(?4,decision_json),ended_at=CASE WHEN ?5 THEN COALESCE(ended_at,?6) ELSE NULL END,updated_at=?6 WHERE id=?1",
+            "UPDATE task_runs SET state=?2,error_code=?3,decision_json=COALESCE(?4,decision_json),ended_at=CASE WHEN ?5 THEN COALESCE(ended_at,?6) ELSE NULL END,waiting_since=CASE WHEN ?5 THEN NULL ELSE COALESCE(waiting_since,?6) END,updated_at=?6 WHERE id=?1",
             params![run_id, state, code, decision.map(Value::to_string), ended, now],
         )?;
         tx.execute(
@@ -6433,16 +6545,22 @@ impl Storage {
         Ok((task, run))
     }
 
-    /// A resolved approval or answered question lets a waiting run continue.
+    /// A waiting run continues: its approval or question was answered, its usage
+    /// limit ended, or a new turn started in its conversation (the owner sent it
+    /// back, or a restart interrupted it). The wait is added to the run, so it
+    /// does not count towards the time limit.
     pub fn task_run_resume(&self, run_id: &str) -> Result<Option<(Value, Value)>, StorageError> {
         let mut c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (task_id, state): (String, String) = tx.query_row("SELECT task_id,state FROM task_runs WHERE id=?1", [run_id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?.ok_or(StorageError::AgentNotFound)?;
-        if state != "needs_you" { tx.commit()?; return Ok(None); }
+        if !matches!(state.as_str(), "needs_you" | "awaiting_review" | "ambiguous") { tx.commit()?; return Ok(None); }
         let now = task_stamp();
-        tx.execute("UPDATE task_runs SET state='running',ended_at=NULL,updated_at=?2 WHERE id=?1", params![run_id, now])?;
+        tx.execute(
+            "UPDATE task_runs SET state='running',error_code=NULL,waited_secs=waited_secs+MAX(0,CAST(ROUND((julianday(?2)-julianday(COALESCE(waiting_since,ended_at,?2)))*86400) AS INTEGER)),waiting_since=NULL,ended_at=NULL,updated_at=?2 WHERE id=?1",
+            params![run_id, now],
+        )?;
         tx.execute("UPDATE tasks SET state='running',completed_at=NULL,version=version+1,updated_at=?2 WHERE id=?1", params![task_id, now])?;
-        task_event_insert(&tx, run_id, &task_id, "state_changed", &now, &json!({"fromState": "needs_you", "toState": "running"}))?;
+        task_event_insert(&tx, run_id, &task_id, "state_changed", &now, &json!({"fromState": state, "toState": "running"}))?;
         let task = task_read(&tx, &task_id)?;
         let run = task_run_read(&tx, run_id)?;
         tx.commit()?;
@@ -6529,13 +6647,13 @@ impl Storage {
 
     /// Durable stop for a live task: the cancellation is recorded first and the
     /// daemon then cancels the turn. The turn-end path moves the task on. A task
-    /// waiting on an approval (`needs_you`) can be stopped the same way.
+    /// waiting on an approval (`needs_you`) or left by a restart can be stopped the same way.
     pub fn task_request_stop(&self, id: &str, expected: i64) -> Result<Value, StorageError> {
         let mut c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let task = task_read(&tx, id)?;
         if task["version"].as_i64() != Some(expected) || !matches!(task["state"].as_str(), Some("running" | "needs_you")) { return Err(StorageError::AgentConflict); }
-        let (run_id, run_state): (String, String) = tx.query_row("SELECT id,state FROM task_runs WHERE task_id=?1 AND state IN ('running','needs_you') ORDER BY attempt DESC LIMIT 1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?.ok_or(StorageError::AgentConflict)?;
+        let (run_id, run_state): (String, String) = tx.query_row("SELECT id,state FROM task_runs WHERE task_id=?1 AND state IN ('running','needs_you','ambiguous') ORDER BY attempt DESC LIMIT 1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?.ok_or(StorageError::AgentConflict)?;
         let now = task_stamp();
         tx.execute("UPDATE task_runs SET cancel_requested_at=COALESCE(cancel_requested_at,?2),updated_at=?2 WHERE id=?1", params![run_id, now])?;
         tx.execute("UPDATE tasks SET version=version+1,updated_at=?2 WHERE id=?1", params![id, now])?;
@@ -6555,9 +6673,11 @@ impl Storage {
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let task = task_read(&tx, id)?;
         if task["version"].as_i64() != Some(expected) { return Err(StorageError::AgentConflict); }
-        if !matches!(task["state"].as_str(), Some("awaiting_review" | "needs_you")) { return Err(StorageError::AgentConflict); }
+        // A task sent back by message is already working again: the note is still kept with its run.
+        let noting = decision == "needs_changes" && task["state"] == "running";
+        if !noting && !matches!(task["state"].as_str(), Some("awaiting_review" | "needs_you")) { return Err(StorageError::AgentConflict); }
         let (run_task, run_state, agent_id, rounds): (String, String, Option<String>, i64) = tx.query_row("SELECT task_id,state,assignee_agent_id,correction_rounds FROM task_runs WHERE id=?1", [run_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional()?.ok_or(StorageError::AgentNotFound)?;
-        if run_task != id || !matches!(run_state.as_str(), "awaiting_review" | "needs_you" | "failed") { return Err(StorageError::AgentConflict); }
+        if run_task != id || !(noting && run_state == "running" || matches!(run_state.as_str(), "awaiting_review" | "needs_you" | "failed" | "ambiguous")) { return Err(StorageError::AgentConflict); }
         let now = task_stamp();
         let status = match decision { "done" => "accepted", "needs_changes" => "needs_changes", _ => "rejected" };
         let review = json!({
@@ -6567,9 +6687,9 @@ impl Storage {
         });
         // `needs_changes` keeps the task in review with the note attached: the
         // owner decides whether to drop it on a bot again for a fresh attempt.
-        let to_state = match decision { "done" => "done", "needs_changes" => "awaiting_review", _ => "failed" };
+        let to_state = match decision { "done" => "done", "needs_changes" if noting => "running", "needs_changes" => "awaiting_review", _ => "failed" };
         let run_to = match decision { "done" => "done", "needs_changes" => run_state.as_str(), _ => "failed" };
-        let terminal = to_state != "awaiting_review";
+        let terminal = decision != "needs_changes";
         tx.execute(
             "UPDATE task_runs SET state=?2,decision_json=?3,ended_at=CASE WHEN ?4 THEN COALESCE(ended_at,?5) ELSE ended_at END,updated_at=?5 WHERE id=?1",
             params![run_id, run_to, review.to_string(), terminal, now],
@@ -6606,6 +6726,24 @@ impl Storage {
         run_id.map(|run_id| task_run_read(&c, &run_id)).transpose()
     }
 
+    /// The run a new turn in this conversation continues: the task's newest
+    /// attempt, when it is waiting, ready for review or was cut off by a restart.
+    pub fn task_run_waiting_for_session(&self, session_id: &str) -> Result<Option<String>, StorageError> {
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        Ok(c.query_row(
+            "SELECT r.id FROM task_runs r JOIN tasks t ON t.id=r.task_id WHERE r.session_id=?1 AND r.state IN ('needs_you','awaiting_review','ambiguous') AND t.state IN ('needs_you','awaiting_review') AND r.attempt=(SELECT MAX(attempt) FROM task_runs WHERE task_id=r.task_id)",
+            [session_id],
+            |r| r.get(0),
+        ).optional()?)
+    }
+
+    /// Test support for the daemon's tests: a wait that began `secs` ago.
+    #[doc(hidden)]
+    pub fn task_run_backdate_wait_for_test(&self, run_id: &str, secs: i64) {
+        let at = (Utc::now() - chrono::Duration::seconds(secs)).to_rfc3339_opts(SecondsFormat::Millis, true);
+        self.conn.lock().unwrap().execute("UPDATE task_runs SET waiting_since=?2 WHERE id=?1", params![run_id, at]).unwrap();
+    }
+
     /// Queued tasks in queue order, optionally for one bot.
     pub fn task_queued(&self, agent_id: Option<&str>) -> Result<Vec<Value>, StorageError> {
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
@@ -6629,6 +6767,7 @@ impl Storage {
         tx.execute("UPDATE tasks SET state='running',queue_position=NULL,version=version+1,updated_at=?2 WHERE id=?1", params![task_id, now])?;
         task_event_insert(&tx, run_id, &task_id, "queue_started", &now, &json!({"fromState": "queued", "toState": "running"}))?;
         let task = task_read(&tx, &task_id)?;
+        task_compact_queue(&tx, task["assigneeAgentId"].as_str().unwrap_or(""))?;
         let run = task_run_read(&tx, run_id)?;
         tx.commit()?;
         Ok(Some((task, run)))
@@ -6647,7 +6786,8 @@ impl Storage {
         let mut c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let rows = {
-            let mut q = tx.prepare("SELECT id,task_id,state FROM task_runs WHERE state IN ('claimed','running')")?;
+            // An approval belongs to a turn that is gone, so a run waiting on one is cut off too.
+            let mut q = tx.prepare("SELECT id,task_id,state FROM task_runs WHERE state IN ('claimed','running') OR (state='needs_you' AND error_code='permission_pending')")?;
             let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?.collect::<Result<Vec<_>, _>>()?;
             rows
         };
@@ -6655,7 +6795,7 @@ impl Storage {
         let mut changed = Vec::new();
         for (run_id, task_id, state) in rows {
             tx.execute("UPDATE task_runs SET state='ambiguous',error_code='restart_ambiguous',ended_at=COALESCE(ended_at,?2),updated_at=?2 WHERE id=?1", params![run_id, now])?;
-            tx.execute("UPDATE tasks SET state='needs_you',completed_at=NULL,version=version+1,updated_at=?2 WHERE id=?1 AND state IN ('running','queued')", params![task_id, now])?;
+            tx.execute("UPDATE tasks SET state='needs_you',completed_at=NULL,version=version+1,updated_at=?2 WHERE id=?1 AND state IN ('running','queued','needs_you')", params![task_id, now])?;
             task_event_insert(&tx, &run_id, &task_id, "restart_ambiguous", &now, &json!({"fromState": state, "toState": "ambiguous", "errorCode": "restart_ambiguous"}))?;
             changed.push(task_read(&tx, &task_id)?);
         }
@@ -6682,6 +6822,7 @@ impl Storage {
         let skip_unchanged = match input.get("skipUnchanged") { None | Some(Value::Null) => false, Some(value) => value.as_bool().ok_or(StorageError::InvalidAgent)? };
         let spend_check_usd = automation_spend_check(input)?;
         let source_message_id = automation_message_id(input, "sourceMessageId")?;
+        let (ends_at, check_command) = (automation_ends_at(input)?, automation_check_command(input)?);
         let now = Utc::now();
         let schedule = cron::parse_schedule(&input["schedule"], Some(now))?;
         let next_run_at = cron::next_run_at(&schedule, now)?;
@@ -6699,8 +6840,8 @@ impl Storage {
         // approved definition until the owner resumes it.
         let authorised_by = if created_by == "agent" { "bot" } else { "owner" };
         tx.execute(
-            "INSERT INTO automations(id,agent_id,name,prompt,schedule_kind,cron,timezone,once_at,session_mode,approval_mode,max_runtime_secs,enabled,created_by,reuse_session_id,next_run_at,last_run_at,consecutive_failures,pause_reason,created_at,updated_at,skip_unchanged,spend_check_usd,authorised_by,authorised_message_id) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,NULL,?14,NULL,0,?15,?16,?16,?17,?18,?19,?20)",
-            params![id, agent_id, name, prompt, schedule.kind, schedule.cron, schedule.timezone, schedule.once_at, session_mode, approval_mode, max_runtime_secs, enabled, created_by, next_run_at, pause_reason, now_text, skip_unchanged, spend_check_usd, authorised_by, source_message_id],
+            "INSERT INTO automations(id,agent_id,name,prompt,schedule_kind,cron,timezone,once_at,session_mode,approval_mode,max_runtime_secs,enabled,created_by,reuse_session_id,next_run_at,last_run_at,consecutive_failures,pause_reason,created_at,updated_at,skip_unchanged,spend_check_usd,authorised_by,authorised_message_id,ends_at,check_command) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,NULL,?14,NULL,0,?15,?16,?16,?17,?18,?19,?20,?21,?22)",
+            params![id, agent_id, name, prompt, schedule.kind, schedule.cron, schedule.timezone, schedule.once_at, session_mode, approval_mode, max_runtime_secs, enabled, created_by, next_run_at, pause_reason, now_text, skip_unchanged, spend_check_usd, authorised_by, source_message_id, ends_at, check_command],
         )?;
         let dto = automation_read(&tx, &id)?;
         if enabled {
@@ -6744,6 +6885,8 @@ impl Storage {
         let max_runtime_secs = match input.get("maxRuntimeSecs") { None => existing["maxRuntimeSecs"].as_i64().unwrap_or(1800), Some(_) => automation_runtime_secs(input)? };
         let skip_unchanged = match input.get("skipUnchanged") { None => existing["skipUnchanged"].as_bool().unwrap_or(false), Some(value) => value.as_bool().ok_or(StorageError::InvalidAgent)? };
         let spend_check_usd = match input.get("spendCheckUsd") { None => existing["spendCheckUsd"].as_str().map(str::to_owned), Some(_) => automation_spend_check(input)? };
+        let ends_at = match input.get("endsAt") { None => existing["endsAt"].as_str().map(str::to_owned), Some(_) => automation_ends_at(input)? };
+        let check_command = match input.get("checkCommand") { None => existing["checkCommand"].as_str().map(str::to_owned), Some(_) => automation_check_command(input)? };
         let awaiting_approval = existing["pauseReason"].as_str() == Some("needs_approval");
         let approve = match input.get("approve") { None | Some(Value::Null) => false, Some(value) => value.as_bool().ok_or(StorageError::InvalidAgent)? };
         let mut enabled = match input.get("enabled") { None => existing["enabled"].as_bool().unwrap_or(false), Some(value) => value.as_bool().ok_or(StorageError::InvalidAgent)? };
@@ -6763,8 +6906,8 @@ impl Storage {
         if approve && awaiting_approval { enabled = true; pause_reason = None; }
         let now_text = now.to_rfc3339_opts(SecondsFormat::Millis, true);
         tx.execute(
-            "UPDATE automations SET name=?2,prompt=?3,schedule_kind=?4,cron=?5,timezone=?6,once_at=?7,session_mode=?8,approval_mode=?9,max_runtime_secs=?10,enabled=?11,next_run_at=?12,pause_reason=?13,updated_at=?14,skip_unchanged=?15,spend_check_usd=?16 WHERE id=?1",
-            params![id, name, prompt, schedule.kind, schedule.cron, schedule.timezone, schedule.once_at, session_mode, approval_mode, max_runtime_secs, enabled, next_run_at, pause_reason, now_text, skip_unchanged, spend_check_usd],
+            "UPDATE automations SET name=?2,prompt=?3,schedule_kind=?4,cron=?5,timezone=?6,once_at=?7,session_mode=?8,approval_mode=?9,max_runtime_secs=?10,enabled=?11,next_run_at=?12,pause_reason=?13,updated_at=?14,skip_unchanged=?15,spend_check_usd=?16,ends_at=?17,check_command=?18 WHERE id=?1",
+            params![id, name, prompt, schedule.kind, schedule.cron, schedule.timezone, schedule.once_at, session_mode, approval_mode, max_runtime_secs, enabled, next_run_at, pause_reason, now_text, skip_unchanged, spend_check_usd, ends_at, check_command],
         )?;
         let mut dto = automation_read(&tx, id)?;
         let changed = automation_definition(&existing) != automation_definition(&dto);
@@ -6874,6 +7017,24 @@ impl Storage {
             rows
         };
         ids.iter().map(|id| automation_read(&c, id)).collect()
+    }
+
+    /// Switch off each repeating schedule whose next occurrence falls after the
+    /// end the owner gave it. A run still going is left to finish first.
+    pub fn automation_end_finished(&self) -> Result<Vec<Value>, StorageError> {
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        let ids = {
+            let mut q = c.prepare("SELECT id FROM automations a WHERE enabled=1 AND ends_at IS NOT NULL AND next_run_at>ends_at AND NOT EXISTS(SELECT 1 FROM automation_runs r WHERE r.automation_id=a.id AND r.status='running')")?;
+            let rows = q.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+            rows
+        };
+        ids.iter().map(|id| automation_switch_off(&c, id, "ended")).collect()
+    }
+
+    /// The employee reported that what this schedule was for has happened.
+    pub fn automation_finished(&self, id: &str) -> Result<Value, StorageError> {
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        automation_switch_off(&c, id, "finished")
     }
 
     /// Write the next occurrence. `None` clears it (once, or a schedule with no
@@ -7080,9 +7241,10 @@ impl Storage {
         Ok(rows)
     }
 
+    /// The runs that are working now. One that waits for the owner's answer takes nobody's place.
     pub fn automation_running_count(&self) -> Result<i64, StorageError> {
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
-        Ok(c.query_row("SELECT COUNT(*) FROM automation_runs WHERE status='running'", [], |r| r.get(0))?)
+        Ok(c.query_row("SELECT COUNT(*) FROM automation_runs r LEFT JOIN sessions s ON s.id=r.session_id WHERE r.status='running' AND COALESCE(s.state,'')!='waiting_permission'", [], |r| r.get(0))?)
     }
 
     /// After a restart, running runs become `interrupted` (not failures) and
@@ -7367,6 +7529,27 @@ impl Storage {
         )?;
         Ok(())
     }
+    /// Marks the provider session as one that can only fail again (its context is full,
+    /// or the provider refuses its history), so the next message starts a fresh one.
+    pub fn set_session_context_spent(&self, id: &str) -> Result<(), StorageError> {
+        self.merge_session_data(id, &json!({"contextSpent":true}))
+    }
+    pub fn session_context_spent(&self, id: &str) -> Result<bool, StorageError> {
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        Ok(c.query_row("SELECT json_extract(data,'$.contextSpent') FROM sessions WHERE id=?1", [id], |r| r.get::<_, Option<bool>>(0)).optional()?.flatten().unwrap_or(false))
+    }
+    /// Stops offering the spent provider session. Its delivered turns stay counted, so
+    /// the fresh one is announced and given the recap.
+    pub fn retire_spent_context(&self, id: &str) -> Result<(), StorageError> {
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        c.execute("UPDATE sessions SET resumable=0,data=json_remove(data,'$.contextSpent') WHERE id=?1", [id])?;
+        Ok(())
+    }
+    /// How many automatic continuations this episode has used.
+    pub fn session_recovery_count(&self, id: &str) -> Result<i64, StorageError> {
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        Ok(c.query_row("SELECT recovery_count FROM sessions WHERE id=?1", [id], |r| r.get(0)).optional()?.unwrap_or(0))
+    }
     /// Sets the state without touching `updated_at`: for housekeeping such as
     /// a resume on open, which is not something that happened in the conversation.
     pub fn set_session_state_quietly(&self, id: &str, state: &str) -> Result<(), StorageError> {
@@ -7627,6 +7810,24 @@ impl Storage {
         if let Some(meta) = data.get("meta") { message["meta"] = meta.clone(); }
         if let Some(references) = data.get("references") { message["references"] = references.clone(); }
         Ok(message)
+    }
+    /// Marks messages sent into a running turn that the provider never took, by their
+    /// text: the newest one of the turn that has it. Returns the rows as the window reads them.
+    pub fn mark_steers_unread(&self, session: &str, turn: &str, texts: &[String]) -> Result<Vec<Value>, StorageError> {
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        let mut marked = Vec::new();
+        for text in texts {
+            let found: Option<(String, i64, String, String)> = c.query_row(
+                "SELECT id,sequence,created_at,json_set(data,'$.meta.unread',json('true')) FROM messages WHERE session_id=?1 AND turn_id=?2 AND role='user' AND content=?3 AND json_extract(data,'$.meta.kind')='steer' AND json_extract(data,'$.meta.unread') IS NULL ORDER BY sequence DESC LIMIT 1",
+                params![session, turn, text],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            ).optional()?;
+            let Some((id, sequence, created_at, data)) = found else { continue };
+            c.execute("UPDATE messages SET data=?2 WHERE id=?1", params![id, data])?;
+            let data: Value = serde_json::from_str(&data)?;
+            marked.push(json!({"id":id,"sessionId":session,"turnId":turn,"sequence":sequence,"role":"user","content":text,"createdAt":created_at,"meta":data["meta"]}));
+        }
+        Ok(marked)
     }
     /// Appends a notice that must read ABOVE the assistant text its turn has
     /// already produced, such as "Messaged X": the call is what the turn did, the
@@ -8215,6 +8416,15 @@ impl Storage {
         )?;
         Ok(changed > 0)
     }
+    /// Expires the cards only this conversation's provider process could have used the
+    /// answer to, once its turn is over. The same rule as a restart: a question or
+    /// proposal the daemon itself owns stays answerable.
+    pub fn expire_session_native_permissions(&self, session: &str) -> Result<Vec<String>, StorageError> {
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        let mut q = c.prepare("UPDATE permission_requests SET status='expired',data=json_set(data,'$.status','expired','$.resolution','turn_ended') WHERE session_id=?1 AND status IN ('pending','resolving') AND (provider_request_id IS NULL OR (provider_request_id NOT LIKE 'mcp:%' AND provider_request_id NOT LIKE 'proposal:%')) RETURNING id")?;
+        let ids = q.query_map([session], |r| r.get(0))?.collect::<Result<Vec<String>, _>>()?;
+        Ok(ids)
+    }
     pub fn resolve_permission_policy(&self,id:&str,resolved_by:&str,choice:&str)->Result<(),StorageError>{
         if !["policy:auto","policy:accept_edits","policy:bypass","policy:automation"].contains(&resolved_by) && !resolved_by.starts_with("policy:rule:") {return Err(StorageError::InvalidAgent)}
         let c=self.conn.lock().map_err(|_|StorageError::Poisoned)?;
@@ -8367,7 +8577,7 @@ impl Storage {
     }
     pub fn session_context(&self, id: &str) -> Result<(Option<u64>, Option<u64>), StorageError> {
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
-        let (used, size, _, _) = session_context_locked(&c, id)?;
+        let (used, size, _, _, _) = session_context_locked(&c, id)?;
         Ok((used.and_then(|value| u64::try_from(value).ok()), size.and_then(|value| u64::try_from(value).ok())))
     }
     /// Clears the saved context counters after a provider context was replaced
@@ -8381,7 +8591,7 @@ impl Storage {
     #[allow(clippy::type_complexity)]
     pub fn session_context_state(&self, id: &str) -> Result<(Option<u64>, Option<u64>, Option<String>, bool), StorageError> {
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
-        let (used, size, model, estimated) = session_context_locked(&c, id)?;
+        let (used, size, model, estimated, _) = session_context_locked(&c, id)?;
         Ok((used.and_then(|value| u64::try_from(value).ok()), size.and_then(|value| u64::try_from(value).ok()), model, estimated))
     }
     #[cfg(test)]
@@ -8749,7 +8959,7 @@ impl Storage {
         }
         let permissions = query_jsons(
             c,
-            "SELECT json_object('id',p.id,'sessionId',p.session_id,'runtimeId',s.runtime_id,'title',json_extract(p.data,'$.title'),'detail',json_extract(p.data,'$.detail'),'choices',json_extract(p.data,'$.choices'),'kind',json_extract(p.data,'$.kind'),'questions',json_extract(p.data,'$.questions'),'proposal',json_extract(p.data,'$.proposal'),'status',p.status,'expiresAt',p.expires_at,'rememberable',json(CASE WHEN json_extract(p.data,'$.rememberable')=1 THEN 'true' ELSE 'false' END),'rememberLabel',json_extract(p.data,'$.rememberLabel'),'projectId',json_extract(p.data,'$.projectId'),'projectName',json_extract(p.data,'$.projectName')) FROM permission_requests p JOIN sessions s ON s.id=p.session_id WHERE p.status='pending' AND s.archived=0 ORDER BY p.rowid",
+            "SELECT json_object('id',p.id,'sessionId',p.session_id,'runtimeId',s.runtime_id,'title',json_extract(p.data,'$.title'),'tool',json_extract(p.data,'$.tool'),'command',json_extract(p.data,'$.command'),'change',json_extract(p.data,'$.change'),'detail',json_extract(p.data,'$.detail'),'choices',json_extract(p.data,'$.choices'),'kind',json_extract(p.data,'$.kind'),'questions',json_extract(p.data,'$.questions'),'proposal',json_extract(p.data,'$.proposal'),'status',p.status,'expiresAt',p.expires_at,'rememberable',json(CASE WHEN json_extract(p.data,'$.rememberable')=1 THEN 'true' ELSE 'false' END),'rememberLabel',json_extract(p.data,'$.rememberLabel'),'projectId',json_extract(p.data,'$.projectId'),'projectName',json_extract(p.data,'$.projectName')) FROM permission_requests p JOIN sessions s ON s.id=p.session_id WHERE p.status='pending' AND s.archived=0 ORDER BY p.rowid",
             "",
         )?;
         let usage = self.usage_rows_locked(c)?;
@@ -9760,7 +9970,7 @@ fn tool_detail_preview(detail: &Value) -> serde_json::Map<String, Value> {
     };
     let mut preview = serde_json::Map::new();
     let Some(detail) = detail.as_object() else { return preview };
-    for key in ["label", "tool", "kind", "command", "path", "query", "url", "pattern"] {
+    for key in ["label", "purpose", "tool", "kind", "command", "path", "query", "url", "pattern"] {
         if let Some(value) = detail.get(key).and_then(short) { preview.insert(key.to_owned(), value); }
     }
     if let Some(subagent) = detail.get("subagent").filter(|value| value.to_string().len() <= 2 * TOOL_PREVIEW_TEXT) {
@@ -9855,7 +10065,7 @@ fn imported_summary(meta: Value, resumable_now: bool) -> Option<Value> {
 
 fn session_event_summary_locked(c: &Connection, id: &str) -> Result<Value, StorageError> {
     let json: Option<String> = c.query_row(
-        "SELECT json_object('id',id,'runtimeId',runtime_id,'agentId',agent_id,'provider',provider,'title',COALESCE(title_override,title),'modelLock',json(model_lock_json),'archived',json(CASE WHEN archived=1 THEN 'true' ELSE 'false' END),'state',state,'limitedUntil',limited_until,'limitAutoResume',json(CASE WHEN limit_auto_resume!=0 THEN 'true' ELSE 'false' END),'limitSnoozed',json(CASE WHEN limit_snoozed!=0 THEN 'true' ELSE 'false' END),'snoozed',json(CASE WHEN snoozed_until_needed!=0 THEN 'true' ELSE 'false' END),'resumable',json(CASE WHEN resumable!=0 THEN 'true' ELSE 'false' END),'createdAt',created_at,'updatedAt',updated_at,'workspaceLabel',COALESCE((SELECT p.name FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.name FROM projects p WHERE p.path=sessions.project_path),'Casual'),'projectId',COALESCE((SELECT p.id FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.id FROM projects p WHERE p.path=sessions.project_path)),'projectName',COALESCE((SELECT p.name FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.name FROM projects p WHERE p.path=sessions.project_path)),'fanoutId',(SELECT f.id FROM fanouts f WHERE f.id=json_extract(sessions.data,'$.fanoutId')),'origin',json(json_extract(data,'$.origin')),'projectApprovalMode',(SELECT CASE WHEN json_valid(q.overrides_json) THEN json_extract(q.overrides_json,'$.approvalMode') END FROM projects q WHERE q.id=COALESCE((SELECT p.id FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.id FROM projects p WHERE p.path=sessions.project_path))),'link',json_extract(data,'$.link'),'settledAt',settled_at,'settleChoice',settle_choice,'importMeta',json_extract(data,'$.import'),'resumableNow',json(CASE WHEN resumable!=0 AND provider_session_id IS NOT NULL AND EXISTS(SELECT 1 FROM agents a JOIN runtimes r ON r.id=a.runtime_id WHERE a.id=sessions.agent_id AND r.provider=sessions.provider) THEN 'true' ELSE 'false' END),'lastMessageAt',(SELECT m.created_at FROM messages m WHERE m.session_id=sessions.id AND m.role IN ('user','assistant') ORDER BY m.sequence DESC LIMIT 1)) FROM sessions WHERE id=?1",
+        "SELECT json_object('id',id,'runtimeId',runtime_id,'agentId',agent_id,'provider',provider,'title',COALESCE(title_override,title),'modelLock',json(model_lock_json),'archived',json(CASE WHEN archived=1 THEN 'true' ELSE 'false' END),'state',state,'limitedUntil',limited_until,'interrupted',json(CASE WHEN continuation_pending=1 THEN 'true' ELSE 'false' END),'limitAutoResume',json(CASE WHEN limit_auto_resume!=0 THEN 'true' ELSE 'false' END),'limitSnoozed',json(CASE WHEN limit_snoozed!=0 THEN 'true' ELSE 'false' END),'snoozed',json(CASE WHEN snoozed_until_needed!=0 THEN 'true' ELSE 'false' END),'resumable',json(CASE WHEN resumable!=0 THEN 'true' ELSE 'false' END),'createdAt',created_at,'updatedAt',updated_at,'workspaceLabel',COALESCE((SELECT p.name FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.name FROM projects p WHERE p.path=sessions.project_path),'Casual'),'projectId',COALESCE((SELECT p.id FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.id FROM projects p WHERE p.path=sessions.project_path)),'projectName',COALESCE((SELECT p.name FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.name FROM projects p WHERE p.path=sessions.project_path)),'fanoutId',(SELECT f.id FROM fanouts f WHERE f.id=json_extract(sessions.data,'$.fanoutId')),'origin',json(json_extract(data,'$.origin')),'projectApprovalMode',(SELECT CASE WHEN json_valid(q.overrides_json) THEN json_extract(q.overrides_json,'$.approvalMode') END FROM projects q WHERE q.id=COALESCE((SELECT p.id FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.id FROM projects p WHERE p.path=sessions.project_path))),'link',json_extract(data,'$.link'),'settledAt',settled_at,'settleChoice',settle_choice,'importMeta',json_extract(data,'$.import'),'resumableNow',json(CASE WHEN resumable!=0 AND provider_session_id IS NOT NULL AND EXISTS(SELECT 1 FROM agents a JOIN runtimes r ON r.id=a.runtime_id WHERE a.id=sessions.agent_id AND r.provider=sessions.provider) THEN 'true' ELSE 'false' END),'lastMessageAt',(SELECT m.created_at FROM messages m WHERE m.session_id=sessions.id AND m.role IN ('user','assistant') ORDER BY m.sequence DESC LIMIT 1)) FROM sessions WHERE id=?1",
         [id],
         |r| r.get(0),
     ).optional()?;
@@ -9870,6 +10080,9 @@ fn session_event_summary_locked(c: &Connection, id: &str) -> Result<Value, Stora
     let imported = imported_summary(summary.get("importMeta").cloned().unwrap_or(Value::Null), summary["resumableNow"].as_bool() == Some(true));
     if let Some(object) = summary.as_object_mut() { object.remove("importMeta"); object.remove("resumableNow"); }
     if let Some(imported) = imported { summary["imported"] = imported; }
+    if summary["interrupted"] != true {
+        if let Some(object) = summary.as_object_mut() { object.remove("interrupted"); }
+    }
     if summary["state"] != "limited" {
         if let Some(object) = summary.as_object_mut() { object.remove("limitAutoResume"); object.remove("limitSnoozed"); }
     }
@@ -9877,11 +10090,12 @@ fn session_event_summary_locked(c: &Connection, id: &str) -> Result<Value, Stora
     if summary["snoozed"].as_bool() != Some(true) {
         if let Some(object) = summary.as_object_mut() { object.remove("snoozed"); }
     }
-    let (context_used, context_size, context_model, context_estimated) = session_context_locked(c, id)?;
+    let (context_used, context_size, context_model, context_estimated, categories) = session_context_locked(c, id)?;
     summary["contextUsed"] = json!(context_used);
     summary["contextSize"] = json!(context_size);
     summary["contextModel"] = json!(context_model);
     summary["contextEstimated"] = json!(context_estimated);
+    if let Some(categories) = categories { summary["contextCategories"] = categories; }
     Ok(summary)
 }
 
@@ -9892,7 +10106,7 @@ fn session_event_summary_locked(c: &Connection, id: &str) -> Result<Value, Stora
 /// `session.permissions.set`) read only this: they never need a single message
 /// or tool payload (2026-11-01).
 fn session_row_locked(c: &Connection, id: &str) -> Result<Value, StorageError> {
-    let base:Option<String>=c.query_row("SELECT json_object('id',id,'runtimeId',runtime_id,'agentId',agent_id,'provider',provider,'providerSessionId',provider_session_id,'projectPath',project_path,'title',COALESCE(title_override,title),'modelLock',json(model_lock_json),'archived',json(CASE WHEN archived=1 THEN 'true' ELSE 'false' END),'state',state,'limitedUntil',limited_until,'limitAutoResume',json(CASE WHEN limit_auto_resume!=0 THEN 'true' ELSE 'false' END),'limitSnoozed',json(CASE WHEN limit_snoozed!=0 THEN 'true' ELSE 'false' END),'snoozed',json(CASE WHEN snoozed_until_needed!=0 THEN 'true' ELSE 'false' END),'resumable',json(CASE WHEN resumable!=0 THEN 'true' ELSE 'false' END),'createdAt',created_at,'updatedAt',updated_at,'workspaceLabel',COALESCE((SELECT p.name FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.name FROM projects p WHERE p.path=sessions.project_path),'Casual'),'projectId',COALESCE((SELECT p.id FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.id FROM projects p WHERE p.path=sessions.project_path)),'projectName',COALESCE((SELECT p.name FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.name FROM projects p WHERE p.path=sessions.project_path)),'fanoutId',(SELECT f.id FROM fanouts f WHERE f.id=json_extract(sessions.data,'$.fanoutId')),'origin',json(json_extract(data,'$.origin')),'projectApprovalMode',(SELECT CASE WHEN json_valid(q.overrides_json) THEN json_extract(q.overrides_json,'$.approvalMode') END FROM projects q WHERE q.id=COALESCE((SELECT p.id FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.id FROM projects p WHERE p.path=sessions.project_path))),'link',json_extract(data,'$.link'),'settledAt',settled_at,'settleChoice',settle_choice,'plan',json(json_extract(data,'$.plan')),'lastMessageAt',(SELECT m.created_at FROM messages m WHERE m.session_id=sessions.id AND m.role IN ('user','assistant') ORDER BY m.sequence DESC LIMIT 1)) FROM sessions WHERE id=?1",[id],|r|r.get(0)).optional()?;
+    let base:Option<String>=c.query_row("SELECT json_object('id',id,'runtimeId',runtime_id,'agentId',agent_id,'provider',provider,'providerSessionId',provider_session_id,'projectPath',project_path,'title',COALESCE(title_override,title),'modelLock',json(model_lock_json),'archived',json(CASE WHEN archived=1 THEN 'true' ELSE 'false' END),'state',state,'limitedUntil',limited_until,'interrupted',json(CASE WHEN continuation_pending=1 THEN 'true' ELSE 'false' END),'limitAutoResume',json(CASE WHEN limit_auto_resume!=0 THEN 'true' ELSE 'false' END),'limitSnoozed',json(CASE WHEN limit_snoozed!=0 THEN 'true' ELSE 'false' END),'snoozed',json(CASE WHEN snoozed_until_needed!=0 THEN 'true' ELSE 'false' END),'resumable',json(CASE WHEN resumable!=0 THEN 'true' ELSE 'false' END),'createdAt',created_at,'updatedAt',updated_at,'workspaceLabel',COALESCE((SELECT p.name FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.name FROM projects p WHERE p.path=sessions.project_path),'Casual'),'projectId',COALESCE((SELECT p.id FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.id FROM projects p WHERE p.path=sessions.project_path)),'projectName',COALESCE((SELECT p.name FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.name FROM projects p WHERE p.path=sessions.project_path)),'fanoutId',(SELECT f.id FROM fanouts f WHERE f.id=json_extract(sessions.data,'$.fanoutId')),'origin',json(json_extract(data,'$.origin')),'projectApprovalMode',(SELECT CASE WHEN json_valid(q.overrides_json) THEN json_extract(q.overrides_json,'$.approvalMode') END FROM projects q WHERE q.id=COALESCE((SELECT p.id FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.id FROM projects p WHERE p.path=sessions.project_path))),'link',json_extract(data,'$.link'),'settledAt',settled_at,'settleChoice',settle_choice,'plan',json(json_extract(data,'$.plan')),'lastMessageAt',(SELECT m.created_at FROM messages m WHERE m.session_id=sessions.id AND m.role IN ('user','assistant') ORDER BY m.sequence DESC LIMIT 1)) FROM sessions WHERE id=?1",[id],|r|r.get(0)).optional()?;
     let mut v: Value =
         serde_json::from_str(&base.ok_or(rusqlite::Error::QueryReturnedNoRows)?)?;
     // B2: a conversation started in the app has no origin at all, not a null one.
@@ -9903,6 +10117,9 @@ fn session_row_locked(c: &Connection, id: &str) -> Result<Value, StorageError> {
     if v["plan"].is_null() {
         if let Some(object) = v.as_object_mut() { object.remove("plan"); }
     }
+    if v["interrupted"] != true {
+        if let Some(object) = v.as_object_mut() { object.remove("interrupted"); }
+    }
     if v["state"] != "limited" {
         if let Some(object) = v.as_object_mut() { object.remove("limitAutoResume"); object.remove("limitSnoozed"); }
     }
@@ -9910,37 +10127,38 @@ fn session_row_locked(c: &Connection, id: &str) -> Result<Value, StorageError> {
     if v["snoozed"].as_bool() != Some(true) {
         if let Some(object) = v.as_object_mut() { object.remove("snoozed"); }
     }
-    let (context_used, context_size, context_model, context_estimated) = session_context_locked(c, id)?;
+    let (context_used, context_size, context_model, context_estimated, categories) = session_context_locked(c, id)?;
     v["contextUsed"] = json!(context_used);
     v["contextSize"] = json!(context_size);
     v["contextModel"] = json!(context_model);
     v["contextEstimated"] = json!(context_estimated);
+    if let Some(categories) = categories { v["contextCategories"] = categories; }
     Ok(v)
 }
 
-// Context counters plus the model label and estimated flag; a named type would not add meaning.
+// Context counters plus the model label, estimated flag and what fills the window; a named type would not add meaning.
 #[allow(clippy::type_complexity)]
-fn session_context_locked(c: &Connection, id: &str) -> Result<(Option<i64>, Option<i64>, Option<String>, bool), StorageError> {
+fn session_context_locked(c: &Connection, id: &str) -> Result<(Option<i64>, Option<i64>, Option<String>, bool, Option<Value>), StorageError> {
     let event: Option<(String, String)> = c.query_row(
         "SELECT event_type,payload FROM app_events WHERE event_type IN ('session.context.updated','session.context.reset') AND json_valid(payload) AND json_extract(payload,'$.sessionId')=?1 ORDER BY sequence DESC LIMIT 1",
         [id],
         |row| Ok((row.get(0)?, row.get(1)?)),
     ).optional()?;
     if let Some((event_type, payload)) = event {
-        if event_type == "session.context.reset" { return Ok((None, None, None, false)); }
+        if event_type == "session.context.reset" { return Ok((None, None, None, false, None)); }
         let payload: Value = serde_json::from_str(&payload)?;
         let context_model_present = payload.as_object().is_some_and(|object| object.contains_key("contextModel"));
         let usage_model: Option<String> = if !context_model_present {
             c.query_row("SELECT model FROM usage_events WHERE session_id=?1 AND (context_used IS NOT NULL OR context_size IS NOT NULL) ORDER BY rowid DESC LIMIT 1", [id], |row| row.get(0)).optional()?.flatten()
         } else { None };
-        return Ok((payload["contextUsed"].as_i64(), payload["contextSize"].as_i64(), payload["contextModel"].as_str().map(str::to_owned).or(usage_model), payload["contextEstimated"].as_bool().unwrap_or(false)));
+        return Ok((payload["contextUsed"].as_i64(), payload["contextSize"].as_i64(), payload["contextModel"].as_str().map(str::to_owned).or(usage_model), payload["contextEstimated"].as_bool().unwrap_or(false), payload.get("contextCategories").filter(|parts| parts.is_array()).cloned()));
     }
     let context: Option<(Option<i64>, Option<i64>, Option<String>)> = c.query_row(
         "SELECT context_used,context_size,model FROM usage_events WHERE session_id=?1 AND (context_used IS NOT NULL OR context_size IS NOT NULL) ORDER BY rowid DESC LIMIT 1",
         [id],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     ).optional()?;
-    Ok(context.map(|(used,size,model)|(used,size,model,false)).unwrap_or((None, None, None, false)))
+    Ok(context.map(|(used,size,model)|(used,size,model,false,None)).unwrap_or((None, None, None, false, None)))
 }
 
 #[derive(Clone, Default)]
@@ -10399,6 +10617,8 @@ pub fn tool_detail(kind: &str, raw: &Value) -> Value {
             let line = command.lines().next().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
             if !line.is_empty() { put("label", Some(format!("Ran {}", clip_text(&line, 80)))); }
         }
+        // Claude says what each command is for ("Wait for the tests"), which reads better than the command.
+        put("purpose", input["description"].as_str().map(|text| clip_text(&text.split_whitespace().collect::<Vec<_>>().join(" "), 120)));
     }
     put("command", command);
     put("output", value_text(&raw["aggregatedOutput"]).or_else(|| value_text(&raw["output"])).or_else(|| value_text(&raw["rawOutput"])).or_else(|| raw["outputDelta"].as_str().map(str::to_owned)).or_else(|| if raw["type"] == "tool_result" { value_text(&raw["content"]) } else { None }));
@@ -12081,7 +12301,7 @@ mod tests {
     fn v1_migration_backfills_once_creates_verified_backup_and_rolls_back_in_temp_paths(){
         let(dir,path)=v1_fixture();
         let baseline={let db=Storage::open(&path).unwrap();let s= db.sessions().unwrap();assert_eq!(s.len(),2);assert!(s.iter().find(|x|x["id"]=="s-missing").unwrap()["agentId"].is_null());assert_eq!(db.agent_list(true,None).unwrap().len(),2);(db.agent_list(true,None).unwrap(),s)};
-        let backup_dir=dir.join("backups");let paths=fs::read_dir(&backup_dir).unwrap().map(|x|x.unwrap().path()).collect::<Vec<_>>();assert_eq!(paths.len(),22);assert_eq!(paths.iter().filter(|x|x.extension().is_some_and(|e|e=="db")).count(),11);assert!(paths.iter().all(|x|!x.file_name().unwrap().to_string_lossy().ends_with("-wal")&&!x.file_name().unwrap().to_string_lossy().ends_with("-shm")));let backup=paths.iter().find(|x|x.extension().is_some_and(|e|e=="db")&&x.file_name().unwrap().to_string_lossy().contains("v1")).unwrap().clone();let manifest_path=paths.iter().find(|x|x.file_name().unwrap().to_string_lossy().ends_with("manifest.json")&&x.file_name().unwrap().to_string_lossy().contains("v1")).unwrap();let manifest:Value=serde_json::from_slice(&fs::read(manifest_path).unwrap()).unwrap();assert_eq!(manifest["integrity"],"ok");assert_eq!(manifest["schemaVersion"],1);assert_eq!(manifest["tableRowCounts"]["sessions"],2);
+        let backup_dir=dir.join("backups");let paths=fs::read_dir(&backup_dir).unwrap().map(|x|x.unwrap().path()).collect::<Vec<_>>();assert_eq!(paths.len(),22);assert_eq!(paths.iter().filter(|x|x.extension().is_some_and(|e|e=="db")).count(),11);assert!(paths.iter().all(|x|!x.file_name().unwrap().to_string_lossy().ends_with("-wal")&&!x.file_name().unwrap().to_string_lossy().ends_with("-shm")));let backup=paths.iter().find(|x|x.extension().is_some_and(|e|e=="db")&&x.file_name().unwrap().to_string_lossy().contains("-v1-")).unwrap().clone();let manifest_path=paths.iter().find(|x|x.file_name().unwrap().to_string_lossy().ends_with("manifest.json")&&x.file_name().unwrap().to_string_lossy().contains("-v1-")).unwrap();let manifest:Value=serde_json::from_slice(&fs::read(manifest_path).unwrap()).unwrap();assert_eq!(manifest["integrity"],"ok");assert_eq!(manifest["schemaVersion"],1);assert_eq!(manifest["tableRowCounts"]["sessions"],2);
         {let db=Storage::open(&path).unwrap();assert_eq!(db.agent_list(true,None).unwrap(),baseline.0);assert_eq!(db.sessions().unwrap(),baseline.1);}
         let read=Connection::open_with_flags(&path,OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();assert_eq!(read.query_row("PRAGMA user_version",[],|r|r.get::<_,i64>(0)).unwrap(),12);assert_eq!(read.query_row("SELECT MAX(version) FROM schema_migrations",[],|r|r.get::<_,i64>(0)).unwrap(),12);assert_eq!(read.query_row("SELECT count(*) FROM usage_events WHERE agent_id IS NOT NULL",[],|r|r.get::<_,i64>(0)).unwrap(),1);assert_eq!(read.query_row("SELECT agent_id FROM usage_events WHERE id='u-a'",[],|r|r.get::<_,Option<String>>(0)).unwrap(),Some(read.query_row("SELECT agent_id FROM sessions WHERE id='s-a'",[],|r|r.get::<_,String>(0)).unwrap()));assert_eq!(read.query_row("SELECT created_at FROM sessions WHERE id='s-a'",[],|r|r.get::<_,String>(0)).unwrap(),"2026-01-02T00:00:00.000Z");assert_eq!(read.query_row("SELECT a.color FROM agents a JOIN runtimes r ON r.id=a.runtime_id WHERE r.provider='codex'",[],|r|r.get::<_,String>(0)).unwrap(),"#82AAFF");assert_eq!(read.query_row("SELECT a.color FROM agents a JOIN runtimes r ON r.id=a.runtime_id WHERE r.provider='claude'",[],|r|r.get::<_,String>(0)).unwrap(),"#F38C6F");for (table,column) in [("sessions","agent_id"),("usage_events","agent_id"),("sessions","first_exec_snapshot_id"),("usage_events","usage_status"),("agents","approval_mode"),("permission_requests","resolved_by"),("sessions","title_override"),("sessions","archived"),("sessions","model_lock_json")] {assert!(read.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name=?2)",params![table,column],|r|r.get::<_,bool>(0)).unwrap());}for index in ["idx_agents_active_name","idx_agents_active_runtime_order","idx_agents_runtime_archived_order","idx_sessions_agent_updated","idx_usage_agent_time","idx_usage_provider_update"]{assert!(read.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name=?1)",[index],|r|r.get::<_,bool>(0)).unwrap());}drop(read);
         let failed=restore_verified_backup(&backup,&path,1).unwrap();assert!(failed.exists());let restored=Connection::open_with_flags(&path,OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();assert_eq!(restored.query_row("PRAGMA user_version",[],|r|r.get::<_,i64>(0)).unwrap(),0);assert_eq!(restored.query_row("SELECT count(*) FROM sessions",[],|r|r.get::<_,i64>(0)).unwrap(),2);assert!(!restored.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('sessions') WHERE name='agent_id')",[],|r|r.get::<_,bool>(0)).unwrap());drop(restored);let _=fs::remove_dir_all(dir);
@@ -12618,7 +12838,10 @@ mod tests {
         assert!(dynamic["input"].as_str().unwrap().contains("quota docs"));
         assert_eq!(dynamic["result"], "Found usage documentation.");
         assert_eq!(dynamic["success"], true);
+        let described = tool_detail("Bash", &json!({"type":"tool_use","name":"Bash","input":{"command":"sleep 60","description":"Wait for\n the tests"}}));
+        assert_eq!((described["purpose"].as_str(), described["label"].as_str()), (Some("Wait for the tests"), Some("Ran sleep 60")));
         let claude = tool_detail("Bash", &json!({"type":"tool_use","name":"Bash","input":{"command":"ls"}}));
+        assert!(claude["purpose"].is_null());
         assert_eq!((claude["command"].as_str(), claude["tool"].as_str()), (Some("ls"), Some("Bash")));
         let claude_result = tool_detail("other", &json!({"type":"tool_result","content":[{"type":"text","text":"a.txt"}],"is_error":false}));
         assert_eq!(claude_result["output"], "a.txt");
@@ -12803,6 +13026,12 @@ mod tests {
         // Invalid: density, hint ids and the tour shape are all rejected.
         assert!(db.set_setting("appearance.density", &json!("tiny")).is_err());
         assert!(db.set_setting("appearance.density", &json!(2)).is_err());
+        // 22 December 2026: the main window's layout, the classic window or the desk.
+        assert!(db.settings().unwrap().get("appearance.layout").is_none(), "unset means the classic layout");
+        assert_eq!(db.set_setting("appearance.layout", &json!("desk")).unwrap()[0]["payload"], json!({"key":"appearance.layout","value":"desk"}));
+        assert!(db.set_setting("appearance.layout", &json!("classic")).is_ok());
+        assert!(db.set_setting("appearance.layout", &json!("grid")).is_err());
+        assert!(db.set_setting("appearance.layout", &json!(true)).is_err());
         assert!(db.set_setting("hints.seen", &json!("companion.drag")).is_err());
         assert!(db.set_setting("hints.seen", &json!(["Companion drag"])).is_err());
         assert!(db.set_setting("hints.seen", &json!(["ok", "x".repeat(49)])).is_err());
@@ -13355,6 +13584,20 @@ mod automation_tests {
         assert_eq!(db.automation_run_get("r4").unwrap()["status"], "interrupted");
     }
 
+    /// A run that waits for the owner's answer takes no other schedule's place.
+    #[test]
+    fn a_waiting_run_is_not_counted_as_running() {
+        let (db, agent_id) = fixture();
+        let id = db.automation_create(&cron_task(&agent_id, "Waits", true)).unwrap()["id"].as_str().unwrap().to_owned();
+        db.create_session_for_agent("waits", "rt-auto", "codex", "/tmp", "x", Some(&agent_id)).unwrap();
+        db.automation_run_insert("r1", &id, Some("waits"), "running", None, None, &now_text()).unwrap();
+        assert_eq!(db.automation_running_count().unwrap(), 1);
+        db.update_session_state("waits", "waiting_permission").unwrap();
+        assert_eq!(db.automation_running_count().unwrap(), 0);
+        db.update_session_state("waits", "working").unwrap();
+        assert_eq!(db.automation_running_count().unwrap(), 1);
+    }
+
     #[test]
     fn automation_settings_and_agent_pause_are_validated() {
         let (db, agent_id) = fixture();
@@ -13766,6 +14009,38 @@ mod memory_tests {
         let replaced = json!({"bots":[{"exportId":"export-2","resolution":"replace","replaceAgentId":manager_id,"leader":false,"fields":{"name":"Manager","runtimeId":"rt-manager","description":"Still runs the team."}}],"memory":[],"automations":[],"settings":[]});
         assert_eq!(db.backup_import(&replaced).unwrap()["bots"], 1);
         assert_eq!(db.agent_get(&manager_id).unwrap()["systemRole"], "manager");
+    }
+
+    /// 24 December 2026: a merge offer waits for the owner however long that takes,
+    /// and one already waiting with a time on it loses it the next time the app opens.
+    #[test]
+    fn merge_offers_never_lapse_and_a_waiting_one_loses_its_deadline_at_open() {
+        let dir = std::env::temp_dir().join(format!("retinue-merge-offers-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("retinue.db");
+        {
+            let db = Storage::open(&path).unwrap();
+            db.upsert_runtime(&json!({"id":"rt-prop","provider":"codex","status":"online"})).unwrap();
+            db.create_session_for_agent("s-prop","rt-prop","codex",".","Manager",None).unwrap();
+            for (id, kind) in [("offer","merge"),("plan","project")] {
+                let card = json!({"id":id,"sessionId":"s-prop","kind":"proposal","title":"Card","choices":["approve","reject"],"expiresAt":"2026-01-02T00:00:00.000Z","status":"pending"});
+                db.insert_proposal(&json!({"id":id,"sessionId":"s-prop","agentId":null,"kind":kind,"payload":{}}),&card,"2026-01-01T00:00:00.000Z","2026-01-02T00:00:00.000Z").unwrap();
+            }
+            // A card an earlier version wrote carries the time in both places.
+            db.conn.lock().unwrap().execute("UPDATE permission_requests SET expires_at='2026-01-02T00:00:00.000Z' WHERE id='offer'", []).unwrap();
+        }
+        let db = Storage::open(&path).unwrap();
+        let snapshot = db.snapshot().unwrap();
+        let deadline = |id: &str| snapshot["permissions"].as_array().unwrap().iter().find(|card| card["id"] == id).unwrap()["expiresAt"].clone();
+        assert!(deadline("offer").is_null(), "the window would hide it otherwise");
+        assert!(db.permission_get("offer").unwrap()["expiresAt"].is_null());
+        assert_eq!(deadline("plan"), "2026-01-02T00:00:00.000Z", "every other card keeps its day");
+        let expired = db.expire_due_proposals("2026-06-01T00:00:00.000Z","2026-06-01T00:00:00.000Z").unwrap();
+        assert_eq!(expired.iter().map(|row| row["id"].as_str().unwrap()).collect::<Vec<_>>(), ["plan"]);
+        assert_eq!(db.proposal_get("offer").unwrap()["status"], "pending");
+        assert!(db.proposal_decide("offer","approved",None,"approve","2026-06-02T00:00:00.000Z").unwrap());
+        drop(db);
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -14223,6 +14498,21 @@ mod p8_watchdog_tests {
 #[cfg(test)]
 mod task_ledger_tests {
     use super::*;
+
+    #[test]
+    fn data_a_newer_version_saved_is_refused_by_name_and_left_untouched() {
+        let path = std::env::temp_dir().join(format!("retinue-newer-{}.db", Uuid::new_v4()));
+        Storage::open(&path).unwrap().set_setting("k", &json!("v")).unwrap();
+        let newer = Connection::open(&path).unwrap();
+        newer.execute_batch("INSERT INTO schema_migrations(version,applied_at) VALUES(13,'2027-01-01T00:00:00Z'); PRAGMA user_version=13;").unwrap();
+        drop(newer);
+        assert!(matches!(Storage::open(&path).err(), Some(StorageError::NewerVersion)));
+        let after = Connection::open(&path).unwrap();
+        assert_eq!(after.query_row("SELECT MAX(version) FROM schema_migrations", [], |r| r.get::<_, i64>(0)).unwrap(), 13);
+        assert_eq!(after.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 13);
+        drop(after);
+        let _ = std::fs::remove_file(&path);
+    }
 
     fn ledger() -> (Storage, String, String) {
         let db = Storage::open_in_memory().unwrap();

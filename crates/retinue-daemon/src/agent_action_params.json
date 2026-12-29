@@ -1,0 +1,2462 @@
+{
+ "version": 1,
+ "about": "The parameters of the actions agents use most, for describe_action. Each row names the files that read them; external_tests.rs checks every property name against those files and sends each action without a required key. An action with no row here is described as undescribed, never guessed.",
+ "actions": {
+  "session.list": {
+   "source": [
+    "router.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "includeArchived": {
+      "type": "boolean",
+      "description": "Include archived conversations."
+     }
+    },
+    "required": []
+   },
+   "example": {},
+   "returns": "{sessions:[...]}, newest first",
+   "seeAlso": [
+    "session.get"
+   ]
+  },
+  "session.get": {
+   "source": [
+    "sessions.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "sessionId": {
+      "type": "string",
+      "description": "The conversation, from session.list."
+     }
+    },
+    "required": [
+     "sessionId"
+    ]
+   },
+   "example": {
+    "sessionId": "<id>"
+   },
+   "returns": "The conversation with its messages, turns and tools; the read_conversation tool gives a bounded page instead."
+  },
+  "session.rename": {
+   "source": [
+    "router.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "sessionId": {
+      "type": "string",
+      "description": "The conversation, from session.list."
+     },
+     "title": {
+      "type": "string",
+      "description": "The new title, 1 to 120 characters."
+     }
+    },
+    "required": [
+     "sessionId",
+     "title"
+    ]
+   },
+   "example": {
+    "sessionId": "<id>",
+    "title": "Release notes"
+   },
+   "returns": "{session}"
+  },
+  "session.archive": {
+   "source": [
+    "router.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "sessionId": {
+      "type": "string",
+      "description": "The conversation, from session.list."
+     },
+     "archived": {
+      "type": "boolean",
+      "description": "true hides it, false brings it back."
+     }
+    },
+    "required": [
+     "sessionId",
+     "archived"
+    ]
+   },
+   "example": {
+    "sessionId": "<id>",
+    "archived": true
+   },
+   "returns": "{session}",
+   "seeAlso": [
+    "session.settle",
+    "session.delete"
+   ]
+  },
+  "session.settle": {
+   "source": [
+    "settled.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "ids": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "1 to 500 conversation ids.",
+      "minItems": 1,
+      "maxItems": 500
+     },
+     "choice": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "settled",
+       "active",
+       null
+      ],
+      "description": "settled moves them out of the active list, active brings them back, null lets Retinue decide."
+     }
+    },
+    "required": [
+     "ids",
+     "choice"
+    ]
+   },
+   "example": {
+    "ids": [
+     "<id>"
+    ],
+    "choice": "settled"
+   },
+   "returns": "{sessions, skipped}"
+  },
+  "session.snooze": {
+   "source": [
+    "prompting.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "sessionId": {
+      "type": "string",
+      "description": "The conversation, from session.list."
+     },
+     "snoozed": {
+      "type": "boolean",
+      "description": "true until it needs the owner, false to wake it."
+     }
+    },
+    "required": [
+     "sessionId",
+     "snoozed"
+    ]
+   },
+   "example": {
+    "sessionId": "<id>",
+    "snoozed": true
+   },
+   "returns": "{sessionId, snoozed}"
+  },
+  "session.prompt": {
+   "source": [
+    "prompting.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "sessionId": {
+      "type": "string",
+      "description": "The conversation, from session.list."
+     },
+     "text": {
+      "type": "string",
+      "description": "The message."
+     }
+    },
+    "required": [
+     "sessionId",
+     "text"
+    ]
+   },
+   "example": {
+    "sessionId": "<id>",
+    "text": "Run the tests."
+   },
+   "returns": "{turnId, state}. The send_message tool also queues when the conversation is busy.",
+   "seeAlso": [
+    "session.steer"
+   ]
+  },
+  "session.steer": {
+   "source": [
+    "prompting.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "sessionId": {
+      "type": "string",
+      "description": "The conversation, from session.list."
+     },
+     "text": {
+      "type": "string",
+      "description": "The guidance."
+     }
+    },
+    "required": [
+     "sessionId",
+     "text"
+    ]
+   },
+   "example": {
+    "sessionId": "<id>",
+    "text": "Skip the slow tests."
+   },
+   "returns": "What happened to the guidance: steered, or queued."
+  },
+  "session.cancel": {
+   "source": [
+    "router.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "sessionId": {
+      "type": "string",
+      "description": "The conversation, from session.list."
+     }
+    },
+    "required": [
+     "sessionId"
+    ]
+   },
+   "example": {
+    "sessionId": "<id>"
+   },
+   "returns": "The turn's state after the stop."
+  },
+  "session.delete": {
+   "source": [
+    "router.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "sessionId": {
+      "type": "string",
+      "description": "The conversation, from session.list."
+     }
+    },
+    "required": [
+     "sessionId"
+    ]
+   },
+   "example": {
+    "sessionId": "<id>"
+   },
+   "returns": "A pending approval card; nothing is deleted until the owner approves.",
+   "seeAlso": [
+    "session.archive"
+   ]
+  },
+  "session.model.update": {
+   "source": [
+    "sessions.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "sessionId": {
+      "type": "string",
+      "description": "The conversation, from session.list."
+     },
+     "model": {
+      "type": "string",
+      "description": "A model the conversation's coding agent offers."
+     },
+     "thinking": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "An effort that model offers, or null."
+     },
+     "serviceTier": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "A speed tier, or null for the employee's."
+     },
+     "approvalMode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "ask",
+       "auto",
+       "accept_edits",
+       null
+      ],
+      "description": "The permission mode, or null for the employee's."
+     },
+     "planMode": {
+      "type": "boolean",
+      "description": "Plan first, change nothing."
+     }
+    },
+    "required": [
+     "sessionId"
+    ]
+   },
+   "example": {
+    "sessionId": "<id>",
+    "thinking": "high"
+   },
+   "seeAlso": [
+    "runtime.models"
+   ]
+  },
+  "session.permissions.set": {
+   "source": [
+    "sessions.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "sessionId": {
+      "type": "string",
+      "description": "The conversation, from session.list."
+     },
+     "approvalMode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "ask",
+       "auto",
+       "accept_edits",
+       null
+      ],
+      "description": "The permission mode, or null for the employee's."
+     }
+    },
+    "required": [
+     "sessionId",
+     "approvalMode"
+    ]
+   },
+   "example": {
+    "sessionId": "<id>",
+    "approvalMode": "auto"
+   }
+  },
+  "search.messages": {
+   "source": [
+    "router.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "query": {
+      "type": "string",
+      "description": "The words, at most 200 characters."
+     },
+     "sessionId": {
+      "type": "string",
+      "description": "The conversation, from session.list."
+     },
+     "projectId": {
+      "type": "string",
+      "description": "The project, from project.list."
+     },
+     "from": {
+      "type": "string",
+      "description": "Only after this RFC 3339 time."
+     },
+     "to": {
+      "type": "string",
+      "description": "Only before this RFC 3339 time."
+     },
+     "limit": {
+      "type": "integer",
+      "description": "How many results.",
+      "minimum": 1,
+      "maximum": 50
+     }
+    },
+    "required": [
+     "query"
+    ]
+   },
+   "example": {
+    "query": "release notes",
+    "limit": 10
+   },
+   "returns": "{results, truncated}"
+  },
+  "agent.list": {
+   "source": [
+    "router.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "includeArchived": {
+      "type": "boolean",
+      "description": "Include archived employees."
+     },
+     "runtimeId": {
+      "type": "string",
+      "description": "Only employees on this coding agent."
+     }
+    },
+    "required": []
+   },
+   "example": {},
+   "returns": "{agents:[...]}",
+   "seeAlso": [
+    "agent.get"
+   ]
+  },
+  "agent.get": {
+   "source": [
+    "router.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "agentId": {
+      "type": "string",
+      "description": "The employee, from agent.list."
+     }
+    },
+    "required": [
+     "agentId"
+    ]
+   },
+   "example": {
+    "agentId": "<id>"
+   },
+   "returns": "{agent}"
+  },
+  "agent.create": {
+   "source": [
+    "router.rs",
+    "../../retinue-storage/src/lib.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "description": "The employee's name."
+     },
+     "runtimeId": {
+      "type": "string",
+      "description": "The coding agent, from runtime.list."
+     },
+     "model": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "A model that coding agent offers, from runtime.models."
+     },
+     "thinking": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "An effort that model offers."
+     },
+     "description": {
+      "type": "string",
+      "description": "What the employee is for."
+     },
+     "instructions": {
+      "type": "string",
+      "description": "Standing instructions."
+     },
+     "color": {
+      "type": "string",
+      "description": "A named swatch or #RRGGBB."
+     },
+     "approvalMode": {
+      "type": "string",
+      "enum": [
+       "ask",
+       "auto",
+       "accept_edits"
+      ],
+      "description": "How the employee asks before acting. accept_edits allows file edits in the project and asks for the rest."
+     },
+     "notificationLevel": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "all",
+       "input",
+       "muted",
+       null
+      ],
+      "description": "When it notifies, or null for the default."
+     },
+     "serviceTier": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "A speed tier the model offers, or null."
+     },
+     "accountId": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "An account folder from account.list, or null."
+     },
+     "replyIcons": {
+      "type": "boolean",
+      "description": "Let it mark replies with icons."
+     },
+     "envRefs": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "string"
+      },
+      "description": "Environment names mapped to existing secret names, never values."
+     },
+     "projectId": {
+      "type": "string",
+      "description": "The project, from project.list."
+     }
+    },
+    "required": [
+     "name",
+     "runtimeId"
+    ]
+   },
+   "example": {
+    "name": "Ada",
+    "runtimeId": "<runtime id>",
+    "approvalMode": "ask"
+   },
+   "returns": "{agent}. Without approvalMode the employee asks first, unless the owner allows Full access.",
+   "seeAlso": [
+    "project.hire",
+    "runtime.list"
+   ]
+  },
+  "agent.update": {
+   "source": [
+    "router.rs",
+    "../../retinue-storage/src/lib.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "agentId": {
+      "type": "string",
+      "description": "The employee, from agent.list."
+     },
+     "name": {
+      "type": "string",
+      "description": "The employee's name."
+     },
+     "runtimeId": {
+      "type": "string",
+      "description": "The coding agent, from runtime.list."
+     },
+     "model": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "A model that coding agent offers, from runtime.models."
+     },
+     "thinking": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "An effort that model offers."
+     },
+     "description": {
+      "type": "string",
+      "description": "What the employee is for."
+     },
+     "instructions": {
+      "type": "string",
+      "description": "Standing instructions."
+     },
+     "color": {
+      "type": "string",
+      "description": "A named swatch or #RRGGBB."
+     },
+     "approvalMode": {
+      "type": "string",
+      "enum": [
+       "ask",
+       "auto",
+       "accept_edits"
+      ],
+      "description": "How the employee asks before acting. accept_edits allows file edits in the project and asks for the rest."
+     },
+     "notificationLevel": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "all",
+       "input",
+       "muted",
+       null
+      ],
+      "description": "When it notifies, or null for the default."
+     },
+     "serviceTier": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "A speed tier the model offers, or null."
+     },
+     "accountId": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "An account folder from account.list, or null."
+     },
+     "replyIcons": {
+      "type": "boolean",
+      "description": "Let it mark replies with icons."
+     },
+     "envRefs": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "string"
+      },
+      "description": "Environment names mapped to existing secret names, never values."
+     }
+    },
+    "required": [
+     "agentId"
+    ]
+   },
+   "example": {
+    "agentId": "<id>",
+    "name": "Ada"
+   },
+   "returns": "{agent}. Pass only what changes.",
+   "seeAlso": [
+    "agent.team.update"
+   ]
+  },
+  "agent.team.update": {
+   "source": [
+    "team.rs",
+    "../../retinue-storage/src/lib.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "agentId": {
+      "type": "string",
+      "description": "The employee, from agent.list."
+     },
+     "projectId": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The project it belongs to, or null."
+     },
+     "role": {
+      "type": "string",
+      "description": "A short role, up to 40 characters."
+     },
+     "leader": {
+      "type": "boolean",
+      "description": "Lead the project's team."
+     },
+     "tags": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Up to 8 routing tags.",
+      "maxItems": 8
+     },
+     "hidden": {
+      "type": "boolean",
+      "description": "Hide it from the sidebar."
+     }
+    },
+    "required": [
+     "agentId"
+    ]
+   },
+   "example": {
+    "agentId": "<id>",
+    "role": "Reviewer"
+   },
+   "returns": "{agent}"
+  },
+  "agent.delete": {
+   "source": [
+    "router.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "agentId": {
+      "type": "string",
+      "description": "The employee, from agent.list."
+     }
+    },
+    "required": [
+     "agentId"
+    ]
+   },
+   "example": {
+    "agentId": "<id>"
+   },
+   "returns": "{agent}. This archives; agent.restore brings it back.",
+   "seeAlso": [
+    "agent.restore"
+   ]
+  },
+  "agent.restore": {
+   "source": [
+    "router.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "agentId": {
+      "type": "string",
+      "description": "The employee, from agent.list."
+     }
+    },
+    "required": [
+     "agentId"
+    ]
+   },
+   "example": {
+    "agentId": "<id>"
+   },
+   "returns": "{agent}"
+  },
+  "agent.lock.set": {
+   "source": [
+    "router.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "agentId": {
+      "type": "string",
+      "description": "The employee, from agent.list."
+     },
+     "locked": {
+      "type": "boolean",
+      "description": "true refuses every settings change until it is unlocked."
+     }
+    },
+    "required": [
+     "agentId",
+     "locked"
+    ]
+   },
+   "example": {
+    "agentId": "<id>",
+    "locked": true
+   },
+   "returns": "{agent}"
+  },
+  "agent.purge": {
+   "source": [
+    "router.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "agentId": {
+      "type": "string",
+      "description": "The employee, from agent.list."
+     }
+    },
+    "required": [
+     "agentId"
+    ]
+   },
+   "example": {
+    "agentId": "<id>"
+   },
+   "returns": "A pending approval card; nothing is deleted until the owner approves.",
+   "seeAlso": [
+    "agent.delete"
+   ]
+  },
+  "agent.conversation.create": {
+   "source": [
+    "team.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "agentId": {
+      "type": "string",
+      "description": "The employee, from agent.list."
+     },
+     "title": {
+      "type": "string",
+      "description": "Up to 120 characters."
+     },
+     "projectId": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The project it works in, or null."
+     }
+    },
+    "required": [
+     "agentId"
+    ]
+   },
+   "example": {
+    "agentId": "<id>",
+    "title": "Bug triage"
+   },
+   "returns": "{session}. The send_message tool starts one and sends the first message in one call."
+  },
+  "agent.conversations": {
+   "source": [
+    "team.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "agentId": {
+      "type": "string",
+      "description": "The employee, from agent.list."
+     },
+     "includeArchived": {
+      "type": "boolean",
+      "description": "Include archived conversations."
+     },
+     "projectId": {
+      "type": "string",
+      "description": "The project, from project.list."
+     }
+    },
+    "required": [
+     "agentId"
+    ]
+   },
+   "example": {
+    "agentId": "<id>"
+   },
+   "returns": "{sessions:[...]}"
+  },
+  "project.list": {
+   "source": [
+    "team.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   },
+   "example": {},
+   "returns": "{projects:[...]}"
+  },
+  "project.create": {
+   "source": [
+    "team.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "description": "The project's name."
+     },
+     "path": {
+      "type": "string",
+      "description": "An existing folder on this computer."
+     }
+    },
+    "required": [
+     "name",
+     "path"
+    ]
+   },
+   "example": {
+    "name": "Website",
+    "path": "/home/me/website"
+   },
+   "returns": "{project}",
+   "seeAlso": [
+    "project.hire"
+   ]
+  },
+  "project.update": {
+   "source": [
+    "team.rs",
+    "../../retinue-storage/src/lib.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "projectId": {
+      "type": "string",
+      "description": "The project, from project.list."
+     },
+     "name": {
+      "type": "string",
+      "description": "The new name."
+     },
+     "path": {
+      "type": "string",
+      "description": "The folder."
+     },
+     "description": {
+      "type": "string",
+      "description": "What the project is."
+     },
+     "tags": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Routing tags."
+     }
+    },
+    "required": [
+     "projectId"
+    ]
+   },
+   "example": {
+    "projectId": "<id>",
+    "name": "Website"
+   },
+   "returns": "{project}"
+  },
+  "project.delete": {
+   "source": [
+    "team.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "projectId": {
+      "type": "string",
+      "description": "The project, from project.list."
+     }
+    },
+    "required": [
+     "projectId"
+    ]
+   },
+   "example": {
+    "projectId": "<id>"
+   },
+   "returns": "A pending approval card; nothing is deleted until the owner approves."
+  },
+  "project.members": {
+   "source": [
+    "team.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "projectId": {
+      "type": "string",
+      "description": "The project, from project.list."
+     }
+    },
+    "required": [
+     "projectId"
+    ]
+   },
+   "example": {
+    "projectId": "<id>"
+   },
+   "returns": "{members:[...]}"
+  },
+  "project.hire": {
+   "source": [
+    "team.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "projectId": {
+      "type": "string",
+      "description": "The project, from project.list."
+     },
+     "presetId": {
+      "type": "string",
+      "description": "A preset employee, from preset.list. Give this or agentId, not both."
+     },
+     "agentId": {
+      "type": "string",
+      "description": "An employee you already have. Give this or presetId, not both."
+     },
+     "name": {
+      "type": "string",
+      "description": "A name for a preset hire, 1 to 40 characters."
+     },
+     "runtimeId": {
+      "type": "string",
+      "description": "The coding agent; the CEO's without it."
+     },
+     "model": {
+      "type": "string",
+      "description": "The model."
+     },
+     "thinking": {
+      "type": "string",
+      "description": "The effort."
+     },
+     "skills": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Library skill ids, at most 15.",
+      "maxItems": 15
+     }
+    },
+    "required": []
+   },
+   "example": {
+    "projectId": "<id>",
+    "presetId": "<preset id>"
+   },
+   "returns": "{agentId, created, member, agent}",
+   "seeAlso": [
+    "preset.list",
+    "project.release"
+   ]
+  },
+  "project.release": {
+   "source": [
+    "team.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "projectId": {
+      "type": "string",
+      "description": "The project, from project.list."
+     },
+     "agentId": {
+      "type": "string",
+      "description": "The employee, from agent.list."
+     }
+    },
+    "required": [
+     "projectId",
+     "agentId"
+    ]
+   },
+   "example": {
+    "projectId": "<id>",
+    "agentId": "<id>"
+   },
+   "returns": "{released}"
+  },
+  "task.create": {
+   "source": [
+    "tasks.rs",
+    "../../retinue-storage/src/lib.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "title": {
+      "type": "string",
+      "description": "1 to 120 characters."
+     },
+     "brief": {
+      "type": "string",
+      "description": "What to do, up to 12,000 characters."
+     },
+     "doneGoal": {
+      "type": "string",
+      "description": "How to know it is done."
+     },
+     "reportBack": {
+      "type": "string",
+      "description": "What to report at the end."
+     },
+     "projectId": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The project it runs in."
+     },
+     "estimateMinutes": {
+      "type": "integer",
+      "description": "A rough estimate.",
+      "minimum": 1,
+      "maximum": 10080
+     },
+     "maxRuntimeSecs": {
+      "type": "integer",
+      "description": "The longest a run may take (default 1800).",
+      "minimum": 60,
+      "maximum": 86400
+     }
+    },
+    "required": [
+     "title"
+    ]
+   },
+   "example": {
+    "title": "Fix the login test",
+    "brief": "tests/login fails on Linux.",
+    "doneGoal": "The suite passes."
+   },
+   "returns": "{task}. It waits until task.dispatch gives it to an employee.",
+   "seeAlso": [
+    "task.dispatch"
+   ]
+  },
+  "task.update": {
+   "source": [
+    "tasks.rs",
+    "../../retinue-storage/src/lib.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "taskId": {
+      "type": "string",
+      "description": "The task, from task.list."
+     },
+     "expectedVersion": {
+      "type": "integer",
+      "description": "The version you last read; a changed task refuses the write.",
+      "minimum": 1
+     },
+     "title": {
+      "type": "string",
+      "description": "1 to 120 characters."
+     },
+     "brief": {
+      "type": "string",
+      "description": "What to do, up to 12,000 characters."
+     },
+     "doneGoal": {
+      "type": "string",
+      "description": "How to know it is done."
+     },
+     "reportBack": {
+      "type": "string",
+      "description": "What to report at the end."
+     },
+     "projectId": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The project it runs in."
+     },
+     "estimateMinutes": {
+      "type": "integer",
+      "description": "A rough estimate.",
+      "minimum": 1,
+      "maximum": 10080
+     },
+     "maxRuntimeSecs": {
+      "type": "integer",
+      "description": "The longest a run may take (default 1800).",
+      "minimum": 60,
+      "maximum": 86400
+     }
+    },
+    "required": [
+     "taskId",
+     "expectedVersion"
+    ]
+   },
+   "example": {
+    "taskId": "<id>",
+    "expectedVersion": 1,
+    "title": "Fix the login tests"
+   },
+   "returns": "{task}. Only a task nobody has started can be edited."
+  },
+  "task.list": {
+   "source": [
+    "tasks.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "state": {
+      "type": "string",
+      "description": "Only tasks in this state."
+     },
+     "projectId": {
+      "type": "string",
+      "description": "The project, from project.list."
+     },
+     "assigneeAgentId": {
+      "type": "string",
+      "description": "The employee, from agent.list."
+     },
+     "parentTaskId": {
+      "type": "string",
+      "description": "Only this task's parts."
+     }
+    },
+    "required": []
+   },
+   "example": {},
+   "returns": "{tasks:[...]}"
+  },
+  "task.get": {
+   "source": [
+    "tasks.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "taskId": {
+      "type": "string",
+      "description": "The task, from task.list."
+     }
+    },
+    "required": [
+     "taskId"
+    ]
+   },
+   "example": {
+    "taskId": "<id>"
+   },
+   "returns": "{task}"
+  },
+  "task.dispatch": {
+   "source": [
+    "tasks.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "taskId": {
+      "type": "string",
+      "description": "The task, from task.list."
+     },
+     "assigneeAgentId": {
+      "type": "string",
+      "description": "The employee, from agent.list."
+     },
+     "expectedVersion": {
+      "type": "integer",
+      "description": "The version you last read; a changed task refuses the write.",
+      "minimum": 1
+     },
+     "idempotencyKey": {
+      "type": "string",
+      "description": "Any text of your own; the same one never starts twice."
+     }
+    },
+    "required": [
+     "taskId",
+     "assigneeAgentId",
+     "expectedVersion",
+     "idempotencyKey"
+    ]
+   },
+   "example": {
+    "taskId": "<id>",
+    "assigneeAgentId": "<id>",
+    "expectedVersion": 1,
+    "idempotencyKey": "login-1"
+   },
+   "returns": "{task, run, disposition, queuePosition}. run.sessionId is the conversation to wait on.",
+   "seeAlso": [
+    "task.review"
+   ]
+  },
+  "task.review": {
+   "source": [
+    "tasks.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "taskId": {
+      "type": "string",
+      "description": "The task, from task.list."
+     },
+     "runId": {
+      "type": "string",
+      "description": "The run, from task.runs."
+     },
+     "decision": {
+      "type": "string",
+      "enum": [
+       "done",
+       "needs_changes",
+       "not_done"
+      ],
+      "description": "done closes the task; needs_changes keeps it in review with your note."
+     },
+     "evidence": {
+      "type": "string",
+      "description": "Why, in a sentence."
+     },
+     "expectedVersion": {
+      "type": "integer",
+      "description": "The version you last read; a changed task refuses the write.",
+      "minimum": 1
+     }
+    },
+    "required": [
+     "taskId",
+     "runId",
+     "decision",
+     "evidence",
+     "expectedVersion"
+    ]
+   },
+   "example": {
+    "taskId": "<id>",
+    "runId": "<id>",
+    "decision": "done",
+    "evidence": "The suite passes.",
+    "expectedVersion": 3
+   },
+   "returns": "{task, run}"
+  },
+  "task.runs": {
+   "source": [
+    "tasks.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "taskId": {
+      "type": "string",
+      "description": "The task, from task.list."
+     }
+    },
+    "required": [
+     "taskId"
+    ]
+   },
+   "example": {
+    "taskId": "<id>"
+   },
+   "returns": "{runs:[...]}"
+  },
+  "task.cancel": {
+   "source": [
+    "tasks.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "taskId": {
+      "type": "string",
+      "description": "The task, from task.list."
+     },
+     "expectedVersion": {
+      "type": "integer",
+      "description": "The version you last read; a changed task refuses the write.",
+      "minimum": 1
+     }
+    },
+    "required": [
+     "taskId",
+     "expectedVersion"
+    ]
+   },
+   "example": {
+    "taskId": "<id>",
+    "expectedVersion": 1
+   },
+   "returns": "{task}"
+  },
+  "task.stop": {
+   "source": [
+    "tasks.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "taskId": {
+      "type": "string",
+      "description": "The task, from task.list."
+     },
+     "expectedVersion": {
+      "type": "integer",
+      "description": "The version you last read; a changed task refuses the write.",
+      "minimum": 1
+     }
+    },
+    "required": [
+     "taskId",
+     "expectedVersion"
+    ]
+   },
+   "example": {
+    "taskId": "<id>",
+    "expectedVersion": 2
+   },
+   "returns": "{task}"
+  },
+  "automation.create": {
+   "source": [
+    "automations.rs",
+    "../../retinue-storage/src/lib.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "agentId": {
+      "type": "string",
+      "description": "The employee, from agent.list."
+     },
+     "name": {
+      "type": "string",
+      "description": "1 to 80 characters."
+     },
+     "prompt": {
+      "type": "string",
+      "description": "What each run is told, up to 8,000 bytes."
+     },
+     "schedule": {
+      "type": "object",
+      "description": "{kind:\"cron\", cron:\"0 9 * * 1-5\", timezone:\"Europe/London\"} repeats; {kind:\"once\", at:\"2026-12-24T09:00:00Z\"} runs once, 1 minute to 366 days ahead.",
+      "properties": {
+       "kind": {
+        "type": "string",
+        "enum": [
+         "cron",
+         "once"
+        ],
+        "description": "cron or once."
+       },
+       "cron": {
+        "type": "string",
+        "description": "Five fields: minute, hour, day of month, month, day of week."
+       },
+       "timezone": {
+        "type": "string",
+        "description": "An IANA time zone."
+       },
+       "at": {
+        "type": "string",
+        "description": "An RFC 3339 date and time."
+       }
+      },
+      "required": [
+       "kind"
+      ]
+     },
+     "approvalMode": {
+      "type": "string",
+      "enum": [
+       "plan",
+       "auto"
+      ],
+      "description": "plan reads and changes nothing; auto is the safe unattended mode. A schedule never gets Full access."
+     },
+     "sessionMode": {
+      "type": "string",
+      "enum": [
+       "new",
+       "reuse"
+      ],
+      "description": "A new conversation each run, or the same one."
+     },
+     "maxRuntimeSecs": {
+      "type": "integer",
+      "description": "The longest a run may take (default 1800).",
+      "minimum": 60,
+      "maximum": 14400
+     },
+     "enabled": {
+      "type": "boolean",
+      "description": "Run it on its schedule. Without this it is created switched off."
+     },
+     "skipUnchanged": {
+      "type": "boolean",
+      "description": "Skip a run when nothing changed."
+     },
+     "endsAt": {
+      "type": "string",
+      "description": "An RFC 3339 date and time after which a repeating schedule switches itself off."
+     }
+    },
+    "required": [
+     "agentId",
+     "name",
+     "prompt",
+     "schedule"
+    ]
+   },
+   "example": {
+    "agentId": "<id>",
+    "name": "Morning brief",
+    "prompt": "Summarise what changed overnight.",
+    "schedule": {
+     "kind": "cron",
+     "cron": "0 9 * * 1-5",
+     "timezone": "Europe/London"
+    },
+    "enabled": true
+   },
+   "returns": "{automation}",
+   "seeAlso": [
+    "automation.preview"
+   ]
+  },
+  "automation.update": {
+   "source": [
+    "automations.rs",
+    "../../retinue-storage/src/lib.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "The schedule, from automation.list."
+     },
+     "name": {
+      "type": "string",
+      "description": "1 to 80 characters."
+     },
+     "prompt": {
+      "type": "string",
+      "description": "What each run is told, up to 8,000 bytes."
+     },
+     "schedule": {
+      "type": "object",
+      "description": "{kind:\"cron\", cron:\"0 9 * * 1-5\", timezone:\"Europe/London\"} repeats; {kind:\"once\", at:\"2026-12-24T09:00:00Z\"} runs once, 1 minute to 366 days ahead.",
+      "properties": {
+       "kind": {
+        "type": "string",
+        "enum": [
+         "cron",
+         "once"
+        ],
+        "description": "cron or once."
+       },
+       "cron": {
+        "type": "string",
+        "description": "Five fields: minute, hour, day of month, month, day of week."
+       },
+       "timezone": {
+        "type": "string",
+        "description": "An IANA time zone."
+       },
+       "at": {
+        "type": "string",
+        "description": "An RFC 3339 date and time."
+       }
+      },
+      "required": [
+       "kind"
+      ]
+     },
+     "approvalMode": {
+      "type": "string",
+      "enum": [
+       "plan",
+       "auto"
+      ],
+      "description": "plan reads and changes nothing; auto is the safe unattended mode. A schedule never gets Full access."
+     },
+     "sessionMode": {
+      "type": "string",
+      "enum": [
+       "new",
+       "reuse"
+      ],
+      "description": "A new conversation each run, or the same one."
+     },
+     "maxRuntimeSecs": {
+      "type": "integer",
+      "description": "The longest a run may take (default 1800).",
+      "minimum": 60,
+      "maximum": 14400
+     },
+     "enabled": {
+      "type": "boolean",
+      "description": "Run it on its schedule. Without this it is created switched off."
+     },
+     "skipUnchanged": {
+      "type": "boolean",
+      "description": "Skip a run when nothing changed."
+     },
+     "endsAt": {
+      "type": "string",
+      "description": "An RFC 3339 date and time after which a repeating schedule switches itself off."
+     }
+    },
+    "required": [
+     "id"
+    ]
+   },
+   "example": {
+    "id": "<id>",
+    "name": "Morning brief"
+   },
+   "returns": "{automation, definitionChanged}"
+  },
+  "automation.list": {
+   "source": [
+    "automations.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "agentId": {
+      "type": "string",
+      "description": "The employee, from agent.list."
+     }
+    },
+    "required": []
+   },
+   "example": {},
+   "returns": "{automations:[...]}"
+  },
+  "automation.get": {
+   "source": [
+    "automations.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "The schedule, from automation.list."
+     }
+    },
+    "required": [
+     "id"
+    ]
+   },
+   "example": {
+    "id": "<id>"
+   },
+   "returns": "{automation}"
+  },
+  "automation.pause": {
+   "source": [
+    "automations.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "The schedule, from automation.list."
+     }
+    },
+    "required": [
+     "id"
+    ]
+   },
+   "example": {
+    "id": "<id>"
+   },
+   "returns": "{automation}"
+  },
+  "automation.resume": {
+   "source": [
+    "automations.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "The schedule, from automation.list."
+     }
+    },
+    "required": [
+     "id"
+    ]
+   },
+   "example": {
+    "id": "<id>"
+   },
+   "returns": "{automation}"
+  },
+  "automation.delete": {
+   "source": [
+    "automations.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "The schedule, from automation.list."
+     }
+    },
+    "required": [
+     "id"
+    ]
+   },
+   "example": {
+    "id": "<id>"
+   },
+   "returns": "{deleted}"
+  },
+  "automation.run_now": {
+   "source": [
+    "automations.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "The schedule, from automation.list."
+     }
+    },
+    "required": [
+     "id"
+    ]
+   },
+   "example": {
+    "id": "<id>"
+   },
+   "returns": "{run}"
+  },
+  "automation.runs": {
+   "source": [
+    "automations.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "The schedule, from automation.list."
+     },
+     "limit": {
+      "type": "integer",
+      "description": "How many runs.",
+      "minimum": 1,
+      "maximum": 100
+     },
+     "before": {
+      "type": "string",
+      "description": "Only runs before this one."
+     }
+    },
+    "required": [
+     "id"
+    ]
+   },
+   "example": {
+    "id": "<id>",
+    "limit": 10
+   },
+   "returns": "{runs:[...]}"
+  },
+  "automation.preview": {
+   "source": [
+    "automations.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "schedule": {
+      "type": "object",
+      "description": "{kind:\"cron\", cron:\"0 9 * * 1-5\", timezone:\"Europe/London\"} repeats; {kind:\"once\", at:\"2026-12-24T09:00:00Z\"} runs once, 1 minute to 366 days ahead.",
+      "properties": {
+       "kind": {
+        "type": "string",
+        "enum": [
+         "cron",
+         "once"
+        ],
+        "description": "cron or once."
+       },
+       "cron": {
+        "type": "string",
+        "description": "Five fields: minute, hour, day of month, month, day of week."
+       },
+       "timezone": {
+        "type": "string",
+        "description": "An IANA time zone."
+       },
+       "at": {
+        "type": "string",
+        "description": "An RFC 3339 date and time."
+       }
+      },
+      "required": [
+       "kind"
+      ]
+     },
+     "count": {
+      "type": "integer",
+      "description": "How many times.",
+      "minimum": 1,
+      "maximum": 10
+     }
+    },
+    "required": [
+     "schedule"
+    ]
+   },
+   "example": {
+    "schedule": {
+     "kind": "cron",
+     "cron": "0 9 * * 1-5",
+     "timezone": "Europe/London"
+    },
+    "count": 3
+   },
+   "returns": "{utc:[...], local:[...]}"
+  },
+  "memory.list": {
+   "source": [
+    "../../retinue-storage/src/lib.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "query": {
+      "type": "string",
+      "description": "Words to find."
+     },
+     "scope": {
+      "type": "string",
+      "enum": [
+       "blob",
+       "project",
+       "shared"
+      ],
+      "description": "blob is one employee, project one project, shared everyone."
+     },
+     "scopeId": {
+      "type": "string",
+      "description": "The project or employee of that scope."
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "all",
+       "unreviewed"
+      ],
+      "description": "Only records nobody has reviewed."
+     },
+     "includeDeleted": {
+      "type": "boolean",
+      "description": "Include deleted records."
+     },
+     "limit": {
+      "type": "integer",
+      "description": "How many.",
+      "minimum": 1,
+      "maximum": 200
+     }
+    },
+    "required": []
+   },
+   "example": {
+    "limit": 20
+   },
+   "returns": "{records:[...]}"
+  },
+  "memory.get": {
+   "source": [
+    "memory.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "The record, from memory.list."
+     }
+    },
+    "required": [
+     "id"
+    ]
+   },
+   "example": {
+    "id": "<id>"
+   },
+   "returns": "{record}"
+  },
+  "memory.create": {
+   "source": [
+    "memory.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "scope": {
+      "type": "string",
+      "enum": [
+       "blob",
+       "project",
+       "shared"
+      ],
+      "description": "blob is one employee, project one project, shared everyone."
+     },
+     "scopeId": {
+      "type": "string",
+      "description": "The project or employee of that scope."
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "fact",
+       "preference",
+       "decision",
+       "procedure",
+       "reference"
+      ],
+      "description": "What the note is."
+     },
+     "title": {
+      "type": "string",
+      "description": "A short title."
+     },
+     "body": {
+      "type": "string",
+      "description": "The note."
+     },
+     "tags": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Words to find it by."
+     },
+     "pinned": {
+      "type": "boolean",
+      "description": "Always give it to the employee."
+     }
+    },
+    "required": [
+     "scope",
+     "kind",
+     "title",
+     "body"
+    ]
+   },
+   "example": {
+    "scope": "blob",
+    "scopeId": "<employee id>",
+    "kind": "fact",
+    "title": "Short replies",
+    "body": "Keep answers brief."
+   },
+   "returns": "{record}"
+  },
+  "memory.update": {
+   "source": [
+    "memory.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "The record, from memory.list."
+     },
+     "expectedVersion": {
+      "type": "integer",
+      "description": "The version you last read; a changed task refuses the write.",
+      "minimum": 1
+     },
+     "title": {
+      "type": "string",
+      "description": "A short title."
+     },
+     "body": {
+      "type": "string",
+      "description": "The note."
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "fact",
+       "preference",
+       "decision",
+       "procedure",
+       "reference"
+      ],
+      "description": "What the note is."
+     },
+     "tags": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Words to find it by."
+     },
+     "pinned": {
+      "type": "boolean",
+      "description": "Always give it to the employee."
+     }
+    },
+    "required": [
+     "id",
+     "expectedVersion"
+    ]
+   },
+   "example": {
+    "id": "<id>",
+    "expectedVersion": 1,
+    "body": "Keep answers very brief."
+   },
+   "returns": "{record}"
+  },
+  "memory.delete": {
+   "source": [
+    "memory.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "The record, from memory.list."
+     },
+     "expectedVersion": {
+      "type": "integer",
+      "description": "The version you last read; a changed task refuses the write.",
+      "minimum": 1
+     }
+    },
+    "required": [
+     "id"
+    ]
+   },
+   "example": {
+    "id": "<id>"
+   },
+   "returns": "{deleted}. memory.restore brings it back.",
+   "seeAlso": [
+    "memory.restore"
+   ]
+  },
+  "memory.restore": {
+   "source": [
+    "memory.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "The deleted record."
+     }
+    },
+    "required": [
+     "id"
+    ]
+   },
+   "example": {
+    "id": "<id>"
+   },
+   "returns": "{record}"
+  },
+  "skills.forAgent": {
+   "source": [
+    "skills.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "agentId": {
+      "type": "string",
+      "description": "The employee, from agent.list."
+     }
+    },
+    "required": [
+     "agentId"
+    ]
+   },
+   "example": {
+    "agentId": "<id>"
+   },
+   "returns": "{skills:[...]}"
+  },
+  "skills.get": {
+   "source": [
+    "skills.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "description": "The skill's name, from skills.list."
+     }
+    },
+    "required": [
+     "name"
+    ]
+   },
+   "example": {
+    "name": "release-notes"
+   },
+   "returns": "{name, description, body, files}"
+  },
+  "skills.toggle": {
+   "source": [
+    "skills.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "description": "The skill's name, from skills.list."
+     },
+     "enabled": {
+      "type": "boolean",
+      "description": "On or off."
+     },
+     "agentId": {
+      "type": "string",
+      "description": "Only for this employee; for everyone without it."
+     }
+    },
+    "required": [
+     "name",
+     "enabled"
+    ]
+   },
+   "example": {
+    "name": "release-notes",
+    "enabled": true
+   },
+   "returns": "{skill}"
+  },
+  "settings.get": {
+   "source": [
+    "router.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   },
+   "example": {},
+   "returns": "Every stored setting. The settings_describe tool explains them.",
+   "seeAlso": [
+    "settings.set"
+   ]
+  },
+  "settings.set": {
+   "source": [
+    "router.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "key": {
+      "type": "string",
+      "description": "The setting's name, from settings_describe."
+     },
+     "value": {
+      "description": "The new value, in the type settings_describe gives."
+     }
+    },
+    "required": [
+     "key",
+     "value"
+    ]
+   },
+   "example": {
+    "key": "appearance.layout",
+    "value": "desk"
+   },
+   "seeAlso": [
+    "settings.get"
+   ]
+  },
+  "usage.summary": {
+   "source": [
+    "../../retinue-storage/src/lib.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "from": {
+      "type": "string",
+      "description": "Only from this RFC 3339 time."
+     },
+     "to": {
+      "type": "string",
+      "description": "Only up to this RFC 3339 time."
+     }
+    },
+    "required": []
+   },
+   "example": {},
+   "returns": "Token and cost totals; an unknown figure is null, never zero.",
+   "seeAlso": [
+    "usage.analytics",
+    "quota.list"
+   ]
+  },
+  "usage.analytics": {
+   "source": [
+    "../../retinue-storage/src/lib.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "from": {
+      "type": "string",
+      "description": "An RFC 3339 time in UTC."
+     },
+     "to": {
+      "type": "string",
+      "description": "An RFC 3339 time in UTC, at most 400 days later."
+     },
+     "bucket": {
+      "type": "string",
+      "enum": [
+       "day",
+       "week"
+      ],
+      "description": "How the figures are grouped."
+     },
+     "tz": {
+      "type": "string",
+      "description": "An IANA time zone."
+     },
+     "agentId": {
+      "type": "string",
+      "description": "The employee, from agent.list."
+     },
+     "projectId": {
+      "type": "string",
+      "description": "The project, from project.list."
+     }
+    },
+    "required": [
+     "from",
+     "to",
+     "bucket",
+     "tz"
+    ]
+   },
+   "example": {
+    "from": "2026-12-01T00:00:00Z",
+    "to": "2026-12-22T00:00:00Z",
+    "bucket": "day",
+    "tz": "Europe/London"
+   }
+  },
+  "quota.list": {
+   "source": [
+    "router.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   },
+   "example": {},
+   "returns": "{quotas:[...]}. The get_usage tool gives the short form.",
+   "seeAlso": [
+    "quota.refresh"
+   ]
+  },
+  "group.create": {
+   "source": [
+    "groups.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "description": "1 to 80 characters, unique in the project."
+     },
+     "projectId": {
+      "type": "string",
+      "description": "The project, from project.list."
+     },
+     "memberIds": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Employee ids."
+     },
+     "leadId": {
+      "type": "string",
+      "description": "One of the members."
+     }
+    },
+    "required": [
+     "name",
+     "projectId",
+     "memberIds"
+    ]
+   },
+   "example": {
+    "name": "Release",
+    "projectId": "<id>",
+    "memberIds": [
+     "<employee id>"
+    ]
+   },
+   "returns": "{group}"
+  },
+  "group.send": {
+   "source": [
+    "groups.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "groupId": {
+      "type": "string",
+      "description": "The group, from group.list."
+     },
+     "text": {
+      "type": "string",
+      "description": "The message. @Name wakes a member, @everyone wakes all."
+     },
+     "clientMessageId": {
+      "type": "string",
+      "description": "Your own key for this send, 8 to 80 letters, digits, hyphens or underscores. Repeating it never sends twice."
+     }
+    },
+    "required": [
+     "groupId",
+     "text"
+    ]
+   },
+   "example": {
+    "groupId": "<id>",
+    "text": "@Ada please review."
+   },
+   "returns": "The stored message and who was woken."
+  },
+  "group.reaction.set": {
+   "source": [
+    "groups.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "groupId": {
+      "type": "string",
+      "description": "The group, from group.list."
+     },
+     "messageId": {
+      "type": "string",
+      "description": "The message, from group.messages."
+     },
+     "emoji": {
+      "type": "string",
+      "description": "One of 👍 👎 ❤️ 😂 🎉 😮 👀 ✅."
+     },
+     "on": {
+      "type": "boolean",
+      "description": "true adds it, false takes it away."
+     }
+    },
+    "required": [
+     "groupId",
+     "messageId",
+     "emoji",
+     "on"
+    ]
+   },
+   "example": {
+    "groupId": "<id>",
+    "messageId": "<id>",
+    "emoji": "👍",
+    "on": true
+   },
+   "returns": "{messageId, emoji, on}"
+  },
+  "group.rename": {
+   "source": [
+    "groups.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "groupId": {
+      "type": "string",
+      "description": "The group, from group.list."
+     },
+     "name": {
+      "type": "string",
+      "description": "1 to 80 characters."
+     }
+    },
+    "required": [
+     "groupId",
+     "name"
+    ]
+   },
+   "example": {
+    "groupId": "<id>",
+    "name": "Release"
+   },
+   "returns": "{group}"
+  },
+  "group.archive": {
+   "source": [
+    "groups.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "groupId": {
+      "type": "string",
+      "description": "The group, from group.list."
+     }
+    },
+    "required": [
+     "groupId"
+    ]
+   },
+   "example": {
+    "groupId": "<id>"
+   },
+   "returns": "{group}. Sends are refused afterwards."
+  }
+ }
+}

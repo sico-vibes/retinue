@@ -3,9 +3,9 @@
 // (command and output, tool input and result, search query, file and diff).
 // Shown only when Settings → Chat → "Agent activity" is on.
 import { lastSentence, thoughtLabel, type TurnThought } from './thinking'
-import { Children, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Children, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Brain, ChevronDown, ChevronRight, FileText, Globe, Image as ImageIcon, ShieldAlert, Terminal, Wrench, Bot, FilePen, SquareTerminal } from 'lucide-react'
-import type { JsonRecord, Session } from '../types'
+import type { JsonRecord } from '../types'
 import { activityCategory, activityClauses, activityInput, activitySummary, activityToolName, subagentOutput, type ActivityGroup, type ConversationItem } from './conversation'
 import { omittedToolDetail } from './sessionPaging'
 import { editSize, formatStepTime, stepMillis, stepParts } from './stepLine'
@@ -15,12 +15,6 @@ import './ActivityDetails.css'
 import { WorkingMark } from './WorkingMark'
 import type { TurnActivity } from './turnIndicators'
 import type { DoingKind } from './doingNow'
-import { useThemePacks } from './themePacks'
-import { reasoningIndicatorFor, useIndicatorClock } from './turnIndicators'
-import './designmeScope.css'
-import './turnIndicators.css'
-
-const ThinkingStates = lazy(() => import('./kits/designme/thinking-states/ThinkingStates').then((module) => ({ default: module.ThinkingStates })))
 
 const TEAM_TOOLS: Record<string, string> = {
   list_blobs: 'Checked the team',
@@ -268,18 +262,6 @@ function Step({ item, onDiff }: { item: ConversationItem; onDiff?: (path: string
 
 const CLAUSE_ICON: Record<string, typeof Wrench | undefined> = { subagents: Bot, commands: SquareTerminal, tools: Wrench, searches: Globe, files: FilePen }
 
-function ReasoningIndicator({ session, turnId }: { session: Session; turnId: string | null | undefined }) {
-  const { active } = useThemePacks()
-  const trackReasoning = !!active && session.state === 'working'
-  const now = useIndicatorClock(trackReasoning)
-  const seconds = trackReasoning ? reasoningIndicatorFor(session, turnId, now) : null
-  const fallback = <Brain size={12} aria-hidden="true" />
-  if (seconds === null) return fallback
-  return <Suspense fallback={fallback}><span className="reasoning-live-indicator dm-retinue" data-style="studio">
-    <ThinkingStates inline current={0} seconds={seconds} mark={null} />
-  </span></Suspense>
-}
-
 /** A settled turn's thinking as one line that opens to every thought, still behind Show thinking. */
 function ThoughtDisclosure({ thought }: { thought: TurnThought }) {
   const [open, setOpen] = useState(false)
@@ -296,27 +278,23 @@ function ThoughtDisclosure({ thought }: { thought: TurnThought }) {
 }
 
 /** "Ran 3 commands · used 2 tools", collapsed, under the reply it belongs to. */
-export function ActivitySummaryLine({ group, onDiff, thought, live, reasoningSession }: { group: ActivityGroup; onDiff?: (path: string, content: string) => void; /** The newest thought of this turn, when the owner shows thinking. */ thought?: TurnThought | null; /** The turn is running and this is its newest group: the line is also the working line (owner, 3 December 2026), so the conversation shows one row, not two. */ live?: { label: string; step: { kind: DoingKind; label: string } | null; activity?: TurnActivity | null } | null; reasoningSession?: Session | null }) {
+export function ActivitySummaryLine({ group, onDiff, thought, live }: { group: ActivityGroup; onDiff?: (path: string, content: string) => void; /** The newest thought of this turn, when the owner shows thinking. */ thought?: TurnThought | null; /** The turn is running and this is its newest group: the line is also the working line (owner, 3 December 2026), so the conversation shows one row, not two. */ live?: { label: string; kind: DoingKind | null; since: string | null; activity?: TurnActivity | null } | null }) {
   const [open, setOpen] = useState(false)
-  const thinking = thought ? lastSentence(thought.text) : null
   // A settled turn's thinking is its own line, "Thought for N s", not a clause (owner, 13 December 2026, after chatcn).
   const summary = group.runningTitle ? `Working · ${activitySummary(group)}` : activitySummary(group)
   // Owner, 14 November 2026: while a bot is making an image, the chat shows a placeholder where it will appear.
   const making = group.items.filter((entry) => isMakingImage(entry))
   const line = <section className={`activity-summary${group.failed ? ' has-failed' : ''}${open ? ' open' : ''}`}>
     {thought && !group.runningTitle && <ThoughtDisclosure thought={thought} />}
-    {/* While the turn runs, its newest thought sits where the settled "Thought" line will be: above the working line, never
-        under it (owner, 13 December 2026: "should have not showed under the loader but in the same area where thought are"). */}
-    {thinking && group.runningTitle && <p className="activity-thinking is-live" title={thought!.text.slice(0, 300)}>{reasoningSession ? <ReasoningIndicator session={reasoningSession} turnId={group.turnId} /> : <Brain size={12} aria-hidden="true" />}<span>{thinking}</span></p>}
-    <button type="button" className="activity-summary-toggle" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-      {live ? <WorkingMark label={live.label} step={live.step} activity={live.activity ?? null} turnId={group.turnId} /> : group.runningTitle && <WorkingMark label="" timer={false} compact />}
-      <span className="activity-summary-clauses" title={summary}>
+    <button type="button" className="activity-summary-toggle" aria-expanded={open} title={live ? summary : undefined} onClick={() => setOpen((value) => !value)}>
+      {/* While it is the working line it says one thing; what was done so far is one press away, and is counted once the turn ends. */}
+      {live ? <WorkingMark label={live.label} kind={live.kind} since={live.since} activity={live.activity ?? null} turnId={group.turnId} /> : <span className="activity-summary-clauses" title={summary}>
         {[
-          ...(!live && group.runningTitle ? [<span key="working">Working</span>] : []),
+          ...(group.runningTitle ? [<span key="working">Working</span>] : []),
           ...activityClauses(group).map((clause) => { const Icon = CLAUSE_ICON[clause.kind]; return <span key={clause.kind} className="activity-summary-clause">{Icon && <Icon size={12} aria-hidden="true" />}{clause.text}</span> }),
           ...(group.failed > 0 ? [<span key="failed" className="activity-summary-clause is-failed">{group.failed} failed</span>] : []),
         ].flatMap((part, index) => index === 0 ? [part] : [<span key={`sep-${index}`} className="activity-summary-sep" aria-hidden="true"> · </span>, part])}
-      </span>
+      </span>}
       {open ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
     </button>
     {open && <GroupedSteps items={group.items} onDiff={onDiff} />}

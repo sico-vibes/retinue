@@ -15,6 +15,10 @@ use retinue_protocol::{EventEnvelope, RpcRequest};
 use std::sync::Arc;
 use tokio::sync::broadcast;
 
+/// The tools of 22 December 2026.
+#[path = "external_agent_tools_tests.rs"]
+mod agent_tools;
+
 /// A coding agent that takes a prompt and never finishes it, so a turn stays live.
 /// It holds the event channel like a real connection: a channel that closes with
 /// a turn live is a failed turn since 10 December 2026, and that is not the case
@@ -302,7 +306,7 @@ async fn external_tiers_filter_tools() {
     let viewer = tool_names(st).await;
     assert!(viewer.contains(&"get_status".to_owned()) && viewer.contains(&"wait_for_turn".to_owned()));
     for shown in ["list_groups", "read_group", "read_group_messages", "wait_for_group"] { assert!(viewer.contains(&shown.to_owned()), "a viewer lacks {shown}"); }
-    for hidden in ["send_message", "steer", "stop_turn", "create_bot", "answer_approval", "send_to_group", "create_group", "add_group_member"] { assert!(!viewer.contains(&hidden.to_owned()), "a viewer sees {hidden}"); }
+    for hidden in ["send_message", "steer", "stop_turn", "continue_when_done", "create_employee", "answer_approval", "send_to_group", "create_group", "add_group_member"] { assert!(!viewer.contains(&hidden.to_owned()), "a viewer sees {hidden}"); }
     let (refused, message) = tool(st, "send_message", json!({"botId": c.agent, "text": "hi"})).await;
     assert!(refused, "a refused call is an error result");
     assert!(message.as_str().unwrap().contains("needs the Chat level in Retinue › Settings › Connections"), "{message}");
@@ -310,7 +314,7 @@ async fn external_tiers_filter_tools() {
     rpc(st, "external.setTier", &json!({"tier": "chat"})).await.unwrap();
     let chat = tool_names(st).await;
     for shown in ["send_message", "steer", "stop_turn", "send_to_group"] { assert!(chat.contains(&shown.to_owned()), "chat lacks {shown}"); }
-    for hidden in ["create_bot", "answer_approval", "create_group", "add_group_member"] { assert!(!chat.contains(&hidden.to_owned()), "chat sees {hidden}"); }
+    for hidden in ["create_employee", "answer_approval", "create_group", "add_group_member"] { assert!(!chat.contains(&hidden.to_owned()), "chat sees {hidden}"); }
     let listed = route(st, "ext.tools.list", &json!({})).await.unwrap();
     let send = listed["tools"].as_array().unwrap().iter().find(|tool| tool["name"] == "send_message").unwrap().clone();
     assert!(send["inputSchema"]["properties"].get("worktree").is_none(), "worktree is an Operator option");
@@ -323,7 +327,7 @@ async fn external_tiers_filter_tools() {
 
     rpc(st, "external.setTier", &json!({"tier": "operator"})).await.unwrap();
     let operator = tool_names(st).await;
-    for shown in ["create_bot", "answer_approval", "send_message", "create_group", "add_group_member", "remove_group_member", "set_group_lead", "rename_group", "archive_group"] { assert!(operator.contains(&shown.to_owned()), "operator lacks {shown}"); }
+    for shown in ["create_employee", "answer_approval", "send_message", "create_group", "add_group_member", "remove_group_member", "set_group_lead", "rename_group", "archive_group"] { assert!(operator.contains(&shown.to_owned()), "operator lacks {shown}"); }
     let listed = route(st, "ext.tools.list", &json!({})).await.unwrap();
     let send = listed["tools"].as_array().unwrap().iter().find(|tool| tool["name"] == "send_message").unwrap().clone();
     assert!(send["inputSchema"]["properties"].get("worktree").is_some());
@@ -987,13 +991,13 @@ async fn tool_list_offers_bypass_only_while_allowed() {
     let c = fixture("operator", false).await;
     let st = &c.st;
     let closed = route(st, "ext.tools.list", &json!({})).await.unwrap();
-    for name in ["create_bot", "update_bot"] { assert_eq!(approval_enum(&closed, name), ["ask", "auto", "accept_edits"], "{name}"); }
+    for name in ["create_employee", "update_employee"] { assert_eq!(approval_enum(&closed, name), ["ask", "auto", "accept_edits"], "{name}"); }
     allow_full_access(st).await;
     let open = route(st, "ext.tools.list", &json!({})).await.unwrap();
-    for name in ["create_bot", "update_bot"] {
+    for name in ["create_employee", "update_employee"] {
         assert_eq!(approval_enum(&open, name), ["ask", "auto", "accept_edits", "bypass"], "{name}");
         let tool = open["tools"].as_array().unwrap().iter().find(|tool| tool["name"] == name).unwrap();
-        assert!(tool["inputSchema"]["properties"]["approvalMode"]["description"].as_str().unwrap().contains("bypass is Full access: the bot acts without asking."));
+        assert!(tool["inputSchema"]["properties"]["approvalMode"]["description"].as_str().unwrap().contains("bypass is Full access: they act without asking."));
     }
     let _ = std::fs::remove_dir_all(&c.dir);
 }
@@ -1026,16 +1030,16 @@ async fn update_bot_refuses_owner_only_fields_and_a_locked_bot() {
 async fn update_bot_needs_the_operator_level() {
     let c = fixture("viewer", false).await;
     let st = &c.st;
-    assert!(!tool_names(st).await.contains(&"update_bot".to_owned()));
+    assert!(!tool_names(st).await.contains(&"update_employee".to_owned()));
     let (error, message) = tool(st, "update_bot", json!({"botId": c.agent, "name": "X"})).await;
     assert!(error && message.as_str().unwrap().contains("needs the Operator level"), "{message}");
     rpc(st, "external.setTier", &json!({"tier": "chat"})).await.unwrap();
-    assert!(!tool_names(st).await.contains(&"update_bot".to_owned()));
+    assert!(!tool_names(st).await.contains(&"update_employee".to_owned()));
     let (error, message) = tool(st, "update_bot", json!({"botId": c.agent, "name": "X"})).await;
     assert!(error && message.as_str().unwrap().contains("needs the Operator level"), "{message}");
     assert_eq!(st.db.agent_get(&c.agent).unwrap()["name"], "Scout");
     rpc(st, "external.setTier", &json!({"tier": "operator"})).await.unwrap();
-    assert!(tool_names(st).await.contains(&"update_bot".to_owned()));
+    assert!(tool_names(st).await.contains(&"update_employee".to_owned()));
     let _ = std::fs::remove_dir_all(&c.dir);
 }
 
@@ -1519,6 +1523,8 @@ async fn a_turn_that_ends_with_running_steps_says_so_and_continue_when_done_wait
     let notice = detail["messages"].as_array().unwrap().iter().find(|message| message["meta"]["kind"] == "background_work").expect("the background notice");
     assert!(notice["content"].as_str().unwrap().contains("npm test"), "{notice}");
     assert!(!notice["content"].as_str().unwrap().contains("C:\\Users"), "{notice}");
+    // The owner reads it: no tool to call and no name of one (R3-04).
+    assert!(!notice["content"].as_str().unwrap().contains('`') && !notice["content"].as_str().unwrap().contains("Call "), "{notice}");
     let (_, waited) = tool(st, "wait_for_turn", json!({"sessionId": "background-session", "timeoutSecs": 5})).await;
     assert_eq!(waited["backgroundWork"][0]["id"], "vitest", "{waited}");
     assert_eq!(waited["continueWhenDone"], true, "{waited}");
@@ -1637,7 +1643,7 @@ fn agent_actions_exclude_the_vault_computer_reach_and_shutdown() {
     }
     // The methods that change an agent's own reach, and the daemon's own stop.
     for method in [
-        "external.enable", "external.disable", "external.rotate", "external.setTier", "external.setFullAccess",
+        "external.enable", "external.disable", "external.setPaused", "external.rotate", "external.setTier", "external.setFullAccess",
         "external.clients.connect", "external.clients.disconnect", "proposal.decide", "proposal.decideAll",
         "daemon.shutdown", "mcp.*", "ext.*",
     ] {
@@ -1690,7 +1696,7 @@ async fn external_owner_level_needs_its_confirmation_and_the_desktop() {
 async fn retinue_actions_lists_at_the_callers_level_and_hides_excluded_actions() {
     let c = fixture("viewer", false).await;
     let st = &c.st;
-    assert_eq!(tool_names(st).await.iter().filter(|name| matches!(name.as_str(), "retinue_actions" | "retinue_call")).count(), 2, "both generic tools are offered to a viewer");
+    assert_eq!(tool_names(st).await.iter().filter(|name| matches!(name.as_str(), "find_actions" | "describe_action" | "retinue_call")).count(), 3, "the generic tools are offered to a viewer; retinue_actions is an older name that still answers");
     let (error, listed) = tool(st, "retinue_actions", json!({"area": "runtime"})).await;
     assert!(!error, "{listed}");
     let methods: Vec<String> = listed["actions"].as_array().unwrap().iter().filter_map(|action| action["method"].as_str().map(str::to_owned)).collect();
@@ -1875,10 +1881,80 @@ async fn retinue_call_posts_a_deletion_card_and_deletes_nothing_until_it_is_appr
     let card = cards.iter().find(|row| row["id"] == json!(id)).expect("the card is waiting");
     assert_eq!(card["kind"], "agent_call");
     assert_eq!(st.db.proposal_get(&id).unwrap()["sessionId"], json!(home), "the card sits in another conversation, so deleting the target does not take it");
+    // A paired device never deletes for good, so it does not approve this either (26 December 2026).
+    let (status, refused) = crate::router::dispatch_as(crate::router::DispatchOrigin::Remote, st, "proposal.decide", json!({"id": id, "decision": "approve"})).await.unwrap_err();
+    assert_eq!((status, refused.code.as_str()), (axum::http::StatusCode::FORBIDDEN, "forbidden_remote"));
+    assert!(st.db.session_detail(&target).is_ok(), "the refusal deleted nothing");
+    assert!(st.db.proposals_pending().unwrap().iter().any(|row| row["id"] == json!(id)), "the card still waits for the computer");
     // Approving runs the action through dispatch, once.
     let decided = crate::dispatch(st, "proposal.decide", json!({"id": id, "decision": "approve"})).await.unwrap();
     assert_eq!(decided["result"]["deleted"], true, "{decided}");
     assert!(st.db.session_detail(&target).is_err(), "the approved card deleted the conversation");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+#[tokio::test]
+async fn a_scheduled_deletion_asks_the_owner_like_any_other() {
+    let c = fixture("operator", false).await;
+    let st = &c.st;
+    st.db.set_setting("experimental.undo", &json!(true)).unwrap();
+    let target = conversation(st, &c.agent, "This one will go").await;
+    conversation(st, &c.agent, "The card lives here").await;
+    let (error, pending) = tool(st, "retinue_call", json!({"action": "session.delete.schedule", "params": {"sessionId": target}})).await;
+    assert!(!error, "{pending}");
+    assert_eq!(pending["status"], "pending_approval", "{pending}");
+    assert!(pending["title"].as_str().unwrap().contains("Delete the conversation"), "{pending}");
+    assert!(st.db.pending_session_delete(&target).unwrap().is_none(), "no deletion is scheduled before the owner answers");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+#[tokio::test]
+async fn an_agent_cannot_make_a_browser_sign_in_link() {
+    let c = fixture("operator", false).await;
+    rpc(&c.st, "external.setTier", &json!({"tier": "owner", "confirm": true})).await.unwrap();
+    let (error, message) = tool(&c.st, "retinue_call", json!({"action": "web.signinLink", "params": {}})).await;
+    assert!(error && message.as_str().unwrap().contains("not available to agents"), "{message}");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+/// 22 December 2026: `null` falls through to the next mode, so it is Full access when that one is.
+#[tokio::test]
+async fn clearing_a_permission_mode_cannot_hand_back_full_access() {
+    let c = fixture("operator", false).await;
+    let st = &c.st;
+    let session = conversation(st, &c.agent, "Pinned to Ask").await;
+    let pin = |mode: Value| json!({"action": "session.permissions.set", "params": {"sessionId": session, "approvalMode": mode}});
+    // An employee who works at Ask: clearing the conversation's own mode widens nothing.
+    crate::dispatch(st, "agent.update", json!({"agentId": c.agent, "approvalMode": "ask"})).await.unwrap();
+    let (error, done) = tool(st, "retinue_call", pin(json!("auto"))).await;
+    assert!(!error, "{done}");
+    let (error, done) = tool(st, "retinue_call", pin(Value::Null)).await;
+    assert!(!error, "{done}");
+    // The owner gives the employee Full access and keeps this conversation at Ask.
+    st.db.agent_update(&c.agent, &json!({"approvalMode": "bypass"})).unwrap();
+    crate::dispatch(st, "session.permissions.set", json!({"sessionId": session, "approvalMode": "ask"})).await.unwrap();
+    for action in ["session.permissions.set", "session.model.update"] {
+        let (error, message) = tool(st, "retinue_call", json!({"action": action, "params": {"sessionId": session, "model": null, "thinking": null, "approvalMode": null}})).await;
+        assert!(error && message.as_str().unwrap().contains("Full access needs the owner's switch"), "{action}: {message}");
+    }
+    assert_eq!(st.db.session_detail(&session).unwrap()["modelLock"]["approvalMode"], "ask");
+    // The same for a project's mode, cleared by leaving it out of a whole save.
+    let project = crate::dispatch(st, "project.create", json!({"name": "Careful", "path": c.dir.to_string_lossy()})).await.unwrap()["project"]["id"].as_str().unwrap().to_owned();
+    crate::dispatch(st, "project.update", json!({"projectId": project, "overrides": {"approvalMode": "ask"}})).await.unwrap();
+    let (error, message) = tool(st, "retinue_call", json!({"action": "project.update", "params": {"projectId": project, "overrides": {"models": {}}}})).await;
+    assert!(error && message.as_str().unwrap().contains("Full access needs the owner's switch"), "{message}");
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+#[tokio::test]
+async fn an_agent_cannot_answer_a_question_meant_for_the_owner() {
+    let c = fixture("operator", false).await;
+    let st = &c.st;
+    let session = conversation(st, &c.agent, "Asks something").await;
+    st.db.insert_permission("perm-question", &session, "provider-question", "Which one?", None, &["answer".into(), "dismiss".into()], &json!({}), &json!({"kind": "question"})).unwrap();
+    let (error, message) = tool(st, "retinue_call", json!({"action": "permission.reply", "params": {"permissionId": "perm-question", "choice": "dismiss"}})).await;
+    assert!(error && message.as_str().unwrap().contains("a question for the owner"), "{message}");
+    assert_eq!(st.db.permission_status("perm-question").unwrap().as_deref(), Some("pending"));
     let _ = std::fs::remove_dir_all(&c.dir);
 }
 
@@ -2200,6 +2276,7 @@ fn setting_values(spec: &crate::setting_catalog::Spec) -> (Value, Value) {
     match spec.key {
         "appearance.accent" => (json!("#AABBCC"), json!("")),
         "appearance.corners" => (json!("round"), json!(9)),
+        "appearance.layout" => (json!("desk"), json!("classic")),
         "appearance.themePack" => (json!(""), json!("test-theme")),
         "appearance.themes" => (json!([]), json!([{"format": "retinue-theme", "version": 1, "id": "test-theme", "name": "Test", "tokens": {}}])),
         "appearance.thinkingLoaders" => (json!("follow"), json!("off")),
@@ -2345,9 +2422,17 @@ async fn family_routed_settings_work_at_owner_level() {
     let (error, port) = tool(st, "retinue_call", json!({"action": "web.setPort", "params": {"port": 49000}})).await;
     assert!(!error, "{port}");
     assert_eq!(port["port"], 49000, "{port}");
-    // telemetry.*: off is always allowed.
+    // telemetry.*: read, never switched, neither way and by neither path (owner, 26 December 2026).
     assert!(!tool(st, "retinue_call", json!({"action": "telemetry.status", "params": {}})).await.0);
-    assert!(!tool(st, "retinue_call", json!({"action": "telemetry.setEnabled", "params": {"enabled": false}})).await.0);
+    for (action, params) in [
+        ("telemetry.setEnabled", json!({"enabled": true, "confirm": true})),
+        ("telemetry.setEnabled", json!({"enabled": false})),
+        ("settings.set", json!({"key": "telemetry.enabled", "value": true})),
+    ] {
+        let (error, message) = tool(st, "retinue_call", json!({"action": action, "params": params})).await;
+        assert!(error, "{action}: {message}");
+    }
+    assert_ne!(st.db.settings().unwrap()["telemetry.enabled"], true);
     // machine.*: the family row covers machine.self and its rename (machine.name).
     let (error, machine) = tool(st, "retinue_call", json!({"action": "machine.self", "params": {}})).await;
     assert!(!error, "{machine}");
@@ -2441,19 +2526,36 @@ async fn phase4_a_project_lifecycle_works_through_retinue_call() {
     assert!(!error, "{files}");
     let (error, content) = call(st, "project.content.search", json!({"projectId": project, "query": "needle"})).await;
     assert!(!error, "{content}");
-    // The shared repository file: write, read, trust, untrust.
-    let (error, _) = call(st, "project.update", json!({"projectId": project, "overrides": {"setupScript": "echo phase4"}})).await;
-    assert!(!error);
-    let (error, written) = call(st, "project.sharedSettings.write", json!({"projectId": project, "confirm": true})).await;
-    assert!(!error, "{written}");
-    let (error, read) = call(st, "project.sharedSettings.get", json!({"projectId": project})).await;
-    assert!(!error, "{read}");
-    assert_eq!(read["found"], true, "{read}");
-    let hash = read["hash"].as_str().unwrap().to_owned();
-    let (error, trusted) = call(st, "project.sharedSettings.trust", json!({"projectId": project, "confirm": true, "hash": hash})).await;
-    assert!(!error, "{trusted}");
+    // 24 December 2026 (flipped on purpose; it asserted that these worked). A set-up
+    // script is a command nobody is asked about and the shared file carries one, so an
+    // agent writes neither at any level. Reading it, and withdrawing trust, still work.
+    let stored = st.db.project_get(&project).unwrap()["overrides"].clone();
+    for overrides in [json!({"setupScript": "echo phase4"}), json!({"approvalMode": "ask"})] {
+        let (error, refused) = call(st, "project.update", json!({"projectId": project, "description": "Not this", "overrides": overrides})).await;
+        assert!(error && refused.to_string().contains("overrides"), "{refused}");
+    }
+    let after = st.db.project_get(&project).unwrap();
+    assert_eq!(after["overrides"], stored);
+    assert_eq!(after["description"], "The rest of the app", "a refused call changes nothing at all");
+    // The handler refuses it too, whichever door the call came through.
+    for origin in [crate::router::DispatchOrigin::ExternalMcp, crate::router::DispatchOrigin::Remote] {
+        let refused = crate::router::dispatch_as(origin, st, "project.update", json!({"projectId": project, "overrides": {"setupScript": "echo phase4"}})).await.unwrap_err();
+        assert_eq!(refused.0, StatusCode::FORBIDDEN);
+    }
+    assert_eq!(st.db.project_get(&project).unwrap()["overrides"], stored);
+    crate::dispatch(st, "project.update", json!({"projectId": project, "overrides": {"setupScript": "echo phase4"}})).await.unwrap();
+    let (error, refused) = call(st, "project.sharedSettings.write", json!({"projectId": project, "confirm": true})).await;
+    assert!(error && refused.to_string().contains("not available to agents"), "{refused}");
+    assert!(!folder.join(".retinue.json").exists());
+    crate::dispatch(st, "project.sharedSettings.write", json!({"projectId": project, "confirm": true})).await.unwrap();
     let (error, untrusted) = call(st, "project.sharedSettings.untrust", json!({"projectId": project})).await;
     assert!(!error, "{untrusted}");
+    let (error, read) = call(st, "project.sharedSettings.get", json!({"projectId": project})).await;
+    assert!(!error, "{read}");
+    assert_eq!((&read["found"], &read["trusted"]), (&json!(true), &json!(false)), "{read}");
+    let (error, refused) = call(st, "project.sharedSettings.trust", json!({"projectId": project, "confirm": true, "hash": read["hash"]})).await;
+    assert!(error && refused.to_string().contains("not available to agents"), "{refused}");
+    assert_eq!(call(st, "project.sharedSettings.get", json!({"projectId": project})).await.1["trusted"], false);
     // Discovery and the shared-folder rows.
     assert!(!call(st, "project.discover", json!({"folder": base.to_string_lossy(), "depth": 1})).await.0);
     assert!(!call(st, "project.browse", json!({})).await.0);
@@ -2660,6 +2762,11 @@ async fn phase4_an_automation_lifecycle_works_through_retinue_call() {
     let automation = created["automation"].clone();
     let id = automation["id"].as_str().unwrap().to_owned();
     assert_eq!(automation["name"], "Phase four");
+    // A check command runs in a shell with nobody watching, so an agent can neither set nor clear one.
+    for (method, params) in [("automation.create", json!({"agentId": c.agent, "name": "Checked", "prompt": "Go.", "checkCommand": "true", "schedule": {"kind": "cron", "cron": "0 3 * * *", "timezone": "UTC"}})), ("automation.update", json!({"id": id, "checkCommand": null}))] {
+        let (error, refused) = call(st, method, params).await;
+        assert!(error && refused.to_string().contains("Only the owner can set the command that runs before a schedule."), "{method}: {refused}");
+    }
     assert!(!call(st, "automation.list", json!({"agentId": c.agent})).await.0);
     let (error, fetched) = call(st, "automation.get", json!({"id": id})).await;
     assert!(!error && fetched["automation"]["id"] == id.as_str(), "{fetched}");
@@ -2772,6 +2879,22 @@ async fn phase4_skills_and_memory_lifecycles_work_through_retinue_call() {
     let (error, restored) = call(st, "memory.restore", json!({"id": id})).await;
     assert!(!error, "{restored}");
     assert_eq!(restored["record"]["id"], id.as_str());
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+/// 24 December 2026: `allow` on a connector's tool ends its approval card for good, so
+/// it is the owner's level, as a permission rule is.
+#[tokio::test]
+async fn an_operator_agent_cannot_end_a_connectors_approval_card() {
+    let c = fixture("operator", false).await;
+    let st = &c.st;
+    st.db.connector_insert("conn-rule", "Rules", "https://example.invalid/mcp", "none", "off").unwrap();
+    let (error, refused) = call(st, "connector.tool.rule", json!({"id": "conn-rule", "tool": "probe", "rule": "allow"})).await;
+    assert!(error && refused.to_string().contains("needs the Owner level"), "{refused}");
+    assert!(!st.db.connector_rules("conn-rule").unwrap().contains_key("probe"), "no rule means the card is still shown");
+    owner(st).await;
+    let (error, rule) = call(st, "connector.tool.rule", json!({"id": "conn-rule", "tool": "probe", "rule": "deny"})).await;
+    assert!(!error && rule["rule"] == "deny", "{rule}");
     let _ = std::fs::remove_dir_all(&c.dir);
 }
 
@@ -2958,6 +3081,8 @@ async fn retinue_call_manages_groups_through_the_action_table() {
     assert!(!error && page["messages"].as_array().unwrap().len() == 1, "{page}");
     let (error, sent) = tool(st, "retinue_call", json!({"action": "group.send", "params": {"groupId": group_id, "text": "@Scout hello"}})).await;
     assert!(!error && sent["message"]["authorKind"] == "owner", "{sent}");
+    let (error, reacted) = tool(st, "retinue_call", json!({"action": "group.reaction.set", "params": {"groupId": group_id, "messageId": sent["message"]["id"], "emoji": "👍", "on": true}})).await;
+    assert!(!error && reacted["on"] == true, "{reacted}");
     let (error, added) = tool(st, "retinue_call", json!({"action": "group.members.add", "params": {"groupId": group_id, "agentId": third}})).await;
     assert!(!error && added["group"]["members"].as_array().unwrap().len() == 3, "{added}");
     let (error, led) = tool(st, "retinue_call", json!({"action": "group.setLead", "params": {"groupId": group_id, "agentId": second}})).await;
@@ -2994,7 +3119,7 @@ const PHASE4_EXERCISED: &[&str] = &[
     "diagnostics.preview", "diagnostics.export", "diagnostics.issueDraft",
     "doctor.run", "events.replay", "exec.snapshot.*",
     "fanout.start", "fanout.get", "fanout.list", "fanout.pick", "fanout.delete",
-    "group.list", "group.get", "group.messages", "group.send",
+    "group.list", "group.get", "group.messages", "group.send", "group.reaction.set",
     "group.create", "group.members.add", "group.members.remove", "group.setLead", "group.rename", "group.archive",
     "machine.list", "machine.info", "machine.*",
     "media.preview",
@@ -3005,7 +3130,7 @@ const PHASE4_EXERCISED: &[&str] = &[
     "permission.pending", "permission.rules.list", "permissions.policy.get",
     "preset.list", "preview.servers",
     "project.list", "project.members", "project.create", "project.update", "project.delete", "project.suggestions",
-    "project.sharedSettings.get", "project.sharedSettings.trust", "project.sharedSettings.untrust", "project.sharedSettings.write",
+    "project.sharedSettings.get", "project.sharedSettings.untrust",
     "project.icon.set", "project.favicon", "project.files.search", "project.content.search", "project.discover", "project.browse",
     "project.createFromFolder", "project.findByIdentity", "project.clone.list", "project.scaffold.status", "project.hire", "project.release",
     "proposal.autoMerge.get", "proposal.autoMerge.set",

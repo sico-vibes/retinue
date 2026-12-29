@@ -3,14 +3,10 @@ import type { BlobCanvasProps } from '../BlobCanvas'
 import { moodWithFileReference, type BlobMood } from '../characterState'
 import { GREETING_REFERENCE } from '../greetingScene'
 import { artMoodFor, type ArtMood } from './art'
+import { reducedMotion } from '../../ui/reducedMotion'
 
 /** A short welcome, matching the 3D robot's hop rather than the long blob scene. */
 export const ART_GREETING_MS = 2600
-
-/** Read once per render; the CSS media query is the real guard. */
-export function prefersReducedMotion(): boolean {
-  return typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-}
 
 export function useArtMood({ mood = 'idle', fileStage, greeting = false, onGreetingComplete }: Pick<BlobCanvasProps, 'mood' | 'fileStage' | 'greeting' | 'onGreetingComplete'>): { artMood: ArtMood; effectiveMood: BlobMood } {
   const effectiveMood = moodWithFileReference(mood, fileStage)
@@ -25,7 +21,7 @@ export function useArtMood({ mood = 'idle', fileStage, greeting = false, onGreet
       return
     }
     if (done.current) return
-    if (prefersReducedMotion()) {
+    if (reducedMotion()) {
       done.current = true
       setGreetingActive(false)
       completion.current?.()

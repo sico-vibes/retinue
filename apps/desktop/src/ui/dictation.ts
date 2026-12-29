@@ -49,15 +49,6 @@ function mentionsMissingLocalModel(text: string): boolean {
   return /no on-device model is installed|on-device speech model is not installed|not installed yet/i.test(text)
 }
 
-export function cloudAuthUsable(status: CloudAuthStatus | null | undefined): boolean {
-  return status?.authState === 'ready' || status?.authState === 'apiKey' || status?.authState === 'expired'
-}
-
-export async function cloudDictationStatus(): Promise<CloudAuthStatus | null> {
-  if (!isNative()) return null
-  try { return await invokeNative<CloudAuthStatus>('speech_cloud_status') } catch { return null }
-}
-
 /** Plain words for the machine reason the native layer gives when it fell back or could not transcribe. */
 export function engineReasonText(reason: string | null | undefined): string {
   switch (reason) {

@@ -12,10 +12,11 @@ use crate::{
     phase2a_tests::state,
     signin::{allowed_url, allowed_url_in_line, cancel, opencode_list_has, start_with, status, submit, user_code_in, StartRequest, Timeouts},
 };
+use retinue_agent_core::{AdapterError, AgentAdapter, AgentCapabilities, AgentEvent, RuntimeSpec, SessionHandle};
 use serde_json::{json, Value};
 use std::{
     path::{Path, PathBuf},
-    sync::OnceLock,
+    sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
 use tokio::sync::Mutex;
@@ -48,6 +49,8 @@ enum Probe {
     SignedOut,
     /// `claude auth status` answering signed in.
     ClaudeSignedIn,
+    /// Codex's app-server answering `account/read`.
+    CodexSignedIn,
 }
 
 fn fixture(login: Login, probe: Probe) -> (PathBuf, PathBuf) {
@@ -57,11 +60,11 @@ fn fixture(login: Login, probe: Probe) -> (PathBuf, PathBuf) {
     let (probe_win, probe_unix) = probe_body(&probe);
     let (name, content) = if cfg!(windows) {
         (name, format!(
-            "@echo off\r\nif \"%1\"==\"acp\" if not \"%2\"==\"--login\" goto probe\r\nif \"%1\"==\"agent\" goto probe\r\nif \"%1\"==\"auth\" if \"%2\"==\"status\" goto probe\r\nif \"%1\"==\"auth\" if \"%2\"==\"list\" goto probe\r\ngoto login\r\n:login\r\n{login_win}\r\nexit /b 0\r\n:probe\r\n{probe_win}\r\nexit /b 0\r\n"
+            "@echo off\r\nif \"%1\"==\"acp\" if not \"%2\"==\"--login\" goto probe\r\nif \"%1\"==\"agent\" goto probe\r\nif \"%1\"==\"app-server\" goto probe\r\nif \"%1\"==\"auth\" if \"%2\"==\"status\" goto probe\r\nif \"%1\"==\"auth\" if \"%2\"==\"list\" goto probe\r\ngoto login\r\n:login\r\n{login_win}\r\nexit /b 0\r\n:probe\r\n{probe_win}\r\nexit /b 0\r\n"
         ))
     } else {
         (name, format!(
-            "#!/bin/sh\r\nlogin() {{\r\n{login_unix}\r\n  exit 0\r\n}}\r\nprobe() {{\r\n{probe_unix}\r\n  exit 0\r\n}}\r\ncase \"$1\" in\r\n  acp) if [ \"$2\" = \"--login\" ]; then login; else probe; fi ;;\r\n  agent) probe ;;\r\n  auth) if [ \"$2\" = \"status\" ] || [ \"$2\" = \"list\" ]; then probe; else login; fi ;;\r\n  *) login ;;\r\nesac\r\n"
+            "#!/bin/sh\r\nlogin() {{\r\n{login_unix}\r\n  exit 0\r\n}}\r\nprobe() {{\r\n{probe_unix}\r\n  exit 0\r\n}}\r\ncase \"$1\" in\r\n  acp) if [ \"$2\" = \"--login\" ]; then login; else probe; fi ;;\r\n  agent|app-server) probe ;;\r\n  auth) if [ \"$2\" = \"status\" ] || [ \"$2\" = \"list\" ]; then probe; else login; fi ;;\r\n  *) login ;;\r\nesac\r\n"
         ))
     };
     // A shell script with CR line endings fails on Linux (`sleep 5\r` is an
@@ -172,6 +175,21 @@ fn probe_body(probe: &Probe) -> (String, String) {
         Probe::ClaudeSignedIn => (
             "echo {\"loggedIn\": true, \"authMethod\": \"claude.ai\"}".to_owned(),
             "  printf '%s\\n' '{\"loggedIn\": true, \"authMethod\": \"claude.ai\"}'".to_owned(),
+        ),
+        Probe::CodexSignedIn => (
+            [
+                r#"echo {"id":1,"result":{}}"#,
+                r#"echo {"id":2,"result":{"account":{"type":"chatgpt","email":"new@example.com","planType":"plus"}}}"#,
+            ]
+            .join("\r\n"),
+            [
+                "  IFS= read -r _",
+                r#"  printf '%s\n' '{"id":1,"result":{}}'"#,
+                "  IFS= read -r _",
+                "  IFS= read -r _",
+                r#"  printf '%s\n' '{"id":2,"result":{"account":{"type":"chatgpt","email":"new@example.com","planType":"plus"}}}'"#,
+            ]
+            .join("\r\n"),
         ),
         Probe::SignedOut => (
             [
@@ -433,6 +451,61 @@ async fn claude_signs_in_with_its_own_login_and_its_own_status() {
     let done = wait_for(&flow_id, |value| value["phase"] == "succeeded" || value["phase"] == "failed").await;
     assert_eq!(done["phase"], "succeeded", "{done}");
     assert_eq!(done["url"], json!("https://claude.ai/oauth/authorize?code=true&client_id=abc"));
+}
+
+/// 25 December 2026 (R1-02): a running Codex keeps the account it started with, so after
+/// a sign-in to another one the old account went on being used, and billed.
+#[tokio::test]
+async fn a_codex_sign_in_replaces_the_running_codex_of_that_account_only() {
+    let _guard = serial().lock().await;
+    crate::signin::clear_for_test();
+    let (st, _rx) = state();
+    let dir = std::env::temp_dir().join(format!("retinue-codex-switch-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    *st.team.data_dir.lock().unwrap() = Some(dir.clone());
+    let work = st.db.account_create("codex", "Work").unwrap()["id"].as_str().unwrap().to_owned();
+    let mut bots = Vec::new();
+    for (name, account) in [("Default", None), ("Worker", Some(work.as_str()))] {
+        let mut fields = json!({"name": name, "runtimeId": "rt-test"});
+        if let Some(account) = account { fields["accountId"] = json!(account); }
+        bots.push(st.db.agent_create(&fields).unwrap().0["id"].as_str().unwrap().to_owned());
+    }
+    let adapter = Arc::new(RecordsStale::default());
+    for (sid, provider, bot) in [("plain", "codex", None), ("bot-default", "codex", Some(&bots[0])), ("bot-work", "codex", Some(&bots[1])), ("other", "claude", None)] {
+        st.db.create_session_for_agent(sid, "rt-test", provider, ".", sid, bot.map(String::as_str)).unwrap();
+        st.sessions.lock().await.insert(sid.into(), crate::ActiveSession {
+            handle: SessionHandle { session_id: sid.into(), provider_session_id: sid.into(), capabilities: AgentCapabilities::default() },
+            runtime: RuntimeSpec { runtime_id: "rt-test".into(), provider: provider.into(), executable: "fake".into(), args: vec![], cwd: None },
+            adapter: adapter.clone(), launch_approval_mode: retinue_agent_core::ApprovalMode::Ask,
+        });
+    }
+    for (account, expected) in [(None, vec!["bot-default", "plain"]), (Some(work), vec!["bot-work"])] {
+        let (script, _dir) = fixture(Login::ClaudeExit, Probe::CodexSignedIn);
+        let request = StartRequest { provider: "codex".into(), method: String::new(), account_id: account };
+        let started = start_with(&st, request, Some(command(&script)), timeouts(Duration::from_secs(3), Duration::from_secs(6))).await.unwrap();
+        let done = wait_for(started["flowId"].as_str().unwrap(), |value| value["phase"] == "succeeded" || value["phase"] == "failed").await;
+        assert_eq!(done["phase"], "succeeded", "{done}");
+        let mut stale = std::mem::take(&mut *adapter.0.lock().unwrap());
+        stale.sort();
+        assert_eq!(stale, expected);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Records which conversations were told to leave their process.
+#[derive(Default)]
+struct RecordsStale(std::sync::Mutex<Vec<String>>);
+
+#[async_trait::async_trait]
+impl AgentAdapter for RecordsStale {
+    async fn mark_stale(&self, session_id: &str) { self.0.lock().unwrap().push(session_id.into()); }
+    async fn probe(&self, _: &RuntimeSpec) -> Result<retinue_agent_core::ProbeResult, AdapterError> { Err(AdapterError::Unsupported("test".into())) }
+    async fn new_session(&self, _: &RuntimeSpec, _: retinue_agent_core::NewSessionRequest, _: tokio::sync::mpsc::Sender<AgentEvent>) -> Result<SessionHandle, AdapterError> { Err(AdapterError::Unsupported("test".into())) }
+    async fn resume_session(&self, _: &RuntimeSpec, _: retinue_agent_core::ResumeSessionRequest, _: tokio::sync::mpsc::Sender<AgentEvent>) -> Result<SessionHandle, AdapterError> { Err(AdapterError::Unsupported("test".into())) }
+    async fn prompt(&self, _: &SessionHandle, _: retinue_agent_core::PromptRequest) -> Result<(), AdapterError> { Ok(()) }
+    async fn cancel(&self, _: &SessionHandle) -> Result<(), AdapterError> { Ok(()) }
+    async fn reply_permission(&self, _: &str, _: &str) -> Result<(), AdapterError> { Ok(()) }
+    async fn close_session(&self, _: &SessionHandle) -> Result<(), AdapterError> { Ok(()) }
 }
 
 #[tokio::test]

@@ -15,6 +15,19 @@ fn main() {
         // A provider that exits cleanly when its stdin closes, leaving a
         // grandchild that still holds the inherited stdout pipe. Closing the
         // session must end the grandchild too, not only the direct child.
+        // The same, with the grandchild in a process group of its own, as Claude Code
+        // starts each command. `stay` keeps the parent alive until it is killed.
+        #[cfg(unix)]
+        Some("own-group") => {
+            use std::os::unix::process::CommandExt;
+            let pid_path = args.get(2).expect("grandchild pid path");
+            #[allow(clippy::zombie_processes)]
+            let worker = Command::new(std::env::current_exe().unwrap()).arg("worker").process_group(0).spawn().expect("grandchild");
+            fs::write(pid_path, worker.id().to_string()).unwrap();
+            if args.get(3).is_some() { loop { thread::sleep(Duration::from_secs(60)); } }
+            let mut sink = Vec::new();
+            let _ = std::io::stdin().read_to_end(&mut sink);
+        }
         Some("parent-exits") => {
             let pid_path = args.get(2).expect("grandchild pid path");
             let mut sink = Vec::new();

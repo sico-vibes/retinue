@@ -1,29 +1,26 @@
 /* Phase 5: accounts, custom models and secrets. */
 .account-default { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); font-size: var(--fs-xs); }
-.account-row { display: grid; gap: 6px; padding: 8px 12px; border-top: 1px solid var(--line); }
+.account-row { min-height: 40px; display: grid; align-content: center; gap: 8px; padding: 4px 0; }
+.agent-accounts, .custom-models { min-width: 0; display: grid; gap: 4px; }
 .account-row-main { display: flex; align-items: center; gap: 6px; }
 .account-row-copy { flex: 1; min-width: 0; display: grid; gap: 2px; }
 .account-row-copy strong { color: var(--text-1); font-size: var(--fs-sm); font-weight: 500; }
-.account-row-copy small { overflow: hidden; color: var(--text-3); font-size: var(--fs-2xs); text-overflow: ellipsis; white-space: nowrap; }
+.account-row-copy small { overflow: hidden; color: var(--text-2); font-size: var(--fs-xs); line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
 .account-sign-in { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 6px; }
-.provider-row-name { display: inline-flex; align-items: center; gap: 8px; }
-.provider-row-fixed { color: var(--text-3); font-size: var(--fs-xs); }
-.provider-note { margin: 8px 4px 0; line-height: 1.5; color: var(--text-3); font-size: var(--fs-2xs); }
 .account-sign-in-actions { grid-column: 1 / -1; display: inline-flex; align-items: center; gap: 12px; }
 .account-sign-in small { grid-column: 1 / -1; color: var(--text-3); font-size: var(--fs-2xs); }
-.account-command { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 4px 4px 8px; border-radius: var(--corner); background: var(--surface-hover); }
+.account-command { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 4px 4px 8px; border-radius: var(--r-2); background: var(--surface-hover); }
 .account-command code { flex: 1; min-width: 0; overflow-x: auto; color: var(--text-1); font: var(--fs-2xs) var(--font-mono); white-space: nowrap; }
-.account-add { display: flex; gap: 6px; padding: 8px 12px; border-top: 1px solid var(--line); }
+.account-add { display: flex; gap: 8px; padding: 4px 0; }
 .account-add .text-input { flex: 1; min-width: 0; }
-.custom-models { display: grid; gap: 6px; padding: 0 12px 10px; }
 .custom-model { display: flex; align-items: center; gap: 8px; }
 .custom-model > span { flex: 1; min-width: 0; display: grid; gap: 1px; }
 .custom-model strong { color: var(--text-1); font-size: var(--fs-sm); font-weight: 500; }
-.custom-model small { overflow: hidden; color: var(--text-3); font-size: var(--fs-2xs); text-overflow: ellipsis; white-space: nowrap; }
+.custom-model small { overflow: hidden; color: var(--text-2); font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
 .custom-model code { font: var(--fs-2xs) var(--font-mono); }
 .custom-model-form { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) auto; gap: 6px; }
-.secret-row { display: flex; align-items: center; gap: 10px; padding: 8px 12px; color: var(--text-3); border-top: 1px solid var(--line); }
-.secret-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--line); }
+.secret-row { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 12px 16px; color: var(--text-2); }
+.secret-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 12px 16px; }
 .blob-dialog.secret-request { width: min(460px, calc(100% - 32px)); background: color-mix(in srgb, var(--surface-overlay) 30%, Canvas); }
 .secret-reason { margin: 0; color: var(--text-2); font-size: var(--fs-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
 .bot-secret { display: flex; align-items: center; gap: 8px; padding: 6px 12px; color: var(--text-2); font-size: var(--fs-xs); }
@@ -33,10 +30,10 @@
 
 /* Phase 6: a schedule's webhook. */
 .webhook-panel { display: grid; gap: 6px; margin: 6px 0; }
-.webhook-toggle { display: inline-flex; align-items: center; gap: 5px; justify-self: start; }
-.webhook-body { display: grid; gap: 8px; padding: 10px; color: var(--text-2); font-size: var(--fs-xs); border: 1px solid var(--line); border-radius: var(--corner); }
+.webhook-toggle { display: inline-flex; align-items: center; gap: 6px; justify-self: start; }
+.webhook-body { display: grid; gap: 8px; padding: 10px; color: var(--text-2); font-size: var(--fs-xs); border: 1px solid var(--line); border-radius: var(--r-3); }
 .webhook-body p { margin: 0; }
 .webhook-line { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; align-items: center; gap: 6px; color: var(--text-3); font-size: var(--fs-2xs); }
-.webhook-line code { overflow-x: auto; padding: 4px 6px; color: var(--text-1); white-space: nowrap; border-radius: var(--corner); background: var(--surface-hover); font: var(--fs-2xs) var(--font-mono); }
+.webhook-line code { overflow-x: auto; padding: 4px 6px; color: var(--text-1); white-space: nowrap; border-radius: var(--r-2); background: var(--surface-hover); font: var(--fs-2xs) var(--font-mono); }
 .webhook-actions { display: flex; gap: 6px; }
 .account-sign-in.in-app { align-items: start; padding-top: 4px; }

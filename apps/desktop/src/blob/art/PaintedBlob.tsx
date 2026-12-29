@@ -3,7 +3,8 @@ import { useId, type CSSProperties, type ReactNode } from 'react'
 import type { BlobCanvasProps } from '../BlobCanvas'
 import type { BlobMood } from '../characterState'
 import { resolvePaint, type ArtMood, type PaintedShape } from './art'
-import { ArtFrame, artAria, artBox, prefersReducedMotion, useArtMood } from './shared'
+import { ArtFrame, artAria, artBox, useArtMood } from './shared'
+import { useReducedMotion } from '../../ui/reducedMotion'
 
 interface ShapeDef {
   eye: readonly [number, number, number]
@@ -73,7 +74,7 @@ export function PaintedBlob({ color, size = 52, mood = 'idle', className = '', l
   const { artMood, effectiveMood } = useArtMood({ mood, fileStage, greeting, onGreetingComplete })
   const { width, height } = artBox(size, greeting)
   const renderSize = Math.round(greeting ? height * 0.86 : size)
-  const still = prefersReducedMotion()
+  const still = useReducedMotion()
   const shape = SHAPES[resolvePaint(look)] ?? SHAPES.classic
   const body = typeof shape.body === 'function' ? shape.body(mini) : shape.body
   const [ex, ey, scale] = shape.eye

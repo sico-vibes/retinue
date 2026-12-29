@@ -64,7 +64,7 @@ fn permission_view(card: &Value) -> Value {
         "sessionId": card["sessionId"],
         "kind": card["kind"],
         "title": card["title"].as_str().map(|title| crate::external::cap(title, 300)),
-        "detail": card["detail"].as_str().map(|detail| crate::external::cap(detail, 2_000)),
+        "detail": crate::external::card_says(card).map(|says| crate::external::cap(&says, 2_000)),
         "choices": card["choices"],
     })
 }

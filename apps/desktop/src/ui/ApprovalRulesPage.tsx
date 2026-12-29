@@ -6,7 +6,9 @@ import { useCallback, useEffect, useState } from 'react'
 import { Trash2, ShieldCheck } from 'lucide-react'
 import type { Agent, Project } from '../types'
 import { listenForDaemonEvents, rpc } from '../tauri'
-import { HelpTip, SettingsGroup, SettingsRow } from './SettingsParts'
+import { Button, LoadError } from './parts'
+import { LoadingBlock } from './Skeleton'
+import { SettingsGroup, SettingsRow } from './SettingsParts'
 import { Select } from './Select'
 import { EmptyState } from './EmptyState'
 
@@ -20,10 +22,11 @@ function isRule(value: unknown): value is ApprovalRule {
 export function ApprovalRulesPage({ agents, projects = [] }: { agents: Agent[]; projects?: readonly Project[] }) {
   const [rules, setRules] = useState<ApprovalRule[] | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [removing, setRemoving] = useState<string | null>(null)
   const load = useCallback(() => rpc<{ rules?: unknown[] }>('permission.rules.list', {})
-    .then((result) => { setRules((result?.rules ?? []).filter(isRule)); setProblem(null) })
-    .catch(() => { setRules([]); setProblem('Saved approvals could not be read.') }), [])
+    .then((result) => { setRules((result?.rules ?? []).filter(isRule)); setProblem(null); setLoadFailed(false) })
+    .catch(() => setLoadFailed(true)), [])
   useEffect(() => {
     void load()
     let stop: (() => void) | undefined
@@ -47,11 +50,12 @@ export function ApprovalRulesPage({ agents, projects = [] }: { agents: Agent[]; 
   const byBot = new Map<string, ApprovalRule[]>()
   for (const rule of rules ?? []) byBot.set(rule.agentId, [...(byBot.get(rule.agentId) ?? []), rule])
   return <div className="approval-rules-page">
-    <SettingsGroup title="Always allowed" action={<HelpTip align="end" text="An employee can do these again without asking, in its own conversations. Never in Plan mode or scheduled runs." />}>
-      {problem && <p className="settings-empty" role="alert">{problem}</p>}
-      {rules === null ? <p className="settings-empty" role="status">Reading saved approvals…</p>
+    <SettingsGroup title="Always allowed">
+      {loadFailed && <LoadError title="Saved approvals could not be read." detail="They still apply. Retinue could not read them just now." onRetry={() => void load()} />}
+      {problem && <p className="settings-row-problem" role="alert">{problem}</p>}
+      {rules === null ? !loadFailed && <LoadingBlock label="Reading saved approvals…" lines={2} />
         : rules.length === 0 ? <EmptyState icon={ShieldCheck}>Nothing yet. Choose Always allow on an approval to add it here.</EmptyState>
-        : [...byBot].map(([agentId, items]) => <SettingsRow key={agentId} label={nameOf(agentId)} stacked>
+        : [...byBot].map(([agentId, items]) => <SettingsRow key={agentId} settingKey="approval.rules" label={nameOf(agentId)} stacked>
           <ul className="approval-rule-list">{items.map((rule) => <li key={rule.id}>
             <span className="approval-rule-label">{rule.label}</span>
             {/* Phase 1A: a daemon that scopes rules always sends projectId (null for every project); an older one can't rescope. */}
@@ -60,9 +64,10 @@ export function ApprovalRulesPage({ agents, projects = [] }: { agents: Agent[]; 
               ...(rule.projectId && !projects.some((project) => project.id === rule.projectId) ? [{ value: rule.projectId, label: rule.projectName ?? 'A removed project' }] : []),
               ...projects.map((project) => ({ value: project.id, label: `Only ${project.name}` })),
             ]} />}
-            <button type="button" className="ghost-button small" disabled={removing === rule.id} aria-label={`Stop always allowing ${rule.label} for ${nameOf(agentId)}`} onClick={() => void remove(rule)}><Trash2 size={13} aria-hidden="true" />Remove</button>
+            <Button size="s" tone="quiet" icon={<Trash2 size={14} aria-hidden="true" />} disabled={removing === rule.id} aria-label={`Stop always allowing ${rule.label} for ${nameOf(agentId)}`} onClick={() => void remove(rule)}>Remove</Button>
           </li>)}</ul>
         </SettingsRow>)}
     </SettingsGroup>
+    <p className="settings-page-note">An employee can do these again without asking, in its own conversations. Never in Plan mode or scheduled runs.</p>
   </div>
 }

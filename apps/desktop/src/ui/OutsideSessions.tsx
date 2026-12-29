@@ -5,7 +5,8 @@
 import { useEffect, useState } from 'react'
 import { listenForDaemonEvents, rpc } from '../tauri'
 import { useDialogAccessibility, useDialogEntered } from './dialogFocus'
-import { SettingsRow } from './SettingsParts'
+import { RowSwitch, SettingsRow } from './SettingsParts'
+import { toast } from './parts'
 import { ProviderLogo } from './providerBrand'
 
 export type OutsideSession = { id: string; provider: string; folder: string; state: 'idle' | 'working' | 'waiting' | 'done'; tool: string | null; updatedAt: string }
@@ -73,7 +74,6 @@ export function OutsideWatchSetting({ connected }: { connected: boolean }) {
   const [status, setStatus] = useState<OutsideStatus | null>(null)
   const [preview, setPreview] = useState<OutsidePreview | null>(null)
   const [busy, setBusy] = useState(false)
-  const [notice, setNotice] = useState<string | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   useEffect(() => {
     if (!connected) return
@@ -81,9 +81,11 @@ export function OutsideWatchSetting({ connected }: { connected: boolean }) {
     rpc<OutsideStatus>('outside.status', {}).then((next) => { if (active) setStatus(next) }).catch(() => undefined)
     return () => { active = false }
   }, [connected])
+  // Where the original went is worth keeping in view: a notice that leaves would take the path with it.
+  const [savedTo, setSavedTo] = useState<string | null>(null)
   const failed = (reason: unknown) => setProblem(reason instanceof Error && reason.message ? reason.message : 'Claude Code’s settings could not be changed.')
   const ask = async () => {
-    setProblem(null); setNotice(null); setBusy(true)
+    setProblem(null); setBusy(true)
     try { setPreview(await rpc<OutsidePreview>('outside.preview', {})) } catch (reason) { failed(reason) } finally { setBusy(false) }
   }
   const enable = async () => {
@@ -91,26 +93,27 @@ export function OutsideWatchSetting({ connected }: { connected: boolean }) {
     try {
       const result = await rpc<{ status: OutsideStatus; backupPath: string | null }>('outside.enable', { confirm: true })
       setStatus(result.status); setPreview(null)
-      setNotice(result.backupPath ? `On. The original settings were saved to ${result.backupPath}.` : 'On.')
+      setSavedTo(result.backupPath)
     } catch (reason) { setPreview(null); failed(reason) } finally { setBusy(false) }
   }
   const disable = async () => {
-    setProblem(null); setNotice(null); setBusy(true)
+    setProblem(null); setSavedTo(null); setBusy(true)
     try {
       const result = await rpc<{ status: OutsideStatus; problem: string | null }>('outside.disable', {})
       setStatus(result.status)
-      setNotice(result.problem ? `Off. ${result.problem}` : 'Off. Retinue’ hooks were removed from Claude Code’s settings.')
+      if (result.problem) setProblem(`Off. ${result.problem}`)
+      else toast('Retinue’s hooks were removed from Claude Code’s settings')
     } catch (reason) { failed(reason) } finally { setBusy(false) }
   }
   const on = !!status?.enabled
   return <>
-    <SettingsRow label="Watch Claude Code outside Retinue" hint="Shows sessions you start in a terminal or editor in the companion: the folder and what they are doing, never what you typed.">
-      <button type="button" className={`toggle ${on ? 'on' : ''}`} role="switch" aria-label="Watch Claude Code outside Retinue" aria-checked={on} disabled={!connected || busy || !status || (!on && !status.bridgeAvailable)} onClick={() => void (on ? disable() : ask())}><i /></button>
+    <SettingsRow settingKey="outside.watch" hint="Shows sessions you start in a terminal or editor. The companion gets the folder and what they are doing, never what you typed.">
+      <RowSwitch checked={on} disabled={!connected || busy || !status || (!on && !status.bridgeAvailable)} onSave={() => undefined} ask={(next) => { void (next ? ask() : disable()); return true }} />
     </SettingsRow>
-    {status?.problem && <p className="memory-problem settings-row-note" role="alert">{status.problem}</p>}
-    {status && !status.bridgeAvailable && !on && <p className="blob-muted settings-row-note">The hook bridge is not installed beside Retinue, so this is not available here.</p>}
-    {notice && <p className="backup-done settings-row-note" role="status">{notice}</p>}
-    {problem && <p className="memory-problem settings-row-note" role="alert">{problem}</p>}
+    {status?.problem && <p className="settings-row-problem" role="alert">{status.problem}</p>}
+    {status && !status.bridgeAvailable && !on && <p className="settings-row-note">The hook bridge is not installed beside Retinue, so this is not available here.</p>}
+    {problem && <p className="settings-row-problem" role="alert">{problem}</p>}
+    {savedTo && <p className="settings-row-note" role="status">The original settings were saved to {savedTo}.</p>}
     {preview && <OutsideConsentDialog preview={preview} busy={busy} onCancel={() => setPreview(null)} onConfirm={() => void enable()} />}
   </>
 }
@@ -121,7 +124,7 @@ function OutsideConsentDialog({ preview, busy, onCancel, onConfirm }: { preview:
   return <div className={`sheet-backdrop blob-dialog-backdrop ${entered ? 'is-entered' : ''}`}>
     <section ref={ref} className="blob-dialog outside-consent" role="dialog" aria-modal="true" aria-labelledby="outside-consent-title" tabIndex={-1}>
       <h2 id="outside-consent-title">Change Claude Code’s settings?</h2>
-      <p>Retinue adds its own hook entries to <code>{preview.settingsPath}</code>, so Claude Code tells the companion when a session you started yourself is working, needs you or is done. {preview.exists ? 'A copy of the current file is saved next to it first. ' : ''}Your other settings and hooks stay, and turning this off removes only Retinue’ entries.</p>
+      <p>Retinue adds its own hook entries to <code>{preview.settingsPath}</code>, so Claude Code tells the companion when a session you started yourself is working, needs you or is done. {preview.exists ? 'A copy of the current file is saved next to it first. ' : ''}Your other settings and hooks stay, and turning this off removes only Retinue’s entries.</p>
       <details className="outside-consent-file"><summary>Show the new file</summary><pre>{preview.after}</pre></details>
       <div className="blob-dialog-actions">
         <button type="button" className="secondary-button" disabled={busy} onClick={close}>Cancel</button>

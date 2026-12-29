@@ -1,5 +1,75 @@
 # Lessons: Daemon, storage and providers
 
+## 2026-12-26 · Daemon · Rules that have a second door
+
+- **Refusing a method does not refuse its setting.** `telemetry.setEnabled` was excluded for agents, and `settings.set {key: "telemetry.enabled"}` still switched it. When a method is closed to agents, add its key to `setting_catalog::guard` and test both ways in.
+- **A card in a new place needs its approver checked there.** A board task's merge card was posted in the task's own conversation, and approving it failed with "Only the CEO can…" (`merge_manager`). Test a new card by approving it, not by finding it.
+- **A secret file is a question of its name, not of where it lies.** `path_stop` answers "outside" first when the project folder is missing, so the edit's text was shown. Ask `holds_secrets`.
+- **An answer can come after the asker has gone.** A connected service's call waits 50 seconds and a person takes longer. Keep the answer for the same call (session, service, tool, arguments), once, for a short time, and never as a standing rule.
+- **The remote policy has two copies and one judge.** Change `policy.rs` and `remoteTiers.ts` together and add the case to `policy-goldens.json`, which both sides run.
+- **A download is not installed until it has started once.** `current.json` is written after `--version` answers, so a build that cannot run never replaces one that does. In tests a stub counts as started unless it begins with `#!`.
+- **The agents' tool list is at its size limit.** `external_agent_tools_tests.rs` allows 28 KB for the Owner list, and it was 10 bytes under before this work. A longer description in `external_catalog.rs` has to take its words from another one: do not raise the limit. The test runs only in the full suite or with `agent_tools`.
+- **Linux lets you delete a program that is running.** Windows refuses. Look for open conversations before removing a version folder.
+
+## 2026-12-25 · Daemon · Crashes, spent accounts, background work and proof runs
+
+- **After a proof run on altered sources, touch the restored files.** `rsync` brings back the old times and cargo keeps the altered build, so later results are wrong in either direction. A full run once showed three failures that were not there.
+- **A text shown for approval never passes a path shortener.** A command that starts with `/` looks like a path, and `/bin/bash -lc 'rm -r build/out'` was about to reach the phone as its last part.
+- **A rule that hides credentials must not hide what the shell runs.** Check `$(...)`, backticks, `TOKEN= cmd` and the next line (`approval_card.rs`).
+- **Hide credentials first and write out invisible characters last.** `API_K<U+200B>EY=x` must still read as a key's name, and writing the character out must not bring a value back.
+- **Keep reading a child's stderr until it closes.** A closed pipe can kill the child, and its last line is the best reason you have (`ErrorOutput` in `retinue-process`).
+- **In JSON-RPC only a message without a method is an answer.** Check that before looking up the id: Codex numbers its own requests and can reuse one of ours. Refuse what you cannot answer, or the agent waits for ever.
+- **A test that polls a log file must allow for a half-written line.**
+- **Between a check and a close there is an await.** Look again under the session gate.
+- **Give every `recv().await` in a test a time limit.** Without one a missing event hangs the test instead of failing it.
+- **`task.concurrency.max` accepts 1 to 3.** A test that asks for more is refused and proves nothing.
+- **A Claude user message can carry its own uuid.** With `--replay-user-messages` the repeat comes when the CLI takes the message in, not when it arrives, so it is proof that a steer was read. Use the flag only when `claude --help` lists it.
+- **Codex reads its sign-in once, at its start.** After a sign-in, mark that account's conversations stale and close idle processes, or they go on spending the account before.
+- **Only the provider's own words hold a task** (`spent_accounts.rs`): a refusal with a reset time, or a fresh reading that ordinary use has ended. A full window alone may still have paid use left.
+
+## 2026-12-25 · Daemon · Late listeners, waiting cards, limits and what an agent may answer
+
+- **One listener serves one numbered handle.** `Handles::insert` (`main.rs`) returns a number and `serve_handle` keeps it. A conversation id cannot tell a replaced process from the new one, and a resume keeps the provider's session id. After every wait in `turn_events::listen`, check `is_open(sid, own)`. `forward_events*` are now for tests only.
+- **Symptom it fixed:** after a crash or a restart, every later message in that conversation was stopped at 45 seconds. The old listener's clock ran out on a channel that said nothing any more, and failed the new handle's turn.
+- **End a turn with `release_turn`, never `active_turns.remove`.** A turn that ends late must not release the one after it. `finish_turn_failed` writes only its own rows when `another_turn_runs`.
+- **`waiting_permission` holds while any provider card waits** (`Storage::turn_awaits_permission`). A question from `ask_user` and a proposal do not hold the turn.
+- **`closed` never overwrites `limited`,** or the conversation is not picked up when its limit resets.
+- **Silence is not idleness.** Claude's thinking frames and its own retries send `AgentEvent::Working`: only the fact, never the text. The opening status `requesting` does not count, or the 45-second limit is gone. Retries stop counting after ten minutes.
+- **A read that returns events goes through the event policy.** `events.replay` was redacted as an ordinary result, so a paired device could fetch thinking, commands and paths from it.
+- **What an agent may not do here, it may not do on a linked computer.** A rule on `permission.reply` belongs on `machine.permission.reply` too, and the card is read from the far side first.
+- **Give a large download a stall limit, not a total one.** 120 seconds for 368 MB asks for 3 MB a second.
+- **A merge offer has no deadline.** It is the only way to merge a finished task. Every other proposal still lapses after 24 hours.
+- **`t.sh` keeps file times.** A file edited while another build runs looks old, cargo skips it, and the result is for the old code. Touch your edits before each run.
+
+## 2026-12-23 · Daemon · Group and board work follow the turn, not the click
+
+- **One place starts group turns: `groups::admit`.** Two start paths meant two sets of rules; a prompt composed when it was queued was stale when it ran. Keep only the message in line and compose at the start.
+- **A state the owner can reach needs a way out in storage too.** `task_request_stop` accepted a run cut off by a restart, but `task_run_finish` refused it, so Stop answered yes and closed nothing. Test a stop from every waiting state by its result.
+- **A turn that ended is not always a result.** Check for an open question, a queued message, teammates at work, a scheduled retry and a usage limit before saying "ready for review" (`tasks::after_turn`).
+- **`tasks::advance_queue` is boxed.** A turn's end starts the next task, which sends a prompt: without the box the future's type contains itself and unrelated handlers fail to compile.
+- **In tests, end a turn only after the adapter has its prompt** (`prompted(...)` in `groups_tests.rs`), and close the turn's row as well as `active_turns`, or the next prompt is refused.
+
+## 2026-12-22 · Daemon · An omitted parameter can be the widest one
+
+- **Symptom:** an outside agent at the Operator level that called `retinue_call agent.create` without `approvalMode` got an employee with Full access, while the owner's Full access switch was off.
+- **Cause:** the guard looks for the word `bypass` in the parameters. `agent_create_from_rpc` fills a missing mode with the window's own default, which is `bypass`, after the guard has passed.
+- **Fix:** `retinue_call_inner` sets `approvalMode: "ask"` when `agent.create` names none. Test: `an_employee_an_agent_creates_asks_unless_the_owner_allowed_more`.
+- **Avoid:** when an action is opened to agents, read the handler's defaults as well as its parameters. A guard on what is said does not see what is left out.
+
+## 2026-12-22 · Daemon · Adding or changing an outside agent's tool
+
+- **What:** a tool is one row in `external_catalog.rs` (level, `Effect`, title, input). `Effect::Reads` decides three things at once: the client's safety mark, whether the owner's pause lets it through, and whether it is announced as a change. An action is judged by `agent_actions::reads_only`, where a method nobody listed counts as a change.
+- **Rule:** a tool that changes something goes through `friendly::act`, never straight to `dispatch`, so the level, the guards and the deletion card stay the action's own. The list has a size gate; shorten a description before raising it.
+- **Rule:** a parameter described in `agent_action_params.json` names the files that read it, and a test looks for the name there. Three enum values written from memory were wrong; take them from the storage validation.
+- **Rule:** a live event that carries an old name (an `undo`) goes out with `emit_live`, whose stored marker holds the row's id alone.
+
+## 2026-12-22 · Providers · New Claude models are missing until Claude Code is updated
+
+- **Symptom:** Opus 5.6 and Sonnet 5.6 were in no model list the day after their release, and nothing said why.
+- **Cause:** the list comes live from the installed Claude Code (`list_models`). Version 2.1.348 returns the new models with `disabled: true` and the description "Not supported in this version of Claude Code"; 2.1.354 offers them. `parse_model_catalog` skips disabled rows, so they vanished without a word.
+- **Fix:** they are still never offered. `models_needing_update` puts their names in `ModelCatalog.needs_update`, `runtime.models` sends it as `needsUpdate`, and the pickers show `ModelsNeedUpdateNotice` with the update button. A model disabled for another reason is not named, because an update would not bring it.
+- **Avoid:** a new Claude model also needs its release date in `official_claude_release` and its row in `official-prices.json`, both from the official pages.
+
 ## 2026-12-16 · Daemon · Troubleshooting is the CEO's own conversation with a per-conversation launch override
 
 - **What:** `manager.troubleshoot` always creates a real CEO conversation (`agentId` = CEO) and never changes the CEO's saved settings. When the CEO's provider/model/runtime is failing or unhealthy, `troubleshoot::choose_target` picks another usable model on the same runtime (when only the model is failing and the validated execution catalog offers one that is neither hidden nor paused) or the healthiest other coding agent. `sessions::SessionLaunchOverride` pins `runtimeId`, `model`, `thinking` and, when the old model/runtime is replaced, `serviceTier: null` on that session row only; `new_session_in` skips the project model override for it. Because the lock and `runtimeId` live on the row, restarts and later turns keep the override; `exec_options_for_session` still reads the CEO agent for persona, tools, instructions and approval mode. `manager.troubleshoot` returns `{sessionId, agentId, name, runtimeId, provider, label, model, overridden, reason}`.
@@ -319,7 +389,7 @@ Newest first. One entry per lesson: date, area, symptom, root cause with evidenc
 - **Testing trap:** `build_plan` in adopt mode reads the publisher's latest version and then `installed_version_of()` spawns the CLI with `--version`. A test that leaves a provider on its default mode can spawn the real `claude`/`codex`/`grok` on the machine. Set `agents.<provider>.mode = manage`, write `<data>/agents/<provider>/{current.json,<version>/<entry>}` (`managed_entry` only needs the receipt and an existing entry file), and serve the release from the stub origin. `TEST_ORIGIN` is process-wide, so take `ORIGIN_LOCK`.
 - **Stub routes:** Codex is `/repos/openai/codex/releases/latest` with one asset carrying `digest: "sha256:<hex>"` (no SHA256SUMS needed); OpenCode is `/opencode-ai/latest` with `optionalDependencies["opencode-windows-x64"]` then `/opencode-windows-x64/<version>` carrying `dist.integrity` and `dist.tarball`. Test builds always use the Windows asset names (`cfg!(any(windows, test))` in `platform_assets`).
 - **A running turn in a test** is two maps, no process: `st.sessions` with `ActiveSession { runtime: RuntimeSpec { provider, .. }, .. }` and `st.active_turns` for the same id; `provider_has_running_turn` reads only those.
-- **Tests:** `provider_install_tests.rs::an_update_list_is_empty_until_a_check_has_run`, `a_check_lists_only_an_installed_copy_that_is_older`, `a_check_that_cannot_read_a_publisher_omits_the_provider`, `install_all_skips_a_running_turn_and_a_provider_without_consent`, `a_second_install_all_joins_the_first`; TypeScript `src/runtimeUpdates.test.ts`.
+- **Tests:** `provider_install_tests.rs::an_update_list_is_empty_until_a_check_has_run`, `a_check_lists_only_an_installed_copy_that_is_older`, `a_check_that_cannot_read_a_publisher_omits_the_provider`, `install_all_skips_a_running_turn_and_a_provider_without_consent`, `a_second_install_all_joins_the_first`.
 
 ## 2026-11-30 · Daemon · A card group posts one notice and can be approved in one call, and the decision lock makes "last card" reliable
 
@@ -984,3 +1054,25 @@ The computer's screen (`computer.view`, `computer.rs`) is the first route on the
 - **Cause:** `external_clients.rs` `Client::path` always built `…/opencode.json`; `entry()` refused the client when any sibling in `["opencode.jsonc", "config.json"]` existed; every `Err(())` printed the wanted path via `read_error()`. `read_json` used strict serde_json (JSONC fails), and `members`/`edit_json_bytes` skipped only ASCII whitespace between members. A stricter trap: `members` measured each value span by strict-parsing it, so a comment nested *inside* a value (e.g. inside `mcp.servers`) broke the edit even after `skip` learned comments.
 - **Fix:** `Client::path` resolves `opencode.jsonc` when `is_file()`, else `opencode.json`. `read_config_bytes(path, jsonc)` strips comments/trailing commas for validation only, keeping raw bytes for the byte edit. `members`' skip skips `//`/`/* */`; a new `value_end` scans a value's end tolerantly instead of strict-parsing it. `append_member`/`remove_member` edit one member; a non-first removal leaves a following original trailing comma so a round trip is byte-exact, and `prune_empty_opencode` removes an empty `servers`/`mcp` a connect created. `.jsonc` uses the file editor for connect and disconnect (the CLI only writes `opencode.json`); `.json` keeps the CLI add. `entry` returns the real message; both files is the only ambiguity.
 - **Avoid:** never emit "could not be read" for a file that is not there; name the path Retinue actually tried. A config the vendor documents in `.jsonc` is not a poisoned sibling. Never validate a byte-offset value span with a parser that rejects the file format — measure spans with a format-aware scanner. Tests: `external_clients_tests.rs` (`..._jsonc_keeps_comments_across_connect_and_disconnect`, `..._both_configs_named_error`, `..._missing_config_is_not_connected`, `..._jsonc_trailing_commas`, and the unchanged `..._uses_global_cli_add_and_guarded_removal` for `.json`).
+
+## Audit fixes (22 December 2026)
+
+- **`agent_actions.json`: a specific row sits above its family row,** and every method or family the remote tiers name needs its own row. Splitting one method out of `x.*` still leaves the family row to write for the rest.
+- **The MCP owner level cannot be the first level.** `external.enable` refuses it, so a test starts as `operator` and then calls `external.setTier` with `confirm: true`.
+- **The tool list has a size limit** (`every_tool_has_a_title_marks_and_a_place_and_the_list_stays_small`). Put an explanation in the answer that needs it, not in the description every agent loads.
+- **Long waits end at shutdown.** A new `ext.*` wait takes its time from `time_left()` and listens to `closing`, or it holds the daemon open.
+- **A command with a time limit ends its whole process tree.** Killing only the parent leaves its children holding the output pipe.
+- **A Claude Code process owns its background work.** Closing it ends dev servers, watchers, wake-ups and session crons. `holds_background_work` on the adapter says so; the idle sweep and an agent update leave such a conversation alone for up to `BACKGROUND_WORK_LIMIT`.
+- **A stop must not start anything.** Claim and settle a delegation's reply before cancelling it, or the "cancelled" report wakes the Manager the owner just stopped. "Pause all" also holds the delivery queues (`everything_paused`).
+- **A provider's approval card dies with its turn.** Every way a turn ends calls `expire_native_cards`; `mcp:` and `proposal:` cards are Retinue's own and stay.
+- **Git calls have a time limit** (`retinue_process::bounded::output_within`) and `GIT_TERMINAL_PROMPT=0`. A task copy is refused, not removed, when `work_git_cannot_carry` names something: another repository, another worktree, a lock, unpushed submodule work.
+- **A member's text in a group prompt is indented** (`set_in`), so it can never start a line that reads as another speaker.
+- **An environment the owner chose is not an environment an agent chose.** `ExecOptions.trusted_env` names the keys the daemon itself put there (a named account, a stored secret). The allowlist check refused them, so an employee on a named account could never start. Test a new variable through a real adapter, not only the function that builds it.
+- **A turn an agent starts by itself is a turn** (`OwnTurnStarted`). A result that belongs to it must not end the owner's turn, and the owner's message sent meanwhile waits (`held_result`). It can also begin after the message reserved its turn but before it was delivered (`other_turn_first`).
+- **After any wait, read the state again before acting on it.** A schedule's check takes up to a minute; the first version then started the run from the row it had read before, so a pause, an edit or the run limit in that minute was ignored.
+- **A guard belongs to the danger, not to the helper.** `commit_all` refuses a folder with work git cannot carry because the copy is removed afterwards. A pull request commits in the owner's own checkout, where nothing is removed, so it uses `commit_here`.
+- **A git call that failed is not an empty answer.** `unwrap_or_default` on a check for work that could be lost says "nothing to lose" exactly when nobody knows.
+- **A command that runs with nobody watching is the owner's to write.** A schedule's `checkCommand` is refused in `external.rs` for agents and never enters a backup.
+- **Copying a conversation copies text, not files.** Attached files are deleted with the conversation that owns them, so a second owner would lose them (`session_copy_messages`).
+- **A message to an open conversation starts as `working`, not `starting`.** Activation refuses `working`, so anything that replaces the provider session before delivery must be known when the state is chosen (`prompting.rs`, `session_context_spent`). A unit test of the replacement alone passed; only a test that sent a real second message failed.
+- **A new event type needs a row in `tiers.json`, even when the connection sends it directly** (`daemon.heartbeat`).

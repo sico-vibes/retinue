@@ -275,6 +275,13 @@ jobs:
           $label = if ($env:SIGNING -eq 'true') { 'signed' } else { 'UNSIGNED' }
           "### Retinue ${{ steps.version.outputs.version }} installer ($label)`n`nSHA-256: ``$hash``" >> $env:GITHUB_STEP_SUMMARY
 
+      # 0.3.1's Linux packages opened a window that could not find its own daemon, and nothing had ever started
+      # one. The same check for Windows: install, update, open the app, wait for its daemon, uninstall.
+      - name: Install it, start it and uninstall it
+        shell: pwsh
+        timeout-minutes: 15
+        run: ./scripts/installer-smoke.ps1 -Start -Installer (Join-Path '${{ steps.final.outputs.dir }}' '${{ steps.installer.outputs.name }}')
+
       - name: Upload the installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -309,6 +316,23 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: '.'
+
+      # sherpa-onnx-sys unpacks its static libraries into target/sherpa-onnx-prebuilt,
+      # which rust-cache does not keep: after a restore the build script is not
+      # re-run and links against a folder that is gone ("could not find native
+      # static library sherpa-onnx-c-api", 12 December 2026). Fetch and unpack the
+      # archive here, check GitHub's published SHA-256, and point the build script
+      # at it with SHERPA_ONNX_LIB_DIR.
+      - name: Fetch the sherpa-onnx static libraries
+        run: |
+          dir="$RUNNER_TEMP/sherpa-onnx"
+          name=sherpa-onnx-v1.13.8-linux-x64-static-lib.tar.bz2
+          mkdir -p "$dir"
+          curl --fail --location --retry 5 --retry-all-errors --silent --show-error             -o "$dir/$name" "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/$name"
+          echo "e1fdc5b67530e15741ef897fa5ffff297056f3bf0c6d829a27af9225a4c4b5a6  $dir/$name" | sha256sum --check
+          tar -xjf "$dir/$name" -C "$dir"
+          test -d "$dir/${name%.tar.bz2}/lib"
+          echo "SHERPA_ONNX_LIB_DIR=$dir/${name%.tar.bz2}/lib" >> "$GITHUB_ENV"
 
       # libwebkit2gtk-4.1 is Tauri 2's webview; the appindicator library is the
       # tray icon; patchelf lets the AppImage relink what it bundles.
@@ -367,6 +391,20 @@ jobs:
           ( cd "$dir" && sha256sum ./* > SHA256SUMS.txt )
           ls -l "$dir"
           echo "dir=$dir" >> "$GITHUB_OUTPUT"
+
+      # 0.3.1 packages opened a window but could not find their own daemon, and
+      # nothing had ever started one. Start both before anybody can download them.
+      - name: Install the deb and start it
+        run: |
+          sudo apt-get install -y --no-install-recommends xvfb dbus dbus-x11 xauth
+          sudo apt-get install -y "${{ steps.bundles.outputs.dir }}"/*.deb
+          xvfb-run -a dbus-run-session -- scripts/smoke-linux-package.sh Retinue
+
+      - name: Start the AppImage
+        run: |
+          app=$(ls "${{ steps.bundles.outputs.dir }}"/*.AppImage)
+          chmod +x "$app"
+          xvfb-run -a dbus-run-session -- scripts/smoke-linux-package.sh "$app" --appimage-extract-and-run
 
       - name: Upload the Linux bundles
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

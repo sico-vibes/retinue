@@ -11,6 +11,7 @@ import { DISMISSED_UPDATE_VERSION_KEY, UpdateAvailableBanner, useMainUpdateOffer
 import { SettingsSheet } from './SettingsSheet'
 
 vi.mock('../desktopIntegrations', () => ({ autostartEnabled: async () => false, setAutostartEnabled: async () => undefined, sendDesktopNotification: async () => undefined, flashMainWindow: async () => undefined }))
+import { platform, setPlatform } from '../transport/platform'
 import { UpdatesPanel } from './UpdatesPanel'
 
 const h = vi.hoisted(() => ({
@@ -183,6 +184,21 @@ describe('updates settings', () => {
     expect(text).toContain('Parser totals use integers.')
     expect(view.host.querySelector('[data-update-last-checked]')?.textContent).toContain('2026')
     expect(buttonNamed(view.host, 'Install and restart')).toBeTruthy()
+  })
+
+  // Owner, 26 December 2026: nothing reopens Retinue on Linux, so the card says what to do.
+  it('on Linux an installed update asks you to quit and open Retinue again', async () => {
+    const before = platform()
+    setPlatform({ kind: before.kind, os: 'linux' })
+    try {
+      h.updatesPhase.mockResolvedValue({ phase: 'installed', version: '0.2.0', downloadedBytes: null, totalBytes: null, message: null })
+      h.updatesGetState.mockResolvedValue(state({ available: offer }))
+      const view = await openUpdates()
+      const text = view.host.querySelector('[data-update-offer]')?.textContent ?? ''
+      expect(text).toContain('Update 0.2.0 is installed')
+      expect(text).toContain('Installed. Quit and open Retinue again.')
+      expect(view.host.textContent).not.toMatch(/restart/i)
+    } finally { setPlatform(before) }
   })
 
   it('disables update controls in a development build', async () => {

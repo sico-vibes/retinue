@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { setWorkMode, useWorkMode } from './workMode'
 import { rpc } from '../tauri'
 import { setThemeStyle, useThemeStyle } from '../blob/retinue'
@@ -8,29 +8,35 @@ import { THEME_LOOKS } from './appearance'
 import { AccentPicker } from './AccentPicker'
 import { ChatBackgroundSettings, HazeTuningSettings } from './ChatBackground'
 import { useAccentColor, setAccentColor } from '../blob/retinue'
-import { SettingsGroup, SettingsRow } from './SettingsParts'
+import { RowSegments, SettingsGroup, SettingsRow } from './SettingsParts'
+import { settingEntry } from './settingsIndex'
+import { toast } from './parts'
+import { WINDOW_LAYOUTS, setWindowLayout, useWindowLayout } from './desk/layoutPref'
 import { LookPicker } from './LookPicker'
 import { applyAppearance, type ThemeChoice, type TextSizeChoice } from './appearance'
-import { SegmentedControl } from './SegmentedControl'
 import { setDensity as updateDensity, useDensity } from './uiPrefs'
 import { CORNER_MAX, CORNER_PRESETS, cornerPx, setCorners, useCorners, type CornerPreset } from './corners'
-import { MotionSettings, ThemePackSettings, ThinkingLoaderSettings } from './ThemePackSettings'
+import { MotionRow, ThemePackSettings, ThinkingLoaderRows } from './ThemePackSettings'
 import { useThemePacks } from './themePacks'
 import { applyHeadingFont } from './fonts'
-import { FlairBanner } from './FlairBanner'
 import { IconPackSettings } from './icons/IconPackSettings'
 import './appearancePage.css'
 
 function cachedValue(key: string, fallback = '') { try { return localStorage.getItem(key) ?? fallback } catch { return fallback } }
 function writeCache(key: string, value: string) { try { localStorage.setItem(key, value) } catch { /* The daemon remains the persisted source. */ } }
 function savedAppearance() { try { return JSON.parse(localStorage.getItem('retinue.appearance') ?? '{}') as Record<string, unknown> } catch { return {} } }
-export function AppearancePage() {
+/** `children` are the rows Settings itself owns (the employee list), placed after the text. */
+export function AppearancePage({ children }: { children?: ReactNode }) {
   const workMode = useWorkMode()
   const style = useThemeStyle(); const accent = useAccentColor()
   const [uiFont, setUiFont] = useState(cachedValue('retinue.font'))
   const [monoFont, setMonoFont] = useState(cachedValue('retinue.monoFont'))
   const [headingFont, setHeadingFont] = useState(cachedValue('retinue.headingFont'))
+  // A theme going on or off brings its own fonts: show what the window has now.
   const themePack = useThemePacks().active
+  const [seenPack, setSeenPack] = useState(themePack)
+  if (seenPack !== themePack) { setSeenPack(themePack); setUiFont(cachedValue('retinue.font')); setMonoFont(cachedValue('retinue.monoFont')); setHeadingFont(cachedValue('retinue.headingFont')) }
+  const layout = useWindowLayout()
   const [themeChoice, setThemeChoice] = useState<ThemeChoice>(() => { const data = savedAppearance(); return ['system','dark','light'].includes(String(data.theme)) ? data.theme as ThemeChoice : 'system' })
   const [textSize, setTextSize] = useState<TextSizeChoice>(() => { const size = document.documentElement.dataset.textSize; return ['small','default','large','larger'].includes(size ?? '') ? size as TextSizeChoice : 'default' })
   const density = useDensity()
@@ -56,35 +62,52 @@ export function AppearancePage() {
     if (selectedDefault) return FONT_CATALOGUE.find((font) => font.id === selectedDefault)?.label ?? selectedDefault
     return mono ? 'Cascadia Mono' : 'System font'
   }
-  const picker = (kind: 'ui' | 'heading' | 'mono') => <FontPicker kind={kind} label={kind === 'ui' ? 'Interface font' : kind === 'heading' ? 'Heading font' : 'Code font'} hint={kind === 'ui' ? 'Menus, messages and every label.' : kind === 'heading' ? 'Titles and page headings. Pair it with the interface font.' : 'Code, commands and file paths.'} value={kind === 'ui' ? uiFont : kind === 'heading' ? headingFont : monoFont} open={fontOpen === kind} onOpenChange={(open) => setFontOpen(open ? kind : null)} onPick={(id) => void (kind === 'heading' ? pickHeading(id) : pickFont(kind === 'mono', id))} defaultDetail={kind === 'heading' ? 'Same as interface' : fontDefaultLabel(kind === 'mono')} />
+  const remember = (change: Record<string, unknown>) => { try { localStorage.setItem('retinue.appearance', JSON.stringify({ ...savedAppearance(), ...change })) } catch { /* The daemon remains the persisted source. */ } }
+  const pickTheme = async (id: ThemeChoice) => { await save('appearance.theme', id); setThemeChoice(id); document.documentElement.dataset.themeChoice = id; remember({ theme: id }); applyAppearance(document.documentElement, id, textSize) }
+  const pickTextSize = async (id: TextSizeChoice) => { await save('appearance.textSize', id); setTextSize(id); remember({ textSize: id }); applyAppearance(document.documentElement, themeChoice, id) }
+  const failed = () => toast('Could not save that. Try again.', { tone: 'danger' })
+  const fonts = {
+    ui: { settingKey: 'appearance.font', value: uiFont, hint: 'Menus, messages and every label.', detail: fontDefaultLabel(false) },
+    heading: { settingKey: 'appearance.headingFont', value: headingFont, hint: 'Titles and page headings.', detail: 'Same as interface' },
+    mono: { settingKey: 'appearance.monoFont', value: monoFont, hint: 'Code, commands and file paths.', detail: fontDefaultLabel(true) },
+  } as const
+  const picker = (kind: 'ui' | 'heading' | 'mono') => <FontPicker kind={kind} settingKey={fonts[kind].settingKey} label={settingEntry(fonts[kind].settingKey).label} hint={fonts[kind].hint} value={fonts[kind].value} open={fontOpen === kind} onOpenChange={(open) => setFontOpen(open ? kind : null)} onPick={(id) => void (kind === 'heading' ? pickHeading(id) : pickFont(kind === 'mono', id)).catch(failed)} defaultDetail={fonts[kind].detail} />
+  // Dark or light first, then the look, then a theme on top of it, then the text; what few people touch waits under More.
   return <div className="appearance-page">
-    <FlairBanner id="appearance-modular" tone="violet" drawing="swatches" eyebrow="Experiment" title="Make Retinue yours, piece by piece" description="Corners, motion, fonts and icons now mix freely, and themes install as files. A theme market is on its way." />
-    {<SettingsGroup title="Mode"><SettingsRow label="Interface" hint="Employees shows your team. Professional is a plain list of chats with provider logos and tabs. Nothing is moved or turned off; switch back any time."><SegmentedControl label="Interface mode" value={workMode} options={[{ value: 'employees', label: 'Employees' }, { value: 'professional', label: 'Professional' }]} onChange={(id) => setWorkMode(id)} /></SettingsRow></SettingsGroup>}
-    <SettingsGroup title="Look"><div className="settings-row stacked"><LookPicker value={style} onChange={(id) => void pickLook(id)} variant="cards" /></div></SettingsGroup>
+    <SettingsGroup title="Colour">
+      <SettingsRow settingKey="appearance.theme"><RowSegments label="Dark or light" value={themeChoice} options={[{ value: 'system', label: 'System' }, { value: 'dark', label: 'Dark' }, { value: 'light', label: 'Light' }]} onSave={pickTheme} /></SettingsRow>
+      <SettingsRow settingKey="appearance.accent" hint={style === 'haze' ? 'Also colours the Haze background.' : undefined}><AccentPicker value={accent} onChange={(next) => { void save('appearance.accent', next).then(() => setAccentColor(next), failed) }} /></SettingsRow>
+    </SettingsGroup>
+    <SettingsGroup title="Look">
+      <div className="settings-row stacked" data-setting="appearance.style"><LookPicker value={style} onChange={(id) => void pickLook(id).catch(failed)} variant="cards" /></div>
+      <SettingsRow settingKey="appearance.layout" hint={WINDOW_LAYOUTS.find((option) => option.value === layout)?.hint}><RowSegments value={layout} options={WINDOW_LAYOUTS} onSave={setWindowLayout} /></SettingsRow>
+      <SettingsRow settingKey="window.workMode" hint={workMode === 'professional' ? 'A plain list of chats, with provider logos and tabs. Nothing is moved.' : 'Your team, with a character for each employee.'}><RowSegments label="Interface mode" value={workMode} options={[{ value: 'employees', label: 'Employees' }, { value: 'professional', label: 'Professional' }]} onSave={(id) => setWorkMode(id)} /></SettingsRow>
+    </SettingsGroup>
     <ThemePackSettings />
-    <IconPackSettings save={save} />
-    <SettingsGroup title="Colour"><SettingsRow label="Theme"><SegmentedControl label="Theme" value={themeChoice} options={(['system','dark','light'] as const).map((id) => ({ value: id, label: id[0]!.toUpperCase()+id.slice(1) }))} onChange={async (id) => { await save('appearance.theme', id); setThemeChoice(id); document.documentElement.dataset.themeChoice=id; try { localStorage.setItem('retinue.appearance', JSON.stringify({ ...savedAppearance(), theme: id })) } catch { /* The daemon remains the persisted source. */ } applyAppearance(document.documentElement, id, textSize) }} /></SettingsRow><SettingsRow label="Accent" hint={style === 'haze' ? 'Also colours the Haze background.' : undefined}><AccentPicker value={accent} onChange={(next) => { void save('appearance.accent', next).then(() => setAccentColor(next)) }} /></SettingsRow></SettingsGroup>
-    {(style === 'haze' || themePack) && <CornerSettings />}
-    {style === 'haze' && <HazeTuningSettings />}
-    {style === 'haze' && <ChatBackgroundSettings />}
-    <div ref={textSection} className="appearance-text-section"><SettingsGroup title="Text and spacing">{picker('ui')}{picker('heading')}{picker('mono')}<SettingsRow label="Text size"><SegmentedControl label="Text size" value={textSize} options={([{ value:'small',label:'Small' },{ value:'default',label:'Default' },{ value:'large',label:'Large' },{ value:'larger',label:'Larger' }] as const)} onChange={async (id) => { await save('appearance.textSize',id); setTextSize(id); try { localStorage.setItem('retinue.appearance', JSON.stringify({ ...savedAppearance(), textSize:id })) } catch { /* The daemon remains the persisted source. */ } applyAppearance(document.documentElement, themeChoice, id) }} /></SettingsRow><SettingsRow label="Density"><SegmentedControl label="Density" value={density} options={([{value:'compact',label:'Compact'},{value:'default',label:'Default'},{value:'roomy',label:'Roomy'}] as const)} onChange={async (id) => { await save('appearance.density',id); updateDensity(id) }} /></SettingsRow></SettingsGroup></div>
-    <MotionSettings />
-    <ThinkingLoaderSettings />
+    <div ref={textSection} className="appearance-text-section"><SettingsGroup title="Text and spacing">
+      <SettingsRow settingKey="appearance.textSize"><RowSegments value={textSize} options={[{ value: 'small', label: 'Small' }, { value: 'default', label: 'Default' }, { value: 'large', label: 'Large' }, { value: 'larger', label: 'Larger' }]} onSave={pickTextSize} /></SettingsRow>
+      <SettingsRow settingKey="appearance.density"><RowSegments value={density} options={[{ value: 'compact', label: 'Compact' }, { value: 'default', label: 'Default' }, { value: 'roomy', label: 'Roomy' }]} onSave={async (id) => { await save('appearance.density', id); updateDensity(id) }} /></SettingsRow>
+      {picker('ui')}{picker('heading')}{picker('mono')}
+    </SettingsGroup></div>
+    {children}
+    <SettingsGroup title="More">
+      {(style === 'haze' || themePack) && <CornerRows />}
+      <MotionRow />
+      <ThinkingLoaderRows />
+      <IconPackSettings save={save} />
+      {style === 'haze' && <HazeTuningSettings />}
+      {style === 'haze' && <ChatBackgroundSettings />}
+    </SettingsGroup>
   </div>
 }
 
-/** Haze's one corner size, for every control, highlight, card, menu, dialog and tooltip (owner, 29 November 2026). */
-function CornerSettings() {
+/** One corner size, for every control, highlight, card, menu, dialog and tooltip (owner, 29 November 2026). */
+function CornerRows() {
   const corners = useCorners()
   const px = cornerPx(corners)
   const preset = typeof corners === 'number' ? 'custom' : corners
-  return <SettingsGroup title="Corners">
-    <SettingsRow label="Corners" hint="One size for every corner in the app.">
-      <SegmentedControl label="Corners" value={preset} options={[...CORNER_PRESETS.map((item) => ({ value: item.value, label: item.label })), { value: 'custom', label: 'Custom' }] as const} onChange={(id) => setCorners(id === 'custom' ? px : id as CornerPreset)} />
-    </SettingsRow>
-    {preset === 'custom' && <SettingsRow label="Size" hint={`${px} px`}>
-      <input className="corner-slider" type="range" min={0} max={CORNER_MAX} step={1} value={px} aria-label="Corner size" aria-valuetext={`${px} pixels`} onChange={(event) => setCorners(Number(event.target.value))} />
-    </SettingsRow>}
-  </SettingsGroup>
+  return <SettingsRow settingKey="appearance.corners" hint={preset === 'custom' ? `${px} px on every corner in the app.` : 'One size for every corner in the app.'}>
+    {preset === 'custom' && <input className="corner-slider" type="range" min={0} max={CORNER_MAX} step={1} value={px} aria-label="Corner size" aria-valuetext={`${px} pixels`} onChange={(event) => setCorners(Number(event.target.value))} />}
+    <RowSegments<CornerPreset | 'custom'> value={preset} options={[...CORNER_PRESETS.map((item) => ({ value: item.value, label: item.label })), { value: 'custom', label: 'Custom' }]} onSave={(id) => setCorners(id === 'custom' ? px : id)} />
+  </SettingsRow>
 }
-

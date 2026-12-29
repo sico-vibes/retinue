@@ -35,20 +35,32 @@ pub(crate) struct Worktree {
     pub branch: String,
     pub base: String,
     pub base_commit: String,
+    /// How many uncommitted changes the project had, which are therefore not in the copy.
+    pub left_out: usize,
 }
 
 impl Worktree {
     /// The record stored on the side conversation's link. It carries no
     /// conversation text — only paths, a branch and a commit.
     pub(crate) fn to_json(&self) -> serde_json::Value {
-        serde_json::json!({
+        let mut record = serde_json::json!({
             "repo": native_string(&self.repo),
             "path": native_string(&self.path),
             "branch": self.branch,
             "base": self.base,
             "baseCommit": self.base_commit,
-        })
+        });
+        if self.left_out > 0 { record["leftOut"] = serde_json::json!(self.left_out); }
+        record
     }
+}
+
+/// What a copy's record says it does not have, in one sentence for the owner and for the
+/// employee working in it (25 December 2026, R3-03). `None` when nothing was left out.
+pub(crate) fn left_out_text(record: &serde_json::Value) -> Option<String> {
+    let count = record["leftOut"].as_u64()?;
+    let changes = if count == 1 { "1 uncommitted change in the project is".to_owned() } else { format!("{count} uncommitted changes in the project are") };
+    Some(format!("This copy starts from the last commit, so {changes} not in it."))
 }
 
 /// A path in one native form: backslashes on Windows, unchanged elsewhere.
@@ -101,15 +113,20 @@ impl Summary {
     }
 }
 
+/// Long enough for a commit hook or a very large checkout, short enough that a hung
+/// git does not hold the repository's lock, and the merge card, for ever.
+const GIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+fn output(command: &mut std::process::Command) -> Result<std::process::Output, String> {
+    retinue_process::bounded::output_within(command, GIT_LIMIT)
+        .map_err(|_| "Git could not be started.".to_owned())?
+        .ok_or_else(|| "Git did not finish within ten minutes, so it was stopped.".to_owned())
+}
+
 /// One `git [-C dir] args...` run without a shell. Returns trimmed stdout on a
 /// zero exit; an error string otherwise. Git's output is never logged.
 fn run(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let output = crate::experiments::git_command()
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .map_err(|_| "Git could not be started.".to_owned())?;
+    let output = output(crate::experiments::git_command().arg("-C").arg(dir).args(args))?;
     if !output.status.success() {
         return Err("Git did not complete that command.".to_owned());
     }
@@ -119,12 +136,7 @@ fn run(dir: &Path, args: &[&str]) -> Result<String, String> {
 /// One `git [-C dir] args...` run for its raw bytes, for a `-z` format where NUL
 /// separates the records. Git's output is never logged.
 fn run_bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    let output = crate::experiments::git_command()
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .map_err(|_| "Git could not be started.".to_owned())?;
+    let output = output(crate::experiments::git_command().arg("-C").arg(dir).args(args))?;
     if !output.status.success() {
         return Err("Git did not complete that command.".to_owned());
     }
@@ -173,9 +185,10 @@ fn current_branch(repo: &Path) -> Result<String, String> {
 }
 
 /// Whether the working tree has any uncommitted or untracked change. Untracked
-/// files count: a merge could overwrite one that the task also creates.
+/// files count: a merge could overwrite one that the task also creates. The flag
+/// is spelled out because `status.showUntrackedFiles=no` would hide them.
 pub(crate) fn is_dirty(repo: &Path) -> Result<bool, String> {
-    Ok(!run(repo, &["status", "--porcelain"])?.trim().is_empty())
+    Ok(!run(repo, &["status", "--porcelain", "--untracked-files=all"])?.trim().is_empty())
 }
 
 fn branch_exists(repo: &Path, branch: &str) -> bool {
@@ -224,6 +237,8 @@ pub(crate) fn create(repo: &Path, topic: &str) -> Result<Worktree, String> {
     let _creating = lock_repository(&repo);
     let base = current_branch(&repo)?;
     let base_commit = run(&repo, &["rev-parse", "HEAD"])?;
+    // Counted and never copied: in a shared folder they may be another conversation's work.
+    let left_out = run_bytes(&repo, &["status", "--porcelain", "-z", "--no-renames"]).map(|changes| nul_paths(&changes).len()).unwrap_or(0);
     let parent = repo.parent().ok_or_else(|| "The repository has no parent folder.".to_owned())?;
     let name = repo.file_name().and_then(|name| name.to_str()).unwrap_or("repo");
     let family = parent.join(format!("{name}{FAMILY_SUFFIX}"));
@@ -237,7 +252,7 @@ pub(crate) fn create(repo: &Path, topic: &str) -> Result<Worktree, String> {
         if path.exists() || branch_exists(&repo, &branch) { continue; }
         let path_arg = path.to_string_lossy().into_owned();
         match add_worktree(&repo, &branch, &path_arg, &base_commit) {
-            Add::Created => return Ok(Worktree { repo, path, branch, base, base_commit }),
+            Add::Created => return Ok(Worktree { repo, path, branch, base, base_commit, left_out }),
             // The name went between the check and the call: take another one,
             // once. A second clash is a refusal rather than a name hunt.
             Add::Exists if !retried => retried = true,
@@ -270,7 +285,7 @@ enum Add {
 /// apart from any other failure so `create` can retry with another name. Its
 /// output is read to branch on it and never logged.
 fn add_worktree(repo: &Path, branch: &str, path: &str, base_commit: &str) -> Add {
-    let Ok(output) = crate::experiments::git_command().arg("-C").arg(repo).args(["worktree", "add", "-b", branch, path, base_commit]).output() else {
+    let Ok(output) = output(crate::experiments::git_command().arg("-C").arg(repo).args(["worktree", "add", "-b", branch, path, base_commit])) else {
         return Add::Failed;
     };
     if output.status.success() { return Add::Created; }
@@ -323,12 +338,75 @@ pub(crate) fn commits_ahead(worktree: &Path, base_commit: &str) -> Option<u64> {
 }
 
 /// Commit everything in the task copy under a fixed Retinue identity, so a merge
-/// back has something to carry. A no-op when the copy is already clean.
+/// back has something to carry. A no-op when the copy is already clean. Refused when
+/// the copy holds work that a commit would leave behind.
 pub(crate) fn commit_all(worktree: &Path, message: &str) -> Result<(), String> {
+    if let Some(problem) = work_git_cannot_carry(worktree) { return Err(problem); }
+    commit_here(worktree, message)
+}
+
+/// The same commit in a folder that stays where it is (a pull request, which may be
+/// made from the owner's own checkout): nothing is removed after it, so nothing can be lost.
+pub(crate) fn commit_here(worktree: &Path, message: &str) -> Result<(), String> {
     run(worktree, &["add", "-A"])?;
     if run(worktree, &["status", "--porcelain"])?.trim().is_empty() { return Ok(()); }
     run(worktree, &["-c", "user.name=Retinue", "-c", "user.email=retinue@localhost", "commit", "-q", "-m", message])
         .map(|_| ())
+}
+
+/// The worktrees git has recorded for this repository, each with whether it is locked.
+fn registered(dir: &Path) -> Result<Vec<(PathBuf, bool)>, String> {
+    let mut found: Vec<(PathBuf, bool)> = Vec::new();
+    for line in run(dir, &["worktree", "list", "--porcelain"])?.lines() {
+        if let Some(path) = line.strip_prefix("worktree ") { found.push((PathBuf::from(path.trim()), false)); }
+        else if line == "locked" || line.starts_with("locked ") { if let Some(last) = found.last_mut() { last.1 = true; } }
+    }
+    Ok(found)
+}
+
+/// Said when git fails or takes too long: not knowing is never "nothing to lose".
+const CANNOT_TELL: &str = "Git could not say what this copy holds, so it was left alone. Try again.";
+
+/// Another worktree made inside this copy, or this copy's own git lock. Both say that
+/// someone else counts on the folder, which removing it would not show.
+fn held_by_others(worktree: &Path) -> Option<String> {
+    let own = normalize(worktree);
+    let inside = format!("{}/", own);
+    let Ok(registered) = registered(worktree) else { return Some(CANNOT_TELL.to_owned()) };
+    registered.into_iter().find_map(|(path, locked)| {
+        let other = normalize(&path);
+        if other == own { return locked.then(|| "This copy is locked with git, so it was left alone. Unlock it with git worktree unlock, then try again.".to_owned()); }
+        (other.starts_with(&inside) && path.is_dir())
+            .then(|| format!("Another git worktree is inside this copy, at {}. Finish with it or remove it first, then try again.", within(worktree, &path)))
+    })
+}
+
+fn within(worktree: &Path, path: &Path) -> String {
+    let (root, full) = (worktree.canonicalize(), path.canonicalize());
+    match (&root, &full) { (Ok(root), Ok(full)) => full.strip_prefix(root).unwrap_or(path).display().to_string(), _ => path.display().to_string() }
+}
+
+/// Work inside a task copy that a commit of the copy does not carry, so a merge and
+/// clean-up would lose it: a repository made inside it (git records only a pointer
+/// to it) and a submodule whose own work is saved nowhere else. `None` when there is none.
+pub(crate) fn work_git_cannot_carry(worktree: &Path) -> Option<String> {
+    if let Some(problem) = held_by_others(worktree) { return Some(problem); }
+    // Git lists a repository inside this one as its folder, with the slash, even here.
+    let Ok(untracked) = run_bytes(worktree, &["ls-files", "-z", "--others", "--exclude-standard"]) else { return Some(CANNOT_TELL.to_owned()) };
+    if let Some(nested) = nul_paths(&untracked).into_iter().find(|path| path.ends_with('/')) {
+        return Some(format!("This copy has another git repository inside it, at {}. Its files would not be merged. Move it out or remove it, then try again.", nested.trim_end_matches('/')));
+    }
+    let Ok(tracked) = run_bytes(worktree, &["ls-files", "-z", "--stage"]) else { return Some(CANNOT_TELL.to_owned()) };
+    nul_paths(&tracked).into_iter()
+        .filter_map(|line| line.strip_prefix("160000 ").and_then(|rest| rest.split_once('\t')).map(|(_, path)| path.to_owned()))
+        .find_map(|path| {
+            let folder = worktree.join(&path);
+            if !folder.join(".git").exists() { return None; }
+            let Ok(dirty) = is_dirty(&folder) else { return Some(CANNOT_TELL.to_owned()) };
+            if dirty { return Some(format!("The submodule at {path} has uncommitted changes, which would not be merged. Commit and push them there first, then try again.")); }
+            let Some(unsaved) = run(&folder, &["rev-list", "--count", "HEAD", "--branches", "--not", "--remotes"]).ok().and_then(|count| count.parse::<u64>().ok()) else { return Some(CANNOT_TELL.to_owned()) };
+            (unsaved > 0).then(|| format!("The submodule at {path} has commits that were never pushed, so removing this copy would lose them. Push them first, then try again."))
+        })
 }
 
 /// Only a copy inside this repository's own `<repo>-retinue` family is ever merged,
@@ -541,6 +619,7 @@ fn extended(path: &Path) -> PathBuf {
 
 /// Remove a task copy and its now-merged branch. Returns whether the copy is gone.
 pub(crate) fn remove_after_merge(repo: &Path, worktree: &Path, branch: &str) -> bool {
+    if work_git_cannot_carry(worktree).is_some() { return false; }
     if !remove_copy(repo, worktree) { return false; }
     let _ = run(repo, &["branch", "-d", branch]);
     true
@@ -555,6 +634,8 @@ pub(crate) fn discard(repo: &Path, worktree: &Path, branch: &str) -> bool {
     // bounded by the same check as a merge: only this repo's own task copy and
     // branch are removed.
     if verify(repo, worktree, branch).is_err() { return false; }
+    // The owner gave up this copy, not another worktree inside it or one they locked.
+    if held_by_others(worktree).is_some() { return false; }
     if !remove_copy(repo, worktree) { return false; }
     let _ = run(repo, &["branch", "-D", branch]);
     true
@@ -914,6 +995,65 @@ mod tests {
         assert!(remove_after_merge(&repo, &created.path, &created.branch), "the copy is gone");
         assert!(!branch_exists(&repo, &created.branch));
         std::fs::remove_dir_all(&repo).ok();
+    }
+
+    /// A pull request commits where the owner works. Nothing is removed after it, so
+    /// another worktree inside the checkout (Claude Code keeps its own there) is no reason to refuse.
+    #[test]
+    fn a_commit_for_a_pull_request_works_beside_another_worktree() {
+        let Some(repo) = repo() else { return };
+        assert!(run(&repo, &["worktree", "add", "-q", "-b", "side", ".claude/worktrees/side"]).is_ok());
+        std::fs::write(repo.join("feature.txt"), "x\n").unwrap();
+        std::fs::write(repo.join(".git").join("info").join("exclude"), ".claude/\n").unwrap();
+        assert!(commit_all(&repo, "As a copy").is_err());
+        commit_here(&repo, "Add the feature").unwrap();
+        assert_eq!(run(&repo, &["log", "-1", "--format=%s"]).unwrap(), "Add the feature");
+        std::fs::remove_dir_all(&repo).ok();
+    }
+
+    /// 23 December 2026: `git add -A` records a repository inside the copy as a bare
+    /// pointer, so a merge and clean-up threw its files away.
+    #[test]
+    fn a_copy_that_holds_other_repositories_or_a_lock_is_kept_and_says_why() {
+        let Some(repo) = repo() else { return };
+        let as_test = |dir: &Path, args: &[&str]| { let mut all = vec!["-c", "user.name=Test", "-c", "user.email=test@retinue.local", "-c", "protocol.file.allow=always"]; all.extend(args); assert!(git(dir, &all), "{args:?}"); };
+        // A repository of its own.
+        let nested = create(&repo, "Nested").unwrap();
+        let inner = nested.path.join("vendor").join("tool");
+        std::fs::create_dir_all(&inner).unwrap();
+        as_test(&inner, &["init", "-q"]);
+        std::fs::write(inner.join("work.txt"), "only here\n").unwrap();
+        let refused = commit_all(&nested.path, "Retinue task").unwrap_err();
+        assert!(refused.contains("vendor/tool"), "{refused}");
+        // A folder that git cannot read is never taken for one with nothing to lose.
+        assert!(work_git_cannot_carry(&nested.path.join("no-such-folder")).is_some());
+        assert!(!remove_after_merge(&repo, &nested.path, &nested.branch) && inner.join("work.txt").is_file());
+        std::fs::remove_dir_all(&inner).unwrap();
+        commit_all(&nested.path, "Retinue task").unwrap();
+        // Another worktree, in a folder git ignores.
+        std::fs::write(nested.path.join(".gitignore"), ".claude/\n").unwrap();
+        as_test(&nested.path, &["worktree", "add", "-q", "-b", "side", ".claude/worktrees/side"]);
+        let refused = commit_all(&nested.path, "Retinue task").unwrap_err();
+        assert!(refused.contains("side"), "{refused}");
+        assert!(!discard(&repo, &nested.path, &nested.branch), "a discard does not take another worktree with it");
+        as_test(&repo, &["worktree", "remove", "--force", &nested.path.join(".claude/worktrees/side").to_string_lossy()]);
+        // The owner's own lock.
+        as_test(&repo, &["worktree", "lock", &nested.path.to_string_lossy()]);
+        assert!(!discard(&repo, &nested.path, &nested.branch) && nested.path.is_dir());
+        as_test(&repo, &["worktree", "unlock", &nested.path.to_string_lossy()]);
+        assert!(discard(&repo, &nested.path, &nested.branch), "and nothing else stands in the way");
+        // A submodule: clean and pushed is fine, a commit only it has is not.
+        let library = std::env::temp_dir().join(format!("retinue-library-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&library).unwrap();
+        as_test(&library, &["init", "-q"]);
+        as_test(&library, &["commit", "-q", "--allow-empty", "-m", "start"]);
+        let copy = create(&repo, "Submodule").unwrap();
+        as_test(&copy.path, &["submodule", "add", "-q", &library.to_string_lossy(), "lib"]);
+        commit_all(&copy.path, "Retinue task").unwrap();
+        as_test(&copy.path.join("lib"), &["commit", "-q", "--allow-empty", "-m", "not pushed"]);
+        let refused = commit_all(&copy.path, "Retinue task").unwrap_err();
+        assert!(refused.contains("submodule at lib") && refused.contains("never pushed"), "{refused}");
+        for folder in [&repo, &library] { std::fs::remove_dir_all(folder).ok(); }
     }
 
     #[test]

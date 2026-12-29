@@ -170,4 +170,41 @@ describe('SafeMarkdown mounted', () => {
     }
   })
 
+  it('nests lists inside their item, continues the count, and draws tasks without raw symbols', () => {
+    host = document.createElement('div'); document.body.append(host); root = createRoot(host)
+    act(() => root.render(<SafeMarkdown text={'1. one\n2. two\n   - sub\n3. three\n\nNow\n\n4. four\n\n- [x] finished\n- [ ] waiting ~~struck~~'} onOpenLink={vi.fn()} />))
+    const lists = [...host.querySelectorAll<HTMLOListElement>('.safe-markdown > ol')]
+    expect(lists.map((list) => [list.children.length, list.getAttribute('start')])).toEqual([[3, null], [1, '4']])
+    expect(lists[0]!.children[1]!.querySelector('ul > li')?.textContent).toBe('sub')
+    const tasks = [...host.querySelectorAll('li.task')]
+    expect(tasks.map((task) => [task.textContent, task.querySelector('.plan-mark')?.getAttribute('data-status')])).toEqual([['Done: finished', 'completed'], ['To do: waiting struck', 'pending']])
+    expect(host.querySelector('del')?.textContent).toBe('struck')
+  })
+
+  it('lays each block out in its own direction and keeps code left to right', () => {
+    host = document.createElement('div'); document.body.append(host); root = createRoot(host)
+    act(() => root.render(<SafeMarkdown text={'مرحبا `npm test`\n\n- مرحبا\n- hello\n\n> שלום\n\n| A |  B |\n|---|---|\n| שלום | x |\n\n```sh\nls\n```'} onOpenLink={vi.fn()} />))
+    expect([...host.querySelectorAll('.safe-markdown > p, li, blockquote p, td:not(.rich-open-col)')].every((node) => node.getAttribute('dir') === 'auto')).toBe(true)
+    expect([host.querySelector('ul')?.getAttribute('dir'), host.querySelector('blockquote')?.getAttribute('dir')]).toEqual(['rtl', 'rtl'])
+    expect([host.querySelector('p code')?.getAttribute('dir'), host.querySelector('pre')?.getAttribute('dir')]).toEqual(['ltr', 'ltr'])
+  })
+
+  it('colours known code and diff rows, copies the exact text, and wraps long lines on request', async () => {
+    host = document.createElement('div'); document.body.append(host); root = createRoot(host)
+    const width = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(900)
+    const writeText = vi.fn(async () => undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    try {
+      act(() => root.render(<SafeMarkdown text={'```ts\nconst a = 1\n```\n\n```diff\n@@ -1 +1 @@\n-old\n+new\n```'} onOpenLink={vi.fn()} />))
+      const [code, diff] = [...host.querySelectorAll('.message-code')]
+      expect(code!.querySelector('.code-keyword')?.textContent).toBe('const')
+      expect([...diff!.querySelectorAll('.code-row')].map((row) => row.className)).toEqual(['code-row hunk', 'code-row removed', 'code-row added'])
+      const wrap = [...code!.querySelectorAll('button')].find((button) => button.textContent === 'Wrap')!
+      expect([wrap.getAttribute('aria-pressed'), code!.hasAttribute('data-more')]).toEqual(['false', true])
+      act(() => wrap.click())
+      expect([wrap.getAttribute('aria-pressed'), code!.hasAttribute('data-wrap')]).toEqual(['true', true])
+      await act(async () => diff!.querySelector<HTMLButtonElement>('[aria-label="Copy code"]')!.click())
+      expect(writeText).toHaveBeenCalledWith('@@ -1 +1 @@\n-old\n+new')
+    } finally { width.mockRestore() }
+  })
 })

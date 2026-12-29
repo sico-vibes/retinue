@@ -2,10 +2,18 @@
 
 export const site = {
   name: 'Retinue',
-  version: '0.2 beta',
+  /** The latest release, shown in the footer. Change it with every release. */
+  version: '0.3.1',
   download: 'https://github.com/sico-vibes/retinue/releases',
   github: 'https://github.com/sico-vibes/retinue',
   issues: 'https://github.com/sico-vibes/retinue/issues',
+}
+
+/** SignPath Foundation signs open-source installers for free. Its terms ask for this credit and the policy on the home page. */
+export const signing = {
+  service: 'https://about.signpath.io',
+  foundation: 'https://signpath.org',
+  policy: `${site.github}#code-signing-policy`,
 }
 
 export const nav = [

@@ -1,5 +1,5 @@
 'use client';
-import { useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { cx } from '../lib/cx';
 import { useControllable, useIsoLayoutEffect } from '../lib/hooks';
 import { Icon } from '../lib/icons';
@@ -33,6 +33,10 @@ export interface DecisionPromptProps {
   answers?: DecisionAnswer[];
   defaultAnswers?: DecisionAnswer[];
   onAnswersChange?: (answers: DecisionAnswer[]) => void;
+  /** Retinue: the tile and the words of the question on screen, to start from and as they change, so a card that is
+      taken away can pick up where it was */
+  defaultNow?: { typed: string; sel: number };
+  onNowChange?: (now: { typed: string; sel: number }) => void;
   /** Called once every question is answered, with the picked option's index for each, or null where the person skipped */
   onComplete?: (answers: DecisionAnswer[]) => void;
   /** Retinue: a close button in the head, to put the question away unanswered */
@@ -56,12 +60,13 @@ export interface DecisionPromptProps {
 /** The agent asks a few quick questions before it starts. Number keys pick, Enter continues. */
 export function DecisionPrompt({
   questions, answers: value, defaultAnswers = [], onAnswersChange, onComplete, skippedLabel = 'Agent decides', startLabel = 'Starting',
-  started = false, startedLabel, bare = false, className, onDismiss, dismissLabel = 'Dismiss question', label
+  started = false, startedLabel, bare = false, className, onDismiss, dismissLabel = 'Dismiss question', label, defaultNow, onNowChange
 }: DecisionPromptProps) {
   const [answers, setAnswers] = useControllable(value, defaultAnswers, onAnswersChange);
-  const [sel, setSel] = useState(0);
+  const [sel, setSel] = useState(defaultNow?.sel ?? 0);
   // Retinue: what the person typed for the question on screen; words win over a picked tile
-  const [typed, setTyped] = useState('');
+  const [typed, setTyped] = useState(defaultNow?.typed ?? '');
+  useEffect(() => { onNowChange?.({ typed, sel }); }, [typed, sel, onNowChange]);
   const n = questions.length, at = answers.length, done = at >= n, q = questions[Math.min(at, n - 1)];
 
   // no room is kept for the next question or the summary: the card grows and shrinks with them

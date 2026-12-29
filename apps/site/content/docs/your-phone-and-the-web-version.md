@@ -16,17 +16,16 @@ Remote access lets a phone you own reach the employees on your PC. It works in a
 
 ## Steps: pair a phone
 
-1. Open Settings, then Connections, then Remote access, then Remote.
-2. Turn Remote on.
+1. Open **Settings › Connections › Remote access**.
+2. Turn on **Allow remote devices**.
 3. On your phone, open the address Retinue shows and enter the one-time code. The code is valid for five minutes, and it allows five tries.
 4. On your PC, a request appears asking you to approve the phone. Choose the level it may use:
-   - **View** can see conversations, but cannot send anything.
-   - **Chat** can send messages to employees.
-   - **Operator** can also take conversations over from another machine.
+   - **View** sees your employees, projects and conversations, and changes nothing.
+   - **Chat** can also message, steer and stop employees, and start conversations.
+   - **Operator** can also create and edit employees, answer approvals and start work in a new git worktree.
 5. Approve the phone.
 
 ## Good to know
 
 - Each phone is approved separately. A phone can only do what its level allows.
-- Message text is not written to logs or activity lists.
 - Remote is still in beta. Test it with a real phone before you rely on it.

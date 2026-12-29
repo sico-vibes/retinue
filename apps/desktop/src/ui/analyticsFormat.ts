@@ -552,11 +552,6 @@ export function offenderRateLabel(offender: Pick<OffenderModel, 'rate' | 'runs'>
   return new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 0 }).format(offender.rate)
 }
 
-export function isEmptyAnalytics(data: UsageAnalytics): boolean {
-  const cancelled = typeof data.totals.cancelledRuns === 'number' ? data.totals.cancelledRuns : 0
-  return data.totals.runs === 0 && data.totals.activeRuns === 0 && data.totals.failedRuns === 0 && cancelled === 0 && data.leaderboard.length === 0 && data.errors.length === 0
-}
-
 export function analyticsErrorText(reason: unknown): string {
   const text = reason instanceof Error ? reason.message : typeof reason === 'string' ? reason : ''
   const code = text.includes(': ') ? text.slice(0, text.indexOf(': ')) : ''

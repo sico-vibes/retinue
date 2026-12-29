@@ -1,23 +1,20 @@
 import { SHOW_THINKING_SETTING } from './thinking'
 import { IconRegion } from './icons/IconRegion'
 import { currentWorkMode } from './workMode'
-import { startAtLoginLabel } from './platformCopy'
 import { AboutPage } from './AboutPage'
 import { EXPERIMENTS, DEFAULT_EXPERIMENTS, type Experiments, type ExperimentName } from './experiments'
 import { KeybindingEditor } from './KeybindingEditor'
 import { Keys } from './Keys'
 import { normalizeBindings, normalizeSendShortcut, mainOppositeKeys, sendAndNextKeys, SEND_AND_NEXT_LABEL, SEND_SHORTCUTS, type SendShortcut, type ShortcutBindings } from './shortcuts'
 import type { ApprovalMode } from '../types'
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { Info, Globe, Bot, Cable, Brain, Check, ChevronDown, ChevronRight, Download, MessageSquare, Plus, RefreshCw, ShieldAlert, ShieldCheck, SlidersHorizontal, X, Palette, Search, Smartphone, BriefcaseBusiness, Sparkles, LockKeyhole, Keyboard, Mic, Wand2, Monitor, MessagesSquare, Plug, MousePointer2, KeyRound, ArchiveRestore, HeartPulse, Activity } from 'lucide-react'
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { Info, Globe, Bot, Cable, Brain, Check, Download, MessageSquare, RefreshCw, ShieldCheck, SlidersHorizontal, X, Palette, Search, Smartphone, BriefcaseBusiness, Sparkles, LockKeyhole, Keyboard, Mic, Wand2, Monitor, MessagesSquare, Plug, MousePointer2, KeyRound, ArchiveRestore, HeartPulse, Activity } from 'lucide-react'
 import { emitNative, invokeNative, listenNative } from '../transport/nativeBridge'
 import { SettingsSkeleton } from './SettingsSkeleton'
 import { usePlatform } from '../transport/platform'
 import type { Agent, Runtime, Snapshot } from '../types'
-import { labelize } from '../types'
 import { effectiveApprovalMode, parseGlobalMode, type PermissionsPolicy } from '../approvalContract'
 import { companionMonitorOptions, currentCompanionMonitor, inDesktop, permissionsPolicyGet, previewMode, rpc, setCloseToTray, setCompanionMonitor, setCompanionVisibility } from '../tauri'
-import { agentColorHex } from './agentColor'
 import { useDialogAccessibility } from './dialogFocus'
 import { Select } from './Select'
 import { MemoryPage } from './MemoryPage'
@@ -29,20 +26,15 @@ import { BackupPage } from './BackupPage'
 import { normalizeEngineChoice, setDictationEnginePrefs, type DictationEngineChoice } from './dictation'
 import { UpdatesPanel } from './UpdatesPanel'
 import { autostartEnabled, setAutostartEnabled } from '../desktopIntegrations'
-import { ProviderLogo, providerBrand } from './providerBrand'
-import { runtimeAuthSummary } from './launchChecks'
-import { needsSignIn, SignInHelp } from './SignInHelp'
-import { discoveryResultText, EMPTY_DISCOVERY_STATUS, runtimeProbeDetail, scanTime, type DiscoveryStatus } from './runtimeDiscovery'
-import { ScanRecovery } from './ScanRecovery'
+import { EMPTY_DISCOVERY_STATUS, type DiscoveryStatus } from './runtimeDiscovery'
 import { ConfirmDialog } from './ConfirmDialog'
-import { ExperimentalTag, RowCopy, SettingsGroup, SettingsRow } from './SettingsParts'
-import { ModelVisibilityCount, ModelVisibilitySettings } from './ModelVisibilitySettings'
+import { ExperimentalTag, RowCopy, RowSelect, RowSwitch, SettingsGroup, SettingsRow } from './SettingsParts'
+import { Button, LoadError, toast } from './parts'
+import { CodingAgentsPage } from './CodingAgentsPage'
 import { HIDDEN_MODELS_SETTING } from './modelVisibility'
 import { OutsideWatchSetting } from './OutsideSessions'
 import { RemoteSettings } from './RemoteSettings'
 import { MachinesPage } from './MachinesPage'
-import { ProvidersPage } from './ProvidersPage'
-import { AccountsPage } from './AccountsPage'
 import { SecretsPage } from './SecretsPage'
 import { ConnectorsPage } from './ConnectorsPage'
 import { ChannelsPage } from './ChannelsPage'
@@ -51,9 +43,8 @@ import { ConnectionsPage } from './ConnectionsPage'
 import { TelemetryPage } from './TelemetryPage'
 import { ComputerPage } from './ComputerPage'
 import { DiagnosticsDialog } from './DiagnosticsDialog'
-import { HarnessUpdatesNotice } from './HarnessUpdatesNotice'
 import { AppearancePage } from './AppearancePage'
-import { searchSettings, type SettingsIndexEntry } from './settingsIndex'
+import { SETTINGS_INDEX, canonicalSettingsPage, matchedParts, searchSettings, type SettingKey, type SettingsIndexEntry } from './settingsIndex'
 import { SoundVolumeSlider } from './SoundVolumeSlider'
 import { DEFAULT_SOUND_VOLUME } from '../blob/soundVolume'
 import { applySoundPrefs, previewSoundVolume, saveSoundsEnabled, saveSoundVolume as persistSoundVolume, soundPrefsFromSettings, subscribeSoundPrefs } from './soundPrefs'
@@ -64,11 +55,10 @@ import { useThemeStyle } from '../blob/retinue'
 import './retinueUi.css'
 
 import { FOLLOW_UP_SETTING } from './sessionSuggestions'
-import { BlobCanvas } from '../blob/BlobCanvas'
-import { agentLook } from '../blob/look'
 import { ProfileSettings } from './ProfileSettings'
 import { hasSettingsHero, SettingsPageBanner } from './pageBanners'
 import { useThemePacks } from './themePacks'
+import { scrollMotion } from './reducedMotion'
 
 /** The two largest settings screens load when their tab opens; their group keeps its height while it does. */
 const VaultPage = lazy(() => import('./VaultPage').then((module) => ({ default: module.VaultPage })))
@@ -77,53 +67,51 @@ const settingsPageFallback = <SettingsSkeleton />
 
 export type SettingsPageId = 'General' | 'Appearance' | 'Chat' | 'Speech' | 'Keyboard' | 'Companion' | 'Agents' | 'Accounts' | 'Providers' | 'Manager' | 'Approvals' | 'Memory' | 'Skills' | 'Remote' | 'Machines' | 'Connections' | 'Computer' | 'Secrets' | 'Connectors' | 'Vault' | 'Channels' | 'Web' | 'Updates' | 'Backup' | 'Health' | 'Telemetry' | 'About'
 
-type SettingsTab = { label: string; icon: typeof SlidersHorizontal; experimental?: boolean; pages: Array<{ id: SettingsPageId; label: string }> }
+type SettingsTab = { label: string; icon: typeof SlidersHorizontal; experimental?: boolean; page: SettingsPageId }
 
-// Ten tabs in four groups (owner, 31 October 2026). A tab with several pages shows them as tabs under its title.
 // Every page has its own row, grouped by what the owner is doing there, as Zephium's settings are (owner, 23 November
-// 2026: "rearrange and group them in a nice way that makes sense"). Only Coding agents keeps tabs: its pages are four
-// views of the same installed agents.
+// 2026: "rearrange and group them in a nice way that makes sense").
 const NAV: Array<{ label: string; tabs: SettingsTab[] }> = [
   { label: 'App', tabs: [
-    { label: 'General', icon: SlidersHorizontal, pages: [{ id: 'General', label: 'General' }] },
-    { label: 'Appearance', icon: Palette, pages: [{ id: 'Appearance', label: 'Appearance' }] },
-    { label: 'Companion', icon: Sparkles, pages: [{ id: 'Companion', label: 'Companion' }] },
-    { label: 'Keyboard', icon: Keyboard, pages: [{ id: 'Keyboard', label: 'Keyboard' }] },
-    { label: 'Dictation', icon: Mic, pages: [{ id: 'Speech', label: 'Dictation' }] },
+    { label: 'General', icon: SlidersHorizontal, page: 'General' },
+    { label: 'Appearance', icon: Palette, page: 'Appearance' },
+    { label: 'Companion', icon: Sparkles, page: 'Companion' },
+    { label: 'Keyboard', icon: Keyboard, page: 'Keyboard' },
+    { label: 'Dictation', icon: Mic, page: 'Speech' },
   ] },
   { label: 'Work', tabs: [
-    { label: 'Chat', icon: MessageSquare, pages: [{ id: 'Chat', label: 'Messages' }] },
-    { get label() { return managerTitle(currentWorkMode()) }, icon: BriefcaseBusiness, pages: [{ id: 'Manager', get label() { return managerTitle(currentWorkMode()) } }] },
-    { label: 'Coding agents', icon: Bot, pages: [{ id: 'Agents', label: 'Agents' }, { id: 'Accounts', label: 'Accounts' }, { id: 'Providers', label: 'Providers' }] },
-    { label: 'Memory', icon: Brain, pages: [{ id: 'Memory', label: 'Memory' }] },
-    { label: 'Skills', icon: Wand2, pages: [{ id: 'Skills', label: 'Skills' }] },
+    { label: 'Chat', icon: MessageSquare, page: 'Chat' },
+    { get label() { return managerTitle(currentWorkMode()) }, icon: BriefcaseBusiness, page: 'Manager' },
+    { label: 'Coding agents', icon: Bot, page: 'Agents' },
+    { label: 'Memory', icon: Brain, page: 'Memory' },
+    { label: 'Skills', icon: Wand2, page: 'Skills' },
   ] },
   { label: 'Connections', tabs: [
-    { label: 'Remote access', icon: Smartphone, pages: [{ id: 'Remote', label: 'Remote' }] },
-    { label: 'Machines', icon: Monitor, pages: [{ id: 'Machines', label: 'Machines' }] },
-    { label: 'Retinue Web', icon: Globe, pages: [{ id: 'Web', label: 'Retinue Web' }] },
-    { label: 'Chat apps', icon: MessagesSquare, pages: [{ id: 'Channels', label: 'Chat apps' }] },
-    { label: 'Connectors', icon: Cable, pages: [{ id: 'Connectors', label: 'Connectors' }] },
-    { label: 'Retinue MCP', icon: Plug, pages: [{ id: 'Connections', label: 'Retinue MCP' }] },
-    { label: 'Computer use', icon: MousePointer2, pages: [{ id: 'Computer', label: 'Computer' }] },
+    { label: 'Remote access', icon: Smartphone, page: 'Remote' },
+    { label: 'Machines', icon: Monitor, page: 'Machines' },
+    { label: 'Retinue Web', icon: Globe, page: 'Web' },
+    { label: 'Chat apps', icon: MessagesSquare, page: 'Channels' },
+    { label: 'Connectors', icon: Cable, page: 'Connectors' },
+    { label: 'Retinue MCP', icon: Plug, page: 'Connections' },
+    { label: 'Computer use', icon: MousePointer2, page: 'Computer' },
   ] },
   { label: 'Privacy & security', tabs: [
-    { label: 'Approvals', icon: ShieldCheck, pages: [{ id: 'Approvals', label: 'Approvals' }] },
-    { label: 'Vault', icon: LockKeyhole, pages: [{ id: 'Vault', label: 'Vault' }] },
-    { label: 'Secrets', icon: KeyRound, pages: [{ id: 'Secrets', label: 'Secrets' }] },
-    { label: 'Telemetry', icon: Activity, experimental: true, pages: [{ id: 'Telemetry', label: 'Telemetry' }] },
+    { label: 'Approvals', icon: ShieldCheck, page: 'Approvals' },
+    { label: 'Vault', icon: LockKeyhole, page: 'Vault' },
+    { label: 'Secrets', icon: KeyRound, page: 'Secrets' },
+    { label: 'Telemetry', icon: Activity, experimental: true, page: 'Telemetry' },
   ] },
   { label: 'System', tabs: [
-    { label: 'Updates', icon: RefreshCw, pages: [{ id: 'Updates', label: 'Updates' }] },
-    { label: 'Backup', icon: ArchiveRestore, pages: [{ id: 'Backup', label: 'Backup' }] },
-    { label: 'Health check', icon: HeartPulse, pages: [{ id: 'Health', label: 'Health check' }] },
-    { label: 'About', icon: Info, pages: [{ id: 'About', label: 'About' }] },
+    { label: 'Updates', icon: RefreshCw, page: 'Updates' },
+    { label: 'Backup', icon: ArchiveRestore, page: 'Backup' },
+    { label: 'Health check', icon: HeartPulse, page: 'Health' },
+    { label: 'About', icon: Info, page: 'About' },
   ] },
 ]
 const TABS = NAV.flatMap((group) => group.tabs)
-/** Always on as providers; one installed copy can still be turned off. */
-const MAIN_PROVIDERS = ['claude', 'codex', 'opencode']
-const tabOf = (page: SettingsPageId) => TABS.find((tab) => tab.pages.some((item) => item.id === page)) ?? TABS[0]!
+const tabOf = (page: SettingsPageId) => TABS.find((tab) => tab.page === page) ?? TABS[0]!
+/** Pages whose rows show stored settings: with none to show, they say so instead of showing defaults as if they were the owner's. */
+const STORED_PAGES: readonly SettingsPageId[] = ['General', 'Chat', 'Companion', 'Keyboard', 'Speech', 'Agents', 'Approvals', 'Memory']
 
 type SpeechModelRow = { id: string; label: string; description: string; language: string; streaming: boolean; recommended: boolean; sizeBytes: number }
 const PREVIEW_SPEECH_MODELS: SpeechModelRow[] = [
@@ -134,10 +122,8 @@ const PREVIEW_SPEECH_MODELS: SpeechModelRow[] = [
 ]
 const EMPTY_RUNTIMES: Runtime[] = []
 
-export function providerDisplayName(provider: string | undefined) {
-  return providerBrand(provider ?? '').name || labelize(provider, 'Coding agent')
-}
-
+const HOTKEY_TAKEN = 'Ctrl+Alt+B is used by another app. The companion shortcut is off.'
+const NOT_SAVED = 'Could not save. Try again.'
 
 const STALE_DISCARD_SETTING = 'queue.staleDiscard.enabled'
 const STALE_HOURS_SETTING = 'queue.staleDiscard.afterHours'
@@ -209,8 +195,9 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
   const noun = useEntityNoun()
   const nouns = useEntityNoun({ plural: true })
   const Nouns = useEntityNoun({ plural: true, capital: true })
-  const [page, setPage] = useState<SettingsPageId>(focusUpdates ? 'Updates' : initialPage)
-  useEffect(() => { setPage(focusUpdates ? 'Updates' : initialPage) }, [initialPage, focusUpdates])
+  const firstPage = focusUpdates ? 'Updates' : initialPage
+  const [page, setPage] = useState<SettingsPageId>(canonicalSettingsPage(firstPage))
+  useEffect(() => { setPage(canonicalSettingsPage(firstPage)) }, [firstPage])
   const [busyMode, setBusyMode] = useState<'steer' | 'queue'>('steer')
   // 14 December 2026: stale queued messages are discarded (on, 24 hours); settled chats can be deleted after a while (off).
   const [staleDiscard, setStaleDiscard] = useState(true)
@@ -223,8 +210,9 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
   // content flicker. The three reads below are started together rather than one
   // after another, so one open is one wait.
   const [loading, setLoading] = useState(true)
-  const [saving, setSaving] = useState(false)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [profiles, setProfiles] = useState<Record<string, unknown>[]>([])
+  const [profilesFailed, setProfilesFailed] = useState(false)
   const [policy, setPolicy] = useState<PermissionsPolicy | null>(null)
   const [policyError, setPolicyError] = useState<string | null>(null)
   const [companionVisible, setCompanionVisible] = useState(false)
@@ -256,15 +244,9 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
   const [autostartLoaded, setAutostartLoaded] = useState(false)
   const [editorExecutable, setEditorExecutable] = useState('')
   const [editorArgs, setEditorArgs] = useState('[]')
-  const [profileName, setProfileName] = useState('')
-  const [profileProvider, setProfileProvider] = useState('codex')
-  const [profileProtocol, setProfileProtocol] = useState('codex_app_server')
-  const [profilePath, setProfilePath] = useState('')
-  const [profileArgs, setProfileArgs] = useState('[]')
-  const [launcherFormOpen, setLauncherFormOpen] = useState(false)
-  const [profileDeleteTarget, setProfileDeleteTarget] = useState<{ id: string; name: string } | null>(null)
-  const [formError, setFormError] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
+  /** What went wrong with one row, said beside that row. */
+  const [problems, setProblems] = useState<{ autostart?: string; hotkey?: string; editor?: string; mode?: string; engine?: string; speech?: string }>({})
+  const problem = useCallback((change: typeof problems) => setProblems((current) => ({ ...current, ...change })), [])
   const [defaultMode, setDefaultMode] = useState<ApprovalMode>('ask')
   const [confirmFullDefault, setConfirmFullDefault] = useState(false)
   const [readSignIns, setReadSignIns] = useState(false)
@@ -274,7 +256,6 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
   const [contextFirst, setContextFirst] = useState(false)
   const [sendShortcut, setSendShortcut] = useState<SendShortcut>('enter')
   const [bindings, setBindings] = useState<ShortcutBindings>({})
-  const [openRuntimes, setOpenRuntimes] = useState<Record<string, boolean>>(() => initialModelRuntime ? { [initialModelRuntime]: true } : {})
   const [speechModels, setSpeechModels] = useState<SpeechModelRow[] | null>(null)
   const [speechLoadError, setSpeechLoadError] = useState<string | null>(null)
   const speechLoadRequest = useRef(0)
@@ -285,7 +266,6 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
   const load = useCallback(async () => {
     if (!inDesktop) { setLoading(false); return }
     setLoading(true)
-    setFormError(null)
     // Started together, awaited in the order the values are applied. Before
     // 2026-11-01 these were three waits in a row (settings + profiles, then the
     // native hotkey probe, then the permission policy), so the skeleton stayed up
@@ -302,6 +282,8 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
         rpc('runtime.profile.list').catch((reason) => ({ loadError: messageOf(reason) })),
       ])
       const preferences = recordFrom(settingsResult)
+      const readFailed = 'loadError' in preferences
+      setLoadFailed(readFailed)
       const settings = recordFrom(preferences.settings ?? preferences)
       setBusyMode(settings['composer.busySendMode'] === 'queue' ? 'queue' : 'steer')
       setStaleDiscard(settings[STALE_DISCARD_SETTING] !== false)
@@ -325,13 +307,13 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
       setFocusMode(focusModeFromSettings(settings))
       if (settings['companion.startPosition'] === 'last') setStartPosition('last')
       if (typeof settings['companion.hotkey'] === 'boolean') setCompanionHotkey(settings['companion.hotkey'])
-      if (settings['companion.hotkey'] !== false) {
+      if (!readFailed && settings['companion.hotkey'] !== false) {
         const hotkey = await hotkeyRead
         if (hotkey.registered !== null) {
           setCompanionHotkey(hotkey.registered)
           if (!hotkey.registered) {
             await rpc('settings.set', { key: 'companion.hotkey', value: false }).catch(() => undefined)
-            setFormError('Ctrl+Alt+B is used by another app. The companion shortcut is off.')
+            problem({ hotkey: HOTKEY_TAKEN })
           }
         }
       }
@@ -351,7 +333,9 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
       if (typeof settings.editorExecutable === 'string') setEditorExecutable(settings.editorExecutable)
       if (Array.isArray(settings.editorArgs) && settings.editorArgs.every((argument) => typeof argument === 'string')) setEditorArgs(JSON.stringify(settings.editorArgs))
       if (settings['permissions.default_mode'] === 'ask' || settings['permissions.default_mode'] === 'auto') setDefaultMode(settings['permissions.default_mode'])
-      setProfiles(listFrom(profileResult))
+      const profilesRead = recordFrom(profileResult)
+      setProfilesFailed('loadError' in profilesRead)
+      setProfiles('loadError' in profilesRead ? [] : listFrom(profileResult))
       const policy = await policyRead
       if (policy.next) {
         setPolicy(policy.next)
@@ -366,7 +350,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
       setMonitors(available)
       setCompanionMonitorValue(current)
     }).catch(() => { setMonitors([]); setCompanionMonitorValue(null) })
-  }, [])
+  }, [problem])
 
   useEffect(() => { void load() }, [load])
 
@@ -399,8 +383,8 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
 
   useEffect(() => {
     if (!inDesktop) return
-    void autostartEnabled().then((enabled) => { setStartWithWindows(enabled); setAutostartLoaded(true) }).catch((reason) => { setAutostartLoaded(true); setFormError(messageOf(reason)) })
-  }, [])
+    void autostartEnabled().then((enabled) => { setStartWithWindows(enabled); setAutostartLoaded(true) }).catch((reason) => { setAutostartLoaded(true); problem({ autostart: messageOf(reason) }) })
+  }, [problem])
 
   const loadSpeech = useCallback(async () => {
     const request = ++speechLoadRequest.current
@@ -450,6 +434,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
 
   const downloadModel = async (modelId: string) => {
     setSpeechBusy(modelId)
+    problem({ speech: undefined })
     setSpeechProgress((current) => ({ ...current, [modelId]: 0 }))
     let unlisten: (() => void) | undefined
     try {
@@ -461,9 +446,9 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
       const firstReady = !Object.values(speechReady).some(Boolean)
       setSpeechReady((current) => ({ ...current, [modelId]: true }))
       // The first model you download becomes the one dictation uses.
-      if (firstReady) { const failure = await saveSetting('speech.model', modelId); if (!failure) onSpeechModelChange?.(modelId) }
-      setNotice('Speech model ready for dictation.')
-    } catch (reason) { setFormError(messageOf(reason)) }
+      if (firstReady) await put('speech.model', modelId, onSpeechModelChange)
+      toast('Speech model ready for dictation', { tone: 'success' })
+    } catch (reason) { problem({ speech: messageOf(reason) }) }
     finally {
       unlisten?.()
       setSpeechBusy(null)
@@ -479,105 +464,62 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
     return () => cancelAnimationFrame(frame)
   }, [focusUpdates, loading, page])
 
-  const guarded = async (action: () => Promise<void>) => {
-    setSaving(true)
-    setFormError(null)
-    try { await action() }
-    catch (reason) { const message = messageOf(reason); setFormError(message); return message }
-    finally { setSaving(false) }
-    return null
+  const loadLaunchers = async () => {
+    try { setProfiles(listFrom(await rpc('runtime.profile.list'))); setProfilesFailed(false) } catch { setProfilesFailed(true) }
   }
-
-  const setCompanion = (visible: boolean) => guarded(async () => { await setCompanionVisibility(visible) })
-  const saveSetting = (key: string, value: unknown) => guarded(async () => { await rpc('settings.set', { key, value }) })
-  /** Settings › Coding agents: turn a coding agent off (owner, 9 November 2026). The provider id when it is the only copy, so the daemon skips probing it at startup; else this copy's id. */
+  // Each row saves for itself (22 December 2026): the control shows the choice at once and takes it back with a line beside
+  // it when the save fails, so one slow save never locks the page.
+  const put = async <T,>(key: string, value: T, apply?: (value: T) => void) => { await rpc('settings.set', { key, value }); apply?.(value) }
   const [disabledRuntimes, setDisabledRuntimes] = useState<string[]>([])
   const [steerGates, setSteerGates] = useState({ claude: true, opencode: true })
-  /** An optional coding agent switched off in Providers, with nobody on it: the Agents list leaves it out (owner, 22 November 2026). */
-  const providerOff = (runtime: Runtime) => !!runtime.provider && !MAIN_PROVIDERS.includes(runtime.provider) && disabledRuntimes.includes(runtime.provider) && !agents.some((agent) => !agent.parentAgentId && agent.runtimeId === runtime.id)
-  const runtimeOff = (runtime: Runtime) => disabledRuntimes.includes(runtime.id) || (!!runtime.provider && disabledRuntimes.includes(runtime.provider)) || runtime.status === 'disabled'
-  const setRuntimeOff = (runtime: Runtime, off: boolean) => {
-    const only = runtimes.filter((item) => item.provider === runtime.provider).length <= 1
-    const key = only && runtime.provider && !MAIN_PROVIDERS.includes(runtime.provider) ? runtime.provider : runtime.id
-    const next = off ? [...new Set([...disabledRuntimes, key])] : disabledRuntimes.filter((item) => item !== runtime.id && item !== runtime.provider)
-    setDisabledRuntimes(next)
-    void saveSetting('runtimes.disabled', next)
-  }
   const applySpeechEngine = async (engine: DictationEngineChoice, consent: boolean) => {
-    const failure = await guarded(async () => {
+    const before = speechEngine
+    setSpeechEngine(engine); problem({ engine: undefined })
+    try {
       if (consent !== cloudConsent) {
-        await rpc('settings.set', { key: 'speech.cloud.consent', value: consent })
-        await rpc('settings.set', { key: 'speech.cloud.consentAt', value: consent ? new Date().toISOString() : null })
+        await put('speech.cloud.consent', consent)
+        await put('speech.cloud.consentAt', consent ? new Date().toISOString() : null)
       }
-      await rpc('settings.set', { key: 'speech.engine', value: engine })
-    })
-    if (failure) return
-    setSpeechEngine(engine)
-    setCloudConsent(consent)
-    setDictationEnginePrefs({ engine, consent })
+      await put('speech.engine', engine)
+      setCloudConsent(consent)
+      setDictationEnginePrefs({ engine, consent })
+    } catch { setSpeechEngine(before); problem({ engine: NOT_SAVED }) }
   }
   const chooseSpeechEngine = (engine: DictationEngineChoice) => {
     if (engine === 'local' || cloudConsent) { void applySpeechEngine(engine, cloudConsent); return }
     setConsentFor(engine)
   }
-  const setStartPositionChoice = (value: string) => {
-    if (value !== 'launch' && value !== 'last') return
-    void saveSetting('companion.startPosition', value).then((failure) => { if (!failure) setStartPosition(value) })
-  }
+  /** The switch waits for the system's answer: another app may hold the keys. */
   const setHotkey = async (enabled: boolean) => {
-    setNotice(null)
-    const failure = await guarded(async () => {
+    problem({ hotkey: undefined })
+    try {
       await invokeNative('set_companion_hotkey', { enabled })
-      await rpc('settings.set', { key: 'companion.hotkey', value: enabled })
-      setCompanionHotkey(enabled)
-    })
-    if (failure) {
+      await put('companion.hotkey', enabled, setCompanionHotkey)
+    } catch (reason) {
+      const failure = messageOf(reason)
       try { setCompanionHotkey(await invokeNative<boolean>('companion_hotkey_registered')) } catch { setCompanionHotkey(false) }
-      setFormError(enabled && failure.includes('already in use')
-        ? 'Ctrl+Alt+B is used by another app. The companion shortcut is off.'
-        : failure)
+      problem({ hotkey: enabled && failure.includes('already in use') ? HOTKEY_TAKEN : failure })
     }
   }
-  const updateCloseToTray = (enabled: boolean) => guarded(async () => { await setCloseToTray(enabled); setCloseToTrayValue(enabled) })
-  const updateAutostart = (enabled: boolean) => guarded(async () => {
+  const updateAutostart = async (enabled: boolean) => {
+    problem({ autostart: undefined })
     await setAutostartEnabled(enabled)
-    setStartWithWindows(await autostartEnabled())
-  })
-  const setNotifications = (enabled: boolean) => guarded(async () => {
-    await rpc('settings.set', { key: 'notifications.enabled', value: enabled })
-    setNotificationsEnabled(enabled)
-    try { await emitNative('retinue-notifications-enabled-changed', enabled) } catch { /* The main window refreshes the saved preference on reconnect. */ }
-  })
-  const updateCompanionMonitor = (monitorName: string) => guarded(async () => {
-    await setCompanionMonitor(monitorName)
-    setCompanionMonitorValue(monitorName)
-    setNotice(`Companion moved to ${monitorName}.`)
-  })
-
-  const setSounds = async (enabled: boolean) => {
-    setSoundsEnabled(enabled)
-    const failure = await guarded(async () => {
-      await saveSoundsEnabled(enabled)
-      setNotice(enabled ? 'Companion sounds enabled.' : 'Companion sounds muted.')
-    })
-    if (failure) { setSoundsEnabled(!enabled); onError(failure) }
+    const now = await autostartEnabled()
+    setStartWithWindows(now)
+    return now === enabled
   }
-
-  const setFocus = async (enabled: boolean) => {
-    setFocusMode(enabled)
-    const failure = await guarded(async () => {
-      await saveFocusMode(enabled)
-      setNotice(enabled ? 'Focus mode on. Completion peeks are quiet.' : 'Focus mode off.')
-    })
-    if (failure) { setFocusMode(!enabled); onError(failure) }
-  }
-
-  const resetCompanionPosition = () => guarded(async () => {
-    const monitor = await currentCompanionMonitor()
-    await clearCompanionPosition(monitor)
-    if (startPosition !== 'last' && monitor) await setCompanionMonitor(monitor)
-    setNotice('Companion position reset.')
+  const setNotifications = (enabled: boolean) => put('notifications.enabled', enabled, (next) => {
+    setNotificationsEnabled(next)
+    void Promise.resolve(emitNative('retinue-notifications-enabled-changed', next)).catch(() => undefined) // The main window refreshes the saved preference on reconnect.
   })
+  const resetCompanionPosition = async () => {
+    try {
+      const monitor = await currentCompanionMonitor()
+      await clearCompanionPosition(monitor)
+      if (startPosition !== 'last' && monitor) await setCompanionMonitor(monitor)
+      toast('Companion position reset')
+    } catch (reason) { toast(messageOf(reason), { tone: 'danger' }) }
+  }
 
   // The slider moves the shown value freely; the daemon setting is written once
   // on release, and the companion (which owns the audio) applies it and plays one cue.
@@ -603,77 +545,93 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
     if (value !== mode) return
     if (mode === 'bypass' && !confirmed) { setConfirmFullDefault(true); return }
     setConfirmFullDefault(false)
-    const failure = await guarded(async () => {
-      await rpc('settings.set', { key: 'permissions.default_mode', value: mode, ...(mode === 'bypass' ? { confirm: true } : {}) })
-      setDefaultMode(mode)
-      setNotice(mode === 'auto' ? `${Nouns} without their own setting now auto-approve low-risk actions.` : mode === 'accept_edits' ? `${Nouns} without their own setting now accept file edits and ask about commands.` : mode === 'bypass' ? `${Nouns} without their own setting now have Full access.` : `${Nouns} without their own setting now ask first.`)
-      onError(null)
-    })
-    if (failure) onError(failure)
+    const before = defaultMode
+    setDefaultMode(mode); problem({ mode: undefined })
+    try { await rpc('settings.set', { key: 'permissions.default_mode', value: mode, ...(mode === 'bypass' ? { confirm: true } : {}) }) }
+    catch (reason) { setDefaultMode(before); problem({ mode: messageOf(reason) }) }
   }
 
+  const [editorBusy, setEditorBusy] = useState(false)
   const saveEditor = async (event: FormEvent) => {
     event.preventDefault()
     let args: unknown
-    try { args = JSON.parse(editorArgs) } catch { setFormError('Editor arguments must be a JSON array of strings.'); return }
-    if (!Array.isArray(args) || !args.every((argument) => typeof argument === 'string')) { setFormError('Editor arguments must be a JSON array of strings.'); return }
-    const failure = await guarded(async () => {
-      await rpc('settings.set', { key: 'editorExecutable', value: editorExecutable.trim() })
-      await rpc('settings.set', { key: 'editorArgs', value: args })
-      setNotice('Editor saved.')
-      onError(null)
-    })
-    if (failure) onError(failure)
-  }
-
-  const saveProfile = async (event: FormEvent) => {
-    event.preventDefault()
-    let args: unknown
-    try { args = JSON.parse(profileArgs) } catch { setFormError('Fixed arguments must be a valid JSON array of strings.'); return }
-    if (!Array.isArray(args) || !args.every((arg) => typeof arg === 'string')) { setFormError('Fixed arguments must be a valid JSON array of strings.'); return }
-    const failure = await guarded(async () => {
-      await rpc('runtime.profile.save', { profile: { name: profileName, provider: profileProvider, protocolFamily: profileProtocol, executablePath: profilePath, args, workingDirectoryPolicy: 'per_session' } })
-      setProfileName('')
-      setProfilePath('')
-      setProfileArgs('[]')
-      setLauncherFormOpen(false)
-      setNotice('Launcher saved.')
-      onError(null)
-      await load()
-    })
-    if (failure) onError(failure)
-  }
-
-  const deleteProfile = async (profileId: string) => {
-    await rpc('runtime.profile.delete', { profileId })
-    setNotice('Launcher removed.')
-    await load()
+    try { args = JSON.parse(editorArgs) } catch { args = null }
+    if (!Array.isArray(args) || !args.every((argument) => typeof argument === 'string')) { problem({ editor: 'Editor arguments must be a JSON array of strings.' }); return }
+    setEditorBusy(true); problem({ editor: undefined })
+    try {
+      await put('editorExecutable', editorExecutable.trim())
+      await put('editorArgs', args)
+      toast('Editor saved')
+    } catch (reason) { problem({ editor: messageOf(reason) }) } finally { setEditorBusy(false) }
   }
 
   const runtimes = snapshot?.runtimes ?? EMPTY_RUNTIMES
   const agents = (snapshot?.agents ?? []).filter((agent) => !agent.archived)
-  const orphanAgents = agents.filter((agent) => !agent.parentAgentId && !runtimes.some((runtime) => runtime.id === agent.runtimeId))
   const modeFor = (agent: Agent) => policy?.perAgent.find((row) => row.agentId === agent.id)?.effectiveMode ?? effectiveApprovalMode(agent) ?? defaultMode
-  const switchPage = (next: SettingsPageId) => { setPage(next); setFormError(null); setNotice(null) }
+  const content = useRef<HTMLDivElement>(null)
+  /** Where the owner was when a link inside a page took them to another one: coming back lands there again. */
+  const left = useRef<{ page: SettingsPageId; top: number } | null>(null)
+  const switchPage = (next: SettingsPageId, from: 'nav' | 'link' = 'nav') => {
+    const target = canonicalSettingsPage(next)
+    if (from === 'link' && content.current) left.current = { page, top: content.current.scrollTop }
+    setPage(target)
+    // The page is what was asked for, so the keyboard goes there; the title before it names it.
+    window.setTimeout(() => content.current?.focus({ preventScroll: true }), 0)
+  }
+  // Before paint, so a new page is never seen part-way down.
+  useLayoutEffect(() => {
+    if (!content.current) return
+    const back = left.current?.page === page ? left.current.top : 0
+    if (left.current?.page === page) left.current = null
+    content.current.scrollTop = back
+  }, [page])
+
   const [settingsQuery, setSettingsQuery] = useState('')
-  const searchResults = searchSettings(settingsQuery)
+  const [activeResult, setActiveResult] = useState(0)
+  const resultsId = useId()
+  const searchResults = useMemo(() => searchSettings(settingsQuery, platform.companion ? undefined : SETTINGS_INDEX.filter((entry) => entry.page !== 'Companion')), [settingsQuery, platform.companion])
   const openSearchResult = (entry: SettingsIndexEntry) => {
     switchPage(entry.page as SettingsPageId)
-    setSettingsQuery('')
-    flashGroup(entry.group)
+    setSettingsQuery(''); setActiveResult(0)
+    reveal(entry)
+  }
+  const onSearchKey = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (!settingsQuery) return
+    const move = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setSettingsQuery(''); setActiveResult(0) }
+    else if (move && searchResults.length) { event.preventDefault(); setActiveResult((activeResult + move + searchResults.length) % searchResults.length) }
+    else if (event.key === 'Enter' && searchResults[activeResult]) { event.preventDefault(); openSearchResult(searchResults[activeResult]) }
   }
 
-  const flashGroup = (group: string) => {
-    window.setTimeout(() => {
-      const heading = [...document.querySelectorAll('.settings-content .settings-group-head h3')].find((node) => node.textContent === group)
-      const section = heading?.closest('.settings-group')
-      if (!section) return
-      section.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
-      section.classList.add('settings-flash')
-      window.setTimeout(() => section.classList.remove('settings-flash'), 1400)
-    }, 80)
+  const revealTimer = useRef(0)
+  useEffect(() => () => window.clearTimeout(revealTimer.current), [])
+  const flash = (node: Element) => {
+    node.scrollIntoView?.({ block: node.matches('.settings-group') ? 'start' : 'center', behavior: scrollMotion() })
+    node.classList.add('settings-flash')
+    window.setTimeout(() => node.classList.remove('settings-flash'), 1400)
   }
-  useEffect(() => { if (initialGroup && !loading) flashGroup(initialGroup) }, [initialGroup, loading])
+  const groupNamed = (group: string) => [...(content.current?.querySelectorAll('.settings-group-head h3') ?? [])].find((node) => node.textContent === group)?.closest('.settings-group') ?? null
+  /** Go to one row: open what it sits in, wait for a page that is still loading, and settle for its group when it is not showing. */
+  const reveal = (entry: Pick<SettingsIndexEntry, 'group' | 'key' | 'within'>, tries = 0) => {
+    window.clearTimeout(revealTimer.current)
+    revealTimer.current = window.setTimeout(() => {
+      const root = content.current
+      if (!root) return
+      const named = (key: string) => root.querySelector<HTMLElement>(`[data-setting="${key}"]`)
+      const row = named(entry.key)
+      const holder = entry.within ? named(entry.within) : null
+      if (!row) {
+        const closed = holder?.querySelector<HTMLElement>('.settings-fold-head[aria-expanded="false"], .runtime-entry-head[aria-expanded="false"]')
+        closed?.click()
+        if (tries < (closed || !root.querySelector('.settings-group') ? 30 : 3)) { reveal(entry, tries + 1); return }
+      }
+      const target = row ?? holder ?? groupNamed(entry.group)
+      if (!target) return
+      flash(target)
+      if (row) row.querySelector<HTMLElement>('button:not(:disabled):not(.settings-row-more), input:not(:disabled):not([type="file"]), textarea')?.focus({ preventScroll: true })
+    }, tries ? 60 : 80)
+  }
+  useEffect(() => { if (!initialGroup || loading) return; const timer = window.setTimeout(() => { const group = groupNamed(initialGroup); if (group) flash(group) }, 80); return () => window.clearTimeout(timer) }, [initialGroup, loading])
   useEffect(() => {
     if (!initialModelRuntime || loading || page !== 'Agents') return
     const frame = requestAnimationFrame(() => {
@@ -685,102 +643,87 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
     return () => cancelAnimationFrame(frame)
   }, [initialModelRuntime, loading, page])
   const tab = tabOf(page)
-  const pageSwitch = (label: string, checked: boolean, key: string, apply: (next: boolean) => void) => <button type="button" className={`toggle ${checked ? 'on' : ''}`} role="switch" aria-label={label} aria-checked={checked} disabled={saving} onClick={() => { const next = !checked; void saveSetting(key, next).then((failure) => { if (!failure) apply(next) }) }}><i /></button>
   const featureRow = (name: ExperimentName) => {
     const feature = EXPERIMENTS.find((item) => item.name === name)!
-    return <SettingsRow key={name} label={feature.label} hint={feature.help()}>{pageSwitch(feature.label, experiments[name], `experimental.${name}`, (next) => onExperimentChange?.(name, next))}</SettingsRow>
+    return <SettingsRow key={name} settingKey={`experimental.${name}` as SettingKey} label={feature.label} hint={feature.help()}><RowSwitch checked={experiments[name]} onSave={(next) => put(`experimental.${name}`, next, (on) => onExperimentChange?.(name, on))} /></SettingsRow>
   }
+  const unread = loadFailed && STORED_PAGES.includes(page)
+  const ready = !loading && !unread
+  const problemLine = (text: string | undefined) => text ? <span className="settings-row-problem" role="alert">{text}</span> : undefined
 
   return <div className="sheet-backdrop settings-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) close() }}>
     <section ref={dialogRef} className={`settings-sheet${!loading && hasSettingsHero(page, !!activeThemePackId) ? ' has-hero' : ''}`} role="dialog" aria-modal="true" aria-label="Settings" tabIndex={-1}>
       <IconRegion value="nav"><header className="settings-page-head">
         <h2 id="settings-title">{tab.label}{tab.experimental && <ExperimentalTag />}</h2>
         <button type="button" className="icon-button" data-dialog-initial-focus aria-label="Close settings" onClick={close}><X size={17} aria-hidden="true" /></button>
-        {tab.pages.length > 1 && <div className="blob-tabs settings-subtabs" role="tablist" aria-label={tab.label}>{tab.pages.map((item) => <button type="button" role="tab" key={item.id} aria-selected={page === item.id} onClick={() => switchPage(item.id)}>{item.label}</button>)}</div>}
       </header>
       <nav className="settings-nav" aria-label="Settings pages">
         <div className="settings-nav-title" aria-hidden="true">Settings</div>
-        <label className="settings-search"><Search size={14} aria-hidden="true" /><input type="search" aria-label="Search settings" placeholder="Search settings" value={settingsQuery} onChange={(event) => setSettingsQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape' && settingsQuery) { event.preventDefault(); event.stopPropagation(); setSettingsQuery('') } else if (event.key === 'Enter' && searchResults[0]) { event.preventDefault(); openSearchResult(searchResults[0]) } }} /></label>
-        {settingsQuery.trim() ? <div className="settings-search-results" role="listbox" aria-label="Settings search results">
-          {searchResults.map((entry) => <button type="button" role="option" aria-selected="false" key={entry.page + entry.group + entry.label} onClick={() => openSearchResult(entry)}><span>{entry.label}</span><small>{tabOf(entry.page as SettingsPageId).label} · {entry.group}</small></button>)}
-          {!searchResults.length && <p className="settings-search-empty">No settings match.</p>}
-        </div> : NAV.map((group) => <div className="settings-nav-group" key={group.label}>
+        <label className="settings-search"><Search size={14} aria-hidden="true" /><input type="search" role="combobox" aria-expanded={!!settingsQuery.trim()} aria-autocomplete="list" aria-controls={resultsId} aria-activedescendant={settingsQuery.trim() && searchResults[activeResult] ? `${resultsId}-${activeResult}` : undefined} aria-label="Search settings" placeholder="Search settings" value={settingsQuery} onChange={(event) => { setSettingsQuery(event.target.value); setActiveResult(0) }} onKeyDown={onSearchKey} /></label>
+        {settingsQuery.trim() ? <>
+          <div className="settings-search-results" id={resultsId} role="listbox" aria-label="Settings search results">
+            {searchResults.map((entry, index) => <button type="button" role="option" id={`${resultsId}-${index}`} tabIndex={-1} aria-selected={index === activeResult} key={entry.key} onMouseMove={() => setActiveResult(index)} onClick={() => openSearchResult(entry)}><span>{matchedParts(entry.label, settingsQuery).map((part, at) => part.hit ? <b key={at}>{part.text}</b> : part.text)}</span><small>{tabOf(canonicalSettingsPage(entry.page) as SettingsPageId).label} · {entry.group}</small></button>)}
+          </div>
+          {!searchResults.length && <div className="settings-search-empty" role="status"><p>No setting called “{settingsQuery.trim()}”.</p><Button size="s" onClick={() => setSettingsQuery('')}>Clear search</Button></div>}
+        </> : NAV.map((group) => <div className="settings-nav-group" key={group.label}>
           <span className="settings-nav-label">{group.label}</span>
-          {group.tabs.filter((item) => platform.companion || item.label !== 'Companion').map((item) => <button type="button" className={tab === item ? 'selected' : ''} key={item.label} aria-current={tab === item ? 'page' : undefined} onClick={() => switchPage(item.pages[0]!.id)}><item.icon size={15} aria-hidden="true" />{item.label}{item.experimental && <ExperimentalTag />}</button>)}
+          {group.tabs.filter((item) => platform.companion || item.page !== 'Companion').map((item) => <button type="button" className={tab === item ? 'selected' : ''} key={item.page} aria-current={tab === item ? 'page' : undefined} onClick={() => switchPage(item.page)}><item.icon size={15} aria-hidden="true" />{item.label}{item.experimental && <ExperimentalTag />}</button>)}
         </div>)}
       </nav></IconRegion>
-        <div className="settings-content" data-settings-page={page} onScroll={(event) => event.currentTarget.closest('.settings-sheet')?.toggleAttribute('data-scrolled', event.currentTarget.scrollTop > 2)}>
-          {formError && <div className="settings-banner error" role="alert"><ShieldAlert size={15} /><span>{formError}</span></div>}
-          {notice && <div className="settings-banner" role="status"><Check size={14} /><span>{notice}</span></div>}
+        <div ref={content} className="settings-content" data-settings-page={page} role="region" aria-labelledby="settings-title" tabIndex={-1} onScroll={(event) => event.currentTarget.closest('.settings-sheet')?.toggleAttribute('data-scrolled', event.currentTarget.scrollTop > 2)}>
           {loading && <SettingsSkeleton />}
           {!loading && <SettingsPageBanner page={page} icon={tab.icon} themeActive={!!activeThemePackId} />}
 
-          {!loading && page === 'General' && <>
+          {!loading && unread && <LoadError title="Your settings did not load" detail="Nothing has changed. Retinue could not read them just now." onRetry={() => void load()} />}
+
+          {ready && page === 'General' && <>
             <ProfileSettings />
             {(platform.autostart || platform.tray) && <SettingsGroup title="Startup">
-              {platform.autostart && <SettingsRow label={startAtLoginLabel(platform.os)}>
-                <button type="button" className={`toggle ${startWithWindows ? 'on' : ''}`} role="switch" aria-label={startAtLoginLabel(platform.os)} aria-checked={startWithWindows} onClick={() => void updateAutostart(!startWithWindows)} disabled={saving || !autostartLoaded}><i /></button>
-              </SettingsRow>}
-              {platform.tray && <SettingsRow label="Close to tray" hint="Closing the window keeps Retinue running in the tray.">
-                <button type="button" className={`toggle ${closeToTray ? 'on' : ''}`} role="switch" aria-label="Close to tray" aria-checked={closeToTray} onClick={() => void updateCloseToTray(!closeToTray)} disabled={saving}><i /></button>
-              </SettingsRow>}
+              {platform.autostart && <SettingsRow settingKey="window.startAtLogin" detail={problemLine(problems.autostart)}><RowSwitch checked={startWithWindows} disabled={!autostartLoaded} onSave={updateAutostart} /></SettingsRow>}
+              {platform.tray && <SettingsRow settingKey="closeToTray" hint="Closing the window keeps Retinue running in the tray."><RowSwitch checked={closeToTray} onSave={async (next) => { await setCloseToTray(next); setCloseToTrayValue(next) }} /></SettingsRow>}
             </SettingsGroup>}
             <SettingsGroup title="Notifications">
-              <SettingsRow label={`Notify when an ${noun} finishes or needs approval`}>
-                <button type="button" className={`toggle ${notificationsEnabled ? 'on' : ''}`} role="switch" aria-label={`Notify when an ${noun} finishes or needs approval`} aria-checked={notificationsEnabled} onClick={() => void setNotifications(!notificationsEnabled)} disabled={saving}><i /></button>
-              </SettingsRow>
+              <SettingsRow settingKey="notifications.enabled" label={`Notify when an ${noun} finishes or needs approval`}><RowSwitch checked={notificationsEnabled} onSave={setNotifications} /></SettingsRow>
               {featureRow('approvalBadge')}
             </SettingsGroup>
             <SettingsGroup title="Work">
-              <SettingsRow label={`${Nouns} working at once`} hint={`Across every ${noun}. Extra work waits its turn and says so.`}>
-                <Select ariaLabel={`${nouns} working at once`} variant="muted" value={String(botsAtOnce)} disabled={saving} onChange={(value) => { const next = Number(value); void saveSetting('concurrency.botsAtOnce', next).then((failure) => { if (!failure) setBotsAtOnce(next) }) }} options={Array.from({ length: 16 }, (_, index) => { const count = index + 1; return { value: String(count), label: String(count) } })} />
-              </SettingsRow>
-              <SettingsRow label={`Keep this computer awake while ${nouns} work`} hint={`Stops ${platform.os === 'windows' ? 'Windows' : 'the computer'} sleeping on its own. Closing the lid or choosing Sleep still works.`}>
-                <button type="button" className={`toggle ${keepAwake ? 'on' : ''}`} role="switch" aria-label={`Keep this computer awake while ${nouns} work`} aria-checked={keepAwake} disabled={saving} onClick={() => { const next = !keepAwake; void saveSetting('power.keepAwake', next).then((failure) => { if (!failure) setKeepAwake(next) }) }}><i /></button>
-              </SettingsRow>
+              <SettingsRow settingKey="concurrency.botsAtOnce" label={`${Nouns} working at once`} hint={`Across every ${noun}. Extra work waits its turn and says so.`}><RowSelect ariaLabel={`${nouns} working at once`} value={String(botsAtOnce)} onSave={(value) => put('concurrency.botsAtOnce', Number(value), setBotsAtOnce)} options={Array.from({ length: 16 }, (_, index) => ({ value: String(index + 1), label: String(index + 1) }))} /></SettingsRow>
+              <SettingsRow settingKey="power.keepAwake" label={`Keep this computer awake while ${nouns} work`} hint={`Stops ${platform.os === 'windows' ? 'Windows' : 'the computer'} sleeping on its own. Closing the lid or choosing Sleep still works.`}><RowSwitch checked={keepAwake} onSave={(next) => put('power.keepAwake', next, setKeepAwake)} /></SettingsRow>
               {featureRow('resumeAfterUsageLimits')}
               {featureRow('autoRetry')}
-              {experiments.autoRetry && <SettingsRow label="Longest retry delay" hint="Stop retrying a temporary failure when its delay would be longer than this.">
-                <Select ariaLabel="Longest retry delay" variant="muted" value={String(retryMaxWaitSecs)} disabled={saving} onChange={(value) => { const next = Number(value); void saveSetting('retry.maxWaitSecs', next).then((failure) => { if (!failure) setRetryMaxWaitSecs(next) }) }} options={[{ value: '0', label: 'Do not wait' }, { value: '3600', label: '1 hour' }, { value: '21600', label: '6 hours' }, { value: '86400', label: '24 hours' }]} />
-              </SettingsRow>}
+              {experiments.autoRetry && <SettingsRow settingKey="retry.maxWaitSecs" hint="Stop retrying a temporary failure when its delay would be longer than this."><RowSelect value={String(retryMaxWaitSecs)} onSave={(value) => put('retry.maxWaitSecs', Number(value), setRetryMaxWaitSecs)} options={[{ value: '0', label: 'Do not wait' }, { value: '3600', label: '1 hour' }, { value: '21600', label: '6 hours' }, { value: '86400', label: '24 hours' }]} /></SettingsRow>}
             </SettingsGroup>
             <SettingsGroup title="Usage">
-              <SettingsRow label="Usage bar" hint="Your coding agents' plan limits at the foot of the sidebar.">{pageSwitch('Usage bar', usageBarEnabled, 'experimental.usageBar', (next) => onUsageBarChange?.(next))}</SettingsRow>
-              <SettingsRow label="Usage tips" hint="A notice above the message box when a coding agent reports 75%, 90% or 100% of a limit.">{pageSwitch('Usage tips', usageTipsEnabled, 'experimental.usageTips', (next) => onUsageTipsChange?.(next))}</SettingsRow>
-              <SettingsRow label="Read sign-ins for usage" hint="Lets Retinue read Claude Code's and OpenCode's saved sign-ins and run Grok Build's and Antigravity's own usage commands. They're never stored, logged or copied. Codex reports its own, so it needs none.">{pageSwitch('Read sign-ins for usage', readSignIns, 'usage.readCliSignIns', setReadSignIns)}</SettingsRow>
+              <SettingsRow settingKey="experimental.usageBar" hint="Your coding agents' plan limits at the foot of the sidebar."><RowSwitch checked={usageBarEnabled} onSave={(next) => put('experimental.usageBar', next, onUsageBarChange)} /></SettingsRow>
+              <SettingsRow settingKey="experimental.usageTips" hint="A notice when a coding agent reports 75%, 90% or 100% of a limit."><RowSwitch checked={usageTipsEnabled} onSave={(next) => put('experimental.usageTips', next, onUsageTipsChange)} /></SettingsRow>
+              <SettingsRow settingKey="usage.readCliSignIns" hint="Reads the agents' saved sign-ins to show their limits. They're never stored, logged or copied. Applies to Claude Code and OpenCode, and runs Grok Build's and Antigravity's own usage commands. Codex reports its own, so it needs none."><RowSwitch checked={readSignIns} onSave={(next) => put('usage.readCliSignIns', next, setReadSignIns)} /></SettingsRow>
             </SettingsGroup>
             {platform.editor && <SettingsGroup title="Editor">
               <form className="settings-form" onSubmit={(event) => void saveEditor(event)}>
-                <label className="settings-field"><span>Editor executable</span><input className="text-input" aria-label="Editor executable" value={editorExecutable} onChange={(event) => setEditorExecutable(event.target.value)} placeholder="Notepad is used when this is empty" /></label>
-                <label className="settings-field"><span>Arguments <small>JSON array, {'{file}'} and {'{project}'} are replaced</small></span><input className="text-input mono" aria-label="Editor arguments" value={editorArgs} onChange={(event) => setEditorArgs(event.target.value)} spellCheck={false} /></label>
-                <div className="settings-form-actions"><button className="primary-button small" disabled={saving}>Save editor</button></div>
+                <label className="settings-field" data-setting="editorExecutable"><span>Editor executable</span><input className="text-input" aria-label="Editor executable" value={editorExecutable} onChange={(event) => setEditorExecutable(event.target.value)} placeholder="Notepad is used when this is empty" /></label>
+                <label className="settings-field" data-setting="editorArgs"><span>Arguments <small>JSON array, {'{file}'} and {'{project}'} are replaced</small></span><input className="text-input mono" aria-label="Editor arguments" value={editorArgs} onChange={(event) => setEditorArgs(event.target.value)} spellCheck={false} /></label>
+                {problemLine(problems.editor)}
+                <div className="settings-form-actions"><Button type="submit" busy={editorBusy}>Save editor</Button></div>
               </form>
             </SettingsGroup>}
           </>}
 
-          {!loading && page === 'Chat' && <>
-            <SettingsGroup title="What a bot reads first">
-              <SettingsRow label="Context before your message" hint="Sends the conversation's context and the bot's notes before your message instead of after it, so your words come last. Off uses the order Retinue has always used. It's off by default for one release while the two orders are compared.">{pageSwitch('Context before your message', contextFirst, 'prompts.contextFirst', setContextFirst)}</SettingsRow>
-            </SettingsGroup>
+          {ready && page === 'Chat' && <>
             <SettingsGroup title="Sending">
-              <SettingsRow label="Send a message with" hint={`${mainOppositeKeys(sendShortcut)} switches between steering and queueing for one message while an employee is working.`}>
-                <Select ariaLabel="Send a message with" variant="muted" value={sendShortcut} disabled={saving} onChange={(value) => { const next = normalizeSendShortcut(value); void saveSetting('composer.sendShortcut', next).then((failure) => { if (!failure) { setSendShortcut(next); onSendShortcutChange?.(next) } }) }} options={SEND_SHORTCUTS.map((item) => ({ value: item.value, label: item.label }))} />
-              </SettingsRow>
-              <SettingsRow label="When you send while an employee is working" hint="Steer reaches the running turn where the coding agent allows it. Queue waits for it to end.">
-                <Select ariaLabel="When you send while an employee is working" variant="muted" value={busyMode} disabled={saving} onChange={(value) => { const next = value === 'queue' ? 'queue' : 'steer'; void saveSetting('composer.busySendMode', next).then((failure) => { if (!failure) setBusyMode(next) }) }} options={[{ value: 'steer', label: 'Steer' }, { value: 'queue', label: 'Queue' }]} />
-              </SettingsRow>
-              <SettingsRow label="Discard queued messages that wait too long" hint={'A message still waiting to be sent after this long is removed, and the conversation says so. Messages you scheduled with "Send later" are never discarded.'}>{pageSwitch('Discard queued messages that wait too long', staleDiscard, STALE_DISCARD_SETTING, setStaleDiscard)}</SettingsRow>
-              {staleDiscard && <SettingsRow label="Discard them after">
-                <Select ariaLabel="Discard queued messages after" variant="muted" value={String(staleHours)} disabled={saving} onChange={(value) => { const next = Number(value); void saveSetting(STALE_HOURS_SETTING, next).then((failure) => { if (!failure) setStaleHours(next) }) }} options={durationOptions(STALE_CHOICES, staleHours)} />
-              </SettingsRow>}
-              <SettingsRow label="Steer a running Codex turn" hint="If the turn has ended, your message queues instead.">{pageSwitch('Steer a running Codex turn', steerGate, 'exec_gate.codex.steer', setSteerGate)}</SettingsRow>
-              <SettingsRow label="Steer a running Claude Code turn" hint="Claude reads the message at its next step.">{pageSwitch('Steer a running Claude Code turn', steerGates.claude, 'exec_gate.claude.steer', (next) => setSteerGates((current) => ({ ...current, claude: next })))}</SettingsRow>
-              <SettingsRow label="Steer a running OpenCode turn" hint="Needs OpenCode 2.2.7 or later. Older versions queue the message.">{pageSwitch('Steer a running OpenCode turn', steerGates.opencode, 'exec_gate.opencode.steer', (next) => setSteerGates((current) => ({ ...current, opencode: next })))}</SettingsRow>
+              <SettingsRow settingKey="composer.sendShortcut" hint={`${mainOppositeKeys(sendShortcut)} switches between steering and queueing for one message.`}><RowSelect value={sendShortcut} onSave={(value) => put('composer.sendShortcut', normalizeSendShortcut(value), (next) => { setSendShortcut(next); onSendShortcutChange?.(next) })} options={SEND_SHORTCUTS.map((item) => ({ value: item.value, label: item.label }))} /></SettingsRow>
+              <SettingsRow settingKey="composer.busySendMode" label={`When you send while an ${noun} is working`} hint="Steer reaches the running turn where the coding agent allows it. Queue waits for it to end."><RowSelect value={busyMode} onSave={(value) => put('composer.busySendMode', value === 'queue' ? 'queue' as const : 'steer' as const, setBusyMode)} options={[{ value: 'steer', label: 'Steer' }, { value: 'queue', label: 'Queue' }]} /></SettingsRow>
+              <SettingsRow settingKey={STALE_DISCARD_SETTING} hint={'A message still waiting after this long is removed, and the conversation says so. Messages you scheduled with "Send later" are never discarded.'}><RowSwitch checked={staleDiscard} onSave={(next) => put(STALE_DISCARD_SETTING, next, setStaleDiscard)} /></SettingsRow>
+              {staleDiscard && <SettingsRow settingKey={STALE_HOURS_SETTING}><RowSelect ariaLabel="Discard queued messages after" value={String(staleHours)} onSave={(value) => put(STALE_HOURS_SETTING, Number(value), setStaleHours)} options={durationOptions(STALE_CHOICES, staleHours)} /></SettingsRow>}
+            </SettingsGroup>
+            <SettingsGroup title="Steering">
+              <SettingsRow settingKey="exec_gate.codex.steer" hint="If the turn has ended, your message queues instead."><RowSwitch checked={steerGate} onSave={(next) => put('exec_gate.codex.steer', next, setSteerGate)} /></SettingsRow>
+              <SettingsRow settingKey="exec_gate.claude.steer" hint="Claude reads the message at its next step."><RowSwitch checked={steerGates.claude} onSave={(next) => put('exec_gate.claude.steer', next, (claude) => setSteerGates((current) => ({ ...current, claude })))} /></SettingsRow>
+              <SettingsRow settingKey="exec_gate.opencode.steer" hint="Needs OpenCode 2.2.7 or later. Older versions queue the message."><RowSwitch checked={steerGates.opencode} onSave={(next) => put('exec_gate.opencode.steer', next, (opencode) => setSteerGates((current) => ({ ...current, opencode })))} /></SettingsRow>
             </SettingsGroup>
             <SettingsGroup title="Conversations">
-              <SettingsRow label="Show follow-up suggestions" hint="Suggests a next message after a reply.">{pageSwitch('Show follow-up suggestions', followUpSuggestions, FOLLOW_UP_SETTING, setFollowUpSuggestions)}</SettingsRow>
-              <SettingsRow label="Show the model's thinking" hint="One quiet line under the work while a reply is being written. It stays on this computer; paired devices never get it.">{pageSwitch("Show the model's thinking", showThinking, SHOW_THINKING_SETTING, setShowThinking)}</SettingsRow>
-              <SettingsRow label="Agent activity" hint="What the coding agent did during a reply, as one line you can open.">{pageSwitch('Agent activity', activityDetails, 'experimental.activityDetails', (next) => onActivityDetailsChange?.(next))}</SettingsRow>
+              <SettingsRow settingKey={FOLLOW_UP_SETTING} hint="Suggests a next message after a reply."><RowSwitch checked={followUpSuggestions} onSave={(next) => put(FOLLOW_UP_SETTING, next, setFollowUpSuggestions)} /></SettingsRow>
+              <SettingsRow settingKey={SHOW_THINKING_SETTING} hint="One quiet line under the work while a reply is written. It stays on this computer; paired devices never get it."><RowSwitch checked={showThinking} onSave={(next) => put(SHOW_THINKING_SETTING, next, setShowThinking)} /></SettingsRow>
+              <SettingsRow settingKey="experimental.activityDetails" hint="What the coding agent did during a reply, as one line you can open."><RowSwitch checked={activityDetails} onSave={(next) => put('experimental.activityDetails', next, onActivityDetailsChange)} /></SettingsRow>
               {featureRow('messageActions')}
               {featureRow('changeReview')}
               {featureRow('autoTitles')}
@@ -788,70 +731,50 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
               {featureRow('undo')}
             </SettingsGroup>
             <SettingsGroup title="Settled chats">
-              <SettingsRow label="Delete settled chats after a while" hint="Deletes a chat for good once it has been settled this long: its messages, its notes and its place in the list. Working chats, chats waiting for you and your chat apps' conversation are never deleted. Off by default.">{pageSwitch('Delete settled chats after a while', autoDelete, AUTO_DELETE_SETTING, setAutoDelete)}</SettingsRow>
-              {autoDelete && <SettingsRow label="Delete them after">
-                <Select ariaLabel="Delete settled chats after" variant="muted" value={String(autoDeleteHours)} disabled={saving} onChange={(value) => { const next = Number(value); void saveSetting(AUTO_DELETE_HOURS_SETTING, next).then((failure) => { if (!failure) setAutoDeleteHours(next) }) }} options={durationOptions(AUTO_DELETE_CHOICES, autoDeleteHours)} />
-              </SettingsRow>}
+              <SettingsRow settingKey={AUTO_DELETE_SETTING} hint="Deletes a chat for good once it has been settled this long. Its messages, its notes and its place in the list go. Working chats, chats waiting for you and your chat apps' conversation are never deleted. Off by default."><RowSwitch checked={autoDelete} onSave={(next) => put(AUTO_DELETE_SETTING, next, setAutoDelete)} /></SettingsRow>
+              {autoDelete && <SettingsRow settingKey={AUTO_DELETE_HOURS_SETTING}><RowSelect ariaLabel="Delete settled chats after" value={String(autoDeleteHours)} onSave={(value) => put(AUTO_DELETE_HOURS_SETTING, Number(value), setAutoDeleteHours)} options={durationOptions(AUTO_DELETE_CHOICES, autoDeleteHours)} /></SettingsRow>}
+            </SettingsGroup>
+            <SettingsGroup title={`What an ${noun} reads first`}>
+              <SettingsRow settingKey="prompts.contextFirst" hint={`Puts the conversation's context and the ${noun}'s notes before your message, so your words come last. Off uses the order Retinue has always used. It's off by default for one release while the two orders are compared.`}><RowSwitch checked={contextFirst} onSave={(next) => put('prompts.contextFirst', next, setContextFirst)} /></SettingsRow>
             </SettingsGroup>
           </>}
 
-          {!loading && page === 'Companion' && platform.companion && <>
+          {ready && page === 'Companion' && platform.companion && <>
             <SettingsGroup title="Window">
-              <SettingsRow label="Show companion">
-                <button type="button" className={`toggle ${companionVisible ? 'on' : ''}`} role="switch" aria-label="Show companion" aria-checked={companionVisible} onClick={() => void setCompanion(!companionVisible)} disabled={saving}><i /></button>
-              </SettingsRow>
-              <SettingsRow label="Open the companion when Retinue starts">
-                <button type="button" className={`toggle ${companionOpenAtStartup ? 'on' : ''}`} role="switch" aria-label="Open the companion when Retinue starts" aria-checked={companionOpenAtStartup} onClick={() => void saveSetting('companion.openAtStartup', !companionOpenAtStartup).then((failure) => { if (!failure) setCompanionOpenAtStartup(!companionOpenAtStartup) })} disabled={saving}><i /></button>
-              </SettingsRow>
-              <SettingsRow label="Show/hide with Ctrl+Alt+B">
-                <button type="button" className={`toggle ${companionHotkey ? 'on' : ''}`} role="switch" aria-label="Show/hide with Ctrl+Alt+B" aria-checked={companionHotkey} onClick={() => void setHotkey(!companionHotkey)} disabled={saving}><i /></button>
-              </SettingsRow>
+              <SettingsRow settingKey="companion.visible"><RowSwitch checked={companionVisible} onSave={async (next) => { await setCompanionVisibility(next); setCompanionVisible(next) }} /></SettingsRow>
+              <SettingsRow settingKey="companion.openAtStartup"><RowSwitch checked={companionOpenAtStartup} onSave={(next) => put('companion.openAtStartup', next, setCompanionOpenAtStartup)} /></SettingsRow>
+              <SettingsRow settingKey="companion.hotkey" detail={problemLine(problems.hotkey)}><RowSwitch checked={companionHotkey} onSave={() => undefined} ask={(next) => { void setHotkey(next); return true }} /></SettingsRow>
             </SettingsGroup>
             <SettingsGroup title="Position">
-              <SettingsRow label="Display">
-                <Select ariaLabel="Companion monitor" variant="muted" value={companionMonitor ?? ''} disabled={saving || monitors.length === 0} placeholder="No displays reported" onChange={(value) => void updateCompanionMonitor(value)} options={monitors.map((monitor) => ({ value: monitor, label: monitorLabel(monitor) }))} />
-              </SettingsRow>
-              <SettingsRow label="Start position">
-                <Select ariaLabel="Companion start position" variant="muted" value={startPosition} disabled={saving} onChange={setStartPositionChoice} options={[{ value: 'launch', label: 'Centre, near the bottom' }, { value: 'last', label: 'Where I left it' }]} />
-              </SettingsRow>
-              <SettingsRow label="Reset position">
-                <button type="button" className="secondary-button small" onClick={() => void resetCompanionPosition()} disabled={saving}>Reset</button>
-              </SettingsRow>
+              <SettingsRow settingKey="companion.monitor"><RowSelect ariaLabel="Companion monitor" value={companionMonitor ?? ''} disabled={monitors.length === 0} placeholder="No displays reported" onSave={async (value) => { await setCompanionMonitor(value); setCompanionMonitorValue(value) }} options={monitors.map((monitor) => ({ value: monitor, label: monitorLabel(monitor) }))} /></SettingsRow>
+              <SettingsRow settingKey="companion.startPosition"><RowSelect ariaLabel="Companion start position" value={startPosition} onSave={(value) => put('companion.startPosition', value === 'last' ? 'last' as const : 'launch' as const, setStartPosition)} options={[{ value: 'launch', label: 'Centre, near the bottom' }, { value: 'last', label: 'Where I left it' }]} /></SettingsRow>
+              <SettingsRow settingKey="companion.resetPosition"><Button size="s" onClick={() => void resetCompanionPosition()}>Reset</Button></SettingsRow>
             </SettingsGroup>
             <SettingsGroup title="Attention">
-              <SettingsRow label="Sounds" hint={`Short cues when an ${noun} finishes, fails or needs approval.`}>
-                <button type="button" className={`toggle ${soundsEnabled ? 'on' : ''}`} role="switch" aria-label="Companion sounds" aria-checked={soundsEnabled} onClick={() => void setSounds(!soundsEnabled)} disabled={saving}><i /></button>
-              </SettingsRow>
-              {soundsEnabled && <SettingsRow label="Volume">
+              <SettingsRow settingKey="companion.soundsEnabled" hint={`Short cues when an ${noun} finishes, fails or needs approval.`}><RowSwitch label="Companion sounds" checked={soundsEnabled} onSave={async (next) => { try { await saveSoundsEnabled(next); setSoundsEnabled(next) } catch (reason) { onError(messageOf(reason)); throw reason } }} /></SettingsRow>
+              {soundsEnabled && <SettingsRow settingKey="companion.soundVolume">
                 <SoundVolumeSlider value={soundVolume} onChange={setSoundVolume} onCommit={(volume) => void saveSoundVolume(volume)} onPlaySample={() => void playSoundSample()} label="Companion sound volume" />
               </SettingsRow>}
-              <SettingsRow label="Focus mode" hint="No completion peeks or cues. Approvals and questions still show.">
-                <button type="button" className={`toggle ${focusMode ? 'on' : ''}`} role="switch" aria-label="Focus mode" aria-checked={focusMode} onClick={() => void setFocus(!focusMode)} disabled={saving}><i /></button>
-              </SettingsRow>
+              <SettingsRow settingKey="companion.focusMode" hint="No completion peeks or cues. Approvals and questions still show."><RowSwitch checked={focusMode} onSave={async (next) => { try { await saveFocusMode(next); setFocusMode(next) } catch (reason) { onError(messageOf(reason)); throw reason } }} /></SettingsRow>
               <OutsideWatchSetting connected={inDesktop && !!snapshot} />
             </SettingsGroup>
           </>}
 
-          {!loading && page === 'Appearance' && <>
-            <AppearancePage />
+          {!loading && page === 'Appearance' && <AppearancePage>
             {style !== 'haze' && <SettingsGroup title="Employee list">
-              <SettingsRow label="Coding agent logos" hint={`The logo of the coding agent each ${noun} runs on, beside its name. A photo that already shows the logo in its corner keeps just that one.`}>{pageSwitch('Coding agent logos', runtimeLogos, 'experimental.runtimeLogos', (next) => onRuntimeLogosChange?.(next))}</SettingsRow>
+              <SettingsRow settingKey="experimental.runtimeLogos" hint={`The logo of the coding agent each ${noun} runs on, beside its name.`}><RowSwitch checked={runtimeLogos} onSave={(next) => put('experimental.runtimeLogos', next, onRuntimeLogosChange)} /></SettingsRow>
               {featureRow('sidebarModel')}
             </SettingsGroup>}
-          </>}
+          </AppearancePage>}
 
-          {!loading && page === 'Keyboard' && <SettingsGroup title="Composer"><SettingsRow label={SEND_AND_NEXT_LABEL}><Keys keys={sendAndNextKeys(sendShortcut)} /></SettingsRow></SettingsGroup>}
-          {!loading && page === 'Keyboard' && <KeybindingEditor first={featureRow('shortcuts')} bindings={bindings} disabled={saving} onSave={async (next) => {
-            const failure = await saveSetting('shortcuts.bindings', next)
-            if (failure) { setFormError(null); return 'That shortcut could not be saved. Try again.' }
-            setBindings(next)
-            onShortcutBindingsChange?.(next)
-            return null
-          }} />}
-          {!loading && page === 'Remote' && <RemoteSettings onOpenPower={() => switchPage('General')} />}
+          {ready && page === 'Keyboard' && <>
+            <SettingsGroup title="Composer"><SettingsRow settingKey="shortcuts.sendAndNext" label={SEND_AND_NEXT_LABEL}><Keys keys={sendAndNextKeys(sendShortcut).split(' / ')[0]!} /></SettingsRow></SettingsGroup>
+            <KeybindingEditor first={featureRow('shortcuts')} bindings={bindings} onSave={async (next) => {
+              try { await put('shortcuts.bindings', next, (saved) => { setBindings(saved); onShortcutBindingsChange?.(saved) }); return null } catch { return 'That shortcut could not be saved. Try again.' }
+            }} />
+          </>}
+          {!loading && page === 'Remote' && <RemoteSettings onOpenPower={() => switchPage('General', 'link')} />}
           {!loading && page === 'Machines' && <MachinesPage />}
-          {!loading && page === 'Accounts' && <AccountsPage runtimes={snapshot?.runtimes ?? EMPTY_RUNTIMES} />}
-          {!loading && page === 'Providers' && <ProvidersPage disabled={disabledRuntimes} saving={saving} onChange={async (next) => { setDisabledRuntimes(next); return saveSetting('runtimes.disabled', next) }} />}
           {!loading && page === 'Secrets' && <SecretsPage />}
           {!loading && page === 'Connectors' && <ConnectorsPage />}
           {!loading && page === 'Vault' && <Suspense fallback={settingsPageFallback}><VaultPage /></Suspense>}
@@ -861,98 +784,35 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
           {!loading && page === 'Telemetry' && <TelemetryPage connected={inDesktop && !!snapshot} />}
           {!loading && page === 'Computer' && <ComputerPage connected={inDesktop && !!snapshot} />}
 
-          {!loading && page === 'Agents' && <>
-            <SettingsGroup title="Installed" action={<button type="button" className="ghost-button small" onClick={() => void onRefresh()} disabled={saving || scanStatus.scanning} aria-busy={scanStatus.scanning}><RefreshCw size={13} className={scanStatus.scanning ? 'spinning' : ''} />{scanStatus.scanning ? 'Scanning…' : 'Scan again'}</button>}>
-              {(scanStatus.scanning || scanStatus.completedAt !== null) && <p className="settings-scan-status" role="status" data-failed={!!scanStatus.failure}>
-                {scanStatus.scanning && <span>Scanning…{scanStatus.failure ? ' ' : ''}</span>}
-                {scanStatus.failure ? <span>{scanStatus.failure.step}: {scanStatus.failure.message} <time dateTime={new Date(scanStatus.failure.at).toISOString()} title={new Date(scanStatus.failure.at).toLocaleString()}>{scanTime(scanStatus.failure.at)}</time>{scanStatus.retrying ? ' · Retrying automatically' : ''}</span> : !scanStatus.scanning && <span>{discoveryResultText(scanStatus)} · <time dateTime={new Date(scanStatus.completedAt!).toISOString()} title={new Date(scanStatus.completedAt!).toLocaleString()}>{scanTime(scanStatus.completedAt!)}</time></span>}
-              </p>}
-              {runtimes.length === 0 && !scanStatus.scanning && <ScanRecovery runtimes={runtimes} scanning={scanStatus.scanning} error={scanStatus.failure ? scanStatus.failure.message : null} onScan={() => void onRefresh()} />}
-              {runtimes.filter((runtime) => !providerOff(runtime)).map((runtime) => {
-                const open = openRuntimes[runtime.id] === true
-                const probe = runtimeProbeDetail(runtime)
-                const owned = agents.filter((agent) => !agent.parentAgentId && agent.runtimeId === runtime.id)
-                const off = runtimeOff(runtime)
-                return <div className={`runtime-entry ${open ? 'open' : ''}${off ? ' is-off' : ''}`} key={runtime.id}>
-                  <button type="button" className="settings-row runtime-entry-head" aria-expanded={open} onClick={() => setOpenRuntimes((current) => ({ ...current, [runtime.id]: !open }))}>
-                    <ProviderLogo provider={runtime.provider} />
-                    <span className="settings-row-copy"><strong>{providerDisplayName(runtime.provider)}</strong><small>{[runtime.version, runtimeAuthSummary(runtime).label].filter(Boolean).join(' · ') || 'Details unavailable'}</small><ModelVisibilityCount runtime={runtime} />{probe && <small className="runtime-probe-error">{probe.step}: {probe.message}</small>}</span>
-                    <span className="settings-value">{off ? 'Turned off' : owned.length === 1 ? `1 ${noun}` : `${owned.length} ${nouns}`}</span>
-                    {open ? <ChevronDown size={15} className="row-chevron" aria-hidden="true" /> : <ChevronRight size={15} className="row-chevron" aria-hidden="true" />}
-                  </button>
-                  {needsSignIn(runtime) && <div className="runtime-sign-in" data-provider={runtime.provider}><SignInHelp provider={runtime.provider} runtimeId={runtime.id} onChecked={() => void onRefresh()} /></div>}
-                  {open && <div className="runtime-entry-body">
-                    <SettingsRow label="Use this coding agent" hint={off ? 'Off: Retinue doesn’t check it at startup, count its usage or offer it to employees.' : 'Turn it off to hide it, skip it at startup and leave it out of usage.'}><button type="button" className={`toggle ${off ? '' : 'on'}`} role="switch" aria-checked={!off} aria-label={`Use ${providerDisplayName(runtime.provider)}`} disabled={saving} onClick={() => setRuntimeOff(runtime, !off)}><i /></button></SettingsRow>
-                    <dl className="settings-facts">
-                      <div><dt>Status</dt><dd>{labelize(runtime.status, 'Unknown')}</dd></div>
-                      <div><dt>Sign-in</dt><dd>{runtimeAuthSummary(runtime).label}</dd></div>
-                      <div><dt>Protocol</dt><dd>{labelize(runtime.protocolFamily, 'Unknown')}</dd></div>
-                      <div><dt>Executable</dt><dd className="mono">{runtime.executablePath ?? 'Unknown'}</dd></div>
-                    </dl>
-                    {probe && <p className="runtime-recovery-guidance" role="note">{runtime.probeStep === 'Sign-in check' ? <>Check this provider&apos;s CLI sign-in, then choose <strong>Scan again</strong> above. The protocol check passed.</> : <>Update or repair this CLI, then choose <strong>Scan again</strong> above.</>}</p>}
-                    <ModelVisibilitySettings runtime={runtime} saving={saving} onSave={(value) => onSaveModelVisibility ? guarded(() => onSaveModelVisibility(value)) : saveSetting(HIDDEN_MODELS_SETTING, value)} />
-                    {owned.length === 0 ? <p className="settings-empty">No {nouns} use this agent yet.</p> : owned.map((agent) => <BlobLink key={agent.id} agent={agent} mode={modeFor(agent)} onOpen={() => onOpenAgent(agent.id)} />)}
-                  </div>}
-                </div>
-              })}
-              {orphanAgents.length > 0 && <div className="runtime-entry open">
-                <div className="settings-row"><RowCopy label={`${Nouns} without a detected agent`} hint="Their command line tool was not found on this device." /></div>
-                <div className="runtime-entry-body">{orphanAgents.map((agent) => <BlobLink key={agent.id} agent={agent} mode={modeFor(agent)} onOpen={() => onOpenAgent(agent.id)} />)}</div>
-              </div>}
-            </SettingsGroup>
-            {runtimes.some(providerOff) && <p className="provider-note">Turned off in Providers: {runtimes.filter(providerOff).map((runtime) => providerDisplayName(runtime.provider)).join(', ')}. <button type="button" className="queue-link" onClick={() => switchPage('Providers')}>Open Providers</button></p>}
-            <HarnessUpdatesNotice runtimes={runtimes} onRefresh={onRefresh} />
-            <SettingsGroup title="Claude Code">
-              <SettingsRow label="Dynamic workflows and Ultracode" hint="New Claude Code sessions ask for workflows, which also makes the Ultracode effort available. Retinue doesn't edit Claude's config.">{pageSwitch('Claude dynamic workflows', claudeWorkflowsEnabled, 'claude.enableWorkflows', (next) => onClaudeWorkflowsChange?.(next))}</SettingsRow>
-            </SettingsGroup>
-            <SettingsGroup title="Custom launchers">
-              {profiles.map((profile, index) => <div className="settings-row" key={String(profile.id ?? index)}>
-                <span className="settings-row-copy"><strong>{String(profile.name ?? profile.provider ?? 'Launcher')}</strong><small className="mono">{String(profile.executablePath ?? 'Executable unavailable')}</small></span>
-                {typeof profile.id === 'string' && <button type="button" className="ghost-button small" onClick={() => setProfileDeleteTarget({ id: profile.id as string, name: String(profile.name ?? 'this launcher') })}>Remove</button>}
-              </div>)}
-              {!launcherFormOpen && <div className="settings-row">
-                <RowCopy label={profiles.length === 0 ? 'No custom launchers' : 'Add another launcher'} hint="Run an agent from a specific executable with fixed arguments." />
-                <button type="button" className="secondary-button small" onClick={() => setLauncherFormOpen(true)}><Plus size={13} />Add launcher</button>
-              </div>}
-              {launcherFormOpen && <form className="settings-form" onSubmit={(event) => void saveProfile(event)}>
-                <label className="settings-field"><span>Name</span><input className="text-input" aria-label="Profile name" value={profileName} onChange={(event) => setProfileName(event.target.value)} required /></label>
-                <div className="settings-field-pair">
-                  <div className="settings-field"><span>Agent</span><Select ariaLabel="Profile provider" variant="field" align="left" value={profileProvider} onChange={(value) => { setProfileProvider(value); setProfileProtocol(value === 'claude' ? 'claude_stream' : value === 'opencode' ? 'acp' : 'codex_app_server') }} options={['claude', 'codex', 'opencode'].map((provider) => ({ value: provider, label: providerBrand(provider).name, provider }))} /></div>
-                  <div className="settings-field"><span>Protocol</span><Select ariaLabel="Profile protocol" variant="field" align="left" value={profileProtocol} onChange={setProfileProtocol} options={[{ value: 'claude_stream', label: 'Claude stream' }, { value: 'codex_app_server', label: 'Codex app-server' }, { value: 'acp', label: 'ACP' }]} /></div>
-                </div>
-                <label className="settings-field"><span>Executable path</span><input className="text-input mono" aria-label="Profile executable" value={profilePath} onChange={(event) => setProfilePath(event.target.value)} required /></label>
-                <label className="settings-field"><span>Fixed arguments <small>JSON array</small></span><input className="text-input mono" aria-label="Profile arguments" value={profileArgs} onChange={(event) => setProfileArgs(event.target.value)} spellCheck={false} /></label>
-                <div className="settings-form-actions"><button type="button" className="ghost-button small" onClick={() => setLauncherFormOpen(false)}>Cancel</button><button className="primary-button small" disabled={saving}>Save launcher</button></div>
-              </form>}
-            </SettingsGroup>
-          </>}
+          {ready && page === 'Agents' && <CodingAgentsPage runtimes={runtimes} agents={agents} scanStatus={scanStatus} modeFor={modeFor} onRefresh={onRefresh} onOpenAgent={onOpenAgent}
+            disabled={disabledRuntimes} onDisabledChange={(next) => put('runtimes.disabled', next, setDisabledRuntimes)}
+            onSaveModels={(value) => onSaveModelVisibility ? onSaveModelVisibility(value) : put(HIDDEN_MODELS_SETTING, value)}
+            openRuntime={initialModelRuntime} openAll={initialPage === 'Accounts' || initialPage === 'Providers'}
+            workflows={claudeWorkflowsEnabled} onWorkflowsChange={(next) => put('claude.enableWorkflows', next, onClaudeWorkflowsChange)}
+            launchers={profiles} launchersFailed={profilesFailed} onLaunchersChanged={loadLaunchers} />}
 
           {!loading && page === 'Manager' && <ManagerPage manager={managerOf(snapshot?.agents ?? [])} connected={!!snapshot} onOpenManager={onOpenAgent} agents={snapshot?.agents ?? []} onOpenSession={onOpenSession} />}
 
-          {!loading && page === 'Approvals' && <>
+          {ready && page === 'Approvals' && <>
             <SettingsGroup title="Defaults">
-              <SettingsRow label="Default approval" hint="For employees without their own setting. Scheduled work always stays on safe actions.">
+              <SettingsRow settingKey="permissions.default_mode" hint={`For ${nouns} without their own setting. Scheduled work never has Full access.`} detail={problemLine(problems.mode)}>
                 {policyError
                   ? <span className="settings-unavailable"><span className="settings-value">Unavailable</span><Select ariaLabel="Default approval mode" variant="muted" value="ask" disabled onChange={() => undefined} options={[{ value: 'ask', label: 'Ask' }]} /></span>
-                  : <Select ariaLabel="Default approval mode" variant="muted" value={defaultMode} disabled={saving} onChange={(value) => void saveDefaultMode(value)} options={[{ value: 'ask', label: 'Ask' }, { value: 'accept_edits', label: 'Auto-accept edits' }, { value: 'auto', label: 'Auto-approve' }, { value: 'bypass', label: 'Full access' }]} />}
+                  : <Select ariaLabel="Default approval mode" variant="muted" value={defaultMode} onChange={(value) => void saveDefaultMode(value)} options={[{ value: 'ask', label: 'Ask' }, { value: 'accept_edits', label: 'Auto-accept edits' }, { value: 'auto', label: 'Auto-approve' }, { value: 'bypass', label: 'Full access' }]} />}
               </SettingsRow>
               {featureRow('botLock')}
             </SettingsGroup>
             <ApprovalRulesPage agents={snapshot?.agents ?? []} projects={snapshot?.projects ?? []} />
           </>}
-          {!loading && page === 'About' && <AboutPage canUpdate={platform.updater} onOpenPage={(next) => switchPage(next)} />}
+          {!loading && page === 'About' && <AboutPage canUpdate={platform.updater} onOpenPage={(next) => switchPage(next, 'link')} />}
           {!loading && page === 'Health' && <>
             <HealthPage />
             <SettingsGroup title="Support">
-              <SettingsRow label="Run setup again">
-                <button type="button" className="secondary-button small" onClick={onRunSetup}>Run setup</button>
-              </SettingsRow>
-              <SettingsRow label="Export diagnostics" hint="A zip of recent logs, versions and settings, with message text and secrets removed. Nothing is uploaded.">
-                <button type="button" className="secondary-button small" onClick={() => setDiagnosticsOpen(true)} disabled={saving}>Export</button>
-              </SettingsRow>
+              <SettingsRow settingKey="health.setup"><Button size="s" onClick={onRunSetup}>Run setup</Button></SettingsRow>
+              <SettingsRow settingKey="health.diagnostics" hint="A zip of recent logs, versions and settings, with message text and secrets removed. Nothing is uploaded."><Button size="s" onClick={() => setDiagnosticsOpen(true)}>Export…</Button></SettingsRow>
             </SettingsGroup>
           </>}
-          {!loading && page === 'Memory' && <MemoryPage
+          {ready && page === 'Memory' && <MemoryPage
             agents={snapshot?.agents ?? []}
             projects={snapshot?.projects ?? []}
             enabled={experiments.memory}
@@ -963,14 +823,12 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
             onEnabledChange={async (next) => { await rpc('settings.set', { key: 'experimental.memory', value: next }); onExperimentChange?.('memory', next) }}
             onAboutSave={async (text) => { await rpc('settings.set', { key: 'profile.about', value: text }); setProfileAbout(text) }} />}
 
-          {!loading && page === 'Speech' && <>
+          {ready && page === 'Speech' && <>
             <SettingsGroup title="Microphone">
-              <SettingsRow label="Dictation" hint="The microphone in the message box and the companion, and Ctrl+E.">
-                <button type="button" className={`toggle ${speechEnabled ? 'on' : ''}`} role="switch" aria-label="Dictation" aria-checked={speechEnabled} disabled={saving} onClick={() => { const next = !speechEnabled; void saveSetting('speech.enabled', next).then((failure) => { if (!failure) onSpeechEnabledChange?.(next) }) }}><i /></button>
-              </SettingsRow>
-              <SettingsRow label="Keyboard shortcut" hint={speechEnabled ? 'Starts or stops dictation from any window.' : 'Free for other apps while dictation is off.'}><Keys keys="Ctrl+E" /></SettingsRow>
-              <SettingsRow label="Transcription engine">
-                <Select ariaLabel="Transcription engine" variant="muted" value={speechEngine === 'local' ? 'local' : 'automatic'} disabled={saving} onChange={(value) => chooseSpeechEngine(normalizeEngineChoice(value))} options={[
+              <SettingsRow settingKey="speech.enabled" hint="The microphone in the message box and the companion, and Ctrl+E."><RowSwitch checked={speechEnabled} onSave={(next) => put('speech.enabled', next, onSpeechEnabledChange)} /></SettingsRow>
+              <SettingsRow settingKey="speech.shortcut" hint={speechEnabled ? 'Starts or stops dictation from any window.' : 'Free for other apps while dictation is off.'}><Keys keys="Ctrl+E" /></SettingsRow>
+              <SettingsRow settingKey="speech.engine" hint={speechEngine === 'local' ? 'Speech becomes text on this computer.' : 'Recordings go to OpenAI, with the on-device model as the fallback.'} detail={problemLine(problems.engine)}>
+                <Select ariaLabel="Transcription engine" variant="muted" value={speechEngine === 'local' ? 'local' : 'automatic'} onChange={(value) => chooseSpeechEngine(normalizeEngineChoice(value))} options={[
                   { value: 'local', label: 'On device' },
                   { value: 'automatic', label: 'Cloud' },
                 ]} />
@@ -981,7 +839,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
                 <p role={speechLoadError !== null ? 'alert' : 'status'}>{speechLoadError !== null ? `Couldn't load speech models. ${speechLoadError}` : 'No speech models found.'}</p>
                 <button type="button" className="secondary-button small" onClick={() => void loadSpeech()}>Check again</button>
               </div> : speechModels === null ? <p className="speech-catalog-status" role="status">Checking for speech models…</p> :
-              <div className="speech-models" role="radiogroup" aria-label="Speech model for dictation">
+              <div className="speech-models" role="radiogroup" aria-label="Speech model for dictation" data-setting="speech.model">
               {speechModels.map((model) => {
                 const ready = speechReady[model.id] === true
                 const busy = speechBusy === model.id
@@ -993,12 +851,13 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
                     {busy
                       ? <span className="speech-model-progress" role="progressbar" aria-label={`Downloading ${model.label}`} aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${percent}%` }} /><b>{percent}%</b></span>
                       : ready
-                        ? <button type="button" role="radio" aria-checked={inUse} className={`speech-model-use ${inUse ? 'on' : ''}`} disabled={saving || inUse} onClick={() => { void saveSetting('speech.model', model.id).then((failure) => { if (!failure) onSpeechModelChange?.(model.id) }) }}>{inUse ? <><Check size={13} aria-hidden="true" />In use</> : 'Use'}</button>
-                        : <button type="button" className="secondary-button small" onClick={() => void downloadModel(model.id)} disabled={saving || speechBusy !== null}><Download size={13} />Download</button>}
+                        ? <button type="button" role="radio" aria-checked={inUse} className={`speech-model-use ${inUse ? 'on' : ''}`} disabled={inUse} onClick={() => { problem({ speech: undefined }); void put('speech.model', model.id, onSpeechModelChange).catch(() => problem({ speech: NOT_SAVED })) }}>{inUse ? <><Check size={13} aria-hidden="true" />In use</> : 'Use'}</button>
+                        : <button type="button" className="secondary-button small" onClick={() => void downloadModel(model.id)} disabled={speechBusy !== null}><Download size={13} />Download</button>}
                   </span>
                 </div>
               })}
               </div>}
+              {problemLine(problems.speech)}
             </SettingsGroup>
           </>}
 
@@ -1013,26 +872,9 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
 
         </div>
       </section>
-      {profileDeleteTarget && <ConfirmDialog title={`Remove ${profileDeleteTarget.name}?`} body="This removes the custom launcher profile from Retinue. It does not uninstall the coding agent." confirmLabel="Remove" cancelLabel="Keep launcher" holdToConfirm successTitle="Launcher removed" successBody="The custom launcher profile was removed from Retinue." onConfirm={async () => { await deleteProfile(profileDeleteTarget.id) }} onComplete={() => setProfileDeleteTarget(null)} onCancel={() => setProfileDeleteTarget(null)} />}
       {diagnosticsOpen && <DiagnosticsDialog onClose={() => setDiagnosticsOpen(false)} />}
-      {confirmFullDefault && <ConfirmDialog title="Make Full access the default?" body={`Every ${noun} without its own setting will run commands and change files without asking you, in every project. Scheduled work still stays on safe actions. You can still set any ${noun} to ask.`} confirmLabel="Make it the default" cancelLabel="Keep the current default" tone="danger" onConfirm={() => void saveDefaultMode('bypass', true)} onCancel={() => setConfirmFullDefault(false)} />}
+      {confirmFullDefault && <ConfirmDialog title="Make Full access the default?" body={`Every ${noun} without its own setting will run commands and change files without asking you, in every project. Scheduled work still asks before deleting or publishing. You can still set any ${noun} to ask.`} confirmLabel="Make it the default" cancelLabel="Keep the current default" tone="danger" onConfirm={() => void saveDefaultMode('bypass', true)} onCancel={() => setConfirmFullDefault(false)} />}
     </div>
-}
-
-function BlobLink({ agent, mode, onOpen }: { agent: Agent; mode: string; onOpen: () => void }) {
-  return <div className="blob-link">
-    {/* The employee's own picture, not a colour dot (owner, 29 November 2026). */}
-    <BlobCanvas decorative color={agentColorHex(agent.color)} size={28} mini mood="idle" look={agentLook(agent)} label={agent.name} />
-    <span className="settings-row-copy"><strong>{agent.name}</strong><small>{approvalLabel(mode)}</small></span>
-    <button type="button" className="ghost-button small" aria-label={`Open ${agent.name}`} onClick={onOpen}>Open</button>
-  </div>
-}
-
-function approvalLabel(mode: string) {
-  if (mode === 'bypass') return 'Bypass approvals'
-  if (mode === 'auto') return 'Auto-approve'
-  if (mode === 'accept_edits') return 'Auto-accept edits'
-  return 'Ask before acting'
 }
 
 function monitorLabel(monitor: string) {
@@ -1046,7 +888,7 @@ function formatBytes(bytes: number) {
 
 function messageOf(reason: unknown) {
   if (reason instanceof Error) return reason.message
-  return typeof reason === 'string' ? reason : 'The local daemon request failed.'
+  return typeof reason === 'string' ? reason : "Retinue's background service did not answer."
 }
 
 function recordFrom(value: unknown): Record<string, unknown> {

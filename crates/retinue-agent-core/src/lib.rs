@@ -326,8 +326,10 @@ pub fn classify_permission(
             }),
             "pwd" | "echo" => true,
             "rg" | "grep" => safe_search(&words, &project, worktree.as_deref()),
+            // By a pattern, the shell may hand over a secret file nobody named (owner, 26 December 2026).
             "cat" | "type" => {
-                !unsafe_command_arguments(&words)
+                !command.contains(['*', '?', '[', '{'])
+                    && !unsafe_command_arguments(&words)
                     && !words.iter().skip(1).any(|word| word.starts_with('-'))
                     && words.iter().skip(1).all(|word| {
                         safe_command_path(word, &project, worktree.as_deref(), true)
@@ -422,6 +424,18 @@ fn normalize_executable(word: &str) -> String {
     lower.strip_suffix(".exe").unwrap_or(&lower).to_owned()
 }
 
+/// Whether a git operand can name a file outside the project. Given two paths of
+/// which one is outside the repository, `git diff` compares them as plain files and
+/// prints them, so `git diff /etc/hostname /dev/null` read any file in the account
+/// with no card (24 December 2026). Ranges (`HEAD..main`) and remote branches
+/// (`origin/main`) name commits and are not paths.
+fn git_operand_leaves_project(word: &str) -> bool {
+    word.starts_with(['/', '\\', '~'])
+        // The shell writes `{/etc/hostname,/dev/null}` out as two operands.
+        || (word.contains('{') && word.contains(','))
+        || word.split(['/', '\\']).any(|segment| segment == "..")
+}
+
 fn safe_git(words: &[String]) -> bool {
     if unsafe_command_arguments(words) {
         return false;
@@ -432,11 +446,12 @@ fn safe_git(words: &[String]) -> bool {
     if words.iter().skip(2).any(|word| {
         word == "-c"
             || word.starts_with("-c=")
-            || ["--output", "--ext-diff", "--textconv", "--git-dir", "--work-tree", "-C"]
+            || ["--output", "--ext-diff", "--textconv", "--git-dir", "--work-tree", "-C", "--no-index"]
                 .contains(&word.as_str())
             || word.starts_with("--output=")
             || word.starts_with("--git-dir=")
             || word.starts_with("--work-tree=")
+            || git_operand_leaves_project(word)
     }) {
         return false;
     }
@@ -843,6 +858,23 @@ mod approval_tests {
             ("git status trailing. ", false),
             ("git show short~1", false),
             ("git show src／file.rs", false),
+            // 24 December 2026: git compares two files anywhere on the machine
+            // when one of them is outside the repository, so an operand that
+            // leaves the project is asked about.
+            ("git diff /etc/hostname /dev/null", false),
+            ("git diff ~/.ssh/x /dev/null", false),
+            ("git diff --no-index a b", false),
+            ("git diff ../x y", false),
+            ("git diff src/../../x y", false),
+            ("git diff '\\\\server\\share\\x' y", false),
+            ("git diff C:/outside/x y", false),
+            ("git diff {/etc/hostname,/dev/null}", false),
+            ("git show /etc/hostname", false),
+            ("git diff HEAD", true),
+            ("git diff HEAD..main", true),
+            ("git diff HEAD -M --stat src/readme.md", true),
+            ("git log origin/main", true),
+            ("git log origin/main..HEAD", true),
             ("rg --pre cat pattern src", false),
             ("rg --pre-glob '*.rs' cat pattern src", false),
             ("rg --hostname-bin ../outside pattern src", false),
@@ -873,6 +905,12 @@ mod approval_tests {
             ("grep pattern SHORT~1", false),
             ("grep pattern src／file", false),
             ("cat .env.local", false),
+            ("cat readme.md", true),
+            ("cat *", false),
+            ("cat .e*", false),
+            ("type ?env.local", false),
+            ("cat [.]env.local", false),
+            ("cat {.env.local,readme.md}", false),
             ("type secret.pem", false),
             ("cat -- readme.md", false),
             ("cat @response.txt", false),
@@ -1067,6 +1105,11 @@ pub struct ExecOptions {
     pub instructions: Option<String>,
     pub extra_args: Vec<String>,
     pub env: BTreeMap<String, String>,
+    /// The names in `env` that the daemon itself supplied: a named account's
+    /// folder and the employee's stored secrets, both checked when they were
+    /// saved. Every other name must be on [`CUSTOM_ENV_KEYS`].
+    #[serde(default)]
+    pub trusted_env: std::collections::BTreeSet<String>,
     pub max_concurrency: u32,
     /// Read-only planning turns: the agent proposes a plan instead of acting.
     #[serde(default)]
@@ -1077,7 +1120,38 @@ pub struct ExecOptions {
 }
 impl Default for ExecOptions {
     fn default() -> Self {
-        Self { approval_mode: ApprovalMode::Ask, model: None, thinking: None, service_tier: None, enable_workflows: false, instructions: None, extra_args: vec![], env: BTreeMap::new(), max_concurrency: 1, plan_mode: false, mcp_servers: vec![] }
+        Self { approval_mode: ApprovalMode::Ask, model: None, thinking: None, service_tier: None, enable_workflows: false, instructions: None, extra_args: vec![], env: BTreeMap::new(), trusted_env: Default::default(), max_concurrency: 1, plan_mode: false, mcp_servers: vec![] }
+    }
+}
+
+/// The variables an owner may type into an employee's settings.
+pub const CUSTOM_ENV_KEYS: [&str; 5] = ["LANG", "LC_ALL", "TZ", "NO_COLOR", "TERM"];
+
+/// Credentials that Claude Code prefers over the account in `CLAUDE_CONFIG_DIR`.
+pub const CLAUDE_CREDENTIAL_KEYS: [&str; 3] = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"];
+
+impl ExecOptions {
+    /// Whether a provider process may be started with this variable.
+    pub fn env_allowed(&self, key: &str, value: &str) -> bool {
+        !value.contains('\0') && (CUSTOM_ENV_KEYS.contains(&key) || self.trusted_env.contains(key))
+    }
+
+    /// What to set (`Some`) and to take away (`None`) when a provider process is
+    /// started. An employee on a named Claude account must not be billed to a key
+    /// that happens to be in this computer's environment, so those are taken
+    /// away unless the employee's own secrets supply them.
+    pub fn spawn_env(&self) -> Result<Vec<(&str, Option<&str>)>, AdapterError> {
+        let mut changes = Vec::new();
+        if self.env.contains_key("CLAUDE_CONFIG_DIR") {
+            changes.extend(CLAUDE_CREDENTIAL_KEYS.iter().filter(|key| !self.env.contains_key(**key)).map(|key| (*key, None)));
+        }
+        for (key, value) in &self.env {
+            if !self.env_allowed(key, value) {
+                return Err(AdapterError::Unsupported("custom environment contains an unsupported key".into()));
+            }
+            changes.push((key, Some(value.as_str())));
+        }
+        Ok(changes)
     }
 }
 
@@ -1134,6 +1208,10 @@ pub struct ModelCatalog {
     /// Whether the daemon may use this live source to validate turn options.
     #[serde(default)]
     pub validated: bool,
+    /// Names of models the coding agent knows but says this version of it cannot
+    /// run. They are never offered; the window says that an update brings them.
+    #[serde(default)]
+    pub needs_update: Vec<String>,
 }
 
 /// One profile-visible model and the settings that model accepts.
@@ -1324,6 +1402,29 @@ impl ContextChangeReason {
     }
 }
 
+/// One part of the context window: its name for the owner and its tokens.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextCategory { pub name: String, pub kind: ContextCategoryKind, pub tokens: u64 }
+
+/// `Buffer` is kept back for compaction and `Free` is unused; the rest is `Used`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContextCategoryKind { Used, Buffer, Free }
+
+/// One piece of work a provider runs beside its turns: a command, a sub-agent, a workflow.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackgroundTask {
+    /// The provider's own id for it, which also stops it.
+    pub id: String,
+    pub kind: BackgroundTaskKind,
+    /// The provider's words for it, or the command itself. It can hold a path, so the
+    /// daemon makes it safe before anybody sees it.
+    pub title: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackgroundTaskKind { Command, Agent, Workflow, Other }
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "type", content = "payload")]
 pub enum AgentEvent {
@@ -1343,6 +1444,9 @@ pub enum AgentEvent {
         model: Option<String>,
         #[serde(default)]
         estimated: bool,
+        /// What fills the window, when the provider says. Empty when it does not.
+        #[serde(default)]
+        categories: Vec<ContextCategory>,
     },
     /// The provider compacted or replaced its current context. Forget prior usage/capacity.
     ContextReset,
@@ -1432,6 +1536,20 @@ pub enum AgentEvent {
     UsageReport { turn_id: String, report: UsageReport },
     TurnCompleted,
     TurnCancelled,
+    /// The provider began a turn nobody asked for: a background task it started
+    /// earlier has finished, or a wake-up it set is due. Internal to the daemon.
+    OwnTurnStarted { turn_id: String },
+    /// The provider is at work without anything to show, such as Codex
+    /// thinking. It only says that the turn is not silent.
+    Working,
+    /// Messages sent into this turn that the provider never took: it ended first. Only an
+    /// adapter whose provider confirms each message it reads sends this. Internal to the daemon.
+    SteersUnread { turn_id: String, texts: Vec<String> },
+    /// What the provider runs in the background changed. It carries no list: the
+    /// daemon asks `background_tasks`, so there is one answer. Internal to the daemon.
+    BackgroundTasksChanged,
+    /// Something the provider wants the owner to know that ends no turn.
+    Notice { text: String },
     /// Positive provider evidence that the provider took the prompt for the
     /// active turn. Emitted at most once per prompt; internal to the daemon.
     PromptAccepted,
@@ -1572,12 +1690,26 @@ pub trait AgentAdapter: Send + Sync {
     /// reliability item 4): no prompt, no model call. The default claims nothing,
     /// which is the honest answer for an adapter with no such request.
     async fn liveness(&self, _session_id: &str) -> Liveness { Liveness::Unknown }
+    /// Whether this conversation's process still owes work after its turn: a server or
+    /// watcher it started, a wake-up it scheduled. Closing the process would end that
+    /// silently. The default claims nothing.
+    async fn holds_background_work(&self, _session_id: &str) -> bool { false }
+    /// What this conversation's process runs in the background now. `None` when the
+    /// provider cannot say, which is not the same as nothing.
+    async fn background_tasks(&self, _session_id: &str) -> Option<Vec<BackgroundTask>> { None }
+    /// Ends one of them. `Ok` only when the provider confirmed it.
+    async fn stop_background_task(&self, _session_id: &str, _task_id: &str) -> Result<(), AdapterError> {
+        Err(AdapterError::Unsupported("This coding agent cannot stop one piece of background work.".into()))
+    }
     /// Marks this conversation's provider connection stale, so the next prompt
     /// or retry starts a fresh provider process and resumes the provider
     /// session. An adapter that never reuses a process ignores it. Called after
     /// a start timeout and when the machine has slept, never for a turn that is
     /// producing output.
     async fn mark_stale(&self, _session_id: &str) {}
+    /// Ends the shared processes that serve no conversation now, so the next conversation
+    /// starts a fresh one. An adapter that keeps none ignores it.
+    async fn close_idle_processes(&self) {}
     /// Whether the provider's own record of the conversation contains `text`
     /// as a user message: `Some(true)` present, `Some(false)` absent, `None`
     /// when the adapter cannot tell (no history, an error, a timeout). Only the
@@ -1750,6 +1882,26 @@ mod plan_tests {
     use super::*;
     use serde_json::json;
 
+    /// 23 December 2026: the adapters accepted only the five names an owner may
+    /// type, so an employee with a named account or a stored secret never started.
+    #[test]
+    fn an_account_or_a_secret_reaches_the_process_and_nothing_else_does() {
+        let mut options = ExecOptions::default();
+        options.env.insert("CLAUDE_CONFIG_DIR".into(), "/data/accounts/work".into());
+        assert!(options.spawn_env().is_err(), "a name nobody vouched for is still refused");
+        options.trusted_env.insert("CLAUDE_CONFIG_DIR".into());
+        let changes = options.spawn_env().unwrap();
+        assert!(changes.contains(&("CLAUDE_CONFIG_DIR", Some("/data/accounts/work"))));
+        for key in CLAUDE_CREDENTIAL_KEYS { assert!(changes.contains(&(key, None)), "{key} would bill another account"); }
+        options.env.insert("ANTHROPIC_API_KEY".into(), "from the vault".into());
+        options.trusted_env.insert("ANTHROPIC_API_KEY".into());
+        let changes = options.spawn_env().unwrap();
+        assert!(changes.contains(&("ANTHROPIC_API_KEY", Some("from the vault"))) && !changes.contains(&("ANTHROPIC_API_KEY", None)));
+        options.env.insert("ANTHROPIC_API_KEY".into(), "bad\0value".into());
+        assert!(options.spawn_env().is_err());
+        assert_eq!(ExecOptions::default().spawn_env().unwrap(), [], "without an account nothing is taken away");
+    }
+
     #[test]
     fn the_todo_tool_is_named_the_same_way_in_every_provider() {
         for name in ["TodoWrite", "todowrite", "todo_write", "Write Todos", "updateTodos"] {
@@ -1830,4 +1982,5 @@ mod plan_tests {
     }
 }
 
+pub mod auto_approve;
 pub mod recovery;

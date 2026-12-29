@@ -42,11 +42,12 @@ const MAX_SKILL_TOTAL_BYTES: u64 = 50 * 1024 * 1024;
 
 /// The exact settings keys a backup may carry. `experimental.*` boolean flags
 /// are allowed in addition to this list (see `exportable_setting`).
-const SETTING_ALLOWLIST: [&str; 53] = [
+const SETTING_ALLOWLIST: [&str; 54] = [
     "appearance.style",
     "appearance.accent",
     "appearance.density",
     "appearance.corners",
+    "appearance.layout",
     "appearance.themes",
     "appearance.themePack",
     "appearance.motion",
@@ -356,6 +357,8 @@ fn export_automations(db: &retinue_storage::Storage) -> Result<Vec<Value>, Dispa
                 "sessionMode": automation["sessionMode"],
                 "approvalMode": automation["approvalMode"],
                 "maxRuntimeSecs": automation["maxRuntimeSecs"],
+                // Never `checkCommand`: a file must not bring a command that runs unattended.
+                "endsAt": automation["endsAt"],
             })
         })
         .collect())
@@ -916,6 +919,7 @@ async fn import(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
             "sessionMode": automation["sessionMode"],
             "approvalMode": automation["approvalMode"],
             "maxRuntimeSecs": automation["maxRuntimeSecs"],
+            "endsAt": automation["endsAt"],
         }));
     }
 

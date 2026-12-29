@@ -203,6 +203,13 @@ const broadcast = (event: any) => { for (const listener of [...h.daemonEventHand
 // timers, so load its module before they mount the app, as the idle preload would have.
 beforeAll(async () => { await import('./SettingsSheet') })
 
+/** Actions are found by typing (A-35): nothing typed shows who needs you and where you were. */
+async function searchFor(view: { host: HTMLElement; settle: () => Promise<unknown> }, text: string) {
+  const input = view.host.querySelector<HTMLInputElement>('.quick-switcher input')!
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text); input.dispatchEvent(new Event('input', { bubbles: true })) })
+  await view.settle()
+}
+
 describe('App mounted lifecycle', () => {
   it('keeps scanning out of the profile menu and starts it from quick-switcher Agents settings', async () => {
     const originalRpc = h.rpc.getMockImplementation()!
@@ -215,6 +222,7 @@ describe('App mounted lifecycle', () => {
     act(() => view.host.querySelector('[role="menu"]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
     act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true })))
     await view.settle()
+    await searchFor(view, 'Find coding agents')
     const action = view.host.querySelector<HTMLButtonElement>('[data-result-id="find-agents"]')
     expect(action).not.toBeNull()
     await act(async () => { action!.click(); await settleMicrotasks(); await vi.advanceTimersByTimeAsync(40) })
@@ -238,6 +246,7 @@ describe('App mounted lifecycle', () => {
     await view.settle()
     act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true })))
     await view.settle()
+    await searchFor(view, 'Find coding agents')
     await act(async () => { view.host.querySelector<HTMLButtonElement>('[data-result-id="find-agents"]')!.click(); await settleMicrotasks() })
     expect(view.host.querySelector('.launch-warning-notice')?.textContent).toContain('Finding coding agents again…')
     expect(view.host.textContent).not.toContain('PRIVATE_PROVIDER_OUTPUT')
@@ -305,7 +314,9 @@ describe('App mounted lifecycle', () => {
     expect(hire.textContent).toContain('Hire your CEO')
     expect(view.host.querySelector('.manager-setup-form')).toBeNull()
     await act(async () => { hire.click(); await settleMicrotasks() })
-    expect(view.host.querySelector('.manager-setup-form'), 'the CEO form opens in the sidebar').not.toBeNull()
+    expect(view.host.querySelector('.manager-setup-form'), 'the CEO form opens in place of the button').not.toBeNull()
+    expect(view.host.querySelectorAll('.manager-setup')).toHaveLength(1)
+    expect(view.host.querySelector('.empty-conversation .manager-setup-form')).not.toBeNull()
     expect(document.activeElement).toBe(view.host.querySelector('.manager-setup-form input'))
     expect(view.host.querySelector('.message-list')).toBeNull()
     expect(view.host.querySelector('.header-actions')?.hasAttribute('hidden')).toBe(true)
@@ -361,7 +372,7 @@ describe('App mounted lifecycle', () => {
     await view.settle()
     expect(view.host.querySelector('.composer-status-quiet')?.textContent).toBe('No word from the agent for 3 minutes. Stop ends it.')
     // The quiet line is a status, not a modal: the turn's own Stop stays available.
-    expect(view.host.querySelector('button[aria-label="Cancel turn"]')).not.toBeNull()
+    expect(view.host.querySelector('button[aria-label="Stop"]')).not.toBeNull()
   })
 
 
@@ -375,7 +386,7 @@ describe('App mounted lifecycle', () => {
     })
     const view = startApp()
     await view.settle()
-    await act(async () => { view.host.querySelector<HTMLButtonElement>('button[aria-label="Cancel turn"]')?.click() })
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('button[aria-label="Stop"]')?.click() })
     await view.settle()
     const error = view.host.querySelector('.inline-error')?.textContent ?? ''
     expect(error).toContain('Stop failed. The agent did not confirm the stop. The turn may still be running.')
@@ -452,7 +463,7 @@ describe('App mounted lifecycle', () => {
     expect(view.host.querySelector('.inline-error')?.textContent).toContain('No reply was sent')
   })
 
-  it('focuses the approval and keeps the composer open for queueing while it waits', async () => {
+  it('leaves the keyboard in the composer when an approval appears, and answers it from there only on purpose', async () => {
     configure(snapshot({ agents: [someBlob, otherBlob] as never }))
     const view = startApp()
     await view.settle()
@@ -468,7 +479,98 @@ describe('App mounted lifecycle', () => {
     expect(composer.disabled).toBe(false)
     expect(composer.placeholder).toContain('Answer the request above, or queue a message')
     expect(approval).not.toBeNull()
+    expect(document.activeElement).toBe(composer)
+
+    const replies = () => h.rpc.mock.calls.filter(([method]) => method === 'permission.reply')
+    const press = (target: HTMLElement, key: string, more: KeyboardEventInit = {}) => act(() => { target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more })) })
+    press(composer, 'Enter')
+    press(composer, 'Enter', { ctrlKey: true })
+    expect(replies()).toHaveLength(0)
+
+    // Leaving the box does not hand the keyboard to the card either.
+    act(() => composer.blur())
+    await view.settle()
+    expect(document.activeElement).not.toBe(approval)
+
+    act(() => composer.focus())
+    await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+    press(composer, 'Enter', { ctrlKey: true })
+    await view.settle()
+    expect(replies()).toEqual([['permission.reply', { permissionId: 'permission-focus', choice: 'allow_once' }]])
+  })
+
+  it('names who really asks when another employee is on screen, and never answers their request from this message box', async () => {
+    configure(snapshot({ agents: [someBlob, otherBlob] as never }))
+    const view = startApp()
+    await view.settle()
+    const permission = { id: 'permission-elsewhere', sessionId: 'session-a', runtimeId: 'runtime-a', status: 'pending', title: 'Confirm operation', choices: ['allow_once', 'deny'] }
+    act(() => broadcast({ sequence: 21, type: 'permission.requested', payload: { sessionId: 'session-a', permission } }))
+    await view.settle()
+    expect(view.host.querySelector('.permission-from')?.textContent).toContain('Asked by Alpha blob')
+
+    const beta = [...view.host.querySelectorAll<HTMLElement>('.sidebar button')].find((button) => button.textContent?.includes('Beta blob'))!
+    act(() => beta.click())
+    await view.settle()
+    expect(view.host.querySelector('.conversation-pane')?.textContent).toContain('Beta')
+    const from = view.host.querySelector('.permission-from')?.textContent ?? ''
+    expect(from).toContain('Asked by Alpha blob')
+    expect(from).toContain('alpha')
+    expect(from).not.toMatch(/beta/i)
+
+    const composer = view.host.querySelector<HTMLTextAreaElement>('.composer-box textarea')!
+    act(() => composer.focus())
+    await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+    for (const key of ['Enter', 'Backspace']) act(() => { composer.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey: true, bubbles: true, cancelable: true })) })
+    await view.settle()
+    expect(h.rpc.mock.calls.filter(([method]) => method === 'permission.reply')).toHaveLength(0)
+  })
+
+  it('keeps the keyboard on Next while stepping through requests, so a second Enter answers nothing', async () => {
+    const ask = (id: string, createdAt: string) => ({ id, sessionId: 'session-a', runtimeId: 'runtime-a', status: 'pending', title: `Request ${id}`, createdAt, choices: ['allow_once', 'deny'] })
+    configure(snapshot({ agents: [someBlob, otherBlob] as never, sessions: [{ ...sessionA, state: 'waiting_permission' }, sessionB], permissions: [ask('one', '2026-10-01T00:00:00.000Z'), ask('two', '2026-10-01T00:00:01.000Z')] as never }))
+    const view = startApp()
+    await view.settle()
+    const next = [...view.host.querySelectorAll<HTMLButtonElement>('.waiting-line button')].find((button) => button.textContent === 'Next')!
+    const before = view.host.querySelector('[data-permission-card]')!.textContent
+    act(() => { next.focus(); next.click() })
+    await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+    expect(view.host.querySelector('[data-permission-card]')!.textContent).not.toBe(before)
+    expect(document.activeElement).toBe(next)
+  })
+
+  it('starts each question empty, without the last one\'s answer', async () => {
+    const ask = (id: string, createdAt: string) => ({ id, kind: 'question', sessionId: 'session-a', runtimeId: 'runtime-a', status: 'pending', title: `Question ${id}`, createdAt, choices: ['answer', 'dismiss'], questions: [{ id: 'q', question: `Which one, ${id}?`, options: [{ label: 'Round' }, { label: 'Square' }], multiSelect: true }] })
+    configure(snapshot({ agents: [someBlob, otherBlob] as never, sessions: [{ ...sessionA, state: 'waiting_permission' }, sessionB], permissions: [ask('one', '2026-10-01T00:00:00.000Z'), ask('two', '2026-10-01T00:00:01.000Z')] as never }))
+    const view = startApp()
+    await view.settle()
+    const card = () => view.host.querySelector<HTMLElement>('.question-card')!
+    const title = card().textContent
+    act(() => card().querySelector<HTMLButtonElement>('.question-option')!.click())
+    expect(card().querySelectorAll('.question-option.selected')).toHaveLength(1)
+    act(() => [...view.host.querySelectorAll<HTMLButtonElement>('.waiting-line button')].find((button) => button.textContent === 'Next')!.click())
+    await view.settle()
+    expect(card().textContent).not.toBe(title)
+    expect(card().querySelectorAll('.question-option.selected')).toHaveLength(0)
+  })
+
+  it('gives the keyboard to an approval when nobody is writing, and ignores an Enter that was already on its way', async () => {
+    configure(snapshot({ agents: [someBlob, otherBlob] as never }))
+    const view = startApp()
+    await view.settle()
+    const permission = { id: 'permission-stray', sessionId: 'session-a', runtimeId: 'runtime-a', status: 'pending', title: 'Confirm operation', choices: ['allow_once', 'deny'] }
+    act(() => broadcast({ sequence: 21, type: 'permission.requested', payload: { sessionId: 'session-a', permission } }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(50) })
+    const approval = view.host.querySelector<HTMLElement>('[data-permission-card]')!
     expect(document.activeElement).toBe(approval)
+    const replies = () => h.rpc.mock.calls.filter(([method]) => method === 'permission.reply')
+    const enter = (more: KeyboardEventInit = {}) => act(() => { approval.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...more })) })
+    enter()
+    await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+    enter({ repeat: true })
+    expect(replies()).toHaveLength(0)
+    enter()
+    await view.settle()
+    expect(replies()).toHaveLength(1)
   })
 
   it('refreshes the applied model on exec.options.changed while the session remains working', async () => {

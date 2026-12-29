@@ -54,6 +54,7 @@ async fn hiring_defaults_come_from_the_preset_and_skills_stay_with_their_employe
     let existing = st.db.agent_create(&json!({"name":"Existing","runtimeId":"rt-test"})).unwrap().0["id"].as_str().unwrap().to_owned();
     let ada = dispatch(&st, "project.hire", json!({"presetId":"ada"})).await.unwrap()["agentId"].as_str().unwrap().to_owned();
     let preset = presets::find("ada").unwrap();
+    assert_eq!(st.db.agent_get(&ada).unwrap()["approvalMode"], "auto", "ready-made employees start on Auto-approve");
     assert_eq!(st.db.agent_get(&ada).unwrap()["personality"]["id"], preset.personality.as_str());
     assert_eq!(st.db.agent_get(&ada).unwrap()["personality"]["prompt"], presets::personality(&preset.personality).unwrap().prompt.as_str());
     let mut wanted = preset.skills.default.clone();

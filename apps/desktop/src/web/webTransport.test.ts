@@ -61,6 +61,32 @@ describe('webTransport replay.gap handling', () => {
   })
 })
 
+describe('webTransport silence', () => {
+  it('opens a new socket when the heartbeat stops, and never judges a daemon that sends none', async () => {
+    vi.resetModules()
+    vi.useFakeTimers()
+    try {
+      vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ signedIn: true, session: { id: 's' } }) })))
+      const { openEvents } = await import('./webTransport')
+      const events: DaemonEvent[] = []
+      const stop = openEvents({ onEvent: (event) => events.push(event), onStatus: () => undefined, onResync: () => undefined }, () => 0)
+      const beat = { v: 1, eventId: 'heartbeat', sequence: 4, timestamp: '2026-12-23T00:00:00Z', type: 'daemon.heartbeat', live: true, payload: {} }
+      FakeWebSocket.instances[0]!.emitOpen()
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(FakeWebSocket.instances).toHaveLength(1)
+      FakeWebSocket.instances[0]!.emitMessage(beat)
+      await vi.advanceTimersByTimeAsync(40_000)
+      FakeWebSocket.instances[0]!.emitMessage(beat)
+      await vi.advanceTimersByTimeAsync(40_000)
+      expect(FakeWebSocket.instances).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(FakeWebSocket.instances).toHaveLength(2)
+      expect(events).toHaveLength(0)
+      stop()
+    } finally { vi.useRealTimers() }
+  })
+})
+
 describe('webTauri replay.gap resync', () => {
   it('delivers replay.gap to daemon event listeners and advances the snapshot cursor', async () => {
     vi.resetModules()

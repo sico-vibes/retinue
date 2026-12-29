@@ -21,7 +21,7 @@
   padding: .8em 1em .85em;
   color: var(--text-1);
   border: 1px solid var(--line-strong);
-  border-radius: var(--corner);
+  border-radius: var(--r-3);
   background: var(--surface-raised);
 }
 
@@ -69,9 +69,9 @@
 .cs-state { flex: none; color: var(--text-3); font-size: var(--fs-2xs); }
 .cs-detail { min-width: 0; overflow: hidden; padding-right: .5em; color: var(--text-2); font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
 
-.cs-working { --cs-tone: var(--status-working); }
-.cs-waiting { --cs-tone: var(--cs-needs, #4c8dff); }
-.cs-done { --cs-tone: var(--status-success); }
+.cs-working { --cs-tone: var(--status-success); }
+.cs-waiting { --cs-tone: var(--status-working); }
+.cs-done { --cs-tone: var(--text-2); }
 .cs-error { --cs-tone: var(--status-danger); }
 
 /* Light theme: the badge ink is the raised surface, the tones are darker so white glyphs keep their contrast. */
@@ -79,7 +79,7 @@
 :root[data-theme="light"] .cs-waiting { --cs-tone: #2f6fd0; }
 
 .cs-selected { border-color: var(--text-2); background: var(--surface-selected); }
-.cs-selected .cs-name { font-weight: 650; }
+.cs-selected .cs-name { font-weight: 600; }
 
 /* Working turns; they are the only motion here, and it stops for reduced motion (the switch, the system, or a
    device that asks). */

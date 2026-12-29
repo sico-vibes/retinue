@@ -2,6 +2,7 @@
 // with one host and reaches the others through that host's own links, at the lower of the two tiers.
 // It may watch, start and steer; never link, rename, remove, move or manage machines. Everything here goes
 // through `machine.*` on the host, which forwards to the other machine; the other machine's gateway decides.
+import { waitingThere } from '../ui/waitingThere'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowLeft, Laptop, Monitor, Plus, Send, Server, Square } from 'lucide-react'
 import { listenForDaemonEvents, rpc } from '../tauri'
@@ -11,6 +12,7 @@ import { agentLook } from '../blob/look'
 import { agentColorHex } from '../ui/agentColor'
 import { ApprovalCard } from '../ui/ApprovalCard'
 import { normalizeMachineSessions, normalizeMachines, type Machine, type MachineBot, type MachineSessionRow } from '../ui/machines'
+import { LockedRequest, PhoneMessage, PhoneQuestion } from './PhoneCards'
 import type { RemoteTier } from './remoteContract'
 import { reasonText } from '../ui/errorCopy'
 import { everyWhileVisible } from '../ui/visiblePoll'
@@ -106,20 +108,22 @@ export function PhoneMachine({ machine, hostName, tier, online, quiet }: { machi
 function PhoneMachineChat({ machine, bot, sessionId, hostName, level, reachable, quiet, tick, onBack }: { machine: Machine; bot: MachineBot; sessionId: string; hostName: string; level: RemoteTier; reachable: boolean; quiet: boolean; tick: number; onBack: () => void }) {
   const [session, setSession] = useState<Session | null>(null)
   const [approvals, setApprovals] = useState<PermissionRequest[]>([])
+  /** Proposals waiting there. A linked machine cannot be asked to decide one, so they are named, not shown. */
+  const [elsewhere, setElsewhere] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
   const [problem, setProblem] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
   const logRef = useRef<HTMLDivElement>(null)
   const load = useCallback(() => {
     void rpc<{ session?: Session }>('machine.conversation', { machineId: machine.id, sessionId }).then((reply) => setSession(reply?.session ?? null)).catch((reason) => setProblem(reasonText(reason, `${machine.name} can't be reached right now.`)))
-    void rpc<{ permissions?: PermissionRequest[] }>('machine.permissions', { machineId: machine.id, sessionId }).then((reply) => setApprovals(Array.isArray(reply?.permissions) ? reply.permissions.filter((card) => card.kind !== 'question' && card.kind !== 'proposal') : [])).catch(() => setApprovals([]))
+    void rpc<{ permissions?: PermissionRequest[] }>('machine.permissions', { machineId: machine.id, sessionId }).then((reply) => { const cards = Array.isArray(reply?.permissions) ? reply.permissions : []; setApprovals(cards.filter((card) => card.kind !== 'proposal')); setElsewhere(waitingThere(cards.filter((card) => card.kind === 'proposal'))) }).catch(() => setApprovals([]))
   }, [machine.id, sessionId, machine.name])
   useEffect(() => { load() }, [load, tick])
   // Without a live link from the host, a slow poll keeps the conversation moving.
   useEffect(() => { if (machine.live) return; return everyWhileVisible(load, 5000) }, [load, machine.live])
   const messages = (session?.messages ?? []).filter((message) => (message.role === 'user' || message.role === 'assistant') && String(message.content ?? '').trim())
   useEffect(() => { logRef.current?.scrollTo({ top: logRef.current.scrollHeight }) }, [messages.length])
-  const busy = ['working', 'starting', 'waiting_permission'].includes(String(session?.state ?? ''))
+  const busy = ['working', 'starting', 'cancelling', 'waiting_permission'].includes(String(session?.state ?? ''))
   const canSend = reachable && level !== 'viewer' && !quiet
   const send = async () => {
     const text = draft.trim()
@@ -129,21 +133,24 @@ function PhoneMachineChat({ machine, bot, sessionId, hostName, level, reachable,
     catch (reason) { setProblem(reasonText(reason, `${machine.name} didn't take that message.`)) } finally { setSending(false) }
   }
   const stop = async () => { try { await rpc('machine.cancel', { machineId: machine.id, sessionId }); load() } catch (reason) { setProblem(reasonText(reason, `${machine.name} didn't stop it.`)) } }
-  const pending = approvals[0] ?? null
+  const pending = approvals.find((card) => card.kind !== 'question') ?? null
+  const question = approvals.find((card) => card.kind === 'question') ?? null
   return <section className="rm-chat rm-machine-chat">
     <header className="rm-machine-head"><button type="button" className="rm-icon" aria-label="Back" onClick={onBack}><ArrowLeft size={18} /></button><strong>{bot.name}</strong><small>{session?.title?.trim() || 'Conversation'} · {machine.name}</small></header>
     <div className="rm-log" ref={logRef} role="log" aria-live="polite" aria-label={`Conversation with ${bot.name} on ${machine.name}`}>
       {session === null && !problem && <p className="rm-empty">Loading…</p>}
       {session && messages.length === 0 && <p className="rm-empty">Nothing here yet. Say hello to {bot.name}.</p>}
-      {messages.slice(-40).map((message) => <p key={String(message.id)} className={`rm-msg ${String(message.role)}`}>{String(message.content)}</p>)}
+      {messages.slice(-40).map((message) => <PhoneMessage key={String(message.id)} message={message} hostName={machine.name} />)}
       {busy && <p className="rm-msg notice">{bot.name} is working on {machine.name}…</p>}
     </div>
+    {elsewhere && <p className="rm-machine-note" role="status">{bot.name} has {elsewhere} waiting. Decide on {machine.name}.</p>}
+    {question && <PhoneQuestion key={question.id} card={question} name={bot.name} note={`Answer it on ${machine.name}.`} onAnswer={async () => undefined} />}
     {pending && (level === 'operator'
-      ? <div className="rm-approval"><ApprovalCard permission={pending} focusOnMount={false} onReply={async (choice) => { try { await rpc('machine.permission.reply', { machineId: machine.id, permissionId: pending.id, choice }); load(); return true } catch (reason) { setProblem(reasonText(reason, `${machine.name} didn't take that answer.`)); return false } }} /></div>
-      : <p className="rm-approval locked" role="status">{bot.name} is asking permission on {machine.name}. Answering needs Chat and approve, here and on {hostName}'s link.</p>)}
+      ? <div className="rm-approval"><ApprovalCard permission={pending} focusOnMount={false} canRemember={false} onReply={async (choice) => { try { await rpc('machine.permission.reply', { machineId: machine.id, permissionId: pending.id, choice }); load(); return true } catch (reason) { setProblem(reasonText(reason, `${machine.name} didn't take that answer.`)); return false } }} /></div>
+      : <LockedRequest card={pending} name={bot.name} note={`Answering needs Chat and approve, here and on ${hostName}'s link to ${machine.name}.`} />)}
     {problem && <p className="rm-send-problem" role="alert">{problem}</p>}
     <form className="rm-composer" onSubmit={(event) => { event.preventDefault(); void send() }}>
-      <textarea rows={1} value={draft} disabled={!canSend} placeholder={!reachable ? `${machine.name} can't be reached` : level === 'viewer' ? 'View only on this machine' : quiet ? 'Quiet hours: reading only' : busy ? `Add to what ${bot.name} is doing` : `Message ${bot.name}`} aria-label={`Message ${bot.name} on ${machine.name}`} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() } }} />
+      <textarea rows={1} dir="auto" value={draft} disabled={!canSend} placeholder={!reachable ? `${machine.name} can't be reached` : level === 'viewer' ? 'View only on this machine' : quiet ? 'Quiet hours: reading only' : busy ? `Add to what ${bot.name} is doing` : `Message ${bot.name}`} aria-label={`Message ${bot.name} on ${machine.name}`} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() } }} />
       {busy && canSend && <button type="button" className="rm-send" aria-label="Stop" onClick={() => void stop()}><Square size={15} aria-hidden="true" /></button>}
       <button type="submit" className="rm-send" aria-label="Send" disabled={!canSend || !draft.trim() || sending}><Send size={17} aria-hidden="true" /></button>
     </form>

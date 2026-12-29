@@ -1004,6 +1004,42 @@ async fn the_socket_replays_from_a_cursor_then_streams_live_events() {
     assert!(quiet.is_err(), "a dropped event must not be sent");
 }
 
+/// 24 December 2026: `events.replay` answered any paired device with the raw rows,
+/// the model's thinking and every command among them. It says what the socket says.
+#[tokio::test]
+async fn the_replay_call_returns_what_the_socket_replays_and_no_more() {
+    let gateway = gateway().await;
+    gateway.st.db.create_session("event-session", "rt-test", "codex", ".", "Events").unwrap();
+    gateway.st.emit("message.delta", json!({"sessionId": "event-session", "messageId": "m-1", "role": "thinking", "delta": "PRIVATE REASONING"})).await;
+    gateway.st.emit("tool.changed", json!({"sessionId": "event-session", "tool": {"id": "t-1", "title": "cat notes.txt", "detail": {"command": "cat /home/sam/notes.txt"}}})).await;
+    gateway.st.emit("message.delta", json!({"sessionId": "event-session", "messageId": "m-2", "role": "assistant", "delta": "hello"})).await;
+    gateway.st.emit("machine.session.changed", json!({"linkId": "link-1"})).await;
+    gateway.st.emit("session.changed", json!({"id": "event-session", "state": "idle"})).await;
+    for (kind, expected) in [
+        ("phone", vec!["message.delta", "machine.session.changed", "session.changed"]),
+        // What a machine link must not be told about another link stays out here too.
+        ("machine", vec!["message.delta", "session.changed"]),
+    ] {
+        let (_, token) = seed_device_of_kind(&gateway.st, &format!("dev-replay-{kind}"), kind, "viewer", None);
+        let (status, body) = gateway.rpc(&token, "events.replay", json!({"afterSequence": 0})).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["result"]["replayAvailable"], true, "{body}");
+        let text = body.to_string();
+        assert!(!text.contains("PRIVATE REASONING") && !text.contains("notes.txt"), "{kind}: {text}");
+        let rows = body["result"]["events"].as_array().unwrap().clone();
+        assert_eq!(rows.iter().map(|row| row["type"].as_str().unwrap()).collect::<Vec<_>>(), expected, "{kind}");
+
+        let mut socket = gateway.open_socket(&token).await;
+        let mut frame = gateway.cursor(&mut socket, 0).await;
+        let mut frames = Vec::new();
+        while frame["type"] != "events.replay.complete" {
+            frames.push(frame);
+            frame = next_frame(&mut socket).await;
+        }
+        assert_eq!(rows, frames, "{kind}: the call and the socket say the same");
+    }
+}
+
 #[tokio::test]
 async fn a_second_socket_closes_the_first_and_writes_an_activity_line() {
     let gateway = gateway().await;
@@ -2710,4 +2746,16 @@ async fn permission_pending_is_read_by_a_machine_and_by_a_phone() {
         let (_, none) = gateway.rpc(token, "permission.pending", json!({"sessionId": "elsewhere"})).await;
         assert!(none["result"]["permissions"].as_array().unwrap().is_empty(), "{kind}");
     }
+}
+
+/// The Tailscale login header names the bucket only where Tailscale writes it. On the public listener,
+/// which reports a peer address, a made-up login must not open a fresh bucket each time.
+#[test]
+fn a_made_up_login_header_does_not_escape_the_public_rate_limit() {
+    use axum::{extract::{ConnectInfo, Extension}, http::HeaderMap};
+    let mut headers = HeaderMap::new();
+    headers.insert("tailscale-user-login", "anyone@example.com".parse().unwrap());
+    let peer: std::net::SocketAddr = "203.0.113.9:40000".parse().unwrap();
+    assert_eq!(super::web::source_key(&headers, Some(&Extension(ConnectInfo(peer)))), "203.0.113.9");
+    assert_eq!(super::web::source_key(&headers, None), "ts:anyone@example.com");
 }

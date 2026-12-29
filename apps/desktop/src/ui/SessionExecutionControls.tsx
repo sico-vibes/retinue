@@ -13,11 +13,13 @@ import { createPortal } from 'react-dom'
 import { Tip } from './Tip'
 import { labelizeEffort, effortIconName, type EffortIconName } from './effortLabels'
 import { concreteModelForSelection } from './modelPreferences'
-import { organizeModels, presentedModelName } from './modelPresentation'
+import { modelsByGeneration } from './modelGenerations'
+import { presentedModelName } from './modelPresentation'
 import { EXECUTION_PICKER_EVENT } from './slashCommands'
 import { isDraftSession } from './teamSelectors'
 import { Skeleton } from './Skeleton'
 import { HiddenModelsNotice } from './HiddenModelsNotice'
+import { modelsNeedUpdateLine } from './ModelsNeedUpdateNotice'
 import { isModelHidden, MODEL_SEARCH_THRESHOLD, modelsForPicker, modelVisibilityLabel, useModelVisibility } from './modelVisibility'
 export { MODEL_SEARCH_THRESHOLD } from './modelVisibility'
 export { labelizeEffort } from './effortLabels'
@@ -277,7 +279,7 @@ export function SessionExecutionControls({ session, agent, provider, locked = fa
 
   return <div className="session-execution-controls" aria-label="Conversation model controls">
     {catalog && catalog.models.length > 0
-      ? <ModelMenu runtimeId={session.runtimeId} provider={catalogProvider} models={catalog.models} model={model ?? null} label={pickerLabel} fastTier={fastTier} fastOn={fastOn} locked={locked} disabled={sessionBusy || locked} busyReason={sessionBusy && !locked ? MODEL_BUSY_REASON : null} botName={agent.name} effortLabel={model && thinking ? labelizeEffort(thinking, catalog.provider) : null} saving={saving} onSelect={(next) => void chooseModel(next)} onFast={(enabled) => void setFast(enabled)} />
+      ? <ModelMenu runtimeId={session.runtimeId} provider={catalogProvider} models={catalog.models} needsUpdate={catalog.needsUpdate} model={model ?? null} label={pickerLabel} fastTier={fastTier} fastOn={fastOn} locked={locked} disabled={sessionBusy || locked} busyReason={sessionBusy && !locked ? MODEL_BUSY_REASON : null} botName={agent.name} effortLabel={model && thinking ? labelizeEffort(thinking, catalog.provider) : null} saving={saving} onSelect={(next) => void chooseModel(next)} onFast={(enabled) => void setFast(enabled)} />
       : catalogUnavailable
         ? <span className="model-pill-unavailable"><button type="button" className="composer-pill model-pill unavailable" aria-label={`Conversation model, ${pickerLabel}; the model list is unavailable`} title="The runtime has not reported its models yet, so the model cannot be changed from here." disabled><span>{pickerLabel}</span></button><button type="button" className="composer-icon-button model-retry" aria-label="Try loading the model list again" title="Try loading the model list again" onClick={retryCatalog}><RotateCw size={13} aria-hidden="true" /></button></span>
         : <span className="model-pill-loading" role="status" aria-busy="true" aria-label="Loading models"><Skeleton variant="pill" /><span className="sr-only">Loading models…</span></span>}
@@ -527,15 +529,11 @@ export function fastTierFor(model: CatalogModel | null | undefined): ServiceTier
   return model?.serviceTiers.find((tier) => /\bfast\b|priority/i.test(`${tier.id} ${tier.name}`)) ?? null
 }
 
-/** Compact pill label: drop a leading provider family word ("Claude Opus 5.5" -> "Opus 5.5"). */
-export function shortModelName(name: string) {
-  return name.replace(/^claude\s+(?=\S)/i, '')
-}
-
-function ModelMenu({ runtimeId, provider, models, model, label, fastTier, fastOn, locked = false, disabled, busyReason = null, botName = '', effortLabel = null, saving, onSelect, onFast }: {
+function ModelMenu({ runtimeId, provider, models, needsUpdate, model, label, fastTier, fastOn, locked = false, disabled, busyReason = null, botName = '', effortLabel = null, saving, onSelect, onFast }: {
   runtimeId: string
   provider: string
   models: CatalogModel[]
+  needsUpdate: readonly string[]
   model: string | null
   label: string
   fastTier: ServiceTierOption | null
@@ -565,7 +563,7 @@ function ModelMenu({ runtimeId, provider, models, model, label, fastTier, fastOn
   const { choices, allHidden } = useMemo(() => modelsForPicker(models, provider, hidden, model), [models, provider, hidden, model])
   const missingSelected = model && !models.some((item) => item.id === model) ? model : null
   const hiddenMissing = missingSelected && isModelHidden({ id: missingSelected }, provider, hidden)
-  const ordered = useMemo(() => organizeModels(provider, choices), [provider, choices])
+  const ordered = useMemo(() => modelsByGeneration(provider, choices), [provider, choices])
   // Long catalogs (OpenCode lists dozens) get a filter; short ones keep the plain list.
   const searchable = ordered.length > MODEL_SEARCH_THRESHOLD
   const visible = useMemo(() => filterModels(provider, ordered, query), [provider, ordered, query])
@@ -619,6 +617,7 @@ function ModelMenu({ runtimeId, provider, models, model, label, fastTier, fastOn
           </button>
         </div>)}
       </div>
+      {needsUpdate.length > 0 && <p className="composer-menu-note" role="status">{modelsNeedUpdateLine(provider, needsUpdate)} Update it in Settings, Coding agents.</p>}
       {botName && <p className="composer-menu-note model-menu-scope">For this conversation. New ones with {botName} start on the model you pick here.</p>}
       {fastTier && <>
         <div className="composer-menu-separator" role="separator" />

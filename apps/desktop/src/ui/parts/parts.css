@@ -1,0 +1,67 @@
+/* Shared parts (22 December 2026). One of each, for both looks and every theme. Colours, corners, space and motion come
+   from theme.css; a look changes tokens, never these rules. */
+
+/* ── Button: neutral is .secondary-button, quiet is .ghost-button. This file adds only what they lacked. ── */
+.part-button { position: relative; gap: 6px; }
+.part-button.size-s { height: 24px; padding: 0 8px; font-size: var(--fs-xs); }
+.part-button.size-m { height: 28px; padding: 0 12px; }
+.part-button.size-l { height: 32px; padding: 0 12px; }
+.part-button[aria-busy="true"] > .part-button-label { visibility: hidden; }
+.part-button-spinner { position: absolute; inset: 0; display: grid; place-items: center; }
+.part-button-spinner > i { width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: part-spin 1.2s linear infinite; }
+@keyframes part-spin { to { rotate: 1turn; } }
+
+/* ── Switch: the pill itself is .toggle in theme.css; this is its failure line ── */
+.part-switch:not([data-failed]) { display: contents; }
+.part-switch[data-failed] { display: inline-grid; justify-items: end; gap: 4px; }
+.part-switch-problem { color: var(--status-danger-text); font-size: var(--fs-xs); line-height: 16px; text-align: right; }
+
+/* ── Segmented control: one plate that slides under the chosen option ── */
+.part-segments { position: relative; width: fit-content; max-width: 100%; height: 28px; padding: 2px; display: inline-flex; align-items: center; gap: 2px; border-radius: var(--r-2); background: var(--button-fill); }
+.part-segments > button { position: relative; z-index: 1; height: 24px; min-width: 0; padding: 0 12px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; color: var(--text-2); border: 0; border-radius: calc(var(--r-2) - 2px); background: transparent; font: inherit; font-size: var(--fs-xs); font-weight: 500; white-space: nowrap; cursor: pointer; transition: color var(--t-fast) linear; }
+.part-segments > button:hover:not(:disabled) { color: var(--text-1); }
+.part-segments > button:is([aria-checked="true"], [aria-selected="true"]) { color: var(--text-1); }
+.part-segments > button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.part-segments > button:disabled { color: var(--text-disabled, var(--text-3)); cursor: default; }
+.part-segments-plate { position: absolute; z-index: 0; top: 2px; bottom: 2px; left: 0; border-radius: calc(var(--r-2) - 2px); background: var(--segment-plate, var(--surface-overlay)); box-shadow: var(--e-1); transition: transform var(--t-base) var(--ease-move), width var(--t-base) var(--ease-move); }
+.part-segments-plate.still { transition: none; }
+
+/* ── Could not load ── */
+.part-load-error { padding: 12px 16px; display: flex; align-items: center; gap: 12px; color: var(--text-1); border-radius: var(--r-3); background: color-mix(in srgb, var(--status-danger) 10%, transparent); font-size: var(--fs-sm); line-height: 18px; }
+.part-load-error > svg { flex: 0 0 auto; color: var(--status-danger-text); }
+.part-load-error > span { min-width: 0; flex: 1; display: grid; gap: 2px; overflow-wrap: anywhere; }
+.part-load-error small { color: var(--text-2); font-size: var(--fs-xs); line-height: 16px; }
+
+/* ── Page frame: the same gutter, width and title line for Team, Tasks, Automations and Usage ── */
+.part-page { width: 100%; max-width: 1120px; min-width: 0; margin: 0 auto; padding: 24px 32px 48px; display: grid; align-content: start; gap: 24px; }
+.part-page.wide { max-width: none; }
+.part-page-head { min-height: 32px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.part-page-title { min-width: 0; margin-right: auto; display: grid; gap: 4px; }
+.part-page-title h1 { margin: 0; color: var(--text-1); font-size: var(--fs-xl); font-weight: 600; line-height: 26px; letter-spacing: -.01em; }
+.part-page-title p { margin: 0; color: var(--text-2); font-size: var(--fs-sm); line-height: 18px; }
+.part-page-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+@media (max-width: 1100px) { .part-page { padding-inline: 24px; } }
+
+/* ── Status word: a dot and a word. Only "Needs you" is amber. ── */
+.part-status { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); font-size: var(--fs-xs); line-height: 16px; white-space: nowrap; }
+.part-status > i { width: 6px; height: 6px; flex: 0 0 auto; border-radius: 50%; background: var(--text-3); }
+.part-status[data-status="needs-you"] { color: var(--status-working-text); font-weight: 500; }
+.part-status[data-status="needs-you"] > i { background: var(--status-working); }
+.part-status[data-status="working"] > i { background: var(--status-success); animation: part-pulse 1.6s ease-in-out infinite; }
+.part-status[data-status="limited"] > i { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-3); }
+.part-status[data-status="free"] > i { opacity: .5; }
+@keyframes part-pulse { 50% { opacity: .4; } }
+
+/* ── Toasts ── */
+.part-toasts { position: fixed; z-index: var(--layer-toast); right: 20px; top: 64px; width: min(360px, calc(100vw - 40px)); display: grid; gap: 8px; pointer-events: none; }
+.part-toast { padding: 8px 8px 8px 12px; min-height: 40px; display: flex; align-items: center; gap: 8px; color: var(--text-1); border-radius: var(--r-3); background: var(--surface-overlay); box-shadow: var(--e-2); font-size: var(--fs-sm); line-height: 18px; pointer-events: auto; animation: part-toast-in var(--t-slow) var(--ease-out) both; }
+.part-toast > svg { flex: 0 0 auto; color: var(--text-3); }
+.part-toast[data-tone="danger"] > svg { color: var(--status-danger-text); }
+.part-toast[data-tone="success"] > svg { color: var(--status-success-text); }
+.part-toast > span { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+@keyframes part-toast-in { from { opacity: 0; transform: translateY(-8px); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .part-toast, .part-status > i { animation: none; }
+  .part-segments-plate { transition: none; }
+}

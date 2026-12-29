@@ -580,4 +580,13 @@ async fn non_desktop_origins_cannot_approve_owner_or_connector_permission_cards(
             );
         }
     }
+
+    // The owner's paired Telegram chat answers a connected service (owner, 26 December
+    // 2026), once and never for good; the owner's computer stays with the desktop.
+    let refused = channels::answer_card(&st, "owner-p1", "allow").await.unwrap_err();
+    assert_eq!(refused.0, axum::http::StatusCode::FORBIDDEN);
+    assert_eq!(st.db.permission_status("owner-p1").unwrap().as_deref(), Some("pending"));
+    let answer = channels::answer_card(&st, "conn-p1", "allow").await.unwrap();
+    assert_eq!((&answer["allowed"], &answer["remembered"]), (&json!(true), &json!(false)), "{answer}");
+    assert_ne!(st.db.permission_status("conn-p1").unwrap().as_deref(), Some("pending"));
 }

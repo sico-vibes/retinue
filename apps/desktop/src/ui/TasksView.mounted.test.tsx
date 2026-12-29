@@ -10,11 +10,23 @@ const calls: Array<{ method: string; params: Record<string, unknown> }> = []
 let listed: BoardTask[] = []
 /** Set by a test that wants `task.dispatch` to stay unanswered. */
 let hangDispatch = false
+let refusePrompt = false
+let refuseReview = false
+let sessions: Array<Record<string, unknown>> = []
+let settings: Record<string, unknown> = {}
 vi.mock('../tauri', () => ({
   rpc: vi.fn(async (method: string, params: Record<string, unknown>) => {
     calls.push({ method, params })
     if (method === 'task.list') return { tasks: listed }
+    if (method === 'settings.get') return settings
+    if (method === 'session.get') return { ...sessions.find((item) => item.id === params.sessionId), messages: [{ id: 'm1', role: 'assistant', turnId: 't1', content: 'The tests pass now.' }], files: [{ path: 'a.ts', turnId: 't1' }, { path: 'b.ts', turnId: 't1' }, { path: 'b.ts', turnId: 't1' }, { path: 'old.ts', turnId: 't0' }] }
+    if (method === 'task.runs') return { runs: params.taskId === 'rev-1' ? [{ id: 'run-1', taskId: 'rev-1', attempt: 1, state: 'awaiting_review', sessionId: 's1' }] : [] }
+    if (method === 'task.get') return { task: { ...listed.find((item) => item.id === params.taskId), state: 'running', version: 7 } }
+    if (method === 'task.review' && refuseReview) throw new Error('The task changed elsewhere.')
+    if (method === 'task.review') return { task: { ...listed[0], version: 2 } }
+    if (method === 'session.prompt' && refusePrompt) throw new Error('The conversation is busy.')
     if (method === 'automation.preview') return { utc: ['2026-10-26T09:00:00.000Z', '2026-10-27T09:00:00.000Z'], local: [] }
+    if (method === 'task.unassign' || method === 'task.reorder') return { task: { ...listed.find((item) => item.id === params.taskId), version: 4 } }
     if (method === 'task.image') return { dataUrl: 'data:image/png;base64,AAAA' }
     if (method === 'task.create') return { task: { ...base('new-1', 'unassigned'), title: String(params.title) } }
     if (method === 'task.update') return { task: { ...(listed.find((item) => item.id === params.taskId) as BoardTask), title: String(params.title), version: 3 } }
@@ -26,6 +38,8 @@ vi.mock('../tauri', () => ({
   stagePromptAttachment: vi.fn(async () => 'C:/staged/shot.png'),
 }))
 const { TasksView } = await import('./TasksView')
+const { formatHourMinute } = await import('./clock')
+const { joinTask, splitTask } = await import('./TaskForm')
 
 const agent = (id: string, name: string): Agent => ({ id, name, color: '#82aaff', runtimeId: 'runtime-codex', sortOrder: 0, archived: false } as Agent)
 const AGENTS = [agent('a1', 'Codex'), agent('a2', 'Claude')]
@@ -39,6 +53,10 @@ beforeEach(() => {
   calls.length = 0
   listed = []
   hangDispatch = false
+  refusePrompt = false
+  refuseReview = false
+  sessions = []
+  settings = {}
   host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host)
   if (!URL.createObjectURL) Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: () => 'blob:preview' })
   if (!URL.revokeObjectURL) Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: () => undefined })
@@ -47,7 +65,7 @@ afterEach(() => { act(() => root.unmount()); host.remove(); document.body.queryS
 
 const flush = async () => { await act(async () => { await Promise.resolve(); await new Promise((resolve) => setTimeout(resolve, 0)) }) }
 const mount = async () => {
-  act(() => root.render(<TasksView agents={AGENTS} projects={[]} runtimes={[]} connected onBack={() => undefined} onOpenSession={() => undefined} />))
+  act(() => root.render(<TasksView agents={AGENTS} projects={[]} runtimes={[]} sessions={sessions as never} permissions={[]} connected onBack={() => undefined} onOpenSession={() => undefined} />))
   await flush()
 }
 const dialog = () => document.body.querySelector<HTMLElement>('[role="dialog"]')!
@@ -68,10 +86,9 @@ describe('Tasks page forms', () => {
     await mount()
     act(() => button('New task', host).click())
     await flush()
-    type(dialog().querySelector<HTMLInputElement>('input[data-dialog-initial-focus]')!, 'Nightly check')
+    type(dialog().querySelector<HTMLTextAreaElement>('textarea[data-dialog-initial-focus]')!, 'Nightly check')
     expect(dialog().textContent).not.toContain('Runs only while Retinue is open')
-    act(() => button('Repeat', dialog()).click())
-    await flush()
+    await choose('When', 'Repeat')
     expect(dialog().textContent).toContain('Runs only while Retinue is open and this computer is on and awake.')
     expect(dialog().textContent).toContain('skipped, not run late')
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 450)) })
@@ -79,6 +96,8 @@ describe('Tasks page forms', () => {
     expect(button('Add task', dialog()).disabled).toBe(true)
     expect(dialog().textContent).toContain('Choose the employee that runs this task.')
     await choose('Employee', 'Claude')
+    act(() => button('Add details', dialog()).click())
+    await flush()
     await choose('Stop a run after', '2 hours')
     const form = dialog().querySelector('.task-form')!
     const paste = new Event('paste', { bubbles: true, cancelable: true }) as Event & { clipboardData?: unknown }
@@ -96,12 +115,38 @@ describe('Tasks page forms', () => {
 
   // 2026-11-01: the drop shows on the board at once. The card reads "Starting"
   // before `task.dispatch` answers, and the daemon's own row replaces it.
+  it('opens a new task for the employee it was asked for, and an ordinary one for nobody', async () => {
+    act(() => root.render(<TasksView newTaskFor="a2" agents={AGENTS} projects={[]} runtimes={[]} sessions={[]} permissions={[]} connected onBack={() => undefined} onOpenSession={() => undefined} />))
+    await flush()
+    expect(dialog().textContent).toContain('Claude')
+    act(() => dialog().querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click()); await flush()
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+    act(() => button('New task').click()); await flush()
+    expect(dialog().textContent).not.toContain('Claude')
+  })
+
+  it.each([
+    ['the limit of one is reached', {}, 'The task limit is reached, with 1 running. This waits for a free slot.'],
+    ['two may run at once', { 'task.concurrency.max': 2 }, 'Claude is free and starts at once.'],
+    ['tasks are paused', { 'task.concurrency.max': 2, 'task.globalPaused': true }, 'Tasks are paused.'],
+  ])('says when a task for a free employee starts: %s', async (_, set, note) => {
+    listed = [base('busy', 'running', { assigneeAgentId: 'a1' })]
+    settings = set
+    await mount()
+    act(() => button('New task', host).click())
+    await flush()
+    type(dialog().querySelector<HTMLTextAreaElement>('textarea[data-dialog-initial-focus]')!, 'Write the notes')
+    await choose('Employee', 'Claude')
+    expect(dialog().querySelector('.task-hint')?.textContent).toContain(note)
+    expect(dialog().textContent?.includes('at once')).toBe(note.includes('at once'))
+  })
+
   it('shows a task as starting on the employee lane before the dispatch answers', async () => {
     hangDispatch = true
     await mount()
     act(() => button('New task', host).click())
     await flush()
-    type(dialog().querySelector<HTMLInputElement>('input[data-dialog-initial-focus]')!, 'Start me now')
+    type(dialog().querySelector<HTMLTextAreaElement>('textarea[data-dialog-initial-focus]')!, 'Start me now')
     await choose('Employee', 'Codex')
     act(() => button('Add and start', dialog()).click())
     await flush()
@@ -116,7 +161,7 @@ describe('Tasks page forms', () => {
     await mount()
     act(() => button('New task', host).click())
     await flush()
-    type(dialog().querySelector<HTMLInputElement>('input[data-dialog-initial-focus]')!, 'Do it now')
+    type(dialog().querySelector<HTMLTextAreaElement>('textarea[data-dialog-initial-focus]')!, 'Do it now')
     await choose('Employee', 'Codex')
     expect(button('Add and start', dialog())).toBeTruthy()
     act(() => button('Add and start', dialog()).click())
@@ -133,20 +178,127 @@ describe('Tasks page forms', () => {
     await mount()
     expect(host.querySelectorAll('.delegate-draft')).toHaveLength(1)
     expect(host.querySelector('.delegate-scheduled-card')!.textContent).toContain('Every morning')
-    expect(host.querySelector('.delegate-scheduled-card')!.textContent).toContain('Weekdays at 09:00')
+    expect(host.querySelector('.delegate-scheduled-card')!.textContent).toContain(`Weekdays at ${formatHourMinute('09:00')}`)
     expect(host.querySelector('.delegate-scheduled-card')!.textContent).toContain('Skipped: more than five minutes late')
     act(() => host.querySelector<HTMLButtonElement>('.delegate-draft-main')!.click())
     await flush()
-    expect(dialog().querySelector<HTMLInputElement>('input[data-dialog-initial-focus]')!.value).toBe('Write notes')
+    expect(dialog().querySelector<HTMLTextAreaElement>('textarea[data-dialog-initial-focus]')!.value).toBe('Write notes\n\nSummarise')
     expect(dialog().querySelectorAll('.composer-attachment')).toHaveLength(1)
     expect(dialog().querySelector('.composer-attachment img')!.getAttribute('src')).toBe('data:image/png;base64,AAAA')
-    type(dialog().querySelector<HTMLInputElement>('input[data-dialog-initial-focus]')!, 'Write the notes')
+    type(dialog().querySelector<HTMLTextAreaElement>('textarea[data-dialog-initial-focus]')!, 'Write the notes\nSummarise it')
     act(() => button('Save', dialog()).click())
     await flush()
-    expect(last('task.update')!.params).toMatchObject({ taskId: 'draft-1', expectedVersion: 1, title: 'Write the notes', maxRuntimeSecs: 3600, attachments: [{ id: 'img-1' }], schedule: null })
+    expect(last('task.update')!.params).toMatchObject({ taskId: 'draft-1', expectedVersion: 1, title: 'Write the notes', brief: 'Summarise it', maxRuntimeSecs: 3600, attachments: [{ id: 'img-1' }], schedule: null })
     act(() => host.querySelector<HTMLButtonElement>('.delegate-scheduled-card')!.click())
     await flush()
     expect(dialog().textContent).toContain('Last time: Skipped: more than five minutes late.')
-    expect(button('Repeat', dialog()).getAttribute('aria-checked')).toBe('true')
+    expect(dialog().querySelector('.select-trigger[aria-label^="When"]')!.textContent).toContain('Repeat')
   })
+})
+
+describe('Tasks page, 22 December 2026', () => {
+  const press = (init: KeyboardEventInit) => act(async () => { dialog().querySelector('textarea')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init })) })
+
+  it('says an employee in a conversation is working, not free', async () => {
+    sessions = [{ id: 's1', agentId: 'a2', runtimeId: 'r', state: 'working', title: 'Fix the parser' }]
+    await mount()
+    const lanes = [...host.querySelectorAll('.delegate-lane')].map((lane) => lane.textContent)
+    expect(lanes[1]).toContain('Working · Fix the parser')
+    expect(lanes[1]).not.toContain('Free')
+    expect(lanes[0]).toContain('Free')
+    expect(host.querySelector('h1')?.textContent).toBe('Tasks')
+    expect(host.textContent).not.toContain('Kanban')
+  })
+
+  it('adds with Enter, and adds and starts with Ctrl+Enter only once an employee is chosen', async () => {
+    await mount()
+    act(() => button('New task', host).click())
+    await flush()
+    type(dialog().querySelector('textarea')!, 'Write the notes\nFor the 2.1 release.')
+    await press({ ctrlKey: true })
+    expect(last('task.create')).toBeUndefined()
+    expect(dialog().textContent).toContain('Choose an employee to start it now.')
+    await choose('Employee', 'Codex')
+    await press({})
+    await flush()
+    expect(last('task.create')!.params).toMatchObject({ title: 'Write the notes', brief: 'For the 2.1 release.' })
+    expect(last('task.dispatch')).toBeUndefined()
+  })
+
+  it('keeps every word of a long first line, and gives it back when the task is edited', () => {
+    const long = Array.from({ length: 40 }, (_, index) => `word${index}`).join(' ')
+    const { title, brief } = splitTask(long)
+    expect(title.length).toBeLessThanOrEqual(120)
+    expect(title.endsWith('…')).toBe(true)
+    expect(brief).toBe(long)
+    expect(joinTask(title, brief)).toBe(long)
+    expect(splitTask(joinTask('Short', 'The rest'))).toEqual({ title: 'Short', brief: 'The rest' })
+  })
+
+  it('shows the reply and the changed files in a review, and sends it back with a message', async () => {
+    listed = [base('rev-1', 'awaiting_review', { assigneeAgentId: 'a1', doneGoal: 'The suite is green' })]
+    sessions = [{ id: 's1', agentId: 'a1', runtimeId: 'r', state: 'idle', title: 'Fix it' }]
+    await mount()
+    act(() => host.querySelector<HTMLButtonElement>('.delegate-chip')!.click())
+    await flush(); await flush()
+    expect(dialog().textContent).toContain('The tests pass now.')
+    expect(dialog().textContent).toContain('2 files changed')
+    expect(dialog().textContent).toContain('The suite is green')
+    act(() => button('Send back…', dialog()).click())
+    type(dialog().querySelector('textarea')!, 'Add a test for the empty case.')
+    refusePrompt = true
+    await act(async () => button('Send back', dialog()).click())
+    await flush()
+    expect(last('task.review')).toBeUndefined()
+    expect(dialog().querySelector('[role="alert"]')).not.toBeNull()
+    refusePrompt = false
+    await act(async () => button('Send back', dialog()).click())
+    await flush()
+    expect(last('session.prompt')!.params).toEqual({ sessionId: 's1', text: 'Add a test for the empty case.' })
+    expect(last('task.review')!.params).toMatchObject({ taskId: 'rev-1', runId: 'run-1', decision: 'needs_changes', evidence: 'Add a test for the empty case.', expectedVersion: 7 })
+  })
+
+  it('does not send the same message twice when only the review failed', async () => {
+    listed = [base('rev-1', 'awaiting_review', { assigneeAgentId: 'a1' })]
+    sessions = [{ id: 's1', agentId: 'a1', runtimeId: 'r', state: 'idle', title: 'Fix it' }]
+    await mount()
+    act(() => host.querySelector<HTMLButtonElement>('.delegate-chip')!.click())
+    await flush(); await flush()
+    act(() => button('Send back…', dialog()).click())
+    type(dialog().querySelector('textarea')!, 'Add a test for the empty case.')
+    refuseReview = true
+    await act(async () => button('Send back', dialog()).click())
+    await flush()
+    expect(dialog().querySelector('[role="alert"]')).not.toBeNull()
+    refuseReview = false
+    await act(async () => button('Send back', dialog()).click())
+    await flush()
+    expect(calls.filter((call) => call.method === 'session.prompt')).toHaveLength(1)
+    expect(calls.filter((call) => call.method === 'task.review')).toHaveLength(2)
+  })
+
+  it('moves a queued task to another employee, or to the front of its line', async () => {
+    listed = [base('q-1', 'queued', { assigneeAgentId: 'a1', queuePosition: 0 }), base('q-2', 'queued', { assigneeAgentId: 'a1', queuePosition: 1 })]
+    await mount()
+    const open = async () => { act(() => [...host.querySelectorAll<HTMLButtonElement>('.delegate-chip')].find((chip) => chip.textContent?.includes('q-2'))!.click()); await flush() }
+    await open()
+    expect(dialog().textContent).toContain('2nd in line for Codex.')
+    await act(async () => button('Do this next', dialog()).click())
+    await flush()
+    expect(last('task.reorder')!.params).toMatchObject({ taskId: 'q-2', beforeTaskId: 'q-1' })
+    await choose('Move to', 'Claude')
+    expect(calls.map((call) => call.method).filter((method) => method === 'task.unassign' || method === 'task.dispatch')).toEqual(['task.unassign', 'task.dispatch'])
+    expect(last('task.dispatch')!.params).toMatchObject({ assigneeAgentId: 'a2' })
+  })
+})
+
+it('opens on the task it was asked for, and its files open the changes', async () => {
+  listed = [{ ...base('rev-1', 'awaiting_review'), assigneeAgentId: 'a1' } as BoardTask]
+  sessions = [{ id: 's1', agentId: 'a1', state: 'completed' }]
+  const onReviewChanges = vi.fn(), onOpenSession = vi.fn()
+  act(() => root.render(<TasksView openTask={{ id: 'rev-1' }} onReviewChanges={onReviewChanges} agents={AGENTS} projects={[]} runtimes={[]} sessions={sessions as never} permissions={[]} connected onBack={() => undefined} onOpenSession={onOpenSession} />))
+  await flush(); await flush(); await flush()
+  act(() => dialog().querySelector<HTMLButtonElement>('.task-result-files')!.click())
+  expect(onReviewChanges).toHaveBeenCalledWith('s1')
+  expect(onOpenSession).not.toHaveBeenCalled()
 })

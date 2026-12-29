@@ -23,11 +23,11 @@
       "line-strong": "#ffffff30",
       "text-1": "#ffffff",
       "text-2": "#b3b3b3",
-      "text-3": "#8c8c8c",
+      "text-3": "#919191",
       "accent": "#ffffff"
     },
     "light": {
-      "surface-app": "#ffffff",
+      "surface-app": "#f6f6f6",
       "surface-sidebar": "#f4f4f4",
       "surface-panel": "#f4f4f4",
       "surface-raised": "#ffffff",

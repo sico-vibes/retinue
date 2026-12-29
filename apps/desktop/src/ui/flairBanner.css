@@ -38,7 +38,7 @@
   .flair-banner[data-flair-hover="redraw"] .dm-bnx:hover .dm-bnx-svg .dm-ac { animation: flair-draw .9s cubic-bezier(.2, .7, .2, 1) both; }
 }
 @media (prefers-reduced-motion: reduce) { .flair-banner .dm-bnx:hover .dm-bnx-svg * { animation: none !important; } }
-.flair-banner .dm-bnx-t { font-size: 16px; line-height: 22px; }
+.flair-banner .dm-bnx-t { font-size: var(--fs-lg); line-height: 22px; }
 @container bnx (max-width: 479px) { .flair-banner .dm-bnx-svg { transform: scale(.72); } .flair-banner .dm-bnx-tx { padding-right: var(--dm-s-6); } .flair-banner .dm-bnx-art { width: auto; min-width: 0; } }
 /* Remote access puts its preview note between the banner and its intro; the banner still replaces the intro. */
 .settings-content > .flair-banner ~ * .remote-hero, .settings-content > .flair-banner ~ .remote-hero { display: none; }

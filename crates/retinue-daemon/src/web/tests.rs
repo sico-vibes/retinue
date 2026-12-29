@@ -292,10 +292,10 @@ async fn the_capability_never_appears_in_a_reply() {
 
 #[test]
 fn a_vault_value_and_an_owner_computer_grant_are_out_of_a_tabs_reach() {
-    for refused in ["vault.reveal", "vault.totp", "owner_computer.stop", "web.signinLink", "console.status"] {
+    for refused in ["vault.reveal", "vault.totp", "owner_computer.stop", "web.signinLink", "console.status", "external.enable", "external.setFullAccess", "external.setTier", "external.rotate"] {
         assert!(session_refusal(refused).is_some(), "{refused} must be refused to a web session");
     }
-    for allowed in ["vault.list", "vault.use.answer", "settings.get", "session.prompt", "computer.status", "app.snapshot"] {
+    for allowed in ["vault.list", "vault.use.answer", "settings.get", "session.prompt", "computer.status", "app.snapshot", "external.status", "external.disable"] {
         assert!(session_refusal(allowed).is_none(), "{allowed} is the owner's own reach");
     }
 }

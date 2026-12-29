@@ -715,9 +715,25 @@ export async function build() {
   return manifest;
 }
 
+/** What is wrong with the built page, in sentences. */
+function pageProblems(html) {
+  const errors = [];
+  if (!html.includes('id="docs-data"') || !html.includes('id="page-title"')) {
+    errors.push('HTML has no embedded content or five-minute path.');
+  }
+  if (/<script[^>]+src=/.test(html) || /<link[^>]+rel="stylesheet"/.test(html)) {
+    errors.push('HTML depends on external runtime assets.');
+  }
+  if (/<img[^>]+src="https?:/.test(html)) errors.push('HTML embeds a remote image.');
+  if (/__LOCAL_IMAGE(?:_LINK)?__/.test(html)) errors.push('HTML contains an unresolved local image placeholder.');
+  if (/\bferry\b/i.test(html)) errors.push('The output still contains the reference project name.');
+  return errors;
+}
+
 export async function check() {
   const manifest = JSON.parse(await readFile(path.join(library, 'catalog.json'), 'utf8'));
-  const html = await readFile(viewer, 'utf8');
+  // Git does not keep the page (26 December 2026): it is checked where it has been built.
+  const html = existsSync(viewer) ? await readFile(viewer, 'utf8') : null;
   const errors = [];
   if (existsSync(path.join(library, 'index.html'))) {
     errors.push('The old library viewer still exists; delete it before checking.');
@@ -758,19 +774,11 @@ export async function check() {
       errors.push(`Broken ${warning.kind === 'image' ? 'image' : 'maintained link'}: ${warning.source}: ${warning.href}`);
     }
   }
-  if (!html.includes('id="docs-data"') || !html.includes('id="page-title"')) {
-    errors.push('HTML has no embedded content or five-minute path.');
-  }
-  if (/<script[^>]+src=/.test(html) || /<link[^>]+rel="stylesheet"/.test(html)) {
-    errors.push('HTML depends on external runtime assets.');
-  }
-  if (/<img[^>]+src="https?:/.test(html)) errors.push('HTML embeds a remote image.');
-  if (/__LOCAL_IMAGE(?:_LINK)?__/.test(html)) errors.push('HTML contains an unresolved local image placeholder.');
-  if (/\bferry\b/i.test(html)) errors.push('The output still contains the reference project name.');
+  if (html !== null) errors.push(...pageProblems(html));
   if (/\bferry\b/i.test(JSON.stringify(manifest))) errors.push('The catalogue still contains the reference project name.');
   if (errors.length) throw new Error(errors.join('\n'));
   console.log(
-    `Documentation check passed: ${manifest.documentCount} source hashes and snapshots match; every catalogue document exists; links and images resolve; no executable link; no reference project name; the HTML is self-contained.`,
+    `Documentation check passed: ${manifest.documentCount} source hashes and snapshots match; every catalogue document exists; links and images resolve; no executable link; no reference project name; ${html === null ? 'the page is not built here, so it was not checked' : 'the page is self-contained'}.`,
   );
 }
 

@@ -113,6 +113,24 @@ fn write_private_instruction_file_at(base:&std::path::Path,text:&str,system_root
 }
 fn write_private_instruction_file_at_dir(override_dir:Option<&std::path::Path>,text:&str,system_root_override:Option<&std::path::Path>)->std::io::Result<PrivateInstructionFile>{let base=private_tmp_dir(override_dir);write_private_instruction_file_at(&base,text,system_root_override)}
 
+/// The models Claude Code lists as disabled because this version of it is too old
+/// (2.1.348 answered `Opus 5.6`, `disabled: true`, "Not supported in this version of
+/// Claude Code"). A model disabled for any other reason is not something an update
+/// fixes, so it is left out.
+fn models_needing_update(value: &Value) -> Vec<String> {
+    let Some(models) = value["models"].as_array() else { return vec![] };
+    let mut names = Vec::<String>::new();
+    for model in models {
+        let too_old = model["disabled"].as_bool() == Some(true)
+            && model["description"].as_str().is_some_and(|text| text.to_ascii_lowercase().contains("not supported in this version"));
+        if !too_old { continue; }
+        if let Some(name) = model["displayName"].as_str().or_else(|| model["name"].as_str()).or_else(|| model["value"].as_str()) {
+            if !names.iter().any(|known| known == name) { names.push(name.to_owned()); }
+        }
+    }
+    names
+}
+
 fn parse_model_catalog(value: &Value) -> Result<Vec<ModelInfo>, AdapterError> {
     let models = value["models"].as_array().ok_or_else(|| AdapterError::Protocol("Claude catalog has no models array".into()))?;
     let mut normalized = Vec::new();
@@ -298,6 +316,13 @@ struct Conn {
     desired_instruction_sha256: Option<String>,
     event_sender: EventSender,
     active_turn_id: Mutex<Option<String>>,
+    /// The turn Claude began by itself, while it runs.
+    own_turn: std::sync::Mutex<Option<String>>,
+    /// Stream lines so far, answers to Retinue's own questions left out.
+    lines: AtomicU64,
+    /// Lines that belong to a turn: its start, words, tools or result. The rest
+    /// (a task that changed, a status) says nothing about whether one is running.
+    turn_lines: AtomicU64,
     context_window: Mutex<ClaudeContextWindow>,
     stderr_tail: Arc<Mutex<String>>,
     // 10 December 2026 (reliability T4): how many stdout lines were not JSON,
@@ -307,6 +332,11 @@ struct Conn {
     api_retry_count: std::sync::atomic::AtomicU32,
     api_retry_http_status_seen: AtomicBool,
     api_retry_connection_failure: AtomicBool,
+    /// When the CLI's first retry was seen with nothing from the provider since.
+    retrying_since: std::sync::Mutex<Option<std::time::Instant>>,
+    /// When the window a `rate_limit_event` called rejected opens again, in epoch
+    /// seconds. For the running turn only; zero is none.
+    limit_resets_at: std::sync::atomic::AtomicI64,
     /// Set by `mark_stale`: the next prompt restarts the process and resumes.
     stale: AtomicBool,
     /// Serialises the prompt's process check and write against the idle
@@ -317,12 +347,74 @@ struct Conn {
     /// Bumped at every prompt start, so an idle release scheduled for an
     /// earlier turn returns without touching a later turn's process.
     prompt_epoch: AtomicU64,
-    /// Set when the provider started work that outlives the turn: a `tool_use`
-    /// with `input.run_in_background: true` (a Bash dev server or watcher, an
-    /// Agent/Task child). Such a process is never released while idle; a fresh
-    /// Conn after a restart starts clear (14 December 2026).
-    background_started: AtomicBool,
+    /// Work the process still owes after its turn. A fresh Conn after a restart
+    /// starts clear (14 December 2026).
+    background: std::sync::Mutex<BackgroundWork>,
+    /// Which of the messages written to this process it has read. `None` for a CLI that
+    /// does not repeat them, where a written message counts as sent, as before.
+    receipts: Option<std::sync::Mutex<Receipts>>,
 }
+
+/// The messages Retinue wrote to one CLI process, each under an id of its own. With
+/// `--replay-user-messages` the CLI repeats a message when it reads it, so one sent into
+/// a running turn that never came back was not read (25 December 2026).
+#[derive(Default)]
+struct Receipts {
+    written: std::collections::HashSet<String>,
+    /// Whether this CLI has repeated any message yet. One that never does proves nothing.
+    repeats: bool,
+    /// Steers still to come back: id, turn, text.
+    steers: Vec<(String, String, String)>,
+}
+
+impl Receipts {
+    fn write(&mut self, steer: Option<(&str, &str)>) -> String {
+        let id = Uuid::new_v4().to_string();
+        self.written.insert(id.clone());
+        if let Some((turn, text)) = steer { self.steers.push((id.clone(), turn.to_owned(), text.to_owned())); }
+        id
+    }
+
+    /// True for one of Retinue's own messages coming back. Its id alone says so: nobody
+    /// else has it.
+    fn read(&mut self, v: &Value) -> bool {
+        let Some(id) = v["uuid"].as_str().filter(|id| v["type"] == "user" && self.written.contains(*id)) else { return false };
+        self.repeats = true;
+        self.steers.retain(|(steer, _, _)| steer != id);
+        true
+    }
+
+    /// What the running turn never took. After a turn's own end the CLI opens the next
+    /// one with a waiting message, so only the turn that was cut off can leave some.
+    fn unread(&mut self, turn: &str) -> Vec<String> {
+        if !self.repeats { return Vec::new(); }
+        std::mem::take(&mut self.steers).into_iter().filter(|(_, of, _)| of == turn).map(|(_, _, text)| text).collect()
+    }
+}
+
+/// Whether this CLI can repeat the messages it reads, from its own help. Asked once for
+/// each executable; one that does not answer in time is asked again next time.
+async fn repeats_messages(r: &RuntimeSpec) -> bool {
+    type Asked = (PathBuf, Vec<String>, Option<SystemTime>);
+    static KNOWN: std::sync::Mutex<Option<HashMap<Asked, bool>>> = std::sync::Mutex::new(None);
+    let modified = std::fs::metadata(&r.executable).and_then(|file| file.modified()).ok();
+    let asked = (r.executable.clone(), r.args.clone(), modified);
+    if let Some(known) = KNOWN.lock().unwrap_or_else(|poison| poison.into_inner()).as_ref().and_then(|known| known.get(&asked).copied()) { return known; }
+    let mut command = Command::new(&r.executable);
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command.args(&r.args).arg("--help").env("RETINUE_MANAGED", "1").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
+    let Ok(Ok(help)) = tokio::time::timeout(HELP_LIMIT, command.output()).await else { return false };
+    let repeats = String::from_utf8_lossy(&help.stdout).contains("--replay-user-messages");
+    KNOWN.lock().unwrap_or_else(|poison| poison.into_inner()).get_or_insert_with(HashMap::new).insert(asked, repeats);
+    repeats
+}
+
+/// How long the CLI may take to print its help.
+const HELP_LIMIT: StdDuration = StdDuration::from_secs(5);
 
 #[derive(Debug, Clone, Default)]
 struct ClaudeContextWindow {
@@ -440,7 +532,7 @@ async fn schedule_context_usage(conn: Arc<Conn>) {
         if !context_response_is_current(revision, conn.context_revision.load(Ordering::Acquire), turn.as_deref(), current_turn.as_deref(), conn.closed.load(Ordering::Acquire)) { return; }
         let (used, size, model) = normalize_context_usage(&response);
         if used.is_some() || size.is_some() {
-            let _ = conn.events.send(AgentEvent::ContextUpdated { used, size, model, estimated: true }).await;
+            let _ = conn.events.send(AgentEvent::ContextUpdated { used, size, model, estimated: true, categories: context_categories(&response) }).await;
         }
     });
 }
@@ -464,6 +556,22 @@ fn normalize_context_usage(response: &Value) -> (Option<u64>, Option<u64>, Optio
     if response["response"]["subtype"].as_str().is_some_and(|subtype| subtype != "success") { return (None, None, None); }
     let report = response["response"]["response"].as_object().map(|_| &response["response"]["response"]).unwrap_or(&response["response"]);
     (report["totalTokens"].as_u64(), report["rawMaxTokens"].as_u64().filter(|capacity| *capacity > 0), report["model"].as_str().map(str::to_owned))
+}
+
+/// What fills the window, by the CLI's own names. A `deferred` part is not in the window
+/// and an unknown kind says nothing, so both stay out; paths and colours never leave here.
+fn context_categories(response: &Value) -> Vec<ContextCategory> {
+    let report = response["response"]["response"].as_object().map(|_| &response["response"]["response"]).unwrap_or(&response["response"]);
+    report["categories"].as_array().into_iter().flatten().filter_map(|part| {
+        let kind = match part["kind"].as_str()? {
+            "used" => ContextCategoryKind::Used,
+            "buffer" => ContextCategoryKind::Buffer,
+            "free" => ContextCategoryKind::Free,
+            _ => return None,
+        };
+        let name = part["name"].as_str()?.trim().chars().take(60).collect::<String>();
+        (!name.is_empty()).then_some(ContextCategory { name, kind, tokens: part["tokens"].as_u64()? })
+    }).collect()
 }
 
 /// Handles control requests Retinue answers itself: app-owned tools run
@@ -548,6 +656,31 @@ fn record_api_retry(conn: &Conn, event: &Value) {
     }
 }
 
+/// How long the CLI's retries alone keep a turn alive. It waits longer between two of
+/// them than a turn has to start, so without them a healthy turn on an overloaded
+/// provider was stopped; past this the ordinary silence limit ends a dead one.
+const RETRIES_COUNT_AS_WORK: StdDuration = StdDuration::from_secs(10 * 60);
+
+/// Whether a retry at `now` still counts as work, given when the first one was.
+fn retry_counts_as_work(first: &mut Option<std::time::Instant>, now: std::time::Instant) -> bool {
+    now.saturating_duration_since(*first.get_or_insert(now)) < RETRIES_COUNT_AS_WORK
+}
+
+/// Whether this line shows the model at work with nothing to show for it yet: it is
+/// thinking, or the CLI says what it is doing (24 December 2026). Only the fact is
+/// used, never the text. A sub-agent's frames say nothing about this turn, and the
+/// status `requesting` opens every turn, answered or not.
+fn shows_silent_work(v: &Value) -> bool {
+    if parent_tool_call_id(v).is_some() { return false; }
+    let thinks = |kind: &Value| matches!(kind.as_str(), Some("thinking" | "redacted_thinking" | "thinking_delta" | "signature_delta"));
+    match v["type"].as_str() {
+        Some("stream_event") => thinks(&v["event"]["content_block"]["type"]) || thinks(&v["event"]["delta"]["type"]),
+        Some("assistant") => v["message"]["content"].as_array().is_some_and(|blocks| blocks.iter().any(|block| thinks(&block["type"]))),
+        Some("system") => v["subtype"] == "status" && v["status"].as_str().is_some_and(|status| status != "requesting"),
+        _ => false,
+    }
+}
+
 /// Releases one idle conversation's Claude process after `after` with no turn
 /// running: a CLI nobody is talking to holds about 140 MB, and native resume
 /// costs about a second on the next message (T3 Code #41174, 23 November 2026).
@@ -562,7 +695,7 @@ fn schedule_idle_release(
     conn: Arc<Conn>,
     after: StdDuration,
 ) {
-    if conn.background_started.load(Ordering::Acquire) { return; }
+    if conn.holds_background_work() { return; }
     if conn.idle_release_pending.swap(true, Ordering::AcqRel) { return; }
     let epoch = conn.prompt_epoch.load(Ordering::Acquire);
     tokio::spawn(async move {
@@ -572,7 +705,7 @@ fn schedule_idle_release(
             || conn.closed.load(Ordering::Acquire)
             || conn.active_turn.load(Ordering::Acquire)
             || conn.prompt_epoch.load(Ordering::Acquire) != epoch
-            || conn.background_started.load(Ordering::Acquire)
+            || conn.holds_background_work()
         {
             return;
         }
@@ -597,18 +730,174 @@ pub struct ClaudeAdapter {
     /// 0 means [`CLAUDE_IDLE_RELEASE`]; tests set a short one.
     idle_release_ms: AtomicU64,
 }
-/// Whether one stream-json line starts provider work that outlives its turn:
-/// an assistant `tool_use` whose input carries `run_in_background: true` (a Bash
-/// dev server or watcher, or an Agent/Task child). Such a process must not be
-/// released while idle: the CLI owns the work, so closing it kills it.
-fn starts_background_work(v: &Value) -> bool {
-    v["type"].as_str() == Some("assistant")
-        && v["message"]["content"].as_array().is_some_and(|content| {
-            content.iter().any(|block| {
-                block["type"].as_str() == Some("tool_use")
-                    && block["input"]["run_in_background"].as_bool() == Some(true)
-            })
-        })
+/// What a Claude Code process still owes once its turn is over. It owns this work, so
+/// closing the process ends it: a dev server or watcher, a sub-agent in the
+/// background, a wake-up up to an hour away, a session cron.
+#[derive(Default)]
+struct BackgroundWork {
+    /// A call that starts background work was seen. Only used until the CLI reports
+    /// its own list, which older versions never do.
+    started: bool,
+    /// How many background tasks the CLI last said are alive.
+    alive: Option<usize>,
+    /// The same tasks, without the CLI's own housekeeping.
+    tasks: Vec<BackgroundTask>,
+    wakeup: Option<std::time::Instant>,
+    crons: usize,
+}
+
+/// How long the CLI may take to answer that it stopped a background task.
+const STOP_TASK_LIMIT: StdDuration = StdDuration::from_secs(10);
+
+/// The CLI clamps a wake-up to an hour; the margin is for it to start its turn.
+const WAKEUP_LONGEST_SECS: u64 = 3600;
+const WAKEUP_MARGIN: StdDuration = StdDuration::from_secs(120);
+
+impl BackgroundWork {
+    fn owed(&self) -> bool {
+        self.crons > 0
+            || self.wakeup.is_some_and(|due| std::time::Instant::now() < due)
+            || self.alive.map_or(self.started, |alive| alive > 0)
+    }
+
+    fn note(&mut self, v: &Value) {
+        if v["type"] == "system" && v["subtype"] == "background_tasks_changed" {
+            // The whole list each time, never a difference.
+            if let Some(tasks) = v["tasks"].as_array() {
+                self.alive = Some(tasks.len());
+                self.tasks = tasks.iter().filter(|task| task["ambient"] != true).filter_map(background_task).collect();
+            }
+            return;
+        }
+        if v["type"] != "assistant" { return; }
+        for call in v["message"]["content"].as_array().into_iter().flatten().filter(|block| block["type"] == "tool_use") {
+            let input = &call["input"];
+            match call["name"].as_str().unwrap_or("") {
+                "ScheduleWakeup" => {
+                    let delay = input["delaySeconds"].as_f64().map_or(WAKEUP_LONGEST_SECS, |secs| secs.clamp(0.0, WAKEUP_LONGEST_SECS as f64) as u64);
+                    self.wakeup = Some(std::time::Instant::now() + StdDuration::from_secs(delay) + WAKEUP_MARGIN);
+                }
+                "CronCreate" => self.crons += 1,
+                "CronDelete" => self.crons = self.crons.saturating_sub(1),
+                "Monitor" => self.started = true,
+                _ if input["run_in_background"] == true => self.started = true,
+                _ => {}
+            }
+        }
+    }
+}
+
+fn background_task(task: &Value) -> Option<BackgroundTask> {
+    let id = task["task_id"].as_str().filter(|id| !id.is_empty())?;
+    let kind = match task["task_type"].as_str().unwrap_or("") {
+        "local_bash" => BackgroundTaskKind::Command,
+        "local_agent" | "remote_agent" => BackgroundTaskKind::Agent,
+        "local_workflow" => BackgroundTaskKind::Workflow,
+        _ => BackgroundTaskKind::Other,
+    };
+    let title = task["description"].as_str().map(str::trim).filter(|title| !title.is_empty()).map(str::to_owned);
+    Some(BackgroundTask { id: id.to_owned(), kind, title })
+}
+
+/// The bot's own words or tools, never a sub-agent's: one that works in the
+/// background reports between turns without starting one.
+fn begins_a_reply(v: &Value) -> bool {
+    matches!(v["type"].as_str(), Some("assistant" | "stream_event")) && parent_tool_call_id(v).is_none()
+}
+
+fn belongs_to_a_turn(v: &Value) -> bool {
+    matches!(v["type"].as_str(), Some("user" | "result")) || begins_a_reply(v) || (v["type"] == "system" && v["subtype"] == "init")
+}
+
+/// How long a prompt waits for its own answer after the result of a turn that
+/// Claude began by itself. The next turn starts at once, so silence means that
+/// one reply answered both.
+const HELD_RESULT_WAIT: StdDuration = StdDuration::from_secs(10);
+
+/// The running turn stays open after another turn's result, unless nothing follows.
+async fn hold_the_turn_open(sessions: Arc<Mutex<HashMap<String, Arc<Conn>>>>, conn: Arc<Conn>, idle_release: StdDuration) {
+    let (begun, turn) = (conn.turn_lines.load(Ordering::SeqCst), conn.active_turn_id.lock().await.clone());
+    tokio::spawn(async move {
+        tokio::time::sleep(HELD_RESULT_WAIT).await;
+        if conn.closed.load(Ordering::Acquire) || conn.turn_lines.load(Ordering::SeqCst) != begun || *conn.active_turn_id.lock().await != turn { return; }
+        if !conn.active_turn.swap(false, Ordering::SeqCst) { return; }
+        schedule_idle_release(sessions, conn.clone(), idle_release);
+        let _ = conn.events.send(AgentEvent::TurnCompleted).await;
+    });
+}
+
+impl Conn {
+    /// Whether this result belongs to a turn Claude began by itself while the
+    /// running turn is the owner's.
+    async fn ends_another_turn(&self, v: &Value) -> bool {
+        let own = self.own_turn.lock().unwrap_or_else(|poison| poison.into_inner()).take();
+        if !self.active_turn.load(Ordering::SeqCst) { return false; }
+        match own {
+            Some(own) => self.active_turn_id.lock().await.as_deref() != Some(own.as_str()),
+            None => v["origin"]["kind"].as_str() == Some("task-notification"),
+        }
+    }
+
+    /// A turn is over, or another begins: what it learned about retries and limits
+    /// goes with it.
+    fn forget_retries_and_limits(&self) {
+        *self.retrying_since.lock().unwrap_or_else(|poison| poison.into_inner()) = None;
+        self.limit_resets_at.store(0, Ordering::SeqCst);
+    }
+
+    /// Whether this line says the turn is still being worked on.
+    fn shows_work(&self, v: &Value) -> bool {
+        let mut retrying = self.retrying_since.lock().unwrap_or_else(|poison| poison.into_inner());
+        if v["type"] == "system" && v["subtype"] == "api_retry" { return retry_counts_as_work(&mut retrying, std::time::Instant::now()); }
+        if begins_a_reply(v) { *retrying = None; }
+        shows_silent_work(v)
+    }
+
+    /// Keeps the reset time of a window the provider refused, until the turn ends. The
+    /// event alone never pauses anything: a warning is not a limit, and a refused
+    /// window can still be answered from another one (24 December 2026).
+    fn note_limit(&self, v: &Value) {
+        if v["type"] != "rate_limit_event" || v["rate_limit_info"]["status"] != "rejected" { return; }
+        let now = chrono::Utc::now().timestamp();
+        if let Some(wait) = retinue_agent_core::recovery::provider_retry_after(&v["rate_limit_info"], now) {
+            self.limit_resets_at.fetch_max(now.saturating_add(wait), Ordering::SeqCst);
+        }
+    }
+
+    /// The reset time for a turn that ended on a limit without naming one.
+    fn limit_reset_for(&self, v: &Value) -> Option<i64> {
+        let now = chrono::Utc::now().timestamp();
+        let reset = self.limit_resets_at.load(Ordering::SeqCst);
+        (reset > now
+            && v["type"] == "result" && v["is_error"] == true
+            && recovery_hint_for_claude_result(v) == Some(RecoveryHintKind::RateLimited)
+            && retinue_agent_core::recovery::provider_retry_after(v, now).is_none())
+            .then_some(reset)
+    }
+
+    /// Gives a message to this process the id it comes back under, when it does come back.
+    fn under_an_id(&self, mut message: Value, steer: Option<(&str, &str)>) -> Value {
+        if let Some(receipts) = &self.receipts {
+            message["uuid"] = json!(receipts.lock().unwrap_or_else(|poison| poison.into_inner()).write(steer));
+        }
+        message
+    }
+
+    fn holds_background_work(&self) -> bool {
+        self.background.lock().unwrap_or_else(|poison| poison.into_inner()).owed()
+    }
+
+    fn background_tasks(&self) -> Vec<BackgroundTask> {
+        self.background.lock().unwrap_or_else(|poison| poison.into_inner()).tasks.clone()
+    }
+
+    /// Records one stream line. True when it says the last of the work is over.
+    fn note_background_work(&self, v: &Value) -> bool {
+        let mut background = self.background.lock().unwrap_or_else(|poison| poison.into_inner());
+        let before = background.owed();
+        background.note(v);
+        before && !background.owed()
+    }
 }
 
 async fn parse_line(
@@ -660,7 +949,7 @@ async fn parse_line(
                     if let Some(used) = used { context.used = Some(used); }
                     (context.used, context.size, context.model.clone())
                 };
-                let _ = tx.send(AgentEvent::ContextUpdated { used, size, model: context_model, estimated: false }).await;
+                let _ = tx.send(AgentEvent::ContextUpdated { used, size, model: context_model, estimated: false, categories: Vec::new() }).await;
             }
             if let Some(content) = v["message"]["content"].as_array() {
                 for c in content {
@@ -730,7 +1019,10 @@ async fn parse_line(
             let error_text = v["result"].as_str().unwrap_or("").to_ascii_lowercase();
             if terminal_reason == "prompt_too_long"
                 || error_text.contains("prompt_too_long")
+                || error_text.contains("prompt is too long")
                 || error_text.contains("context window is full")
+                // The context refills right after each compaction (CLI 2.1.309 on).
+                || error_text.contains("autocompact is thrashing")
             {
                 let _ = tx.send(AgentEvent::ContextExhausted).await;
                 return;
@@ -756,7 +1048,7 @@ async fn parse_line(
                 })
                 .await;
         }
-        "result" => {
+        "result" | "held_result" => {
             let u = &v["usage"];
             if !v["is_error"].as_bool().unwrap_or(false) {
                 let context = {
@@ -767,7 +1059,7 @@ async fn parse_line(
                     (context.used, context.size, context.model.clone())
                 };
                 if context.0.is_some() || context.1.is_some() || context.2.is_some() {
-                    let _ = tx.send(AgentEvent::ContextUpdated { used: context.0, size: context.1, model: context.2.clone(), estimated: false }).await;
+                    let _ = tx.send(AgentEvent::ContextUpdated { used: context.0, size: context.1, model: context.2.clone(), estimated: false, categories: Vec::new() }).await;
                 }
                 let usage_model = unique_model_usage(&v["modelUsage"]).filter(|usage_model| context.2.as_ref().is_none_or(|context_model| context_model == usage_model));
                 let total_cost = v["total_cost_usd"].as_number().map(ToString::to_string);
@@ -789,7 +1081,7 @@ async fn parse_line(
                     cost_is_cumulative: false,
                 }}).await;
             }
-            let _ = tx.send(AgentEvent::TurnCompleted).await;
+            if v["type"] == "result" { let _ = tx.send(AgentEvent::TurnCompleted).await; }
         }
         "control_request" => {
             // Claude's stream-json request identifiers are JSON values, not
@@ -912,13 +1204,13 @@ impl ClaudeAdapter {
             "--include-hook-events",
         ]);
         if options.plan_mode { c.args(["--permission-mode", "plan"]); } else { c.args(permission_args(options.approval_mode)); }
-        for (key, value) in &options.env {
-            if !["LANG", "LC_ALL", "TZ", "NO_COLOR", "TERM"].contains(&key.as_str())
-                || value.contains('\0')
-            {
-                return Err(AdapterError::Unsupported("custom environment contains an unsupported key".into()));
-            }
-            c.env(key, value);
+        for (key, value) in options.spawn_env()? {
+            match value { Some(value) => c.env(key, value), None => c.env_remove(key) };
+        }
+        // Newer models get no to-do list unless it is asked for, and then in a
+        // shape that arrives in pieces; the window shows the whole-list one.
+        for (key, value) in [("CLAUDE_CODE_ENABLE_TODO_TOOLS", "1"), ("CLAUDE_CODE_ENABLE_TASKS", "0")] {
+            if std::env::var_os(key).is_none() { c.env(key, value); }
         }
         // Wave 13: marks this Claude Code as Retinue's own, so the outside-session
         // hook bridge ignores it and the conversation is not shown twice.
@@ -927,6 +1219,8 @@ impl ClaudeAdapter {
             Some(self.create_instruction_file(instructions).map_err(|e| AdapterError::Process(format!("private instruction file unavailable: {e}")))?)
         } else { None };
         c.args(typed_args(options, instruction_file.as_ref().map(|f|f.path.as_path()), instruction_changed));
+        let receipts = repeats_messages(r).await.then(std::sync::Mutex::<Receipts>::default);
+        if receipts.is_some() { c.arg("--replay-user-messages"); }
         // The MCP config carries a per-session capability, so it goes in a
         // private file rather than the command line.
         let mcp_config_file = if options.mcp_servers.is_empty() { None } else {
@@ -951,6 +1245,7 @@ impl ClaudeAdapter {
             .kill_on_drop(true);
         let mut child = match c.spawn() { Ok(child) => child, Err(e) => { if let Some(pair)=instruction_file.as_ref(){remove_private_pair(pair);}if let Some(pair)=mcp_config_file.as_ref(){remove_private_pair(pair);} return Err(AdapterError::Process(e.to_string())); } };
         let process_tree = ProcessTree::attach(&mut child).map_err(|e| AdapterError::Process(e.to_string()))?;
+        process_tree.lower_priority();
         let Some(stdin)=child.stdin.take()else{let _=child.start_kill();if let Some(pair)=instruction_file.as_ref(){remove_private_pair(pair);}if let Some(pair)=mcp_config_file.as_ref(){remove_private_pair(pair);}return Err(AdapterError::Process("Claude stdin unavailable".into()))};
         let Some(stdout)=child.stdout.take()else{let _=child.start_kill();if let Some(pair)=instruction_file.as_ref(){remove_private_pair(pair);}if let Some(pair)=mcp_config_file.as_ref(){remove_private_pair(pair);}return Err(AdapterError::Process("Claude stdout unavailable".into()))};
         let Some(stderr)=child.stderr.take()else{let _=child.start_kill();if let Some(pair)=instruction_file.as_ref(){remove_private_pair(pair);}if let Some(pair)=mcp_config_file.as_ref(){remove_private_pair(pair);}return Err(AdapterError::Process("Claude stderr unavailable".into()))};
@@ -977,6 +1272,9 @@ impl ClaudeAdapter {
             desired_instruction_sha256,
             event_sender: events.clone(),
             active_turn_id: Mutex::new(None),
+            own_turn: std::sync::Mutex::new(None),
+            lines: AtomicU64::new(0),
+            turn_lines: AtomicU64::new(0),
             context_window: Mutex::new(ClaudeContextWindow::default()),
             stderr_tail: stderr_tail.clone(),
             unparsed_lines: std::sync::atomic::AtomicU32::new(0),
@@ -984,11 +1282,14 @@ impl ClaudeAdapter {
             api_retry_count: std::sync::atomic::AtomicU32::new(0),
             api_retry_http_status_seen: AtomicBool::new(false),
             api_retry_connection_failure: AtomicBool::new(false),
+            retrying_since: std::sync::Mutex::new(None),
+            limit_resets_at: std::sync::atomic::AtomicI64::new(0),
             stale: AtomicBool::new(false),
             process_gate: Mutex::new(()),
             idle_release_pending: AtomicBool::new(false),
             prompt_epoch: AtomicU64::new(0),
-            background_started: AtomicBool::new(false),
+            background: Default::default(),
+            receipts,
         });
         let reader = conn.clone();
         let idle_sessions = Arc::clone(&self.sessions);
@@ -1007,10 +1308,18 @@ impl ClaudeAdapter {
             let mut lines = BufReader::new(stdout).lines();
             let mut resume_ready_tx = Some(resume_ready_tx);
             while let Ok(Some(line)) = lines.next_line().await {
-                if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                if let Ok(mut v) = serde_json::from_str::<Value>(&line) {
+                    // Retinue's own message coming back says it was read, and nothing else.
+                    if reader.receipts.as_ref().is_some_and(|receipts| receipts.lock().unwrap_or_else(|poison| poison.into_inner()).read(&v)) { continue; }
                     // A background Bash or Agent/Task call is work the process
                     // owns after the turn: never release it while idle.
-                    if starts_background_work(&v) { reader.background_started.store(true, Ordering::Release); }
+                    if reader.note_background_work(&v) && !reader.active_turn.load(Ordering::SeqCst) {
+                        // The last of it ended with nobody talking: this is idle now.
+                        schedule_idle_release(Arc::clone(&idle_sessions), reader.clone(), idle_release);
+                    }
+                    if v["type"] == "system" && v["subtype"] == "background_tasks_changed" {
+                        let _ = reader.events.send(AgentEvent::BackgroundTasksChanged).await;
+                    }
                     // Positive evidence the provider took the prompt: the first
                     // turn-bearing stream event after the stdin write, never the
                     // long-lived process's `system/init`.
@@ -1024,7 +1333,7 @@ impl ClaudeAdapter {
                             // The heartbeat probe (reliability item 4) rides the
                             // same free `get_context_usage` round trip as the
                             // context report; only its id differs.
-                            id.starts_with("retinue-context-") || id.starts_with("retinue-heartbeat-")
+                            id.starts_with("retinue-context-") || id.starts_with("retinue-heartbeat-") || id.starts_with("retinue-stop-")
                         }) {
                             if let Some(tx) = reader.context_requests.lock().await.remove(request_id) { let _ = tx.send(v.clone()); }
                             continue;
@@ -1032,6 +1341,22 @@ impl ClaudeAdapter {
                     }
                     if v["type"].as_str() == Some("system") && v["subtype"].as_str() == Some("api_retry") {
                         record_api_retry(&reader, &v);
+                    }
+                    reader.lines.fetch_add(1, Ordering::SeqCst);
+                    if belongs_to_a_turn(&v) { reader.turn_lines.fetch_add(1, Ordering::SeqCst); }
+                    // A background task that finished, or a wake-up that is due,
+                    // makes Claude answer with nobody asking. That is a turn
+                    // too: it shows as working and can be stopped.
+                    if begins_a_reply(&v) && !reader.active_turn.swap(true, Ordering::SeqCst) {
+                        let turn_id = Uuid::new_v4().to_string();
+                        *reader.own_turn.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(turn_id.clone());
+                        *reader.active_turn_id.lock().await = Some(turn_id.clone());
+                        reader.cancellation_requested.store(false, Ordering::SeqCst);
+                        let _ = reader.events.send(AgentEvent::OwnTurnStarted { turn_id }).await;
+                    }
+                    if v["type"].as_str() == Some("result") && !replayed_task_notification_result(&v) && reader.ends_another_turn(&v).await {
+                        hold_the_turn_open(Arc::clone(&idle_sessions), reader.clone(), idle_release).await;
+                        v["type"] = json!("held_result");
                     }
                     if check_resume {
                         if resume_rejected_result(&v) {
@@ -1082,6 +1407,10 @@ impl ClaudeAdapter {
                                 if !outcomes.is_empty(){let turn_id=reader.active_turn_id.lock().await.clone().unwrap_or_default();let _=reader.events.send(AgentEvent::ExecApplied{turn_id,outcomes}).await;}
                             }
                         }
+                    reader.note_limit(&v);
+                    if let Some(reset) = reader.limit_reset_for(&v) { v["resetsAt"] = json!(reset); }
+                    if v["type"] == "result" && !replayed_task_notification_result(&v) { reader.forget_retries_and_limits(); }
+                    if reader.shows_work(&v) { let _ = reader.events.send(AgentEvent::Working).await; }
                     if intercept_control_request(&reader, &v).await { continue; }
                     parse_line(
                         &reader.events,
@@ -1108,14 +1437,24 @@ impl ClaudeAdapter {
                 }
             }
             let _ = stderr_capture.await;
-            reader.closed.store(true, Ordering::Release);
+            // Retinue marks a process closed before it ends it, so one that was not is a crash.
+            let crashed = !reader.closed.swap(true, Ordering::AcqRel);
             cancel_context_usage(&reader).await;
+            // It owned its background work, so that ended with it.
+            if !reader.background_tasks().is_empty() { let _ = reader.events.send(AgentEvent::BackgroundTasksChanged).await; }
             if let Some(pair) = reader.instruction_file.as_ref() { remove_private_pair(pair); }
             if let Some(pair) = reader.mcp_config_file.as_ref() { remove_private_pair(pair); }
             if reader.active_turn.swap(false, Ordering::SeqCst) {
+                let turn_id = reader.active_turn_id.lock().await.clone().unwrap_or_default();
+                let texts = reader.receipts.as_ref().map(|receipts| receipts.lock().unwrap_or_else(|poison| poison.into_inner()).unread(&turn_id)).unwrap_or_default();
+                if !texts.is_empty() { let _ = reader.events.send(AgentEvent::SteersUnread { turn_id, texts }).await; }
                 let stderr = reader.stderr_tail.lock().await.trim().to_owned();
                 let event = if reader.cancellation_requested.swap(false, Ordering::SeqCst) {
                     AgentEvent::TurnCancelled
+                } else if crashed {
+                    let ending = retinue_process::how_it_ended(&mut *reader.child.lock().await).await;
+                    let crash = retinue_agent_core::recovery::crash_message("Claude Code", ending.as_deref());
+                    AgentEvent::Error { message: if stderr.is_empty() { crash } else { format!("{crash}: {stderr}") } }
                 } else {
                     AgentEvent::Error {
                         message: if stderr.is_empty() { "Claude process exited before completing the turn".into() } else { stderr },
@@ -1224,13 +1563,13 @@ impl AgentAdapter for ClaudeAdapter {
             let body = found.ok_or_else(|| AdapterError::Protocol("Claude catalog response was missing".into()))?;
             let mut models = parse_model_catalog(&body["response"])?;
             offer_ultracode(&mut models, ultracode_model.as_deref().filter(|model| !model.is_empty()));
-            Ok(models)
+            Ok((models, models_needing_update(&body["response"])))
         }.await;
-        let (models, fallback, source, validated) = match result {
-            Ok(models) => (models, false, "live_query", true),
-            Err(_) => (fallback_catalog(), true, "fallback", false),
+        let (models, needs_update, fallback, source, validated) = match result {
+            Ok((models, needs_update)) => (models, needs_update, false, "live_query", true),
+            Err(_) => (fallback_catalog(), vec![], true, "fallback", false),
         };
-        Ok(ModelCatalog { models, fetched_at: now.to_rfc3339(), expires_at: (now + Duration::seconds(60)).to_rfc3339(), fallback, source: source.into(), validated })
+        Ok(ModelCatalog { needs_update, models, fetched_at: now.to_rfc3339(), expires_at: (now + Duration::seconds(60)).to_rfc3339(), fallback, source: source.into(), validated })
     }
     async fn probe(&self, r: &RuntimeSpec) -> Result<ProbeResult, AdapterError> {
         let mut c = Command::new(&r.executable);
@@ -1406,7 +1745,7 @@ impl AgentAdapter for ClaudeAdapter {
         }
         let content = prompt_content(&q.text, &q.attachments)?;
         let mut bytes =
-            serde_json::to_vec(&json!({"type":"user","message":{"role":"user","content":content}}))
+            serde_json::to_vec(&c.under_an_id(json!({"type":"user","message":{"role":"user","content":content}}), None))
                 .map_err(|e| AdapterError::Protocol(e.to_string()))?;
         bytes.push(b'\n');
         c.cancellation_requested.store(false, Ordering::SeqCst);
@@ -1414,6 +1753,7 @@ impl AgentAdapter for ClaudeAdapter {
         *c.active_turn_id.lock().await = Some(q.turn_id.clone());
         c.context_revision.fetch_add(1, Ordering::AcqRel);
         c.prompt_epoch.fetch_add(1, Ordering::AcqRel);
+        c.forget_retries_and_limits();
         c.active_turn.store(true, Ordering::SeqCst);
         if let Err(error) = c.stdin.lock().await.write(&bytes).await {
             c.active_turn.store(false, Ordering::SeqCst);
@@ -1453,12 +1793,12 @@ impl AgentAdapter for ClaudeAdapter {
         if !running || current_turn.as_deref() != Some(q.turn_id.as_str()) {
             return Ok(SteerOutcome::Stale);
         }
-        let mut bytes = serde_json::to_vec(&json!({
+        let mut bytes = serde_json::to_vec(&c.under_an_id(json!({
             "type": "user",
             "message": {"role": "user", "content": q.text},
             "parent_tool_use_id": null,
             "priority": "next",
-        }))
+        }), Some((&q.turn_id, &q.text))))
         .map_err(|e| AdapterError::Protocol(e.to_string()))?;
         bytes.push(b'\n');
         c.stdin
@@ -1523,6 +1863,33 @@ impl AgentAdapter for ClaudeAdapter {
                 conn.context_requests.lock().await.remove(&request_id);
                 Liveness::Unresponsive
             }
+        }
+    }
+    async fn holds_background_work(&self, session_id: &str) -> bool {
+        let conn = self.sessions.lock().await.get(session_id).cloned();
+        conn.is_some_and(|conn| !conn.closed.load(Ordering::Acquire) && conn.holds_background_work())
+    }
+    async fn background_tasks(&self, session_id: &str) -> Option<Vec<BackgroundTask>> {
+        let conn = self.sessions.lock().await.get(session_id).cloned();
+        Some(conn.filter(|conn| !conn.closed.load(Ordering::Acquire)).map(|conn| conn.background_tasks()).unwrap_or_default())
+    }
+    /// `stop_task` of the Agent SDK (`Query.stopTask`). The list itself changes only when
+    /// the CLI reports it, so a stop it accepted and did not carry out stays visible.
+    async fn stop_background_task(&self, session_id: &str, task_id: &str) -> Result<(), AdapterError> {
+        let conn = self.sessions.lock().await.get(session_id).cloned().ok_or_else(|| AdapterError::Process("Claude session is not active".into()))?;
+        let request_id = format!("retinue-stop-{}", Uuid::new_v4());
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        conn.context_requests.lock().await.insert(request_id.clone(), tx);
+        let sent = write_control(&conn, json!({"type":"control_request","request_id":request_id,"request":{"subtype":"stop_task","task_id":task_id}})).await;
+        let answer = match sent {
+            Ok(()) => tokio::time::timeout(STOP_TASK_LIMIT, rx).await.ok().and_then(Result::ok),
+            Err(error) => { conn.context_requests.lock().await.remove(&request_id); return Err(error); }
+        };
+        conn.context_requests.lock().await.remove(&request_id);
+        match answer {
+            Some(answer) if answer["response"]["subtype"] == "success" => Ok(()),
+            Some(_) => Err(AdapterError::Process("Claude Code did not stop it".into())),
+            None => Err(AdapterError::Process("Claude Code did not say whether it stopped".into())),
         }
     }
     async fn process_id(&self, session_id: &str) -> Option<u32> {
@@ -1608,6 +1975,22 @@ mod tests {
     use super::*;
 
     /// 13 December 2026 (ADE watch item 3, Monocode #532 and #1301).
+    #[test]
+    fn background_work_is_counted_until_the_cli_says_it_is_over() {
+        let call = |name: &str, input: Value| json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"t","name":name,"input":input}]}});
+        let roster = |tasks: Value| json!({"type":"system","subtype":"background_tasks_changed","tasks":tasks});
+        let after = |lines: &[Value]| { let mut work = BackgroundWork::default(); for line in lines { work.note(line); } work.owed() };
+        assert!(!after(&[call("Bash", json!({"command":"ls"}))]));
+        for (name, input) in [("Bash", json!({"run_in_background":true})), ("Monitor", json!({})), ("ScheduleWakeup", json!({"delaySeconds":1200})), ("CronCreate", json!({"cron":"*/5 * * * *"}))] {
+            assert!(after(&[call(name, input)]), "{name}");
+        }
+        assert!(!after(&[call("CronCreate", json!({})), call("CronDelete", json!({}))]));
+        let server = call("Bash", json!({"run_in_background":true}));
+        assert!(after(&[server.clone(), roster(json!([{"task_id":"b1"}]))]));
+        assert!(!after(&[server, roster(json!([{"task_id":"b1"}])), roster(json!([]))]), "the CLI's own list ends it");
+        assert!(after(&[call("ScheduleWakeup", json!({"delaySeconds":60})), roster(json!([]))]), "a wake-up is not in that list");
+    }
+
     #[test]
     fn a_replayed_task_notification_result_ends_no_turn() {
         let replayed = json!({"type":"result","subtype":"success","is_error":false,"num_turns":0,"origin":{"kind":"task-notification"},"result":"","usage":{"input_tokens":999,"output_tokens":999}});
@@ -1782,6 +2165,21 @@ mod tests {
         assert!(matches!(prompt_content("x",&[attachment]),Err(AdapterError::Unsupported(_))));
     }
 
+    /// The reply Claude Code 2.1.348 gave on 22 December 2026, the day after 5.6.
+    #[test]
+    fn models_this_claude_code_is_too_old_for_are_named_and_never_offered() {
+        let reply = json!({"models":[
+            {"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus 5.5","description":"For complex work and everyday tasks"},
+            {"value":"claude-opus-5-6","resolvedModel":"claude-opus-5-6","displayName":"Opus 5.6","disabled":true,"description":"Not supported in this version of Claude Code"},
+            {"value":"claude-sonnet-5-6","resolvedModel":"claude-sonnet-5-6","displayName":"Sonnet 5.6","disabled":true,"description":"Not supported in this version of Claude Code"},
+            {"value":"claude-fable-5","displayName":"Fable 5","disabled":true,"description":"Turned off by your organization"}
+        ]});
+        assert_eq!(models_needing_update(&reply), ["Opus 5.6", "Sonnet 5.6"]);
+        let offered = parse_model_catalog(&reply).unwrap();
+        assert_eq!(offered.iter().map(|model| model.id.as_str()).collect::<Vec<_>>(), ["claude-opus-5-5"]);
+        assert!(models_needing_update(&json!({"models":[{"value":"opus"}]})).is_empty());
+    }
+
     #[test]
     fn catalog_skips_disabled_models_and_marks_default_without_rewriting_names() {
         let rows = parse_model_catalog(&json!({
@@ -1817,6 +2215,11 @@ mod tests {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             parse_line(&tx, &message, &provider_id, &requests, "session", &active_turn, &context_window).await;
             assert!(matches!(rx.recv().await, Some(AgentEvent::ContextExhausted)));
+            for text in ["Prompt is too long", "API Error: Autocompact is thrashing: the context refilled to the limit"] {
+                let message = json!({"type":"result","is_error":true,"result":text});
+                parse_line(&tx, &message, &provider_id, &requests, "session", &active_turn, &context_window).await;
+                assert!(matches!(rx.recv().await, Some(AgentEvent::ContextExhausted)), "{text}");
+            }
             assert!(rx.try_recv().is_err());
         });
     }
@@ -1888,7 +2291,7 @@ mod tests {
     #[tokio::test]
     async fn spawn_failure_removes_secure_instruction_pair(){
         let root=std::env::temp_dir().join(format!("retinue-spawn-fail-{}",Uuid::new_v4()));let dir=root.join("private");let system=root.join("fake-system");let system32=system.join("System32");std::fs::create_dir_all(&system32).unwrap();
-        let fake_icacls=std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("fake-icacls.exe");std::fs::copy(fake_icacls,system32.join("icacls.exe")).unwrap();let adapter=ClaudeAdapter::with_test_acl_executable(dir.clone(),system);let(events,_)=tokio::sync::mpsc::channel(4);
+        let fake_icacls=std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join(format!("fake-icacls{}", std::env::consts::EXE_SUFFIX));std::fs::copy(fake_icacls,system32.join("icacls.exe")).unwrap();let adapter=ClaudeAdapter::with_test_acl_executable(dir.clone(),system);let(events,_)=tokio::sync::mpsc::channel(4);
         let runtime=RuntimeSpec{runtime_id:"fake".into(),provider:"claude".into(),executable:root.join("does-not-exist.exe"),args:vec![],cwd:Some(root.clone())};let options=ExecOptions{instructions:Some("private test sentinel".into()),..ExecOptions::default()};
         assert!(adapter.start(&runtime,&root,None,events,"session",&options,false,Some("hash".into())).await.is_err());assert_eq!(std::fs::read_dir(&dir).unwrap().count(),0);std::fs::remove_dir_all(root).unwrap();
     }
@@ -1922,6 +2325,27 @@ mod tests {
         assert_eq!(serde_json::to_string(&normalized).unwrap(), r#"[17340,1000000,"claude-opus-5-5"]"#);
         assert_eq!(normalize_context_usage(&json!({"response":{"totalTokens":"unknown","rawMaxTokens":0}})), (None, None, None));
         assert_eq!(normalize_context_usage(&json!({"response":{"totalTokens":0,"rawMaxTokens":0}})), (Some(0), None, None));
+        assert!(context_categories(&response).is_empty(), "a shape this version does not know gives no breakdown");
+    }
+
+    /// 25 December 2026 (R3-12): the reply names what fills the window. The lines are the
+    /// recorded ones; `deferred` is not in the window, so counting it would add up wrong.
+    #[test]
+    fn a_context_report_says_what_fills_the_window() {
+        let recorded = include_str!("../tests/live/fixtures/claude-two-turn.ndjson");
+        let reports = recorded.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()).map(|line| line["msg"].clone())
+            .filter(|message| message["response"]["response"]["categories"].is_array()).collect::<Vec<_>>();
+        assert_eq!(reports.len(), 3);
+        let parts = context_categories(&reports[0]);
+        assert_eq!(parts.iter().map(|part| (part.name.as_str(), part.kind, part.tokens)).collect::<Vec<_>>(), vec![
+            ("System prompt", ContextCategoryKind::Used, 3626),
+            ("System tools", ContextCategoryKind::Used, 20427),
+            ("Skills", ContextCategoryKind::Used, 4763),
+            ("Messages", ContextCategoryKind::Used, 10),
+            ("Autocompact buffer", ContextCategoryKind::Buffer, 33000),
+            ("Free space", ContextCategoryKind::Free, 938174),
+        ]);
+        assert_eq!(parts.iter().map(|part| part.tokens).sum::<u64>(), 1_000_000, "without the deferred part they fill the window exactly");
     }
 
     #[tokio::test]
@@ -2115,6 +2539,24 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod silent_work_tests {
+    use super::*;
+
+    /// The CLI retries a dead provider for as long as it likes; the turn does not wait
+    /// for that. What comes back from the provider starts the count again.
+    #[test]
+    fn retries_alone_stop_counting_as_work_after_a_while() {
+        let start = std::time::Instant::now();
+        let after = |minutes: u64| start + StdDuration::from_secs(minutes * 60);
+        let mut first = None;
+        assert!([0, 3, 9].iter().all(|minutes| retry_counts_as_work(&mut first, after(*minutes))));
+        assert!(!retry_counts_as_work(&mut first, after(10)));
+        assert!(!retry_counts_as_work(&mut first, after(30)));
+        first = None;
+        assert!(retry_counts_as_work(&mut first, after(31)));
+    }
+}
 #[cfg(test)]
 mod p8_recovery_tests {
     use super::*;

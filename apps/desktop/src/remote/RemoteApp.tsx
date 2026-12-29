@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useRemoteLayout, type LayoutOverride } from './layout'
 import { Select } from '../ui/Select'
-import { ArrowLeft, Check, Download, Eye, EyeOff, List, LogOut, Monitor, RefreshCw, Send, ShieldAlert, Smartphone, WifiOff } from 'lucide-react'
+import { followsBottom } from '../ui/chatScroll'
+import { ArrowLeft, Check, ChevronRight, Download, Eye, EyeOff, List, LogOut, Monitor, Plus, RefreshCw, Send, ShieldAlert, Smartphone, Users, WifiOff } from 'lucide-react'
 import { fetchSnapshot, listenForDaemonEvents, previewMode, rpc } from '../tauri'
 import type { Agent, PermissionRequest, Session, Snapshot } from '../types'
 import { BlobCanvas } from '../blob/BlobCanvas'
@@ -9,8 +10,10 @@ import { agentLook } from '../blob/look'
 import { agentColorHex } from '../ui/agentColor'
 import { ApprovalCard } from '../ui/ApprovalCard'
 import { blobState, peerLine } from '../ui/CompanionTeam'
-import { StatusDot } from '../ui/StatusDot'
-import { isAutomationSession, isSideSession, mainSessionFor } from '../ui/teamSelectors'
+import { byStatus, STATUS_WORD, StatusWord } from '../ui/parts'
+import { employeeWork, type EmployeeWork } from '../ui/employeeWork'
+import { useClock } from '../ui/useClock'
+import { isAutomationSession, isSideSession, mainSessionFor, sessionIsBusy } from '../ui/teamSelectors'
 import { useEntityNoun } from '../ui/vocabulary'
 import { BUCKET_LABEL, queuedLabel, useDelegations, type DelegationRecord } from '../ui/delegations'
 import logo from '../assets/brand/retinue-tile-dark.png'
@@ -21,6 +24,7 @@ import { applyUpdate, onUpdateReady } from './serviceWorker'
 import { PushCard } from './PushCard'
 import { MachinePicker, PhoneMachine, usePhoneMachines } from './PhoneMachines'
 import { reasonText } from '../ui/errorCopy'
+import { answerElsewhere, InterruptedLine, LockedRequest, PhoneChange, PhoneMessage, phoneRequest, PhoneQuestion, WorkingLine } from './PhoneCards'
 
 type Screen = 'checking' | 'connect' | 'waiting' | 'bots' | 'chat' | 'device'
 const TIER_WORD: Record<RemoteTier, string> = { viewer: 'View only', chat: 'Chat', operator: 'Chat and approve' }
@@ -30,7 +34,7 @@ export const PAIR_POLL_MS = 2000
 /** One line under a name, never a repeat of the role chip next to it. */
 function subtitle(agent: Agent, sessions: Session[], state: ReturnType<typeof blobState>): string {
   const line = peerLine(agent, sessions, state)
-  return line.trim() === (agent.role ?? '').trim() ? 'Ready' : line
+  return line.trim() === (agent.role ?? '').trim() || line === 'Ready' ? STATUS_WORD.free : line
 }
 
 /** A bot's own conversations on the phone: not archived, not bot-to-bot, not scheduled; newest first. */
@@ -48,11 +52,6 @@ function shortWhen(iso: string | undefined): string {
   if (minutes < 60) return `${minutes} min`
   if (minutes < 1440) return `${Math.round(minutes / 60)} h`
   return `${Math.round(minutes / 1440)} d`
-}
-
-/** The phone shows plain text; Markdown emphasis markers would just be noise. */
-function plain(text: string): string {
-  return text.replace(/\*\*(.+?)\*\*/g, '$1').replace(/`([^`]+)`/g, '$1')
 }
 
 export function formatCode(value: string): string {
@@ -98,13 +97,26 @@ export function connectProblem(reason: unknown): string {
 const deviceNameFor = (name: string, kind: string) => name.trim() || (kind === 'phone' ? 'My phone' : kind === 'tablet' ? 'My tablet' : 'My browser')
 
 
+const DRAFTS_KEY = 'retinue.remote.drafts'
+/** Unsent text outlives a reload: a phone drops a page it has not shown for a while. */
+function readDrafts(): Record<string, string> {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(DRAFTS_KEY) ?? '{}')
+    return saved && typeof saved === 'object' ? Object.fromEntries(Object.entries(saved).filter((entry): entry is [string, string] => typeof entry[1] === 'string')) : {}
+  } catch { return {} }
+}
+function writeDrafts(drafts: Record<string, string>) {
+  const kept = Object.entries(drafts).filter(([, text]) => text.trim()).slice(-50)
+  try { if (kept.length) localStorage.setItem(DRAFTS_KEY, JSON.stringify(Object.fromEntries(kept))); else localStorage.removeItem(DRAFTS_KEY) } catch { /* private mode: they last as long as the page */ }
+}
+
 /** Words for a refused send, by the gateway's code. */
 function sendProblem(reason: unknown, hostName: string): string {
   switch (errorCode(reason)) {
     case 'quiet_hours': return `Quiet hours are on at ${hostName}, so this device can only read right now.`
     case 'tier_required': return 'This device can only view. Ask for Chat on the computer, in Settings › Remote.'
     case 'rate_limited': return 'Too many messages at once. Wait a moment and try again.'
-    case 'network': return `Could not reach ${hostName}. Your message was not sent.`
+    case 'network': return `Could not reach ${hostName}. Send it again: the computer keeps only one copy.`
     default: return reasonText(reason, 'The message was not sent.')
   }
 }
@@ -130,6 +142,9 @@ export function RemoteApp({ device: deviceProp, pollMs = PAIR_POLL_MS }: { devic
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
   const [agentId, setAgentId] = useState<string | null>(null)
   const [conversationId, setConversationId] = useState<string | null>(null)
+  /** What is typed but not sent, by conversation, so looking at another one keeps it. */
+  const [drafts, setDrafts] = useState<Record<string, string>>(readDrafts)
+  useEffect(() => { writeDrafts(drafts) }, [drafts])
   const [loaded, setLoaded] = useState<Record<string, { session: Session; revision: string }>>({})
   const [listOpen, setListOpen] = useState(false)
   const [updateReady, setUpdateReady] = useState(false)
@@ -149,6 +164,7 @@ export function RemoteApp({ device: deviceProp, pollMs = PAIR_POLL_MS }: { devic
     setMe(null)
     setSnapshot(null)
     setLoaded({})
+    setDrafts({})
     setNotice(message)
     setScreen('connect')
   }, [])
@@ -257,7 +273,11 @@ export function RemoteApp({ device: deviceProp, pollMs = PAIR_POLL_MS }: { devic
     signOut(null)
   }
 
-  const waiting = agents.filter((agent) => blobState(agent, sessions, runtimes, online) === 'waiting')
+  const permissions = snapshot?.permissions ?? []
+  const now = useClock(30_000)
+  const work = new Map(agents.map((agent) => [agent.id, employeeWork(agent.id, { sessions, permissions, nowMs: now })]))
+  const waiting = agents.filter((agent) => work.get(agent.id)?.status === 'needs-you')
+  const ordered = [...agents].sort(byStatus((agent) => work.get(agent.id)?.status ?? 'free'))
   const activeAgent = agents.find((agent) => agent.id === agentId) ?? null
   const conversations = activeAgent ? phoneConversations(sessions, activeAgent.id) : []
   const listed = conversations.find((session) => session.id === conversationId) ?? (activeAgent ? mainSessionFor(sessions, activeAgent.id) : null)
@@ -266,17 +286,47 @@ export function RemoteApp({ device: deviceProp, pollMs = PAIR_POLL_MS }: { devic
     ? `${listed.updatedAt ?? ''}|${listed.lastMessageAt ?? ''}|${listed.state ?? ''}|${listed.turnId ?? ''}|${listed.state === 'running' ? String(snapshot?.sequence ?? '') : ''}`
     : null
   const cachedSession = listed ? loaded[listed.id]?.session : undefined
-  const activeSession = listed ? (Array.isArray(listed.messages) ? listed : cachedSession ? { ...cachedSession, ...listed, messages: cachedSession.messages } : listed) : null
+  const activeSession = listed ? (Array.isArray(listed.messages) ? listed : cachedSession ? { ...cachedSession, ...listed, interrupted: listed.interrupted, messages: cachedSession.messages } : listed) : null
+  /** The conversation whose messages could not be read, and a counter that asks again. */
+  const [unread, setUnread] = useState<string | null>(null)
+  const [readAgain, setReadAgain] = useState(0)
   useEffect(() => {
     if (!listed || Array.isArray(listed.messages) || listedRevision === null) return
     if (loaded[listed.id]?.revision === listedRevision) return
     let cancelled = false
     void rpc<Session>('session.get', { sessionId: listed.id }).then((full) => {
-      if (!cancelled && full?.id) setLoaded((current) => ({ ...current, [full.id]: { session: full, revision: listedRevision } }))
-    }).catch(() => undefined)
+      if (cancelled) return
+      setUnread(null)
+      if (full?.id) setLoaded((current) => ({ ...current, [full.id]: { session: full, revision: listedRevision } }))
+    }).catch(() => { if (!cancelled) setUnread(listed.id) })
     return () => { cancelled = true }
-  }, [listed, listedRevision, loaded])
-  const openAgent = (id: string) => { setAgentId(id); setConversationId(null); setListOpen(false); setScreen('chat') }
+  }, [listed, listedRevision, loaded, readAgain])
+  // Cards of the open conversation, and of the employee's side and scheduled ones, which the phone does not list.
+  const listedIds = new Set(conversations.map((session) => session.id))
+  const unlisted = new Set(sessions.filter((session) => session.agentId === activeAgent?.id && !session.archived && !listedIds.has(session.id)).map((session) => session.id))
+  const openCards = permissions.filter((card) => card.sessionId === activeSession?.id || (card.sessionId && unlisted.has(card.sessionId)))
+  /** Opens the conversation that needs the owner when there is one, else the newest. */
+  const openAgent = (id: string) => {
+    const wanted = work.get(id)
+    const session = wanted?.status === 'needs-you' ? phoneConversations(sessions, id).find((item) => item.id === wanted.sessionId) : undefined
+    // Held by its own id: a newer conversation on the computer must not take this one's place while the owner types.
+    setAgentId(id); setConversationId(session?.id ?? mainSessionFor(sessions, id)?.id ?? null); setListOpen(false); setScreen('chat')
+  }
+  /** The host refuses both of these to a view-only device and during its quiet hours (tiers.json, class `chat`). */
+  const mayStart = online && tier !== 'viewer' && me?.quietHoursActive !== true
+  const startConversation = async (agent: Agent) => {
+    // A conversation nobody has written in yet is used again, as on the computer.
+    const newest = phoneConversations(sessions, agent.id)[0]
+    let id = Array.isArray(newest?.messages) && newest.messages.length === 0 && !sessionIsBusy(newest) ? newest.id : null
+    if (!id) {
+      const { session } = await rpc<{ session?: Session }>('agent.conversation.create', { agentId: agent.id })
+      if (!session?.id) throw new Error('The computer did not open a conversation. Try again.')
+      id = session.id
+      setSnapshot((current) => current && { ...current, sessions: [session, ...(current.sessions ?? []).filter((item) => item.id !== session.id)] })
+    }
+    setConversationId(id); setListOpen(false); setScreen('chat')
+  }
+  const newConversation = activeAgent && mayStart ? <NewConversation key={activeAgent.id} hostName={hostName} onStart={() => startConversation(activeAgent)} /> : null
   const preApproval = screen === 'checking' || screen === 'connect' || screen === 'waiting'
   // The machines this host is linked to (17 November 2026); null is this host itself.
   const { machines: linked } = usePhoneMachines(online && !preApproval)
@@ -300,11 +350,11 @@ export function RemoteApp({ device: deviceProp, pollMs = PAIR_POLL_MS }: { devic
             : <img className="rm-logo" src={logo} alt="" width="26" height="26" />}
           {screen === 'chat' && activeAgent
             ? <>
-              <div className="rm-title"><strong>{activeAgent.name}</strong><small>{activeSession?.title?.trim() || peerLine(activeAgent, sessions, blobState(activeAgent, sessions, runtimes, online))}</small></div>
-              {!wide && conversations.length > 1 && <button type="button" className="rm-icon rm-list-button" aria-label={`${activeAgent.name}'s conversations`} aria-haspopup="dialog" onClick={() => setListOpen(true)}><List size={19} /></button>}
+              <div className="rm-title"><strong>{activeAgent.name}</strong><small>{activeSession?.title?.trim() || peerLine(activeAgent, sessions, blobState(activeAgent, sessions, runtimes, online, permissions))}</small></div>
+              {!wide && (conversations.length > 1 || mayStart) && <button type="button" className="rm-icon rm-list-button" aria-label={`${activeAgent.name}'s conversations`} aria-haspopup="dialog" onClick={() => setListOpen(true)}><List size={19} /></button>}
             </>
             : <div className="rm-host" aria-label={`Computer: ${hostName}, ${online ? 'online' : 'not connected'}`}>
-              <StatusDot status={online ? 'working' : connection === 'reconnecting' || connection === 'connecting' ? 'waiting' : 'offline'} />
+              <i className={`rm-link-dot ${online ? 'ok' : connection === 'offline' ? 'off' : 'wait'}`} aria-hidden="true" />
               <span><strong>{hostName}</strong><small>{online ? TIER_WORD[tier] : connection === 'offline' ? 'Offline' : 'Connecting…'}</small></span>
             </div>}
         </header>
@@ -318,28 +368,44 @@ export function RemoteApp({ device: deviceProp, pollMs = PAIR_POLL_MS }: { devic
             <div className="rm-roster-top"><strong>{hostName}</strong><button type="button" className="rm-text-button" onClick={() => setScreen(screen === 'device' ? activeAgent ? 'chat' : 'bots' : 'device')}>This device</button></div>
             <input className="rm-roster-search" aria-label={`Search ${nouns}`} placeholder={`Search ${nouns}`} value={rosterQuery} onChange={(event) => setRosterQuery(event.target.value)} />
           </>}
-          <BotsScreen hostName={hostName} agents={wide ? agents.filter((agent) => agent.name.toLowerCase().includes(rosterQuery.toLowerCase())) : agents} sessions={sessions} runtimes={runtimes} online={online} loaded={snapshot !== null} waiting={waiting} nouns={nouns} onOpen={openAgent} onRetry={() => void refresh()} />
-          {wide && activeAgent && <section className="rm-roster-conversations" aria-label={`${activeAgent.name}'s conversations`}><h2>{activeAgent.name}'s conversations</h2><ul className="rm-convos">{conversations.map((session) => <li key={session.id}><button type="button" className={session.id === activeSession?.id ? 'on' : ''} aria-current={session.id === activeSession?.id ? 'true' : undefined} onClick={() => { setConversationId(session.id); setScreen('chat') }}><span><strong>{session.title?.trim() || 'New conversation'}</strong><small>{shortWhen(session.updatedAt ?? session.createdAt)}</small></span></button></li>)}</ul></section>}
+          <BotsScreen native={(me?.method ?? method) === 'native'} hostName={hostName} agents={wide ? ordered.filter((agent) => agent.name.toLowerCase().includes(rosterQuery.toLowerCase())) : ordered} work={work} current={wide && screen === 'chat' ? agentId : null} sessions={sessions} runtimes={runtimes} online={online} loaded={snapshot !== null} waiting={waiting} nouns={nouns} onOpen={openAgent} onRetry={() => void refresh()} />
+          {wide && activeAgent && <section className="rm-roster-conversations" aria-label={`${activeAgent.name}'s conversations`}><h2>{activeAgent.name}'s conversations</h2><ul className="rm-convos">{conversations.map((session) => <li key={session.id}><button type="button" className={session.id === activeSession?.id ? 'on' : ''} aria-current={session.id === activeSession?.id ? 'true' : undefined} onClick={() => { setConversationId(session.id); setScreen('chat') }}><span><strong>{session.title?.trim() || 'New conversation'}</strong><small>{shortWhen(session.updatedAt ?? session.createdAt)}</small></span></button></li>)}</ul>{newConversation}</section>}
         </aside>}
         <main className="rm-main">
           {wide && screen === 'bots' && <section className="rm-empty-chat"><h2>Choose an {noun}</h2><p>Open a conversation from the list.</p></section>}
-          {screen === 'chat' && activeAgent && <ChatScreen key={activeSession?.id ?? 'none'} agent={activeAgent} session={activeSession} permissions={snapshot?.permissions ?? []} hostName={hostName} online={online} tier={tier}
-            canApprove={tier === 'operator' && me?.approvalsFromRemote === true} quiet={me?.quietHoursActive === true} agents={agents} />}
+          {screen === 'chat' && activeAgent && <ChatScreen key={activeSession?.id ?? 'none'} draft={drafts[activeSession?.id ?? ''] ?? ''} onDraft={(text) => { const id = activeSession?.id ?? ''; setDrafts((current) => ({ ...current, [id]: text })) }} agent={activeAgent} session={activeSession} permissions={openCards} hostName={hostName} online={online} tier={tier}
+            unread={!!activeSession && unread === activeSession.id} onReadAgain={() => { setUnread(null); setReadAgain((value) => value + 1) }}
+            canApprove={tier === 'operator' && me?.approvalsFromRemote === true} quiet={me?.quietHoursActive === true} agents={agents}
+            onOpenConversation={(id) => { const wanted = sessions.find((item) => item.id === id); if (wanted?.agentId) { setAgentId(wanted.agentId); setConversationId(id) } }} />}
           {screen === 'device' && me && <DeviceScreen me={me} noun={noun} onLogout={() => void logout()} layoutOverride={override} onLayoutChange={changeOverride} />}
         </main>
         </div>}
         {!wide && <nav className="rm-tabs" aria-label="Sections">
-          <button type="button" className={screen === 'bots' || screen === 'chat' ? 'on' : ''} onClick={() => setScreen('bots')}><Monitor size={19} aria-hidden="true" /><span>{nouns.charAt(0).toUpperCase() + nouns.slice(1)}</span>{waiting.length > 0 && <i className="rm-badge" aria-label={`${waiting.length} need you`}>{waiting.length}</i>}</button>
+          <button type="button" className={screen === 'bots' || screen === 'chat' ? 'on' : ''} onClick={() => setScreen('bots')}><Users size={19} aria-hidden="true" /><span>{nouns.charAt(0).toUpperCase() + nouns.slice(1)}</span>{waiting.length > 0 && <i className="rm-badge" aria-label={`${waiting.length} need you`}>{waiting.length}</i>}</button>
           <button type="button" className={screen === 'device' ? 'on' : ''} onClick={() => setScreen('device')}><Smartphone size={19} aria-hidden="true" /><span>This device</span></button>
         </nav>}
       </>}
-      {listOpen && activeAgent && <ConversationSheet agentName={activeAgent.name} conversations={conversations} current={activeSession?.id ?? null}
+      {listOpen && activeAgent && <ConversationSheet agentName={activeAgent.name} conversations={conversations} current={activeSession?.id ?? null} start={newConversation}
         onClose={() => setListOpen(false)} onChoose={(id) => { setConversationId(id); setListOpen(false) }} />}
     </div>
   </div>
 }
 
-function ConversationSheet({ agentName, conversations, current, onClose, onChoose }: { agentName: string; conversations: Session[]; current: string | null; onClose: () => void; onChoose: (id: string) => void }) {
+/** Starts a conversation, and says here why it could not. */
+function NewConversation({ hostName, onStart }: { hostName: string; onStart: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+  const start = async () => {
+    setBusy(true); setProblem(null)
+    try { await onStart() } catch (reason) { setProblem(errorCode(reason) === 'network' ? `Could not reach ${hostName}. Try again.` : reasonText(reason, 'The conversation could not be started. Try again.')) } finally { setBusy(false) }
+  }
+  return <>
+    {problem && <p className="rm-notice" role="alert">{problem}</p>}
+    <button type="button" className="rm-secondary rm-new-conversation" disabled={busy} onClick={() => void start()}><Plus size={16} aria-hidden="true" />{busy ? 'Starting…' : 'New conversation'}</button>
+  </>
+}
+
+function ConversationSheet({ agentName, conversations, current, start, onClose, onChoose }: { agentName: string; conversations: Session[]; current: string | null; start: ReactNode; onClose: () => void; onChoose: (id: string) => void }) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose() }
     window.addEventListener('keydown', onKey)
@@ -357,7 +423,7 @@ function ConversationSheet({ agentName, conversations, current, onClose, onChoos
           </button>
         </li>)}
       </ul>
-      <p className="rm-hint rm-sheet-hint">Start new conversations on the computer.</p>
+      {start ?? <p className="rm-hint rm-sheet-hint">Start new conversations on the computer.</p>}
     </section>
   </div>
 }
@@ -437,32 +503,32 @@ function WaitingScreen({ name, back, onCancel }: { name: string; back: string; o
   </main>
 }
 
-function BotsScreen({ hostName, agents, sessions, runtimes, online, loaded, waiting, nouns, onOpen, onRetry }: {
-  hostName: string; agents: Agent[]; sessions: Session[]; runtimes: NonNullable<Snapshot['runtimes']>; online: boolean; loaded: boolean; waiting: Agent[]; nouns: string
+function BotsScreen({ native, hostName, agents, work, current, sessions, runtimes, online, loaded, waiting, nouns, onOpen, onRetry }: {
+  native: boolean; hostName: string; agents: Agent[]; work: ReadonlyMap<string, EmployeeWork>; current: string | null; sessions: Session[]; runtimes: NonNullable<Snapshot['runtimes']>; online: boolean; loaded: boolean; waiting: Agent[]; nouns: string
   onOpen: (id: string) => void; onRetry: () => void
 }) {
   if (!online && !loaded) {
     return <section className="rm-away" aria-live="polite">
       <span className="rm-away-icon"><WifiOff size={24} aria-hidden="true" /></span>
       <h2>Can’t reach {hostName}</h2>
-      <p>Your {nouns} are there, but this device can’t reach the computer right now. Check that it is awake and signed in to Tailscale. Nothing you type is queued.</p>
+      <p>Your {nouns} are there, but this device can’t reach the computer right now. Check that it is awake and {native ? 'that Remote is on' : 'signed in to Tailscale'}. Nothing you type is queued.</p>
       <div className="rm-away-actions"><button type="button" className="rm-primary" onClick={onRetry}><RefreshCw size={16} aria-hidden="true" />Check again</button></div>
     </section>
   }
   return <section>
-    {waiting.length > 0 && <p className="rm-need" role="status"><StatusDot status="waiting" /> {waiting.length === 1 ? '1 needs you' : `${waiting.length} need you`}</p>}
+    {waiting.length > 0 && <button type="button" className="rm-need" onClick={() => onOpen(waiting[0].id)}><span><strong>{waiting.length === 1 ? '1 needs you' : `${waiting.length} need you`}</strong><small>{waiting[0].name}: {work.get(waiting[0].id)?.detail ?? 'waiting for you'}</small></span><ChevronRight size={18} aria-hidden="true" /></button>}
     <ul className="rm-bots">
       {agents.map((agent) => {
-        const state = blobState(agent, sessions, runtimes, online)
+        const offline = blobState(agent, sessions, runtimes, online) === 'offline'
+        const now = work.get(agent.id)
+        const busy = !offline && now && now.status !== 'free' ? now : null
         return <li key={agent.id}>
-          <button type="button" className={`rm-bot state-${state}`} onClick={() => onOpen(agent.id)}>
-            <span className="rm-bot-face"><BlobCanvas decorative color={agentColorHex(agent.color)} size={40} mini mood={state === 'offline' ? 'offline' : 'idle'} look={agentLook(agent)} label={agent.name} /></span>
+          <button type="button" className={`rm-bot${busy?.status === 'needs-you' ? ' needs-you' : ''}`} aria-current={current === agent.id ? 'true' : undefined} onClick={() => onOpen(agent.id)}>
+            <span className="rm-bot-face"><BlobCanvas decorative color={agentColorHex(agent.color)} size={40} mini mood={offline ? 'offline' : 'idle'} look={agentLook(agent)} label={agent.name} /></span>
             <span className="rm-bot-copy">
               <span className="rm-bot-name"><strong>{agent.name}</strong>{agent.role?.trim() && <span className="rm-role">{agent.role.trim()}</span>}</span>
-              <small className={state === 'waiting' ? 'warn' : ''}>{subtitle(agent, sessions, state)}</small>
+              {busy ? <StatusWord status={busy.status} detail={busy.detail} /> : <small>{subtitle(agent, sessions, offline ? 'offline' : 'idle')}</small>}
             </span>
-            {state === 'waiting' && <StatusDot status="waiting" />}
-            {state === 'working' && <StatusDot status="working" />}
           </button>
         </li>
       })}
@@ -471,15 +537,17 @@ function BotsScreen({ hostName, agents, sessions, runtimes, online, loaded, wait
   </section>
 }
 
-function ChatScreen({ agent, session, permissions, hostName, online, tier, canApprove, quiet, agents = [] }: {
+function ChatScreen({ agent, session, permissions, hostName, online, tier, canApprove, quiet, agents = [], unread, onReadAgain, onOpenConversation, draft, onDraft: setDraft }: {
+  draft: string; onDraft: (text: string) => void
+  unread: boolean; onReadAgain: () => void; onOpenConversation: (id: string) => void
   agent: Agent; session: Session | null; permissions: PermissionRequest[]; hostName: string; online: boolean; tier: RemoteTier; canApprove: boolean; quiet: boolean; agents?: readonly Agent[]
 }) {
-  const [draft, setDraft] = useState('')
   const [sent, setSent] = useState<Array<{ id: string; text: string; sentAt: number; seenIds: ReadonlySet<string>; latestKnownTs: number; hadMessages: boolean }>>([])
   const [problem, setProblem] = useState<string | null>(null)
   const logRef = useRef<HTMLDivElement>(null)
   const nextLocalId = useRef(0)
   const prevTailRef = useRef<string | null>(null)
+  const following = useRef(true), lastTop = useRef(0)
   const prependScrollRef = useRef<{ scrollHeight: number; scrollTop: number } | null>(null)
   const canSend = online && tier !== 'viewer' && !quiet && !!session
   // The host sends a long conversation's newest window only (wave 3); earlier pages load on request.
@@ -488,7 +556,14 @@ function ChatScreen({ agent, session, permissions, hostName, online, tier, canAp
   const windowCursor = typeof session?.messagesCursor === 'string' ? session.messagesCursor : null
   const cursor = older ? older.cursor : windowCursor
   const hasEarlier = older ? older.more : session?.messagesTruncated === true && !!windowCursor
+  // It opens on its newest 30. What this device already holds comes back before the host is asked for more.
+  const [allLoaded, setAllLoaded] = useState(false)
   const loadEarlier = async () => {
+    if (tucked) {
+      if (logRef.current) prependScrollRef.current = { scrollHeight: logRef.current.scrollHeight, scrollTop: logRef.current.scrollTop }
+      setAllLoaded(true)
+      return
+    }
     if (!session || !cursor || loadingOlder) return
     setLoadingOlder(true)
     try {
@@ -499,6 +574,8 @@ function ChatScreen({ agent, session, permissions, hostName, online, tier, canAp
     } catch { setProblem('Earlier messages could not be loaded.') } finally { setLoadingOlder(false) }
   }
   const messages = [...(older?.messages ?? []), ...(session?.messages ?? [])].filter((message) => (message.role === 'user' || message.role === 'assistant') && String(message.content ?? '').trim())
+  const shown = older || allLoaded ? messages : messages.slice(-30)
+  const tucked = shown.length < messages.length
   // A sent message shows at once and gives way only to a newer saved copy from the computer.
   const matchedSentIds = useMemo(() => {
     const used = new Set<string>()
@@ -527,7 +604,17 @@ function ChatScreen({ agent, session, permissions, hostName, online, tier, canAp
     setSent((current) => current.filter((message) => !matchedSentIds.has(message.id)))
   }, [matchedSentIds])
   const local = sent.filter((message) => !matchedSentIds.has(message.id))
-  const pending = permissions.find((item) => item.sessionId === session?.id && item.kind !== 'question') ?? null
+  const question = permissions.find((item) => item.kind === 'question') ?? null
+  // The first card this device can answer, so one that waits for the computer does not hide the rest (24 December 2026).
+  // One it can only turn down comes after those it can approve.
+  const requests = permissions.filter((item) => item.kind !== 'question')
+  const complete = (item: PermissionRequest) => { const card = phoneRequest(item, agents); return !!card && (card.kind !== 'proposal' || !!card.choices?.includes('approve')) }
+  const answerable = requests.find(complete) ?? requests.find((item) => phoneRequest(item, agents)) ?? null
+  const pending = answerable ? phoneRequest(answerable, agents) : requests[0] ?? null
+  const held = answerable && canApprove && !quiet ? requests.filter((item) => item !== answerable && !complete(item)) : []
+  const loading = !!session && !Array.isArray(session.messages) && !messages.length
+  const working = sessionIsBusy(session) && session?.state !== 'waiting_permission'
+  const act = async (work: () => Promise<unknown>, fallback: string) => { setProblem(null); try { await work() } catch (reason) { setProblem(errorCode(reason) === 'network' ? `Could not reach ${hostName}. Nothing was sent.` : reasonText(reason, fallback)) } }
   const lastMessageKey = `${messages.at(-1)?.id ?? ''}|${local.at(-1)?.id ?? ''}`
   useLayoutEffect(() => {
     const log = logRef.current
@@ -540,10 +627,13 @@ function ChatScreen({ agent, session, permissions, hostName, online, tier, canAp
       return
     }
     if (prevTailRef.current !== lastMessageKey) {
+      const first = prevTailRef.current === null, mine = local.length > 0
       prevTailRef.current = lastMessageKey
-      log.scrollTo({ top: log.scrollHeight })
+      // Someone reading further up stays there; opening the conversation or sending goes to the end.
+      if (first || mine || following.current) log.scrollTo({ top: log.scrollHeight })
     }
-  }, [messages.length, local.length, lastMessageKey])
+  }, [shown.length, local.length, lastMessageKey])
+  const unanswered = useRef<{ text: string; id: string } | null>(null)
   const send = async () => {
     const text = draft.trim()
     if (!text || !canSend || !session) return
@@ -560,7 +650,12 @@ function ChatScreen({ agent, session, permissions, hostName, online, tier, canAp
       if (Number.isFinite(ts) && (!Number.isFinite(latestKnownTs) || ts > latestKnownTs)) latestKnownTs = ts
     }
     setSent((current) => [...current, { id, text, sentAt, seenIds, latestKnownTs, hadMessages: Array.isArray(session.messages) }])
-    try { await rpc('session.prompt', { sessionId: session.id, text }) } catch (reason) {
+    // A lost connection does not say whether the message arrived, so the same text goes out under the same id and
+    // the computer keeps one.
+    const clientMessageId = unanswered.current?.text === text ? unanswered.current.id : `phone-${sentAt}-${Math.random().toString(36).slice(2, 10)}`
+    unanswered.current = null
+    try { await rpc('session.prompt', { sessionId: session.id, text, clientMessageId }) } catch (reason) {
+      if (errorCode(reason) === 'network') unanswered.current = { text, id: clientMessageId }
       setSent((current) => current.filter((message) => message.id !== id))
       setDraft(text)
       setProblem(sendProblem(reason, hostName))
@@ -568,22 +663,27 @@ function ChatScreen({ agent, session, permissions, hostName, online, tier, canAp
   }
   const placeholder = !online ? 'Not connected' : tier === 'viewer' ? 'View only on this device' : quiet ? 'Quiet hours: reading only' : `Message ${agent.name}`
   return <section className="rm-chat">
-    <div className="rm-log" ref={logRef} role="log" aria-live="polite" aria-label={`Conversation with ${agent.name}`}>
-      {messages.length === 0 && local.length === 0 && <p className="rm-empty">Nothing here yet. Say hello to {agent.name}.</p>}
-      {hasEarlier && <button type="button" className="rm-earlier" disabled={loadingOlder || !online} onClick={() => void loadEarlier()}>{loadingOlder ? 'Loading…' : 'Earlier messages'}</button>}
-      {(older ? messages : messages.slice(-30)).map((message) => <p key={message.id} className={`rm-msg ${message.role}`}>{plain(String(message.content))}{message.contentTruncated === true && <span className="rm-cut"> … The rest is on {hostName}.</span>}</p>)}
+    <div className="rm-log" ref={logRef} onScroll={(event) => { const log = event.currentTarget; following.current = followsBottom(following.current, lastTop.current, log); lastTop.current = log.scrollTop }} role="log" aria-live="polite" aria-label={`Conversation with ${agent.name}`}>
+      {loading && (unread
+        ? <div className="rm-unread" role="alert"><p>This conversation could not be loaded.</p><button type="button" className="rm-secondary" onClick={onReadAgain}><RefreshCw size={16} aria-hidden="true" />Try again</button></div>
+        : <div className="rm-skeleton" role="status" aria-label="Loading the conversation"><i /><i /><i /></div>)}
+      {!loading && messages.length === 0 && local.length === 0 && !(session && sessionIsBusy(session)) && <p className="rm-empty">Nothing here yet. Say hello to {agent.name}.</p>}
+      {(tucked || hasEarlier) && <button type="button" className="rm-earlier" disabled={!tucked && (loadingOlder || !online)} onClick={() => void loadEarlier()}>{loadingOlder ? 'Loading…' : 'Earlier messages'}</button>}
+      {shown.map((message) => <PhoneMessage key={message.id} message={message} hostName={hostName} />)}
       {local.map((message) => <p key={message.id} className="rm-msg user pending">{message.text}</p>)}
     </div>
-    {pending && (canApprove
-      ? <div className="rm-approval"><ApprovalCard permission={pending} focusOnMount={false} onReply={async (choice) => { await rpc('permission.reply', { permissionId: pending.id, choice }); return true }} /></div>
-      : <div className="rm-approval locked" role="status">
-        <ShieldAlert size={18} aria-hidden="true" />
-        <div><strong>{agent.name} is asking permission</strong><small>{tier === 'operator' ? `Approving from devices is off on ${hostName}. Approve it on the computer.` : `This device can’t approve. Approve it on ${hostName}, or give this device “Chat and approve” in Settings › Remote.`}</small></div>
-      </div>)}
+    {question && <PhoneQuestion key={question.id} card={question} name={agent.name} note={canApprove && online && !quiet ? null : quiet ? `Quiet hours are on. Answer it on ${hostName}.` : answerElsewhere(tier, hostName)}
+      onAnswer={(answers) => act(() => rpc('permission.reply', { permissionId: question.id, choice: answers ? 'answer' : 'dismiss', ...(answers ? { answers } : {}) }), 'The answer was not sent. Try again.')} />}
+    {pending && (canApprove && !quiet && answerable
+      ? <div className="rm-approval"><ApprovalCard permission={pending} focusOnMount={false} canRemember={false} onReply={async (choice) => { let sent = false; await act(async () => { const answer = await (pending.kind === 'proposal' ? rpc<{ result?: { action?: string; sessionId?: string } }>('proposal.decide', { id: pending.id, decision: choice }) : rpc<{ result?: undefined }>('permission.reply', { permissionId: pending.id, choice })); sent = true; if (answer?.result?.action === 'open' && answer.result.sessionId) onOpenConversation(answer.result.sessionId) }, 'The answer was not sent. Try again.'); return sent }}>{typeof pending.change === 'string' && pending.change && <PhoneChange key={pending.id} text={pending.change} />}</ApprovalCard></div>
+      : <LockedRequest card={pending} name={agent.name} note={quiet ? `Quiet hours are on. Decide it on ${hostName}.` : canApprove ? `Decide it on ${hostName}. It cannot be answered from a device.` : tier === 'operator' ? `Approving from devices is off on ${hostName}. Approve it on the computer.` : `This device can’t approve. Approve it on ${hostName}, or give this device “Chat and approve” in Settings › Remote.`} />)}
+    {held.length > 0 && <p className="rm-held">Also waiting on {hostName}: {held.map((item) => item.title ?? 'a request').join(', ')}</p>}
     <PhoneAssignments sessionId={session?.id ?? null} online={online} agents={agents} canStop={online && tier !== 'viewer' && !quiet} />
+    {session?.interrupted === true && !sessionIsBusy(session) && <InterruptedLine onContinue={canSend ? () => act(() => rpc('session.resume', { sessionId: session.id }), 'It could not be continued from here.') : null} />}
+    {working && session && <WorkingLine session={session} onStop={canSend ? () => act(() => rpc('session.cancel', { sessionId: session.id }), 'It could not be stopped from here.') : null} />}
     {problem && <p className="rm-send-problem" role="alert">{problem}</p>}
     <form className="rm-composer" onSubmit={(event) => { event.preventDefault(); void send() }}>
-      <textarea rows={1} value={draft} placeholder={placeholder} disabled={!canSend}
+      <textarea rows={1} dir="auto" value={draft} placeholder={placeholder} disabled={!canSend}
         aria-label={`Message ${agent.name}`} onChange={(event) => setDraft(event.target.value)}
         onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() } }} />
       <button type="submit" className="rm-send" aria-label="Send" disabled={!canSend || !draft.trim()}><Send size={17} aria-hidden="true" /></button>
@@ -630,7 +730,7 @@ function DeviceScreen({ me, noun, onLogout, layoutOverride, onLayoutChange }: { 
       <div><dt>Connected to</dt><dd>{me.host.name}</dd></div>
       <div><dt>This device may</dt><dd>{TIER_WORD[me.device.tier]}</dd></div>
       <div><dt>Approvals from here</dt><dd>{me.device.tier === 'operator' && me.approvalsFromRemote ? 'Allowed' : 'On the computer only'}</dd></div>
-      <div><dt>Connection</dt><dd>Your private Tailscale network</dd></div>
+      <div><dt>Connection</dt><dd>{me.method === 'native' ? 'Straight to your computer' : 'Your private Tailscale network'}</dd></div>
     </dl>
     <div className="rm-card">
       <span className="rm-card-icon"><Download size={18} aria-hidden="true" /></span>

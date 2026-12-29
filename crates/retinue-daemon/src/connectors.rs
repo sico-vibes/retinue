@@ -23,6 +23,7 @@ use crate::{derr, AppState, DispatchError};
 use axum::http::StatusCode;
 use base64::Engine as _;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::sync::{Mutex as StdMutex, OnceLock};
 use std::time::Duration;
@@ -866,6 +867,27 @@ fn pending() -> &'static StdMutex<HashMap<String, Pending>> {
     PENDING.get_or_init(Default::default)
 }
 
+/// How long an answer that came after the call gave up still counts.
+const LATE_FOR: Duration = Duration::from_secs(600);
+
+/// Calls the owner allowed once after they had stopped waiting (from a phone's chat, 50
+/// seconds is short). Each lets the very same call through once: same conversation,
+/// service, tool and arguments. Memory only.
+fn late() -> &'static StdMutex<HashMap<String, std::time::Instant>> {
+    static LATE: OnceLock<StdMutex<HashMap<String, std::time::Instant>>> = OnceLock::new();
+    LATE.get_or_init(Default::default)
+}
+
+fn call_key(session_id: &str, connector_id: &str, tool: &str, arguments: &Value) -> String {
+    Sha256::digest(json!([session_id, connector_id, tool, arguments]).to_string().as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn take_late(key: &str) -> bool {
+    let mut calls = late().lock().unwrap_or_else(|poison| poison.into_inner());
+    calls.retain(|_, at| at.elapsed() < LATE_FOR);
+    calls.remove(key).is_some()
+}
+
 fn first_sentence(text: &str, limit: usize) -> String {
     let text = text.trim();
     let end = text.find(['.', '!', '?', '\n']).map(|at| at + 1).unwrap_or(text.len());
@@ -879,6 +901,8 @@ async fn ensure_allowed(st: &AppState, session_id: &str, session: &Value, connec
         return Err(UNATTENDED_NOTE.to_owned());
     }
     let connector_id = connector["id"].as_str().unwrap_or("").to_owned();
+    let call = call_key(session_id, &connector_id, tool, arguments);
+    if take_late(&call) { return Ok(()); }
     let connector_name = connector["name"].as_str().unwrap_or("the connector").to_owned();
     let agent_id = session["agentId"].as_str().unwrap_or("").to_owned();
     let bot = st.db.agent_get(&agent_id).ok().and_then(|agent| agent["name"].as_str().map(str::to_owned)).unwrap_or_else(|| "Your bot".to_owned());
@@ -889,7 +913,9 @@ async fn ensure_allowed(st: &AppState, session_id: &str, session: &Value, connec
     }
     let preview = trim_to(&redact_text(&arguments.to_string(), None), 400);
     detail.push_str(&format!(" Arguments: {preview} Retinue sends it with the token saved for this connector. Allow it once, or allow this tool for this connector from now on."));
-    let title = format!("{connector_name}: {tool}");
+    // The connector names its tools and the agent writes the arguments.
+    let detail = crate::approval_card::for_reading(&detail);
+    let title = crate::approval_card::for_reading(&format!("{connector_name}: {tool}"));
     let choices = vec!["allow_once".to_owned(), "allow".to_owned(), "deny".to_owned()];
     let id = Uuid::new_v4().to_string();
     let (sender, receiver) = oneshot::channel();
@@ -901,12 +927,13 @@ async fn ensure_allowed(st: &AppState, session_id: &str, session: &Value, connec
         map.insert(id.clone(), Pending { session_id: session_id.to_owned(), sender: Some(sender) });
     }
     let guard = PendingGuard(id.clone());
-    let remember_label = format!("Always allow {connector_name}: {tool}");
+    let remember_label = format!("Always allow {title}");
     let marks = json!({
         "kind": "connector",
         "connectorId": connector_id,
         "tool": tool,
         "matchKey": format!("connector:{connector_id}:{tool}"),
+        "call": call,
         "rememberable": true,
         "rememberLabel": remember_label
     });
@@ -958,12 +985,14 @@ pub(crate) async fn reply_approval(st: &AppState, id: &str, session_id: &str, ch
             _ => map.remove(id),
         }
     };
-    if let Some(waiting) = waiting {
-        if let Some(sender) = waiting.sender {
-            let _ = sender.send(allowed);
+    // Nobody is waiting any more when the call timed out first.
+    let heard = waiting.and_then(|waiting| waiting.sender).is_some_and(|sender| sender.send(allowed).is_ok());
+    if !heard && allowed && !remembered {
+        if let Some(call) = card.as_ref().and_then(|card| card["call"].as_str()) {
+            late().lock().unwrap_or_else(|poison| poison.into_inner()).insert(call.to_owned(), std::time::Instant::now());
         }
     }
-    Ok(json!({"resolved": true, "allowed": allowed, "remembered": remembered}))
+    Ok(json!({"resolved": true, "allowed": allowed, "remembered": remembered, "late": !heard}))
 }
 
 // ---------------------------------------------------------------------------
@@ -1253,5 +1282,14 @@ mod tests {
         let second_id = second_id.expect("the second connector approval card appeared after cancellation");
         reply_approval(&st, &second_id, &session_id, "allow_once", false).await.unwrap();
         assert!(second.await.unwrap().is_ok());
+
+        // The first call had stopped waiting. Allowing it now lets that same call through
+        // once, and no other: not twice, not with other arguments, not from elsewhere.
+        let answer = reply_approval(&st, &first_id, &session_id, "allow_once", false).await.unwrap();
+        assert_eq!(answer["late"], true, "{answer}");
+        assert!(!take_late(&call_key(&session_id, "c-cancel", "search_issues", &json!({"q": "x"}))));
+        assert!(!take_late(&call_key("another", "c-cancel", "search_issues", &json!({}))));
+        assert!(ensure_allowed(&st, &session_id, &session, &connector, "search_issues", None, &json!({})).await.is_ok());
+        assert!(!take_late(&call_key(&session_id, "c-cancel", "search_issues", &json!({}))));
     }
 }

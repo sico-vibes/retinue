@@ -100,7 +100,6 @@ test('every path rule names something that exists here', () => {
     'README.md',
     '.claude/skills/retinue-development/SKILL.md',
     'apps/site/package.json',
-    'apps/website/README.md',
   ]
   for (const path of probes) {
     const selection = selectChecks({ paths: [path] })

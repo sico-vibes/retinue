@@ -70,9 +70,9 @@ describe('approval mode UI', () => {
     await view.settle()
     expect(view.host.textContent).toContain('Ask first')
     expect(view.host.textContent).toContain('nothing changes until you approve each action')
-    expect(view.host.textContent).toContain('safe actions go through, risky ones still ask')
+    expect(view.host.textContent).toContain('everything runs, except deleting, secret files, leaving the project, and pushing or publishing')
     expect(view.host.textContent).toContain('Full access')
-    expect(view.host.textContent).toContain('actions run without asking; automations still use safe actions only')
+    expect(view.host.textContent).toContain('actions run without asking; schedules work as on Auto-approve')
     const bypass = view.host.querySelector<HTMLButtonElement>('[role="radio"][data-mode="bypass"]')!
     expect(bypass.classList.contains('warning')).toBe(true)
     bypass.focus()
@@ -175,13 +175,13 @@ describe('settings modal', () => {
     await view.settle()
     expect(rpc).toHaveBeenCalledWith('settings.set', { key: 'permissions.default_mode', value: 'auto' })
     expect(rpc.mock.calls.some((call) => call[1]?.value === 'bypass')).toBe(false)
-    expect(viewText(view.host)).toContain('Scheduled work always stays on safe actions')
+    expect(viewText(view.host)).toContain('Scheduled work never has Full access')
     // Phase 1: Full access can be the default, only after an explicit yes, and only then is it sent.
     await chooseOption(view.host, 'Default approval mode', 'bypass')
     await view.settle()
     expect(rpc.mock.calls.some((call) => call[1]?.value === 'bypass'), 'nothing sent before the yes').toBe(false)
     const fullDefault = [...view.host.querySelectorAll('[role="dialog"]')].find((dialog) => dialog.textContent?.includes('Make Full access the default?'))!
-    expect(fullDefault.textContent).toContain('Scheduled work still stays on safe actions')
+    expect(fullDefault.textContent).toContain('Scheduled work still asks before deleting or publishing')
     await act(async () => { [...fullDefault.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Make it the default')!.click() })
     await view.settle()
     expect(rpc).toHaveBeenCalledWith('settings.set', { key: 'permissions.default_mode', value: 'bypass', confirm: true })

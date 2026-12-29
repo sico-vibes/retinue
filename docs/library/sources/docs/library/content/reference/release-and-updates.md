@@ -1,12 +1,12 @@
 # Release and updates
 
 > **What this is:** how a Retinue release is built, signed for the updater, published and delivered to an installed app.
-> **Status:** current; from the updater contract and the release scripts on 19 October 2026; the example manifest names the current release (v0.1.0-beta.36)
-> **Last updated:** 2026-10-22
+> **Status:** from the updater contract and the release scripts, checked on 19 October 2026. On 24 December 2026 the example manifest was moved to the current release (0.3.1), the update timings were corrected to `updates.rs`, and the Linux packages were added.
+> **Last updated:** 2026-12-24
 
 ## Purpose
 
-A release is an NSIS installer plus a signed updater manifest. The app checks the manifest, verifies the signature and installs with a passive installer. Windows code signing and the updater signature are different things: the installer is not Authenticode-signed, and SmartScreen may warn on a first manual install.
+A Windows release is an NSIS installer plus a signed updater manifest. The app checks the manifest, verifies the signature and installs with a passive installer. Windows code signing and the updater signature are different things. Until the SignPath setup in [code signing](../../../operations/code-signing.md) is done, the installer is not Authenticode-signed, and SmartScreen may warn on a first manual install. Linux packages (AppImage, deb and rpm) come from the same release workflow; the owner makes and signs the AppImage updater archive locally.
 
 The version is one value in four places: the root `package.json`, `apps/desktop/package.json`, `apps/desktop/src-tauri/tauri.conf.json` and the Cargo workspace (`Cargo.toml:24`). The release script refuses to publish when they disagree.
 
@@ -39,11 +39,11 @@ The updater private key and password are read from outside the repository: `%USE
 
 ```json
 {
-  "version": "0.1.0-beta.36",
+  "version": "0.3.1",
   "notes": "…",
   "pub_date": "2026-10-19T00:00:00Z",
   "platforms": {
-    "windows-x86_64": { "signature": "…", "url": "https://…/Retinue_0.1.0-beta.36_x64-setup.exe" }
+    "windows-x86_64": { "signature": "…", "url": "https://…/Retinue_0.3.1_x64-setup.exe" }
   }
 }
 ```
@@ -81,7 +81,7 @@ The main checkout's `node_modules` and `target` stay, because they make later ga
 ## What the installed app does
 
 - The channel defaults to beta while only betas exist. `autoCheck` defaults to on.
-- The checker runs about 15 seconds after start and then every 6 hours. A found update emits an event and shows a badge; it never installs on its own.
+- The checker runs about 30 seconds after start and then every four hours. A found update emits an event and shows a badge; it never installs on its own.
 - **Check now** works regardless of the automatic setting.
 - Install downloads with progress events, then launches the passive installer, which closes and relaunches the app. If a turn is running or waiting for approval, the UI warns first and requires confirmation, because the daemon and turns end when the app exits.
 - A network failure, bad signature, missing manifest or no stable release produces a short safe message. A downgrade is never offered.

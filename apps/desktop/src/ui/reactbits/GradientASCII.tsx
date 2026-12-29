@@ -4,6 +4,7 @@
 
 import { useEffect, useRef, type CSSProperties, type HTMLAttributes } from 'react';
 import './GradientASCII.css';
+import { onReducedMotionChange, reducedMotion } from '../reducedMotion';
 
 export type GradientASCIIShape = 'horizon' | 'pinch' | 'rise' | 'eclipse';
 
@@ -599,7 +600,8 @@ const GradientASCII = ({
       return rgb;
     };
 
-    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    // Retinue: the owner's own choice counts too, and changing it while this is on screen stops or starts it.
+    let reduce = reducedMotion();
     const view = { width: 1, height: 1, ratio: 1 };
     const ramp = new Float32Array(MAX_COLORS * 3);
     const clickData = new Float32Array(MAX_CLICKS * 4);
@@ -906,6 +908,10 @@ const GradientASCII = ({
     window.addEventListener('pointermove', onPointerMove, { passive: true });
     window.addEventListener('pointerdown', onPointerDown, { passive: true });
     document.addEventListener('visibilitychange', onVisibility);
+    const stopListening = onReducedMotionChange(() => {
+      reduce = reducedMotion();
+      wakeRef.current?.();
+    });
     // A lost context (the GPU process reset, or too many contexts) would leave Chromium's broken-canvas
     // square on the launch screen: step the canvas aside and stop drawing, as MetallicPaint does.
     const onLost = (event: Event) => {
@@ -929,6 +935,7 @@ const GradientASCII = ({
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('visibilitychange', onVisibility);
+      stopListening();
       canvas.removeEventListener('webglcontextlost', onLost);
       [fieldTarget, haloA, haloB].forEach(target => {
         target.textures.forEach(texture => gl.deleteTexture(texture));

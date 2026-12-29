@@ -6,6 +6,7 @@ import './lanyard.css';
 import { useEffect, useRef } from 'react';
 import type { CSSProperties } from 'react';
 import * as THREE from 'three';
+import { onReducedMotionChange, reducedMotion } from '../reducedMotion';
 
 type Orientation = 'portrait' | 'landscape';
 type Finish = 'glossy' | 'matte' | 'holographic' | 'metallic';
@@ -44,6 +45,8 @@ export interface LanyardProps {
   intro?: boolean;
   /** Retinue: which side faces the viewer. Changing it spins the card over, as a tap does. */
   showBack?: boolean;
+  /** Retinue: called once, after the first frame that shows the front picture. Never called when WebGL cannot start. */
+  onReady?: () => void;
   className?: string;
   style?: CSSProperties;
 }
@@ -894,12 +897,15 @@ const Lanyard = ({
   interactive = true,
   intro = true,
   showBack = false,
+  onReady,
   className = '',
   style
 }: LanyardProps) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const settingsRef = useRef<Settings | null>(null);
   const applyRef = useRef<(() => void) | null>(null);
+  const readyRef = useRef(onReady);
+  readyRef.current = onReady;
   // Retinue: lets the page turn the card over (see showBack).
   const turnRef = useRef<((back: boolean) => void) | null>(null);
   useEffect(() => { turnRef.current?.(showBack); }, [showBack]);
@@ -1055,7 +1061,8 @@ const Lanyard = ({
     let hovering = false;
     let press: Press | null = null;
     let imageToken = 0;
-    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    // Retinue: the owner's own choice counts too, and changing it while this is on screen stops or starts the breeze.
+    let still = reducedMotion();
 
     const paintFaces = () => {
       const s = settingsRef.current!;
@@ -1133,7 +1140,7 @@ const Lanyard = ({
       if (framingKey !== applied.framingKey) {
         frameView();
         if (!placed) {
-          placeHanging(sim, layout, s.intro && !reducedMotion);
+          placeHanging(sim, layout, s.intro && !still);
           placed = true;
         } else if (layoutKey !== applied.layoutKey) {
           placeHanging(sim, layout, false);
@@ -1154,6 +1161,7 @@ const Lanyard = ({
           images.strap = strap;
           paintFaces();
           repaintStrap();
+          if (front && !announced) { announced = true; pictured = true; start(); }
         });
       }
       const faceKey = `${layoutKey}|${s.cardColor}|${s.imageFit}`;
@@ -1269,11 +1277,15 @@ const Lanyard = ({
       clampGroup.position.copy(hang);
     };
 
+    // Retinue: the front picture is on the card and no frame has shown it yet (see onReady).
+    let pictured = false;
+    let announced = false;
     const render = () => {
       cardGroup.position.copy(sim.body.position);
       cardGroup.quaternion.copy(sim.body.quaternion);
       updateBand();
       renderer.render(scene, camera);
+      if (pictured) { pictured = false; readyRef.current?.(); }
     };
 
     const physics = (): Physics => {
@@ -1299,7 +1311,7 @@ const Lanyard = ({
         twistDamping: 3,
         grip: 40,
         gripDamping: 6,
-        breeze: reducedMotion ? 0 : clamp(s.breeze, 0, 1)
+        breeze: still ? 0 : clamp(s.breeze, 0, 1)
       };
     };
 
@@ -1443,6 +1455,10 @@ const Lanyard = ({
       if (!document.hidden) start();
     };
     document.addEventListener('visibilitychange', onVisibility);
+    const stopListening = onReducedMotionChange(() => {
+      still = reducedMotion();
+      start();
+    });
 
     applyRef.current = apply;
     resize();
@@ -1454,6 +1470,7 @@ const Lanyard = ({
       resizeObserver.disconnect();
       intersectionObserver.disconnect();
       document.removeEventListener('visibilitychange', onVisibility);
+      stopListening();
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerup', onPointerUp);

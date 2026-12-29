@@ -13,7 +13,7 @@ You can link a computer on your own server, running Harbor, so your employees ca
 
 ## Steps: link a computer
 
-1. Open Settings, then Connections, then Integrations, then Computer.
+1. Open **Settings › Connections › Computer use**.
 2. Enter the computer's address and its token. A Harbor set up from Retinue's setup prompt gives you both.
 3. Check that the computer's state is shown. You can wake or sleep it from this page.
 4. Turn on **Let employees use this computer**. New conversations then get the tools to work on it.
@@ -30,7 +30,7 @@ Commands still wait for your approval when the employee is set to ask.
 
 ## Watch or take over the screen
 
-Open the Computer card in a conversation's side panel, or **Open the screen** in Settings, then Integrations, then Computer.
+Open the Computer card in a conversation's side panel, or **Open the screen** in **Settings › Connections › Computer use**.
 
 - The screen opens in **Watching**. Employees use the computer, and nothing you do reaches it.
 - Choose **Take control** to use the mouse and keyboard yourself.

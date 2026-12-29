@@ -14,7 +14,7 @@ import { AgentInstallDialog, jobLine, megabytes, planSentences, type InstallJob,
 const MANAGE: InstallPlan = {
   provider: 'codex', displayName: 'Codex', mode: 'manage', version: '1.6.0', sourceHost: 'github.com', bytes: 62_400_000, digestPrefix: '9f2c41ab07de', digestAlgorithm: 'sha256',
   target: 'C:\\Users\\you\\AppData\\Local\\Retinue\\agents\\codex', freeBytes: 182_000_000_000, runsTurn: false, supported: true, reason: null, page: 'https://example.com/codex',
-  owner: 'none', installed: { version: null, digestPrefix: null, damaged: false }, previousVersion: null, autoUpdate: false,
+  owner: 'none', installed: { version: null, digestPrefix: null, damaged: false }, autoUpdate: false,
 }
 const job = (phase: InstallJob['phase'], extra: Partial<InstallJob> = {}): InstallJob => ({ jobId: 'job-1', provider: 'codex', mode: 'manage', phase, version: '1.6.0', bytesDone: 0, bytesTotal: 62_400_000, line: null, error: null, ...extra })
 

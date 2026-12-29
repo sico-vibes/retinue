@@ -23,7 +23,8 @@
       "line-strong": "#d8ffe824",
       "text-1": "#e4eee8",
       "text-2": "#9fb3a8",
-      "text-3": "#84978c",
+      "text-3": "#8ea095",
+      "code-string": "#8fd0c8", "code-keyword": "#a9c3ee", "code-number": "#d9c08a", "code-name": "#9fd0e6",
       "accent": "#6fcf97",
       "status-success": "#6fcf97",
       "status-danger": "#ff7b72",
@@ -46,8 +47,9 @@
       "line-strong": "#0f2a1a2e",
       "text-1": "#14211a",
       "text-2": "#3f5347",
-      "text-3": "#55695c",
-      "accent": "#2e8b57"
+      "text-3": "#4e6155",
+      "code-string": "#1f6b66", "code-keyword": "#3d5796", "code-number": "#76591a", "code-name": "#1f6480",
+      "accent": "#27764a"
     }
   },
   "defaults": {

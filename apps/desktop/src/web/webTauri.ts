@@ -142,7 +142,9 @@ export async function setActiveRuntime(runtimeId: string | null): Promise<void> 
 export async function getActiveRuntime(): Promise<string | null> { return activeRuntime }
 
 /** Harmless no-op: there is one window and no settings sheet to open. */
-export async function showMainWindow(sessionId?: string | null): Promise<void> { void sessionId }
+const openHandlers = new Set<(sessionId: string | null) => void>()
+/** The page is the window: opening a conversation from a notification only has to select it. */
+export async function showMainWindow(sessionId?: string | null): Promise<void> { if (sessionId) for (const handler of openHandlers) handler(sessionId) }
 export async function showMainSettings(sessionId?: string | null, page?: SettingsPageName): Promise<void> { void sessionId; void page }
 export async function setCompanionVisibility(visible: boolean): Promise<void> { void visible }
 export async function setCloseToTray(enabled: boolean): Promise<void> { void enabled }
@@ -170,8 +172,8 @@ export async function currentCompanionMonitor(): Promise<string | null> { return
 export async function setCompanionMonitor(monitorName: string): Promise<void> { void monitorName }
 
 export async function listenForActiveSession(handler: (sessionId: string | null) => void): Promise<UnlistenFn> {
-  void handler
-  return () => undefined
+  openHandlers.add(handler)
+  return () => { openHandlers.delete(handler) }
 }
 export async function listenForActiveRuntime(handler: (runtimeId: string | null) => void): Promise<UnlistenFn> {
   void handler
@@ -196,6 +198,7 @@ export async function selectBackupExportPath(_suggestedName?: string): Promise<s
 export async function selectBackupImportPath(): Promise<string | null> { return null }
 export async function selectDiagnosticsExportPath(): Promise<string | null> { return null }
 
+export async function stagePromptFile(bytes: Uint8Array, name: string): Promise<string> { void bytes; void name; throw notAvailable() }
 export async function stagePromptAttachment(bytes: Uint8Array): Promise<string> { void bytes; throw notAvailable() }
 /** The browser reads its own clipboard through the page; the shell's native image read is not here. */
 export async function readClipboardImage(): Promise<Uint8Array> { throw notAvailable() }

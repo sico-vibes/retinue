@@ -135,6 +135,7 @@ pub(crate) async fn working_tree(project_path: &str) -> Value {
             "binary": binary,
             "truncated": file_truncated,
             "staged": change.staged,
+            "stamp": file_stamp(&root, &change.repository_path),
         }));
     }
     repo_answer(project_path, &root, branch, detached, files, (total_added, total_removed), answer_truncated, None)
@@ -376,6 +377,15 @@ pub(crate) fn safe_file(root: &Path, repository_path: &str) -> Option<PathBuf> {
 
 fn absolute(root: &Path, repository_path: &str) -> String {
     absolute_path(root, repository_path).map(|path| display_path(&path)).unwrap_or_else(|| display_path(root))
+}
+
+/// A cheap mark that changes when a file in the working tree does, so a "viewed" tick can go
+/// away: when it was written and how long it is. The file is never read for it, and one that
+/// is gone (or is a folder) has none.
+pub(crate) fn file_stamp(root: &Path, repository_path: &str) -> Option<String> {
+    let found = std::fs::symlink_metadata(absolute_path(root, repository_path)?).ok().filter(|found| !found.is_dir())?;
+    let written = found.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+    Some(format!("{written:x}-{:x}", found.len()))
 }
 
 pub(crate) fn absolute_path(root: &Path, repository_path: &str) -> Option<PathBuf> {

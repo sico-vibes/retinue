@@ -26,7 +26,7 @@ const MAX_PATH_BYTES: usize = 1024;
 const TEXT_LIMIT: u64 = 256 * 1024;
 /// Bytes looked at for a NUL when deciding whether text is really binary.
 const TEXT_SNIFF_BYTES: usize = 4096;
-const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
+pub(crate) const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_AUDIO_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_VIDEO_BYTES: u64 = 24 * 1024 * 1024;
 const MAX_PDF_BYTES: u64 = 16 * 1024 * 1024;
@@ -282,7 +282,7 @@ pub(crate) fn names_a_secret(tail: &Path) -> bool {
 }
 
 /// The whole check, in the order the brief sets out. Runs on the blocking pool.
-fn inspect(root: &str, requested: &str) -> Value {
+pub(crate) fn inspect(root: &str, requested: &str) -> Value {
     let name = name_of(requested);
     let ext = extension_of(&name);
     let kind = kind_for(&ext);
@@ -382,6 +382,16 @@ fn inspect(root: &str, requested: &str) -> Value {
     };
     reply["dataUrl"] = json!(format!("data:{media_type};base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes)));
     reply
+}
+
+/// A picture's bytes as a data address, under the preview's own rules: an allowed image type, within
+/// its size, and really of that type.
+pub(crate) fn image_data_url(name: &str, bytes: &[u8]) -> Option<String> {
+    let ext = extension_of(name);
+    let kind = kind_for(&ext);
+    let fits = kind == Kind::Image && !bytes.is_empty() && size_limit(kind, &ext).is_none_or(|limit| bytes.len() as u64 <= limit);
+    if !fits || !matches_its_type(kind, &ext, bytes) { return None; }
+    media_type_for(&ext).map(|media_type| format!("data:{media_type};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
 }
 
 fn size_limit(kind: Kind, ext: &str) -> Option<u64> {

@@ -2,6 +2,23 @@
 
 **Every agent, whatever the model: before working in this repository, read `.claude/skills/retinue-development/SKILL.md` and the reference it points to for your task. Before you report a task done, update that skill with anything the task taught (a fix and its root cause, a changed design rule, a new pattern, a changed tool or gate), as its "Keep this skill current" section describes. If your sandbox is read-only, put the proposed update in your report.**
 
+# Amendment (26 December 2026): Auto-approve runs all but a short list
+
+Owner decision of 26 December 2026 (live session). The owner's words: "Auto approve means approve everything", then "All but the dangerous". The contract is `docs/reference/approval-modes.md`, last section.
+
+- **Auto-approve asks only about** deleting files, secret files, anything outside the project, and pushing or publishing, plus what Retinue cannot read. It is the same for every coding agent.
+- **Only where the owner chose it.** A group turn or an unattended run of an employee on Ask first or Auto-accept edits keeps the narrow classifier. So does a run whose prompt carries text from a web link.
+- **An unattended run waits** for the owner at the short list instead of being refused, outside its time limit. It is still never `bypass`.
+- **Vault, `owner_*`, `computer_*`, `browser_*`, connectors and saved rules are unchanged.**
+
+# Amendment (26 December 2026): what a phone and Telegram may answer
+
+Owner decisions of 26 December 2026 (live session). They amend the 16 November amendment ("Approvals from chat, as buttons") and the phone's rules in `docs/remote/THREAT_MODEL.md` sections 21, 23 and 34.
+
+- **Telegram may answer a connected service's card**, one call at a time and never for good. A paired phone and an outside agent still may not.
+- **A phone that may approve reads the text of a waiting edit:** its first lines, the rest behind a tap. Telegram gets the file and the size only.
+- **A phone that may approve decides every CEO proposal**, stated in full and never edited there. A permanent deletion still waits for the computer.
+
 # Amendment (12 December 2026): opt-in telemetry, content-free
 
 Owner decision of 12 December 2026 (live session). The owner's words: "Sure and the data should store in the supabase under my muzan VPS". It adds one egress path.
@@ -30,7 +47,7 @@ Owner decision of 13 December 2026 (live session): "approve the plan as written"
 
 - **Every daemon method is an agent action or an excluded one, by name.** `crates/retinue-daemon/src/agent_actions.json` holds one row per method: allowed at a level, or excluded with its reason. A parity test fails the build when a method has no row. Agents reach the allowed rows through two tools, `retinue_actions` (search the catalog) and `retinue_call` (run one action through `dispatch()`, the window's own path). The 39 existing tools stay.
 - **A fourth level, owner.** Above viewer, chat and operator: app settings and toggles, runtime installs and updates, chat apps, Remote, backups and accounts. It is off until the owner turns it on in Settings, after a confirmation that says what it means.
-- **Excluded, whatever the level:** vault values and vault item writes (16 November rules stand), every `owner_*` and `computer_*` grant and the `experimental.ownerComputer` switch (14 November rules stand), any change to an agent's own reach (MCP tiers, Full access, rotate, enable or disable), secret values (names and attaching an existing secret are allowed), and daemon shutdown or restart.
+- **Excluded, whatever the level:** vault values and vault item writes (16 November rules stand), every `owner_*` and `computer_*` grant and the `experimental.ownerComputer` switch (14 November rules stand), any change to an agent's own reach (MCP tiers, Full access, rotate, enable or disable), secret values (names and attaching an existing secret are allowed), daemon shutdown or restart, and (24 December 2026) a project's overrides and trusting or writing its `.retinue.json`, because each can start a set-up script with no card. Since 26 December 2026 also the telemetry switch (`telemetry.setEnabled`); the terminal stays allowed at the owner level.
 - **Permanent deletion asks.** Archiving runs directly. Purging an employee, deleting a conversation or project for good, or deleting a backup posts a card naming what goes, even at owner level, unless the owner turns on "Allow permanent deletion without asking" under Full access (off by default).
 - **Every call is recorded, content-free:** client, action, outcome and duration in the external activity list. No parameter values and no message text.
 
@@ -123,7 +140,7 @@ Owner decisions of 16 November 2026 (live session, after Grey's nod reports in `
 
 - **Vault: the model never holds a value.** A Vault page stores logins, cards, authenticator keys, API keys and notes. Values live in Windows Credential Manager (`Retinue/vault/<id>/<field>`), metadata in SQLite. A bot sees titles, kinds and origins only; to use an item it asks Retinue, the owner approves the card, and the daemon types the value into the browser, the linked cloud computer or (under the 14 November rules) the owner's computer. Every use, reveal and refusal goes to a content-free ledger. No value in the database, an event, a log, a backup, a diagnostics bundle, a push or a reply. `vault.*` is `never` remote.
 - **Telegram and WhatsApp reach the CEO only.** Telegram uses the official Bot API by polling. WhatsApp offers both WhatsApp Web (QR, unofficial, the owner accepts the ban risk) and the official Cloud API; the owner chooses in Settings. One paired sender per channel, approved on the desktop; groups are refused. Inbound messages go to the CEO's channel conversation; only the CEO's final reply goes back, never thinking, tool output, paths or secrets. This is a new egress: prompts and replies pass through Telegram or Meta.
-- **Approvals from chat, as buttons.** This amends "approvals from remote are off by default" for this path only: the CEO's approval cards arrive in the chat with Allow and Deny buttons (never a free-text or model-judged answer). Vault uses, `owner_*` and `computer_*` grants, Full access and settings changes are never approved from chat.
+- **Approvals from chat, as buttons.** This amends "approvals from remote are off by default" for this path only: the CEO's approval cards arrive in the chat with Allow and Deny buttons (never a free-text or model-judged answer). A connected service's card is among them since 26 December 2026. Vault uses, `owner_*` and `computer_*` grants, Full access and settings changes are never approved from chat.
 - **Pi, with keys held by Retinue.** This amends "no copied provider authentication" for this path only: Retinue may store the owner's model-provider API keys (Credential Manager, `Retinue/pi/<provider>`) and give them to a supervised Pi child at spawn, to reach Pi's providers. The keys are never logged, returned, backed up or sent anywhere but that child. It is optional and off until a key is added.
 
 **Today's rules, each with the file and the test that enforces it: [`docs/reference/invariants.md`](docs/reference/invariants.md).** The amendments below are the history of how they got that way. Read the invariants page for what is true now; read the amendment it points to when you need the reason.

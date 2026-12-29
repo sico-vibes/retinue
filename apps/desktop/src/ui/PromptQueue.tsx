@@ -198,7 +198,8 @@ export function ComposerStatus({ items, paused, sessionBusy, notice, queueError,
 }) {
   const { active } = useThemePacks()
   const loaderMode = useThinkingLoaders()
-  const trackActivity = !!active && (activitySession?.state === 'working' || activitySession?.state === 'waiting_permission')
+  // While the agent works, the conversation's working line says so (owner, 23 December 2026: one loader, never two at once).
+  const trackActivity = !!active && activitySession?.state === 'waiting_permission'
   const activityNow = useIndicatorClock(trackActivity)
   const activity = trackActivity ? composerPillFor(activitySession, activityNow) : null
   const loader = activity ? thinkingLoaderFor(loaderMode, activity.activity, activity.turnId) : null

@@ -1,6 +1,5 @@
-// A single line of text that ends in an ellipsis while it is at rest and,
-// when `active` (a selected row) or hovered inside a `.marquee-host`, slowly
-// slides left to show the rest, pauses, and returns (owner, 8 November 2026).
+// A single line of text that ends in an ellipsis while it is at rest and, when hovered inside a `.marquee-host`,
+// slides left once to show the rest, pauses, and returns. A selected row keeps still: only what works now may loop.
 // Only text that overflows moves. Reduced motion keeps the ellipsis.
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import './marquee.css'

@@ -1,5 +1,5 @@
 // Feeds the Haze spotlight hover (themes/haze-polish.css): one delegated listener sets --mx and --my on the row under the pointer.
-const ROW = '.ps-bot, .ps-convo, .bot-row, .convo-row, .team-card, .plan-card, .activity-card, .schedule-card, .tree-card, .delegate-chip'
+const ROW = '.team-template'
 
 export function installHazeSpotlight(root: Document = document) {
   let frame = 0

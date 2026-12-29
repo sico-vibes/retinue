@@ -336,6 +336,8 @@ pub async fn speech_model_download(app: AppHandle, model_id: String) -> Result<V
     let root = resolve_cache_root(&app);
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10))
+        // The longest silence, not the length of the download.
+        .read_timeout(Duration::from_secs(60))
         .build()
         .map_err(|error| error.to_string())?;
     let emit_app = app.clone();

@@ -1,27 +1,27 @@
 /* Professional mode (24 November 2026): chat list and tab strip. Tokens only, so both looks and both themes follow. No stripes or edge washes. */
 .pro-sidebar { min-height: 100%; display: flex; flex-direction: column; padding: 4px 0 0; }
-.pro-body { flex: 1 1 auto; display: grid; align-content: start; gap: 2px; padding-bottom: 8px; }
+.pro-body { flex: 1 1 auto; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 2px; }
 .pro-head { min-height: 30px; padding: 0 6px 0 10px; display: flex; align-items: center; justify-content: space-between; color: var(--text-3); font-size: var(--fs-xs); font-weight: 500; }
 .pro-head-tools { display: inline-flex; gap: 2px; }
 .pro-head-tools .icon-button[aria-pressed="true"] { color: var(--text-1); background: var(--surface-hover); }
 .pro-group { display: grid; }
 .pro-group-head { min-height: 28px; padding: 0 4px 0 2px; display: flex; align-items: center; gap: 2px; }
-.pro-group-fold { flex: 1 1 auto; min-width: 0; min-height: 28px; padding: 0 6px; display: flex; align-items: center; gap: 6px; color: var(--text-2); border: 0; border-radius: var(--corner); background: none; font: inherit; font-size: var(--fs-sm); font-weight: 500; text-align: left; cursor: pointer; }
+.pro-group-fold { flex: 1 1 auto; min-width: 0; min-height: 28px; padding: 0 6px; display: flex; align-items: center; gap: 6px; color: var(--text-2); border: 0; border-radius: var(--r-2); background: none; font: inherit; font-size: var(--fs-sm); font-weight: 500; text-align: left; cursor: pointer; }
 .pro-group-fold:hover { color: var(--text-1); background: var(--surface-hover); }
 .pro-group-fold:focus-visible, .pro-row:focus-visible, .pro-settled-head:focus-visible, .pro-tab:focus-visible { box-shadow: var(--focus-ring); outline: none; }
 .pro-group-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pro-group-add { opacity: 0; transition: opacity 120ms linear; }
+.pro-group-add { opacity: 0; transition: opacity var(--t-fast) linear; }
 .pro-group-head:hover .pro-group-add, .pro-group-add:focus-visible { opacity: 1; }
 .pro-count { margin-left: auto; color: var(--text-3); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
-.pro-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 1px; }
+.pro-list { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; }
 .pro-settled { margin-top: 2px; }
-.pro-settled-head { width: 100%; min-height: 26px; padding: 0 8px 0 6px; display: flex; align-items: center; gap: 6px; color: color-mix(in srgb, var(--text-2) 70%, var(--text-3)); border: 0; border-radius: var(--corner); background: none; font: inherit; font-size: var(--fs-xs); text-align: left; cursor: pointer; }
+.pro-settled-head { width: 100%; min-height: 26px; padding: 0 8px 0 6px; display: flex; align-items: center; gap: 6px; color: color-mix(in srgb, var(--text-2) 70%, var(--text-3)); border: 0; border-radius: var(--r-2); background: none; font: inherit; font-size: var(--fs-xs); text-align: left; cursor: pointer; }
 .pro-settled-head:hover { color: var(--text-2); background: var(--surface-hover); }
 .pro-list-settled { opacity: .78; }
 .pro-empty { margin: 12px 10px; color: var(--text-3); font-size: var(--fs-xs); }
 
 /* A chat row: logo and title on the first line, then its status, project and the time of the last message. */
-.pro-row { width: 100%; min-width: 0; padding: 7px 8px 7px 10px; display: grid; gap: 5px; color: var(--text-2); border: 0; border-radius: var(--corner); background: none; font: inherit; text-align: left; cursor: pointer; transition: background-color 120ms linear; }
+.pro-row { width: 100%; min-width: 0; padding: 7px 8px 7px 10px; display: grid; gap: 6px; color: var(--text-2); border: 0; border-radius: var(--r-2); background: none; font: inherit; text-align: left; cursor: pointer; transition: background-color var(--t-fast) linear; }
 .pro-row:hover { background: var(--surface-hover); }
 .pro-row.selected { color: var(--text-1); background: var(--surface-selected, var(--surface-hover)); }
 .pro-row.dimmed { opacity: .6; }
@@ -30,26 +30,25 @@
 .pro-row-logo > * { display: inline-flex; align-items: center; justify-content: center; }
 .pro-row-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-1); font-size: var(--fs-sm); font-weight: 500; line-height: 18px; }
 .pro-row-foot { min-width: 0; padding-left: 26px; display: flex; align-items: center; gap: 6px; color: color-mix(in srgb, var(--text-2) 70%, var(--text-3)); font-size: var(--fs-2xs); white-space: nowrap; }
-.pro-row-project { min-width: 0; display: inline-flex; align-items: center; gap: 5px; }
+.pro-row-project { min-width: 0; display: inline-flex; align-items: center; gap: 6px; }
 .pro-row-project > :first-child:not(.pro-row-project-name) { flex: none; display: inline-flex; line-height: 0; color: inherit; opacity: .85; }
 .pro-row-project-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.pro-group-fold .project-icon-image, .pro-group-fold > svg:not(.fold-chevron) { flex: none; border-radius: var(--corner); }
+.pro-group-fold .project-icon-image, .pro-group-fold > svg:not(.fold-chevron) { flex: none; border-radius: var(--r-2); }
 .pro-row-time { margin-left: auto; flex: none; color: color-mix(in srgb, var(--text-2) 60%, var(--text-3)); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
-/* While it works, the time slot counts how long it has been working, in the Working badge's orange. */
-.pro-row-timer { color: color-mix(in srgb, #e8923a 80%, var(--text-1) 20%); font-weight: 600; letter-spacing: .01em; }
-:root[data-theme="light"] .pro-row-timer { color: #b8620f; }
+/* While it works, the time slot counts how long it has been working. Amber is kept for what needs you. */
+.pro-row-timer { font-weight: 500; }
 .pro-row-where { flex: none; display: inline-flex; align-items: center; }
 .pro-row-where .pro-where, .pro-group-fold .pro-where { width: 18px; height: 18px; flex: none; display: inline-flex; align-items: center; justify-content: center; line-height: 0; color: var(--text-3); }
 
 /* Status badges. */
-.pro-badge { --tone: var(--text-2); --pro-badge-ink: var(--surface-app, #111); flex: none; height: 19px; padding: 0 7px 0 4px; display: inline-flex; align-items: center; gap: 4px; color: color-mix(in srgb, var(--tone) 80%, var(--text-1) 20%); border-radius: var(--corner); background: color-mix(in srgb, var(--tone) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 22%, transparent); font-size: var(--fs-2xs); font-weight: 550; line-height: 1; white-space: nowrap; }
+.pro-badge { --tone: var(--text-2); --pro-badge-ink: var(--surface-app, #111); flex: none; height: 19px; padding: 0 7px 0 4px; display: inline-flex; align-items: center; gap: 4px; color: color-mix(in srgb, var(--tone) 80%, var(--text-1) 20%); border-radius: var(--r-2); background: color-mix(in srgb, var(--tone) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 22%, transparent); font-size: var(--fs-2xs); font-weight: 500; line-height: 1; white-space: nowrap; }
 .pro-badge svg { flex: none; }
 .pro-badge.draft { --tone: var(--text-3); }
-.pro-badge.working { --tone: #e8923a; }
-.pro-badge.needs { --tone: #4c8dff; }
-.pro-badge.done { --tone: #36b37e; }
-.pro-badge.bad { --tone: #e5534b; }
-.pro-badge.limited { --tone: #d4a12e; }
+.pro-badge.working { --tone: var(--text-2); }
+.pro-badge.needs { --tone: var(--status-working); }
+.pro-badge.done { --tone: var(--status-success); }
+.pro-badge.bad { --tone: var(--status-danger); }
+.pro-badge.limited { --tone: var(--text-3); }
 .pro-badge.online { --tone: #36b37e; }
 .pro-badge.offline { --tone: var(--text-3); }
 /* In a row, the project starts under the title and the badge, sized to its word, sits at the right under the time: no badge
@@ -77,15 +76,15 @@
 
 /* The tab strip above the open conversation. */
 .pro-tabs { flex: none; min-height: 36px; padding: 4px 10px 0; background: color-mix(in srgb, #000 34%, var(--z-page, var(--surface-app))); display: flex; align-items: flex-end; gap: 2px; overflow-x: auto; scrollbar-width: none; }
-.pro-tab { flex: 0 1 190px; min-width: 96px; height: 30px; padding: 0 4px 0 10px; display: flex; align-items: center; gap: 7px; color: var(--text-2); border: 0; border-radius: var(--corner) var(--corner) 0 0; background: none; font: inherit; font-size: var(--fs-xs); cursor: pointer; transition: background-color 120ms linear, color 120ms linear; }
+.pro-tab { flex: 0 1 190px; min-width: 96px; height: 30px; padding: 0 4px 0 10px; display: flex; align-items: center; gap: 8px; color: var(--text-2); border: 0; border-radius: var(--corner) var(--corner) 0 0; background: none; font: inherit; font-size: var(--fs-xs); cursor: pointer; transition: background-color var(--t-fast) linear, color var(--t-fast) linear; }
 .pro-tab { color: var(--text-3); }
 .pro-tab:hover { background: color-mix(in srgb, var(--text-1) 7%, transparent); color: var(--text-2); }
 .pro-tab[aria-selected="true"] { color: var(--text-1); background: var(--z-page, var(--surface-app)); }
 .pro-tab-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
-.pro-tab-close { flex: none; width: 20px; height: 20px; padding: 0; display: grid; place-items: center; color: var(--text-3); border: 0; border-radius: var(--corner); background: none; cursor: pointer; opacity: 0; }
+.pro-tab-close { flex: none; width: 20px; height: 20px; padding: 0; display: grid; place-items: center; color: var(--text-3); border: 0; border-radius: var(--r-2); background: none; cursor: pointer; opacity: 0; }
 .pro-tab:hover .pro-tab-close, .pro-tab[aria-selected="true"] .pro-tab-close, .pro-tab-close:focus-visible { opacity: 1; }
 .pro-tab-close:hover { color: var(--text-1); background: var(--surface-hover); }
-.pro-tab-add { flex: none; width: 28px; height: 28px; margin-bottom: 1px; padding: 0; display: grid; place-items: center; color: var(--text-3); border: 0; border-radius: var(--corner); background: none; cursor: pointer; }
+.pro-tab-add { flex: none; width: 28px; height: 28px; margin-bottom: 1px; padding: 0; display: grid; place-items: center; color: var(--text-3); border: 0; border-radius: var(--r-2); background: none; cursor: pointer; }
 .pro-tab-add:hover { color: var(--text-1); background: var(--surface-hover); }
 
 /* The employee layer steps aside: no Conversations column at all (its grid track is gone, not just empty), and the one sidebar is wider
@@ -112,9 +111,9 @@
 :root[data-mode="professional"] .machine-pane .machine-view-layout { padding: 0 18px; }
 :root[data-mode="professional"] .machine-transcript { padding: 8px 0 12px; gap: 14px; border: 0; border-radius: 0; background: transparent; }
 :root[data-mode="professional"] .machine-message > small { display: none; }
-:root[data-mode="professional"] .machine-message.user > div { padding: 9px 14px; border-radius: var(--corner); background: var(--surface-raised); }
+:root[data-mode="professional"] .machine-message.user > div { padding: 9px 14px; border-radius: var(--r-3); background: var(--surface-raised); }
 :root[data-mode="professional"] .machine-message.assistant { max-width: min(46rem, 100%); }
-:root[data-mode="professional"] .machine-composer { padding: 12px 14px; border-color: transparent; border-radius: var(--corner); background: var(--surface-raised); }
+:root[data-mode="professional"] .machine-composer { padding: 12px 14px; border-color: transparent; border-radius: var(--r-3); background: var(--surface-raised); }
 :root[data-mode="professional"] .machine-view-list, :root[data-mode="professional"] .machine-convos { display: none; }
 
 :root[data-mode="professional"][data-style="haze"]:not(.companion-surface):not(.dictation-surface) .machine-pane .machine-transcript { background: transparent; border-radius: 0; }
@@ -132,16 +131,16 @@
 /* The settled shelf (owner, 25 November 2026, second look): a flat drawer docked at the foot of the list, the sidebar's own
    colour with a hairline edge and rounded corners (14px all round, owner 25 November 2026). Closed it is one quiet row (icon tile, "Settled", a count chip, a chevron that turns
    up when it opens); open, it grows a search box over the settled chats. */
-.pro-shelf { position: sticky; bottom: 0; z-index: 2; margin: 0 -4px; padding: 6px; border: 1px solid color-mix(in srgb, var(--text-1) 8%, transparent); border-radius: var(--corner); overflow: hidden; background: linear-gradient(var(--surface-sidebar), var(--surface-sidebar)), var(--surface-app); }
-.pro-shelf .pro-settled-head { min-height: 34px; padding: 0 8px 0 6px; gap: 9px; border-radius: var(--corner); color: var(--text-2); font-size: var(--fs-xs); font-weight: 500; }
+.pro-shelf { position: sticky; bottom: 0; z-index: 2; margin: 0 -4px; padding: 6px; border: 1px solid color-mix(in srgb, var(--text-1) 8%, transparent); border-radius: var(--r-3); overflow: hidden; background: linear-gradient(var(--surface-sidebar), var(--surface-sidebar)), var(--surface-app); }
+.pro-shelf .pro-settled-head { min-height: 34px; padding: 0 8px 0 6px; gap: 8px; border-radius: var(--r-2); color: var(--text-2); font-size: var(--fs-xs); font-weight: 500; }
 .pro-shelf .pro-settled-head:hover { color: var(--text-1); background: var(--surface-hover); }
-.pro-shelf-icon { width: 22px; height: 22px; flex: none; display: grid; place-items: center; color: var(--text-3); border-radius: var(--corner); background: color-mix(in srgb, var(--text-1) 6%, transparent); }
+.pro-shelf-icon { width: 22px; height: 22px; flex: none; display: grid; place-items: center; color: var(--text-3); border-radius: var(--r-2); background: color-mix(in srgb, var(--text-1) 6%, transparent); }
 .pro-shelf.open .pro-shelf-icon { color: #36b37e; background: color-mix(in srgb, #36b37e 14%, transparent); }
 .pro-shelf-title { flex: 1 1 auto; min-width: 0; }
-.pro-shelf-count { min-width: 20px; height: 18px; padding: 0 6px; display: inline-grid; place-items: center; color: var(--text-2); border-radius: var(--corner); background: color-mix(in srgb, var(--text-1) 7%, transparent); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
-.pro-shelf-chevron { flex: none; color: var(--text-3); rotate: -90deg; transition: rotate 160ms var(--polish-ease, ease); }
+.pro-shelf-count { min-width: 20px; height: 18px; padding: 0 6px; display: inline-grid; place-items: center; color: var(--text-2); border-radius: var(--r-1); background: color-mix(in srgb, var(--text-1) 7%, transparent); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
+.pro-shelf-chevron { flex: none; color: var(--text-3); rotate: -90deg; transition: rotate var(--t-base) var(--ease-out); }
 .pro-shelf-chevron.open { rotate: 90deg; }
-.pro-shelf-search { margin: 6px 2px 6px; height: 30px; padding: 0 9px; display: flex; align-items: center; gap: 7px; color: var(--text-3); border-radius: var(--corner); background: color-mix(in srgb, var(--text-1) 5%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-1) 7%, transparent); cursor: text; }
+.pro-shelf-search { margin: 6px 2px 6px; height: 30px; padding: 0 9px; display: flex; align-items: center; gap: 8px; color: var(--text-3); border-radius: var(--r-2); background: color-mix(in srgb, var(--text-1) 5%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-1) 7%, transparent); cursor: text; }
 .pro-shelf-search:focus-within { color: var(--text-2); box-shadow: inset 0 0 0 1px var(--line-focus, var(--line-strong)); }
 .pro-shelf-search input { min-width: 0; flex: 1; height: 100%; padding: 0; color: var(--text-1); border: 0; outline: 0; background: none; font: inherit; font-size: var(--fs-xs); }
 .pro-shelf-search input::placeholder { color: var(--text-3); }
@@ -150,32 +149,26 @@
 .pro-shelf .pro-empty { margin: 6px 10px 4px; }
 @media (prefers-reduced-motion: reduce) { .pro-shelf-chevron { transition: none; } }
 
-/* Row status as an icon alone, beside the location icon. Working turns; needs you, failed and limited breathe. */
+/* Row status as an icon alone, beside the location icon. Only working moves: what waits, failed or is limited keeps still. */
 .pro-status { --tone: var(--text-3); --pro-badge-ink: #16161a; width: 18px; height: 18px; flex: none; display: inline-grid; place-items: center; line-height: 0; color: var(--tone); }
 .pro-status svg { width: 15px; height: 15px; }
 /* The glyph's HTML wrapper is what moves: Chromium never composites an animation on an <svg>, so a spinning icon
    re-laid out its layers every frame (2 s of work in 5 s, idle; 14 December 2026). */
 .pro-status-glyph { width: 15px; height: 15px; display: inline-grid; place-items: center; line-height: 0; }
 :root[data-theme="light"] .pro-status { --pro-badge-ink: #fff; }
-.pro-status.working { --tone: #e8923a; }
-.pro-status.needs { --tone: #4c8dff; }
-.pro-status.done { --tone: #36b37e; }
-.pro-status.bad { --tone: #e5534b; }
-.pro-status.limited { --tone: #d4a12e; }
+.pro-status.working { --tone: var(--text-2); }
+.pro-status.needs { --tone: var(--status-working); }
+.pro-status.done { --tone: var(--status-success); }
+.pro-status.bad { --tone: var(--status-danger); }
+.pro-status.limited { --tone: var(--text-3); }
 :root[data-theme="light"] .pro-status { color: color-mix(in srgb, var(--tone) 88%, #000 12%); }
 .pro-status.working .pro-status-glyph { animation: pro-spin 1.6s linear infinite; }
 /* No ring or glow (design rules): the icon itself breathes, a slow fade with a slight beat. */
 .pro-status.bad .pro-status-glyph { position: relative; }
 /* A badge's failed mark: the same positioned box, so the cross sits on the dot and not on the nearest positioned parent. */
 .pro-bad-glyph { position: relative; display: inline-grid; place-items: center; width: 13px; height: 13px; flex: none; }
-.pro-status-cross { position: absolute; inset: 0; display: grid; place-items: center; animation: pro-cross-fade 2.4s ease-in-out infinite; }
-@keyframes pro-cross-fade { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
-/* Needs you: the bell rings (after animated Lucide icons), a few swings from its top, then rests; the clapper lags behind. */
-/* The whole icon swings: a transform on a group inside an SVG is painted every frame, one on the <svg> is composited. */
-.pro-status.needs .pro-status-glyph { transform-origin: 50% 8%; animation: pro-ring 2.2s ease-in-out infinite; }
-@keyframes pro-ring { 0%, 50%, 100% { rotate: 0deg; } 8% { rotate: 16deg; } 16% { rotate: -14deg; } 24% { rotate: 10deg; } 32% { rotate: -7deg; } 40% { rotate: 3deg; } }
+.pro-status-cross { position: absolute; inset: 0; display: grid; place-items: center; }
 @keyframes pro-spin { to { rotate: 360deg; } }
-/* Failed gives a short shake now and then, as the bell rings (owner, 29 November 2026: no pulse). */
 /* A live timer shimmers while the work runs, in every list (owner, 29 November 2026). */
 /* 14 December 2026: an infinite background-position shimmer repainted the whole window every frame (3.9 s of paint in 5 s,
    idle). Opacity runs on the compositor and paints nothing. */
@@ -188,20 +181,19 @@
 .pro-timer-sheen > span { position: absolute; top: 0; left: 0; width: 250%; color: var(--text-1); animation: pro-sheen-copy 2.6s cubic-bezier(.45, 0, .25, 1) infinite; will-change: transform; }
 @keyframes pro-sheen-window { 0% { transform: translateX(-100%); } 70%, 100% { transform: translateX(250%); } }
 @keyframes pro-sheen-copy { 0% { transform: translateX(40%); } 70%, 100% { transform: translateX(-100%); } }
-@media (prefers-reduced-motion: reduce) { .pro-timer-sheen { display: none; } .pro-status-cross { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .pro-timer-sheen { display: none; } }
 /* Settings › Appearance › Motion › Reduced, too: motionPrefs.css would otherwise end the sheen parked over the digits. */
 :root[data-motion="reduced"] .pro-timer-sheen { display: none; }
-:root[data-motion="reduced"] .pro-status-cross { animation: none; }
 @media (prefers-reduced-motion: reduce) { .pro-status-glyph, .pro-status svg, .pro-status svg * { animation: none !important; } }
 .pro-row-foot { gap: 4px; }
 .pro-row-foot .pro-row-project { margin-right: 4px; }
 
 /* Devices: drag to reorder, a menu to rename and colour. */
 .pro-device.dragging { opacity: .5; }
-.pro-device.drop-target > .pro-group-head { background: var(--surface-hover); border-radius: var(--corner); }
+.pro-device.drop-target > .pro-group-head { background: var(--surface-hover); border-radius: var(--r-2); }
 .pro-device-menu { position: fixed; z-index: 60; width: 244px; padding: 10px; display: grid; gap: 10px; }
-.pro-device-field { display: grid; gap: 5px; color: var(--text-3); font-size: var(--fs-2xs); }
-.pro-device-field input { height: 30px; padding: 0 8px; color: var(--text-1); border: 1px solid var(--line-strong); border-radius: var(--corner); background: var(--surface-raised); font: inherit; font-size: var(--fs-sm); }
+.pro-device-field { display: grid; gap: 6px; color: var(--text-3); font-size: var(--fs-2xs); }
+.pro-device-field input { height: 30px; padding: 0 8px; color: var(--text-1); border: 1px solid var(--line-strong); border-radius: var(--r-2); background: var(--surface-raised); font: inherit; font-size: var(--fs-sm); }
 .pro-device-field input:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .pro-device-colours { display: flex; flex-wrap: wrap; gap: 6px; }
 .pro-device-colours button { width: 20px; height: 20px; padding: 0; border: 2px solid transparent; border-radius: 50%; cursor: pointer; }
@@ -213,7 +205,7 @@
 /* The drag handle on the sidebar's right edge. */
 :root[data-mode="professional"] .sidebar { position: relative; }
 .pro-resize { position: absolute; top: 0; right: -3px; bottom: 0; width: 7px; z-index: 5; cursor: col-resize; touch-action: none; }
-.pro-resize::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 1px; background: transparent; transition: background-color 120ms linear; }
+.pro-resize::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 1px; background: transparent; transition: background-color var(--t-fast) linear; }
 .pro-resize:hover::after, .pro-resize.dragging::after, .pro-resize:focus-visible::after { background: var(--line-strong); }
 .pro-resize:focus-visible { outline: none; }
 body:has(.pro-resize.dragging) { cursor: col-resize; user-select: none; }
@@ -226,7 +218,7 @@ body:has(.pro-resize.dragging) { cursor: col-resize; user-select: none; }
 .pro-device .pro-group-fold .pro-count { margin-left: auto; }
 
 /* Working: three dots that fill the badge's spare room. */
-.pro-dots { margin-left: 2px; display: inline-flex; align-items: center; gap: 3px; }
+.pro-dots { margin-left: 2px; display: inline-flex; align-items: center; gap: 4px; }
 .pro-dots i { width: 3px; height: 3px; border-radius: 50%; background: currentColor; opacity: .3; animation: pro-dot 1.2s ease-in-out infinite; }
 .pro-dots i:nth-child(2) { animation-delay: .15s; }
 .pro-dots i:nth-child(3) { animation-delay: .3s; }
@@ -245,7 +237,7 @@ body:has(.pro-resize.dragging) { cursor: col-resize; user-select: none; }
 .pro-remote-readonly { padding: 0 0 12px; text-align: center; }
 .pro-remote-step { margin: 0; color: var(--text-3); font-size: var(--fs-xs); }
 .pro-remote-working { margin: 0; display: flex; align-items: center; gap: 6px; color: var(--text-3); font-size: var(--fs-xs); }
-.pro-remote-working .pro-dots { margin-left: 0; color: var(--status-working, #e8923a); }
+.pro-remote-working .pro-dots { margin-left: 0; color: var(--text-2); }
 :root[data-mode="professional"][data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sidebar { grid-template-columns: 44px 1px 44px minmax(0, 1fr); }
 :root[data-mode="professional"][data-theme="light"] .pro-tabs { background: color-mix(in srgb, #000 7%, var(--z-page, var(--surface-app))); }
 
@@ -260,36 +252,36 @@ body:has(.pro-resize.dragging) { cursor: col-resize; user-select: none; }
 .pro-group-head > .pro-group-add ~ .pro-group-add { right: 4px; }
 .pro-group-head > .pro-group-add:nth-last-child(2):not(:last-child) { right: 28px; }
 .pro-group-head:hover .pro-count, .pro-group-head:focus-within .pro-count { opacity: 0; }
-.pro-count { transition: opacity 120ms linear; }
+.pro-count { transition: opacity var(--t-fast) linear; }
 .pro-device .pro-group-fold .pro-count { margin-left: auto; }
 
 /* The details panel (owner, 25 November 2026): the chat and its provider at the top, not the employee; then quiet sections
    at one rhythm, each a small heading over its rows, divided by a hairline. */
 :root[data-mode="professional"] .context-pane .pro-context-head { padding: 16px 18px 14px; align-items: center; column-gap: 12px; row-gap: 2px; }
-.pro-context-logo { width: 34px; height: 34px; display: grid; place-items: center; border-radius: var(--corner); background: color-mix(in srgb, var(--text-1) 7%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-1) 8%, transparent); }
+.pro-context-logo { width: 34px; height: 34px; display: grid; place-items: center; border-radius: var(--r-2); background: color-mix(in srgb, var(--text-1) 7%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-1) 8%, transparent); }
 .pro-context-head h2 { width: 100%; color: var(--text-1); font-size: var(--fs-sm); font-weight: 600; line-height: 1.3; }
 .pro-context-head p { color: color-mix(in srgb, var(--text-2) 70%, var(--text-3)); font-size: var(--fs-2xs); }
-:root[data-mode="professional"] .session-rail { padding: 0 8px 20px; }
+:root[data-mode="professional"] .session-rail { padding: 0 0 20px; }
 :root[data-mode="professional"] .session-rail > .rail-card, :root[data-mode="professional"] .session-rail > .working-bots { margin: 0; padding: 6px 0 10px; border-top: 1px solid color-mix(in srgb, var(--text-1) 7%, transparent); border-bottom: 0; }
 :root[data-mode="professional"] .session-rail > :first-child { border-top: 0; }
-:root[data-mode="professional"] .session-rail .rail-card-head { min-height: 32px; padding: 0 10px; }
+:root[data-mode="professional"] .session-rail .rail-card-head { min-height: 32px; padding: 0 16px; }
 :root[data-mode="professional"] .session-rail .rail-card-toggle, :root[data-mode="professional"] .working-bots-heading, :root[data-mode="professional"] .working-bots-finished-toggle { color: var(--text-3); font-size: var(--fs-2xs); font-weight: 600; letter-spacing: .01em; }
 :root[data-mode="professional"] .session-rail .rail-card-toggle:hover, :root[data-mode="professional"] .working-bots-finished-toggle:hover { color: var(--text-1); }
-:root[data-mode="professional"] .working-bots-heading, :root[data-mode="professional"] .working-bots-finished-toggle { min-height: 32px; padding: 0 10px; }
+:root[data-mode="professional"] .working-bots-heading, :root[data-mode="professional"] .working-bots-finished-toggle { min-height: 32px; padding: 0 16px; }
 .working-bots-finished-hint { margin-left: -2px; }
-:root[data-mode="professional"] .session-rail .rail-card-body { padding: 0 10px 2px; gap: 4px; }
+:root[data-mode="professional"] .session-rail .rail-card-body { padding: 0 16px 2px; gap: 4px; }
 :root[data-mode="professional"] .session-rail .rail-row { min-height: 26px; color: var(--text-2); }
 :root[data-mode="professional"] .session-rail .rail-row-main { font-weight: 500; }
 :root[data-mode="professional"] .session-rail .rail-note, :root[data-mode="professional"] .session-rail .rail-scope { color: color-mix(in srgb, var(--text-2) 55%, var(--text-3)); font-size: var(--fs-2xs); line-height: 1.5; }
 :root[data-mode="professional"] .session-rail .rail-tag { color: var(--text-3); font-size: var(--fs-2xs); }
 /* "Open" and the like read as quiet buttons, not underlined web links. */
-:root[data-mode="professional"] .session-rail .rail-link { height: 22px; padding: 0 8px; color: var(--text-2); border-radius: var(--corner); background: color-mix(in srgb, var(--text-1) 6%, transparent); font-size: var(--fs-2xs); font-weight: 500; text-decoration: none; }
+:root[data-mode="professional"] .session-rail .rail-link { height: 22px; padding: 0 8px; color: var(--text-2); border-radius: var(--r-2); background: color-mix(in srgb, var(--text-1) 6%, transparent); font-size: var(--fs-2xs); font-weight: 500; text-decoration: none; }
 :root[data-mode="professional"] .session-rail .rail-link:hover { color: var(--text-1); background: color-mix(in srgb, var(--text-1) 11%, transparent); }
-:root[data-mode="professional"][data-style="haze"]:not(.companion-surface):not(.dictation-surface) .session-rail .rail-changes-actions .rail-pr { height: 26px; border-radius: var(--corner); background: color-mix(in srgb, var(--text-1) 6%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-1) 8%, transparent); color: var(--text-2); font-size: var(--fs-xs); font-weight: 500; }
+:root[data-mode="professional"][data-style="haze"]:not(.companion-surface):not(.dictation-surface) .session-rail .rail-changes-actions .rail-pr { height: 26px; border-radius: var(--r-2); background: color-mix(in srgb, var(--text-1) 6%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-1) 8%, transparent); color: var(--text-2); font-size: var(--fs-xs); font-weight: 500; }
 :root[data-mode="professional"][data-style="haze"]:not(.companion-surface):not(.dictation-surface) .session-rail .rail-changes-actions .rail-pr:hover:not(:disabled) { background: color-mix(in srgb, var(--text-1) 11%, transparent); color: var(--text-1); }
-:root[data-mode="professional"] .session-rail .rail-file { min-height: 26px; padding: 0 4px; border-radius: var(--corner); }
-:root[data-mode="professional"] .session-rail .rail-file-name { font-weight: 450; }
-:root[data-mode="professional"] .working-bot-row { padding: 7px 10px; align-items: center; border-radius: var(--corner); }
+:root[data-mode="professional"] .session-rail .rail-file { min-height: 26px; padding: 0 4px; border-radius: var(--r-2); }
+:root[data-mode="professional"] .session-rail .rail-file-name { font-weight: 400; }
+:root[data-mode="professional"] .working-bot-row { padding: 7px 10px; align-items: center; border-radius: var(--r-2); }
 :root[data-mode="professional"][data-theme="light"] .session-rail .rail-card-toggle, :root[data-mode="professional"][data-theme="light"] .working-bots-heading, :root[data-mode="professional"][data-theme="light"] .working-bots-finished-toggle { color: color-mix(in srgb, var(--text-2) 75%, var(--text-3)); }
 
 
@@ -303,13 +295,13 @@ body:has(.pro-resize.dragging) { cursor: col-resize; user-select: none; }
 :root[data-preview-polish] .pro-row { padding-left: 6px; grid-template-columns: 3px minmax(0, 1fr); column-gap: 9px; }
 :root[data-preview-polish] .pro-row > .pro-row-line, :root[data-preview-polish] .pro-row > .pro-row-foot { grid-column: 2; }
 :root[data-preview-polish] .pro-row-foot { padding-left: 0; }
-:root[data-preview-polish] .pro-row-line { gap: 7px; }
-.pro-row-ribbon { --tone: color-mix(in srgb, var(--text-3) 45%, transparent); grid-column: 1; grid-row: 1 / span 2; align-self: stretch; width: 3px; border-radius: 2px; background: var(--tone); }
-.pro-row-ribbon.working { --tone: #e8923a; }
-.pro-row-ribbon.needs { --tone: #4c8dff; }
-.pro-row-ribbon.done { --tone: #36b37e; }
-.pro-row-ribbon.bad { --tone: #e5534b; }
-.pro-row-ribbon.limited { --tone: #d4a12e; }
+:root[data-preview-polish] .pro-row-line { gap: 8px; }
+.pro-row-ribbon { --tone: color-mix(in srgb, var(--text-3) 45%, transparent); grid-column: 1; grid-row: 1 / span 2; align-self: stretch; width: 3px; border-radius: var(--r-1); background: var(--tone); }
+.pro-row-ribbon.working { --tone: var(--text-2); }
+.pro-row-ribbon.needs { --tone: var(--status-working); }
+.pro-row-ribbon.done { --tone: var(--status-success); }
+.pro-row-ribbon.bad { --tone: var(--status-danger); }
+.pro-row-ribbon.limited { --tone: var(--text-3); }
 :root[data-theme="light"] .pro-row-ribbon:not(.draft) { background: color-mix(in srgb, var(--tone) 88%, #000 12%); }
 /* 3. No tab open: an empty page in the middle of the conversation area, replacing the conversation underneath. */
 .conversation-pane:has(> .pro-empty-page) > :not(.pro-tabs, .pro-empty-page) { display: none; }
@@ -318,11 +310,11 @@ body:has(.pro-resize.dragging) { cursor: col-resize; user-select: none; }
 .pro-empty-card h2 { margin: 0; color: var(--text-1); font-size: var(--fs-lg, 17px); font-weight: 600; }
 .pro-empty-card p { margin: 0 0 10px; color: var(--text-2); font-size: var(--fs-sm); line-height: 1.5; }
 .pro-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
-.pro-empty-actions button { display: inline-flex; align-items: center; gap: 7px; }
+.pro-empty-actions button { display: inline-flex; align-items: center; gap: 8px; }
 
 /* Preview polish (owner, 28 November 2026): pinned tabs. The pin shows on hover; a pinned tab keeps it in view, and hovering
    it offers Unpin. A pinned tab counts toward the 10 open tabs but is never the one closed for room. */
-.pro-tab-pin { flex: none; width: 20px; height: 20px; padding: 0; display: grid; place-items: center; color: var(--text-3); border: 0; border-radius: var(--corner); background: none; cursor: pointer; opacity: 0; }
+.pro-tab-pin { flex: none; width: 20px; height: 20px; padding: 0; display: grid; place-items: center; color: var(--text-3); border: 0; border-radius: var(--r-2); background: none; cursor: pointer; opacity: 0; }
 .pro-tab-pin > svg { grid-area: 1 / 1; }
 .pro-tab:hover .pro-tab-pin, .pro-tab-pin:focus-visible, .pro-tab.pinned .pro-tab-pin { opacity: 1; }
 .pro-tab-pin:hover:not(:disabled) { color: var(--text-1); background: var(--surface-hover); }
@@ -334,11 +326,20 @@ body:has(.pro-resize.dragging) { cursor: col-resize; user-select: none; }
 /* Bulk settle (owner, 14 December 2026): picked chats show a check where the logo was, and a bar docks above the shelf. */
 .pro-row.picked { color: var(--text-1); background: color-mix(in srgb, var(--accent, var(--text-1)) 12%, transparent); }
 .pro-row.picked:hover { background: color-mix(in srgb, var(--accent, var(--text-1)) 16%, transparent); }
-.pro-row-check { width: 14px; height: 14px; display: inline-grid; place-items: center; border: 1.5px solid var(--text-3); border-radius: calc(var(--corner) / 3); color: var(--surface-app); transition: background-color 120ms linear, border-color 120ms linear; }
+.pro-row-check { width: 14px; height: 14px; display: inline-grid; place-items: center; border: 1.5px solid var(--text-3); border-radius: calc(var(--corner) / 3); color: var(--surface-app); transition: background-color var(--t-fast) linear, border-color var(--t-fast) linear; }
 .pro-row-check.on { border-color: var(--accent, var(--text-1)); background: var(--accent, var(--text-1)); }
-.pro-pick-bar { position: sticky; bottom: 0; z-index: 3; margin: 6px -4px 0; padding: 6px 6px 6px 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; border: 1px solid color-mix(in srgb, var(--text-1) 10%, transparent); border-radius: var(--corner); background: linear-gradient(var(--surface-sidebar), var(--surface-sidebar)), var(--surface-app); box-shadow: 0 6px 18px -10px rgb(0 0 0 / .5); animation: pro-pick-in 160ms cubic-bezier(.2, .7, .2, 1); }
-.pro-pick-count { flex: 1 1 auto; min-width: 0; color: var(--text-1); font-size: 12px; font-weight: 600; }
-.pro-pick-bar .secondary-button.small { display: inline-flex; align-items: center; gap: 5px; }
-.pro-pick-problem { flex-basis: 100%; margin: 0; color: var(--status-danger-text); font-size: 12px; }
+.pro-pick-bar { position: sticky; bottom: 0; z-index: 3; margin: 6px -4px 0; padding: 6px 6px 6px 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; border: 1px solid color-mix(in srgb, var(--text-1) 10%, transparent); border-radius: var(--r-3); background: linear-gradient(var(--surface-sidebar), var(--surface-sidebar)), var(--surface-app); box-shadow: 0 6px 18px -10px rgb(0 0 0 / .5); animation: pro-pick-in 160ms cubic-bezier(.2, .7, .2, 1); }
+.pro-pick-count { flex: 1 1 auto; min-width: 0; color: var(--text-1); font-size: var(--fs-xs); font-weight: 600; }
+.pro-pick-bar .secondary-button.small { display: inline-flex; align-items: center; gap: 6px; }
+.pro-pick-problem { flex-basis: 100%; margin: 0; color: var(--status-danger-text); font-size: var(--fs-xs); }
 @keyframes pro-pick-in { from { opacity: 0; transform: translateY(6px); } }
 @media (prefers-reduced-motion: reduce) { .pro-pick-bar { animation: none; } .pro-row-check { transition: none; } }
+
+/* One loop a row: beside a running timer, the working icon keeps still. */
+:is(.team-row-state, .convo-state):has(.pro-row-timer) .pro-status.working .pro-status-glyph, .pro-row:has(.pro-row-timer) .pro-status.working .pro-status-glyph { animation: none; }
+/* The settled shelf closes the list with no gap for a row to show through (A-14). */
+.pro-sidebar:has(> .pro-shelf)::after { content: ""; position: sticky; bottom: 0; z-index: 1; height: 8px; flex: none; background: linear-gradient(var(--surface-sidebar), var(--surface-sidebar)), var(--surface-app); }
+.pro-sidebar > .pro-shelf { bottom: 8px; }
+
+.pro-tab-close { position: relative; }
+.pro-tab-close::after { content: ''; position: absolute; inset: -4px; }

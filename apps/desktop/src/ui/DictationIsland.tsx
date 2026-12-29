@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, CircleAlert } from 'lucide-react'
 import { friendlyDictationError } from './dictation'
+import { reducedMotion } from './reducedMotion'
 
 // The dictation island: a red recording dot and timer on the left, level bars
 // on the right. It shows no words, while you speak or after you stop: the
@@ -36,7 +37,7 @@ export function DictationIsland({ phase, level, since, stoppedAt, warming = fals
     <div className="dictation-island-row">
       <span className="dictation-island-lead">
         {phase === 'done' ? <Check size={14} strokeWidth={3} className="dictation-island-check" aria-hidden="true" />
-          : phase === 'error' ? <CircleAlert size={14} className="dictation-island-alert" aria-hidden="true" />
+          : phase === 'error' ? <><CircleAlert size={14} className="dictation-island-alert" aria-hidden="true" />{expanded && <span className="dictation-island-text error">{shown}</span>}</>
           : <>{phase === 'listening' && <span className="dictation-island-dot" aria-hidden="true" />}<Elapsed since={since} until={phase === 'listening' ? null : stoppedAt ?? null} /></>}
         {warming && phase === 'listening' && <span className="dictation-island-note">Getting ready</span>}
         {phase === 'done' && <span className="dictation-island-note">Added to your message</span>}
@@ -44,7 +45,6 @@ export function DictationIsland({ phase, level, since, stoppedAt, warming = fals
       </span>
       {phase !== 'error' && phase !== 'done' && <Wave mode={mode} level={level} />}
     </div>
-    {expanded && <p className="dictation-island-text error">{shown}</p>}
   </div>
 }
 
@@ -87,7 +87,7 @@ function Wave({ mode, level }: { mode: WaveMode; level: number }) {
     changedAt.current = performance.now()
   }, [mode])
   useEffect(() => {
-    if (mode === 'live' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+    if (mode === 'live' || reducedMotion()) return
     let frame = 0
     const tick = (now: number) => { setTime(now); frame = requestAnimationFrame(tick) }
     frame = requestAnimationFrame(tick)

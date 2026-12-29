@@ -142,7 +142,7 @@ export function ProjectSettingsDialog({ project, runtimes, onClose, onSaved }: {
       <label className="new-project-field"><span>Approvals</span>
         <Select ariaLabel="Approvals in this project" variant="muted" value={mode} onChange={(value) => { setMode(value); setAccepted(false) }} options={MODE_OPTIONS} />
       </label>
-      {newlyFullAccess && <label className="new-project-check project-full-access"><input type="checkbox" checked={accepted} onChange={(event) => setAccepted(event.target.checked)} /><span>Every employee in this project may run commands and change files without asking. Scheduled work still stays on safe actions.</span></label>}
+      {newlyFullAccess && <label className="new-project-check project-full-access"><input type="checkbox" checked={accepted} onChange={(event) => setAccepted(event.target.checked)} /><span>Every employee in this project may run commands and change files without asking. Scheduled work still asks before deleting or publishing.</span></label>}
       <div className="project-settings-models" role="group" aria-label="Model for new conversations in this project">
         <span className="project-settings-heading">Model for new conversations</span>
         {providers.map((runtime) => <ModelRow key={runtime.provider} runtime={runtime} value={models[runtime.provider ?? ''] ?? ''} onChange={(value) => setModels((current) => ({ ...current, [runtime.provider ?? '']: value }))} />)}

@@ -142,7 +142,9 @@ describe('an approval drawn as its step', () => {
     expect(node.querySelector('.permission-step-diff')?.textContent?.trimEnd()).toBe(DIFF)
     expect([...node.querySelectorAll('.permission-step-diff .diff-added')].map((line) => line.textContent?.trim())).toEqual(['+new', '+more'])
     expect(node.querySelectorAll('.permission-step-diff .diff-removed')).toHaveLength(1)
-    expect(node.textContent).toContain('Always allow')
+    // The wider answers wait in the menu beside Allow once (22 December 2026).
+    act(() => node.querySelector<HTMLButtonElement>('.permission-actions [aria-haspopup="menu"]')!.click())
+    expect(node.querySelector('[role="menu"]')?.textContent).toContain('Always allow')
   })
 
   it('stays the plain card without a step', () => {

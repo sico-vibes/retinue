@@ -2020,6 +2020,318 @@
           }
         ]
       }
+    },
+    {
+      "name": "events-replay-phone-follows-the-event-policy",
+      "method": "events.replay",
+      "options": {
+        "deviceKind": "phone"
+      },
+      "input": {
+        "replayAvailable": true,
+        "events": [
+          {
+            "v": 1,
+            "eventId": "e1",
+            "sequence": 1,
+            "timestamp": "2026-12-24T09:00:00.000Z",
+            "type": "message.delta",
+            "payload": {
+              "sessionId": "s_1",
+              "turnId": "t1",
+              "messageId": "m1",
+              "role": "thinking",
+              "delta": "PRIVATE REASONING"
+            }
+          },
+          {
+            "v": 1,
+            "eventId": "e2",
+            "sequence": 2,
+            "timestamp": "2026-12-24T09:00:00.000Z",
+            "type": "tool.changed",
+            "payload": {
+              "sessionId": "s_1",
+              "tool": {
+                "id": "t_1",
+                "title": "cat notes.txt",
+                "detail": {
+                  "command": "cat notes.txt"
+                }
+              }
+            }
+          },
+          {
+            "v": 1,
+            "eventId": "e3",
+            "sequence": 3,
+            "timestamp": "2026-12-24T09:00:00.000Z",
+            "type": "settings.changed",
+            "payload": {
+              "key": "appearance.style",
+              "value": "dark"
+            }
+          },
+          {
+            "v": 1,
+            "eventId": "e4",
+            "sequence": 4,
+            "timestamp": "2026-12-24T09:00:00.000Z",
+            "type": "message.completed",
+            "payload": {
+              "sessionId": "s_1",
+              "message": {
+                "id": "m1",
+                "role": "thinking",
+                "content": "PRIVATE REASONING"
+              }
+            }
+          },
+          {
+            "v": 1,
+            "eventId": "e5",
+            "sequence": 5,
+            "timestamp": "2026-12-24T09:00:00.000Z",
+            "type": "message.delta",
+            "payload": {
+              "sessionId": "s_1",
+              "turnId": "t1",
+              "messageId": "m2",
+              "role": "assistant",
+              "delta": "hi"
+            }
+          },
+          {
+            "v": 1,
+            "eventId": "e6",
+            "sequence": 6,
+            "timestamp": "2026-12-24T09:00:00.000Z",
+            "type": "session.changed",
+            "payload": {
+              "id": "s_1",
+              "state": "working"
+            }
+          },
+          {
+            "v": 1,
+            "eventId": "e7",
+            "sequence": 7,
+            "timestamp": "2026-12-24T09:00:00.000Z",
+            "type": "turn.completed",
+            "payload": {
+              "sessionId": "s_1",
+              "ok": true
+            }
+          }
+        ]
+      },
+      "expect": {
+        "replayAvailable": true,
+        "events": [
+          {
+            "v": 1,
+            "eventId": "e5",
+            "sequence": 5,
+            "timestamp": "2026-12-24T09:00:00.000Z",
+            "type": "message.delta",
+            "payload": {
+              "sessionId": "s_1",
+              "turnId": "t1",
+              "messageId": "m2",
+              "role": "assistant",
+              "delta": "hi"
+            }
+          },
+          {
+            "v": 1,
+            "eventId": "e6",
+            "sequence": 6,
+            "timestamp": "2026-12-24T09:00:00.000Z",
+            "type": "session.changed",
+            "payload": {
+              "id": "s_1",
+              "state": "working"
+            }
+          },
+          {
+            "v": 1,
+            "eventId": "e7",
+            "sequence": 7,
+            "timestamp": "2026-12-24T09:00:00.000Z",
+            "type": "turn.completed",
+            "payload": {
+              "sessionId": "s_1",
+              "ok": true
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "events-replay-machine-follows-the-event-policy",
+      "method": "events.replay",
+      "options": {
+        "deviceKind": "machine"
+      },
+      "input": {
+        "replayAvailable": true,
+        "events": [
+          {
+            "v": 1,
+            "eventId": "e1",
+            "sequence": 1,
+            "timestamp": "2026-12-24T09:00:00.000Z",
+            "type": "message.delta",
+            "payload": {
+              "sessionId": "s_1",
+              "turnId": "t1",
+              "messageId": "m1",
+              "role": "thinking",
+              "delta": "PRIVATE REASONING"
+            }
+          },
+          {
+            "v": 1,
+            "eventId": "e2",
+            "sequence": 2,
+            "timestamp": "2026-12-24T09:00:00.000Z",
+            "type": "tool.changed",
+            "payload": {
+              "sessionId": "s_1",
+              "tool": {
+                "id": "t_1",
+                "title": "cat notes.txt",
+                "detail": {
+                  "command": "cat notes.txt"
+                }
+              }
+            }
+          },
+          {
+            "v": 1,
+            "eventId": "e3",
+            "sequence": 3,
+            "timestamp": "2026-12-24T09:00:00.000Z",
+            "type": "settings.changed",
+            "payload": {
+              "key": "appearance.style",
+              "value": "dark"
+            }
+          },
+          {
+            "v": 1,
+            "eventId": "e4",
+            "sequence": 4,
+            "timestamp": "2026-12-24T09:00:00.000Z",
+            "type": "message.completed",
+            "payload": {
+              "sessionId": "s_1",
+              "message": {
+                "id": "m1",
+                "role": "thinking",
+                "content": "PRIVATE REASONING"
+              }
+            }
+          },
+          {
+            "v": 1,
+            "eventId": "e5",
+            "sequence": 5,
+            "timestamp": "2026-12-24T09:00:00.000Z",
+            "type": "message.delta",
+            "payload": {
+              "sessionId": "s_1",
+              "turnId": "t1",
+              "messageId": "m2",
+              "role": "assistant",
+              "delta": "hi"
+            }
+          },
+          {
+            "v": 1,
+            "eventId": "e6",
+            "sequence": 6,
+            "timestamp": "2026-12-24T09:00:00.000Z",
+            "type": "session.changed",
+            "payload": {
+              "id": "s_1",
+              "state": "working"
+            }
+          },
+          {
+            "v": 1,
+            "eventId": "e7",
+            "sequence": 7,
+            "timestamp": "2026-12-24T09:00:00.000Z",
+            "type": "turn.completed",
+            "payload": {
+              "sessionId": "s_1",
+              "ok": true
+            }
+          }
+        ]
+      },
+      "expect": {
+        "replayAvailable": true,
+        "events": [
+          {
+            "v": 1,
+            "eventId": "e5",
+            "sequence": 5,
+            "timestamp": "2026-12-24T09:00:00.000Z",
+            "type": "message.delta",
+            "payload": {
+              "sessionId": "s_1",
+              "turnId": "t1",
+              "messageId": "m2",
+              "role": "assistant",
+              "delta": "hi"
+            }
+          },
+          {
+            "v": 1,
+            "eventId": "e6",
+            "sequence": 6,
+            "timestamp": "2026-12-24T09:00:00.000Z",
+            "type": "session.changed",
+            "payload": {
+              "id": "s_1",
+              "state": "working"
+            }
+          },
+          {
+            "v": 1,
+            "eventId": "e7",
+            "sequence": 7,
+            "timestamp": "2026-12-24T09:00:00.000Z",
+            "type": "turn.completed",
+            "payload": {
+              "sessionId": "s_1",
+              "ok": true
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "events-replay-gap-says-so-without-a-row",
+      "method": "events.replay",
+      "options": {
+        "deviceKind": "phone"
+      },
+      "input": {
+        "replayAvailable": false,
+        "events": [
+          {
+            "replayAvailable": false,
+            "earliestSequence": 90
+          }
+        ]
+      },
+      "expect": {
+        "replayAvailable": false,
+        "events": []
+      }
     }
   ],
   "snapshots": [
@@ -2640,6 +2952,121 @@
           }
         ]
       }
+    },
+    {
+      "name": "snapshot-card-change-for-an-approver",
+      "options": {
+        "approves": true
+      },
+      "input": {
+        "permissions": [
+          {
+            "id": "p1",
+            "sessionId": "s",
+            "kind": "file",
+            "title": "Edit",
+            "detail": "src/till.rs",
+            "change": "@@ src/till.rs\n-a\n+b"
+          },
+          {
+            "id": "p2",
+            "sessionId": "s",
+            "kind": "proposal",
+            "title": "Create the bot \"Nova\"",
+            "proposal": {
+              "id": "p2",
+              "kind": "bot",
+              "payload": {
+                "name": "Nova",
+                "instructions": "/srv/shop is the shop.",
+                "apiToken": "x"
+              }
+            }
+          }
+        ]
+      },
+      "expect": {
+        "permissions": [
+          {
+            "id": "p1",
+            "sessionId": "s",
+            "kind": "file",
+            "title": "Edit",
+            "detail": "src/till.rs",
+            "change": "@@ src/till.rs\n-a\n+b"
+          },
+          {
+            "id": "p2",
+            "sessionId": "s",
+            "kind": "proposal",
+            "title": "Create the bot \"Nova\"",
+            "proposal": {
+              "id": "p2",
+              "kind": "bot",
+              "payload": {
+                "name": "Nova",
+                "instructions": "/srv/shop is the shop."
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "snapshot-card-change-withheld",
+      "options": {},
+      "input": {
+        "permissions": [
+          {
+            "id": "p1",
+            "sessionId": "s",
+            "kind": "file",
+            "title": "Edit",
+            "detail": "src/till.rs",
+            "change": "@@ src/till.rs\n-a\n+b"
+          },
+          {
+            "id": "p2",
+            "sessionId": "s",
+            "kind": "proposal",
+            "title": "Create the bot \"Nova\"",
+            "proposal": {
+              "id": "p2",
+              "kind": "bot",
+              "payload": {
+                "name": "Nova",
+                "instructions": "/srv/shop is the shop.",
+                "apiToken": "x"
+              }
+            }
+          }
+        ]
+      },
+      "expect": {
+        "permissions": [
+          {
+            "id": "p1",
+            "sessionId": "s",
+            "kind": "file",
+            "title": "Edit",
+            "detail": "src/till.rs"
+          },
+          {
+            "id": "p2",
+            "sessionId": "s",
+            "kind": "proposal",
+            "title": "Create the bot \"Nova\"",
+            "proposal": {
+              "id": "p2",
+              "kind": "bot",
+              "payload": {
+                "name": "Nova",
+                "instructions": "/srv/shop is the shop."
+              }
+            }
+          }
+        ]
+      }
     }
   ],
   "events": [
@@ -3110,6 +3537,96 @@
         }
       },
       "expect": null
+    },
+    {
+      "name": "permission-requested-change-for-an-approver",
+      "options": {
+        "approves": true
+      },
+      "input": {
+        "type": "permission.requested",
+        "payload": {
+          "id": "p1",
+          "sessionId": "s",
+          "kind": "file",
+          "title": "Edit",
+          "detail": "src/till.rs",
+          "change": "@@ src/till.rs\n-a\n+b"
+        }
+      },
+      "expect": {
+        "type": "permission.requested",
+        "payload": {
+          "id": "p1",
+          "sessionId": "s",
+          "kind": "file",
+          "title": "Edit",
+          "detail": "src/till.rs",
+          "change": "@@ src/till.rs\n-a\n+b"
+        }
+      }
+    },
+    {
+      "name": "permission-requested-change-withheld",
+      "input": {
+        "type": "permission.requested",
+        "payload": {
+          "id": "p1",
+          "sessionId": "s",
+          "kind": "file",
+          "title": "Edit",
+          "detail": "src/till.rs",
+          "change": "@@ src/till.rs\n-a\n+b"
+        }
+      },
+      "expect": {
+        "type": "permission.requested",
+        "payload": {
+          "id": "p1",
+          "sessionId": "s",
+          "kind": "file",
+          "title": "Edit",
+          "detail": "src/till.rs"
+        }
+      }
+    },
+    {
+      "name": "permission-requested-proposal-whole",
+      "input": {
+        "type": "permission.requested",
+        "payload": {
+          "id": "p2",
+          "sessionId": "s",
+          "kind": "proposal",
+          "title": "Create the bot \"Nova\"",
+          "proposal": {
+            "id": "p2",
+            "kind": "bot",
+            "payload": {
+              "name": "Nova",
+              "instructions": "/srv/shop is the shop.",
+              "apiToken": "x"
+            }
+          }
+        }
+      },
+      "expect": {
+        "type": "permission.requested",
+        "payload": {
+          "id": "p2",
+          "sessionId": "s",
+          "kind": "proposal",
+          "title": "Create the bot \"Nova\"",
+          "proposal": {
+            "id": "p2",
+            "kind": "bot",
+            "payload": {
+              "name": "Nova",
+              "instructions": "/srv/shop is the shop."
+            }
+          }
+        }
+      }
     }
   ]
 }

@@ -46,12 +46,12 @@ function usePresence(enabled: boolean): Record<HintId, boolean> {
   return present
 }
 
-/** True while the guided tour (or any modal coach layer) is on screen. */
+/** True while the guided tour, or the question whether to take it, is on screen: one coach mark at a time. */
 function useTourActive(enabled: boolean) {
-  const [active, setActive] = useState(false)
+  const [active, setActive] = useState(true)
   useEffect(() => {
-    if (!enabled) { setActive(false); return }
-    const check = () => setActive(Boolean(document.querySelector('.coach.modal')))
+    if (!enabled) { setActive(true); return }
+    const check = () => setActive(Boolean(document.querySelector('.coach.modal, .tour-invite')))
     check()
     const timer = window.setInterval(check, 400)
     return () => window.clearInterval(timer)
@@ -68,17 +68,19 @@ function useTourActive(enabled: boolean) {
  */
 export function ContextualHints({ enabled }: { enabled: boolean }) {
   const noun = entityNoun(useThemeStyle())
-  const tourActive = useTourActive(enabled)
-  const present = usePresence(enabled && !tourActive)
   const [approvalSeen, markApproval] = useHintSeen('approval.first')
   const [planSeen, markPlan] = useHintSeen('plan.first')
   const [contextSeen, markContext] = useHintSeen('context.high')
   const [teamSeen, markTeam] = useHintSeen('team.first')
   const seen: Record<HintId, boolean> = { 'approval.first': approvalSeen, 'plan.first': planSeen, 'context.high': contextSeen, 'team.first': teamSeen }
-  const active = enabled && !tourActive ? HINT_PRIORITY.find((id) => present[id] && !seen[id]) ?? null : null
+  // Looking for an anchor measures the page twice a second, so it stops for good once every hint has been read.
+  const waiting = enabled && HINT_PRIORITY.some((id) => !seen[id])
+  const tourActive = useTourActive(waiting)
+  const present = usePresence(waiting && !tourActive)
+  const active = waiting && !tourActive ? HINT_PRIORITY.find((id) => present[id] && !seen[id]) ?? null : null
   return <>
     <Hint anchor={ANCHORS['approval.first']} when={active === 'approval.first'} seen={approvalSeen} onDismiss={markApproval} placement="top"
-      title={`An ${noun} is asking permission`} body="Press Enter to allow this one request or Esc to deny it. Nothing runs until you choose." />
+      title={`An ${noun} is asking permission`} body="Nothing runs until you choose. With the message box empty, Ctrl+Enter allows it once and Ctrl+Backspace denies it." />
     <Hint anchor={ANCHORS['plan.first']} when={active === 'plan.first'} seen={planSeen} onDismiss={markPlan} placement="top"
       title="This is the plan" body="Read the steps first. Nothing changes until you approve, and you can reply with edits instead." />
     <Hint anchor={ANCHORS['context.high']} when={active === 'context.high'} seen={contextSeen} onDismiss={markContext} placement="top"

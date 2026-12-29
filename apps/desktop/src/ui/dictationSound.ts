@@ -35,11 +35,6 @@ const CUES: Record<DictationCue, ToneSpec[]> = {
 type WebkitWindow = Window & { webkitAudioContext?: typeof AudioContext }
 
 let context: AudioContext | null = null
-let soundsEnabled = true
-
-export function setDictationSoundsEnabled(enabled: boolean) {
-  soundsEnabled = enabled
-}
 
 function audioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null
@@ -51,9 +46,9 @@ function audioContext(): AudioContext | null {
   return context
 }
 
-/** Schedule a cue. Silently no-ops when audio is unavailable or muted. */
+/** Schedule a cue. Silently no-ops when audio is unavailable. */
 export function playDictationCue(cue: DictationCue): void {
-  if (!soundsEnabled || typeof window === 'undefined' || document.hidden) return
+  if (typeof window === 'undefined' || document.hidden) return
   try {
     const audio = audioContext()
     if (!audio) return

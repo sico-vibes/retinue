@@ -1,0 +1,39 @@
+/* The first run (22 December 2026): a scrolling step over a bar that has its own row, so no button can sit on a field. */
+.first-run { position: fixed; inset: 0; display: grid; grid-template-rows: minmax(0, 1fr) 72px; background: color-mix(in srgb, var(--surface-app) 72%, transparent); }
+.first-run-scroll { min-height: 0; padding: clamp(24px, 9vh, 96px) 32px 24px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
+.first-run-step { width: min(640px, 100%); margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.first-run-step > header { display: grid; gap: 8px; margin-bottom: 8px; }
+.first-run-step h1 { margin: 0; font-size: var(--fs-2xl); font-weight: 600; line-height: 32px; letter-spacing: -.01em; text-wrap: balance; }
+.first-run-step h1:focus { outline: none; box-shadow: none; }
+.first-run-step p { margin: 0; color: var(--text-2); font-size: var(--fs-sm); line-height: 20px; text-align: start; text-wrap: pretty; }
+.first-run-step > header p { max-width: 60ch; font-size: var(--fs-read); line-height: 24px; }
+.first-run-step .onboarding-error { color: var(--danger-ink); }
+.first-run-step .onboarding-template { margin: 0; }
+.first-run-step .link-btn { color: var(--text-1); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line-strong); }
+.first-run-step .onboarding-runtimes { margin: 0; }
+.first-run-character { justify-self: start; }
+
+/* The CEO's face, name and the way to change the face, on one line. */
+.first-run-ceo { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; align-items: end; gap: 16px; }
+.first-run-ceo .part-button { margin-bottom: 2px; }
+.first-run-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
+.first-run-fields > :not(.onboarding-field) { grid-column: 1 / -1; }
+
+.first-run-bar { position: relative; padding: 0 32px; display: grid; align-items: center; border-top: 1px solid var(--line); }
+.first-run-actions { width: min(640px, 100%); margin: 0 auto; display: flex; align-items: center; gap: 8px; }
+.first-run-gap { flex: 1; }
+.first-run-progress { position: absolute; left: 32px; top: 50%; display: flex; gap: 6px; translate: 0 -50%; }
+.first-run-progress span { width: 16px; height: 4px; border-radius: var(--r-1); background: var(--line-strong); }
+.first-run-progress span.done { background: var(--text-3); }
+.first-run-progress span.active { background: var(--text-1); }
+/* Beside the actions while there is room, above them when there is not. */
+@media (max-width: 860px) { .first-run-progress { left: 50%; top: 8px; translate: -50% 0; } }
+
+/* A step makes its entrance once. */
+.first-run-step.entering > * { animation: first-run-in var(--t-page) var(--ease-out) backwards; }
+.first-run-step.entering > :nth-child(2) { animation-delay: 40ms; }
+.first-run-step.entering > :nth-child(3) { animation-delay: 80ms; }
+.first-run-step.entering > :nth-child(n + 4) { animation-delay: 120ms; }
+@keyframes first-run-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@media (max-width: 620px) { .first-run-fields { grid-template-columns: minmax(0, 1fr); } .first-run-ceo { grid-template-columns: 72px minmax(0, 1fr); } }
+@media (prefers-reduced-motion: reduce) { .first-run-step.entering > * { animation: none; } }

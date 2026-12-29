@@ -6,6 +6,7 @@
 // a pill in Stone.
 import { useEffect, useRef, type KeyboardEvent, type PointerEvent, type RefObject } from 'react'
 import { knobInset } from './SessionEffortMeter'
+import { useReducedMotion } from './reducedMotion'
 
 export function EffortTrack({ trackRef, count, position, top, dragging, valueText, disabled, onPointerDown, onPointerMove, onPointerUp, onPointerCancel, onLostPointerCapture, onKeyDown, onKeyUp }: {
   trackRef?: RefObject<HTMLDivElement | null>
@@ -30,9 +31,10 @@ type Spark = { x: number; y: number; r: number; vy: number; sway: number; phase:
 /** Rising sparks that fill their parent, drawn while `on`. Nothing runs when motion is reduced. */
 export function EffortSparks({ on, className = '' }: { on: boolean; className?: string }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const still = useReducedMotion()
   useEffect(() => {
     const canvas = canvasRef.current
-    if (!on || !canvas || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    if (!on || !canvas || still) return
     const ctx = canvas.getContext('2d')
     if (!ctx) return
     const colour = getComputedStyle(canvas).color || '#b39dff'
@@ -77,6 +79,6 @@ export function EffortSparks({ on, className = '' }: { on: boolean; className?: 
     observer.observe(canvas)
     raf = requestAnimationFrame(tick)
     return () => { cancelAnimationFrame(raf); observer.disconnect(); ctx.clearRect(0, 0, w, h) }
-  }, [on])
+  }, [on, still])
   return <canvas ref={canvasRef} className={`effort-sparks${on ? ' on' : ''} ${className}`} aria-hidden="true" />
 }

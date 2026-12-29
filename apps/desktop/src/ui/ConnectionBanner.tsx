@@ -45,7 +45,7 @@ export function ConnectionBanner({ state, attempts = 0, failed = false, onRetry 
   }, [state])
   if (supervisor?.state === 'gave_up') {
     const tryAgain = async () => { setRestarting(true); try { await restartDaemonNow() } catch { /* the next reading says how it went */ } finally { setRestarting(false); onRetry() } }
-    return <div className="connection-banner" role="alert" data-state="failed"><span>The Retinue service keeps stopping, so it was not restarted again.</span><button type="button" className="ghost-button small" disabled={restarting} onClick={() => void tryAgain()}>{restarting ? 'Starting…' : 'Try again'}</button></div>
+    return <div className="connection-banner" role="alert" data-state="failed"><span>{supervisor.reason ? `The Retinue service could not start. ${supervisor.reason}` : 'The Retinue service keeps stopping, so it was not restarted again.'}</span><button type="button" className="ghost-button small" disabled={restarting} onClick={() => void tryAgain()}>{restarting ? 'Starting…' : 'Try again'}</button></div>
   }
   if (supervisor?.state === 'restarting') {
     return <div className="connection-banner" role="status" aria-live="polite" data-state="reconnecting"><LoaderCircle size={13} className="spinning" aria-hidden="true" /><span>The Retinue service stopped. Restarting it…{supervisor.attempt > 1 ? ` Attempt ${supervisor.attempt}` : ''}</span></div>

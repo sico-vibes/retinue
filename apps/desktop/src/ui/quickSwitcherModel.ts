@@ -1,3 +1,5 @@
+import type { BlobLook } from '../blob/look'
+
 export type QuickSwitcherKind = 'blob' | 'conversation' | 'project' | 'action'
 
 /** Groups in the order the palette shows them. */
@@ -19,8 +21,9 @@ export interface QuickSwitcherItem {
   icon?: QuickSwitcherIcon
   /** A keyboard shortcut shown at the right, such as "Ctrl+/". */
   hint?: string
-  /** A bot's colour, for its dot. */
+  /** An employee's colour and look, for their face. */
   color?: string
+  look?: BlobLook
 }
 
 export function categoryOf(item: QuickSwitcherItem): QuickSwitcherCategory {

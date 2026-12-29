@@ -18,13 +18,15 @@ function useLightTheme() {
 
 export function BrandLockup() {
   const light = useLightTheme()
-  // The PNG tile stays hidden only while the paint can draw; a lost or missing WebGL canvas gives the tile back (22 November 2026: Chromium's sad-face square replaced the logo).
-  const [failed, setFailed] = useState(false)
-  return <div className={`brand-lockup${failed ? '' : ' painting'}`}>
+  // The PNG tile steps back only once the paint has shown real metal, and returns when WebGL is lost or draws one flat
+  // colour (22 December 2026: a white square under WSL; 22 November: Chromium's sad face).
+  const [painted, setPainted] = useState<'light' | 'dark' | null>(null)
+  const ink = light ? 'light' : 'dark'
+  return <div className={`brand-lockup${painted === ink ? ' painting' : ''}`}>
     <span className="brand-logo-stack">
       <img className="brand-logo theme-on-dark" src={retinueTileDark} alt="Retinue logo" />
       <img className="brand-logo theme-on-light" src={retinueTileLight} alt="" />
-      {!failed && <MetallicPaintOverlay key={light ? 'light' : 'dark'} playing light={light} onUnavailable={() => setFailed(true)} />}
+      <MetallicPaintOverlay key={ink} playing light={light} onPainting={() => setPainted(ink)} onUnavailable={() => setPainted(null)} />
     </span>
     <strong>Retinue</strong>
   </div>

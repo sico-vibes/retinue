@@ -171,18 +171,27 @@ where
     F: FnMut(u64) + Send,
 {
     let partial = destination.with_file_name(format!("{}.partial", file.name));
-    let existing = tokio::fs::metadata(&partial)
+    let mut existing = tokio::fs::metadata(&partial)
         .await
         .map(|metadata| metadata.len())
         .unwrap_or(0);
+    // Nothing is left to continue of a part as long as the whole file, and a longer one is not
+    // this file: both start again.
+    if existing >= file.size_bytes {
+        let _ = tokio::fs::remove_file(&partial).await;
+        existing = 0;
+    }
 
     let mut request = client.get(&file.url);
     if existing > 0 {
         request = request.header(reqwest::header::RANGE, format!("bytes={existing}-"));
     }
+    // A server's error page is not part of the model. Written to the file, it spoiled the
+    // next attempt too (25 December 2026).
     let mut response = request
         .send()
         .await
+        .and_then(reqwest::Response::error_for_status)
         .map_err(|error| SpeechError::Download(error.to_string()))?;
 
     let resume = existing > 0 && response.status() == reqwest::StatusCode::PARTIAL_CONTENT;
@@ -283,6 +292,63 @@ mod tests {
             ..file
         };
         assert!(!has_expected_size(&path, &wrong));
+    }
+
+    /// Answers each connection with the next of `answers`, and returns what was asked.
+    async fn serve(answers: Vec<&'static str>) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/model", listener.local_addr().unwrap());
+        let asked = tokio::spawn(async move {
+            let mut asked = Vec::new();
+            for answer in answers {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                let mut chunk = [0u8; 1024];
+                while !request.windows(4).any(|end| end == b"\r\n\r\n") {
+                    let read = stream.read(&mut chunk).await.unwrap();
+                    if read == 0 { break; }
+                    request.extend_from_slice(&chunk[..read]);
+                }
+                asked.push(String::from_utf8_lossy(&request).to_lowercase());
+                stream.write_all(answer.as_bytes()).await.unwrap();
+            }
+            asked
+        });
+        (url, asked)
+    }
+
+    /// 25 December 2026: the page of a busy server was kept as the start of the model, so
+    /// the next attempt failed as well.
+    #[tokio::test]
+    async fn a_refused_download_does_not_spoil_the_next_one() {
+        let (url, asked) = serve(vec![
+            "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbusy",
+            "HTTP/1.1 200 OK\r\nContent-Length: 9\r\nConnection: close\r\n\r\nthe model",
+            "HTTP/1.1 206 Partial Content\r\nContent-Length: 5\r\nConnection: close\r\n\r\nmodel",
+            "HTTP/1.1 200 OK\r\nContent-Length: 9\r\nConnection: close\r\n\r\nthe model",
+        ]).await;
+        let directory = tempfile::tempdir().unwrap();
+        let destination = directory.path().join("model.onnx");
+        let partial = directory.path().join("model.onnx.partial");
+        let file = SpeechDownloadFile { name: "model.onnx".into(), url, size_bytes: 9, sha256: sha256_bytes(b"the model") };
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let limit = std::time::Duration::from_secs(10);
+        let download = || tokio::time::timeout(limit, super::download_one(&client, &file, &destination, |_| {}));
+        assert!(download().await.unwrap().unwrap_err().to_string().contains("503"));
+        assert!(!partial.exists(), "nothing of the error page is kept");
+        download().await.unwrap().unwrap();
+        assert_eq!(std::fs::read(&destination).unwrap(), b"the model");
+        // Half a file is still continued, and one that is too long is started again.
+        std::fs::write(&partial, b"the ").unwrap();
+        download().await.unwrap().unwrap();
+        assert_eq!(std::fs::read(&destination).unwrap(), b"the model");
+        std::fs::write(&partial, b"something longer").unwrap();
+        download().await.unwrap().unwrap();
+        assert_eq!(std::fs::read(&destination).unwrap(), b"the model");
+        let asked = tokio::time::timeout(limit, asked).await.unwrap().unwrap();
+        let ranges: Vec<_> = asked.iter().map(|request| request.lines().find(|line| line.starts_with("range:"))).collect();
+        assert_eq!(ranges, [None, None, Some("range: bytes=4-"), None]);
     }
 
     fn env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<std::ffi::OsString> {

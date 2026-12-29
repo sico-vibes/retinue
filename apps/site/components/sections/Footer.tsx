@@ -1,5 +1,7 @@
 import { Container } from '@/components/ui'
-import { nav, site } from '@/content/site'
+import { nav, signing, site } from '@/content/site'
+
+const credit = 'underline underline-offset-2 transition hover:text-ink'
 
 export function Footer() {
   const columns = [
@@ -20,9 +22,14 @@ export function Footer() {
         </ul>
       </nav>)}
     </Container>
-    <Container className="flex flex-col justify-between gap-3 border-t border-line py-6 font-mono text-[12px] text-ink-3 sm:flex-row">
-      <span>© {new Date().getFullYear()} Retinue</span>
-      <span>Made with a team of employees, most of them AI.</span>
+    <Container className="border-t border-line py-6 font-mono text-[12px] text-ink-3">
+      <div className="flex flex-col justify-between gap-3 sm:flex-row">
+        <span>© {new Date().getFullYear()} Retinue</span>
+        <span>Made with a team of employees, most of them AI.</span>
+      </div>
+      <p className="mt-3 leading-relaxed">
+        Free code signing provided by <a href={signing.service} className={credit}>SignPath.io</a>, certificate by <a href={signing.foundation} className={credit}>SignPath Foundation</a>. <a href={signing.policy} className={credit}>Code signing policy</a>.
+      </p>
     </Container>
   </footer>
 }

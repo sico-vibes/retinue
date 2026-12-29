@@ -283,6 +283,7 @@ describe('DocumentPane resizing and responsive outline', () => {
     const proCss = read('./professional.css')
 
     expect(docCss).toContain('--doc-user-w')
+    expect(docCss).toContain('--doc-min-w: min(360px, var(--doc-max-w))')
     expect(docCss).toContain('container: document-pane / inline-size')
     expect(docCss).toContain('@container document-pane')
     expect(docCss).not.toMatch(/@media\s*\(max-width:\s*1180px\)\s*\{[^}]*\.document-outline/)
@@ -291,5 +292,8 @@ describe('DocumentPane resizing and responsive outline', () => {
     expect(hazeCss).toContain('var(--doc-w)')
     expect(proCss).toContain('.app-shell.doc-open')
     expect(proCss).toContain('var(--doc-w)')
+    const deskCss = read('./desk/desk.css')
+    expect(deskCss).toContain('.desk-shell.doc-open')
+    expect(deskCss).toContain('var(--doc-w)')
   })
 })

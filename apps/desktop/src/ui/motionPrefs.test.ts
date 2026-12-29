@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('../tauri', () => ({ rpc: vi.fn(async () => ({})) }))
 vi.mock('./kits/uilibrary/kit.css', () => ({}))
+vi.mock('./kits/onyx/onyx.css', () => ({}))
+vi.mock('./kits/portrait/portrait.css', () => ({}))
 vi.mock('./motionPrefs.css', () => ({}))
 const { MOTION_RATE, hydrateMotion, retime } = await import('./motionPrefs')
 

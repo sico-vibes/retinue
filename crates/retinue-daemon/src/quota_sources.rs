@@ -548,11 +548,20 @@ pub(crate) fn usage_command(provider: &str, executable: &Path, launch_args: &[St
 /// or a "not signed in" answer is `signed_out`; nothing else in stderr is
 /// parsed, and no stderr text is stored or logged.
 async fn run_usage_json(provider: &str, executable: &Path, launch_args: &[String]) -> Result<Value, SourceFailure> {
+    run_usage_json_within(provider, executable, launch_args, USAGE_COMMAND_TIMEOUT).await
+}
+
+async fn run_usage_json_within(provider: &str, executable: &Path, launch_args: &[String], limit: std::time::Duration) -> Result<Value, SourceFailure> {
     let mut command = usage_command(provider, executable, launch_args);
-    let output = tokio::time::timeout(USAGE_COMMAND_TIMEOUT, command.output())
-        .await
-        .map_err(|_| SourceFailure::Unavailable)?
-        .map_err(|_| SourceFailure::Unavailable)?;
+    // The whole tree is ended with the read, so a CLI that hangs, or the real
+    // binary behind an npm shim, is never left running.
+    retinue_process::prepare_command(&mut command);
+    command.kill_on_drop(true);
+    let mut child = command.spawn().map_err(|_| SourceFailure::Unavailable)?;
+    let tree = retinue_process::ProcessTree::attach(&mut child).map_err(|_| SourceFailure::Unavailable)?;
+    let output = tokio::time::timeout(limit, child.wait_with_output()).await;
+    let _ = tree.terminate();
+    let output = output.map_err(|_| SourceFailure::Unavailable)?.map_err(|_| SourceFailure::Unavailable)?;
     if !output.status.success() {
         let mut stderr = String::from_utf8_lossy(&output.stderr)
             .chars()
@@ -1054,6 +1063,26 @@ mod tests {
         );
         assert!(!format!("{:?}", SourceFailure::Unauthorized).contains(secret));
         assert!(!format!("{:?}", SourceFailure::NoSubscription).contains("body-secret"));
+    }
+
+    /// An npm shim starts the real program and waits for it, so ending the shim
+    /// alone would leave the real one running.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_usage_read_that_hangs_leaves_nothing_running() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("retinue-usage-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (script, pid_file) = (dir.join("shim.sh"), dir.join("pid"));
+        std::fs::write(&script, format!("#!/bin/sh\nsleep 60 &\necho $! > '{}'\nwait\n", pid_file.display())).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(run_usage_json_within("grok", &script, &[], std::time::Duration::from_secs(2)).await.is_err());
+        let pid = std::fs::read_to_string(&pid_file).expect("the shim started its program").trim().to_owned();
+        // A process that has ended may stay listed as a zombie until it is reaped.
+        let running = || std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| !stat.contains(") Z "));
+        for _ in 0..40 { if !running() { break; } tokio::time::sleep(std::time::Duration::from_millis(50)).await; }
+        assert!(!running(), "the program behind the shim ended with the read");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

@@ -473,6 +473,7 @@ fn seed_catalog(st: &AppState, runtime: &Value, models: &[(&str, &str)]) {
         context_window: None,
     };
     let catalog = retinue_agent_core::ModelCatalog {
+        needs_update: vec![],
         models: models.iter().map(|(id, effort)| make(id, effort)).collect(),
         fetched_at: "2026-12-16T00:00:00Z".into(),
         expires_at: "2026-12-16T00:01:00Z".into(),

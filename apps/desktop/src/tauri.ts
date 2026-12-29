@@ -10,6 +10,7 @@ import {
   knownUpdateError, parseUpdateCheck, parseUpdateInfo, parseUpdatePhaseState, parseUpdatePreferences, parseUpdateProgress, parseUpdatesState, safeUpdateFailureMessage, updateFailureCode,
   type UpdateCheckResult, type UpdateInfo, type UpdatePhaseState, type UpdatePreferences, type UpdateProgress, type UpdatesState,
 } from './updatesContract'
+import { reducedMotion } from './ui/reducedMotion'
 
 export { parseAutoResolved, parseBypassActive, parsePermissionsPolicy } from './approvalContract'
 export type { AutoResolvedAction, BypassNotice, PermissionsPolicy } from './approvalContract'
@@ -27,6 +28,12 @@ export async function rpc<T>(method: string, params: JsonRecord = {}): Promise<T
 export async function stagePromptAttachment(bytes: Uint8Array): Promise<string> {
   if (!inDesktop) throw new Error('Attachments are available only in the desktop app.')
   return invoke<string>('stage_prompt_attachment', bytes)
+}
+
+/** Keeps a copy of a dropped file where the coding agent can open it and returns the path. */
+export async function stagePromptFile(bytes: Uint8Array, name: string): Promise<string> {
+  if (!inDesktop) throw new Error('Files can be attached only in the desktop app.')
+  return invoke<string>('stage_prompt_file', bytes, { headers: { 'x-file-name': encodeURIComponent(name) } })
 }
 
 /** Reads PNG bytes from the native clipboard after a user paste gesture. */
@@ -254,7 +261,7 @@ export async function refreshTrayMenu(): Promise<void> {
   if (inDesktop) await invoke('refresh_tray_menu')
 }
 
-export async function setCompanionMode(mode: 'hidden' | 'petit' | 'home' | 'home-chat' | 'welcome', animate = !window.matchMedia('(prefers-reduced-motion: reduce)').matches): Promise<void> {
+export async function setCompanionMode(mode: 'hidden' | 'petit' | 'home' | 'home-chat' | 'welcome', animate = !reducedMotion()): Promise<void> {
   if (inDesktop) await invoke('set_companion_mode', { mode, animate })
 }
 

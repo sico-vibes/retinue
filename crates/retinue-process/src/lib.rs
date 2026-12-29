@@ -1,13 +1,15 @@
-use std::io;
+use std::{io, sync::{Arc, Mutex}};
 use tokio::{
-    io::AsyncWriteExt,
-    process::{Child, ChildStdin, Command},
+    io::{AsyncReadExt, AsyncWriteExt},
+    process::{Child, ChildStderr, ChildStdin, Command},
     sync::mpsc,
     task::JoinHandle,
     time::{timeout, Duration},
 };
 use std::process::Command as StdCommand;
 
+pub mod appimage;
+pub mod bounded;
 pub mod ownership;
 
 #[cfg(windows)]
@@ -83,6 +85,9 @@ pub fn hide_std_window(command: &mut StdCommand) {
 pub struct ProcessTree {
     #[cfg(unix)]
     process_group: i32,
+    /// The child as it was when attached, so a reused pid is never walked.
+    #[cfg(unix)]
+    root: Option<ownership::ProcessIdentity>,
     #[cfg(windows)]
     job: isize,
     process_id: u32,
@@ -131,7 +136,15 @@ impl StdinWriter {
     /// (an idle release and `close_session`), and polling an already-finished
     /// writer task panics (14 December 2026).
     pub async fn close(&mut self, child: &mut Child, tree: &ProcessTree) {
-        if self.sender.take().is_none() { return; }
+        if self.sender.is_none() { return; }
+        // Read while the child is alive: once it exits, what it started belongs to init.
+        let started = tree.outside_group();
+        self.close_child(child, tree).await;
+        ownership::kill_listed(&started);
+    }
+
+    async fn close_child(&mut self, child: &mut Child, tree: &ProcessTree) {
+        self.sender = None;
         if timeout(Duration::from_millis(500), &mut self.task)
             .await
             .is_err()
@@ -159,7 +172,83 @@ impl StdinWriter {
     }
 }
 
+/// How a child that closed its output ended, in words: its exit code, or the signal
+/// that stopped it. None when it has not ended a second later.
+pub async fn how_it_ended(child: &mut Child) -> Option<String> {
+    let status = timeout(Duration::from_secs(1), child.wait()).await.ok()?.ok()?;
+    #[cfg(unix)]
+    if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) {
+        return Some(format!("stopped by signal {signal}"));
+    }
+    status.code().map(|code| format!("exit code {code}"))
+}
+
+/// The end of what a child writes to its error output. It is read for as long as the child
+/// runs: once the pipe closes, the child's next write fails, and some agents die of that
+/// (25 December 2026).
+pub struct ErrorOutput {
+    kept: Arc<Mutex<Vec<u8>>>,
+    reading: JoinHandle<()>,
+}
+
+impl ErrorOutput {
+    const KEPT: usize = 8 * 1024;
+    const LINE: usize = 240;
+
+    pub fn read(mut from: ChildStderr) -> Self {
+        let kept = Arc::new(Mutex::new(Vec::new()));
+        let tail = Arc::clone(&kept);
+        let reading = tokio::spawn(async move {
+            let mut chunk = [0u8; 4096];
+            while let Ok(read @ 1..) = from.read(&mut chunk).await {
+                let mut tail = tail.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                tail.extend_from_slice(&chunk[..read]);
+                let excess = tail.len().saturating_sub(Self::KEPT);
+                tail.drain(..excess);
+            }
+        });
+        Self { kept, reading }
+    }
+
+    /// The last line the child wrote, as `": the line"` for the end of a sentence, or nothing.
+    /// Asked once the child has ended; a grandchild may still hold the pipe open, so this
+    /// waits half a second at most. A JSON log record is no sentence and is passed over. The
+    /// line is the provider's own text: the daemon hides credentials in it before anyone
+    /// reads it.
+    pub async fn last_words(mut self) -> String {
+        let _ = timeout(Duration::from_millis(500), &mut self.reading).await;
+        let kept = self.kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        String::from_utf8_lossy(&kept).lines().rev().map(str::trim).find(|line| !line.is_empty() && !line.starts_with('{'))
+            .map(|line| format!(": {}", line.chars().take(Self::LINE).collect::<String>())).unwrap_or_default()
+    }
+}
+
 impl ProcessTree {
+    /// Puts an agent, and everything it starts from now on, a little behind the
+    /// owner's own programs, so a build an agent runs does not make the window
+    /// stutter. A computer with nothing else to do runs it as fast as before.
+    pub fn lower_priority(&self) {
+        #[cfg(unix)]
+        {
+            const PRIO_PROCESS: i32 = 0;
+            const PRIO_PGRP: i32 = 1;
+            const BEHIND: i32 = 5;
+            unsafe extern "C" {
+                fn getpriority(which: i32, who: u32) -> i32;
+                fn setpriority(which: i32, who: u32, priority: i32) -> i32;
+            }
+            unsafe { setpriority(PRIO_PGRP, self.process_group as u32, getpriority(PRIO_PROCESS, 0) + BEHIND) };
+        }
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::{Foundation::CloseHandle, System::Threading::{OpenProcess, SetPriorityClass, BELOW_NORMAL_PRIORITY_CLASS, PROCESS_SET_INFORMATION}};
+            unsafe {
+                let process = OpenProcess(PROCESS_SET_INFORMATION, 0, self.process_id);
+                if !process.is_null() { SetPriorityClass(process, BELOW_NORMAL_PRIORITY_CLASS); CloseHandle(process); }
+            }
+        }
+    }
+
     pub fn attach(child: &mut Child) -> io::Result<Self> {
         let process_id = child.id().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "child process has exited"))?;
         match Self::attach_process_id(process_id) {
@@ -192,7 +281,7 @@ impl ProcessTree {
         let _ = resume;
         #[cfg(unix)]
         {
-            Ok(Self { process_group: process_id as i32, process_id, _record: ownership::record_child(process_id) })
+            Ok(Self { process_group: process_id as i32, root: ownership::identity(process_id), process_id, _record: ownership::record_child(process_id) })
         }
         #[cfg(windows)]
         {
@@ -258,13 +347,27 @@ impl ProcessTree {
         self.process_id
     }
 
+    /// What the child started that is not in its process group. Claude Code runs each
+    /// command in a group of its own, so on Linux the group kill alone left dev
+    /// servers running after a Stop (macOS has no `/proc` to read, so it still does there). A program that detached itself on purpose (its
+    /// parent has exited) is not listed and is left alone. Windows needs no list: the
+    /// job object holds every descendant.
+    fn outside_group(&self) -> Vec<ownership::ProcessIdentity> {
+        #[cfg(unix)]
+        { self.root.as_ref().map(ownership::descendants).unwrap_or_default() }
+        #[cfg(not(unix))]
+        { Vec::new() }
+    }
+
     /// Force-terminates the entire owned tree.
     pub fn terminate(&self) -> io::Result<()> {
         #[cfg(unix)]
         {
             // `prepare_command` places the child in a process group named for its pid.
             unsafe extern "C" { fn kill(pid: i32, signal: i32) -> i32; }
+            let started = self.outside_group();
             let result = unsafe { kill(-self.process_group, 9) };
+            ownership::kill_listed(&started);
             if result == 0 { return Ok(()); }
             let error = io::Error::last_os_error();
             if error.raw_os_error() == Some(3) { return Ok(()); }

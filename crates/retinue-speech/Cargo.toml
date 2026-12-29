@@ -24,7 +24,6 @@ serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
-tracing.workspace = true
 webpki-roots = "0.26"
 zeroize.workspace = true
 cpal = { version = "0.15", optional = true }

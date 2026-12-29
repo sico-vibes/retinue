@@ -6,11 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const rpc = vi.fn()
 const showMainWindow = vi.fn()
+const daemonListeners = vi.hoisted(() => new Set<(event: { type: string; payload: unknown }) => void>())
 vi.mock('../tauri', () => ({
   inDesktop: true,
   rpc: (...args: unknown[]) => rpc(...args),
   showMainWindow: (...args: unknown[]) => showMainWindow(...args),
-  listenForDaemonEvents: vi.fn(async () => () => undefined),
+  listenForDaemonEvents: vi.fn(async (handler: (event: { type: string; payload: unknown }) => void) => { daemonListeners.add(handler); return () => { daemonListeners.delete(handler) } }),
   previewBackupImport: vi.fn(),
   selectBackupImportPath: vi.fn(),
   selectBackupExportPath: vi.fn(),
@@ -124,7 +125,8 @@ describe('Settings, Machines', () => {
     replies({ 'machine.list': { machines: [machine()] }, 'machine.self': { id: 'me', name: 'Home', version: '1' }, 'machine.remove': { removed: true, signedOut: true } })
     await render(<MachinesPage />)
     await flush()
-    await click(button('Remove Work laptop'))
+    await click(button('More for Work laptop'))
+    await click([...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent?.includes('Remove')))
     expect(called('machine.remove')).toEqual([])
     await click(button('Remove'))
     await flush()
@@ -238,6 +240,40 @@ describe('another machine\'s employees', () => {
     expect(called('machine.prompt')).toEqual([])
     await click(button('Stop'))
     expect(called('machine.cancel')).toEqual([{ machineId: 'laptop', sessionId: 's1' }])
+  })
+
+  // 24 December 2026 (C3-03): every change there took the message box away, with the words and the keyboard in it.
+  it('keeps the message box and its words when the conversation changes on the other machine', async () => {
+    replies({ 'machine.conversations': { conversations: [{ id: 's1', title: 'First' }, { id: 's2', title: 'Second' }] }, 'machine.conversation': { session: { id: 's1', state: 'working', messages: [{ id: 'm1', role: 'user', content: 'Start.' }] } } })
+    const laptop = machine({ live: true })
+    await render(<MachineConversation machine={laptop} bot={laptop.bots[0]} selfId="me" onClose={vi.fn()} onMoved={vi.fn()} />)
+    await flush()
+    await flush()
+    const box = document.querySelector('textarea') as HTMLTextAreaElement
+    act(() => box.focus())
+    await type(box, 'Also check the')
+    // The far machine reports a change, and its answer takes a while.
+    let answer!: () => void
+    const base = rpc.getMockImplementation()!
+    rpc.mockImplementation(async (method: string, params: unknown) => {
+      if (method === 'machine.conversation') { await new Promise<void>((resolve) => { answer = resolve }); return { session: { id: 's1', state: 'working', messages: [{ id: 'm1', role: 'user', content: 'Start.' }, { id: 'm2', role: 'assistant', content: 'Halfway there.' }] } } }
+      return base(method, params)
+    })
+    await act(async () => { for (const heard of [...daemonListeners]) heard({ type: 'machine.session.changed', payload: { machineId: 'laptop', sessionId: 's1', revision: 7 } }) })
+    await flush()
+    expect(document.querySelector('textarea')).toBe(box)
+    expect(document.body.textContent).toContain('Start.')
+    await act(async () => { answer() }); await flush()
+    expect(document.body.textContent).toContain('Halfway there.')
+    expect(document.querySelector('textarea')).toBe(box)
+    expect(box.value).toBe('Also check the')
+    expect(document.activeElement).toBe(box)
+    // Another conversation has its own words, and these wait for the owner to come back.
+    replies({ 'machine.conversations': { conversations: [{ id: 's1', title: 'First' }, { id: 's2', title: 'Second' }] }, 'machine.conversation': { session: { id: 's2', state: 'idle', messages: [] } } })
+    await click([...document.querySelectorAll('.machine-view-list button')].find((item) => item.textContent?.includes('Second')))
+    expect((document.querySelector('textarea') as HTMLTextAreaElement).value).toBe('')
+    await click([...document.querySelectorAll('.machine-view-list button')].find((item) => item.textContent?.includes('First')))
+    expect((document.querySelector('textarea') as HTMLTextAreaElement).value).toBe('Also check the')
   })
 
   it('starts a conversation there and opens it', async () => {

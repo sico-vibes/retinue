@@ -227,6 +227,53 @@ fn https_url(candidate: &str) -> Option<String> {
     valid.then(|| candidate.to_owned())
 }
 
+/// One check as this app counts it: `failed`, `running` or `passed`. GitHub reports Actions jobs with
+/// `status` and `conclusion`, and older commit statuses with `state`.
+fn check_outcome(check: &Value) -> &'static str {
+    let done = check["conclusion"].as_str().filter(|value| !value.is_empty()).or_else(|| check["state"].as_str());
+    match done {
+        Some("FAILURE" | "ERROR" | "TIMED_OUT" | "STARTUP_FAILURE" | "ACTION_REQUIRED") => "failed",
+        Some("SUCCESS" | "NEUTRAL" | "SKIPPED" | "CANCELLED" | "STALE") => "passed",
+        _ => "running",
+    }
+}
+
+/// `session.pr.checks`: how the branch's pull request is doing on GitHub. Only names, counts and
+/// addresses are read; a comment's text never is.
+pub(crate) async fn checks(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
+    let session_id = p["sessionId"].as_str().filter(|id| !id.is_empty()).ok_or_else(|| invalid("sessionId is required"))?;
+    let detail = st.db.session_detail(session_id).map_err(|_| derr("not_found", "session not found", StatusCode::NOT_FOUND))?;
+    let folder = PathBuf::from(detail["projectPath"].as_str().unwrap_or(""));
+    let url = p["url"].as_str().and_then(https_url).ok_or_else(|| invalid("url is required"))?;
+    if !folder.is_dir() { return Err(derr("unavailable", "The project folder is not there any more.", StatusCode::CONFLICT)); }
+    let fields = "url,state,isDraft,reviewDecision,statusCheckRollup,comments,reviews";
+    let ran = scaffold::run(&scaffold::gh_program(), Some(&folder), &["pr", "view", &url, "--json", fields], None, VIEW_LIMIT).await;
+    let view = ran.ok.then(|| serde_json::from_str::<Value>(ran.stdout.trim()).ok()).flatten()
+        .ok_or_else(|| derr("unavailable", &why(&ran, "The GitHub CLI"), StatusCode::BAD_GATEWAY))?;
+    let (mut passed, mut running, mut failed) = (0u64, 0u64, Vec::new());
+    for check in view["statusCheckRollup"].as_array().into_iter().flatten() {
+        match check_outcome(check) {
+            "passed" => passed += 1,
+            "running" => running += 1,
+            _ => failed.push(json!({
+                "name": cap_chars(check["name"].as_str().or_else(|| check["context"].as_str()).unwrap_or("A check"), 120),
+                "url": check["detailsUrl"].as_str().or_else(|| check["targetUrl"].as_str()).and_then(https_url),
+            })),
+        }
+    }
+    let count = |key: &str| view[key].as_array().map_or(0, Vec::len);
+    Ok(json!({
+        "url": url,
+        "state": view["state"],
+        "draft": view["isDraft"] == true,
+        "review": view["reviewDecision"].as_str().filter(|value| !value.is_empty()),
+        "comments": count("comments") + count("reviews"),
+        "passed": passed,
+        "running": running,
+        "failed": failed,
+    }))
+}
+
 pub(crate) async fn draft(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
     let session_id = p["sessionId"].as_str().filter(|id| !id.is_empty()).ok_or_else(|| invalid("sessionId is required"))?;
     let detail = st.db.session_detail(session_id).map_err(|_| derr("not_found", "session not found", StatusCode::NOT_FOUND))?;
@@ -310,7 +357,7 @@ pub(crate) async fn create(st: &AppState, p: &Value) -> Result<Value, DispatchEr
         None => steps.push(step("commit", "skipped", Some("No commit message, so uncommitted files are left out.".to_owned()))),
         Some(message) => {
             let (dir, message) = (root.clone(), message.clone());
-            let outcome = tokio::task::spawn_blocking(move || crate::worktree::commit_all(&dir, &message)).await;
+            let outcome = tokio::task::spawn_blocking(move || crate::worktree::commit_here(&dir, &message)).await;
             match outcome {
                 Ok(Ok(())) => steps.push(step("commit", "done", None)),
                 Ok(Err(reason)) => { failed = true; steps.push(step("commit", "failed", Some(scaffold::one_line(&reason)))); }
@@ -404,6 +451,7 @@ mod tests {
                 "if \"%1\"==\"--version\" (echo gh version 2.0.0& exit /b 0)",
                 "if \"%1\"==\"api\" if exist \"%~dp0noauth.flag\" exit /b 1",
                 "if \"%1\"==\"api\" (echo stub-login& exit /b 0)",
+                "if \"%1\"==\"pr\" if \"%2\"==\"view\" if exist \"%~dp0checks.json\" (type \"%~dp0checks.json\"& exit /b 0)",
                 "if \"%1\"==\"pr\" if \"%2\"==\"view\" if exist \"%~dp0existing.flag\" (echo {\"url\":\"https://github.com/o/r/pull/3\",\"state\":\"OPEN\"}& exit /b 0)",
                 "if \"%1\"==\"pr\" if \"%2\"==\"view\" exit /b 1",
                 "if \"%1\"==\"repo\" if exist \"%~dp0default.txt\" (type \"%~dp0default.txt\"& exit /b 0)",
@@ -420,6 +468,7 @@ mod tests {
                 "echo \"$@\" >> \"$d/calls.txt\"",
                 "case \"$1\" in --version) echo gh version 2.0.0; exit 0;; esac",
                 "if [ \"$1\" = api ]; then if [ -e \"$d/noauth.flag\" ]; then exit 1; fi; echo stub-login; exit 0; fi",
+                "if [ \"$1\" = pr ] && [ \"$2\" = view ] && [ -e \"$d/checks.json\" ]; then cat \"$d/checks.json\"; exit 0; fi",
                 "if [ \"$1\" = pr ] && [ \"$2\" = view ]; then if [ -e \"$d/existing.flag\" ]; then echo '{\"url\":\"https://github.com/o/r/pull/3\",\"state\":\"OPEN\"}'; exit 0; fi; exit 1; fi",
                 "if [ \"$1\" = repo ]; then if [ -e \"$d/default.txt\" ]; then cat \"$d/default.txt\"; exit 0; fi; exit 1; fi",
                 "if [ -e \"$d/fail.flag\" ]; then echo 'gh: boom' >&2; exit 1; fi",
@@ -748,6 +797,29 @@ mod tests {
         assert_eq!(gh.stdin().trim_end(), body);
         let calls = gh.calls();
         assert!(!calls.contains("First line") && !calls.contains("Notes"), "the body is not in the arguments: {calls}");
+    }
+
+    #[tokio::test]
+    async fn checks_count_what_github_reports_and_name_only_the_failed_ones() {
+        let gh = GhStub::install().await;
+        let f = fixture("checks");
+        let ask = json!({"sessionId": "review", "url": "https://github.com/o/r/pull/9"});
+        let refused = call(&f.st, "session.pr.checks", ask.clone()).await.unwrap_err();
+        assert_eq!(refused.1.code, "unavailable");
+        std::fs::write(gh.dir.join("checks.json"), json!({"state": "OPEN", "isDraft": false, "reviewDecision": "CHANGES_REQUESTED", "comments": [{"body": "secret words"}], "reviews": [], "statusCheckRollup": [
+            {"name": "build", "status": "COMPLETED", "conclusion": "SUCCESS"},
+            {"name": "lint", "status": "COMPLETED", "conclusion": "SKIPPED"},
+            {"name": "unit", "status": "IN_PROGRESS", "conclusion": ""},
+            {"name": "e2e", "status": "COMPLETED", "conclusion": "FAILURE", "detailsUrl": "https://github.com/o/r/actions/runs/1/job/2"},
+            {"context": "ci/old", "state": "ERROR", "targetUrl": "javascript:alert(1)"},
+            {"context": "ci/wait", "state": "PENDING"},
+        ]}).to_string()).unwrap();
+        let got = call(&f.st, "session.pr.checks", ask).await.unwrap();
+        assert_eq!((got["passed"].as_u64(), got["running"].as_u64(), got["comments"].as_u64()), (Some(2), Some(2), Some(1)));
+        assert_eq!(got["failed"], json!([{"name": "e2e", "url": "https://github.com/o/r/actions/runs/1/job/2"}, {"name": "ci/old", "url": null}]));
+        assert_eq!(got["review"], "CHANGES_REQUESTED");
+        assert!(!got.to_string().contains("secret words"));
+        assert_eq!(call(&f.st, "session.pr.checks", json!({"sessionId": "review", "url": "--web"})).await.unwrap_err().1.code, "invalid_argument");
     }
 
     #[tokio::test]

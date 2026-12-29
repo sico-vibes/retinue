@@ -91,11 +91,11 @@ export function GuidedTour({ steps, step, onStep, onFinish, avatar }: GuidedTour
  * The invitation shown to people who already use the app: a small card in the
  * corner, never in the way, that starts the tour or goes away for good.
  */
-export function TourInvite({ plural, onStart, onDismiss }: { plural: string; onStart: () => void; onDismiss: () => void }) {
+export function TourInvite({ plural, stops, onStart, onDismiss }: { plural: string; stops: number; onStart: () => void; onDismiss: () => void }) {
   const titleId = useId()
   return <aside className="tour-invite" role="complementary" aria-labelledby={titleId}>
     <h2 id={titleId}>Take a one-minute tour?</h2>
-    <p>Five quick stops that show where your {plural}, the composer and the controls live.</p>
+    <p>{stops} quick stops that show where your {plural}, the composer and the controls live.</p>
     <div className="coach-actions">
       <button type="button" className="ghost-button small" onClick={onDismiss}>Not now</button>
       <button type="button" className="primary-button small" onClick={onStart}>Start tour</button>

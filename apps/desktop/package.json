@@ -1,6 +1,6 @@
 {
   "name": "@retinue/desktop",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -54,7 +54,7 @@
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "three": "0.180.0",
-    "zod": "4.1.12"
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.8.0",
@@ -66,7 +66,7 @@
     "babel-plugin-react-compiler": "1.0.0",
     "happy-dom": "^20.14.5",
     "typescript": "~5.8.3",
-    "vite": "^6.3.5",
+    "vite": "^6.4.6",
     "vitest": "^3.2.4"
   }
 }

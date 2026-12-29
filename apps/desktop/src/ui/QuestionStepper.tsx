@@ -3,9 +3,10 @@
 // the lettered card in TeamMessages. It is used only when every question takes one answer; a multi-select question keeps
 // the lettered card, because the prompt picks one tile per question. A skipped question sends no answer for it, which the
 // daemon leaves out of the reply ("the agent decides"), and words typed in the field are sent as the answer.
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useRef, useState } from 'react'
 import type { UserQuestion } from '../types'
 import type { DecisionAnswer } from './kits/designme/decision-prompt/DecisionPrompt'
+import { forgetQuestionDraft, keepQuestionDraft, questionDraft, type QuestionDraft } from './questionDrafts'
 import './questionStepper.css'
 import './designmeScope.css'
 
@@ -33,26 +34,44 @@ function summaryLabel(question: UserQuestion): string {
   return words.length > 16 ? words.slice(0, 15) + '…' : words
 }
 
-export function QuestionStepper({ questions, title, agentName, onAnswer, onDismiss }: {
+/** Where the prompt picks up. Never past the last question: that one is asked again with its answer in place, to send. */
+function resumeAt(requestId: string, count: number): Required<Pick<QuestionDraft, 'steps' | 'now'>> {
+  const { steps = [], now = { typed: '', sel: 0 } } = questionDraft(requestId)
+  if (steps.length < count) return { steps, now }
+  const last = steps[count - 1]
+  return { steps: steps.slice(0, count - 1), now: { typed: typeof last === 'string' ? last : '', sel: typeof last === 'number' ? last : 0 } }
+}
+
+export function QuestionStepper({ requestId, questions, title, agentName, onAnswer, onDismiss }: {
+  requestId: string
   questions: readonly UserQuestion[]
   title?: string
   agentName?: string
   onAnswer: (answers: Record<string, string[]>) => Promise<unknown> | void
   onDismiss: () => void
 }) {
-  // A failed send draws the prompt again from the first question, so the owner can answer once more.
-  const [attempt, setAttempt] = useState(0)
+  // A failed send draws the prompt again at its last question with the answers still there, so the owner can send once
+  // more (24 December 2026: it went back to the first, empty).
+  const [round, setRound] = useState(() => ({ attempt: 0, ...resumeAt(requestId, questions.length) }))
+  const settled = useRef(false)
+  const keep = (change: QuestionDraft) => { if (!settled.current) keepQuestionDraft(requestId, change) }
   const complete = async (answers: DecisionAnswer[]) => {
     let sent: unknown = false
     try { sent = await onAnswer(stepperAnswers(questions, answers)) } catch { sent = false }
     // (App's handler reports a failure as false; a handler that returns nothing has sent it)
-    if (sent === false) setAttempt((value) => value + 1)
+    if (sent === false) { setRound(({ attempt }) => ({ attempt: attempt + 1, ...resumeAt(requestId, questions.length) })); return }
+    settled.current = true
+    forgetQuestionDraft(requestId)
   }
   return <div className="question-stepper dm-retinue" data-question-stepper="" data-style="studio">
     <Suspense fallback={null}>
       <DecisionPrompt
-        key={attempt}
+        key={round.attempt}
         label={title ?? 'Question'}
+        defaultAnswers={round.steps}
+        defaultNow={round.now}
+        onAnswersChange={(steps) => keep({ steps })}
+        onNowChange={(now) => keep({ now })}
         questions={questions.map((question) => ({
           question: question.question,
           label: summaryLabel(question),

@@ -9,6 +9,7 @@ import { listenForDaemonEvents, rpc } from '../tauri'
 import { useDialogAccessibility, useDialogEntered } from './dialogFocus'
 import { openSafeLink } from './openSafeLink'
 import { ProviderLogo, providerBrand } from './providerBrand'
+import { Button, Switch } from './parts'
 import './agentInstall.css'
 
 /** Every coding agent the daemon's install table knows; the rest have no button. */
@@ -31,7 +32,6 @@ export interface InstallPlan {
   page: string
   owner: string | null
   installed: { version: string | null; digestPrefix: string | null; damaged: boolean }
-  previousVersion: string | null
   autoUpdate: boolean
 }
 
@@ -186,7 +186,7 @@ export function AgentInstallDialog({ provider, found, onClose, onChanged }: { pr
   const name = plan?.displayName ?? providerBrand(provider).name
   const verb = plan?.mode === 'adopt' || found ? 'Update' : 'Install'
   const blocked = !plan || !plan.supported || !plan.version || (plan.mode === 'adopt' && plan.runsTurn)
-  return <div className={`sheet-backdrop blob-dialog-backdrop ${entered ? 'is-entered' : ''}`}>
+  return <div className={`sheet-backdrop blob-dialog-backdrop agent-install-backdrop ${entered ? 'is-entered' : ''}`}>
     <section ref={ref as React.RefObject<HTMLElement>} className="blob-dialog agent-install" role="dialog" aria-modal="true" aria-labelledby="agent-install-title" tabIndex={-1}>
       <h2 id="agent-install-title"><ProviderLogo provider={provider} size={18} />{verb} {name}</h2>
       {!plan && !error && <p className="agent-install-note" role="status">Asking the publisher for the latest release…</p>}
@@ -202,7 +202,7 @@ export function AgentInstallDialog({ provider, found, onClose, onChanged }: { pr
         </dl>}
         {plan.supported && plan.mode !== 'link' && <div className="agent-install-auto">
           <span><strong>Keep {name} up to date</strong><small>{autoUpdateLine(plan)}</small></span>
-          <button type="button" className={`toggle ${plan.autoUpdate ? 'on' : ''}`} role="switch" aria-label={`Keep ${name} up to date`} aria-checked={plan.autoUpdate} disabled={busy} onClick={() => void keepUpToDate(!plan.autoUpdate)}><i /></button>
+          <Switch label={`Keep ${name} up to date`} checked={plan.autoUpdate} disabled={busy} onSave={(next) => keepUpToDate(next)} />
         </div>}
         <div className="agent-install-switch">
           {plan.mode === 'adopt' && <button type="button" className="queue-link" disabled={busy} onClick={() => void switchMode('manage')}>Use a copy Retinue keeps instead</button>}
@@ -210,9 +210,9 @@ export function AgentInstallDialog({ provider, found, onClose, onChanged }: { pr
           {plan.installed.version && !removing && <button type="button" className="queue-link" disabled={busy} onClick={() => setRemoving(true)}>Remove Retinue's copy</button>}
         </div>
         {removing && <div className="agent-install-confirm" role="group" aria-label="Remove Retinue's copy">
-          <span>Remove Retinue's copy of {name}? Bots on it stop working until it is installed again. A copy you installed yourself is not touched.</span>
-          <button type="button" className="secondary-button small" disabled={busy} onClick={() => setRemoving(false)}>Keep it</button>
-          <button type="button" className="secondary-button danger-button small" disabled={busy} onClick={() => void remove()}>Remove</button>
+          <span>Remove Retinue's copy of {name}? Employees on it stop working until it is installed again. A copy you installed yourself is not touched.</span>
+          <Button size="s" disabled={busy} onClick={() => setRemoving(false)}>Keep it</Button>
+          <Button tone="danger" size="s" disabled={busy} onClick={() => void remove()}>Remove</Button>
         </div>}
       </>}
       {job && <div className={`agent-install-job${job.phase === 'failed' ? ' failed' : ''}`} role="status">

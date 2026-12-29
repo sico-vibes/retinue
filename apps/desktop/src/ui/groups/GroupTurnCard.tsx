@@ -14,6 +14,8 @@ export function groupTurn(meta: Record<string, unknown>, prompt: string) {
     group: word('groupName') ?? /^Group "(.+?)"\./.exec(prompt)?.[1] ?? null,
     author: word('authorName') ?? old?.[1] ?? null,
     text: word('triggerText') ?? /\(answer this\): ([\s\S]*?)\nYour final reply is posted/.exec(prompt)?.[1] ?? old?.[2] ?? null,
+    /** What else waited for this member and is answered in the same turn; the card shows the newest. */
+    earlier: typeof meta.triggerCount === 'number' && meta.triggerCount > 1 ? meta.triggerCount - 1 : undefined,
   }
 }
 
@@ -24,5 +26,6 @@ export function GroupTurnCard({ id, meta, prompt, onOpenGroup, onOpenLink }: { i
     <header><Hash size={13} aria-hidden="true" /><span>{turn.author ?? 'Someone'} asked in <b>{turn.group ?? 'a group'}</b></span>
       {onOpenGroup && groupId && <button type="button" className="group-link small" onClick={() => onOpenGroup(groupId)}>Open group</button>}</header>
     {turn.text && <div className="group-turn-text"><SafeMarkdown text={turn.text} onOpenLink={onOpenLink} /></div>}
+    {turn.earlier && <small className="group-turn-more">Answers {turn.earlier === 1 ? 'one earlier message' : `${turn.earlier} earlier messages`} too</small>}
   </article>
 }

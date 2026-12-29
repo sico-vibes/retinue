@@ -10,7 +10,7 @@ const css = (name: string) => readFileSync(resolve(process.cwd(), 'src/ui', name
 describe('sidebar employee row runtime logo', () => {
   const team = css('team.css')
   it('centres the logo on the name line in both looks', () => {
-    expect(team).toMatch(/\.team-row-name \{[^}]*gap: 5px/)
+    expect(team).toMatch(/\.team-row-name \{[^}]*gap: 6px/)
     expect(team).toMatch(/\.team-row-name \.runtime-mark-tip \{[^}]*align-self: center/)
     expect(team).toMatch(/\.team-row-name \.runtime-mark-tip \{[^}]*display: inline-flex/)
   })

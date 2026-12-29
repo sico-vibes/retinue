@@ -7,11 +7,13 @@ import type { Session } from '../types'
 const terminalList = vi.fn()
 const terminalOpen = vi.fn()
 const terminalClose = vi.fn()
+const rpc = vi.fn()
 
 vi.mock('../tauri', () => ({
   terminalList: (...args: unknown[]) => terminalList(...args),
   terminalOpen: (...args: unknown[]) => terminalOpen(...args),
-  terminalClose: (...args: unknown[]) => terminalClose(...args)
+  terminalClose: (...args: unknown[]) => terminalClose(...args),
+  rpc: (...args: unknown[]) => rpc(...args)
 }))
 vi.mock('./terminalHub', () => ({
   startTerminalHub: vi.fn().mockResolvedValue(undefined),
@@ -31,6 +33,7 @@ beforeEach(() => {
   terminalList.mockReset().mockResolvedValue([])
   terminalOpen.mockReset().mockResolvedValue({ id: 'pty-new', shell: 'powershell', cwd: 'D:/repo' })
   terminalClose.mockReset().mockResolvedValue(undefined)
+  rpc.mockReset().mockResolvedValue({ running: null })
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -218,5 +221,48 @@ describe('TerminalDock live tool view', () => {
     })
     expect(host.querySelector('.live-tool-view')?.textContent).toContain('all 12 passed')
     expect(host.querySelector('.live-tool-view')?.textContent).toContain('Finished · exit 0')
+  })
+})
+
+describe('closing a terminal', () => {
+  const dock = async () => {
+    terminalList.mockResolvedValue([{ id: 'pty-1', shell: 'powershell', cwd: 'D:/repo', running: true }])
+    await act(async () => { root.render(<TerminalDock open projectPath="D:/repo" sessionId="s1" session={null} sessions={[]} botName="Ada" onHide={vi.fn()} onError={vi.fn()} />) })
+  }
+  const press = async (button: HTMLButtonElement | null | undefined) => { await act(async () => { button!.click(); await Promise.resolve(); await Promise.resolve() }) }
+  const cross = () => host.querySelector<HTMLButtonElement>('.terminal-tab-close')
+  const named = (label: string) => [...document.querySelectorAll('button')].find((item) => item.textContent === label)
+
+  it('picks up the shell that already runs instead of starting another', async () => {
+    await dock()
+    expect(terminalOpen).not.toHaveBeenCalled()
+    expect(host.querySelectorAll('.terminal-tab-close')).toHaveLength(1)
+  })
+
+
+  it('asks first while a program runs, and keeps it when the answer is no', async () => {
+    rpc.mockResolvedValue({ running: true })
+    await dock()
+    await press(cross())
+    expect(rpc).toHaveBeenCalledWith('terminal.busy', { id: 'pty-1' })
+    expect(document.body.textContent).toContain('A program is still running in this terminal')
+    expect(terminalClose).not.toHaveBeenCalled()
+    await press(named('Keep it open'))
+    expect(terminalClose).not.toHaveBeenCalled()
+    await press(cross())
+    await press(named('Close terminal'))
+    expect(terminalClose).toHaveBeenCalledWith('pty-1')
+  })
+
+  it('closes at once when nothing runs, when that cannot be told, and when the service does not answer', async () => {
+    for (const answer of [async () => ({ running: false }), async () => ({ running: null }), async () => { throw new Error('unknown method') }]) {
+      terminalClose.mockClear()
+      rpc.mockImplementation(answer)
+      await dock()
+      await press(cross())
+      expect(terminalClose).toHaveBeenCalledWith('pty-1')
+      await act(async () => root.unmount())
+      root = createRoot(host)
+    }
   })
 })

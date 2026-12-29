@@ -70,14 +70,6 @@ export function composerPillFor(session: IndicatorSession | null | undefined, no
   return { state, seconds, activity, turnId: turn.id }
 }
 
-/** The reasoning header needs the current turn's live, timestamped thought and visible copy. */
-export function reasoningIndicatorFor(session: IndicatorSession | null | undefined, turnId: string | null | undefined, now: number): number | null {
-  if (session?.state !== 'working' || !turnId || activeTurn(session)?.id !== turnId) return null
-  const thought = streamingThought(session, turnId)
-  if (!(thought?.content ?? thought?.text)?.trim()) return null
-  return elapsedSeconds(thought?.createdAt, now)
-}
-
 /**
  * One of the ten loaders for a turn id, the same for that turn every time. A small FNV-1a hash,
  * so a resumed or re-rendered prompt keeps its mark and two prompts usually differ.

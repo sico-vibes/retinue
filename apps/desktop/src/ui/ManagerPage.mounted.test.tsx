@@ -55,9 +55,11 @@ describe('Settings › Manager', () => {
     expect(host!.textContent).toContain('Learned')
     act(() => button('Open').click())
     expect(onOpen).toHaveBeenCalledWith('mgr')
-    await act(async () => { button('Lock Reviews').click() })
+    // Lock and delete wait in the row's menu (B-32, 22 December 2026).
+    const choose = async (name: string) => { await act(async () => { button('More for Reviews').click() }); await act(async () => { [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.getAttribute('aria-label') === `${name} Reviews`)!.click() }) }
+    await choose('Lock')
     expect(h.rpc).toHaveBeenCalledWith('manager.profile.set', { id: 'f1', category: 'workflow', key: 'Reviews', value: 'Small diffs, one topic each', locked: true })
-    act(() => button('Delete Reviews').click())
+    await choose('Delete')
     expect(h.rpc).not.toHaveBeenCalledWith('manager.profile.delete', expect.anything())
     await act(async () => { button('Delete?').click() })
     expect(h.rpc).toHaveBeenCalledWith('manager.profile.delete', { id: 'f1' })
@@ -94,6 +96,6 @@ describe('Settings › Manager', () => {
       return {}
     })
     await mount()
-    expect(host!.querySelector('[role="alert"]')?.textContent).toBe('Real reason')
+    expect(host!.querySelector('[role="alert"]')?.textContent).toContain('Real reason')
   })
 })

@@ -54,6 +54,27 @@ describe('running now', () => {
     expect(onStop).not.toHaveBeenCalled()
   })
 
+  it('lists what runs beside a finished turn, and stops only that', async () => {
+    let settle: () => void = () => undefined
+    const onStop = vi.fn(), onStopBackground = vi.fn(() => new Promise<void>((resolve) => { settle = resolve }))
+    const work = { id: 'b1', kind: 'command' as const, title: 'npm run dev', startedAt: new Date(Date.now() - 125_000).toISOString() }
+    host = document.createElement('div'); document.body.append(host); root = createRoot(host)
+    await act(() => root.render(<RunningNow sessions={[session({ state: 'completed', tools: [] })]} agents={[agent]} selectedId={null} onStop={onStop} background={{ s1: [work], gone: [work] }} onStopBackground={onStopBackground} />))
+    expect(host.querySelectorAll('li')).toHaveLength(1)
+    expect(host.querySelector('.running-now-heading')?.textContent).toContain('1')
+    expect(host.textContent).toContain('npm run dev')
+    expect(host.textContent).toContain('In the background · Ada')
+    expect(host.querySelector('time')?.textContent).toMatch(/^2m \d+s$/)
+    const stop = () => host.querySelector<HTMLButtonElement>('.running-now-stop')!
+    await act(async () => stop().click())
+    expect(onStopBackground).toHaveBeenCalledWith('s1', 'b1')
+    expect(onStop).not.toHaveBeenCalled()
+    expect(stop().disabled).toBe(true)
+    // It was not stopped after all: the row is still there and can be asked again.
+    await act(async () => { settle(); await Promise.resolve() })
+    expect(stop().disabled).toBe(false)
+  })
+
   it('shows a busy conversation before its first tool and nothing when idle', async () => {
     await mount([session({ state: 'starting', tools: [] })])
     expect(host.textContent).toContain('Starting')

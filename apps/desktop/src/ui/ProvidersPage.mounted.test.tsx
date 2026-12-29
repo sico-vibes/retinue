@@ -6,7 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const h = vi.hoisted(() => ({ rpc: vi.fn() }))
 vi.mock('../tauri', () => ({ rpc: h.rpc, inDesktop: true }))
 
-import { ProvidersPage, parseProviders, providerLine } from './ProvidersPage'
+import { OtherAgents, parseProviders, providerLine, useProviderList } from './ProvidersPage'
+
+/** The list as Coding agents shows it (B-25: Providers is no page of its own any more). */
+function List({ disabled, onChange }: { disabled: string[]; onChange: (next: string[]) => unknown }) {
+  const { rows, failed, load } = useProviderList()
+  return <OtherAgents rows={rows ?? []} failed={failed} load={load} disabled={disabled} onChange={onChange} onInstall={() => undefined} />
+}
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -24,7 +30,7 @@ beforeEach(() => { h.rpc.mockReset(); host = document.createElement('div'); docu
 afterEach(() => { act(() => root.unmount()); host.remove() })
 const settle = async () => { await act(async () => { await Promise.resolve(); await Promise.resolve() }) }
 
-describe('providers page', () => {
+describe('the other coding agents', () => {
   it('reads only well-formed rows and never guesses what is installed', () => {
     const rows = parseProviders(LIST)
     expect(rows.map((row) => row.provider)).toEqual(['claude', 'codex', 'grok', 'antigravity'])
@@ -35,20 +41,20 @@ describe('providers page', () => {
     expect(parseProviders(null)).toEqual([])
   })
 
-  it('shows the main coding agents as always on, with no switch', async () => {
+  it('gives the main coding agents no switch', async () => {
     h.rpc.mockResolvedValue(LIST)
-    await act(async () => { root.render(<ProvidersPage disabled={['grok', 'antigravity']} onChange={vi.fn()} />) })
+    await act(async () => { root.render(<List disabled={['grok', 'antigravity']} onChange={vi.fn()} />) })
     await settle()
-    const fixed = [...host.querySelectorAll('.provider-row-fixed')].map((node) => node.textContent)
-    expect(fixed).toEqual(['Always on', 'Always on'])
+    expect(host.textContent).toContain('Claude Code')
     expect(host.querySelector('[aria-label="Use Claude Code"]')).toBeNull()
+    expect(host.querySelector('[aria-label="Use Codex"]')).toBeNull()
     expect(host.querySelector<HTMLButtonElement>('[aria-label="Use Grok Build"]')?.getAttribute('aria-checked')).toBe('false')
   })
 
   it('switches an optional coding agent on by taking its id off the stored list', async () => {
     h.rpc.mockResolvedValue(LIST)
     const onChange = vi.fn().mockResolvedValue(null)
-    await act(async () => { root.render(<ProvidersPage disabled={['grok', 'antigravity', 'runtime-x']} onChange={onChange} />) })
+    await act(async () => { root.render(<List disabled={['grok', 'antigravity', 'runtime-x']} onChange={onChange} />) })
     await settle()
     await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Use Grok Build"]')!.click() })
     await settle()
@@ -60,8 +66,8 @@ describe('providers page', () => {
 
   it('says so when the list cannot be read', async () => {
     h.rpc.mockRejectedValue(new Error('offline'))
-    await act(async () => { root.render(<ProvidersPage disabled={[]} onChange={vi.fn()} />) })
+    await act(async () => { root.render(<List disabled={[]} onChange={vi.fn()} />) })
     await settle()
-    expect(host.querySelector('[role="alert"]')?.textContent).toBe('The list of coding agents could not be read.')
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('The list of coding agents could not be read.')
   })
 })

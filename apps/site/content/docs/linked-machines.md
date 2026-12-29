@@ -14,7 +14,7 @@ A linked machine is another computer running Retinue that you have paired with t
 ## Before you start
 
 - Retinue must be running on the other machine.
-- Pair the two machines once, in Settings, then Connections, then Remote access, then Machines. Tailscale is the simplest way to reach the other machine.
+- Pair the two machines once, in **Settings › Connections › Machines**. Tailscale is the simplest way to reach the other machine.
 
 ## Steps: talk to an employee on another machine
 

@@ -1,14 +1,14 @@
 # Sessions and turns
 
 > **What this is:** the lifecycle of a conversation and a turn, including admission, the queue, retries, the usage-limit watchdog and what survives a restart.
-> **Status:** current; behaviour checked against `queue.rs`, `retry.rs`, the storage watchdog queries and the IPC contract on 19 October 2026
-> **Last updated:** 2026-10-19
+> **Status:** behaviour checked against `queue.rs`, `retry.rs`, the storage watchdog queries and the IPC contract on 19 October 2026. On 24 December 2026 the queue limits were re-checked and the employee names corrected.
+> **Last updated:** 2026-12-24
 
 ## Purpose
 
 A **session** is the daemon's record of a conversation. A **turn** is one prompt and the work that follows. The daemon owns both; the provider CLI owns its own thread or session id, which Retinue stores so it can resume.
 
-The hard part is not starting a turn. It is deciding what to do when a turn is slow, a provider is overloaded, a usage window closes, the app restarts, or the user sends while the bot is already working. This page covers those paths.
+The hard part is not starting a turn. It is deciding what to do when a turn is slow, a provider is overloaded, a usage window closes, the app restarts, or the user sends while the employee is already working. This page covers those paths.
 
 ![A conversation turn, from the prompt to the adapter, the CLI and the event stream](../../assets/diagrams/conversation-turn.svg)
 
@@ -18,14 +18,14 @@ The hard part is not starting a turn. It is deciding what to do when a turn is s
 
 ### Creation
 
-`session.new` needs exactly one of `agentId` or `runtimeId`, plus a project path. A bot session derives its runtime from the bot; a legacy runtime-only session has `agentId:null`. The session starts idle and owns no provider process until the first prompt.
+`session.new` needs exactly one of `agentId` or `runtimeId`, plus a project path. An employee session derives its runtime from the employee; a legacy runtime-only session has `agentId:null`. The session starts idle and owns no provider process until the first prompt.
 
 ### Admission
 
-`session.prompt` validates the body, reloads the bot's execution options, and asks for a turn. Admission is:
+`session.prompt` validates the body, reloads the employee's execution options, and asks for a turn. Admission is:
 
-1. the global limit **Bots working at once** (default 4, range 1–16);
-2. no per-bot cap (removed in FIX39);
+1. the global limit **Employees working at once** (default 4, range 1 to 16);
+2. no per-employee cap (removed in FIX39);
 3. for an automation run, its own concurrency limit and runtime cap.
 
 Budget admission is retired. `budget.*` returns `unsupported`; a turn is not stopped by a budget.

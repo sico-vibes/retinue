@@ -9,10 +9,8 @@ async-trait.workspace = true
 retinue-agent-core = { path = "../retinue-agent-core" }
 retinue-process = { path = "../retinue-process" }
 retinue-runtime = { path = "../retinue-runtime" }
-futures-util.workspace = true
 serde_json = { workspace = true, features = ["arbitrary_precision"] }
 tokio.workspace = true
-tracing.workspace = true
 uuid.workspace = true
 
 [[bin]]

@@ -14,18 +14,18 @@ Retinue does not have its own AI model. Each employee runs on a coding agent you
 ## The coding agents
 
 - **Always on:** Claude Code, Codex and OpenCode.
-- **Off until you turn them on:** Qwen Code, Cursor, Grok Build and Antigravity.
+- **Optional, off until you turn them on:** Grok Build and Antigravity.
 
 ## Steps: turn a coding agent on
 
-1. Open Settings, then Coding agents, then Providers.
+1. Open **Settings › Coding agents**.
 2. Find the coding agent you want.
 3. Turn it on. Retinue checks that it is installed and signed in.
-4. If it is not installed, install it from its own website, sign in once, then choose **Scan for agents**.
+4. If it is not installed, install it from its own website, sign in once, then choose **Scan again**.
 
 ## Steering
 
-For Claude Code and OpenCode you can choose whether a message can be sent into a running turn. Turn steering on or off on the Providers page. See [Messages, the queue and steering](/docs/messages-the-queue-and-steering/).
+For Codex, Claude Code and OpenCode you can choose whether a message can be sent into a running turn. Turn steering on or off under **Settings › Chat**, in the **Steering** group. See [Messages, the queue and steering](/docs/messages-the-queue-and-steering/).
 
 ## Good to know
 

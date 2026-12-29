@@ -71,7 +71,8 @@ describe('RemoteSettings', () => {
     expect(view.querySelector('.remote-paired')?.textContent).toContain('is connected')
     expect(view.querySelectorAll('.remote-device').length).toBe(1)
     const name = view.querySelector('.remote-device-copy strong')!.textContent!
-    await act(async () => { button(view, `Remove ${name}`)!.click() })
+    await act(async () => { button(view, `More for ${name}`)!.click() })
+    await act(async () => { [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent?.includes('Remove'))!.click() })
     expect(document.body.textContent).toContain(`Remove ${name}?`)
     await act(async () => { document.querySelector<HTMLButtonElement>('.blob-dialog .primary-button, .blob-dialog .danger-confirm-button')!.click() })
     await flush()

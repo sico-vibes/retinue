@@ -2,7 +2,7 @@
 pub mod protocol;
 use async_trait::async_trait;
 use retinue_agent_core::*;
-use retinue_process::{prepare_command, ProcessTree, StdinWriter};
+use retinue_process::{prepare_command, ErrorOutput, ProcessTree, StdinWriter};
 use chrono::{Duration, Utc};
 use serde_json::{json, Value};
 use std::{
@@ -27,6 +27,10 @@ const RPC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 /// forever on a dead app-server.
 const STARTUP_RPC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 const CATALOG_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+/// Who answers Codex's approval requests: the owner, through Retinue. It is sent
+/// every time because Codex 0.180.0 gives an unset value to its own automatic
+/// reviewer in `workspace-write` sessions (openai/codex #68884, 23 December 2026).
+const APPROVALS_REVIEWER: &str = "user";
 
 /// A start-up call gets the long budget; every other app-server call keeps the
 /// short one. The prompt itself streams, so it is not a single call.
@@ -95,12 +99,33 @@ struct SharedProcess {
 }
 
 #[derive(Clone)]
-struct SessionEventSink(Arc<SessionForwardQueue>);
+struct SessionEventSink(Arc<QueueSender>);
+
+/// What every copy of a sink shares. The relay itself holds only the queue, so when
+/// the last copy goes the relay is told, passes on what is still queued and ends.
+/// It used to wait for ever, and the listener of every conversation that was closed
+/// or replaced waited with it (24 December 2026).
+struct QueueSender(Arc<SessionForwardQueue>);
+
+impl std::ops::Deref for QueueSender {
+    type Target = SessionForwardQueue;
+    fn deref(&self) -> &Self::Target { &self.0 }
+}
+
+impl Drop for QueueSender {
+    fn drop(&mut self) {
+        self.0.ended.store(true, Ordering::Release);
+        self.0.notify.notify_one();
+    }
+}
 
 struct SessionForwardQueue {
     events: StdMutex<VecDeque<QueuedEvent>>,
     notify: tokio::sync::Notify,
+    /// The receiving side is gone.
     closed: AtomicBool,
+    /// The sending side is gone.
+    ended: AtomicBool,
 }
 
 struct QueuedEvent {
@@ -114,13 +139,16 @@ impl SessionEventSink {
             events: StdMutex::new(VecDeque::new()),
             notify: tokio::sync::Notify::new(),
             closed: AtomicBool::new(false),
+            ended: AtomicBool::new(false),
         });
         let reader = Arc::clone(&queue);
         tokio::spawn(async move {
             loop {
                 let notified = reader.notify.notified();
+                // Read before the queue: whoever ended it had already queued its last event.
+                let ended = reader.ended.load(Ordering::Acquire);
                 let item = reader.events.lock().unwrap().pop_front();
-                let Some(item) = item else { notified.await; continue; };
+                let Some(item) = item else { if ended { break; } notified.await; continue; };
                 if target.send(item.event).await.is_err() {
                     let mut queue = reader.events.lock().unwrap();
                     reader.closed.store(true, Ordering::Release);
@@ -130,7 +158,7 @@ impl SessionEventSink {
                 if let Some(ack) = item.delivered { let _ = ack.send(()); }
             }
         });
-        Self(queue)
+        Self(Arc::new(QueueSender(queue)))
     }
     async fn send(&self, event: AgentEvent) -> Result<(), ()> {
         let (ack, delivered) = oneshot::channel();
@@ -198,8 +226,8 @@ fn merge_stream_event(previous: &mut AgentEvent, incoming: AgentEvent) -> Result
             Ok(())
         }
         (
-            AgentEvent::ContextUpdated { used: left_used, size: left_size, model: left_model, estimated: left_estimated },
-            AgentEvent::ContextUpdated { used: right_used, size: right_size, model: right_model, estimated: right_estimated },
+            AgentEvent::ContextUpdated { used: left_used, size: left_size, model: left_model, estimated: left_estimated, .. },
+            AgentEvent::ContextUpdated { used: right_used, size: right_size, model: right_model, estimated: right_estimated, .. },
         ) => {
             if right_used.is_some() { *left_used = right_used; }
             if right_size.is_some() { *left_size = right_size; }
@@ -227,6 +255,9 @@ struct TurnState {
     instruction_echo_seen: bool,
     /// Hash of the `developer_instructions` carried by the last echo observed.
     instruction_echo_hash: Option<String>,
+    /// The process ids of the commands this turn started and has not seen end. A
+    /// command outlives `turn/interrupt`, so Stop ends these by name.
+    commands: std::collections::HashSet<String>,
 }
 #[derive(Clone, Default)]
 struct ThreadMeta {
@@ -237,6 +268,37 @@ struct ThreadMeta {
     baseline_hash: Option<String>,
     first_success_pending: bool,
 }
+/// Codex keeps a command that outlives its turn as a background terminal of the
+/// thread. Listing and ending them together may take this long.
+const TERMINALS_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// A thread's background terminals, by process id. An app-server that names no command
+/// leaves the title out.
+async fn live_terminals(c: &Conn, thread_id: &str) -> Result<Vec<BackgroundTask>, AdapterError> {
+    let mut live = Vec::new();
+    let mut cursor = Value::Null;
+    loop {
+        let page = CodexAdapter::call(c, "thread/backgroundTerminals/list", json!({"threadId":thread_id,"cursor":cursor})).await?;
+        live.extend(page["data"].as_array().into_iter().flatten().filter_map(|row| Some(BackgroundTask {
+            id: row["processId"].as_str()?.to_owned(),
+            kind: BackgroundTaskKind::Command,
+            title: row["command"].as_str().map(str::trim).filter(|command| !command.is_empty()).map(str::to_owned),
+        })));
+        cursor = page["nextCursor"].clone();
+        if !cursor.is_string() { return Ok(live); }
+    }
+}
+
+/// Ends the commands a stopped turn started. A server an earlier turn started is not
+/// in `commands` and keeps running. A Codex too old for these calls answers with an
+/// error, which leaves things as they were.
+async fn end_commands(c: &Conn, thread_id: &str, commands: &std::collections::HashSet<String>) -> Result<(), AdapterError> {
+    for task in live_terminals(c, thread_id).await?.into_iter().filter(|task| commands.contains(&task.id)) {
+        CodexAdapter::call(c, "thread/backgroundTerminals/terminate", json!({"threadId":thread_id,"processId":task.id})).await?;
+    }
+    Ok(())
+}
+
 fn id_key(id: &Value) -> String {
     id.as_str()
         .map(str::to_owned)
@@ -347,20 +409,16 @@ impl CodexAdapter {
             .current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .kill_on_drop(true);
-        for (key, value) in &options.env {
-            if !["LANG", "LC_ALL", "TZ", "NO_COLOR", "TERM"].contains(&key.as_str())
-                || value.contains('\0')
-            {
-                return Err(AdapterError::Unsupported("custom environment contains an unsupported key".into()));
-            }
-            c.env(key, value);
+        for (key, value) in options.spawn_env()? {
+            match value { Some(value) => c.env(key, value), None => c.env_remove(key) };
         }
         let mut child = c
             .spawn()
             .map_err(|e| AdapterError::Process(e.to_string()))?;
         let process_tree = ProcessTree::attach(&mut child).map_err(|e| AdapterError::Process(e.to_string()))?;
+        process_tree.lower_priority();
         let stdin = child
             .stdin
             .take()
@@ -369,6 +427,11 @@ impl CodexAdapter {
             .stdout
             .take()
             .ok_or_else(|| AdapterError::Process("app-server stdout unavailable".into()))?;
+        let stderr = child
+            .stderr
+            .take()
+            .map(ErrorOutput::read)
+            .ok_or_else(|| AdapterError::Process("app-server stderr unavailable".into()))?;
         let process = Arc::new(SharedProcess {
             stdin: Mutex::new(StdinWriter::new(stdin)),
             child: Mutex::new(child),
@@ -400,7 +463,11 @@ impl CodexAdapter {
                     continue;
                 };
                 let request_id = v.get("id").map(id_key);
-                if let Some(id) = request_id.as_ref() {
+                let method = v["method"].as_str().unwrap_or("");
+                // Codex numbers its own requests, so one can carry the id of a call that is
+                // waiting here. Only an answer has no method.
+                let asks = request_id.is_some() && !method.is_empty();
+                if let Some(id) = request_id.as_ref().filter(|_| !asks) {
                     if let Some(tx) = reader.pending.lock().await.remove(id) {
                         let result = if v.get("error").is_some() { Err(AdapterError::Rejected(v["error"].to_string())) }
                             else { Ok(v.get("result").cloned().unwrap_or(Value::Null)) };
@@ -408,10 +475,12 @@ impl CodexAdapter {
                         continue;
                     }
                 }
-                let method = v["method"].as_str().unwrap_or("");
                 let p = &v["params"];
                 let thread_id = p["threadId"].as_str().unwrap_or("");
-                let Some(r) = reader.routes.lock().await.get(thread_id).and_then(Weak::upgrade) else { continue; };
+                let Some(r) = reader.routes.lock().await.get(thread_id).and_then(Weak::upgrade) else {
+                    if asks { let _ = refuse_request(&reader, &v["id"]).await; }
+                    continue;
+                };
                 if request_id.is_some() && method == "item/tool/requestUserInput" {
                     let key = format!("{}:{}", thread_id, request_id.as_deref().unwrap_or("unknown-request"));
                     let questions = codex_questions(p);
@@ -447,15 +516,29 @@ impl CodexAdapter {
                         .is_some_and(|m| m.ends_with("requestApproval"))
                     {
                         let key = format!("{}:{}", thread_id, request_id.as_deref().unwrap_or("unknown-request"));
-                        r.incoming.lock().await.insert(key.clone(), v["id"].clone());
+                        // A request for more access is answered with the access itself.
+                        let more_access = method == "item/permissions/requestApproval";
+                        r.incoming.lock().await.insert(key.clone(), if more_access { json!({"rpcId":v["id"],"permissions":p["permissions"]}) } else { v["id"].clone() });
                         let _ = r.events.enqueue(AgentEvent::PermissionRequested {
                                 provider_request_id: key,
-                                title: "Codex approval request".into(),
+                                title: match method {
+                                    "item/commandExecution/requestApproval" if p["kind"] == "writeStdin" => "Allow Codex to type into a running command?",
+                                    "item/commandExecution/requestApproval" => "Allow Codex to run a command?",
+                                    "item/fileChange/requestApproval" => "Allow Codex to change files?",
+                                    "item/permissions/requestApproval" => "Give Codex more access?",
+                                    _ => "Codex approval request",
+                                }.into(),
                                 detail: Some(p.to_string()),
                                 choices: vec!["allow_once".into(), "deny".into()],
                                 raw: v.clone(),
                         });
                     }
+                else if asks {
+                    // A question that asks for a secret, or something Retinue does not do.
+                    // Without an answer Codex waits for ever.
+                    let _ = refuse_request(&reader, &v["id"]).await;
+                    continue;
+                }
                 if !method.is_empty() {
                     let expected = r.turn.lock().await.id.clone();
                     if method == "turn/started" {
@@ -468,12 +551,17 @@ impl CodexAdapter {
                         continue;
                     }
                     if method.starts_with("item/") {
-                        let state = r.turn.lock().await;
+                        let mut state = r.turn.lock().await;
                         if state.replay_gate
                             || state.thread_id.as_deref() != p["threadId"].as_str()
                             || state.id.as_deref() != p["turnId"].as_str()
                         {
                             continue;
+                        }
+                        // Only the item itself: reading from or typing into a command an
+                        // earlier turn started also names its process.
+                        if let Some(process) = p["item"]["processId"].as_str() {
+                            if method == "item/completed" { state.commands.remove(process); } else { state.commands.insert(process.to_owned()); }
                         }
                     }
                     match method {
@@ -503,7 +591,7 @@ impl CodexAdapter {
                             r.turn.lock().await.usage = Some(token_usage);
                             let model = r.meta.lock().await.model.clone();
                             if used.is_some() || size.is_some() {
-                                let _ = r.events.enqueue(AgentEvent::ContextUpdated { used, size, model, estimated: false });
+                                let _ = r.events.enqueue(AgentEvent::ContextUpdated { used, size, model, estimated: false, categories: Vec::new() });
                             }
                         }
                         "turn/completed" if expected.as_deref() == p["turn"]["id"].as_str() => {
@@ -582,16 +670,25 @@ impl CodexAdapter {
                         _ => {
                             if let Some(e) = map_notification(method, p) {
                                 let _ = r.events.enqueue(e);
+                            } else if is_reasoning(method, p) {
+                                let _ = r.events.enqueue(AgentEvent::Working);
                             }
                         }
                     }
                 }
             }
             reader.alive.store(false, Ordering::Release);
+            let intended = reader.intentional_shutdown.load(Ordering::Acquire);
+            // Why it stopped, when it said so: a damaged config.toml, a missing library.
+            let last_words = if intended { String::new() } else { stderr.last_words().await };
             for (_, tx) in std::mem::take(&mut *reader.pending.lock().await) {
-                let _ = tx.send(Err(AdapterError::Process("Codex app-server exited".into())));
+                let _ = tx.send(Err(AdapterError::Process(format!("Codex app-server exited{last_words}"))));
             }
             let sessions = reader.routes.lock().await.values().filter_map(Weak::upgrade).collect::<Vec<_>>();
+            let crash = if intended { None } else {
+                let ending = retinue_process::how_it_ended(&mut *reader.child.lock().await).await;
+                Some(retinue_agent_core::recovery::crash_message("Codex", ending.as_deref()) + &last_words)
+            };
             for session in sessions {
                 let (turn_id, usage, active) = {
                     let mut turn = session.turn.lock().await;
@@ -606,12 +703,12 @@ impl CodexAdapter {
                         report: usage_report(usage.as_ref(), model, false),
                     });
                 }
-                if !reader.intentional_shutdown.load(Ordering::Acquire) {
+                if let Some(message) = crash.clone() {
                     // Only a session with a turn in flight lost work. A session
                     // whose turn already ended keeps its terminal outcome; a
                     // process exit is not a turn failure for it.
                     if active {
-                        let _ = session.events.enqueue(AgentEvent::Error { message: "Codex app-server exited unexpectedly".into() });
+                        let _ = session.events.enqueue(AgentEvent::Error { message });
                     }
                 }
             }
@@ -811,7 +908,7 @@ impl CodexAdapter {
     }
     fn start_params(cwd: &Path, options: &ExecOptions) -> Value {
         let (approval,sandbox)=if options.approval_mode==retinue_agent_core::ApprovalMode::Bypass {("never","danger-full-access")}else{("on-request","workspace-write")};
-        let mut p = json!({"cwd":cwd.to_string_lossy(),"approvalPolicy":approval,"sandbox":sandbox});
+        let mut p = json!({"cwd":cwd.to_string_lossy(),"approvalPolicy":approval,"approvalsReviewer":APPROVALS_REVIEWER,"sandbox":sandbox});
         if let Some(v) = &options.model {
             p["model"] = json!(v)
         }
@@ -830,7 +927,7 @@ impl CodexAdapter {
     }
     fn resume_params(id: &str, cwd: &Path, options: &ExecOptions, installed_instruction_hash: Option<&str>) -> Value {
         let (approval,sandbox)=if options.approval_mode==ApprovalMode::Bypass {("never","danger-full-access")}else{("on-request","workspace-write")};
-        let mut p = json!({"threadId":id,"cwd":cwd.to_string_lossy(),"approvalPolicy":approval,"sandbox":sandbox});
+        let mut p = json!({"threadId":id,"cwd":cwd.to_string_lossy(),"approvalPolicy":approval,"approvalsReviewer":APPROVALS_REVIEWER,"sandbox":sandbox});
         p["config"] = thread_config(&options.mcp_servers);
         if let Some(v) = &options.model {
             p["model"] = json!(v)
@@ -1011,7 +1108,16 @@ fn codex_questions(p: &Value) -> Vec<UserQuestion> {
 }
 
 async fn write_response(process: &SharedProcess, id: &Value, result: Value) -> Result<(), AdapterError> {
-    let mut b = serde_json::to_vec(&json!({"jsonrpc":"2.0","id":id,"result":result})).map_err(|e| AdapterError::Protocol(e.to_string()))?;
+    write_answer(process, json!({"jsonrpc":"2.0","id":id,"result":result})).await
+}
+
+/// Tells Codex that a request gets no answer, as the ACP adapter does.
+async fn refuse_request(process: &SharedProcess, id: &Value) -> Result<(), AdapterError> {
+    write_answer(process, json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Not supported by Retinue"}})).await
+}
+
+async fn write_answer(process: &SharedProcess, answer: Value) -> Result<(), AdapterError> {
+    let mut b = serde_json::to_vec(&answer).map_err(|e| AdapterError::Protocol(e.to_string()))?;
     b.push(b'\n');
     if let Err(e) = process.stdin.lock().await.write(&b).await {
         process.fail_transport("Codex app-server is no longer accepting input").await;
@@ -1087,8 +1193,15 @@ fn image_generation_request(item: &Value) -> Option<AgentEvent> {
     })
 }
 
+/// Thinking has nothing to show, but it is work: a turn that thinks for five
+/// minutes is not a silent one.
+fn is_reasoning(method: &str, p: &Value) -> bool {
+    method.starts_with("item/reasoning/") || (matches!(method, "item/started" | "item/completed") && p["item"]["type"] == "reasoning")
+}
+
 fn map_notification(method: &str, p: &Value) -> Option<AgentEvent> {
     match method {
+        "warning" | "guardianWarning" => p["message"].as_str().map(str::trim).filter(|text| !text.is_empty()).map(|text| AgentEvent::Notice { text: text.to_owned() }),
         "thread/name/updated" => p["threadName"]
             .as_str()
             .map(|title| AgentEvent::SessionTitle { title: title.to_owned() }),
@@ -1578,6 +1691,7 @@ impl AgentAdapter for CodexAdapter {
         }
         let now = Utc::now();
         Ok(ModelCatalog {
+            needs_update: vec![],
             models,
             fetched_at: now.to_rfc3339(),
             expires_at: (now + Duration::seconds(60)).to_rfc3339(),
@@ -1841,6 +1955,7 @@ impl AgentAdapter for CodexAdapter {
             instruction_apply: instruction_apply.clone(),
             instruction_echo_seen: false,
             instruction_echo_hash: None,
+            commands: Default::default(),
         };
         *c.turn_id.lock().await = Some(q.turn_id);
         c.process.active_turns.lock().await.insert(provider_thread.clone());
@@ -1891,18 +2006,12 @@ impl AgentAdapter for CodexAdapter {
                 return Err(error);
             }
         };
+        let id = result["turn"]["id"].as_str().or(result["turnId"].as_str()).map(str::to_owned);
+        // The id first: from the moment the message counts as accepted, a stop needs it.
+        // `completed` was reset before the call: the reader may already have finished this turn.
+        if id.is_some() { c.turn.lock().await.id = id.clone(); }
         let _ = c.events.send(AgentEvent::PromptAccepted).await;
-        let id = result["turn"]["id"]
-            .as_str()
-            .or(result["turnId"].as_str())
-            .ok_or_else(|| AdapterError::Protocol("turn/start returned no turn id".into()))?
-            .to_owned();
-        {
-            let mut turn = c.turn.lock().await;
-            // `completed` was reset before the call: the reader may already have finished this turn.
-            turn.id = Some(id);
-        }
-        Ok(())
+        id.map(|_| ()).ok_or_else(|| AdapterError::Protocol("turn/start returned no turn id".into()))
     }
     async fn steer(&self, h: &SessionHandle, q: SteerRequest) -> Result<SteerOutcome, AdapterError> {
         let c = self
@@ -1985,6 +2094,16 @@ impl AgentAdapter for CodexAdapter {
         }
     }
 
+    async fn close_idle_processes(&self) {
+        // Counted under the same lock a new conversation joins a process under.
+        let idle = {
+            let mut processes = self.processes.lock().await;
+            let keys = processes.iter().filter(|(_, process)| process.active_sessions.load(Ordering::Acquire) == 0).map(|(key, _)| key.clone()).collect::<Vec<_>>();
+            keys.iter().filter_map(|key| processes.remove(key)).collect::<Vec<_>>()
+        };
+        for process in idle { process.shutdown().await; }
+    }
+
     async fn last_user_message_recorded(&self, h: &SessionHandle, text: &str) -> Result<Option<bool>, AdapterError> {
         let c = self.sessions.lock().await.get(&h.session_id).cloned().ok_or_else(|| AdapterError::Process("Codex session is not active".into()))?;
         let thread = c.turn.lock().await.thread_id.clone().ok_or_else(|| AdapterError::Process("Codex session has no provider thread".into()))?;
@@ -2042,6 +2161,29 @@ impl AgentAdapter for CodexAdapter {
             let _ = c.events.enqueue(AgentEvent::TurnCancelled);
             self.detach_route(&c, Some(&thread_id), true).await;
         }
+        // Off to the side: the turn is over for the owner either way.
+        let commands = std::mem::take(&mut c.turn.lock().await.commands);
+        if !commands.is_empty() {
+            tokio::spawn(async move { let _ = tokio::time::timeout(TERMINALS_LIMIT, end_commands(&c, &thread_id, &commands)).await; });
+        }
+        Ok(())
+    }
+    async fn holds_background_work(&self, session_id: &str) -> bool {
+        let Some(c) = self.sessions.lock().await.get(session_id).cloned() else { return false };
+        let Some(thread_id) = c.turn.lock().await.thread_id.clone() else { return false };
+        matches!(tokio::time::timeout(TERMINALS_LIMIT, live_terminals(&c, &thread_id)).await, Ok(Ok(live)) if !live.is_empty())
+    }
+    async fn background_tasks(&self, session_id: &str) -> Option<Vec<BackgroundTask>> {
+        let Some(c) = self.sessions.lock().await.get(session_id).cloned() else { return Some(Vec::new()) };
+        let thread_id = c.turn.lock().await.thread_id.clone()?;
+        tokio::time::timeout(TERMINALS_LIMIT, live_terminals(&c, &thread_id)).await.ok()?.ok()
+    }
+    async fn stop_background_task(&self, session_id: &str, task_id: &str) -> Result<(), AdapterError> {
+        let c = self.sessions.lock().await.get(session_id).cloned().ok_or_else(|| AdapterError::Process("Codex session is not active".into()))?;
+        let thread_id = c.turn.lock().await.thread_id.clone().ok_or_else(|| AdapterError::Process("Codex session has no provider thread".into()))?;
+        let answer = tokio::time::timeout(TERMINALS_LIMIT, Self::call(&c, "thread/backgroundTerminals/terminate", json!({"threadId":thread_id,"processId":task_id}))).await
+            .map_err(|_| AdapterError::Process("Codex did not say whether it stopped".into()))??;
+        if answer["terminated"] == false { return Err(AdapterError::Process("Codex did not stop it".into())); }
         Ok(())
     }
     async fn answer_question(&self, id: &str, answers: Option<std::collections::BTreeMap<String, Vec<String>>>) -> Result<(), AdapterError> {
@@ -2082,9 +2224,15 @@ impl AgentAdapter for CodexAdapter {
                         ))
                     }
                 };
-                let mut b = serde_json::to_vec(
-                    &json!({"jsonrpc":"2.0","id":request_id,"result":{"decision":decision}}),
-                )
+                // Codex takes `permissions` here and nothing else: answered with a decision, it
+                // granted nothing whatever the owner chose (25 December 2026).
+                let response = if request_id.is_object() {
+                    let granted = if choice == "allow_once" && request_id["permissions"].is_object() { request_id["permissions"].clone() } else { json!({}) };
+                    json!({"jsonrpc":"2.0","id":request_id["rpcId"],"result":{"permissions":granted,"scope":"turn"}})
+                } else {
+                    json!({"jsonrpc":"2.0","id":request_id,"result":{"decision":decision}})
+                };
+                let mut b = serde_json::to_vec(&response)
                 .map_err(|e| AdapterError::Protocol(e.to_string()))?;
                 b.push(b'\n');
                 c.process.stdin
@@ -2245,6 +2393,9 @@ mod tests {
     fn reasoning_items_are_not_activity_and_other_items_get_readable_titles() {
         assert!(map_notification("item/started", &json!({"item":{"type":"reasoning","id":"rs","summary":[],"content":[]}})).is_none());
         assert!(map_notification("item/completed", &json!({"item":{"type":"reasoning","id":"rs"}})).is_none());
+        assert!(is_reasoning("item/started", &json!({"item":{"type":"reasoning","id":"rs"}})) && is_reasoning("item/reasoning/textDelta", &json!({"delta":"hm"})), "but the turn is not silent");
+        assert!(!is_reasoning("item/started", &json!({"item":{"type":"agentMessage","text":""}})));
+        assert!(matches!(map_notification("warning", &json!({"threadId":"t","message":" Long threads can be less accurate. "})), Some(AgentEvent::Notice { text }) if text == "Long threads can be less accurate."));
         let title = |item: Value| match map_notification("item/started", &json!({"item":item})) { Some(AgentEvent::ToolStarted { title, .. }) => title, other => panic!("{other:?}") };
         assert_eq!(title(json!({"type":"commandExecution","id":"c","command":"npm test"})), "Ran npm test");
         assert_eq!(title(json!({"type":"mcpToolCall","id":"m","server":"retinue","tool":"message_blob"})), "retinue · message_blob");
@@ -2423,6 +2574,36 @@ mod tests {
         assert!(sink.enqueue(AgentEvent::AssistantDelta { text: "late".into() }).is_err());
     }
 
+    /// 24 December 2026: a closed conversation's relay used to wait for ever on its
+    /// own queue, so the daemon's listener for a replaced process never ended.
+    #[tokio::test]
+    async fn relay_ends_once_its_last_sender_is_dropped_and_its_queue_is_empty() {
+        let (target, mut receiver) = tokio::sync::mpsc::channel(1);
+        let sink = SessionEventSink::new(target);
+        // A reconnect keeps the conversation's sink, so one of two is not the last.
+        let kept = sink.clone();
+        drop(sink);
+        for text in ["one", "two", "three"] {
+            kept.enqueue(AgentEvent::ToolStarted { tool_call_id: text.into(), kind: "exec".into(), title: text.into(), raw: json!({}), parent_tool_call_id: None }).unwrap();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        drop(kept);
+        let titles = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            let mut titles = Vec::new();
+            while let Some(event) = receiver.recv().await {
+                if let AgentEvent::ToolStarted { title, .. } = event { titles.push(title); }
+            }
+            titles
+        }).await.expect("the relay ends after its last sender");
+        assert_eq!(titles, ["one", "two", "three"], "everything queued is delivered first");
+        // With nothing queued, dropping the sink is enough to end it.
+        let (target, mut receiver) = tokio::sync::mpsc::channel(1);
+        let idle = SessionEventSink::new(target);
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        drop(idle);
+        assert!(tokio::time::timeout(std::time::Duration::from_secs(5), receiver.recv()).await.expect("an idle relay ends too").is_none());
+    }
+
     #[tokio::test]
     async fn stalled_relay_bounds_alternating_streams_and_tool_start_flood() {
         let (target, mut receiver) = tokio::sync::mpsc::channel(1);
@@ -2476,6 +2657,7 @@ mod tests {
     }
 
     #[test] fn accept_edits_launches_like_ask(){let cwd=Path::new("C:/project");let ask=ExecOptions{approval_mode:ApprovalMode::Ask,..ExecOptions::default()};let accept=ExecOptions{approval_mode:ApprovalMode::AcceptEdits,..ExecOptions::default()};let (a,b)=(CodexAdapter::start_params(cwd,&ask),CodexAdapter::start_params(cwd,&accept));assert_eq!(a["approvalPolicy"],b["approvalPolicy"]);assert_eq!(a["sandbox"],b["sandbox"]);assert_eq!(b["approvalPolicy"],"on-request");assert_eq!(b["sandbox"],"workspace-write");let resume=CodexAdapter::resume_params("thread",cwd,&accept,None);assert_eq!(resume["approvalPolicy"],"on-request");assert_eq!(resume["sandbox"],"workspace-write");}
+    #[test] fn a_person_reviews_every_codex_approval(){let cwd=Path::new("C:/project");for approval_mode in [ApprovalMode::Ask,ApprovalMode::AcceptEdits,ApprovalMode::Auto,ApprovalMode::Bypass]{let options=ExecOptions{approval_mode,..ExecOptions::default()};assert_eq!(CodexAdapter::start_params(cwd,&options)["approvalsReviewer"],"user");assert_eq!(CodexAdapter::resume_params("thread",cwd,&options,None)["approvalsReviewer"],"user");}}
     #[test] fn approval_policy_and_sandbox_are_typed_and_bypass_only_for_bypass(){let cwd=Path::new("C:/project");let start=CodexAdapter::start_params(cwd,&ExecOptions::default());assert_eq!(start["approvalPolicy"],"on-request");assert_eq!(start["sandbox"],"workspace-write");let auto=CodexAdapter::start_params(cwd,&ExecOptions{approval_mode:ApprovalMode::Auto,..ExecOptions::default()});assert_eq!(auto["approvalPolicy"],"on-request");assert_eq!(auto["sandbox"],"workspace-write");let bypass=ExecOptions{approval_mode:ApprovalMode::Bypass,..ExecOptions::default()};let start=CodexAdapter::start_params(cwd,&bypass);assert_eq!(start["approvalPolicy"],"never");assert_eq!(start["sandbox"],"danger-full-access");let resume=CodexAdapter::resume_params("thread",cwd,&bypass,None);assert_eq!(resume["approvalPolicy"],"never");assert_eq!(resume["sandbox"],"danger-full-access");}
     #[test]
     fn usage_subtraction_is_validated_and_keeps_reported_fallback() {

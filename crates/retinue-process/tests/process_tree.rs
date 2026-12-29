@@ -106,7 +106,8 @@ fn spawn_fake_tree(root: &std::path::Path, label: &str) -> (std::process::Child,
 
 fn wait_for_pid(pid_path: &std::path::Path) -> u32 {
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while !pid_path.exists() && std::time::Instant::now() < deadline {
+    // The file exists for a moment before its number is in it.
+    while fs::read_to_string(pid_path).map_or(true, |text| text.trim().is_empty()) && std::time::Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
     }
     fs::read_to_string(pid_path).unwrap().trim().parse().unwrap()
@@ -343,4 +344,60 @@ async fn stdin_writer_and_stderr_drain_bound_a_nonreading_child() {
         .unwrap();
     assert_eq!(drained.len(), 8 * 1024 * 1024);
     let _ = fs::remove_file(marker);
+}
+
+/// 23 December 2026: a command in a process group of its own used to outlive both
+/// a Stop and a close on Unix.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_grandchild_in_its_own_group_ends_with_a_stop_and_with_a_close() {
+    for stop in [true, false] {
+        let root = temp_root("own-group");
+        let pid_path = root.join("grandchild.pid");
+        let mut command = Command::new(env!("CARGO_BIN_EXE_fake-process-tree"));
+        command.arg("own-group").arg(&pid_path).stdin(std::process::Stdio::piped());
+        if stop { command.arg("stay"); }
+        prepare_command(&mut command);
+        let mut child = command.spawn().unwrap();
+        let owner = ProcessTree::attach(&mut child).unwrap();
+        let mut stdin = StdinWriter::new(child.stdin.take().unwrap());
+        let grandchild = wait_for_pid(&pid_path);
+        if stop {
+            owner.kill_tree().await.unwrap();
+        } else {
+            stdin.close(&mut child, &owner).await;
+        }
+        let ended = wait_until_dead(grandchild, Duration::from_secs(5));
+        if !ended { kill_direct(grandchild); }
+        assert!(ended, "stop={stop}: the grandchild {grandchild} remained alive");
+        let _ = child.wait().await;
+        let _ = fs::remove_dir_all(root);
+    }
+}
+
+/// 23 December 2026: what an agent runs stands behind the owner's own programs,
+/// and so does everything it starts later.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn an_agent_and_what_it_starts_run_at_a_lower_priority() {
+    let nice = |pid: u32| -> i32 {
+        let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+        // Field 19; the name in field 2 may hold spaces, so count from its closing bracket.
+        stat.rsplit_once(')').unwrap().1.split_whitespace().nth(16).unwrap().parse().unwrap()
+    };
+    let root = temp_root("priority");
+    let (signal, pid_path) = (root.join("signal"), root.join("pid"));
+    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_fake-process-tree"));
+    command.arg(&signal).arg(&pid_path).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).kill_on_drop(true);
+    retinue_process::prepare_command(&mut command);
+    let mut child = command.spawn().unwrap();
+    let tree = retinue_process::ProcessTree::attach(&mut child).unwrap();
+    tree.lower_priority();
+    fs::write(&signal, "go").unwrap();
+    let grandchild = wait_for_pid(&pid_path);
+    let expected = (nice(std::process::id()) + 5).min(19);
+    assert_eq!((nice(child.id().unwrap()), nice(grandchild)), (expected, expected));
+    tree.terminate().unwrap();
+    let _ = child.wait().await;
+    let _ = fs::remove_dir_all(root);
 }

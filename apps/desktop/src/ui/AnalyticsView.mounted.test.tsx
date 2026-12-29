@@ -123,10 +123,10 @@ describe('analytics view', () => {
     await view.flush()
     await click(buttonNamed(view.host, 'Limits'))
     const providers = [...view.host.querySelectorAll<HTMLElement>('.analytics-limits .usage-provider')]
-    expect(providers.map((item) => item.dataset.provider)).toEqual(['claude', 'codex', 'opencode', 'grok', 'antigravity'])
-    expect(providers[0]?.querySelector('.limit-value')?.textContent).toBe('100% left')
-    expect(providers[1]?.querySelector('.limit-value')?.textContent).toBe('0% left')
-    expect(providers[1]?.querySelector('.quota-meter')?.classList.contains('tone-critical')).toBe(true)
+    expect(providers.map((item) => item.dataset.provider)).toEqual(['codex', 'claude', 'opencode', 'grok', 'antigravity'])
+    expect(providers[1]?.querySelector('.limit-value')?.textContent).toBe('100% left')
+    expect(providers[0]?.querySelector('.limit-value')?.textContent).toBe('0% left')
+    expect(providers[0]?.querySelector('.quota-meter')?.classList.contains('tone-critical')).toBe(true)
     expect(providers[2]?.querySelector('.limit-value')).toBeNull()
     expect(providers[2]?.textContent).toContain('Unavailable')
     const partialQuotas = [{ provider:'claude', fetchedAt:stamp, snapshot:{ limits:[{ label:'Claude Code', primary:{ usedPercent:25, windowDurationMins:10080, resetsAt:'not-a-date' } }] } }]
@@ -134,7 +134,21 @@ describe('analytics view', () => {
     await partial.flush()
     await click(buttonNamed(partial.host, 'Limits'))
     expect(partial.host.textContent).not.toContain('Invalid Date')
-    expect(partial.host.querySelector('.analytics-limits .quota-meter > u')).toBeNull()
+    expect(partial.host.querySelector('.analytics-limits .limit-forecast')).toBeNull()
+  })
+
+  // 22 December 2026 (C-22): the two views stand on their own, so a failed activity read does not hide the limits.
+  it('shows Limits and Activity as the two views, and limits even when the activity cannot be read', async () => {
+    fetchUsageAnalytics.mockRejectedValueOnce(new Error('boom'))
+    const view = mount(<AnalyticsView sessions={sessions} agents={[claude]} connected now={now} />)
+    await view.flush()
+    const tabs = [...view.host.querySelectorAll('[role="tablist"][aria-label="Usage view"] [role="tab"]')]
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['Limits', 'Activity'])
+    expect(view.host.querySelector('[role="alert"]')?.textContent).toContain('Usage could not be loaded')
+    await click(tabs[0])
+    expect(view.host.querySelector('.analytics-limits')).not.toBeNull()
+    expect(view.host.querySelector('[role="alert"]')).toBeNull()
+    expect(view.host.querySelector('h1')?.textContent).toBe('Usage')
   })
 
   it('offers to turn on usage reading where that is the only thing missing', async () => {
@@ -207,7 +221,7 @@ describe('analytics view', () => {
     expect(gap?.getAttribute('data-gap')).toBe('true')
     expect(gap?.getAttribute('data-value')).toBe('null')
     expect(gap?.getAttribute('aria-label')).toMatch(/no data$/)
-    const summary = view.host.querySelector('p[role="img"]')
+    const summary = view.host.querySelector('[data-chart-summary]')
     expect(summary?.textContent).toContain('Tokens')
     expect(summary?.textContent).toContain('no data')
     const tall = view.host.querySelector('[data-value="400"]')
@@ -219,7 +233,7 @@ describe('analytics view', () => {
     expect(zero?.getAttribute('data-gap')).toBe('false')
     expect(zero?.getAttribute('data-value')).toBe('0')
     expect(zero?.getAttribute('aria-label')).not.toContain('no data')
-    expect(view.host.querySelector('p[role="img"]')?.textContent).toContain('Runs')
+    expect(view.host.querySelector('[data-chart-summary]')?.textContent).toContain('Runs')
     expect(fetchUsageAnalytics.mock.calls.length).toBe(callsBefore)
     await click(view.host.querySelector<HTMLButtonElement>('[data-analytics-card="runtime"]'))
     expect(view.host.querySelector('[data-bucket-start="2026-09-30T23:00:00.000Z"]')?.getAttribute('data-value')).toBe('0')
@@ -240,7 +254,7 @@ describe('analytics view', () => {
     const shifted = dst.host.querySelector('[data-bucket-start="2026-03-29T23:00:00.000Z"]')
     expect(shifted?.getAttribute('aria-label')).toContain('30')
     expect(shifted?.getAttribute('aria-label')).not.toContain('29')
-    expect(dst.host.querySelector('p[role="img"]')?.textContent).toContain('Weekly')
+    expect(dst.host.querySelector('[data-chart-summary]')?.textContent).toContain('Weekly')
   })
 
   it('sends range, timezone, bucket, project path, and a fixed agent id', async () => {
@@ -382,6 +396,8 @@ describe('analytics view', () => {
     expect(turns?.textContent).toContain('Other')
     expect(turns?.textContent).not.toContain('Provider stopped the turn.')
     expect(turns?.querySelector('[data-failure-class="other"]')?.textContent).toBe('Other')
+    // These turns belong to no conversation the window has, so there is nothing to open.
+    expect(turns?.textContent).not.toContain('Open conversation')
     expect(view.host.textContent).not.toContain('Ghost')
   })
 
@@ -470,5 +486,18 @@ describe('analytics view', () => {
     expect(view.host.querySelector('#analytics-tab-errors')?.getAttribute('aria-selected')).toBe('true')
     expect(view.host.querySelector('#analytics-tab-errors')?.getAttribute('aria-label') ?? view.host.querySelector('#analytics-tab-errors')?.textContent).toBe('Failures')
     view.unmount()
+  })
+
+  it('opens the conversation a failed turn belongs to', async () => {
+    const onOpenSession = vi.fn()
+    const view = mount(<AnalyticsView sessions={[{ ...sessions[0]!, id: 'session-codex' }]} agents={[claude, codex]} connected now={now} onOpenSession={onOpenSession} />)
+    await view.flush()
+    await click(view.host.querySelector('#analytics-tab-errors'))
+    await view.flush()
+    // Two turns failed and only one of their conversations still exists.
+    const open = [...view.host.querySelectorAll('.analytics-errors button')].filter((item) => item.textContent === 'Open conversation')
+    expect(open).toHaveLength(1)
+    await click(open[0])
+    expect(onOpenSession).toHaveBeenCalledWith('session-codex')
   })
 })

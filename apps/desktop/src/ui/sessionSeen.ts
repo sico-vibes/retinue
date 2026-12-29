@@ -20,7 +20,8 @@ const TEAM_KINDS = new Set(['blob_reply', 'blob_message', 'blob_update'])
  */
 export function attentionAt(session: Session): number {
   const updated = Date.parse(session.updatedAt ?? '')
-  if (ATTENTION_STATES.has(String(session.state ?? ''))) return updated
+  // Work a restart cut off counts from the restart, until it is opened.
+  if (ATTENTION_STATES.has(String(session.state ?? '')) || session.interrupted === true) return updated
   const messages = session.messages
   if (!Array.isArray(messages) || messages.length === 0) return updated
   for (let index = messages.length - 1; index >= 0; index -= 1) {

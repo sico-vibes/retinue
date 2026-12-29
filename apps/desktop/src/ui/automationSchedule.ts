@@ -4,6 +4,7 @@
 
 import { entityNoun } from './vocabulary'
 import { themeStyle } from '../blob/retinue'
+import { formatDay, formatHourMinute, formatTime } from './clock'
 
 export type SchedulePreset = 'daily' | 'weekdays' | 'weekly' | 'hours' | 'once' | 'custom'
 
@@ -92,20 +93,55 @@ export function scheduleToDraft(schedule: DaemonSchedule, fallbackZone = localTi
   return draft
 }
 
-/** One line for a list row: "Every day at 09:00", "Weekdays at 07:30", "Every 6 hours", "Once on 14 Oct 18:00". */
-export function describeSchedule(schedule: DaemonSchedule): string {
+const ordinal = (n: number) => `${n}${n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th'}`
+const STEP = /^\*\/(\d{1,2})$/
+const list = (words: string[]) => words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`
+
+/** The words for the cron shapes people and employees really write; null when only the code says it exactly. */
+function cronWords(cron: string): string | null {
+  const parts = cron.trim().split(/\s+/)
+  if (parts.length !== 5) return null
+  const [minute, hour, dom, month, dow] = parts
+  if (month !== '*') return null
+  const days = dow === '*' ? '' : dow === '1-5' ? 'Weekdays' : /^(0,6|6,0|6,7)$/.test(dow) ? 'Weekends' : /^[0-7](,[0-7])+$/.test(dow) ? list(dow.split(',').map((day) => WEEKDAYS[Number(day) % 7])) : /^[0-7]$/.test(dow) ? `${WEEKDAYS[Number(dow) % 7]}s` : null
+  if (days === null || (days && dom !== '*')) return null
+  const every = STEP.exec(minute), span = /^(\d{1,2})-(\d{1,2})$/.exec(hour), hours = STEP.exec(hour)
+  const clock = (h: number, m: number) => h <= 23 && m <= 59 ? formatHourMinute(`${pad(h)}:${pad(m)}`) : null
+  if (dom === '*' && (every && 60 % Number(every[1]) === 0 || minute === '*' || /^\d{1,2}$/.test(minute))) {
+    const n = every ? Number(every[1]) : minute === '*' ? 1 : 60, past = n === 60 ? Number(minute) || 0 : 0
+    const on = days ? ` on ${days.startsWith('Week') ? days.toLowerCase() : days}` : ''
+    const pace = n === 1 ? 'Every minute' : n === 60 ? `Every hour${past ? `, ${past} min past` : ''}` : `Every ${n} minutes`
+    if (hour === '*') return pace + on
+    if (hours && n === 60 && !past && 24 % Number(hours[1]) === 0) return `${Number(hours[1]) === 1 ? 'Every hour' : `Every ${Number(hours[1])} hours`}${on}`
+    const from = span && clock(Number(span[1]), past), to = span && clock(Number(span[2]), n === 60 ? past : 60 - n)
+    if (from && to) return `${pace}${on}, ${from} to ${to}`
+  }
+  const times = /^\d{1,2}$/.test(minute) && /^\d{1,2}(,\d{1,2})*$/.test(hour) ? hour.split(',').map((h) => clock(Number(h), Number(minute))) : null
+  if (!times || times.some((time) => !time)) return null
+  const at = list(times as string[])
+  if (/^\d{1,2}$/.test(dom) && Number(dom) >= 1 && Number(dom) <= 31) return `The ${ordinal(Number(dom))} of every month at ${at}`
+  return dom === '*' ? `${days || 'Every day'} at ${at}` : null
+}
+
+/** One line for a list row: "Every day at 09:00", "Weekdays at 07:30", "Every 15 minutes", "Today at 18:00". Never cron code. */
+export function describeSchedule(schedule: DaemonSchedule, nowMs = Date.now()): string {
   const draft = scheduleToDraft(schedule)
   switch (draft.preset) {
-    case 'daily': return `Every day at ${draft.time}`
-    case 'weekdays': return `Weekdays at ${draft.time}`
-    case 'weekly': return `Every ${WEEKDAYS[draft.weekday]} at ${draft.time}`
+    case 'daily': return `Every day at ${formatHourMinute(draft.time)}`
+    case 'weekdays': return `Weekdays at ${formatHourMinute(draft.time)}`
+    case 'weekly': return `Every ${WEEKDAYS[draft.weekday]} at ${formatHourMinute(draft.time)}`
     case 'hours': return draft.everyHours === 1 ? 'Every hour' : `Every ${draft.everyHours} hours`
     case 'once': {
       const at = new Date(draft.onceAt)
-      return Number.isNaN(at.getTime()) ? 'Once' : `Once on ${at.toLocaleDateString([], { day: 'numeric', month: 'short' })} at ${pad(at.getHours())}:${pad(at.getMinutes())}`
+      return Number.isNaN(at.getTime()) ? 'Once' : `Once, ${formatDay(at, nowMs).replace(/^T/, 't').replace(/^Y/, 'y')} at ${formatTime(at)}`
     }
-    default: return `Custom: ${draft.cron}`
+    default: return cronWords(draft.cron) ?? 'Custom schedule'
   }
+}
+
+/** The cron code behind "Custom schedule", for a tooltip; null when the words already say it all. */
+export function scheduleCode(schedule: DaemonSchedule): string | null {
+  return schedule.kind === 'cron' && describeSchedule(schedule) === 'Custom schedule' ? schedule.cron : null
 }
 
 /** "in 3 h", "in 12 min", "tomorrow 09:00" style text for a next-run instant. */
@@ -124,7 +160,7 @@ export function describeNextRun(next: string | null | undefined, nowMs: number):
     if (hours === 24) return 'in 24 h'
     return minutes ? `in ${hours} h ${minutes} min` : `in ${hours} h`
   }
-  return `${at.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })} ${pad(at.getHours())}:${pad(at.getMinutes())}`
+  return `${at.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })} ${formatTime(at)}`
 }
 
 export const RUN_STATUS_LABEL: Record<string, string> = {
@@ -155,6 +191,8 @@ export function runReasonText(reason: string | null | undefined): string {
     case 'timeout_after_changes': return 'It ran out of time after changing things, so it was not retried on its own.'
     case 'busy': return `The ${entityNoun(themeStyle())} was busy for too long.`
     case 'unchanged': return 'The project had not changed since the last good run.'
+    case 'check_no_work': return 'Your check found nothing to do.'
+    case 'reported_failure': return 'It said it could not do the job. Open the run to see why.'
     case 'spend_check': return 'Stopped at your spend check-in.'
     default: return ''
   }

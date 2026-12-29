@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties
 import type { JsonRecord } from '../types'
 import { outlineTickInfluence, stepOutlineSpring, stepOutlineCardSpring } from './meterMotion'
 import { transcriptElement } from './transcriptWindow'
+import { reducedMotion, scrollMotion } from './reducedMotion'
 
 export type ConversationOutlineItem = {
   anchor: string
@@ -131,7 +132,7 @@ export function ConversationOutline({ items, sessionId }: { items: ConversationO
     activeRef.current = next
     setActive(next)
     const target = transcriptElement(items[next]?.anchor ?? '')
-    target?.scrollIntoView({ block: 'center', behavior: immediate || window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+    target?.scrollIntoView({ block: 'center', behavior: immediate ? 'auto' : scrollMotion() })
   }
 
   const sampleCount = Math.min(items.length, 64)
@@ -144,7 +145,7 @@ export function ConversationOutline({ items, sessionId }: { items: ConversationO
 
   const startCardMotion=()=>{
     const motion=cardMotion.current
-    if(window.matchMedia('(prefers-reduced-motion: reduce)').matches){motion.y=motion.targetY;motion.yVelocity=0;motion.height=motion.targetHeight;motion.heightVelocity=0;setCardLayout({y:motion.y,height:motion.height});if(motion.targetHeight===0)setCardShown(false);return}
+    if(reducedMotion()){motion.y=motion.targetY;motion.yVelocity=0;motion.height=motion.targetHeight;motion.heightVelocity=0;setCardLayout({y:motion.y,height:motion.height});if(motion.targetHeight===0)setCardShown(false);return}
     if(motion.frame)return
     motion.last=performance.now()
     const step=(now:number)=>{
@@ -237,8 +238,7 @@ export function ConversationOutline({ items, sessionId }: { items: ConversationO
 
   useEffect(() => {
     const targets = ticks.map((index) => outlineTickInfluence(index, floatIndex ?? active))
-    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    if (reduce) { setTickInfluence(targets); return }
+    if (reducedMotion()) { setTickInfluence(targets); return }
     let frame = 0, last = performance.now()
     const motion = targets.map((target, index) => ({ value:tickInfluence[index] ?? 0, velocity:0, target }))
     const animate = (now:number) => {

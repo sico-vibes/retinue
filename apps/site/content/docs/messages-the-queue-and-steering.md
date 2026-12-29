@@ -25,7 +25,7 @@ Sometimes a message cannot wait.
 2. Choose **Send now**. The employee takes the message into the running turn without waiting for it to finish.
 3. If the coding agent cannot take a message in the middle of a turn, the button says **Stop and send** instead. Choosing it stops the current turn, then sends your message. Read the note before you choose it, because the current turn ends.
 
-Claude Code and OpenCode can take a message mid-turn. You can turn this steering on or off in Settings, Coding agents, Providers.
+Codex, Claude Code and OpenCode can take a message mid-turn. Other agents queue it instead. You can turn steering on or off for each agent under **Settings › Chat**, in the **Steering** group.
 
 ## Good to know
 

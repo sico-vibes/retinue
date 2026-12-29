@@ -2,8 +2,8 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { ContextualHints, anchorOnScreen } from './ContextualHints'
-import { resetHints } from '../uiPrefs'
+import { ContextualHints, HINT_PRIORITY, anchorOnScreen } from './ContextualHints'
+import { markHintSeen, resetHints } from '../uiPrefs'
 
 let root: Root | null = null
 let host: HTMLDivElement | null = null
@@ -50,6 +50,21 @@ describe('ContextualHints', () => {
     act(() => root!.render(<ContextualHints enabled />))
     await flush()
     expect(titles()).toEqual([])
+  })
+
+  it('stops measuring the page once every hint has been read', async () => {
+    anchor('class', 'plan-card', 120)
+    let measured = 0
+    const box = added[0].getBoundingClientRect
+    added[0].getBoundingClientRect = () => { measured += 1; return box() }
+    host = document.createElement('div'); document.body.append(host); root = createRoot(host)
+    act(() => root!.render(<ContextualHints enabled />))
+    await flush()
+    expect(measured).toBeGreaterThan(0)
+    act(() => HINT_PRIORITY.forEach(markHintSeen))
+    measured = 0
+    await flush(1200)
+    expect(measured).toBe(0)
   })
 
   it('waits while its anchor is scrolled out of the window', async () => {

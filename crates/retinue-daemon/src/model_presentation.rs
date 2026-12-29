@@ -202,6 +202,7 @@ fn merge_model_metadata(target: &mut ModelInfo, source: &ModelInfo) {
 
 fn official_claude_release(id: &str) -> Option<&'static str> {
     match id {
+        "claude-opus-5-6" | "claude-sonnet-5-6" => Some("2026-12-21"), "claude-fable-5-2" => Some("2026-11-09"),
         "claude-haiku-5-5" => Some("2026-10-07"), "claude-sonnet-5-5" => Some("2026-09-28"),
         "claude-opus-5-5" => Some("2026-09-22"), "claude-fable-5-1" => Some("2026-09-01"),
         "claude-opus-5" => Some("2026-07-24"), "claude-sonnet-5" => Some("2026-06-30"),
@@ -468,11 +469,12 @@ mod tests {
 
     #[test]
     fn claude_chronology_uses_official_release_dates_across_families() {
-        let ids = ["claude-haiku-4-5", "claude-opus-4-6", "claude-sonnet-4-6", "claude-opus-4-7", "claude-opus-4-8", "claude-fable-5", "claude-sonnet-5", "claude-opus-5", "claude-fable-5-1", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"];
+        let ids = ["claude-haiku-4-5", "claude-opus-4-6", "claude-sonnet-4-6", "claude-opus-4-7", "claude-opus-4-8", "claude-fable-5", "claude-sonnet-5", "claude-opus-5", "claude-fable-5-1", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2", "claude-sonnet-5-6", "claude-opus-5-6"];
         let mut models = ids.iter().map(|id| model(id, id, Some(false))).collect::<Vec<_>>();
         apply(&mut models, true, false);
-        assert_eq!(models.iter().map(|model| model.id.as_str()).collect::<Vec<_>>(), ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-1", "claude-opus-5", "claude-sonnet-5", "claude-fable-5", "claude-opus-4-8", "claude-opus-4-7", "claude-sonnet-4-6", "claude-opus-4-6", "claude-haiku-4-5"]);
-        assert_eq!(models[0].release_date.as_deref(), Some("2026-10-07"));
+        assert_eq!(models.iter().map(|model| model.id.as_str()).collect::<Vec<_>>(), ["claude-opus-5-6", "claude-sonnet-5-6", "claude-fable-5-2", "claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-1", "claude-opus-5", "claude-sonnet-5", "claude-fable-5", "claude-opus-4-8", "claude-opus-4-7", "claude-sonnet-4-6", "claude-opus-4-6", "claude-haiku-4-5"]);
+        assert_eq!(models[0].release_date.as_deref(), Some("2026-12-21"));
+        assert_eq!(preferred_initial_model("claude", &models).unwrap().id, "claude-sonnet-5-6");
         let mut future = vec![model("claude-sonnet-5-5", "Sonnet 5.5", Some(false)), model("claude-sonnet-6", "New Sonnet", Some(false))];
         apply(&mut future, true, false);
         assert_eq!(future[0].id, "claude-sonnet-6");

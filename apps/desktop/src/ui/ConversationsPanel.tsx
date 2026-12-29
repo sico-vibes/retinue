@@ -82,7 +82,7 @@ export type ProjectActions = {
   onMuteProject?: (project: Project, choice: MuteChoice | null) => void
 }
 
-export function ConversationsPanel({ agent, agents, projects = [], sessions, selectedSessionId, sideSessionId, approvalSessionIds, navigationRef, canCreate, onSelect, onOpenSide, onNew, projectActions, onRename, onArchive, onSnooze, onDelete }: {
+export function ConversationsPanel({ agent, agents, projects = [], sessions, selectedSessionId, sideSessionId, approvalSessionIds, unreadSessionIds, navigationRef, canCreate, onSelect, onOpenSide, onNew, projectActions, onRename, onArchive, onSnooze, onDelete }: {
   agent: Agent
   agents: readonly Agent[]
   projects?: readonly Project[]
@@ -90,6 +90,8 @@ export function ConversationsPanel({ agent, agents, projects = [], sessions, sel
   selectedSessionId: string | null
   sideSessionId: string | null
   approvalSessionIds?: ReadonlySet<string>
+  /** Conversations with a result nobody has read: the only ones that draw the done tick. */
+  unreadSessionIds?: ReadonlySet<string>
   navigationRef?: Ref<() => ConversationNavigation[]>
   canCreate: boolean
   onSelect: (session: Session) => void
@@ -215,14 +217,14 @@ export function ConversationsPanel({ agent, agents, projects = [], sessions, sel
     const peerName = peer?.name ?? (node.role === 'receiver' ? session.link?.peerName : undefined) ?? 'Teammate'
     const title = node.kind === 'side' ? sideTitle(session, agents as Agent[]) : (session.title?.trim() || 'New chat')
     const open_ = () => node.kind === 'side' ? onOpenSide(session.id) : onSelect(session)
-    return <li key={session.id} className="convo-item" role="treeitem" aria-level={depth + 1} aria-selected={active} aria-expanded={node.children.length ? open : undefined}>
+    return <li key={session.id} className="convo-item" data-state={needsYou ? 'needs-you' : failed ? 'failed' : busy ? 'working' : 'idle'}>
       <div data-session-id={session.id} className={`convo-row ${active ? 'active' : ''} ${node.kind}${node.children.length > 0 ? ' branch' : ''}`} style={{ ['--depth' as string]: depth }} onContextMenu={(event) => { if (renaming === session.id) return; event.preventDefault(); openMenuAt(event.currentTarget as HTMLElement, `Actions for ${title}`, node.kind === 'main' ? rowItems(session, title, busy, needsYou, node) : sideItems(session, busy), event.clientX, event.clientY) }}>
         {node.children.length > 0
           ? <button type="button" className={`convo-twisty ${open ? 'open' : ''}`} aria-label={open ? `Hide conversations under ${title}` : `Show ${node.children.length} conversation${node.children.length === 1 ? '' : 's'} under ${title}`} onClick={() => toggle(session.id)}><ChevronRight size={12} aria-hidden="true" /></button>
           : <span className="convo-twisty-space" aria-hidden="true" />}
         {renaming === session.id
           ? <RenameField initial={session.title?.trim() || ''} onDone={async (value) => { setRenaming(null); if (value && value !== session.title?.trim()) await onRename(session, value) }} />
-          : <button type="button" className="convo-open marquee-host" onClick={open_} onDoubleClick={() => { if (node.kind === 'main') setRenaming(session.id) }} title={title}>
+          : <button type="button" className="convo-open marquee-host" aria-current={active ? 'true' : undefined} onClick={open_} onDoubleClick={() => { if (node.kind === 'main') setRenaming(session.id) }} title={title}>
             {node.kind === 'side' && <span className="convo-pair" aria-hidden="true"><Face agent={node.role === 'sender' ? agent : peer} name={node.role === 'sender' ? agent.name : peerName} /><ArrowLeftRight size={10} /><Face agent={node.role === 'sender' ? peer : agent} name={node.role === 'sender' ? peerName : agent.name} /></span>}
             <span className="convo-copy">
               <span className="convo-title-line">{session.origin?.kind === 'mcp' && <McpMark client={session.origin.client} />}<Marquee className="convo-title" text={title} active={active} /></span>
@@ -230,7 +232,7 @@ export function ConversationsPanel({ agent, agents, projects = [], sessions, sel
                 ? <span className="convo-sub">{node.role === 'sender' ? `Asked ${peerName}` : `From ${peerName}`}</span>
                 : <span className="convo-sub convo-meta"><time>{relativeTime(session.lastMessageAt ?? session.updatedAt ?? session.createdAt, now)}</time>{projectName !== undefined && <><span aria-hidden="true">·</span><span className="convo-shelf-project"><ProjectIcon project={projectNode ?? null} size={11} /><span>{projectName}</span></span></>}{waitingQueues.get(session.id) && <><span aria-hidden="true">·</span><span className={`convo-waiting${waitingQueues.get(session.id)!.paused ? ' paused' : ''}`}>{waitingLabel(waitingQueues.get(session.id)!)}</span></>}{(() => {
                 // Status on the second line's right edge, small, as Professional mode draws it (owner, 29 November 2026).
-                const badge = proBadgeFor({ ...session, state: presentedSessionState(session) }, needsYou)
+                const badge = proBadgeFor({ ...session, state: presentedSessionState(session) }, needsYou, { unread: unreadSessionIds?.has(session.id) === true })
                 const since = badge.tone === 'working' ? workingSince(session) : null
                 return <span className="convo-state">{since && <WorkTimer since={since} />}<ProStatusIcon tone={badge.tone} label={badge.label} /></span>
               })()}</span>}
@@ -241,7 +243,7 @@ export function ConversationsPanel({ agent, agents, projects = [], sessions, sel
           <button type="button" className="convo-action" aria-label={`Actions for ${title}`} title="More" aria-haspopup="menu" onClick={(event) => openMenu(event.currentTarget, `Actions for ${title}`, rowItems(session, title, busy, needsYou, node))}><MoreHorizontal size={13} aria-hidden="true" /></button>
         </span>}
       </div>
-      {node.children.length > 0 && <Collapse open={open}><ul role="group" className="convo-children" style={{ ['--parent-depth' as string]: depth }}>{node.children.map((child) => renderNode(child, depth + 1))}</ul></Collapse>}
+      {node.children.length > 0 && <Collapse open={open}><ul className="convo-children" style={{ ['--parent-depth' as string]: depth }}>{node.children.map((child) => renderNode(child, depth + 1))}</ul></Collapse>}
     </li>
   }
 
@@ -287,8 +289,8 @@ export function ConversationsPanel({ agent, agents, projects = [], sessions, sel
           <h3 className="convo-group convo-project-head">
             <button type="button" className="convo-project-fold" aria-expanded={!folded} aria-label={`${folded ? 'Expand' : 'Collapse'} ${name}`} title={folded ? 'Show conversations' : 'Hide conversations'} onClick={() => toggleProject(key)}>
               <ChevronRight size={12} aria-hidden="true" className={`fold-chevron${folded ? '' : ' open'}`} />
-              {/* A project with a conversation at work says so on its icon (owner, 29 November 2026). */}
-              <span className={`project-icon-wrap${nodes.some((node) => ['working', 'starting', 'cancelling'].includes(String(node.session.state))) ? ' working' : ''}`} title={nodes.some((node) => ['working', 'starting', 'cancelling'].includes(String(node.session.state))) ? 'A conversation here is working' : undefined}><ProjectIcon project={project} size={13} /></span>
+              {/* A project with a conversation at work says so on its icon (owner, 29 November 2026), while its rows are folded away: open, each row says it itself. */}
+              <span className={`project-icon-wrap${folded && nodes.some((node) => ['working', 'starting', 'cancelling'].includes(String(node.session.state))) ? ' working' : ''}`} title={folded && nodes.some((node) => ['working', 'starting', 'cancelling'].includes(String(node.session.state))) ? 'A conversation here is working' : undefined}><ProjectIcon project={project} size={13} /></span>
               <span className="convo-project-name" title={project?.path ?? undefined}>{name}</span>
               {project && projectActions?.projectMute?.(project) && <BellOff size={12} className="convo-project-muted" aria-label={`Notifications muted ${describeMute(projectActions.projectMute(project)!)}`} role="img" />}
             </button>
@@ -305,13 +307,13 @@ export function ConversationsPanel({ agent, agents, projects = [], sessions, sel
               </span>
             </span>
           </h3>
-          <Collapse open={!folded}><ul role="tree" className="convo-list">{live.map((node) => renderNode(node, 0))}</ul>
+          <Collapse open={!folded}><ul className="convo-list">{live.map((node) => renderNode(node, 0))}</ul>
             {docked && live.length === 0 && settled.length > 0 && <p className="convo-empty convo-all-settled">Everything here is settled.</p>}
             {!docked && settled.length > 0 && <div className="convo-settled">
               <button type="button" className="convo-settled-head" aria-expanded={settledShown} onClick={() => setSettledOpen((current) => { const next = new Set(current); if (settledShown) next.delete(key); else next.add(key); return next })}>
                 <ChevronRight size={12} aria-hidden="true" className={`fold-chevron${settledShown ? ' open' : ''}`} /><CheckCheck size={13} aria-hidden="true" /><span>Settled</span><span className="convo-settled-count">{settled.length}</span>
               </button>
-              <Collapse open={settledShown}><ul role="tree" className="convo-list convo-list-settled">{settled.map((node) => renderNode(node, 0))}</ul></Collapse>
+              <Collapse open={settledShown}><ul className="convo-list convo-list-settled">{settled.map((node) => renderNode(node, 0))}</ul></Collapse>
             </div>}</Collapse>
         </section>
       })}
@@ -323,7 +325,7 @@ export function ConversationsPanel({ agent, agents, projects = [], sessions, sel
       </button>
       <Collapse open={shelfVisible}>
         <label className="pro-shelf-search"><Search size={13} aria-hidden="true" /><input type="search" value={shelfQuery} onChange={(event) => setShelfQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape' && shelfQuery) { event.stopPropagation(); setShelfQuery('') } }} placeholder="Search settled conversations" aria-label="Search settled conversations" spellCheck={false} /></label>
-        <ul role="tree" className="convo-list pro-list-settled">{shelfShown.map(({ node, project, name }) => renderNode(node, 0, name, project))}</ul>
+        <ul className="convo-list pro-list-settled">{shelfShown.map(({ node, project, name }) => renderNode(node, 0, name, project))}</ul>
         {shelfShown.length === 0 && <p className="pro-empty">No settled conversation matches “{shelfQuery.trim()}”.</p>}
       </Collapse>
     </div>}

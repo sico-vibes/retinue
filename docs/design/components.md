@@ -2,7 +2,7 @@
 
 > **What this is:** The parts every screen is built from, and when to use each one. Look at them live in the inspector, under Design system.
 > **Status:** current
-> **Last updated:** 2026-11-01
+> **Last updated:** 2026-12-22
 
 The rules behind these are in [design-system.md](design-system.md). Haze and Stone share every part: a part reads tokens, so a change in one look reaches the other.
 
@@ -25,7 +25,7 @@ The rules behind these are in [design-system.md](design-system.md). Haze and Sto
 
 ## Haze's controls
 
-Small squared corners (6 or 7 px), hairline borders and a flat selected state, after MonoCode. Toggles are pills with a white knob. Stone keeps its own rounder controls, so all of this is scoped to Haze in `themes/haze.css`.
+Hairline borders and a flat selected state, after MonoCode. Corner size follows Settings > Appearance > Corners. Toggles are pills with a white knob. These rules are scoped to Haze in `themes/haze.css` and its companion files.
 
 ## Focus
 
@@ -36,7 +36,7 @@ Small squared corners (6 or 7 px), hairline borders and a flat selected state, a
 ## Selection and status
 
 - **Selected is a flat tint** (`--surface-selected`). No side ribbon, no gradient, no coloured outline.
-- **A bot's state is one word at the end of its row:** Working, Needs you, Failed. Amber and red are for the last two.
+- **An employee's state is one word at the end of its row:** Working, Needs you, Failed. Amber and red are for the last two.
 - **Amber and red colour a word or an icon, never a box.** An approval or a plan is a neutral card.
 - **The accent colours the primary action, switches, focus and the Haze background.** Nothing else.
 - **A task's state is a dot and a word.** The chip's border never changes colour.
@@ -54,7 +54,7 @@ Small squared corners (6 or 7 px), hairline borders and a flat selected state, a
 | `icon-button` | A universal icon, always with a label for screen readers and a tooltip |
 | `toggle` | On or off, applied at once |
 | `Select` | One of more than three choices |
-| `SegmentedControl`, `.analytics-switch` | One of two or three choices, all worth seeing |
+| `SegmentedControl`, `RowSegments` | One of two or three choices, all worth seeing |
 | `.blob-tabs` | Views of the same subject, and pages inside a Settings tab |
 | `HelpTip` | The explanation behind a label. One short sentence |
 
@@ -71,7 +71,7 @@ Small squared corners (6 or 7 px), hairline borders and a flat selected state, a
 
 ## Settings
 
-- **Tabs:** ten, in four groups. Each setting has one home. A tab with several pages shows them as `.blob-tabs` under its title.
+- **Tabs:** grouped as listed in [design-system.md](design-system.md#layout). Each setting has one home. A tab with several pages shows them as `.blob-tabs` under its title.
 - **Rows:** a label, a control, and a `HelpTip` only if the label isn't enough. Hide a row when it can't change anything (a volume with sounds off).
 - **Adding a setting:** add the row, then its entry in `settingsIndex.ts`. Its `group` must match the `SettingsGroup` title.
 
@@ -86,7 +86,7 @@ One set of parts, in `QuotaBar.tsx`, on both surfaces (the sidebar's usage line 
 | `ProviderLimits` | A coding agent's name and its rows, or the reason it has none, with **Turn on** when reading is the only thing missing |
 | `UsagePanel` | The quick look, from the sidebar's usage line |
 
-The usage bar is the sidebar line (`SidebarUsage.tsx`): Settings > Experimental > Usage bar shows or hides it, and it is on unless turned off. There is no bottom status bar (removed 29 November 2026).
+The usage bar is the sidebar line (`SidebarUsage.tsx`): Settings > General > Usage > Usage bar shows or hides it, and it is on unless turned off. There is no bottom status bar (removed 29 November 2026).
 
 ## Charts
 

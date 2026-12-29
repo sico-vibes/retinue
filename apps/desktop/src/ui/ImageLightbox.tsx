@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Minus, Plus, RotateCcw, X } from 'lucide-react'
+import { useDialogAccessibility } from './dialogFocus'
 import './imageLightbox.css'
 
 const MIN = 1
@@ -11,7 +12,7 @@ const MAX = 8
 const clamp = (value: number) => Math.min(MAX, Math.max(MIN, value))
 
 export function ImageLightbox({ src, name, onClose }: { src: string; name: string; onClose: () => void }) {
-  const closeRef = useRef<HTMLButtonElement>(null)
+  const { ref, close } = useDialogAccessibility(onClose)
   const stageRef = useRef<HTMLDivElement>(null)
   const [zoom, setZoom] = useState(1)
   const [offset, setOffset] = useState({ x: 0, y: 0 })
@@ -34,9 +35,8 @@ export function ImageLightbox({ src, name, onClose }: { src: string; name: strin
   const reset = useCallback(() => { setZoom(1); setOffset({ x: 0, y: 0 }) }, [])
 
   useEffect(() => {
-    requestAnimationFrame(() => closeRef.current?.focus())
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onClose() }
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close() }
       else if (event.key === '+' || event.key === '=') { event.preventDefault(); zoomTo(zoomRef.current * 1.25) }
       else if (event.key === '-' || event.key === '_') { event.preventDefault(); zoomTo(zoomRef.current / 1.25) }
       else if (event.key === '0') { event.preventDefault(); reset() }
@@ -45,7 +45,7 @@ export function ImageLightbox({ src, name, onClose }: { src: string; name: strin
     const previous = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     return () => { document.removeEventListener('keydown', onKeyDown, true); document.body.style.overflow = previous }
-  }, [onClose, reset, zoomTo])
+  }, [close, reset, zoomTo])
   const zoomRef = useRef(zoom)
   zoomRef.current = zoom
 
@@ -65,9 +65,9 @@ export function ImageLightbox({ src, name, onClose }: { src: string; name: strin
   const moved = useRef(false)
   const onPointerUp = () => { moved.current = drag.current?.moved ?? false; drag.current = null }
   // A plain click on the backdrop (not the image, not the end of a drag) closes.
-  const onBackdropClick = (event: { target: EventTarget; currentTarget: EventTarget }) => { if (event.target === event.currentTarget && !moved.current) onClose(); moved.current = false }
+  const onBackdropClick = (event: { target: EventTarget; currentTarget: EventTarget }) => { if (event.target === event.currentTarget && !moved.current) close(); moved.current = false }
 
-  return createPortal(<div className="image-lightbox message-image-viewer" role="dialog" aria-modal="true" aria-label={`${name}, enlarged`} onClick={onBackdropClick}>
+  return createPortal(<section ref={ref} tabIndex={-1} className="image-lightbox message-image-viewer" role="dialog" aria-modal="true" aria-label={`${name}, enlarged`} onClick={onBackdropClick}>
     <div ref={stageRef} className={`image-lightbox-stage${zoom > 1 ? ' zoomed' : ''}`} onClick={onBackdropClick} onWheel={onWheel} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => { drag.current = null }}>
       <img src={src} alt={name} draggable={false} style={{ transform: `translate(${offset.x}px, ${offset.y}px) scale(${zoom})` }} onDoubleClick={(event) => { if (zoom > 1) reset(); else zoomTo(2.5, { x: event.clientX, y: event.clientY }) }} />
     </div>
@@ -80,6 +80,6 @@ export function ImageLightbox({ src, name, onClose }: { src: string; name: strin
         <button type="button" aria-label="Fit to window" title="Fit (0)" disabled={zoom === 1} onClick={reset}><RotateCcw size={14} aria-hidden="true" /></button>
       </span>
     </div>
-    <button ref={closeRef} type="button" className="image-lightbox-close" aria-label="Close image" onClick={onClose}><X size={16} aria-hidden="true" /></button>
-  </div>, document.body)
+    <button data-dialog-initial-focus type="button" className="image-lightbox-close" aria-label="Close image" onClick={close}><X size={16} aria-hidden="true" /></button>
+  </section>, document.body)
 }

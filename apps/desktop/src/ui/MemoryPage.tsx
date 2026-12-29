@@ -2,7 +2,8 @@
 // daemon owns the store and the rules; this page lets the user review, edit and
 // remove notes, and write a few lines about themselves.
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { RowCopy } from './SettingsParts'
+import { RowSwitch, SettingsGroup, SettingsRow } from './SettingsParts'
+import { Button, LoadError, toast } from './parts'
 import { Check, Pencil, Plus, Trash2, Pin, Brain } from 'lucide-react'
 import type { Agent, MemoryRecord, Project } from '../types'
 import { isMemoryRecord } from '../types'
@@ -59,6 +60,8 @@ export function MemoryPage({ agents, projects, enabled, sharedWrites, about, con
   const [deleting, setDeleting] = useState<MemoryRecord | null>(null)
   const [aboutDraft, setAboutDraft] = useState(about)
   const [aboutSaving, setAboutSaving] = useState(false)
+  const [aboutProblem, setAboutProblem] = useState<string | null>(null)
+  const [loadFailed, setLoadFailed] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   useEffect(() => setAboutDraft(about), [about])
 
@@ -66,10 +69,10 @@ export function MemoryPage({ agents, projects, enabled, sharedWrites, about, con
     try {
       const result = await rpc<{ records?: unknown[] }>('memory.list', { limit: 200 })
       setRecords((Array.isArray(result.records) ? result.records : []).filter(isMemoryRecord))
-      setProblem(null)
+      setLoadFailed(null)
     } catch (reason) {
-      setRecords([])
-      setProblem(rpcFailure(reason).message)
+      setRecords((current) => current ?? [])
+      setLoadFailed(rpcFailure(reason).message)
     }
   }, [])
   useEffect(() => { if (connected) void load() }, [connected, load])
@@ -80,6 +83,10 @@ export function MemoryPage({ agents, projects, enabled, sharedWrites, about, con
     try { await work(); await load() } catch (reason) { setProblem(rpcFailure(reason).message) } finally { setBusy(false) }
   }
 
+  const saveAbout = async () => {
+    setAboutSaving(true); setAboutProblem(null)
+    try { await onAboutSave(aboutDraft.trim()); toast('About you saved') } catch (reason) { setAboutProblem(rpcFailure(reason).message) } finally { setAboutSaving(false) }
+  }
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase()
     return (records ?? []).filter((record) => !needle || `${record.title} ${record.body}`.toLowerCase().includes(needle))
@@ -99,52 +106,41 @@ export function MemoryPage({ agents, projects, enabled, sharedWrites, about, con
     </div>
     <div className="memory-actions">
       {!record.reviewed && <button type="button" className="primary-button small" disabled={busy} onClick={() => void run(() => rpc('memory.approve', { id: record.id }))}><Check size={13} aria-hidden="true" />Approve</button>}
-      <button type="button" className="queue-icon" aria-label={`Edit ${record.title}`} title="Edit" disabled={busy} onClick={() => setEditing(record)}><Pencil size={13} /></button>
-      <button type="button" className="queue-icon" aria-label={`Delete ${record.title}`} title="Delete" disabled={busy} onClick={() => setDeleting(record)}><Trash2 size={13} /></button>
+      <button type="button" className="queue-icon" aria-label={`Edit ${record.title}`} title="Edit" disabled={busy} onClick={() => setEditing(record)}><Pencil size={14} aria-hidden="true" /></button>
+      <button type="button" className="queue-icon" aria-label={`Delete ${record.title}`} title="Delete" disabled={busy} onClick={() => setDeleting(record)}><Trash2 size={14} aria-hidden="true" /></button>
     </div>
   </li>
 
   return <div className="memory-page">
     <p className="settings-intro">Short notes {nouns} recall later. Shared notes wait for your approval. Don’t keep passwords or keys here.</p>
-    <section className="settings-group memory-switches" aria-label="Memory">
-      <div className="settings-card">
-      <div className="settings-row">
-        <RowCopy label={`Let ${nouns} use memory`} hint={`Adds saved notes to what ${nouns} see and lets them save new ones.`} />
-        <span className="settings-row-control">
-          <button type="button" className={`toggle ${enabled ? 'on' : ''}`} role="switch" aria-label={`Let ${nouns} use memory`} aria-checked={enabled} disabled={!connected || busy} onClick={() => void run(() => onEnabledChange(!enabled))}><i /></button>
-        </span>
-      </div>
-      {enabled && <div className="settings-row">
-        <RowCopy label={`Let ${nouns} suggest shared notes`} hint={`${Nouns} may propose notes for a project or for everyone. Each one waits for your approval before anyone uses it.`} />
-        <span className="settings-row-control">
-          <button type="button" className={`toggle ${sharedWrites ? 'on' : ''}`} role="switch" aria-label={`Let ${nouns} suggest shared notes`} aria-checked={sharedWrites} disabled={!connected || busy} onClick={() => void run(() => onSharedWritesChange(!sharedWrites))}><i /></button>
-        </span>
-      </div>}
-      </div>
-    </section>
+    <SettingsGroup title="Memory" quiet>
+      <SettingsRow settingKey="experimental.memory" label={`Let ${nouns} use memory`} hint={`Adds saved notes to what ${nouns} see and lets them save new ones.`}><RowSwitch checked={enabled} disabled={!connected} onSave={onEnabledChange} /></SettingsRow>
+      {enabled && <SettingsRow settingKey="memory.sharedAgentWrites" label={`Let ${nouns} suggest shared notes`} hint={`${Nouns} may propose notes for a project or for everyone. Each one waits for your approval before anyone uses it.`}><RowSwitch checked={sharedWrites} disabled={!connected} onSave={onSharedWritesChange} /></SettingsRow>}
+    </SettingsGroup>
 
-    <section className="memory-about" aria-label="About you">
-      <label className="blob-field"><span>About you<small className={aboutOver ? 'over' : ''}>{aboutDraft.length} / {ABOUT_LIMIT} characters</small></span>
-        <textarea rows={4} value={aboutDraft} disabled={!connected} placeholder={`How you like to work, what you are building, anything every ${noun} should know.`} onChange={(event) => setAboutDraft(event.target.value)} />
-      </label>
-      <p className="memory-hint">Shared with every {noun}. New conversations use your updated text. Running Codex conversations keep the earlier version.</p>
-      <div className="memory-about-actions">
-        <button type="button" className="secondary-button small" disabled={!aboutDirty || aboutOver || aboutSaving || !connected} onClick={async () => {
-          setAboutSaving(true)
-          setProblem(null)
-          try { await onAboutSave(aboutDraft.trim()) } catch (reason) { setProblem(rpcFailure(reason).message) } finally { setAboutSaving(false) }
-        }}>{aboutSaving ? 'Saving…' : 'Save'}</button>
+    <SettingsGroup title="About you">
+      <div className="memory-about" data-setting="profile.about">
+        <label className="blob-field"><span className="sr-only">About you</span>
+          <textarea rows={4} aria-label="About you" value={aboutDraft} disabled={!connected} placeholder={`How you like to work, what you are building, anything every ${noun} should know.`} onChange={(event) => setAboutDraft(event.target.value)} />
+        </label>
+        <div className="memory-about-actions">
+          <p className="memory-hint">Every {noun} reads this. New conversations use the new text; running Codex ones keep the earlier version.</p>
+          <small className={aboutOver ? 'over' : ''}>{aboutDraft.length} / {ABOUT_LIMIT} characters</small>
+          <Button size="s" busy={aboutSaving} disabled={!aboutDirty || aboutOver || !connected} onClick={() => void saveAbout()}>Save</Button>
+        </div>
+        {aboutProblem && <p className="settings-row-problem" role="alert">{aboutProblem}</p>}
       </div>
-    </section>
+    </SettingsGroup>
 
     <section aria-label="Notes" className="memory-notes">
       <div className="memory-toolbar">
         <input className="memory-search" type="search" aria-label="Search notes" placeholder="Search notes" value={query} onChange={(event) => setQuery(event.target.value)} />
-        <button type="button" className="secondary-button small" disabled={!connected} onClick={() => setEditing('new')}><Plus size={13} aria-hidden="true" />Add note</button>
+        <Button icon={<Plus size={14} aria-hidden="true" />} disabled={!connected} onClick={() => setEditing('new')}>Add note</Button>
       </div>
-      {problem && <p className="memory-problem" role="alert">{problem}</p>}
+      {loadFailed !== null && <LoadError title="Your notes did not load" detail={`They are safe. ${loadFailed}`} onRetry={() => void load()} />}
+      {problem && <p className="settings-row-problem" role="alert">{problem}</p>}
       {records === null && <LoadingBlock label="Loading…" lines={3} />}
-      {records !== null && records.length === 0 && !problem && <EmptyState icon={Brain} title="No notes yet">Select Add note to save something your {nouns} can recall later.</EmptyState>}
+      {records !== null && records.length === 0 && loadFailed === null && <EmptyState icon={Brain} title="No notes yet">Select Add note to save something your {nouns} can recall later.</EmptyState>}
       {review.length > 0 && <>
         <h3 className="memory-heading">Needs your review <b>{review.length} {review.length === 1 ? 'note' : 'notes'}</b></h3>
         <ul className="memory-list">{review.map(row)}</ul>

@@ -1,7 +1,8 @@
 #![cfg(windows)]
 //! FIX39 P11 — the reliability suite through the real daemon path.
 //!
-//! Gated by `RETINUE_LIVE_TESTS=1`: it starts the real `retinued`, which
+//! Ignored unless asked for (`RETINUE_LIVE_TESTS=1 cargo test -- --ignored`):
+//! it starts the real `retinued`, which
 //! discovers the installed CLIs, and drives one session per provider over the
 //! loopback RPC API. Scenarios: start, turn, model report, a second turn in the
 //! same session, a permission-mode change, a steer or queue while a turn is
@@ -29,8 +30,10 @@ const TURN_TIMEOUT: Duration = Duration::from_secs(180);
 const PROMPT_ONE: &str = "Which model are you? Reply with the model id only.";
 const PROMPT_TWO: &str = "Reply with the single word: two.";
 
-fn live_enabled() -> bool {
-    std::env::var("RETINUE_LIVE_TESTS").as_deref() == Ok("1")
+/// Each live test spends a real turn, so `--ignored` alone is not enough. It
+/// fails without the variable instead of passing without having run.
+fn require_live() {
+    assert_eq!(std::env::var("RETINUE_LIVE_TESTS").as_deref(), Ok("1"), "set RETINUE_LIVE_TESTS=1 to run the live suite");
 }
 
 fn fixtures_dir() -> PathBuf {
@@ -523,11 +526,9 @@ async fn run_provider(db: &Path, project: &Path, provider: &str) -> Value {
 }
 
 #[tokio::test]
+#[ignore = "runs the real, signed-in CLI: RETINUE_LIVE_TESTS=1 cargo test -- --ignored"]
 async fn live_daemon_reliability_suite_records_a_sanitised_summary() {
-    if !live_enabled() {
-        eprintln!("skipping the live daemon suite: set RETINUE_LIVE_TESTS=1 to run it");
-        return;
-    }
+    require_live();
     let root = temp_dir("daemon");
     let db = root.join("retinue.db");
     let project = root.join("project");

@@ -1,20 +1,20 @@
 # Task board
 
 > **What this is:** how the task board works inside the daemon and the desktop: the RPCs, states, events, settings, storage tables, restart behaviour, the remote policy and the tests that pin them.
-> **Status:** current for `main` at 22 October 2026; phase 1 only (report-only). The RPC shapes were read from the handlers and the storage functions in this pass; the tests named below were not re-run here.
-> **Last updated:** 2026-10-22
+> **Status:** written for `main` on 22 October 2026 and corrected on 24 December 2026 to the names the app uses now (CEO, employees, Close as not done). Phase 1 only (report-only). The tests named below were not re-run.
+> **Last updated:** 2026-12-24
 
 ## Purpose
 
-The task board is a durable ledger of work the owner gives to bots. A task is a board record, not a conversation, so it survives restarts and can wait in a queue. Only the desktop owner may assign work. A Manager-created task is an unassigned draft that can never start, schedule or dispatch itself.
+The task board is a durable ledger of work the owner gives to employees. A task is a board record, not a conversation, so it survives restarts and can wait in a queue. Only the desktop owner may assign work. A CEO-created task is an unassigned draft that can never start, schedule or dispatch itself.
 
 ## How it works
 
-1. **Draft.** `task.create` stores a task with no assignee (state `unassigned`). The Manager's `create_task` tool does the same and ignores any assignee or schedule field (`crates/retinue-daemon/src/tasks.rs`, `manager_create`); it may attach images the owner sent in the same conversation with `images` (1-based numbers or `all`).
+1. **Draft.** `task.create` stores a task with no assignee (state `unassigned`). The CEO's `create_task` tool does the same and ignores any assignee or schedule field (`crates/retinue-daemon/src/tasks.rs`, `manager_create`); it may attach images the owner sent in the same conversation with `images` (1-based numbers or `all`).
 
 FIX43 added three things to a draft. **Images:** `task.create` and `task.update` take `attachments` (staged files to adopt, or `{id}` to keep one); the daemon checks each like a chat attachment, copies it into `<data>/task-images/`, lists it in `images`, serves a thumbnail through `task.image` and hands the files to the provider as image attachments when the task runs. **Schedules:** `schedule` (`once` or `cron`, parsed by the automation parser in `retinue_storage::cron`) with `scheduleAgentId`; the 10-second sweep fires due tasks (`tasks::sweep`, `fire_schedule`): a one-time task starts itself, a repeating task starts a copy under it, an occurrence more than 300 seconds late or due while `task.globalPaused` is on is skipped, and one due while the previous copy is queued or running is skipped. Such a run is unattended (`link.unattended`, `is_unattended` in `main.rs`): permission mode `auto`, never bypass, unclassified permissions denied, questions dismissed, no `ask_user`. **Time limit:** every run is closed as `failed` with `timeout` after `maxRuntimeSecs` (`tasks::watchdog_at`).
-2. **Dispatch.** `task.dispatch` claims the task, creates its attempt run and places it in the bot's queue in one storage transaction, before any provider session exists. If the bot is free and a slot is open, the run starts: a lazy session is created on the bot's workspace, bound to the run, and the task prompt is delivered. Otherwise the run stays `queued` with a reason.
-3. **Queue.** The queue reasons are `global_pause`, `bot_busy` and `global_limit`. Queued work starts when the bot and a slot are free. The queue advances after each turn, on the shared scheduler tick (`tasks::sweep`, called from `crates/retinue-daemon/src/automations.rs`), and at startup (`tasks::startup`).
+2. **Dispatch.** `task.dispatch` claims the task, creates its attempt run and places it in the employee's queue in one storage transaction, before any provider session exists. If the employee is free and a slot is open, the run starts: a lazy session is created on the employee's workspace, bound to the run, and the task prompt is delivered. Otherwise the run stays `queued` with a reason.
+3. **Queue.** The queue reasons are `global_pause`, `bot_busy` and `global_limit`. Queued work starts when the employee and a slot are free. The queue advances after each turn, on the shared scheduler tick (`tasks::sweep`, called from `crates/retinue-daemon/src/automations.rs`), and at startup (`tasks::startup`).
 4. **Turn end.** A provider turn that completes moves the run and task to `awaiting_review`, with evidence that the turn ended. A turn that is cancelled becomes `cancelled`. Any other end becomes `failed` with `provider_error`. A completed turn is never treated as done.
 5. **Review.** Only the owner's `task.review` closes a task. `done` moves the task to `done`; `needs_changes` returns it to `awaiting_review` (the desktop does not send this decision); `not_done` moves it to `failed`. The evidence text is required and limited to 1,200 characters.
 6. **Stop.** `task.stop` records a cancellation request on the running or needs-you run and asks the session to cancel. The cancellation is kept even if the turn is already gone.
@@ -50,7 +50,7 @@ The desktop listens for these events and refreshes the board (`apps/desktop/src/
 - `task.concurrency.max`: integer 1 to 3, default 1. The default is not stored. The daemon reads it clamped to 1 to 3 (`tasks.rs`) and `settings.set` checks it (`crates/retinue-daemon/src/main.rs`).
 - `task.globalPaused`: JSON boolean. While `true`, no queued task starts; dispatch records the reason `global_pause`.
 
-The global concurrency limit `concurrency.botsAtOnce` also applies to tasks. Neither task setting has a control in the desktop Settings page as of this pass (`apps/desktop/src/ui` has no reference to them outside tests).
+The global concurrency limit `concurrency.botsAtOnce` also applies to tasks. Neither task setting has a control in the desktop Settings page as of 22 October 2026 (`apps/desktop/src/ui` has no reference to them outside tests).
 
 ## Storage
 
@@ -85,12 +85,12 @@ These tests are what the code carries. Their results were not re-run for this do
 
 - `crates/retinue-daemon/src/tasks.rs`: RPC handlers, dispatch, queue, turn-end and restart hooks, the event projections.
 - `crates/retinue-storage/src/lib.rs`: `ensure_tasks_schema` and the `task_*` functions.
-- `crates/retinue-daemon/src/team.rs`: the Manager's `create_task` tool.
-- `apps/desktop/src/ui/TasksView.tsx`, `DelegateBoard.tsx`, `TaskTree.tsx`, `TaskTimeline.tsx`, `taskModel.ts`, `useTasks.ts`: the board.
+- `crates/retinue-daemon/src/team.rs`: the CEO's `create_task` tool.
+- `apps/desktop/src/ui/TasksView.tsx`, `DelegateBoard.tsx`, `TaskTimeline.tsx`, `taskModel.ts`, `useTasks.ts`: the board.
 
 ## Gotchas
 
-- The desktop never sends `needs_changes`, so the review step offers only Mark done and Not done.
+- The desktop never sends `needs_changes`, so the review step offers only Mark done and Close as not done.
 - The dialog limits the brief to 8,000 characters; the daemon limit is 12,000.
 - `task.update` changes unassigned drafts only. The desktop has no edit control for a draft yet.
 - Nothing in the desktop sets a parent task, so the tree shows standalone tasks until a parent is set through the daemon.

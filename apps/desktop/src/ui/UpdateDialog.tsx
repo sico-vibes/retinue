@@ -3,12 +3,14 @@
 // installer runs without a window (quiet mode, docs/research/updater-installer-2026-12),
 // so this dialog is the only thing the owner sees before Retinue reopens on its own.
 import { useEffect, useRef, useState } from 'react'
-import { RotateCw } from 'lucide-react'
+import { Check, Download, RotateCw } from 'lucide-react'
 import {
-  UPDATE_DIALOG_REOPEN_LINE, describeUpdateProgress, displayUpdateFailure, installImpactCopy,
+  BADGE_INSTALL_LABEL, INSTALLED_REOPEN_MESSAGE, UPDATE_DIALOG_QUIT_LINE, UPDATE_DIALOG_REOPEN_LINE, describeUpdateProgress, displayUpdateFailure, installImpactCopy,
   type UpdatePhaseState, type UpdateProgress,
 } from '../updatesContract'
+import { usePlatform } from '../transport/platform'
 import { useDialogAccessibility } from './dialogFocus'
+import { updateReopens } from './platformCopy'
 import { UpdateBar } from './updatePhase'
 
 type DialogBridge = {
@@ -20,7 +22,7 @@ async function bridge(): Promise<DialogBridge> {
   try { return (await import('../tauri')) as DialogBridge } catch { return {} }
 }
 
-export type UpdateDialogStage = 'confirm' | 'updating' | 'failed'
+export type UpdateDialogStage = 'confirm' | 'updating' | 'installed' | 'failed'
 
 /** What the updating view says: the download with its percent, then installing. */
 export function updatingLine(progress: UpdateProgress | null, version: string | null): { text: string; percent: number | null } {
@@ -50,6 +52,7 @@ export function UpdateDialog({ version, affected, start, onClose, initialStage =
   const [progress, setProgress] = useState<UpdateProgress | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const sent = useRef(false)
+  const reopens = updateReopens(usePlatform().os)
   // Escape and the backdrop close only while nothing is running.
   const { ref, close } = useDialogAccessibility(onClose, () => stage !== 'updating')
 
@@ -78,7 +81,8 @@ export function UpdateDialog({ version, affected, start, onClose, initialStage =
     setStage('updating')
     try {
       await start()
-      // macOS and Linux return here; the shell restarts the app itself.
+      // Linux returns here with the new file in place and this version still running.
+      if (!reopens) { setStage('installed'); return }
       setProgress((current) => ({ phase: 'installing', downloadedBytes: current?.downloadedBytes ?? 0, totalBytes: current?.totalBytes ?? null }))
     } catch (reason) {
       sent.current = false
@@ -92,14 +96,14 @@ export function UpdateDialog({ version, affected, start, onClose, initialStage =
   return <div className="sheet-backdrop update-confirm-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && stage !== 'updating') close() }}>
     <section ref={ref} className="blob-dialog update-dialog" role="dialog" aria-modal="true" aria-labelledby="update-dialog-title" aria-describedby="update-dialog-body" tabIndex={-1} data-update-confirm data-update-dialog={stage}>
       {stage === 'confirm' && <>
-        <h2 id="update-dialog-title">Restart to update?</h2>
+        <h2 id="update-dialog-title">{reopens ? 'Restart to update?' : 'Install the update?'}</h2>
         <div id="update-dialog-body" className="update-dialog-body">
-          <p>{version ? `Retinue ${version} is ready.` : 'An update is ready.'} {UPDATE_DIALOG_REOPEN_LINE}</p>
-          {affected > 0 && <p className="update-dialog-impact" data-update-impact>{installImpactCopy(affected)}</p>}
+          <p>{version ? `Retinue ${version} is ready.` : 'An update is ready.'} {reopens ? UPDATE_DIALOG_REOPEN_LINE : UPDATE_DIALOG_QUIT_LINE}</p>
+          {reopens && affected > 0 && <p className="update-dialog-impact" data-update-impact>{installImpactCopy(affected)}</p>}
         </div>
         <div className="blob-dialog-actions">
           <button type="button" className="secondary-button" data-dialog-initial-focus onClick={close}>Cancel</button>
-          <button type="button" className="primary-button" data-update-dialog-confirm onClick={() => void confirm()}><RotateCw size={14} aria-hidden="true" />Restart to update</button>
+          <button type="button" className="primary-button" data-update-dialog-confirm onClick={() => void confirm()}>{reopens ? <><RotateCw size={14} aria-hidden="true" />Restart to update</> : <><Download size={14} aria-hidden="true" />{BADGE_INSTALL_LABEL}</>}</button>
         </div>
       </>}
       {stage === 'updating' && <>
@@ -107,8 +111,13 @@ export function UpdateDialog({ version, affected, start, onClose, initialStage =
         <div id="update-dialog-body" className="update-dialog-body" role="status" aria-live="polite">
           <span className="update-dialog-step"><span>{line.text}</span>{line.percent != null && <span className="update-dialog-percent">{line.percent}%</span>}</span>
           <UpdateBar percent={line.percent} className="update-dialog-bar" />
-          <small>{UPDATE_DIALOG_REOPEN_LINE}</small>
+          <small>{reopens ? UPDATE_DIALOG_REOPEN_LINE : UPDATE_DIALOG_QUIT_LINE}</small>
         </div>
+      </>}
+      {stage === 'installed' && <>
+        <h2 id="update-dialog-title"><Check size={16} aria-hidden="true" />{version ? `Retinue ${version}` : 'Update'}</h2>
+        <div id="update-dialog-body" className="update-dialog-body"><p role="status">{INSTALLED_REOPEN_MESSAGE}</p></div>
+        <div className="blob-dialog-actions"><button type="button" className="primary-button" data-dialog-initial-focus onClick={close}>Close</button></div>
       </>}
       {stage === 'failed' && <>
         <h2 id="update-dialog-title">The update did not start</h2>

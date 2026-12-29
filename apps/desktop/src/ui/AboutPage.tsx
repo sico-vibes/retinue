@@ -1,12 +1,13 @@
 // Settings › About (owner, 22 November 2026: the Zephium-style redesign asked for an About page like theirs).
 // A hero with Retinue's own tile and name, the running version, a row of link tiles to real places, then the
 // software pages this window already has. Nothing here is fetched or guessed: the version comes from the build.
-import { ArrowUpRight, Bug, FileText, Github, HeartPulse, RefreshCw, Scale, ArchiveRestore } from 'lucide-react'
+import { ArrowUpRight, Bug, FileText, Github, Scale } from 'lucide-react'
 import type { ComponentType } from 'react'
 import retinueTileDark from '../assets/brand/retinue-tile-dark.png'
 import retinueTileLight from '../assets/brand/retinue-tile-light.png'
 import { appVersion } from '../appRelease'
 import { openSafeLink } from './openSafeLink'
+import { Button } from './parts'
 import { SettingsGroup, SettingsRow } from './SettingsParts'
 
 const REPO = 'https://github.com/sico-vibes/retinue'
@@ -20,7 +21,7 @@ export const ABOUT_LINKS: Array<{ label: string; url: string; Icon: ComponentTyp
 
 export function AboutPage({ onOpenPage, canUpdate }: { onOpenPage: (page: 'Updates' | 'Health' | 'Backup') => void; canUpdate: boolean }) {
   return <div className="about-page">
-    <section className="about-hero" aria-label="Retinue">
+    <section className="about-hero" aria-label="Retinue" data-setting="about">
       <span className="about-tile" aria-hidden="true">
         <img className="theme-on-dark" src={retinueTileDark} alt="" />
         <img className="theme-on-light" src={retinueTileLight} alt="" />
@@ -37,16 +38,16 @@ export function AboutPage({ onOpenPage, canUpdate }: { onOpenPage: (page: 'Updat
     </section>
     <SettingsGroup title="Software">
       {canUpdate && <SettingsRow label="Updates" hint="Check for a new version and choose how Retinue updates itself.">
-        <button type="button" className="secondary-button small" onClick={() => onOpenPage('Updates')}><RefreshCw size={13} aria-hidden="true" />Open</button>
+        <Button size="s" onClick={() => onOpenPage('Updates')}>Open</Button>
       </SettingsRow>}
       <SettingsRow label="Health check" hint="Checks the Retinue service, your coding agents and this computer, and builds a diagnostics file for a bug report.">
-        <button type="button" className="secondary-button small" onClick={() => onOpenPage('Health')}><HeartPulse size={13} aria-hidden="true" />Open</button>
+        <Button size="s" onClick={() => onOpenPage('Health')}>Open</Button>
       </SettingsRow>
       <SettingsRow label="Backup" hint="Save your employees, projects and settings to a file, or restore them from one.">
-        <button type="button" className="secondary-button small" onClick={() => onOpenPage('Backup')}><ArchiveRestore size={13} aria-hidden="true" />Open</button>
+        <Button size="s" onClick={() => onOpenPage('Backup')}>Open</Button>
       </SettingsRow>
       <SettingsRow label="Source code" hint="Read the code, follow the work and suggest changes on GitHub.">
-        <button type="button" className="secondary-button small" onClick={() => void openSafeLink(REPO)}>GitHub<ArrowUpRight size={13} aria-hidden="true" /></button>
+        <Button size="s" icon={<ArrowUpRight size={14} aria-hidden="true" />} onClick={() => void openSafeLink(REPO)}>GitHub</Button>
       </SettingsRow>
     </SettingsGroup>
   </div>

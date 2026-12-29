@@ -1,13 +1,13 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import type { Agent, Runtime, Session } from '../types'
+import type { Agent, PermissionRequest, Runtime, Session } from '../types'
 import { blobState } from './CompanionTeam'
 import { StatusDot } from './StatusDot'
 import { useEntityNoun } from './vocabulary'
 import './companionAttention.css'
 
 /** Bots that are waiting for the person, in the order the sidebar lists them. */
-export function waitingAgentsOf(agents: readonly Agent[], sessions: readonly Session[], runtimes: readonly Runtime[], connected: boolean): Agent[] {
-  return agents.filter((agent) => !agent.archived && agent.hidden !== true && blobState(agent, sessions, runtimes, connected) === 'waiting')
+export function waitingAgentsOf(agents: readonly Agent[], sessions: readonly Session[], runtimes: readonly Runtime[], connected: boolean, permissions: readonly PermissionRequest[] = []): Agent[] {
+  return agents.filter((agent) => !agent.archived && agent.hidden !== true && blobState(agent, sessions, runtimes, connected, permissions) === 'waiting')
 }
 
 /** The waiting bot after `focusedId`, wrapping around; the first one when the focused bot is not waiting. */

@@ -1,13 +1,15 @@
 // Preview-only groups (14 December 2026). It mimics the daemon's `group.*` contract (docs/ipc-contract.md, Groups) with
 // in-memory data; it is not evidence of daemon behaviour. A woken member "works" for a few seconds, then its reply lands.
-// Flags: `?groups=none` starts with no group, `?group-no-lead` seeds a group without a lead.
-import { audienceFor, type GroupMember, type GroupMessage, type GroupSummary } from '../ui/groups/groupTypes'
+// Flags: `?groups=none` starts with no group, `?group-no-lead` seeds a group without a lead, `?group-busy` holds one in the
+// middle of its work: seen, waiting, working and a reaction, with replies that came while the window was closed.
+import { audienceFor, type GroupMember, type GroupMessage, type GroupReceipt, type GroupSummary } from '../ui/groups/groupTypes'
+import { markRead } from '../ui/groups/groupRead'
 
 type Notify = (type: string, payload: Record<string, unknown>) => void
 type Fail = (code: string, message: string) => Error
 type AgentLike = { id: string; name: string; description?: string; archived?: boolean }
 type ProjectLike = { id: string; name: string; path?: string | null }
-type Context = { agents: () => AgentLike[]; projects: () => ProjectLike[]; sessionOf: (agentId: string) => string | null }
+type Context = { agents: () => AgentLike[]; projects: () => ProjectLike[]; sessionOf: (agentId: string) => string | null; turn?: (agentId: string, id: string, state: 'working' | 'completed') => void }
 
 const flags = new URLSearchParams(typeof location === 'undefined' ? '' : location.search)
 const groups: GroupSummary[] = []
@@ -29,6 +31,19 @@ function post(groupId: string, message: Omit<GroupMessage, 'seq' | 'id' | 'group
   threads.get(groupId)!.push(entry)
   notify?.('group.message', { groupId, messageId: entry.id, authorKind: entry.authorKind, agentId: entry.agentId ?? null, createdAt: entry.createdAt })
   return entry
+}
+
+/** Where a member stands with a message, stored and told to the window as the daemon does. */
+function receipt(groupId: string, message: GroupMessage, agentId: string, state: GroupReceipt['state'], notify?: Notify, turnId: string | null = null) {
+  const before = message.receipts?.find((item) => item.agentId === agentId)
+  const next: GroupReceipt = { messageId: message.id, agentId, state, turnId: turnId ?? before?.turnId ?? null, seenAt: before?.seenAt ?? (state === 'queued' ? null : iso()) }
+  message.receipts = [...(message.receipts ?? []).filter((item) => item !== before), next]
+  notify?.('group.receipt', { groupId, ...next })
+}
+function reaction(groupId: string, message: GroupMessage, agentId: string | null, emoji: string, on: boolean, notify?: Notify) {
+  const entry = { authorKind: agentId ? 'agent' as const : 'owner' as const, agentId, emoji }
+  message.reactions = [...(message.reactions ?? []).filter((item) => !(item.agentId === agentId && item.emoji === emoji)), ...(on ? [entry] : [])]
+  notify?.('group.reaction', { groupId, messageId: message.id, ...entry, on })
 }
 
 function make(context: Context, name: string, project: ProjectLike, memberIds: string[], leadId: string | null, minutesAgo = 0): GroupSummary {
@@ -57,6 +72,24 @@ function seed(context: Context) {
   post(design.id, { authorKind: 'owner', text: 'The conversation list feels crowded. What would you change first?', createdAt: iso(60) })
   if (lead) post(design.id, { authorKind: 'agent', agentId: lead, agentName: design.members[0]!.name, text: REPLIES[0]!, memberSessionId: context.sessionOf(lead), createdAt: iso(59) })
   if (flags.has('group-failed') && members[1]) post(design.id, { authorKind: 'system', text: `${design.members[1]!.name}'s turn failed: The provider stopped making progress before the turn completed.`, memberSessionId: context.sessionOf(members[1]), turnId: 'turn-failed', createdAt: iso(58) })
+  if (flags.has('group-busy') && members.length > 3) {
+    const [first, second, third, fourth] = members as [string, string, string, string]
+    const say = (agentId: string, text: string, turnId: string, minutesAgo: number) => post(design.id, { authorKind: 'agent', agentId, agentName: design.members.find((member) => member.agentId === agentId)!.name, text, memberSessionId: context.sessionOf(agentId), turnId, createdAt: iso(minutesAgo) })
+    const asked = post(design.id, { authorKind: 'owner', text: '@everyone I like the row height idea. Anything that blocks it?', createdAt: iso(42) })
+    say(second, REPLIES[2]!, 'busy-1', 40)
+    say(third, REPLIES[3]!, 'busy-2', 39)
+    say(third, 'I can measure the longest name we have today before you decide.', 'busy-3', 38)
+    receipt(design.id, asked, first, 'passed'); receipt(design.id, asked, second, 'replied', undefined, 'busy-1'); receipt(design.id, asked, third, 'replied', undefined, 'busy-2'); receipt(design.id, asked, fourth, 'passed')
+    reaction(design.id, asked, fourth, '👍', true); reaction(design.id, asked, first, '👍', true)
+    const next = post(design.id, { authorKind: 'owner', text: '@everyone Go ahead. Draft it, check the narrow window, and tell me what the tests say.', createdAt: iso(2) })
+    markRead(design.id, iso(41))
+    const live = states.get(design.id)!
+    members.forEach((agentId, index) => {
+      const waiting = index === 3
+      live.set(agentId, { state: waiting ? 'queued' : index === 2 ? 'limited' : 'working', conversationId: context.sessionOf(agentId) })
+      receipt(design.id, next, agentId, waiting ? 'queued' : 'working', undefined, waiting ? null : `busy-now-${index}`)
+    })
+  }
   make(context, 'Release', project, members.slice(-2), members.at(-1)!, 300)
 }
 
@@ -69,7 +102,7 @@ export function handleFixtureGroupRpc(method: string, params: Record<string, unk
   const open = () => { const group = need(); if (group.archived) throw fail('conflict', 'This group is archived.'); return group }
   const changed = (group: GroupSummary, action: string) => notify('group.changed', { groupId: group.id, action })
   switch (method) {
-    case 'group.list': return { groups: groups.filter((group) => params.includeArchived === true || !group.archived).map(summary) }
+    case 'group.list': return { groups: groups.filter((group) => params.includeArchived === true || !group.archived).map((group) => ({ ...detail(group), lastReplyAt: [...(threads.get(group.id) ?? [])].reverse().find((message) => message.authorKind === 'agent')?.createdAt ?? null })) }
     case 'group.get': return { group: detail(need()) }
     case 'group.messages': {
       const thread = threads.get(need().id) ?? []
@@ -113,16 +146,32 @@ export function handleFixtureGroupRpc(method: string, params: Record<string, unk
         const queued = index >= 4
         live.set(agentId, { state: queued ? 'queued' : 'working', conversationId })
         const start = queued ? 3200 : 0
-        window.setTimeout(() => { live.set(agentId, { state: 'working', conversationId }); changed(group, 'memberAdded') }, start)
+        const turnId = `gt-${message.id}-${index}`
+        const step = (id: string, state: string, title: string, purpose: string) => { if (conversationId) notify('tool.changed', { sessionId: conversationId, tool: { id: `${turnId}-${id}`, turnId, title, state, detail: { kind: 'execute', command: title, purpose } } }) }
+        receipt(group.id, message, agentId, 'queued', notify)
+        window.setTimeout(() => { live.set(agentId, { state: 'working', conversationId }); context.turn?.(agentId, turnId, 'working'); receipt(group.id, message, agentId, 'working', notify, turnId); step('1', 'running', 'rg ConversationRow', 'Read the conversation list') }, start + 120)
+        window.setTimeout(() => { step('1', 'completed', 'rg ConversationRow', 'Read the conversation list'); step('2', 'running', 'npx vitest run', 'Run the list tests') }, start + 1200 + index * 300)
         window.setTimeout(() => {
+          step('2', 'completed', 'npx vitest run', 'Run the list tests')
           live.set(agentId, { state: 'idle', conversationId })
+          context.turn?.(agentId, turnId, 'completed')
           if (group.archived) return
-          if (audience.kind === 'everyone' && index === audience.ids.length - 1 && audience.ids.length > 2) { changed(group, 'memberAdded'); return } // the last one has nothing to add: `(pass)`
-          post(group.id, { authorKind: 'agent', agentId, agentName: member.name, text: REPLIES[(index + 1) % REPLIES.length]!, memberSessionId: conversationId }, notify)
+          const passes = audience.kind === 'everyone' && index === audience.ids.length - 1 && audience.ids.length > 2
+          if (passes && index % 2 === 1) reaction(group.id, message, agentId, '👍', true, notify)
+          receipt(group.id, message, agentId, passes ? 'passed' : 'replied', notify, turnId)
+          if (passes) return // the last one has nothing to add: `(pass)`, or only a reaction
+          post(group.id, { authorKind: 'agent', agentId, agentName: member.name, text: REPLIES[(index + 1) % REPLIES.length]!, memberSessionId: conversationId, turnId }, notify)
         }, start + 2200 + index * 700)
         return { agentId, name: member.name, conversationId, state: queued ? 'queued' : 'started', error: null }
       })
       return { message, systemMessages, woken }
+    }
+    case 'group.reaction.set': {
+      const group = open()
+      const message = threads.get(group.id)!.find((item) => item.id === params.messageId)
+      if (!message || message.authorKind === 'system') throw fail('invalid_argument', 'That reaction cannot be added to this message.')
+      reaction(group.id, message, null, String(params.emoji), params.on === true, notify)
+      return { messageId: message.id, emoji: params.emoji, on: params.on === true }
     }
     case 'group.members.add': {
       const group = open()

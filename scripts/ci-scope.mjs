@@ -60,8 +60,8 @@ const RULES = [
   ['docs', /^docs\//, 'the documentation'],
   ['docs', /^[^/]+\.md$/, 'a document at the repository root'],
   ['docs', /^\.claude\//, 'the skill'],
-  // No gate covers the website apps; the library check is the one that runs.
-  ['docs', /^apps\/(?:site|website)\//, 'a website app'],
+  // No gate covers the website; the library check is the one that runs.
+  ['docs', /^apps\/site\//, 'the website'],
 ]
 
 /**

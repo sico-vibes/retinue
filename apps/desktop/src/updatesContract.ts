@@ -40,7 +40,8 @@ export interface UpdatePreferences {
   autoCheck?: boolean
 }
 
-export type UpdatePhase = 'idle' | 'checking' | 'downloading' | 'ready' | 'installing' | 'error'
+/** `installed`: the new version is in place and the owner has to reopen Retinue (Linux, 26 December 2026). */
+export type UpdatePhase = 'idle' | 'checking' | 'downloading' | 'ready' | 'installing' | 'installed' | 'error'
 
 /** The background updater phase pushed by native on the `updates-state` event. */
 export interface UpdatePhaseState {
@@ -80,8 +81,10 @@ export const UP_TO_DATE_MESSAGE = 'Retinue is up to date.'
 export const INSTALLING_RESTART_MESSAGE = 'Updating. Retinue will reopen.'
 /** The update dialog's promise (owner, 3 December 2026): the installer runs with no window. */
 export const UPDATE_DIALOG_REOPEN_LINE = 'Retinue closes for a few seconds and reopens on its own.'
-/** After a quiet update, at the next start (the shell's update marker). */
-export const updatedToMessage = (version: string) => `Updated to ${version}.`
+/** Where the installer cannot reopen Retinue (owner, 26 December 2026: say it as it is). */
+export const INSTALLED_REOPEN_MESSAGE = 'Installed. Quit and open Retinue again.'
+export const UPDATE_DIALOG_QUIT_LINE = 'When it is installed, quit and open Retinue again.'
+export const BADGE_INSTALL_LABEL = 'Install update'
 export const UPDATE_INCOMPLETE_MESSAGE = 'The update did not finish. Retinue is unchanged.'
 export const CHECKING_UPDATES_MESSAGE = 'Checking for updates.'
 
@@ -90,12 +93,11 @@ export const BETA_CHANNEL_EXPLANATION = 'Includes pre-releases. Used by default 
 
 export const BADGE_DOWNLOADING_LABEL = 'Downloading update'
 export const BADGE_RESTART_LABEL = 'Restart to update'
-/** FIX39 P5 follow-up: the ready badge at narrow window widths, where the full sentence covered the conversation title. */
-export const BADGE_RESTART_SHORT_LABEL = 'Restart'
 export const BADGE_RESTARTING_LABEL = 'Restarting…'
-export const BADGE_FAILED_LABEL = UPDATE_FAILED_MESSAGE
 export const AUTO_DOWNLOAD_LABEL = 'Download updates automatically'
 export const AUTO_DOWNLOAD_HINT = 'Downloads new versions in the background. You still choose when to restart.'
+/** Where the app does not reopen itself (Linux). */
+export const AUTO_DOWNLOAD_QUIT_HINT = 'Downloads new versions in the background. You still choose when to install them.'
 
 const RUNNING_SESSION_STATES = new Set(['starting', 'working', 'cancelling', 'waiting_permission', 'waiting_user'])
 
@@ -200,7 +202,7 @@ export function parseUpdatePhaseState(value: unknown): UpdatePhaseState | null {
 }
 
 export function knownUpdatePhase(value: unknown): value is UpdatePhase {
-  return value === 'idle' || value === 'checking' || value === 'downloading' || value === 'ready' || value === 'installing' || value === 'error'
+  return value === 'idle' || value === 'checking' || value === 'downloading' || value === 'ready' || value === 'installing' || value === 'installed' || value === 'error'
 }
 
 export function describeUpdatePhase(state: UpdatePhaseState): { label: string; percent: number | null } {
@@ -211,6 +213,7 @@ export function describeUpdatePhase(state: UpdatePhaseState): { label: string; p
   if (state.phase === 'ready') return { label: state.version ? `Update ${state.version} is ready.` : 'Update ready.', percent: 100 }
   if (state.phase === 'error') return { label: UPDATE_FAILED_MESSAGE, percent: null }
   if (state.phase === 'installing') return { label: INSTALLING_RESTART_MESSAGE, percent }
+  if (state.phase === 'installed') return { label: INSTALLED_REOPEN_MESSAGE, percent: null }
   return { label: '', percent: null }
 }
 

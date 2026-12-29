@@ -70,6 +70,16 @@ describe('DiffBody', () => {
     expect(rows[1]!.querySelector('.added code')?.textContent).toBe('new line')
   })
 
+  it("leaves out git's own header but never a line of the change", async () => {
+    const text = ['diff --git a/a.sql b/a.sql', 'index 1..2 100644', '--- a/a.sql', '+++ b/a.sql', '@@ -1,2 +1,1 @@', '--- an old note', ' select 1'].join('\n')
+    await render(<div className="diff-content"><DiffBody content={text} mode="unified" path="a.sql" /></div>)
+    expect(host.textContent).not.toContain('diff --git')
+    expect(host.textContent).not.toContain('index 1..2')
+    expect(host.textContent).toContain('--- an old note')
+    await render(<div className="diff-content"><DiffBody content={'diff --git a/a b/b\nsimilarity index 100%\nrename from a\nrename to b'} mode="unified" /></div>)
+    expect(host.textContent).toContain('rename to b')
+  })
+
   it('offers comments only when it can take them', async () => {
     await render(<div className="diff-content"><DiffBody content={DIFF} mode="unified" path="a.ts" /></div>)
     expect(host.querySelector('.diff-comment-add')).toBeNull()
@@ -105,6 +115,22 @@ describe('ChangesView', () => {
   })
   const view = (send = vi.fn(async () => undefined)) => <ChangesView sessionId="s1" botName="Sona" onClose={vi.fn()} onSendComments={send} />
 
+  it('remembers which files were viewed when it is closed and opened, until a file changes', async () => {
+    const stamped = (stamp: string) => repository([{ ...file('src/a.ts'), stamp } as ReturnType<typeof file>, file('src/b.ts')])
+    answers({ 'session.repository': stamped('1') })
+    const own = <ChangesView sessionId="viewed" botName="Sona" onClose={vi.fn()} onSendComments={vi.fn()} />
+    const ticks = () => document.querySelectorAll('[data-viewed]').length
+    await render(own); await flush()
+    expect(document.querySelector('.changes-title')!.textContent).not.toContain('viewed')
+    await act(async () => { button('Viewed').click() })
+    expect(document.querySelector('.changes-title')!.textContent).toContain('1 of 2 viewed')
+    await render(<i />); await render(own); await flush()
+    expect(ticks()).toBe(1)
+    answers({ 'session.repository': stamped('2') })
+    await render(<i />); await render(own); await flush()
+    expect(ticks()).toBe(0)
+  })
+
   it('reads the whole diff of the first file by conversation and path', async () => {
     answers()
     await render(view())
@@ -114,12 +140,68 @@ describe('ChangesView', () => {
     expect(document.querySelector('.changes-diff .diff-line.added')?.textContent).toContain('new line')
   })
 
+  it('shows a changed picture before and after, and leaves other binary files as they were', async () => {
+    const picture = { ...repository(), files: [{ ...repository().files[0]!, repositoryPath: 'logo.png', path: '/p/logo.png' }] }
+    answers({ 'session.repository': picture, 'session.git.diff': { diff: null, truncated: false, binary: true }, 'session.git.image': { before: 'data:image/png;base64,AAAA', after: null } })
+    await render(view())
+    await flush()
+    expect(called('session.git.image')[0]).toEqual({ sessionId: 's1', repositoryPath: 'logo.png' })
+    expect(document.querySelector<HTMLImageElement>('.image-compare img')?.getAttribute('src')).toBe('data:image/png;base64,AAAA')
+    expect(document.querySelector('.image-compare')?.textContent).toContain('Deleted, or it can\'t be shown.')
+  })
+
   it("says git failed rather than claiming there's nothing to review", async () => {
     answers({ 'session.repository': { ...repository(), files: [], error: 'git is not installed or could not be started.' } })
     await render(view())
     await flush()
     expect(document.body.textContent).toContain('git is not installed')
-    expect(document.body.textContent).not.toContain('No changes against the last commit')
+    expect(document.body.textContent).not.toContain('Nothing changed since the last commit')
+  })
+
+  // 22 December 2026 (A-19): one state in the diff's place, never a banner with a spinner under it.
+  it('says once that the repository could not be read, and reads it again on request', async () => {
+    answers({ 'session.repository': new Error('The folder is locked.') })
+    await render(view())
+    await flush()
+    expect(document.querySelectorAll('[role="alert"], .spinning')).toHaveLength(0)
+    expect(document.querySelector('.changes-diff')?.textContent).toContain('Could not read this repository')
+    expect(document.querySelector('.changes-diff')?.textContent).toContain('The folder is locked.')
+    expect(document.querySelector<HTMLInputElement>('.changes-stage-all input')?.disabled).toBe(true)
+    answers()
+    await act(async () => { button('Try again').click() })
+    await flush()
+    expect(document.querySelectorAll('.changes-file')).toHaveLength(2)
+    expect(document.body.textContent).not.toContain('Could not read this repository')
+  })
+
+  it('shows only what a clean project needs, with the way to the last commit', async () => {
+    answers({ 'session.repository': repository([]), 'session.git.scopes': { scopes: [{ scope: 'uncommitted', available: true }, { scope: 'commit', available: true }] } })
+    await render(<ChangesView sessionId="s1" botName="Sona" onClose={vi.fn()} onSendComments={vi.fn()} onCreatePr={vi.fn()} />)
+    await flush()
+    expect(button('Create PR')).toBeUndefined()
+    expect(button('Side by side')).toBeUndefined()
+    expect(document.querySelector('.changes-title')?.textContent).not.toContain('+')
+    await act(async () => { button('See the last commit').click() })
+    await flush()
+    expect(called('session.repository').at(-1)).toEqual({ sessionId: 's1', scope: 'commit' })
+  })
+
+  it('moves between files with J and K, and keeps a viewed mark only while the change stays the same', async () => {
+    answers()
+    await render(view())
+    await flush()
+    const key = (name: string) => act(async () => { document.querySelector('.changes-view')!.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true })) })
+    await key('j')
+    expect(document.querySelector('[aria-current="true"]')?.getAttribute('title')).toBe('src/b.ts')
+    await key('v')
+    expect(document.querySelector('[data-file="src/b.ts"] [aria-label="Viewed"]')).not.toBeNull()
+    await key('k')
+    expect(document.querySelector('[aria-current="true"]')?.getAttribute('title')).toBe('src/a.ts')
+    expect(document.querySelector('[data-file="src/a.ts"] .changes-counts')?.textContent).toBe('+1−1')
+    answers({ 'session.git.stage': { files: [file('src/a.ts', 'all'), { ...file('src/b.ts'), addedLines: 9 }] } })
+    await act(async () => { button('Stage').click() })
+    await flush()
+    expect(document.querySelector('[data-file="src/b.ts"] [aria-label="Viewed"]')).toBeNull()
   })
 
   it('opens on the file it was asked for', async () => {
@@ -187,7 +269,7 @@ describe('ChangesView', () => {
     rpc.mockImplementation(async () => repository([]))
     await render(view())
     await flush()
-    expect(document.querySelector('.changes-view')?.textContent).toContain('No changes against the last commit.')
+    expect(document.querySelector('.changes-view')?.textContent).toContain('Nothing changed since the last commit')
     await act(async () => { root!.unmount() })
     root = createRoot(host)
     rpc.mockImplementation(async () => ({ ...repository([]), gitRepo: false, error: 'This project is not a git repository.' }))
@@ -352,6 +434,14 @@ describe('leftover task copies', () => {
     await act(async () => { button('Remove').click() })
     await flush()
     expect(called('worktree.removeAbandoned')[0]).toEqual({ id: 'w1', deleteBranch: true, force: false, confirm: true })
+  })
+
+  it('says how much disk each copy takes, and what the copies in use take', async () => {
+    rpc.mockImplementation(async (method: string) => method === 'worktree.abandoned' ? { items: [item] } : { items: { w1: 3 * 1024 ** 3 }, inUse: { count: 2, bytes: 1024 ** 2 } })
+    await render(<AbandonedWorktrees />)
+    await flush()
+    expect(host.querySelector('.worktree-copy')?.textContent).toContain('3.0 GB')
+    expect(host.textContent).toContain('2 task copies are in use, 1.0 MB on disk.')
   })
 
   it('keeps the branch by default when it has commits, and asks before losing work', async () => {

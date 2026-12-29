@@ -1,10 +1,10 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { parseModelCatalog } from '../executionContract'
 import type { Runtime } from '../types'
 import { fetchCached, useCachedRpc } from './catalogCache'
 import { organizeModels, presentedModelName } from './modelPresentation'
 import { hiddenModelIds, isModelHidden, MODEL_SEARCH_THRESHOLD, modelsForPicker, useModelVisibility } from './modelVisibility'
-import { SettingsRow } from './SettingsParts'
+import { Button, LoadError, Switch } from './parts'
 import './modelVisibility.css'
 
 function useRuntimeModels(runtime: Runtime, revalidate = false) {
@@ -34,14 +34,19 @@ export function ModelVisibilitySettings({ runtime, saving, onSave }: {
   const provider = runtime.provider
   const defaultModel = models?.find((model) => model.isDefault)
   const hiddenIds = hidden ? hiddenModelIds(hidden, provider) : models?.filter((model) => model.hidden).map((model) => model.id) ?? []
-  const save = (ids: readonly string[]) => {
+  // Two quick switches build on each other: the second starts from what the first asked for, not from what is stored so far.
+  const asked = useRef<readonly string[] | null>(null)
+  useEffect(() => { asked.current = null }, [hidden])
+  const save = async (change: (ids: readonly string[]) => readonly string[]) => {
+    const ids = change(asked.current ?? hiddenIds)
+    asked.current = ids
     const next = { ...hidden }
     if (ids.length) next[provider] = ids
     else delete next[provider]
-    void onSave(JSON.stringify(next))
+    try { return await onSave(JSON.stringify(next)) } catch (reason) { asked.current = null; throw reason }
   }
   const hideNonDefault = () => {
-    if (defaultModel) save([...new Set([...hiddenIds, ...(models ?? []).map((model) => model.id)])].filter((id) => id !== defaultModel.id))
+    if (defaultModel) void save((ids) => [...new Set([...ids, ...(models ?? []).map((model) => model.id)])].filter((id) => id !== defaultModel.id)).catch(() => undefined)
   }
   const retry = async () => {
     setRetrying(true)
@@ -58,12 +63,12 @@ export function ModelVisibilitySettings({ runtime, saving, onSave }: {
     <div className="model-visibility-head">
       <h4 id={heading} tabIndex={-1}>Models</h4>
       {!!models?.length && <div className="model-visibility-actions">
-        <button type="button" className="ghost-button small" disabled={unavailable || hiddenIds.length === 0} onClick={() => save([])}>Show all</button>
-        <button type="button" className="ghost-button small" aria-describedby={defaultModel ? undefined : defaultHint} disabled={unavailable || !defaultModel || (shown === 1 && !isModelHidden(defaultModel, provider, hidden))} onClick={hideNonDefault}>Hide all but default</button>
+        <Button tone="quiet" size="s" disabled={unavailable || hiddenIds.length === 0} onClick={() => void save(() => []).catch(() => undefined)}>Show all</Button>
+        <Button tone="quiet" size="s" aria-describedby={defaultModel ? undefined : defaultHint} disabled={unavailable || !defaultModel || (shown === 1 && !isModelHidden(defaultModel, provider, hidden))} onClick={hideNonDefault}>Hide all but default</Button>
       </div>}
     </div>
     {loading || retrying ? <p className="settings-empty" role="status">Loading models…</p>
-      : !models ? <div className="model-visibility-actions"><p className="settings-empty" role="status">Couldn’t load the model list.</p><button type="button" className="ghost-button small" onClick={() => void retry()}>Try again</button></div>
+      : !models ? <LoadError title="Couldn’t load the model list." detail="Your choices are safe. The coding agent did not answer just now." onRetry={() => void retry()} busy={retrying} />
       : models.length === 0 ? <p className="settings-empty">This coding agent hasn’t reported any models.</p>
       : <>
         <p className="settings-empty">Switch off models to hide them from pickers. Current selections still work.</p>
@@ -75,9 +80,10 @@ export function ModelVisibilitySettings({ runtime, saving, onSave }: {
           {filtered.map((model) => {
             const name = presentedModelName(provider, model)
             const checked = !isModelHidden(model, provider, hidden)
-            return <SettingsRow key={model.id} label={name} detail={model.isDefault ? 'Default model' : undefined}>
-              <button type="button" role="switch" className={`toggle ${checked ? 'on' : ''}`} aria-label={`Show ${name}`} aria-checked={checked} disabled={unavailable} onClick={() => save(checked ? [...hiddenIds, model.id] : hiddenIds.filter((id) => id !== model.id))}><i /></button>
-            </SettingsRow>
+            return <div key={model.id} className="settings-row">
+              <span className="settings-row-copy"><strong>{name}</strong>{model.isDefault && <small>Default model</small>}</span>
+              <span className="settings-row-control"><Switch label={`Show ${name}`} settingKey="models.hidden" checked={checked} disabled={unavailable} onSave={(on) => save((ids) => on ? ids.filter((id) => id !== model.id) : [...ids, model.id])} /></span>
+            </div>
           })}
         </div>
       </>}

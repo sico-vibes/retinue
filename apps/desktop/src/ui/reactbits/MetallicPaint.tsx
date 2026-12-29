@@ -4,6 +4,7 @@
 
 import { useEffect, useRef, type CSSProperties } from 'react';
 import './MetallicPaint.css';
+import { onReducedMotionChange, reducedMotion } from '../reducedMotion';
 
 export interface MetallicPaintProps {
   imageSrc?: string;
@@ -168,6 +169,7 @@ float getColorChanges(float c1, float c2, float stripe, vec3 w, float blur, floa
 }
 
 float getImgFrame(vec2 uv, float th) {
+  th = max(th, 0.0001); // smoothstep with equal edges is undefined
   float frame = 1.0;
   frame *= smoothstep(0.0, th, uv.y);
   frame *= 1.0 - smoothstep(1.0 - th, 1.0, uv.y);
@@ -729,7 +731,8 @@ export default function MetallicPaint({
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
 
-    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    // Retinue: the owner's own choice counts too, and changing it while this is on screen stops or starts it.
+    let reduce = reducedMotion();
     const state = {
       raf: 0,
       last: 0,
@@ -900,6 +903,7 @@ export default function MetallicPaint({
       canvas.removeEventListener('webglcontextlost', onLost);
       container.removeEventListener('pointermove', onMove);
       container.removeEventListener('pointerleave', onLeave);
+      stopListening();
       if (engineRef.current === engine) engineRef.current = null;
       gl.deleteShader(vertex);
       gl.deleteShader(fragment);
@@ -969,6 +973,10 @@ export default function MetallicPaint({
     if (gl.isContextLost()) onLost(new Event('webglcontextlost'));
     container.addEventListener('pointermove', onMove);
     container.addEventListener('pointerleave', onLeave);
+    const stopListening = onReducedMotionChange(() => {
+      reduce = reducedMotion();
+      wake();
+    });
 
     const upload = (shape: Shape | null) => {
       state.pending = false;

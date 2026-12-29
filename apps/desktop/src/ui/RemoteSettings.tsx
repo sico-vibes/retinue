@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Check, Copy, Globe, Laptop, Monitor, Pencil, RefreshCw, Smartphone, Tablet, Wifi, X, History } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Check, Copy, Globe, Laptop, Monitor, RefreshCw, Smartphone, Tablet, Wifi, History } from 'lucide-react'
 import { useRemote } from '../remote/useRemote'
 import { REMOTE_TIERS, type DeviceKind, type RemoteActivityEntry, type RemoteDevice, type RemoteTailscaleState, type RemoteTier } from '../remote/remoteContract'
 import { previewMode, rpc } from '../tauri'
+import { ago } from './clock'
 import { Select } from './Select'
 import { ConfirmDialog } from './ConfirmDialog'
-import { SettingsGroup, SettingsRow } from './SettingsParts'
+import { RowMenu, RowSelect, RowSwitch, SettingsGroup, SettingsRow } from './SettingsParts'
 import { StatusDot } from './StatusDot'
 import { QrGlyph } from './QrGlyph'
 import { useEntityNoun } from './vocabulary'
@@ -37,15 +38,6 @@ function DeviceIcon({ kind }: { kind: DeviceKind }) {
   return <Icon size={17} aria-hidden="true" />
 }
 
-function ago(iso: string | null, now: number): string {
-  if (!iso) return 'never'
-  const seconds = Math.max(0, Math.round((now - Date.parse(iso)) / 1000))
-  if (seconds < 90) return 'just now'
-  if (seconds < 3600) return `${Math.round(seconds / 60)} min ago`
-  if (seconds < 86_400) return `${Math.round(seconds / 3600)} h ago`
-  return `${Math.round(seconds / 86_400)} d ago`
-}
-
 function countdown(expiresAt: string, now: number): string {
   const left = Math.max(0, Math.round((Date.parse(expiresAt) - now) / 1000))
   return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`
@@ -74,14 +66,14 @@ export function PushSetting() {
   }, [])
   const change = async (next: boolean) => {
     setProblem(null)
-    try { await rpc('remote.push.set', { enabled: next, ...(next ? { confirm: true } : {}) }); setEnabled(next) } catch (reason) { setProblem(reason instanceof Error && reason.message ? reason.message : 'That could not be saved.') }
+    try { await rpc('remote.push.set', { enabled: next, ...(next ? { confirm: true } : {}) }); setEnabled(next); return true } catch (reason) { setProblem(reason instanceof Error && reason.message ? reason.message : 'That could not be saved.'); return false }
   }
   if (enabled === null) return null
   return <SettingsGroup title="Phone notifications">
-    <SettingsRow label="Tell my phone when an employee needs me" hint="A notice says only the employee's name, never what it's doing. It goes through Google's, Apple's, Microsoft's or Mozilla's push service, whichever your phone or browser uses. Each device then turns it on for itself.">
-      <button type="button" role="switch" aria-checked={enabled} aria-label="Tell my phone when an employee needs me" className={`toggle ${enabled ? 'on' : ''}`} onClick={() => { if (enabled) void change(false); else setConsent(true) }}><i /></button>
+    <SettingsRow settingKey="remote.push" hint="A notice says only the employee's name, never what it's doing. It goes through Google's, Apple's, Microsoft's or Mozilla's push service, whichever your phone or browser uses. Each device then turns it on for itself.">
+      <RowSwitch checked={enabled} ask={(next) => { if (next) setConsent(true); return next }} onSave={change} />
     </SettingsRow>
-    {problem && <p className="settings-banner error" role="alert">{problem}</p>}
+    {problem && <p className="settings-row-problem" role="alert">{problem}</p>}
     {consent && <ConfirmDialog title="Send notices through a push service?" body="Your phone's push service carries each notice. It sees that one arrived for your device, and the text is encrypted so that only your device can read it. No message text, tool names or project names are ever in one." confirmLabel="Turn on" cancelLabel="Not now" onConfirm={() => { setConsent(false); void change(true) }} onCancel={() => setConsent(false)} />}
   </SettingsGroup>
 }
@@ -99,7 +91,7 @@ function DeviceRow({ device, now, busy, tierOptions, approvalsOn, onTier, onRena
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(device.name)
   const save = () => { const name = draft.trim(); setEditing(false); if (name && name !== device.name) onRename(name) }
-  return <div className="remote-device">
+  return <div className="remote-device" data-setting="remote.devices">
     <span className="remote-device-icon"><DeviceIcon kind={device.kind} /></span>
     <span className="remote-device-copy">
       {editing
@@ -107,11 +99,13 @@ function DeviceRow({ device, now, busy, tierOptions, approvalsOn, onTier, onRena
         : <strong>{device.name}</strong>}
       <small>{device.platform} · {device.online ? <span className="remote-online"><i aria-hidden="true" />Online now</span> : `Last seen ${ago(device.lastSeenAt, now)}`}</small>
     </span>
-    {!editing && <button type="button" className="icon-button" aria-label={`Rename ${device.name}`} title="Rename" onClick={() => { setDraft(device.name); setEditing(true) }}><Pencil size={14} aria-hidden="true" /></button>}
     <Select ariaLabel={`What ${device.name} may do`} variant="muted" value={device.tier} disabled={busy}
       onChange={(value) => { if ((REMOTE_TIERS as readonly string[]).includes(value)) onTier(value as RemoteTier) }}
       options={((device.tier === 'operator' || device.kind === 'machine') && !approvalsOn ? [...tierOptions, { value: 'operator', label: TIER_LABEL.operator }] : tierOptions)} />
-    <button type="button" className="icon-button" aria-label={`Remove ${device.name}`} title="Remove device" onClick={onRemove}><X size={15} aria-hidden="true" /></button>
+    <RowMenu label={`More for ${device.name}`}>{(close) => <>
+      <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); setDraft(device.name); setEditing(true) }}>Rename</button>
+      <button type="button" role="menuitem" className="menu-item danger" onClick={() => { close(); onRemove() }}>Remove…</button>
+    </>}</RowMenu>
   </div>
 }
 
@@ -135,6 +129,10 @@ export function RemoteSettings({ onOpenPower }: { onOpenPower?: () => void }) {
     return () => window.clearInterval(timer)
   }, [])
   useEffect(() => { setRequestTier('chat') }, [state.request?.pairingId])
+  // The hook keeps a failure in `state.error` rather than throwing, so a control asks it once the save has settled.
+  const latest = useRef(state)
+  latest.current = state
+  const saved = async (work: Promise<unknown>) => { await work; await new Promise((resolve) => setTimeout(resolve, 0)); return !latest.current.error }
   const status = state.status
   const on = !!status?.enabled
   const approvalsOn = state.security.approvalsFromRemote
@@ -180,10 +178,9 @@ export function RemoteSettings({ onOpenPower }: { onOpenPower?: () => void }) {
         <button type="button" className="secondary-button small" disabled={state.busy} onClick={() => void remote.reload()}><RefreshCw size={13} aria-hidden="true" />Check again</button>
       </div>}
       {needsAccount && !on && <p className="remote-native-note" role="note">Set a username and password above first.</p>}
-      {native && nativeStatus?.loginPaused && <p className="settings-banner error" role="alert">Too many wrong passwords. Sign-ins are paused{nativeStatus.pausedUntil ? ` until ${new Date(nativeStatus.pausedUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}. If that wasn’t you, change the password.</p>}
-      <SettingsRow label="Allow remote devices" hint={native ? 'Devices that sign in and that you approve can reach this computer’s employees. Turn it off and every device is disconnected at once.' : 'Paired devices on your Tailscale network can reach this computer’s employees. Turn it off and every device is disconnected at once.'}>
-        <button type="button" role="switch" aria-checked={on} aria-label="Allow remote devices" className={`toggle ${on ? 'on' : ''}`} disabled={state.busy || status?.link === 'starting' || (!on && (!!fix || needsAccount))}
-          onClick={() => { if (on) void remote.disable(); else setConsent(true) }}><i /></button>
+      {native && nativeStatus?.loginPaused && <p className="settings-row-problem" role="alert">Too many wrong passwords. Sign-ins are paused{nativeStatus.pausedUntil ? ` until ${new Date(nativeStatus.pausedUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}. If that wasn’t you, change the password.</p>}
+      <SettingsRow settingKey="remote.enabled" hint={native ? 'Devices that sign in and that you approve can reach this computer’s employees. Turn it off and every device is disconnected at once.' : 'Paired devices on your Tailscale network can reach this computer’s employees. Turn it off and every device is disconnected at once.'}>
+        <RowSwitch checked={on} disabled={state.busy || status?.link === 'starting' || (!on && (!!fix || needsAccount))} ask={(next) => { if (next) setConsent(true); return next }} onSave={() => saved(remote.disable())} />
       </SettingsRow>
       {on && status && <div className="remote-status" role="status" aria-live="polite">
         <StatusDot status={status.link === 'online' ? 'working' : status.link === 'error' ? 'failed' : 'waiting'} label={status.link} />
@@ -226,7 +223,7 @@ export function RemoteSettings({ onOpenPower }: { onOpenPower?: () => void }) {
         </div>
       </div>}
       {native && !request && !state.justPaired && <SettingsRow label="Connect a phone, tablet or browser" hint="Open one of the addresses above on the device and sign in. It then asks here to be let in, and you choose what it may do." />}
-      {!native && !state.offer && !request && !state.justPaired && <SettingsRow label="Pair a phone, tablet or browser" hint="Show a code here, open the address on the device and type the code. You then approve the device on this computer.">
+      {!native && !state.offer && !request && !state.justPaired && <SettingsRow settingKey="remote.pair" label="Pair a phone, tablet or browser" hint="Show a code here, open the address on the device and type the code. You then approve the device on this computer.">
         <button type="button" className="primary-button small" disabled={state.busy || status?.link !== 'online'} onClick={() => void remote.beginPairing()}>Show pairing code</button>
       </SettingsRow>}
       {state.offer && !request && <div className="remote-pair">
@@ -244,7 +241,7 @@ export function RemoteSettings({ onOpenPower }: { onOpenPower?: () => void }) {
       </div>}
     </SettingsGroup>}
 
-    {on && <SettingsGroup title={`Devices (${state.devices.length})`}>
+    {on && <SettingsGroup title={state.devices.length ? `Devices (${state.devices.length})` : 'Devices'}>
       {state.devices.length === 0 && <EmptyState icon={Smartphone}>No devices yet. Pair one above and it will appear here.</EmptyState>}
       {state.devices.map((device) => <DeviceRow key={device.id} device={device} now={now} busy={state.busy} tierOptions={tierOptions} approvalsOn={approvalsOn}
         onTier={(tier) => void remote.updateDevice(device.id, { tier })}
@@ -256,28 +253,26 @@ export function RemoteSettings({ onOpenPower }: { onOpenPower?: () => void }) {
     {on && <PushSetting />}
 
     {on && <SettingsGroup title="Safety">
-      <SettingsRow label="Approve requests from remote devices" hint={`A message sent from a phone can make an ${noun} run commands on this computer. Leave this off to approve on this computer only.`}>
-        <button type="button" role="switch" aria-checked={approvalsOn} aria-label="Approve requests from remote devices" className={`toggle ${approvalsOn ? 'on' : ''}`} disabled={state.busy}
-          onClick={() => void remote.setSecurity({ approvalsFromRemote: !approvalsOn })}><i /></button>
+      <SettingsRow settingKey="remote.approvals" hint={`A message sent from a phone can make an ${noun} run commands on this computer. Leave this off to approve on this computer only.`}>
+        <RowSwitch checked={approvalsOn} onSave={(next) => saved(remote.setSecurity({ approvalsFromRemote: next }))} />
       </SettingsRow>
-      <SettingsRow label="Remove devices that go quiet" hint="A device that has not connected for this long is signed out and must pair again.">
-        <Select ariaLabel="Remove idle devices after" variant="muted" value={String(state.security.idleExpiryDays)} disabled={state.busy}
-          onChange={(value) => void remote.setSecurity({ idleExpiryDays: Number(value) as 0 | 7 | 30 | 90 })}
+      <SettingsRow settingKey="remote.idleRemoval" hint="A device that has not connected for this long is signed out and must pair again.">
+        <RowSelect ariaLabel="Remove idle devices after" value={String(state.security.idleExpiryDays)}
+          onSave={(value) => saved(remote.setSecurity({ idleExpiryDays: Number(value) as 0 | 7 | 30 | 90 }))}
           options={[{ value: '7', label: '7 days' }, { value: '30', label: '30 days' }, { value: '90', label: '90 days' }, { value: '0', label: 'Never' }]} />
       </SettingsRow>
-      <SettingsRow label="Quiet hours" hint={`Between ${state.security.quietHours.from} and ${state.security.quietHours.to} remote devices can read but not send.`}>
-        <button type="button" role="switch" aria-checked={state.security.quietHours.enabled} aria-label="Quiet hours" className={`toggle ${state.security.quietHours.enabled ? 'on' : ''}`} disabled={state.busy}
-          onClick={() => void remote.setSecurity({ quietHours: { ...state.security.quietHours, enabled: !state.security.quietHours.enabled } })}><i /></button>
+      <SettingsRow settingKey="remote.quietHours" hint={`Between ${state.security.quietHours.from} and ${state.security.quietHours.to} remote devices can read but not send.`}>
+        <RowSwitch checked={state.security.quietHours.enabled} onSave={(enabled) => saved(remote.setSecurity({ quietHours: { ...state.security.quietHours, enabled } }))} />
       </SettingsRow>
     </SettingsGroup>}
 
     {on && <SettingsGroup title="Recent activity">
       {state.activity.length === 0
         ? <EmptyState icon={History}>Nothing yet. Connections, pairings and approvals show up here. Message text never does.</EmptyState>
-        : <ul className="remote-activity">{state.activity.slice(0, 8).map((entry) => <ActivityLine key={entry.id} entry={entry} now={now} />)}</ul>}
+        : <ul className="remote-activity" data-setting="remote.activity">{state.activity.slice(0, 8).map((entry) => <ActivityLine key={entry.id} entry={entry} now={now} />)}</ul>}
     </SettingsGroup>}
 
-    {state.error && <p className="settings-banner error" role="alert">{state.error}</p>}
+    {state.error && <p className="settings-row-problem" role="alert">{state.error}</p>}
 
     {consent && <ConfirmDialog title="Turn on Remote?" confirmLabel="Turn on" cancelLabel="Not now"
       body={native ? `Retinue will listen on this computer’s network addresses. Anyone who can reach the port sees a sign-in page; only someone with your password, and a device you then approve here, gets in. Wrong passwords are slowed down and locked out. A message from an approved device can make an ${noun} work on this computer, within the approval mode you have set. You can turn this off at any time.` : `Retinue will be published on your private Tailscale network. Only devices signed in to your Tailscale can reach it, and each one must be paired and approved by you here. A message from a paired device can make an ${noun} work on this computer, within the approval mode you have set. You can turn this off at any time.`}

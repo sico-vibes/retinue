@@ -147,7 +147,7 @@ pub(crate) fn attach_branch(repo_root: &Path, branch: &str) -> Result<Attached, 
     // The one fetch. `FETCH_HEAD` is then the remote's commit for this branch.
     run_limited(&repo, &["fetch", "origin", &format!("refs/heads/{branch}")], FETCH_LIMIT).map_err(|_| format!("`{branch}` could not be fetched from the remote."))?;
     let fetched = run(&repo, &["rev-parse", "FETCH_HEAD"]).map_err(|_| format!("`{branch}` could not be fetched from the remote."))?;
-    let attached = |path: PathBuf| Attached { repo: repo.clone(), path, branch: branch.to_owned(), base: String::new(), base_commit: fetched.clone() };
+    let attached = |path: PathBuf| Attached { repo: repo.clone(), path, branch: branch.to_owned(), base: String::new(), base_commit: fetched.clone(), left_out: 0 };
 
     // 1. A copy is already on that branch: never overwrite what it has not committed.
     if let Some(path) = copy_on(&repo, branch) {

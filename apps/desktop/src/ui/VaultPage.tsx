@@ -4,11 +4,14 @@
 import { platform as hostPlatform } from '../transport/platform'
 import { secretStoreName } from './platformCopy'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Copy, Eye, EyeOff, Pencil, Plus, Search, ShieldCheck, Trash2, Vault, History } from 'lucide-react'
+import { Check, Copy, History, Plus, Search, Vault } from 'lucide-react'
 import { listenForDaemonEvents, rpc } from '../tauri'
 import { ConfirmDialog } from './ConfirmDialog'
 import { useDialogAccessibility, useDialogEntered } from './dialogFocus'
-import { SettingsGroup } from './SettingsParts'
+import { CardMenu } from './CardMenu'
+import { Button, LoadError } from './parts'
+import { LoadingBlock } from './Skeleton'
+import { RowMenu, SettingsGroup } from './SettingsParts'
 import { FIELD_LABEL, KIND_ICON, KIND_LABEL, type VaultKind } from './vaultKinds'
 import './accounts.css'
 import './vault.css'
@@ -81,7 +84,7 @@ function activityLine(row: VaultActivity) {
   const who = row.bot ?? 'You'
   switch (row.action) {
     case 'fill': return `${who} used ${what} ${WHERE_LABEL[row.where]}${row.origin ? ` on ${row.origin.replace(/^https?:\/\//, '')}` : ''}`
-    case 'reveal': return `You revealed ${what}`
+    case 'reveal': return `You showed ${what}`
     case 'create': return `You added ${what}`
     case 'update': return `You changed ${what}`
     case 'delete': return `You deleted ${what}`
@@ -153,7 +156,7 @@ function VaultEditor({ item, kind, onClose, onSaved }: { item: VaultItem | null;
           : <input className="text-input" type="password" autoComplete="new-password" spellCheck={false} value={draft.secrets[field.id] ?? ''} placeholder={item ? 'Unchanged' : ''} inputMode={field.id === 'number' || field.id === 'cvc' ? 'numeric' : undefined} onChange={(event) => setSecret(field.id, event.target.value)} />}
       </label>)}
       <small className="project-settings-note">Saved in {secretStoreName(hostPlatform().os)}. Employees never see it: when one needs it, you approve, and Retinue types it in.</small>
-      {problem && <p className="new-project-error" role="alert">{problem}</p>}
+      {problem && <p className="settings-row-problem" role="alert">{problem}</p>}
       <div className="blob-dialog-actions">
         <button type="button" className="secondary-button" disabled={busy} onClick={onClose}>Cancel</button>
         <button type="submit" className="primary-button" disabled={busy}>{item ? 'Save changes' : 'Add to vault'}</button>
@@ -162,31 +165,33 @@ function VaultEditor({ item, kind, onClose, onSaved }: { item: VaultItem | null;
   </div>
 }
 
-/** A revealed value, shown for 30 seconds then hidden again. */
-function Revealed({ value, onHide }: { value: string; onHide: () => void }) {
-  const [shown, setShown] = useState(true)
-  const [copied, setCopied] = useState(false)
+type Shown = { id: string; label: string; value: string }
+/** An item's values, each with its own Copy, shown for 30 seconds then hidden again. */
+function Revealed({ values, onHide }: { values: Shown[]; onHide: () => void }) {
+  const [copied, setCopied] = useState<string | null>(null)
   useEffect(() => { const timer = window.setTimeout(onHide, 30_000); return () => window.clearTimeout(timer) }, [onHide])
-  return <span className="vault-revealed">
-    <code>{shown ? value : '•'.repeat(Math.min(value.length, 16))}</code>
-    <button type="button" className="icon-button" aria-label={shown ? 'Hide' : 'Show'} title={shown ? 'Hide' : 'Show'} onClick={() => setShown((value) => !value)}>{shown ? <EyeOff size={13} aria-hidden="true" /> : <Eye size={13} aria-hidden="true" />}</button>
-    <button type="button" className="icon-button" aria-label="Copy" title={copied ? 'Copied' : 'Copy'} onClick={() => { void navigator.clipboard.writeText(value).then(() => setCopied(true)).catch(() => undefined) }}><Copy size={13} aria-hidden="true" /></button>
-  </span>
+  return <dl className="vault-revealed">
+    {values.map((item) => <div key={item.id}><dt>{item.label}</dt><dd><code>{item.value}</code>
+      <Button size="s" tone="quiet" icon={copied === item.id ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />} aria-label={copied === item.id ? `${item.label} copied` : `Copy the ${item.label.toLowerCase()}`} onClick={() => { void navigator.clipboard.writeText(item.value).then(() => setCopied(item.id)).catch(() => undefined) }}>{copied === item.id ? 'Copied' : 'Copy'}</Button></dd></div>)}
+  </dl>
 }
+
+const fieldsOf = (item: VaultItem) => SECRET_FIELDS[item.kind].filter((field) => field.id !== 'totp' || item.hasTotp)
+const fieldNames = (item: VaultItem) => fieldsOf(item).map((field) => FIELD_LABEL[field.id] ?? field.label.toLowerCase()).join(' and ')
 
 export function VaultPage() {
   const [items, setItems] = useState<VaultItem[] | null>(null)
   const [activity, setActivity] = useState<VaultActivity[]>([])
   const [query, setQuery] = useState('')
   const [adding, setAdding] = useState<VaultKind | null>(null)
-  const [menuOpen, setMenuOpen] = useState(false)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [editing, setEditing] = useState<VaultItem | null>(null)
   const [removing, setRemoving] = useState<VaultItem | null>(null)
-  const [revealing, setRevealing] = useState<{ item: VaultItem; field: string } | null>(null)
-  const [revealed, setRevealed] = useState<{ itemId: string; field: string; value: string } | null>(null)
+  const [revealing, setRevealing] = useState<VaultItem | null>(null)
+  const [revealed, setRevealed] = useState<{ itemId: string; values: Shown[] } | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const load = useCallback(() => {
-    void rpc<{ items?: VaultItem[] }>('vault.list', {}).then((reply) => setItems(reply?.items ?? [])).catch((reason) => { setItems([]); setProblem(reasonText(reason, 'The vault could not be read.')) })
+    void rpc<{ items?: VaultItem[] }>('vault.list', {}).then((reply) => { setItems(reply?.items ?? []); setLoadFailed(false) }).catch(() => setLoadFailed(true))
     void rpc<{ rows?: VaultActivity[] }>('vault.activity', { limit: 12 }).then((reply) => setActivity(reply?.rows ?? [])).catch(() => undefined)
   }, [])
   useEffect(() => {
@@ -201,52 +206,50 @@ export function VaultPage() {
     const list = items ?? []
     return needle ? list.filter((item) => [item.title, vaultSubtitle(item), KIND_LABEL[item.kind]].join(' ').toLowerCase().includes(needle)) : list
   }, [items, query])
-  const reveal = async (item: VaultItem, field: string) => {
+  const reveal = async (item: VaultItem) => {
     setRevealing(null); setProblem(null)
     try {
-      const reply = field === 'totp' ? await rpc<{ code: string }>('vault.totp', { id: item.id }) : await rpc<{ value: string }>('vault.reveal', { id: item.id, field })
-      setRevealed({ itemId: item.id, field, value: 'code' in reply ? reply.code : reply.value })
+      const values: Shown[] = []
+      for (const field of fieldsOf(item)) values.push({ ...field, value: field.id === 'totp' ? (await rpc<{ code: string }>('vault.totp', { id: item.id })).code : (await rpc<{ value: string }>('vault.reveal', { id: item.id, field: field.id })).value })
+      setRevealed({ itemId: item.id, values: values.map((value) => value.id === 'totp' ? { ...value, label: 'One-time code' } : value) })
       load()
-    } catch (reason) { setProblem(reasonText(reason, 'That could not be revealed.')) }
+    } catch (reason) { setProblem(reasonText(reason, 'That could not be shown.')) }
   }
   const hideRevealed = useCallback(() => setRevealed(null), [])
   return <>
     <p className="settings-intro">Logins, cards and keys your employees can use without ever seeing them. When one needs an item, you approve, and Retinue types it into the page itself.</p>
-    <SettingsGroup title="Items" action={<div className="vault-add">
-      <button type="button" className="secondary-button small" aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}><Plus size={13} aria-hidden="true" />Add</button>
-      {menuOpen && <div className="vault-add-menu" role="menu" onKeyDown={(event) => { if (event.key === 'Escape') setMenuOpen(false) }}>
-        {(Object.keys(KIND_LABEL) as VaultKind[]).map((kind) => { const Icon = KIND_ICON[kind]; return <button key={kind} type="button" role="menuitem" onClick={() => { setMenuOpen(false); setAdding(kind) }}><Icon size={14} aria-hidden="true" />{KIND_LABEL[kind]}</button> })}
-      </div>}
-    </div>}>
-      {(items?.length ?? 0) > 5 && <label className="vault-search"><Search size={13} aria-hidden="true" /><input className="text-input" value={query} placeholder="Search the vault" aria-label="Search the vault" onChange={(event) => setQuery(event.target.value)} /></label>}
-      {items === null && <p className="settings-empty">Opening the vault…</p>}
+    <SettingsGroup title="Items" action={<CardMenu label="Add an item" className="secondary-button small vault-add" icon={<><Plus size={14} aria-hidden="true" />Add</>}>
+      {(close) => (Object.keys(KIND_LABEL) as VaultKind[]).map((kind) => { const Icon = KIND_ICON[kind]; return <button key={kind} type="button" role="menuitem" className="menu-item" onClick={() => { close(); setAdding(kind) }}><Icon size={14} aria-hidden="true" />{KIND_LABEL[kind]}</button> })}
+    </CardMenu>}>
+      {loadFailed && <LoadError title="The vault did not open" detail="Your items are safe. Retinue could not read them just now." onRetry={load} />}
+      {(items?.length ?? 0) > 5 && <label className="vault-search"><Search size={14} aria-hidden="true" /><input className="text-input" value={query} placeholder="Search the vault" aria-label="Search the vault" onChange={(event) => setQuery(event.target.value)} /></label>}
+      {items === null && !loadFailed && <LoadingBlock label="Opening the vault…" lines={3} />}
       {items !== null && !items.length && <EmptyState icon={Vault}>Nothing saved yet. Add a login, a card or an API key.</EmptyState>}
       {items !== null && items.length > 0 && !shown.length && <p className="settings-empty">Nothing matches “{query.trim()}”.</p>}
       {shown.map((item) => {
         const Icon = KIND_ICON[item.kind]
-        const fields = SECRET_FIELDS[item.kind].filter((field) => field.id !== 'totp' || item.hasTotp)
-        return <div key={item.id} className="vault-row">
-          <span className={`vault-row-icon kind-${item.kind}`} aria-hidden="true"><Icon size={15} /></span>
-          <span className="account-row-copy"><strong>{item.title}</strong><small>{vaultSubtitle(item)}</small>
-            {revealed?.itemId === item.id && <Revealed key={`${revealed.field}-${revealed.value}`} value={revealed.value} onHide={hideRevealed} />}
-          </span>
+        const open = revealed?.itemId === item.id
+        return <div key={item.id} className="vault-row" data-setting="vault.items">
+          <span className={`vault-row-icon kind-${item.kind}`} aria-hidden="true"><Icon size={16} /></span>
+          <span className="account-row-copy"><strong>{item.title}</strong><small>{vaultSubtitle(item)}</small></span>
           <small className="vault-row-used">{ago(item.lastUsedAt)}</small>
-          <span className="vault-row-actions">
-            {fields.map((field) => <button key={field.id} type="button" className="icon-button" aria-label={`Reveal ${FIELD_LABEL[field.id]} for ${item.title}`} title={`Reveal ${FIELD_LABEL[field.id]}`} onClick={() => setRevealing({ item, field: field.id })}>{field.id === 'totp' ? <ShieldCheck size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}</button>)}
-            <button type="button" className="icon-button" aria-label={`Edit ${item.title}`} title="Edit" onClick={() => setEditing(item)}><Pencil size={14} aria-hidden="true" /></button>
-            <button type="button" className="icon-button" aria-label={`Delete ${item.title}`} title="Delete" onClick={() => setRemoving(item)}><Trash2 size={14} aria-hidden="true" /></button>
-          </span>
+          <Button size="s" aria-label={`${open ? 'Hide' : 'Show'} the ${fieldNames(item)} for ${item.title}`} aria-expanded={open} onClick={() => open ? hideRevealed() : setRevealing(item)}>{open ? 'Hide' : 'Show'}</Button>
+          <RowMenu label={`More for ${item.title}`}>{(close) => <>
+            <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); setEditing(item) }}>Edit</button>
+            <button type="button" role="menuitem" className="menu-item danger" onClick={() => { close(); setRemoving(item) }}>Delete…</button>
+          </>}</RowMenu>
+          {open && <Revealed values={revealed.values} onHide={hideRevealed} />}
         </div>
       })}
-      {problem && <p className="new-project-error vault-problem" role="alert">{problem}</p>}
+      {problem && <p className="settings-row-problem" role="alert">{problem}</p>}
     </SettingsGroup>
     <SettingsGroup title="Recent activity">
       {!activity.length && <EmptyState icon={History}>No activity yet. Every use and reveal is listed here, never the value.</EmptyState>}
-      {activity.map((row) => <div key={row.id} className={`vault-activity-row action-${row.action}`}><span>{activityLine(row)}</span><time dateTime={row.at}>{new Date(row.at).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</time></div>)}
+      {activity.map((row) => <div key={row.id} className={`vault-activity-row action-${row.action}`} data-setting="vault.activity"><span>{activityLine(row)}</span><time dateTime={row.at}>{new Date(row.at).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</time></div>)}
     </SettingsGroup>
     {(adding || editing) && <VaultEditor item={editing} kind={editing?.kind ?? adding ?? 'login'} onClose={() => { setAdding(null); setEditing(null) }} onSaved={() => { setAdding(null); setEditing(null); load() }} />}
-    {revealing && <ConfirmDialog title={`Reveal the ${FIELD_LABEL[revealing.field]} for ${revealing.item.title}?`} body="It shows here for 30 seconds. The reveal is added to the vault's activity." confirmLabel="Reveal" cancelLabel="Cancel"
-      onConfirm={() => void reveal(revealing.item, revealing.field)} onCancel={() => setRevealing(null)} />}
+    {revealing && <ConfirmDialog title={`Show the ${fieldNames(revealing)} for ${revealing.title}?`} body="It shows here for 30 seconds, and is added to the vault's activity." confirmLabel="Show" cancelLabel="Cancel"
+      onConfirm={() => void reveal(revealing)} onCancel={() => setRevealing(null)} />}
     {removing && <ConfirmDialog title={`Delete ${removing.title}?`} body={`It's removed from the vault and from ${secretStoreName(hostPlatform().os)}. Employees can't use it any more, and it can't be brought back.`} confirmLabel="Delete" cancelLabel="Keep it" tone="warning"
       onConfirm={() => { const target = removing; setRemoving(null); setProblem(null); void rpc('vault.delete', { id: target.id, confirm: true }).then(load).catch((reason) => setProblem(reasonText(reason, 'That item could not be deleted.'))) }}
       onCancel={() => setRemoving(null)} />}

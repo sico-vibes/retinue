@@ -1,10 +1,10 @@
 // The companion's team pieces: who is working, the pinned-teammates choice, chat items and the activity summary.
 // Same projects, roles, leader and side conversations as the main window.
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowUpRight, Check, ClipboardList, Copy, Pin, PinOff, X, ArrowLeftRight } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
+import { ArrowUpRight, Check, ClipboardList, Pin, PinOff, X, ArrowLeftRight } from 'lucide-react'
 import { GeneratedImage, generatedImageMeta } from './GeneratedImage'
 import { outsideSender } from './messageOrigin'
-import type { Agent, ChatMessage, Project, Runtime, Session } from '../types'
+import type { Agent, ChatMessage, PermissionRequest, Project, Runtime, Session } from '../types'
 import { BlobCanvas } from '../blob/BlobCanvas'
 import { agentLook } from '../blob/look'
 import { MAX_COMPANION_PEERS } from '../blob/companionLayout'
@@ -17,14 +17,16 @@ import { useEntityNoun } from './vocabulary'
 import { SafeMarkdown, SafeMarkdownInline } from './SafeMarkdown'
 import { openSafeLink } from './openSafeLink'
 import { MessageAnnotations } from './ReplyAnnotations'
+import { scrollMotion } from './reducedMotion'
 
 export type BlobState = 'waiting' | 'working' | 'offline' | 'idle'
 
-export function blobState(agent: Agent, sessions: readonly Session[], runtimes: readonly Runtime[], connected: boolean): BlobState {
+/** `permissions` are the open cards: a question outlives its turn, so the conversation's own state does not show it. */
+export function blobState(agent: Agent, sessions: readonly Session[], runtimes: readonly Runtime[], connected: boolean, permissions: readonly PermissionRequest[] = []): BlobState {
   const runtime = runtimes.find((item) => item.id === agent.runtimeId)
   if (!connected || !runtime || ['offline', 'error', 'disconnected'].includes(String(runtime.status ?? '').toLowerCase())) return 'offline'
   const own = [mainSessionFor(sessions, agent.id), ...sideSessionsFor(sessions, agent.id).filter((side) => side.agentId === agent.id)]
-  if (own.some((session) => session?.state === 'waiting_permission')) return 'waiting'
+  if (own.some((session) => session && (session.state === 'waiting_permission' || permissions.some((card) => card.sessionId === session.id)))) return 'waiting'
   if (own.some((session) => sessionIsBusy(session))) return 'working'
   return 'idle'
 }
@@ -185,21 +187,6 @@ function plain(text: string) {
   return text.replace(/```[\s\S]*?```/g, ' ').replace(/[*_`#>]/g, '').replace(/\s+/g, ' ').trim()
 }
 
-/** Copy one companion message, with the same 1.2 s "Copied" state the main chat uses. */
-export function CompanionCopyButton({ text, label = 'Copy message text' }: { text: string; label?: string }) {
-  const [copied, setCopied] = useState(false)
-  const timer = useRef<number | null>(null)
-  useEffect(() => () => { if (timer.current) window.clearTimeout(timer.current) }, [])
-  const copy = () => {
-    void navigator.clipboard?.writeText(text).then(() => {
-      setCopied(true)
-      if (timer.current) window.clearTimeout(timer.current)
-      timer.current = window.setTimeout(() => setCopied(false), 1200)
-    }).catch(() => undefined)
-  }
-  return <button type="button" className={`companion-copy${copied ? ' copied' : ''}`} aria-label={copied ? 'Copied' : label} title={copied ? 'Copied' : 'Copy'} disabled={!text} onClick={(event) => { event.stopPropagation(); copy() }}>{copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}</button>
-}
-
 function clockOf(value: unknown) {
   const time = Date.parse(String(value ?? ''))
   return Number.isFinite(time) ? new Date(time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : undefined
@@ -221,7 +208,7 @@ export function CompanionChatItem({ message, agents, onOpenSide, onOpenAgent, on
   const jump = (sourceSessionId: string, sourceMessageId: string) => {
     if (sourceSessionId !== currentSessionId) return
     const original = document.getElementById(`companion-message-${encodeURIComponent(sourceMessageId)}`)
-    original?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' })
+    original?.scrollIntoView({ behavior: scrollMotion(), block: 'center' })
   }
   if (role === 'thinking') return null
   if (meta?.kind === 'delegation' || meta?.kind === 'blob_reply' || meta?.kind === 'blob_update') {

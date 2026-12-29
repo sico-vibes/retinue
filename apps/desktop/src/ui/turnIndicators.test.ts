@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { composerPillFor, reasoningIndicatorFor, thinkingLoaderFor, thinkingLoaderForTurn } from './turnIndicators'
+import { composerPillFor, thinkingLoaderFor, thinkingLoaderForTurn } from './turnIndicators'
 import { THINKING_LOADER_IDS } from './kits/amicro/thinking-loaders/ids'
 import type { Session } from '../types'
 
@@ -42,26 +42,6 @@ describe('composerPillFor', () => {
     const answer = { role: 'assistant', turnId: turn.id, status: 'streaming' }
     for (const messages of [[thought, answer], [{ ...thought, status: 'completed' }], [{ ...thought, turnId: 'earlier' }]]) {
       expect(composerPillFor({ ...working, messages }, now)?.state).toBe('working')
-    }
-  })
-})
-
-describe('reasoningIndicatorFor', () => {
-  it('shows seconds since the current streamed thought, independently of the turn clock', () => {
-    expect(reasoningIndicatorFor({ ...working, messages: [thought] }, turn.id, now)).toBe(5)
-  })
-
-  it('requires the active group, reasoning text, a live stream, and a recorded timestamp', () => {
-    for (const message of [{ ...thought, content: ' ' }, { ...thought, createdAt: undefined }, { ...thought, createdAt: 'bad' }, { ...thought, createdAt: '2026-12-10T16:02:00Z' }, { ...thought, status: 'completed' }]) {
-      expect(reasoningIndicatorFor({ ...working, messages: [message] }, turn.id, now)).toBeNull()
-    }
-    expect(reasoningIndicatorFor({ ...working, messages: [thought] }, 'earlier', now)).toBeNull()
-    expect(reasoningIndicatorFor({ ...working, messages: [thought, { role: 'assistant', turnId: turn.id }] }, turn.id, now)).toBeNull()
-  })
-
-  it('stops the indicator when the session waits for the owner or ends', () => {
-    for (const state of ['waiting_permission', 'idle', 'completed', 'cancelling']) {
-      expect(reasoningIndicatorFor({ ...working, state, messages: [thought] }, turn.id, now)).toBeNull()
     }
   })
 })

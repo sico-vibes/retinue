@@ -41,4 +41,12 @@ describe('QuickSwitcher mounted keyboard flow', () => {
     expect(document.activeElement).toBe(trigger)
     trigger.remove()
   })
+
+  it("shows an employee's face, not a coloured dot", async () => {
+    host = document.createElement('div'); document.body.append(host); root = createRoot(host)
+    const items: QuickSwitcherItem[] = [{ id: 'ada', kind: 'blob', title: 'Ada', subtitle: '', searchText: 'Ada', color: '#2f80ed', look: { shape: 'circle', photo: 'data:image/webp;base64,UklGRg==' } as QuickSwitcherItem['look'] }]
+    await act(async () => root.render(<QuickSwitcher items={items} onChoose={() => {}} onClose={() => {}} />))
+    expect(host.querySelector('.quick-switcher-icon.bot .blob-canvas, .quick-switcher-icon.bot img, .quick-switcher-icon.bot [class*="photo"]')).not.toBeNull()
+    expect(host.querySelector('.quick-switcher-icon.bot i')).toBeNull()
+  })
 })

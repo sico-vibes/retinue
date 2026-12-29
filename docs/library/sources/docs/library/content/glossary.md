@@ -1,41 +1,43 @@
 # Glossary
 
 > **What this is:** the words Retinue uses in the app, in the sense the app uses them.
-> **Status:** current; written for v0.1.0-beta.36 and updated for `main` on 22 October 2026
-> **Last updated:** 2026-10-22
+> **Status:** current for 0.3.1 and `main` on 24 December 2026.
+> **Last updated:** 2026-12-24
 
 | Term | Meaning |
 | --- | --- |
-| **Retinue** | The app, and the default look. |
-| **bot** | One saved character: a name, colour, art, instructions, and the coding agent, model and permission settings it uses. A bot can own many conversations. |
-| **Manager** | The one permanent bot that works across every project. It plans with you and proposes changes; its proposals wait for your approval. It can file an unassigned task draft without approval. |
-| **task** | A record on the Tasks board: a title, a brief, a done goal and a report-back line. A task is not a conversation. See [tasks](guides/tasks.md). |
-| **draft** | A task with no bot yet. Drafts wait in the Unassigned list. |
-| **companion** | The small floating window that shows bot state, approvals, questions and a compact chat. |
-| **look** | A visual style for the whole app: Haze (the primary look) or Stone (stored id `stone`). Frost (Retinue) was retired on 27 October 2026; Pop, Dot and Legacy on 21 October 2026. |
-| **Frost** | The retired Retinue look (27 October 2026): flat translucent panels over a wallpaper. Saved Frost choices move to Haze. |
-| **art** | A bot's drawing style: 3D robot, 2D robot, Glossy or Hand-painted, or Automatic, which follows the look. Art is chosen per bot and is separate from the app look. |
-| **orb** | The small illustration that represents a look in Settings and onboarding. It is not a screenshot and does not animate. |
-| **wallpaper** | Retired with Frost: Lake, Dusk, Bloom, Sand or your own image. |
-| **glass** | Retired with Frost: Solid, Balanced or Clear translucency. |
-| **density** | Row spacing: Compact, Default or Roomy. |
-| **coding agent** | An installed command-line tool Retinue can drive: Claude Code, Codex or OpenCode. |
-| **runtime** | The coding agent an individual bot or conversation is set to use, as shown in the details panel. |
-| **conversation** | One thread with a coding agent, with its own history and settings. |
-| **turn** | One prompt and the work that follows, ending as completed, failed or cancelled. |
-| **project** | A named folder, with an optional description and tags, that bots and conversations can work in. |
-| **team** | The bots and projects shown together in the sidebar, with roles and tags. |
-| **side conversation** | A conversation between two bots, with its own history and a link back to the conversation that started it. |
-| **approval mode** | How permission requests are answered: Ask first, Auto, or Full access. |
-| **permission request** | A coding agent's question about one action: a command, an edit, a network call or a tool. |
-| **proposal** | A change the Manager wants to make, held until you approve it. |
-| **automation** | A saved prompt that runs on a schedule. |
-| **memory** | A durable note for a bot, a project or everyone. |
-| **skill** | A folder of instructions and files a bot can load when it needs them. |
-| **prompt queue** | Prompts stored for a conversation, sent after the current turn, at a set time, or when you ask. |
-| **steer** | Sending guidance into a running turn instead of waiting to send a new prompt. |
-| **Limited** | A conversation whose coding agent has run out of its usage window; it shows the reset time when the agent gives one. |
-| **Remote** | Access to your bots from a paired phone or another computer. Off by default. |
-| **tier** | What a paired device may do: viewer, chat or operator. |
+| **Retinue** | The app and the product. |
+| **Employee** | One saved character: a name, a colour, an art style, instructions, and the coding agent, model and permission settings it uses. An employee can own many conversations. In Professional mode the same thing is called an **agent**. |
+| **CEO** | The permanent employee that works across every project. It plans with you and proposes changes; every proposal waits for your approval. In Professional mode it is the **orchestrator**. |
+| **Proposal** | A change the CEO wants to make, such as a new employee, a project, a task, a group, a permission change, a merge, a change to its playbook or a change to what it knows about you. Nothing changes until you approve it. |
+| **Project** | A named folder, with an optional description and tags, where employees work. |
+| **Team** | The employees and projects shown together in the sidebar. |
+| **Group** | Several employees in one thread. `@Name` asks one member and `@everyone` asks all of them. |
+| **Conversation** | One thread with a coding agent, with its own history and settings. |
+| **Turn** | One prompt and the work that follows it, ending as completed, failed, cancelled or limited. |
+| **Side conversation** | A conversation between two employees, linked back to the conversation that started it. |
+| **Task** | A record on the Tasks board: a title, a brief, a done goal and a report-back line. A task is not a conversation. |
+| **Draft** | A task with no employee yet. Drafts wait in the Unassigned list. |
+| **Schedule** | A saved prompt that runs at set times. Open **Schedules** from the profile menu. |
+| **Memory** | Durable notes for an employee, a project or everyone. |
+| **Skill** | A folder of instructions and files an employee can load when it needs them. |
+| **Approval mode** | How permission requests are answered: **Ask first**, **Auto** or **Full access**. |
+| **Permission request** | A coding agent's question about one action: a command, an edit, a network call or a tool. |
+| **Queue** | Prompts held for a conversation until the current turn ends, or until a time you set. |
+| **Steer** | Sending guidance into a running turn. Codex, Claude Code and OpenCode accept it. For the other coding agents the message is queued instead (`crates/retinue-daemon/src/exec_rules.rs`, `provider_can_steer`). |
+| **Limited** | A conversation whose coding agent has used up its usage window. It shows the reset time when the agent gives one. |
+| **Companion** | The small floating window that shows an employee's state, approvals, questions and a compact chat. |
+| **Look** | The style of the whole app: **Haze** (the default) or **Stone**. |
+| **Haze** | The default look: panels over a soft background, with a blur behind the window on Windows where the system allows it. |
+| **Stone** | The quiet, monochrome look. Its stored id is `stone`. |
+| **Art** | An employee's drawing style: **3D robot**, **Glossy** or **Hand-painted**. |
+| **Theme** | A set of colours, corners, fonts and motion installed on top of a look. |
+| **Remote** | Access to your employees from a paired phone or another computer. Off by default. |
 | **Tailscale** | The Remote method that keeps the connection inside your own Tailscale network. |
-| **Native** | The Remote method that serves a secure address from this computer. Also called Direct in the app. |
+| **Direct** | The Remote method that serves a secure address from this computer, with a username and password. The code calls it Native. |
+| **Access level** | What a paired device may do: **Viewer**, **Chat** or **Operator**. |
+| **Retinue Web** | The main window in a browser on this computer. Off by default. |
+| **Machine** | Another computer you own, linked so that you can see and work with its conversations. |
+| **Daemon** | The background service (`retinued`) that owns conversations, permissions, usage and the Tasks board. |
+| **Coding agent** | A command-line tool Retinue drives: Claude Code, Codex and OpenCode, or Antigravity and Grok Build once turned on. |
+| **Dictation** | Speaking into the message box. It runs on this computer, or in the cloud if you allow it. |

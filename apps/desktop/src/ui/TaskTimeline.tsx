@@ -5,7 +5,7 @@ import type { Agent, BoardTask, BoardTaskRun } from '../types'
 import { BlobCanvas } from '../blob/BlobCanvas'
 import { agentLook } from '../blob/look'
 import { agentColorHex } from './agentColor'
-import { TASK_STATE_LABEL, assignableAgents } from './taskModel'
+import { assignableAgents, runReason } from './taskModel'
 import { EmptyState } from './EmptyState'
 import { CalendarClock } from 'lucide-react'
 
@@ -36,7 +36,7 @@ export function timelineBars(tasks: readonly BoardTask[], runsByTask: Readonly<R
       const live = run.state === 'running' || run.state === 'needs_you'
       const ended = run.endedAt ? Date.parse(run.endedAt) : live || run.state === 'awaiting_review' ? nowMs : NaN
       if (Number.isNaN(ended)) { unplaced += 1; continue }
-      raw.push({ key: run.id, task, kind: 'work', tone: toneFor(String(run.state)), label: `${task.title} · ${TASK_STATE_LABEL[run.state as keyof typeof TASK_STATE_LABEL] ?? run.state}`, startMs: started, endMs: ended })
+      raw.push({ key: run.id, task, kind: 'work', tone: toneFor(String(run.state)), label: `${task.title} · ${runReason(run)}`, startMs: started, endMs: ended })
     }
   }
   const visible = raw.filter((bar) => bar.endMs >= fromMs && bar.startMs <= nowMs).sort((a, b) => a.startMs - b.startMs)
@@ -57,7 +57,7 @@ export function TaskTimeline({ tasks, runsByTask, agents, nowMs, onOpen }: TaskT
   const [rangeIndex, setRangeIndex] = useState(0)
   const range = TIMELINE_RANGES[rangeIndex]
   const fromMs = nowMs - range.minutes * 60_000
-  const lanes = useMemo(() => assignableAgents(agents).sort((a, b) => a.sortOrder - b.sortOrder).map((agent) => ({ agent, ...timelineBars(tasks, runsByTask, agent.id, fromMs, nowMs) })).filter((lane) => lane.bars.length > 0), [agents, tasks, runsByTask, fromMs, nowMs])
+  const lanes = useMemo(() => [...assignableAgents(agents), ...agents.filter((agent) => agent.archived || agent.hidden)].sort((a, b) => a.sortOrder - b.sortOrder).map((agent) => ({ agent, ...timelineBars(tasks, runsByTask, agent.id, fromMs, nowMs) })).filter((lane) => lane.bars.length > 0), [agents, tasks, runsByTask, fromMs, nowMs])
   const unplaced = lanes.reduce((sum, lane) => sum + lane.unplaced, 0)
   const ticks = Array.from({ length: Math.floor(range.minutes / range.step) + 1 }, (_, index) => range.minutes - index * range.step)
   const pct = (ms: number) => Math.min(100, Math.max(0, ((ms - fromMs) / (nowMs - fromMs)) * 100))

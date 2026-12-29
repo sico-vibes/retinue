@@ -74,6 +74,22 @@ regexTarget = "line"
 regexes = ['''RFC8292_JWT''',
 ]
 
+[[allowlists]]
+description = "Approval-card redaction test's own fake API key line (2026-12-27)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^crates/retinue-daemon/src/approval_card\.rs$''']
+regexTarget = "line"
+regexes = ['''export API_KEY=abc123def456''']
+
+[[allowlists]]
+description = "Approval-card redaction test's own fake Authorization header line (2026-12-27)."
+targetRules = ["curl-auth-header"]
+condition = "AND"
+paths = ['''^crates/retinue-daemon/src/approval_card\.rs$''']
+regexTarget = "line"
+regexes = ['''Authorization: token 0123456789ab|https://x\.test/\?token=abc123''']
+
 # --- History and generated documentation ---------------------------------
 # Dated reports quote example keys from other products. Provider key formats
 # still fail here, which is what matters for a leaked credential.

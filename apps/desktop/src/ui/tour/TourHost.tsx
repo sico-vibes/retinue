@@ -20,10 +20,15 @@ export function TourHost({ enabled, justOnboarded, agentColor }: { enabled: bool
   const look = useThemeStyle()
   const noun = entityNoun(look)
   const plural = entityNoun(look, { plural: true })
-  const steps = useMemo(() => tourSteps(noun, plural), [noun, plural])
+  const all = useMemo(() => tourSteps(noun, plural), [noun, plural])
   const [running, setRunning] = useState(false)
   const [step, setStep] = useState(0)
   const [composerReady, setComposerReady] = useState(false)
+  // Only the stops that are on screen are counted and visited, so "2 of 5" is true.
+  const steps = useMemo(() => { const shown = all.filter((item) => document.querySelector(anchorSelector(item.anchor))); return shown.length ? shown : all
+    // Read again when the tour is offered and when it starts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [all, composerReady, running])
   const finished = state.done && state.version >= TOUR_VERSION
 
   useEffect(() => {
@@ -70,7 +75,7 @@ export function TourHost({ enabled, justOnboarded, agentColor }: { enabled: bool
   }
   // People who already use the app are invited, not interrupted.
   if (!finished && !justOnboarded && composerReady) {
-    return <TourInvite plural={plural} onStart={begin} onDismiss={() => setTourState({ done: true, version: TOUR_VERSION, step: 0 })} />
+    return <TourInvite plural={plural} stops={steps.length} onStart={begin} onDismiss={() => setTourState({ done: true, version: TOUR_VERSION, step: 0 })} />
   }
   return null
 }

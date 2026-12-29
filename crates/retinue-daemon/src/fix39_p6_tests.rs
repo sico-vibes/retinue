@@ -497,7 +497,7 @@ async fn hold_bot(st:&AppState,agent:&str,session:&str){
 /// End a simulated turn the way the event loop does: map the outcome, then
 /// release the session's slot.
 async fn end_turn(st:&AppState,session:&str,outcome:&str){
-    tasks::after_turn(st,session,outcome).await;
+    tasks::after_turn(st,session,None,outcome).await;
     st.active_turns.lock().await.remove(session);
 }
 
@@ -927,6 +927,265 @@ async fn a_task_that_runs_past_its_time_limit_is_closed_as_timed_out(){
     let closed=dispatch(&st,"task.get",json!({"taskId":task["id"]})).await.unwrap()["task"].clone();
     assert_eq!(closed["state"],"failed");
     assert_eq!(dispatch(&st,"task.runs",json!({"taskId":task["id"]})).await.unwrap()["runs"][0]["errorCode"],"timeout");
+}
+
+// ── 23 December 2026: what the board says about a run is what the run is doing ──
+
+async fn started(st:&AppState,bot:&str,title:&str)->(String,String){
+    let task=task_draft(st,title).await;
+    let id=task["id"].as_str().unwrap().to_owned();
+    let version=task["version"].as_i64().unwrap();
+    let run=dispatch(st,"task.dispatch",json!({"taskId":id,"assigneeAgentId":bot,"expectedVersion":version,"idempotencyKey":format!("start-{id}")})).await.unwrap()["run"].clone();
+    (id,run["sessionId"].as_str().unwrap().to_owned())
+}
+async fn board_row(st:&AppState,id:&str)->Value{ dispatch(st,"task.get",json!({"taskId":id})).await.unwrap()["task"].clone() }
+fn why(task:&Value)->(String,String){ (task["state"].as_str().unwrap_or("").to_owned(),task["latestRun"]["errorCode"].as_str().unwrap_or("").to_owned()) }
+/// The turn is over as far as the daemon knows, whatever ended it.
+async fn turn_gone(st:&AppState,session:&str,state:&str){
+    if let Some(turn)=st.active_turns.lock().await.remove(session){ st.db.update_turn_outcome(&turn,"error",Some("other")).unwrap(); }
+    st.db.update_session_state(session,state).unwrap();
+}
+
+#[tokio::test]
+async fn a_task_opens_in_its_own_project_and_says_so_when_the_folder_is_gone(){
+    let(st,_)=task_state();
+    let bot=task_bot(&st).await;
+    let dir=std::env::temp_dir().join(format!("retinue-task-project-{}",Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir=dir.canonicalize().unwrap();
+    let project=st.db.project_create("Board project",Some(&dir.to_string_lossy())).unwrap().0["id"].as_str().unwrap().to_owned();
+    let made=dispatch(&st,"task.create",json!({"title":"In the project","projectId":project})).await.unwrap()["task"].clone();
+    let run=dispatch(&st,"task.dispatch",json!({"taskId":made["id"],"assigneeAgentId":bot,"expectedVersion":1,"idempotencyKey":"project-1"})).await.unwrap()["run"].clone();
+    let session=st.db.session_detail(run["sessionId"].as_str().unwrap()).unwrap();
+    assert_eq!((session["projectId"].as_str(),session["projectPath"].as_str()),(Some(project.as_str()),Some(&*dir.to_string_lossy())));
+    end_turn(&st,run["sessionId"].as_str().unwrap(),"turn.completed").await;
+    turn_gone(&st,run["sessionId"].as_str().unwrap(),"idle").await;
+    std::fs::remove_dir_all(&dir).unwrap();
+    let gone=dispatch(&st,"task.create",json!({"title":"Folder gone","projectId":project})).await.unwrap()["task"].clone();
+    let refused=dispatch(&st,"task.dispatch",json!({"taskId":gone["id"],"assigneeAgentId":bot,"expectedVersion":1,"idempotencyKey":"project-2"})).await.unwrap_err();
+    assert_eq!(refused.1.message,"That project has no folder on this computer.");
+    assert_eq!(why(&board_row(&st,gone["id"].as_str().unwrap()).await),("failed".into(),"session_error".into()),"it never works somewhere else instead");
+}
+
+#[tokio::test]
+async fn a_task_at_its_usage_limit_waits_frees_its_slot_and_keeps_its_result(){
+    let(st,_)=task_state();
+    let bot=task_bot(&st).await;
+    let(id,session)=started(&st,&bot,"Long job").await;
+    turn_gone(&st,&session,"limited").await;
+    tasks::after_turn(&st,&session,None,"turn.error").await;
+    assert_eq!(board_row(&st,&id).await["state"],"running","a limit is not a failed attempt");
+    tasks::paused(&st,&session,"usage_limit").await;
+    assert_eq!(why(&board_row(&st,&id).await),("needs_you".into(),"usage_limit".into()));
+    assert_eq!(st.db.task_running_count().unwrap(),0,"the slot is free for other work");
+    tasks::watchdog_at(&st,Utc::now()+chrono::Duration::hours(5)).await;
+    assert_eq!(board_row(&st,&id).await["state"],"needs_you","the wait does not run into the time limit");
+    st.db.update_session_state(&session,"idle").unwrap();
+    crate::prompting::session_prompt(&st,json!({"sessionId":session,"text":"Continue where you left off."})).await.unwrap();
+    assert_eq!(why(&board_row(&st,&id).await),("running".into(),String::new()));
+    end_turn(&st,&session,"turn.completed").await;
+    assert_eq!(board_row(&st,&id).await["state"],"awaiting_review","the result is not lost");
+    assert_eq!(dispatch(&st,"task.runs",json!({"taskId":id})).await.unwrap()["runs"].as_array().unwrap().len(),1);
+
+    // Stop means stop: it closes the task at once and the limit's end starts nothing.
+    let(id,session)=started(&st,&bot,"Stopped at the limit").await;
+    turn_gone(&st,&session,"limited").await;
+    tasks::paused(&st,&session,"usage_limit").await;
+    let version=board_row(&st,&id).await["version"].clone();
+    let stopped=dispatch(&st,"task.stop",json!({"taskId":id,"expectedVersion":version})).await.unwrap();
+    assert_eq!(stopped["task"]["state"],"cancelled");
+    assert!(!st.db.session_limit_flags(&session).unwrap().0,"nothing resumes it");
+}
+
+#[tokio::test]
+async fn a_task_cut_off_by_a_restart_can_go_on_be_reviewed_or_be_stopped(){
+    let(st,_)=task_state();
+    dispatch(&st,"settings.set",json!({"key":"task.concurrency.max","value":3})).await.unwrap();
+    let mut cut=Vec::new();
+    for title in ["Goes on","Reviewed","Stopped","Waiting for approval"]{
+        let bot=task_bot(&st).await;
+        cut.push(started(&st,&bot,title).await);
+        if title=="Reviewed"||title=="Waiting for approval"{ tasks::permission_pending(&st,&cut.last().unwrap().1).await; }
+    }
+    for(_,session)in &cut{ turn_gone(&st,session,"idle").await; }
+    tasks::startup(&st).await;
+    for(id,_)in &cut{ assert_eq!(why(&board_row(&st,id).await),("needs_you".into(),"restart_ambiguous".into())); }
+    crate::prompting::session_prompt(&st,json!({"sessionId":cut[0].1,"text":"Go on."})).await.unwrap();
+    end_turn(&st,&cut[0].1,"turn.completed").await;
+    assert_eq!(board_row(&st,&cut[0].0).await["state"],"awaiting_review");
+    let row=board_row(&st,&cut[1].0).await;
+    let done=dispatch(&st,"task.review",json!({"taskId":cut[1].0,"runId":row["latestRun"]["id"],"decision":"done","evidence":"It was finished.","expectedVersion":row["version"]})).await.unwrap();
+    assert_eq!(done["task"]["state"],"done");
+    let row=board_row(&st,&cut[2].0).await;
+    assert_eq!(dispatch(&st,"task.stop",json!({"taskId":cut[2].0,"expectedVersion":row["version"]})).await.unwrap()["task"]["state"],"cancelled");
+}
+
+#[tokio::test]
+async fn a_turn_that_ends_on_a_question_needs_the_owner_and_is_not_ready_for_review(){
+    let(st,_)=task_state();
+    let bot=task_bot(&st).await;
+    let(id,session)=started(&st,&bot,"Asks first").await;
+    st.db.insert_question("q-task",&session,"mcp:q-task","Which one?",&json!([{"id":"a","question":"A or B?"}]),Some("2000-01-01T00:00:00.000Z")).unwrap();
+    turn_gone(&st,&session,"idle").await;
+    tasks::after_turn(&st,&session,None,"turn.completed").await;
+    assert_eq!(why(&board_row(&st,&id).await),("needs_you".into(),"question_pending".into()));
+    // Nobody answers: what the turn wrote is there to review.
+    crate::questions::sweep(&st).await;
+    assert_eq!(board_row(&st,&id).await["state"],"awaiting_review");
+    // A message waiting in line means the work is not finished either.
+    let(id,session)=started(&st,&bot,"More to say").await;
+    st.db.queue_add(&session,&json!({"text":"One more thing","attachments":[]}),"user",None).unwrap();
+    end_turn(&st,&session,"turn.completed").await;
+    assert_eq!(board_row(&st,&id).await["state"],"running");
+}
+
+#[tokio::test]
+async fn a_new_attempt_carries_the_last_one_replaces_it_and_forgets_its_coding_agent(){
+    let(st,_)=task_state();
+    let bot=task_bot(&st).await;
+    let(id,session)=started(&st,&bot,"Try twice").await;
+    st.db.append_message_with_data(&session,"turn-x","assistant","I changed the parser but two tests fail.",&json!({})).unwrap();
+    st.db.set_setting(&format!("internal.taskVia.{id}"),&json!("codex")).unwrap();
+    turn_gone(&st,&session,"limited").await;
+    tasks::paused(&st,&session,"usage_limit").await;
+    let version=board_row(&st,&id).await["version"].clone();
+    let second=dispatch(&st,"task.dispatch",json!({"taskId":id,"assigneeAgentId":bot,"expectedVersion":version,"idempotencyKey":"again-1"})).await.unwrap()["run"].clone();
+    assert_eq!(second["attempt"],2);
+    let detail=st.db.session_detail(second["sessionId"].as_str().unwrap()).unwrap();
+    let sent=detail["messages"].as_array().unwrap().iter().find(|message|message["role"]=="user").unwrap()["content"].as_str().unwrap().to_owned();
+    assert!(sent.contains("This is attempt 2.")&&sent.contains("two tests fail."),"{sent}");
+    assert!(!sent.contains("Routing:"),"the coding agent chosen for the first attempt does not stick: {sent}");
+    assert!(!st.db.session_limit_flags(&session).unwrap().0,"the first attempt does not come back beside it");
+    let runs=dispatch(&st,"task.runs",json!({"taskId":id})).await.unwrap()["runs"].clone();
+    assert_eq!((runs[0]["state"].as_str(),runs[0]["errorCode"].as_str()),(Some("cancelled"),Some("superseded")));
+    // The old conversation can be read and written to, and moves nothing.
+    tasks::turn_started(&st,&session).await;
+    assert_eq!(board_row(&st,&id).await["latestRun"]["attempt"],2);
+}
+
+#[tokio::test]
+async fn waiting_time_is_not_working_time_and_the_line_closes_up(){
+    let(st,mut events)=task_state();
+    let bot=task_bot(&st).await;
+    let(id,session)=started(&st,&bot,"Waits an hour").await;
+    tasks::permission_pending(&st,&session).await;
+    let run=board_row(&st,&id).await["latestRun"]["id"].as_str().unwrap().to_owned();
+    st.db.task_run_backdate_wait_for_test(&run,3600);
+    tasks::permission_resolved(&st,&session).await;
+    assert_eq!(board_row(&st,&id).await["state"],"running");
+    tasks::watchdog_at(&st,Utc::now()+chrono::Duration::seconds(3600)).await;
+    assert_eq!(board_row(&st,&id).await["state"],"running","an hour of waiting is not an hour of work");
+    let mut line=Vec::new();
+    for title in ["First","Second","Third"]{
+        let task=task_draft(&st,title).await;
+        dispatch(&st,"task.dispatch",json!({"taskId":task["id"],"assigneeAgentId":bot,"expectedVersion":1,"idempotencyKey":format!("line-{title}")})).await.unwrap();
+        line.push(task["id"].as_str().unwrap().to_owned());
+    }
+    while events.try_recv().is_ok(){}
+    turn_gone(&st,&session,"idle").await;
+    tasks::after_turn(&st,&session,None,"turn.completed").await;
+    assert_eq!(board_row(&st,&line[0]).await["state"],"running");
+    assert_eq!((board_row(&st,&line[1]).await["queuePosition"].as_i64(),board_row(&st,&line[2]).await["queuePosition"].as_i64()),(Some(0),Some(1)));
+    let mut told=std::collections::BTreeMap::new();
+    while let Ok(event)=events.try_recv(){ if event.event_type=="task.changed"{ told.insert(event.payload["task"]["id"].as_str().unwrap().to_owned(),event.payload["task"]["queuePosition"].clone()); } }
+    assert_eq!((told[&line[1]].as_i64(),told[&line[2]].as_i64()),(Some(0),Some(1)),"the window hears of the new places");
+}
+/// A conversation of this employee whose provider has just refused its turn.
+async fn refuse_turn(st: &AppState, agent: &str, session: &str, retry_after_secs: Option<i64>) {
+    st.db.create_session_for_agent(session, "rt-test", "codex", ".", "Limited", Some(agent)).unwrap();
+    let turn = format!("{session}-turn");
+    st.db.create_turn(&turn, session).unwrap();
+    let hint = match retry_after_secs { Some(secs) => json!({"kind":"rateLimited","retryAfterSecs":secs}), None => json!({"kind":"rateLimited"}) };
+    st.db.merge_turn_data(&turn, &json!({"hint": hint})).unwrap();
+    retry::after_failed_turn(st, session, Some(&turn)).await;
+}
+
+async fn employee(st: &AppState, extra: Value) -> String {
+    let mut fields = json!({"name": format!("Tasker {}", Uuid::new_v4()), "runtimeId": "rt-test"});
+    for (key, value) in extra.as_object().unwrap() { fields[key] = value.clone(); }
+    st.db.agent_create(&fields).unwrap().0["id"].as_str().unwrap().to_owned()
+}
+
+async fn drop_task(st: &AppState, title: &str, agent: &str) -> Value {
+    let task = task_draft(st, title).await;
+    dispatch(st, "task.dispatch", json!({"taskId":task["id"],"assigneeAgentId":agent,"expectedVersion":1,"idempotencyKey":title})).await.unwrap()
+}
+
+/// 25 December 2026 (R1-05): once one employee hit the account's limit, every queued task
+/// of the others on that account started, was refused and waited there.
+#[tokio::test]
+async fn a_task_waits_in_line_while_its_account_is_known_to_be_spent() {
+    let (st, mut events) = task_state();
+    st.db.set_setting("task.concurrency.max", &json!(3)).unwrap();
+    let account = st.db.account_create("codex", "Other").unwrap()["id"].as_str().unwrap().to_owned();
+    let limited = employee(&st, json!({})).await;
+    refuse_turn(&st, &limited, "spent-long", Some(3_600)).await;
+
+    let same = employee(&st, json!({})).await;
+    let held = drop_task(&st, "Same account", &same).await;
+    assert_eq!((&held["disposition"], &held["reason"]), (&json!("queued"), &json!("usage_limit")));
+    assert_eq!(held["task"]["heldReason"], "usage_limit");
+    let until = chrono::DateTime::parse_from_rfc3339(held["task"]["heldUntil"].as_str().unwrap()).unwrap().to_utc();
+    assert!((3_500..=3_600).contains(&(until - chrono::Utc::now()).num_seconds()), "{until}");
+    // What another account or another model has left is not known, so those start.
+    for (title, extra) in [("Other account", json!({"accountId": account})), ("Other model", json!({"model": "gpt-6-luna"}))] {
+        let bot = employee(&st, extra).await;
+        assert_eq!(drop_task(&st, title, &bot).await["disposition"], "started", "{title}");
+    }
+
+    let id = held["task"]["id"].as_str().unwrap().to_owned();
+    while events.try_recv().is_ok() {}
+    tasks::sweep(&st).await;
+    let shown = dispatch(&st, "task.get", json!({"taskId": id})).await.unwrap()["task"].clone();
+    assert_eq!((&shown["state"], &shown["heldUntil"]), (&json!("queued"), &held["task"]["heldUntil"]));
+    let mut told = Vec::new();
+    while let Ok(event) = events.try_recv() { if event.event_type == "task.changed" && event.payload["task"]["id"] == id { told.push(event.payload["task"]["heldUntil"].clone()); } }
+    assert_eq!(told, [shown["heldUntil"].clone()], "the window is told once, and not again on every pass");
+    tasks::sweep(&st).await;
+    while let Ok(event) = events.try_recv() { assert!(event.event_type != "task.changed" || event.payload["task"]["id"] != id); }
+
+    // Another conversation on the same account and model finishes a turn: it is not spent.
+    crate::spent_accounts::note_working(&st, "spent-long");
+    tasks::sweep(&st).await;
+    let gone = dispatch(&st, "task.get", json!({"taskId": id})).await.unwrap()["task"].clone();
+    assert_eq!(gone["state"], "running");
+    assert!(gone.get("heldUntil").is_none() && gone.get("heldReason").is_none(), "{gone}");
+}
+
+#[tokio::test]
+async fn a_held_task_goes_on_by_itself_and_an_unknown_limit_holds_nothing() {
+    let (st, _) = task_state();
+    st.db.set_setting("task.concurrency.max", &json!(3)).unwrap();
+    // The provider did not say until when: nothing is known, so nothing waits.
+    let unknown = employee(&st, json!({"model": "gpt-6-luna"})).await;
+    refuse_turn(&st, &unknown, "spent-unknown", None).await;
+    let peer = employee(&st, json!({"model": "gpt-6-luna"})).await;
+    assert_eq!(drop_task(&st, "Unknown", &peer).await["disposition"], "started");
+
+    let limited = employee(&st, json!({})).await;
+    refuse_turn(&st, &limited, "spent-short", Some(2)).await;
+    let same = employee(&st, json!({})).await;
+    let held = drop_task(&st, "Short", &same).await;
+    assert_eq!(held["reason"], "usage_limit");
+    tokio::time::sleep(std::time::Duration::from_millis(2_100)).await;
+    tasks::sweep(&st).await;
+    let task = dispatch(&st, "task.get", json!({"taskId": held["task"]["id"]})).await.unwrap()["task"].clone();
+    assert_eq!(task["state"], "running", "the window opened");
+}
+
+/// Codex says itself when ordinary use has ended. Any other full window can still go on
+/// with paid extra usage, and an old reading is no longer true.
+#[tokio::test]
+async fn a_reading_holds_a_task_only_when_it_is_recent_and_says_so() {
+    let reset = (chrono::Utc::now() + chrono::Duration::hours(2)).to_rfc3339();
+    for (allowed, minutes_old, expected) in [(json!(false), 1, "queued"), (json!(false), 60, "started"), (json!(true), 1, "started"), (Value::Null, 1, "started")] {
+        let (st, _) = task_state();
+        let read_at = (chrono::Utc::now() - chrono::Duration::minutes(minutes_old)).to_rfc3339();
+        let snapshot = json!({"provider":"codex","ordinaryUsageAllowed":allowed,"limits":[{"primary":{"usedPercent":100,"resetsAt":reset},"secondary":null}]});
+        st.db.save_quota_snapshot("codex", "", "rt-test", &snapshot, &read_at).unwrap();
+        let bot = employee(&st, json!({})).await;
+        assert_eq!(drop_task(&st, "Read", &bot).await["disposition"], expected, "{allowed} {minutes_old}");
+    }
 }
 }
 

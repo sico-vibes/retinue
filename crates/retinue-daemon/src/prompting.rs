@@ -203,6 +203,7 @@ pub(crate) fn sanitize_prompt_meta(value: &Value, origin: PromptOrigin) -> Optio
                         meta[key] = json!(bounded);
                     }
                 }
+                if let Some(count) = object.get("triggerCount").and_then(Value::as_u64).filter(|count| *count > 1) { meta["triggerCount"] = json!(count.min(1_000)); }
                 Some(meta)
             }
             _ => None,
@@ -479,7 +480,7 @@ pub(crate) async fn session_prompt_impl(st: &AppState, p: Value, origin: PromptO
         return Err(derr("provider_unavailable", "This conversation's coding agent is no longer supported.", StatusCode::BAD_GATEWAY));
     }
     let mut exec_options=exec_options_for_session(st,&session_options)?;
-    secrets::add_to_environment(st,session_options["agentId"].as_str(),&mut exec_options.env)?;
+    secrets::add_to_options(st,session_options["agentId"].as_str(),&mut exec_options)?;
     let turn = Uuid::new_v4().to_string();
     let runtime_value=st.runtimes.read().await.iter().find(|r|r["id"]==session_options["runtimeId"]).cloned().unwrap_or(Value::Null);
     let desired_instruction_hash=retinue_agent_core::instruction_sha256(exec_options.instructions.as_deref().unwrap_or(""));
@@ -527,33 +528,36 @@ pub(crate) async fn session_prompt_impl(st: &AppState, p: Value, origin: PromptO
             return Err(derr("conflict", "session changed while a new turn was being prepared", StatusCode::CONFLICT));
         }
         let limit = global_concurrency_limit(st);
+        // Every conversation waits for the map below, so the slow parts come first: the
+        // conversation is the one just read under this gate, and the images are copied now
+        // (25 December 2026, C1-13).
+        let session = live_session;
+        let stored = persist_message_images(st, &turn, &attachments);
         let mut turns = st.active_turns.lock().await;
-        if turns.len() as i64 >= limit {
-            return Err(derr(
+        // The provider may have begun a turn of its own since the check above.
+        let refusal = if turns.contains_key(&sid) {
+            Some(derr("conflict", "this session already has an active turn", StatusCode::CONFLICT))
+        } else if turns.len() as i64 >= limit {
+            Some(derr(
                 "conflict",
                 &format!("{limit} bot conversations are already working; this one will start when one finishes"),
                 StatusCode::CONFLICT,
-            ));
+            ))
+        } else {
+            // Prompt admission is governed by daemon/session concurrency and
+            // provider permissions. Historical budget records are not enforced.
+            match st.db.create_reserved_turn(&turn, &sid, limit) {
+                Ok(true) => None,
+                Ok(false) => Some(derr("conflict", "daemon or agent concurrency limit reached", StatusCode::CONFLICT)),
+                Err(e) => Some(derr("internal", &e.to_string(), StatusCode::INTERNAL_SERVER_ERROR)),
+            }
+        };
+        if let Some(refusal) = refusal {
+            drop(turns);
+            discard_message_images(st, &stored);
+            return Err(refusal);
         }
-        let session = st.db.session_detail(&sid).map_err(|e| {
-            derr(
-                "internal",
-                &e.to_string(),
-                StatusCode::INTERNAL_SERVER_ERROR,
-            )
-        })?;
-        // Prompt admission is governed by daemon/session concurrency and
-        // provider permissions. Historical budget records are not enforced.
-        let admitted = st.db.create_reserved_turn(&turn, &sid, limit).map_err(|e| {
-            derr(
-                "internal",
-                &e.to_string(),
-                StatusCode::INTERNAL_SERVER_ERROR,
-            )
-        })?;
-        if !admitted {
-            return Err(derr("conflict", "daemon or agent concurrency limit reached", StatusCode::CONFLICT));
-        }
+        if session_before["link"]["kind"] == "task" { crate::tasks::turn_started(st, &sid).await; }
         // Only daemon-internal callers may attach allowlisted meta; a retry turn
         // records its chain in the turn's audit data.
         let allowed_meta = sanitize_prompt_meta(&p["meta"], origin);
@@ -568,7 +572,6 @@ pub(crate) async fn session_prompt_impl(st: &AppState, p: Value, origin: PromptO
         // never resent a second time by the same rule.
         let resend_of = allowed_meta.as_ref().filter(|meta| meta["kind"] == "auto_resend").and_then(|meta| meta["resendOf"].as_str().map(str::to_owned));
         let mut message_data = if attachments.is_empty() { json!({}) } else {
-            let stored = persist_message_images(st, &turn, &attachments);
             json!({"attachments": attachments.iter().enumerate().map(|(index, a)| {
                 let mut value = json!({"name":a.name,"mediaType":a.media_type,"path":a.path});
                 if let Some(file) = stored.get(index).and_then(|file| file.clone()) { value["file"] = json!(file); }
@@ -624,7 +627,8 @@ pub(crate) async fn session_prompt_impl(st: &AppState, p: Value, origin: PromptO
         st.emit("exec.options.changed", json!({"sessionId":sid,"turnId":turn,"agentId":session["agentId"],"runtimeId":session_options["runtimeId"],"requested":snapshot["requested"],"applied":snapshot["applied"],"snapshotId":snapshot_id})).await;
         // A live provider session keeps working; an untouched one is `starting`
         // until the driver activates it.
-        let next_state = if st.sessions.lock().await.contains_key(&sid) { "working" } else { "starting" };
+        // A full provider session is still open here, and is replaced before the message goes out.
+        let next_state = if st.sessions.lock().await.contains_key(&sid) && !st.db.session_context_spent(&sid).unwrap_or(false) { "working" } else { "starting" };
         st.db.update_session_state(&sid, next_state).map_err(|e| {
             let _ = st.db.update_turn_outcome(&turn, "error", Some("other"));
             derr(
@@ -707,7 +711,11 @@ pub(crate) async fn run_turn(state: AppState, driver: TurnDriver) {
     // stops the turn, and nothing happens for a bot without the switch.
     computer::before_first_turn(st, &sid).await;
     // 1. Activate the provider (resume a saved session, or start fresh).
-    if let Err(error) = activate_session(st, &sid, Owner::Turn(turn.clone())).await {
+    let activated = activate_session(st, &sid, Owner::Turn(turn.clone())).await;
+    // Stopped or closed, and settled, while a step above was still running. Another
+    // message may be at work here by now, and this one is not to join it.
+    if !holds_turn(st, &sid, &turn).await { return; }
+    if let Err(error) = activated {
         finish_activation_failure(st, &sid, &turn, &error).await;
         return;
     }
@@ -785,20 +793,19 @@ pub(crate) async fn run_turn(state: AppState, driver: TurnDriver) {
         };
         active = ActiveSession { handle, runtime: old.runtime.clone(), adapter: old.adapter.clone(), launch_approval_mode: exec_options.approval_mode };
         gate = gate_for_session(st, &sid).await;
-        let installed = {
+        let handle_number = {
             let _guard = gate.lock().await;
             if session_is_deleted(st, &sid).await || !st.db.session_exists(&sid).unwrap_or(false)
                 || st.sessions.lock().await.contains_key(&sid)
-            { false } else {
-                st.sessions.lock().await.insert(sid.clone(), active.clone());
-                true
+            { None } else {
+                Some(st.sessions.lock().await.insert(sid.clone(), active.clone()))
             }
         };
-        if !installed {
+        let Some(handle_number) = handle_number else {
             let _ = active.adapter.close_session(&active.handle).await;
             finish_activation_failure(st, &sid, &turn, &derr("conflict", "session changed while execution options were being applied", StatusCode::CONFLICT)).await;
             return;
-        }
+        };
         if resume_fallback && previous_had_turns {
             memory::forget_catalog(st, &sid);
             knowledge::forget_context(st, &sid);
@@ -809,14 +816,21 @@ pub(crate) async fn run_turn(state: AppState, driver: TurnDriver) {
         let stream_id = sid.clone();
         let event_provider = active.runtime.provider.clone();
         let event_runtime = active.runtime.runtime_id.clone();
-        tokio::spawn(async move { forward_events(state, stream_id, event_provider, event_runtime, rx).await; });
+        tokio::spawn(async move { serve_handle(state, stream_id, handle_number, event_provider, event_runtime, rx).await; });
     }
-    // 5. Deliver: mark the turn working, then hand the prompt to the provider.
-    if st.starting_cancels.lock().await.remove(&turn) || st.db.session_state(&sid).ok().flatten().as_deref() == Some("cancelling") {
+    // 5. Deliver: mark the turn working, then hand the prompt to the provider. Under the
+    //    gate, so a stop comes before this or finds the turn working, never in between.
+    let working = {
+        let _guard = gate.lock().await;
+        if !holds_turn(st, &sid, &turn).await { return; }
+        let stopped = st.starting_cancels.lock().await.remove(&turn) || st.db.session_state(&sid).ok().flatten().as_deref() == Some("cancelling");
+        (!stopped).then(|| st.db.update_session_state(&sid, "working"))
+    };
+    let Some(working) = working else {
         finish_turn_cancelled(st, &sid, &turn).await;
         return;
-    }
-    if let Err(error) = st.db.update_session_state(&sid, "working") {
+    };
+    if let Err(error) = working {
         finish_activation_failure(st, &sid, &turn, &derr("internal", &error.to_string(), StatusCode::INTERNAL_SERVER_ERROR)).await;
         return;
     }
@@ -905,13 +919,16 @@ pub(crate) async fn run_turn(state: AppState, driver: TurnDriver) {
         st.emit("session.context.reset", json!({"sessionId":sid})).await;
         outcome = active.adapter.prompt(&active.handle, request).await;
     }
+    // Stopped while the agent was still taking the message.
+    let stopped = st.starting_cancels.lock().await.remove(&turn);
     if let Err(e) = outcome {
         if matches!(e, retinue_agent_core::AdapterError::TurnErrorReported(_)) {
             return; // The ordered event stream owns this terminal transition.
         }
+        if stopped { finish_turn_cancelled(st, &sid, &turn).await; return; }
         let permission_denied = st.denied_turns.lock().await.remove(&turn);
         let failure_class = adapter_failure_class(&e, permission_denied);
-        let (detail, sign_in) = failure_detail_and_sign_in(&provider, failure_class, &e.to_string());
+        let (detail, sign_in) = checked_failure_detail(st, &sid, &provider, failure_class, &e.to_string()).await;
         // An expired CLI sign-in is its own failure class: the app can offer a
         // sign-in path instead of a generic provider error.
         let failure_class = if sign_in { "unauthenticated" } else { failure_class };
@@ -932,7 +949,18 @@ pub(crate) async fn run_turn(state: AppState, driver: TurnDriver) {
         retry::after_failed_turn(st, &sid, Some(&turn)).await;
     } else {
         note_prompt_delivered(st, &sid).await;
+        if stopped { stop_delivered_turn(st, &sid, &turn, &active).await; }
     }
+}
+
+/// Repeats a stop the agent could not act on before it had the message (25 December 2026:
+/// Codex has no turn to stop until its server answers, so a Stop in that second was refused
+/// and the work went on). The time limit armed with the stop settles one that fails here.
+async fn stop_delivered_turn(st: &AppState, sid: &str, turn: &str, active: &ActiveSession) {
+    let gate = gate_for_session(st, sid).await;
+    let _guard = gate.lock().await;
+    if !holds_turn(st, sid, turn).await { return; }
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(6), active.adapter.cancel(&active.handle)).await;
 }
 
 /// Adds text to the turn that is running right now on a runtime that can

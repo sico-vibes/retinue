@@ -1,7 +1,7 @@
 # Development and testing
 
-> **What this is:** how to build, run and check Retinue on Windows, and the lane rules this repository uses.
-> **Status:** current; from `README.md`, `docs/guides/windows-development.md` and the AGENTS.md amendments of 12 to 22 October 2026. Test counts are not recorded here; see the [session handoff](../../../operations/session-handoff.md) and the verification notes in the repository skill (`.claude/skills/retinue-development/references/verification.md`).
+> **What this is:** how to build, run and check Retinue on Windows and Linux, and the lane rules this repository uses.
+> **Status:** the commands are the ones in `README.md` as of 24 December 2026. The Windows steps come from `docs/guides/windows-development.md`, the Linux steps were added from `docs/operations/linux-desktop.md` on the same date, and the lane rules are from the AGENTS.md amendments of 12 to 22 October 2026. Test counts are not recorded here; see the [session handoff](../../../operations/session-handoff.md).
 > **Last updated:** 2026-10-22
 
 ## Purpose
@@ -10,7 +10,7 @@ This page is for someone changing the code, not for someone using the app. It co
 
 ## Requirements
 
-- Windows with the MSVC C++ toolchain and WebView2.
+- Windows with the MSVC C++ toolchain and WebView2, or Linux with the packages in [the Linux desktop guide](../../../operations/linux-desktop.md).
 - Rust and Cargo.
 - Node and npm.
 - At least one coding-agent CLI for a live turn; the unit tests and the preview do not need one.
@@ -21,14 +21,14 @@ Install dependencies in the checkout you are working in. Do not reuse another ch
 
 From the repository root:
 
-```powershell
-npm install
+```bash
+npm ci
 npm run desktop:dev
 ```
 
-`desktop:dev` builds `retinued.exe` and `retinue-hook.exe`, stages them as Tauri's target-triple-suffixed sidecars, and starts the native app with Vite. It defaults to `target/desktop-dev` and honours an explicit `CARGO_TARGET_DIR`.
+The same command works on Windows and Linux (`scripts/dev.mjs`). It builds `retinued` and `retinue-hook`, stages them as Tauri's target-triple-suffixed sidecars, and starts the native app with Vite. It defaults to `target/desktop-dev` and honours an explicit `CARGO_TARGET_DIR`.
 
-The launcher picks a free loopback port from 1420–1435 and passes it to Vite, Tauri and the development CSP. It uses the development identifier `com.retinue.desktop.dev`, which separates development app data from the installed app. The launcher also defaults `RETINUE_DB_PATH` to `dev-data/retinue.db` under its Cargo target, retaining an explicit override (20 October 2026).
+The launcher picks a free loopback port from 1420 to 1435 and passes it to Vite, Tauri and the development CSP. It uses the development identifier `com.retinue.desktop.dev`, which separates development app data from the installed app. The launcher also defaults `RETINUE_DB_PATH` to `dev-data/retinue.db` under its Cargo target, retaining an explicit override (20 October 2026).
 
 Never point development or tests at `%LOCALAPPDATA%\Retinue`. That is the user's real store. A test that writes there is a bug.
 
@@ -99,7 +99,7 @@ node scripts/docs-library.mjs check
 node scripts/docs-library.mjs serve --port 5205
 ```
 
-`build` writes `docs/DOCUMENTATION.html` and `docs/library/catalog.json`; `check` verifies hashes, the source inventory, links and self-containment; `serve` binds `127.0.0.1` only and serves the viewer at `/`. The HTML also opens directly from disk. See [the library README](../../README.md).
+`build` writes `docs/DOCUMENTATION.html` and `docs/library/catalog.json`; `check` verifies hashes, the source inventory and links, and the page's self-containment once it is built (git does not keep the page); `serve` binds `127.0.0.1` only and serves the viewer at `/`. The HTML also opens directly from disk. See [the library README](../../README.md).
 
 ## Worktrees, lanes and the short path
 
@@ -115,7 +115,7 @@ Two Windows constraints matter:
 1. **Build the desktop crate from a short path without an apostrophe.** The resource compiler fails on the main checkout's path `D:\Basem's\...`; use a path such as `D:\fx50` or `C:\fx31`.
 2. **Use a private Cargo target per lane.** A shared target serialises builds and can leave a running executable locked. Set `CARGO_TARGET_DIR` to a lane-specific folder.
 
-A lane worktree gets its own `node_modules`. If you create a junction to the main checkout's modules, remove it as a link only — never recurse through it — and then remove the worktree with `git worktree remove --force`, delete the branch and run `git worktree prune`.
+A lane worktree gets its own `node_modules`. If you create a junction to the main checkout's modules, remove it as a link only, never recurse through it, and then remove the worktree with `git worktree remove --force`, delete the branch and run `git worktree prune`.
 
 ## What to test
 

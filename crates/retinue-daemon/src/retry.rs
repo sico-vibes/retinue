@@ -233,24 +233,37 @@ pub async fn after_failed_turn(st: &AppState, session_id: &str, turn_id: Option<
     if hint == Some(HintKind::RateLimited) {
         if !st.db.watchdog_claim_turn(turn_id).unwrap_or(false) { return; }
         let seconds = data["hint"]["retryAfterSecs"].as_i64();
+        let mut guessed = false;
         let reset = if let Some(seconds) = seconds {
             // An explicit expired window must never fall back to a stale snapshot.
             (seconds > 0 && seconds <= MAX_MAX_WAIT_SECS * 365).then(|| Utc::now() + Duration::seconds(seconds))
         } else {
             let provider = st.db.session_brief(session_id).ok().and_then(|row| row["provider"].as_str().map(str::to_owned));
-            match provider { Some(provider) => latest_blocked_reset(st, &provider, session_id).await, None => None }
+            let known = match provider { Some(provider) => latest_blocked_reset(st, &provider, session_id).await, None => None };
+            // Nobody knows when the window opens: look again after 1, 2 and 4 hours.
+            guessed = known.is_none();
+            known.or_else(|| Some(Utc::now() + Duration::hours(1 << st.db.session_recovery_count(session_id).unwrap_or(0).clamp(0, 2))))
         };
+        if let Some(until) = reset.filter(|_| !guessed) { crate::spent_accounts::note_limited(st, session_id, until); }
         let reset = reset.map(|at| at.to_rfc3339_opts(SecondsFormat::Millis, true));
         let _ = st.db.watchdog_limit(session_id, reset.as_deref());
         record_decision(st, turn_id, "limited", "usage_limit", &now_millis());
-        let _ = st.db.merge_turn_data(turn_id, &json!({"recoveryHandled":true}));
+        // Whoever gave this work is told only when it will not go on by itself.
+        let goes_on = reset.is_some() && st.db.session_limit_flags(session_id).is_ok_and(|(resumes, _)| resumes);
+        let assigned = st.db.session_detail(session_id).is_ok_and(|row| row["link"]["kind"] == "side");
         // A conversation that has used up its automatic continuations cannot be
         // picked up by the sweep, so it is settled once into a state the owner
         // can act on instead of being promised a resume that will never happen.
-        if settle_exhausted(st, session_id).await { return; }
+        let exhausted = settle_exhausted(st, session_id).await;
+        if (goes_on && !exhausted) || !assigned { let _ = st.db.merge_turn_data(turn_id, &json!({"recoveryHandled":true})); }
+        if exhausted { return; }
+        if goes_on { crate::tasks::paused(st, session_id, "usage_limit").await; }
+        else { work_stopped(st, session_id, "limit_stopped", "Its usage limit was reached. Open the conversation to resume it."); }
         let row = st.db.session_event_summary(session_id).unwrap_or(Value::Null);
         let reset = row["limitedUntil"].as_str();
         let content = match reset {
+            Some(at) if guessed && settings["experimental.resumeAfterUsageLimits"] != false => format!("Limited. The provider did not say until when, so I'll try again at {at}."),
+            Some(_) if guessed => "Limited. The provider did not say until when. Resume when you're ready.".to_owned(),
             Some(at) if settings["experimental.resumeAfterUsageLimits"] != false => format!("Limited until {at}. I'll pick up when the window opens."),
             Some(at) => format!("Limited until {at}. Resume when you're ready."),
             None => "Limited. The provider gave no new reset time. Please try again later.".to_owned(),
@@ -455,6 +468,8 @@ pub async fn cancel_pending(
             crate::delegations::retry_dropped(st, session_id, retry_of).await;
         }
     }
+    // A superseding message starts the turn that answers instead.
+    if reason == DeclineReason::Cancelled { work_stopped(st, session_id, "retry_cancelled", "Its automatic retry was cancelled."); }
     if notify {
         crate::team::note(
             st,
@@ -533,19 +548,23 @@ pub async fn reconcile_restart(st: &AppState) {
     }
 }
 
-/// The latest reset time among a provider's blocked quota windows. A stale
-/// snapshot is refreshed once; absence never launches a probe. The reading is
-/// the conversation's own account's, because usage follows the account.
-async fn latest_blocked_reset(st: &AppState, provider: &str, session_id: &str) -> Option<DateTime<Utc>> {
-    let now = Utc::now();
-    let account = st
-        .db
+/// The account a conversation's bot is on; empty for the default account.
+pub(crate) fn session_account(st: &AppState, session_id: &str) -> String {
+    st.db
         .session_brief(session_id)
         .ok()
         .and_then(|row| row["agentId"].as_str().map(str::to_owned))
         .and_then(|id| st.db.agent_get(&id).ok())
         .and_then(|agent| agent["accountId"].as_str().map(str::to_owned))
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+/// The latest reset time among a provider's blocked quota windows. A stale
+/// snapshot is refreshed once; absence never launches a probe. The reading is
+/// the conversation's own account's, because usage follows the account.
+async fn latest_blocked_reset(st: &AppState, provider: &str, session_id: &str) -> Option<DateTime<Utc>> {
+    let now = Utc::now();
+    let account = session_account(st, session_id);
     let matches = |entry: &Value| {
         entry["provider"] == provider && entry["accountId"].as_str().unwrap_or("") == account
     };
@@ -563,7 +582,7 @@ async fn latest_blocked_reset(st: &AppState, provider: &str, session_id: &str) -
     blocked_reset(entry, now)
 }
 
-fn blocked_reset(entry: Option<Value>, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+pub(crate) fn blocked_reset(entry: Option<Value>, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
     let snapshot = entry?;
     let snapshot = snapshot["snapshot"].clone();
     let mut best: Option<DateTime<Utc>> = None;
@@ -620,18 +639,31 @@ pub fn note_failure(st: &AppState, session_id: &str, turn: &str, class: &str, me
 
 /// Called under the activation gate. Persist the queue item with consumption of
 /// the restart marker, so simultaneous warm-up/RPC calls cannot duplicate it.
-pub async fn continue_on_activation(st: &AppState, sid: &str) {
+pub async fn continue_on_activation(st: &AppState, sid: &str) -> bool {
     if st.db.watchdog_enqueue(sid, false, &now_millis()).unwrap_or(false) {
         if !st.db.session_had_provider_turns(sid).unwrap_or(false) {
             let _ = st.db.set_session_recap_pending(sid,true);
         }
         crate::team::note(st, sid, "Picking up where it left off", json!({"kind":"watchdog_continuation"})).await;
         crate::queue::emit_changed(st, sid).await;
+        true
     } else {
         // A session whose continuations are used up never enqueues; without
         // this it would keep a continuation flag that can never fire.
         settle_exhausted(st, sid).await;
+        false
     }
+}
+
+/// Tells whoever waits for this conversation that its work will not go on by
+/// itself: a group's thread and a board task. Its own task, because the caller
+/// may already hold the group admission lock.
+pub(crate) fn work_stopped(st: &AppState, session_id: &str, code: &'static str, why: &'static str) {
+    let (state, session) = (st.clone(), session_id.to_owned());
+    tokio::spawn(async move {
+        crate::groups::interrupted(&state, &session, why).await;
+        crate::tasks::paused(&state, &session, code).await;
+    });
 }
 
 /// Settle a session whose automatic continuations are used up, exactly once.
@@ -642,6 +674,7 @@ pub async fn continue_on_activation(st: &AppState, sid: &str) {
 /// `session.changed`. Returns whether this call settled the session.
 async fn settle_exhausted(st: &AppState, session_id: &str) -> bool {
     if !st.db.watchdog_settle_exhausted(session_id).unwrap_or(false) { return false; }
+    work_stopped(st, session_id, "gave_up", "It could not continue after 3 tries.");
     crate::team::note(
         st,
         session_id,

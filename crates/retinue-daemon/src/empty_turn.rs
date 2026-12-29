@@ -42,7 +42,7 @@ fn enabled(st: &AppState) -> bool {
 
 /// A boxed task for the turn event loop to spawn. The event loop's own future is
 /// reached by [`after_turn`] through `session_prompt_impl` -> `run_turn` ->
-/// `forward_events`, so the concrete boxed `Send` future breaks that cycle.
+/// `serve_handle`, so the concrete boxed `Send` future breaks that cycle.
 pub(crate) fn after_turn_task(
     st: AppState,
     session: String,

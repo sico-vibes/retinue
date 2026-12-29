@@ -9,6 +9,7 @@ import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IDLE_UPDATE_PHASE, type UpdatePhaseState } from '../updatesContract'
+import { platform, setPlatform } from '../transport/platform'
 import { UpdatePill, CLI_UPDATES_DISMISSED_KEY, updatesKey, type CliUpdate } from './CliUpdatesNotice'
 
 const h = vi.hoisted(() => ({
@@ -166,6 +167,36 @@ describe('the one update pill: the app update', () => {
     await act(async () => { push(phase({ phase: 'installing', version: '0.1.0-beta.32' })) })
     expect(trigger()?.getAttribute('data-update-pill')).toBe('running')
     expect(trigger()?.textContent).toContain('Restarting')
+  })
+
+  // Owner, 26 December 2026: nothing reopens Retinue on Linux, so no word there promises it.
+  it('on Linux installs, then says to quit and open Retinue again', async () => {
+    const before = platform()
+    setPlatform({ kind: before.kind, os: 'linux' })
+    try {
+      let push: (next: UpdatePhaseState) => void = () => undefined
+      h.listenForUpdateState.mockImplementation(async (handler: (next: UpdatePhaseState) => void) => { push = handler; return () => undefined })
+      h.updatesPhase.mockResolvedValue(phase({ phase: 'ready', version: '0.1.0-beta.32' }))
+      const view = await renderPill()
+      expect(trigger()?.getAttribute('title')).toBe('Retinue 0.1.0-beta.32 is ready to install')
+      await openPopover(view)
+      const install = document.querySelector<HTMLButtonElement>('[data-update-app-action]')!
+      expect(install.textContent).toBe('Install update')
+      let finish: () => void = () => undefined
+      h.updatesInstall.mockImplementation(() => new Promise<void>((resolve) => { finish = resolve }))
+      await act(async () => { install.click() })
+      expect(document.querySelector('[data-update-dialog="confirm"]')?.textContent).toBe('Install the update?Retinue 0.1.0-beta.32 is ready. When it is installed, quit and open Retinue again.CancelInstall update')
+      await act(async () => { document.querySelector<HTMLButtonElement>('[data-update-dialog-confirm]')!.click() })
+      await act(async () => { push(phase({ phase: 'installing', version: '0.1.0-beta.32' })) })
+      expect(trigger()?.textContent).toContain('Updating')
+      await act(async () => { push(phase({ phase: 'installed', version: '0.1.0-beta.32' })); finish() })
+      await view.settle()
+      expect(document.querySelector('[data-update-dialog="installed"]')?.textContent).toBe('Retinue 0.1.0-beta.32Installed. Quit and open Retinue again.Close')
+      expect(trigger()?.textContent).toContain('Installed')
+      expect(trigger()?.getAttribute('data-update-pill')).toBe('available')
+      expect(document.body.textContent).not.toMatch(/restart/i)
+      expect(document.querySelector('.update-badge-spin')).toBeNull()
+    } finally { setPlatform(before) }
   })
 
   it('shows a quiet retry on error and never the raw message', async () => {

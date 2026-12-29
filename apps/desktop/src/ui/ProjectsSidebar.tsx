@@ -49,7 +49,7 @@ function ConversationRow({ session, selected, status, onOpen, onMenu }: {
     void rpc<Session>('session.get', { sessionId: session.id, page: { limit: SESSION_PAGE_LIMIT } }).then((detail) => { if (current) setLoaded({ detail, version: session.updatedAt }) }).catch(() => undefined)
     return () => { current = false }
   }, [tooltip.open, status.tone, session.id, session.partial, session.updatedAt, cached])
-  return <li role="none"><button type="button" role="treeitem" aria-current={selected ? 'true' : undefined} className={`ps-convo marquee-host${selected ? ' selected' : ''}`} ref={tooltip.anchor} {...tooltip.bind} aria-describedby={tooltip.open && reason ? tipId : undefined} onClick={onOpen} onContextMenu={onMenu}>
+  return <li><button type="button" aria-current={selected ? 'true' : undefined} className={`ps-convo marquee-host${selected ? ' selected' : ''}`} ref={tooltip.anchor} {...tooltip.bind} aria-describedby={tooltip.open && reason ? tipId : undefined} onClick={onOpen} onContextMenu={onMenu}>
     <span className="ps-convo-line">{session.origin?.kind === 'mcp' && <McpMark client={session.origin.client} />}<Marquee className="ps-convo-title" text={session.title?.trim() || 'New chat'} active={selected} /></span>
     <span className="ps-convo-meta"><time dateTime={stampOf(session)}>{shortTime(stampOf(session))}</time><span aria-hidden="true">·</span><StatusLabel tone={status.tone} label={status.label} />{queued && <><span aria-hidden="true">·</span><span className={`convo-waiting${queued.paused ? ' paused' : ''}`}>{waitingLabel(queued)}</span></>}</span>
   </button>{tooltip.open && reason && createPortal(<span ref={tooltip.bubble} className="runtime-problem-tooltip" id={tipId} role="tooltip" style={tooltip.point}>{reason}</span>, document.body)}</li>
@@ -165,7 +165,7 @@ export function ProjectsSidebar({ agents, projects, sessions, members = null, se
   }
   const closeMenu = () => { setMenu(null); requestAnimationFrame(() => trigger.current?.focus()) }
 
-  return <div className="projects-sidebar" role="tree" aria-label="Projects">
+  return <div className="projects-sidebar" role="region" aria-label="Projects">
     {blocks.map((block) => {
       const name = block.project?.name ?? 'No project'
       const isFolded = folded.has(block.key)
@@ -180,7 +180,7 @@ export function ProjectsSidebar({ agents, projects, sessions, members = null, se
           <button type="button" className="icon-button tiny ps-add" aria-label={`Actions for ${name}`} title="New conversation or hire" aria-haspopup="menu" onClick={(event) => projectMenu(event.currentTarget, block)}><Plus size={13} aria-hidden="true" /></button>
         </div>
         <Collapse open={!isFolded}>
-          <ul className="ps-bots" role="group">
+          <ul className="ps-bots">
             {block.bots.length === 0 && <li className="ps-empty">{block.project && onHire ? <button type="button" className="ps-empty-hire" onClick={() => onHire(block.project!.id)}>No one hired yet. Hire an employee</button> : 'No one here yet.'}</li>}
             {block.bots.map(({ agent, sessions: list }) => {
               const latest = list[0]
@@ -194,7 +194,7 @@ export function ProjectsSidebar({ agents, projects, sessions, members = null, se
               const needsYou = sessions.some((session) => session.agentId === agent.id && !session.archived && (approvalSessionIds?.has(session.id) || String(session.state ?? '') === 'waiting_permission'))
               return <li key={agent.id} role="none" className="ps-bot-item">
                 <div className={`ps-bot marquee-host${holdsSelection ? ' selected' : ''}`}>
-                  <button type="button" role="treeitem" aria-expanded={recent.length ? expanded : undefined} className="ps-bot-main" onClick={() => { if (!latest) { onStartInProject(agent, block.project?.id ?? null); return } if (!expanded) setOpenFor(rowKey, true); onOpenConversation(agent, latest) }} title={latest ? undefined : `Start a conversation with ${agent.name}`}>
+                  <button type="button" aria-expanded={recent.length ? expanded : undefined} className="ps-bot-main" onClick={() => { if (!latest) { onStartInProject(agent, block.project?.id ?? null); return } if (!expanded) setOpenFor(rowKey, true); onOpenConversation(agent, latest) }} title={latest ? undefined : `Start a conversation with ${agent.name}`}>
                     <BlobCanvas decorative color={agentColorHex(agent.color)} size={40} mood={needsYou ? 'permission' : working ? 'working' : 'idle'} look={agentLook(agent)} label={agent.name} presence />
                     <span className="ps-bot-copy">
                       <span className="ps-bot-line">
@@ -207,7 +207,7 @@ export function ProjectsSidebar({ agents, projects, sessions, members = null, se
                   {recent.length > 0 && <button type="button" className="icon-button tiny ps-more" aria-label={`${expanded ? 'Hide' : 'Show'} ${agent.name}'s conversations in ${name}`} aria-expanded={expanded} onClick={() => setOpenFor(rowKey, !expanded)}><ChevronRight size={12} aria-hidden="true" className={`fold-chevron${expanded ? ' open' : ''}`} /></button>}
                 </div>
                 <Collapse open={expanded}>
-                  <ul className="ps-convos" role="group">{recent.map((session) => {
+                  <ul className="ps-convos">{recent.map((session) => {
                     const selected = session.id === selectedSessionId
                     const status = conversationStatus(session, approvalSessionIds?.has(session.id) ?? false)
                     return <ConversationRow key={session.id} session={session} selected={selected} status={status} onOpen={() => onOpenConversation(agent, session)} onMenu={(event) => { event.preventDefault(); trigger.current = event.currentTarget; setMenu({ label: `Actions for ${session.title?.trim() || 'New chat'}`, x: event.clientX, y: event.clientY, items: [{ label: 'Open', onSelect: () => onOpenConversation(agent, session) }, { label: 'Copy conversation ID', icon: <Copy size={15} />, onSelect: () => { void navigator.clipboard?.writeText(session.id).catch(() => undefined) } }] }) }} />

@@ -1,0 +1,15 @@
+/* CardMenu.tsx. `.card-menu >` lifts these over a look's own .menu-surface, which says nothing about where a menu opens. */
+.card-menu { position: relative; display: inline-flex; }
+.card-menu > .card-menu-list.card-menu-list { position: absolute; z-index: 40; right: 0; left: auto; top: calc(100% + 4px); width: max-content; min-width: 200px; scroll-margin: 12px; max-width: min(360px, calc(100vw - 32px)); padding: 6px; display: grid; gap: 2px; overflow-y: auto; transform-origin: top right !important; animation-duration: var(--t-fast) !important; }
+.card-menu > .card-menu-list.card-menu-list[data-side="top"] { top: auto; bottom: calc(100% + 4px); transform-origin: bottom right !important; }
+.card-menu > .card-menu-list.card-menu-list[data-still] { animation: none !important; }
+.card-menu-list .menu-item { width: 100%; height: auto; min-height: 32px; padding: 6px 8px; display: flex; align-items: flex-start; gap: 8px; text-align: left; white-space: normal; }
+.card-menu-list .menu-item > svg { margin-top: 2px; }
+.card-menu-list .menu-item > span { min-width: 0; display: grid; gap: 2px; color: var(--text-1); font-size: var(--fs-sm); line-height: 18px; overflow-wrap: anywhere; }
+.card-menu-list .menu-item small { color: var(--text-2); font-size: var(--fs-xs); font-weight: 400; line-height: 16px; }
+.card-menu-list .menu-item:disabled { opacity: .5; }
+.card-menu-list .menu-item:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--line-focus); }
+.card-menu-note { margin: 0; padding: 6px 8px 4px; color: var(--text-3); font-size: var(--fs-xs); line-height: 16px; overflow-wrap: anywhere; }
+.card-menu-note + .menu-item { margin-top: 2px; }
+.card-menu-note.mono { font-family: var(--font-mono); }
+@media (prefers-reduced-motion: reduce) { .card-menu > .card-menu-list.card-menu-list { animation: none !important; } }

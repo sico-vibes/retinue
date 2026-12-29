@@ -124,6 +124,7 @@ async fn fanout_makes_a_worktree_each_in_a_git_project() {
     let hold = Arc::new(QueueAdapter::default());
     install_queue_adapter(&mut st, &hold);
     let repo = p1b_repo();
+    std::fs::write(repo.join("draft.txt"), "not committed").unwrap();
     let project = st.db.project_create("Repo", Some(&repo.to_string_lossy())).unwrap().0["id"].as_str().unwrap().to_owned();
     let bots = ["Wt One", "Wt Two"].map(|name| new_agent(&st, name));
     let started = dispatch(&st, "fanout.start", json!({"agentIds": bots, "text": "Build a thing", "projectId": project})).await.unwrap()["fanout"].clone();
@@ -139,6 +140,8 @@ async fn fanout_makes_a_worktree_each_in_a_git_project() {
         assert_eq!(detail["link"]["kind"], "main");
         assert_eq!(detail["projectId"], project.as_str(), "a conversation in a copy is still in the project");
         assert_eq!(detail["projectPath"], copy["path"]);
+        // R3-03: the copy does not have the project's uncommitted work, and says so.
+        assert!(detail["messages"].as_array().unwrap().iter().any(|message| message["role"] == "notice" && message["content"].as_str().unwrap().contains("1 uncommitted change in the project is not in it")), "{detail}");
         paths.push(copy["path"].clone());
         branches.push(copy["branch"].clone());
     }

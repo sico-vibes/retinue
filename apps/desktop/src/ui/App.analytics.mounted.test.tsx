@@ -264,7 +264,7 @@ describe('sidebar usage analytics', () => {
     expect(view.host.querySelector('.quota-bar')).toBeNull()
   })
 
-  it('opens analytics from Usage, requests the local timezone, and returns focus on Back', async () => {
+  it('opens analytics from Usage, requests the local timezone, and returns focus on Escape', async () => {
     const view = startApp()
     await view.settle()
     const profile = view.host.querySelector<HTMLButtonElement>('.profile-button')
@@ -275,12 +275,13 @@ describe('sidebar usage analytics', () => {
     await view.settle()
     expect(view.host.querySelector('.analytics-page')).not.toBeNull()
     expect(view.host.querySelector('.chat-header')).toBeNull()
-    expect(document.activeElement?.getAttribute('aria-label')).toBe('Back')
+    // The page takes the focus itself; it has no Back button (22 December 2026), Escape goes back.
+    expect(document.activeElement).toBe(view.host.querySelector('.analytics-page'))
     const tz = resolvedTimeZone()
     const expected = buildAnalyticsRequest({ days: 7, bucket: 'day', now: new Date('2026-10-02T12:00:00.000Z'), timeZone: tz })
     const sent = h.fetchUsageAnalytics.mock.calls.map((call) => call[0] as { from: string; to: string; bucket: string; tz: string; agentId?: string })
     expect(sent.some((request) => request.from === expected.from && request.to === expected.to && request.bucket === 'day' && request.tz === tz && request.agentId === undefined)).toBe(true)
-    await click(buttonNamed(view.host, 'Back'))
+    await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) })
     await view.settle()
     expect(view.host.querySelector('.analytics-page')).toBeNull()
     expect(document.activeElement).toBe(profile)
@@ -290,8 +291,9 @@ describe('sidebar usage analytics', () => {
     h.fetchSnapshot.mockResolvedValue({ ...snapshot(), sessions: [{ ...sessions[0], contextUsed: undefined, contextSize: undefined }] })
     const view = startApp()
     await view.settle()
-    expect(view.host.querySelector('.context-window-indicator')?.getAttribute('aria-label')).toContain('Context window: Context usage unavailable')
-    expect(view.host.querySelector('.context-window-indicator')?.classList.contains('tone-unknown')).toBe(true)
+    // With no reading and no plan limit there is nothing to say, so the ring is not drawn (A-27). It never shows a made-up figure.
+    expect(view.host.querySelector('.context-window-indicator')).toBeNull()
+    expect(view.host.querySelector('.composer-box')!.textContent).not.toMatch(/\d+%/)
     expect(view.host.querySelector('[role="progressbar"][aria-label="Context window used"]')).toBeNull()
   })
 

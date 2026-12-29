@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { audienceFor, memberBusy, type GroupMember, type GroupSummary } from './groupTypes'
+import { audienceFor, doingAfterName, memberBusy, presenceOf, reactionPills, receiptLine, retryText, type GroupMember, type GroupMessage, type GroupSummary } from './groupTypes'
 
 const member = (agentId: string, name: string, extra: Partial<GroupMember> = {}): GroupMember => ({ agentId, name, archived: false, lead: false, addedAt: '', ...extra })
 const group: GroupSummary = { id: 'g', name: 'Design', projectId: 'p', leadAgentId: 'mira', archived: false, createdAt: '', members: [member('mira', 'Mira'), member('ada', 'Ada'), member('wu', 'Wu'), member('old', 'Old', { archived: true })] }
@@ -100,5 +100,55 @@ describe('audienceFor edge cases agree with the daemon mention parser', () => {
   it('gives a tie between names of the same length to the member, as the daemon does', () => {
     const { group: tieGroup } = withMembers([member('mira', 'Mira'), member('ada', 'Ada')])
     expect(audienceFor('@ada hi', tieGroup, [{ id: 'ada-2', name: 'ADA' }, { id: 'mira', name: 'Mira' }, { id: 'ada', name: 'Ada' }])).toEqual({ kind: 'mention', ids: ['ada'], outsiders: [], unknown: [] })
+  })
+})
+
+describe('a failed member turn', () => {
+  const at = (seq: number, authorKind: GroupMessage['authorKind'], text: string, extra: Partial<GroupMessage> = {}): GroupMessage => ({ seq, id: `m${seq}`, groupId: 'g', authorKind, text, createdAt: '', ...extra })
+  const { group: live, hired: people } = withMembers([member('mira', 'Mira', { conversationId: 's-mira' }), member('ada', 'Ada', { conversationId: 's-ada' }), member('wu', 'Wu')])
+  const failure = at(9, 'system', "Ada's turn failed: no.", { memberSessionId: 's-ada' })
+  it('asks only that member again, and keeps other names without waking them', () => {
+    expect(retryText(failure, [at(1, 'owner', '@everyone check the copy with @Wu'), failure], live, people)).toBe('@Ada check the copy with Wu')
+    expect(audienceFor(retryText(failure, [at(1, 'owner', '@Wu @Ada: go'), failure], live, people)!, live, people)).toMatchObject({ kind: 'mention', ids: ['ada'] })
+  })
+  it('offers nothing when the owner did not ask, or the message is not loaded', () => {
+    expect(retryText(failure, [at(1, 'owner', '@Ada first'), at(2, 'agent', '@Ada please look', { agentId: 'mira' }), failure], live, people)).toBeNull()
+    expect(retryText(failure, [failure], live, people)).toBeNull()
+    expect(retryText({ ...failure, memberSessionId: null }, [at(1, 'owner', '@Ada go'), failure], live, people)).toBeNull()
+  })
+})
+
+describe('who is working in a group', () => {
+  it('names each busy member and says who is next', () => {
+    const say = (states: string[]) => presenceOf(states.map((state, index) => member(`m${index}`, `M${index}`, { state }))).map((item) => `${item.member.name} ${item.text}`)
+    expect(say(['queued', 'working', 'idle', 'queued', 'waiting_permission'])).toEqual(['M1 is working', 'M4 needs you', 'M0 is next', 'M3 is waiting'])
+  })
+  it('shows a member held by its usage limit only while the group waits for it', () => {
+    const held = [member('a', 'Ada', { state: 'limited' })]
+    expect(presenceOf(held)).toEqual([])
+    expect(presenceOf(held, new Set(['a'])).map((item) => item.text)).toEqual(['is waiting for its usage limit'])
+  })
+
+  it('reads as a sentence after the name', () => {
+    expect(['Running npm test', 'Ada is working', 'Three files left'].map((label) => doingAfterName(label, 'Ada'))).toEqual(['is running npm test', 'is working', 'is working: Three files left'])
+  })
+})
+
+describe('what is said under a message', () => {
+  const names: Record<string, string> = { a: 'Ada', b: 'Grey', c: 'Mira' }
+  const receipt = (agentId: string, state: 'queued' | 'working' | 'passed' | 'stopped' | 'failed') => ({ messageId: 'm', agentId, state, seenAt: state === 'queued' ? null : 'x' })
+  const line = (...receipts: ReturnType<typeof receipt>[]) => receiptLine({ receipts }, (id) => names[id]!)
+
+  it('says who has seen it and who will not answer, and leaves a failure to its own notice', () => {
+    expect(line()).toEqual({ open: false, seen: '', notes: [] })
+    expect(line(receipt('a', 'queued'))).toEqual({ open: true, seen: 'Not seen yet', notes: [] })
+    expect(line(receipt('a', 'working'), receipt('b', 'queued')).seen).toBe('Seen by 1 of 2')
+    expect(line(receipt('a', 'passed'), receipt('b', 'passed'), receipt('c', 'stopped'))).toEqual({ open: false, seen: 'Seen by everyone asked', notes: ['Ada and Grey had nothing to add', 'Mira was stopped'] })
+    expect(line(receipt('a', 'failed')).notes).toEqual([])
+  })
+
+  it('gathers the same reaction into one pill, yours first', () => {
+    const agent = (agentId: string, emoji: string) => ({ authorKind: 'agent' as const, agentId, emoji })
+    expect(reactionPills([agent('a', '👍'), agent('b', '🎉'), { authorKind: 'owner', emoji: '👍' }], (id) => names[id]!)).toEqual([{ emoji: '👍', mine: true, names: ['You', 'Ada'] }, { emoji: '🎉', mine: false, names: ['Grey'] }])
   })
 })

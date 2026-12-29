@@ -104,18 +104,6 @@ export function moveFavorite(pins: SidebarPins, agentId: string, to: number): Si
   return { ...pins, favorites: move(pins.favorites, from, to) }
 }
 
-export function movePinnedProject(pins: SidebarPins, agentId: string, key: string, to: number): SidebarPins {
-  const from = pins.projects.findIndex((item) => item.agentId === agentId && item.key === key)
-  if (from < 0) return pins
-  return { ...pins, projects: move(pins.projects, from, to) }
-}
-
-export function movePinnedSession(pins: SidebarPins, sessionId: string, to: number): SidebarPins {
-  const from = pins.sessions.indexOf(sessionId)
-  if (from < 0) return pins
-  return { ...pins, sessions: move(pins.sessions, from, to) }
-}
-
 export function readPins(): SidebarPins {
   try { return parsePins(localStorage.getItem(PINS_STORAGE_KEY)) } catch { return emptyPins() }
 }

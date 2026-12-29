@@ -73,7 +73,7 @@ pub(crate) fn preflight_error(reject: PreflightReject) -> AdapterError {
 
 fn env_rejection(options: &ExecOptions) -> Option<&'static str> {
     for (key, value) in &options.env {
-        if value.contains('\0') || !env_key_allowed(key) {
+        if value.contains('\0') || !(env_key_allowed(key) || options.trusted_env.contains(key)) {
             return Some(ERR_ENV);
         }
     }
@@ -133,10 +133,8 @@ pub(crate) fn config_content(options: &ExecOptions) -> String {
 pub(crate) fn apply_child_env(cmd: &mut Command, options: &ExecOptions) {
     cmd.env_remove("OPENCODE_CONFIG_CONTENT");
     cmd.env("OPENCODE_CONFIG_CONTENT", config_content(options));
-    for key in ENV_ALLOWLIST {
-        if let Some(value) = options.env.get(key) {
-            cmd.env(key, value);
-        }
+    for (key, value) in &options.env {
+        if options.env_allowed(key, value) { cmd.env(key, value); }
     }
 }
 

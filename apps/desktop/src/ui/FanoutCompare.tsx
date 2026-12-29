@@ -16,7 +16,10 @@ import { SafeMarkdown } from './SafeMarkdown'
 import { Select } from './Select'
 import { defaultProjectFor, rosterAgents } from './teamSelectors'
 import './fanout.css'
+import { formatDay } from './clock'
 import { reasonText } from './errorCopy'
+import { usePageFrame } from './pageFrame'
+import { Button, LoadError, Page } from './parts'
 
 export const MIN_FANOUT_BOTS = 2
 export const MAX_FANOUT_BOTS = 6
@@ -123,6 +126,16 @@ export function FanoutDialog({ agents, projects, runtimes, initialAgent, onCance
   </div>
 }
 
+/** What a comparison looks like, before there is one: three faces, three answers, one kept. Drawn, never read out. */
+function CompareExample({ agents }: { agents: readonly Agent[] }) {
+  const faces = rosterAgents(agents as Agent[]).slice(0, 3)
+  return <div className="compare-example" aria-hidden="true">{[[90, 70, 82], [84, 94, 60], [72, 88, 78]].map((lines, index) => <div key={index} className="compare-example-column" data-kept={index === 1 || undefined}>
+    {faces[index] ? <BlobCanvas decorative color={agentColorHex(faces[index].color)} size={24} mini mood="idle" look={agentLook(faces[index])} label="" /> : <i className="compare-example-face" />}
+    {lines.map((width, line) => <i key={line} style={{ width: `${width}%` }} />)}
+    <b>{index === 1 && <Check size={11} strokeWidth={3} />}</b>
+  </div>)}</div>
+}
+
 /** The answers side by side, and earlier comparisons. */
 export function CompareView({ initialId, agents, connected, onBack, onOpenSession, onStartNew }: {
   initialId: string | null
@@ -136,10 +149,11 @@ export function CompareView({ initialId, agents, connected, onBack, onOpenSessio
   const [openId, setOpenId] = useState<string | null>(initialId)
   const [open, setOpen] = useState<Fanout | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
+  const [unread, setUnread] = useState(false)
   const openIdRef = useRef(openId)
   openIdRef.current = openId
   useEffect(() => { setOpenId(initialId) }, [initialId])
-  const loadList = useCallback(() => rpc<{ fanouts?: unknown }>('fanout.list', {}).then((result) => setList(Array.isArray(result?.fanouts) ? result.fanouts.flatMap((row) => { const item = normalizeFanout(row); return item ? [item] : [] }) : [])).catch(() => { setList([]); setProblem('Comparisons could not be read.') }), [])
+  const loadList = useCallback(() => rpc<{ fanouts?: unknown }>('fanout.list', {}).then((result) => { setUnread(false); setList(Array.isArray(result?.fanouts) ? result.fanouts.flatMap((row) => { const item = normalizeFanout(row); return item ? [item] : [] }) : []) }).catch(() => setUnread(true)), [])
   const loadOpen = useCallback((id: string) => rpc<{ fanout?: unknown }>('fanout.get', { id }).then((result) => { if (openIdRef.current === id) setOpen(normalizeFanout(result?.fanout)) }).catch(() => { if (openIdRef.current === id) { setOpen(null); setOpenId(null) } }), [])
   useEffect(() => { void loadList() }, [loadList])
   useEffect(() => { if (openId) void loadOpen(openId); else setOpen(null) }, [openId, loadOpen])
@@ -173,15 +187,14 @@ export function CompareView({ initialId, agents, connected, onBack, onOpenSessio
     catch (reason) { setProblem(reasonText(reason, 'That comparison could not be removed.')) }
   }
   const agentOf = (id: string) => agents.find((agent) => agent.id === id) ?? null
-  return <div className="compare-page">
-    <header className="blob-page-header">
-      <button type="button" className="analytics-icon-button" aria-label="Back" title="Back" onClick={() => { if (openId) setOpenId(null); else onBack() }}><ArrowLeft size={16} /></button>
-      <strong className="blob-page-heading">{open ? open.title : 'Comparisons'}</strong>
-      <span className="compare-header-end">
-        {open && <button type="button" className="ghost-button small" title="Removes this comparison. The conversations stay." onClick={() => void remove(open)}><Trash2 size={13} aria-hidden="true" />Remove</button>}
-        {!open && <button type="button" className="primary-button small" disabled={!connected} onClick={onStartNew}><Split size={14} aria-hidden="true" />Ask several employees</button>}
-      </span>
-    </header>
+  const frame = usePageFrame(() => { if (openIdRef.current) setOpenId(null); else onBack() })
+  const start = <Button tone="primary" disabled={!connected} icon={<Split size={14} aria-hidden="true" />} onClick={onStartNew}>Ask several employees</Button>
+  return <div {...frame} className="compare-page">
+    {open && <header className="compare-header">
+      <Button tone="quiet" icon={<ArrowLeft size={14} aria-hidden="true" />} onClick={() => setOpenId(null)}>Comparisons</Button>
+      <h1 title={open.title}>{open.title}</h1>
+      <Button title="Removes this comparison. The conversations stay." icon={<Trash2 size={13} aria-hidden="true" />} onClick={() => void remove(open)}>Remove</Button>
+    </header>}
     {problem && <p className="fanout-problem compare-problem" role="alert">{problem}</p>}
     {open
       ? <div className="compare-body">
@@ -217,14 +230,15 @@ export function CompareView({ initialId, agents, connected, onBack, onOpenSessio
           })}
         </div>
       </div>
-      : <div className="compare-list-wrap">
-        {list === null ? <p className="compare-waiting" role="status">Reading comparisons…</p>
-          : list.length === 0 ? <div className="compare-empty"><Split size={22} aria-hidden="true" /><p>Ask several employees the same thing and read their answers side by side.</p></div>
+      : <div className="compare-list-wrap"><Page title="Comparisons" actions={list && list.length > 0 ? start : undefined}>
+        {unread && !list ? <LoadError title="Comparisons could not be read" onRetry={() => void loadList()} />
+          : list === null ? <p className="compare-waiting" role="status">Reading comparisons…</p>
+          : list.length === 0 ? <div className="compare-empty"><CompareExample agents={agents} /><h2>Ask several, keep the best</h2><p>Give two to six employees the same task. Their answers appear side by side, and you pick one.</p>{start}</div>
           : <ul className="compare-list">{list.map((item) => <li key={item.id}><button type="button" onClick={() => setOpenId(item.id)}>
             <strong>{item.title}</strong>
-            <small>{[item.rows.map((row) => row.agentName).join(', '), item.projectName, item.createdAt ? new Date(item.createdAt).toLocaleDateString([], { month: 'short', day: 'numeric' }) : null].filter(Boolean).join(' · ')}</small>
+            <small>{[item.rows.map((row) => row.agentName).join(', '), item.projectName, item.createdAt ? formatDay(new Date(item.createdAt)) : null].filter(Boolean).join(' · ')}</small>
           </button></li>)}</ul>}
-      </div>}
+      </Page></div>}
   </div>
 }
 

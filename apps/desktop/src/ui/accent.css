@@ -17,8 +17,6 @@
 :root[data-accent="custom"] .toggle.on { background: var(--user-accent); }
 :root[data-accent="custom"] .toggle.on > :is(i, b, span) { background: var(--user-accent-ink); }
 :root[data-accent="custom"] .switch.on { background: var(--user-accent); }
-:root[data-accent="custom"] .segmented button.on,
-:root[data-accent="custom"] .usage-density button.active { color: var(--user-accent-ink); background: var(--user-accent); }
-:root[data-accent="custom"] .onboarding-progress span.active { background: var(--user-accent); }
+:root[data-accent="custom"] .segmented button.on { color: var(--user-accent-ink); background: var(--user-accent); }
 :root[data-accent="custom"] ::selection { color: var(--user-accent-ink); background: var(--user-accent); }
 :root[data-accent="custom"] .density-control button.active { color: var(--user-accent-ink); background: var(--user-accent); }

@@ -64,7 +64,7 @@ impl Kind {
     }
 }
 
-/// Why an agent may not write one setting. The window keeps writing all three.
+/// Why an agent may not write one setting. The window keeps writing all of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Guard {
     /// The Retinue MCP's own switches: tier, Full access, deletion policy.
@@ -73,12 +73,15 @@ pub(crate) enum Guard {
     DefaultMode,
     /// The owner's own computer, its switch and its deny list.
     OwnerComputer,
+    /// Whether anything leaves this computer for telemetry (owner, 26 December 2026).
+    Telemetry,
 }
 
 pub(crate) fn guard(key: &str) -> Option<Guard> {
     if key.starts_with("mcp.") { return Some(Guard::Mcp); }
     if key == "permissions.default_mode" { return Some(Guard::DefaultMode); }
     if key == "experimental.ownerComputer" || key.starts_with("ownerComputer.") { return Some(Guard::OwnerComputer); }
+    if key.starts_with("telemetry.") { return Some(Guard::Telemetry); }
     None
 }
 
@@ -92,6 +95,8 @@ const THEMES: &[&str] = &["system", "light", "dark"];
 const LOOKS: &[&str] = &["haze", "stone"];
 const TEXT_SIZES: &[&str] = &["small", "default", "large", "larger"];
 const DENSITIES: &[&str] = &["compact", "default", "roomy"];
+/// The main window's layouts (22 December 2026): the classic window or the desk.
+const LAYOUTS: &[&str] = &["classic", "desk"];
 const SEND_SHORTCUTS: &[&str] = &["enter", "ctrl+enter", "shift+enter"];
 const BUSY_SEND: &[&str] = &["steer", "queue"];
 /// The thinking loader modes (owner, 11 December 2026): follow, random or off.
@@ -115,6 +120,7 @@ static SPECS: &[Spec] = &[
     Spec { key: "appearance.iconColor", page: "Appearance", description: "How coloured icons are inked: accent (the accent colour), ink (the text colour) or multi (each icon its own colour by meaning).", kind: Kind::Choice(ICON_COLORS) },
     Spec { key: "appearance.iconPack", page: "Appearance", description: "The icon pack for the window: lucide, kubai-color, kubai-line, phosphor, tabler, iconoir or hugeicons.", kind: Kind::Choice(ICON_PACKS) },
     Spec { key: "appearance.iconPackNav", page: "Appearance", description: "The icon pack for the sidebar and navigation, or empty to follow the window's pack.", kind: Kind::Choice(ICON_PACKS_NAV) },
+    Spec { key: "appearance.layout", page: "Appearance", description: "The main window's layout: classic (the default) or desk.", kind: Kind::Choice(LAYOUTS) },
     Spec { key: "appearance.monoFont", page: "Appearance", description: "The code font: a bundled font id, an installed family name, or empty.", kind: Kind::Text { max: 80, allow_empty: true } },
     Spec { key: "appearance.motion", page: "Appearance", description: "The window's motion speed: reduced, slow, default or fast. Reduced also follows the system's setting.", kind: Kind::Choice(MOTION) },
     Spec { key: "appearance.style", page: "Appearance", description: "The look: haze or stone.", kind: Kind::Choice(LOOKS) },
@@ -160,6 +166,10 @@ static SPECS: &[Spec] = &[
     Spec { key: "experimental.messageActions", page: "Chat", description: "Reaction, Reply, Copy, Retry and Edit on a message.", kind: Kind::Bool },
     Spec { key: "experimental.resumeAfterUsageLimits", page: "General", description: "Resume a limited conversation when the provider's next window opens.", kind: Kind::Bool },
     Spec { key: "experimental.search", page: "Chat", description: "Search messages from the quick switcher.", kind: Kind::Bool },
+    Spec { key: "experimental.runtimeLogos", page: "Appearance", description: "The coding agent's logo beside each employee's name.", kind: Kind::Bool },
+    Spec { key: "experimental.sidebarModel", page: "Appearance", description: "Model and effort under an employee's name while nothing is running.", kind: Kind::Bool },
+    Spec { key: "queue.staleDiscard.enabled", page: "Chat", description: "Discard queued messages that wait too long.", kind: Kind::Bool },
+    Spec { key: "queue.staleDiscard.afterHours", page: "Chat", description: "How many hours a queued message may wait before it is discarded.", kind: Kind::Int { min: 1, max: 720 } },
     Spec { key: "experimental.shortcuts", page: "Keyboard", description: "The shortcut list on Ctrl+/.", kind: Kind::Bool },
     Spec { key: "experimental.undo", page: "Chat", description: "Eight seconds to undo archiving an employee or deleting a conversation.", kind: Kind::Bool },
     Spec { key: "memory.sharedAgentWrites", page: "Memory", description: "Let employees write memory notes other employees can read.", kind: Kind::Bool },

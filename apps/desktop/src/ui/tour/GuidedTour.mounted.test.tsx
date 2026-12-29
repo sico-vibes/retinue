@@ -88,9 +88,10 @@ describe('GuidedTour', () => {
 describe('TourInvite', () => {
   it('offers the tour with a way out', () => {
     const onStart = vi.fn(); const onDismiss = vi.fn()
-    mount(<TourInvite plural="employees" onStart={onStart} onDismiss={onDismiss} />)
+    mount(<TourInvite plural="employees" stops={4} onStart={onStart} onDismiss={onDismiss} />)
     const aside = document.querySelector('.tour-invite')!
     expect(aside.textContent).toContain('your employees')
+    expect(aside.textContent).toContain('4 quick stops')
     act(() => { [...aside.querySelectorAll('button')].find((button) => button.textContent === 'Start tour')!.click() })
     act(() => { [...aside.querySelectorAll('button')].find((button) => button.textContent === 'Not now')!.click() })
     expect(onStart).toHaveBeenCalledOnce()

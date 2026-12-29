@@ -6,7 +6,10 @@ import { useCallback, useEffect, useState } from 'react'
 import { Globe, LogOut } from 'lucide-react'
 import { rpc } from '../tauri'
 import { usePlatform } from '../transport/platform'
-import { SettingsGroup, SettingsRow } from './SettingsParts'
+import { Button, LoadError } from './parts'
+import { RowSwitch, SettingsGroup, SettingsRow } from './SettingsParts'
+import { LoadingBlock } from './Skeleton'
+import { EmptyState } from './EmptyState'
 import { openSafeLink } from './openSafeLink'
 import './accounts.css'
 import './pi.css'
@@ -30,6 +33,7 @@ export function WebPage() {
   const [sessions, setSessions] = useState<WebSessionRow[]>([])
   const [port, setPort] = useState('')
   const [busy, setBusy] = useState(false)
+  const [loadFailed, setLoadFailed] = useState<string | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const inBrowser = platform.kind === 'browser'
 
@@ -40,17 +44,18 @@ export function WebPage() {
       setSessions(list.sessions ?? [])
       const shown = next.configuredPort ?? next.port
       setPort(shown ? String(shown) : '')
+      setLoadFailed(null)
     } catch (reason) {
-      setProblem(messageOf(reason, 'Retinue Web could not be checked.'))
+      setLoadFailed(messageOf(reason, 'Retinue Web could not be checked.'))
     }
   }, [])
   useEffect(() => { if (!inBrowser) void load() }, [inBrowser, load])
 
   const act = async (work: () => Promise<unknown>, fallback: string) => {
     setBusy(true); setProblem(null)
-    try { await work() } catch (reason) { setProblem(messageOf(reason, fallback)) } finally { setBusy(false); void load() }
+    try { await work(); return true } catch (reason) { setProblem(messageOf(reason, fallback)); return false } finally { setBusy(false); void load() }
   }
-  const toggle = () => act(() => rpc(status?.enabled ? 'web.disable' : 'web.enable'), status?.enabled ? 'Retinue Web could not be turned off.' : 'Retinue Web could not be turned on.')
+  const turn = (on: boolean) => act(() => rpc(on ? 'web.enable' : 'web.disable'), on ? 'Retinue Web could not be turned on.' : 'Retinue Web could not be turned off.')
   const savePort = () => act(() => rpc('web.setPort', { port: Number(port) }), 'That port could not be saved.')
   const openInBrowser = () => act(async () => {
     const link = await rpc<{ url: string }>('web.signinLink')
@@ -65,35 +70,33 @@ export function WebPage() {
   const portValid = /^\d{4,5}$/.test(port) && Number(port) >= 1024 && Number(port) <= 65535
   return <>
     <p className="settings-intro">Use Retinue in a browser on this computer, with the same window as the app. It works only on this computer and only while the Retinue app is running.</p>
-    {problem && <p className="new-project-error" role="alert">{problem}</p>}
-    {status === null ? <p className="settings-empty">{problem ? 'Retinue Web is not available in this version of the service.' : 'Checking Retinue Web…'}</p> : <>
-      <SettingsGroup title="Retinue Web">
-        <SettingsRow label="Retinue Web" hint={status.enabled ? `On at ${status.url ?? `http://127.0.0.1:${status.port}/`}` : 'Off. Nothing listens until you turn it on.'}>
-          <button type="button" className={`toggle ${status.enabled ? 'on' : ''}`} role="switch" aria-label="Retinue Web" aria-checked={status.enabled} disabled={busy} onClick={() => void toggle()}><i /></button>
+    {status === null ? loadFailed !== null ? <LoadError title="Retinue Web did not load" detail={loadFailed} onRetry={() => void load()} /> : <LoadingBlock label="Checking Retinue Web…" lines={3} /> : <>
+      <SettingsGroup title="Retinue Web" quiet>
+        {problem && <p className="settings-row-problem" role="alert">{problem}</p>}
+        <SettingsRow settingKey="web.enabled" label="Use Retinue in a browser" hint={status.enabled ? `On at ${status.url ?? `http://127.0.0.1:${status.port}/`}` : 'Off. Nothing listens until you turn it on.'}>
+          <RowSwitch label="Retinue Web" checked={status.enabled} disabled={busy} onSave={turn} />
         </SettingsRow>
-        {status.error && <p className="new-project-error" role="alert">{status.error}</p>}
-        <SettingsRow label="Port" hint={status.enabled ? 'Turn Retinue Web off to change its port.' : 'The address is http://127.0.0.1 and this port.'}>
+        {status.error && <p className="settings-row-problem" role="alert">{status.error}</p>}
+        <SettingsRow settingKey="web.port" hint={status.enabled ? 'Turn Retinue Web off to change its port.' : 'The address is http://127.0.0.1 and this port.'}>
           <form className="web-port-form" onSubmit={(event) => { event.preventDefault(); if (portValid && Number(port) !== status.configuredPort) void savePort() }}>
             <input className="text-input" inputMode="numeric" aria-label="Retinue Web port" value={port} disabled={busy || status.enabled} onChange={(event) => setPort(event.target.value.replace(/[^0-9]/g, '').slice(0, 5))} />
-            {!status.enabled && Number(port) !== status.configuredPort && <button type="submit" className="secondary-button small" disabled={busy || !portValid}>Save</button>}
+            {!status.enabled && Number(port) !== status.configuredPort && <Button size="s" type="submit" disabled={busy || !portValid}>Save</Button>}
           </form>
         </SettingsRow>
-        <SettingsRow label="Open in browser" hint="Opens your browser with a sign-in link. Each link works once, for five minutes.">
-          <button type="button" className="primary-button small" disabled={busy || !status.enabled} onClick={() => void openInBrowser()}><Globe size={14} aria-hidden="true" />Open in browser</button>
+        <SettingsRow settingKey="web.open" hint="Opens your browser with a sign-in link. Each link works once, for five minutes.">
+          <Button size="s" tone="primary" icon={<Globe size={14} aria-hidden="true" />} disabled={busy || !status.enabled} onClick={() => void openInBrowser()}>Open in browser</Button>
         </SettingsRow>
         {!status.folder && status.enabled && <p className="settings-empty">The web app files are not installed with this build, so the browser shows a placeholder page.</p>}
       </SettingsGroup>
       <SettingsGroup title="Signed-in browsers">
-        {!sessions.length && <p className="settings-empty">No browser is signed in.</p>}
-        {sessions.map((session) => <div key={session.id} className="pi-row"><div className="pi-row-main">
+        {!sessions.length && <EmptyState icon={Globe}>No browser is signed in.</EmptyState>}
+        {sessions.map((session) => <div key={session.id} className="pi-row" data-setting="web.sessions"><div className="pi-row-main">
           <Globe size={14} aria-hidden="true" />
           <span className="account-row-copy"><strong>{session.name || 'Browser'}</strong><small>Signed in {when(session.createdAt)} · last used {when(session.lastSeenAt)}</small></span>
-          <button type="button" className="secondary-button small" disabled={busy} onClick={() => void revoke(session.id)}><LogOut size={13} aria-hidden="true" />Sign out</button>
+          <Button size="s" icon={<LogOut size={14} aria-hidden="true" />} disabled={busy} onClick={() => void revoke(session.id)}>Sign out</Button>
         </div></div>)}
       </SettingsGroup>
-      <SettingsGroup title="What stays in the app">
-        <p className="settings-empty">A browser tab never shows a vault value and never starts control of your computer. Dictation, file dialogs and updates stay in the app for now.</p>
-      </SettingsGroup>
+      <p className="settings-page-note">A browser tab never shows a vault value and never starts control of your computer. Dictation, file dialogs and updates stay in the app for now.</p>
     </>}
   </>
 }

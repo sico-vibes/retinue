@@ -1,102 +1,83 @@
-# Bot art system
+# Employee art system
 
-> **What this is:** how a bot's face is chosen and drawn: `BlobCanvas` dispatch, the four offered arts and compatibility renderers, the look model, painted shapes, status badges and how to add an art.
-> **Status:** current; checked against `BlobCanvas.tsx`, `art/art.ts` and `look/index.ts` on 19 October 2026, and the art list checked again on 22 October 2026
-> **Last updated:** 2026-10-22
+> **What this is:** how an employee's face is chosen and drawn: the `BlobCanvas` dispatch and why the art switch is unreachable in this build, the three art styles and their retired ids, the look model, the painted bodies, the moods and how to add an art.
+> **Status:** current for 0.3.1 and `main` on 24 December 2026. Checked against `apps/desktop/src/blob/BlobCanvas.tsx`, `blob/art/art.ts`, `blob/look/index.ts`, `blob/look/forms.ts` and `ui/companionStatus.ts` on this date. The character sheet and the picture of it are from an earlier build.
+> **Last updated:** 2026-12-24
 
 ## Purpose
 
-Every bot face in Retinue goes through one component, `BlobCanvas`. It takes the same props everywhere: colour, size, mood, label and an optional look. The renderer is chosen by the bot's art, falling back to the app look. That is what keeps the sidebar, the conversation header, the companion and the character sheet consistent.
+Every employee face in Retinue goes through one component, `BlobCanvas`. It takes the same props everywhere: colour, size, mood, label, look, and optionally an art. The sidebar, the conversation header, the companion and the character sheet all use it.
 
-Art is not UI chrome. A look never draws a bot; it only decides the default.
+**The current behaviour matters more than the design intent.** `BlobCanvas` returns the profile-photo mark for every employee before it reaches the art switch (`apps/desktop/src/blob/BlobCanvas.tsx:355-357`). Each employee therefore shows its chosen profile photo, or a plain silhouette in its colour until one is chosen. The comment there records the owner's decision of 9 November 2026. Because of that return, the mascot styles below are not drawn on any production surface. They still render on the character sheet (`/preview.html`), and the switch is kept for that purpose. This is recorded as a code question for the owner in `output/upgrade-2026-12-24/docs-report.md`.
 
-## How the art is resolved
+Art is not chrome. A look never draws a face; it only decides defaults.
 
-![How the app look and a bot's art resolve to a renderer](../../assets/diagrams/look-art.svg)
+## The dispatch
 
-*The app look styles the window; `look.art` chooses the face. An explicit art wins; otherwise the look supplies the default.*
-
-`BlobCanvas` reads the current look (`useThemeStyle()`), unless a `style` prop forces one for a preview. Then:
+`BlobCanvas` first checks the photo path, then the Haze mark, then the art switch:
 
 ```tsx
-switch (props.art ?? resolveArt(props.look, style)) {
-  case 'robot': return <BitbotCanvas {...props} />
-  case 'blob': return <ClassicBlobCanvas {...props} />
-  case 'robot-flat': return <FlatRobot {...props} />   // kept for compatibility; not offered in the picker
-  case 'robot-pop': return <PopRobot {...props} />
-  case 'robot-dot': return <DotRobot {...props} />   // kept for compatibility; not offered in the picker
-  default: return <PaintedBlob {...props} />
+export function BlobCanvas(props: BlobCanvasProps) {
+  const documentStyle = useThemeStyle()
+  const style = props.style ? String(props.style) : documentStyle
+  return <ProfilePhotoMark {...props} url={profilePhotoUrl(props.look)} />   // line 357: returns for every employee
+  if (style === 'haze' && !props.art) return <HazeMark {...props} />           // unreachable
+  switch (props.art ?? resolveArt(props.look, style)) {                         // unreachable
+    case 'robot': return <BitbotCanvas {...props} />
+    case 'blob': return <ClassicBlobCanvas {...props} />
+    default: return <PaintedBlob {...props} />
+  }
 }
 ```
 
-That is the `switch` in `apps/desktop/src/blob/BlobCanvas.tsx`. `resolveArt` maps saved Flat and Dot robot ids to 2D robot; other explicit art wins, otherwise it uses `defaultArtForStyle(style)` (`apps/desktop/src/blob/art/art.ts:104-118`).
+The snippet is shortened; the source is the reference. `resolveArt` (`blob/art/art.ts`) decides the art when the switch is reached: an explicit art wins, retired robot ids become `robot`, and otherwise `defaultArtForStyle` returns `blob` in both looks.
 
-A `style` prop overrides the document look for onboarding and look previews. An `art` prop overrides everything for the art sheet and the pickers. Production surfaces do neither.
+A `style` prop overrides the document look for previews. An `art` prop overrides the art for the character sheet.
 
-## The four offered arts
+## The three arts
 
-| Id | Label | Renderer | Default for |
+The offered list is `BOT_ARTS` (`blob/art/art.ts:10`):
+
+| Id | Label (`ART_LABELS`) | Renderer | Notes |
 | --- | --- | --- | --- |
-| `robot` | 3D robot | Canvas, the heavy shaded robot | Explicit choice |
-| `robot-pop` | 2D robot | Inline SVG + CSS, four outlines | Retinue |
-| `blob` | Glossy | Canvas blob engine, eight shapes | Stone |
-| `painted` | Hand-painted | Inline SVG + CSS, twelve bodies | — |
+| `robot` | 3D robot | `BitbotCanvas`, a canvas drawing | The heavy shaded robot. Eyes change with the mood. |
+| `blob` | Glossy | `ClassicBlobCanvas`, the canvas blob engine | Eight shapes (below). |
+| `painted` | Hand-painted | `PaintedBlob`, inline SVG and CSS | Twelve bodies (below). |
 
-The robot arts share one head language but change the eyes, not the whole head:
+The retired ids `robot-pop`, `robot-flat` and `robot-dot` are listed in `RETIRED_ROBOT_ARTS`. They are not offered, and a stored value of any of them resolves to `robot` (`blob/look/index.ts`, `blob/art/art.ts:110`). The 2D and Flat renderers no longer exist in the source. The Dot renderer is also gone.
 
-- **idle:** pill eyes that blink;
-- **thinking:** smaller eyes glancing to one side;
-- **typing:** stepped eye shapes and a row of pixels that types across the visor (the Dot robot renderer, which is not offered, shows a pixel wave instead);
-- **waiting:** raised, wide eyes in amber;
-- **happy:** an arc pair;
-- **error:** X eyes in red;
-- **sleeping and offline:** flat lines, with offline dimmed.
+The art picker has been removed from the employee editor. `ui/LookEditor.tsx` now has two sections: **Profile photo** and **Colour**. The hire wizard uses the same editor, so it offers no art choice either.
 
-The 2D robot (`robot-pop`) is the outlined robot. The Flat robot and the Dot robot renderers remain in the code for compatibility and the art sheet; they are not offered in the picker. The Dot renderer has an antenna above its head.
-
-The robot and blob arts are inline SVG and CSS keyframes, with no canvas. The one exception is the pointer: a large Hand-painted avatar follows the pointer through `useEyeTracking` (`apps/desktop/src/blob/art/useEyeTracking.ts`). It adds a window `pointermove` listener and an animation-frame update, both removed on unmount; mini avatars have no listener. Under `prefers-reduced-motion`, every animation stops and a still pose shows.
-
-![The art sheet: every art, every mood](../../assets/screens/bot-art-sheet.png)
-
-*The character sheet at `/preview.html`: 3D robot, Flat robot, Pop robot, Dot robot, Glossy blob and Hand-painted, each in every mood at three sizes. Fixture data.*
+The 3D robot and the Glossy blob are drawn on a canvas (`BitbotCanvas.tsx` and `ClassicBlobCanvas` in `BlobCanvas.tsx`). The Hand-painted art is inline SVG and CSS. The per-mood details of the 3D robot's eyes were not re-checked in this pass.
 
 ## The look model
 
-A stored look is deliberately small (`apps/desktop/src/blob/look/index.ts:22-34`):
+A stored look is deliberately small (`blob/look/index.ts`):
 
 ```ts
 interface BlobLook {
-  shape: BlobShape
-  seed?: string | null
-  traits?: TraitOverrides
-  bot?: BotStyle
-  art?: BotArt
-  paint?: PaintedShape
+  shape: BlobShape            // one of eight
+  seed?: string | null        // fills every trait not pinned; defaults to the employee id
+  traits?: TraitOverrides     // at most MAX_LOOK_TRAITS (48) pinned positions
+  employee?: BotStyle              // the robot outline and colours, read only in Retinue mode
+  art?: BotArt                // explicit art; omitted, the employee follows the app look
+  paint?: PaintedShape        // hand-painted body; omitted, derived from the shape
 }
 ```
 
-- **shape** is one of eight: Circle, Pebble, Squircle, Capsule, Triangle, Hexagon, Cloud, Droplet. Older names migrate: `round` and `sun` become Circle, `organic` and `cat` become Pebble, `boxy` becomes Squircle.
-- **seed** fills every trait the user has not pinned. A bot with no look uses its id as the seed, so its face is stable across sessions.
-- **traits** are at most 48 pinned numeric positions with validated keys. They are clamped to 0–0.999999 on import.
-- **bot** is the robot outline and colours for the Retinue look.
-- **art** is the explicit art.
-- **paint** is the hand-painted body; omitted, it is derived from the blob shape.
+- **shape** is one of eight: `circle`, `pebble`, `squircle`, `capsule`, `triangle`, `hexagon`, `cloud`, `droplet` (`blob/look/forms.ts:13`). Older names migrate: `round` and `sun` become circle, `organic` and `cat` become pebble, `boxy` becomes squircle.
+- **traits** are clamped to 0 to 0.999999 on import (`blob/look/index.ts:153`).
+- `normalizeLook` returns null for a malformed look. It ignores unknown fields rather than throwing.
 
-`normalizeLook` validates a stored or imported look and returns null when it is malformed. It does not throw on unknown fields; it ignores them.
-
-## The shiny blob's eight shapes
-
-The eight-shape rule belongs to the glossy blob only. Each shape has soft shading and two equal, upright pill eyes mirrored around the centre. Eye tuning (size, height, spacing and squareness) changes only the eyes. Shuffle and Surprise me change the eyes and the colour, not the shape.
-
-The shape vocabulary, trait keys and face fitting are adapted from the MIT-licensed blobatar project, with attribution in `docs/legal/third-party-notices.md`.
+An employee with no look uses its id as the seed, so its face is the same across sessions.
 
 ## Hand-painted bodies
 
-There are twelve painted shapes (`apps/desktop/src/blob/art/art.ts:26-38`):
+There are twelve painted shapes (`PAINTED_SHAPES`, `blob/art/art.ts`):
 
-Classic, Cube, Star, Flower, Pear, Peanut, Ghost, Bunny, Kitty, UFO, Box bot and Tile.
+Classic, Cube, Star, Flower, Pear, Peanut, Ghost, Bunny, Kitty, UFO, Box employee and Tile.
 
-The body is derived from the blob shape when `look.paint` is absent (`PAINT_FOR_SHAPE` in `apps/desktop/src/blob/art/art.ts`):
+When `look.paint` is absent, the body follows the blob shape (`PAINT_FOR_SHAPE`):
 
 | Blob shape | Painted body |
 | --- | --- |
@@ -109,40 +90,39 @@ The body is derived from the blob shape when `look.paint` is absent (`PAINT_FOR_
 | Triangle | Star |
 | Hexagon | Tile |
 
-Hand-painted bodies do not move. Their eyes blink, follow the pointer on large avatars, and reflect state. Their status appears in a corner badge borrowed from the glossy blob, using its colours. Mini avatars show a plain dot.
-
-![The twelve hand-painted bodies](../../assets/screens/bot-art-painted.png)
-
-*`/preview.html?art=painted`: the twelve painted bodies at 64 px with idle eyes. Fixture data.*
+Painted bodies do not move. Their eyes blink, large avatars follow the pointer through `useEyeTracking` (`blob/art/useEyeTracking.ts`), and state appears in a corner badge. Mini avatars show a plain dot. The pointer listener is added once, bounded and removed on unmount. Mini avatars add none.
 
 ## Moods
 
-The classic blob has a large mood vocabulary; the art renderers share a smaller one (`apps/desktop/src/blob/art/art.ts:43-77`):
+The art renderers share eight moods (`ART_MOODS`): `idle`, `thinking`, `typing`, `waiting`, `happy`, `error`, `sleeping` and `offline`. The desktop's own mood names map onto them (`ART_MOOD_FOR`):
 
-`idle`, `thinking`, `typing`, `waiting`, `happy`, `error`, `sleeping`, `offline`.
+- `working`, `file_activity`, `file_preparing` and `file_sending` become `typing`.
+- `tool_activity` and `listening` become `thinking`.
+- `permission` and `rate_limited` become `waiting`.
+- `success`, `file_drop` and `file_ready` become `happy`.
+- `file_error` and `error` become `error`.
+- `online` and `idle` become `idle`.
 
-A blob mood maps onto one of these. For example, `working`, `file_activity` and `file_sending` become `typing`; `permission` becomes `waiting`; `success`, `file_ready` and `file_drop` become `happy`; `rate_limited` becomes `waiting`; `tool_activity` and `listening` become `thinking`.
+The desktop mood comes from `ui/companionStatus.ts`. A finished turn shows happy for six seconds (`SUCCESS_HOLD_MS`), an employee reads online for two minutes after activity (`ONLINE_HOLD_MS`), then idle, and sleeps after ten minutes (`SLEEP_AFTER_MS`). Working, approval, failure and offline states do not time out.
 
-The desktop mood comes from `ui/companionStatus.ts` and settles over time: a finished turn shows happy for about six seconds, then idle; a bot reads online for two minutes after activity, then idle, and sleeps after ten minutes. Working, approval, failure and offline states never time out.
-
-Every mood and art can be inspected on `/preview.html`; `?art=<id>` narrows it to one art and `?theme=light` switches the sheet.
+Every mood and art can be inspected on `/preview.html`. `?art=<id>` narrows the sheet to one art, and `?theme=light` switches it to light.
 
 ## Adding an art
 
-1. Add the id to `BotArt`, `BOT_ARTS`, `ART_LABELS` and the robot/blob grouping in `apps/desktop/src/blob/art/art.ts:8-26`.
+1. Add the id to `BotArt`, `BOT_ARTS`, `ART_LABELS` and the grouping in `blob/art/art.ts`.
 2. Add the mood mapping if the art does not use the shared one.
-3. Add `defaultArtForStyle` only if a look should default to it.
-4. Implement the renderer with the shared props. Inline SVG and CSS keyframes are the expected pattern for a new art; a canvas is allowed only with a measured need.
-5. Stop every animation under reduced motion and leave a still pose.
-6. Add the art to the character sheet and to `LookEditor` (the picker uses `data-style-option`).
-7. Add tests for the dispatch, the default per look, the mood mapping and reduced motion.
-8. Take a screenshot for this library and update `docs/design/design-system.md`.
+3. Add the art to `defaultArtForStyle` only if a look should default to it.
+4. Implement the renderer with the shared props. Use inline SVG and CSS keyframes unless a canvas is needed for a measured reason.
+5. Stop every animation under reduced motion, and leave a still pose.
+6. Add the art to the character sheet. Adding it to the editor needs a new control, because the picker no longer exists.
+7. Decide first whether `BlobCanvas` should draw it on production surfaces. In this build it does not, so a new art needs the early return at line 357 removed or narrowed.
+8. Add tests for the dispatch, the default per look, the mood mapping and reduced motion.
 
 ## Gotchas
 
-- **Art is per bot; the look is per app.** An explicit art survives a look change.
+- **The switch is unreachable on production surfaces.** A new art will not appear in the sidebar until line 357 is changed. Check the character sheet first.
+- **Art is per employee; the look is per app.** An explicit art survives a look change.
 - **`paint` is derived, not copied.** Changing the blob shape changes the painted body unless `paint` is pinned.
-- **A missing look is normal.** The seed comes from the bot id, so the same bot keeps the same face.
-- **Do not add a window listener per instance.** The robot and blob arts are CSS-only on purpose. The pointer-following eyes of large Hand-painted avatars are the one listener, and it is bounded and cleaned up on unmount.
-- **Reduced motion is a requirement, not a nicety.** Every art must have a still pose.
-- **The status badge is not a second face.** For painted bodies it is a small corner badge, not a mood change in the body.
+- **A missing look is normal.** The seed comes from the employee id, so the same employee keeps the same face.
+- **Reduced motion is a requirement.** Every art needs a still pose.
+- **The status badge is not a second face.** For painted bodies it is a corner badge, not a mood change of the body.

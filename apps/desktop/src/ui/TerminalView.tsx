@@ -6,6 +6,7 @@ import { terminalResize, terminalWrite, type TerminalExit } from '../tauri'
 import { attachTerminal } from './terminalHub'
 import { openSafeLink } from './openSafeLink'
 import { terminalLinks } from './terminalLinks'
+import { onReducedMotionChange, reducedMotion } from './reducedMotion'
 /** Whether a CSS colour is dark, read through a 1x1 canvas so any colour syntax the page uses works. */
 function isDark(color: string): boolean {
   try {
@@ -24,11 +25,15 @@ const DARK_ANSI = { black: '#2b2d30', red: '#ff6b6b', green: '#3ddc97', yellow: 
 const LIGHT_ANSI = { black: '#2b2d30', red: '#c9304a', green: '#117a55', yellow: '#8a5a00', blue: '#2556b8', magenta: '#8a3fb0', cyan: '#0e7a86', white: '#70726f', brightBlack: '#55585c', brightRed: '#d23a52', brightGreen: '#14875f', brightYellow: '#a86a00', brightBlue: '#2f6bd6', brightMagenta: '#a04bc8', brightCyan: '#12909e', brightWhite: '#1b1b1a' }
 
 /** The terminal wears the look's own tokens; the dock surface behind it supplies the background. */
-function themeFor(host: HTMLElement): ITheme {
+export function themeFor(host: HTMLElement): ITheme {
   const css = getComputedStyle(host)
   const text = css.getPropertyValue('--text-1').trim() || '#f3f3f2'
   const dark = !isDark(text)
-  return { ...(dark ? DARK_ANSI : LIGHT_ANSI), background: '#00000000', foreground: text, cursor: text, cursorAccent: css.getPropertyValue('--surface-panel').trim() || '#161616', selectionBackground: dark ? 'rgba(120, 160, 255, 0.35)' : 'rgba(47, 107, 214, 0.28)' }
+  const ansi = dark ? DARK_ANSI : LIGHT_ANSI
+  // Red, green and amber are the look's own, so a failed test is the same red here as in the conversation.
+  const own = (name: string, fallback: string) => { const value = css.getPropertyValue(name).trim(); return /^#[0-9a-f]{6}$/i.test(value) ? value : fallback }
+  const status = { red: own('--status-danger', ansi.red), green: own('--status-success', ansi.green), yellow: own('--status-working', ansi.yellow) }
+  return { ...ansi, ...status, background: '#00000000', foreground: text, cursor: text, cursorAccent: css.getPropertyValue('--surface-panel').trim() || '#161616', selectionBackground: dark ? 'rgba(120, 160, 255, 0.35)' : 'rgba(47, 107, 214, 0.28)' }
 }
 
 /** One shell drawn by xterm. Loaded only when the first terminal opens, so xterm stays out of the start-up bundle. */
@@ -42,11 +47,10 @@ export default function TerminalView({ tabId, label, active, onExit, onFocusLost
   useEffect(() => {
     const node = host.current
     if (!node) return
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     const css = getComputedStyle(node)
     const instance = new XTerm({
       allowTransparency: true,
-      cursorBlink: !reduced,
+      cursorBlink: !reducedMotion(),
       cursorStyle: 'bar',
       fontFamily: css.getPropertyValue('--font-mono').trim() || 'Consolas, monospace',
       fontSize: 13,
@@ -92,12 +96,14 @@ export default function TerminalView({ tabId, label, active, onExit, onFocusLost
     observer.observe(node)
     // A look or theme change repaints the terminal with the new tokens.
     const retheme = new MutationObserver(() => { instance.options.theme = themeFor(node) })
-    retheme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-style', 'data-surface-theme'] })
+    retheme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-style', 'data-surface-theme', 'data-pack'] })
+    const stopListening = onReducedMotionChange(() => { instance.options.cursorBlink = !reducedMotion() })
     refit()
     return () => {
       cancelAnimationFrame(frame)
       observer.disconnect()
       retheme.disconnect()
+      stopListening()
       links.dispose()
       detach()
       input.dispose()

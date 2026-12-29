@@ -5,7 +5,8 @@ import { useThemeStyle } from '../blob/retinue'
 import { CHAT_BACKGROUND_OPACITY_MAX, CHAT_BACKGROUND_OPACITY_MIN, chooseChatBackground, chooseChatBackgroundPreset, removeChatBackground, updateChatBackgroundPrefs, useChatBackgroundPrefs, useChatBackgroundUrl, type ChatBackgroundScope } from './chatBackgroundStore'
 import { CHAT_BACKGROUND_EFFECTS, type ChatBackgroundEffect } from './chatBackgroundEffects'
 import { SegmentedControl } from './SegmentedControl'
-import { SettingsGroup, SettingsRow } from './SettingsParts'
+import { RowSegments, RowSwitch, SettingsFold, SettingsRow } from './SettingsParts'
+import { Button } from './parts'
 import { AccentPicker } from './AccentPicker'
 import { DEFAULT_HAZE, HAZE_LIMITS, resetHazeTuning, updateHazeTuning, useHazeTuning } from './hazeTuning'
 import { HomeSky } from './sky/HomeSky'
@@ -61,15 +62,15 @@ export function ChatBackgroundSettings() {
     try { await removeChatBackground() } catch { setProblem('The image could not be removed.') }
     setBusy(false)
   }
-  return <SettingsGroup title="Chat background">
+  return <SettingsFold settingKey="window.chatBackground" hint="A picture behind the conversation." value={prefs.hasImage ? 'On' : 'None'}>
     <input ref={input} type="file" accept="image/*" hidden tabIndex={-1} aria-hidden="true" onChange={(event) => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; void pick(file) }} />
     <div className="settings-row stacked chat-bg-source">
       {prefs.hasImage
         ? <div className="chat-bg-preview">{url && <Layer url={url} effect={prefs.effect} opacity={prefs.emptyOpacity} empty preview />}<span>Empty chat at {Math.round(prefs.emptyOpacity * 100)}%</span></div>
         : <button type="button" className="chat-bg-choose" disabled={busy} onClick={() => input.current?.click()}><ImagePlus size={18} aria-hidden="true" />Choose an image</button>}
       {prefs.hasImage && <div className="chat-bg-actions">
-        <button type="button" className="secondary-button small" disabled={busy} onClick={() => input.current?.click()}>Change</button>
-        <button type="button" className="secondary-button small danger" disabled={busy} onClick={() => void remove()}>Remove</button>
+        <Button size="s" disabled={busy} onClick={() => input.current?.click()}>Change</Button>
+        <Button tone="danger" size="s" disabled={busy} onClick={() => void remove()}>Remove</Button>
       </div>}
       {problem && <p className="chat-bg-problem" role="alert">{problem}</p>}
     </div>
@@ -81,15 +82,13 @@ export function ChatBackgroundSettings() {
       })}</div>
     </div>
     {prefs.hasImage && <>
-      <SettingsRow label="Match colours to the picture" hint="Haze takes its mist and accent colours from this picture.">{prefs.palette
-        ? <span className="chat-bg-match"><span className="chat-bg-swatches" aria-hidden="true">{[prefs.palette.d1, prefs.palette.d2, prefs.palette.d3, prefs.palette.accent].map((colour, index) => <i key={index} style={{ background: colour }} />)}</span><button type="button" className={`toggle ${prefs.matchColors ? 'on' : ''}`} role="switch" aria-label="Match colours to the picture" aria-checked={prefs.matchColors} onClick={() => updateChatBackgroundPrefs({ matchColors: !prefs.matchColors })}><i /></button></span>
-        : <small className="settings-row-note">Choose the picture again to read its colours.</small>}</SettingsRow>
-      <SettingsRow label="Effect"><SegmentedControl label="Background effect" value={prefs.effect} options={CHAT_BACKGROUND_EFFECTS} onChange={(effect) => updateChatBackgroundPrefs({ effect })} /></SettingsRow>
-      <SettingsRow label="Show on"><SegmentedControl<ChatBackgroundScope> label="Show background on" value={prefs.scope} options={[{ value: 'empty', label: 'Empty only' }, { value: 'all', label: 'All conversations' }]} onChange={(scope) => updateChatBackgroundPrefs({ scope })} /></SettingsRow>
-      <SettingsRow label="Empty chat visibility"><Strength label="Empty chat background visibility" value={prefs.emptyOpacity} onChange={(emptyOpacity) => updateChatBackgroundPrefs({ emptyOpacity })} /></SettingsRow>
-      <SettingsRow label="Conversation visibility"><Strength label="Conversation background visibility" value={prefs.sessionOpacity} onChange={(sessionOpacity) => updateChatBackgroundPrefs({ sessionOpacity })} /></SettingsRow>
+      <SettingsRow settingKey="window.chatBackground.matchColors" hint={prefs.palette ? 'Haze takes its mist and accent colours from this picture.' : 'Choose the picture again to read its colours.'}>{prefs.palette && <span className="chat-bg-match"><span className="chat-bg-swatches" aria-hidden="true">{[prefs.palette.d1, prefs.palette.d2, prefs.palette.d3, prefs.palette.accent].map((colour, index) => <i key={index} style={{ background: colour }} />)}</span><RowSwitch checked={prefs.matchColors} onSave={(matchColors) => updateChatBackgroundPrefs({ matchColors })} /></span>}</SettingsRow>
+      <SettingsRow settingKey="window.chatBackground.effect"><RowSegments label="Background effect" value={prefs.effect} options={CHAT_BACKGROUND_EFFECTS} onSave={(effect) => updateChatBackgroundPrefs({ effect })} /></SettingsRow>
+      <SettingsRow settingKey="window.chatBackground.scope"><RowSegments<ChatBackgroundScope> label="Show background on" value={prefs.scope} options={[{ value: 'empty', label: 'Empty only' }, { value: 'all', label: 'All conversations' }]} onSave={(scope) => updateChatBackgroundPrefs({ scope })} /></SettingsRow>
+      <SettingsRow settingKey="window.chatBackground.emptyOpacity"><Strength label="Empty chat background visibility" value={prefs.emptyOpacity} onChange={(emptyOpacity) => updateChatBackgroundPrefs({ emptyOpacity })} /></SettingsRow>
+      <SettingsRow settingKey="window.chatBackground.sessionOpacity"><Strength label="Conversation background visibility" value={prefs.sessionOpacity} onChange={(sessionOpacity) => updateChatBackgroundPrefs({ sessionOpacity })} /></SettingsRow>
     </>}
-  </SettingsGroup>
+  </SettingsFold>
 }
 
 function Slider({ label, value, min, max, onChange, format }: { label: string; value: number; min: number; max: number; onChange: (value: number) => void; format: (value: number) => string }) {
@@ -104,11 +103,11 @@ export function HazeTuningSettings() {
   const tuning = useHazeTuning()
   const changed = tuning.opacity !== DEFAULT_HAZE.opacity || tuning.strength !== DEFAULT_HAZE.strength || tuning.shade !== DEFAULT_HAZE.shade || tuning.tint !== DEFAULT_HAZE.tint
   const percent = (value: number) => `${Math.round(value * 100)}%`
-  return <SettingsGroup title="Haze">
-    <SettingsRow label="Background opacity" hint="Lower lets more of your desktop show through."><Slider label="Haze background opacity" value={tuning.opacity} min={HAZE_LIMITS.opacity[0]} max={HAZE_LIMITS.opacity[1]} format={percent} onChange={(opacity) => updateHazeTuning({ opacity })} /></SettingsRow>
-    <SettingsRow label="Haze strength" hint="How strong the coloured mist is. 0% is a plain background."><Slider label="Haze strength" value={tuning.strength} min={HAZE_LIMITS.strength[0]} max={HAZE_LIMITS.strength[1]} format={percent} onChange={(strength) => updateHazeTuning({ strength })} /></SettingsRow>
-    <SettingsRow label="Shade" hint="Calms the haze with the base colour."><Slider label="Haze shade" value={tuning.shade} min={HAZE_LIMITS.shade[0]} max={HAZE_LIMITS.shade[1]} format={percent} onChange={(shade) => updateHazeTuning({ shade })} /></SettingsRow>
-    <SettingsRow label="Haze colour" hint="Neutral follows your accent colour."><AccentPicker value={tuning.tint} onChange={(tint) => updateHazeTuning({ tint })} /></SettingsRow>
-    <SettingsRow label="Reset the haze"><button type="button" className="secondary-button small" disabled={!changed} onClick={resetHazeTuning}>Reset</button></SettingsRow>
-  </SettingsGroup>
+  return <SettingsFold settingKey="window.haze" hint="How see-through, strong and dark the mist is." value={changed ? 'Changed' : 'Default'}>
+    <SettingsRow settingKey="window.haze.opacity" hint="Lower lets more of your desktop show through."><Slider label="Haze background opacity" value={tuning.opacity} min={HAZE_LIMITS.opacity[0]} max={HAZE_LIMITS.opacity[1]} format={percent} onChange={(opacity) => updateHazeTuning({ opacity })} /></SettingsRow>
+    <SettingsRow settingKey="window.haze.strength" hint="How strong the coloured mist is. 0% is a plain background."><Slider label="Haze strength" value={tuning.strength} min={HAZE_LIMITS.strength[0]} max={HAZE_LIMITS.strength[1]} format={percent} onChange={(strength) => updateHazeTuning({ strength })} /></SettingsRow>
+    <SettingsRow settingKey="window.haze.shade" hint="Calms the haze with the base colour."><Slider label="Haze shade" value={tuning.shade} min={HAZE_LIMITS.shade[0]} max={HAZE_LIMITS.shade[1]} format={percent} onChange={(shade) => updateHazeTuning({ shade })} /></SettingsRow>
+    <SettingsRow settingKey="window.haze.tint" hint="Neutral follows your accent colour."><AccentPicker value={tuning.tint} onChange={(tint) => updateHazeTuning({ tint })} /></SettingsRow>
+    <SettingsRow label="Back to the default haze"><Button size="s" disabled={!changed} onClick={resetHazeTuning}>Reset</Button></SettingsRow>
+  </SettingsFold>
 }

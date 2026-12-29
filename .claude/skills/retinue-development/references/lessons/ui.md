@@ -4,12 +4,62 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-25 · UI · Building the research ideas: measurements, busy, lists and photos
+
+- **What the daemon sends as "this one measurement" must be replaced whole.** `session.context.updated` without `contextCategories` clears them: keeping the last list beside a newer total shows parts that do not add up.
+- **An effect that starts something when a list is empty must wait until the list was asked for.** The terminal dock read a ref that was true from the first moment, so after a reload it opened a second shell before it heard about the first. Use state that turns true when the answer is in.
+- **Never let a courtesy question block an action.** `terminal.busy` has a short time limit, and only a clear yes asks before closing; no answer, `null` or an error closes at once.
+- **`busy` is a counter, and it locks the smallest thing.** One flag for every request locked the message box while an approval was answered, and the first answer to come back unlocked it for the others.
+- **A refreshed page of messages is not the whole conversation.** Merge it into what is loaded (`keepLoadedTranscripts`, `holdsMoreThan`), or reconnecting throws away what the owner scrolled back to.
+- **A photo taken before a theme has loaded shows the look underneath.** Wait for the control you want to press, not for `main`: a click on something not drawn yet is lost without a word, and reads as a fault.
+- **A browser check that fails once is a fault until shown otherwise.** `check:browser` failed on a busy machine and passed three times after. The cause was real: for 260 ms after a send every scroll was ignored. Reproduce the exact moment, before and after the change.
+- **`.row > svg { opacity: 0 }` hides every icon in the row,** not only the arrow that shows on hover. Name the one you mean (`:last-child`).
+- **Notices are global to the window.** One test's toast leaks into the next, so a test can pass on a slow machine and fail on a fast one. Dismiss them in `afterEach`.
+- **A sleeping face says "free".** `SleepingFaces` gets only employees who have nothing to do, or a face sleeps beside the word "Working".
+- **A `var()` fallback hides a token that does not exist.** `--surface-active` was never defined; the pressed surface is `--surface-selected`.
+- **A flag that is absent when false survives a spread.** `{ ...cached, ...listed }` kept `interrupted: true` after the work went on. Copy such fields by name.
+- **A new scene needs two entries:** `preview/demoRegistry.ts` and `preview/inspector/scenarios.ts`. Phone demos click the cast's names (Ada), not the coding agent's.
+- **Chart colours live in `theme.css` as `--series-1` to `--series-6`,** checked as a set in both surfaces. Use them in order; name each part in text beside its colour, because three of the light ones are too faint to stand alone.
+
+## 2026-12-25 · Themes · Portrait, and what a second theme with a kit showed
+
+- **Never call a hook behind `&&`, `||` or `?`.** `applied && !usePlainPages()` in `FlairBanner.tsx` ran one hook more once a theme was on. Settings lies over the open page, so turning a theme on or off with Tasks open threw "Cannot read properties of undefined (reading 'length')" and the window fell to the error screen. Nothing lints for this. `FlairBanner.mounted.test.tsx` turns themes on and off under a mounted banner.
+- **Colour from a person is never used as it is.** `ui/employeeLight.ts` takes the ground behind the head in the photo (`photoGround` in `picturePalette.ts`), or the chosen colour without a photo, keeps its hue and fixes its lightness in OKLab (`--who`, `--who-bright`, `--who-deep`). Contrast is then the same for black, white and yellow. `portraitTheme.test.ts` checks every swatch and the hard colours on every mixed surface. An employee with a photo has no colour choice, so the stored colour does not match the picture.
+- **A tint lives on `.app-shell`, not on `:root`,** and is set only when the page is about one person. Dialogs hang from `body` and stay neutral.
+- **Look at the Desk layout too.** Its details column is 300px, Classic's is 320px, and `.context-pane > *` had a `min-width` of 320px. Any theme that sets its panel in from the edge was cut off on the right. In the same layout the request joins the message box (`.now-bar + .composer-box`), so a kit that rounds the box has to give the bar its own card.
+- **A kit colours designme's parts through designme's own names** (`--dm-surface`, `--dm-btn-1` and the rest) on `.question-stepper.dm-retinue`. Otherwise the question card stays grey-brown.
+- **A scroll bar's lane cannot be painted by what scrolls.** A light that runs to the edge ends in a visible strip, so fade it at both sides, and let the content reach under the lane or it sits off centre.
+- **Photograph with `layout=classic` or `layout=desk` in the address.** The preview remembers the last one, so later pictures quietly show the wrong window.
+
+## 2026-12-24 · Themes · Onyx, and how a new theme is approved
+
+- **Show one finished screen first.** The owner rejected six metaphor themes the same day ("kids games and not something professionals will use"). A theme's interest comes from light, depth, type and real content (the employee's card and week), never from a drawn metaphor. Draw one real screen, get a yes, then build it, then draw the next.
+- **Where Onyx lives:** `ui/themePacks/onyx.retinue-theme.json` (tokens), `ui/kits/onyx/onyx.css` (material and layout, every selector starts `:root[data-kit="onyx"]`), and two lists in `ui/themePacks.ts`: `EMPLOYEE_FORMS` (which form of `EmployeeCard.tsx` opens the details panel, with `WeekStrip` below it) and `PLAIN_PAGE_KITS` (no coloured `FlairBanner`). `onyxTheme.test.ts` checks contrast on every surface and on a picked row, in both modes, and refuses animation, blur and pixel radii.
+- **The week is real:** `ui/employeeWeek.ts` reads `usage.analytics` for one employee, daily, and reads again only when a turn ends. The daemon sends every day of the range, so a missing hour is a real zero; a failed read says "Could not be read".
+- **A theme's font did not reach designme's parts.** The question card and the status pill drew in designme's own Inter under every installed theme, because `--dm-sans` is set on designme's scope. `designmeScope.css` now sets it to `--font-ui`.
+- **`:is()` drops pseudo-elements silently.** `:is(.a, .a::after)` styles only `.a`; write the `::after` rule on its own.
+- **A new kit's CSS import needs the same mock** as `./kits/uilibrary/kit.css` in tests that run without a DOM (`themePacks.test.ts`, `motionPrefs.test.ts`).
+
+## 2026-12-25 · UI · Drafts, approvals, pages and motion: what a wait or a click may lose
+
+- **After any wait, compare the target with what is open.** "Stop and send" waited for the stop, then sent the box of the conversation open by then. Keep the id from before the wait and check `selectedSessionIdRef` after it.
+- **Never put a move off until the message box loses focus.** Blur is the first half of every click, so Send or Attach would land in the other conversation. An approval that arrives while words are being typed gives its move up.
+- **Whatever opens a conversation calls `leavePages()` first,** or it opens behind the page. When the owner's own click does it, wrap both in `afterEdits(() => ...)`: it asks before unsaved edits on an employee's page are dropped.
+- **Tell the shell with `announceSession()`, never `setActiveSession()`.** `active-session` goes to every window, the sender included, so an unknown echo looks like a click in the tray.
+- **An unfinished answer lives in `ui/questionDrafts.ts`,** by request id, in memory only. The card is taken away whenever another conversation opens.
+- **A script asks `ui/reducedMotion.ts` before it moves anything,** never `matchMedia`, which cannot see the owner's choice in Settings. A smooth scroll takes `scrollMotion()`. `reducedMotion.test.tsx` refuses both elsewhere.
+- **A CEO's card is answered with `proposal.decide`, not `permission.reply`.** On the phone, `phoneRequest()` states every kind in full (owner, 26 December 2026) and offers only Reject where a choice is missing that the computer has to make. A kind it does not know, and a permanent deletion, wait for the computer: add a new kind there with all its words.
+- **Give a test conversation a message.** Leaving an empty one removes it, and the test then fails somewhere else.
+- **`vite.web.config.ts` needs a relative `--outDir`.**
+- **The phone has its own stylesheet list, in `remote/main.tsx`.** `approval.css` was split out of `styles.css` and added only to the desktop's `main.tsx`, so the phone's approvals were bare for two days and no test noticed. When a shared component's CSS moves, add it there too and look at `/remote.html?phone=paired`.
+- **`remote/main.tsx` loads `transport/platform` before `../tauri`,** as the desktop does. The other way round the phone demo is a blank page: "Cannot access 'previewMode' before initialization". The preview build holds only `index.html`; the phone page needs `npx vite --config vite.preview.config.ts`.
+
 ## 2026-12-20 · CSS · `.app-shell.doc-open` lost to `haze-zephium.css` and `shell.css`, and the document outline squeezed narrow panes
 
 - **Symptom:** opening a Markdown file showed an unresizable right panel squeezed to a few characters per line (or invisible in Haze when the inspector was closed).
 - **Root cause:** (1) `DocumentPane.tsx` imports `documentPane.css` through `App.tsx` (`main.tsx:6`), *before* `shell.css` (`main.tsx:18`) and `haze-zephium.css` (`main.tsx:36`). In Stone, `.app-shell.inspector-open` (`shell.css:8`) tied specificity with `.app-shell.doc-open` and won by source order (pinning column 4 to 320 px whenever `detailsVisible` stayed true); in Haze, `haze-zephium.css:128-129` had higher specificity `(0,5,0)`/`(0,6,0)` and had no `.doc-open` rule at all (pinning column 4 to `0` or `300px`). (2) `.document-main.with-outline` gave 140-200 px to the outline whenever the window was over 1180 px, regardless of the document pane's own width, leaving ~44-120 px for Markdown text. (3) Stacked flex buttons inside an `auto` CSS grid row with a `%` `max-height` shrank vertically because `flex-shrink` defaulted to `1` and `%` on an `auto` row is indefinite.
 - **Fix (`fix/resizable-document-panel`):** `App.tsx` omits `inspector-open` while `docVisible` is true; `documentPane.css`, `haze-zephium.css` and `professional.css` all drive column 4 from `--doc-w` (clamped against `100% - var(--doc-left-w) - var(--doc-chat-min)` so four columns never overflow); `DocumentPaneResize.tsx` adds a left-edge drag/keyboard/double-click handle persisting `--doc-user-w` on `.app-shell` via `retinue.document.width`; `DocumentPane.tsx` measures the pane via `ResizeObserver` to auto-collapse the outline below `620px` while `@container document-pane (max-width: 619px)` stacks an explicitly opened outline above the body with `max-height: 200px` and `flex: 0 0 auto` buttons.
-- **Avoid:** any `.app-shell` column state needs matching rules in `documentPane.css` (or `shell.css`), `themes/haze-zephium.css` and `professional.css`, and must be checked in Haze (default look), Stone, dark/light and narrow widths. Use container queries / measured pane width—not window `@media`—for inner pane breakpoints, and never combine `%` `max-height` on an `auto` grid row with shrinkable flex items.
+- **Avoid:** any `.app-shell` column state needs matching rules in `documentPane.css` (or `shell.css`), `themes/haze-zephium.css`, `professional.css` and `desk/desk.css`, and must be checked in Haze (default look), Stone, dark/light and narrow widths. Use container queries / measured pane width—not window `@media`—for inner pane breakpoints, and never combine `%` `max-height` on an `auto` grid row with shrinkable flex items. `--doc-w` must not floor at 360px when the remaining width is smaller: Stone Classic at 1200px is 280+248+320+360=1208, and `clamp(360px, …, 352px)` resolves to 360px. Floor with `min(360px, var(--doc-max-w))` instead.
 
 ## 2026-12-16 · CSS · A stray bracket drops the whole declaration, silently
 
@@ -679,3 +729,41 @@ The owner asked for these, inspired by chatcn.dev; the ideas are drawn in Retinu
 - **Demos:** `side-conversation-archive`, `-dismiss` and `-clear-finished` use the `?side-failed` fixture; `running-now-stale-steps` uses `?stale-steps`.
 - Demo steps can now right-click: `{ contextmenu: selector }` in `inspector/scenarios.ts`. Conversation rows carry `data-session-id` for selectors.
 - **After pulling main,** run `npm install` before the typecheck: new packages such as `@tabler/icons-react` arrive with the pull. Then restore `package-lock.json` if npm rewrote it.
+## 2026-12-22 · UI · The redesign: one ruler, shared parts, the Desk layout, agents you can see
+
+- **Where things are:** tokens in `ui/theme.css` (`--fs-*`, `--s-*`, `--t-*`, `--e-*`, `--r-*`, `--col-text`, `--col-wide`), shared parts in `ui/parts/`, the optional one-column window in `ui/desk/`. The rules are in `design-language.md` under "Tokens", "Shared parts" and "The Desk layout".
+- **Both layouts share their parts.** `App.tsx` builds `sidebarActions`, `sidebarGroups`, `sidebarMachines`, `sidebarBanner` and `requestNode` once and hands them to `TeamSidebar` or `DeskSidebar`. A request sits at the end of the messages, or in `NowBar` when `nowBarHere`; never in both. Add a new sidebar action to `sidebarActions`, not to one sidebar.
+- **Agents you can see:** `ui/agentNotices.ts` reads `external.activity.added` and `attention.show`. The fourth change in a minute folds the earlier lines into one. Undo only calls the methods in its own list, which mirrors `undo_of` in `external_activity.rs`: a new undo there needs a line here. Nothing an agent sends ever opens a page by itself.
+- **One round composer button:** Stop when nothing is typed, otherwise Send or Queue. In Desk the Now bar holds Stop, except beside a request.
+- **Search is one 640px window at 14vh with tabs** (Go to, Messages, Files). Before anything is typed it shows who needs you and where you were, so an action such as Find coding agents is reached by typing.
+- **One door for a new employee:** Hire, then Start from scratch, whose long form is Show all settings. Before the first employee, only the centre of the window speaks.
+- **Status colours:** green is working, amber is "needs you" and nothing else, red is failed. A new status dot takes `--status-success`, `--status-working` or `--status-danger` from that meaning, not from the token's name.
+- **A `:not(...)` added to exclude one case raises the rule's weight** and can beat the selected state after it. Write the exclusion as `:not(:where(...))`.
+- **State set inside one long `act` does not reach the DOM until it ends.** Poll with short `act` calls.
+- **A diff line can look like a header:** a removed `-- note` reads `--- note`. `diffParser.ts` counts the lines a hunk still owes before it treats one as a header.
+- **Test time limits on a busy machine:** one 5 s timeout leaves its state behind and fails the tests after it. Run big mounted files with `--maxWorkers=2 --testTimeout=40000` before believing a long list of failures.
+- **A comment moved into the middle of a selector list keeps the list valid** and silently drops the first rule's body. That took the reset off the Tasks lists, and only a picture showed the bullets. Look at the page after a CSS edit.
+- **Pages have no Back button.** Focus lands on the page and Escape goes back (`pageFrame.ts`).
+- **Under fake timers, wait with `vi.advanceTimersByTimeAsync`.** A real `setTimeout` promise never ends.
+- **Demos:** `desk`, `desk-busy`, `desk-approval`, `desk-folded` (`?layout=desk`); `agent-change`, `agent-changes-many`, `agent-shows` (`?agent-changes`, `=many`, `=show`).
+
+## Audit fixes (22 December 2026)
+
+- **Selawik's colon is one pixel wide at 11px on Linux,** so "4:37" reads "437". `ui/fonts/system/system.css` draws that one character from Inter (`unicode-range: U+3A`). Each weight needs its own face: a browser only combines faces of the same weight. `text-rendering` made no difference in WebKitGTK.
+- **A test that keeps one event handler can prove nothing.** `daemon://event` has several listeners, and a mock with one slot keeps the last to register. Hold a list and call them all, then run the test on the old code and see it fail.
+- **A request card answers only for what is on screen.** `requestHere` in `App.tsx` decides which conversation a card belongs to; a shortcut must check it before answering.
+- **Dialogs use the shared dialog hook and the layer tokens** (`--layer-dialog`, `--layer-dialog-over` for one opened from another). An effect that depends on a changing callback takes the cursor back while somebody types.
+- **`App` already has the session and permission lists.** Pass them down. A page that asks again on a timer costs a request each time and disagrees with the sidebar.
+- **Idle cost is measured in WebKitGTK, not Chromium.** On a computer without a GPU the page drew at 25 to 35% of a core even when idle, and turning off animations, WebGL, timers and frame callbacks each changed little. The cause is still open; do not repeat those guesses without a profile.
+- **Before deleting a CSS block, search the TSX for its class.** The redesign dropped `.diff-mode` while the New project dialog still used it, so Create, Clone and Find became bare browser buttons and no test noticed. That choice is now the shared `Segments`.
+- **An `sr-only` label is absolutely positioned.** Inside a clipped pane whose elements are not positioned it escapes, and the page can then slide sideways. Give its container `position: relative`.
+- **Leaving an empty conversation deletes it.** What counts as "not empty" must include everything unsent: text, images and files (`heldExtras`). Attachments alone once did not count, and the conversation went with them.
+- **Whatever hangs on the composer belongs to one conversation.** Add it to `ComposerExtras`, or it follows the owner into the next one.
+- **Show the daemon's own refusal** with `rpcFailure(reason).message`. A generic "Something went wrong" hid git's real reason for a refused merge.
+- **Send must agree with what `sendPrompt` accepts.** A message of files alone could be sent with Enter while the button stayed off. A new kind of attachment belongs in the button's condition, in Stop-or-Send, and in `ComposerExtras`.
+- **A success is a `toast`, not `setError`.** "Pause all" reported that it worked in the red error box.
+- **Do not put `act` inside `vi.waitFor`.** When it times out, the next tests in the file fail too, and hide which one broke.
+- **A review that starts a turn moves the version.** Sending a task back prompts its conversation first, so the note must go with the version read after it (`task.get`), or it is refused as stale.
+- **Say a fact once per screen.** The board's lane, its card and the group above all said "ready for review". Give each fact one place, and let the others leave it out.
+- **A class name in a kit is global.** The thinking kit's rules reached elements outside it; scope a kit under its own root, and delete it when its last user goes.
+- **A timer counts from the turn, never from mount** (`workingSince`), or it starts again each time the row is drawn.

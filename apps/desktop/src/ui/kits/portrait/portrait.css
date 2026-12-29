@@ -1,0 +1,226 @@
+/*
+ * The Portrait kit (owner approved the screen on 25 December 2026). Active only while <html data-kit="portrait">.
+ * One idea: the person comes first. The details open with a large picture of the employee, and the window takes its light
+ * from their colour. Everything else is near-neutral, round and quiet. The colour arrives as --who, --who-bright and
+ * --who-deep on .app-shell (employeeLight.ts), each at a fixed lightness, so text reads the same for every employee; on a
+ * page with no employee the light is plain. Every radius reads --corner. Nothing here moves or blurs.
+ */
+:root[data-kit="portrait"] {
+  --pt-rim: inset 0 0 0 1px #ffffff0e, inset 0 1px 0 #ffffff0d;
+  --pt-lift: 0 24px 60px -24px #000000b3;
+  --pt-segment: #ffffff1c;
+  --pt-segment-edge: none;
+  --pt-pick-base: #232328;
+  --pt-photo-lift: 0 18px 40px -12px #0000008c;
+  --pt-glow: 24%;
+  --pt-halo-1: 56%; --pt-halo-2: 28%; --pt-halo-3: 9%;
+  --pt-panel-r: calc(var(--corner) * 1.55);
+  --pt-card-r: calc(var(--corner) * 1.5);
+  --pt-row-r: calc(var(--corner) * 1.1);
+  --pt-pill: calc(var(--corner) * 1.5);
+  --e-2: 0 0 0 1px #ffffff17, 0 10px 30px -8px #000000cc;
+  --e-3: 0 0 0 1px #ffffff17, 0 30px 80px -20px #000000e6;
+}
+:root[data-kit="portrait"][data-theme="light"] {
+  --pt-rim: 0 0 0 1px #141c3c12, 0 1px 2px #141c3c0d;
+  --pt-lift: 0 18px 44px -22px #141c3c47;
+  --pt-segment: #ffffff;
+  --pt-segment-edge: 0 1px 3px #141c3c29;
+  --pt-pick-base: #ffffff;
+  --pt-photo-lift: 0 14px 30px -14px #141c3c66;
+  --pt-glow: 14%;
+  --pt-halo-1: 40%; --pt-halo-2: 19%; --pt-halo-3: 6%;
+  --e-2: 0 0 0 1px #141c3c17, 0 10px 28px -8px #141c3c2e;
+  --e-3: 0 0 0 1px #141c3c17, 0 30px 70px -20px #141c3c4d;
+}
+
+/* The employee's light, on the window and nothing outside it: menus and dialogs stay plain. */
+:root[data-kit="portrait"] .app-shell {
+  --pt-who: var(--who, #666c7a);
+  --pt-tint: var(--who-bright, #d5d9e3);
+  --pt-tint-ink: #0d0e12;
+  --surface-app: color-mix(in oklab, var(--pt-who) 4%, #0a0a0c);
+  --surface-sidebar: color-mix(in oklab, var(--pt-who) 3.5%, #141417);
+  --surface-panel: color-mix(in oklab, var(--pt-who) 3.5%, #141417);
+  --surface-raised: color-mix(in oklab, var(--pt-who) 4%, #19191d);
+  --surface-selected: color-mix(in oklab, var(--pt-who) 14%, var(--pt-pick-base));
+  background: radial-gradient(760px 520px at 100% 4%, color-mix(in oklab, var(--pt-who) var(--pt-glow), transparent), transparent 74%), var(--surface-app);
+}
+:root[data-kit="portrait"][data-theme="light"] .app-shell {
+  --pt-who: var(--who, #b4bbcb);
+  --pt-tint: var(--who-deep, #3b404d);
+  --pt-tint-ink: #ffffff;
+  --surface-app: color-mix(in oklab, var(--pt-who) 5%, #f3f3f5);
+  --surface-sidebar: #ffffff;
+  --surface-panel: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-selected: color-mix(in oklab, var(--pt-who) 14%, var(--pt-pick-base));
+}
+/* An accent the owner picked in Settings wins over the employee's. */
+:root[data-kit="portrait"]:not([data-accent="custom"]) .app-shell { --accent: var(--pt-tint); --user-accent: var(--pt-tint); --user-accent-ink: var(--pt-tint-ink); --user-accent-pressed: color-mix(in oklab, var(--pt-tint) 88%, #000000); --user-accent-soft: color-mix(in oklab, var(--pt-tint) 16%, transparent); }
+:root[data-kit="portrait"][data-accent="custom"] .app-shell { --pt-tint: var(--user-accent); --pt-tint-ink: var(--user-accent-ink); }
+:root[data-kit="portrait"] :is(time, .running-now, .rail-context-line, .employee-week) { font-variant-numeric: tabular-nums; }
+
+/* Team and conversations share one floating panel; the conversation lies on the open ground. */
+:root[data-kit="portrait"] .app-shell > :is(.sidebar, .conversations-panel, .conversation-pane) { border: 0; }
+:root[data-kit="portrait"] .app-shell > .sidebar { margin: 10px 0 10px 10px; overflow: hidden; border-radius: var(--pt-panel-r); background: var(--surface-sidebar); }
+:root[data-kit="portrait"] .app-shell.convos-open > .sidebar { border-start-end-radius: 0; border-end-end-radius: 0; box-shadow: inset -1px 0 0 var(--line-soft); }
+:root[data-kit="portrait"] .app-shell.convos-open > .conversations-panel { margin: 10px 0; overflow: hidden; border-start-end-radius: var(--pt-panel-r); border-end-end-radius: var(--pt-panel-r); background: var(--surface-panel); }
+:root[data-kit="portrait"] .app-shell > .conversation-pane { background: none; }
+:root[data-kit="portrait"] .app-shell.inspector-open:not(.doc-open) > .context-pane { margin: 10px 10px 10px 0; overflow: hidden; border: 0; border-radius: var(--pt-panel-r); background: var(--surface-panel); box-shadow: var(--pt-rim), var(--pt-lift); }
+:root[data-kit="portrait"] .app-shell > .context-pane > * { min-width: 290px; }
+/* On a narrow window the panel floats over the conversation, as it does in every look. */
+@media (max-width: 1339px) { :root[data-kit="portrait"] .app-shell.inspector-open.convos-open:not(.doc-open) > .context-pane { margin: 0; box-shadow: var(--e-3); } }
+@media (max-width: 1119px) { :root[data-kit="portrait"] .app-shell.inspector-open:not(.doc-open) > .context-pane { margin: 0; box-shadow: var(--e-3); } }
+
+/* Sidebar. */
+:root[data-kit="portrait"] .sidebar-top { padding-left: 16px; }
+:root[data-kit="portrait"] :is(.brand-lockup strong, .convo-head strong) { font-size: var(--fs-read); font-weight: 700; letter-spacing: -.01em; }
+:root[data-kit="portrait"] :is(.sidebar-search, .desk-search) { height: 38px; padding-inline: 14px; border: 0; border-radius: var(--pt-pill); background: var(--surface-subtle); box-shadow: none; }
+:root[data-kit="portrait"] .sidebar-search:hover { background: var(--surface-selected-strong); }
+:root[data-kit="portrait"] .sidebar-search kbd { color: var(--text-3); border: 0; background: none; font: 500 var(--fs-2xs) var(--font-ui); }
+:root[data-kit="portrait"] .sidebar-view-switch { height: 36px; margin-block: 6px 8px; padding: 3px; border: 0; border-radius: var(--pt-pill); background: var(--surface-subtle); box-shadow: none; }
+:root[data-kit="portrait"] .sidebar-view-switch button { border: 0; border-radius: calc(var(--corner) * 1.25); box-shadow: none; font-weight: 600; }
+:root[data-kit="portrait"] .sidebar-view-switch button[aria-pressed="true"] { background: var(--pt-segment); box-shadow: var(--pt-segment-edge); }
+:root[data-kit="portrait"] :is(.team-group-title, .convo-group) { color: var(--text-3); font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0; }
+:root[data-kit="portrait"] .sidebar-foot { border-color: var(--line-soft); }
+:root[data-kit="portrait"] .profile-avatar.empty { border-radius: 50%; background: var(--surface-subtle); }
+
+/* People: a round picture, and one ring for what they are doing. The same ring is round the large portrait. */
+:root[data-kit="portrait"] .team-row { min-height: 58px; padding: 0 12px 0 10px; gap: 12px; border: 0; border-radius: var(--pt-row-r); box-shadow: none; }
+:root[data-kit="portrait"] .team-row.selected.selected { background: var(--surface-selected); box-shadow: none; }
+:root[data-kit="portrait"] :is(.team-row, .message-row, .context-head) .profile-photo-badge { display: none; }
+:root[data-kit="portrait"] .team-row .role-chip { display: none; }
+:root[data-kit="portrait"] .leader-star-tip { order: 2; margin-left: 2px; }
+:root[data-kit="portrait"] .leader-star { color: var(--text-3); background: none; }
+/* The canvas writes its size inline, so the list's one size has to outrank it. */
+:root[data-kit="portrait"] .team-row:not(.group-row) .team-row-avatar, :root[data-kit="portrait"] .team-row:not(.group-row) .team-row-avatar > .profile-photo-mark { width: 40px !important; height: 40px !important; }
+:root[data-kit="portrait"] .message-avatar > .profile-photo-mark { width: 34px !important; height: 34px !important; }
+/* Away reads as a quieter picture, not a ghost of one. */
+:root[data-kit="portrait"] .profile-photo-mark.is-resting.is-resting { opacity: 1; filter: none; }
+:root[data-kit="portrait"] .profile-photo-mark.is-resting img { filter: saturate(.55) brightness(.8); }
+:root[data-kit="portrait"][data-theme="light"] .profile-photo-mark.is-resting img { filter: saturate(.55) opacity(.7); }
+:root[data-kit="portrait"] .presence-ring { --presence: transparent; }
+:root[data-kit="portrait"] .presence-ring.is-working { --presence: var(--status-success); }
+:root[data-kit="portrait"] .presence-ring.is-asking { --presence: var(--status-working); }
+:root[data-kit="portrait"] .presence-ring.is-failed { --presence: var(--status-danger); }
+:root[data-kit="portrait"] .team-row .team-row-avatar .presence-ring { inset: -4px; width: auto !important; height: auto !important; border: 2px solid var(--presence); border-radius: 50%; background: none; box-shadow: none; }
+:root[data-kit="portrait"] .team-row .team-row-avatar .presence-ring.is-limited { border: 2px dashed var(--text-3); }
+:root[data-kit="portrait"] .team-row .team-row-avatar .presence-ring > * { display: none; }
+:root[data-kit="portrait"] .team-row-name strong { font-size: calc(14.5px * var(--text-scale, 1)); font-weight: 600; letter-spacing: -.008em; }
+:root[data-kit="portrait"] .bot-row time { color: var(--text-3); font-size: var(--fs-2xs); }
+
+/* Conversations. */
+:root[data-kit="portrait"] .convo-new-split { overflow: hidden; border: 0; border-radius: var(--pt-pill); background: var(--surface-subtle); box-shadow: none; }
+:root[data-kit="portrait"] .convo-new-split :is(.convo-new, .convo-new-pick) { height: 38px; border: 0; background: none; font-weight: 600; }
+:root[data-kit="portrait"] .convo-new-split :is(.convo-new, .convo-new-pick):hover { background: var(--surface-hover); }
+:root[data-kit="portrait"] .convo-new-split .convo-new-pick { border-left: 1px solid var(--line-soft); border-radius: 0; }
+:root[data-kit="portrait"] .convo-row { border: 0; border-radius: var(--corner); }
+:root[data-kit="portrait"] .convo-row.active.active { background: var(--surface-selected); box-shadow: none; }
+:root[data-kit="portrait"] .convo-title { font-weight: 600; }
+
+/* The conversation: an employee's words lie straight on the ground, yours in a bubble of their colour. */
+:root[data-kit="portrait"] .chat-header { border: 0; background: none; }
+:root[data-kit="portrait"] .chat-title-button { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -.012em; }
+:root[data-kit="portrait"] .conversation-crumb { color: var(--text-3); }
+:root[data-kit="portrait"] .message-row .message-bubble { line-height: 1.6; }
+:root[data-kit="portrait"] .message-row.agent .message-avatar { margin-right: 14px; }
+:root[data-kit="portrait"] .message-row.agent.group-start { gap: 0; }
+:root[data-kit="portrait"] .message-row.agent .message-bubble { padding: 2px 0 0; border: 0; background: none; box-shadow: none; }
+:root[data-kit="portrait"] .message-row.agent :is(.message-bubble, .message-author-line) { margin-left: 0; padding-left: 0; }
+:root[data-kit="portrait"] .message-author-line strong { font-weight: 700; }
+:root[data-kit="portrait"] .message-row.user .message-bubble { padding: 11px 18px; color: var(--text-1); border: 0; border-radius: var(--pt-card-r); border-end-end-radius: calc(var(--corner) * .4); background: color-mix(in oklab, var(--pt-who) 26%, #202025); box-shadow: none; }
+:root[data-kit="portrait"][data-theme="light"] .message-row.user .message-bubble { color: var(--pt-tint-ink); background: var(--pt-tint); }
+/* The light shows through the ground, so text fades out at the top by itself, not under a painted strip. */
+:root[data-kit="portrait"] .conversation-frame::before { display: none; }
+:root[data-kit="portrait"] .message-list { -webkit-mask-image: linear-gradient(transparent, #000 28px); mask-image: linear-gradient(transparent, #000 28px); }
+:root[data-kit="portrait"] .safe-markdown :not(pre) > code { padding: 2px 7px; color: var(--pt-tint); border: 0; border-radius: calc(var(--corner) * .5); background: var(--surface-subtle); }
+:root[data-kit="portrait"] .message-row.user .safe-markdown :not(pre) > code { color: inherit; }
+
+/* What needs reading: a plan, a request, an approval. */
+:root[data-kit="portrait"] :is(.plan-card, .proposal-card, .permission-card, .question-card) { overflow: hidden; border: 0; border-radius: var(--pt-card-r); background: var(--surface-raised); box-shadow: var(--pt-rim), var(--pt-lift); }
+:root[data-kit="portrait"] .plan-card > header { padding: 18px 22px 4px; border: 0; background: none; }
+:root[data-kit="portrait"] .plan-card > header svg { display: none; }
+:root[data-kit="portrait"] :is(.plan-card > header strong, .proposal-head strong) { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -.014em; }
+:root[data-kit="portrait"] .plan-card-body { padding: 6px 22px 16px; border: 0; }
+:root[data-kit="portrait"] .plan-card-body > .safe-markdown > ol { margin: 0; padding: 0; list-style: none; counter-reset: step; }
+:root[data-kit="portrait"] .plan-card-body > .safe-markdown > ol > li { position: relative; margin: 0; padding: 8px 0 8px 38px; line-height: 1.5; counter-increment: step; }
+:root[data-kit="portrait"] .plan-card-body > .safe-markdown > ol > li::before { content: counter(step); position: absolute; top: 7px; left: 0; width: 24px; height: 24px; color: var(--pt-tint); border-radius: 50%; background: color-mix(in oklab, var(--pt-who) 20%, transparent); font-size: var(--fs-xs); font-weight: 700; line-height: 24px; text-align: center; font-variant-numeric: tabular-nums; }
+:root[data-kit="portrait"] .proposal-head { padding: 18px 22px 6px; border: 0; background: none; }
+:root[data-kit="portrait"] .proposal-icon { width: 40px; height: 40px; color: var(--pt-tint); border: 0; border-radius: 50%; background: color-mix(in oklab, var(--pt-who) 20%, transparent); }
+:root[data-kit="portrait"] .proposal-actions { padding: 14px 22px 18px; gap: 8px; border: 0; background: none; }
+/* Short facts stand side by side on one tray; anything long takes the whole row. */
+:root[data-kit="portrait"] .proposal-card:not(.editing) .proposal-body { margin: 8px 22px 0; padding: 13px 16px; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 13px 18px; border-radius: var(--corner); background: var(--surface-subtle); }
+:root[data-kit="portrait"] .proposal-card:not(.editing) .proposal-body > * { grid-column: 1 / -1; }
+:root[data-kit="portrait"] .proposal-card:not(.editing) .proposal-body > .proposal-row { display: contents; }
+:root[data-kit="portrait"] .proposal-card:not(.editing) .proposal-field { grid-column: auto; padding: 0; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 3px; }
+:root[data-kit="portrait"] .proposal-card:not(.editing) .proposal-field:has(.multiline, .mono, pre, button, canvas, img) { grid-column: 1 / -1; }
+:root[data-kit="portrait"] .proposal-card:not(.editing) .proposal-field > .field-label { padding: 0; color: var(--text-3); }
+:root[data-kit="portrait"] .proposal-card:not(.editing) .proposal-field > .field-label svg { display: none; }
+:root[data-kit="portrait"] .proposal-card:not(.editing) .proposal-value:not(.multiline, .mono) { font-weight: 600; }
+
+/* The question card is designme's, so it takes the window's colours through designme's own names. */
+:root[data-kit="portrait"] .question-stepper.dm-retinue[data-style="studio"] {
+  --dm-surface: var(--surface-raised); --dm-strip: transparent; --dm-shadow: var(--pt-rim), var(--pt-lift); --dm-r-card: var(--pt-card-r);
+  --dm-fg: var(--text-1); --dm-fg2: var(--text-1); --dm-muted: var(--text-2); --dm-line: var(--line-soft); --dm-hair: var(--line); --dm-row: var(--surface-subtle);
+  --dm-accent: var(--pt-tint); --dm-on-accent: var(--pt-tint-ink); --dm-accent-mark: var(--pt-tint);
+  --dm-btn-1: var(--pt-tint); --dm-btn-2: var(--pt-tint); --dm-on-btn: var(--pt-tint-ink); --dm-btn-depth: none; --dm-btn-press: none;
+}
+:root[data-kit="portrait"] .question-stepper .dm-dpx .dm-dpx-o.dm-on.dm-on.dm-on { background: var(--surface-selected); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--pt-tint) 55%, transparent); }
+:root[data-kit="portrait"] .question-stepper .dm-dpx .dm-dpx-o.dm-on.dm-on.dm-on .dm-kbd { color: var(--pt-tint-ink); background: var(--pt-tint); }
+/* An approval's answers, as the other buttons are. */
+:root[data-kit="portrait"] .permission-actions .permission-choice.permission-choice.permission-choice { border-radius: var(--pt-pill); font-weight: 600; }
+:root[data-kit="portrait"] .permission-split:has(.permission-choice-more) > .permission-choice.permission-choice.permission-choice:not(.permission-choice-more) { border-start-end-radius: 0; border-end-end-radius: 0; }
+:root[data-kit="portrait"] .permission-split .permission-choice.permission-choice.permission-choice.permission-choice-more { border-start-start-radius: 0; border-end-start-radius: 0; }
+:root[data-kit="portrait"] .permission-actions .permission-choice.permission-choice-primary.permission-choice-primary { color: var(--pt-tint-ink); background: var(--pt-tint); }
+:root[data-kit="portrait"] .permission-actions .permission-choice.permission-choice-primary.permission-choice-primary:hover:not(:disabled) { background: color-mix(in oklab, var(--pt-tint) 88%, var(--text-1)); }
+/* In the Desk layout the request sits above the message box as its own card, since that box is round on every side. */
+:root[data-kit="portrait"] .now-bar { margin-bottom: 8px; border-radius: var(--pt-card-r); background: var(--surface-raised); box-shadow: var(--pt-rim), var(--pt-lift); }
+
+/* Buttons are pills. One in the employee's light, the rest quiet. */
+:root[data-kit="portrait"] :is(.primary-button, .secondary-button, .rail-pr, .proposal-card .ghost-button) { border: 0; border-radius: var(--pt-pill); box-shadow: none; font-weight: 600; }
+:root[data-kit="portrait"] :is(.primary-button, .secondary-button, .proposal-actions .ghost-button) { padding-inline: 16px; }
+:root[data-kit="portrait"] :is(.secondary-button, .rail-pr, .proposal-card .ghost-button) { color: var(--text-1); background: var(--surface-subtle); }
+:root[data-kit="portrait"] :is(.secondary-button, .rail-pr, .proposal-card .ghost-button):hover:not(:disabled) { background: var(--surface-selected-strong); }
+:root[data-kit="portrait"] .app-shell .primary-button:not(.danger-confirm-button) { color: var(--pt-tint-ink); background: var(--pt-tint); }
+:root[data-kit="portrait"] .app-shell .primary-button:not(.danger-confirm-button):hover:not(:disabled) { background: color-mix(in oklab, var(--pt-tint) 88%, var(--text-1)); }
+:root[data-kit="portrait"] :is(.primary-button, .secondary-button, .ghost-button, .rail-pr, .send-button, .sidebar-search, .convo-new, .convo-new-pick):focus-visible { box-shadow: var(--focus-ring); }
+
+/* The composer floats. */
+:root[data-kit="portrait"] .composer-box { border: 0; border-radius: calc(var(--corner) * 1.8); background: var(--surface-raised); box-shadow: var(--pt-rim), var(--pt-lift); }
+:root[data-kit="portrait"] .send-button { border-radius: 50%; }
+:root[data-kit="portrait"] .send-button:not(:disabled) { color: var(--pt-tint-ink); background: var(--pt-tint); }
+
+/* Pages lie on the open ground; what you can pick up is a card. */
+:root[data-kit="portrait"] .blob-page { background: none; }
+:root[data-kit="portrait"] :is(.delegate-backlog, .delegate-bots, .delegate-attention, .timeline-grid) { border-color: transparent; border-radius: var(--pt-card-r); background: var(--surface-panel); box-shadow: var(--pt-rim); }
+:root[data-kit="portrait"] :is(.delegate-draft, .delegate-lane, .delegate-scheduled-card) { border-color: transparent; border-radius: var(--pt-row-r); background: var(--surface-subtle); }
+:root[data-kit="portrait"] .delegate-lane.over { border-color: var(--pt-tint); background: var(--surface-selected); }
+:root[data-kit="portrait"] .delegate-lane .delegate-chip { border-color: transparent; background: var(--surface-subtle); }
+
+/* Details: the portrait first, then the week, how full the conversation is, and the work. */
+:root[data-kit="portrait"] .context-pane:has(.employee-portrait) > .context-head { display: none; }
+/* The scroll bar keeps a lane of 9px. The content reaches under it, or the portrait would sit off the panel's centre. */
+:root[data-kit="portrait"] .session-rail { display: flex; flex-direction: column; padding: 0 0 14px; scrollbar-gutter: stable; }
+:root[data-kit="portrait"] .session-rail > * { min-width: 0; margin-inline-end: -9px; flex: none; order: 3; padding-inline: 2px; border: 0; }
+:root[data-kit="portrait"] .session-rail > :is(.employee-portrait, .employee-week) { order: 1; padding-inline: 18px; }
+:root[data-kit="portrait"] .session-rail > .rail-card:has(#rail-context) { order: 2; }
+:root[data-kit="portrait"] :is(.rail-card-toggle, .running-now-heading strong, .employee-week h3) { color: var(--text-1); font-size: var(--fs-sm); font-weight: 700; }
+:root[data-kit="portrait"] .rail-meter { height: 5px; border-radius: var(--r-full); }
+:root[data-kit="portrait"] .rail-meter:not(.warning, .critical) > b { background: var(--pt-tint); }
+:root[data-kit="portrait"] .employee-portrait-light { background: radial-gradient(300px 300px at 50% 106px, color-mix(in oklab, var(--pt-who) var(--pt-halo-1), transparent), color-mix(in oklab, var(--pt-who) var(--pt-halo-2), transparent) 38%, color-mix(in oklab, var(--pt-who) var(--pt-halo-3), transparent) 72%, transparent 100%); }
+:root[data-kit="portrait"] .employee-portrait-light { -webkit-mask-image: linear-gradient(90deg, transparent, #000 44px, #000 calc(100% - 53px), transparent calc(100% - 9px)); mask-image: linear-gradient(90deg, transparent, #000 44px, #000 calc(100% - 53px), transparent calc(100% - 9px)); }
+:root[data-kit="portrait"] .employee-portrait-photo { box-shadow: var(--pt-photo-lift); }
+:root[data-kit="portrait"] .employee-portrait-photo:is([data-status="free"], [data-status="limited"]) { border-color: color-mix(in oklab, var(--text-1) 26%, transparent); }
+:root[data-kit="portrait"] .employee-week-column { height: 56px; }
+:root[data-kit="portrait"] .employee-week .is-today small { font-weight: 700; }
+:root[data-kit="portrait"] .employee-week i:not([data-empty]) { border-radius: calc(var(--corner) * .45); }
+/* The portrait is already on screen, so an empty conversation does not draw it twice. */
+:root[data-kit="portrait"] .app-shell.inspector-open:has(.employee-portrait) .session-first-state > .profile-photo-mark { display: none; }
+
+/* A thin thumb and nothing else, on the lists that show a bar at all. */
+:root[data-kit="portrait"] :is(.message-list, .session-rail, .convo-scroll, .sidebar-scroll, .settings-content, .blob-page-scroll, .document-body, .desk-list, .settings-nav, .select-list, .composer-menu-scroll, .slash-menu) { scrollbar-width: auto; scrollbar-color: auto; }
+:root[data-kit="portrait"] :is(.message-list, .session-rail, .convo-scroll, .sidebar-scroll, .settings-content, .blob-page-scroll, .document-body, .desk-list, .settings-nav, .select-list, .composer-menu-scroll, .slash-menu)::-webkit-scrollbar { width: 9px; height: 9px; background: none; }
+:root[data-kit="portrait"] :is(.message-list, .session-rail, .convo-scroll, .sidebar-scroll, .settings-content, .blob-page-scroll, .document-body, .desk-list, .settings-nav, .select-list, .composer-menu-scroll, .slash-menu)::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+:root[data-kit="portrait"] :is(.message-list, .session-rail, .convo-scroll, .sidebar-scroll, .settings-content, .blob-page-scroll, .document-body, .desk-list, .settings-nav, .select-list, .composer-menu-scroll, .slash-menu)::-webkit-scrollbar-track { background: none; }
+:root[data-kit="portrait"] :is(.message-list, .session-rail, .convo-scroll, .sidebar-scroll, .settings-content, .blob-page-scroll, .document-body, .desk-list, .settings-nav, .select-list, .composer-menu-scroll, .slash-menu)::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: var(--r-full); background: var(--scroll-thumb) padding-box; }

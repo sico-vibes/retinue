@@ -9,10 +9,6 @@
 export const BOT_SHAPES = ['rectangle', 'square', 'circle', 'hexagon'] as const
 export type BotShape = typeof BOT_SHAPES[number]
 
-export const BOT_SHAPE_LABELS: Record<BotShape, string> = {
-  rectangle: 'Rectangle', square: 'Square', circle: 'Circle', hexagon: 'Hexagon',
-}
-
 /** The robot's outline and colours. Every field is optional; the rest follows the blob. */
 export interface BotStyle {
   shape?: BotShape
