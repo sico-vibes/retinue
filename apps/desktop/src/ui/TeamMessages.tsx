@@ -3,7 +3,7 @@
 import { usePeerIdentity } from './peerIdentity'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useDialogAccessibility, useDialogEntered } from './dialogFocus'
-import { ArrowLeftRight, ArrowUpRight, Check, ChevronDown, ClipboardList, Gauge, Hash, RotateCw, Send, X } from 'lucide-react'
+import { ArrowLeftRight, ArrowUpRight, Check, ChevronDown, ClipboardList, Hourglass, Hash, RotateCw, Send, X } from 'lucide-react'
 import type { Agent, PermissionRequest, Project, UserQuestion } from '../types'
 import { agentLook } from '../blob/look'
 import { BlobCanvas } from '../blob/BlobCanvas'
@@ -15,6 +15,7 @@ import { FileMentionOptions, type FileMatch } from './ProjectSearch'
 import { ProjectIcon } from './ProjectIcon'
 import { useThemePacks } from './themePacks'
 import { QuestionStepper, stepperCanAsk } from './QuestionStepper'
+import { limitResetTime, withLocalTimes } from './usageLimitSend'
 import { forgetQuestionDraft, keepQuestionDraft, questionDraft } from './questionDrafts'
 
 export function MiniBlob({ agent, name, size = 18 }: { agent: Agent | null | undefined; name: string; size?: number }) {
@@ -157,12 +158,21 @@ export function AutoRetryNotice({ id, text, status, onCancel }: { id?: string; t
   </div>
 }
 
-/** The coding agent reached its usage limit. Continuing elsewhere only opens the handoff picker; nothing is sent on its own. */
-export function UsageLimitNotice({ id, text, onContinue }: { id?: string; text: string; onContinue?: () => void }) {
-  const noun = useEntityNoun()
-  return <div id={id} className="team-chip-row usage-limit" role="status">
-    <span className="team-notice"><Gauge size={11} aria-hidden="true" />{text}{onContinue && <button type="button" className="queue-link usage-limit-continue" onClick={onContinue}>Continue in another {noun}…</button>}</span>
+/** The record of a usage limit in the transcript. While the conversation waits, the line above the message box shows the
+ *  time, the countdown and the switch (LimitLine.tsx), and this record stays out of the way (conversation.ts). */
+export function UsageLimitNotice({ id, text, resetAt }: { id?: string; text: string; resetAt?: unknown }) {
+  const at = typeof resetAt === 'string' && Number.isFinite(Date.parse(resetAt)) ? limitResetTime(resetAt) : null
+  return <div id={id} className="team-chip-row usage-limit">
+    <span className="team-notice"><Hourglass size={12} aria-hidden="true" />{at ? `Usage limit reached. It reset at ${at}.` : withLocalTimes(text)}</span>
   </div>
+}
+
+/** Work a finished turn left running, in words: never the command line an older daemon put in the notice. */
+export function backgroundWorkText(meta: unknown, text: string): string {
+  const steps = (meta as { steps?: unknown } | null)?.steps
+  const count = Array.isArray(steps) ? steps.length : typeof steps === 'number' ? steps : Number(/while (\d+) steps? w/.exec(text)?.[1] ?? 0)
+  if ((meta as { state?: unknown } | null)?.state === 'done') return 'The background steps finished.'
+  return count > 0 ? `${count} ${count === 1 ? 'step was' : 'steps were'} still running when this turn ended.` : withLocalTimes(text)
 }
 
 /** Header for a side conversation between two blobs: a centred pill with both blobs and its topic. */

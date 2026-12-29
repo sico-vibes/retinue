@@ -305,7 +305,7 @@ let sessions: Session[] = [
   },
   // `?preset=usage-limit`: Claude reached its usage limit, so the conversation offers a handoff (wave 13).
   { id: 'session-claude', runtimeId: 'runtime-claude', agentId: 'agent-claude', title: 'Landing page copy', projectPath: 'C:/work/site', state: fixturePreset() === 'usage-limit' ? 'limited' : 'completed', ...(fixturePreset() === 'usage-limit' ? { provider: 'claude', limitedUntil: new Date(Date.now() + 2 * 3_600_000).toISOString() } : {}), model: 'claude-opus', updatedAt: minutesAgo(41), messages: [{ id: 'c1', role: 'assistant', content: 'Updated the hero copy and the pricing table.', createdAt: minutesAgo(41) },
-    ...(fixturePreset() === 'usage-limit' ? [{ id: 'c-limit', role: 'notice', content: "Limited until 14:00. I'll pick up when the window opens.", createdAt: minutesAgo(40), meta: { kind: 'usage_limit' } }] : [])] },
+    ...(fixturePreset() === 'usage-limit' ? [{ id: 'c-limit', role: 'notice', content: 'The usage limit was reached.', createdAt: minutesAgo(40), meta: { kind: 'usage_limit' } }] : [])] },
   { id: 'session-opencode', runtimeId: 'runtime-opencode', agentId: 'agent-opencode', title: 'Refactor auth', projectPath: 'C:/work/api', state: 'idle', updatedAt: minutesAgo(60 * 26), messages: [], origin: { kind: 'mcp', client: 'claude-code' } },
   { id: 'session-legacy', runtimeId: 'runtime-codex', agentId: null, title: 'Untied notes', projectPath: 'C:/work/notes', state: 'idle', updatedAt: minutesAgo(90), messages: [] },
   { id: 'session-claude-2', runtimeId: 'runtime-claude', agentId: 'agent-claude', title: 'Hero follow-up', projectPath: 'c:\\work\\site\\', state: 'idle', updatedAt: minutesAgo(20), modelLock: flags().get('preset') === 'claude-context' ? { model:'claude-sonnet-5-5', thinking:'high' } : undefined, contextUsed: flags().get('preset') === 'claude-context' ? 17_340 : null, contextSize: flags().get('preset') === 'claude-context' ? 1_000_000 : null, contextModel: flags().get('preset') === 'claude-context' ? 'claude-sonnet-5-5' : null, contextEstimated: flags().get('preset') === 'claude-context', messages: [] },
@@ -825,9 +825,11 @@ function fixtureInstallPlan(provider: string) {
 function fixtureInstallJobValue(job: NonNullable<typeof fixtureInstallJob>) {
   const elapsed = Date.now() - job.startedAt
   const total = job.bytesTotal
-  const value = { jobId: job.jobId, provider: job.provider, mode: job.mode, version: job.version, bytesTotal: total, line: null as string | null, error: null as string | null }
+  const value = { jobId: job.jobId, provider: job.provider, mode: job.mode, version: job.version, bytesTotal: total, line: null as string | null, error: null as string | null, startedAt: new Date(job.startedAt).toISOString(), lastActivityAt: new Date().toISOString(), stalled: false, log: [] as string[] }
+  // An installer that went quiet: the card says for how long, and that it may be stuck.
+  if (fixturePreset() === 'agent-install-stalled') return { ...value, phase: 'installing', bytesDone: 0, line: FIXTURE_INSTALLER_LINES[0], startedAt: new Date(job.startedAt - 185_000).toISOString(), lastActivityAt: new Date(job.startedAt - 95_000).toISOString(), stalled: true, log: [...FIXTURE_INSTALLER_LINES] }
   if (job.cancelled) return { ...value, phase: 'cancelled', bytesDone: 0, error: 'The install was cancelled. Nothing was changed.' }
-  if (fixturePreset() === 'agent-install-progress') return { ...value, phase: 'downloading', bytesDone: Math.round(total * 0.41) }
+  if (fixturePreset() === 'agent-install-progress') return { ...value, phase: 'downloading', bytesDone: Math.round(total * 0.41), percent: 41, bytesPerSecond: 3_400_000 }
   // The owner's own installer goes straight to installing and shows its own latest line.
   if (job.mode === 'adopt' && elapsed < FIXTURE_INSTALLER_LINES.length * 1000) return { ...value, phase: 'installing', bytesDone: 0, line: FIXTURE_INSTALLER_LINES[Math.floor(elapsed / 1000)] }
   if (elapsed < 3000) return { ...value, phase: 'downloading', bytesDone: Math.round(total * Math.min(1, elapsed / 3000)) }
@@ -2615,6 +2617,7 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
       { scope: 'commit', available: true, reason: null },
     ] } as T
   }
+  if (method === 'turn.dismiss') return { ok: true, turnId: params.turnId, dismissedAt: params.dismissed === false ? null : new Date().toISOString() } as T
   if (method === 'session.limit.resume' || method === 'session.limit.snooze') {
     // Stands in for the per-conversation resume state the daemon does not keep yet.
     const session = sessions.find((item) => item.id === params.sessionId)

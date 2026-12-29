@@ -399,6 +399,8 @@ export interface Session extends JsonRecord {
   limitedUntil?: string | null
   /** Whether this conversation continues on its own when its usage limit resets. Present only when the daemon keeps it per conversation. */
   limitAutoResume?: boolean
+  /** The provider did not say when: `limitedUntil` is when Retinue looks again. */
+  limitGuessed?: boolean
   /** The owner asked this limited conversation to stay quiet until woken. */
   limitSnoozed?: boolean
   /** Snoozed until it needs the owner: no alerts for progress; an approval, a question or a failure wakes it. Present only while set. */

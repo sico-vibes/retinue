@@ -7,7 +7,7 @@ import { IconRegion } from './icons/IconRegion'
 import { ICON_COLOR_KEY, ICON_PACK_KEY, ICON_PACK_NAV_KEY } from './icons/iconPackIds'
 import { hydrateIconColor, hydrateIconPack } from './icons/iconPackState'
 import { agentForProvider } from './ProfessionalSidebar'
-import { ArrowLeft, Users, LayoutList, ArrowDown, Download, Stethoscope, Cable, Clock, Split, SquareTerminal, ListChecks, ListPlus, ArrowUp, ArrowUpRight, ChevronDown, CircleAlert, ClipboardCopy, Code2, FileDown, FileCode2, FileText, FolderInput, FolderPlus, GitBranch, Hash, Import, Gauge, LoaderCircle, MoreHorizontal, PanelLeft, PanelLeftClose, PanelRight, Paperclip, Plus, RefreshCw, RotateCw, Settings2, ShieldAlert, Square, SquarePen, Terminal, X, BriefcaseBusiness } from 'lucide-react'
+import { Pencil, ArrowLeft, Users, LayoutList, ArrowDown, Download, Stethoscope, Cable, Clock, Split, SquareTerminal, ListChecks, ListPlus, ArrowUp, ArrowUpRight, ChevronDown, CircleAlert, ClipboardCopy, Code2, FileDown, FileCode2, FileText, FolderInput, FolderPlus, GitBranch, Hash, Import, Gauge, LoaderCircle, MoreHorizontal, PanelLeft, PanelLeftClose, PanelRight, Paperclip, Plus, RefreshCw, RotateCw, Settings2, Square, SquarePen, Terminal, X, BriefcaseBusiness } from 'lucide-react'
 import { outsideSender } from './messageOrigin'
 import { agentLook, SHAPE_LABELS, type BlobLook } from '../blob/look'
 import { MAX_COMPANION_PEERS } from '../blob/companionLayout'
@@ -38,8 +38,9 @@ import { announceMembersChanged } from './projectMembers'
 import { proposalSiblings } from './proposalGroups'
 import { TeamSidebar, type TeamSidebarActions } from './TeamSidebar'
 import { RuntimeProblemMarker } from './RuntimeProblemMarker'
-import { AutoRetryNotice, ContextResetDivider, NoticeRunDivider, CreatedBotChip, HandoffDialog, DelegationChip, MentionPicker, MiniBlob, PlanCard, ProjectPicker, QuestionCard, ReplyChip, SideConversationHeader, UpdateChip, UsageLimitNotice, mentionMatches } from './TeamMessages'
-import { FailureCard, type FailureWays } from './FailureCard'
+import { AutoRetryNotice, ContextResetDivider, NoticeRunDivider, CreatedBotChip, HandoffDialog, DelegationChip, MentionPicker, MiniBlob, PlanCard, ProjectPicker, QuestionCard, ReplyChip, SideConversationHeader, UpdateChip, UsageLimitNotice, backgroundWorkText, mentionMatches } from './TeamMessages'
+import { FailureLine, type FailureWays } from './FailureLine'
+import { ProblemLine } from './ProblemLine'
 import { WorkspaceNav, type WorkspacePlace } from './kits/workspace/WorkspaceNav'
 import { useThemePacks } from './themePacks'
 import { setDraft as setStoredDraft } from './draftStore'
@@ -162,7 +163,8 @@ import { RemoteChip } from './RemoteChip'
 import { TourHost } from './tour/TourHost'
 import { ContextualHints } from './tour/ContextualHints'
 import { startTour } from './tour/startTour'
-import { ComposerStatus, type LimitLine } from './PromptQueue'
+import { ComposerStatus } from './PromptQueue'
+import type { LimitLine } from './LimitLine'
 import { LanesMenu } from './LanesMenu'
 import { AttachMenu, AttachmentTray, MAX_COMPOSER_ATTACHMENTS, MessageAttachments, PermissionModeControl, prepareImageBytes, sessionApprovalMode, type ComposerAttachment } from './ComposerControls'
 import { WorkingMark } from './WorkingMark'
@@ -172,7 +174,7 @@ import { ProjectsContext, splitProjectTags } from './projectMentions'
 import { ProjectIcon } from './ProjectIcon'
 import { ImportedBar } from './ImportedBar'
 import { OwnerComputerBar, useOwnerGrants } from './OwnerComputer'
-import { PinnedPlan, TurnPlan, planOf } from './TurnPlan'
+import { TurnPlan, planOf } from './TurnPlan'
 import { BrandLockup } from './BrandLockup'
 import { approvalChoices, composerApprovalChoice, isStrayApprovalKey, isWriting } from './approvalKeys'
 import { isComposerGap } from './composerGap'
@@ -966,7 +968,9 @@ export function App() {
     for (const child of Array.from(list.children)) observer.observe(child)
     return () => observer.disconnect()
   }, [selectedSession?.id, sessionMessages.length, messageListNode])
-  const conversationItems = selectedSession ? buildConversationItems(selectedSession) : []
+  // While the line above the message box shows the usage limit, the transcript does not say it again.
+  const limitShown = !!selectedSession && !['working', 'starting', 'waiting_permission'].includes(String(selectedSession.state ?? '')) && (selectedSession.state === 'limited' || !!limitWaitingUntil(selectedSession, now))
+  const conversationItems = selectedSession ? buildConversationItems(selectedSession, { limitShown }) : []
   useEffect(() => {
     if (!stopTarget || selectedSession?.id !== stopTarget.sessionId || selectedSession.partial) return
     const stop = latestTurnStop(selectedSession)
@@ -2696,11 +2700,8 @@ export function App() {
     if (role === 'user' && meta?.kind === 'empty_turn_continuation') {
       return <div key={key} className="team-chip-row"><span className="team-notice"><RotateCw size={11} aria-hidden="true" />Asked it to continue once</span></div>
     }
-    if (role === 'notice' && meta?.kind === 'usage_limit') {
-      // Only the latest limit of a conversation that is still limited offers a way out.
-      const offer = !sideSession && selectedSession?.state === 'limited' && message.id === latestLimitId && handoffChoices > 0
-      return <UsageLimitNotice key={key} id={`conversation-message-${encodeURIComponent(key)}`} text={text} onContinue={offer ? () => { setHandoffError(null); setHandoffLimited(selectedSession?.provider ?? null); setHandoffOpen(true) } : undefined} />
-    }
+    if (role === 'notice' && meta?.kind === 'usage_limit') return <UsageLimitNotice key={key} id={`conversation-message-${encodeURIComponent(key)}`} text={text} resetAt={(message.meta as { resetAt?: unknown }).resetAt} />
+    if (role === 'notice' && meta?.kind === 'background_work') return <div key={key} className="team-chip-row"><span className="team-notice">{backgroundWorkText(message.meta, text)}</span></div>
     if (role === 'notice' && meta?.kind === 'context_reset') {
       return <ContextResetDivider key={key} id={`conversation-message-${encodeURIComponent(key)}`} text={text} lost={(message.meta as { contextLost?: unknown }).contextLost === true} />
     }
@@ -3237,8 +3238,11 @@ export function App() {
     await queueRpc('session.queue.send_now', { id }, target)
   }
   /** Per-conversation resume and snooze exist only where the daemon reports them on the conversation. */
-  const setLimitResume = (on: boolean) => void queueRpc('session.limit.resume', { autoResume: on })
-  const setLimitSnooze = (on: boolean) => void queueRpc('session.limit.snooze', { snoozed: on })
+  const setLimitResume = async (on: boolean) => {
+    // A conversation snoozed by an older version is woken by the same switch, so "on" always means it will resume.
+    if (on && selectedSession?.limitSnoozed === true) await queueRpc('session.limit.snooze', { snoozed: false })
+    return (await queueRpc('session.limit.resume', { autoResume: on })) !== undefined
+  }
   const cancelAutoRetry = () => void queueRpc('turn.retry.cancel', {})
 
   /** Schedules (automations): the daemon owns the timer; these calls only edit definitions and read runs. */
@@ -3620,13 +3624,14 @@ export function App() {
   const selectedMood = deriveCompanionStatus({ connected: connection === 'connected', runtime: selectedRuntime, session: selectedSession, composing: !!composer.trim(), now }).mood
   const sessionBusy = ['working', 'starting', 'waiting_permission'].includes(selectedSession?.state ?? '')
   const limitUntil = sessionBusy ? null : limitWaitingUntil(selectedSession, now)
-  // The composer's usage-limit line. "Resumes" only when the daemon will continue on its own; the two actions only when it reports the per-conversation state.
+  // The usage limit's one line, above the message box. The daemon keeps the timer and this conversation's own choice.
   const limitPerConversation = typeof selectedSession?.limitAutoResume === 'boolean'
   const limitLine: LimitLine | null = !sessionBusy && (limitUntil || selectedSession?.state === 'limited') ? {
-    at: limitUntil ? limitResetTime(limitUntil) : null,
-    resumes: limitPerConversation ? selectedSession?.limitAutoResume === true : experiments.resumeAfterUsageLimits === true,
-    snoozed: selectedSession?.limitSnoozed === true,
-    ...(limitPerConversation ? { onResumeAtReset: setLimitResume, onSnooze: setLimitSnooze } : {}),
+    until: selectedSession?.limitedUntil ?? null,
+    guessed: selectedSession?.limitGuessed === true,
+    resumes: (limitPerConversation ? selectedSession?.limitAutoResume === true : experiments.resumeAfterUsageLimits === true) && selectedSession?.limitSnoozed !== true,
+    ...(limitPerConversation ? { onResumeAtReset: setLimitResume } : {}),
+    ...(agents.some((item) => !item.archived && !item.hidden && item.id !== activeSelectedAgent?.id) ? { onContinueElsewhere: () => { setHandoffError(null); setHandoffLimited(selectedSession?.provider ?? null); setHandoffOpen(true) } } : {}),
   } : null
   const queueWaitNote = sessionBusy ? busyDelivery('steer', false, selectedSession?.state, steerAvailable).reason : null
   // "Waiting on N subagents" (28 November 2026): the open conversation's own assignments still at work.
@@ -3658,7 +3663,6 @@ export function App() {
   }
   const turnLive = ['working', 'waiting_permission'].includes(selectedSession?.state ?? '')
   // While the turn runs, its plan sits above the composer; when it ends the plan settles back into the thread.
-  const planPinned = !!latestPlan && latestPlan.live && !latestPlan.earlier && !sideSession && ['working', 'waiting_permission', 'starting'].includes(selectedSession?.state ?? '')
   /** The preview shortens the quiet window so the state can be seen without waiting minutes. */
   const quietThreshold = quietPreview ? 3_000 : QUIET_AFTER_MS
   const quietSince = useQuietSince(selectedSession?.id, selectedSession?.state)
@@ -4029,7 +4033,7 @@ export function App() {
           onToggleProjectCollapsed: (project) => void projectAction('project.update', { projectId: project.id, collapsed: !project.collapsed }),
           onOpenRuntimeSettings: () => { setSettingsInitialPage('Agents'); setSettingsFocus(null); setSettingsSheet(true) },
         }
-  const errorStrip = error ? <div className="inline-error" role="alert"><ShieldAlert size={16} /><span>{error}</span><button aria-label="Dismiss error" onClick={() => setError(null)}><X size={15} /></button></div> : null
+  const errorStrip = error ? <ProblemLine className="window-problem" role="alert" text={error} onDismiss={() => setError(null)} dismissLabel="Dismiss error" /> : null
   // The request that is waiting here: at the end of the messages, or growing out of the Now bar in the Desk layout.
   // It may come from another employee's conversation, so who asks, where and on which coding agent are read from the
   // request, never from the conversation on screen (22 December 2026).
@@ -4183,7 +4187,7 @@ export function App() {
         <ConnectionBanner state={connection} attempts={reconnectAttempts} failed={reconnectFailed} onRetry={retryConnection} />
 
         {errorStrip}
-        {archiveNotice && <div className="inline-error" role="status"><span>{archiveNotice}</span><button aria-label="Dismiss notice" onClick={() => setArchiveNotice(null)}><X size={15} /></button></div>}
+        {archiveNotice && <ProblemLine className="window-problem" tone="info" role="status" text={archiveNotice} onDismiss={() => setArchiveNotice(null)} dismissLabel="Dismiss notice" />}
 
         {!selectedSession ? <>{requestNode}<EmptyConversation connected={connection === 'connected'} hasRuntime={runtimes.length > 0} hasAgent={!!activeSelectedAgent} runtimeReady={runtimeReady} runtimeStatus={selectedRuntime?.status} accent={accent} mood={selectedMood} agentName={agentName} look={activeSelectedAgent ? agentLook(activeSelectedAgent) : null} onNewSession={(anchor) => newSession(undefined, anchor)} needsCeo={!managerOf(agents)} onHireCeo={() => setCeoSetupSignal((value) => value + 1)} hiring={ceoSetupSignal > 0 && !hasActiveBlobs && !managerOf(agents) && connection === 'connected' ? <ManagerSetupCard bare runtimes={runtimes.filter((runtime) => runtimeUsable(runtime))} disabled={connection !== 'connected'} onCreate={createOnboardedBlob} openSignal={ceoSetupSignal} onCancel={() => setCeoSetupSignal(0)} /> : null} onCreate={() => openCreate()} onRefresh={() => void refreshRuntimes()} /></> : <>
           {!sideSession && <ContextTip session={selectedSession} onNewConversation={() => newSession()} />}
@@ -4243,12 +4247,15 @@ export function App() {
                 <div className="message-content"><div className="message-bubble-wrap"><div className="message-bubble"><SafeMessageText text={item.text} /></div></div>
                   {item.status === 'sending'
                     ? <div className="message-pending-note" role="status">{item.attachments ? `Sending with ${item.attachments} ${item.attachments === 1 ? 'file' : 'files'}…` : 'Sending…'}</div>
-                    : <div className="message-pending-note failed" role="alert"><CircleAlert size={12} aria-hidden="true" /><span>{item.error || 'This message could not be sent.'}</span><button type="button" className="queue-link" onClick={() => void deliverPendingSend(item, item.ambiguous === true)}>{item.ambiguous ? 'Send again' : 'Try again'}</button><button type="button" className="queue-link" onClick={() => editFailedSend(item)}>Edit</button></div>}
+                    : <ProblemLine className="message-pending-note failed" role="alert" text={item.error || 'This message could not be sent.'} actions={[
+                      { key: 'send-again', label: item.ambiguous ? 'Send again' : 'Try again', icon: RotateCw, onClick: () => void deliverPendingSend(item, item.ambiguous === true) },
+                      { key: 'edit', label: 'Edit', icon: Pencil, onClick: () => editFailedSend(item) },
+                    ]} />}
                 </div>
               </article>)}
               {!nowBarHere && requestNode}
               {!sideSession && lastTurnWasPlan && !latestPlanId && <div className="plan-ready-bar" role="status"><span>Plan mode is on. Approve the plan to let {agentName} start building.</span><button type="button" className="primary-button small" onClick={() => void approvePlan()}>Approve &amp; build</button></div>}
-              {latestPlan && !planPinned && <TurnPlan plan={latestPlan.plan} stopped={(!turnLive && latestPlan.live) || latestPlan.earlier} earlier={latestPlan.earlier} />}
+              {latestPlan && <TurnPlan plan={latestPlan.plan} stopped={(!turnLive && latestPlan.live) || latestPlan.earlier} earlier={latestPlan.earlier} />}
               {selectedSession.state === 'starting' && runtimeReady && !nowBarHere && <div className="working-indicator starting"><WorkingMark label={`Starting ${agentName}…`} activity="starting" turnId={typeof selectedSession.turns?.at(-1)?.id === "string" ? String(selectedSession.turns.at(-1)!.id) : null} /></div>}
               {turnLive && !runtimeReady && <p className="working-indicator paused">{agentName} is paused</p>}
               {workingNow && !liveGroupItem && <div className="working-indicator"><WorkingMark {...workingNow} activity={turnActivityFor(selectedSession)} turnId={typeof selectedSession.turns?.at(-1)?.id === "string" ? String(selectedSession.turns.at(-1)!.id) : null} /></div>}
@@ -4263,7 +4270,6 @@ export function App() {
             {ownerGrants.filter((grant) => grant.sessionId === selectedSession?.id).map((grant) => <OwnerComputerBar key={grant.sessionId} grant={grant} name={agents.find((agent) => agent.id === grant.agentId)?.name ?? agentName} />)}
             {/* Issue #14: always mounted and never moved; showing or hiding is opacity only, and a click jumps straight to the latest message. */}
             <button type="button" className={`jump-latest${farFromBottom ? ' is-shown' : ''}`} aria-hidden={!farFromBottom} tabIndex={farFromBottom ? 0 : -1} title="Back to the latest message" onClick={() => { const node = messageListRef.current; if (!node) return; stickToBottom.current = true; node.scrollTop = node.scrollHeight; setFarFromBottom(false) }}><span>Jump to latest</span><ArrowDown size={14} aria-hidden="true" /></button>
-            {planPinned && latestPlan && <PinnedPlan plan={latestPlan.plan} />}
             {usageTip && <UsageTip tip={usageTip} onDismiss={() => dismissUsageTip(usageTip)} onViewUsage={() => showUsage()} />}
             {inDesktop && connection === 'connected' && !runtimeReady && <AgentOfflineStrip key={selectedRuntime?.id ?? 'none'} runtime={selectedRuntime} agentName={agentName} onStart={refreshRuntimes} onDetails={() => { setSettingsInitialPage('Agents'); setSettingsFocus(null); setSettingsSheet(true) }} />}
             {selectedSession.interrupted === true && !sessionBusy && runtimeReady && <InterruptedStrip key={`interrupted-${selectedSession.id}`} sessionId={selectedSession.id} onError={setError} />}
@@ -4787,9 +4793,9 @@ function ActivityItem({ ways, item, onDiff, runtime, onSignedIn, onRetry, onTrou
   const detail = file ? String(activity.path ?? 'Changed file') : String(activity.command ?? activity.summary ?? activity.detail ?? activity.output ?? '')
   const timeValue = activity.completedAt ?? activity.startedAt ?? activity.createdAt
   const time = typeof timeValue === 'string' ? new Date(timeValue) : null
-  // Owner, 15 November 2026: a failed turn is a filled card with the status colour washing in from the right and its icon on the left.
+  // Owner, 29 December 2026: a failed turn is one line with icon buttons at its end, not a card.
   if (item.activityKind === 'turn' && friendly) {
-    return <FailureCard id={item.id} activity={activity} friendly={friendly} time={time} runtime={runtime} sessionId={sessionId} turnId={typeof activity.id === 'string' ? activity.id : null} onSignedIn={onSignedIn} onRetry={onRetry} onTroubleshoot={onTroubleshoot} providerLabel={runtime?.displayName ?? runtime?.provider ?? null} ceoConversation={ceoConversation} ways={ways} />
+    return <FailureLine id={item.id} activity={activity} friendly={friendly} time={time} runtime={runtime} sessionId={sessionId} turnId={typeof activity.id === 'string' ? activity.id : null} onSignedIn={onSignedIn} onRetry={onRetry} onTroubleshoot={onTroubleshoot} providerLabel={runtime?.displayName ?? runtime?.provider ?? null} ceoConversation={ceoConversation} ways={ways} />
   }
   return <article className={`activity-card timeline-activity ${failed ? 'error' : ''}`}>
     <div className="activity-heading">{file ? <FileText size={15} /> : <Terminal size={15} />}<strong>{title}</strong><span>{labelize(activity.state ?? activity.status, file ? 'Reported' : 'Activity')}</span>{time && !Number.isNaN(time.valueOf()) && <time>{time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>}</div>

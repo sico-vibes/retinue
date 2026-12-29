@@ -8,6 +8,14 @@ Each release links to its full notes in [docs/releases/](docs/releases/). The sa
 
 Work on `main` since 0.4.0, not yet in a release.
 
+### Changed
+
+- **Errors are one line:** an icon, the reason in at most two lines, and icon buttons to try again, take the next step, ask the CEO or dismiss it. They replace the cards.
+- **Usage limits:** one line above the message box with the time, a running countdown and a switch that turns auto-resume off for that conversation only.
+- **Quieter conversations:** Retinue's own notes lose their grey boxes and disappear once they no longer matter. The task list is one line in the chat that opens on a click.
+- **Installing and updating a coding agent** shows how long it has run, its speed, its last activity and whether it may be stuck.
+- **Settings:** a page's icon stands beside its title.
+
 ## [0.4.0] - 2026-12-27
 
 Full notes: [docs/releases/0.4.0.md](docs/releases/0.4.0.md).

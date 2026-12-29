@@ -214,7 +214,6 @@ describe('ComposerStatus', () => {
     render(<ComposerStatus items={[]} paused={false} sessionBusy nowMs={NOW} {...handlers} {...props} />)
     return handlers
   }
-  const endButtons = () => [...host.querySelectorAll<HTMLButtonElement>('.composer-status-end button')]
 
   it('shows nothing while a turn runs with nothing queued: how a message travels is a setting', () => {
     status()
@@ -272,40 +271,42 @@ describe('ComposerStatus', () => {
     expect(q('.composer-status-note')?.getAttribute('title')).toContain('could not accept steering')
   })
 
-  it('names a usage limit with "resumes" only when the employee continues on its own', () => {
-    status({ sessionBusy: false, limit: { at: '2:00 PM', resumes: true } })
-    expect(q('.composer-status-limit')?.textContent).toBe('Usage limit · resumes 2:00 PM')
-    status({ sessionBusy: false, limit: { at: '2:00 PM', resumes: false } })
-    expect(q('.composer-status-limit')?.textContent).toBe('Usage limit · resets 2:00 PM')
-    // No actions unless the daemon offers them for this conversation.
-    expect(endButtons()).toHaveLength(0)
+  it('shows a usage limit as one line with a countdown that runs', () => {
+    vi.useFakeTimers({ now: new Date('2026-12-29T12:00:00Z') })
+    try {
+      status({ sessionBusy: false, limit: { until: '2026-12-29T14:13:05Z', resumes: true } })
+      expect(q('.composer-limit-text')?.textContent).toMatch(/^Limited until /)
+      expect(q('.composer-limit-clock')?.textContent).toBe('2h 13m 05s')
+      act(() => { vi.advanceTimersByTime(6000) })
+      expect(q('.composer-limit-clock')?.textContent).toBe('2h 12m 59s')
+      // No switch unless the daemon keeps the choice for this conversation.
+      expect(q('.composer-limit [role="switch"]')).toBeNull()
+      act(() => { vi.advanceTimersByTime(3 * 3_600_000) })
+      expect(q('.composer-limit-text')?.textContent).toBe('The limit has reset. Resuming…')
+      expect(q('.composer-limit-clock')).toBeNull()
+    } finally { vi.useRealTimers() }
   })
 
-  it('never guesses a reset time', () => {
-    status({ sessionBusy: false, limit: { at: null, resumes: true, onResumeAtReset: vi.fn(), onSnooze: vi.fn() } })
-    expect(q('.composer-status-limit')?.textContent).toBe('Usage limit · reset time unknown')
-    expect(endButtons()).toHaveLength(0)
+  it('never presents a guess as the reset time', () => {
+    status({ sessionBusy: false, limit: { until: null, resumes: true, onResumeAtReset: vi.fn() } })
+    expect(q('.composer-limit-text')?.textContent).toBe('Usage limit reached. The reset time is unknown.')
+    expect(q('.composer-limit [role="switch"]')).toBeNull()
+    status({ sessionBusy: false, limit: { until: new Date(Date.now() + 600_000).toISOString(), guessed: true, resumes: true } })
+    expect(q('.composer-limit-text')?.textContent).toMatch(/^Limited\. Trying again at /)
   })
 
-  it('offers cancel, resume at reset, snooze and wake where the daemon keeps them per conversation', () => {
-    const onResumeAtReset = vi.fn()
-    const onSnooze = vi.fn()
-    status({ sessionBusy: false, limit: { at: '2:00 PM', resumes: true, onResumeAtReset, onSnooze } })
-    expect(endButtons().map((node) => node.textContent)).toEqual(['Cancel', 'Snooze'])
-    expect(endButtons()[0].getAttribute('aria-label')).toBe('Cancel automatic resume')
-    click(endButtons()[0])
+  it('turns resuming off and on for this conversation, and offers to continue elsewhere', () => {
+    const onResumeAtReset = vi.fn(), onContinueElsewhere = vi.fn()
+    const until = new Date(Date.now() + 600_000).toISOString()
+    status({ sessionBusy: false, limit: { until, resumes: true, onResumeAtReset, onContinueElsewhere } })
+    const toggle = () => q('.composer-limit [role="switch"]') as HTMLButtonElement
+    expect(toggle().getAttribute('aria-checked')).toBe('true')
+    click(toggle())
     expect(onResumeAtReset).toHaveBeenLastCalledWith(false)
-    click(endButtons()[1])
-    expect(onSnooze).toHaveBeenLastCalledWith(true)
-    status({ sessionBusy: false, limit: { at: '2:00 PM', resumes: true, snoozed: true, onResumeAtReset, onSnooze } })
-    expect(q('.composer-status-limit')?.textContent).toBe('Usage limit · resets 2:00 PM · snoozed')
-    expect(endButtons().map((node) => node.textContent)).toEqual(['Cancel', 'Wake now'])
-    click(endButtons()[1])
-    expect(onSnooze).toHaveBeenLastCalledWith(false)
-    status({ sessionBusy: false, limit: { at: '2:00 PM', resumes: false, onResumeAtReset, onSnooze } })
-    expect(endButtons().map((node) => node.textContent)).toEqual(['Resume at reset'])
-    click(endButtons()[0])
-    expect(onResumeAtReset).toHaveBeenLastCalledWith(true)
+    status({ sessionBusy: false, limit: { until, resumes: false, onResumeAtReset, onContinueElsewhere } })
+    expect(toggle().getAttribute('aria-checked')).toBe('false')
+    click(q('.usage-limit-continue') as HTMLButtonElement)
+    expect(onContinueElsewhere).toHaveBeenCalledOnce()
   })
 
   it('says a queued message is open in the box, and cancels from there', () => {

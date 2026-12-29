@@ -1,0 +1,22 @@
+/* One line for anything that went wrong (owner, 29 December 2026: "one line with an icon and an option to dismiss those
+   errors or take next actions as icon buttons at the end of the line with a maximum of two lines"). No card and no fill:
+   the status colour is on the icon alone. */
+.problem-line { max-width: min(var(--col-text, 680px), 100%); min-width: 0; display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: start; column-gap: 8px; color: var(--text-2); font-size: var(--fs-sm); line-height: 20px; }
+.problem-line:focus-visible { outline: none; border-radius: var(--r-2); box-shadow: var(--focus-ring); }
+.problem-line > svg { margin-top: 6px; color: var(--text-3); }
+.problem-line[data-tone="danger"] > svg { color: var(--status-danger-text); }
+.problem-line[data-tone="warning"] > svg { color: var(--warning); }
+.problem-line-text { margin: 4px 0; display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.problem-line-end { display: inline-flex; align-items: center; gap: 2px; }
+.problem-line-end :is(.icon-button, .problem-line-button) { width: 28px; height: 28px; padding: 0; display: inline-grid; place-items: center; color: var(--text-3); border: 0; border-radius: var(--r-2); background: transparent; cursor: pointer; }
+.problem-line-end :is(.icon-button, .problem-line-button):hover:not(:disabled) { color: var(--text-1); background: var(--surface-hover); }
+.problem-line-end :is(.icon-button, .problem-line-button):focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.problem-line-end .problem-line-button:disabled { opacity: .5; cursor: default; }
+.problem-line-more { grid-column: 2 / -1; min-width: 0; }
+.problem-line-more .sign-in-help { margin: 4px 0 8px; }
+.problem-line-more pre { max-height: 220px; margin: 4px 0 8px; padding: var(--s-3) var(--s-4); overflow: auto; color: var(--text-2); border-radius: var(--r-2); background: var(--surface-subtle); font: var(--fs-xs)/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.failure-line { margin: 6px 0; }
+.failure-line .card-menu-note { white-space: normal; }
+
+/* The window's own strip under the title bar: it floats over the page, so it keeps a plain surface. */
+.problem-line.window-problem { width: min(760px, calc(100% - 48px)); max-width: none; margin: 10px auto 0; padding: 4px 4px 4px 12px; border-radius: var(--r-3); background: var(--surface-raised); }

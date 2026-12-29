@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { CreatedBotChip, DelegationChip, HandoffDialog, ReplyChip, UsageLimitNotice } from './TeamMessages'
+import { CreatedBotChip, DelegationChip, HandoffDialog, ReplyChip, UsageLimitNotice, backgroundWorkText } from './TeamMessages'
 import type { Agent } from '../types'
 
 let root: Root | null = null
@@ -64,13 +64,19 @@ describe('usage limit handoff', () => {
   const bot = (id: string, name: string, runtimeId: string) => ({ id, name, color: '#82aaff', runtimeId, sortOrder: 0 } as Agent)
   const providers: Record<string, string> = { 'rt-claude': 'claude', 'rt-codex': 'codex' }
 
-  it('offers to continue elsewhere only when asked to', async () => {
-    const onContinue = vi.fn()
-    const view = mount(<UsageLimitNotice text="Limited until 14:00." onContinue={onContinue} />)
-    await act(async () => { view.querySelector<HTMLButtonElement>('.usage-limit-continue')!.click() })
-    expect(onContinue).toHaveBeenCalledOnce()
-    act(() => root!.render(<UsageLimitNotice text="Limited until 14:00." />))
-    expect(view.querySelector('.usage-limit-continue')).toBeNull()
+  it('keeps a past limit as one quiet line, in the owner\'s own clock', () => {
+    const view = mount(<UsageLimitNotice text="Limited." resetAt="2026-10-28T20:47:36.000Z" />)
+    expect(view.textContent).toMatch(/^Usage limit reached\. It reset at .+\.$/)
+    act(() => root!.render(<UsageLimitNotice text="Limited until 2026-10-28T20:47:36.000Z." />))
+    expect(view.textContent).not.toContain('T20:47')
+    expect(view.querySelector('button')).toBeNull()
+  })
+
+  it('counts background steps without the command an older daemon wrote for the agent', () => {
+    const old = 'This turn ended while 14 steps were still running: Edited files and 13 more. Call `continue_when_done` with this conversation\'s id.'
+    expect(backgroundWorkText({ kind: 'background_work' }, old)).toBe('14 steps were still running when this turn ended.')
+    expect(backgroundWorkText({ steps: [{ id: 'a', title: 'Build' }] }, '')).toBe('1 step was still running when this turn ended.')
+    expect(backgroundWorkText({ steps: [], state: 'done' }, '')).toBe('The background steps finished.')
   })
 
   it('lists employees on another coding agent first and marks the same limit', () => {

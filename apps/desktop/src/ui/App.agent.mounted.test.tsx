@@ -342,12 +342,12 @@ async function openAssignment(host: HTMLElement) {
   await click(host.querySelector('.delegation-group .delegation-open'))
 }
 
-describe('turn stop cards', () => {
+describe('turn stop lines', () => {
   const waiting = { ...sessions[1], state: 'working', messages: [{ id: 'prompt', role: 'user', content: 'Run the tests.', turnId: 'startup' }], turns: [] }
   const checkReason = (host: HTMLElement) => {
-    const cards = host.querySelectorAll('.turn-error-card')
+    const cards = host.querySelectorAll('.failure-line')
     expect(cards).toHaveLength(1)
-    expect(cards[0]?.querySelector('p')?.textContent).toBe('operation timed out')
+    expect(cards[0]?.querySelector('.problem-line-text')?.textContent).toContain('operation timed out')
     expect(host.querySelector('.session-first-state')).toBeNull()
   }
 
@@ -1441,14 +1441,14 @@ describe('blob roster and editor', () => {
     })
     const view = startApp()
     await view.settle()
-    expect(view.host.querySelector('.composer-status-limit')?.textContent).toMatch(/^Usage limit · resumes /)
-    expect(view.host.querySelector('.composer-status-end button')).toBeNull()
+    expect(view.host.querySelector('.composer-limit-text')?.textContent).toMatch(/^Limited until /)
+    expect(view.host.querySelector('.composer-limit-clock')?.textContent).toMatch(/^(2h 00m 00s|1h 59m \d\ds)$/)
+    expect(view.host.querySelector('.composer-limit [role="switch"]')).toBeNull()
     expect(view.host.querySelector<HTMLTextAreaElement>('.composer-wrap textarea')?.placeholder).toMatch(/^A message you send now goes out at /)
     await act(async () => { emit({ type: 'session.changed', sequence: 91, payload: { session: { ...limited, limitAutoResume: false } } } as DaemonEvent) })
     await view.settle()
-    expect(view.host.querySelector('.composer-status-limit')?.textContent).toMatch(/^Usage limit · resets /)
-    const resume = view.host.querySelector<HTMLButtonElement>('.composer-status-end button')!
-    expect(resume.textContent).toBe('Resume at reset')
+    const resume = view.host.querySelector<HTMLButtonElement>('.composer-limit [role="switch"]')!
+    expect(resume.getAttribute('aria-checked')).toBe('false')
     await click(resume)
     expect(h.rpc).toHaveBeenCalledWith('session.limit.resume', { sessionId: 'session-claude', autoResume: true })
   })
@@ -1823,7 +1823,7 @@ describe('blob roster and editor', () => {
     for (let step = 0; step < 3; step++) { await act(async () => { await vi.advanceTimersByTimeAsync(300) }); await view.settle() }
     expect(h.rpc.mock.calls.filter(([method]) => ['session.prompt', 'session.queue.add', 'session.steer'].includes(method as string))).toEqual([])
     expect(box().value).toBe('Half a thought for Codex')
-    expect(view.host.querySelector('.inline-error')?.textContent).toContain('Your message to Claude was not sent')
+    expect(view.host.querySelector('.window-problem')?.textContent).toContain('Your message to Claude was not sent')
     await click(view.host.querySelector('.team-row[data-agent-id="agent-claude"]'))
     await view.settle()
     expect(box().value).toBe('Stop, do it this way')
@@ -1899,7 +1899,7 @@ describe('blob roster and editor', () => {
     await view.settle()
     expect(h.rpc.mock.calls.filter(([method]) => method === 'session.model.update').map(([, params]) => (params as { planMode: boolean }).planMode)).toEqual([false, true])
     expect(view.host.querySelector('.permission-pill.mode-plan')).not.toBeNull()
-    expect(view.host.querySelector('.inline-error')?.textContent).toContain('not running')
+    expect(view.host.querySelector('.window-problem')?.textContent).toContain('not running')
   })
 
   it.each([
@@ -2148,10 +2148,10 @@ describe('opt-in conversation experiments', () => {
     // The row stays with the reason, and the draft does not duplicate it.
     const failed = view.host.querySelector('.message-row.user.pending.failed')!
     expect(failed).not.toBeNull()
-    expect(failed.querySelector('[role="alert"] span')?.textContent).toBe(friendlyErrorText('conflict: busy'))
+    expect(failed.querySelector('[role="alert"] .problem-line-text')?.textContent).toBe(friendlyErrorText('conflict: busy'))
     expect(textarea.value).toBe('')
     // Try again resends the same message and clears the row.
-    await click([...failed.querySelectorAll('button')].find((button) => button.textContent === 'Try again'))
+    await click(failed.querySelector('[aria-label="Try again"]'))
     await view.settle()
     expect(attempts).toBe(2)
     expect(view.host.querySelector('.message-row.user.pending')).toBeNull()
@@ -2167,7 +2167,7 @@ describe('opt-in conversation experiments', () => {
     await typeInto(textarea, 'Run the tests')
     await click(view.host.querySelector('[aria-label="Send message"]'))
     await view.settle()
-    const edit = [...view.host.querySelectorAll('.message-row.user.pending.failed button')].find((button) => button.textContent === 'Edit')!
+    const edit = view.host.querySelector('.message-row.user.pending.failed [aria-label="Edit"]')!
     await click(edit)
     expect(textarea.value).toBe('Run the tests')
     expect(view.host.querySelector('.message-row.user.pending')).toBeNull()

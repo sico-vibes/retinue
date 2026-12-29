@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Runtime } from '../types'
 import { turnStopCopy } from './conversation'
-import { FailureCard, failureTitle, type FailureWays } from './FailureCard'
+import { FailureLine, failureTitle, type FailureWays } from './FailureLine'
 
 const h = vi.hoisted(() => ({ rpc: vi.fn() }))
 vi.mock('../tauri', async (original) => ({ ...await original<object>(), rpc: h.rpc }))
@@ -14,45 +14,55 @@ let root: Root
 beforeEach(() => { h.rpc.mockReset().mockImplementation(async (method: string) => method === 'turn.errorDetails' ? { text: 'facts' } : {}); host = document.createElement('div'); document.body.append(host); root = createRoot(host) })
 afterEach(() => { act(() => root.unmount()); host.remove() })
 const codex = { id: 'r', provider: 'codex' } as Runtime
+let turn = 0
 const show = async (activity: Record<string, unknown>, props: { onRetry?: () => void; ways?: FailureWays } = {}) => {
-  await act(async () => { root.render(<FailureCard id="f" activity={activity} friendly={turnStopCopy(activity)} time={null} runtime={codex} sessionId="s" turnId="t" onTroubleshoot={vi.fn()} {...props} />) })
+  await act(async () => { root.render(<FailureLine id="f" activity={activity} friendly={turnStopCopy(activity)} time={null} runtime={codex} sessionId="s" turnId={`t${(turn += 1)}`} onTroubleshoot={vi.fn()} {...props} />) })
 }
-const buttons = () => [...host.querySelectorAll<HTMLButtonElement>('.turn-error-actions button')]
-const primaries = () => buttons().filter((button) => button.className.includes('primary')).map((button) => button.textContent)
+const names = () => [...host.querySelectorAll<HTMLButtonElement>('.problem-line-end > button')].map((button) => button.getAttribute('aria-label'))
+const press = (name: string) => act(async () => { host.querySelector<HTMLButtonElement>(`[aria-label="${name}"]`)!.click() })
+const text = () => host.querySelector('.problem-line-text')?.textContent
 
-describe('the failure card', () => {
-  it('names the agent that stopped and makes trying again the one filled button', async () => {
+describe('the failure line', () => {
+  it('names the agent that stopped and offers trying again first', async () => {
     const onRetry = vi.fn()
     await show({ failureClass: 'process_exited', message: 'process is unavailable' }, { onRetry })
-    expect(host.querySelector('strong')?.textContent).toBe('Codex stopped unexpectedly')
-    expect(host.querySelector('.turn-error-next')?.textContent).toBe('Your message is kept. Try again sends it once more.')
-    expect(primaries()).toEqual(['Try again'])
-    expect(buttons().at(-1)?.textContent).toBe('Try again')
-    act(() => buttons().at(-1)!.click())
+    expect(text()).toMatch(/^Codex stopped unexpectedly\./)
+    expect(text()).not.toContain('Try again')
+    expect(names()).toEqual(['Try again', 'Ask the CEO', 'Dismiss this error'])
+    await press('Try again')
     expect(onRetry).toHaveBeenCalledOnce()
   })
 
-  it('promises nothing about sending again when Retinue cannot send it', async () => {
+  it('warns before sending again when the message may have arrived', async () => {
     await show({ failureClass: 'process_exited', delivery: 'unknown' })
-    expect(host.textContent).not.toContain('Your message is kept')
-    expect(host.textContent).not.toContain('Try again')
-    expect(host.querySelector('.activity-delivery-note')).not.toBeNull()
+    expect(text()).toContain('It may have your message, so check before sending again.')
+    expect(names()).not.toContain('Try again')
   })
 
-  it('offers the logs beside trying again on an internal failure', async () => {
-    await show({ failureClass: 'internal' }, { onRetry: vi.fn() })
-    expect(buttons().map((button) => button.textContent)).toEqual(['Ask the CEO', 'Open logs', 'Try again'])
-    expect(primaries()).toEqual(['Try again'])
+  it('says the daemon\'s own sentence and takes its next steps, never raw JSON', async () => {
+    const problem = { code: 'thread_archived', line: 'Codex archived this conversation. Retinue is opening it again.', actions: ['retry', 'new_conversation'], healing: { state: 'healed', what: 'Retinue reopened the archived conversation.' } }
+    await show({ failureClass: 'config_unsupported', message: '{"code":-32600}', problem }, { onRetry: vi.fn(), ways: { 'new-conversation': vi.fn() } })
+    expect(text()).toBe(problem.line)
+    expect(names()).toEqual(['Try again', 'Continue in a new conversation', 'Ask the CEO', 'Dismiss this error'])
+    act(() => host.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!.click())
+    expect(host.querySelector('[role="menu"]')?.textContent).toContain('Retinue reopened the archived conversation.')
   })
 
   it('leads out of a full conversation, and shows no button for a way the window cannot take', async () => {
     const ways = { 'new-conversation': vi.fn(), 'hand-over': vi.fn() }
     await show({ failureClass: 'context' }, { onRetry: vi.fn(), ways })
-    expect(buttons().map((button) => button.textContent)).toEqual(['Ask the CEO', 'Hand over', 'Continue in a new conversation'])
-    act(() => buttons()[2]!.click())
+    expect(names()).toEqual(['Continue in a new conversation', 'Hand over', 'Ask the CEO', 'Dismiss this error'])
+    await press('Continue in a new conversation')
     expect(ways['new-conversation']).toHaveBeenCalledOnce()
     await show({ failureClass: 'context' }, { onRetry: vi.fn() })
-    expect(primaries()).toEqual([])
+    expect(names()).toEqual(['Ask the CEO', 'Dismiss this error'])
+  })
+
+  it('goes away when dismissed, and tells the daemon', async () => {
+    await show({ failureClass: 'internal' })
+    await press('Dismiss this error')
+    expect(host.querySelector('.problem-line')).toBeNull()
+    expect(h.rpc).toHaveBeenCalledWith('turn.dismiss', { sessionId: 's', turnId: `t${turn}`, dismissed: true })
   })
 
   it('keeps the code and the copy in the menu', async () => {

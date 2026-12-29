@@ -342,7 +342,7 @@ describe('FIX45 drafts', () => {
     // Not accepted, so it is still saved as held: a restart would bring it back.
     flushDraftsForTests()
     expect(stored().drafts['session-coco']).toMatchObject({ t: '', h: [expect.objectContaining({ text: 'please retry me' })] })
-    await click([...view.host.querySelectorAll('.message-pending-note.failed .queue-link')].find((node) => node.textContent === 'Edit'))
+    await click(view.host.querySelector('.message-pending-note.failed [aria-label="Edit"]'))
     expect(composerOf(view.host, 'Coco')?.value).toBe('please retry me')
     flushDraftsForTests()
     expect(stored().drafts['session-coco'].h).toBeUndefined()
@@ -359,7 +359,7 @@ describe('FIX45 drafts', () => {
     await typeInto(composerOf(view.host, 'Coco'), 'please retry me')
     await send(view)
     await typeInto(composerOf(view.host, 'Coco'), 'the next thing')
-    await click([...view.host.querySelectorAll('.message-pending-note.failed .queue-link')].find((node) => node.textContent === 'Edit'))
+    await click(view.host.querySelector('.message-pending-note.failed [aria-label="Edit"]'))
     expect(composerOf(view.host, 'Coco')?.value).toBe('please retry me\n\nthe next thing')
   })
 

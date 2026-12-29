@@ -3,13 +3,14 @@
 // does the work, windowless (`runtime.install.*`); this card shows what will
 // happen before it does, and how far it has got. Consent is bound to what the card
 // showed: the version and the first 12 characters of the publisher's digest.
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Check, Download, ExternalLink, RefreshCw, TriangleAlert } from 'lucide-react'
 import { listenForDaemonEvents, rpc } from '../tauri'
 import { useDialogAccessibility, useDialogEntered } from './dialogFocus'
 import { openSafeLink } from './openSafeLink'
 import { ProviderLogo, providerBrand } from './providerBrand'
 import { Button, Switch } from './parts'
+import { useSecondClock } from './LimitLine'
 import './agentInstall.css'
 
 /** Every coding agent the daemon's install table knows; the rest have no button. */
@@ -45,6 +46,14 @@ export interface InstallJob {
   bytesTotal: number
   line: string | null
   error: string | null
+  /** From the daemon of 29 December 2026 on; an older one leaves them out and the card counts from what it sees change. */
+  startedAt?: string | null
+  phaseStartedAt?: string | null
+  lastActivityAt?: string | null
+  percent?: number | null
+  bytesPerSecond?: number | null
+  stalled?: boolean
+  log?: string[]
 }
 
 export const finished = (job: Pick<InstallJob, 'phase'> | null) => !!job && (job.phase === 'done' || job.phase === 'failed' || job.phase === 'cancelled')
@@ -64,6 +73,31 @@ export function jobLine(job: InstallJob): string {
   if (job.phase === 'installing') return 'Installing'
   if (job.phase === 'done') return job.version ? `Done · ${job.version}` : 'Done'
   return job.error ?? (job.phase === 'cancelled' ? 'The install was cancelled. Nothing was changed.' : 'The install failed.')
+}
+
+/** Nothing new for this long reads as stuck, when the daemon does not say so itself. */
+export const STALE_AFTER_MS = 45_000
+
+/** "8s", "2m 05s": how long, in the shortest honest form. */
+export function elapsed(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000))
+  if (total < 60) return `${total}s`
+  const minutes = Math.floor(total / 60)
+  return minutes < 60 ? `${minutes}m ${String(total % 60).padStart(2, '0')}s` : `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, '0')}m`
+}
+
+/**
+ * Whether a job is moving, in words (owner, 29 December 2026: "show real time progress so I know if they stale or not").
+ * `seenAt` is when this window last saw the job change, for a daemon that does not send `lastActivityAt`.
+ */
+export function jobPulse(job: InstallJob, now: number, startedAt: number, seenAt: number): { text: string; stale: boolean } {
+  const started = Date.parse(job.startedAt ?? '') || startedAt
+  const active = Date.parse(job.lastActivityAt ?? '') || seenAt
+  const quiet = Math.max(0, now - active)
+  const stale = job.stalled ?? quiet >= STALE_AFTER_MS
+  const speed = job.phase === 'downloading' && !stale && job.bytesPerSecond ? `${job.bytesPerSecond >= 1_000_000 ? `${(job.bytesPerSecond / 1_000_000).toFixed(1)} MB` : `${Math.round(job.bytesPerSecond / 1000)} KB`}/s` : null
+  const last = stale ? `Nothing new for ${elapsed(quiet)}. It may be stuck.` : quiet < 3000 ? 'Active now' : `Last activity ${elapsed(quiet)} ago`
+  return { text: [`${elapsed(now - started)} so far`, speed, last].filter(Boolean).join(' · '), stale }
 }
 
 /** Who owns the owner's own copy, in words. */
@@ -103,6 +137,27 @@ export function autoUpdateLine(plan: Pick<InstallPlan, 'autoUpdate' | 'sourceHos
   const turn = plan.mode === 'adopt' ? 'never while a bot is using it' : 'and a bot that is working keeps its version until its turn ends'
   const what = plan.mode === 'adopt' ? 'your own copy' : "Retinue's copy"
   return `After your first install or update here, Retinue checks every six hours and updates ${what}${from} on its own, ${turn}. A different source still asks you first.`
+}
+
+/** A running or finished job. The clock lives here, so a second passing redraws only this card. */
+export function InstallProgress({ job }: { job: InstallJob }) {
+  const running = !finished(job)
+  const now = useSecondClock(running)
+  const [startedAt] = useState(() => Date.now())
+  const seen = useRef({ key: '', at: startedAt })
+  const key = [job.phase, job.bytesDone, job.line, job.log?.length].join('|')
+  if (seen.current.key !== key) seen.current = { key, at: Date.now() }
+  const [open, setOpen] = useState(false)
+  const pulse = running ? jobPulse(job, now, startedAt, seen.current.at) : null
+  const share = job.percent ?? (job.phase === 'downloading' && job.bytesTotal > 0 ? (job.bytesDone / job.bytesTotal) * 100 : null)
+  const log = job.log ?? []
+  return <div className={`agent-install-job${job.phase === 'failed' ? ' failed' : ''}${pulse?.stale ? ' stale' : ''}`}>
+    {job.phase === 'done' ? <Check size={15} aria-hidden="true" /> : job.phase === 'failed' || job.phase === 'cancelled' || pulse?.stale ? <TriangleAlert size={15} aria-hidden="true" /> : <RefreshCw size={15} className="spinning" aria-hidden="true" />}
+    {/* While the owner's own installer runs, its latest line shows under "Installing", as in T3 Code. */}
+    <span><span role="status">{jobLine(job)}</span>{(job.phase === 'failed' || job.phase === 'installing') && job.line ? <small className="agent-install-line" title={job.line}>{job.line}</small> : null}{pulse && <small className="agent-install-pulse">{pulse.text}</small>}</span>
+    {running && share !== null && <div className="agent-install-bar" role="progressbar" aria-label="Progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(Math.min(100, share))}><i style={{ width: `${Math.min(100, share)}%` }} /></div>}
+    {log.length > 1 && <div className="agent-install-log"><button type="button" className="queue-link" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide output' : 'Show output'}</button>{open && <pre>{log.join('\n')}</pre>}</div>}
+  </div>
 }
 
 const message = (error: unknown, fallback: string) => error instanceof Error && error.message ? error.message : fallback
@@ -215,12 +270,7 @@ export function AgentInstallDialog({ provider, found, onClose, onChanged }: { pr
           <Button tone="danger" size="s" disabled={busy} onClick={() => void remove()}>Remove</Button>
         </div>}
       </>}
-      {job && <div className={`agent-install-job${job.phase === 'failed' ? ' failed' : ''}`} role="status">
-        {job.phase === 'done' ? <Check size={15} aria-hidden="true" /> : job.phase === 'failed' || job.phase === 'cancelled' ? <TriangleAlert size={15} aria-hidden="true" /> : <RefreshCw size={15} className="spinning" aria-hidden="true" />}
-        {/* While the owner's own installer runs, its latest line shows under "Installing", as in T3 Code. */}
-        <span>{jobLine(job)}{(job.phase === 'failed' || job.phase === 'installing') && job.line ? <small className="agent-install-line" title={job.line}>{job.line}</small> : null}</span>
-        {job.phase === 'downloading' && job.bytesTotal > 0 && <div className="agent-install-bar" aria-hidden="true"><i style={{ width: `${Math.min(100, (job.bytesDone / job.bytesTotal) * 100)}%` }} /></div>}
-      </div>}
+      {job && <InstallProgress key={job.jobId} job={job} />}
       {error && <p className="agent-install-error" role="alert">{error}</p>}
       <div className="blob-dialog-actions">
         {plan && !plan.supported && !job && <button type="button" className="secondary-button" onClick={() => void openSafeLink(plan.page)}><ExternalLink size={14} aria-hidden="true" />Open the install page</button>}

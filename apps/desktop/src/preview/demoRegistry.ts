@@ -111,11 +111,13 @@ export const demoEntries: readonly DemoEntry[] = [
   // Showcase (owner, 29 November 2026): one link with a lot of conversations in every status, settled chats and a CEO
   // conversation with assignments in every state. The Employees entry leaves the mode free, so the + menu or the command
   // palette (Switch to Professional mode) flips it in place.
-  // 14 December 2026: the failure card. What Retinue did, Copy error details, and Ask the CEO on a healthy agent.
-  demo('failure-card', 'Errors and recovery', 'A failed turn: what happened, what Retinue did, Copy error details', '/?no-intro&clean&scene=turn-failed-recovery'),
-  demo('failure-card-copied', 'Errors and recovery', 'Copy error details, copied', '/?no-intro&clean&scene=turn-failed-recovery', [tap('.turn-error-card .turn-error-more'), tap('.copy-details')]),
+  // 29 December 2026: a failed turn is one line; its menu holds what Retinue did and the copy for a bug report.
+  demo('failure-card', 'Errors and recovery', 'A failed turn on one line: the reason, then try again, ask the CEO, more and dismiss', '/?no-intro&clean&scene=turn-failed-recovery'),
+  demo('failure-card-copied', 'Errors and recovery', 'Copy error details, copied', '/?no-intro&clean&scene=turn-failed-recovery', [tap('.failure-line-more'), tap('.copy-details')]),
   demo('failure-card-ceo-failing', 'Errors and recovery', 'The CEO runs on the failing agent: the hint says this conversation runs on a working model', '/?no-intro&clean&scene=turn-failed-recovery&ceo=failing'),
   demo('failure-card-ceo-stuck', 'Errors and recovery', "No healthy agent: open the CEO's conversation with the facts", '/?no-intro&clean&scene=turn-failed-recovery&ceo=stuck'),
+  demo('failure-card-menu', 'Errors and recovery', 'The menu: what Retinue did, the code, Copy error details', '/?no-intro&clean&scene=turn-failed-recovery', [tap('.failure-line-more')]),
+  demo('failure-card-long', 'Errors and recovery', 'A long reason stops at two lines; the rest is in the title', '/?no-intro&clean&scene=turn-failed-long'),
   demo('failure-card-reported', 'Errors and recovery', 'Telemetry on: Issue reported', '/?no-intro&clean&scene=turn-failed-recovery&preset=telemetry'),
   demo('showcase', 'Showcase', 'Showcase: everything at once (switch modes from the + menu)', '/?no-intro&clean&busy&settled&scene=team'),
   demo('showcase-professional', 'Showcase', 'Showcase in Professional mode', '/?no-intro&clean&busy&settled&scene=team&mode=professional'),
@@ -174,10 +176,12 @@ export const demoEntries: readonly DemoEntry[] = [
   demo('tasks-no-employees', 'Tasks', 'The task board before anyone is hired', '/?no-intro&clean&idle&open=tasks&no-tasks&empty'),
   demo('task-waits-slot', 'Tasks', 'A new task for a free employee while the limit of running tasks is reached', '/?no-intro&clean&idle&open=tasks&task-limit', [tap('.tasks-new'), tap('.task-form .select-trigger[aria-label^="Employee"]'), tap('.select-option[data-value="agent-pololo"]')]),
   demo('limit-handoff-accounts', 'Main shell', 'Hand over after a limit, with someone on another account of the same coding agent', '/?no-intro&clean&preset=usage-limit&handoff-accounts&session=session-claude&agent=agent-claude', [tap('.usage-limit-continue')]),
+  demo('limit-line', 'Conversation', 'At the usage limit: when it ends, a live countdown and this conversation’s auto-resume switch', '/?no-intro&clean&scene=limited-controls'),
+  demo('limit-line-guessed', 'Conversation', 'At the usage limit when the agent did not say until when', '/?no-intro&clean&scene=limited-guessed'),
   demo('step-approval', 'Approvals', 'An approval drawn as its step: the edit’s line and diff in place, Always allow, Deny / Allow', '/?no-intro&clean&scene=step-approval&activity'),
-  demo('plan-pinned', 'Conversation', 'The running turn’s plan pinned above the composer: cells and “Current step · 3 of 5”', '/?no-intro&clean&scene=plan-pinned&activity'),
+  demo('plan-pinned', 'Conversation', 'The running turn’s task list: one quiet line in the chat with the count and the current step', '/?no-intro&clean&scene=plan-pinned&activity'),
   demo('review-size-cells', 'Conversation', 'Changed files with their letter, +/− counts and a five-cell size bar', '/?no-intro&clean&scene=review-turn'),
-  demo('plan-pinned-open', 'Conversation', 'The pinned plan opened to every step', '/?no-intro&clean&scene=plan-pinned&activity', [tap('.pinned-plan-head')]),
+  demo('plan-pinned-open', 'Conversation', 'The task list opened to every step', '/?no-intro&clean&scene=plan-pinned&activity', [tap('.turn-plan-toggle')]),
   demo('thinking-line-off', 'Conversation', 'Thinking off (the default): no thinking line', '/?no-intro&clean&scene=thinking-line'),
   demo('library-composer-working', 'Conversation', 'Library: the working line is the only status while it works', '/?no-intro&clean&scene=working&demo-live-status&theme-pack=library'),
   demo('library-composer-thinking', 'Conversation', 'Library: the working line while the agent thinks, without its text', '/?no-intro&clean&scene=thinking-line&demo-live-status&theme-pack=library'),
@@ -445,6 +449,7 @@ export const demoEntries: readonly DemoEntry[] = [
   { id: 'native-remote-on', area: 'Remote', label: 'Native remote with devices', url: '/?no-intro&clean&open=settings:Remote&remote-method=native&remote=on&devices=3' },
   { id: 'agent-install', area: 'Coding agents', label: 'Install a coding agent (Codex, consent then progress)', url: settings('Providers', '&preset=agent-install'), steps: [{ click: 'button[aria-label="Update Codex"]' }, click('Update to 1.6.0')] },
   { id: 'agent-install-progress', area: 'Coding agents', label: 'Coding agent install downloading', url: settings('Providers', '&preset=agent-install-progress'), steps: [{ click: 'button[aria-label="Update Codex"]' }, { click: '.agent-install .primary-button' }] },
+  { id: 'agent-install-stalled', area: 'Coding agents', label: 'Coding agent install that went quiet: how long, and its output', url: settings('Providers', '&preset=agent-install-stalled'), steps: [{ click: 'button[aria-label="Update Codex"]' }, { click: '.agent-install .primary-button' }] },
   { id: 'agent-install-failed', area: 'Coding agents', label: 'Coding agent install fails its checksum', url: settings('Providers', '&preset=agent-install-failed'), steps: [{ click: 'button[aria-label="Update Codex"]' }, { click: '.agent-install .primary-button' }] },
   { id: 'agent-install-damaged', area: 'Coding agents', label: "Retinue's copy of a coding agent is damaged", url: settings('Providers', '&preset=agent-install-damaged'), steps: [{ click: 'button[aria-label="Update Codex"]' }] },
   { id: 'agent-install-link', area: 'Coding agents', label: 'Coding agent with an install page only', url: settings('Providers', '&preset=agent-install'), steps: [{ click: 'button[aria-label="Install Grok Build"]' }] },

@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { ceoChoice, whatRetinueDid, type CeoHealth } from './FailureCard'
+import { ceoChoice, whatRetinueDid, type CeoHealth } from './FailureLine'
 
 const health = (healthy: boolean, reasons: string[], alternative: CeoHealth['alternative']): CeoHealth => ({ ceo: { name: 'Rio', provider: 'codex', healthy, reasons }, alternative })
 
-describe('the failure card', () => {
+describe('the failure line', () => {
   it('asks the CEO as today when the CEO is healthy or the daemon cannot say', () => {
     expect(ceoChoice(null, 'Codex')).toEqual({ label: 'Ask the CEO' })
     expect(ceoChoice(health(true, [], null), 'Codex')).toEqual({ label: 'Ask the CEO' })

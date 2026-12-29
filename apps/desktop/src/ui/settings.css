@@ -25,7 +25,8 @@
 /* One page, one set of measures (22 December 2026). Everything starts at the same line, X: the title, the intro, a group's
    heading and the edge of its card. What a card holds starts 16px in from there, and so do the lines between its rows. */
 .settings-page-head { grid-area: head; min-width: 0; padding: 24px 16px 0 32px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; }
-.settings-page-head h2 { margin: 0; font-size: var(--fs-2xl); font-weight: 600; line-height: 32px; letter-spacing: -.02em; }
+.settings-page-head h2 { margin: 0; display: flex; align-items: center; gap: 10px; font-size: var(--fs-2xl); font-weight: 600; line-height: 32px; letter-spacing: -.02em; }
+.settings-title-icon { flex: none; color: var(--text-2); }
 .settings-content { grid-area: content; min-width: 0; min-height: 0; padding: 4px 32px 32px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; --settings-group-margin: 32px; --settings-group-head-padding: 0; --settings-row-padding: 12px 16px; --settings-divider-inset: 16px 0; }
 .settings-content:focus { outline: none; }
 .settings-content:focus-visible { box-shadow: inset 0 0 0 2px var(--line-focus); }
@@ -221,7 +222,8 @@ div.settings-add-row { padding: 4px 4px 8px; }
 .scan-check-result { color: var(--text-2); font-size: var(--fs-sm); }
 
 /* An expired or missing sign-in under a coding agent's row. */
-.runtime-sign-in { padding: 0 16px 12px 52px; }
+.runtime-sign-in { padding: 12px 16px 12px 52px; }
+.runtime-sign-in > :is(.sign-in-help, .sign-in-flow) { margin-top: 0; }
 
 /* FIX39 P12: the Export diagnostics dialog. */
 .diagnostics-dialog { width: min(520px, calc(100% - 32px)); }
@@ -348,11 +350,9 @@ div.settings-add-row { padding: 4px 4px 8px; }
 .settings-sheet.has-hero[data-scrolled] .settings-page-head { padding-bottom: 8px; background: var(--settings-hero-top); }
 .settings-sheet.has-hero .settings-content { grid-row: 1 / -1; padding-top: 0; }
 .settings-sheet.has-hero .settings-content > .settings-banner:first-child { margin-top: var(--settings-head); }
-.settings-hero { position: relative; min-height: 96px; margin: 0 -32px; padding: calc(var(--settings-head, 0px) + 4px) 32px 12px; overflow: hidden; background: linear-gradient(to bottom, var(--settings-hero-top), transparent); }
+.settings-hero { position: relative; min-height: 96px; margin: 0 -32px; padding: calc(var(--settings-head, 0px) + 4px) 32px 12px; background: linear-gradient(to bottom, var(--settings-hero-top), transparent); }
 .settings-hero h3 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .settings-hero p { position: relative; max-width: min(68%, 72ch); margin: 0; color: var(--text-2); font-size: var(--fs-sm); line-height: 20px; }
-.settings-hero-mark { position: absolute; top: -48px; right: 64px; color: var(--accent, var(--text-1)); opacity: .16; line-height: 0; pointer-events: none; }
-:root[data-theme="light"] .settings-hero-mark { opacity: .24; }
 .settings-hero + .settings-group, .settings-hero + * > .settings-group:first-child { margin-top: 20px; }
 .settings-content > .settings-hero:not(.keeps-intro) + .settings-intro, .settings-content > .settings-hero:not(.keeps-intro) + * > .settings-intro:first-child { display: none; }
-@media (max-width: 760px) { .settings-hero { margin: 0 -18px; padding-inline: 18px; } .settings-hero p { max-width: none; } .settings-hero-mark { right: 48px; } }
+@media (max-width: 760px) { .settings-hero { margin: 0 -18px; padding-inline: 18px; } .settings-hero p { max-width: none; } }

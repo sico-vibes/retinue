@@ -87,7 +87,7 @@
 .pr-ask { margin-right: auto; }
 .pr-open { display: inline-flex; align-items: center; gap: 6px; }
 .blob-dialog p.pr-existing { color: var(--text-2); font-size: var(--fs-sm); }
-.pull-request-notice { display: inline-flex; align-items: center; gap: 6px; border: 0; cursor: pointer; }
+.pull-request-notice { display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: var(--r-1); background: none; font: inherit; font-size: var(--fs-xs); cursor: pointer; }
 .pull-request-notice:hover { color: var(--text-1); }
 .pull-request-notice:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .worktree-list { margin: 0; padding: 0; list-style: none; }

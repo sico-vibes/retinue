@@ -1,7 +1,7 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "b02bfcb7",
+  "revision": "4c8eb33d",
   "documentCount": 589,
   "assets": [
     {
@@ -4580,12 +4580,17 @@
       "title": "Changelog",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "82e00590aa7d618b3d59486d527e62593a4162b59aa1ddf35648aa589327d77f",
+      "sha256": "2a313d5b6c8896d68416db18047c9cbc161b56659601042f9e2a6a4a202e2f0d",
       "headings": [
         {
           "id": "unreleased",
           "text": "Unreleased",
           "level": 2
+        },
+        {
+          "id": "changed",
+          "text": "Changed",
+          "level": 3
         },
         {
           "id": "040---2026-12-27",
@@ -4598,7 +4603,7 @@
           "level": 3
         },
         {
-          "id": "changed",
+          "id": "changed-1",
           "text": "Changed",
           "level": 3
         },
@@ -5354,7 +5359,7 @@
       "title": "designme.dev components",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "0e02d3e64965ed20a273247fe8e1ada87fc5743b59c38e5d0b3f902f58113fa2",
+      "sha256": "49ba4095d1f7874dd3351cb05f8f88a9948d738b67e34ee9a21018245c9d1c46",
       "headings": []
     },
     {
@@ -10730,6 +10735,51 @@
       ]
     },
     {
+      "id": "repository/README",
+      "source": "README.md",
+      "title": "README",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "03023145833812305944b6d1c95faad2bf8ce78edbfd2a424b57e222bfcdb18f",
+      "headings": [
+        {
+          "id": "what-you-can-do",
+          "text": "What you can do",
+          "level": 2
+        },
+        {
+          "id": "install",
+          "text": "Install",
+          "level": 2
+        },
+        {
+          "id": "documentation",
+          "text": "Documentation",
+          "level": 2
+        },
+        {
+          "id": "local-development",
+          "text": "Local development",
+          "level": 2
+        },
+        {
+          "id": "code-signing-policy",
+          "text": "Code signing policy",
+          "level": 2
+        },
+        {
+          "id": "privacy",
+          "text": "Privacy",
+          "level": 2
+        },
+        {
+          "id": "license",
+          "text": "License",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "project/research/prior-art/remote-mobile",
       "source": "docs/research/prior-art/remote-mobile.md",
       "title": "Remote and mobile",
@@ -10875,56 +10925,6 @@
         {
           "id": "problems-and-observations",
           "text": "Problems and observations",
-          "level": 2
-        }
-      ]
-    },
-    {
-      "id": "repository/README",
-      "source": "README.md",
-      "title": "Retinue",
-      "section": "Project documentation",
-      "status": "Project reference",
-      "sha256": "c9ee1783aadf3646d0859f9cb26d3d386b69f9904ba585ab6d89982fad3bf853",
-      "headings": [
-        {
-          "id": "documentation",
-          "text": "Documentation",
-          "level": 2
-        },
-        {
-          "id": "project-files",
-          "text": "Project files",
-          "level": 2
-        },
-        {
-          "id": "local-development",
-          "text": "Local development",
-          "level": 2
-        },
-        {
-          "id": "source-map",
-          "text": "Source map",
-          "level": 2
-        },
-        {
-          "id": "license",
-          "text": "License",
-          "level": 2
-        },
-        {
-          "id": "code-signing-policy",
-          "text": "Code signing policy",
-          "level": 2
-        },
-        {
-          "id": "privacy",
-          "text": "Privacy",
-          "level": 2
-        },
-        {
-          "id": "references",
-          "text": "References",
           "level": 2
         }
       ]

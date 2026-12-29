@@ -654,7 +654,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
   return <div className="sheet-backdrop settings-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) close() }}>
     <section ref={dialogRef} className={`settings-sheet${!loading && hasSettingsHero(page, !!activeThemePackId) ? ' has-hero' : ''}`} role="dialog" aria-modal="true" aria-label="Settings" tabIndex={-1}>
       <IconRegion value="nav"><header className="settings-page-head">
-        <h2 id="settings-title">{tab.label}{tab.experimental && <ExperimentalTag />}</h2>
+        <h2 id="settings-title"><tab.icon size={20} className="settings-title-icon" aria-hidden="true" />{tab.label}{tab.experimental && <ExperimentalTag />}</h2>
         <button type="button" className="icon-button" data-dialog-initial-focus aria-label="Close settings" onClick={close}><X size={17} aria-hidden="true" /></button>
       </header>
       <nav className="settings-nav" aria-label="Settings pages">
@@ -672,7 +672,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
       </nav></IconRegion>
         <div ref={content} className="settings-content" data-settings-page={page} role="region" aria-labelledby="settings-title" tabIndex={-1} onScroll={(event) => event.currentTarget.closest('.settings-sheet')?.toggleAttribute('data-scrolled', event.currentTarget.scrollTop > 2)}>
           {loading && <SettingsSkeleton />}
-          {!loading && <SettingsPageBanner page={page} icon={tab.icon} themeActive={!!activeThemePackId} />}
+          {!loading && <SettingsPageBanner page={page} themeActive={!!activeThemePackId} />}
 
           {!loading && unread && <LoadError title="Your settings did not load" detail="Nothing has changed. Retinue could not read them just now." onRetry={() => void load()} />}
 
