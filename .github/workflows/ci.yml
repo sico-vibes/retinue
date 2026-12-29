@@ -146,19 +146,20 @@ jobs:
       - name: Scan the commits this run adds
         shell: pwsh
         # A pull request scans its own commits; a push scans what it pushes.
-        # With no base (the first push of a branch) it scans that commit alone:
-        # `--all` does not finish on this history inside the timeout, and the
-        # working-tree scan below covers everything that is here now. The
-        # nightly run is the full-history scan.
+        # A scheduled or manual run has no event base. Walking HEAD then reads
+        # about 4.9 GB of blobs and hits gitleaks' deadline (nightly hygiene
+        # from 22 November 2026). `scripts/gitleaks-log-opts.mjs` keeps that
+        # run incremental: commits from the last three days. The working-tree
+        # scan below still covers every file that is checked out now.
+        env:
+          GITLEAKS_EVENT: ${{ github.event_name }}
+          GITLEAKS_PR_BASE: ${{ github.event.pull_request.base.sha }}
+          GITLEAKS_PUSH_BEFORE: ${{ github.event.before }}
         run: |
-          $base = '${{ github.event.pull_request.base.sha }}'
-          if (-not $base) { $base = '${{ github.event.before }}' }
-          if ($base -and $base -ne '0000000000000000000000000000000000000000') {
-            & $env:GITLEAKS_PATH git --config .gitleaks.toml --redact --no-banner --verbose --timeout 600 --max-target-megabytes 1 --log-opts="$base..HEAD" .
-          } else {
-            # The whole history from HEAD: 300 s ran out on 22 November 2026.
-            & $env:GITLEAKS_PATH git --config .gitleaks.toml --redact --no-banner --verbose --timeout 900 --max-target-megabytes 1 --log-opts=HEAD .
-          }
+          $logOpts = (node scripts/gitleaks-log-opts.mjs).Trim()
+          if (-not $logOpts) { Write-Host '::error::gitleaks log opts were empty'; exit 1 }
+          Write-Host "gitleaks history range: $logOpts"
+          & $env:GITLEAKS_PATH git --config .gitleaks.toml --redact --no-banner --verbose --timeout 600 --max-target-megabytes 1 --log-opts="$logOpts" .
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Scan the checked-out files
