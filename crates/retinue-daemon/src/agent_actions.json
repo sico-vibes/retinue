@@ -2142,6 +2142,12 @@
       "why": "Compacts this computer's database file."
     },
     {
+      "method": "storage.toolOutput.preview",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Counts what clearing old tool output would remove: conversations, rows and bytes only, changing nothing."
+    },
+    {
       "method": "preview.servers",
       "status": "allowed",
       "level": "viewer",

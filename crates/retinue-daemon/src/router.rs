@@ -1052,7 +1052,7 @@ async fn dispatch_inner(st: &AppState, method: &str, p: Value) -> Result<Value, 
         "doctor.run" => crate::doctor::run(st).await,
         // 20 November 2026: the database's size, the background cleanup's
         // progress, and the one compaction only the owner starts.
-        "storage.maintenance" | "storage.vacuum" => upkeep::rpc(st, method, &p).await,
+        "storage.maintenance" | "storage.vacuum" | "storage.toolOutput.preview" => upkeep::rpc(st, method, &p).await,
         "budget.list" | "budget.set" | "budget.delete" => Err(derr("unsupported", "budget controls have been retired; historical records are preserved", StatusCode::NOT_FOUND)),
         "usage.summary" => st.db.usage_summary(&p).map_err(|e| {
             derr(

@@ -51,9 +51,34 @@ pub const EVENT_RETENTION_DAYS: i64 = 3;
 /// Pages returned per background step of `PRAGMA incremental_vacuum` (4 KB
 /// pages: 8 MB a step).
 pub const VACUUM_STEP_PAGES: u32 = 2048;
+/// How many tool rows one batch of the old-output cleanup may rewrite. One
+/// conversation at a time: the batch is rewritten under one short transaction
+/// and the pass can stop between batches.
+pub const TOOL_OUTPUT_BATCH: usize = 100;
+/// The accepted ages, in days, for `storage.toolOutputDays` besides 0 (keep
+/// for ever).
+pub const TOOL_OUTPUT_DAYS: [i64; 3] = [7, 30, 90];
 
 const SLIM_KEY: &str = "internal.maintenance.slim.v1";
 const EVENTS_KEY: &str = "internal.maintenance.events.v1";
+const TOOL_OUTPUT_KEY: &str = "internal.maintenance.tool_output.v1";
+/// A session with a running turn is never touched, and its writing stops the
+/// whole pass until a later one.
+const SESSION_NOT_ACTIVE: &str = "(s.state NOT IN ('starting','working','waiting_permission','cancelling') \
+    AND NOT EXISTS(SELECT 1 FROM active_turn_reservations r WHERE r.session_id=s.id) \
+    AND NOT EXISTS(SELECT 1 FROM turns t WHERE t.session_id=s.id AND t.state IN ('starting','working','waiting_permission','cancelling')))";
+/// The latest sign of life in one session: its own row, its last message and
+/// its last finished turn, whichever is newer.
+const SESSION_LAST_ACTIVE: &str = "MAX(COALESCE(s.updated_at,''), \
+    COALESCE((SELECT MAX(m.created_at) FROM messages m WHERE m.session_id=s.id),''), \
+    COALESCE((SELECT MAX(COALESCE(t.completed_at,t.created_at)) FROM turns t WHERE t.session_id=s.id),''))";
+/// A tool row that still holds an output body: `detail.output` or `detail.result`
+/// as non-empty text. The byte count is the UTF-8 size of those texts.
+const TOOL_OUTPUT_ROW: &str = "json_valid(tc.data) \
+    AND (COALESCE(CASE WHEN json_type(tc.data,'$.detail.output')='text' THEN length(CAST(json_extract(tc.data,'$.detail.output') AS BLOB)) ELSE 0 END,0) \
+       + COALESCE(CASE WHEN json_type(tc.data,'$.detail.result')='text' THEN length(CAST(json_extract(tc.data,'$.detail.result') AS BLOB)) ELSE 0 END,0)) > 0";
+const TOOL_OUTPUT_BYTES: &str = "(COALESCE(CASE WHEN json_type(tc.data,'$.detail.output')='text' THEN length(CAST(json_extract(tc.data,'$.detail.output') AS BLOB)) ELSE 0 END,0) \
+    + COALESCE(CASE WHEN json_type(tc.data,'$.detail.result')='text' THEN length(CAST(json_extract(tc.data,'$.detail.result') AS BLOB)) ELSE 0 END,0))";
 /// Matches rusqlite's initial connection timeout (5 s) and `open_reader` in
 /// `lib.rs`, so compaction restores the writer's wait instead of leaving it at
 /// 0 ms.
@@ -96,6 +121,74 @@ pub struct SlimStep {
     pub bytes_before: u64,
     pub bytes_after: u64,
     pub done: bool,
+}
+
+/// What clearing old tool output would touch, without changing anything.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ToolOutputEstimate {
+    pub conversations: u64,
+    pub rows: u64,
+    pub bytes: u64,
+}
+
+/// One batch of the old tool-output cleanup: one conversation at a time, and
+/// `stopped` when a turn is running (the pass waits for a later one). `rows`,
+/// `bytes` and `conversations` are the pass's totals so far.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ToolOutputStep {
+    pub session: Option<String>,
+    pub rows: u64,
+    pub bytes: u64,
+    pub conversations: u64,
+    pub done: bool,
+    pub stopped: bool,
+}
+
+/// One verified pre-cleanup copy in `<database dir>/backups`: the stamp in its
+/// name, its paths and its size on disk.
+#[derive(Clone, Debug)]
+pub struct PreCleanupBackup {
+    pub stamp: String,
+    pub db: PathBuf,
+    pub manifest: PathBuf,
+    pub bytes: u64,
+}
+
+/// The stamp and kind of one exact `retinue-pre-cleanup-<stamp>.db` or
+/// `.manifest.json` name: `YYYYMMDDTHHMMSS.NNNNNNNZ`. Anything else is not ours.
+fn pre_cleanup_parts(name: &str) -> Option<(&str, bool)> {
+    let rest = name.strip_prefix("retinue-pre-cleanup-")?;
+    let (stamp, is_db) = if let Some(stamp) = rest.strip_suffix(".manifest.json") {
+        (stamp, false)
+    } else if let Some(stamp) = rest.strip_suffix(".db") {
+        (stamp, true)
+    } else {
+        return None;
+    };
+    let bytes = stamp.as_bytes();
+    if bytes.len() != 24 || bytes[8] != b'T' || bytes[15] != b'.' || bytes[23] != b'Z' { return None; }
+    let digits = |slice: &[u8]| slice.iter().all(|byte| byte.is_ascii_digit());
+    if !digits(&bytes[..8]) || !digits(&bytes[9..15]) || !digits(&bytes[16..23]) { return None; }
+    Some((stamp, is_db))
+}
+
+/// The pre-cleanup copies made by the cleanup itself, newest stamp first. Only
+/// exact names in this database's own `backups` folder count.
+pub fn pre_cleanup_backups(database: &Path) -> Vec<PreCleanupBackup> {
+    let dir = database.parent().unwrap_or_else(|| Path::new(".")).join("backups");
+    let Ok(entries) = fs::read_dir(&dir) else { return Vec::new() };
+    let mut found = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some((stamp, is_db)) = pre_cleanup_parts(&name) else { continue };
+        if !is_db { continue; }
+        let Ok(meta) = fs::symlink_metadata(entry.path()) else { continue };
+        if !meta.is_file() || meta.file_type().is_symlink() { continue; }
+        let manifest = dir.join(format!("retinue-pre-cleanup-{stamp}.manifest.json"));
+        found.push(PreCleanupBackup { stamp: stamp.to_owned(), db: entry.path(), manifest, bytes: meta.len() });
+    }
+    found.sort_by(|left, right| right.stamp.cmp(&left.stamp));
+    found
 }
 
 /// One batch of the event-log trim.
@@ -172,11 +265,26 @@ impl Storage {
     /// A verified copy of the database, taken once before the cleanup changes
     /// its first row. It uses the same copy, integrity check and row-count
     /// manifest as a migration's backup, under `backups/retinue-pre-cleanup-*`.
+    /// Only once the new copy is verified are older copies of this cleanup
+    /// removed (one safety copy stays), by exact name pattern only.
     pub fn pre_cleanup_backup(&self, db_path: &Path) -> Result<Value, StorageError> {
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         let version: i64 = c.query_row("SELECT COALESCE(MAX(version),0) FROM schema_migrations", [], |r| r.get(0))?;
         let path = verified_backup_named(&c, db_path, version, "retinue-pre-cleanup")?;
         let bytes = fs::metadata(&path).map(|entry| entry.len()).unwrap_or(0);
+        let stem = path.file_name().and_then(|name| name.to_str()).and_then(|name| name.strip_suffix(".db")).and_then(|stem| stem.strip_prefix("retinue-pre-cleanup-"));
+        if let (Some(new_stamp), Some(dir)) = (stem, path.parent()) {
+            if let Ok(entries) = fs::read_dir(dir) {
+                for entry in entries.flatten() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    let Some((stamp, _)) = pre_cleanup_parts(&name) else { continue };
+                    if stamp >= new_stamp { continue; }
+                    let Ok(meta) = fs::symlink_metadata(entry.path()) else { continue };
+                    if !meta.is_file() || meta.file_type().is_symlink() { continue; }
+                    let _ = fs::remove_file(entry.path());
+                }
+            }
+        }
         Ok(json!({"backupPath": path.to_string_lossy().into_owned(), "bytes": bytes, "schemaVersion": version}))
     }
 
@@ -405,6 +513,221 @@ impl Storage {
         let after: i64 = c.query_row("PRAGMA freelist_count", [], |r| r.get(0))?;
         Ok(before.saturating_sub(after).max(0) as u64)
     }
+
+    /// What clearing tool output older than `days` would touch: conversations
+    /// with no activity for that long and no running turn, the rows that still
+    /// hold `detail.output` or `detail.result`, and the UTF-8 bytes of those
+    /// texts. Reads only; nothing changes.
+    pub fn tool_output_preview(&self, days: i64) -> Result<ToolOutputEstimate, StorageError> {
+        if days <= 0 { return Err(StorageError::InvalidAgent); }
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        let cutoff = tool_output_cutoff(days);
+        let sql = format!(
+            "SELECT COUNT(DISTINCT s.id), COUNT(tc.rowid), COALESCE(SUM({TOOL_OUTPUT_BYTES}),0) \
+             FROM sessions s JOIN tool_calls tc ON tc.session_id=s.id \
+             WHERE {SESSION_NOT_ACTIVE} AND {SESSION_LAST_ACTIVE} <= ?1 AND {TOOL_OUTPUT_ROW}"
+        );
+        let (conversations, rows, bytes): (i64, i64, i64) = c.query_row(&sql, [&cutoff], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(ToolOutputEstimate { conversations: conversations.max(0) as u64, rows: rows.max(0) as u64, bytes: bytes.max(0) as u64 })
+    }
+
+    /// The old tool-output cleanup's own record: counts, a cursor and timestamps
+    /// only. `doneAt` is null while a pass is still running.
+    pub fn tool_output_progress(&self) -> Result<Value, StorageError> {
+        self.progress(TOOL_OUTPUT_KEY)
+    }
+
+    /// The database file this store was opened from, or `None` in memory.
+    pub fn database_path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
+    /// Whether any conversation is running a turn, by the rows every writer keeps.
+    pub fn turn_running(&self) -> Result<bool, StorageError> {
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        any_turn_running(&c)
+    }
+
+    /// One batch of the old tool-output cleanup: up to `batch` rows of a single
+    /// conversation, replacing `detail.output` and `detail.result` with
+    /// `outputRemoved: true` and `outputBytes` (the removed texts' UTF-8 size).
+    /// Everything else in the row stays: title, state, exit code, file names and
+    /// counts, `detail.error`, and every message, approval and turn row. Stops
+    /// at once (changing nothing) while any turn is running. The cursor in
+    /// `settings` makes an interrupted pass resume where it stopped, and one
+    /// conversation is finished before the next begins.
+    pub fn tool_output_clear_batch(&self, batch: usize, days: i64) -> Result<ToolOutputStep, StorageError> {
+        if batch == 0 || days <= 0 { return Err(StorageError::InvalidAgent); }
+        let mut c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        if any_turn_running(&c)? {
+            return Ok(ToolOutputStep { stopped: true, ..ToolOutputStep::default() });
+        }
+        let cutoff = tool_output_cutoff(days);
+        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let progress = progress_in(&tx, TOOL_OUTPUT_KEY)?;
+        // A finished pass leaves `doneAt`; the next call starts a new pass from
+        // the first conversation again, with its own counters. Lifetime totals
+        // stay in their own fields.
+        let fresh_pass = progress["doneAt"].is_string();
+        let (mut rows, mut bytes, mut conversations) = if fresh_pass {
+            (0, 0, 0)
+        } else {
+            (
+                progress["rows"].as_u64().unwrap_or(0),
+                progress["bytes"].as_u64().unwrap_or(0),
+                progress["conversations"].as_u64().unwrap_or(0),
+            )
+        };
+        let mut lifetime_rows = progress["lifetimeRows"].as_u64().unwrap_or_else(|| if fresh_pass { progress["rows"].as_u64().unwrap_or(0) } else { rows });
+        let mut lifetime_bytes = progress["lifetimeBytes"].as_u64().unwrap_or_else(|| if fresh_pass { progress["bytes"].as_u64().unwrap_or(0) } else { bytes });
+        let mut lifetime_conversations = progress["lifetimeConversations"].as_u64().unwrap_or_else(|| if fresh_pass { progress["conversations"].as_u64().unwrap_or(0) } else { conversations });
+        let mut last_session = if fresh_pass { String::new() } else { progress["lastSession"].as_str().unwrap_or("").to_owned() };
+        let mut session: Option<String> = if fresh_pass { None } else { progress["session"].as_str().filter(|id| !id.is_empty()).map(str::to_owned) };
+        let mut cursor = if fresh_pass { 0 } else { progress["rowid"].as_i64().unwrap_or(0) };
+        let mut session_rows = if fresh_pass { 0 } else { progress["sessionRows"].as_u64().unwrap_or(0) };
+
+        if let Some(current) = session.clone() {
+            let still: bool = tx.query_row(
+                &format!("SELECT EXISTS(SELECT 1 FROM sessions s WHERE s.id=?1 AND {SESSION_NOT_ACTIVE} AND {SESSION_LAST_ACTIVE} <= ?2)"),
+                params![current, cutoff],
+                |r| r.get(0),
+            )?;
+            if !still {
+                // It became active or was touched: leave it, move on after it.
+                last_session = current;
+                session = None;
+                cursor = 0;
+                session_rows = 0;
+            }
+        }
+        if session.is_none() {
+            session = tx.query_row(
+                &format!(
+                    "SELECT s.id FROM sessions s WHERE s.id > ?1 AND {SESSION_NOT_ACTIVE} AND {SESSION_LAST_ACTIVE} <= ?2 \
+                     AND EXISTS(SELECT 1 FROM tool_calls tc WHERE tc.session_id=s.id AND {TOOL_OUTPUT_ROW}) \
+                     ORDER BY s.id LIMIT 1"
+                ),
+                params![last_session, cutoff],
+                |r| r.get(0),
+            ).optional()?;
+            cursor = 0;
+            session_rows = 0;
+        }
+        let Some(current) = session else {
+            save_progress_in(&tx, TOOL_OUTPUT_KEY, &json!({
+                "rows": rows,
+                "bytes": bytes,
+                "conversations": conversations,
+                "lifetimeRows": lifetime_rows,
+                "lifetimeBytes": lifetime_bytes,
+                "lifetimeConversations": lifetime_conversations,
+                "lastSession": last_session,
+                "doneAt": Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+            }))?;
+            tx.commit()?;
+            return Ok(ToolOutputStep { rows, bytes, conversations, done: true, ..ToolOutputStep::default() });
+        };
+
+        let found: Vec<(i64, String)> = {
+            let sql = format!(
+                "SELECT tc.rowid, tc.data FROM tool_calls tc WHERE tc.session_id=?1 AND tc.rowid>?2 AND {TOOL_OUTPUT_ROW} \
+                 ORDER BY tc.rowid LIMIT ?3"
+            );
+            let mut q = tx.prepare(&sql)?;
+            let collected = q
+                .query_map(params![current, cursor, batch as i64], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
+                .collect::<Result<Vec<_>, _>>()?;
+            collected
+        };
+        let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+        let mut changed_rows = 0u64;
+        let mut changed_bytes = 0u64;
+        {
+            let mut update = tx.prepare("UPDATE tool_calls SET data=?2 WHERE rowid=?1")?;
+            for (rowid, text) in &found {
+                cursor = *rowid;
+                let Ok(mut data) = serde_json::from_str::<Value>(text) else { continue };
+                let Some(detail) = data.get_mut("detail").and_then(Value::as_object_mut) else { continue };
+                let mut removed = 0u64;
+                for key in ["output", "result"] {
+                    if let Some(Value::String(body)) = detail.remove(key) { removed += body.len() as u64; }
+                }
+                if removed == 0 { continue; }
+                data["outputRemoved"] = json!(true);
+                data["outputBytes"] = json!(removed);
+                data["outputRemovedAt"] = json!(now);
+                update.execute(params![rowid, data.to_string()])?;
+                changed_rows += 1;
+                changed_bytes += removed;
+            }
+        }
+        rows += changed_rows;
+        bytes += changed_bytes;
+        session_rows += changed_rows;
+        lifetime_rows += changed_rows;
+        lifetime_bytes += changed_bytes;
+        let exhausted = found.len() < batch;
+        if exhausted {
+            if session_rows > 0 {
+                conversations += 1;
+                lifetime_conversations += 1;
+            }
+            session_rows = 0;
+        }
+        let step = ToolOutputStep {
+            session: (!exhausted).then(|| current.clone()),
+            rows,
+            bytes,
+            conversations,
+            done: false,
+            stopped: false,
+        };
+        if exhausted {
+            save_progress_in(&tx, TOOL_OUTPUT_KEY, &json!({
+                "rows": rows,
+                "bytes": bytes,
+                "conversations": conversations,
+                "lifetimeRows": lifetime_rows,
+                "lifetimeBytes": lifetime_bytes,
+                "lifetimeConversations": lifetime_conversations,
+                "lastSession": current,
+                "doneAt": Value::Null,
+            }))?;
+        } else {
+            save_progress_in(&tx, TOOL_OUTPUT_KEY, &json!({
+                "rows": rows,
+                "bytes": bytes,
+                "conversations": conversations,
+                "lifetimeRows": lifetime_rows,
+                "lifetimeBytes": lifetime_bytes,
+                "lifetimeConversations": lifetime_conversations,
+                "lastSession": last_session,
+                "session": current,
+                "rowid": cursor,
+                "sessionRows": session_rows,
+                "doneAt": Value::Null,
+            }))?;
+        }
+        tx.commit()?;
+        Ok(step)
+    }
+}
+
+fn tool_output_cutoff(days: i64) -> String {
+    (Utc::now() - Duration::days(days)).to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
+/// Whether any conversation is running a turn, by the rows every writer keeps.
+/// Only `starting`, `working` and `cancelling` stop the cleanup and the vacuum:
+/// a conversation waiting for the owner's permission may wait for days and is
+/// left untouched by the eligibility check, not by stopping everyone else.
+fn any_turn_running(c: &Connection) -> Result<bool, StorageError> {
+    Ok(c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sessions WHERE state IN ('starting','working','cancelling')) \
+         OR EXISTS(SELECT 1 FROM turns WHERE state IN ('starting','working','cancelling'))",
+        [],
+        |r| r.get(0),
+    )?)
 }
 
 /// One stored row as it is now kept: no provider payload, every content field
@@ -762,5 +1085,269 @@ mod tests {
         assert_eq!(step.changed, 3);
         assert_eq!(db.slim_candidates().unwrap(), 0);
         assert_eq!(db.slim_progress().unwrap()["rows"], 3);
+    }
+
+    // -----------------------------------------------------------------------
+    // 29 December 2026: clearing old tool output
+
+    fn days_ago_stamp(days: i64) -> String {
+        (Utc::now() - Duration::days(days)).to_rfc3339_opts(SecondsFormat::Millis, true)
+    }
+
+    fn set_session_old(db: &Storage, id: &str, days: i64, state: &str) {
+        let c = db.conn.lock().unwrap();
+        c.execute("UPDATE sessions SET state=?2, updated_at=?3 WHERE id=?1", params![id, state, days_ago_stamp(days)]).unwrap();
+    }
+
+    fn output_row(id: &str, session: &str, output: Option<&str>) -> Value {
+        let mut data = json!({
+            "id": id, "sessionId": session, "kind": "commandExecution", "title": "Ran cargo test",
+            "state": "completed", "startedAt": "2026-11-01T10:00:00.000Z", "completedAt": "2026-11-01T10:00:01.000Z",
+            "detail": {
+                "label": "Ran cargo test", "command": "cargo test", "exitCode": 101, "fileCount": 3,
+                "path": "src/a.ts", "error": "the test failed", "output": output.unwrap_or(""),
+            },
+        });
+        if output.is_none() { data["detail"].as_object_mut().unwrap().remove("output"); }
+        data
+    }
+
+    fn insert_tool(db: &Storage, id: &str, session: &str, data: &Value) {
+        let c = db.conn.lock().unwrap();
+        c.execute("INSERT INTO tool_calls(id,session_id,turn_id,state,data) VALUES(?1,?2,NULL,'completed',?3)", params![id, session, data.to_string()]).unwrap();
+    }
+
+    #[test]
+    fn a_preview_counts_what_clearing_would_touch_and_changes_nothing() {
+        let db = db();
+        session(&db, "s-old");
+        session(&db, "s-new");
+        session(&db, "s-busy");
+        session(&db, "s-clean");
+        set_session_old(&db, "s-old", 40, "idle");
+        set_session_old(&db, "s-clean", 40, "idle");
+        set_session_old(&db, "s-busy", 40, "working");
+        set_session_old(&db, "s-new", 10, "idle");
+        insert_tool(&db, "old-1", "s-old", &output_row("old-1", "s-old", Some(&"x".repeat(1200))));
+        insert_tool(&db, "old-2", "s-old", &output_row("old-2", "s-old", Some("short")));
+        insert_tool(&db, "old-none", "s-old", &output_row("old-none", "s-old", None));
+        insert_tool(&db, "busy-1", "s-busy", &output_row("busy-1", "s-busy", Some("busy output")));
+        insert_tool(&db, "new-1", "s-new", &output_row("new-1", "s-new", Some("recent output")));
+        insert_tool(&db, "clean-1", "s-clean", &output_row("clean-1", "s-clean", None));
+        db.append_message("s-old", "t", "assistant", "an answer that stays").unwrap();
+        db.conn.lock().unwrap().execute("UPDATE messages SET created_at=?1 WHERE session_id='s-old'", [days_ago_stamp(40)]).unwrap();
+        let before: Vec<String> = {
+            let c = db.conn.lock().unwrap();
+            let mut q = c.prepare("SELECT data FROM tool_calls ORDER BY id").unwrap();
+            let tools = q.query_map([], |r| r.get::<_, String>(0)).unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+            let mut m = c.prepare("SELECT content FROM messages ORDER BY id").unwrap();
+            let messages = m.query_map([], |r| r.get::<_, String>(0)).unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+            let settings: String = c.query_row("SELECT COALESCE(COUNT(*),0) FROM settings", [], |r| r.get::<_, i64>(0)).unwrap().to_string();
+            tools.into_iter().chain(messages).chain(std::iter::once(settings)).collect()
+        };
+        let estimate = db.tool_output_preview(30).unwrap();
+        assert_eq!(estimate, ToolOutputEstimate { conversations: 1, rows: 2, bytes: 1205 }, "only the old idle conversation with output counts");
+        assert_eq!(db.tool_output_preview(7).unwrap(), ToolOutputEstimate { conversations: 2, rows: 3, bytes: 1205 + "recent output".len() as u64 }, "seven days includes the ten-day-old conversation too");
+        // Nothing changed: no row, no message, no setting (no cursor either).
+        let after: Vec<String> = {
+            let c = db.conn.lock().unwrap();
+            let mut q = c.prepare("SELECT data FROM tool_calls ORDER BY id").unwrap();
+            let tools = q.query_map([], |r| r.get::<_, String>(0)).unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+            let mut m = c.prepare("SELECT content FROM messages ORDER BY id").unwrap();
+            let messages = m.query_map([], |r| r.get::<_, String>(0)).unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+            let settings: String = c.query_row("SELECT COALESCE(COUNT(*),0) FROM settings", [], |r| r.get::<_, i64>(0)).unwrap().to_string();
+            tools.into_iter().chain(messages).chain(std::iter::once(settings)).collect()
+        };
+        assert_eq!(before, after, "a preview changes nothing");
+        assert_eq!(db.tool_output_progress().unwrap(), json!({}), "no cursor is written by a preview");
+    }
+
+    #[test]
+    fn clearing_old_output_keeps_messages_answers_approvals_and_errors_byte_identical() {
+        let db = db();
+        session(&db, "s-clear");
+        set_session_old(&db, "s-clear", 45, "idle");
+        let mut with_result = output_row("row-a", "s-clear", Some(&"A".repeat(500)));
+        with_result["detail"]["result"] = json!("the result body");
+        insert_tool(&db, "row-a", "s-clear", &with_result);
+        insert_tool(&db, "row-b", "s-clear", &output_row("row-b", "s-clear", None));
+        db.append_message("s-clear", "t-1", "user", "the question").unwrap();
+        db.append_message("s-clear", "t-1", "assistant", "the answer, byte for byte").unwrap();
+        db.conn.lock().unwrap().execute("UPDATE messages SET created_at=?1 WHERE session_id='s-clear'", [days_ago_stamp(45)]).unwrap();
+        let approval = json!({"id": "perm-1", "sessionId": "s-clear", "title": "Write a.ts", "detail": "Writes a file.", "error": "denied", "choices": ["allow", "deny"], "status": "pending"});
+        db.insert_permission("perm-1", "s-clear", "req-1", "Write a.ts", Some("Writes a file."), &["allow".into(), "deny".into()], &approval, &json!({})).unwrap();
+        let before_messages: Vec<String> = { let c = db.conn.lock().unwrap(); let mut q = c.prepare("SELECT id||'|'||content||'|'||role FROM messages ORDER BY sequence").unwrap(); q.query_map([], |r| r.get::<_, String>(0)).unwrap().collect::<Result<_, _>>().unwrap() };
+        let before_permission: String = { let c = db.conn.lock().unwrap(); c.query_row("SELECT data FROM permission_requests WHERE id='perm-1'", [], |r| r.get(0)).unwrap() };
+        let before_error: String = stored(&db, "tool_calls", "row-a")["detail"]["error"].as_str().unwrap().to_owned();
+        let before_title: String = stored(&db, "tool_calls", "row-a")["title"].as_str().unwrap().to_owned();
+        let mut guard = 0;
+        loop {
+            guard += 1;
+            assert!(guard < 20);
+            if db.tool_output_clear_batch(1, 30).unwrap().done { break; }
+        }
+        let cleared = stored(&db, "tool_calls", "row-a");
+        assert_eq!(cleared["outputRemoved"], json!(true));
+        assert_eq!(cleared["outputBytes"], json!(500 + "the result body".len() as u64));
+        assert!(cleared["detail"].get("output").is_none() && cleared["detail"].get("result").is_none());
+        assert_eq!(cleared["detail"]["command"], "cargo test");
+        assert_eq!(cleared["detail"]["exitCode"], 101);
+        assert_eq!(cleared["detail"]["path"], "src/a.ts");
+        assert_eq!(cleared["detail"]["fileCount"], 3);
+        assert_eq!(cleared["detail"]["error"], before_error, "an error is never touched");
+        assert_eq!(cleared["title"], before_title);
+        assert_eq!(cleared["state"], "completed");
+        let untouched = stored(&db, "tool_calls", "row-b");
+        assert_eq!(untouched, output_row("row-b", "s-clear", None), "a row with no output is left exactly as it was");
+        let after_permission: String = { let c = db.conn.lock().unwrap(); c.query_row("SELECT data FROM permission_requests WHERE id='perm-1'", [], |r| r.get(0)).unwrap() };
+        assert_eq!(before_permission, after_permission, "the approval row is byte-identical");
+        let after_messages: Vec<String> = { let c = db.conn.lock().unwrap(); let mut q = c.prepare("SELECT id||'|'||content||'|'||role FROM messages ORDER BY sequence").unwrap(); q.query_map([], |r| r.get::<_, String>(0)).unwrap().collect::<Result<_, _>>().unwrap() };
+        assert_eq!(before_messages, after_messages, "messages and answers are byte-identical");
+        assert_eq!(db.tool_output_preview(30).unwrap(), ToolOutputEstimate::default(), "nothing left to clear");
+        // A second pass touches nothing again.
+        let again = db.tool_output_clear_batch(10, 30).unwrap();
+        assert!(again.done);
+        assert_eq!(stored(&db, "tool_calls", "row-a"), cleared);
+    }
+
+    #[test]
+    fn a_turn_that_starts_mid_cleanup_stops_it_and_a_later_pass_resumes() {
+        let db = db();
+        session(&db, "s-a");
+        session(&db, "s-b");
+        set_session_old(&db, "s-a", 60, "idle");
+        set_session_old(&db, "s-b", 60, "idle");
+        for index in 0..3 {
+            insert_tool(&db, &format!("a-{index}"), "s-a", &output_row(&format!("a-{index}"), "s-a", Some(&"a".repeat(100))));
+        }
+        insert_tool(&db, "b-0", "s-b", &output_row("b-0", "s-b", Some(&"b".repeat(100))));
+        let first = db.tool_output_clear_batch(1, 30).unwrap();
+        assert!(!first.stopped && !first.done && first.rows == 1, "{first:?}");
+        assert_eq!(first.session.as_deref(), Some("s-a"), "one conversation is finished before the next begins");
+        // A turn starts: the next batch changes nothing and says it stopped.
+        set_session_old(&db, "s-b", 60, "working");
+        let before_b = stored(&db, "tool_calls", "b-0");
+        let before_a1 = stored(&db, "tool_calls", "a-1");
+        let stopped = db.tool_output_clear_batch(1, 30).unwrap();
+        assert!(stopped.stopped && stopped.rows == 0 && stopped.bytes == 0, "{stopped:?}");
+        assert_eq!(stored(&db, "tool_calls", "b-0"), before_b, "nothing changed while the turn ran");
+        assert_eq!(stored(&db, "tool_calls", "a-1"), before_a1, "the cursor stayed where it was");
+        // The turn ends: the pass resumes at the cursor and finishes both.
+        set_session_old(&db, "s-b", 60, "idle");
+        let mut guard = 0;
+        loop {
+            guard += 1;
+            assert!(guard < 20);
+            let step = db.tool_output_clear_batch(1, 30).unwrap();
+            assert!(!step.stopped);
+            if step.done { break; }
+        }
+        assert_eq!(db.tool_output_preview(30).unwrap(), ToolOutputEstimate::default());
+        assert_eq!(stored(&db, "tool_calls", "b-0")["outputRemoved"], json!(true));
+        let progress = db.tool_output_progress().unwrap();
+        assert_eq!(progress["conversations"], 2);
+        assert!(progress["doneAt"].as_str().is_some());
+    }
+
+    #[test]
+    fn storage_tool_output_days_takes_only_zero_seven_thirty_or_ninety() {
+        for good in [0, 7, 30, 90] {
+            assert!(validate_setting_value("storage.toolOutputDays", &json!(good)).is_ok(), "{good}");
+        }
+        for bad in [json!(1), json!(14), json!(91), json!("30"), json!(null), json!(true)] {
+            assert!(validate_setting_value("storage.toolOutputDays", &bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_finished_pass_starts_the_next_one_from_the_first_conversation() {
+        let db = db();
+        session(&db, "b-later");
+        set_session_old(&db, "b-later", 60, "idle");
+        insert_tool(&db, "b-1", "b-later", &output_row("b-1", "b-later", Some("later output")));
+        let mut guard = 0;
+        loop {
+            guard += 1;
+            assert!(guard < 10);
+            if db.tool_output_clear_batch(2, 30).unwrap().done { break; }
+        }
+        assert_eq!(stored(&db, "tool_calls", "b-1")["outputRemoved"], json!(true));
+        let first = db.tool_output_progress().unwrap();
+        assert!(first["doneAt"].as_str().is_some(), "the pass finished: {first}");
+        assert_eq!(first["lifetimeRows"], 1);
+        // A conversation whose id sorts before the finished pass's last one
+        // becomes old later; a new pass must still reach it.
+        session(&db, "a-earlier");
+        set_session_old(&db, "a-earlier", 60, "idle");
+        insert_tool(&db, "a-1", "a-earlier", &output_row("a-1", "a-earlier", Some("earlier output")));
+        let mut guard = 0;
+        loop {
+            guard += 1;
+            assert!(guard < 10);
+            if db.tool_output_clear_batch(2, 30).unwrap().done { break; }
+        }
+        assert_eq!(stored(&db, "tool_calls", "a-1")["outputRemoved"], json!(true), "a new pass starts from the first conversation again");
+        let progress = db.tool_output_progress().unwrap();
+        assert_eq!(progress["rows"], 1, "this pass has its own counter: {progress}");
+        assert_eq!(progress["lifetimeRows"], 2, "{progress}");
+        assert_eq!(progress["lifetimeConversations"], 2, "{progress}");
+    }
+
+    #[test]
+    fn a_conversation_waiting_for_permission_is_left_alone_and_does_not_stop_others() {
+        let db = db();
+        session(&db, "s-wait");
+        session(&db, "s-go");
+        set_session_old(&db, "s-wait", 60, "waiting_permission");
+        set_session_old(&db, "s-go", 60, "idle");
+        insert_tool(&db, "wait-1", "s-wait", &output_row("wait-1", "s-wait", Some("keep the waiting output")));
+        insert_tool(&db, "go-1", "s-go", &output_row("go-1", "s-go", Some("old output")));
+        let before = stored(&db, "tool_calls", "wait-1");
+        let first = db.tool_output_clear_batch(10, 30).unwrap();
+        assert!(!first.stopped, "waiting_permission does not stop the pass");
+        assert_eq!(stored(&db, "tool_calls", "wait-1"), before, "the waiting conversation is untouched");
+        let mut guard = 0;
+        loop {
+            guard += 1;
+            assert!(guard < 10);
+            if db.tool_output_clear_batch(10, 30).unwrap().done { break; }
+        }
+        assert_eq!(stored(&db, "tool_calls", "go-1")["outputRemoved"], json!(true), "another conversation is still cleared");
+        assert_eq!(stored(&db, "tool_calls", "wait-1"), before);
+        assert_eq!(db.tool_output_preview(30).unwrap(), ToolOutputEstimate::default());
+    }
+
+    #[test]
+    fn one_verified_pre_cleanup_copy_stays_and_other_files_are_left_alone() {
+        let dir = std::env::temp_dir().join(format!("retinue-backups-{}", Uuid::new_v4()));
+        let backups = dir.join("backups");
+        fs::create_dir_all(&backups).unwrap();
+        let path = dir.join("retinue.db");
+        let db = Storage::open(&path).unwrap();
+        session(&db, "s-backup");
+        let old_db = backups.join("retinue-pre-cleanup-20200101T000000.0000000Z.db");
+        let old_manifest = backups.join("retinue-pre-cleanup-20200101T000000.0000000Z.manifest.json");
+        let migration = backups.join("retinue-pre-v1-20200101T000000.0000000Z.db");
+        let bogus = backups.join("retinue-pre-cleanup-not-a-stamp.db");
+        let notes = backups.join("notes.txt");
+        for file in [&old_db, &old_manifest, &migration, &bogus, &notes] { fs::write(file, b"x").unwrap(); }
+        let first = db.pre_cleanup_backup(&path).unwrap();
+        let first_path = PathBuf::from(first["backupPath"].as_str().unwrap());
+        assert!(first_path.is_file(), "the new copy is verified");
+        assert!(!old_db.exists() && !old_manifest.exists(), "an older exact pair is removed");
+        for kept in [&migration, &bogus, &notes] { assert!(kept.exists(), "{} is not ours and stays", kept.display()); }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let second = db.pre_cleanup_backup(&path).unwrap();
+        let second_path = PathBuf::from(second["backupPath"].as_str().unwrap());
+        assert_ne!(first_path, second_path);
+        assert!(!first_path.exists(), "the older copy is removed only after the new one is verified");
+        assert!(!first_path.with_extension("manifest.json").exists(), "with its manifest");
+        let listed = pre_cleanup_backups(&path);
+        assert_eq!(listed.len(), 1, "one safety copy stays: {listed:?}");
+        assert_eq!(listed[0].db, second_path);
+        assert_eq!(listed[0].bytes, fs::metadata(&second_path).unwrap().len());
+        assert_eq!(listed[0].manifest, second_path.with_extension("manifest.json"));
+        drop(db);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

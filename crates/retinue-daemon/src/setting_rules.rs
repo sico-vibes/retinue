@@ -38,6 +38,11 @@ pub(crate) fn validate_setting(k: &str, value: &Value) -> Result<Value, Dispatch
     if k == "settled.autoDelete.afterHours" && !value.as_u64().is_some_and(|hours| (1..=8_760).contains(&hours)) {
         return Err(derr("invalid_argument", "settled.autoDelete.afterHours requires an integer between 1 and 8760", StatusCode::BAD_REQUEST));
     }
+    // 29 December 2026: clearing old tool output is the owner's choice; 0 keeps
+    // it for ever (the default, so nothing is removed unless asked).
+    if k == "storage.toolOutputDays" && !matches!(value.as_u64(), Some(0 | 7 | 30 | 90)) {
+        return Err(derr("invalid_argument", "storage.toolOutputDays must be 0 (keep for ever), 7, 30 or 90", StatusCode::BAD_REQUEST));
+    }
     // The lane list's shape lives in storage, so a backup restore and this path agree.
     if k == "orchestrator.lanes" {
         return retinue_storage::validate_lanes(value).map_err(|_| derr("invalid_argument", "orchestrator.lanes must be {\"version\":1,\"lanes\":[...]}: at most 20 lanes, each an employee or a coding agent with a model", StatusCode::BAD_REQUEST));

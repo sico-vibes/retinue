@@ -1231,6 +1231,8 @@ The owner's database reached 1.3 GB: `tool_calls.data.raw` kept every provider's
 
 - `storage.maintenance {}` gives `{ fileBytes, pageBytes, pageCount, freelistPages, reclaimableBytes, autoVacuum: none|full|incremental, freeBytes, compaction: { needed, requiredFreeBytes, estimateSeconds }, toolSlim, eventTrim, eventRetentionDays, checkedAt, sizes }`. `sizes` carries rows and bytes for `toolCalls`, `fileChanges` and `events`, and bytes for `permissions`, `messages`, `turns` and `sessions`; `toolSlim` and `eventTrim` are the two progress records (counts and timestamps only, `{}` before a first pass). No content crosses this read.
 - `storage.vacuum { confirm: true }` is the one full compaction. Without `confirm: true` it is `invalid_argument`; when free space is under the file's size plus 64 MiB it is `conflict` and nothing changes. Otherwise it runs `PRAGMA auto_vacuum=INCREMENTAL; VACUUM; PRAGMA wal_checkpoint(TRUNCATE)` with a 30-second busy timeout (it rewrites the file and holds the write lock), and answers `{ beforeBytes, afterBytes, reclaimedBytes, millis, autoVacuum: "incremental" }`. It is the only way a database written before this version enters incremental mode; until then the background pass cannot return pages.
+- **Old tool output (29 December 2026).** `storage.toolOutputDays` is `0` (keep for ever, the default), `7`, `30` or `90`; `settings.set` and storage validation accept only those. When it is 7, 30 or 90 the background pass clears old tool output from conversations with no activity (session row, messages, turns) for that long: `detail.output` and `detail.result` are removed and the row keeps `outputRemoved: true`, `outputBytes` (the removed text's UTF-8 byte count) and `outputRemovedAt`; title, state, exit code, file names and counts, errors, messages, answers, approvals and turns are byte-identical. Each fresh pass starts at the first conversation again and keeps its own counts plus lifetime totals; batches are 100 rows of one conversation at a time with a resumable cursor (`internal.maintenance.tool_output.v1`). Only `starting`, `working` and `cancelling` stop the pass; a conversation in `waiting_permission` stays untouched and does not hold up the others. **One safety copy stays:** a verified pre-cleanup copy (`backups/retinue-pre-cleanup-<stamp>.db` with its manifest) is written before the first row changes unless one from the last 24 hours exists (shared with the slim cleanup in a pass), and older copies of this same cleanup are removed only after a newer copy is verified, matching our exact name pattern inside our own `backups` folder. `storage.toolOutput.preview { days? }` (days `0`, `7`, `30` or `90`; omitted uses the setting; `never` remote) returns `{ conversations, rows, bytes, backupBytes }` and changes nothing; `backupBytes` is the size of the safety copy that stays.
+- **Incremental vacuum pacing (29 December 2026).** `PRAGMA incremental_vacuum` steps start at 128 pages and double while a step takes 20 ms or less, halving when a step takes 100 ms or more; after each step the pass rests at least three times as long as the step held the writer (and at least 150 ms). It stops when a turn starts, and when the WAL is larger than 128 MiB.
 
 **Who is affected.** Nothing read the stored `raw`, and the window draws `detail`; a window or a phone older than this change ignores `payloadBytes` and `detailTruncated`. The rows on the wire are otherwise unchanged.
 
@@ -1282,7 +1284,7 @@ has no install tool and `machine.*` has no pass-through.
 |---|---|---|
 | `runtime.install.plan` | `{ provider }` | `{ plan }`: everything the consent card names (below). Reads the publisher's release data, so it needs the network; writes nothing. |
 | `runtime.install` | `{ provider, confirm: true, version, digestPrefix }` | `{ jobId, provider, mode, version }`, or `{ jobId, joined: true }` when this provider already has an install running. |
-| `runtime.install.status` | `{ jobId }` | `{ job }`: `phase`, `bytesDone`, `bytesTotal`, `version`, the installer's last line (redacted, 200 characters) and a fixed failure sentence. |
+| `runtime.install.status` | `{ jobId }` | `{ job }`: `phase`, `bytesDone`, `bytesTotal`, `version`, the installer's last line (redacted, 200 characters), a fixed failure sentence, and the live-progress fields below. |
 | `runtime.install.cancel` | `{ jobId }` | `{ cancellationRequested: true }`; the staging folder is removed and nothing is published. |
 | `runtime.install.remove` | `{ provider, confirm: true }` | `{ removed: true, provider, kept: [folder names] }`. Only Retinue's own copy is ever deleted; a folder a process is using is kept and named. |
 
@@ -1320,10 +1322,28 @@ of the publisher's digest and nothing more. No URL is ever returned.
   malformed or names an entry outside its version folder is not launched; the plan
   reports `installed.damaged`.
 
+**Live progress (29 December 2026).** The job value and every
+`runtime.install.changed` event carry, besides the fields above:
+`startedAt`, `phaseStartedAt`, `lastActivityAt` (RFC 3339, millisecond
+precision), `percent` (0–100 or null), `bytesPerSecond` (five-second average or
+null), `stalled` (bool: no evidence for 45 s) and `log` (the last 20 cleaned
+output lines, each at most 200 characters). Evidence is bytes received, a new
+output line (a `\r` redraw counts as a line) or growth of the folders the
+updater writes into (names and sizes only); `lastActivityAt` never moves on a
+timer. `percent` comes from bytes when the total is known, otherwise from the
+updater's own printed percentage (`43%`, `12.1/40.0 MB`), never estimated.
+Events go out at most four times a second, and once at once on a phase change
+(a stall flip is also sent once). After five minutes without evidence the job
+fails with a plain sentence (`The update made no progress for 5 minutes and was
+stopped.`) and stops the updater's whole process tree, leaving the old version
+working; `runtime.install.cancel` also ends the whole tree.
+
 **Event.** `runtime.install.changed { provider, phase, version, bytesDone,
-bytesTotal }` on every phase change and at most every 500 ms while downloading.
-Phases: `downloading`, `checking`, `installing`, `done`, `failed`, `cancelled`.
-No path, no URL, no file content.
+bytesTotal, line, startedAt, phaseStartedAt, lastActivityAt, percent,
+bytesPerSecond, stalled, log }` on every phase change and at most four times a
+second while progress arrives. Phases: `downloading`, `checking`, `installing`,
+`done`, `failed`, `cancelled`. No path, no URL, no file content; log lines have
+escape codes, home-folder paths and token-shaped text removed.
 
 **Updates (3 December 2026).** A line above the section lists every installed CLI
 that has a newer release, and one button installs them all.
@@ -1335,9 +1355,14 @@ that has a newer release, and one button installs them all.
 | `runtime.updates.installAll` | `{ confirm: true }` | `{ started: [provider], skipped: [{ provider, reason }] }`, or `{ joined: true }` while one is already running. |
 
 A row is `{ provider, displayName, installedVersion, latestVersion, mode,
-canUpdate, blocked, consentHost? }`; only an installed provider with a newer
+canUpdate, blocked, consentHost?, job }`; only an installed provider with a newer
 version appears. `blocked` is `null`, `running_turn`, `needs_consent`,
-`no_source` or `unsupported`. `canUpdate` says Retinue has a way to install it at
+`no_source` or `unsupported`. `job` is the latest install job for that provider
+this boot, with the same live-progress fields as `runtime.install.status`, or
+`null`; a paired device always reads `null`, so `runtime.updates.list` still
+names providers and versions only there. `runtime.updates.installAll` rows are
+unchanged: the started providers are named, and each one's progress is the
+`runtime.install.changed` events and the row's `job`. `canUpdate` says Retinue has a way to install it at
 all; `blocked` says why it cannot be installed now. `consentHost` is the host a
 consent card would name and is present only for `needs_consent` (a stored consent
 for a different host, or none yet). A provider whose publisher cannot be read is
@@ -1365,6 +1390,15 @@ so none shows a window.
 `confirm: true`, which is the `--yes`) and `console.agent.status` are the console's
 own reach, token file only. `retinued agents install <provider> [--yes]` prints the
 plan card and then the progress.
+
+**The same live fields elsewhere (29 December 2026).** `project.clone`,
+`project.clone.status` and `project.clone.list` jobs carry `startedAt`,
+`phaseStartedAt`, `lastActivityAt`, `percent`, `bytesPerSecond`, `stalled` and
+`log` (git runs with `--progress`; its `\r` redraws are read as lines, and growth
+of the target folder is evidence when git prints nothing; progress events are
+`project.clone.changed` at most four times a second). The Tauri shell's
+`retinue-speech-download` event carries the same fields beside `modelId`,
+`completed` and `total`, with `log` always `[]`.
 
 **Who is affected.** The window's Install/Update buttons, consent card and progress
 row in Settings › Providers are the Director's lane; this is the contract they use.

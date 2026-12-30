@@ -2490,6 +2490,25 @@
     "dismissed": true
    },
    "returns": "{ok, dismissedAt}"
+  },
+  "storage.toolOutput.preview": {
+   "source": [
+    "upkeep.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "days": {
+      "type": "integer",
+      "description": "Age in days: 0 (none), 7, 30 or 90. Omitted uses storage.toolOutputDays."
+     }
+    },
+    "required": []
+   },
+   "example": {
+    "days": 30
+   },
+   "returns": "{conversations, rows, bytes}: what clearing old tool output would touch, changing nothing."
   }
  }
 }

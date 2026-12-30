@@ -2639,6 +2639,8 @@ fn validate_setting_value(k:&str,v:&Value)->Result<(),StorageError>{
     if matches!(k,"queue.staleDiscard.enabled" | "settled.autoDelete.enabled") && !v.is_boolean(){return Err(StorageError::InvalidAgent)}
     if k=="queue.staleDiscard.afterHours" && !v.as_u64().is_some_and(|hours| (1..=720).contains(&hours)){return Err(StorageError::InvalidAgent)}
     if k=="settled.autoDelete.afterHours" && !v.as_u64().is_some_and(|hours| (1..=8760).contains(&hours)){return Err(StorageError::InvalidAgent)}
+    // 29 December 2026: old tool output is cleared only when the owner asks (0 keeps it for ever).
+    if k=="storage.toolOutputDays" && !matches!(v.as_u64(), Some(0 | 7 | 30 | 90)){return Err(StorageError::InvalidAgent)}
     // 10 December 2026: which models the owner switched off, per provider. A JSON
     // string of `{ "<provider>": ["<modelId>", ...] }`; the catalogue is never
     // filtered, so a hidden model still runs.

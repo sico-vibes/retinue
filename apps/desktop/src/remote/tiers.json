@@ -2431,6 +2431,13 @@
       "params": null
     },
     {
+      "method": "storage.toolOutput.preview",
+      "class": "never",
+      "minTier": null,
+      "why": "Counts of this computer's stored tool output are the owner's at the computer, like storage.maintenance.",
+      "params": null
+    },
+    {
       "method": "preview.servers",
       "class": "never",
       "minTier": null,

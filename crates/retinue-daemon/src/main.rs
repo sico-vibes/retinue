@@ -1072,7 +1072,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     if provider_gate::apply_defaults(&st.db).is_err() { tracing::warn!("provider defaults could not be saved"); }
     // 3 December 2026: the owner kept five coding agents. Pi's keys never reach a
     // kept child again, so Retinue deletes its own `Retinue/pi/*` entries once.
-    retired::startup(&st.db);
+    // 29 December 2026: this runs after the ready line, beside the
+    // endpoint files, so cold start never waits on the credential store.
     load_saved_runtimes(&st).await?;
     clock.step("saved-runtimes");
     // 22 November 2026: only a queue that may safely go on is sent after a
@@ -1126,9 +1127,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // The data folder is restricted to the owner, and stale bridge endpoints are
     // gone, before anything is served from them.
     sandbox::at_startup(&st);
-    // This run's endpoint file for every live conversation: a bridge spawned under
-    // the daemon that just stopped reads it again instead of losing its tools.
-    team::Team::mint_endpoints(&st);
+    // 29 December 2026: this run's endpoint files and the one-time Pi
+    // key cleanup moved to `resume_after_ready`; the window's first request
+    // needs neither and the per-conversation writes cost cold start.
     console::startup(&st);
     // 21 November 2026: the version folders beyond the current one and the one
     // kept for going back, and any staging folder a crash left. An in-use file is
@@ -1259,6 +1260,17 @@ async fn delete_loop(st: AppState, mut armed: tokio::sync::mpsc::UnboundedReceiv
 /// state left by the previous process stays *before* the ready line instead (see
 /// `run`): it would read fresh work as a leftover of the restart.
 async fn resume_after_ready(st: AppState, delete_waits: tokio::sync::mpsc::UnboundedReceiver<()>) {
+    // 29 December 2026: work the window's first request does not need.
+    // One endpoint file per live conversation, and the one-time removal of
+    // Retinue's old Pi keys, both run off the async threads after the ready
+    // line: cold start no longer waits on a credential store or on one fs write
+    // per conversation (201 files, about 400 ms, in `perf-gate`'s seed).
+    {
+        let mint = st.clone();
+        tokio::task::spawn_blocking(move || team::Team::mint_endpoints(&mint));
+        let db = st.db.clone();
+        tokio::task::spawn_blocking(move || retired::startup(&db));
+    }
     // Wave 2: the folders this wave keeps its disposables in are swept of old
     // files. Age-based, so nothing this process just wrote is touched.
     scratch::prune(&st);

@@ -51,7 +51,7 @@ const READS: &[&str] = &[
     "import.preview", "import.projects", "session.checkpoints", "machine.info", "machine.list", "machine.sessions", "machine.permissions", "machine.conversation",
     "machine.conversations", "machine.self", "machine.pair.list", "machine.pair.pending", "machine.stream.status", "machine.remote.status", "machine.devices.list",
     "machine.activity", "machine.takeOver.preview", "machine.takeOver.list", "machine.projects", "machine.project.browse", "machine.clone.status", "handoff.preview",
-    "session.git.diff", "session.git.scopes", "permission.rules.list", "doctor.run", "preview.servers", "channel.list", "terminal.list",
+    "session.git.diff", "session.git.scopes", "permission.rules.list", "doctor.run", "storage.toolOutput.preview", "preview.servers", "channel.list", "terminal.list",
 ];
 
 /// Whether an action changes nothing.
