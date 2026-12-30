@@ -4,6 +4,13 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-30 · CSS · one-line notices were built for a wide chat, and a document beside it leaves about 280px
+
+- **Symptom:** with a document open, the usage-limit line cut off its last button and a failure line gave its reason 54px.
+- **Root cause:** `.problem-line` was a grid with an `auto` button column, and `.composer-limit-end` never shrinks.
+- **Fix:** `.problem-line` is a wrapping flex row (the reason has a 160px basis, so the buttons go under it), and `.composer-limit` is a container that hides the words "Auto-resume" under 380px.
+- **Avoid:** check every line in the conversation or composer with a document open (`openDocument` in the preview), not only at full width.
+
 ## 2026-12-29 · UI · One-line errors, the live limit line and the quiet task list
 
 - **What:** the failure card, the grey notice boxes, the pinned plan and designme's Step loader are gone; see the owner's rules in `design-language.md` and the map entry for `ProblemLine.tsx`.
