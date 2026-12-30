@@ -37,6 +37,12 @@
       "why": "Reads one conversation and its history."
     },
     {
+      "method": "session.read",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Reads a conversation compactly: answers, outline, one turn or the old item page."
+    },
+    {
       "method": "tool.detail",
       "status": "allowed",
       "level": "viewer",
@@ -1980,6 +1986,12 @@
       "status": "allowed",
       "level": "viewer",
       "why": "One conversation on a linked machine, as that machine's gateway redacts it."
+    },
+    {
+      "method": "machine.read",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "One conversation on a linked machine through its compact reader."
     },
     {
       "method": "machine.start",

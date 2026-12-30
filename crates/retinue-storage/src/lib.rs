@@ -30,6 +30,8 @@ mod connectors; // Section D: owner-added MCP servers the daemon calls
 mod wave2; // Wave 2 (nod adoption): the per-model failure ledger
 mod mcp_usage; // 11 December 2026: the local, content-free MCP usage log
 mod notices; // One-row notices updated in place: usage limits, background work
+mod session_read; // 29 December 2026 (lane C): bounded conversation reads for the session reader
+pub use session_read::{OrderKey, ReaderSide};
 pub mod telemetry; // 12 December 2026: the opt-in, content-free telemetry queue
 // 21 November 2026: the full database check, after the ready line, with the marker
 // that keeps a failed file refused until it passes.
@@ -2595,6 +2597,7 @@ fn validate_setting_value(k:&str,v:&Value)->Result<(),StorageError>{
     if k=="experimental.usageTips" && !v.is_boolean(){return Err(StorageError::InvalidAgent)}
     if k=="experimental.usageTipDismissals" && !valid_usage_tip_dismissals(v){return Err(StorageError::InvalidAgent)}
     if k=="experimental.memory" && !v.is_boolean(){return Err(StorageError::InvalidAgent)}
+    if k=="experimental.sessionAwareness" && !v.is_boolean(){return Err(StorageError::InvalidAgent)}
     if k=="memory.sharedAgentWrites" && !v.is_boolean(){return Err(StorageError::InvalidAgent)}
     if k=="skills.enabled" && !v.is_boolean(){return Err(StorageError::InvalidAgent)}
     if k=="appearance.style" && !v.as_str().is_some_and(|s| ["haze","stone"].contains(&s)){return Err(StorageError::InvalidAgent)}

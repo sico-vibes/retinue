@@ -149,7 +149,7 @@ describe('General settings mounted controls', () => {
   })
 
   // Memory's switch lives on the Memory page, with its own tests.
-  const FEATURE_PAGES = { changeReview: 'Chat', messageActions: 'Chat', search: 'Chat', autoTitles: 'Chat', undo: 'Chat', shortcuts: 'Keyboard', resumeAfterUsageLimits: 'General', autoRetry: 'General', approvalBadge: 'General', sidebarModel: 'Appearance', botLock: 'Approvals' } as const
+  const FEATURE_PAGES = { changeReview: 'Chat', messageActions: 'Chat', search: 'Chat', autoTitles: 'Chat', undo: 'Chat', sessionAwareness: 'Chat', shortcuts: 'Keyboard', resumeAfterUsageLimits: 'General', autoRetry: 'General', approvalBadge: 'General', sidebarModel: 'Appearance', botLock: 'Approvals' } as const
   it.each(EXPERIMENTS.filter(({ name }) => name !== 'memory'))('starts $label at its default on its own page and saves its exact setting key', async ({ name, label }) => {
     mocks.invoke.mockResolvedValue(true)
     mocks.rpc.mockImplementation(async (method: string) => method === 'settings.get' ? { settings: {} } : {})

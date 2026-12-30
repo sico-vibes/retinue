@@ -102,10 +102,16 @@ impl Storage {
             let created = message["createdAt"].as_str().map(str::trim).filter(|created| !created.is_empty()).map(str::to_owned).unwrap_or_else(|| now.clone());
             let here: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM messages WHERE id=?1)", [id], |r| r.get(0))?;
             if here { skipped += 1; continue; }
+            // 29 December 2026 (lane C): a handoff message carries its safe meta
+            // allow-list (kind and who sent it). Older peers send none.
+            let data = match message.get("meta").and_then(Value::as_object) {
+                Some(meta) if !meta.is_empty() => json!({"meta": Value::Object(meta.clone())}).to_string(),
+                _ => "{}".to_owned(),
+            };
             sequence += 1;
             tx.execute(
-                "INSERT INTO messages(id,session_id,turn_id,sequence,role,content,created_at,data) VALUES(?1,?2,NULL,?3,?4,?5,?6,'{}')",
-                params![id, session_id, sequence, role, content, created],
+                "INSERT INTO messages(id,session_id,turn_id,sequence,role,content,created_at,data) VALUES(?1,?2,NULL,?3,?4,?5,?6,?7)",
+                params![id, session_id, sequence, role, content, created, data],
             )?;
             inserted += 1;
         }

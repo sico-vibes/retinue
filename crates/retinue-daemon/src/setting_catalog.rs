@@ -166,6 +166,7 @@ static SPECS: &[Spec] = &[
     Spec { key: "experimental.messageActions", page: "Chat", description: "Reaction, Reply, Copy, Retry and Edit on a message.", kind: Kind::Bool },
     Spec { key: "experimental.resumeAfterUsageLimits", page: "General", description: "Resume a limited conversation when the provider's next window opens.", kind: Kind::Bool },
     Spec { key: "experimental.search", page: "Chat", description: "Search messages from the quick switcher.", kind: Kind::Bool },
+    Spec { key: "experimental.sessionAwareness", page: "Chat", description: "Tell an employee, in a short note, who else is working in its project and which computers are online.", kind: Kind::Bool },
     Spec { key: "experimental.runtimeLogos", page: "Appearance", description: "The coding agent's logo beside each employee's name.", kind: Kind::Bool },
     Spec { key: "experimental.sidebarModel", page: "Appearance", description: "Model and effort under an employee's name while nothing is running.", kind: Kind::Bool },
     Spec { key: "queue.staleDiscard.enabled", page: "Chat", description: "Discard queued messages that wait too long.", kind: Kind::Bool },

@@ -741,6 +741,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
               <StepOutputSetting days={stepOutput} onSave={(days) => put(STEP_OUTPUT_SETTING, days, setStepOutput)} />
             </SettingsGroup>
             <SettingsGroup title={`What an ${noun} reads first`}>
+              {featureRow('sessionAwareness')}
               <SettingsRow settingKey="prompts.contextFirst" hint={`Puts the conversation's context and the ${noun}'s notes before your message, so your words come last. Off uses the order Retinue has always used. It's off by default for one release while the two orders are compared.`}><RowSwitch checked={contextFirst} onSave={(next) => put('prompts.contextFirst', next, setContextFirst)} /></SettingsRow>
             </SettingsGroup>
           </>}

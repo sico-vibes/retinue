@@ -34,7 +34,7 @@ const AGENT_ACTION_PARAMS_JSON: &str = include_str!("agent_action_params.json");
 /// named here counts as a change: a new method is paused until somebody has
 /// looked at it, never the other way round.
 const READS: &[&str] = &[
-    "app.snapshot", "events.replay", "daemon.health", "session.list", "session.get", "tool.detail", "session.environment", "session.repository",
+    "app.snapshot", "events.replay", "daemon.health", "session.list", "session.get", "session.read", "tool.detail", "session.environment", "session.repository",
     "runtime.list", "runtime.capabilities", "runtime.models", "exec.snapshot.get", "exec.snapshot.list", "exec.snapshot.latest", "usage.summary", "usage.analytics",
     "quota.list", "quota.refresh", "search.messages", "memory.list", "memory.get", "skills.list", "skills.get", "skills.forAgent", "skills.scan", "skills.learned.list",
     "automation.list", "automation.get", "automation.runs", "automation.preview", "agent.list", "agent.get", "manager.get", "manager.profile.list", "manager.playbook.get",
@@ -48,7 +48,7 @@ const READS: &[&str] = &[
     "worktree.abandoned", "project.clone.status", "project.browse", "project.clone.list", "project.discover", "project.files.search", "project.content.search", "project.favicon",
     "remote.status", "remote.pair.pending", "remote.devices.list", "remote.security.get", "remote.push.get", "remote.activity.list", "push.key", "task.list", "task.get",
     "task.runs", "task.image", "delegation.list", "subbot.list", "orchestrator.lanes.get", "session.workspace", "reach.statement", "media.preview", "import.scan",
-    "import.preview", "import.projects", "session.checkpoints", "machine.info", "machine.list", "machine.sessions", "machine.permissions", "machine.conversation",
+    "import.preview", "import.projects", "session.checkpoints", "machine.info", "machine.list", "machine.sessions", "machine.permissions", "machine.conversation", "machine.read",
     "machine.conversations", "machine.self", "machine.pair.list", "machine.pair.pending", "machine.stream.status", "machine.remote.status", "machine.devices.list",
     "machine.activity", "machine.takeOver.preview", "machine.takeOver.list", "machine.projects", "machine.project.browse", "machine.clone.status", "handoff.preview",
     "session.git.diff", "session.git.scopes", "permission.rules.list", "doctor.run", "storage.toolOutput.preview", "preview.servers", "channel.list", "terminal.list",

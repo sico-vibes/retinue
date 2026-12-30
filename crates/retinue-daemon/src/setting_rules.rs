@@ -13,6 +13,7 @@ pub(crate) fn validate_setting(k: &str, value: &Value) -> Result<Value, Dispatch
     if k == "notifications.enabled" && !value.is_boolean() { return Err(derr("invalid_argument", "notifications.enabled requires a JSON boolean", StatusCode::BAD_REQUEST)); }
     if k == "experimental.autoRetry" && !value.is_boolean() { return Err(derr("invalid_argument", "experimental.autoRetry requires a JSON boolean", StatusCode::BAD_REQUEST)); }
     if k == "experimental.memory" && !value.is_boolean() { return Err(derr("invalid_argument", "experimental.memory requires a JSON boolean", StatusCode::BAD_REQUEST)); }
+    if k == "experimental.sessionAwareness" && !value.is_boolean() { return Err(derr("invalid_argument", "experimental.sessionAwareness requires a JSON boolean", StatusCode::BAD_REQUEST)); }
     if k == "memory.sharedAgentWrites" && !value.is_boolean() { return Err(derr("invalid_argument", "memory.sharedAgentWrites requires a JSON boolean", StatusCode::BAD_REQUEST)); }
     if k == "skills.enabled" && !value.is_boolean() { return Err(derr("invalid_argument", "skills.enabled requires a JSON boolean", StatusCode::BAD_REQUEST)); }
     if k == "conversations.autoTitle" && !value.is_boolean() { return Err(derr("invalid_argument", "conversations.autoTitle requires a JSON boolean", StatusCode::BAD_REQUEST)); }

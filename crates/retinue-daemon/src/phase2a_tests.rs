@@ -493,18 +493,19 @@ async fn manager_delegates_to_a_teammate_and_is_woken_by_the_relayed_reply() {
     let listed: Value = serde_json::from_str(listed["content"][0]["text"].as_str().unwrap()).unwrap();
     let rows = listed["conversations"].as_array().unwrap();
     let build = rows.iter().find(|row| row["id"] == side.as_str()).expect("the build conversation");
-    assert_eq!(build["startedByYou"], true, "{listed}");
-    assert_eq!(build["topic"], "Check the build", "{listed}");
-    assert_eq!(build["agentName"], "Mate", "{listed}");
+    // 29 December 2026 (lane C): one small row shape for every employee.
+    assert_eq!(build["title"], "Check the build", "{listed}");
+    assert_eq!(build["employee"], "Mate", "{listed}");
     let notes_row = rows.iter().find(|row| row["title"] == "Release notes").expect("the notes conversation");
-    assert_eq!(notes_row["topic"], "Release notes", "{listed}");
+    assert_eq!(notes_row["employee"], "Mate", "{listed}");
     let unknown = call_tool(&st, &main, "message_blob", json!({"blob":"Mate","message":"hi","conversation":"missing","doneGoal":"Done","reportBack":"Evidence"})).await;
     assert!(unknown["content"][0]["text"].as_str().unwrap().contains("No conversation has the id missing"));
     // The teammate cannot continue a conversation the Manager started; it answers there automatically.
     let mate_main = dispatch(&st, "agent.conversation", json!({"agentId":mate_id})).await.unwrap()["session"]["id"].as_str().unwrap().to_owned();
     let reversed = call_tool(&st, &mate_main, "message_blob", json!({"blob":"Lead","message":"hi","conversation":side})).await;
     assert!(reversed["content"][0]["text"].as_str().unwrap().contains("Lead started \"Check the build\" with you"), "{reversed}");
-    assert!(call_tool(&st, &mate_main, "list_conversations", json!({})).await["content"][0]["text"].as_str().unwrap().contains("they started it"));
+    let mate_list: Value = serde_json::from_str(call_tool(&st, &mate_main, "list_conversations", json!({})).await["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert!(mate_list["conversations"].as_array().unwrap().iter().any(|row| row["id"] == side.as_str()), "a side conversation it is part of is listed: {mate_list}");
 
     // A # reference reaches the blob as context while the stored message keeps the typed text.
     dispatch(&st, "session.prompt", json!({"sessionId":main,"text":"Follow up on #Check the build","conversationRefs":[side, "missing"]})).await.unwrap();
@@ -5899,7 +5900,7 @@ async fn wait_for(done: impl Fn() -> bool) -> bool {
 /// short, so an unterminated block is removed from its opening tag on.
 pub(crate) fn sent_text(text: &str) -> String {
     let mut out = text.to_owned();
-    for tag in ["retinue_skills", "retinue_now"] {
+    for tag in ["retinue_skills", "retinue_now", "retinue_awareness"] {
         let (open, close) = (format!("<{tag}>"), format!("</{tag}>"));
         while let Some(start) = out.find(&open) {
             match out[start..].find(&close) {
@@ -6059,7 +6060,8 @@ async fn send_now_moves_to_front_when_busy_and_sends_when_idle() {
     let beta = dispatch(&st, "session.queue.add", json!({"sessionId":idle,"text":"beta"})).await.unwrap();
     let sent = dispatch(&st, "session.queue.send_now", json!({"sessionId":idle,"id":beta["item"]["id"]})).await.unwrap();
     assert_eq!(sent["sent"], true);
-    assert!(wait_for(|| adapter.texts().contains(&"beta".to_owned())).await);
+    // The awareness note may ride on the first prompt; the sent words are "beta".
+    assert!(wait_for(|| adapter.texts().iter().any(|text| sent_text(text) == "beta")).await);
 }
 
 #[tokio::test]

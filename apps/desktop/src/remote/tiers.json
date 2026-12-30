@@ -44,6 +44,13 @@
       "params": null
     },
     {
+      "method": "session.read",
+      "class": "read",
+      "minTier": "viewer",
+      "why": "Reads a conversation compactly: answers, outline, one turn or the old item page; redacted like every read.",
+      "params": null
+    },
+    {
       "method": "tool.detail",
       "class": "never",
       "minTier": null,
@@ -2246,6 +2253,13 @@
       "class": "linked",
       "minTier": "viewer",
       "why": "One conversation on a linked machine, read through this host's link; the other machine's gateway redacts it exactly as it would for a phone paired there.",
+      "params": null
+    },
+    {
+      "method": "machine.read",
+      "class": "linked",
+      "minTier": "viewer",
+      "why": "One conversation on a linked machine through its compact reader; the other machine's gateway redacts it and decides the tier.",
       "params": null
     },
     {

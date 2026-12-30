@@ -16,6 +16,7 @@ export const EXPERIMENTS = [
   { name: 'resumeAfterUsageLimits', label: 'Resume after usage limits', help: () => 'Pick up a limited conversation once, when the provider\'s next window opens.' },
   { name: 'autoRetry', label: 'Automatic retry', help: () => 'After a temporary failure, send "Please continue." up to three times. Your message is never resent.' },
   { name: 'memory', label: 'Memory', help: () => `${entityNoun(themeStyle(), { plural: true, capital: true })} save and recall short notes across conversations. Shared notes wait for your approval.` },
+  { name: 'sessionAwareness', label: 'Who else is working', help: () => `A short note to an ${entityNoun(themeStyle())}: who else works in its project and which computers are online. Sent only when that changes.` },
   { name: 'approvalBadge', label: 'Taskbar badge', help: () => `Show waiting ${entityNoun(themeStyle(), { plural: true })} on the ${hostPlatform().os === 'windows' ? 'Windows taskbar' : 'taskbar'} and tray.` },
   { name: 'sidebarModel', label: 'Model and effort under the name', help: () => 'Shown in place of the last message while nothing is running.' },
   { name: 'botLock', label: 'Lock an employee', help: () => `Adds Lock to an ${entityNoun(themeStyle())}'s right-click menu. Nobody can change a locked ${entityNoun(themeStyle())}, the CEO included, until you unlock it.` },
@@ -23,7 +24,7 @@ export const EXPERIMENTS = [
 export type ExperimentName = typeof EXPERIMENTS[number]['name']
 export type Experiments = Record<ExperimentName, boolean>
 /** On unless the owner turned them off: a stored `false` stays off, and no stored value means on. */
-const ON_BY_DEFAULT = new Set<string>(['resumeAfterUsageLimits', 'memory', 'search', 'changeReview', 'undo', 'messageActions', 'autoTitles', 'autoRetry'])
+const ON_BY_DEFAULT = new Set<string>(['resumeAfterUsageLimits', 'memory', 'search', 'changeReview', 'undo', 'messageActions', 'autoTitles', 'autoRetry', 'sessionAwareness'])
 export const DEFAULT_EXPERIMENTS = Object.fromEntries(EXPERIMENTS.map(({ name }) => [name, ON_BY_DEFAULT.has(name)])) as Experiments
 
 export function filesUnderReply(session: Session, message: JsonRecord): JsonRecord[] {

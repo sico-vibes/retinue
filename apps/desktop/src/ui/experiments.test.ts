@@ -8,7 +8,7 @@ describe('experimental feature rules', () => {
     expect(count).toBeGreaterThanOrEqual(11)
     expect(new Set(EXPERIMENTS.map((e) => e.name)).size).toBe(count)
     // Phase 1: these are on unless the owner turned them off; the rest stay opt-in.
-    const on = ['autoRetry', 'autoTitles', 'changeReview', 'memory', 'messageActions', 'resumeAfterUsageLimits', 'search', 'undo']
+    const on = ['autoRetry', 'autoTitles', 'changeReview', 'memory', 'messageActions', 'resumeAfterUsageLimits', 'search', 'sessionAwareness', 'undo']
     expect(Object.entries(DEFAULT_EXPERIMENTS).filter(([, value]) => value).map(([key]) => key).sort()).toEqual(on)
     expect(DEFAULT_EXPERIMENTS.resumeAfterUsageLimits).toBe(true)
   })

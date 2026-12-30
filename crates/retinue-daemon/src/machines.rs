@@ -389,7 +389,9 @@ pub(crate) fn sessions_from(agents: &Value, sessions: &Value) -> Vec<Value> {
                         "title": session["title"],
                         "agentId": agent_id,
                         "agentName": agent_id.and_then(|id| names.get(id).cloned()),
+                        "projectId": session["projectId"],
                         "projectName": session["projectName"],
+                        "repoIdentity": Value::Null,
                         "state": session["state"],
                         "updatedAt": session["updatedAt"],
                         "archived": session["archived"].as_bool().unwrap_or(false),
@@ -405,6 +407,60 @@ pub(crate) fn sessions_from(agents: &Value, sessions: &Value) -> Vec<Value> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Fills each far conversation row's `repoIdentity` from the far project list,
+/// so an employee's same-repository scope can be checked without a network
+/// call. A project with no folder or no `origin` has none.
+fn attach_repo_identities(rows: &mut [Value], projects: &Value) {
+    let mut by_id: HashMap<String, String> = HashMap::new();
+    let mut by_name: HashMap<String, String> = HashMap::new();
+    for project in projects["projects"].as_array().into_iter().flatten() {
+        let Some(identity) = project["repoIdentity"].as_str().filter(|identity| !identity.trim().is_empty()) else { continue };
+        if let Some(id) = project["id"].as_str() { by_id.insert(id.to_owned(), identity.to_owned()); }
+        if let Some(name) = project["name"].as_str() { by_name.insert(name.to_owned(), identity.to_owned()); }
+    }
+    for row in rows {
+        let identity = row["projectId"].as_str().and_then(|id| by_id.get(id)).or_else(|| row["projectName"].as_str().and_then(|name| by_name.get(name)));
+        if let Some(identity) = identity { row["repoIdentity"] = json!(identity); }
+    }
+}
+
+/// The macOS/Windows/Linux word for a far machine's OS family.
+pub(crate) fn system_label(kind: Option<&str>) -> Option<String> {
+    kind.map(|kind| match kind {
+        "windows" => "Windows".to_owned(),
+        "linux" => "Linux".to_owned(),
+        "macos" => "macOS".to_owned(),
+        other => other.to_owned(),
+    })
+}
+
+/// The last known conversation rows of one linked computer, from memory only.
+pub(crate) fn snapshot_sessions(st: &AppState, machine_id: &str) -> Vec<Value> {
+    st.machines.snapshots.lock().unwrap().get(machine_id).map(|snapshot| snapshot.sessions.clone()).unwrap_or_default()
+}
+
+/// One last known conversation row on a linked computer, if the snapshot holds it.
+pub(crate) fn snapshot_session(st: &AppState, machine_id: &str, session_id: &str) -> Option<Value> {
+    snapshot_sessions(st, machine_id).into_iter().find(|row| row["id"].as_str() == Some(session_id))
+}
+
+/// Test only: put a last-known snapshot in memory without a network read.
+#[cfg(test)]
+pub(crate) fn seed_snapshot_for_test(st: &AppState, id: &str, kind: Option<&str>, sessions: Vec<Value>) {
+    st.machines.snapshots.lock().unwrap().insert(
+        id.to_owned(),
+        Snapshot { version: Some("0.1.0".to_owned()), kind: kind.map(str::to_owned), bots: Vec::new(), sessions, detail: None },
+    );
+}
+
+/// A linked computer's OS family and last known conversation rows.
+pub(crate) fn snapshot_system_and_sessions(st: &AppState, machine_id: &str) -> (Option<String>, Vec<Value>) {
+    match st.machines.snapshots.lock().unwrap().get(machine_id) {
+        Some(snapshot) => (system_label(snapshot.kind.as_deref()), snapshot.sessions.clone()),
+        None => (None, Vec::new()),
+    }
 }
 
 /// `machine.sessions`: the rows the 20-second read already holds, for one link
@@ -462,34 +518,38 @@ async fn refresh_one_locked(st: &AppState, id: &str) -> Option<Value> {
             client::rpc_with_timeout(st, id, "machine.info", json!({}), timeout),
             client::rpc_with_timeout(st, id, "agent.list", json!({}), timeout),
             client::rpc_with_timeout(st, id, "session.list", json!({}), timeout),
+            client::rpc_with_timeout(st, id, "project.list", json!({}), timeout),
             client::device_tier(st, id, timeout),
         )
     })
     .await;
     // The device's own tier is read with the rest; a failed read keeps the stored one.
     let (read, tier) = match read {
-        Ok((info, agents, sessions, tier)) => (Ok((info, agents, sessions)), tier.ok()),
+        Ok((info, agents, sessions, projects, tier)) => (Ok((info, agents, sessions, projects)), tier.ok()),
         Err(elapsed) => (Err(elapsed), None),
     };
     // The link may have been removed while the calls were in flight.
     st.db.machine_link_get(id).ok().flatten()?;
     let mut previous = st.machines.snapshots.lock().unwrap().get(id).cloned().unwrap_or_default();
     let (state, snapshot) = match read {
-        Ok((Ok(info), Ok(agents), Ok(sessions))) if info["machineId"].as_str() == Some(id) => {
+        Ok((Ok(info), Ok(agents), Ok(sessions), projects)) if info["machineId"].as_str() == Some(id) => {
+            let mut rows = sessions_from(&agents, &sessions);
+            // An older machine with no `project.list` still lists its conversations; only the same-repository scope is empty.
+            if let Ok(projects) = projects { attach_repo_identities(&mut rows, &projects); }
             let seen = Snapshot {
                 version: info["version"].as_str().map(str::to_string),
                 kind: info["platform"].as_str().map(str::to_string),
                 bots: bots_from(&agents, &sessions),
-                sessions: sessions_from(&agents, &sessions),
+                sessions: rows,
                 detail: None,
             };
             ("online", seen)
         }
-        Ok((Ok(info), Ok(_), Ok(_))) if info["machineId"].as_str() != Some(id) => {
+        Ok((Ok(info), Ok(_), Ok(_), _)) if info["machineId"].as_str() != Some(id) => {
             previous.detail = Some(format!("The address for {name} now belongs to a different machine."));
             ("offline", previous)
         }
-        Ok((a, b, c)) if [&a, &b, &c].iter().any(|result| matches!(result, Err(ClientError::Revoked))) => {
+        Ok((a, b, c, _)) if [&a, &b, &c].iter().any(|result| matches!(result, Err(ClientError::Revoked))) => {
             previous.detail = Some(format!("{name} removed this computer's pairing. Pair it again."));
             ("revoked", previous)
         }
@@ -531,6 +591,12 @@ pub(crate) async fn refresh_all(st: &AppState) {
     // nobody but itself.
     let reads = ids.iter().map(|id| refresh_one(st, id));
     futures_util::future::join_all(reads).await;
+}
+
+/// Asks the link-reading loop to read every link now (the machine woke, or
+/// its addresses changed).
+pub(crate) fn wake_loop(st: &AppState) {
+    st.machines.wake.notify_one();
 }
 
 /// Starts the background loop when there is a link and none is running. The
@@ -1108,6 +1174,23 @@ pub async fn rpc(st: &AppState, method: &str, p: &Value) -> Result<Value, Dispat
             let machine = id_param(p, "machineId")?;
             let session = id_param(p, "sessionId")?;
             read_through(st, machine, "session.get", json!({"sessionId": session})).await.map(|session| json!({"session": session}))
+        }
+        // 29 December 2026 (lane C): the compact reader on the other machine.
+        // An older Retinue there answers that it does not know the method; the
+        // sentence says only that computer needs an update.
+        "machine.read" => {
+            let machine = id_param(p, "machineId")?;
+            let link = link_or_missing(st, machine)?;
+            require_online(&link)?;
+            require_tier(p, &link, "viewer", "Reading a conversation")?;
+            client::rpc(st, machine, "session.read", far_params(p)).await.map_err(|error| match error {
+                ClientError::Remote { code, message } if code == "not_found" && message.to_ascii_lowercase().contains("unknown") => derr(
+                    "provider_unavailable",
+                    &format!("{} needs a Retinue update before its conversations can be read this way.", link_name(&link)),
+                    StatusCode::BAD_GATEWAY,
+                ),
+                other => failure(st, machine, other),
+            })
         }
         // Starting and steering work on the other machine: thin pass-throughs to its gateway.
         "machine.start" => {

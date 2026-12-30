@@ -43,6 +43,109 @@
    },
    "returns": "The conversation with its messages, turns and tools; the read_conversation tool gives a bounded page instead."
   },
+  "session.read": {
+   "source": [
+    "session_reader.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "sessionId": {
+      "type": "string",
+      "description": "The conversation."
+     },
+     "view": {
+      "type": "string",
+      "enum": [
+       "answers",
+       "outline",
+       "turn",
+       "full"
+      ],
+      "description": "answers (default), outline, turn or full."
+     },
+     "turnId": {
+      "type": "string",
+      "description": "With view turn."
+     },
+     "find": {
+      "type": "string",
+      "description": "Words to find; returns short extracts and turn ids."
+     },
+     "cursor": {
+      "type": "string",
+      "description": "nextCursor from the last reply, for older turns."
+     },
+     "maxTokens": {
+      "type": "integer",
+      "description": "Cap; default 2000 (about 8 KB), at most 12000."
+     }
+    },
+    "required": [
+     "sessionId"
+    ]
+   },
+   "example": {
+    "sessionId": "<id>",
+    "view": "outline"
+   },
+   "returns": "A bounded page: turns or items, with approxTokens, truncated, nextCursor and totalTurns."
+  },
+  "machine.read": {
+   "source": [
+    "machines.rs",
+    "session_reader.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "machineId": {
+      "type": "string",
+      "description": "A linked computer from machine.list."
+     },
+     "sessionId": {
+      "type": "string",
+      "description": "The conversation on that computer."
+     },
+     "view": {
+      "type": "string",
+      "enum": [
+       "answers",
+       "outline",
+       "turn",
+       "full"
+      ],
+      "description": "answers (default), outline, turn or full."
+     },
+     "turnId": {
+      "type": "string",
+      "description": "With view turn."
+     },
+     "find": {
+      "type": "string",
+      "description": "Words to find."
+     },
+     "cursor": {
+      "type": "string",
+      "description": "nextCursor from the last reply."
+     },
+     "maxTokens": {
+      "type": "integer",
+      "description": "Cap; default 2000 (about 8 KB)."
+     }
+    },
+    "required": [
+     "machineId",
+     "sessionId"
+    ]
+   },
+   "example": {
+    "machineId": "<id>",
+    "sessionId": "<id>",
+    "view": "outline"
+   },
+   "returns": "The far computer's compact reader reply, redacted there."
+  },
   "session.rename": {
    "source": [
     "router.rs"

@@ -24,8 +24,9 @@ This file is the map. `tools.md` lists every tool, what it does and who may call
 
 ## Conversations and ids
 
-- A conversation's id is what you pass as `conversation` to `message_blob` to continue a side conversation you started, and what the CEO passes to `read_conversation` and `open_conversation`.
-- `list_conversations` shows your side conversations (id, topic, peer, latest reply). The CEO's version lists every conversation, filtered by bot or project.
+- A conversation's id is what you pass as `conversation` to `message_blob` to continue a side conversation you started, and what you pass to `read_conversation` (and the CEO to `open_conversation`).
+- `list_conversations` shows small rows for the conversations you may read: your own, side conversations you are part of, and your projects' conversations. The CEO sees every conversation. `list_computers` shows the other linked computers, and `list_conversations`/`read_conversation` take `computer` for one of them (others only for a project that is the same repository).
+- To read a conversation without filling your context: start with `read_conversation` view `outline` (one line a turn), then `view: "turn"` with its `turnId` for the one turn you need (its text and step titles), or `find` to search. `answers` is the default (owner messages and final answers, steps as one count line). Never read `full` first. Every reply says `approxTokens`, `truncated` and `nextCursor`; pass `nextCursor` back as `cursor` for older turns.
 - Messaging is not consequential: `message_blob` is delivered at once, with no approval card. It starts a turn unless the peer is mid-turn or every slot is busy; then it queues and starts when it can.
 - A reply arrives later in this conversation as a message starting with `[Reply from <name>]`. After sending, say who you asked and end your turn. Never wait, sleep or poll.
 - A `#Name` in the owner's message is a project, matched by its name or by a tag only one project carries. Pass `project` on `message_blob` when you know it; without it the work opens in the project of this conversation.

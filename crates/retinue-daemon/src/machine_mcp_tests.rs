@@ -278,7 +278,9 @@ async fn a_far_conversation_reads_with_its_work_log_and_the_device_that_started_
         .upsert_tool("s-live", "t-1", "shell", "Ran npm test", "completed", &json!({"input": {"command": "npm test"}, "output": "ok 3 tests"}))
         .unwrap();
 
-    let (error, read) = mcp(&me, "read_machine_conversation", json!({"machineId": host_id(&other), "sessionId": "s-live"})).await;
+    // 29 December 2026 (lane C): the compact reader is the default; `full` keeps
+    // the work log (title, command, output) for a machine link.
+    let (error, read) = mcp(&me, "read_machine_conversation", json!({"machineId": host_id(&other), "sessionId": "s-live", "view": "full"})).await;
     assert!(!error, "{read}");
     assert_eq!(read["machineId"], json!(host_id(&other)));
     assert_eq!(read["sessionId"], "s-live");
@@ -293,6 +295,16 @@ async fn a_far_conversation_reads_with_its_work_log_and_the_device_that_started_
     assert_eq!(tool["title"], "Ran npm test");
     assert_eq!(tool["command"], "npm test");
     assert_eq!(tool["output"], "ok 3 tests");
+    // The default is compact: the answers view carries the same title and state.
+    let (error, compact) = mcp(&me, "read_machine_conversation", json!({"machineId": host_id(&other), "sessionId": "s-live"})).await;
+    assert!(!error, "{compact}");
+    assert_eq!(compact["view"], "answers");
+    assert_eq!(compact["title"], "First light");
+    assert!(compact["approxTokens"].as_u64().is_some() && compact["totalTurns"].as_u64().is_some(), "{compact}");
+    // The old item page with `detail` still works through the gateway.
+    let (error, legacy) = mcp(&me, "read_machine_conversation", json!({"machineId": host_id(&other), "sessionId": "s-live", "detail": "full"})).await;
+    assert!(!error, "{legacy}");
+    assert_eq!(legacy["messages"].as_array().unwrap().iter().filter(|item| item["kind"] == "tool").count(), 1, "{legacy}");
 
     // A conversation this computer started carries the three-key mark on its row, so the list says
     // where it came from without a far read per conversation.

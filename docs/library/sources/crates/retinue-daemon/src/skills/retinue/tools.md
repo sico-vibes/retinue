@@ -7,7 +7,9 @@ Every tool here is a Retinue tool, reached over the MCP bridge that this convers
 | Tool | What it does |
 |---|---|
 | `list_blobs` | The team: each bot's name, role, what it is for, tags, project, provider and whether it is busy. The CEO's version filters by project, role, tag or `freeOnly` and adds ids. |
-| `list_conversations` | Your side conversations, newest first: id, topic, peer, size and latest reply. The CEO's version lists every conversation, with optional bot and project filters. |
+| `list_conversations` | Conversations you may read (your own, your side conversations, and your projects'): id, title, employee, project, state, doing now, last activity, and the computer when it is not this one. At most 20 rows, 4 KB. Optional `blob`, `project`, `computer`. The CEO sees every conversation. |
+| `read_conversation` | Read one conversation compactly, read-only. Views: `outline` (one line a turn), then `turn` with its `turnId` for one turn's full text and step titles. `answers` is the default (owner messages and each turn's final answer, steps folded into one count line); `full` is the old item page. `find` returns short extracts with turn ids; `cursor` pages older turns; `maxTokens` caps the reply (default 2000, about 8 KB). Start with `outline`, then one `turn`; never read `full` first. `computer` reads a linked computer (the CEO any, others only the same repository). |
+| `list_computers` | The other computers linked to this one, while one is linked: name, online or last seen, system, and how many conversations run there and for whom. No address, token, fingerprint or path. |
 | `message_blob` | Send one teammate a message in a private side conversation. Sent at once, no approval. Arguments: `blob` (name), `message`, optional `doneGoal`, `topic` (new conversation, 3 to 6 words), `conversation` (id to continue), `project`. Returns at once; the reply arrives later as `[Reply from <name>]`. |
 | `schedule_task` | Propose a scheduled run for this bot: `name`, `prompt`, `when` (`{"kind":"once","at":"<RFC3339>"}` or `{"kind":"cron","cron":"m h dom mon dow","timezone":"Area/City"}`). Created disabled; the owner approves and enables it. |
 | `list_my_schedules` | This bot's scheduled runs, whether each is enabled, and when it next runs. |
@@ -32,7 +34,6 @@ Every tool here is a Retinue tool, reached over the MCP bridge that this convers
 | `list_projects` | Registered projects: folder, description and routing tags. No disk scanning. |
 | `read_blob` | One bot's identity, instructions, role, tags, look, model, effort, permission and lock. No environment values or credentials. |
 | `read_project` | One project's folder, description and tags. |
-| `read_conversation` | A conversation's status and its last 30 messages, each clipped to 4,000 characters. Takes an id. |
 | `get_conversation_permission` | A bot's permission and any conversation pin. Permissions belong to the bot. |
 | `project_status` | A project's bots with their latest conversation, state and last activity. |
 | `list_presets` | The preset employees you can hire: id, nickname, role, department, tags, description, and whether each is already hired. |
@@ -62,6 +63,7 @@ Every tool here is a Retinue tool, reached over the MCP bridge that this convers
 
 ## What no bot has
 
-- Sending a message to another machine's bot, or reaching another machine's conversations.
+- Reading a conversation outside its own, its side conversations, or its projects; on a linked computer, outside the same repository (the CEO reads everything here). The refusal never reveals a title.
+- Reading raw tool output through the compact reader: steps carry titles only, and a step whose output was removed says "output removed".
 - Changing settings, runtimes, the owner's profile settings or the capability.
 - Posting, merging or pushing anything on the owner's behalf.

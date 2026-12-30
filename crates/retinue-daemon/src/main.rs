@@ -79,6 +79,8 @@ mod spent_accounts;
 // provider's own record, and a process left behind by a sleep is replaced.
 mod delivery;
 mod sleep_watch;
+// 29 December 2026 (lane C): one compact reader for conversations, everywhere.
+mod session_reader;
 mod experiments;
 // Lane 6 (11 November 2026): what the owner is looking at, and the snooze that
 // keeps a conversation quiet until it needs them.

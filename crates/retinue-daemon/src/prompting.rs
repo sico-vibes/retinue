@@ -873,6 +873,9 @@ pub(crate) async fn run_turn(state: AppState, driver: TurnDriver) {
         // 11 December 2026: a previous turn that ended with a step still running
         // tells this one, once. The note is metadata (a turn id and safe titles).
         let background_context = crate::background_work::for_prompt(st, &sid);
+        // 29 December 2026 (lane C): the short awareness note, only on the first
+        // turn of a conversation and later only when it changed.
+        let awareness_context = if crate::turn_now::is_bare_slash_command(&text) { String::new() } else { crate::session_reader::awareness_for_prompt(st, &sid) };
         // The Manager's profile and playbook travel in their own per-turn block
         // (never inside `<retinue_team>`), so editing either never changes the
         // instruction hash. A model change instead delivers the one-off
@@ -903,7 +906,7 @@ pub(crate) async fn run_turn(state: AppState, driver: TurnDriver) {
         // sent before now looked like.
         if context_first {
             format!(
-                "{setup_failure}{handover}{recap}{manager}{memory}{recall}{skills}{plan}{background}{reference_context}{reply_context}{command}{annotation_block}{text}{now}",
+                "{setup_failure}{handover}{recap}{manager}{memory}{recall}{skills}{plan}{background}{awareness}{reference_context}{reply_context}{command}{annotation_block}{text}{now}",
                 handover = handover_context.as_deref().unwrap_or(""),
                 recap = recap_context.as_deref().unwrap_or(""),
                 manager = manager_context.as_deref().unwrap_or(""),
@@ -912,12 +915,13 @@ pub(crate) async fn run_turn(state: AppState, driver: TurnDriver) {
                 skills = skills_context.as_deref().unwrap_or(""),
                 plan = plan_context.as_deref().unwrap_or(""),
                 background = background_context,
+                awareness = awareness_context,
                 command = command_context,
                 now = now_context
             )
         } else {
             format!(
-                "{setup_failure}{annotation_block}{text}{handover}{recap}{manager}{memory}{recall}{skills}{plan}{background}{reference_context}{reply_context}{command}{now}",
+                "{setup_failure}{annotation_block}{text}{handover}{recap}{manager}{memory}{recall}{skills}{plan}{background}{awareness}{reference_context}{reply_context}{command}{now}",
                 handover = handover_context.as_deref().unwrap_or(""),
                 recap = recap_context.as_deref().unwrap_or(""),
                 manager = manager_context.as_deref().unwrap_or(""),
@@ -926,6 +930,7 @@ pub(crate) async fn run_turn(state: AppState, driver: TurnDriver) {
                 skills = skills_context.as_deref().unwrap_or(""),
                 plan = plan_context.as_deref().unwrap_or(""),
                 background = background_context,
+                awareness = awareness_context,
                 command = command_context,
                 now = now_context
             )

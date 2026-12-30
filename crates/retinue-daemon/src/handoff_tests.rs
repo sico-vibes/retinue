@@ -520,7 +520,7 @@ async fn the_package_has_no_paths_or_thinking_or_tool_output() {
     for message in package["messages"].as_array().unwrap() {
         let mut keys: Vec<&String> = message.as_object().unwrap().keys().collect();
         keys.sort();
-        assert_eq!(keys, ["content", "createdAt", "id", "role"]);
+        assert_eq!(keys, ["content", "createdAt", "id", "meta", "role"]);
     }
     // The bot is the backup's: no ids of runtimes, no project, keys but no values.
     let bot = &package["bot"];
@@ -974,4 +974,61 @@ async fn a_live_conversation_here_is_never_overwritten() {
     let job = m.take_over(Some(&m.project_id), true).await;
     assert_eq!(job["state"], "failed", "{job}");
     assert_eq!(m.taker.db.session_detail(&m.sid).unwrap()["title"], "Mine");
+}
+
+#[tokio::test]
+async fn a_take_over_carries_the_model_lock_and_safe_meta_and_drops_a_model_this_machine_lacks() {
+    // Offered model: kept, along with the safe message meta.
+    let m = moving("model-lock").await;
+    let runtime = m.taker.runtimes.read().await[0].clone();
+    crate::catalog::seed(
+        &m.taker,
+        &runtime,
+        json!({"runtimeId": "rt-test", "validated": true, "fallback": false, "provider": "codex", "models": [{"id": "gpt-5-luna", "displayName": "GPT 5", "supportedThinking": ["low", "high"], "defaultThinking": "low", "serviceTiers": [{"id": "priority", "name": "Priority"}], "defaultServiceTier": null, "hostDependent": false, "isDefault": true}]}),
+    );
+    m.giver.st.db.set_session_model_lock(&m.sid, &json!({"model": "gpt-5-luna", "thinking": "high", "serviceTier": "priority", "approvalMode": "auto"})).unwrap();
+    m.giver.st.db.append_message_with_data(&m.sid, "", "user", "From Ada: check the rows.", &json!({"meta": {"kind": "blob_reply", "fromName": "Ada", "fromAgentId": "secret-id", "path": "C:\\Users\\x"}})).unwrap();
+    let job = m.take_over(Some(&m.project_id), true).await;
+    assert_eq!(job["state"], "done", "{job}");
+    let row = m.taker.db.session_detail(&m.sid).unwrap();
+    assert_eq!(row["modelLock"]["model"], "gpt-5-luna", "{row}");
+    assert_eq!(row["modelLock"]["thinking"], "high");
+    assert_eq!(row["modelLock"]["serviceTier"], "priority", "the offered speed tier is restored on arrival: {}", row["modelLock"]);
+    assert!(!row["modelLock"].to_string().contains("approvalMode"), "no permission mode travels: {}", row["modelLock"]);
+    let carried = row["messages"].as_array().unwrap().iter().find(|m| m["content"] == "From Ada: check the rows.").expect("the reply message");
+    assert_eq!(carried["meta"]["kind"], "blob_reply");
+    assert_eq!(carried["meta"]["fromName"], "Ada");
+    let meta = carried["meta"].to_string();
+    assert!(!meta.contains("secret-id") && !meta.contains("Users"), "only the allow-list: {meta}");
+
+    // A model this machine does not offer is dropped on arrival.
+    let m2 = moving("model-lock-drop").await;
+    let runtime2 = m2.taker.runtimes.read().await[0].clone();
+    crate::catalog::seed(
+        &m2.taker,
+        &runtime2,
+        json!({"runtimeId": "rt-test", "validated": true, "fallback": false, "provider": "codex", "models": [{"id": "gpt-4-luna", "displayName": "GPT 4", "supportedThinking": ["low"], "defaultThinking": "low", "serviceTiers": [], "defaultServiceTier": null, "hostDependent": false, "isDefault": true}]}),
+    );
+    m2.giver.st.db.set_session_model_lock(&m2.sid, &json!({"model": "gpt-5-luna", "thinking": "high"})).unwrap();
+    let job = m2.take_over(Some(&m2.project_id), true).await;
+    assert_eq!(job["state"], "done", "{job}");
+    let row = m2.taker.db.session_detail(&m2.sid).unwrap();
+    assert!(row["modelLock"].is_null(), "the unoffered model lock is dropped: {}", row["modelLock"]);
+
+    // The model is offered, but this machine does not offer the speed tier:
+    // model and effort stay, the unoffered tier is dropped.
+    let m3 = moving("model-lock-tier-drop").await;
+    let runtime3 = m3.taker.runtimes.read().await[0].clone();
+    crate::catalog::seed(
+        &m3.taker,
+        &runtime3,
+        json!({"runtimeId": "rt-test", "validated": true, "fallback": false, "provider": "codex", "models": [{"id": "gpt-5-luna", "displayName": "GPT 5", "supportedThinking": ["low", "high"], "defaultThinking": "low", "serviceTiers": [], "defaultServiceTier": null, "hostDependent": false, "isDefault": true}]}),
+    );
+    m3.giver.st.db.set_session_model_lock(&m3.sid, &json!({"model": "gpt-5-luna", "thinking": "high", "serviceTier": "priority"})).unwrap();
+    let job = m3.take_over(Some(&m3.project_id), true).await;
+    assert_eq!(job["state"], "done", "{job}");
+    let row = m3.taker.db.session_detail(&m3.sid).unwrap();
+    assert_eq!(row["modelLock"]["model"], "gpt-5-luna", "{row}");
+    assert_eq!(row["modelLock"]["thinking"], "high");
+    assert!(row["modelLock"].get("serviceTier").is_none(), "an unoffered tier is not restored: {}", row["modelLock"]);
 }

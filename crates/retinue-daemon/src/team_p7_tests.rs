@@ -141,13 +141,32 @@ async fn p7_read_tools_are_manager_only_bounded_and_omit_secrets() {
     let project=st.db.project_create("Portal",Some(".")).unwrap().0;
     st.db.agent_update(&worker,&json!({"customEnv":{"LANG":"secret-value"}})).unwrap();
     st.db.append_message_with_data("p7-worker","","user","Hello",&json!({})).unwrap();
-    for (tool,args) in [("read_blob",json!({"blob":worker})),("read_project",json!({"project":project["id"]})),("read_conversation",json!({"conversation":"p7-worker"})),("get_conversation_permission",json!({"conversation":"p7-worker"}))] {
+    // 29 December 2026 (lane C): read_conversation is for every employee, in
+    // scope. The other reads stay the CEO's.
+    for (tool,args) in [("read_blob",json!({"blob":worker})),("read_project",json!({"project":project["id"]})),("get_conversation_permission",json!({"conversation":"p7-worker"}))] {
         let result=call(&st,"p7-boss",tool,args.clone()).await;
         assert_ne!(result["isError"],true,"{tool}: {result}");
         assert!(!result.to_string().contains("secret-value"));
         assert_eq!(call(&st,"p7-worker",tool,args).await["isError"],true);
         assert_eq!(call(&st,"p7-boss",tool,json!({})).await["isError"],true);
     }
+    for (reader, conversation) in [("p7-boss","p7-worker"),("p7-worker","p7-worker")] {
+        let result=call(&st,reader,"read_conversation",json!({"conversation":conversation})).await;
+        assert_ne!(result["isError"],true,"{reader}: {result}");
+        assert!(!result.to_string().contains("secret-value"));
+        assert_eq!(call(&st,reader,"read_conversation",json!({})).await["isError"],true);
+    }
+    // Outside its scope: a plain refusal that never reveals the title.
+    st.db.create_session_for_agent("p7-other","p7-rt","codex",".","Secret plan of another project",Some(&worker)).unwrap();
+    st.db.set_session_link("p7-other",&json!({"kind":"main"})).unwrap();
+    let private=st.db.agent_create(&json!({"name":"Other","runtimeId":"p7-rt"})).unwrap().0;
+    st.db.create_session_for_agent("p7-private","p7-rt","codex","D:/elsewhere/TopSecretProject","TopSecret title",Some(private["id"].as_str().unwrap())).unwrap();
+    let refused=call(&st,"p7-worker","read_conversation",json!({"conversation":"p7-private"})).await;
+    assert_eq!(refused["isError"],true,"{refused}");
+    assert!(!refused.to_string().contains("TopSecret"),"the title never leaks: {refused}");
+    let listed=call(&st,"p7-worker","list_conversations",json!({})).await;
+    assert_ne!(listed["isError"],true,"{listed}");
+    assert!(!listed.to_string().contains("TopSecret"),"the listing never shows an out-of-scope conversation: {listed}");
     let list=call(&st,"p7-boss","list_conversations",json!({"blob":worker})).await;
     assert!(list.to_string().contains("p7-worker"));
 }
@@ -308,11 +327,27 @@ async fn p7_concurrent_approvals_execute_once_and_edited_bypass_is_refused() {
 async fn p7_read_conversation_enforces_message_and_character_bounds() {
     let (st,_,_)=fixture().await;
     for _ in 0..35 {st.db.append_message_with_data("p7-worker","","user",&"x".repeat(5000),&json!({})).unwrap();}
+    // 29 December 2026 (lane C): the default read is compact (under 8 KB), says
+    // it was cut and how to read on; `full` keeps the item page, still bounded.
     let result=call(&st,"p7-boss","read_conversation",json!({"conversation":"p7-worker"})).await;
     let out: Value=serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(out["messages"].as_array().unwrap().len(),30);
-    assert_eq!(out["earlierMessagesOmitted"],5);
-    assert!(out["messages"].as_array().unwrap().iter().all(|m| m["content"].as_str().unwrap().len()==4000));
+    assert_eq!(out["view"], "answers");
+    let bytes = serde_json::to_vec(&out).unwrap().len();
+    assert!(bytes <= 8192, "the default read is bounded to 8 KB: {bytes}");
+    assert_eq!(out["truncated"], true);
+    assert!(out["approxTokens"].as_u64().is_some() && out["totalTurns"] == 35, "35 turnless owner messages make 35 synthetic history turns: {out}");
+    let text = serde_json::to_string(&out).unwrap();
+    assert!(text.contains("Cut to fit") || out["cut"] == true || out["nextCursor"].is_string(), "a cut or more pages says so: {out}");
+    assert!(out["nextCursor"].as_str().is_some_and(|cursor| cursor.starts_with("history:")), "the cursor names the next synthetic history turn: {out}");
+    // The `full` view keeps the old item shape and its cursor, capped by maxTokens.
+    // (A conversation with no turn rows is read as one synthetic turn; a person's
+    // long messages are still cut on a character boundary.)
+    let full=call(&st,"p7-boss","read_conversation",json!({"conversation":"p7-worker","view":"full","maxTokens":12000})).await;
+    assert_ne!(full["isError"], true, "{full}");
+    let page: Value=serde_json::from_str(full["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(page["view"], "full");
+    assert!(page["messages"].is_array() && page["truncated"] == true, "{page}");
+    assert!(page["approxTokens"].as_u64().is_some(), "{page}");
 }
 
 #[tokio::test]
@@ -410,9 +445,8 @@ async fn p7_permission_proposal_refuses_bypass() {
     assert!(st.db.proposals_pending().unwrap().is_empty());
 }
 
-// P7 audit F2/F7: the Manager's listing keeps who started it, the topic, the
-// peer and the latest reply, newest first, and filters by project across case
-// and slash differences.
+// P7 audit F2/F7 (updated 29 December 2026, lane C): one small row for every
+// employee, newest first, carrying the employee and the project, never a path.
 #[tokio::test]
 async fn p7_manager_conversations_carry_origin_topic_peer_and_reply() {
     let (st,boss,worker)=fixture().await;
@@ -421,20 +455,22 @@ async fn p7_manager_conversations_carry_origin_topic_peer_and_reply() {
     let result=call(&st,"p7-boss","list_conversations",json!({"blob":worker})).await;
     let out: Value=serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
     let row=out["conversations"].as_array().unwrap().iter().find(|row|row["id"]=="p7-worker").unwrap();
-    assert_eq!(row["startedByYou"],true);
-    assert_eq!(row["topic"],"Check the build");
-    assert_eq!(row["peerName"],"Scout");
-    assert_eq!(row["agentName"],"Scout");
-    assert!(row["latestReply"].as_str().unwrap().contains("Build is green"));
-    // An ordinary bot still reads the prose listing that says who started it.
-    assert!(call(&st,"p7-worker","list_conversations",json!({})).await["content"][0]["text"].as_str().unwrap().contains("started it"));
+    assert_eq!(row["employee"],"Scout");
+    assert_eq!(row["project"],"Casual");
+    assert!(row["state"].is_string() && row["lastActivity"].is_string(), "{row}");
+    assert!(row.get("projectPath").is_none(), "no path on a row: {row}");
+    // An ordinary bot's listing is the same small rows, scoped to its own.
+    let own=call(&st,"p7-worker","list_conversations",json!({})).await;
+    let out: Value=serde_json::from_str(own["content"][0]["text"].as_str().unwrap()).unwrap();
+    let ids: Vec<&str>=out["conversations"].as_array().unwrap().iter().filter_map(|row|row["id"].as_str()).collect();
+    assert!(ids.contains(&"p7-worker") && !ids.contains(&"p7-boss"), "own only: {ids:?}");
 }
 
 #[tokio::test]
 async fn p7_manager_conversations_are_newest_first_and_match_project_paths() {
     let (st,_,worker)=fixture().await;
-    // The listing follows session_list (newest first) and is capped at 100.
-    for n in 0..105 {
+    // The listing follows session_list (newest first) and is capped at 20 rows, 4 KB.
+    for n in 0..25 {
         let sid=format!("p7-many-{n:03}");
         st.db.create_session_for_agent(&sid,"p7-rt","codex",".","Many",Some(&worker)).unwrap();
         // A rename rewrites updated_at with a millisecond stamp, so the order is
@@ -443,12 +479,14 @@ async fn p7_manager_conversations_are_newest_first_and_match_project_paths() {
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
     let listed=call(&st,"p7-boss","list_conversations",json!({"blob":worker})).await;
-    let out: Value=serde_json::from_str(listed["content"][0]["text"].as_str().unwrap()).unwrap();
+    let text=listed["content"][0]["text"].as_str().unwrap();
+    assert!(text.len() <= 4_096, "the listing fits 4 KB: {}", text.len());
+    let out: Value=serde_json::from_str(text).unwrap();
     let ids: Vec<String>=out["conversations"].as_array().unwrap().iter().filter_map(|row|row["id"].as_str().map(str::to_owned)).collect();
-    assert_eq!(ids.len(),100,"the listing is capped at 100");
-    assert!(ids.contains(&"p7-many-104".to_owned()),"the newest row is present: {ids:?}");
+    assert_eq!(ids.len(),20,"the listing is capped at 20");
+    assert!(ids.contains(&"p7-many-024".to_owned()),"the newest row is present: {ids:?}");
     assert!(!ids.contains(&"p7-many-000".to_owned()),"rows past the cap are dropped");
-    assert!(ids.iter().position(|id|id=="p7-many-104").unwrap()<ids.iter().position(|id|id=="p7-many-005").unwrap(),"newest first: {ids:?}");
+    assert!(ids.iter().position(|id|id=="p7-many-024").unwrap()<ids.iter().position(|id|id=="p7-many-005").unwrap(),"newest first: {ids:?}");
     // The project filter compares folders across case and slash differences.
     let project=st.db.project_create("CaseProj",Some("C:/Temp/CaseProj")).unwrap().0;
     st.db.create_session_for_agent("p7-case","p7-rt","codex","c:\\temp\\caseproj\\","Case",Some(&worker)).unwrap();
