@@ -393,7 +393,7 @@ pub(crate) async fn create(st: &AppState, p: &Value) -> Result<Value, DispatchEr
         }
     }
     if let Some(opened) = url.as_str() {
-        crate::team::note(st, session_id, &format!("Opened a pull request: {opened}"), json!({"kind": "pull_request", "url": opened, "title": title})).await;
+        crate::team::note(st, session_id, "Opened a pull request.", json!({"kind": "pull_request", "url": opened, "title": title})).await;
     }
     Ok(json!({"steps": steps, "url": url}))
 }
@@ -831,7 +831,8 @@ mod tests {
         let detail = f.st.db.session_detail("review").unwrap();
         let notices: Vec<&Value> = detail["messages"].as_array().unwrap().iter().filter(|m| m["role"] == "notice" && m["meta"]["kind"] == "pull_request").collect();
         assert_eq!(notices.len(), 1);
-        assert_eq!(notices[0]["content"], format!("Opened a pull request: {url}"));
+        assert_eq!(notices[0]["content"], "Opened a pull request.");
+        assert_eq!(notices[0]["meta"]["url"], url);
         assert_eq!(notices[0]["meta"]["url"], url);
         assert_eq!(notices[0]["meta"]["title"], "Notice title");
     }

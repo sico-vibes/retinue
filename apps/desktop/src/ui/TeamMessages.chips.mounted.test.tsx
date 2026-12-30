@@ -72,6 +72,14 @@ describe('usage limit handoff', () => {
     expect(view.querySelector('button')).toBeNull()
   })
 
+  it('says a coming reset will come, and never gives a guess as the reset', () => {
+    const soon = new Date(Date.now() + 3_600_000).toISOString()
+    const view = mount(<UsageLimitNotice text="Codex reached its usage limit." resetAt={soon} />)
+    expect(view.textContent).toMatch(/^Usage limit reached\. It resets at .+\.$/)
+    act(() => root!.render(<UsageLimitNotice text="Codex reached its usage limit." resetAt={soon} guessed />))
+    expect(view.textContent).toBe('Codex reached its usage limit.')
+  })
+
   it('counts background steps without the command an older daemon wrote for the agent', () => {
     const old = 'This turn ended while 14 steps were still running: Edited files and 13 more. Call `continue_when_done` with this conversation\'s id.'
     expect(backgroundWorkText({ kind: 'background_work' }, old)).toBe('14 steps were still running when this turn ended.')

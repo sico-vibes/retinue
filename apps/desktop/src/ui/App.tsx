@@ -1687,7 +1687,7 @@ export function App() {
         } else {
           // A bare notification (the preview's refresh) still updates the bars.
           void rpc<{ quotas?: Record<string, unknown>[] }>('quota.list').then((result) => {
-            if (result?.quotas) setSnapshot((current) => current ? { ...current, quotas: result.quotas ?? [] } : current)
+            if (Array.isArray(result?.quotas)) setSnapshot((current) => current ? { ...current, quotas: mergeQuotas(current.quotas, result.quotas!) } : current)
           }).catch(() => undefined)
         }
       }
@@ -1751,7 +1751,7 @@ export function App() {
     if (!inDesktop || companion || connection !== 'connected') return
     let current = true
     void rpc<{ quotas?: Record<string, unknown>[] }>('quota.list').then((result) => {
-      if (current) setSnapshot((snapshot) => snapshot ? { ...snapshot, quotas: result.quotas ?? [] } : snapshot)
+      if (current && Array.isArray(result?.quotas)) setSnapshot((snapshot) => snapshot ? { ...snapshot, quotas: mergeQuotas(snapshot.quotas, result.quotas!) } : snapshot)
     }).catch(() => undefined)
     void rpc<{ tasks?: (BackgroundWork & { sessionId: string })[] }>('session.background.list').then((result) => {
       const background: Record<string, BackgroundWork[]> = {}
@@ -2702,7 +2702,7 @@ export function App() {
     if (role === 'user' && meta?.kind === 'empty_turn_continuation') {
       return <div key={key} className="team-chip-row"><span className="team-notice"><RotateCw size={11} aria-hidden="true" />Asked it to continue once</span></div>
     }
-    if (role === 'notice' && meta?.kind === 'usage_limit') return <UsageLimitNotice key={key} id={`conversation-message-${encodeURIComponent(key)}`} text={text} resetAt={(message.meta as { resetAt?: unknown }).resetAt} />
+    if (role === 'notice' && meta?.kind === 'usage_limit') return <UsageLimitNotice key={key} id={`conversation-message-${encodeURIComponent(key)}`} text={text} resetAt={(message.meta as { resetAt?: unknown }).resetAt} guessed={(message.meta as { guessed?: unknown }).guessed} />
     if (role === 'notice' && meta?.kind === 'background_work') return <div key={key} className="team-chip-row"><span className="team-notice">{backgroundWorkText(message.meta, text)}</span></div>
     if (role === 'notice' && meta?.kind === 'context_reset') {
       return <ContextResetDivider key={key} id={`conversation-message-${encodeURIComponent(key)}`} text={text} lost={(message.meta as { contextLost?: unknown }).contextLost === true} />
@@ -4722,10 +4722,33 @@ function focusSidebarBlob() {
   window.setTimeout(() => document.querySelector<HTMLElement>('.bot-row[aria-current="true"]')?.focus(), 0)
 }
 
-/** A fresh snapshot has no queues and no background work; keep what the daemon already told us about. */
+/** A fresh snapshot has no queues and no background work; keep what the daemon already told us about, and never lose the last quota readings to a snapshot that carries none. */
 function carryQueues(next: Snapshot, previous: Snapshot | null | undefined): Snapshot {
   if (!previous) return next
-  return { ...next, ...(previous.queues ? { queues: { ...previous.queues, ...next.queues } } : {}), ...(previous.background && !next.background ? { background: previous.background } : {}) }
+  const quotas = next.quotas?.length ? next.quotas : previous.quotas?.length ? previous.quotas : next.quotas
+  return {
+    ...next,
+    ...(previous.queues ? { queues: { ...previous.queues, ...next.queues } } : {}),
+    ...(previous.background && !next.background ? { background: previous.background } : {}),
+    ...(quotas && quotas !== next.quotas ? { quotas } : {}),
+  }
+}
+
+/** Merge quota rows by provider and account, keeping the newer reading when both name the same one. */
+function mergeQuotas(current: Record<string, unknown>[] | undefined, incoming: Record<string, unknown>[]): Record<string, unknown>[] {
+  if (!incoming.length) return current?.length ? current : incoming
+  const key = (row: Record<string, unknown>) => `${String(row.provider ?? '')}:${String(row.accountId ?? '')}`
+  const stamp = (row: Record<string, unknown>) => {
+    const raw = row.lastAttemptAt ?? row.fetchedAt
+    return typeof raw === 'string' ? Date.parse(raw) || 0 : 0
+  }
+  const rows = new Map<string, Record<string, unknown>>()
+  for (const row of current ?? []) rows.set(key(row), row)
+  for (const row of incoming) {
+    const existing = rows.get(key(row))
+    if (!existing || stamp(row) >= stamp(existing)) rows.set(key(row), row)
+  }
+  return [...rows.values()]
 }
 
 /**

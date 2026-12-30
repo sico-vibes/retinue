@@ -424,10 +424,12 @@ export interface Session extends JsonRecord {
   interrupted?: boolean
   /** When its usage limit resets, while it is waiting for one. */
   limitedUntil?: string | null
-  /** Whether this conversation continues on its own when its usage limit resets. Present only when the daemon keeps it per conversation. */
-  limitAutoResume?: boolean
-  /** The provider did not say when: `limitedUntil` is when Retinue looks again. */
+  /** Whether `limitedUntil` is only a guessed look-again: no source (provider, sentence or usage reading) named it. */
   limitGuessed?: boolean
+  /** Effective: whether this conversation continues on its own when its usage limit resets (the owner's choice, or the global setting). */
+  limitAutoResume?: boolean
+  /** The owner's own choice: null follows the global setting; true or false sticks across episodes, restarts and the end of a limit. */
+  limitAutoResumeChoice?: boolean | null
   /** The owner asked this limited conversation to stay quiet until woken. */
   limitSnoozed?: boolean
   /** Snoozed until it needs the owner: no alerts for progress; an approval, a question or a failure wakes it. Present only while set. */
@@ -583,7 +585,10 @@ export function applyEvent(snapshot: Snapshot, event: DaemonEvent): Snapshot {
     const provider = typeof payload.provider === 'string' ? payload.provider : undefined
     const quota = payload.quota && typeof payload.quota === 'object' ? payload.quota as JsonRecord : undefined
     if (!provider || !quota) return { ...snapshot, sequence }
-    const row = quota.snapshot && typeof quota.snapshot === 'object'
+    // A daemon row always names its snapshot slot (null on a failed read or read off);
+    // a bare snapshot from an older sender has none and is wrapped as a fresh row.
+    const stored = Object.prototype.hasOwnProperty.call(quota, 'snapshot') || Object.prototype.hasOwnProperty.call(quota, 'lastError')
+    const row = stored
       ? { ...quota, provider }
       : { provider, runtimeId: quota.runtimeId, snapshot: quota, fetchedAt: quota.fetchedAt, lastAttemptAt: quota.fetchedAt, failureCount: 0, retryAfter: null, lastError: null }
     // One event per account: another account of the same coding agent keeps its own row.

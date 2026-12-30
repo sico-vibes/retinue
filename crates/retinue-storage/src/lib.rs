@@ -29,6 +29,7 @@ mod computer_link; // The linked VPS computer (Harbor): address, switch, token r
 mod connectors; // Section D: owner-added MCP servers the daemon calls
 mod wave2; // Wave 2 (nod adoption): the per-model failure ledger
 mod mcp_usage; // 11 December 2026: the local, content-free MCP usage log
+mod notices; // One-row notices updated in place: usage limits, background work
 pub mod telemetry; // 12 December 2026: the opt-in, content-free telemetry queue
 // 21 November 2026: the full database check, after the ready line, with the marker
 // that keeps a failed file refused until it passes.
@@ -654,13 +655,14 @@ fn ensure_manager_introduced(c: &Connection) -> Result<(), StorageError> {
 
 /// Durable prompt queue schema. Additive and idempotent like the team schema,
 /// so it runs on every open after the versioned migrations.
-fn ensure_queue_schema(c: &Connection) -> Result<(), StorageError> {
+pub(crate) fn ensure_queue_schema(c: &Connection) -> Result<(), StorageError> {
     // Additive migration, including already-versioned databases. Atomic and
     // idempotent, like the existing queue/team migrations.
     let tx = c.unchecked_transaction()?;
     // A conversation that is already limited when the choice column is first
     // added must not start resuming on a machine where the experiment is off.
     let had_limit_auto_resume: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('sessions') WHERE name='limit_auto_resume')", [], |r| r.get(0))?;
+    let had_auto_resume_choice: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('sessions') WHERE name='limit_auto_resume_choice')", [], |r| r.get(0))?;
     for (name, definition) in [
         ("limited_until", "TEXT"),
         ("continuation_pending", "INTEGER NOT NULL DEFAULT 0"),
@@ -670,6 +672,11 @@ fn ensure_queue_schema(c: &Connection) -> Result<(), StorageError> {
         // limited) and whether the owner snoozed it. Additive.
         ("limit_auto_resume", "INTEGER NOT NULL DEFAULT 1"),
         ("limit_snoozed", "INTEGER NOT NULL DEFAULT 0"),
+        // The owner's own resume choice: NULL follows the global setting, 1 and
+        // 0 are the owner's and survive episodes, restarts and the limit's end.
+        ("limit_auto_resume_choice", "INTEGER"),
+        // Whether the current window's reset time was guessed (unknown source).
+        ("limit_guessed", "INTEGER NOT NULL DEFAULT 0"),
         // The owner's "snooze until it needs me" flag for a conversation (11
         // November 2026). A different feature from `limit_snoozed` above: this
         // one keeps a working conversation quiet until it needs the owner.
@@ -684,6 +691,16 @@ fn ensure_queue_schema(c: &Connection) -> Result<(), StorageError> {
         if experiment_off {
             tx.execute("UPDATE sessions SET limit_auto_resume=0 WHERE state='limited'", [])?;
         }
+    }
+    if !had_auto_resume_choice {
+        // Keep each limited conversation's effective choice from before the
+        // owner-choice column existed: it was the owner's when it differed
+        // from the global setting, and the global setting's otherwise.
+        let global_on: bool = !tx.query_row("SELECT EXISTS(SELECT 1 FROM settings WHERE key='experimental.resumeAfterUsageLimits' AND value='false')", [], |r| r.get::<_, bool>(0))?;
+        tx.execute(
+            "UPDATE sessions SET limit_auto_resume_choice=CASE WHEN state='limited' AND limit_auto_resume!=?1 THEN (limit_auto_resume!=0) ELSE NULL END WHERE state='limited'",
+            [global_on],
+        )?;
     }
     tx.commit()?;
     c.execute_batch("CREATE TABLE IF NOT EXISTS queued_prompts(
@@ -4976,13 +4993,15 @@ impl Storage {
     pub fn sessions(&self) -> Result<Vec<Value>, StorageError> { self.session_list(false) }
     pub fn session_list(&self, include_archived: bool) -> Result<Vec<Value>, StorageError> {
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
-        let mut s=c.prepare("SELECT id,runtime_id,provider,provider_session_id,project_path,COALESCE(title_override,title),state,resumable,created_at,updated_at,agent_id,archived,model_lock_json,json_extract(data,'$.link'),COALESCE((SELECT p.name FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.name FROM projects p WHERE p.path=sessions.project_path),'Casual'),limited_until,COALESCE((SELECT p.id FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.id FROM projects p WHERE p.path=sessions.project_path)),COALESCE((SELECT p.name FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.name FROM projects p WHERE p.path=sessions.project_path)),(SELECT f.id FROM fanouts f WHERE f.id=json_extract(sessions.data,'$.fanoutId')),(SELECT CASE WHEN json_valid(q.overrides_json) THEN json_extract(q.overrides_json,'$.approvalMode') END FROM projects q WHERE q.id=COALESCE((SELECT p.id FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.id FROM projects p WHERE p.path=sessions.project_path))),(SELECT m.created_at FROM messages m WHERE m.session_id=sessions.id AND m.role IN ('user','assistant') ORDER BY m.sequence DESC LIMIT 1),limit_auto_resume,limit_snoozed,snoozed_until_needed,json_extract(data,'$.origin'),json_extract(data,'$.import'),CASE WHEN json_extract(data,'$.import') IS NOT NULL AND resumable!=0 AND provider_session_id IS NOT NULL AND EXISTS(SELECT 1 FROM agents a JOIN runtimes r ON r.id=a.runtime_id WHERE a.id=sessions.agent_id AND r.provider=sessions.provider) THEN 1 ELSE 0 END,settled_at,settle_choice,continuation_pending FROM sessions WHERE (?1 OR archived=0) ORDER BY updated_at DESC")?;
+        let mut s=c.prepare("SELECT id,runtime_id,provider,provider_session_id,project_path,COALESCE(title_override,title),state,resumable,created_at,updated_at,agent_id,archived,model_lock_json,json_extract(data,'$.link'),COALESCE((SELECT p.name FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.name FROM projects p WHERE p.path=sessions.project_path),'Casual'),limited_until,COALESCE((SELECT p.id FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.id FROM projects p WHERE p.path=sessions.project_path)),COALESCE((SELECT p.name FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.name FROM projects p WHERE p.path=sessions.project_path)),(SELECT f.id FROM fanouts f WHERE f.id=json_extract(sessions.data,'$.fanoutId')),(SELECT CASE WHEN json_valid(q.overrides_json) THEN json_extract(q.overrides_json,'$.approvalMode') END FROM projects q WHERE q.id=COALESCE((SELECT p.id FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.id FROM projects p WHERE p.path=sessions.project_path))),(SELECT m.created_at FROM messages m WHERE m.session_id=sessions.id AND m.role IN ('user','assistant') ORDER BY m.sequence DESC LIMIT 1),limit_auto_resume,limit_snoozed,snoozed_until_needed,json_extract(data,'$.origin'),json_extract(data,'$.import'),CASE WHEN json_extract(data,'$.import') IS NOT NULL AND resumable!=0 AND provider_session_id IS NOT NULL AND EXISTS(SELECT 1 FROM agents a JOIN runtimes r ON r.id=a.runtime_id WHERE a.id=sessions.agent_id AND r.provider=sessions.provider) THEN 1 ELSE 0 END,settled_at,settle_choice,continuation_pending,limit_guessed,limit_auto_resume_choice FROM sessions WHERE (?1 OR archived=0) ORDER BY updated_at DESC")?;
         let iter=s.query_map([include_archived],|r|{
             let mut row=json!({"id":r.get::<_,String>(0)?,"runtimeId":r.get::<_,String>(1)?,"provider":r.get::<_,String>(2)?,"providerSessionId":r.get::<_,Option<String>>(3)?,"projectPath":r.get::<_,String>(4)?,"title":r.get::<_,String>(5)?,"state":r.get::<_,String>(6)?,"resumable":r.get::<_,bool>(7)?,"createdAt":r.get::<_,String>(8)?,"updatedAt":r.get::<_,String>(9)?,"agentId":r.get::<_,Option<String>>(10)?,"archived":r.get::<_,bool>(11)?,"modelLock":r.get::<_,Option<String>>(12)?.and_then(|value|serde_json::from_str::<Value>(&value).ok()),"link":r.get::<_,Option<String>>(13)?.and_then(|value|serde_json::from_str::<Value>(&value).ok()),"workspaceLabel":r.get::<_,String>(14)?,"limitedUntil":r.get::<_,Option<String>>(15)?,"projectId":r.get::<_,Option<String>>(16)?,"projectName":r.get::<_,Option<String>>(17)?,"fanoutId":r.get::<_,Option<String>>(18)?,"projectApprovalMode":r.get::<_,Option<String>>(19)?,"lastMessageAt":r.get::<_,Option<String>>(20)?});
-            // The two per-conversation limit choices travel only while the
-            // conversation is waiting for a limit.
+            // The effective resume choice and the owner's own nullable choice
+            // travel on every row; the snooze only while waiting for a limit.
+            row["limitAutoResume"] = json!(r.get::<_, bool>(21)?);
+            row["limitGuessed"] = json!(r.get::<_, bool>(30)?);
+            row["limitAutoResumeChoice"] = json!(r.get::<_, Option<i64>>(31)?.map(|value| value != 0));
             if row["state"] == "limited" {
-                row["limitAutoResume"] = json!(r.get::<_, bool>(21)?);
                 row["limitSnoozed"] = json!(r.get::<_, bool>(22)?);
             }
             // The owner's snooze is independent of the limit state, and present
@@ -5331,32 +5350,85 @@ impl Storage {
         Ok(c.execute("UPDATE turns SET data=json_set(data,'$.retryDecision',json_object('decision','deciding')) WHERE id=?1 AND json_type(data,'$.retryDecision') IS NULL", [id])? == 1)
     }
     /// Keep the last reset as a watermark so an expired window cannot re-arm.
-    /// A new episode takes the global experiment's value and clears any snooze.
+    /// A new episode follows the owner's own choice when one was made, else the
+    /// global experiment, and clears any snooze.
     pub fn watchdog_limit(&self, id: &str, reset: Option<&str>) -> Result<(), StorageError> {
+        self.watchdog_limit_at(id, reset, false)
+    }
+    /// `watchdog_limit` with whether the reset time is only a guess (the
+    /// unknown-window look-again), which travels on the session row.
+    pub fn watchdog_limit_at(&self, id: &str, reset: Option<&str>, guessed: bool) -> Result<(), StorageError> {
+        self.watchdog_limit_at_since(id, reset, guessed, None)
+    }
+    /// `watchdog_limit_at` that also records when this limit episode began
+    /// (`data.limitSince`), kept across later saves while the conversation stays
+    /// limited. A usage reading fetched before it never moves the due time.
+    pub fn watchdog_limit_at_since(&self, id: &str, reset: Option<&str>, guessed: bool, since: Option<&str>) -> Result<(), StorageError> {
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         let auto_resume = !matches!(
             c.query_row("SELECT value FROM settings WHERE key='experimental.resumeAfterUsageLimits'", [], |r| r.get::<_, String>(0)).optional()?.as_deref(),
             Some("false")
         );
-        c.execute("UPDATE sessions SET state='limited',limit_auto_resume=CASE WHEN state='limited' THEN limit_auto_resume ELSE ?3 END,limit_snoozed=CASE WHEN state='limited' THEN limit_snoozed ELSE 0 END,limited_until=CASE WHEN recovery_count<3 AND ?2 IS NOT NULL AND (?2 > COALESCE(json_extract(data,'$.lastLimitReset'),'')) THEN ?2 ELSE NULL END,continuation_pending=0 WHERE id=?1", params![id,reset,auto_resume])?;
+        c.execute("UPDATE sessions SET state='limited',limit_auto_resume=COALESCE(limit_auto_resume_choice,?3),limit_snoozed=CASE WHEN state='limited' THEN limit_snoozed ELSE 0 END,limited_until=CASE WHEN recovery_count<3 AND ?2 IS NOT NULL AND (?2 > COALESCE(json_extract(data,'$.lastLimitReset'),'')) THEN ?2 ELSE NULL END,limit_guessed=CASE WHEN recovery_count<3 AND ?2 IS NOT NULL AND (?2 > COALESCE(json_extract(data,'$.lastLimitReset'),'')) AND ?4 THEN 1 ELSE 0 END,continuation_pending=0,data=CASE WHEN state='limited' AND json_extract(data,'$.limitSince') IS NOT NULL THEN data WHEN ?5 IS NOT NULL THEN json_set(COALESCE(NULLIF(data,''),'{}'),'$.limitSince',?5) ELSE data END WHERE id=?1", params![id,reset,auto_resume,guessed,since])?;
         Ok(())
     }
-    /// The usage window of one account opened early (the owner spent a reset
-    /// credit), so the conversations waiting for it are due now. What the owner
-    /// chose for one of them, no automatic resume or a snooze, still holds:
-    /// `watchdog_due_sessions` and `watchdog_enqueue` refuse those as before.
-    pub fn watchdog_window_opened(&self, provider: &str, account_id: &str, now: &str) -> Result<(), StorageError> {
+    /// Another conversation on the same account met a later reset for the same
+    /// provider, so limited conversations of that account wait for it too.
+    pub fn watchdog_limit_account(&self, provider: &str, account_id: &str, reset: &str) -> Result<usize, StorageError> {
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
-        c.execute(
-            "UPDATE sessions SET limited_until=?3 WHERE state='limited' AND archived=0 AND provider=?1 AND COALESCE((SELECT account_id FROM agents WHERE agents.id=sessions.agent_id),'')=?2",
-            params![provider, account_id, now],
+        let changed = c.execute(
+            "UPDATE sessions SET limited_until=?3,limit_guessed=0 WHERE state='limited' AND archived=0 AND provider=?1 AND COALESCE((SELECT account_id FROM agents WHERE agents.id=sessions.agent_id),'')=?2 AND limited_until IS NOT NULL AND limited_until<?3",
+            params![provider, account_id, reset],
         )?;
-        Ok(())
+        Ok(changed)
+    }
+    /// The usage window of one account opened early (a spent reset credit, or a
+    /// later reading that shows room or a changed plan). Conversations that
+    /// resume by themselves are due now; a conversation whose own auto-resume
+    /// is off is marked no longer limited and never sent. A snoozed one stays
+    /// limited and held until the owner wakes it. Answers the conversations
+    /// changed, `released` true for those taken out of the limited state.
+    pub fn watchdog_window_opened(&self, provider: &str, account_id: &str, now: &str) -> Result<Vec<Value>, StorageError> {
+        let mut c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let rows: Vec<(String, bool)> = {
+            let mut q = tx.prepare(
+                "SELECT id,limit_auto_resume!=0 FROM sessions WHERE state='limited' AND archived=0 AND provider=?1 AND COALESCE((SELECT account_id FROM agents WHERE agents.id=sessions.agent_id),'')=?2",
+            )?;
+            let rows = q.query_map(params![provider, account_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        let mut changed = Vec::new();
+        for (id, auto_resume) in rows {
+            if auto_resume {
+                let updated = tx.execute(
+                    "UPDATE sessions SET limited_until=?2,limit_guessed=0 WHERE id=?1 AND state='limited' AND (limited_until IS NULL OR limited_until>?2)",
+                    params![id, now],
+                )?;
+                if updated > 0 { changed.push(json!({"sessionId":id,"released":false})); }
+            } else {
+                let updated = tx.execute(
+                    "UPDATE sessions SET state='idle',limited_until=NULL,limit_guessed=0,limit_snoozed=0,continuation_pending=0 WHERE id=?1 AND state='limited'",
+                    [&id],
+                )?;
+                if updated > 0 { changed.push(json!({"sessionId":id,"released":true})); }
+            }
+        }
+        tx.commit()?;
+        Ok(changed)
     }
     pub fn watchdog_interrupted(&self, id: &str) -> Result<(), StorageError> {
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         c.execute("UPDATE sessions SET continuation_pending=1 WHERE id=?1", [id])?;
         Ok(())
+    }
+    /// Why an interrupted conversation is being continued now: a usage-limit
+    /// reset, a daemon restart (`offline`), or a provider process crash/timeout.
+    pub fn watchdog_continuation_reason(&self, id: &str) -> Result<&'static str, StorageError> {
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        let state: String = c.query_row("SELECT COALESCE(state,'') FROM sessions WHERE id=?1", [id], |r| r.get(0)).optional()?.unwrap_or_default();
+        let crashed: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM turns WHERE session_id=?1 AND json_extract(data,'$.watchdogCrashed')=1)", [id], |r| r.get(0)).unwrap_or(false);
+        Ok(if crashed { "crash" } else if state == "offline" { "restart" } else { "crash" })
     }
     pub fn watchdog_clear_pending(&self, id: &str) -> Result<(), StorageError> {
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
@@ -5388,7 +5460,7 @@ impl Storage {
         // A user prompt (or a completed turn) starts a fresh recovery budget:
         // the exhaustion flag belongs to the episode that used the last three
         // continuations, so it is cleared with the counters.
-        c.execute("UPDATE sessions SET limited_until=NULL,continuation_pending=0,recovery_count=0,limit_snoozed=0,data=json_remove(COALESCE(NULLIF(data,''),'{}'),'$.autoContinueExhausted') WHERE id=?1", [id])?;
+        c.execute("UPDATE sessions SET limited_until=NULL,limit_guessed=0,continuation_pending=0,recovery_count=0,limit_snoozed=0,data=json_remove(COALESCE(NULLIF(data,''),'{}'),'$.autoContinueExhausted','$.limitSince') WHERE id=?1", [id])?;
         Ok(())
     }
     /// Settle a session whose automatic continuations are used up, once.
@@ -5403,7 +5475,7 @@ impl Storage {
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
         let changed = c.execute(
-            "UPDATE sessions SET state='idle',limited_until=NULL,continuation_pending=0,limit_snoozed=0,data=json_set(COALESCE(NULLIF(data,''),'{}'),'$.autoContinueExhausted',json('true')),updated_at=?2 WHERE id=?1 AND archived=0 AND recovery_count>=3 AND json_extract(data,'$.link.kind') IS NOT 'automation' AND json_extract(data,'$.autoContinueExhausted') IS NOT 1 AND (state='limited' OR (continuation_pending=1 AND state NOT IN ('starting','working','cancelling','waiting_permission')))",
+            "UPDATE sessions SET state='idle',limited_until=NULL,limit_guessed=0,continuation_pending=0,limit_snoozed=0,data=json_remove(json_set(COALESCE(NULLIF(data,''),'{}'),'$.autoContinueExhausted',json('true')),'$.limitSince'),updated_at=?2 WHERE id=?1 AND archived=0 AND recovery_count>=3 AND json_extract(data,'$.link.kind') IS NOT 'automation' AND json_extract(data,'$.autoContinueExhausted') IS NOT 1 AND (state='limited' OR (continuation_pending=1 AND state NOT IN ('starting','working','cancelling','waiting_permission')))",
             params![id, now],
         )?;
         Ok(changed == 1)
@@ -5413,12 +5485,15 @@ impl Storage {
     pub fn watchdog_enqueue(&self, id: &str, limited: bool, now: &str) -> Result<bool, StorageError> {
         let mut c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let changed = tx.execute("UPDATE sessions SET state='idle',continuation_pending=0,recovery_count=recovery_count+1,limit_snoozed=0,data=CASE WHEN ?2 THEN json_set(data,'$.lastLimitReset',limited_until) ELSE data END,limited_until=NULL WHERE id=?1 AND archived=0 AND recovery_count<3 AND json_extract(data,'$.link.kind') IS NOT 'automation' AND ((?2 AND state='limited' AND limited_until IS NOT NULL AND limited_until<=?3) OR (NOT ?2 AND continuation_pending=1 AND state NOT IN ('starting','working','cancelling','waiting_permission'))) AND NOT EXISTS(SELECT 1 FROM queued_prompts WHERE session_id=?1 AND kind='retry' AND status IN ('queued','sending'))", params![id,limited,now])?;
+        let previous_state: String = tx.query_row("SELECT COALESCE(state,'') FROM sessions WHERE id=?1", [id], |r| r.get(0)).optional()?.unwrap_or_default();
+        let changed = tx.execute("UPDATE sessions SET state='idle',continuation_pending=0,recovery_count=recovery_count+1,limit_snoozed=0,limit_guessed=0,data=CASE WHEN ?2 THEN json_set(data,'$.lastLimitReset',limited_until) ELSE data END,limited_until=NULL WHERE id=?1 AND archived=0 AND recovery_count<3 AND json_extract(data,'$.link.kind') IS NOT 'automation' AND ((?2 AND state='limited' AND limited_until IS NOT NULL AND limited_until<=?3 AND limit_auto_resume!=0 AND limit_snoozed=0) OR (NOT ?2 AND continuation_pending=1 AND state NOT IN ('starting','working','cancelling','waiting_permission'))) AND NOT EXISTS(SELECT 1 FROM queued_prompts WHERE session_id=?1 AND kind='retry' AND status IN ('queued','sending'))", params![id,limited,now])?;
         if changed == 0 { return Ok(false); }
         tx.execute("UPDATE turns SET data=json_set(data,'$.recoveryHandled',json('true')) WHERE session_id=?1 AND json_extract(data,'$.watchdogInterrupted')=1", [id])?;
         let count: i64 = tx.query_row("SELECT recovery_count FROM sessions WHERE id=?1", [id], |r| r.get(0))?;
+        let crashed: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM turns WHERE session_id=?1 AND json_extract(data,'$.watchdogCrashed')=1)", [id], |r| r.get(0)).unwrap_or(false);
+        let reason = if limited { "limit_reset" } else if crashed { "crash" } else if previous_state == "offline" { "restart" } else { "crash" };
         let queue_id = Uuid::new_v4().to_string();
-        let params = queue_params_with_send_id(&queue_id, &json!({"text":"Continue where you left off.","attachments":[],"meta":{"kind":"auto_retry","retryOf":format!("watchdog:{id}"),"attempt":count}}));
+        let params = queue_params_with_send_id(&queue_id, &json!({"text":"Continue where you left off.","attachments":[],"meta":{"kind":"watchdog_continuation","retryOf":format!("watchdog:{id}"),"attempt":count,"reason":reason}}));
         tx.execute("INSERT INTO queued_prompts(id,session_id,position,params_json,kind,due_at,status,error,created_at,updated_at) VALUES(?1,?2,-1,?3,'retry',?4,'queued',NULL,?4,?4)", params![queue_id,id,params,now])?;
         tx.commit()?;
         Ok(true)
@@ -10082,7 +10157,7 @@ fn imported_summary(meta: Value, resumable_now: bool) -> Option<Value> {
 
 fn session_event_summary_locked(c: &Connection, id: &str) -> Result<Value, StorageError> {
     let json: Option<String> = c.query_row(
-        "SELECT json_object('id',id,'runtimeId',runtime_id,'agentId',agent_id,'provider',provider,'title',COALESCE(title_override,title),'modelLock',json(model_lock_json),'archived',json(CASE WHEN archived=1 THEN 'true' ELSE 'false' END),'state',state,'limitedUntil',limited_until,'interrupted',json(CASE WHEN continuation_pending=1 THEN 'true' ELSE 'false' END),'limitAutoResume',json(CASE WHEN limit_auto_resume!=0 THEN 'true' ELSE 'false' END),'limitSnoozed',json(CASE WHEN limit_snoozed!=0 THEN 'true' ELSE 'false' END),'snoozed',json(CASE WHEN snoozed_until_needed!=0 THEN 'true' ELSE 'false' END),'resumable',json(CASE WHEN resumable!=0 THEN 'true' ELSE 'false' END),'createdAt',created_at,'updatedAt',updated_at,'workspaceLabel',COALESCE((SELECT p.name FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.name FROM projects p WHERE p.path=sessions.project_path),'Casual'),'projectId',COALESCE((SELECT p.id FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.id FROM projects p WHERE p.path=sessions.project_path)),'projectName',COALESCE((SELECT p.name FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.name FROM projects p WHERE p.path=sessions.project_path)),'fanoutId',(SELECT f.id FROM fanouts f WHERE f.id=json_extract(sessions.data,'$.fanoutId')),'origin',json(json_extract(data,'$.origin')),'projectApprovalMode',(SELECT CASE WHEN json_valid(q.overrides_json) THEN json_extract(q.overrides_json,'$.approvalMode') END FROM projects q WHERE q.id=COALESCE((SELECT p.id FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.id FROM projects p WHERE p.path=sessions.project_path))),'link',json_extract(data,'$.link'),'settledAt',settled_at,'settleChoice',settle_choice,'importMeta',json_extract(data,'$.import'),'resumableNow',json(CASE WHEN resumable!=0 AND provider_session_id IS NOT NULL AND EXISTS(SELECT 1 FROM agents a JOIN runtimes r ON r.id=a.runtime_id WHERE a.id=sessions.agent_id AND r.provider=sessions.provider) THEN 'true' ELSE 'false' END),'lastMessageAt',(SELECT m.created_at FROM messages m WHERE m.session_id=sessions.id AND m.role IN ('user','assistant') ORDER BY m.sequence DESC LIMIT 1)) FROM sessions WHERE id=?1",
+        "SELECT json_object('id',id,'runtimeId',runtime_id,'agentId',agent_id,'provider',provider,'title',COALESCE(title_override,title),'modelLock',json(model_lock_json),'archived',json(CASE WHEN archived=1 THEN 'true' ELSE 'false' END),'state',state,'limitedUntil',limited_until,'interrupted',json(CASE WHEN continuation_pending=1 THEN 'true' ELSE 'false' END),'limitAutoResume',json(CASE WHEN limit_auto_resume!=0 THEN 'true' ELSE 'false' END),'limitAutoResumeChoice',CASE limit_auto_resume_choice WHEN 1 THEN json('true') WHEN 0 THEN json('false') ELSE NULL END,'limitGuessed',json(CASE WHEN limit_guessed!=0 THEN 'true' ELSE 'false' END),'limitSnoozed',json(CASE WHEN limit_snoozed!=0 THEN 'true' ELSE 'false' END),'snoozed',json(CASE WHEN snoozed_until_needed!=0 THEN 'true' ELSE 'false' END),'resumable',json(CASE WHEN resumable!=0 THEN 'true' ELSE 'false' END),'createdAt',created_at,'updatedAt',updated_at,'workspaceLabel',COALESCE((SELECT p.name FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.name FROM projects p WHERE p.path=sessions.project_path),'Casual'),'projectId',COALESCE((SELECT p.id FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.id FROM projects p WHERE p.path=sessions.project_path)),'projectName',COALESCE((SELECT p.name FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.name FROM projects p WHERE p.path=sessions.project_path)),'fanoutId',(SELECT f.id FROM fanouts f WHERE f.id=json_extract(sessions.data,'$.fanoutId')),'origin',json(json_extract(data,'$.origin')),'projectApprovalMode',(SELECT CASE WHEN json_valid(q.overrides_json) THEN json_extract(q.overrides_json,'$.approvalMode') END FROM projects q WHERE q.id=COALESCE((SELECT p.id FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.id FROM projects p WHERE p.path=sessions.project_path))),'link',json_extract(data,'$.link'),'settledAt',settled_at,'settleChoice',settle_choice,'importMeta',json_extract(data,'$.import'),'resumableNow',json(CASE WHEN resumable!=0 AND provider_session_id IS NOT NULL AND EXISTS(SELECT 1 FROM agents a JOIN runtimes r ON r.id=a.runtime_id WHERE a.id=sessions.agent_id AND r.provider=sessions.provider) THEN 'true' ELSE 'false' END),'lastMessageAt',(SELECT m.created_at FROM messages m WHERE m.session_id=sessions.id AND m.role IN ('user','assistant') ORDER BY m.sequence DESC LIMIT 1)) FROM sessions WHERE id=?1",
         [id],
         |r| r.get(0),
     ).optional()?;
@@ -10101,7 +10176,7 @@ fn session_event_summary_locked(c: &Connection, id: &str) -> Result<Value, Stora
         if let Some(object) = summary.as_object_mut() { object.remove("interrupted"); }
     }
     if summary["state"] != "limited" {
-        if let Some(object) = summary.as_object_mut() { object.remove("limitAutoResume"); object.remove("limitSnoozed"); }
+        if let Some(object) = summary.as_object_mut() { object.remove("limitSnoozed"); }
     }
     // The owner's snooze is present only while it is set.
     if summary["snoozed"].as_bool() != Some(true) {
@@ -10123,7 +10198,7 @@ fn session_event_summary_locked(c: &Connection, id: &str) -> Result<Value, Stora
 /// `session.permissions.set`) read only this: they never need a single message
 /// or tool payload (2026-11-01).
 fn session_row_locked(c: &Connection, id: &str) -> Result<Value, StorageError> {
-    let base:Option<String>=c.query_row("SELECT json_object('id',id,'runtimeId',runtime_id,'agentId',agent_id,'provider',provider,'providerSessionId',provider_session_id,'projectPath',project_path,'title',COALESCE(title_override,title),'modelLock',json(model_lock_json),'archived',json(CASE WHEN archived=1 THEN 'true' ELSE 'false' END),'state',state,'limitedUntil',limited_until,'interrupted',json(CASE WHEN continuation_pending=1 THEN 'true' ELSE 'false' END),'limitAutoResume',json(CASE WHEN limit_auto_resume!=0 THEN 'true' ELSE 'false' END),'limitSnoozed',json(CASE WHEN limit_snoozed!=0 THEN 'true' ELSE 'false' END),'snoozed',json(CASE WHEN snoozed_until_needed!=0 THEN 'true' ELSE 'false' END),'resumable',json(CASE WHEN resumable!=0 THEN 'true' ELSE 'false' END),'createdAt',created_at,'updatedAt',updated_at,'workspaceLabel',COALESCE((SELECT p.name FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.name FROM projects p WHERE p.path=sessions.project_path),'Casual'),'projectId',COALESCE((SELECT p.id FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.id FROM projects p WHERE p.path=sessions.project_path)),'projectName',COALESCE((SELECT p.name FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.name FROM projects p WHERE p.path=sessions.project_path)),'fanoutId',(SELECT f.id FROM fanouts f WHERE f.id=json_extract(sessions.data,'$.fanoutId')),'origin',json(json_extract(data,'$.origin')),'projectApprovalMode',(SELECT CASE WHEN json_valid(q.overrides_json) THEN json_extract(q.overrides_json,'$.approvalMode') END FROM projects q WHERE q.id=COALESCE((SELECT p.id FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.id FROM projects p WHERE p.path=sessions.project_path))),'link',json_extract(data,'$.link'),'settledAt',settled_at,'settleChoice',settle_choice,'plan',json(json_extract(data,'$.plan')),'lastMessageAt',(SELECT m.created_at FROM messages m WHERE m.session_id=sessions.id AND m.role IN ('user','assistant') ORDER BY m.sequence DESC LIMIT 1)) FROM sessions WHERE id=?1",[id],|r|r.get(0)).optional()?;
+    let base:Option<String>=c.query_row("SELECT json_object('id',id,'runtimeId',runtime_id,'agentId',agent_id,'provider',provider,'providerSessionId',provider_session_id,'projectPath',project_path,'title',COALESCE(title_override,title),'modelLock',json(model_lock_json),'archived',json(CASE WHEN archived=1 THEN 'true' ELSE 'false' END),'state',state,'limitedUntil',limited_until,'interrupted',json(CASE WHEN continuation_pending=1 THEN 'true' ELSE 'false' END),'limitAutoResume',json(CASE WHEN limit_auto_resume!=0 THEN 'true' ELSE 'false' END),'limitAutoResumeChoice',CASE limit_auto_resume_choice WHEN 1 THEN json('true') WHEN 0 THEN json('false') ELSE NULL END,'limitGuessed',json(CASE WHEN limit_guessed!=0 THEN 'true' ELSE 'false' END),'limitSnoozed',json(CASE WHEN limit_snoozed!=0 THEN 'true' ELSE 'false' END),'snoozed',json(CASE WHEN snoozed_until_needed!=0 THEN 'true' ELSE 'false' END),'resumable',json(CASE WHEN resumable!=0 THEN 'true' ELSE 'false' END),'createdAt',created_at,'updatedAt',updated_at,'workspaceLabel',COALESCE((SELECT p.name FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.name FROM projects p WHERE p.path=sessions.project_path),'Casual'),'projectId',COALESCE((SELECT p.id FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.id FROM projects p WHERE p.path=sessions.project_path)),'projectName',COALESCE((SELECT p.name FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.name FROM projects p WHERE p.path=sessions.project_path)),'fanoutId',(SELECT f.id FROM fanouts f WHERE f.id=json_extract(sessions.data,'$.fanoutId')),'origin',json(json_extract(data,'$.origin')),'projectApprovalMode',(SELECT CASE WHEN json_valid(q.overrides_json) THEN json_extract(q.overrides_json,'$.approvalMode') END FROM projects q WHERE q.id=COALESCE((SELECT p.id FROM projects p WHERE p.id=json_extract(sessions.data,'$.projectId')),(SELECT p.id FROM projects p WHERE p.path=sessions.project_path))),'link',json_extract(data,'$.link'),'settledAt',settled_at,'settleChoice',settle_choice,'plan',json(json_extract(data,'$.plan')),'lastMessageAt',(SELECT m.created_at FROM messages m WHERE m.session_id=sessions.id AND m.role IN ('user','assistant') ORDER BY m.sequence DESC LIMIT 1)) FROM sessions WHERE id=?1",[id],|r|r.get(0)).optional()?;
     let mut v: Value =
         serde_json::from_str(&base.ok_or(rusqlite::Error::QueryReturnedNoRows)?)?;
     // B2: a conversation started in the app has no origin at all, not a null one.
@@ -10138,7 +10213,7 @@ fn session_row_locked(c: &Connection, id: &str) -> Result<Value, StorageError> {
         if let Some(object) = v.as_object_mut() { object.remove("interrupted"); }
     }
     if v["state"] != "limited" {
-        if let Some(object) = v.as_object_mut() { object.remove("limitAutoResume"); object.remove("limitSnoozed"); }
+        if let Some(object) = v.as_object_mut() { object.remove("limitSnoozed"); }
     }
     // The owner's snooze is present only while it is set.
     if v["snoozed"].as_bool() != Some(true) {

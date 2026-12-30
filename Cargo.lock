@@ -4834,6 +4834,8 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "chrono",
+ "chrono-tz",
+ "iana-time-zone",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

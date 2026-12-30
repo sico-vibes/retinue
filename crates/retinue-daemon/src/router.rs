@@ -455,6 +455,11 @@ async fn dispatch_inner(st: &AppState, method: &str, p: Value) -> Result<Value, 
                     StatusCode::INTERNAL_SERVER_ERROR,
                 )
             })?;
+            // The stored usage readings ride with the first snapshot, so the
+            // sidebar has them before the first poll of a new start answers.
+            if let Some(object) = snapshot.as_object_mut() {
+                object.insert("quotas".into(), json!(st.db.quota_snapshots().unwrap_or_default()));
+            }
             // A stored bot on a removed coding agent is listed as unavailable
             // (3 December 2026), never deleted or moved.
             if let Some(agents) = snapshot["agents"].as_array_mut() { retired::annotate_agents(&st.db, agents); }

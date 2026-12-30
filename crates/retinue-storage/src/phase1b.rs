@@ -185,21 +185,45 @@ impl Storage {
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         c.query_row("SELECT state,limited_until FROM sessions WHERE id=?1", [session_id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?.ok_or(StorageError::AgentNotFound)
     }
+    /// When the current limit episode began, as stored (`data.limitSince`).
+    pub fn session_limit_since(&self, session_id: &str) -> Result<Option<String>, StorageError> {
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        let stored: Option<Option<String>> = c.query_row("SELECT CASE WHEN state='limited' THEN json_extract(data,'$.limitSince') END FROM sessions WHERE id=?1", [session_id], |r| r.get(0)).optional()?;
+        Ok(stored.flatten())
+    }
     /// The per-conversation usage-limit choices: automatic resume, and snoozed.
     pub fn session_limit_flags(&self, session_id: &str) -> Result<(bool, bool), StorageError> {
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         c.query_row("SELECT limit_auto_resume!=0,limit_snoozed!=0 FROM sessions WHERE id=?1", [session_id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?.ok_or(StorageError::AgentNotFound)
     }
-    /// Arm or cancel automatic resume for this conversation. Turning it off also
-    /// clears a snooze, so the two cannot disagree about which one is holding it.
+    /// Arm or cancel automatic resume for this conversation (the owner's own
+    /// choice, which sticks across episodes). Turning it off also clears a
+    /// snooze, so the two cannot disagree about which one is holding it.
     pub fn session_limit_auto_resume(&self, session_id: &str, auto_resume: bool) -> Result<(), StorageError> {
+        self.session_limit_auto_resume_choice(session_id, Some(auto_resume))
+    }
+    /// Set the owner's nullable choice: `Some(true|false)` is theirs and sticks,
+    /// `None` follows the global `experimental.resumeAfterUsageLimits` setting.
+    pub fn session_limit_auto_resume_choice(&self, session_id: &str, choice: Option<bool>) -> Result<(), StorageError> {
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
-        if auto_resume {
-            c.execute("UPDATE sessions SET limit_auto_resume=1 WHERE id=?1", [session_id])?;
+        let global = !matches!(
+            c.query_row("SELECT value FROM settings WHERE key='experimental.resumeAfterUsageLimits'", [], |r| r.get::<_, String>(0)).optional()?.as_deref(),
+            Some("false")
+        );
+        let effective = choice.unwrap_or(global);
+        let chosen = choice.map(|value| value as i64);
+        if effective {
+            c.execute("UPDATE sessions SET limit_auto_resume=1,limit_auto_resume_choice=?2 WHERE id=?1", params![session_id, chosen])?;
         } else {
-            c.execute("UPDATE sessions SET limit_auto_resume=0,limit_snoozed=0 WHERE id=?1", [session_id])?;
+            c.execute("UPDATE sessions SET limit_auto_resume=0,limit_auto_resume_choice=?2,limit_snoozed=0 WHERE id=?1", params![session_id, chosen])?;
         }
         Ok(())
+    }
+    /// The owner's own choice, `None` when it follows the global setting.
+    pub fn session_limit_choice(&self, session_id: &str) -> Result<Option<bool>, StorageError> {
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        let stored: Option<Option<i64>> = c.query_row("SELECT limit_auto_resume_choice FROM sessions WHERE id=?1", [session_id], |r| r.get(0)).optional()?;
+        Ok(stored.flatten().map(|value| value != 0))
     }
     /// Snooze or wake this conversation. A snoozed conversation resumes nothing
     /// and sends no limit-waiting item until it is woken.

@@ -1521,8 +1521,9 @@ async fn a_turn_that_ends_with_running_steps_says_so_and_continue_when_done_wait
     crate::background_work::after_turn(st, "background-session", "background-turn").await;
     let detail = st.db.session_detail("background-session").unwrap();
     let notice = detail["messages"].as_array().unwrap().iter().find(|message| message["meta"]["kind"] == "background_work").expect("the background notice");
-    assert!(notice["content"].as_str().unwrap().contains("npm test"), "{notice}");
-    assert!(!notice["content"].as_str().unwrap().contains("C:\\Users"), "{notice}");
+    assert_eq!(notice["content"], "1 step is still running in the background.", "the notice is a plain sentence: {notice}");
+    assert!(notice["meta"]["steps"][0]["title"].as_str().unwrap().contains("npm test"), "{notice}");
+    assert!(!notice["meta"]["steps"][0]["title"].as_str().unwrap().contains("C:\\Users"), "{notice}");
     // The owner reads it: no tool to call and no name of one (R3-04).
     assert!(!notice["content"].as_str().unwrap().contains('`') && !notice["content"].as_str().unwrap().contains("Call "), "{notice}");
     let (_, waited) = tool(st, "wait_for_turn", json!({"sessionId": "background-session", "timeoutSecs": 5})).await;
@@ -1559,7 +1560,7 @@ async fn a_real_turn_that_settles_with_a_running_step_keeps_the_fact() {
     // The notice is visible in the conversation and names the command's first words.
     let (_, conversation) = tool(st, "read_conversation", json!({"sessionId": session})).await;
     let notice = conversation["messages"].as_array().unwrap().iter().find(|item| item["kind"] == "background_work").expect("the background notice");
-    assert!(notice["text"].as_str().unwrap().contains("npm test"), "{notice}");
+    assert_eq!(notice["text"], "1 step is still running in the background.", "{notice}");
     // The step row itself was closed by the turn's finalisation; the note still
     // says it was running when the provider settled, and continuing now works.
     let (_, continued) = tool(st, "continue_when_done", json!({"sessionId": session, "timeoutSecs": 10, "text": "The suite finished; report the result."})).await;

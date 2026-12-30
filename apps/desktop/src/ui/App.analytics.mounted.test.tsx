@@ -249,6 +249,44 @@ describe('sidebar usage analytics', () => {
     expect(view.host.querySelector('.analytics-page')).not.toBeNull()
   })
 
+  it('uses the stored reading before the first poll and keeps it through a reconnect', async () => {
+    const stored = { provider: 'codex', accountId: '', runtimeId: 'runtime-codex', fetchedAt: '2026-10-02T11:55:00Z', lastAttemptAt: '2026-10-02T11:55:00Z', failureCount: 0, lastError: null, snapshot: { provider: 'codex', windows: [{ id: 'primary', kind: 'session', label: 'Session', usedPercent: 62, remainingPercent: 38, windowDurationMins: 300, resetsAt: '2026-10-02T17:00:00Z' }], limits: [] } }
+    h.fetchSnapshot.mockImplementation(async () => ({ ...snapshot(), agents: [{ ...claude, runtimeId: 'runtime-codex' }], runtimes: [runtime({ id: 'runtime-codex', provider: 'codex' })], quotas: [stored] }))
+    let connection: ((connected: boolean) => void) | null = null
+    h.listenForDaemonConnection.mockImplementation(async (fn: (connected: boolean) => void) => { connection = fn; return vi.fn() })
+    let settleList: ((value: { quotas: unknown[] }) => void) | null = null
+    h.rpc.mockImplementation(async (method: string) => {
+      if (method === 'events.replay') return { replayAvailable: true, events: [] }
+      if (method === 'settings.get') return { settings: {} }
+      if (method === 'agent.get') return { agent: claude }
+      if (method === 'quota.list') return await new Promise((resolve) => { settleList = resolve })
+      return {}
+    })
+    const view = startApp()
+    await view.settle()
+    const line = () => view.host.querySelector('.sidebar-usage') as HTMLButtonElement | null
+    expect(line()?.textContent).toContain('38%')
+    expect(line()?.getAttribute('aria-label')).toContain('Codex')
+    // The quota.list answer arrives empty; the stored reading stays.
+    await act(async () => { settleList?.({ quotas: [] }); await Promise.resolve() })
+    await view.settle()
+    expect(line()?.textContent).toContain('38%')
+    // Reconnect: the fresh snapshot carries no quotas and the list still has none; nothing is lost.
+    h.fetchSnapshot.mockImplementation(async () => ({ ...snapshot(), agents: [{ ...claude, runtimeId: 'runtime-codex' }], runtimes: [runtime({ id: 'runtime-codex', provider: 'codex' })] }))
+    h.rpc.mockImplementation(async (method: string) => {
+      if (method === 'events.replay') return { replayAvailable: true, events: [] }
+      if (method === 'settings.get') return { settings: {} }
+      if (method === 'agent.get') return { agent: claude }
+      if (method === 'quota.list') return { quotas: [] }
+      return {}
+    })
+    await act(async () => { connection?.(false); connection?.(true) })
+    await view.settle()
+    await view.settle()
+    expect(line()?.textContent).toContain('38%')
+    expect(line()?.getAttribute('aria-label')).toContain('Codex')
+  })
+
   it('hides the usage line when the usage bar is turned off', async () => {
     h.rpc.mockImplementation(async (method: string) => {
       if (method === 'events.replay') return { replayAvailable: true, events: [] }

@@ -651,6 +651,8 @@ function fixtureQuotas() {
   const signedOut = flags().has('quota-signed-out')
   const unavailable = flags().has('quota-unavailable')
   const stale = flags().has('quota-stale')
+  // A kept last reading shows its age (the failed check is newer than the numbers).
+  const codexFetchedAt = stale ? minutesAgo(12) : fetchedAt
   const claudeCredits = {
     availableCount: Math.max(0, 2 - fixtureResetSpent),
     nextCreditId: fixtureResetSpent < 2 ? 'preview-credit-session' : null,
@@ -672,7 +674,7 @@ function fixtureQuotas() {
     ], limits: [], resetCredits: { availableCount: 1, nextCreditId: 'preview-credit-work', nextExpiresAt: null, options: [
       { creditId: 'preview-credit-work', kind: 'weekly', label: 'Weekly reset', description: 'Refills your weekly limit.', availableCount: 1, expiresAt: null },
     ] } } },
-    { provider: 'codex', accountId: '', runtimeId: 'runtime-codex', fetchedAt, lastAttemptAt: fetchedAt, failureCount: stale ? 1 : 0, lastError: readOff ? 'read_off' : stale ? 'timeout' : null, snapshot: readOff ? null : { provider: 'codex', accountId: '', runtimeId: 'runtime-codex', fetchedAt, ordinaryUsageAllowed: true, windows: [
+    { provider: 'codex', accountId: '', runtimeId: 'runtime-codex', fetchedAt: codexFetchedAt, lastAttemptAt: fetchedAt, failureCount: stale ? 1 : 0, lastError: readOff ? 'read_off' : stale ? 'timeout' : null, snapshot: readOff ? null : { provider: 'codex', accountId: '', runtimeId: 'runtime-codex', fetchedAt: codexFetchedAt, ordinaryUsageAllowed: true, windows: [
       window('primary', 'session', 'Session', used(0), 4.98, 300),
       window('secondary', 'weekly', 'Weekly', presetUsage ? 90 : used(44), presetUsage ? 18 : 107, 10_080),
     ], limits: [], resetCredits: { availableCount: 1, nextCreditId: null, nextExpiresAt: hoursFromNow(240), options: [] } } },

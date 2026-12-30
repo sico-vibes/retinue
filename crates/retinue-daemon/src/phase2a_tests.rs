@@ -1201,6 +1201,7 @@ fn fetched_quota(provider: &str, runtime_id: &str, fetched_at: &str) -> quota::P
         windows: vec![window.clone()],
         limits: vec![quota::QuotaLimit {
             label: "5-hour".into(),
+            model: None,
             primary: Some(window),
             secondary: None,
         }],
@@ -6523,7 +6524,11 @@ async fn a_limit_without_a_reset_time_is_tried_again_and_a_manager_hears_when_it
     let row = st.db.session_detail("guess").unwrap();
     let again = chrono::DateTime::parse_from_rfc3339(row["limitedUntil"].as_str().unwrap()).unwrap();
     assert!((3500..=3600).contains(&(again.with_timezone(&Utc)-Utc::now()).num_seconds()));
-    assert!(row["messages"].to_string().contains("did not say until when, so I'll try again at"));
+    let notice = row["messages"].as_array().unwrap().iter().find(|message| message["meta"]["kind"] == "usage_limit").expect("one limit notice");
+    assert_eq!(notice["content"], "Usage limit reached. It continues when the limit resets.");
+    assert_eq!(notice["meta"]["guessed"], true);
+    assert_eq!(notice["meta"]["source"], "none");
+    assert_eq!(notice["meta"]["resetAt"], row["limitedUntil"], "the window draws its time from resetAt");
     assert_eq!(st.db.turn_data("guess").unwrap()["recoveryHandled"], true, "it goes on by itself, so nobody is told it failed");
     st.db.set_setting("experimental.resumeAfterUsageLimits",&json!(false)).unwrap();
     limited("stays");
@@ -6757,11 +6762,14 @@ async fn a_limit_waiter_follows_the_conversations_own_resume_choice() {
 async fn limit_rpcs_arm_and_refuse_a_conversation_that_is_not_limited() {
     let (st, _) = state();
     st.db.create_session("limit-rpc", "rt-test", "codex", ".", "Limit").unwrap();
-    for (method, flag) in [("session.limit.resume", "autoResume"), ("session.limit.snooze", "snoozed")] {
-        let refused = dispatch(&st, method, json!({"sessionId":"limit-rpc", flag:true})).await.unwrap_err();
-        assert_eq!((refused.1.code.as_str(), refused.1.message.as_str()), ("conflict", "This conversation isn't waiting for a usage limit."), "{method}");
-        assert_eq!(dispatch(&st, method, json!({"sessionId":"limit-rpc"})).await.unwrap_err().1.code, "invalid_argument", "{method} needs a boolean");
-    }
+    // The owner's own resume choice works before a limit too; snooze still needs one.
+    assert_eq!(dispatch(&st, "session.limit.resume", json!({"sessionId":"limit-rpc"})).await.unwrap_err().1.code, "invalid_argument");
+    assert_eq!(dispatch(&st, "session.limit.resume", json!({"sessionId":"limit-rpc","autoResume":"yes"})).await.unwrap_err().1.code, "invalid_argument");
+    let early = dispatch(&st, "session.limit.resume", json!({"sessionId":"limit-rpc","autoResume":true})).await.unwrap();
+    assert_eq!((&early["limitAutoResume"], &early["limitAutoResumeChoice"]), (&json!(true), &json!(true)));
+    let refused = dispatch(&st, "session.limit.snooze", json!({"sessionId":"limit-rpc","snoozed":true})).await.unwrap_err();
+    assert_eq!((refused.1.code.as_str(), refused.1.message.as_str()), ("conflict", "This conversation isn't waiting for a usage limit."));
+    assert_eq!(dispatch(&st, "session.limit.snooze", json!({"sessionId":"limit-rpc"})).await.unwrap_err().1.code, "invalid_argument", "snooze needs a boolean");
     // A limited conversation carries both choices, in the list and in session.get.
     let reset = (Utc::now() + chrono::Duration::seconds(3600)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     st.db.watchdog_limit("limit-rpc", Some(&reset)).unwrap();
@@ -6780,14 +6788,25 @@ async fn limit_rpcs_arm_and_refuse_a_conversation_that_is_not_limited() {
     let off = dispatch(&st, "session.limit.resume", json!({"sessionId":"limit-rpc","autoResume":false})).await.unwrap();
     assert_eq!(off["limitAutoResume"], false);
     assert_eq!(off["limitSnoozed"], false);
-    // Both fields disappear when the limit state clears.
+    // The owner's choice and the guess flag stay when the limit state clears; the snooze goes.
     st.db.watchdog_reset("limit-rpc").unwrap();
     st.db.update_session_state("limit-rpc", "idle").unwrap();
     let cleared = dispatch(&st, "session.get", json!({"sessionId":"limit-rpc"})).await.unwrap();
-    assert!(cleared.get("limitAutoResume").is_none(), "{cleared}");
+    assert_eq!((&cleared["limitAutoResume"], &cleared["limitAutoResumeChoice"], &cleared["limitGuessed"]), (&json!(false), &json!(false), &json!(false)), "{cleared}");
+    assert!(cleared.get("limitSnoozed").is_none(), "{cleared}");
     let listed = st.db.sessions().unwrap();
     let row = listed.iter().find(|row| row["id"] == "limit-rpc").unwrap();
-    assert!(row.get("limitAutoResume").is_none(), "{row}");
+    assert_eq!((&row["limitAutoResume"], &row["limitAutoResumeChoice"]), (&json!(false), &json!(false)), "{row}");
+    // The owner's false choice survives a later episode even when the global switch is on.
+    st.db.watchdog_limit("limit-rpc", Some(&reset)).unwrap();
+    assert!(!st.db.session_limit_flags("limit-rpc").unwrap().0, "the owner's off survives a new episode");
+    // Null follows the global setting again at the next episode.
+    let following = dispatch(&st, "session.limit.resume", json!({"sessionId":"limit-rpc","autoResume":null})).await.unwrap();
+    assert_eq!((&following["limitAutoResume"], &following["limitAutoResumeChoice"]), (&json!(true), &Value::Null));
+    st.db.set_setting("experimental.resumeAfterUsageLimits", &json!(false)).unwrap();
+    st.db.watchdog_limit("limit-rpc", Some(&reset)).unwrap();
+    assert!(!st.db.session_limit_flags("limit-rpc").unwrap().0, "a new episode with no owner choice follows the global setting");
+    st.db.set_setting("experimental.resumeAfterUsageLimits", &json!(true)).unwrap();
     // An unattended run keeps its own rules.
     st.db.create_session("limit-automation", "rt-test", "codex", ".", "Auto").unwrap();
     st.db.set_session_link("limit-automation", &json!({"kind":"automation"})).unwrap();

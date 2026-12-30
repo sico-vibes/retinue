@@ -411,8 +411,7 @@ fn package_messages(row: &Value) -> (Vec<Value>, bool, u64) {
 /// The fixed note the taking machine shows: where it came from and when, the branch, and what did
 /// not travel. No model writes it.
 fn note_text(from: &str, facts: &Facts, head: Option<&str>, files: &[String]) -> String {
-    let when = chrono::Utc::now().format("%Y-%m-%d %H:%M UTC");
-    let mut text = format!("Taken over from {from} on {when}.");
+    let mut text = format!("Taken over from {from}.");
     match &facts.own {
         Some(own) => {
             let short: String = head.unwrap_or("").chars().take(7).collect();
@@ -1099,7 +1098,7 @@ impl Run<'_> {
         } else {
             crate::knowledge::announce_context_loss(st, sid).await;
             let note = package.and_then(|package| package["note"].as_str()).map(str::to_string).unwrap_or_else(|| format!("Taken over from {from_name}."));
-            crate::team::note(st, sid, &note, json!({"kind": "handoff", "fromMachineId": args.machine_id, "fromName": args.machine_name})).await;
+            crate::team::note(st, sid, &note, json!({"kind": "handoff", "fromMachineId": args.machine_id, "fromName": args.machine_name, "at": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)})).await;
         }
         // A fresh copy runs the project's setup steps before its first turn, as any new copy does.
         if let Ok(row) = st.db.session_detail(sid) {
@@ -1189,7 +1188,8 @@ fn the_note_is_fixed_text_that_names_the_branch_and_what_stayed() {
     };
     let files: Vec<String> = (0..15).map(|at| format!("src/f{at}.rs")).collect();
     let note = note_text("Desk", &facts, Some("0123456789abcdef"), &files);
-    assert!(note.starts_with("Taken over from Desk on "), "{note}");
+    assert!(note.starts_with("Taken over from Desk."), "{note}");
+    assert!(!note.contains(" UTC"), "no timestamp in the note text: {note}");
     assert!(note.contains("Branch retinue/fix at 0123456, 3 commits ahead."), "{note}");
     assert!(note.contains("src/f11.rs and 3 more."), "at most 12 files: {note}");
     assert!(!note.contains("src/f12.rs"));

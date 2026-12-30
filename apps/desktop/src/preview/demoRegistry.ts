@@ -569,6 +569,8 @@ export const demoEntries: readonly DemoEntry[] = [
   { id: 'usage-limits-stale', area: 'Usage and limits', label: 'Usage: a stale reading keeps its last numbers', url: '/?no-intro&clean&open=usage&analytics=limits&quota-stale&usage-display=left' },
   { id: 'usage-limits-sidebar', area: 'Usage and limits', label: 'Usage panel: every limit, account and reset credit, reading left', url: '/?no-intro&clean&idle&usage-display=left', steps: [{ click: '.sidebar-usage' }] },
   { id: 'usage-limits-sidebar-used', area: 'Usage and limits', label: 'Usage panel: reading used', url: '/?no-intro&clean&idle&usage-display=used', steps: [{ click: '.sidebar-usage' }] },
+  { id: 'usage-sidebar-last-reading', area: 'Usage and limits', label: 'Usage card: a failed check keeps the last reading', url: '/?no-intro&clean&idle&quota-stale&agent=agent-codex&usage-display=left' },
+  { id: 'usage-sidebar-no-reading', area: 'Usage and limits', label: 'Usage card: no reading, with the reason', url: '/?no-intro&clean&idle&quota-read-off&agent=agent-claude' },
   { id: 'usage-limits-read-off', area: 'Usage and limits', label: 'Usage: reading is off, with the switch in Settings', url: '/?no-intro&clean&open=usage&analytics=limits&quota-read-off' },
   { id: 'usage-limits-signed-out', area: 'Usage and limits', label: 'Usage: an agent is signed out', url: '/?no-intro&clean&open=usage&analytics=limits&quota-signed-out' },
   { id: 'usage-limits-unavailable', area: 'Usage and limits', label: 'Usage: a reading is unavailable, never 0%', url: '/?no-intro&clean&open=usage&analytics=limits&quota-unavailable' },

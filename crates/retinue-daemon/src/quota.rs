@@ -40,6 +40,10 @@ pub struct QuotaWindow {
 #[serde(rename_all = "camelCase")]
 pub struct QuotaLimit {
     pub label: String,
+    /// The model family this limit applies to (for example `opus`); absent for
+    /// an account-wide limit. A per-model limit never counts for another model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     pub primary: Option<QuotaWindow>,
     pub secondary: Option<QuotaWindow>,
 }
@@ -130,6 +134,7 @@ fn positioned_limit(label: &str, windows: &[QuotaWindow]) -> QuotaLimit {
     let find = |id: &str| windows.iter().find(|window| window.id == id).cloned();
     QuotaLimit {
         label: label.to_owned(),
+        model: None,
         primary: find("primary")
             .or_else(|| find("five_hour"))
             .or_else(|| find("rolling"))
@@ -394,14 +399,15 @@ pub fn normalize_claude_quota(
         return None;
     }
     let mut limits = vec![positioned_limit("Claude Code", &windows)];
-    for (id, label) in [
-        ("seven_day_opus", "Claude Opus"),
-        ("seven_day_sonnet", "Claude Sonnet"),
-        ("seven_day_fable", "Claude Fable"),
+    for (id, label, model) in [
+        ("seven_day_opus", "Claude Opus", "opus"),
+        ("seven_day_sonnet", "Claude Sonnet", "sonnet"),
+        ("seven_day_fable", "Claude Fable", "fable"),
     ] {
         if let Some(window) = windows.iter().find(|window| window.id == id) {
             limits.push(QuotaLimit {
                 label: label.into(),
+                model: Some(model.into()),
                 primary: Some(window.clone()),
                 secondary: None,
             });
@@ -463,6 +469,7 @@ pub fn normalize_opencode_go_quota(
         .iter()
         .map(|window| QuotaLimit {
             label: window.label.clone(),
+            model: None,
             primary: Some(window.clone()),
             secondary: None,
         })
@@ -592,6 +599,7 @@ pub fn normalize_antigravity_quota(
         }
         limits.push(QuotaLimit {
             label: group_name.unwrap_or("Antigravity").to_owned(),
+            model: None,
             primary: group_windows.first().cloned(),
             secondary: group_windows.get(1).cloned(),
         });
@@ -650,20 +658,23 @@ pub enum PollOutcome<T> {
     },
 }
 
+/// One quick retry after a short failure, before the long backoff starts.
+const QUICK_RETRY_DELAY: Duration = Duration::from_millis(300);
+
 pub async fn poll_with_timeout<T, F, Fut>(
     gate: &Mutex<QuotaPollGate>,
     provider: &str,
     timeout: Duration,
-    fetch: F,
+    mut fetch: F,
 ) -> PollOutcome<T>
 where
-    F: FnOnce() -> Fut,
+    F: FnMut() -> Fut,
     Fut: Future<Output = Result<T, PollFailure>>,
 {
     if !gate.lock().await.begin(provider, Instant::now()) {
         return PollOutcome::Skipped;
     }
-    let result = match tokio::time::timeout(timeout, fetch()).await {
+    let mut result = match tokio::time::timeout(timeout, fetch()).await {
         Ok(Ok(value)) => {
             gate.lock().await.succeed(provider);
             return PollOutcome::Updated(value);
@@ -671,6 +682,19 @@ where
         Ok(Err(failure)) => failure,
         Err(_) => PollFailure::Timeout,
     };
+    // Timeout and unavailable are short failures: try once more at once, then
+    // fall into the long backoff. Bounded to one retry.
+    if matches!(result, PollFailure::Timeout | PollFailure::Unavailable) {
+        tokio::time::sleep(QUICK_RETRY_DELAY).await;
+        result = match tokio::time::timeout(timeout, fetch()).await {
+            Ok(Ok(value)) => {
+                gate.lock().await.succeed(provider);
+                return PollOutcome::Updated(value);
+            }
+            Ok(Err(failure)) => failure,
+            Err(_) => PollFailure::Timeout,
+        };
+    }
     let (failure_count, backoff) = gate.lock().await.fail(provider, Instant::now());
     PollOutcome::Failed {
         failure: result,
@@ -694,6 +718,15 @@ impl QuotaPollGate {
         state.in_flight = false;
         state.failures = 0;
         state.retry_at = None;
+    }
+
+    /// A fresh sign-in clears the backoff of its account so the next read runs
+    /// at once; an in-flight read is left to finish.
+    pub fn clear_retry(&mut self, key: &str) {
+        if let Some(state) = self.providers.get_mut(key) {
+            state.failures = 0;
+            state.retry_at = None;
+        }
     }
 
     pub fn fail(&mut self, provider: &str, now: Instant) -> (u32, Duration) {
@@ -976,5 +1009,47 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[tokio::test]
+    async fn a_short_failure_gets_one_quick_retry_before_the_long_backoff() {
+        let gate = std::sync::Arc::new(Mutex::new(QuotaPollGate::default()));
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = calls.clone();
+        let recovered = poll_with_timeout(&gate, "codex:acct", Duration::from_secs(1), || {
+            let attempt = seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async move {
+                if attempt == 0 { Err(PollFailure::Unavailable) } else { Ok::<_, PollFailure>("snapshot") }
+            }
+        })
+        .await;
+        assert_eq!(recovered, PollOutcome::Updated("snapshot"));
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2, "one quick retry");
+        assert!(gate.lock().await.begin("codex:acct", Instant::now()), "a recovered read leaves no backoff");
+
+        // Bounded: a second short failure falls into the long backoff, with two attempts at most.
+        calls.store(0, std::sync::atomic::Ordering::SeqCst);
+        let failed = poll_with_timeout(&gate, "claude:acct", Duration::from_millis(5), || {
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async { std::future::pending::<Result<(), PollFailure>>().await }
+        })
+        .await;
+        assert!(matches!(failed, PollOutcome::Failed { failure: PollFailure::Timeout, failure_count: 1, backoff } if backoff == Duration::from_secs(10)), "{failed:?}");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2, "exactly one quick retry");
+        assert!(!gate.lock().await.begin("claude:acct", Instant::now()), "then the long backoff holds");
+
+        // A failure that is not short is not retried.
+        calls.store(0, std::sync::atomic::Ordering::SeqCst);
+        let refused = poll_with_timeout(&gate, "opencode:acct", Duration::from_secs(1), || {
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async { Err::<(), _>(PollFailure::Unauthorized) }
+        })
+        .await;
+        assert!(matches!(refused, PollOutcome::Failed { failure: PollFailure::Unauthorized, .. }), "{refused:?}");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        // A fresh sign-in clears that account's backoff and lets the next read start at once.
+        gate.lock().await.clear_retry("claude:acct");
+        assert!(gate.lock().await.begin("claude:acct", Instant::now()), "the sign-in clears the backoff");
     }
 }

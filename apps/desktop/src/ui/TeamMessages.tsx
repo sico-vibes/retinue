@@ -160,10 +160,12 @@ export function AutoRetryNotice({ id, text, status, onCancel }: { id?: string; t
 
 /** The record of a usage limit in the transcript. While the conversation waits, the line above the message box shows the
  *  time, the countdown and the switch (LimitLine.tsx), and this record stays out of the way (conversation.ts). */
-export function UsageLimitNotice({ id, text, resetAt }: { id?: string; text: string; resetAt?: unknown }) {
-  const at = typeof resetAt === 'string' && Number.isFinite(Date.parse(resetAt)) ? limitResetTime(resetAt) : null
+export function UsageLimitNotice({ id, text, resetAt, guessed }: { id?: string; text: string; resetAt?: unknown; guessed?: unknown }) {
+  // A guessed time is only when Retinue looks again, so it is never given as the reset.
+  const reset = typeof resetAt === 'string' && guessed !== true ? Date.parse(resetAt) : NaN
+  const at = Number.isFinite(reset) ? limitResetTime(resetAt as string) : null
   return <div id={id} className="team-chip-row usage-limit">
-    <span className="team-notice"><Hourglass size={12} aria-hidden="true" />{at ? `Usage limit reached. It reset at ${at}.` : withLocalTimes(text)}</span>
+    <span className="team-notice"><Hourglass size={12} aria-hidden="true" />{at ? `Usage limit reached. It ${reset > Date.now() ? 'resets' : 'reset'} at ${at}.` : withLocalTimes(text)}</span>
   </div>
 }
 

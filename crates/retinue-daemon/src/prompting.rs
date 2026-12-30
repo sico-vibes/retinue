@@ -214,6 +214,17 @@ pub(crate) fn sanitize_prompt_meta(value: &Value, origin: PromptOrigin) -> Optio
                 if resend_of.is_empty() { return None; }
                 return Some(json!({"kind":"auto_resend","resendOf":resend_of}));
             }
+            if kind == "watchdog_continuation" {
+                let retry_of = object.get("retryOf")?.as_str()?.to_owned();
+                if retry_of.is_empty() { return None; }
+                let attempt = object.get("attempt")?.as_u64().filter(|attempt| *attempt >= 1)?;
+                let reason = match object.get("reason").and_then(Value::as_str) {
+                    Some("limit_reset") => "limit_reset",
+                    Some("restart") => "restart",
+                    _ => "crash",
+                };
+                return Some(json!({"kind":"watchdog_continuation","retryOf":retry_of,"attempt":attempt,"reason":reason}));
+            }
             if kind != "auto_retry" {
                 return None;
             }
@@ -564,7 +575,7 @@ pub(crate) async fn session_prompt_impl(st: &AppState, p: Value, origin: PromptO
         if matches!(origin, PromptOrigin::User | PromptOrigin::Mcp) {
             let _ = st.db.watchdog_reset(&sid);
         }
-        let retry_chain = allowed_meta.as_ref().filter(|meta| meta["kind"] == "auto_retry").and_then(|meta| {
+        let retry_chain = allowed_meta.as_ref().filter(|meta| matches!(meta["kind"].as_str(), Some("auto_retry" | "watchdog_continuation"))).and_then(|meta| {
             Some((meta["retryOf"].as_str()?.to_owned(), meta["attempt"].as_u64()?))
         });
         // A message Retinue sent again after resolving an unacknowledged
@@ -932,7 +943,6 @@ pub(crate) async fn run_turn(state: AppState, driver: TurnDriver) {
         // An expired CLI sign-in is its own failure class: the app can offer a
         // sign-in path instead of a generic provider error.
         let failure_class = if sign_in { "unauthenticated" } else { failure_class };
-        let public_message = if sign_in { "The coding agent's sign-in expired." } else { failure_public_message(failure_class) };
         if sign_in { mark_runtime_sign_in_failed(st, &active.runtime.runtime_id).await; }
         if sign_in { demote_provider_context_after_sign_in_failure(st, &sid, false); }
         let gate = gate_for_session(st, &sid).await;
@@ -940,10 +950,13 @@ pub(crate) async fn run_turn(state: AppState, driver: TurnDriver) {
         if !session_gate_is_current(st, &sid, &gate).await || session_is_deleted(st, &sid).await
             || !st.db.session_exists(&sid).unwrap_or(false) || !st.sessions.lock().await.contains_key(&sid)
         { return; }
-        let after_detail = detail.clone().or(Some(public_message.to_owned()));
         // Budget admission remains charged when usage is unknown; the
         // concurrency slot is released because this execution ended.
         retry::note_failure(st, &sid, &turn, failure_class, &e.to_string());
+        // The failed turn of a usage limit has its own class, so the window leaves out a failure row.
+        let failure_class = retry::failure_class_for(st, &turn, failure_class);
+        let public_message = if sign_in { "The coding agent's sign-in expired." } else if failure_class == "usage_limit" { "Usage limit reached." } else { failure_public_message(failure_class) };
+        let after_detail = detail.clone().or(Some(public_message.to_owned()));
         finish_turn_failed(st, &sid, &turn, failure_class, public_message, detail, "error").await;
         after_provider_failure(st, &sid, &turn, after_detail);
         retry::after_failed_turn(st, &sid, Some(&turn)).await;
@@ -1099,20 +1112,40 @@ pub(crate) fn limit_mutable_session(st: &AppState, p: &Value) -> Result<String, 
     Ok(sid)
 }
 
-/// The two per-conversation limit choices, as every session row carries them
-/// while the conversation is limited.
+/// The per-conversation limit choices, as every session row carries them (the
+/// snooze only while the conversation is waiting for a limit).
 pub(crate) fn limit_flags_value(flags: (bool, bool)) -> Value {
     json!({"limitAutoResume":flags.0,"limitSnoozed":flags.1})
 }
 
-/// `session.limit.resume`: arm or cancel the automatic resume at the reset.
+/// The conversation a `session.limit.resume` call may change: it exists, is not
+/// archived and is not an unattended run. It may be changed whether or not the
+/// conversation is limited right now, because the owner's choice sticks.
+pub(crate) fn limit_choice_session(st: &AppState, p: &Value) -> Result<String, DispatchError> {
+    let sid = p["sessionId"].as_str().filter(|id| !id.is_empty()).ok_or_else(|| derr("invalid_argument", "sessionId is required", StatusCode::BAD_REQUEST))?.to_owned();
+    let row = st.db.session_brief(&sid).map_err(|_| derr("not_found", "Conversation not found.", StatusCode::NOT_FOUND))?;
+    if row["archived"] == true { return Err(derr("not_found", "Conversation is archived.", StatusCode::NOT_FOUND)); }
+    if is_unattended(&row["link"]) { return Err(derr("conflict", "Unattended runs keep their own usage-limit rules.", StatusCode::CONFLICT)); }
+    Ok(sid)
+}
+
+/// `session.limit.resume`: the owner's own automatic-resume choice. `true` or
+/// `false` sticks across episodes, restarts and the end of a limit; `null`
+/// follows the global setting again (and applies to this conversation only).
 pub(crate) async fn session_limit_resume(st: &AppState, p: Value) -> Result<Value, DispatchError> {
-    let auto_resume = p["autoResume"].as_bool().ok_or_else(|| derr("invalid_argument", "autoResume must be true or false.", StatusCode::BAD_REQUEST))?;
-    let sid = limit_mutable_session(st, &p)?;
-    st.db.session_limit_auto_resume(&sid, auto_resume).map_err(|e| derr("internal", &e.to_string(), StatusCode::INTERNAL_SERVER_ERROR))?;
+    let auto_resume = match p.get("autoResume") {
+        Some(Value::Bool(value)) => Some(*value),
+        Some(Value::Null) => None,
+        _ => return Err(derr("invalid_argument", "autoResume must be true, false or null.", StatusCode::BAD_REQUEST)),
+    };
+    let sid = limit_choice_session(st, &p)?;
+    st.db.session_limit_auto_resume_choice(&sid, auto_resume).map_err(|e| derr("internal", &e.to_string(), StatusCode::INTERNAL_SERVER_ERROR))?;
     let flags = st.db.session_limit_flags(&sid).map_err(|e| derr("internal", &e.to_string(), StatusCode::INTERNAL_SERVER_ERROR))?;
+    let choice = st.db.session_limit_choice(&sid).unwrap_or(None);
     if let Ok(summary) = st.db.session_event_summary(&sid) { st.emit("session.changed", summary).await; }
-    Ok(limit_flags_value(flags))
+    let mut value = limit_flags_value(flags);
+    value["limitAutoResumeChoice"] = json!(choice);
+    Ok(value)
 }
 
 /// `session.limit.snooze`: hold everything for this conversation, or wake it.

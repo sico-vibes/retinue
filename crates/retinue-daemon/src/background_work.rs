@@ -20,9 +20,6 @@ use retinue_agent_core::{BackgroundTask, BackgroundTaskKind};
 use serde_json::{json, Value};
 use std::{collections::HashMap, sync::Mutex};
 
-/// How many steps one notice names. The rest are counted, never dropped silently.
-const NOTICE_STEPS: usize = 4;
-
 /// The steps still `running` for a turn. It must be called **before**
 /// `update_turn_outcome`, which closes the turn's open tool rows; the daemon
 /// keeps the fact that they were running when the provider settled, even
@@ -39,11 +36,82 @@ pub(crate) fn capture(st: &AppState, session_id: &str, turn_id: &str) -> Vec<Val
                 tools
                     .iter()
                     .filter(|tool| tool["state"] == "running" && tool["turnId"].as_str() == Some(turn_id))
-                    .map(|tool| json!({"id": tool["id"], "title": crate::external::tool_row_title(tool)}))
+                    .map(|tool| json!({"id": tool["id"], "title": clean_step_title(&crate::external::tool_row_title(tool))}))
                     .collect()
             })
         })
         .unwrap_or_default()
+}
+
+/// One step title for the quiet background notice: a single line, at most 80
+/// characters, with a shell wrapper (`pwsh`, `powershell`, `cmd /c`, `bash -c`
+/// and its flags) dropped so the command itself is never the notice text.
+pub(crate) fn clean_step_title(raw: &str) -> String {
+    let one_line = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (prefix, body) = match one_line.strip_prefix("Ran ") {
+        Some(rest) => ("Ran ", rest),
+        None => ("", one_line.as_str()),
+    };
+    let unwrapped = strip_shell_wrapper(body).unwrap_or_else(|| body.to_owned());
+    let text = unwrapped.trim().trim_matches(|ch| ch == '"' || ch == '\'').trim();
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let full = if text.is_empty() {
+        if one_line.is_empty() { "Background step".to_owned() } else { one_line }
+    } else {
+        format!("{prefix}{text}")
+    };
+    if full.chars().count() <= 80 {
+        full
+    } else {
+        let mut cut: String = full.chars().take(79).collect();
+        cut.push('…');
+        cut
+    }
+}
+
+fn command_tokens(text: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    for ch in text.chars() {
+        match quote {
+            Some(open) => {
+                if ch == open { quote = None; } else { current.push(ch); }
+            }
+            None => match ch {
+                '"' | '\'' if current.is_empty() => quote = Some(ch),
+                c if c.is_whitespace() => {
+                    if !current.is_empty() { tokens.push(std::mem::take(&mut current)); }
+                }
+                c => current.push(c),
+            },
+        }
+    }
+    if !current.is_empty() { tokens.push(current); }
+    tokens
+}
+
+/// Drops a leading shell invocation and its flags up to `-Command`/`-c`/`/C`.
+fn strip_shell_wrapper(text: &str) -> Option<String> {
+    let tokens = command_tokens(text);
+    let first = tokens.first()?;
+    let name = first.rsplit(['\\', '/']).next().unwrap_or(first).to_ascii_lowercase();
+    let name = name.trim_end_matches(".exe").to_owned();
+    let shell = match name.as_str() {
+        "pwsh" | "powershell" | "cmd" | "bash" | "sh" | "zsh" => name.as_str(),
+        _ => return None,
+    };
+    let end = tokens.iter().enumerate().skip(1).find_map(|(index, token)| {
+        let lower = token.to_ascii_lowercase();
+        let marker = match shell {
+            "pwsh" | "powershell" => matches!(lower.as_str(), "-command" | "-c" | "-commandwithargs"),
+            "cmd" => matches!(lower.as_str(), "/c" | "/k"),
+            _ => lower.starts_with('-') && !lower.starts_with("--") && lower.contains('c'),
+        };
+        marker.then_some(index)
+    })?;
+    let rest = tokens[end + 1..].join(" ");
+    (!rest.trim().is_empty()).then_some(rest)
 }
 
 /// Records the steps a finished turn left running, posts one notice and emits
@@ -55,24 +123,34 @@ pub(crate) async fn after_turn(st: &AppState, session_id: &str, turn_id: &str) {
     publish(st, session_id, turn_id, running).await;
 }
 
+/// Marks the conversation's latest background-work notice done. The same row
+/// is updated, never a second notice added.
+async fn mark_background_done(st: &AppState, session_id: &str) {
+    if let Ok(Some(message)) = st.db.notice_set_state(session_id, "background_work", "done") {
+        st.emit("message.completed", json!({"sessionId":session_id,"messageId":message["id"],"role":"notice","message":message})).await;
+    }
+}
+
 /// The publish half, for a caller that captured the steps before the turn row
 /// was finalised. `running` is empty for an ordinary turn.
 pub(crate) async fn publish(st: &AppState, session_id: &str, turn_id: &str, running: Vec<Value>) {
     if turn_id.is_empty() || running.is_empty() {
         st.external.clear_background(session_id);
+        mark_background_done(st, session_id).await;
         return;
     }
-    let steps = running.iter().take(NOTICE_STEPS).map(|step| step["title"].as_str().unwrap_or("A step")).collect::<Vec<_>>();
-    let more = running.len().saturating_sub(steps.len());
-    let listed = if more == 0 { steps.join(", ") } else { format!("{}, and {more} more", steps.join(", ")) };
+    let steps: Vec<Value> = running
+        .iter()
+        .map(|step| json!({"id": step["id"], "title": clean_step_title(step["title"].as_str().unwrap_or(""))}))
+        .collect();
     let note = json!({"turnId": turn_id, "steps": running, "since": crate::remote::now_rfc3339()});
     st.external.note_background(session_id, note.clone());
     let count = running.len();
-    let noun = if count == 1 { "step was" } else { "steps were" };
-    // The owner reads this, so it names no tool. An outside agent is told about
-    // `continue_when_done` in its own answers (25 December 2026, R3-04).
-    let notice = format!("This turn ended while {count} {noun} still running: {listed}. The results may arrive later.");
-    crate::team::note(st, session_id, &notice, json!({"kind": "background_work", "turnId": turn_id, "steps": count})).await;
+    // The owner reads a plain sentence; the steps stay in meta, never a command
+    // line in the chat. An outside agent is told about `continue_when_done` in
+    // its own answers (25 December 2026, R3-04).
+    let notice = if count == 1 { "1 step is still running in the background.".to_owned() } else { format!("{count} steps are still running in the background.") };
+    crate::team::note(st, session_id, &notice, json!({"kind": "background_work", "turnId": turn_id, "steps": steps, "state": "running"})).await;
     st.emit("session.background", json!({"sessionId": session_id, "turnId": turn_id, "steps": running, "continueWhenDone": true})).await;
 }
 
@@ -155,6 +233,7 @@ pub(crate) async fn refresh(st: &AppState, session_id: &str) {
         None => Vec::new(),
     };
     if let Some(rows) = st.background.replace(session_id, tasks) {
+        if rows.is_empty() { mark_background_done(st, session_id).await; }
         st.emit("session.background.changed", json!({"sessionId": session_id, "tasks": rows})).await;
     }
 }
@@ -270,5 +349,54 @@ mod tests {
         // The process ends, and the rest with it.
         crate::close_session(&st, "s-live").await.unwrap();
         assert_eq!(ask("session.background.list", json!({})).await.unwrap(), json!({"tasks": []}));
+    }
+
+    #[test]
+    fn a_step_title_drops_the_shell_wrapper_and_stays_one_short_line() {
+        let owner = "Ran \"C:\\Program Files\\PowerShell\\7\\pwsh.exe\" -NoProfile -Command \"@'\nWrite-Host 'hi'\n'@ | Out-File out.txt\"";
+        let cleaned = clean_step_title(owner);
+        assert!(!cleaned.contains("pwsh") && !cleaned.contains("NoProfile") && !cleaned.contains("-Command"), "{cleaned}");
+        assert!(!cleaned.contains('\n') && cleaned.chars().count() <= 80, "{cleaned}");
+        for (raw, wanted, forbidden) in [
+            ("Ran pwsh -NoProfile -Command \"npm test -- --run\"", "npm test -- --run", "pwsh"),
+            ("Ran powershell.exe -ExecutionPolicy Bypass -Command \"Get-ChildItem\"", "Get-ChildItem", "powershell"),
+            ("Ran cmd /d /s /c \"npm ci\"", "npm ci", "cmd"),
+            ("Ran bash -lc 'cargo test'", "cargo test", "bash"),
+            ("Ran npm test -- --run", "npm test -- --run", ""),
+        ] {
+            let title = clean_step_title(raw);
+            assert!(title.contains(wanted), "{raw} -> {title}");
+            if !forbidden.is_empty() { assert!(!title.to_ascii_lowercase().contains(&forbidden.to_ascii_lowercase()), "{raw} -> {title}"); }
+            assert!(!title.contains('\n') && title.chars().count() <= 80, "{title}");
+        }
+        let long = clean_step_title(&format!("Ran {}", "x".repeat(200)));
+        assert!(long.chars().count() <= 80, "{}", long.chars().count());
+    }
+
+    #[tokio::test]
+    async fn a_background_notice_is_plain_one_row_and_ends_as_done() {
+        let (st, _) = state();
+        st.db.create_session("bg-quiet", "rt-test", "codex", ".", "Quiet").unwrap();
+        st.db.update_session_state("bg-quiet", "completed").unwrap();
+        st.db.create_turn("bg-turn-1", "bg-quiet").unwrap();
+        st.db.upsert_tool_in_turn("bg-quiet", Some("bg-turn-1"), "bg-step", "commandExecution", "Ran a command", "running", &json!({"command": "pwsh -NoProfile -Command \"npm test -- --run\""}), None).unwrap();
+        after_turn(&st, "bg-quiet", "bg-turn-1").await;
+        let detail = st.db.session_detail("bg-quiet").unwrap();
+        let notices: Vec<&Value> = detail["messages"].as_array().unwrap().iter().filter(|message| message["meta"]["kind"] == "background_work").collect();
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        let first = notices[0].clone();
+        assert_eq!(first["content"], "1 step is still running in the background.");
+        assert_eq!(first["meta"]["state"], "running");
+        assert_eq!(first["meta"]["steps"][0]["id"], "bg-step");
+        let title = first["meta"]["steps"][0]["title"].as_str().unwrap();
+        assert!(title.contains("npm test") && !title.to_ascii_lowercase().contains("pwsh"), "{title}");
+        assert!(title.chars().count() <= 80 && !title.contains('\n'));
+        // The step is over: the same row says done, and there is no second notice.
+        st.db.create_turn("bg-turn-2", "bg-quiet").unwrap();
+        after_turn(&st, "bg-quiet", "bg-turn-2").await;
+        let detail = st.db.session_detail("bg-quiet").unwrap();
+        let notices: Vec<&Value> = detail["messages"].as_array().unwrap().iter().filter(|message| message["meta"]["kind"] == "background_work").collect();
+        assert_eq!(notices.len(), 1, "never a second notice: {notices:?}");
+        assert_eq!((&notices[0]["id"], &notices[0]["meta"]["state"]), (&first["id"], &json!("done")));
     }
 }

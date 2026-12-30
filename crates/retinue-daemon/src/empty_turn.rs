@@ -101,7 +101,7 @@ pub(crate) async fn after_turn(st: &AppState, session: &str, turn: &str) {
 fn owner_turn(st: &AppState, session: &str, meta: &Value) -> bool {
     if matches!(
         meta["kind"].as_str(),
-        Some("automation" | "task" | "auto_retry" | "auto_resend" | "blob_message" | "blob_reply" | "blob_update")
+        Some("automation" | "task" | "auto_retry" | "auto_resend" | "watchdog_continuation" | "blob_message" | "blob_reply" | "blob_update")
     ) {
         return false;
     }
