@@ -1303,6 +1303,54 @@ mod tests {
         }
     }
 
+    /// Lane H: a reply that is still streaming lives in `message_pieces` until
+    /// it folds, and every view reads the assembled text so far.
+    #[test]
+    fn a_reply_still_streaming_reads_whole_in_every_view() {
+        let (st, _) = state();
+        st.db.create_session("stream", "rt-test", "codex", ".", "Streaming reply").unwrap();
+        st.db.create_turn("stream-turn", "stream").unwrap();
+        st.db.append_typed_message_piece("stream", "stream-turn", "user", "Owner asks ").unwrap();
+        st.db.append_typed_message_piece("stream", "stream-turn", "user", "about streaming").unwrap();
+        let earlier = st.db.append_message("stream", "stream-turn", "assistant", "Earlier assistant text").unwrap();
+        let streamed = st.db.append_message_piece_block("stream", "stream-turn", "The answer ", true).unwrap();
+        st.db.append_message_piece_block("stream", "stream-turn", "spans pieces.", false).unwrap();
+        st.db.update_turn_outcome("stream-turn", "completed", None).unwrap();
+        assert!(st.db.message_piece_count("stream").unwrap() >= 4, "pieces are not folded");
+        let streamed_id = streamed["id"].as_str().unwrap().to_owned();
+        let earlier_id = earlier["id"].as_str().unwrap().to_owned();
+
+        let answers = read(&st, "stream", &ReadArgs::parse(&json!({}), View::Answers, false).unwrap()).unwrap();
+        assert_eq!(answers["view"], "answers");
+        let turn = &answers["turns"][0];
+        let messages = turn["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 2, "the owner message and the final answer: {turn}");
+        assert_eq!((messages[0]["role"].clone(), messages[0]["text"].clone()), (json!("user"), json!("Owner asks about streaming")));
+        assert_eq!((messages[1]["role"].clone(), messages[1]["text"].clone()), (json!("assistant"), json!("The answer spans pieces.")));
+
+        let outline = read(&st, "stream", &ReadArgs::parse(&json!({"view": "outline"}), View::Answers, false).unwrap()).unwrap();
+        assert_eq!(outline["turns"][0]["request"], "Owner asks about streaming");
+
+        let turn_view = read(&st, "stream", &ReadArgs::parse(&json!({"view": "turn", "turnId": "stream-turn"}), View::Answers, false).unwrap()).unwrap();
+        let texts: Vec<(&str, &str)> = turn_view["messages"].as_array().unwrap().iter().map(|message| (message["role"].as_str().unwrap(), message["text"].as_str().unwrap())).collect();
+        assert_eq!(texts, [("user", "Owner asks about streaming"), ("assistant", "Earlier assistant text"), ("assistant", "The answer spans pieces.")]);
+
+        let found = read(&st, "stream", &ReadArgs::parse(&json!({"find": "answer spans"}), View::Answers, false).unwrap()).unwrap();
+        let matches = found["matches"].as_array().unwrap();
+        assert_eq!(matches.len(), 1, "a match across two pieces: {found}");
+        assert_eq!(matches[0]["messageId"], streamed_id.as_str());
+        assert!(matches[0]["extract"].as_str().unwrap().contains("answer spans"), "{found}");
+
+        let full = read(&st, "stream", &ReadArgs::parse(&json!({"view": "full"}), View::Answers, false).unwrap()).unwrap();
+        let items = full["messages"].as_array().unwrap();
+        let streamed_item = items.iter().find(|item| item["id"] == streamed_id.as_str()).expect("the streamed reply is in the full page");
+        assert_eq!(streamed_item["text"], "The answer spans pieces.");
+        let owner_item = items.iter().find(|item| item["role"] == "user").expect("the owner message is in the full page");
+        assert_eq!(owner_item["text"], "Owner asks about streaming");
+        assert!(earlier_id != streamed_id, "the final answer is the newest row, which exists only as pieces");
+        assert!(st.db.message_piece_count("stream").unwrap() >= 4, "reading did not fold the pieces");
+    }
+
     /// Acceptance item 3: scope here and on a linked computer, without ever revealing a title.
     #[tokio::test]
     async fn an_employee_cannot_read_or_list_out_of_scope_here_or_on_a_linked_computer() {

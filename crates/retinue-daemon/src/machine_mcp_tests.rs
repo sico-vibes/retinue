@@ -322,6 +322,57 @@ async fn a_far_conversation_reads_with_its_work_log_and_the_device_that_started_
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Lane H: streamed pieces on the far machine read whole through `machine.read`,
+/// in every view, with a match that spans two pieces.
+#[tokio::test]
+async fn a_streaming_reply_reads_whole_through_the_machine_link() {
+    let (other, _bot, me, dir) = live_link("stream-read", "viewer").await;
+    let sid = "s-live";
+    let tid = "s-live-stream";
+    other.st.db.create_turn(tid, sid).unwrap();
+    other.st.db.append_typed_message_piece(sid, tid, "user", "Owner asks ").unwrap();
+    other.st.db.append_typed_message_piece(sid, tid, "user", "about streaming").unwrap();
+    let earlier = other.st.db.append_message(sid, tid, "assistant", "Earlier assistant text").unwrap();
+    let streamed = other.st.db.append_message_piece_block(sid, tid, "The answer ", true).unwrap();
+    other.st.db.append_message_piece_block(sid, tid, "spans pieces.", false).unwrap();
+    other.st.db.update_turn_outcome(tid, "completed", None).unwrap();
+    assert!(other.st.db.message_piece_count(sid).unwrap() >= 4, "pieces are not folded on the far machine");
+    let streamed_id = streamed["id"].as_str().unwrap().to_owned();
+    let earlier_id = earlier["id"].as_str().unwrap().to_owned();
+    let machine = host_id(&other);
+
+    let answers = dispatch(&me, "machine.read", json!({"machineId": machine.clone(), "sessionId": sid})).await.unwrap();
+    assert_eq!(answers["view"], "answers");
+    let turn = &answers["turns"][0];
+    let messages = turn["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 2, "{turn}");
+    assert_eq!((messages[0]["role"].clone(), messages[0]["text"].clone()), (json!("user"), json!("Owner asks about streaming")));
+    assert_eq!((messages[1]["role"].clone(), messages[1]["text"].clone()), (json!("assistant"), json!("The answer spans pieces.")));
+
+    let outline = dispatch(&me, "machine.read", json!({"machineId": machine.clone(), "sessionId": sid, "view": "outline"})).await.unwrap();
+    assert_eq!(outline["turns"][0]["request"], "Owner asks about streaming");
+
+    let turn_view = dispatch(&me, "machine.read", json!({"machineId": machine.clone(), "sessionId": sid, "view": "turn", "turnId": tid})).await.unwrap();
+    let texts: Vec<(&str, &str)> = turn_view["messages"].as_array().unwrap().iter().map(|message| (message["role"].as_str().unwrap(), message["text"].as_str().unwrap())).collect();
+    assert_eq!(texts, [("user", "Owner asks about streaming"), ("assistant", "Earlier assistant text"), ("assistant", "The answer spans pieces.")]);
+
+    let found = dispatch(&me, "machine.read", json!({"machineId": machine.clone(), "sessionId": sid, "find": "answer spans"})).await.unwrap();
+    let matches = found["matches"].as_array().unwrap();
+    assert_eq!(matches.len(), 1, "a match across two pieces through the link: {found}");
+    assert_eq!(matches[0]["messageId"], streamed_id.as_str());
+    assert!(matches[0]["extract"].as_str().unwrap().contains("answer spans"), "{found}");
+
+    let full = dispatch(&me, "machine.read", json!({"machineId": machine.clone(), "sessionId": sid, "view": "full"})).await.unwrap();
+    let items = full["messages"].as_array().unwrap();
+    let streamed_item = items.iter().find(|item| item["id"] == streamed_id.as_str()).expect("the streamed reply is in the far work log");
+    assert_eq!(streamed_item["text"], "The answer spans pieces.");
+    let owner_item = items.iter().find(|item| item["role"] == "user").expect("the owner message is in the far work log");
+    assert_eq!(owner_item["text"], "Owner asks about streaming");
+    assert!(earlier_id != streamed_id, "the final answer is the newest row, which exists only as pieces");
+    assert!(other.st.db.message_piece_count(sid).unwrap() >= 4, "reading did not fold the pieces");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn a_row_keeps_the_device_a_conversation_was_started_from() {
     let agents = json!({"agents": [{"id": "a", "name": "A"}]});

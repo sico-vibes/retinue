@@ -300,7 +300,7 @@ pub(crate) fn compute(
     } else if failure_class == "usage_limit" || decision == Some("limited") || reason == Some("usage_limit") || usage_message(&lower) {
         (
             "usage_limit",
-            format!("{agent}: {}", failure_public_message("usage_limit")),
+            format!("{agent} has reached its usage limit."),
             vec!["retry", "open_settings"],
         )
     } else if evidence == Some(RecoveryHintKind::RateLimited) || rate_message(&lower) {
@@ -547,6 +547,20 @@ mod tests {
             let json = problem.to_json();
             assert_eq!(json["code"], expected, "{expected}");
             assert!(json["healing"].is_null() || json["healing"]["state"].is_string(), "{expected}");
+        }
+    }
+
+    #[test]
+    fn a_usage_limit_says_the_agent_reached_its_limit() {
+        for (failure_class, detail, provider) in [
+            ("usage_limit", None, "claude"),
+            ("provider_error", Some("You've hit your weekly limit · resets 3pm"), "claude"),
+            ("usage_limit", Some("usage limit exceeded"), "codex"),
+        ] {
+            let problem = compute(failure_class, detail, provider, None, Some("acknowledged"));
+            assert_eq!(problem.code, "usage_limit");
+            assert_eq!(problem.line, format!("{} has reached its usage limit.", retinue_runtime::provider_display_name(provider)));
+            assert_eq!(problem.actions, vec!["retry", "open_settings"]);
         }
     }
 
