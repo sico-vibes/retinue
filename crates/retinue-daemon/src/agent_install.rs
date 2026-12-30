@@ -2966,7 +2966,8 @@ mod progress_tests {
     /// A fake updater that prints `body` as PowerShell on Windows and a shell
     /// script elsewhere; answers its own folder so the test can clean up.
     fn fake_updater(tag: &str, windows_body: &str, unix_body: &str) -> (Adopt, PathBuf) {
-        let _ = unix_body;
+        // Each platform uses only its own script.
+        let _ = (windows_body, unix_body);
         let dir = temp_dir(tag);
         #[cfg(windows)]
         {
