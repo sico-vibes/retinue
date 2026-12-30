@@ -54,6 +54,8 @@ afterEach(() => { if (root) act(() => root.unmount()); host?.remove(); vi.unstub
 
 describe('Model visibility in Coding agents', () => {
   it('counts the full catalogue, filters long lists, and saves scoped switches and bulk actions', async () => {
+    // The screen counter is sent on a timer and can land after a save, so only the saves are compared.
+    const lastSave = () => mocks.rpc.mock.calls.filter(([method]) => method === 'settings.set').at(-1)?.[1]
     resetCatalogCacheForTests()
     const runtime = { id: 'models-codex', provider: 'codex', status: 'online' }
     const models = [
@@ -94,14 +96,14 @@ describe('Model visibility in Coding agents', () => {
     await act(async () => modelSwitch().click())
     expect(modelSwitch().getAttribute('aria-checked')).toBe('true')
     expect(host.querySelector('.runtime-entry-head')?.textContent).toContain('9/9 models shown')
-    expect(mocks.rpc).toHaveBeenLastCalledWith('settings.set', { key: 'models.hidden', value: '{"claude":["kept"]}' })
+    expect(lastSave()).toEqual({ key: 'models.hidden', value: '{"claude":["kept"]}' })
     const bulk = (name: string) => [...section.querySelectorAll('button')].find((item) => item.textContent === name)!
     await act(async () => bulk('Hide all but default').click())
     expect(host.querySelector('.runtime-entry-head')?.textContent).toContain('1/9 models shown')
     expect(modelSwitch().getAttribute('aria-checked')).toBe('false')
     await act(async () => bulk('Show all').click())
     expect(host.querySelector('.runtime-entry-head')?.textContent).toContain('9/9 models shown')
-    expect(mocks.rpc).toHaveBeenLastCalledWith('settings.set', { key: 'models.hidden', value: '{"claude":["kept"]}' })
+    expect(lastSave()).toEqual({ key: 'models.hidden', value: '{"claude":["kept"]}' })
   })
 })
 

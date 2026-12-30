@@ -15,6 +15,11 @@
 @keyframes working-words-in { from { opacity: 0; } }
 .working-who { order: 1; flex: none; margin-right: -4px; color: var(--text-1); font-size: var(--fs-sm); font-weight: 500; line-height: 20px; }
 .working-words b { color: var(--text-1); font-weight: 500; }
+/* With a task list, the step leads and gives up space last; what is running is the first to be cut short. */
+.working-plan-step { flex: 0 1 auto; }
+.working-detail { flex: 0 1000 auto; color: var(--text-3); }
+.working-count { order: 2; flex: none; color: var(--text-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.working-count + .working-time::before { content: "·"; margin-right: 8px; }
 /* Under an installed theme the thinking loader stands where the lattice's dots were (WorkingMark.tsx). */
 .working-step.has-loader .lattice-loader__grid { display: none; }
 .working-step.has-loader .working-loader { order: 0; color: var(--text-2); }

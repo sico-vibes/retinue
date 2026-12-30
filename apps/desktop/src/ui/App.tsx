@@ -174,7 +174,7 @@ import { ProjectsContext, splitProjectTags } from './projectMentions'
 import { ProjectIcon } from './ProjectIcon'
 import { ImportedBar } from './ImportedBar'
 import { OwnerComputerBar, useOwnerGrants } from './OwnerComputer'
-import { TurnPlan, planOf } from './TurnPlan'
+import { LivePlanLine, TurnPlan, liveStepFor, planOf, type LivePlan } from './TurnPlan'
 import { BrandLockup } from './BrandLockup'
 import { approvalChoices, composerApprovalChoice, isStrayApprovalKey, isWriting } from './approvalKeys'
 import { isComposerGap } from './composerGap'
@@ -1151,6 +1151,8 @@ export function App() {
   const shownSession = sideSession ?? selectedSession
   const liveTurn = ['working', 'starting', 'waiting_permission', 'cancelling'].includes(String(shownSession?.state ?? '')) ? (typeof shownSession?.turns?.at(-1)?.id === 'string' ? shownSession.turns.at(-1)!.id as string : true) : false
   // The newest turn's task list (14 November 2026): `session.plan` keeps it on the turn row.
+  // The conversation whose working line is open, so it stays open as the line moves from one group of steps to the next.
+  const [livePlanOpen, setLivePlanOpen] = useState<string | null>(null)
   const latestPlan = useMemo(() => {
     const session = sideSession ?? selectedSession
     const turns = Array.isArray(session?.turns) ? session!.turns : []
@@ -4056,6 +4058,10 @@ export function App() {
   const workingNow = selectedSession?.state === 'working' && runtimeReady && !nowBarHere
     ? { ...workingLine(selectedSession, agentName, lastSentence(thoughts.get(String(selectedSession.turns?.at(-1)?.id ?? ''))?.text)), since: workingSince(selectedSession) }
     : null
+  // One line while a turn runs (owner, 29 December 2026): the working line carries the task list, so the list draws no line of its own.
+  const livePlan: LivePlan | null = workingNow && latestPlan && selectedSession
+    ? { plan: latestPlan.plan, earlier: latestPlan.earlier, open: livePlanOpen === selectedSession.id, onToggle: () => setLivePlanOpen((current) => current === selectedSession.id ? null : selectedSession.id) }
+    : null
   return (
     <ModelVisibilityContext.Provider value={modelVisibility}>
     {!companion && <AppWallpaper />}
@@ -4218,7 +4224,7 @@ export function App() {
 ` : ''}Check on ${row.name}'s work on "${row.topic}" and tell me where it stands.`); requestAnimationFrame(() => composerRef.current?.focus()) }} rows={buildDelegationRows(delegationRun, delegationLedger.records, sessions, agents, delegationApprovals, newestLegacyBySide, Date.now(), delegationQuestions)} onOpen={openSideConversation} /></div>
                 const team = item.kind === 'message' ? teamItem(item.value!, item.id) : null
                 const content = item.kind === 'activity-group'
-                  ? (activityDetails || sideSession || !item.items.every((entry) => isMakingImage(entry)) ? <ActivitySummaryLine group={item} live={item === liveGroupItem && workingNow ? { ...workingNow, activity: turnActivityFor(selectedSession) } : null} thought={showThinking && item.turnId ? thoughts.get(item.turnId) ?? null : null} onDiff={(path, content) => setDiffViewer({ path, content })} /> : <ImageMakingCards group={item} />)
+                  ? (activityDetails || sideSession || !item.items.every((entry) => isMakingImage(entry)) ? <ActivitySummaryLine group={item} live={item === liveGroupItem && workingNow ? { ...workingNow, activity: turnActivityFor(selectedSession), plan: livePlan } : null} thought={showThinking && item.turnId ? thoughts.get(item.turnId) ?? null : null} onDiff={(path, content) => setDiffViewer({ path, content })} /> : <ImageMakingCards group={item} />)
                   : item.kind === 'message'
                     ? (team && experiments.search && !team.props.id ? <div id={`conversation-message-${encodeURIComponent(item.id)}`}>{team}</div> : team) ?? <MessageItem note={item.value?.role === 'user' ? unreadNote(item.value) : null} live={index === lastAgentIndex && selectedSession.state === 'working'} id={`conversation-message-${encodeURIComponent(item.id)}`} message={item.value!} accent={accent} agentName={agentName} avatar={activeSelectedAgent ? <BlobCanvas decorative color={accent} size={36} look={agentLook(activeSelectedAgent)} label={agentName} /> : undefined} showAvatar={!isUserMessage(item.value) && (index === 0 || isPreviousItemNonMessageOrUser(groupedConversationItems, index))} mood={index === lastAgentIndex ? selectedMood : 'idle'} agents={agents} onOpenReference={openSideConversation} sourceSessionId={selectedSession?.id ?? ''} sourceMessages={sessionMessages} onJumpToMessage={jumpToMessage} onContextMenu={item.value?.role === 'user' && !sideSession ? (event) => openUserMessageMenu(event, item.value!) : undefined} onToggleReaction={experiments.messageActions && !sideSession && item.value?.id ? (emoji) => { void toggleMessageReaction(selectedSession.id, String(item.value!.id), emoji).catch(() => setError('Could not save your reaction. Try again.')) } : undefined} onTroubleshoot={managerOf(agents) && activeSelectedAgent && activeSelectedAgent.systemRole !== 'manager' ? (turnId) => void askCeoToTroubleshoot(selectedSession.id, turnId) : undefined} />
                     : <ActivityItem ways={{ 'open-settings': () => { setSettingsInitialPage('Agents'); setSettingsFocus(null); setSettingsSheet(true) }, ...(canStartSession && !sideSession ? { 'new-conversation': () => void continueInNewConversation(), 'hand-over': () => { setHandoffError(null); setHandoffLimited(null); setHandoffOpen(true) } } : {}) }} item={item} onDiff={(path, content) => setDiffViewer({ path, content })} runtime={selectedRuntime} onSignedIn={() => void refresh()} onRetry={item === lastStop && !shownNoticeRuns.recovered.has(item.id) ? retryLastStop : undefined} onTroubleshoot={item.activityKind === 'turn' && item.activity?.state !== 'cancelled' && !shownNoticeRuns.recovered.has(item.id) && managerOf(agents) && activeSelectedAgent ? (choice) => void askCeoToTroubleshoot(selectedSession.id, typeof item.activity?.id === 'string' ? item.activity.id : null, choice) : undefined} sessionId={selectedSession.id} ceoConversation={activeSelectedAgent?.systemRole === 'manager'} />
@@ -4255,10 +4261,12 @@ export function App() {
               </article>)}
               {!nowBarHere && requestNode}
               {!sideSession && lastTurnWasPlan && !latestPlanId && <div className="plan-ready-bar" role="status"><span>Plan mode is on. Approve the plan to let {agentName} start building.</span><button type="button" className="primary-button small" onClick={() => void approvePlan()}>Approve &amp; build</button></div>}
-              {latestPlan && <TurnPlan plan={latestPlan.plan} stopped={(!turnLive && latestPlan.live) || latestPlan.earlier} earlier={latestPlan.earlier} />}
+              {latestPlan && !livePlan && <TurnPlan plan={latestPlan.plan} stopped={!turnLive || latestPlan.earlier} earlier={latestPlan.earlier} />}
               {selectedSession.state === 'starting' && runtimeReady && !nowBarHere && <div className="working-indicator starting"><WorkingMark label={`Starting ${agentName}…`} activity="starting" turnId={typeof selectedSession.turns?.at(-1)?.id === "string" ? String(selectedSession.turns.at(-1)!.id) : null} /></div>}
               {turnLive && !runtimeReady && <p className="working-indicator paused">{agentName} is paused</p>}
-              {workingNow && !liveGroupItem && <div className="working-indicator"><WorkingMark {...workingNow} activity={turnActivityFor(selectedSession)} turnId={typeof selectedSession.turns?.at(-1)?.id === "string" ? String(selectedSession.turns.at(-1)!.id) : null} /></div>}
+              {workingNow && !liveGroupItem && (livePlan
+                ? <LivePlanLine live={livePlan}><WorkingMark {...workingNow} activity={turnActivityFor(selectedSession)} turnId={typeof selectedSession.turns?.at(-1)?.id === "string" ? String(selectedSession.turns.at(-1)!.id) : null} step={liveStepFor(livePlan)} /></LivePlanLine>
+                : <div className="working-indicator"><WorkingMark {...workingNow} activity={turnActivityFor(selectedSession)} turnId={typeof selectedSession.turns?.at(-1)?.id === "string" ? String(selectedSession.turns.at(-1)!.id) : null} /></div>)}
               {waitingDelegation && selectedSession.state !== 'working' && <div className="working-indicator waiting"><WorkingMark label={`Waiting for a free working slot for ${sideAgent?.name ?? agentName}…`} activity="waiting" turnId={typeof selectedSession.turns?.at(-1)?.id === "string" ? String(selectedSession.turns.at(-1)!.id) : null} /></div>}
               </div>
             </div>

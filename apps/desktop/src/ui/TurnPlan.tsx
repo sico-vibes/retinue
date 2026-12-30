@@ -3,8 +3,8 @@
 // React Bits' Status Mark (MIT + Commons Clause, © David Haz), redrawn in CSS
 // so Retinue needs no animation library: a dashed ring waits, an arc turns while
 // the step runs, a tick draws itself and the text is struck through when done.
-import { useId, useState } from 'react'
-import { ChevronRight } from 'lucide-react'
+import { useId, useState, type ReactNode } from 'react'
+import { ChevronDown, ChevronRight } from 'lucide-react'
 import './turnPlan.css'
 
 export type PlanStatus = 'pending' | 'in_progress' | 'completed'
@@ -36,33 +36,70 @@ export function StatusMark({ status }: { status: PlanStatus | 'failed' }) {
 
 const SPOKEN: Record<PlanStatus, string> = { pending: 'to do', in_progress: 'in progress', completed: 'done' }
 
+const doneIn = (plan: TurnPlanData) => plan.items.filter((item) => item.status === 'completed').length
+
+/** The step the working line names: the one being done, else the next one; no text once every step is done. */
+export type LiveStep = { text: string | null; done: number; total: number }
+export function liveStepOf(plan: TurnPlanData): LiveStep {
+  const current = plan.items.find((item) => item.status === 'in_progress') ?? plan.items.find((item) => item.status !== 'completed')
+  return { text: current?.text ?? null, done: doneIn(plan), total: plan.items.length }
+}
+
+/** A running turn's task list, for the working line that carries it. The open state is the conversation's, so the list
+ *  stays open while the line moves down the transcript. */
+export type LivePlan = { plan: TurnPlanData; earlier: boolean; open: boolean; onToggle: () => void }
+/** An earlier turn's list is not what the agent is doing now, so the line names no step from it. */
+export const liveStepFor = (live: LivePlan | null | undefined): LiveStep | null => live && !live.earlier ? liveStepOf(live.plan) : null
+
+/** Every step, in order. `stopped` marks a turn that ended with steps still open: they stay as they were. */
+export function PlanSteps({ plan, stopped = false, id }: { plan: TurnPlanData; stopped?: boolean; id?: string }) {
+  return <ol id={id} className="plan-steps" aria-label="Task list">
+    {plan.items.map((item, index) => {
+      const status: PlanStatus = stopped && item.status === 'in_progress' ? 'pending' : item.status
+      return <li key={`${index}-${item.text}`} data-status={status}>
+        <StatusMark status={status} />
+        <span className="turn-plan-text">{item.text}<span className="sr-only">, {SPOKEN[status]}</span></span>
+      </li>
+    })}
+  </ol>
+}
+
+export function LivePlanSteps({ live }: { live: LivePlan }) {
+  return <>{live.earlier && <p className="plan-steps-from">From an earlier turn</p>}<PlanSteps plan={live.plan} stopped={live.earlier} /></>
+}
+
+/** The working line of a turn with a task list and no step row of its own to carry it. */
+export function LivePlanLine({ live, children }: { live: LivePlan; children: ReactNode }) {
+  return <section className={`activity-summary${live.open ? ' open' : ''}`}>
+    <button type="button" className="activity-summary-toggle" aria-expanded={live.open} onClick={live.onToggle}>
+      {children}
+      {live.open ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
+    </button>
+    {live.open && <LivePlanSteps live={live} />}
+  </section>
+}
+
 /**
  * The task list as one quiet line of the conversation (owner, 29 December 2026: "more subtle in the chat line so I can
  * expand if needed instead of sticking out"): how far it is and the step it is on, in the same shape as the line that
- * counts commands and edits. A click opens the full list. `stopped` marks a turn that ended with steps still open: they
- * stay as they were, not spinning.
+ * counts commands and edits. A click opens the full list. It stands alone only while nothing runs: a running turn's
+ * working line carries the list instead ("why two line loading at the same time, just combine"), so nothing moves here.
  */
 export function TurnPlan({ plan, stopped = false, earlier = false }: { plan: TurnPlanData; stopped?: boolean; earlier?: boolean }) {
   const [open, setOpen] = useState(false)
   const listId = useId()
   const total = plan.items.length
-  const done = plan.items.filter((item) => item.status === 'completed').length
-  const shown = plan.items.map((item) => ({ ...item, status: (stopped && item.status === 'in_progress' ? 'pending' : item.status) as PlanStatus }))
-  const current = shown.find((item) => item.status === 'in_progress') ?? shown.find((item) => item.status !== 'completed') ?? null
+  const done = doneIn(plan)
+  const current = plan.items.find((item) => item.status === 'in_progress') ?? plan.items.find((item) => item.status !== 'completed') ?? null
   const count = done === total ? (total === 1 ? '1 step done' : `${total} steps done`) : `${done} of ${total} steps`
   return <section className={`turn-plan${open ? ' open' : ''}`} aria-label={`Task list${earlier ? ' from an earlier turn' : ''}, ${done} of ${total} done`}>
     <button type="button" className="turn-plan-toggle" aria-expanded={open} aria-controls={open ? listId : undefined} onClick={() => setOpen((value) => !value)}>
-      <StatusMark status={done === total ? 'completed' : current?.status ?? 'pending'} />
+      <StatusMark status={!current ? 'completed' : stopped ? 'pending' : current.status} />
       <span className="turn-plan-count">{count}</span>
       {earlier && <span className="turn-plan-earlier">from an earlier turn</span>}
       {current && !open && <span className="turn-plan-now" title={current.text}>{current.text}</span>}
       <ChevronRight size={13} className="turn-plan-chevron" aria-hidden="true" />
     </button>
-    {open && <ol id={listId}>
-      {shown.map((item, index) => <li key={`${index}-${item.text}`} data-status={item.status}>
-        <StatusMark status={item.status} />
-        <span className="turn-plan-text">{item.text}<span className="sr-only">, {SPOKEN[item.status]}</span></span>
-      </li>)}
-    </ol>}
+    {open && <PlanSteps id={listId} plan={plan} stopped={stopped} />}
   </section>
 }

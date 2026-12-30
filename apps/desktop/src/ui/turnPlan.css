@@ -10,13 +10,18 @@
 .turn-plan-now { min-width: 0; overflow: hidden; color: var(--text-2); text-overflow: ellipsis; white-space: nowrap; }
 .turn-plan-chevron { flex: none; transition: transform var(--t-fast) var(--ease-out); }
 .turn-plan.open .turn-plan-chevron { transform: rotate(90deg); }
-.turn-plan ol { margin: 2px 0 8px; padding: 0 8px; list-style: none; display: grid; gap: 6px; }
-.turn-plan li { display: flex; align-items: flex-start; gap: 8px; color: var(--text-1); font-size: var(--fs-sm); line-height: 1.45; }
-.turn-plan li[data-status="pending"] { color: var(--text-2); }
-.turn-plan li[data-status="completed"] { color: var(--text-3); }
+.plan-steps { margin: 2px 0 8px; padding: 0 8px; list-style: none; display: grid; gap: 6px; }
+.plan-steps li { display: flex; align-items: flex-start; gap: 8px; color: var(--text-1); font-size: var(--fs-sm); line-height: 1.45; }
+.plan-steps li[data-status="pending"] { color: var(--text-2); }
+.plan-steps li[data-status="completed"] { color: var(--text-3); }
 .turn-plan-text { position: relative; min-width: 0; }
-.turn-plan li[data-status="completed"] .turn-plan-text { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--text-3) 70%, transparent); }
-.turn-plan li[data-status="in_progress"] .turn-plan-text { font-weight: 500; }
+.plan-steps li[data-status="completed"] .turn-plan-text { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--text-3) 70%, transparent); }
+.plan-steps li[data-status="in_progress"] .turn-plan-text { font-weight: 500; }
+/* The working line's mark is the one thing that moves (owner, 29 December 2026): the arc says "this one" standing still. */
+:is(.turn-plan-toggle, .plan-steps) .plan-mark[data-status="in_progress"] .plan-mark-ring { animation: none; }
+/* Under the working line, the list lines up with the steps below it. */
+.activity-summary > .plan-steps { margin: 6px 0 10px; }
+.plan-steps-from { margin: 6px 8px 0; color: var(--text-3); font-size: var(--fs-xs); }
 
 .plan-mark { flex: 0 0 auto; margin-top: 2px; overflow: visible; color: var(--text-3); }
 .plan-mark-ring { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; transform-origin: 12px 12px; transition: stroke-dasharray var(--t-page) cubic-bezier(.77, 0, .175, 1), fill var(--t-base) var(--ease-out); }

@@ -414,13 +414,26 @@ const SCENES: Record<string, () => Scene> = {
   ], session: { turns: [{ id: 'scene-turn', state: 'working', createdAt: ago(1) }] }, permissions: [
     { id: 'scene-step-permission', title: 'Edit a file', kind: 'edit', detail: 'Codex wants to change src/lib/runs.ts.', choices: ['allow_once', 'allow_session', 'deny'], rememberable: true, rememberLabel: 'Edit files in this project' },
   ] }),
-  // The running turn's plan, pinned above the composer: cells, "Current step · 3 of 5", and the list on a click.
-  'plan-pinned': () => ({ title: 'Plan above the composer', state: 'working', messages: [
+  // A running turn with a task list: the working line carries both.
+  'plan-pinned': () => ({ title: 'A task list while it works', state: 'working', messages: [
     user('Add cursor pagination to the runs list.'),
   ], tools: [
     tool('pp1', 'read', 'Read src/lib/runs.ts', 'completed', { path: 'src/lib/runs.ts' }, { startedAt: STEP_AT(0), completedAt: STEP_AT(200) }),
     tool('pp2', 'edit', 'Edited src/lib/runs.ts', 'running', { path: 'src/lib/runs.ts' }, { startedAt: new Date(Date.now() - 4_000).toISOString() }),
   ], session: { turns: [{ id: 'scene-turn', state: 'working', createdAt: ago(1), plan: { items: [
+    { text: 'Read how the runs list loads', status: 'completed' },
+    { text: 'Add a cursor to getRuns', status: 'completed' },
+    { text: 'Load 20 at a time with Load more', status: 'in_progress' },
+    { text: 'Test the empty and last pages', status: 'pending' },
+    { text: 'Open a draft pull request', status: 'pending' },
+  ] } }] } }),
+  // The same list once the turn was stopped with steps left: one still line.
+  'plan-settled': () => ({ title: 'A task list after the turn', state: 'idle', messages: [
+    user('Add cursor pagination to the runs list.'),
+  ], tools: [
+    tool('ps1', 'read', 'Read src/lib/runs.ts', 'completed', { path: 'src/lib/runs.ts' }, { startedAt: STEP_AT(0), completedAt: STEP_AT(200) }),
+    tool('ps2', 'edit', 'Edited src/lib/runs.ts', 'completed', { path: 'src/lib/runs.ts' }, { startedAt: STEP_AT(200), completedAt: STEP_AT(400) }),
+  ], session: { turns: [{ id: 'scene-turn', state: 'completed', createdAt: ago(1), completedAt: ago(0), plan: { items: [
     { text: 'Read how the runs list loads', status: 'completed' },
     { text: 'Add a cursor to getRuns', status: 'completed' },
     { text: 'Load 20 at a time with Load more', status: 'in_progress' },

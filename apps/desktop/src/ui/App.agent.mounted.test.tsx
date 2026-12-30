@@ -1688,6 +1688,26 @@ describe('blob roster and editor', () => {
     expect(view.host.querySelector('.working-indicator')).toBeNull()
   })
 
+  it('shows a running turn and its task list as one line, and the list alone once the turn ends', async () => {
+    const items = [{ text: 'Read the parser', status: 'completed' }, { text: 'Fix the parser', status: 'in_progress' }]
+    const turn = { id: 'turn-list', state: 'working', createdAt: new Date().toISOString(), plan: { items } }
+    const working = session({ id: 'session-claude', runtimeId: 'runtime-claude', agentId: 'agent-claude', title: 'Claude', state: 'working', updatedAt: '2026-12-29T03:00:00.000Z', messages: [{ id: 'u1', role: 'user', content: 'Fix it.' }], turns: [turn] } as never)
+    configure(snapshot({ sessions: [working] }))
+    const running = startApp(); await running.settle()
+    expect(running.host.querySelectorAll('.chat-column .working-step')).toHaveLength(1)
+    expect(running.host.querySelector('.turn-plan')).toBeNull()
+    expect(running.host.querySelector('.working-plan-step')?.textContent).toBe('Fix the parser')
+    await click(running.host.querySelector('.activity-summary-toggle'))
+    expect(running.host.querySelectorAll('.plan-steps li')).toHaveLength(2)
+    await act(async () => emit({ type: 'turn.completed', sequence: 300, payload: { sessionId: 'session-claude', turnId: 'turn-list' } } as DaemonEvent))
+    await act(async () => emit({ type: 'session.changed', sequence: 301, payload: { session: { ...working, state: 'idle', turns: [{ ...turn, state: 'completed' }] } } } as unknown as DaemonEvent))
+    await running.settle()
+    expect(running.host.querySelector('.chat-column .working-step')).toBeNull()
+    expect(running.host.querySelectorAll('.turn-plan')).toHaveLength(1)
+    // The step it was on is still to do, and nothing spins once nothing runs.
+    expect(running.host.querySelector('.turn-plan [data-status="in_progress"]')).toBeNull()
+  })
+
   it('answers an inline question with the chosen option', async () => {
     const waiting = session({ id: 'session-claude', runtimeId: 'runtime-claude', agentId: 'agent-claude', title: 'Claude', state: 'waiting_permission', updatedAt: '2026-10-02T03:00:00.000Z', messages: [{ id: 'u1', role: 'user', content: 'Write a script.' }] })
     const question = { id: 'perm-q', sessionId: 'session-claude', runtimeId: 'runtime-claude', status: 'pending', kind: 'question', title: 'Claude has a question', choices: ['answer', 'dismiss'], questions: [{ id: 'Which language?', header: 'Language', question: 'Which language?', options: [{ label: 'Python', description: '' }, { label: 'JavaScript', description: '' }], multiSelect: false, allowOther: true }] }
