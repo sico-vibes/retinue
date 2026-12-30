@@ -156,6 +156,9 @@
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) body { background: transparent; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .app-shell { padding: 8px; background-color: color-mix(in srgb, var(--z-chrome) var(--z-wash, 78%), transparent); grid-template-columns: 240px var(--convos-w) minmax(0, 1fr) 0; transition: none; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .app-shell.inspector-open { grid-template-columns: 240px var(--convos-w) minmax(0, 1fr) 300px; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .app-shell.doc-open { --doc-left-w: calc(240px + var(--convos-w)); grid-template-columns: 240px var(--convos-w) minmax(var(--doc-chat-min, 320px), 1fr) var(--doc-w); transition: none; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .app-shell.doc-open.doc-expanded { grid-template-columns: 240px var(--convos-w) 0 minmax(0, 1fr); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .app-shell.doc-open.doc-expanded > .conversation-pane { margin-left: 0; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .app-shell.convos-open { --convos-w: 240px; }
 @media (max-width: 1339px) { :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .app-shell.inspector-open.convos-open:not(.doc-open) { grid-template-columns: 240px var(--convos-w) minmax(0, 1fr) 0; } :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .app-shell.inspector-open.convos-open:not(.doc-open) > .context-pane { margin: 0; border-radius: var(--r-4); background: var(--surface-overlay); box-shadow: var(--e-3); overflow: auto; } }
 @media (max-width: 1119px) { :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .app-shell.inspector-open:not(.doc-open) { grid-template-columns: 240px var(--convos-w) minmax(0, 1fr) 0; } :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .app-shell.inspector-open:not(.doc-open) > .context-pane { margin: 0; border-radius: var(--r-4); background: var(--surface-overlay); box-shadow: var(--e-3); overflow: auto; } }
@@ -165,6 +168,8 @@
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .conversations-panel { margin-left: 8px; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .conversation-pane { margin-left: 8px; min-width: 0; border-radius: var(--r-4); background: var(--z-page); overflow: hidden; border: 0; box-shadow: none; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .app-shell.inspector-open .context-pane { margin-left: 8px; border-radius: var(--r-4); background: var(--z-page); overflow: hidden; }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .app-shell.doc-open .document-pane { margin-left: 8px; border-left: 0; border-radius: var(--r-4); background: var(--z-page); }
+:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .app-shell.doc-open .document-tab { border-bottom-color: var(--z-page); }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .chat-header,
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .convo-head,
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sidebar-top { border: 0; background: transparent; }

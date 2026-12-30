@@ -70,6 +70,8 @@
    :not(#classic) lifts these over each look's own columns, which are written with four conditions. ── */
 :root[data-layout="desk"]:not(#classic) .app-shell.desk-shell { --desk-w: 280px; grid-template-columns: var(--desk-w) 0 minmax(0, 1fr) 0; }
 :root[data-layout="desk"]:not(#classic) .app-shell.desk-shell.inspector-open { grid-template-columns: var(--desk-w) 0 minmax(0, 1fr) 300px; }
+:root[data-layout="desk"]:not(#classic) .app-shell.desk-shell.doc-open { --doc-left-w: var(--desk-w); grid-template-columns: var(--desk-w) 0 minmax(var(--doc-chat-min, 320px), 1fr) var(--doc-w); }
+:root[data-layout="desk"]:not(#classic) .app-shell.desk-shell.doc-open.doc-expanded { grid-template-columns: var(--desk-w) 0 0 minmax(0, 1fr); }
 :root[data-layout="desk"]:not(#classic) .app-shell.desk-shell.desk-is-folded { --desk-w: 56px; }
 /* This column is 300px, and a theme may set its panel in from the edge: Classic's 320px content would be cut off on the right. */
 :root[data-layout="desk"]:not(#classic) .desk-shell > .context-pane > * { min-width: 290px; }

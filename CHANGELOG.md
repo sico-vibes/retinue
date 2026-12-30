@@ -23,6 +23,7 @@ Work on `main` since 0.4.0, not yet in a release.
 - **Linked computers reconnect sooner** after sleep, a network change or a VPN, and moving a conversation to another computer keeps its model.
 - **Clearer instructions for employees:** each knows its computer, the date and whether it works in a separate copy, and is told only about tools it has. A CEO whose instructions you never changed gets the corrected text.
 - **A coding agent's own configuration warnings** are listed under Settings › Coding agents, not in conversations.
+- **The document panel can be resized** by dragging its left edge or with the arrow keys, and opens wide enough to read in every look. Its outline folds away when the panel is narrow.
 - **Settings:** a page's icon stands beside its title. Settings › Chat can clear old step output, and says first how much it would free.
 
 ## [0.4.0] - 2026-12-27
