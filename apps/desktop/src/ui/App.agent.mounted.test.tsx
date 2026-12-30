@@ -1475,6 +1475,20 @@ describe('blob roster and editor', () => {
     expect(h.rpc).toHaveBeenCalledWith('session.queue.delete', { sessionId: 'session-claude', id: 'q9' })
   })
 
+  it('never shows its own continue message as if the owner had written it', async () => {
+    const main = session({ id: 'session-claude', runtimeId: 'runtime-claude', agentId: 'agent-claude', title: 'Claude', updatedAt: '2026-10-02T03:00:00.000Z', messages: [
+      { id: 'u1', role: 'user', content: 'Refactor the parser.' },
+      { id: 'r1', role: 'user', content: 'Continue where you left off.', meta: { kind: 'watchdog_continuation', retryOf: 'watchdog:s', attempt: 1, reason: 'limit_reset' } },
+    ] })
+    configure(snapshot({ sessions: [main, ...sessions.filter((item) => item.id !== 'session-claude')] }))
+    const view = startApp()
+    await view.settle()
+    const list = view.host.querySelector('.message-list')?.textContent ?? ''
+    expect(list).toContain('Refactor the parser.')
+    expect(list).toContain('Continuing automatically')
+    expect(list).not.toContain('Continue where you left off.')
+  })
+
   it('renders automatic retry notices, offers Cancel only while pending, and cancels through the daemon', async () => {
     const main = session({ id: 'session-claude', runtimeId: 'runtime-claude', agentId: 'agent-claude', title: 'Claude', updatedAt: '2026-10-02T03:00:00.000Z', messages: [
       { id: 'u1', role: 'user', content: 'Refactor the parser.' },

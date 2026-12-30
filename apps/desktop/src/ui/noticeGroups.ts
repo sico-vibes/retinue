@@ -12,9 +12,11 @@ export type NoticeRuns = { byStart: Map<string, NoticeRun>; member: Map<string, 
 const STATUS_NOTICE_KINDS = new Set(['auto_retry', 'auto_resend', 'auto_continue', 'watchdog_continuation', 'empty_turn', 'usage_limit', 'quota_reset', 'overloaded', 'error', 'permission_expired', 'queue_late', 'queue_stale_discarded', 'background_work', 'reconnect', 'resume', 'provider_restart'])
 /** Retinue's own messages sent on the owner's behalf, shown as chips. */
 const STATUS_USER_KINDS = new Set(['auto_retry', 'auto_resend', 'auto_continue', 'watchdog_continuation', 'empty_turn_continuation'])
+/** "Please continue" sent by Retinue itself: a retry, or picking up after a usage limit, a restart or a crash. Never the owner's words. */
+export const isAutoContinue = (kind: unknown) => kind === 'auto_retry' || kind === 'watchdog_continuation'
 /** Notices that are content in their own right: work handed out, a bot hired, a pull request, a picture. */
 const CONTENT_NOTICE_KINDS = new Set(['delegation', 'blob_created', 'pull_request', 'proposal', 'generated_image', 'generated_media', 'image'])
-const RELAY_KINDS = new Set(['blob_reply', 'blob_update', 'blob_message', 'delegation', 'auto_retry', 'empty_turn_continuation'])
+const RELAY_KINDS = new Set(['blob_reply', 'blob_update', 'blob_message', 'delegation', 'auto_retry', 'watchdog_continuation', 'empty_turn_continuation'])
 
 const metaKind = (item: Item) => {
   const meta = item.value?.meta

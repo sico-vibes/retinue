@@ -1,5 +1,6 @@
 import type { JsonRecord, Session } from '../types'
 import { friendlyError } from './errorCopy'
+import { isAutoContinue } from './noticeGroups'
 
 export type ConversationItem = { kind: 'message' | 'activity'; id: string; value?: JsonRecord; activity?: JsonRecord; activityKind?: 'tool' | 'file' | 'turn'; children?: ConversationItem[] }
 export type ActivityGroup = {
@@ -159,7 +160,7 @@ function withoutSpentNotices(messages: JsonRecord[], limitShown: boolean): JsonR
       if (kind === 'usage_limit') { if (limited) continue; limited = true }
       if (kind === 'watchdog_continuation' && continued) continue
       if (kind === 'background_work' && spoken) continue
-    } else if (role === 'user' && kind === 'auto_retry') continued = true
+    } else if (role === 'user' && isAutoContinue(kind)) continued = true
     else if (role === 'user' || role === 'assistant') { spoken = true; continued = false; if (role === 'user') limited = false }
     kept.push(message)
   }
