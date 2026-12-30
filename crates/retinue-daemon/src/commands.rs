@@ -31,7 +31,7 @@ const MANAGER_COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "status",
-        "Summarise the state of every project: its bots, open tasks and anything waiting for the user's approval. Use list_projects and project_status.",
+        "Summarise the state of every project: its bots, open tasks, what conversations are doing and anything waiting for the user's approval. Use list_projects, list_conversations and project_status.",
     ),
     (
         "playbook",

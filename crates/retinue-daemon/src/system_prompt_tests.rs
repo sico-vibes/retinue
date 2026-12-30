@@ -326,3 +326,76 @@ async fn the_four_real_prompt_cases_stay_within_their_size_budget() {
     }
     assert!(problems.is_empty(), "the prompt texts outgrew their budgets:\n{}", problems.join("\n"));
 }
+
+/// 30 December 2026 (lane G): the conversation-reading guidance and the
+/// `<retinue_awareness>` note reach only a session whose own tool list offers
+/// `list_conversations`, for every kind of conversation.
+#[tokio::test]
+async fn the_awareness_note_and_reading_guidance_follow_the_reader_tools() {
+    let cast = Cast::new().await;
+    // A real project (by folder), busy peers and a linked computer give the
+    // note something to say, so an empty note can only be the tool gate.
+    cast.st.db.project_create_with_identity("Portal", Some(PROJECT_PATH), None).unwrap();
+    let sessions = ["ceo-main", "worker-main", "worker-side", "worker-subbot", "worker-auto", "worker-group", "worker-task", "worker-task-unattended"];
+    for sid in sessions {
+        cast.st.db.update_session_state(sid, "working").unwrap();
+    }
+    cast.st.db.machine_link_upsert(&json!({"id": "pc", "name": "Laptop", "url": "https://10.0.0.5:48621", "auth": "code", "fingerprint": "AA:BB", "tier": "viewer", "pairedAt": "2026-12-29T00:00:00.000Z", "lastSeenAt": "2026-12-29T10:00:00.000Z", "state": "online"})).unwrap();
+    let cases = [
+        ("CEO", "ceo-main", &cast.boss, true),
+        ("employee", "worker-main", &cast.worker, true),
+        ("side", "worker-side", &cast.worker, true),
+        ("sub-bot", "worker-subbot", &cast.worker, true),
+        ("schedule", "worker-auto", &cast.worker, false),
+        ("task", "worker-task", &cast.worker, true),
+        ("unattended task", "worker-task-unattended", &cast.worker, false),
+        ("group", "worker-group", &cast.worker, true),
+    ];
+    for (label, sid, agent, expected_reader) in cases {
+        let listed = crate::team::mcp_rpc(&cast.st, sid, "mcp.tools.list", &json!({})).await.unwrap();
+        let names: Vec<&str> = listed["tools"].as_array().into_iter().flatten().filter_map(|tool| tool["name"].as_str()).collect();
+        let has_reader = names.contains(&"list_conversations");
+        assert_eq!(has_reader, expected_reader, "{label}: its tool list says whether it has list_conversations: {names:?}");
+        assert_eq!(names.contains(&"read_conversation"), expected_reader, "{label}: read_conversation travels with it");
+        let text = cast.prompt(sid, agent);
+        assert_eq!(text.contains("`list_conversations`"), expected_reader, "{label}: only a session with the tool is told about it: {text}");
+        assert_eq!(text.contains("`read_conversation`"), expected_reader, "{label}: only a session with the tool is told about read_conversation");
+        crate::session_reader::forget_awareness(sid);
+        let note = crate::session_reader::awareness_for_prompt(&cast.st, sid);
+        if has_reader {
+            assert!(note.contains("<retinue_awareness>"), "{label}: a session with list_conversations gets the note: {note:?}");
+        } else {
+            assert!(note.is_empty(), "{label}: a session without list_conversations gets no note: {note:?}");
+        }
+    }
+}
+
+/// 30 December 2026 (lane G): `tools.md` gives every Retinue tool from `fn tools`
+/// exactly one row, and every row names a tool that really exists.
+#[test]
+fn the_retinue_skill_lists_every_tool_and_no_other() {
+    let listed: BTreeSet<String> = crate::team::tool_list_for_test(true).into_iter()
+        .chain(crate::team::tool_list_for_test(false))
+        .filter_map(|tool| tool["name"].as_str().map(str::to_owned))
+        .collect();
+    assert!(listed.contains("save_skill") && listed.contains("vault_fill") && listed.contains("create_group") && listed.contains("list_conversations"), "the tool list was read: {listed:?}");
+    let text = include_str!("skills/retinue/tools.md");
+    let mut rows: BTreeSet<String> = BTreeSet::new();
+    let mut duplicates: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let Some(rest) = line.trim().strip_prefix("| `") else { continue };
+        let Some((name, _)) = rest.split_once('`') else { continue };
+        if !rows.insert(name.to_owned()) { duplicates.push(name.to_owned()); }
+    }
+    let missing: Vec<&String> = listed.iter().filter(|name| !rows.contains(*name)).collect();
+    let invented: Vec<&String> = rows.iter().filter(|name| !listed.contains(*name)).collect();
+    assert!(duplicates.is_empty(), "a tool has more than one row: {duplicates:?}");
+    assert!(missing.is_empty(), "tools in `fn tools` have no row in tools.md: {missing:?}");
+    assert!(invented.is_empty(), "tools.md has rows for tools that do not exist: {invented:?}");
+    // The extra servers a session may carry are named in both files.
+    let skill = include_str!("skills/retinue/SKILL.md");
+    for server in ["vps-computer", "vps-browser", "owner-computer"] {
+        assert!(skill.contains(server), "SKILL.md names the {server} server");
+        assert!(text.contains(server), "tools.md names the {server} server");
+    }
+}

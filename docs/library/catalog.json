@@ -1,7 +1,7 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "27d60e6f",
+  "revision": "371aa88e",
   "documentCount": 590,
   "assets": [
     {
@@ -7593,7 +7593,7 @@
       "title": "Invariants",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "6f5f66cac36c4ce05741f7df36dc374a2a343cfd6af04773868482acbbb45823",
+      "sha256": "dc38d4a26e73c2d525e7b2ccc7d97bf7415f918ea7c90a98bb00e8e2998cde08",
       "headings": [
         {
           "id": "safety-and-privacy",
@@ -10979,7 +10979,7 @@
       "title": "Retinue daemon IPC contract (v1)",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "32c534fd2639971aefc669f4e0e31f1dec136d069b5a1edd5f78422bc78002d6",
+      "sha256": "b045aba7e166e5c766036e09ed513c2e4fe5a19e72d55659da3fc5e7555584a0",
       "headings": [
         {
           "id": "update-commands",
@@ -12174,7 +12174,7 @@
       "title": "Retinue, from the inside",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "8cbe5ce777bde720f5220fcbd736a26251438ee9014022ec393faa5d63ecda0b",
+      "sha256": "8186a43f990151a6a84165c4958e67af20128767cc35a7213dbe88f2d007d957",
       "headings": [
         {
           "id": "name-retinue-description-how-retinue-works-from-the-inside-the-words-employees-projects-conversations-the-ceo-which-tool-does-what-and-who-may-call-it-how-conversation-ids-work-and-the-rules-every-bot-follows-read-it-before-you-delegate-hire-schedule-or-open-work-in-another-project",
@@ -12954,7 +12954,7 @@
       "title": "System prompts",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "b15473d82e482e24f012ce20ab56fd80bc86af11f799ae1fef8b5615d2513d8c",
+      "sha256": "49f865741f24fbc447ebc05f056f360b8607058a4e50270bb9b16a8fde7e7e14",
       "headings": [
         {
           "id": "how-a-prompt-reaches-the-model",
@@ -13874,7 +13874,7 @@
       "title": "The prompt layers",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "4a579338bb000b30de18170195e2395daa492fa9fd478ec6fbf37d459d483662",
+      "sha256": "4cd4fd52fe64b74e876cfc3a0fbdc80d00dace9bc15facd58804f5bfff4f9958",
       "headings": [
         {
           "id": "the-layers",
@@ -14099,11 +14099,16 @@
       "title": "Tools, by who may call them",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "601f5f91a5ed5ce57c98488c259eaba927acaeffd5e4df21bc5a7fdd17b6930a",
+      "sha256": "e0b1d9ff0baea3e2a80ef67e05d5578265c64a364951748ce9e11019b7c6b866",
       "headings": [
         {
           "id": "every-bot",
           "text": "Every bot",
+          "level": 2
+        },
+        {
+          "id": "vault-where-someone-can-answer",
+          "text": "Vault, where someone can answer",
           "level": 2
         },
         {
@@ -14119,6 +14124,16 @@
         {
           "id": "the-cloud-computer-while-it-is-linked-and-switched-on",
           "text": "The cloud computer, while it is linked and switched on",
+          "level": 2
+        },
+        {
+          "id": "the-browser-on-the-cloud-computer-while-it-is-linked-and-switched-on",
+          "text": "The browser on the cloud computer, while it is linked and switched on",
+          "level": 2
+        },
+        {
+          "id": "the-owners-computer-while-its-switch-is-on",
+          "text": "The owner's computer, while its switch is on",
           "level": 2
         },
         {

@@ -340,11 +340,15 @@ async fn a_link_clones_on_the_other_machine_and_reads_its_progress() {
     // The device asks for a folder inside the shared one, by the name the far side listed.
     let started = dispatch(&me, "machine.project.clone", json!({"machineId": other_id, "url": url, "parent": base, "confirm": true, "name": "landed"})).await.unwrap();
     let job = started["job"]["id"].as_str().unwrap().to_string();
+    let waiting = std::time::Instant::now();
     let done = loop {
         let status = dispatch(&me, "machine.clone.status", json!({"machineId": other_id, "jobId": job})).await.unwrap();
         if status["job"]["state"] != "running" {
             break status;
         }
+        // The gateway allows 20 requests a second per device; poll at half that
+        // pace so a clone slowed by the rest of the suite never trips its bucket.
+        assert!(waiting.elapsed() < Duration::from_secs(120), "the clone on the other machine did not finish in 120 s: {status}");
         tokio::time::sleep(Duration::from_millis(100)).await;
     };
     assert_eq!(done["job"]["state"], "done", "{done}");

@@ -240,6 +240,48 @@ impl Storage {
         self.progress(SLIM_KEY)
     }
 
+    /// Whether the old-row cleanup's one-time pass has finished (`stage` is at
+    /// the end of its tables), even when no row was changed (`rows` = 0). A
+    /// finished pass is never started again, whatever `slim_candidates` says.
+    pub fn slim_pass_finished(&self) -> Result<bool, StorageError> {
+        let progress = self.slim_progress()?;
+        Ok(progress["stage"].as_u64().unwrap_or(0) as usize >= SLIM_TABLES.len())
+    }
+
+    /// Marks when a slim pass began, before its verified copy is checked. An
+    /// interrupted pass keeps its original start so the caller can tell a copy
+    /// made for this pass from an older one; a finished pass is never reset and
+    /// keeps its record. Returns the pass's RFC 3339 start stamp.
+    pub fn begin_slim_pass(&self) -> Result<String, StorageError> {
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        let progress = progress_in(&c, SLIM_KEY)?;
+        let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+        let stage = progress["stage"].as_u64().unwrap_or(0) as usize;
+        if stage >= SLIM_TABLES.len() {
+            return Ok(progress["startedAt"].as_str().filter(|stamp| !stamp.is_empty()).map(str::to_owned).unwrap_or(now));
+        }
+        let running = progress["rows"].as_u64().is_some();
+        if running {
+            if let Some(stamp) = progress["startedAt"].as_str().filter(|stamp| !stamp.is_empty()) {
+                return Ok(stamp.to_owned());
+            }
+            // A pass left by an older version has no start: record one now, keeping its cursor.
+            let mut updated = progress.clone();
+            updated["startedAt"] = json!(now);
+            save_progress_in(&c, SLIM_KEY, &updated)?;
+            return Ok(now);
+        }
+        save_progress_in(&c, SLIM_KEY, &json!({
+            "startedAt": &now,
+            "stage": 0,
+            "cursor": 0,
+            "rows": 0,
+            "bytesBefore": 0,
+            "bytesAfter": 0,
+        }))?;
+        Ok(now)
+    }
+
     /// The event trim's own record. `cursor` is where an interrupted pass
     /// stopped; `doneAt` marks a finished pass and clears the cursor.
     pub fn event_trim_progress(&self) -> Result<Value, StorageError> {
@@ -364,12 +406,14 @@ impl Storage {
             step.stage = "done".into();
             step.done = true;
         }
+        let started_at = progress["startedAt"].as_str().filter(|stamp| !stamp.is_empty()).map(str::to_owned).unwrap_or_else(|| Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true));
         save_progress_in(&tx, SLIM_KEY, &json!({
             "stage": stage,
             "cursor": cursor,
             "rows": rows,
             "bytesBefore": before,
             "bytesAfter": after,
+            "startedAt": started_at,
             "updatedAt": Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
         }))?;
         tx.commit()?;
@@ -538,6 +582,42 @@ impl Storage {
         self.progress(TOOL_OUTPUT_KEY)
     }
 
+    /// Marks when an old-output pass began, before its verified copy is checked.
+    /// A running pass keeps its original start; a finished one starts a fresh
+    /// pass from the first conversation while keeping the lifetime totals.
+    /// Returns the pass's RFC 3339 start stamp.
+    pub fn begin_tool_output_pass(&self) -> Result<String, StorageError> {
+        let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
+        let progress = progress_in(&c, TOOL_OUTPUT_KEY)?;
+        let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+        let running = progress["doneAt"].is_null() && progress["rows"].as_u64().is_some();
+        if running {
+            if let Some(stamp) = progress["startedAt"].as_str().filter(|stamp| !stamp.is_empty()) {
+                return Ok(stamp.to_owned());
+            }
+            // A pass left by an older version has no start: record one now, keeping its cursor.
+            let mut updated = progress.clone();
+            updated["startedAt"] = json!(now);
+            save_progress_in(&c, TOOL_OUTPUT_KEY, &updated)?;
+            return Ok(now);
+        }
+        let lifetime_rows = progress["lifetimeRows"].as_u64().or_else(|| progress["rows"].as_u64()).unwrap_or(0);
+        let lifetime_bytes = progress["lifetimeBytes"].as_u64().or_else(|| progress["bytes"].as_u64()).unwrap_or(0);
+        let lifetime_conversations = progress["lifetimeConversations"].as_u64().or_else(|| progress["conversations"].as_u64()).unwrap_or(0);
+        save_progress_in(&c, TOOL_OUTPUT_KEY, &json!({
+            "startedAt": &now,
+            "rows": 0,
+            "bytes": 0,
+            "conversations": 0,
+            "lifetimeRows": lifetime_rows,
+            "lifetimeBytes": lifetime_bytes,
+            "lifetimeConversations": lifetime_conversations,
+            "lastSession": "",
+            "doneAt": Value::Null,
+        }))?;
+        Ok(now)
+    }
+
     /// The database file this store was opened from, or `None` in memory.
     pub fn database_path(&self) -> Option<&Path> {
         self.path.as_deref()
@@ -570,6 +650,11 @@ impl Storage {
         // the first conversation again, with its own counters. Lifetime totals
         // stay in their own fields.
         let fresh_pass = progress["doneAt"].is_string();
+        let pass_started_at = if fresh_pass {
+            Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
+        } else {
+            progress["startedAt"].as_str().filter(|stamp| !stamp.is_empty()).map(str::to_owned).unwrap_or_else(|| Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true))
+        };
         let (mut rows, mut bytes, mut conversations) = if fresh_pass {
             (0, 0, 0)
         } else {
@@ -616,6 +701,7 @@ impl Storage {
         }
         let Some(current) = session else {
             save_progress_in(&tx, TOOL_OUTPUT_KEY, &json!({
+                "startedAt": pass_started_at,
                 "rows": rows,
                 "bytes": bytes,
                 "conversations": conversations,
@@ -685,6 +771,7 @@ impl Storage {
         };
         if exhausted {
             save_progress_in(&tx, TOOL_OUTPUT_KEY, &json!({
+                "startedAt": pass_started_at,
                 "rows": rows,
                 "bytes": bytes,
                 "conversations": conversations,
@@ -696,6 +783,7 @@ impl Storage {
             }))?;
         } else {
             save_progress_in(&tx, TOOL_OUTPUT_KEY, &json!({
+                "startedAt": pass_started_at,
                 "rows": rows,
                 "bytes": bytes,
                 "conversations": conversations,
@@ -1350,5 +1438,57 @@ mod tests {
         assert_eq!(listed[0].manifest, second_path.with_extension("manifest.json"));
         drop(db);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_finished_slim_pass_stays_finished_even_with_zero_rows_changed() {
+        let db = db();
+        session(&db, "s-finished");
+        let data = json!({"id": "over-cap", "sessionId": "s-finished", "kind": "edit", "title": "Edit", "state": "completed", "detail": {"blob": "x".repeat(70_000)}});
+        db.conn.lock().unwrap()
+            .execute("INSERT INTO tool_calls(id,session_id,turn_id,state,data) VALUES('over-cap','s-finished',NULL,'completed',?1)", params![data.to_string()])
+            .unwrap();
+        assert_eq!(db.slim_candidates().unwrap(), 1, "a row over the cap still counts as a candidate");
+        for rows in [0u64, 5] {
+            {
+                let c = db.conn.lock().unwrap();
+                save_progress_in(&c, SLIM_KEY, &json!({"stage": 3, "cursor": 0, "rows": rows, "bytesBefore": 10, "bytesAfter": 5, "startedAt": "2026-12-29T10:00:00.000Z", "updatedAt": "2026-12-29T10:00:00.000Z"})).unwrap();
+            }
+            let before = db.slim_progress().unwrap();
+            assert!(db.slim_pass_finished().unwrap());
+            assert_eq!(db.begin_slim_pass().unwrap(), "2026-12-29T10:00:00.000Z");
+            assert_eq!(db.slim_progress().unwrap(), before, "a finished pass is never reset");
+            assert!(db.slim_storage_batch(10).unwrap().done, "a finished pass stays done");
+            assert_eq!(db.slim_candidates().unwrap(), 1, "the over-cap row is untouched");
+        }
+        {
+            let c = db.conn.lock().unwrap();
+            save_progress_in(&c, SLIM_KEY, &json!({"stage": 3, "rows": 0})).unwrap();
+        }
+        let before = db.slim_progress().unwrap();
+        assert!(db.slim_pass_finished().unwrap(), "finished with no rows changed and no start stamp");
+        let _ = db.begin_slim_pass().unwrap();
+        assert_eq!(db.slim_progress().unwrap(), before, "begin never writes over a finished pass");
+    }
+
+    #[test]
+    fn a_cleared_row_is_never_counted_again_by_the_preview() {
+        let db = db();
+        session(&db, "s-cleared-preview");
+        set_session_old(&db, "s-cleared-preview", 45, "idle");
+        insert_tool(&db, "cleared-0", "s-cleared-preview", &output_row("cleared-0", "s-cleared-preview", Some(&"x".repeat(2000))));
+        assert_eq!(db.tool_output_preview(30).unwrap().rows, 1);
+        let mut guard = 0;
+        loop {
+            guard += 1;
+            assert!(guard < 10);
+            if db.tool_output_clear_batch(10, 30).unwrap().done { break; }
+        }
+        let row = stored(&db, "tool_calls", "cleared-0");
+        assert_eq!(row["outputRemoved"], json!(true));
+        assert!(row["detail"].get("output").is_none() && row["detail"].get("result").is_none());
+        for days in [7, 30, 90] {
+            assert_eq!(db.tool_output_preview(days).unwrap(), ToolOutputEstimate::default(), "a cleared row is never counted again ({days} days)");
+        }
     }
 }

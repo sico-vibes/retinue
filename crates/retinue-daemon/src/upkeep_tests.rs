@@ -228,3 +228,296 @@ fn cleanup_backups(folder: &std::path::Path) -> usize {
         })
         .count()).unwrap_or(0)
 }
+
+const TOOL_OUTPUT_PROGRESS: &str = "internal.maintenance.tool_output.v1";
+const SLIM_PROGRESS: &str = "internal.maintenance.slim.v1";
+
+fn raw_setting(path: &std::path::Path, key: &str, value: &Value) {
+    let writer = rusqlite::Connection::open(path).unwrap();
+    writer.execute("INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", rusqlite::params![key, value.to_string()]).unwrap();
+}
+
+fn backup_names(folder: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(folder).map(|entries| entries.flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            (name.starts_with("retinue-pre-cleanup-") && name.ends_with(".db")).then_some(name)
+        }).collect()).unwrap_or_default();
+    names.sort();
+    names
+}
+
+fn set_backup_made_at(folder: &std::path::Path, at: chrono::DateTime<chrono::Utc>) {
+    for entry in std::fs::read_dir(folder).unwrap().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.starts_with("retinue-pre-cleanup-") || !name.ends_with(".manifest.json") { continue; }
+        let mut manifest: Value = serde_json::from_str(&std::fs::read_to_string(entry.path()).unwrap()).unwrap();
+        manifest["timestamp"] = json!(at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true));
+        std::fs::write(entry.path(), serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
+    }
+}
+
+fn stamp_at(offset: chrono::Duration) -> String {
+    (chrono::Utc::now() + offset).to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+fn seed_old_tool_output(st: &AppState, path: &std::path::Path) {
+    st.db.create_session("s-old-output", "rt-test", "codex", ".", "Old output").unwrap();
+    st.db.update_session_state("s-old-output", "idle").unwrap();
+    let old = stamp_at(-chrono::Duration::days(40));
+    let writer = rusqlite::Connection::open(path).unwrap();
+    writer.execute("UPDATE sessions SET updated_at=?2 WHERE id=?1", rusqlite::params!["s-old-output", old]).unwrap();
+    let data = json!({
+        "id": "old-0", "sessionId": "s-old-output", "kind": "commandExecution",
+        "title": "Ran cargo test", "state": "completed", "startedAt": old, "completedAt": old,
+        "detail": {"label": "Ran cargo test", "command": "cargo test", "exitCode": 0, "output": "x".repeat(300)},
+    });
+    writer.execute("INSERT INTO tool_calls(id,session_id,turn_id,state,data) VALUES('old-0','s-old-output',NULL,'completed',?1)", rusqlite::params![data.to_string()]).unwrap();
+}
+
+fn seed_tool_output_pass_started(path: &std::path::Path, started_at: &str) {
+    raw_setting(path, TOOL_OUTPUT_PROGRESS, &json!({
+        "startedAt": started_at,
+        "rows": 1, "bytes": 10, "conversations": 0,
+        "lifetimeRows": 1, "lifetimeBytes": 10, "lifetimeConversations": 0,
+        "lastSession": "", "doneAt": Value::Null,
+    }));
+}
+
+fn tool_output_cleared(path: &std::path::Path) -> bool {
+    let text: String = rusqlite::Connection::open(path).unwrap().query_row("SELECT data FROM tool_calls WHERE id='old-0'", [], |r| r.get(0)).unwrap();
+    serde_json::from_str::<Value>(&text).unwrap()["outputRemoved"] == json!(true)
+}
+
+/// 30 December 2026 (lane G): a resumed old-output pass never clears a row
+/// unless a verified copy exists that it may use: one from the last day, or one
+/// made after the pass began. A missing copy, or one older than both, is
+/// replaced first.
+#[tokio::test]
+async fn a_resumed_tool_output_pass_clears_only_with_a_usable_verified_copy() {
+    // A recent copy (older than this resumed pass, but inside the day) is reused.
+    let env = crate::test_env::TestEnv::new("resumed-output-recent");
+    let path = env.data_root().join("retinue.db");
+    let (st, _events) = state_with(Storage::open(&path).unwrap());
+    seed_old_tool_output(&st, &path);
+    st.db.pre_cleanup_backup(&path).unwrap();
+    let before = backup_names(&env.data_root().join("backups"));
+    assert_eq!(before.len(), 1);
+    seed_tool_output_pass_started(&path, &stamp_at(chrono::Duration::zero()));
+    super::upkeep::clear_old_tool_output(&st, &path, 30, false).await;
+    assert_eq!(backup_names(&env.data_root().join("backups")), before, "a recent copy is reused: no second backup");
+    assert!(tool_output_cleared(&path));
+
+    // A resumed pass with no copy at all takes one before clearing.
+    let env = crate::test_env::TestEnv::new("resumed-output-none");
+    let path = env.data_root().join("retinue.db");
+    let (st, _events) = state_with(Storage::open(&path).unwrap());
+    seed_old_tool_output(&st, &path);
+    seed_tool_output_pass_started(&path, &stamp_at(chrono::Duration::zero()));
+    super::upkeep::clear_old_tool_output(&st, &path, 30, false).await;
+    assert_eq!(cleanup_backups(&env.data_root().join("backups")), 1, "a missing copy is written before anything is cleared");
+    assert!(tool_output_cleared(&path));
+
+    // A copy older than the pass and older than a day is replaced.
+    let env = crate::test_env::TestEnv::new("resumed-output-old");
+    let path = env.data_root().join("retinue.db");
+    let (st, _events) = state_with(Storage::open(&path).unwrap());
+    seed_old_tool_output(&st, &path);
+    st.db.pre_cleanup_backup(&path).unwrap();
+    let old_name = backup_names(&env.data_root().join("backups"))[0].clone();
+    set_backup_made_at(&env.data_root().join("backups"), chrono::Utc::now() - chrono::Duration::days(2));
+    seed_tool_output_pass_started(&path, &stamp_at(chrono::Duration::zero()));
+    super::upkeep::clear_old_tool_output(&st, &path, 30, false).await;
+    let after = backup_names(&env.data_root().join("backups"));
+    assert_eq!(after.len(), 1);
+    assert_ne!(after[0], old_name, "a copy older than the pass does not count: a new one is verified first");
+    assert!(tool_output_cleared(&path));
+
+    // A long pass keeps the copy made after it began, even once that is over a day old.
+    let env = crate::test_env::TestEnv::new("resumed-output-long");
+    let path = env.data_root().join("retinue.db");
+    let (st, _events) = state_with(Storage::open(&path).unwrap());
+    seed_old_tool_output(&st, &path);
+    st.db.pre_cleanup_backup(&path).unwrap();
+    let made = backup_names(&env.data_root().join("backups"));
+    set_backup_made_at(&env.data_root().join("backups"), chrono::Utc::now() - chrono::Duration::days(2));
+    raw_setting(&path, TOOL_OUTPUT_PROGRESS, &json!({
+        "startedAt": stamp_at(-chrono::Duration::days(3)),
+        "rows": 1, "bytes": 10, "conversations": 0,
+        "lifetimeRows": 1, "lifetimeBytes": 10, "lifetimeConversations": 0,
+        "lastSession": "", "doneAt": Value::Null,
+    }));
+    super::upkeep::clear_old_tool_output(&st, &path, 30, false).await;
+    assert_eq!(backup_names(&env.data_root().join("backups")), made, "a copy made after the pass began is kept, however old");
+    assert!(tool_output_cleared(&path));
+}
+
+fn seed_legacy_slim_row(st: &AppState, path: &std::path::Path) {
+    st.db.create_session("s-slim", "rt-test", "codex", ".", "Slim").unwrap();
+    let data = json!({
+        "id": "old", "sessionId": "s-slim", "kind": "edit", "title": "Edit", "state": "completed",
+        "raw": {"type":"tool_use","name":"Edit","input":{"file_path":"a.ts","old_string":"x".repeat(300_000)}},
+        "startedAt": "2026-11-01T10:00:00.000Z",
+        "detail": {"path": "a.ts", "label": "Edited a.ts"},
+    });
+    rusqlite::Connection::open(path).unwrap()
+        .execute("INSERT INTO tool_calls(id,session_id,turn_id,state,data) VALUES('old','s-slim',NULL,'completed',?1)", rusqlite::params![data.to_string()])
+        .unwrap();
+}
+
+fn seed_slim_pass_started(path: &std::path::Path, started_at: &str) {
+    raw_setting(path, SLIM_PROGRESS, &json!({
+        "startedAt": started_at, "stage": 0, "cursor": 0, "rows": 1, "bytesBefore": 0, "bytesAfter": 0,
+    }));
+}
+
+fn legacy_slimmed(path: &std::path::Path) -> bool {
+    let text: String = rusqlite::Connection::open(path).unwrap().query_row("SELECT data FROM tool_calls WHERE id='old'", [], |r| r.get(0)).unwrap();
+    !text.contains("\"raw\"")
+}
+
+/// 30 December 2026 (lane G): the old-row slim pass has the same copy rule on
+/// resume as the tool-output pass.
+#[tokio::test]
+async fn a_resumed_slim_pass_clears_only_with_a_usable_verified_copy() {
+    // A recent copy (older than this resumed pass, but inside the day) is reused.
+    let env = crate::test_env::TestEnv::new("resumed-slim-recent");
+    let path = env.data_root().join("retinue.db");
+    let (st, _events) = state_with(Storage::open(&path).unwrap());
+    seed_legacy_slim_row(&st, &path);
+    st.db.pre_cleanup_backup(&path).unwrap();
+    let before = backup_names(&env.data_root().join("backups"));
+    assert_eq!(before.len(), 1);
+    seed_slim_pass_started(&path, &stamp_at(chrono::Duration::zero()));
+    assert!(super::upkeep::slim_old_rows(&st, &path).await);
+    assert_eq!(backup_names(&env.data_root().join("backups")), before, "a recent copy is reused: no second backup");
+    assert!(legacy_slimmed(&path));
+
+    // A resumed pass with no copy at all takes one before clearing.
+    let env = crate::test_env::TestEnv::new("resumed-slim-none");
+    let path = env.data_root().join("retinue.db");
+    let (st, _events) = state_with(Storage::open(&path).unwrap());
+    seed_legacy_slim_row(&st, &path);
+    seed_slim_pass_started(&path, &stamp_at(chrono::Duration::zero()));
+    assert!(super::upkeep::slim_old_rows(&st, &path).await);
+    assert_eq!(cleanup_backups(&env.data_root().join("backups")), 1, "a missing copy is written before anything is cleared");
+    assert!(legacy_slimmed(&path));
+
+    // A copy older than the pass and older than a day is replaced.
+    let env = crate::test_env::TestEnv::new("resumed-slim-old");
+    let path = env.data_root().join("retinue.db");
+    let (st, _events) = state_with(Storage::open(&path).unwrap());
+    seed_legacy_slim_row(&st, &path);
+    st.db.pre_cleanup_backup(&path).unwrap();
+    let old_name = backup_names(&env.data_root().join("backups"))[0].clone();
+    set_backup_made_at(&env.data_root().join("backups"), chrono::Utc::now() - chrono::Duration::days(2));
+    seed_slim_pass_started(&path, &stamp_at(chrono::Duration::zero()));
+    assert!(super::upkeep::slim_old_rows(&st, &path).await);
+    let after = backup_names(&env.data_root().join("backups"));
+    assert_eq!(after.len(), 1);
+    assert_ne!(after[0], old_name, "a copy older than the pass does not count: a new one is verified first");
+    assert!(legacy_slimmed(&path));
+
+    // A long pass keeps the copy made after it began, even once that is over a day old.
+    let env = crate::test_env::TestEnv::new("resumed-slim-long");
+    let path = env.data_root().join("retinue.db");
+    let (st, _events) = state_with(Storage::open(&path).unwrap());
+    seed_legacy_slim_row(&st, &path);
+    st.db.pre_cleanup_backup(&path).unwrap();
+    let made = backup_names(&env.data_root().join("backups"));
+    set_backup_made_at(&env.data_root().join("backups"), chrono::Utc::now() - chrono::Duration::days(2));
+    seed_slim_pass_started(&path, &stamp_at(-chrono::Duration::days(3)));
+    assert!(super::upkeep::slim_old_rows(&st, &path).await);
+    assert_eq!(backup_names(&env.data_root().join("backups")), made, "a copy made after the pass began is kept, however old");
+    assert!(legacy_slimmed(&path));
+}
+
+fn stored_tool_data(path: &std::path::Path, id: &str) -> String {
+    rusqlite::Connection::open(path).unwrap().query_row("SELECT data FROM tool_calls WHERE id=?1", [id], |r| r.get(0)).unwrap()
+}
+
+fn seed_over_cap_row(st: &AppState, path: &std::path::Path) {
+    st.db.create_session("s-overcap", "rt-test", "codex", ".", "Over cap").unwrap();
+    let data = json!({
+        "id": "over-cap", "sessionId": "s-overcap", "kind": "edit", "title": "Edit", "state": "completed",
+        "startedAt": "2026-11-01T10:00:00.000Z",
+        "detail": {"blob": "x".repeat(70_000)},
+    });
+    rusqlite::Connection::open(path).unwrap()
+        .execute("INSERT INTO tool_calls(id,session_id,turn_id,state,data) VALUES('over-cap','s-overcap',NULL,'completed',?1)", rusqlite::params![data.to_string()])
+        .unwrap();
+}
+
+fn seed_finished_slim_progress(path: &std::path::Path, rows: u64) {
+    raw_setting(path, SLIM_PROGRESS, &json!({
+        "startedAt": stamp_at(-chrono::Duration::days(1)),
+        "updatedAt": stamp_at(-chrono::Duration::days(1)),
+        "stage": 3, "cursor": 0, "rows": rows, "bytesBefore": 10, "bytesAfter": 5,
+    }));
+}
+
+/// 30 December 2026 (lane G): a finished slim pass stays finished. Even with a
+/// row still over the cap, it records no start, checks no copy, writes none and
+/// keeps its record, whether an old copy exists or there is none at all.
+#[tokio::test]
+async fn a_finished_slim_pass_makes_no_copy_and_keeps_its_progress() {
+    // A finished pass that changed rows, with the newest copy two days old.
+    let env = crate::test_env::TestEnv::new("finished-slim-old-copy");
+    let path = env.data_root().join("retinue.db");
+    let (st, _events) = state_with(Storage::open(&path).unwrap());
+    seed_over_cap_row(&st, &path);
+    st.db.pre_cleanup_backup(&path).unwrap();
+    set_backup_made_at(&env.data_root().join("backups"), chrono::Utc::now() - chrono::Duration::days(2));
+    let copies = backup_names(&env.data_root().join("backups"));
+    seed_finished_slim_progress(&path, 5);
+    let progress = st.db.slim_progress().unwrap();
+    let row = stored_tool_data(&path, "over-cap");
+    assert!(st.db.slim_pass_finished().unwrap());
+    assert_eq!(st.db.slim_candidates().unwrap(), 1, "a row over the cap still counts as a candidate");
+    assert!(!super::upkeep::slim_old_rows(&st, &path).await, "a finished pass answers false before its copy check");
+    assert_eq!(backup_names(&env.data_root().join("backups")), copies, "no new copy for a finished pass");
+    assert_eq!(st.db.slim_progress().unwrap(), progress, "the finished progress record is kept");
+    assert_eq!(stored_tool_data(&path, "over-cap"), row, "the over-cap row is unchanged");
+    assert_eq!(st.db.slim_candidates().unwrap(), 1);
+
+    // Finished with nothing ever changed (rows = 0) and no copy at all.
+    let env = crate::test_env::TestEnv::new("finished-slim-no-copy");
+    let path = env.data_root().join("retinue.db");
+    let (st, _events) = state_with(Storage::open(&path).unwrap());
+    seed_over_cap_row(&st, &path);
+    seed_finished_slim_progress(&path, 0);
+    let progress = st.db.slim_progress().unwrap();
+    let row = stored_tool_data(&path, "over-cap");
+    assert!(st.db.slim_pass_finished().unwrap(), "stage 3 is finished even with rows = 0");
+    assert!(!super::upkeep::slim_old_rows(&st, &path).await);
+    assert_eq!(cleanup_backups(&env.data_root().join("backups")), 0, "no copy is written for a finished pass");
+    assert_eq!(st.db.slim_progress().unwrap(), progress);
+    assert_eq!(stored_tool_data(&path, "over-cap"), row);
+}
+
+/// 30 December 2026 (lane G): a row the old-output cleanup cleared is never
+/// counted again by the preview, so a second pass with nothing to clear starts
+/// no new pass and makes no copy.
+#[tokio::test]
+async fn a_second_old_output_pass_with_nothing_to_clear_makes_no_copy() {
+    let env = crate::test_env::TestEnv::new("old-output-nothing-new");
+    let path = env.data_root().join("retinue.db");
+    let (st, _events) = state_with(Storage::open(&path).unwrap());
+    seed_old_tool_output(&st, &path);
+    super::upkeep::clear_old_tool_output(&st, &path, 30, false).await;
+    let copies = backup_names(&env.data_root().join("backups"));
+    assert_eq!(copies.len(), 1);
+    assert!(tool_output_cleared(&path));
+    for days in [7, 30, 90] {
+        let estimate = st.db.tool_output_preview(days).unwrap();
+        assert_eq!((estimate.conversations, estimate.rows, estimate.bytes), (0, 0, 0), "a cleared row is never counted again by the preview ({days} days)");
+    }
+    // Age the copy past the day: a new pass would write a new one if it started.
+    set_backup_made_at(&env.data_root().join("backups"), chrono::Utc::now() - chrono::Duration::days(2));
+    let progress = st.db.tool_output_progress().unwrap();
+    let row = stored_tool_data(&path, "old-0");
+    super::upkeep::clear_old_tool_output(&st, &path, 30, false).await;
+    assert_eq!(backup_names(&env.data_root().join("backups")), copies, "with nothing to clear, the second pass makes no copy");
+    assert_eq!(st.db.tool_output_progress().unwrap(), progress, "and does not start a new pass");
+    assert_eq!(stored_tool_data(&path, "old-0"), row, "the cleared row stays cleared");
+}

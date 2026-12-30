@@ -1073,10 +1073,6 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // other provider starts off, applied once and never over what the owner
     // already uses (see `provider_gate`).
     if provider_gate::apply_defaults(&st.db).is_err() { tracing::warn!("provider defaults could not be saved"); }
-    // 3 December 2026: the owner kept five coding agents. Pi's keys never reach a
-    // kept child again, so Retinue deletes its own `Retinue/pi/*` entries once.
-    // 29 December 2026: this runs after the ready line, beside the
-    // endpoint files, so cold start never waits on the credential store.
     // 30 December 2026: an existing CEO still on an earlier default instruction
     // text gets the corrected one; text the owner edited is never touched.
     if router::upgrade_ceo_instructions(&st) {
@@ -1273,6 +1269,8 @@ async fn resume_after_ready(st: AppState, delete_waits: tokio::sync::mpsc::Unbou
     // Retinue's old Pi keys, both run off the async threads after the ready
     // line: cold start no longer waits on a credential store or on one fs write
     // per conversation (201 files, about 400 ms, in `perf-gate`'s seed).
+    // 3 December 2026: the owner kept five coding agents. Pi's keys never reach a
+    // kept child again, so Retinue deletes its own `Retinue/pi/*` entries once.
     {
         let mint = st.clone();
         tokio::task::spawn_blocking(move || team::Team::mint_endpoints(&mint));

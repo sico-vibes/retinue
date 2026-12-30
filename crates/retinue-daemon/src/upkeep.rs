@@ -108,15 +108,30 @@ async fn has_live_turn(st: &AppState) -> bool {
     })
 }
 
-/// Whether a verified pre-cleanup copy was written within the last day, so no
-/// second full copy is made today.
-fn recent_cleanup_backup(database: &Path) -> bool {
-    let Some(newest) = retinue_storage::maintenance::pre_cleanup_backups(database).into_iter().next() else { return false };
-    std::fs::metadata(&newest.db)
-        .and_then(|entry| entry.modified())
-        .ok()
-        .and_then(|modified| modified.elapsed().ok())
-        .is_some_and(|age| age < BACKUP_EVERY)
+/// When a verified pre-cleanup copy was made, from its manifest. A copy with no
+/// readable manifest is not a verified copy and is never relied on.
+fn cleanup_backup_made_at(backup: &retinue_storage::maintenance::PreCleanupBackup) -> Option<chrono::DateTime<Utc>> {
+    let manifest: Value = serde_json::from_str(&std::fs::read_to_string(&backup.manifest).ok()?).ok()?;
+    if manifest["integrity"].as_str() != Some("ok") { return None; }
+    chrono::DateTime::parse_from_rfc3339(manifest["timestamp"].as_str()?).ok().map(|at| at.with_timezone(&Utc))
+}
+
+fn parse_pass_start(stamp: &str) -> Option<chrono::DateTime<Utc>> {
+    chrono::DateTime::parse_from_rfc3339(stamp).ok().map(|at| at.with_timezone(&Utc))
+}
+
+/// Whether a verified pre-cleanup copy exists that this pass may rely on: made
+/// within the last day, or made after the pass began (a resumed pass keeps the
+/// copy its own start produced, however long ago). A resumed pass with no copy,
+/// or with only one older than the pass and the day, takes a new copy before
+/// clearing anything.
+fn usable_cleanup_backup(database: &Path, pass_started: Option<chrono::DateTime<Utc>>) -> bool {
+    let now = Utc::now();
+    retinue_storage::maintenance::pre_cleanup_backups(database).into_iter().any(|backup| {
+        let Some(made) = cleanup_backup_made_at(&backup) else { return false };
+        let recent = now.signed_duration_since(made).to_std().is_ok_and(|age| age < BACKUP_EVERY);
+        recent || pass_started.is_some_and(|start| made >= start)
+    })
 }
 
 /// Clear old tool output from conversations idle for at least `days` and with
@@ -141,9 +156,14 @@ pub(crate) async fn clear_old_tool_output(st: &AppState, database: &Path, days: 
     if has_live_turn(st).await || st.db.turn_running().unwrap_or(false) {
         return;
     }
-    let progress = st.db.tool_output_progress().unwrap_or(Value::Null);
-    let in_progress = progress["doneAt"].is_null() && progress["rows"].as_u64().is_some();
-    if !in_progress && !backup_ready && !recent_cleanup_backup(database) {
+    let pass_started = match st.db.begin_tool_output_pass() {
+        Ok(stamp) => parse_pass_start(&stamp),
+        Err(error) => {
+            tracing::warn!(error = %error, "the tool-output cleanup could not record its pass start");
+            return;
+        }
+    };
+    if !backup_ready && !usable_cleanup_backup(database, pass_started) {
         let size = std::fs::metadata(database).map(|entry| entry.len()).unwrap_or(0);
         if let Some(free) = free_bytes(database) {
             if free < size + BACKUP_MARGIN_BYTES {
@@ -208,9 +228,26 @@ pub(crate) async fn slim_old_rows(st: &AppState, database: &Path) -> bool {
     if remaining == 0 {
         return false;
     }
-    // `rows` is only non-zero once a row has changed, so this is the first pass.
-    let started = st.db.slim_progress().ok().and_then(|progress| progress["rows"].as_u64()).unwrap_or(0);
-    if started == 0 && !recent_cleanup_backup(database) {
+    // This cleanup is one-time. A finished pass stays finished even when a row
+    // still counts as a candidate (a write can end a few bytes over the cap):
+    // it records no start, checks no copy, copies nothing and answers false so
+    // the old-output cleanup checks for its own copy.
+    match st.db.slim_pass_finished() {
+        Ok(true) => return false,
+        Ok(false) => {}
+        Err(error) => {
+            tracing::warn!(error = %error, "the tool-call cleanup could not read its progress");
+            return false;
+        }
+    }
+    let pass_started = match st.db.begin_slim_pass() {
+        Ok(stamp) => parse_pass_start(&stamp),
+        Err(error) => {
+            tracing::warn!(error = %error, "the tool-call cleanup could not record its pass start");
+            return false;
+        }
+    };
+    if !usable_cleanup_backup(database, pass_started) {
         let size = std::fs::metadata(database).map(|entry| entry.len()).unwrap_or(0);
         if let Some(free) = free_bytes(database) {
             if free < size + BACKUP_MARGIN_BYTES {
